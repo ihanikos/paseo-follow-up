@@ -1436,11 +1436,12 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
   backticks and backslashes escaped; the counts left out when unknown), with the same list as links in `text/html`
   for Slack and Linear (`copyStack`, `copyRich` in `client/row-actions.ts`, the one path every Copy stack takes, the quiet line's and the rail's). It
   only copies; agents read the stack from `pr_inbox`.
-- **Its own page, by name** (`PrSites`, `client/pr-sites.tsx`; `prSites` in `shared/forge.ts`): the PR page's head and a review session's say every site the
-  PR opens on, one press each: Graphite and GitHub where its repository ships through Graphite, else its own site alone. In a session the number opens the
+- **Its own page** (`PrSites`, `client/pr-sites.tsx`; `prSites` in `shared/forge.ts`): the PR page's head and a review session's have an icon for
+  every site the PR opens on, one press each, its name and key in the tooltip: Graphite and GitHub where its repository ships through Graphite (chosen in
+  Shipping PRs, or its checkout has `.graphite_repo_config`; gt being installed isn't enough, nor is a Graphite link to it), else its own site alone. In a session the number opens the
   first one, and they stay when a notice stands beside them. O opens the first, ⇧O the other. On the list O still opens the row under the cursor in
   the pane, so it opens the site only of the PR that is open already.
-- **Copy link** on the PR page (`PaneCopyLink`, the head's one copy button beside those names, in `PrPane` and
+- **Copy link** on the PR page (`PaneCopyLink`, the head's one copy button beside those icons, in `PrPane` and
   `LinkedPane`; its tooltip names ⌘⇧C): the row menu's own copy (`copyPrLink`, quiet on a click: no success toast, since the
   button's own state says it under the pointer; ⌘⇧C's press passes `said` and toasts), then a check and the label "Link copied" for a moment, announced to screen readers; a failed copy
   still toasts.

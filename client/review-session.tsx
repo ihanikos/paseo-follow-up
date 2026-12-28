@@ -565,7 +565,7 @@ function Meta({ theme, compact, row, now, brief, openLink }: { theme: Theme; com
   const p = row.pr, c = theme.colors, sites = prSites(p), small = { color: c.foregroundMuted, fontSize: 12, lineHeight: 16 }; const tr = useText();
   return <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flexShrink: brief ? 0 : 1, minWidth: 0 }}><Author theme={theme} p={p} size={16} />{!brief && <Text numberOfLines={1} style={{ ...small, flexShrink: 99 }}>{`${p.author.name} ·`}</Text>}<Text numberOfLines={1} style={{ ...small, flexShrink: 1, marginLeft: brief ? 0 : -3 }}>
     <Text accessibilityRole="link" onPress={() => openLink(sites[0]!.url)}>{refText(row)}</Text>{!brief && <>{` · ${tr("prs.session.files", { count: p.files })} · `}<Size c={c} row={row} />{` · ${ago(now - p.pushedAt)}`}</>}
-  </Text><PrSites theme={theme} compact={compact} sites={sites} openLink={openLink} /></View>;
+  </Text><PrSites theme={theme} compact={compact} sites={sites} openLink={openLink} inline /></View>;
 }
 /** Checks that failed or still run, beside the title: a verdict is allowed all the same, but never without seeing them. */
 function Checks({ c, compact, p, openLink }: { c: Colors; compact: boolean; p: InboxPr; openLink: (url: string) => void }) {

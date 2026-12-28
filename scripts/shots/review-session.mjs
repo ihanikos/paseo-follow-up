@@ -25,7 +25,7 @@ async function shots({ shoot, call }) {
   const title = page => page.evaluate(() => document.querySelector('[data-testid="follow-up-review-session"] [aria-current="true"]')?.getAttribute("aria-label") ?? "END");
   const goTo = async (page, name) => { await vis(page.getByRole("button", { name: new RegExp(`^${name}`) })).click(); await ready(page); await page.waitForTimeout(700); };
   const graphite = async drive => { const to = async setting => { await call("follow.set-pr-workflow", { repo: "example/app", setting }); await call("follow.pr-inbox", { fresh: true, wait: true }); }; await to("graphite"); try { await drive(); } finally { await to("github"); } };
-  const page1 = async (page, vp) => { await list(page, vp); await page.goto(`${url()}&param.item=${encodeURIComponent("example/app#6110")}`); await vis(page.getByRole("link", { name: "Open on Graphite" })).waitFor({ timeout: 60_000 }); await page.waitForTimeout(1500); };
+  const page1 = async (page, vp) => { await list(page, vp); await page.goto(`${url()}&param.item=${encodeURIComponent("example/app#6110")}`); await vis(page.getByRole("link", { name: /^Open on Graphite/ })).waitFor({ timeout: 60_000 }); await page.waitForTimeout(1500); };
   // The worker remembers what it sent and the fake GitHub has it: a second picture that sends would start from the first one's end.
   /** Words typed on a file and in a thread that a push took out of the pull request since, found again after a reload. */
   const strays = async (page, vp) => {

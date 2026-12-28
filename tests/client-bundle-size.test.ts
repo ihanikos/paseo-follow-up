@@ -41,8 +41,8 @@ import { tempDir } from "./support/store-temp-dir";
  * runs, comments on deleted lines when the pull request's base changes) 2,673,113 / 858,687, gzip set to 858,800, raw by the same factor;
  * the same day, for a review session's stack line and stacks that stay in one place (#1514), on top of its author pictures (#1512) 2,673,698 / 858,929,
  * gzip set to 859,000; and for commenting on code selected with the mouse (#1513, 699 gzip, its button shared with the description's), all three
- * 2,675,367 / 859,628, gzip set to 859,700; and with the links to a pull request's own page by name (#1515), all four
- * 2,676,578 / 860,193, gzip set to 860,200, raw by the same factor.
+ * 2,675,367 / 859,628, gzip set to 859,700; and with the icons that open a pull request's own page (#1515), all four
+ * 2,676,286 / 860,137, gzip set to 860,200, raw by the same factor.
  */
 export const CLIENT_BUDGET = { raw: 2_691_600, gzip: 860_200 };
 
