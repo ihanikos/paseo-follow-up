@@ -165,7 +165,7 @@ export const reviewActSchema = lazySchema(() => z.object({
   hold: z.string().min(1).max(64).optional(),
 }));
 export type ReviewAct = z.infer<typeof reviewActSchema>;
-/** What a review change would do (the dry run of pr_review). For submit, `body` is exactly what GitHub gets. */
+/** What a review change would do (the dry run of pr_review). For submit, `body` is exactly what GitHub gets, but for `pictures`. */
 export const reviewPlanSchema = lazySchema(() => z.object({
   key: z.string(), op: z.enum(REVIEW_OPS), refused: z.string().nullable(),
   /** Where an added or edited comment lands: the quote as the description has it, or that it isn't there. */
@@ -175,6 +175,7 @@ export const reviewPlanSchema = lazySchema(() => z.object({
   /** The words an edit, or a `summary` given with the act, replaces, as they are now. */ was: z.string().optional(),
   /** GitHub: each comment's own resolvable thread, the file it sits on and its exact body (invariant 1122). */
   threads: z.array(z.object({ path: z.string(), body: z.string(), line: z.number().optional(), from: z.number().optional(), side: z.enum(["old", "new"]).optional(), /** An answer in this thread. */ reply: z.string().optional() })).optional(),
+  /** GitHub: what a box may change in those texts on Submit, which nothing is uploaded for before. */ pictures: z.string().optional(),
 }));
 export type ReviewPlan = z.infer<typeof reviewPlanSchema>;
 /** `warning`: what didn't go though the rest did (GitLab: the comments published, the approval refused). */
@@ -328,23 +329,24 @@ export const boxMarker = (image: number, box?: Box) =>
 const MARKER = /<!--\s*follow-up:box v1 image=(\d+)(?: x=([\d.]+) y=([\d.]+) w=([\d.]+) h=([\d.]+))?\s*-->/;
 export function parseBoxMarker(text: string): { image: number; box?: Box } | null {
   const m = MARKER.exec(text); if (!m) return null;
-  const image = Number(m[1]);
+  const [image, x, y, w, h] = m.slice(1).map(Number) as [number, ...number[]];
   // Without its four numbers it is the whole image.
-  const box = boxSchema.safeParse({ x: Number(m[2]), y: Number(m[3]), w: Number(m[4]), h: Number(m[5]) });
-  return box.success ? { image, box: box.data } : { image };
+  const { data } = boxSchema.safeParse({ x, y, w, h });
+  return data ? { image, box: data } : { image };
 }
 const unattr = (s: string) => s.replace(/&lt;/g, "<").replace(/&quot;/g, '"').replace(/&amp;/g, "&");
-/** The tag `imageSection` writes: its source, its alt less the place `drawnAlt` adds, and the image's own source where another picture stands. */
-const IMAGE = /<img src="([^"]+)"[^>]*? alt="([^"]*?)(?: ?\(red box: [^")]*\))?"(?: data-from="([^"]+)")?>/;
+/** The tag `imageSection` writes: its source, its alt, and the image's own source where another picture stands. */
+const IMAGE = /<img src="([^"]+)"[^>]*? alt="([^"]*)"(?: data-from="([^"]+)")?>/;
 /**
  * An image section read back, or null for any other text. `src` is the description's image, on which the pane draws the
  * box itself; `at`, the picture the comment shows (the same, or one with the box in it already), is for when that image is
- * gone from the description. The words come without their lead.
+ * gone from the description. Only what `imageSection` added goes: the place in a drawn picture's alt, or else the lead
+ * before the words. One like it that the developer or the image's author wrote stays.
  */
 function readImage(text: string) {
   const marker = parseBoxMarker(text), img = IMAGE.exec(text); if (!marker || !img) return null;
-  const [tag, at, alt, from] = img;
-  return { ...marker, src: unattr(from ?? at!), at: unattr(at!), alt: unattr(alt!), words: drawnWords(text.replace(tag, "").replace(MARKER, "").trim()) };
+  const [, at, shown, from] = img.map(s => s && unattr(s)), alt = from ? shown!.replace(/ ?\(red box: [^(]*$/, "") : shown!, words = text.replace(img[0], "").replace(MARKER, "").trim();
+  return { ...marker, src: from ?? at!, at: at!, alt, words: alt === shown ? drawnWords(words) : words };
 }
 /** The width the image is embedded at in a review body. */
 export const REVIEW_IMAGE_WIDTH = 360;
@@ -386,8 +388,8 @@ export function commentWhere(c: Pick<ReviewComment, "quote" | "image" | "line" |
   if (c.line) return `${c.line.path} ${linesOf(c.line)}`;
   if (c.reply) return "Reply";
   if (c.quote) return `“${fold(c.quote.exact)}”`;
-  const name = c.image?.alt && !/^image$/i.test(c.image.alt) ? c.image.alt : `Image ${c.image?.index ?? ""}`.trim();
-  return c.image?.box ? `${name} · box at ${boxWhere(c.image.box)}` : `${name} · whole image`;
+  const { image } = c, alt = image?.alt, name = alt && !/^image$/i.test(alt) ? alt : `Image ${image?.index ?? ""}`.trim();
+  return `${name} · ${image?.box ? `box at ${boxWhere(image.box)}` : "whole image"}`;
 }
 
 // ---------- reading a sent review back ----------
@@ -409,7 +411,7 @@ export function reviewSections(body: string): ReviewSection[] {
     if (img) return { kind: "box", ...img };
     const lines = part.split("\n"); let n = 0;
     while (n < lines.length && /^>/.test(lines[n]!)) n++;
-    if (n > 0 && n < lines.length) return { kind: "quote", quote: lines.slice(0, n).map(l => l.replace(/^> ?/, "")).join("\n").trim(), words: lines.slice(n).join("\n").trim() };
+    if (n && n < lines.length) return { kind: "quote", quote: lines.slice(0, n).map(l => l.replace(/^> ?/, "")).join("\n").trim(), words: lines.slice(n).join("\n").trim() };
     return { kind: "text", markdown: part.trim() };
   }).filter(s => s.kind !== "text" || s.markdown);
 }
