@@ -3,7 +3,7 @@
    B, arrows, ⇧ arrows, Enter) and its comment waits like a text comment, stored as the image's place, its alt and the
    source the body writes, with the box as fractions (`pr-review-drafts.json`). GitHub has no thread on an image, so on
    Submit its section re-embeds the image from that **raw source** (never the signed bodyHTML URL, which expires),
-   width 360, then "**In the image above, <area words>:**" and the words (`areaWords`), then the hidden marker
+   width 360 (a box on a PNG: that picture with the box drawn in, `a-box-goes-in-the-picture`), then "**In the image above, <area words>:**" and the words (`areaWords`), then the hidden marker
    `<!-- follow-up:box v1 image=N x= y= w= h= -->` (`imageSection`, `boxMarker`). Follow-up reads its marker back: the
    pane's Conversation shows every sent review with words (the developer's and others', `submitted` in the pane's one
    request, still 1 point) and draws each marked box on its image, and a quote still in the description jumps to its

@@ -10,7 +10,7 @@ import { createElement as ce } from "react";
 import { tempDir, trackPersistence } from "./support/store-temp-dir";
 import { checkedApi } from "./support/checked-graphql";
 import { PrInbox, type PrInboxDeps } from "../server/pr-inbox";
-import { fetchPublicImage, pairImages, publicAddress } from "../server/pr-images";
+import { fetchPublicImage, pairImages, publicAddress, publicLookup } from "../server/pr-images";
 
 const NOW = Date.parse("2026-04-02T09:00:00Z");
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0x0d, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 1, 0, 0, 0, 1]);
@@ -139,4 +139,16 @@ test("in the PR pane an image in a comment draws from what the daemon read, fitt
   assert.deepEqual(fitSize(700, { width: 300, height: 200 }), { width: 300, height: 200 }, "never past its own pixels");
   assert.equal(fitSize(700, { width: 800, height: 2400 }).height, FIT_MAX_H, "a tall one stops at the cap, its shape kept");
   assert.deepEqual(fitSize(358, { width: 1600, height: 900 }), { width: 358, height: 201 }, "a phone's column");
+});
+
+test("every-pr-image-shows: a connection gets its host's address in the form Node asks for, one or all, and never a private one", async () => {
+  // Node 20 and later ask for all of them; one given instead failed every image off GitHub ("Invalid IP address: undefined").
+  const two = [{ address: "2606:2800:220:1::1", family: 6 }, { address: "93.184.216.34", family: 4 }];
+  const ask = (all: boolean, list: typeof two) => new Promise<unknown[]>(resolve => publicLookup((_h, cb) => cb(null, list))("img.acme.test", { all }, (...a) => resolve(a)));
+  assert.deepEqual(await ask(true, two), [null, two]);
+  assert.deepEqual(await ask(false, two), [null, "2606:2800:220:1::1", 6]);
+  for (const all of [true, false]) {
+    assert.match(String((await ask(all, [...two, { address: "10.0.0.7", family: 4 }]))[0]), /public internet/);
+    assert.match(String((await ask(all, []))[0]), /public internet/);
+  }
 });

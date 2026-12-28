@@ -7,7 +7,7 @@ import { Icon, Modal } from "@getpaseo/plugin/client/ui";
 import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { Pressable, Text } from "./text";
 import { Button, errorText, IconButton, SubmitScope, text, focusRing, type Theme } from "./kit";
-import { inkOn, withAlpha, type Colors } from "./theme";
+import { withAlpha, type Colors } from "./theme";
 import { HEADING_AIR, READING_GAP, RichText } from "./rich-text";
 import { isHeading } from "../shared/markdown";
 import { TextRole } from "./type-scale";
@@ -26,7 +26,7 @@ import { changeNoun, forgeOf } from "../shared/forge";
 import { bodyMarkdown } from "../shared/pr-inbox";
 import { commentKey } from "../shared/prs-keys";
 import {
-  ALREADY, EVENT_LABEL, QUOTE_MAX, composeKey, going, restoreAct, REVIEW_EVENTS, blockOfImage, blockOfThread, descriptionThread, startedOn, blockOfQuote, boxWhere, commentWhere, descriptionBlocks, descriptionImages, descriptionText, drawnWords, fold, locateQuote, reviewSections, quoteOf, reviewRefusal, sentWords, startEvent, submitLabel, submitShort,
+  ALREADY, EVENT_LABEL, QUOTE_MAX, composeKey, going, restoreAct, REVIEW_EVENTS, blockOfImage, blockOfThread, descriptionThread, startedOn, blockOfQuote, boxWhere, commentWhere, descriptionBlocks, descriptionImages, descriptionText, fold, locateQuote, reviewSections, quoteOf, reviewRefusal, sentWords, startEvent, submitLabel, submitShort,
   type ImageRef, type Quote, type ReviewAct, type ReviewEvent, type ReviewView,
 } from "../shared/pr-review";
 import type { PrSubject } from "../shared/pr-subject";
@@ -538,7 +538,7 @@ export function ReviewBox({ ctx, pr, review, act, start, onClose }: { ctx: Ctx; 
  * One image section of a sent review: the image as the description loaded it, with Follow-up's box drawn where its
  * marker says, then the words. An image that didn't load is its name.
  */
-export function BoxedImage({ c, src, alt, box, n }: { c: Colors; src: string | null; alt: string; box?: { x: number; y: number; w: number; h: number }; n?: number }) {
+export function BoxedImage({ c, src, alt, box }: { c: Colors; src: string | null; alt: string; box?: { x: number; y: number; w: number; h: number } }) {
   const [aspect, setAspect] = useState(16 / 9);
   const [w, setW] = useState(0);
   const width = Math.min(360, w || 360); const height = width / aspect;
@@ -547,11 +547,7 @@ export function BoxedImage({ c, src, alt, box, n }: { c: Colors; src: string | n
     <View accessibilityLabel={box ? `${alt || "Image"}, a box at ${boxWhere(box)}` : alt || "Image"} style={{ width, height, borderRadius: 6, overflow: "hidden", borderWidth: 1, borderColor: c.border }}>
       <Image source={{ uri: src }} accessibilityIgnoresInvertColors resizeMode="contain" style={{ width: "100%", height: "100%" }}
         onLoad={e => { const s = (e?.nativeEvent as { source?: { width?: number; height?: number } } | undefined)?.source; if (s?.width && s?.height) setAspect(s.width / s.height); }} />
-      {box && <View pointerEvents="none" style={{ position: "absolute", left: box.x * width, top: box.y * height, width: box.w * width, height: box.h * height, borderWidth: 2, borderColor: c.statusWarning, borderRadius: 2 }}>
-        {n !== undefined && <View style={{ position: "absolute", left: 1, top: 1, minWidth: 16, height: 16, borderRadius: 8, paddingHorizontal: 3, backgroundColor: c.statusWarning, alignItems: "center", justifyContent: "center" }}>
-          <Text style={{ color: inkOn(c.statusWarning), fontSize: 10, fontWeight: "700" }}>{String(n)}</Text>
-        </View>}
-      </View>}
+      {box && <View pointerEvents="none" style={{ position: "absolute", left: box.x * width, top: box.y * height, width: box.w * width, height: box.h * height, borderWidth: 2, borderColor: c.statusWarning, borderRadius: 2 }} />}
     </View>
   </View>;
 }
@@ -566,8 +562,8 @@ export function ReviewBodyView({ c, style, body, description, shown, k }: { c: C
   return <View style={{ gap: READING_GAP }}>
     {sections.map((sec, i) => {
       if (sec.kind === "box") return <View key={i} style={{ gap: 6 }}>
-        <BoxedImage c={c} src={shown[sec.src] ?? null} alt={sec.alt} box={sec.box} />
-        <RichText reading={c} style={style}>{drawnWords(sec.words)}</RichText>
+        <BoxedImage c={c} src={shown[sec.src] ?? shown[sec.at] ?? null} alt={sec.alt} box={shown[sec.src] ? sec.box : undefined} />
+        <RichText reading={c} style={style}>{sec.words}</RichText>
       </View>;
       if (sec.kind === "quote") {
         const there = locateQuote(text, { exact: sec.quote }) >= 0;

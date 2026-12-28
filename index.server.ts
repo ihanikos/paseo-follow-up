@@ -3101,6 +3101,7 @@ export default function contribute(host: PluginServerContext) {
     const repoApi = githubApi();
     return new PrReviews({ dir: directory, graphql: (repo, query, variables) => repoApi.graphql(repo, query, variables), settle: repo => repoApi.settle(repo), reviewComments: repo => prWorkflow.reviewComments(repo),
       kept: key => prInboxKept?.kept(key) ?? null, approved: key => { const p = prInboxKept?.lastPrs().find(x => prKeyOf(x.repo, x.number) === key); return p && p.yourReview?.state === "approved"; }, sent: (key, event) => prInboxKept?.reviewSent(key, event),
+      pictures: async (key, comments, again) => (await (boxPicturesMade ??= import("./server/box-picture").then(m => new m.BoxPictures(repoApi))).catch(() => { boxPicturesMade = null; return null; }))?.on(key, comments, again) ?? [...comments],
       // Invariant 410: a GitLab review goes through the same GitLab module as every other GitLab write (one pace per
       // host), loaded on the first GitLab review only (invariant 335).
       gitlab: () => gitlabReviewMade ??= Promise.all([import("./server/gitlab-review"), github.gitlabWriter()]).then(([m, lab]) => new m.GitlabReview(lab)) });
@@ -3114,6 +3115,7 @@ export default function contribute(host: PluginServerContext) {
     if ((held === null || /"state":"(held|sending)"/.test(held)) && !stopped) { await prInbox(); await (await prReviews()).held.start(); }
   }).catch(() => undefined);
   let gitlabReviewMade: Promise<import("./server/gitlab-review").GitlabReview> | null = null;
+  let boxPicturesMade: Promise<import("./server/box-picture").BoxPictures> | null = null;
   let prInboxKept: import("./server/pr-inbox").PrInbox | null = null;
   let issueTriageMade: Promise<import("./server/issue-triage").IssueTriage> | null = null;
   handle(rpc.prInboxRpc, async ({ fresh, wait, settle }) => { await requireReady(); return (await prInbox()).read({ fresh, wait, settle }); });

@@ -54,6 +54,8 @@ export type PrReviewsDeps = {
   reviewComments?: (repo: string) => ReviewCommentsMode;
   /** After a review is sent: the pane's kept read and the list read again. */
   sent?: (key: string, event: ReviewEvent) => void;
+  /** Puts the box of an image comment on a picture of its own, right before the review goes (server/box-picture.ts). Never fails; without it the box goes in words. */
+  pictures?: <C extends Pick<ReviewDraft["comments"][number], "image">>(key: string, comments: readonly C[], again: boolean) => Promise<C[]>;
   /** GitLab merge requests (invariant 410): the reader and writer, loaded on the first GitLab review. */
   gitlab?: () => Promise<GitlabReviewer>;
 };
@@ -597,6 +599,11 @@ export class PrReviews {
       const took: ReviewEvent = out.warning && event === "approve" ? "comment" : event;
       this.d.sent?.(a.key, took);
       return { review: await this.view(a.key), sent: { event: took, comments: out.published, url: out.url, ...(out.warning ? { warning: out.warning } : {}) } };
+    }
+    // Only for comments still to go. A review that may be there already gets no new picture: nothing is waited for between that read and the write.
+    if (this.d.pictures && draft.comments.some(c => c.image?.box)) {
+      const ready = draft.comments.filter(c => c.image?.box && !(c.sent && c.sent === pr.pending?.id)), drawn = await this.d.pictures(a.key, ready, !!again);
+      draft = { ...draft, comments: draft.comments.map(c => drawn[ready.indexOf(c)] ?? c) };
     }
     // Invariant 1122: with changed files, every comment is its own resolvable thread; without, those on the description are quotes in the body.
     const threads = outThreads(draft.comments, pr.body, pr.files), threaded = threads.length > 0;

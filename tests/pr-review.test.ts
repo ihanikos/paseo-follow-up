@@ -282,7 +282,7 @@ test("Follow-up reads its own review back: boxes on images, quotes, the rest as 
   ], IMG_BODY);
   assert.deepEqual(reviewSections(body), [
     { kind: "text", markdown: "Ship it." },
-    { kind: "box", image: 1, src: SHOT, alt: "Delivery log with retries", box: TOP_RIGHT, words: "**In the image above, top right, about a third of the width:** Next retry time too." },
+    { kind: "box", image: 1, src: SHOT, at: SHOT, alt: "Delivery log with retries", box: TOP_RIGHT, words: "Next retry time too." },
     { kind: "quote", quote: "Logs each try in the delivery log.", words: "Which log?" },
   ]);
   assert.deepEqual(reviewSections("LGTM"), [{ kind: "text", markdown: "LGTM" }], "someone else's review is plain Markdown");
