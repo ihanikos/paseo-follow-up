@@ -8,9 +8,9 @@ import { QueryClientProvider } from "@tanstack/react-query";
 import { A, holds, host, openReal } from "./support/session-screen";
 import { until as waitFor } from "./support/until";
 import { tempDir, trackPersistence } from "./support/store-temp-dir";
-import { BODY, HEAD, KEY, hub } from "./support/review-hub";
+import { BODY, HEAD, KEY, NEXT, hub } from "./support/review-hub";
 import { PrReviews } from "../server/pr-review";
-import { DEVELOPER } from "../shared/actor";
+import { DEVELOPER, agentActor } from "../shared/actor";
 import { RPC_TOOLS } from "../server/agent-parity";
 import { AgentActions } from "../server/agent-actions";
 import { reviewActSchema, SUMMARY_MAX, type ReviewAct } from "../shared/pr-review";
@@ -18,10 +18,11 @@ import { reviewActSchema, SUMMARY_MAX, type ReviewAct } from "../shared/pr-revie
 const { ReviewBox, useReview } = await import("../client/pr-review"), { toastsNow } = await import("../client/toast-store"), { forgetKept } = await import("../client/kept"), { alsoTold } = await import("../client/review-words");
 const THEIRS = "The queue is never emptied.", MINE = "And the cap is too low.", BOTH = `${THEIRS}\n\n${MINE}`, NO = /written in this review since you looked/;
 
-async function worker(t: TestContext) {
-  const { g, api } = hub(), dir = await tempDir(t, "words-seen-"), r = trackPersistence(dir, new PrReviews({ dir, graphql: api.graphql, kept: () => ({ body: BODY, pending: null }) }));
+async function worker(t: TestContext, now = Date.now) {
+  const { g, api } = hub(), dir = await tempDir(t, "words-seen-"), r = trackPersistence(dir, new PrReviews({ dir, now, graphql: api.graphql, kept: () => ({ body: BODY, pending: null }) }));
   const act = (a: Omit<ReviewAct, "key">) => r.act({ key: KEY, ...a }, DEVELOPER), no = (a: Omit<ReviewAct, "key">) => act(a).then(() => "ok", e => (e as Error).message);
-  return { g, r, act, no, words: async () => (await r.view(KEY)).summary };
+  const again = async () => { (r as any).held.stop(); await r.flush(); const x = trackPersistence(dir, new PrReviews({ dir, now, graphql: api.graphql, kept: () => ({ body: BODY, pending: null }) })); return (a: Omit<ReviewAct, "key">) => x.act({ key: KEY, ...a }, DEVELOPER).then(() => "ok", e => (e as Error).message); };
+  return { g, r, act, no, again, words: async () => (await r.view(KEY)).summary };
 }
 test("words-nobody-saw-stay: a verdict or a save that hasn't seen the review's words changes nothing", async t => {
   const w = await worker(t); await w.act({ op: "summary", summary: THEIRS });
@@ -108,4 +109,79 @@ test("on the PR's own page: Submit doesn't go past them, and the box has all the
     await p.press(); const want = mine ? BOTH : THEIRS; await p.until("all the words", () => p.words() === want); assert.equal(w.g.sent.length, 0); assert.ok(toastsNow().some(x => NO.test(x.message)));
     await p.until("not busy", () => !p.button()?.props.disabled); await p.press(); await p.until("sent", () => w.g.sent.length); assert.equal(w.g.sent[0]!.body, want); await p.close();
   }
+});
+/** A worker whose first Submit gets no answer though it arrives, and a clock that is past the time GitHub needs for it. */
+async function unanswered(t: TestContext, summary = MINE) {
+  const clock = { at: Date.now() }, w = await worker(t, () => clock.at); w.g.on = op => op === "addPullRequestReview" ? "lost" : undefined;
+  await assert.rejects(w.act({ op: "submit", event: "comment", head: HEAD, summary, seen: ["", summary] }), /socket hang up/); w.g.on = () => undefined; clock.at += 60_000; assert.equal(w.g.sent.length, 1); return w;
+}
+test("a Submit that got no answer is pressed again, and another window saved other words meanwhile: those stay in the review", async t => {
+  const w = await unanswered(t); await w.act({ op: "summary", summary: THEIRS, seen: [""] });
+  const out = await w.act({ op: "submit", event: "comment", head: HEAD, summary: MINE, seen: ["", MINE] }); assert.equal(out.sent?.event, "comment", "it had arrived"); assert.equal(w.g.sent.length, 1); assert.equal(await w.words(), THEIRS);
+  // More typed here as well: both are kept. Words this window had seen are what it typed over.
+  const b = await unanswered(t); await b.act({ op: "summary", summary: THEIRS, seen: [""] }); assert.match(await b.no({ op: "submit", event: "comment", head: HEAD, summary: "Per key.", seen: ["", MINE] }), /arrived on the first try/); assert.equal(await b.words(), `${THEIRS}\n\nPer key.`);
+  const c = await unanswered(t); await c.act({ op: "summary", summary: THEIRS, seen: [""] }); await c.no({ op: "submit", event: "comment", head: HEAD, summary: "Per key.", seen: ["", MINE, THEIRS] }); assert.equal(await c.words(), "Per key."); assert.equal(c.g.sent.length, 1);
+});
+test("a Submit that got no answer, then the same verdict in the session: it has gone, and nothing is sent again", async t => {
+  const w = await unanswered(t), out = await w.act({ op: "hold", hold: "h1", event: "comment", head: HEAD, summary: MINE, seen: ["", MINE] });
+  assert.deepEqual([out.review.held?.id, out.review.held?.state, out.review.held?.event], ["h1", "sent", "comment"]); assert.equal(out.review.summary, ""); assert.equal(w.g.sent.length, 1);
+});
+test("words that were sent on this commit already are asked about once before they go again, whoever still has them in a box", async t => {
+  const again = /sent already. Press again to send them once more/;
+  // The page was closed before the answer came, so its box still has them.
+  const w = await worker(t); await w.act({ op: "submit", event: "comment", head: HEAD, summary: MINE }); for (const op of ["submit", "hold"] as const) {
+    const a = { op, event: "comment" as const, head: HEAD, summary: `${MINE} `, seen: ["", MINE] }; if (op === "submit") { assert.match(await w.no(a), again); assert.equal(w.g.sent.length, 1); assert.equal(await w.no(a), "ok", "pressed again they go"); assert.equal(w.g.sent.length, 2); } else assert.match(await w.no(a), again);
+  }
+  assert.equal(await w.no({ op: "submit", event: "comment", head: HEAD, summary: "Per key." }), "ok"); assert.equal(await w.no({ op: "submit", event: "approve", head: HEAD, summary: "" }), "ok", "an approval without words has none to ask about");
+  // Another verdict after one that arrived without its answer: it is said, and the words are asked about too.
+  const b = await unanswered(t), approve = { op: "submit" as const, event: "approve" as const, head: HEAD, summary: MINE, seen: ["", MINE] }; assert.match(await b.no(approve), /arrived on the first try/); assert.match(await b.no(approve), again); assert.equal(b.g.sent.length, 1);
+  b.g.head = NEXT; assert.equal(await b.no({ ...approve, head: NEXT }), "ok", "on a new commit the same words are new");
+});
+test("the same words with another verdict are another review: they go, and each verdict is asked about for itself", async t => {
+  const again = /sent already. Press again to send them once more/, a = (event: ReviewAct["event"], summary = MINE) => ({ op: "submit" as const, event, head: HEAD, summary, seen: ["", MINE] });
+  const w = await worker(t); await w.act(a("comment")); assert.equal(await w.no(a("approve")), "ok"); assert.equal(await w.no(a("request_changes", "Per key.")), "ok"); assert.equal(w.g.sent.length, 3);
+  for (const event of ["comment", "approve"] as const) assert.match(await w.no(a(event)), again); assert.equal(w.g.sent.length, 3); assert.equal(await w.no(a("approve")), "ok"); assert.equal(await w.no(a("comment")), "ok");
+});
+test("a verdict that waits is replaced by another one with its words: the first one's window still has them, so they are asked about", async t => {
+  const again = /sent already. Press again to send them once more/, a = (op: "hold" | "submit", event: ReviewAct["event"], hold?: string) => ({ op, event, head: HEAD, summary: MINE, seen: ["", MINE], ...(hold ? { hold } : {}) });
+  const w = await worker(t); await w.act(a("hold", "comment", "h1")); assert.equal(await w.no(a("submit", "approve")), "ok"); assert.equal(w.g.sent.length, 1);
+  assert.match(await w.no(a("hold", "comment", "h2")), again); assert.equal(await w.no(a("hold", "comment", "h3")), "ok", "pressed again it waits to go");
+  // The worker was started again while it waited.
+  const k = await worker(t); await k.act(a("hold", "comment", "h1")); const next = await k.again(); assert.equal(await next(a("submit", "approve")), "ok"); assert.match(await next(a("hold", "comment", "h2")), again);
+  const b = await worker(t); await b.act(a("hold", "comment", "h1")); await b.act({ op: "undo", hold: "h1" }); await b.act(a("submit", "approve")); assert.match(await b.no(a("submit", "comment")), again); 
+  // Whatever is pressed next: the box that kept them offers all three.
+  const c = await worker(t); await c.act(a("hold", "request_changes", "h1")); await c.act(a("submit", "approve")); assert.match(await c.no(a("hold", "comment", "h2")), again); assert.equal(c.g.sent.length, 1); assert.equal(await c.no(a("hold", "comment", "h3")), "ok");
+});
+test("words went from another computer while more was typed after them here: whatever the verdict, the first part is asked about", async t => {
+  const w = await worker(t), a = (event: ReviewAct["event"], summary: string) => ({ op: "submit" as const, event, head: HEAD, summary, seen: ["", MINE] }); await w.act({ op: "summary", summary: MINE }); await w.act(a("approve", MINE));
+  for (const event of ["comment", "request_changes"] as const) assert.match(await w.no(a(event, `${MINE} Per key.`)), /Part of this was sent already/); assert.equal(w.g.sent.length, 1);
+  assert.equal(await w.no(a("comment", "Per key.")), "ok"); assert.match(await w.no(a("approve", `${MINE} Per key.`)), /Part of this/, "a review since then changes nothing");
+});
+test("an agent that sends words which went already is asked the same, and gets through the same way; its answer is never the developer's", async t => {
+  const again = /sent already. Press again to send them once more/, agent = agentActor("a-2", "Agent"), a = { key: KEY, op: "submit" as const, event: "comment" as const, head: HEAD, summary: MINE };
+  const w = await worker(t); await w.act({ op: "submit", event: "comment", head: HEAD, summary: MINE });
+  const tool = RPC_TOOLS.find(x => x.name === "pr_review")! as any, rpc = { validate: async (_n: string, i: unknown) => i, call: async (n: string, i: any, actor: never) => n === "follow.pr-review-plan" ? w.r.plan(i, actor) : w.r.act(i, actor) };
+  const f = new AgentActions({ rpc, agentTitle: async () => "Agent" } as never) as any; f.note = async () => undefined; f.onTheirWord = (_c: string, _t: string, _i: unknown, run: (now?: unknown) => unknown) => run(_i);
+  const dry = async () => { let run!: () => Promise<unknown>; f.plan = (_c: string, _t: string, go: () => Promise<unknown>) => { run = go; return "p1"; }; await f.runRpc("a-2", tool, tool.input.parse(a)); return run; };
+  await assert.rejects((await dry())(), again); assert.equal(w.g.sent.length, 1);
+  assert.match(await w.no({ op: "submit", event: "comment", head: HEAD, summary: MINE }), again, "the developer wasn't asked yet"); await assert.rejects(w.r.act(a, agent), again);
+  await (await dry())(); assert.equal(w.g.sent.length, 2, "confirmed again it goes");
+});
+test("refused, the words stay in the box: in the session and on the PR's own page the second press sends them", async t => {
+  const again = /sent already. Press again to send them once more/; forgetKept();
+  const w = await worker(t); await w.act({ op: "submit", event: "approve", head: HEAD, summary: MINE }); await w.act({ op: "submit", event: "comment", head: HEAD, summary: MINE });
+  const p = await prPage(t, w); await p.type(MINE); await p.press(); await p.until("said", () => toastsNow().some(x => again.test(x.message))); await p.until("not busy", () => !p.button()?.props.disabled); assert.equal(p.words(), MINE); assert.equal(w.g.sent.length, 2);
+  await p.press(); await p.until("sent", () => w.g.sent.length === 3); assert.equal(w.g.sent[2]!.body, MINE); await p.close();
+  let asked = false; const { m, s } = await openReal(t, { onAct: (m, a) => { if (a.op === "hold" && !asked) { asked = true; throw new Error("These very words were sent already. Press again to send them once more."); } return m.act(a); } });
+  await s.pass(2000); await s.press("Comment"); await s.type(MINE); await s.press("Comment"); await s.pass(3000); assert.equal(m.has[A], undefined);
+  await s.press("Back"); assert.match(s.texts(), again, "it is said why"); await s.press("Comment"); assert.equal(s.field(), MINE); await s.press("Comment"); await s.pass(1000); assert.equal(holds(s.writes).length, 2); assert.equal(holds(s.writes)[1]!.summary, MINE); assert.ok(m.has[A], "and it waits to go");
+});
+test("words that went while more was typed after them are asked about too: only the new ones go once the first part is taken out", async t => {
+  const start = /Part of this was sent already/, more = { op: "submit" as const, event: "comment" as const, head: HEAD, seen: [MINE] };
+  const w = await worker(t); await w.act({ op: "submit", event: "comment", head: HEAD, summary: MINE });
+  assert.match(await w.no({ ...more, summary: `${MINE} Per key.` }), start); assert.equal(w.g.sent.length, 1); assert.equal(await w.no({ ...more, summary: "Per key." }), "ok"); assert.equal(w.g.sent[1]!.body, "Per key.");
+  const b = await worker(t); await b.act({ op: "submit", event: "comment", head: HEAD, summary: "Fix this" }); assert.equal(await b.no({ ...more, summary: "Fix these" }), "ok"); assert.equal(await b.no({ ...more, summary: "Fix thesert" }), "ok", "only whole words that went count");
+  assert.match(await b.no({ ...more, summary: "Fix thesert\nand that" }), start); assert.equal(await b.no({ ...more, summary: "Fix thesert\nand that" }), "ok", "pressed again it goes as it is");
+  // Put under another window's words and sent there: here they are still in the box.
+  const c = await worker(t); await c.act({ op: "submit", event: "comment", head: HEAD, summary: BOTH }); assert.match(await c.no({ ...more, summary: MINE }), /These very words were sent already/); assert.match(await c.no({ ...more, summary: `Hm. ${BOTH}` }), start); assert.equal(c.g.sent.length, 1);
 });

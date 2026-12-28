@@ -31,7 +31,7 @@ const isSystemError = (item: Item) => !isStoppedNote(item) && (item.type === "er
 /** The provider's own reply that only says it is full or couldn't compact. Claude Code can repeat one from an earlier try. */
 const onlySaysSo = (item: Item) => item.type === "assistant_message" && typeof item.text === "string" && item.text.length < 300 && !/^\s*\[System Error\]/.test(item.text) && (conversationFull(item.text) || COMPACT_SAID.test(item.text));
 /** What a failed turn leaves behind. */
-const isErrorRow = (item: Item) => isSystemError(item) || onlySaysSo(item);
+export const isErrorRow = (item: Item) => isSystemError(item) || onlySaysSo(item);
 /** a-stopped-prompt-is-not-a-failed-turn: this row is about an earlier message, and the turn it stands in goes on. */
 const isStoppedNote = (item: Item) => (item.type === "error" || item.type === "assistant_message" && typeof item.text === "string" && /^\s*\[System Error\]/.test(item.text)) && refusesNothing(String(item.text ?? ""));
 /** A turn that did nothing but fail to compact, though it may end as completed: the agent finished nothing. */
