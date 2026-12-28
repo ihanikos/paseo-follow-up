@@ -1246,9 +1246,16 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
   waits (invariant 1465.4). With two copies of the page open, the one used last
   saves and asks; when it closes the other goes on. When reading what waits
   on a PR fails, the box says so and it is read again, also on a press. A PR on another computer whose Follow-up is older (its `ReviewView` has no
-  `undoById`, invariant 1465.2) can be read but takes no verdict: one line says to update it, with a link to the PR's own page. The PR on screen never
-  changes by itself: new commits show a line, and until a press shows them no verdict can be given, also when they came
-  while a verdict waited or the PR was skipped (the commit looked at is remembered). Comments started on github.com would go
+  `undoById`, invariant 1465.2) can be read but takes no verdict: one line says to update it, with a button that opens the PR's own page. The PR on screen never
+  changes by itself: after a push one button, **Show the new commits**, stands in the place of the three verdicts, with how many of
+  its files changed when that is known, and until it is pressed no verdict can be given, also when they came
+  while a verdict waited or the PR was skipped (the commit looked at is remembered). Unless the PR's own changes are the same
+  (`the-same-changes-need-no-second-look`; `follow.pr-changed-since`, `server/same-changes.ts`), as when a PR below it in a stack changed: then the
+  verdicts stay and the review goes to the new commit, with nothing to press. The worker compares GitHub's own list of the PR's files on both commits, remembered as the page read them
+  (300 files and 1,000,000 characters at most, 8,000,000 for all it remembers, the oldest dropped first), the way `git patch-id` does: every file, its status and name, each hunk's lines and heading, never the line numbers. Where those moved, the file is read on both
+  commits and the change has to be where the base's own changes put it, so one that went from a function to another that reads alike is a change. Anything it can't
+  tell counts as changed: a file with no patch, one cut short, a page not read, a restart since. (GitHub's list doesn't name a file's mode, so a change of only that isn't seen, here or in the diff.) The page itself stays as it was, and shows
+  the new commit once the box opens with comments on lines, which it moves along. Whenever a verdict is off, why stands where the buttons were (its key says it in a toast). Comments started on github.com would go
   along, and until the worker read the PR it isn't known whether there are any (`unread`): Approve opens the box, which says so. A PR that left the list says why only as far as it is known (`leftWhy`), one that others approved by name ("Approved by Rin", `reviewWords`), and takes a
   verdict as long as it is open (`locked`). The facts beside the code are of now (`Newest`) unless they are of commits not looked at yet; the code and description stay as they are. A verdict with words or comments waiting
   shows them in the box first. The PR drawn ahead isn't marked read and loads no image until it is on screen

@@ -1,7 +1,9 @@
 // Twelve invented pull requests that need kai-dev's review (`--only review-session`): four in a stack, one reviewed
 // before. Every name, path, line and number is made up.
 import { patchOf } from "./files-all-fixture.mjs";
-const d = s => s.replace(/^\n/, "").replace(/\n$/, "");
+/** A diff written by hand. Its headers count their lines as GitHub's do: a patch that doesn't add up is one cut short. */
+const d = s => s.replace(/^\n/, "").replace(/\n$/, "").split(/\n(?=@@ )/).map(h => { const [head, ...lines] = h.split("\n"), n = not => lines.filter(l => l[0] !== not).length;
+  return [head.replace(/^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)?/, (_, a, b) => `@@ -${a},${n("+")} +${b},${n("-")}`), ...lines].join("\n"); }).join("\n");
 const add = lines => `@@ -0,0 +1,${lines.length} @@\n${lines.map(l => `+${l}`).join("\n")}`;
 const F = {
   6110: [["src/webhooks/deliver.ts", "MODIFIED", d(`
@@ -143,7 +145,9 @@ export const FILES = Object.fromEntries(Object.entries(F).map(([n, fs]) => [n, f
 const size = n => ({ add: FILES[n].reduce((t, f) => t + f.add, 0), del: FILES[n].reduce((t, f) => t + f.del, 0), files: FILES[n].length });
 /** PRs that got a push while a render ran: GitHub's answers carry their new head. */
 export const PUSHED = new Set();
-export const pushed = text => [...PUSHED].reduce((t, n) => t.replaceAll(`7d1e${n}a`, `8f2e${n}b`), text);
+/** What that push did to #6131: "same" (only its base moved), "changed" (its code too), "unsaid" (GitHub's list doesn't say which commit it is of). */
+export const PUSH = { did: "same" };
+export const pushed = text => [...PUSHED].reduce((t, n) => t.replaceAll(`7d1e${n}a`, `8f2e${n}${({ same: "b", changed: "c", unsaid: "d" })[PUSH.did]}`), PUSH.did === "changed" ? text.replaceAll("const LIMIT = 10;", "const LIMIT = 5;") : PUSH.did === "unsaid" ? text.replaceAll("?ref=7d1e6131a", "") : text);
 /** PRs a teammate approved while a render ran, with a check that runs again. */
 export const MET = new Set();
 export function queueEdit(open, { node, check, people: { kai } }) {
