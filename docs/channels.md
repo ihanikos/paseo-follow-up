@@ -334,6 +334,11 @@ itself, without AI (`a-line-message-is-kept-until-answered`, `server/line-owed.t
   finished the turn that had it, or was stopped after it sent something in that conversation (on Slack: in that thread).
   A turn that failed after a first "on it" didn't finish: the message stays, and the plain line says so.
   An agent's answer on its way to the Assistant for a line is kept the same way.
+- **A turn that couldn't be read.** A finished turn may have only compacted, which answers nothing, and its read can fail.
+  If the Assistant wrote in that conversation meanwhile, the message is answered and never goes again. Otherwise the turn
+  is read again every 30 seconds until two minutes after its end (`readTurn`, `server/turn-timeline.ts`), also after a
+  restart. Work in it answers the message. Still unreadable: the message goes again, at once the first time and then after
+  15, 30 and 60 minutes, with the line that asks to write nothing if it was answered. Nothing is said on the line.
 - **Sent again.** A turn that failed or was stopped before that leaves the message owed. The same words go again, still
   as the developer's, with one `[thread] ` line under the header that says so and asks not to repeat what was done or written, and to write nothing if it had answered in full. When:
   a minute after the usage limit resets, else after 5, 15, 30 and then every 60 minutes, and at once when the Assistant
