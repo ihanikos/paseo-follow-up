@@ -287,7 +287,9 @@ Your-questions request (`via: "assistant"`), and its message follows one contrac
 - **Why there is none, too.** An ask that failed, or was answered in a chat that couldn't be read, comes back the same
   way. A withdrawn one says nothing.
 - **Never silence.** Ten minutes after the agent got the question without an answer, the Assistant hears so once
-  (`answer-slow:<id>`) and tells the developer where it stands; the answer still follows.
+  (`answer-slow:<id>`) and tells the developer where it stands; the answer still follows. When the agent's turn was
+  stopped or failed and nothing runs there, the notice says so. An agent stopped after it is told of once more, ten
+  minutes after it stopped (`answer-stopped:<id>`).
 - **Never the developer's words.** The notice opens `Follow-up notice: `, which no reader takes for the developer
   (`shared/message-sender.ts`), the question and the agent's words are on `[thread] ` lines (invariant 1282), and it is
   never sent in one envelope with the developer's own message.
@@ -416,7 +418,8 @@ press as the app's. One that couldn't be recorded says so, and never "Already an
   `starts` was kept counts only while the option's line is the same.
 - **A card that comes back** (its start in chat failed or was refused, [ai-roles.md](ai-roles.md)) goes out again where
   its last message is, on Slack or Telegram, in that chat and thread (`lastOf`, `relayAgain` in `index.server.ts`),
-  whatever that line's `questions` setting says. One that never went to a line stays in Paseo.
+  whatever that line's `questions` setting says. One that never went to a line stays in Paseo. Its old message then says
+  it was sent again as it is now, also when it had already said "Closed in Paseo." (`endStale`).
 - **On a card that was sent again only its buttons count** in a Slack thread, and a bare letter on Telegram doesn't: the
   letter may be for the older message.
 

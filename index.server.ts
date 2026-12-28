@@ -56,7 +56,7 @@ import type { PluginServerContext, PluginHandlerContext, PluginHookContext, Plug
 import type { PluginRpcContract, PluginSubscriptionContract } from "@getpaseo/plugin";
 import { FEED_PACE_MS, HomeFeed, ValueFeed, WorkspacesFeed } from "./server/feeds";
 import { subscription, type Cleanup } from "./server/subscription";
-import { ContextRequests, contextRecipient, noteRecipient, questionRecipient } from "./server/context-requests";
+import { ASKED_ARCHIVED, ContextRequests, contextRecipient, noteRecipient, questionRecipient } from "./server/context-requests";
 import { agentQuestionPrompt, noteQuestionNext, questionHistory, questionsByWorkspace, questionTask } from "./shared/your-questions";
 import { agentContextPrompt, contextFor, deckCards, needsSource, sentOnCard, type ContextVia } from "./shared/catch-up";
 import { buildHome, followUpLog, lastWorkdayEnd, raisedLeads, type Workstream } from "./shared/home";
@@ -129,6 +129,8 @@ import { Graphite } from "./server/graphite";
 import { BrowserBridge } from "./server/browser-bridge";
 import { PrActions } from "./server/pr-actions";
 import { StartWorkspace, developerTurns } from "./server/start-workspace";
+import { AgentRecords } from "./server/agent-records";
+import { chatTail } from "./server/chat-tail";
 import { AgentActions, AGENT_TOOLS, controlAndSend, type AgentActionDeps, type AgentTool } from "./server/agent-actions";
 import { SendToPaseoSetup, installSource, serverIdFrom, CACHE_MS as SEND_CACHE_MS } from "./server/send-to-paseo";
 import { WorksWell, CACHE_MS as WORKS_CACHE_MS } from "./server/works-well";
@@ -192,7 +194,7 @@ import { compactionOnly, fileSources } from "./server/inbox-classifier";
 import { daemonReopenGap, onBeforeSend, onDaemonConnect, onDaemonReconnect, openConnection, REOPEN_GAP_MS, sharedConnect, type OpeningAgent } from "./server/daemon";
 import { MissedOpens } from "./server/missed-opens";
 import { MessageQueue, undeliveredEntry } from "./server/message-queue";
-import { leftAt, queueView } from "./shared/queue";
+import { GONE_REASON, leftAt, queueView } from "./shared/queue";
 import { copyFile, readFile, rename, stat } from "node:fs/promises";
 import { HistoryCache } from "./server/history-cache";
 import { Governor } from "./server/governor";
@@ -212,7 +214,7 @@ import { gitlabHosts, glabSetupStatus } from "./server/gitlab-hosts";
 import { batchArchive, pruneUnsent } from "./server/batch-archive";
 import { statusCheck } from "./server/status-check";
 import { NO_USAGE, type Usage } from "./shared/usage";
-import { isLoaded, activeWindowMs, DEFAULT_ACTIVE_WINDOW_DAYS, markInUse, ownTurn, OWN_USE_CALLS, sentTurn, USE_MARK_MS } from "./server/agent-load";
+import { conversationGone, isLoaded, activeWindowMs, DEFAULT_ACTIVE_WINDOW_DAYS, markInUse, ownTurn, OWN_USE_CALLS, sentTurn, USE_MARK_MS } from "./server/agent-load";
 import { DEFAULT_MAX_AUTO_SENDS } from "./shared/send-decision";
 import { ACTIVE_SCOPE_MIGRATION, PRUNE_MIGRATION, turnAutoSendOn, autoSendsByDefault, FOLLOW_EVERY_MIGRATION, followsByDefault, followsEvery, migrateFollowEvery, optedOut } from "./shared/settings";
 import { Overseer, OVERSEER_TOOLS, type OverseerPaseo, type OverseerTool, providerModel } from "./server/overseer";
@@ -485,7 +487,7 @@ export default function contribute(host: PluginServerContext) {
   const taskLinks = new TaskLinker({
     enabled: () => gate("task-links:link"),
     state: () => store.snapshot(),
-    tail: (id, limit) => inboxDirectory.tail(id, limit),
+    tail: (id, limit) => inboxDirectory.tailToStart(id, limit),
     workspaceOf: id => gateway.directory.cached(id)?.workspaceId ?? null,
     link: (ref, agent) => store.mutateWorkspace(ref.workspaceId, w => linkTask(w, ref.taskId, agent, new Date().toISOString())),
     tag: async (id, ref) => { await linkApi?.agents.ref(id).setMetadata({ [TASK_LINK_KEY]: { workspaceId: ref.workspaceId, taskId: ref.taskId } }); },
@@ -576,6 +578,7 @@ export default function contribute(host: PluginServerContext) {
   /** The Assistant's card that came back (server/held-plans.ts): to the chat its last message is in. */
   let relayAgain: ((agentId: string, workspaceId: string, questions: readonly Question[]) => Promise<void>) | null = null;
   // The Assistant's side reads first: what a line still owed from before an update is in the file the line's own side settles.
+  contextRequests.look = (agentId, o) => inboxDirectory.lookBack!(agentId, o);
   contextRequests.onChange = () => { feeds.home(); void answersChanged().catch(error => console.warn(`[follow-up] an answer for the Assistant waits: ${String((error as Error)?.message ?? error).slice(0, 200)}`)).then(() => relayChanged?.()).catch(error => telegramLog(`telegram: an answer couldn't go back: ${String((error as Error)?.message ?? error).slice(0, 200)}`)); };
   // an-ack-never-waits-on-the-disk (server/write-behind.ts): these files save behind the reply; one still failing after
   // SURFACE_AFTER attempts shows as the worker's error line until it lands.
@@ -694,7 +697,9 @@ export default function contribute(host: PluginServerContext) {
       }
     },
   });
-  const transcriptTitles = new TranscriptTitleLookup({ store: new TranscriptTitleStore(directory), paths: (workspaces, priority) => trackedTitleTranscripts(paseoHome, workspaces, undefined, priority) });
+  // Where each agent's chat is, asked of Paseo (server/agent-records.ts); one list serves every pass over many agents.
+  const agentRecords = new AgentRecords({ connect: withDaemon, directory: gateway.directory });
+  const transcriptTitles = new TranscriptTitleLookup({ store: new TranscriptTitleStore(directory), paths: async (workspaces, priority) => trackedTitleTranscripts(await agentRecords.all(), workspaces, undefined, priority) });
   // Extraction rides discovery's own timeline batch (loaded agents only): no extra reads (shared/linked-extract.ts).
   gateway.linkRefs = batch => void linked.note(batch).catch(() => undefined);
   const listCache = new ListCache();
@@ -885,7 +890,14 @@ export default function contribute(host: PluginServerContext) {
   const answersChanged = async () => {
     const requests = await contextRequests.list();
     if (stopped || !requests.some(r => r.via === "assistant")) return;
-    await (await (answersMade ??= import("./server/answers-back").then(({ AnswersBack }) => answersKept = new AnswersBack({ directory, tell: (text, key, id) => tellAssistant(text, key, () => telegramAskedIn(id)), name: workspaceName, log: line => console.warn(`[follow-up] ${line}`) })))).changed(requests);
+    await (await (answersMade ??= import("./server/answers-back").then(({ AnswersBack }) => answersKept = new AnswersBack({ directory, tell: (text, key, id) => tellAssistant(text, key, () => telegramAskedIn(id)), name: workspaceName, working: id => turnsSeen.open(id) || gateway.directory.cached(id)?.status === "running", log: line => console.warn(`[follow-up] ${line}`) })))).changed(requests);
+  };
+  /** Paseo's agent list was read: a question whose agent is gone from it closes (server/context-requests.ts closeGone). */
+  const closeGoneAsks = async () => {
+    await ready; const rows = gateway.directory.snapshot();
+    if (stopped || loadError || !rows || !(await contextRequests.owing()).size) return;
+    await answersChanged().catch(() => undefined); // what is open is known before it closes
+    await contextRequests.closeGone(rows.agents, id => withDaemon(client => gateway.directory.live(client, id)));
   };
   let ranker: Ranker | null = null;
   let linearQueue: LinearQueue | null = null;
@@ -1470,7 +1482,7 @@ export default function contribute(host: PluginServerContext) {
       await contextRequests.reconcile(r => {
         const item = queue.get(`message:${r.askedOf}:${r.id}`);
         return { sent: item?.state === "sent" ? leftAt(item) : null, failed: item?.state === "cancelled" || item?.state === "failed" && item.gone ? item.reason ?? "The ask couldn't reach the agent." : null,
-          idle: rows ? status.get(r.askedOf!) !== "running" : false };
+          idle: rows ? status.get(r.askedOf!) !== "running" && !turnsSeen.open(r.askedOf!) : false };
       });
     })().catch(error => console.warn(`[follow-up] couldn't re-check open context asks: ${error instanceof Error ? error.message : String(error)}`));
   })().catch(() => { loadError = "Follow-up could not start. Check its saved state and worker lock."; });
@@ -1765,10 +1777,10 @@ export default function contribute(host: PluginServerContext) {
     return followSettings();
   });
   // The agents tree's lines (sources 1-5): the store and the transcript tail on disk, stat-cached (server/agent-tree-lines.ts).
-  const treeLines = lineReader({ paseoHome, loadedTail: id => inboxDirectory.tail(id, 20), workspaces: async () => (await store.snapshot()).workspaces.filter(w => w.enable_tracking && !w.archived) });
-  // The peek of an agent that isn't loaded (shared/turn.ts): its transcript on disk, never the daemon (invariant 1).
+  const treeLines = lineReader({ record: agentRecords.known, loadedTail: id => inboxDirectory.tail(id, 20), workspaces: async () => (await store.snapshot()).workspaces.filter(w => w.enable_tracking && !w.archived) });
+  // The peek of an agent that isn't loaded (shared/turn.ts): its transcript on disk, never its timeline (invariant 1).
   handle(rpc.fullConversationRpc, async ({ agentId }) => { await requireReady(); return { card: await inbox.showsCard(agentId), compactIds: fullConversations.compactIds(agentId) }; });
-  handle(rpc.agentTurnRpc, async ({ agentId, turns }) => { const read = await transcriptTurn(paseoHome, agentId, undefined, turns); return { turn: read?.turn ?? null, at: read?.at ?? null }; });
+  handle(rpc.agentTurnRpc, async ({ agentId, turns }) => { const read = await transcriptTurn(await agentRecords.one(agentId), undefined, turns); return { turn: read?.turn ?? null, at: read?.at ?? null }; });
   // The reply box's `/` list (server/agent-commands.ts): asked of Paseo only while the agent is loaded, since its
   // list_commands loads an unloaded agent to answer (invariant 1); otherwise the last list it gave.
   const agentCommands = new AgentCommands({
@@ -3236,7 +3248,7 @@ export default function contribute(host: PluginServerContext) {
     },
     withdraw: id => contextRequests.withdraw(id, "follow-up"),
     asker: async (channel, prompt) => await (await lineOwed()).askedBy(channel, prompt) ?? ((await telegram.chats()).length > 1 ? null : undefined),
-    sources: senderSources, priorities: priorityStore, workspaces: paseoWorkspaces, enabled: overseerOn, linearTeams: async () => knownTeams(await linkedStore.read()), catalog: () => providerCatalog.read(), paseoHome, tight: async () => !governor.allowsBackground(),
+    sources: senderSources, priorities: priorityStore, workspaces: paseoWorkspaces, enabled: overseerOn, linearTeams: async () => knownTeams(await linkedStore.read()), catalog: () => providerCatalog.read(), tight: async () => !governor.allowsBackground(),
     windowMs: async () => activeWindowMs(await store.snapshot()), agent: () => agentSettings.role("overseer"),
     // Compass's digest block (compass-without-the-overseer): built only with the digest, only when a note is live.
     filters: async () => filterOf((await filtersNow()).view)?.name ?? null,
@@ -4258,12 +4270,12 @@ export default function contribute(host: PluginServerContext) {
     const paseo = api;
     if (!paseo) return null;
     return {
-      prepare: ids => confirmTogether(ids, { directory: gateway.directory, hasTranscript: id => hasTranscript(paseoHome, id) }),
+      prepare: ids => confirmTogether(ids, { directory: gateway.directory, hasTranscript: async id => hasTranscript(await agentRecords.known(id).catch(() => null)) }),
       async history(agentId, limit) {
         return summaryHistory(agentId, { directory: gateway.directory, connect: withDaemon, timeline: async () => {
           const page = await paseo.agents.ref(agentId).timeline.refetch({ direction: "tail", limit, projection: "canonical" });
           return [...(page as unknown as { entries: { seqStart: number; item: unknown }[] }).entries].sort((a, b) => a.seqStart - b.seqStart).map(e => e.item);
-        }, disk: async () => { const disk = await readTranscript(paseoHome, agentId, limit); return disk ? { first: disk.first.map(i => i.text ?? ""), items: disk.tail } : null; } });
+        }, disk: async () => { const disk = await readTranscript(await agentRecords.known(agentId), limit); return disk ? { first: disk.first.map(i => i.text ?? ""), items: disk.tail } : null; } });
       },
       async subagents(agentId) {
         return [...(await agentsMeta(gateway.directory)).values()].filter(r => r.parent === agentId && r.title).map(r => r.title!);
@@ -4441,7 +4453,7 @@ export default function contribute(host: PluginServerContext) {
   const theirWord = new TheirWord({
     directory, sources: senderSources, store, mode: questionMode,
     applies: async caller => assistantCaller(await wordAgent(caller), currentAssistant),
-    read: async (agentId, limit) => (await api!.agents.ref(agentId).timeline.refetch({ direction: "tail", limit, projection: "canonical" })).entries,
+    read: (agentId, limit) => chatTail(options => api!.agents.ref(agentId).timeline.refetch(options as never), limit),
     turn: id => turnsSeen.open(id) ? { id: startedTurns.get(id) ?? null, at: turnStartedAt.get(id) ?? null } : null,
     known: async () => {
       const [state, rows, page] = await Promise.all([store.snapshot(), gateway.directory.read(), rpcBridge.call("follow.pr-inbox", {}).catch(() => null) as Promise<PrInboxView | null>]);
@@ -4729,7 +4741,7 @@ export default function contribute(host: PluginServerContext) {
       const w = (await gateway.directory.read().catch(() => null))?.workspaces.find(w => w.id === agent.workspaceId);
       return { title: w?.name || agent.title || null, projectId: w ? w.projectId ?? null : undefined, provider: String(agent.provider ?? "").split("/")[0]!, mode: agent.currentModeId ?? agent.runtimeInfo?.modeId ?? null };
     },
-    turns: agentId => developerTurns(async limit => (await api!.agents.ref(agentId).timeline.refetch({ direction: "tail", limit, projection: "canonical" })).entries, agentId, senderSources, Date.now()),
+    turns: agentId => developerTurns(limit => chatTail(options => api!.agents.ref(agentId).timeline.refetch(options as never), limit), agentId, senderSources, Date.now()),
     teams: async () => knownTeams(await linkedStore.read()),
     projects: () => dispatchProjects(),
     catalog: () => providerCatalog.read(),
@@ -4896,11 +4908,13 @@ export default function contribute(host: PluginServerContext) {
     candidates: async () => (await finishModel()).rows.filter(r => r.finished).map(r => ({ w: r.w, title: r.title })),
     workspace: async id => (await store.snapshot()).workspaces.find(w => w.id === id) ?? null,
     agents: async (id, fresh) => (await gateway.directory.read(fresh ? { fresh: "agents" } : undefined)).agents.map(r => r.agent).filter(a => a.workspaceId === id),
+    // Metadata only, never a load. Paseo also answers to the start of an id and to a title.
+    agent: id => withDaemon(async client => { const a = (await client.fetchAgent(id))?.agent; return a?.id === id ? a : null; }),
     cwds: id => gateway.workspaceCwds.get(id) ?? [],
     readGit: w => finishGit.read(w),
     restoreMcp: id => restoreMcpConfig(gateway.workspaceCwds.get(id) ?? []),
     refreshPrs: w => engine.readPrsNow(w),
-    locate: chatFile(paseoHome),
+    locate: chatFile(agentRecords.known),
     archive: async id => {
       if (!api?.workspaces || typeof api.workspaces.archive !== "function") throw new Error("This Paseo can't archive from a plugin; archive from Paseo's sidebar.");
       const out = await api.workspaces.archive(id) as ArchiveResult;
@@ -5169,7 +5183,7 @@ export default function contribute(host: PluginServerContext) {
     }),
   });
   for (const name of ["workspaces", "inbox", "home"] as const) { const push = feeds[name]; feeds[name] = () => { push(); workspaceStates.changed(); }; }
-  gateway.directory.onWorkspacesRead = (rows, startedAt) => { void workspaceStates.reconcile(rows, startedAt); };
+  gateway.directory.onWorkspacesRead = (rows, startedAt) => { void workspaceStates.reconcile(rows, startedAt); void closeGoneAsks(); };
   { const rows = gateway.directory.snapshot(); if (rows) void workspaceStates.reconcile(rows.workspaces, 0); }
   alerts.onHomeChanged = feeds.home;
   // Secret requests start once the store is ready: the guard's lease, the first sweep, the rows, then every 10 minutes.
@@ -5570,6 +5584,10 @@ export default function contribute(host: PluginServerContext) {
     server.on("agent.permission_resolved", async event => gateway.directory.permissionResolved(event.agent.id, event.requestId)),
     server.on("agent.archived", async event => gateway.directory.agentArchived(event.agent.id, event.archivedAt)),
     server.on("agent.closed", async event => gateway.directory.agentClosed(event.agent.id)),
+    // a-turn-answers-only-what-it-had: an agent that is gone can't answer. Paseo closes a deleted one and says no more,
+    // so while it owes an answer the list is read again.
+    server.on("agent.archived", async event => { await ready; if (!stopped && !loadError) await contextRequests.gone(event.agent.id, ASKED_ARCHIVED).catch(() => undefined); }),
+    server.on("agent.closed", async event => { await ready; if (!stopped && !loadError && (await contextRequests.owing()).has(event.agent.id)) gateway.directory.markDirty(); }),
     () => promptOffers.stop(),
     server.on("agent.closed", async event => promptOffers.forget(event.agent.id)),
     server.on("agent.archived", async event => { promptOffers.forget(event.agent.id, true); turnsSeen.forget(event.agent.id); endedTurnStart.delete(event.agent.id); }),
@@ -5676,16 +5694,19 @@ export default function contribute(host: PluginServerContext) {
           // Last, so everything above is as it was when the turn ended. The read is the one the handlers below share.
           compacted: event.outcome.kind === "completed" && await inboxDirectory.turnItems!(event.agent.id, event.turnId ?? null).then(compactionOnly, () => false) }))(owedKept);
       const turnRead = () => inboxDirectory.turnItems!(event.agent.id, event.turnId ?? null);
+      const thisEnd = { turnId: event.turnId ?? null, finished: event.outcome.kind === "completed", at: endedAt };
+      if (event.outcome.kind === "failed" && conversationGone(event.outcome.error)) await contextRequests.gone(event.agent.id, GONE_REASON).catch(() => undefined);
+      void answersKept?.turnEnded(event.agent.id, event.outcome.kind === "completed" ? "finished" : event.outcome.kind === "failed" ? "failed" : "stopped", endedAt).catch(() => undefined);
       const interruption = event.outcome.kind === "canceled" || event.outcome.kind === "failed" ? { turnId: event.turnId, at: new Date().toISOString(), kind: event.outcome.kind } : null;
       const assigned = (await store.snapshot()).workspaces.find(w => w.enable_tracking && w.batches.some(b => b.recipientAgentId === event.agent.id && b.tasks.every(t => t.kind === "inventory") && ["sending", "sent", "uncertain"].includes(b.state)));
       if (assigned) {
         const guarded = interruption && await sessionGuardOwnsInterruption(event.agent.id, interruption).catch(() => false);
         if (["canceled", "failed"].includes(event.outcome.kind) && !guarded) await store.mutateWorkspace(assigned.id, w => { const b = w.batches.find(b => b.recipientAgentId === event.agent.id && ["sending", "sent", "uncertain"].includes(b.state)); if (b) { b.state = "blocked"; b.result = b.acknowledgmentError ? `Recovery acknowledgment was refused: ${b.acknowledgmentError.error}` : "Recovery stopped or failed. Check its agent before retrying."; } });
-        void engine.nudge(assigned.id); await contextRequests.turnEnded(event.agent.id, turnRead, startedAt).catch(() => undefined); return;
+        void engine.nudge(assigned.id); await contextRequests.turnEnded(event.agent.id, turnRead, thisEnd).catch(() => undefined); return;
       }
       // a-repair-goes-to-the-prs-agent: what a task's agent opened, from this turn's one read (a helper is in no workspace of ours).
       await noteOpened(store, event.agent.id, turnRead).catch(() => undefined);
-      if (!agentTrackedWorkspace(await store.snapshot(), event.agent.id)) { await contextRequests.turnEnded(event.agent.id, turnRead, startedAt).catch(() => undefined); return; }
+      if (!agentTrackedWorkspace(await store.snapshot(), event.agent.id)) { await contextRequests.turnEnded(event.agent.id, turnRead, thisEnd).catch(() => undefined); return; }
       // Since Paseo 0.13 the lifecycle payload deliberately contains no history.
       // Read the ended turn through the plugin-owned API, outside the state lock: one read from the agent's cursor,
       // shared with the inbox's handler and with discovery, which the read is kept for (a-turn-s-timeline-is-read-once).
@@ -5711,8 +5732,8 @@ export default function contribute(host: PluginServerContext) {
       // A provider without the hook: the Stop hook's checks, from this same read (an-agent-on-any-provider-gets-follow-up).
       await turnEnd.turnEnded(event.agent, event.outcome, event.turnId ?? null, items).catch(() => undefined);
       // Your questions' turn-end capture, from this same read (any provider): an ask this turn answered without
-      // context_reply takes the agent's last message after it as its answer (null items: "answered in its chat").
-      await contextRequests.turnEnded(event.agent.id, items, startedAt).catch(() => undefined);
+      // context_reply takes the agent's last message after it as its answer; a turn that didn't have it, or can't be read, leaves it open.
+      await contextRequests.turnEnded(event.agent.id, items, thisEnd).catch(() => undefined);
     }),
     server.on("workspace.archived", async event => { await ready; if (!loadError && !stopped) void tidySecrets(event.workspace.id); if (!loadError && !stopped) await store.mutate(state => { const w = state.workspaces.find(w => w.id === event.workspace.id); if (w) w.archived = true; }); }),
   ];

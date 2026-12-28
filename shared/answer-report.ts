@@ -11,7 +11,8 @@ export type AnswerEvent =
   /** It answered in its own chat, and that couldn't be read. */
   | { kind: "unread" }
   | { kind: "failed"; why: string | null }
-  | { kind: "slow"; minutes: number };
+  /** `ended`: its turn was cut short and nothing runs there now, so no answer is coming by itself. */
+  | { kind: "slow"; minutes: number; ended?: "stopped" | "failed" };
 
 const oneLine = (text: string, max: number) => clipText(text.replace(/\s+/g, " ").trim(), max);
 
@@ -34,7 +35,9 @@ export function answerReport(r: { ask: string; name: string; agentId: string | n
     case "failed": return parts(
       `${THREAD_MARK}${agent} couldn't be asked${r.event.why ? `: ${oneLine(r.event.why, 300)}` : "."}`,
       `Answer from what you can see or ask another agent. If nobody can tell, say so to the developer ${there}, in one line.`);
-    case "slow": return parts(
+    case "slow": return r.event.ended ? parts(
+      `${THREAD_MARK}${agent} hasn't answered, ${r.event.minutes} minutes after it got the question, and isn't working on it now: ${r.event.ended === "failed" ? "its turn failed" : "its turn was stopped"}.`,
+      `Look with agent_digest at where it ended, then tell the developer ${there}, in one line, that no answer comes until it runs again. Ask it again with send_to_agent (question: true) only if they want that.`) : parts(
       `${THREAD_MARK}${agent} hasn't answered yet, ${r.event.minutes} minutes after it got the question.`,
       `Look with agent_digest at what it's doing, then tell the developer ${there}, in one line, where it stands. Don't ask it again: its answer comes to you when it's there.`);
   }

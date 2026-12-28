@@ -10,6 +10,7 @@ import { THREAD_MARK } from "../shared/agent-text.mjs";
 import { TEXT_MAX } from "../shared/ask-text";
 import { writeFileAtomic } from "./atomic-write";
 import { agentDid, type Sources } from "./inbox-classifier";
+import type { ChatTail, TailRow } from "./chat-tail";
 import { theirOwn, type PromptItem } from "./start-workspace";
 import { coveredBy, type Act, type Cover, type Known, type Said, type Target, type Verb } from "./their-word";
 
@@ -26,7 +27,7 @@ const PASS_GAP_MS = 5 * 60_000;
 const TAILS = [60, 400] as const;
 const CARDS_LINKS_MAX = 10;
 
-type Entry = { seqStart: number; item: unknown; timestamp?: string; turnId?: string };
+type Entry = TailRow;
 /** The turn an agent is in; null when this worker hasn't seen it start. */
 export type TurnNow = { id: string | null; at: number | null } | null;
 type Used = { message: string; verb: Verb; target: string; at: string };
@@ -35,13 +36,14 @@ type Used = { message: string; verb: Verb; target: string; at: string };
  * The developer's messages since the Assistant's last finished answer, oldest first: every one of this turn, and the ones
  * still unanswered when it began. Not knowing when the turn began, only the chat's newest prompt can count.
  */
-export async function theirMessages(read: (limit: number) => Promise<readonly Entry[]>, agentId: string, sources: Sources, turn: TurnNow, now: number, questionOf: (id: string) => string | null = () => null): Promise<Said[]> {
+export async function theirMessages(read: (limit: number) => Promise<ChatTail>, agentId: string, sources: Sources, turn: TurnNow, now: number, questionOf: (id: string) => string | null = () => null): Promise<Said[]> {
   let entries: Entry[] = [], from = 0;
   for (const limit of TAILS) {
-    entries = [...await read(limit)].sort((a, b) => a.seqStart - b.seqStart);
+    const tail = await read(limit);
+    entries = tail.entries;
     const earlier = (e: Entry) => turn!.id && e.turnId ? e.turnId !== turn!.id : turn!.at === null || !(Date.parse(e.timestamp ?? "") >= turn!.at);
     from = turn && (turn.id || turn.at !== null) ? entries.findLastIndex(e => agentDid(e.item) && earlier(e)) + 1 : entries.findLastIndex(e => isPrompt(e.item));
-    if (from > 0 || entries.length < limit) break;
+    if (from > 0 || tail.start) break;
   }
   // A prompt of this turn can stand before the last line of the answer before it. The id is this turn's only while the
   // chat's newest entry has it: a turn that began without one leaves the last turn's here.
@@ -97,7 +99,7 @@ export type WordDeps = {
   directory: string;
   /** Whether this caller is the Assistant that runs now; an earlier one is refused by throwing. */
   applies(caller: string): Promise<boolean>;
-  read(agentId: string, limit: number): Promise<readonly Entry[]>;
+  read(agentId: string, limit: number): Promise<ChatTail>;
   turn(agentId: string): TurnNow;
   sources: Sources;
   known(): Promise<Known>;

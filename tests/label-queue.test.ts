@@ -602,6 +602,14 @@ test("1235: a PR its queue can't land comes back to the developer, in red, with 
 test("1235: the next step is the summary's first plain line", () => {
   assert.equal(nextStepOf("## Next\n\n**Fix** the [failing test](https://x.example.com) and push.\n\nMore."), "Fix the failing test and push.");
   assert.equal(nextStepOf("| a | b |\n|---|---|\n- Rebase onto `main`"), "Rebase onto main");
+  // A line that is only links is the queue's way to its own page, not what to do.
+  const link = "[Follow #28 on Ferryline](https://ferryline.example.com/q/28)";
+  for (const only of [link, `**${link}**`, `- ${link} · [Docs](https://ferryline.example.com/docs).`, `[![Ferryline badge](https://x.example.com/a.svg)](https://ferryline.example.com)`, '<a href="https://ferryline.example.com/q/28">Follow it on Ferryline</a>', "https://ferryline.example.com/q/28", "<https://ferryline.example.com/q/28>"]) {
+    assert.equal(nextStepOf(`${only}\n\nRebase onto main, then add the label again.`), "Rebase onto main, then add the label again.", only);
+    assert.equal(nextStepOf(only), null, only);
+  }
+  assert.equal(nextStepOf("See [the failing test](https://x.example.com)"), "See the failing test", "words around a link stay a line");
+  assert.equal(nextStepOf("![".repeat(2000)), null, "a summary of open brackets is read to its end");
   assert.equal(nextStepOf(""), null); assert.equal(nextStepOf(null), null);
   assert.ok(nextStepOf("word ".repeat(200))!.length <= 300);
 });

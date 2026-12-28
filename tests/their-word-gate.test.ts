@@ -26,7 +26,7 @@ async function world(t: TestContext) {
   const entries = () => w.chat.map((l, i) => ({ seqStart: i, timestamp: new Date(NOW - 60_000 + i).toISOString(), turnId: l.turn ?? "t2",
     item: l.user !== undefined ? { type: "user_message", text: l.user, messageId: l.id ?? `m${i}` } : l.tool ? { type: "tool_call", name: "x" } : { type: "assistant_message", text: l.assistant } }));
   const deps = {
-    directory: dir, applies: async (c: string) => c === w.assistant, read: async (_: string, limit: number) => { if (w.unread) throw new Error("Timeout"); return entries().slice(-limit); },
+    directory: dir, applies: async (c: string) => c === w.assistant, read: async (_: string, limit: number) => { if (w.unread) throw new Error("Timeout"); const all = entries(); return { entries: all.slice(-limit), start: all.length <= limit }; },
     turn: () => w.turn, sources: { ledger: async () => ledger, defer: async () => false, session: async () => false, schedule: async () => false },
     known: async () => ({ workspaces: [], prs: ["acme/app#12", "acme/app#13", "acme/app#14"] }),
     holder: async (id: string) => store.ensureAssistant(id, () => assistantRecord(id, NOW)), store, mode: async () => "work-around" as const, over: async () => w.over, now: () => w.now,
@@ -203,7 +203,7 @@ test("the tools: the Assistant's merge waits for their word, another agent's run
 test("a long turn is read further back, up to where the last answer ended", async () => {
   const chat = [{ type: "assistant_message", text: "Done." }, { type: "user_message", text: "merge #12", messageId: "m1" }, ...Array.from({ length: 80 }, () => ({ type: "tool_call" }))];
   const entries = chat.map((item, i) => ({ seqStart: i, item, turnId: i ? "t2" : "t1", timestamp: new Date(NOW + i).toISOString() }));
-  const said = await theirMessages(async limit => entries.slice(-limit), ME, { ledger: async () => [], defer: async () => false, session: async () => false, schedule: async () => false }, { id: "t2", at: null }, NOW);
+  const said = await theirMessages(async limit => ({ entries: entries.slice(-limit), start: entries.length <= limit }), ME, { ledger: async () => [], defer: async () => false, session: async () => false, schedule: async () => false }, { id: "t2", at: null }, NOW);
   assert.deepEqual(said, [{ id: "m1", text: "merge #12", before: "Done." }]);
 });
 

@@ -206,8 +206,8 @@ export class TelegramDecisions<C extends number | string = number> {
     const messageId = await this.withAlbum(album.pictures, with_ => this.o.send(route, text, key, agentId, buttons, with_));
     if (messageId === null) return "refused";
     await this.keep(s, [{ token, chatId: route.chatId, bot: route.bot, messageId, ...(this.o.threadOf ? { thread: this.o.threadOf(route, messageId) } : {}), workspaceId, questionId: q.id, agentId, text, options, at: this.now(), settled: null, ...(again ? { again } : {}) }]);
-    // a-press-runs-its-plan: what its older messages showed is over, whether or not the line saw the card close.
-    if (again) await this.endStale(s, here.filter(x => x.settled === null && x.bot === route.bot), s.open.at(-1)!);
+    // a-press-runs-its-plan: what its older messages showed is over. One that saw the card close said "Closed in Paseo", which is no longer so.
+    if (again) await this.endStale(s, here.filter(x => (x.settled === null || x.closed && !x.stale) && x.bot === route.bot), s.open.at(-1)!);
     return "sent";
   }
   /** `now`: the message that has the card as it is. Only one place gets it; a message elsewhere points at Paseo. */
@@ -435,7 +435,8 @@ export class TelegramDecisions<C extends number | string = number> {
         const choice = q?.answer?.choice ?? null;
         const option = x.options.find(o => o.letter === choice) ?? null;
         const how = q?.answer ? { by: x.put && q.answer.by === "agent" ? "agent" as const : "paseo" as const, letter: option?.letter ?? null, label: option?.label ?? null, words: q.answer.words ?? null } : "closed" as const;
-        if (x.put) { x.outcome = this.outcome(how); if (how === "closed") x.closed = true; redraw.set(x.put, x); }
+        if (how === "closed") x.closed = true;
+        if (x.put) { x.outcome = this.outcome(how); redraw.set(x.put, x); }
         else try { await this.o.edit(x.chatId, x.messageId, this.text.decided(x.text, how)); } catch (error) { this.o.log?.(`${this.line}: a decision's message couldn't be updated: ${String((error as Error)?.message ?? error).slice(0, 200)}`); }
         const next = q?.answer ? null : replacedBy(q?.closed);
         if (next) x.replacedBy = next;
