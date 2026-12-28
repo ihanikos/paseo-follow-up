@@ -151,7 +151,8 @@ Tests: `tests/assistant-cards-turn.test.ts`.
 - **Its tools.** No `wait_for_checks`, `make_main_agent` or Wait, and no per-turn `needs_you` paragraph or Wait text
   in its prompt; `show_card` and `needs_you` describe its own chat (`forAssistant` in `server/mcp.mjs`).
 
-Tests: `tests/assistant-asks.test.ts`, `tests/a-new-card-is-in-the-chat.test.ts`.
+Tests: `tests/assistant-asks.test.ts`, `tests/a-new-card-is-in-the-chat.test.ts`,
+`tests/a-new-card-is-told-once.test.ts`.
 
 ## Out of scope
 
