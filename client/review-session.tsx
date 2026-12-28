@@ -15,6 +15,7 @@ import { forgetKept, readKept, useKept, writeKept } from "./kept";
 import { keyIsMine, mayTakeFocus } from "./list-keys";
 import { Disc, OutOfSight } from "./pr-detail";
 import { railLine } from "./prs-stacks";
+import { PrSites } from "./pr-sites";
 import { KeysSheet } from "./catch-up";
 import { whenWordsCame } from "./kept-device";
 import { adopt, allMine, goOn, keep, readMine, stillThere, tooOld, typedHere, type Mine } from "./review-words";
@@ -28,7 +29,7 @@ import { pushToast } from "./toast-store";
 import { useFirstWidth } from "./first-width";
 import { prDetailRpc, prPatchRpc, prReviewActRpc, prReviewRpc } from "../shared/contracts";
 import { fileTree } from "../shared/file-tree";
-import { parsePrKey, prUrl, refOf } from "../shared/forge";
+import { parsePrKey, prSites, prUrl, refOf } from "../shared/forge";
 import { UNDO_MS } from "../shared/pr-undo";
 import { ago, checksUrl, checksWords, PATCHES_PER_READ, prKey, SORTS, stackLabel, type InboxPr, type PrDetail, type Row, type SortKey, type Stack } from "../shared/pr-inbox";
 import { placeOfNote, splitSuggestion } from "../shared/line-notes";
@@ -454,6 +455,7 @@ export function ReviewSessionScreen({ theme, compact, now, rows, stacks, all, pr
       if (k === "leave") { if (keys) setKeys(false); else if (list) setList(false); else onExit(); }
       else if (k === "skip") move(forward); else if (k === "back") move(back);
       else if (k === "undo") undo(); else if (k === "keys") setKeys(v => !v);
+      else if (k === "site") { const to = row && prSites(row.pr)[+e.shiftKey]; if (to) openLink(to.url); }
       else if (k === "file") nextFile(1); else if (k === "file-back") nextFile(-1);
       else if (k === "enter") { if (failed.length || skipped.length) move(again); else onExit(); }
       else if (k === "approve-words") { if (row && !pushed && !older && !shut) setBox("approve"); }
@@ -497,7 +499,7 @@ export function ReviewSessionScreen({ theme, compact, now, rows, stacks, all, pr
     {at && <Button theme={theme} compact={compact} kind="ghost" title={tr(mark && !todo(mark) ? "prs.session.next" : "prs.session.skip")} icon="ArrowRight" keyHint={compact ? undefined : "J"} onPress={() => move(forward)} />}
   </View>;
   const words_ = box && row && !older && <Words theme={theme} compact={compact} verdict={box} value={words} onChange={setWords} comments={review ? review.comments : null} unread={comments === null} onGithub={review?.onGithub ? tr("prs.session.onGithub", { count: review.onGithub }) : null} old={old} onJump={cm => { const to = placeOfNote(cm); closeBox(); if (to) askLine(row.key, to); else landOn({ key: row.key, id: cm.id }); }} unsaved={unsaved.includes(row.key)} missed={missed === row.key} why={pushed ? tr("prs.session.newCommits") : review ? why(box) : missed === row.key ? null : tr("prs.session.notRead")} onSend={() => submit(box)} onClose={closeBox} />;
-  const meta = row && mark?.kind !== "failed" && mark?.kind !== "unknown" && mark?.kind !== "maybe" && <Meta theme={theme} row={row} now={now} />;
+  const meta = row && <Meta theme={theme} compact={compact} row={row} now={now} brief={mark?.kind === "failed" || mark?.kind === "unknown" || mark?.kind === "maybe"} openLink={openLink} />;
   const checks = row && <Checks c={c} compact={compact} p={newer && !pushed ? newer.pr : row.pr} openLink={openLink} />;
   const status = row && <Status c={c} mark={mark} pushed={pushed} onShow={() => newer && look(newer)} onOpen={older ? () => { save(); onOpen(row.key); } : null} onLook={() => openLink(row.pr.url)} />;
   const end = !at && <End theme={theme} compact={compact} s={s} rows={seen.current} onGo={k => move(x => go(x, k))} onAgain={() => move(again)} onExit={onExit} openLink={openLink} waits={waits} away={Object.entries(drafts).flatMap(([k, m]) => m.maybe && !seen.current.has(k) ? [[k, m.text!] as const] : [])} />;
@@ -554,11 +556,12 @@ type KeyEv = { key: string; metaKey: boolean; ctrlKey: boolean; altKey: boolean;
 const scrollerOf = (root: Dom): Dom | null => root.querySelector('[data-testid="follow-up-review-now"] [data-testid="follow-up-pr-pane"]')?.firstElementChild ?? null;
 const refText = (r: Row | undefined) => r ? refOf(r.pr.repo, r.pr.number) : "";
 
-function Meta({ theme, row, now }: { theme: Theme; row: Row; now: number }) {
-  const p = row.pr, c = theme.colors; const tr = useText();
-  return <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flexShrink: 1, minWidth: 0 }}><Author theme={theme} p={p} size={16} /><Text numberOfLines={1} style={{ flexShrink: 1, color: c.foregroundMuted, fontSize: 12, lineHeight: 16 }}>
-    {`${p.author.name} · ${refText(row)} · ${tr("prs.session.files", { count: p.files })} · `}<Size c={c} row={row} />{` · ${ago(now - p.pushedAt)}`}
-  </Text></View>;
+/** Who opened it, its number and facts, and the way to its page. `brief`: a notice stands beside it, so the facts give way. */
+function Meta({ theme, compact, row, now, brief, openLink }: { theme: Theme; compact: boolean; row: Row; now: number; brief: boolean; openLink: (url: string) => void }) {
+  const p = row.pr, c = theme.colors, sites = prSites(p); const tr = useText();
+  return <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flexShrink: brief ? 0 : 1, minWidth: 0 }}><Author theme={theme} p={p} size={16} /><Text numberOfLines={1} style={{ flexShrink: 1, color: c.foregroundMuted, fontSize: 12, lineHeight: 16 }}>
+    {!brief && `${p.author.name} · `}<Text accessibilityRole="link" onPress={() => openLink(sites[0]!.url)}>{refText(row)}</Text>{!brief && <>{` · ${tr("prs.session.files", { count: p.files })} · `}<Size c={c} row={row} />{` · ${ago(now - p.pushedAt)}`}</>}
+  </Text><PrSites theme={theme} compact={compact} sites={sites} openLink={openLink} /></View>;
 }
 /** Checks that failed or still run, beside the title: a verdict is allowed all the same, but never without seeing them. */
 function Checks({ c, compact, p, openLink }: { c: Colors; compact: boolean; p: InboxPr; openLink: (url: string) => void }) {

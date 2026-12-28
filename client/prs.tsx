@@ -36,7 +36,7 @@ import { useHoverWithin } from "./hover-within";
 import { useMoveGuard, useSteadySections } from "./steady-rows";
 import { heldCounts, unconfirmedReason, type Placed } from "../shared/steady-rows";
 import { PAGE } from "../shared/paged";
-import { changeNoun, copyLinks, forgeOf, parsePrKey, refOf, prRef, prUrl, repoOfKey } from "../shared/forge";
+import { changeNoun, copyLinks, forgeOf, parsePrKey, prSites, refOf, prRef, prUrl, repoOfKey } from "../shared/forge";
 import { prBatchRpc, prInboxRpc, prSeenRpc, setPrSectionsRpc } from "../shared/contracts";
 import { Field } from "./field";
 import { QueryField } from "./home-chrome";
@@ -59,6 +59,7 @@ import type { RowMenuItem } from "../shared/row-menu";
 import type { Workstream } from "../shared/home";
 import { useKept } from "./kept";
 import { useViewChoice } from "./view-choice";
+import { PrSites } from "./pr-sites";
 import { GroupToggle, RailMark, StackCaption, StackPlace } from "./prs-stacks";
 import { GROUP_STACK, connectStacks, railLinks, stackCounts, stackElsewhere } from "../shared/pr-stacks";
 import { ANCHOR_GAP, ANCHOR_H, AnchorLine, Disc, Facts, PrHeadline, GLYPH_ICON, MONO, PrDetailBody, PaneRerun, scrollToView, SmallButton, toneInk, warnInk, useDescription, type FactsCtx, type Anchor, type DetailAnchors, type Measured } from "./pr-detail";
@@ -582,6 +583,12 @@ function PrsPageBody({ theme, compact, params, deps, stats, fleet, sidebar, onSe
           return true;
         }
         case "search": openSearch(); return true;
+        // O on the PR that is open already, and ⇧O on it or the cursor's row; O on any other row opens that one here.
+        case "site": {
+          const to = copyTarget(at), url = e.shiftKey ? to?.github : open && (from ?? open) === open && to?.url;
+          if (!url || e.repeat) return false;
+          openLink(url); return true;
+        }
         case "review": if (!toReview.length || e.repeat) return false; startReview(); return true;
         case "select": if (!from || e.repeat) return false; toggle(from); return true;
         case "merge": case "approve": {
@@ -715,7 +722,7 @@ function PrsPageBody({ theme, compact, params, deps, stats, fleet, sidebar, onSe
   const fromLink = (key: string) => params.from === PR_FROM_LINK && params.item === key;
   const side = paneRow
     ? <PrPane ctx={ctx} row={paneRow} room={filesOver} width={paneW} copyPulse={copyPulse} onSwitch={k => { markSeen(k); setOpen(k); }} onClose={() => setOpen(null)}
-      back={fromLink(paneRow.key) && canGoBack()} forge={fromLink(paneRow.key) ? browserTarget(paneRow.pr, params.via === "graphite" ? "graphite" : params.via === "github" ? "github" : null) : undefined} />
+      back={fromLink(paneRow.key) && canGoBack()} />
     : openTarget ? <LinkedPane ctx={ctx} target={openTarget} room={filesOver} copyPulse={copyPulse} via={fromLink(openTarget.key) ? params.via : undefined} logins={v?.logins ?? []} width={paneW} phone={false} onSwitch={k => { markSeen(k); setOpen(k); }} onClose={() => setOpen(null)} />
     : null;
   return <View ref={rootRef} style={{ flex: 1, backgroundColor: c.surface0 }} onLayout={onSize}>
@@ -1581,11 +1588,11 @@ function BatchBar({ ctx, onClear }: { ctx: RowCtx; onClear: () => void }) {
   </View>;
 }
 
-function PrPane({ ctx, row, width, phone = false, onSwitch, onClose, read, forge, back, copyPulse = 0, links, room, session }: { /** In a review session: its bar has the title and the verdicts, so the pane is the PR alone. */ session?: { /** Whether a PR is in the queue: a stack whose every PR is there is drawn there, not twice. */ has: (key: string) => boolean };  /** Files over the whole page, the list aside (its All view's button). */ room?: { full: boolean; setFull: (full: boolean) => void }; ctx: RowCtx; row: Row; width: number; phone?: boolean; onSwitch: (key: string) => void; onClose?: () => void;
+function PrPane({ ctx, row, width, phone = false, onSwitch, onClose, read, back, copyPulse = 0, links, room, session }: { /** In a review session: its bar has the title and the verdicts, so the pane is the PR alone. */ session?: { /** Whether a PR is in the queue: a stack whose every PR is there is drawn there, not twice. */ has: (key: string) => boolean };  /** Files over the whole page, the list aside (its All view's button). */ room?: { full: boolean; setFull: (full: boolean) => void }; ctx: RowCtx; row: Row; width: number; phone?: boolean; onSwitch: (key: string) => void; onClose?: () => void;
   /** Bumped by ⌘⇧C: Copy link presses itself. */ copyPulse?: number;
   /** A linked PR's copy links (keyCopyLinks, from its link), so its button reads the same before and after the read. */ links?: { url: string; github: string | null };
   /** The linked page's read (LinkedPane), so the pane draws it without reading again. */ read?: Description;
-  /** Where its forge button goes: the linked page's GitHub or Graphite (`browserTarget`); else the PR's own page. */ forge?: { url: string; site: string };
+  
   /** Back to where a PR link was pressed (web, opened from a link). */ back?: boolean }) {
   const { theme, now, inbox } = ctx; const c = theme.colors;
   const compact = phone;
@@ -1651,7 +1658,7 @@ function PrPane({ ctx, row, width, phone = false, onSwitch, onClose, read, forge
       <Text style={[t.meta, { flexShrink: 1 }]}>{`${p.repo} ${refOf(p.repo, p.number)}`}</Text>
       {isOpenDraft(p) && <DraftMark muted={c.foregroundMuted} fontSize={t.meta.fontSize} />}
       <View style={{ flex: 1 }} />
-      <IconButton theme={theme} compact={compact} icon="ExternalLink" label={`Open on ${forge?.site ?? changeNoun([p.repo]).site}`} onPress={() => ctx.openLink(forge?.url ?? p.url)} />
+      <PrSites theme={theme} compact={compact} sites={prSites({ ...p, graphite: p.graphite || !!links?.github })} openLink={ctx.openLink} />
       <PaneCopyLink theme={theme} compact={compact} links={links ?? copyLinks(p)} prKey={row.key} pulse={copyPulse} />
       {/* The row's ⋯ menu (invariant 371): the same items and handlers, here where a phone has no row beside the pane. */}
       {!read && <MoreButton ctx={ctx} row={row} shown always />}
@@ -1938,7 +1945,7 @@ function LinkedPane({ ctx, room, target, via, logins, width, phone, onSwitch, on
   const back = !phone && canGoBack();
   // The number is an issue's: its title and words, as its preview shows them, and the way to it on GitHub.
   if (d?.issue) issues.add(target.key);
-  if (d?.pr) return <PrPane ctx={ctx} room={room} row={linkedRow(d.pr, logins.length ? logins : d.logins ?? [], now)} width={width} phone={phone} onSwitch={onSwitch} onClose={onClose} read={description} forge={forge} back={back} copyPulse={copyPulse} links={(d?.issue ? null : keyCopyLinks(target.key, via)) ?? undefined} />;
+  if (d?.pr) return <PrPane ctx={ctx} room={room} row={linkedRow(d.pr, logins.length ? logins : d.logins ?? [], now)} width={width} phone={phone} onSwitch={onSwitch} onClose={onClose} read={description} back={back} copyPulse={copyPulse} links={(d?.issue ? null : keyCopyLinks(target.key, via)) ?? undefined} />;
   const failed = !!description.error;
   const fallback = fallbackShown({ loaded: !!d, failed, waited: waited ? FALLBACK_MS : 0 });
   const ref = refOf(target.repo, target.number);
@@ -1952,7 +1959,7 @@ function LinkedPane({ ctx, room, target, via, logins, width, phone, onSwitch, on
         <Icon name={d?.issue ? "CircleDot" : prGlyph(d)} size={13} color={c.foregroundMuted} />
         <Text style={[t.meta, { flexShrink: 1 }]}>{`${target.repo} ${refOf(target.repo, target.number)}`}</Text>
         <View style={{ flex: 1 }} />
-        <IconButton theme={theme} compact={phone} icon="ExternalLink" label={`Open on ${forge.site}`} onPress={() => ctx.openLink(forge.url)} />
+        <PrSites theme={theme} compact={phone} sites={d?.issue ? [forge] : prSites({ ...target, url: prUrl(target.repo, target.number), graphite: forge.site === "Graphite" })} openLink={ctx.openLink} />
         <PaneCopyLink theme={theme} compact={phone} links={keyCopyLinks(target.key, via) ?? { url: d?.issue ?? target.url, github: null }} prKey={target.key} pulse={copyPulse} />
         {onClose && <IconButton theme={theme} icon="X" label="Close the pane (Esc)" onPress={onClose} />}
       </View>

@@ -523,6 +523,7 @@ export default texts(() => ({
         answer: ["On a thread: reply or resolve", "The meaning of two keys, Enter / E, in that order."],
         lines: ["Walk the lines, ⇧ takes several, ↵ writes there", "The meaning of the up and down arrows in that window."],
         scroll: ["Read on", "A key's meaning in that window: scrolls down a screen."],
+        site: ["Open its site, ⇧ the other one", "The meaning of O and ⇧O in that window: they open the pull request on the site its repository ships through, and on the other one."],
         keys: ["Show the keys", "A key's meaning in that window."],
       },
     },

@@ -1,0 +1,1 @@
+- A pull request opens on Graphite or GitHub in one press, by name, in a review session and on its own page. O opens the main one, ⇧O the other.

@@ -46,6 +46,7 @@ test("the page's keys are plain, never Paseo's combos, and never while typing", 
   assert.equal(prsKey({ key: "Escape" }, false), "esc");
   assert.equal(prsKey({ key: "J", shiftKey: true }, false), "extend-next");
   assert.equal(prsKey({ key: "K", shiftKey: true }, false), "extend-prev");
+  assert.equal(prsKey({ key: "o" }, false), "site", "asked before the walk, which takes it when that PR isn't the open one"); assert.equal(prsKey({ key: "O", shiftKey: true }, false), "site");
   assert.equal(prsKey({ key: "M", shiftKey: true }, false), null, "Shift takes only J and K");
   // The walk is Home's own: the same letters mean the same thing.
   assert.equal(listMove({ key: "j" }, false), "next");
