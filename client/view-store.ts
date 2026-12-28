@@ -3,6 +3,7 @@ import * as plugin from "@getpaseo/plugin";
 import * as sdk from "@getpaseo/plugin/client";
 import { z } from "zod";
 import { useKeptDevice } from "./last-known-device";
+import { useWordsDevice } from "./kept-device";
 import { isViewKey, localViewStorage, setDeviceBackend, setViewStatus, subscribeView, viewChanged, viewSnapshot, type KeyValue } from "../shared/settings-nav";
 import { lazySchema } from "../shared/lazy-schema";
 
@@ -148,7 +149,7 @@ function useViewSyncLive() {
 export const useViewSync: () => void = viewDocumentExpected ? useViewSyncLive : () => undefined;
 
 /** useViewSync as a component, for surfaces that mount it beside their body; it also reads the phone's last-known records (invariant 873). */
-export function ViewSync() { useViewSync(); useKeptDevice(); return null; }
+export function ViewSync() { useViewSync(); useKeptDevice(); useWordsDevice(); return null; }
 
 /** Re-render on any view-state change (the document arriving, or a write). */
 export const useViewVersion = (): number => useSyncExternalStore(subscribeView, viewSnapshot, viewSnapshot);

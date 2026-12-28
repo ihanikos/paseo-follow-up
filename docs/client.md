@@ -191,6 +191,8 @@ still controls focus. `tests/move-testids.test.ts` pins the strings, every rende
 | `client/display-settings.ts` | `useDisplaySettings`: Display for a page of its switches; a save Paseo refused is said in a toast. |
 | `client/display-store.ts` | The Display store: the host's Display values as this client last read them (`displayValues`, `subscribeDisplay`, `useCardsOn` and the other live reads) and the Display document's followers. `contributeDisplay` (`client/display.tsx`) feeds it; it imports no screen, so anything can read it (invariant 357). |
 | `client/settings.tsx`, `client/settings-shell.tsx`, `client/settings-screens.ts` | The settings screens (one per category on Paseo 0.16, one with Follow-up's own tabs on 0.15) and their collapsible sections. |
+| `client/kept-device.ts` | The device settings document `follow-up-words` on Paseo's phone app: the words of a review nobody has yet (invariant 1465.7), through `client/kept.ts`, one save at a time |
+| `client/review-words.ts` | What this page knows of a review's words that the worker may not, in memory and on the device (invariants 1465.3 and 1465.7) |
 | `client/view-store.ts` | The device settings document `follow-up-view` (Paseo 0.16): view state per device, seeded once from localStorage; `<ViewSync />` mounts it on each surface ([settings.md](settings.md#where-settings-live)). |
 | `client/agents-page.tsx` | Settings → Agents: what Follow-up does by itself (which workspaces, fixes, Keep tasks moving and its parts, approvals, questions, the fold with Wait). |
 | `client/agents.tsx` | Settings → Agents: the shared job rows, with what only Settings has under each model. |
@@ -1143,7 +1145,8 @@ command. The Assistant's box has no list.
 Paseo rebuilds Follow-up's view whenever the window crosses its compact breakpoint (768 px): a phone or tablet rotated,
 a desktop window narrowed. Every component under the view mounts again, so state held in one is lost. What the developer
 has open or typed lives in `client/kept.ts` instead: `useKept(key, initial)` is `useState` whose value lives in the
-module, so a remount under the same key reads it back (memory only; a reload starts clean). Keys name the place and the
+module, so a remount under the same key reads it back (memory only; a reload starts clean, but for the words of a review nobody has yet, which are
+on the device too: invariant 1465.7). Keys name the place and the
 thing (`panel:<workspace>:sheet`, `answer:<workspace>:<question>:words`, `ask:<workspace>`), so the side panel and the tab,
 or two workspaces, never share one. Setting a value back to its initial one (a sheet closed, a draft sent) forgets it.
 

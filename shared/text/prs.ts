@@ -421,6 +421,7 @@ export default texts(() => ({
       pressOne: ["Press the line it belongs to", "After that button, until a line is pressed."],
       noFile: ["On files that are no longer in this pull request", "Over unsent comments whose file left the pull request."],
       strays: ["Not sent, and no longer possible here. Copy what you still need.", "Over comments and replies the developer had typed and not added, whose file or thread left the pull request, or whose pull request was closed or merged."],
+      onHost: ["Saved in the review on {{host}}, not in the one you see here.", "Toast with Follow-up on two computers or more, when both hold a review of this pull request and a comment was saved in the other one. {{host}} is that computer's name."],
       failed: ["Not saved: {{error}}", "Toast when a comment couldn't be kept."],
       waiting_one: ["{{count}} comment not sent", "Screen-reader label of a clock with a number: comments that wait for the review, on a file or a pull request."],
       waiting_other: ["{{count}} comments not sent", "Screen-reader label of a clock with a number: comments that wait for the review, on a file or a pull request."],
@@ -433,6 +434,10 @@ export default texts(() => ({
       changed: ["the code changed", "In that list, after how it was answered."],
       reply: ["Reply", "In the list of what goes with the review: an answer in a thread."],
       waitHere: ["Comments not sent", "At the end of a review session, over the pull requests with comments that were never sent."],
+    },
+    words: {
+      notKept: ["This device's storage is full or turned off. What you type in a review is lost if you close the app before it is sent.", "Toast, once: comments, replies and a review's words couldn't be written to this device. Typing and sending go on."],
+      notRead: ["Some unsent words from before couldn't be read on this device.", "Toast, once: comments, replies or a review's words kept on this device are damaged."],
     },
     session: {
       start: ["Review {{count}}", "Review session on the Pull requests page (the PRs that need the developer's review, one after another). Button at the head of Needs your review that starts it. {{count}} is how many PRs wait."],
@@ -453,6 +458,8 @@ export default texts(() => ({
       lost: ["It never arrived, or was taken back on another device.", "A {{why}} of notSentWhy: the computer that sends reviews doesn't know this one."],
       notSentWhy: ["Not sent: {{why}}", "Under the title of such a PR. {{why}} is a sentence, GitHub's or ours."],
       unknownWhy: ["Not known yet if this review was sent. Checking again.", "Under the title of such a PR."],
+      maybeWhy: ["Maybe sent already. Look before you send it again.", "Under the title of such a PR: Follow-up was closed before the answer came, and too much time passed to find out. Its words are in the box."],
+      look: ["Open it on GitHub", "Link after that sentence: the pull request."],
       tooLate: ["Too late to undo: your review on {{ref}} went out.", "Toast after Undo, when the review was already sent or being sent. {{ref}} is the PR, e.g. \"app #12\"."],
       already: ["You already approved this commit", "Toast when Approve is pressed on a PR the developer approved, with no new commits and nothing written."],
       notRead: ["Comments you started on GitHub would go too. Not read yet if there are any.", "In the box for the review's words, until it is known whether comments wait on GitHub."],
@@ -490,6 +497,7 @@ export default texts(() => ({
         skipped: ["Skipped", "What became of a PR, in the queue and at the end."],
         failed: ["Not sent", "A review GitHub didn't take, in the queue and at the end; the PR is back to do, its words kept."],
         unknown: ["Not known yet", "A review whose sending or Undo nobody answered (the connection was down), in the queue and at the end. It is asked again until it is known."],
+        maybe: ["Maybe sent", "A review nobody can tell about any more: Follow-up was closed before the answer came, long ago. In the queue and at the end; it waits for the developer."],
         undoing: ["Taking it back", "A review whose Undo is on its way to being confirmed, in the queue and under the title. No verdict can be given meanwhile."],
       },
       doing: {

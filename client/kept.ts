@@ -10,7 +10,8 @@ export type SetKept<T> = SetState<SetStateAction<T>>;
  * rotated, a desktop window narrowed. Every component under the view mounts again, so state held in it (an open sheet,
  * a half-typed answer) is gone. `useKept` is `useState` whose value lives in this module, which loads once per app, so
  * a remount under the same key reads it back. Memory only: a reload starts clean. Words for a review last over one too
- * (`WRITTEN`), in the page's own storage: they are the only copy until they are added or sent.
+ * (`WRITTEN`), in the page's own storage, or on Paseo's phone app in a document of its own on that phone
+ * (client/kept-device.ts): they are the only copy until they are added or sent.
  *
  * Keys name the place and the thing: `${surface}:${workspaceId}:${what}`, so two surfaces (the side panel and the tab)
  * or two workspaces never share a sheet or a draft. A null key is plain local state. Setting the value back to the
@@ -18,19 +19,29 @@ export type SetKept<T> = SetState<SetStateAction<T>>;
  */
 const kept = new Map<string, unknown>();
 const WRITTEN = /^(pr-review:|prs:.*:(line-)?reply(ing)?$)/, ON_DISK = "follow-up:written:";
-type Disk = { length: number; key(i: number): string | null; getItem(k: string): string | null; setItem(k: string, v: string): void; removeItem(k: string): void };
+export type Disk = { length: number; key(i: number): string | null; getItem(k: string): string | null; setItem(k: string, v: string): void; removeItem(k: string): void };
+/** What went wrong with the storage: words aren't written, or some that were can't be read. */
+export type Trouble = "write" | "read";
+let device: Disk | null = null, tell: (t: Trouble) => void = () => undefined; const told = new Set<Trouble>();
+/** Where there is no page storage: the phone's document, and who says it when something fails. */
+export const keepOn = (d: Disk | null) => { device = d; };
+export const onTrouble = (f: (t: Trouble) => void) => { tell = f; };
+/** Said once per load, and never in the way of typing or sending (`words-survive-closing`). */
+export const trouble = (t: Trouble) => { if (told.has(t)) return; told.add(t); tell(t); };
 /** `f` over the page's storage; nothing where there is none, it is full or it is shut off. */
-const disk = <T>(f: (d: Disk) => T): T | undefined => { try { const d = (globalThis as { localStorage?: Disk }).localStorage; return d && f(d); } catch { return undefined; } };
+const disk = <T>(f: (d: Disk) => T, failed?: Trouble): T | undefined => { try { const d = (globalThis as { localStorage?: Disk }).localStorage ?? device; return d ? f(d) : undefined; } catch { if (failed) trouble(failed); return undefined; } };
+/** An entry as it is on disk now, whoever wrote it. */
+export const written = (key: string): string | null => disk(d => d.getItem(ON_DISK + key)) ?? null;
 
 export function readKept<T>(key: string, initial: T): T {
-  if (!kept.has(key) && WRITTEN.test(key)) { const v = disk(d => d.getItem(ON_DISK + key)); if (v) try { kept.set(key, JSON.parse(v)); } catch { /* not ours */ } }
+  if (!kept.has(key) && WRITTEN.test(key)) { const v = disk(d => d.getItem(ON_DISK + key)); if (v) try { kept.set(key, JSON.parse(v)); } catch { trouble("read"); disk(d => d.removeItem(ON_DISK + key)); } }
   return kept.has(key) ? kept.get(key) as T : initial;
 }
 
 export function writeKept<T>(key: string, value: T, initial: T): void {
   const none = Object.is(value, initial);
   if (none) kept.delete(key); else kept.set(key, value);
-  if (WRITTEN.test(key)) disk(d => none ? d.removeItem(ON_DISK + key) : d.setItem(ON_DISK + key, JSON.stringify(value)));
+  if (WRITTEN.test(key)) disk(d => none ? d.removeItem(ON_DISK + key) : d.setItem(ON_DISK + key, JSON.stringify(value)), "write");
 }
 
 /** The keys under a prefix that hold something, those of an earlier load of the page too. */

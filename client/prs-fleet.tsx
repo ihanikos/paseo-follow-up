@@ -1,3 +1,4 @@
+import * as sdk from "@getpaseo/plugin/client";
 import { createContext, useCallback, useContext, useMemo, type ReactNode } from "react";
 import { textNow } from "./i18n";
 import { useRoutedRpc } from "./fleet";
@@ -120,6 +121,11 @@ function copyOn(hostId: string): { one: boolean; rpc: SettingsCopy["rpc"] } {
 }
 /** Nothing was sent: the host it is for isn't connected. */
 export class HostAway extends Error {}
+/** A computer's name as Paseo shows it; its id while Paseo doesn't list it. */
+export function useHostName(): (hostId: string) => string {
+  const hosts = (sdk as { useHosts?(): readonly { serverId: string; label: string }[] }).useHosts?.() ?? [];
+  return hostId => hosts.find(h => h.serverId === hostId)?.label.trim() || hostId;
+}
 /** The host a PR's calls go to now; undefined: not known (one host). */
 export function usePrHost(): (key: string) => string | undefined {
   const { fleet, alone } = useContext(RouterContext);

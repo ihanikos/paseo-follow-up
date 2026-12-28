@@ -18,8 +18,10 @@ export const useRpc = contract => {
 };
 /** What useSettings returns: inert by default; `settingsHost.set(state)` hands a saved document. */
 let settingsState = { data: undefined };
-export const useSettings = () => settingsState;
-export const settingsHost = { set(state) { settingsState = state; } };
+let settingsHook = null;
+export const useSettings = definition => settingsHook ? settingsHook(definition) : settingsState;
+/** `hook`: a hook of the test's own, for a document that is read and saved while drawn (tests/review-words-on-a-phone.test.ts). */
+export const settingsHost = { set(state) { settingsState = state; }, hook(fn) { settingsHook = fn; } };
 // Paseo's signature: (tab, schema, defaultState) -> [state, set].
 /** `tabState.override` replaces every tab's default state (a test that opens every fold, tests/phone-tab.test.ts). */
 export const tabState = { override: null };

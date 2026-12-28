@@ -1018,6 +1018,7 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
   they go at once, as in Conversation. After a Save whose answer was lost the page asks what became of the comment, which only reads (`asking-changes-nothing`):
   words that aren't the saved ones stay an unsaved change in their box, and the verdict stops there. Esc puts the box away with its words, Cancel forgets them.
   Words put away go along with their code after a push, two texts that come to the same lines stay apart, and a verdict asks about them first.
+  With two computers that both hold a review of the PR, a comment saved in the one that isn't on screen says so once, with that computer's name.
   A comment sent or deleted elsewhere while it is changed here leaves those words as a new one on the same lines, a reply's in its thread.
   Words whose file or thread left the PR, or whose PR was closed, are listed over the files to copy or delete; letters are keys again there, and a
   verdict asks about them once (`strays`, `kept-words-can-be-seen`). A line further than 3 from a change is
@@ -1231,7 +1232,9 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
   opens. The page keeps its own copy only until the worker has it (invariant 1465.3), one save at a time, so newer words
   from another device show and the last thing typed stays, an emptied box too. A save that fails is tried again (`ASK_MS`) and
   the box says **Not saved yet** meanwhile. What was typed and
-  what was sent but not confirmed is in one kept store that a view only reads (invariant 1465.3). A read that began before a save is dropped, and while a
+  what was sent but not confirmed is in one kept store that a view only reads (invariant 1465.3, `client/review-words.ts`). It is on the device too, so closing
+  the app loses none of it (invariant 1465.7, `words-survive-closing`; on a phone `client/kept-device.ts`): opened again the words are in the box, a verdict nobody
+  answered is asked about and never sent again by itself, and one too old for the worker to remember reads **Maybe sent already** with a link to the PR. A read that began before a save is dropped, and while a
   review is held or on its way nothing is saved, only asked about. A verdict given here is in that store from before it is sent until the worker says what became of it, so every view
   asks about it and none saves its words; one the worker doesn't know is taken back by its id, and the PR is free again
   and says it wasn't sent. All of it goes only to the computer the review is on, also when a later read of the list missed that one; not connected, it
