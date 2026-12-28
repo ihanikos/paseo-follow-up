@@ -67,10 +67,12 @@ import { browserTarget, fallbackShown, FALLBACK_MS, keyCopyLinks, PR_FROM_LINK, 
 import { canGoBack, goBack, issues } from "./pr-link";
 import type { Description } from "./pr-detail";
 import { useFilesView } from "./pr-detail";
-import { ReviewButton, RevealContext, useQuoting } from "./pr-review";
+import { ReviewButton, RevealContext, reviewKey, useQuoting } from "./pr-review";
+import { openBox } from "./open-words";
+import { askLine } from "./thread-keys";
 import { AfterDelay, Skeleton, Spinner, skeletonColor } from "./motion";
 import { DescriptionSkeleton, ListSkeleton, PaneHeadSkeleton, PhoneListSkeleton } from "./prs-skeleton";
-import { startEvent, type ReviewEvent } from "../shared/pr-review";
+import { startEvent, type ReviewEvent, type ReviewView } from "../shared/pr-review";
 /** Kept here too for tests that import it from the page (tests/pr-copy-line.test.ts). */
 export { CodeText } from "./pr-detail";
 import {
@@ -85,6 +87,7 @@ import { STABLE_GUTTER } from "./scroll-gutter";
 import { ReviewSessionScreen } from "./review-session";
 import { IssuesView } from "./issue-triage";
 import { PrsFleetRouter, prsPageKey, usePrsFleet, type PrsCopy, type PrsFleet } from "./prs-fleet";
+import { useWordsDevice } from "./kept-device";
 import { isKeptPrs, keptPrs, notePrsRead, onKeptPrs } from "./prs-kept";
 import { hoverTitle } from "./hover-title";
 import { dateText } from "../shared/kept-intl";
@@ -174,6 +177,7 @@ const PR_LIST_MIN_PX = 380;
 const SPLIT_ID = "follow-up-prs-split";
 
 export function PrsPage(props: PrsPageProps) {
+  useWordsDevice();
   const fleet = usePrsFleet(props.deps.copies ?? NO_COPIES, props.deps.lead ?? null);
   // Paseo's own sidebar while this page is open (docs/prs.md#paseos-sidebar): a phone's is a drawer, so there is no choice there.
   const [sidebar, setSidebar] = useViewChoice<string>("prs_sidebar", "hidden");
@@ -185,7 +189,7 @@ export function PrsPage(props: PrsPageProps) {
   const [inSession, setInSession] = useState(false);
   useSidebarHidden(box, can && known && inSession ? true : hides);
   const closed = useSidebarClosed(can, hides === true);
-  return <PrsFleetRouter fleet={fleet} alone={props.deps.copies?.[0]?.hostId}><View ref={box} style={{ flex: 1 }}><PrsPageBody {...props} onSession={setInSession} deps={closed ? props.deps : { ...props.deps, leave: undefined }} fleet={fleet} sidebar={can ? { hidden: sidebar !== "shown", set: on => setSidebar(on ? "hidden" : "shown") } : null} /></View></PrsFleetRouter>;
+  return <PrsFleetRouter fleet={fleet} alone={props.deps.copies?.[0]?.hostId}><View ref={box} testID="follow-up-prs-page" style={{ flex: 1 }}><PrsPageBody {...props} onSession={setInSession} deps={closed ? props.deps : { ...props.deps, leave: undefined }} fleet={fleet} sidebar={can ? { hidden: sidebar !== "shown", set: on => setSidebar(on ? "hidden" : "shown") } : null} /></View></PrsFleetRouter>;
 }
 function PrsPageBody({ theme, compact, params, deps, stats, fleet, sidebar, onSession }: PrsPageProps & { onSession: (on: boolean) => void; fleet: PrsFleet | null; sidebar: SidebarChoice | null }) {
   const c = theme.colors;
@@ -583,6 +587,8 @@ function PrsPageBody({ theme, compact, params, deps, stats, fleet, sidebar, onSe
         case "merge": case "approve": {
           const b = k === "merge" ? keyMerge : keyApprove;
           if (!b || e.repeat) return false;
+          // Words are being written on the open PR: the letter was for them (`a-typed-letter-is-never-a-verdict`).
+          const pen = open && openBox(open, cache.getQueryData<ReviewView>(reviewKey(open))?.comments ?? []); if (pen) { askLine(open, pen.at, true); return true; }
           act(b.action, b.keys);
           if (selected.length) clearSelection();
           return true;
@@ -601,7 +607,7 @@ function PrsPageBody({ theme, compact, params, deps, stats, fleet, sidebar, onSe
   });
   const sheet = keysOpen && listOn ? <KeysSheet theme={theme} label={`${inbox.noun.Many} keys`} keyWidth={84} onClose={() => setKeysOpen(false)} sections={prsKeysSheet({
     rows: drawn().length || [...inbox.rows.values()].length, sections: new Set(drawn().map(r => r.section)).size, pane: !!open, selected: selected.length,
-    merge: keyMerge, approve: keyApprove, cursor, quote: quoting, review: toReview.length, graphite: !!copyTarget()?.github,
+    merge: keyMerge, approve: keyApprove, cursor, quote: quoting, review: toReview.length, graphite: !!copyTarget()?.github, threads: !!(globalThis as { document?: { querySelector(s: string): unknown } }).document?.querySelector("[data-threads]"),
   })} /> : null;
 
   // The phone's PR screen (params.item): the host's ← returns to the list.
@@ -1656,7 +1662,7 @@ function PrPane({ ctx, row, width, phone = false, onSwitch, onClose, read, forge
   </View>;
   const rail = stack && stack.prs.length > 1 && !(session && stack.prs.every(p => session.has(prKey(p)))) ? <StackRail ctx={ctx} row={row} prs={stack.prs} compact={compact} onSwitch={onSwitch} /> : null;
   const anchorLine = description.detail && (description.detail.threads.length > 0 || description.detail.files.length > 0)
-    ? <AnchorLine ctx={ctx} detail={description.detail} active={active} onJump={jump} onHeight={h => { anchorH.current = h; setHeldH(h); }} /> : null;
+    ? <AnchorLine ctx={ctx} detail={description.detail} inCode={!!session} active={active} onJump={jump} onHeight={h => { anchorH.current = h; setHeldH(h); }} /> : null;
   const filesRoom = useMemo(() => ({ all: !!session, held: anchorLine ? heldH : 0, full: room?.full, setFull: room?.setFull, onScroll, scroller: scroll }), [!anchorLine, heldH, room?.full, room?.setFull, !session]);
   const body = <ScrollView ref={scroll as never} style={[STABLE_GUTTER, { flex: 1 }]} contentContainerStyle={{ paddingBottom: phone ? 24 : 48 }} stickyHeaderIndices={anchorLine ? [1] : undefined}
     scrollEventThrottle={32} onScroll={(e: { nativeEvent: { contentOffset: { y: number }; contentSize?: { height: number }; layoutMeasurement?: { height: number } } }) => {

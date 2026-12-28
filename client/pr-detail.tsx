@@ -20,20 +20,21 @@ import { FileRun, LinkedText, PrLinksProvider, RichText } from "./rich-text";
 import { scaleSize, useRoleScale } from "./type-scale";
 import { PrImagesContext } from "./text-image";
 import { Raisable } from "./raise-over";
-import { QuoteLink, ReviewBodyView, ReviewDescription } from "./pr-review";
+import { forgetAdds, QuoteLink, ReviewBodyView, ReviewDescription, useReview } from "./pr-review";
 import { descriptionThread } from "../shared/pr-review";
 import { changeNoun, forgeOf, parsePrKey, refOf } from "../shared/forge";
 import { AddCheckToRepairs } from "./check-actions";
 import { prDetailRpc, prImageRpc, prPatchRpc, prThreadRpc } from "../shared/contracts";
+import { useAsked, useThreadKeys } from "./thread-keys";
 import { Field } from "./field";
-import { useKept } from "./kept";
+import { readKept, useKept } from "./kept";
 import { useAvatar } from "./face";
 import {
   age, ago, bodyMarkdown, conversation, conversationCount, REVIEW_STATE_WORDS, type SubmittedReview, initials, threadRefusal, threadWhere, fileName, patchLines, patchGutter, gutterDigits, PATCH_LINES,
   canAddReviewers, checksInOrder, checksUrl, checksWords, foldedFacts, issueRef, reviewerName, paneFacts, refuseWhy,
   type AddKind, type BatchKind, type FoldedFact, type Outcome, type PrCheck, type PrIssue, type Row, type Tone,
   type InboxPr, type PrDetail, type PrFile, type PatchLine, type Reviewer, type ReviewThread, type ThreadAction,
-  issueStateWord, issueTone, limitLine, mergeWhenReadyShown, reviewerStateWord,
+  issueStateWord, issueTone, limitLine, mergeWhenReadyShown, mineOf, reviewerStateWord,
 } from "../shared/pr-inbox";
 import { joinLabels, joinsByLabel } from "../shared/merge-queue";
 import { fileTotals, type PrSubject } from "../shared/pr-subject";
@@ -43,6 +44,9 @@ import { displayValues, publishDisplay, subscribeDisplay } from "./display-store
 import { QueryField } from "./home-chrome";
 import { FilesAll, FilesRoomContext, SPLIT_FROM, TREE_FROM, TREE_W } from "./pr-files-all";
 import { useViewChoice } from "./view-choice";
+import { threadLines } from "../shared/line-threads";
+import { isMine } from "../shared/line-notes";
+import { Foot, LastTime, useLineNotes, WaitingReply } from "./line-notes";
 import { CHANGE_ICON, ChangeCounts, changeTone, CodeText, linePainter, MONO, SYNTAX, type DetailCtx } from "./pr-code";
 export { CodeText, MONO, type DetailCtx } from "./pr-code";
 import { DictatedField } from "./dictation";
@@ -98,7 +102,7 @@ export function PrDetailBody({ ctx, s, description, facts, rail, anchors, edit, 
   const github = forgeOf(s.repo) === "github" && !description.detail?.issue;
   // Reviews on the description work on both forges (invariants 384, 410); Conversation and Files are GitHub's for now.
   const reviewable = github || forgeOf(s.repo) === "gitlab";
-  const threadAct = useThreadAct(s, description.queryKey);
+  const threadAct = useThreadAct(s, description.queryKey); const inCode = !!useContext(FilesRoomContext).all;
   // Invariant 443: every image in the PR's words draws from what the daemon read, fitted to the column.
   // Each section is a Raisable (client/raise-over.tsx): what draws past one (the selection's Comment button) takes
   // clicks over the sections after it.
@@ -107,7 +111,7 @@ export function PrDetailBody({ ctx, s, description, facts, rail, anchors, edit, 
   const beside = wide && description.enabled;
   // Description's Edit makes its heading's line taller; the headings beside it stand level with it.
   const level = beside && edit ? { paddingTop: 6 } : undefined;
-  const talk = wide && github && !!description.detail && talks(description.detail) && w >= READING_MAX + TALK_MIN + factsWidth + 2 * COL_GAP;
+  const talk = wide && github && !!description.detail && talks(description.detail, inCode) && w >= READING_MAX + TALK_MIN + factsWidth + 2 * COL_GAP;
   const reading = description.enabled ? <PrText c={c} detail={description.detail}><PrImagesContext.Provider value={description.shown ?? {}}><Raisable style={{ flex: 1, minWidth: 0, ...(talk ? { flexDirection: "row", alignItems: "flex-start", gap: COL_GAP } : { gap: 18 }) }}>
     <Raisable viewRef={anchors?.description} style={{ maxWidth: READING_MAX, ...(talk ? { width: READING_MAX } : {}), gap: 18 }}>
       {description.detail?.limitedUntil && description.detail.limitedUntil > ctx.now ? <Text testID="follow-up-pr-limit" style={[t.body, { color: c.foregroundMuted, maxWidth: READING_MAX }]}>{limitLine(description.detail.limitedUntil)}</Text> : null}
@@ -132,7 +136,7 @@ export function PrDetailBody({ ctx, s, description, facts, rail, anchors, edit, 
   // mounted through a resize: only the row's direction changes (beside: the reading first, the facts on the right).
   return <View ref={box} testID="follow-up-pr-detail" style={{ gap: 16 }} onLayout={(e: LayoutChangeEvent) => setW(e.nativeEvent.layout.width)}>
     {beside && rail}
-    <View style={beside ? { flexDirection: "row-reverse", justifyContent: "flex-end", gap: COL_GAP, alignItems: "flex-start" } : { gap: 16 }}>
+    <View style={beside ? { flexDirection: "row-reverse", justifyContent: talk ? "space-between" : "flex-end", gap: COL_GAP, alignItems: "flex-start" } : { gap: 16 }}>
       <View key="facts" style={beside ? { width: factsWidth, ...level } : undefined}>{facts(beside || wide)}</View>
       {!beside && rail ? <View key="rail">{rail}</View> : null}
       {reading ? <View key="reading" style={beside ? { flex: 1, minWidth: 0, maxWidth: talk ? 2 * READING_MAX + COL_GAP : READING_MAX } : undefined}>{reading}</View> : null}
@@ -234,27 +238,19 @@ function useThreadAct(s: PrSubject, queryKey: readonly unknown[]) {
 }
 
 /** Whether the PR has a conversation to draw: a review, or a thread that isn't the description's own. */
-const talks = (d: PrDetail) => !!d.reviews?.length || d.threads.some(t => !aboutDescription(t));
+const talks = (d: PrDetail, inCode: boolean) => !!d.reviews?.length || listed(d, inCode).length > 0;
+/** The threads Conversation lists: not the description's own, and in a review session (`inCode`) not those that stand in the files' diffs. */
+export const listed = (d: PrDetail, inCode: boolean) => { const files = new Set(inCode ? d.files.map(f => f.path) : []); return d.threads.filter(t => !aboutDescription(t) && !files.has(t.path)); };
 
 export function Conversation({ ctx, s, detail, queryKey, shown = {} }: { ctx: DetailCtx; s: PrSubject; detail: PrDetail; queryKey: readonly unknown[]; shown?: Record<string, string> }) {
   const { theme, compact } = ctx; const c = theme.colors;
-  const queryClient = useQueryClient(); const toast = useToast();
-  const read = usePrRpc(prDetailRpc); const act = useThreadAct(s, queryKey);
+  const act = useThreadAct(s, queryKey);
   const [showResolved, setShowResolved] = useKept(`prs:${s.key}:resolved-open`, false);
-  const [paging, setPaging] = useState(false);
-  const threads = detail.threads.filter(t => !aboutDescription(t));
+  const { more, paging } = useMoreThreads(s, detail, queryKey);
+  const threads = listed(detail, !!useContext(FilesRoomContext).all);
   const { open, resolved } = conversation(threads);
-  const more = async () => {
-    if (!detail.threadsCursor) return;
-    setPaging(true);
-    try {
-      const page = await read({ key: s.key, after: detail.threadsCursor });
-      queryClient.setQueryData<PrDetail>(queryKey, d => d ? { ...d, threads: [...d.threads.filter(x => !page.threads.some(n => n.id === x.id)), ...page.threads], threadsCursor: page.threadsCursor, images: { ...d.images, ...page.images }, links: { ...d.links, ...page.links } } : d);
-    } catch (error) { toast.error(`Couldn't read more threads: ${errorText(error)}`); }
-    finally { setPaging(false); }
-  };
   const reviews = detail.reviews ?? [];
-  if (!threads.length && !reviews.length) return null;
+  if (!threads.length && !reviews.length && !detail.threadsCursor) return null;
   return <View accessibilityLabel="Conversation" testID="follow-up-pr-conversation" style={{ gap: 8 }}>
     <View style={{ flexDirection: "row", alignItems: "baseline", gap: 8 }}>
       <Text accessibilityRole="header" style={{ color: c.foregroundMuted, fontSize: 11, lineHeight: 15, fontWeight: "600", letterSpacing: 0.5, textTransform: "uppercase" }}>Conversation</Text>
@@ -273,6 +269,22 @@ export function Conversation({ ctx, s, detail, queryKey, shown = {} }: { ctx: De
       <Button theme={theme} compact={compact} kind="ghost" icon="ChevronsDown" title={`Show more · ${detail.threadsTotal - detail.threads.length}`} loading={paging} onPress={() => void more()} />
     </View>}
   </View>;
+}
+/** Reads the next page of the PR's threads into the pane's read. */
+function useMoreThreads(s: PrSubject, detail: PrDetail, queryKey: readonly unknown[]) {
+  const queryClient = useQueryClient(); const toast = useToast();
+  const read = usePrRpc(prDetailRpc);
+  const [paging, setPaging] = useState(false);
+  const more = async () => {
+    if (!detail.threadsCursor) return;
+    setPaging(true);
+    try {
+      const page = await read({ key: s.key, after: detail.threadsCursor });
+      queryClient.setQueryData<PrDetail>(queryKey, d => d ? { ...d, threads: [...d.threads.filter(x => !page.threads.some(n => n.id === x.id)), ...page.threads], threadsCursor: page.threadsCursor, images: { ...d.images, ...page.images }, links: { ...d.links, ...page.links } } : d);
+    } catch (error) { toast.error(`Couldn't read more threads: ${errorText(error)}`); }
+    finally { setPaging(false); }
+  };
+  return { more, paging };
 }
 
 // ---------- the pane's anchor line and files (invariant 331) ----------
@@ -299,12 +311,12 @@ export const scrollToView = (root: Measured & { scrollTo(o: { y: number; animate
  * segmented control with each count in a badge; the section in view is the picked one, and pressing a tab scrolls to
  * its section. 2026-12-14, Tom: "They just don't look like buttons / tabs" (plain dim words between dots).
  */
-export function AnchorLine({ ctx, detail, active = "description", onJump, onHeight }: { ctx: DetailCtx; detail: PrDetail; active?: Anchor; onJump: (to: Anchor) => void; onHeight?: (h: number) => void }) {
+export function AnchorLine({ ctx, detail, inCode = false, active = "description", onJump, onHeight }: { ctx: DetailCtx; detail: PrDetail; /** A review session: the threads on the code aren't Conversation's. */ inCode?: boolean; active?: Anchor; onJump: (to: Anchor) => void; onHeight?: (h: number) => void }) {
   const { theme, compact } = ctx; const c = theme.colors;
   // Each count is what its section holds (invariant 444): Conversation's reviews and every thread, open or resolved,
   // with the ones not loaded yet, as its heading counts them; never "Conversation 0" over a section that lists a review.
   // The description's own threads draw in Description (invariant 1122), so Conversation doesn't count them.
-  const mine = detail.threads.filter(aboutDescription).length;
+  const mine = detail.threads.length - listed(detail, inCode).length;
   const talk = (detail.reviews?.length ?? 0) + Math.max(detail.threadsTotal, detail.threads.length) - mine;
   const items: Segment<Anchor>[] = [
     { value: "description", label: "Description" },
@@ -340,10 +352,11 @@ export function useFilesView(): [FilesView, (v: FilesView) => void] {
 /**
  * The PR's changed files, from the pane's one read (invariant 331): as a list or a tree of folders (invariant 434),
  * with a filter from FILTER_FROM files. A file opens its patch in place, read then (one page of patches serves the
- * next 99 files). Past the first 100, Show more reads the next page on ask. No line comments yet.
+ * next 99 files). Past the first 100, Show more reads the next page on ask.
  */
-export function Files({ ctx, s, detail, queryKey }: { ctx: DetailCtx; s: PrSubject; detail: PrDetail; queryKey: readonly unknown[] }) {
+export function Files({ ctx, s: of, detail, queryKey }: { ctx: DetailCtx; s: PrSubject; detail: PrDetail; queryKey: readonly unknown[] }) {
   const { theme, compact } = ctx; const c = theme.colors; const tr = useText();
+  const s = useMemo(() => ({ ...of, base: detail.base }), [of, detail.base]);
   const queryClient = useQueryClient(); const toast = useToast();
   const read = usePrRpc(prDetailRpc);
   const [paging, setPaging] = useState(false);
@@ -355,7 +368,19 @@ export function Files({ ctx, s, detail, queryKey }: { ctx: DetailCtx; s: PrSubje
   const box = useFirstWidth(width, setWidth);
   const [diff, setDiff] = useViewChoice<"split" | "one">("prs_diff", "split");
   const room = useContext(FilesRoomContext);
-  const view = room.all ? "all" : kept;
+  // A comment on the code that is asked for elsewhere on the page is only in All: the kept choice stays.
+  const asked = useAsked(s.key), [once, setOnce] = useKept(`prs:${s.key}:files-once`, false);
+  useEffect(() => { if (asked) setOnce(true); }, [asked]); // eslint-disable-line react-hooks/exhaustive-deps
+  const none = !detail.files.length, view = room.all || once || none ? "all" : kept;
+  // The threads on the code stand on their lines in All, so every page of them is read there.
+  const act = useThreadAct(s, queryKey), threads = useMemo(() => detail.threads.filter(t => !aboutDescription(t)), [detail.threads]);
+  const { more: moreThreads } = useMoreThreads(s, detail, queryKey);
+  useEffect(() => { if (view === "all" && detail.threadsCursor) void moreThreads(); }, [view, detail.threadsCursor]); // eslint-disable-line react-hooks/exhaustive-deps
+  const { review, act: write } = useReview(s, view === "all"), mine = detail.mine ?? (!!detail.pr && mineOf(detail.pr, s.me ?? []));
+  const paths = useMemo(() => detail.filesCursor ? null : new Set(detail.files.map(f => f.path)), [detail.files, detail.filesCursor]);
+  const talks = useMemo(() => detail.threadsCursor ? null : new Set(detail.threads.map(t => t.id)), [detail.threads, detail.threadsCursor]);
+  const lines = useLineNotes({ ctx, s, review, act: write, files: paths, threads: talks, all: view === "all", open: (detail.state ?? "OPEN") === "OPEN" });
+  const inCode = useMemo(() => [...threads, ...lines.threads], [threads, lines.threads]);
   const more = async () => {
     if (!detail.filesCursor) return;
     setPaging(true);
@@ -370,7 +395,8 @@ export function Files({ ctx, s, detail, queryKey }: { ctx: DetailCtx; s: PrSubje
   const rows = useMemo(() => view !== "list" ? fileTree(detail.files, closedSet, query) : null, [view, detail.files, closedSet, query]);
   // All reads the files in the tree's order, whatever folders are folded.
   const inOrder = useMemo(() => view === "all" ? fileTree(detail.files, undefined, query).flatMap(r => r.kind === "file" ? [r.file] : []) : [], [view, detail.files, query]);
-  if (!detail.files.length) return null;
+  // Words on files that all left the PR are still there to copy.
+  if (none) return lines.rest;
   const totals = fileTotals(s, detail);
   const total = totals.files;
   const toggleFolder = (path: string) => setClosed(was => was.includes(path) ? was.filter(p => p !== path) : [...was, path]);
@@ -390,9 +416,11 @@ export function Files({ ctx, s, detail, queryKey }: { ctx: DetailCtx; s: PrSubje
       </View>
       {all && sides && !compact && <IconButton theme={theme} icon={diff === "one" ? "Columns2" : "Rows2"} label={tr(diff === "one" ? "prs.files.twoSides" : "prs.files.oneColumn")} onPress={() => setDiff(diff === "one" ? "split" : "one")} />}
       {(all || room.full) && room.setFull && <IconButton theme={theme} icon={room.full ? "Minimize2" : "Maximize2"} label={tr(room.full ? "prs.files.showList" : "prs.files.wholeWidth")} onPress={() => room.setFull!(!room.full)} />}
-      {!room.all && <ViewSwitch theme={theme} compact={compact} value={view} onChange={setView} />}
+      {!room.all && <ViewSwitch theme={theme} compact={compact} value={view} onChange={v => { setOnce(false); setView(v); }} />}
     </View>
-    {all ? width > 0 && <FilesAll key={s.headSha} ctx={ctx} s={s} files={inOrder} tree={rows!} filter={filter} layout={diff} width={width} closed={closedSet} onFolder={toggleFolder} more={nothing} /> : <>{filter}
+    {all && room.all && <LastTime ctx={ctx} s={s} threads={threads} />}
+    {lines.rest}
+    {all ? width > 0 && <FilesAll key={`${s.headSha} ${s.base}`} ctx={ctx} s={s} files={inOrder} tree={rows!} filter={filter} layout={diff} width={width} closed={closedSet} onFolder={toggleFolder} more={nothing} threads={inCode} writing={lines.press} thread={(t, at) => isMine(t) ? lines.draw(t) : <CodeThread ctx={ctx} s={s} thread={t} at={at} onAct={act} waits={mine ? null : lines.replies} />} /> : <>{filter}
     <View testID={view === "tree" ? "follow-up-pr-files-tree" : "follow-up-pr-files-list"} style={{ borderWidth: 1, borderColor: c.border, borderRadius: 8, overflow: "hidden" }}>
       {rows ? rows.map((r, i) => r.kind === "folder"
         ? <FolderRow key={`d:${r.path}`} ctx={ctx} row={r} open={typed || !closedSet.has(r.path)} first={i === 0} near={near} onToggle={() => toggleFolder(r.path)} />
@@ -403,7 +431,7 @@ export function Files({ ctx, s, detail, queryKey }: { ctx: DetailCtx; s: PrSubje
     {detail.filesCursor && <View style={{ alignSelf: "flex-start" }}>
       <Button theme={theme} compact={compact} kind="ghost" icon="ChevronsDown" title={`Show more files · ${total - detail.files.length}`} loading={paging} onPress={() => void more()} />
     </View>}
-    {!compact && <Text style={{ color: c.foregroundMuted, fontSize: 12 }}>{`Comments on a line of code are on ${changeNoun([s.repo]).site} for now.`}</Text>}
+    {!compact && changeNoun([s.repo]).site !== "GitHub" && <Text style={{ color: c.foregroundMuted, fontSize: 12 }}>{`To comment on a line of code, use ${changeNoun([s.repo]).site} for now.`}</Text>}
   </View>;
 }
 
@@ -525,33 +553,60 @@ function SentReviewCard({ ctx, s, review: r, description, shown }: { ctx: Detail
   </View>;
 }
 
-function ThreadCard({ ctx, s, thread: t, onAct, about }: { ctx: DetailCtx; s: PrSubject; thread: ReviewThread; onAct: (t: ReviewThread, action: ThreadAction, body?: string) => Promise<boolean>;
-  /** A description thread drawn under its place: `gone` when its text left the description, `on` while landed on. */ about?: { gone: boolean; on: boolean } }) {
+/** A thread where it stands in the code (invariant `threads-stand-on-their-line`): a resolved one folds to a line; one whose code is gone shows it. */
+type Waits = ReturnType<typeof useLineNotes>["replies"];
+function CodeThread({ ctx, s, thread: t, at, onAct, waits }: { /** Replies wait for the review here. */ waits: Waits; ctx: DetailCtx; s: PrSubject; thread: ReviewThread; at: "line" | "hidden" | "top"; onAct: (t: ReviewThread, action: ThreadAction, body?: string) => Promise<boolean> }) {
+  const { theme, compact } = ctx; const c = theme.colors; const tr = useText();
+  const [open, setOpen] = useKept(`prs:${s.key}:${t.id}:open`, false);
+  useThreadKeys(t.id, `${t.resolved}${open}`, c.accent, null);
+  const on = threadLines(t), first = t.comments[0], gone = t.outdated || t.line === null && !!t.was;
+  const one = !!on && on.from === on.to, lines = on ? { from: on.from, to: on.to, line: on.to } : { from: 0, to: 0, line: 0 };
+  const head = gone ? tr(!t.was ? "prs.files.codeGone" : one ? "prs.files.wasLine" : "prs.files.wasLines", lines) : !on ? tr("prs.files.onFile") : at === "line" && one ? null : tr(one ? "prs.files.onLine" : "prs.files.onLines", lines);
+  if (!t.resolved || open || waits?.of(t.id).length) return <ThreadCard ctx={ctx} s={s} thread={t} onAct={onAct} code={{ head, waits, onFold: t.resolved ? () => setOpen(false) : undefined }} />;
+  return <View nativeID={`follow-up-line-${t.id}`} style={{ borderWidth: 1, borderColor: c.border, borderRadius: 8, overflow: "hidden", backgroundColor: c.surface0 }}><CodeHead ctx={ctx} thread={t} words={first && `${reviewerName({ login: first.author, name: first.name }, s.me ?? [])}: ${first.body}`} onFold={() => setOpen(true)} /></View>;
+}
+/** The line over a thread in the code: what it is on, and for a resolved one the way to open and fold it. `open`: the thread stands under it. */
+function CodeHead({ ctx, thread: t, words, onFold, open }: { ctx: DetailCtx; thread: ReviewThread; words?: string | null; onFold?: () => void; open?: boolean }) {
+  const { theme, compact } = ctx; const c = theme.colors; const tr = useText();
+  return <Pressable disabled={!onFold} accessibilityRole={onFold ? "button" : undefined} aria-expanded={onFold && !!open} onPress={onFold} style={x => ({ ...focusRing(focused(x), c, true), flexDirection: "row", alignItems: "center", gap: 6, minHeight: onFold ? compact ? 44 : 32 : 28, paddingHorizontal: 12, borderBottomWidth: open ? 1 : 0, borderBottomColor: c.border, backgroundColor: onFold && hovered(x) ? c.surface2 : undefined })}>
+    {t.resolved && <Icon name="Check" size={13} color={c.statusSuccess} />}
+    <Text numberOfLines={1} style={{ flex: 1, minWidth: 0, color: c.foregroundMuted, fontSize: 12 }}>{[t.resolved && tr("prs.files.resolved"), words].filter(Boolean).join(" · ")}</Text>
+    {onFold && <Icon name={open ? "ChevronUp" : "ChevronDown"} size={13} color={c.foregroundMuted} />}
+  </Pressable>;
+}
+
+function ThreadCard({ ctx, s, thread: t, onAct, about, code }: { ctx: DetailCtx; s: PrSubject; thread: ReviewThread; onAct: (t: ReviewThread, action: ThreadAction, body?: string) => Promise<boolean>;
+  /** A description thread drawn under its place: `gone` when its text left the description, `on` while landed on. */ about?: { gone: boolean; on: boolean };
+  /** Where it stands in the code: what its head says (null: nothing to say) and, once resolved, folding it again. */ code?: { head: string | null; onFold?: () => void; waits: Waits } }) {
   const { theme, compact, now } = ctx; const c = theme.colors; const tx = text(c, compact); const tr = useText();
   const d = about ? descriptionThread(t.comments[0]?.body ?? "") : null;
   // The reply field and its words survive a view rebuild (invariant 184).
-  const [replying, setReplying] = useKept(`prs:${s.key}:${t.id}:replying`, false);
-  const [words, setWords] = useKept(`prs:${s.key}:${t.id}:reply`, "");
+  const key = `prs:${s.key}:${t.id}:${code ? "line-" : ""}reply`;
+  const [replying, setReplying] = useKept(`${key}ing`, false), [words, setWords] = useKept(key, "");
   const [sending, setSending] = useState(false);
-  const site = changeNoun([s.repo]).site;
+  const site = changeNoun([s.repo]).site, toast = useToast(), waits = code?.waits ?? null;
   const send = async () => {
     const body = words.trim(); if (!body || sending) return;
     setSending(true);
-    const ok = await onAct(t, "reply", body);
+    const ok = waits ? await waits.act({ op: "add", reply: t.id, body }).then(() => true, e => { toast.error(tr("prs.lines.failed", { error: errorText(e) })); return false; }) : await onAct(t, "reply", body);
     setSending(false);
-    if (ok) { setWords(""); setReplying(false); }
+    // Drawn anew meanwhile, more may have been typed.
+    if (ok && readKept(key, words) === words) { setWords(""); setReplying(false); }
   };
   const replyWhy = threadRefusal(t, "reply");
   const flip: ThreadAction = t.resolved ? "unresolve" : "resolve";
   const flipWhy = threadRefusal(t, flip);
+  const keys = useThreadKeys(t.id, `${replying}`, c.accent, code ? { reply: replyWhy ? null : () => setReplying(true), flip: flipWhy ? null : () => void onAct(t, flip) } : null);
   const first = t.comments[0];
   const where = d ? tr("prs.review.onDescription") : threadWhere(t);
-  return <View nativeID={`follow-up-review-${t.id}`} accessibilityLabel={`Thread on ${where}${t.resolved ? ", resolved" : ""}`} style={{ borderWidth: 1, borderColor: about?.on ? c.accent : c.border, borderRadius: 8, overflow: "hidden", opacity: t.resolved ? 0.85 : 1 }}>
-    <View style={{ flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 12, paddingVertical: 6, backgroundColor: c.surface1, borderBottomWidth: 1, borderBottomColor: c.border }}>
+  return <View {...keys} nativeID={`follow-up-${code ? "line" : "review"}-${t.id}`} accessibilityLabel={`Thread on ${where}${t.resolved ? ", resolved" : ""}`} style={{ borderWidth: 1, borderColor: about?.on ? c.accent : c.border, borderRadius: 8, overflow: "hidden", opacity: t.resolved ? 0.85 : 1, ...(code ? { backgroundColor: c.surface0 } : {}) }}>
+    {code ? <>{(code.head || code.onFold) && <CodeHead ctx={ctx} thread={t} words={code.head} onFold={code.onFold} open />}
+    {t.outdated && t.was && <View style={{ paddingVertical: 4, borderBottomWidth: 1, borderBottomColor: c.border, backgroundColor: withAlpha(c.foregroundMuted, 0.1) }}>{t.was.lines.map((l, i) => <View key={i} style={{ flexDirection: "row", paddingLeft: 12 }}><CodeText text={l} code color={c.foregroundMuted} cap={40} /></View>)}</View>}</>
+    : <View style={{ flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 12, paddingVertical: 6, backgroundColor: c.surface1, borderBottomWidth: 1, borderBottomColor: c.border }}>
       <Icon name={d ? "FileText" : "FileCode"} size={13} color={c.foregroundMuted} />
       <Text numberOfLines={1} style={{ flex: 1, minWidth: 0, color: c.foregroundMuted, fontSize: 12, fontFamily: d ? undefined : MONO }}>{where}</Text>
       {t.resolved && <Text style={{ color: c.statusSuccess, fontSize: 12, fontWeight: "600" }}>Resolved</Text>}
-    </View>
+    </View>}
     <View style={{ paddingHorizontal: 12, paddingVertical: 10, gap: 12 }}>
       {d && (d.quote || d.image) && <QuoteLink c={c} k={s.key} id={t.id} quote={d.quote} image={d.image} muted={about?.gone} />}
       {d && about?.gone && <Text style={[tx.meta, { color: c.statusWarning }]}>{tr("prs.review.gone")}</Text>}
@@ -565,14 +620,15 @@ function ThreadCard({ ctx, s, thread: t, onAct, about }: { ctx: DetailCtx; s: Pr
           </Pressable>}
         </View>
       </View>)}
+      {waits?.of(t.id).map(n => <WaitingReply key={n.id} ctx={ctx} k={s.key} n={n} act={waits.act} host={waits.host} redraw={waits.redraw} />)}
       {replying && <SubmitScope enabled={!!words.trim() && !sending} onSubmit={() => void send()} compact={compact} style={{ gap: 8 }}>
         <DictatedField theme={theme} compact={compact} multiline autoFocus value={words} onChangeText={setWords} placeholder={["Reply…"]} accessibilityLabel={`Reply on ${threadWhere(t)}`} editable={!sending}
           onKeyPress={e => { if (e.nativeEvent.key === "Escape") setReplying(false); }}
           style={{ minHeight: compact ? 88 : 72, borderWidth: 1, borderColor: c.border, borderRadius: 6, paddingHorizontal: 10, paddingVertical: 8, color: c.foreground, backgroundColor: c.surface0, fontSize: compact ? 15 : 13, lineHeight: compact ? 20 : 18, textAlignVertical: "top" }} />
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+        {waits ? <Foot ctx={ctx} title={tr("prs.lines.addReply")} off={!words.trim()} busy={sending} onCancel={() => { setWords(""); setReplying(false); forgetAdds(s.key); }} onGo={() => void send()} /> : <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
           <Button theme={theme} compact={compact} kind="primary" icon="Send" title="Reply" shortcut loading={sending} disabled={!words.trim() || sending} onPress={() => void send()} />
           <Button theme={theme} compact={compact} kind="ghost" title="Cancel" disabled={sending} onPress={() => setReplying(false)} />
-        </View>
+        </View>}
       </SubmitScope>}
       {!replying && <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
         {!replyWhy && <Button theme={theme} compact={compact} kind="secondary" icon="Reply" title={words.trim() ? "Reply · draft" : "Reply"} onPress={() => setReplying(true)} />}

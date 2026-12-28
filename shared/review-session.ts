@@ -14,6 +14,8 @@ export type Mark =
   /** `id`: the hold it is about. undoing: its Undo is on its way. unknown: nobody answered; `why`: what holding it said (absent: its Undo). */
   | { kind: "undoing"; verdict: Verdict; words?: string; id: string }
   | { kind: "unknown"; verdict: Verdict; words?: string; id: string; why?: string }
+  /** Nobody can tell any more whether it was sent: to do again, by the developer's own press. */
+  | { kind: "maybe"; verdict: Verdict; words?: string }
   | { kind: "skipped" } | { kind: "gone"; why: string };
 /** `at`: the PR on screen; null once the end is on screen. */
 export type ReviewSession = { order: string[]; at: string | null; marks: Record<string, Mark> };
@@ -29,7 +31,7 @@ export function queueOrder(rows: readonly Row[], sort: SortKey, stacks: Map<stri
 }
 
 /** Still to do: nothing decided, or a review that didn't go. */
-const todo = (s: ReviewSession, k: string) => { const m = s.marks[k]; return !m || m.kind === "failed"; };
+export const todo = (m: Mark | undefined) => !m || m.kind === "failed" || m.kind === "maybe";
 /** No verdict now: one is on its way or being taken back, or nobody knows yet whether it is, or the PR left the list. */
 export const locked = (m: Mark | undefined) => m?.kind === "sending" || m?.kind === "undoing" || m?.kind === "unknown" || m?.kind === "gone";
 /** A verdict opens the box first when something would go out with it unseen: words, comments, or it isn't read yet what waits. */
@@ -39,14 +41,14 @@ export const startReview = (keys: readonly string[], at?: string | null): Review
 /** The next PR to do after `from`, going round once to any passed over by a jump; null: nothing left. */
 export function nextTodo(s: ReviewSession, from: string | null): string | null {
   const i = from ? s.order.indexOf(from) : -1;
-  return [...s.order.slice(i + 1), ...s.order.slice(0, Math.max(0, i))].find(k => todo(s, k)) ?? null;
+  return [...s.order.slice(i + 1), ...s.order.slice(0, Math.max(0, i))].find(k => todo(s.marks[k])) ?? null;
 }
 const put = (s: ReviewSession, k: string, m: Mark | null): ReviewSession => { const marks = { ...s.marks }; if (m) marks[k] = m; else delete marks[k]; return { ...s, marks }; };
 
 /** Skip: one not decided is marked and the next to do comes; on one already decided it only walks forward. */
 export function forward(s: ReviewSession): ReviewSession {
   if (!s.at) return s;
-  if (s.marks[s.at] && s.marks[s.at]!.kind !== "failed") { const next = s.order[s.order.indexOf(s.at) + 1]; return { ...s, at: next ?? nextTodo(s, s.at) }; }
+  if (!todo(s.marks[s.at])) { const next = s.order[s.order.indexOf(s.at) + 1]; return { ...s, at: next ?? nextTodo(s, s.at) }; }
   const marked = put(s, s.at, { kind: "skipped" });
   return { ...marked, at: nextTodo(marked, s.at) };
 }
@@ -86,7 +88,7 @@ export const undone = (s: ReviewSession, key: string): ReviewSession => put(s, k
 export function again(s: ReviewSession): ReviewSession {
   const marks = Object.fromEntries(Object.entries(s.marks).filter(([, m]) => m.kind !== "skipped"));
   const next = { ...s, marks };
-  return { ...next, at: next.order.find(k => todo(next, k)) ?? null };
+  return { ...next, at: next.order.find(k => todo(next.marks[k])) ?? null };
 }
 
 /** What GitHub says now: a PR that came goes last, one that left is marked, one that is back is to do; nothing on screen moves. */
@@ -97,7 +99,8 @@ export function synced(s: ReviewSession, live: readonly string[], why: (key: str
   const more = live.filter(k => !s.order.includes(k));
   return changed || more.length ? { ...s, marks, order: [...s.order, ...more] } : s;
 }
-export const doneCount = (s: ReviewSession) => s.order.filter(k => s.marks[k] && !["failed", "undoing", "unknown"].includes(s.marks[k]!.kind)).length;
+/** Reviewed, or gone from the list. Skipped isn't done. */
+export const doneCount = (s: ReviewSession) => s.order.filter(k => s.marks[k] && !["skipped", "failed", "maybe", "undoing", "unknown"].includes(s.marks[k]!.kind)).length;
 
 /** Why a PR that left the list needs no review any more, in what is known of it; null: only that it left. */
 export type LeftWhy = "merged" | "closed" | "draft" | "byYou" | "approved" | "notAsked";
@@ -131,8 +134,8 @@ export function sessionPress(e: Parameters<typeof sessionKey>[0], at: { typing: 
   if (at.box) return e.key.length === 1 && !e.metaKey && !e.ctrlKey && !e.altKey ? "box" : null;
   return sessionKey(e);
 }
-/** The session's keys as its keys window lists them. */
+/** The session's keys as its keys window lists them, each with its words' key. */
 export const SESSION_KEYS = [
-  ["A", "approve"], ["⇧A", "approveWords"], ["C", "comment"], ["R", "changes"], ["Z", "undo"],
-  ["J / →", "skip"], ["K / ←", "back"], ["F / ⇧F", "file"], ["Space", "scroll"], ["S", "keys"], ["Esc", "leave"],
+  ["A", "prs.session.verdict.approve"], ["⇧A", "prs.session.keys.approveWords"], ["C", "prs.session.verdict.comment"], ["R", "prs.session.verdict.request_changes"], ["Z", "prs.session.keys.undo"],
+  ["J / →", "prs.session.keys.skip"], ["K / ←", "prs.session.keys.back"], ["F / ⇧F", "prs.session.keys.file"], ["N / ⇧N", "prs.session.keys.thread"], ["↵ / E", "prs.session.keys.answer"], ["↑ ↓", "prs.session.keys.lines"], ["Space", "prs.session.keys.scroll"], ["S", "prs.session.keys.keys"], ["Esc", "prs.session.backToList"],
 ] as const;

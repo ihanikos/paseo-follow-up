@@ -237,6 +237,8 @@ export const reviewThreadSchema = lazySchema(() => z.object({
   id: z.string(), path: z.string(), line: z.number().nullable(), resolved: z.boolean(), outdated: z.boolean(),
   canReply: z.boolean(), canResolve: z.boolean(), canUnresolve: z.boolean(),
   comments: z.array(threadCommentSchema), more: z.number(),
+  /** Which side of the diff `line` counts on, the first of several lines, and for a thread whose lines are gone the code it was about. */
+  side: z.enum(["old", "new"]).optional(), from: z.number().optional(), was: z.object({ from: z.number(), lines: z.array(z.string()) }).optional(),
 }));
 export type ReviewThread = z.infer<typeof reviewThreadSchema>;
 /**
@@ -287,6 +289,7 @@ export const prDetailSchema = lazySchema(() => z.object({
   // Invariant 377: whether the developer opened it, from the forge (GitHub's viewerDidAuthor, GitLab's author among the
   // developer's logins), so the sheet's Edit follows the pane's rule; absent when unknown (no Edit).
   mine: z.boolean().optional(),
+  /** Its base branch and how often that was changed or rewritten: what the old side of its diff starts from. Absent: not known. */ base: z.string().optional(),
   // Invariant 438: GitHub's limit stopped a fresh read, so this is the last one, until GitHub's reset (epoch ms).
   limitedUntil: z.number().optional(),
   // Invariant 462 (`a-pr-link-opens-its-page`): the PR's title, state and list row ride the same request, so a PR the
@@ -879,7 +882,7 @@ function whoNames(names: readonly string[], word = "and"): string {
   if (first.length <= 2) return first.join(` ${word} `);
   return `${first.slice(0, 2).join(", ")} +${first.length - 2}`;
 }
-const isMe = (login: string, me: readonly string[]) => me.some(l => l.replace(/^@/, "").toLowerCase() === login.replace(/^@/, "").toLowerCase());
+export const isMe = (login: string, me: readonly string[]) => me.some(l => l.replace(/^@/, "").toLowerCase() === login.replace(/^@/, "").toLowerCase());
 /** Who is in a review state, the developer first as "you" (never their own name). */
 const reviewersIn = (p: InboxPr, state: InboxPr["reviewers"][number]["state"], me: readonly string[] = []) => {
   const there = peopleFirst(p.reviewers).filter(r => r.state === state);

@@ -38,8 +38,8 @@ test("the keys: one each, none with ⌘ but ⌘Z, and the keys window lists ever
   for (const mod of ["metaKey", "ctrlKey", "altKey"]) for (const key of ["a", "r", "c", "j", "k", "f", "s"]) assert.equal(sessionKey({ key, [mod]: true }), null, `${mod}+${key} isn't the session's`);
   assert.equal(sessionKey({ key: "z", metaKey: true }), "undo");
   const listed = SESSION_KEYS.map(([k]) => k).join(" ");
-  for (const k of ["A", "⇧A", "C", "R", "Z", "J", "K", "F", "⇧F", "S", "Esc"]) assert.ok(listed.includes(k), `${k} is in the window`);
-  for (const [, what] of SESSION_KEYS) assert.ok(!english(`prs.session.keys.${what}`).startsWith("prs."), what);
+  for (const k of ["A", "⇧A", "C", "R", "Z", "J", "K", "F", "⇧F", "N", "⇧N", "E", "S", "Esc"]) assert.ok(listed.includes(k), `${k} is in the window`);
+  for (const [, what] of SESSION_KEYS) assert.ok(!english(what).startsWith("prs."), what);
 });
 
 test("a verdict or a skip opens the next one; skipped ones come back at the end", () => {
@@ -47,7 +47,7 @@ test("a verdict or a skip opens the next one; skipped ones come back at the end"
   assert.equal(s.at, "b"); assert.deepEqual(s.marks.a, { kind: "sending", verdict: "approve" });
   s = forward(s); assert.equal(s.at, "c"); assert.equal(s.marks.b?.kind, "skipped");
   s = decide(decide(s, "comment", "See the note."), "request_changes", "No.");
-  assert.equal(s.at, null, "the end"); assert.equal(doneCount(s), 4);
+  assert.equal(s.at, null, "the end"); assert.equal(doneCount(s), 3, "skipped is not done");
   const more = again(s); assert.equal(more.at, "b"); assert.equal(doneCount(more), 3);
   assert.equal(back(s).at, "d", "Back from the end is the last one");
 });

@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { tempDir, trackPersistence, fileTempDir } from "./support/store-temp-dir";
-import { PrInbox, detailQuery, type PrInboxDeps } from "../server/pr-inbox";
+import { PrInbox, detailQuery, threadsOf, type PrInboxDeps } from "../server/pr-inbox";
 import { conversation, threadWhere, threadRefusal, threadsForAgent, prDetailSchema, type ReviewThread } from "../shared/pr-inbox";
 import { DEVELOPER, agentActor } from "../shared/actor";
 import { checkedApi } from "./support/checked-graphql";
@@ -156,4 +156,15 @@ test("pr_detail gives an agent the open threads whole and the resolved ones as a
   assert.ok(v.open[0]!.comments.at(-1)!.body.length <= 1501);
   assert.deepEqual(v.resolved, [{ id: "PRRT_r", where: "src/a.ts:3", comments: 14 }]);
   assert.ok(JSON.stringify(v).length < 20_000);
+});
+
+test("threads-stand-on-their-line: the read says each thread's side and lines, and what the code was once it is gone", () => {
+  const hunk = "@@ -5,3 +5,4 @@ x\n context\n-old one\n+new one\n+new two\n+new three\n\\ No newline at end of file";
+  const place = (o: Record<string, unknown>) => { const { side, from, was } = threadsOf({ nodes: [threadNode({ originalLine: 8, first: { nodes: [{ diffHunk: hunk }] }, ...o })] }).threads[0]!; return { side, from, was }; };
+  assert.deepEqual(place({ diffSide: "RIGHT", startLine: 40 }), { side: "new", from: 40, was: undefined });
+  assert.deepEqual(place({ diffSide: "LEFT", startLine: 42 }), { side: "old", from: undefined, was: undefined }, "one line has no first of several");
+  assert.deepEqual(place({ line: null, isOutdated: true, diffSide: "RIGHT", originalStartLine: 7 }), { side: "new", from: undefined, was: { from: 7, lines: ["new two", "new three"] } });
+  assert.deepEqual(place({ line: null, isOutdated: true, diffSide: "LEFT", originalLine: 6 }), { side: "old", from: undefined, was: { from: 6, lines: ["old one"] } });
+  assert.deepEqual(place({ line: null, diffSide: "RIGHT", originalLine: null }).was, undefined, "a comment on the whole file is about no line");
+  assert.match(detailQuery(2140), /startLine diffSide/);
 });

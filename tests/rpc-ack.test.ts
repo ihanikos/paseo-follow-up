@@ -59,6 +59,7 @@ const EXEMPT: Record<string, string> = {
   "follow.pr-detail": "Opening a PR's pane reads its description from GitHub once per head and caches it; read-only.",
   "follow.pr-patch": "Opening a changed file in a PR's pane reads its patch from GitHub once per head and caches it; read-only.",
   "follow.pr-lines": "Opening the unchanged lines between hunks reads that file from GitHub once per head and keeps it; read-only.",
+  "follow.pr-line-now": "After a push the worker reads the file on both commits from GitHub, once each and kept, to say where an unsent comment's lines are; read-only.",
   "follow.pr-viewed": "The Viewed box draws on the press and goes back with a toast if GitHub refuses; without a path it only reads GitHub's marks.",
   "follow.pr-workflow": "Settings → Pull requests resolves each repository's workflow (Graphite or GitHub); read-only.",
   "follow.set-pr-workflow": "Saves the setting, then re-resolves the workflow for the view it returns.",

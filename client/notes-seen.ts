@@ -1,6 +1,7 @@
 import { LAST_SEEN_KEY, NOTES_SEEN_KEY, deviceSeenFrom, highestSeen, type ReleaseNotesView } from "../shared/changelog";
 import { deviceStorage, localViewStorage, viewStatus } from "../shared/settings-nav";
 import { isNewer } from "../shared/version";
+import { hasPageStorage } from "../shared/page-storage";
 
 /**
  * closed-notes-stay-closed: the newest version whose notes this device is done with, and which surface shows What's new.
@@ -20,8 +21,7 @@ export const subscribeNotes = (l: () => void) => { const { listeners } = page();
 export const notesPageVersion = () => page().version;
 
 /** Where view state outlives the app: the device document, or localStorage on web and desktop. */
-const localStore = () => { try { return typeof (globalThis as { localStorage?: Storage }).localStorage?.getItem === "function"; } catch { return false; } };
-export const persistent = () => viewStatus() === "ready" || localStore();
+export const persistent = () => viewStatus() === "ready" || hasPageStorage();
 
 /** The document and the localStorage cache can each be behind the other (another copy, another window): the newest wins. */
 const stored = () => highestSeen({ marks: [deviceStorage.get(NOTES_SEEN_KEY), localViewStorage.get(NOTES_SEEN_KEY), page().seen], older: [deviceStorage.get(LAST_SEEN_KEY), localViewStorage.get(LAST_SEEN_KEY)] });
@@ -32,7 +32,7 @@ const stored = () => highestSeen({ marks: [deviceStorage.get(NOTES_SEEN_KEY), lo
  * not on every launch.
  */
 export const seenOnDevice = (view: Pick<ReleaseNotesView, "hostSeen">): string | null | undefined =>
-  deviceSeenFrom({ status: viewStatus(), local: localStore(), stored, hostSeen: highestSeen({ marks: [view.hostSeen, page().seen] }) });
+  deviceSeenFrom({ status: viewStatus(), local: hasPageStorage(), stored, hostSeen: highestSeen({ marks: [view.hostSeen, page().seen] }) });
 
 /** This device is done with the notes up to `version`. A lower version than the mark changes nothing. */
 export function raiseSeen(version: string): void {

@@ -1,0 +1,4 @@
+raw: 39000
+gzip: 14250
+
+Writing comments on lines of code, in Files' All view and the review session: choosing lines by hand, keyboard and finger (`client/line-press.ts`), the box with a suggested change, the comment and the reply that wait for the review, "What you wrote last time" (`client/line-notes.tsx`), asking the worker where a comment's lines are after a push (`shared/line-notes.ts`), what is typed and not added yet (`client/open-words.ts`), the list of what goes out with a verdict, the counts, and the words for all of it. In the client because the diff is drawn there. The worker keeps and sends the comments, and compares the files after a push. Measured over the thread keys, both merged into main: +38,851 raw / +14,192 gzip (2026-12-28, main c7a35f2154), a good part of it for lost answers, words put away or left without a place, and a review on two computers. The rest is room for other merges.

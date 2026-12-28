@@ -1,0 +1,1 @@
+- In a pull request's files, N goes to the next open comment and Shift N to the one before. Enter replies and E resolves.

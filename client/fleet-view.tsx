@@ -10,6 +10,7 @@ import type { PaseoWorkspaceLite } from "../shared/home";
 import { useHomeCounts, type HomeSources } from "./home-data";
 import type { SidebarViewProps } from "./sidebar-view";
 import type { Theme } from "./theme";
+import { tabStorage } from "../shared/page-storage";
 
 /**
  * The fleet's one gate (one-list-covers-every-host, home-covers-every-host: invariants 356, 401). Every surface that
@@ -86,13 +87,12 @@ const SEEN_MAX_ROWS = 200;
 const SEEN_MAX_AGE_MS = 6 * 3600_000;
 const SEEN_WRITE_MS = 30_000;
 type SeenRecord = { v: 1; label: string; at: number; rows: PaseoWorkspaceLite[] };
-const seenStore = (): Storage | null => { try { return (globalThis as { sessionStorage?: Storage }).sessionStorage ?? null; } catch { return null; } };
 const seenWritten = new Map<string, { sig: string; at: number }>();
 let seenRestored = false;
 function restoreSeen(now: number): void {
   if (seenRestored) return;
   seenRestored = true;
-  const store = seenStore();
+  const store = tabStorage();
   if (!store) return;
   try {
     for (let i = 0; i < store.length; i++) {
@@ -111,7 +111,7 @@ function restoreSeen(now: number): void {
   } catch { /* storage unreadable: memory only */ }
 }
 function keepSeen(host: SidebarHost, rows: readonly PaseoWorkspaceLite[], now: number): void {
-  const store = seenStore();
+  const store = tabStorage();
   if (!store) return;
   const kept = rows.slice(0, SEEN_MAX_ROWS).map(r => ({ id: r.id, name: r.name, project: r.project ?? null, activityAt: r.activityAt ?? null, ...(r.pinnedAt !== undefined ? { pinnedAt: r.pinnedAt } : {}) }));
   const sig = JSON.stringify([host.label, kept]);

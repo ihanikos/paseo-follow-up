@@ -1,10 +1,11 @@
 import { useEffect, useRef, useSyncExternalStore } from "react";
-import * as plugin from "@getpaseo/plugin";
-import * as sdk from "@getpaseo/plugin/client";
 import { z } from "zod";
 import { useKeptDevice } from "./last-known-device";
+import { useWordsDevice } from "./kept-device";
 import { isViewKey, localViewStorage, setDeviceBackend, setViewStatus, subscribeView, viewChanged, viewSnapshot, type KeyValue } from "../shared/settings-nav";
+import { defineDocument, keepsDocument, useDocument, type DeviceDocument } from "./device-document";
 import { lazySchema } from "../shared/lazy-schema";
+import { pageStorage } from "../shared/page-storage";
 
 /**
  * The device settings document `follow-up-view` (Paseo 0.16, `scope: "device"`): view state only, keyed by the same
@@ -16,12 +17,8 @@ import { lazySchema } from "../shared/lazy-schema";
 export const VIEW_SCHEMA = lazySchema(() => z.object({ migrated: z.boolean().default(false), entries: z.record(z.string(), z.string()).default({}) }));
 export type ViewValues = z.output<typeof VIEW_SCHEMA>;
 
-type Define = (definition: { id: string; scope: "device"; version: number; schema: typeof VIEW_SCHEMA }) => unknown;
 /** The definition, or null where the host can't keep device settings (0.15 SDK throws, or no defineSettings). */
-export function viewDefinition(define: unknown = (plugin as { defineSettings?: unknown }).defineSettings): unknown | null {
-  if (typeof define !== "function") return null;
-  try { return (define as Define)({ id: "follow-up-view", scope: "device", version: 1, schema: VIEW_SCHEMA }); } catch { return null; }
-}
+export const viewDefinition = (define?: unknown) => defineDocument("follow-up-view", VIEW_SCHEMA, define);
 
 /**
  * The first values a device saves: its document if it already migrated, else the document's entries over every view
@@ -34,7 +31,7 @@ export function seedValues(values: ViewValues, cache: { keys(): string[]; get(ke
   return { values: { migrated: true, entries: { ...entries, ...values.entries } }, changed: true };
 }
 
-type State = { status: string; values?: ViewValues; revision?: string; save?(values: ViewValues, revision: string): Promise<boolean>; reload?(): Promise<void> };
+type State = DeviceDocument<ViewValues>;
 
 /** A KeyValue over the loaded document: reads its entries, writes save the whole document (coalesced). */
 export function documentBackend(initial: ViewValues, persist: (values: ViewValues) => void): KeyValue & { replace(values: ViewValues): void } {
@@ -103,7 +100,7 @@ export function documentSync(current: () => State) {
   };
 }
 
-const localKeys = () => { try { const s = (globalThis as { localStorage?: Storage }).localStorage; return s ? Array.from({ length: s.length }, (_, i) => s.key(i) ?? "").filter(Boolean) : []; } catch { return []; } };
+const localKeys = () => { try { const s = pageStorage(); return s ? Array.from({ length: s.length }, (_, i) => s.key(i) ?? "").filter(Boolean) : []; } catch { return []; } };
 
 // One owner: the first mounted Follow-up surface syncs the document; the rest only read through deviceStorage. When the
 // owner unmounts, the next surface takes over; the backend stays in place meanwhile, so reads never fall back.
@@ -113,13 +110,12 @@ const notifyOwner = () => { for (const l of ownerListeners) l(); };
 const subscribeOwner = (l: () => void) => { ownerListeners.add(l); return () => { ownerListeners.delete(l); }; };
 const ownerSnapshot = () => owner;
 const definition = viewDefinition();
-const useSettings = (sdk as { useSettings?: (definition: unknown) => State }).useSettings;
 /** True where this app keeps the device document: a reader that needs it (What's new "seen") waits for it to load. */
-export const viewDocumentExpected = !!definition && typeof useSettings === "function";
+export const viewDocumentExpected = keepsDocument(definition);
 if (viewDocumentExpected) setViewStatus("loading");
 
 function useViewSyncLive() {
-  const state = useSettings!(definition);
+  const state: State = useDocument(definition);
   const me = useRef<symbol>(Symbol("view-sync")).current;
   const current = useSyncExternalStore(subscribeOwner, ownerSnapshot, ownerSnapshot);
   useEffect(() => {
@@ -148,7 +144,7 @@ function useViewSyncLive() {
 export const useViewSync: () => void = viewDocumentExpected ? useViewSyncLive : () => undefined;
 
 /** useViewSync as a component, for surfaces that mount it beside their body; it also reads the phone's last-known records (invariant 873). */
-export function ViewSync() { useViewSync(); useKeptDevice(); return null; }
+export function ViewSync() { useViewSync(); useKeptDevice(); useWordsDevice(); return null; }
 
 /** Re-render on any view-state change (the document arriving, or a write). */
 export const useViewVersion = (): number => useSyncExternalStore(subscribeView, viewSnapshot, viewSnapshot);

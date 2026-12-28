@@ -75,6 +75,8 @@ export type RpcTool = {
   toRpc?: (args: Record<string, any>, caller?: string) => unknown;
   /** A read RPC whose answer the dry run shows as `before`. */
   before?: { rpc: string; input?: (args: Record<string, any>) => unknown };
+  /** What the dry run saw that the confirm goes by, so it does nothing to what changed in between. */
+  pin?: (before: any) => Record<string, unknown>;
   guard?: (args: Record<string, any>, caller: string) => string | null;
   /** Why this call would drop something saved that it doesn't name, or null. */
   drops?: (args: Record<string, any>, state: State) => string | null;
@@ -103,7 +105,7 @@ const lineSeen = (name: "Telegram" | "Slack") => (out: any) => {
 
 /** pr_review's arguments as the pane's request: an agent's quote is the words alone (the server finds their place). */
 const reviewArgs = (a: Record<string, any>) => ({ key: a.key, op: a.op, ...(a.quote ? { quote: { exact: a.quote, prefix: "", suffix: "" } } : {}),
-  ...(a.image !== undefined ? { image: a.image } : {}), ...(a.box ? { box: a.box } : {}),
+  ...(a.image !== undefined ? { image: a.image } : {}), ...(a.box ? { box: a.box } : {}), ...(a.path || a.line ? { line: { path: a.path ?? "", side: a.side ?? "new", line: a.line ?? 0, ...(a.from ? { from: a.from } : {}), code: [] } } : {}), ...(a.thread ? { reply: a.thread } : {}),
   ...(a.body !== undefined ? { body: a.body } : {}), ...(a.id ? { id: a.id } : {}), ...(a.event ? { event: a.event } : {}), ...(a.summary !== undefined ? { summary: a.summary } : {}), ...(a.head ? { head: a.head } : {}) });
 const id = z.string().trim().min(1).max(200);
 const repo = githubRepoSchema();
@@ -164,10 +166,11 @@ export const RPC_TOOLS: readonly RpcTool[] = [
   { name: "pr_resolve", rpc: "follow.pr-thread", kind: "planned", before: { rpc: "follow.pr-thread-plan", input: a => ({ key: a.key, thread: a.thread, action: a.resolved === false ? "unresolve" : "resolve" }) },
     input: z.strictObject({ key: prKeySchema("Use owner/repo#number keys from pr_inbox."), thread: id, resolved: z.boolean().default(true), ...confirm }), toRpc: a => ({ key: a.key, thread: a.thread, action: a.resolved === false ? "unresolve" : "resolve" }) },
   // pr_review writes and sends the review on a PR's description (invariants 384, 385), the pane's own path, planned.
-  { name: "pr_review", rpc: "follow.pr-review-act", kind: "planned", before: { rpc: "follow.pr-review-plan", input: a => reviewArgs(a) },
+  { name: "pr_review", rpc: "follow.pr-review-act", kind: "planned", before: { rpc: "follow.pr-review-plan", input: a => reviewArgs(a) }, pin: out => typeof out?.was === "string" ? { was: out.was } : {},
     input: z.strictObject({ key: prKeySchema("Use owner/repo#number keys from pr_inbox."), op: z.enum(REVIEW_OPS), quote: z.string().trim().min(1).max(QUOTE_MAX).optional(),
-      image: z.number().int().min(1).max(REVIEW_IMAGES_MAX).optional(), box: boxSchema.strict().optional(), body: z.string().trim().min(1).max(REPLY_MAX).optional(),
-      id: z.string().min(1).max(64).optional(), event: z.enum(REVIEW_EVENTS).optional(), summary: z.string().max(REPLY_MAX).optional(), head: z.string().trim().min(1).max(200).optional(), ...confirm }), toRpc: a => reviewArgs(a) },
+      image: z.number().int().min(1).max(REVIEW_IMAGES_MAX).optional(), box: boxSchema.strict().optional(), path: z.string().min(1).max(1000).optional(), line: z.number().int().min(1).optional(), from: z.number().int().min(1).optional(), side: z.enum(["old", "new"]).optional(), thread: id.optional(), body: z.string().trim().min(1).max(REPLY_MAX).optional(),
+      id: z.string().min(1).max(64).optional(), event: z.enum(REVIEW_EVENTS).optional(), summary: z.string().max(REPLY_MAX).optional(), head: z.string().trim().min(1).max(200).optional(), ...confirm })
+      .refine(a => !a.path === !a.line, { message: "A comment on code names both path and line." }).refine(a => a.path || !a.from && !a.side, { message: "from and side go with path and line." }), toRpc: a => reviewArgs(a) },
   { name: "pr_batch", rpc: "follow.pr-batch", kind: "planned", before: { rpc: "follow.pr-batch-plan", input: a => ({ action: a.action, keys: a.keys, ...batchNames(a), by: "agent" }) },
     toRpc: a => ({ action: a.action, keys: a.keys, ...batchNames(a), by: "agent" }),
     input: z.strictObject({ action: z.enum(BATCH_ACTIONS), keys: z.array(prKeySchema("Use owner/repo#number keys from pr_inbox.")).min(1).max(BATCH_KEYS_MAX), reviewers: z.array(reviewerLoginSchema).min(1).max(MAX_REVIEWERS).optional(),
@@ -454,6 +457,7 @@ export const PARITY: Record<string, { tools: readonly string[]; note?: string } 
   "follow.pr-detail": { tools: ["pr_detail"] },
   "follow.pr-patch": { tools: ["pr_patch"] },
   "follow.pr-lines": { exempt: "Opens the unchanged lines between a patch's hunks in the pane, read-only; an agent reads the file itself in its checkout." },
+  "follow.pr-line-now": { exempt: "Tells the pane where an unsent comment's lines are after a push, read-only; an agent says itself which line its comment is on (pr_review)." },
   "follow.pr-viewed": { tools: ["pr_viewed"], note: "The All view's Viewed box on a file; pr_detail's files say which are marked." },
   "follow.pr-image": { exempt: "Draws an image in a PR's words (description, reviews, threads) in the pane, read-only; pr_detail gives the agent the words and their image links." },
   "follow.avatars": { exempt: "Draws each person's forge picture on their face (invariant 393), read-only; agents already get every login." },
@@ -461,7 +465,7 @@ export const PARITY: Record<string, { tools: readonly string[]; note?: string } 
   "follow.set-pr-sections": { tools: ["set_pr_sections"] },
   "follow.pr-batch": { tools: ["pr_batch"] },
   "follow.pr-review": { tools: ["pr_detail"], note: "The pane's pending comments and summary; pr_detail returns them as review." },
-  "follow.pr-review-act": { tools: ["pr_review"], note: "Comment on selected description text, Edit, Delete, the review box's Summary, Submit and Discard review; a review held for Undo, and Undo." },
+  "follow.pr-review-act": { tools: ["pr_review"], note: "Comment on selected description text, on lines of code and in a thread, Edit, Delete, the review box's Summary, Submit and Discard review; a review held for Undo, and Undo." },
   "follow.pr-thread": { tools: ["pr_reply", "pr_resolve"], note: "The pane's Reply, Resolve and Unresolve on one review thread." },
   "follow.pr-stats": { tools: ["pr_stats"], note: "The page's leaderboard, a person's drill-down (person) and a refresh (fresh); pr_stats also returns the waiting-now list the page leaves out." },
   "follow.pr-stats-settings": { tools: ["pr_stats_settings"], note: "With estimate: true it is the opt-in sheet's numbers; set_pr_stats enable shows them as its dry run." },
