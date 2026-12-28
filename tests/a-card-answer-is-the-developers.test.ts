@@ -239,7 +239,8 @@ test("a-card-answer-is-the-developers: a forwarded message that quotes a card an
   const own = answerMessage({ id: "Q1", title: "Start a new workspace for ACME-12?", options: picks } as never, "B");
   const quotes = forward(given);
   assert.equal(startApproval(envelopeText([own, quotes])), null, "Skip stays Skip");
-  // As the Assistant's latest message, through the real gate.
+  // Alone in the Assistant's chat, through the real gate: their own answers before it still count.
+  f.tail.length = 0;
   f.tail.push({ type: "user_message", text: quotes, messageId: "forward-1" });
   await f.inbox.noteDelivery(ASSISTANT, "forward-1", "developer");
   for (const key of ["ACME-12", "ACME-14"]) assert.equal(await f.starts(key), false, key);

@@ -75,7 +75,7 @@ test("another agent's answer, a recorded one and a quoted one start nothing", as
   await f.settle();
   assert.equal((await f.question(b.id)).plans, undefined);
   f.typed(`For reference, what I got:\n${answerMessage(await f.question(b.id), "A")}`);
-  await assert.rejects(f.confirm(b.planId), /doesn't ask for/);
+  await assert.rejects(f.confirm(b.planId), /Nothing the developer asked for covers/);
   assert.deepEqual(f.made, []);
 });
 
@@ -376,7 +376,7 @@ test("one plan goes on one card and one option; an unknown or old id goes on non
 test("the go-ahead in chat starts the card's plan and closes the card; without one it is refused as today", async t => {
   const f = await heldFixture(t);
   const { id, planId } = await asked(f);
-  await assert.rejects(f.confirm(planId), /doesn't ask for|approve/);
+  await assert.rejects(f.confirm(planId), /Nothing the developer asked for covers|approve/);
   assert.equal((await f.question(id)).closed, null);
   f.typed("yes, start a workspace for ACME-12");
   await f.confirm(planId); await f.settle();
@@ -452,6 +452,25 @@ test("a press on its way: another plan for the same work is refused", async t =>
   await f.press(id); await f.held.settled();
   f.world.up = true;
   await assert.rejects(f.confirm(other.planId!), /starting already/);
+  await f.settle();
+  assert.equal(f.made.length, 1);
+});
+
+test("a press that tries again while another plan for its work is confirmed still starts", async t => {
+  const f = await heldFixture(t);
+  const { id } = await askedWork(f);
+  f.typed("yes, start a new workspace for it");
+  const other = await f.plan({ task: "Give the export a refunds column, and test it.", title: "Refunds column", project: "acme/app" });
+  f.world.up = false;
+  await f.press(id); await f.held.settled();
+  // The press comes round again in the middle of the other one's claim, not before it.
+  const held = f.parts.held, arrivals = held.arrivals.bind(held), { inChat, timers } = held as unknown as { inChat: Map<string, unknown>; timers: Map<string, NodeJS.Timeout> };
+  clearTimeout(timers.get(id));
+  f.world.up = true;
+  held.arrivals = async () => { if (inChat.size) await held.run(id); return arrivals(); };
+  await assert.rejects(f.confirm(other.planId!), /starting already/);
+  held.arrivals = arrivals;
+  void held.run(id);
   await f.settle();
   assert.equal(f.made.length, 1);
 });
