@@ -127,9 +127,12 @@ test("a change keeps every saved field it doesn't name, in every settings tool",
       // A source is changed by the id it got.
       const args = given.source ? { source: { id: (await call("follow.compass", {})).settings.sources[0].id, ...given.source } } : given;
       const was = await read(), what = `${tool} ${JSON.stringify(args)}`;
-      try { await set(tool, args); } catch (e) { wrong.push(`${what}: ${(e as Error).message}`); continue; }
+      let said: Changed[] | undefined;
+      try { said = (await set(tool, args)).changes; } catch (e) { wrong.push(`${what}: ${(e as Error).message}`); continue; }
       const changed = changedValues(was, await read());
       if (!changed.length) wrong.push(`${what}: changed nothing`);
+      // An empty list reads as "nothing changes".
+      if (said && !said.length) wrong.push(`${what}: the dry run listed no change`);
       for (const d of changed) if (!may.test(d.at)) wrong.push(`${what}: also changed ${d.at} from ${JSON.stringify(d.before)} to ${JSON.stringify(d.after)}`);
     }
   }
@@ -230,6 +233,15 @@ test("a change keeps every saved field it doesn't name, in every settings tool",
   await set("set_pr_workflow", { repo: REPO, mergeQueue: { kind: "label", label: "ship it", needsYou: "hurry", fast: null } });
   assert.deepEqual((await ships()).mergeQueue, { kind: "label", label: "ship it", check: "queue / gate", needsYou: "hurry", every: true }, "a label that is cleared is free again");
   await assert.rejects(act("set_pr_workflow", { repo: REPO, mergeQueue: { kind: "graphite", label: null } }), /label/, "what a queue can't be without");
+  // One call can name more than the queue: the dry run lists all of it, in the call's own words.
+  const queueNow = (await ships()).mergeQueue, mixed = async (more: Args) => (await plan("set_pr_workflow", { repo: REPO, mergeQueue: queueNow, ...more })).map(c => c.at);
+  const row = repoRow(await call("follow.pr-workflow", {})), review = row.review === "none" ? "team" : "none", mergeMethod = row.mergeMethod === "squash" ? "merge" : "squash";
+  assert.ok((await mixed({ review })).includes("review"), "with a queue that stays");
+  const together = await plan("set_pr_workflow", { repo: REPO, mergeMethod, mergeQueue: { kind: "label", label: "ship it", check: null } });
+  assert.deepEqual(together.filter(c => c.at === "mergeMethod" || c.at.startsWith("mergeQueue")), [{ at: "mergeMethod", before: row.mergeMethod, after: mergeMethod }, { at: "mergeQueue.check", before: "queue / gate", after: null }]);
+  assert.deepEqual(await mixed({}), [], "nothing changes, and it says nothing");
+  assert.ok((await mixed({ edit: { workflow: "Slow", review: "team" } })).some(at => /^workflows\[slow\]\.review$/.test(at)), "a workflow edited along with it");
+  await assert.rejects(act("set_pr_workflow", { repo: REPO, mergeQueue: queueNow, workflow: "No such one" }), /No such one/, "what the save refuses, the dry run does");
   // A card says it, and its press goes the same way.
   const { workflowWords, workflowShown, saveWorkflow } = await import("../server/workflow-words"), clear = { repo: REPO, mergeQueue: { kind: "label", label: "ship it", check: null } } as never;
   const config = { workflows: [{ id: "gh", name: "GitHub", ship: "github", mergeMethod: null, review: "team", reviewComments: "reply", reviewFix: { kind: "builtin" } }], rule: { own: "gh", other: "gh" }, repos: { [REPO]: { mergeQueue: { ...whole } } } } as never as Parameters<typeof saveWorkflow>[0];

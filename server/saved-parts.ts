@@ -7,7 +7,7 @@ import { runnableRole } from "../shared/job-rows";
 import { landedSettings, mergeLandedSettings, type LandedSettingsFile } from "../shared/landed-closes";
 import { changedValues, type Changed } from "../shared/plan-change";
 import { repoKey } from "../shared/reviewers";
-import type { PrWorkflowConfig, PrWorkflowView, SetPrWorkflowInput } from "../shared/workflows";
+import { applyChange, workflowFor, type PrWorkflowConfig, type PrWorkflowView, type SetPrWorkflowInput } from "../shared/workflows";
 import { FULL_TRUST_MODES } from "./trust-bypass";
 
 /**
@@ -75,11 +75,23 @@ export function workflowInput(config: Pick<PrWorkflowConfig, "repos">, input: Se
   return { ...input, ...(deploy ? { deploy: whole({ ...saved?.deploy, ...deploy }) } : {}),
     ...(parsed ? { mergeQueue: parsed.data } : {}) };
 }
-/** Every value of a repository's deploy check and merge queue that changes. Refuses what the save would: a new label that is another of the saved ones. */
-export function workflowChanges(input: SetPrWorkflowInput, now: Partial<PrWorkflowView>): Changed[] | undefined {
-  const row = (now.repos ?? []).find(r => input.repo && repoKey(r.repo) === repoKey(input.repo)), was = { deploy: row?.deploy ?? undefined, mergeQueue: row?.queueSetting ?? undefined };
-  const { deploy, mergeQueue } = workflowInput({ repos: row ? { [repoKey(row.repo)]: was } : {} }, input);
-  return deploy === undefined && mergeQueue === undefined ? undefined : changedValues(was, { deploy: deploy === undefined ? was.deploy : deploy, mergeQueue: mergeQueue === undefined ? was.mergeQueue : mergeQueue });
+/**
+ * Every value a change of how pull requests ship makes other than it is, by running it on a copy of what is saved now: the
+ * named repository's own, the rule, the workflows, and which one another repository is picked onto. It refuses what the save would.
+ */
+export function workflowChanges(input: SetPrWorkflowInput, { workflows, rule, repos, logins = [] }: Partial<PrWorkflowView>): Changed[] | undefined {
+  if (!workflows || !rule || !repos) return undefined;
+  const was: PrWorkflowConfig = { version: 2, workflows: workflows.map(({ repos: _n, ...w }) => w), rule: { ...rule },
+    repos: Object.fromEntries(repos.map(r => [repoKey(r.repo), { ...(r.workflowFrom === "repo" ? { workflow: r.workflow } : {}), ...(r.deploy ? { deploy: r.deploy } : {}), ...(r.queueSetting ? { mergeQueue: r.queueSetting } : {}) }])) };
+  const next = structuredClone(was), own = input.repo ? repoKey(input.repo) : null;
+  applyChange(next, workflowInput(was, input), logins);
+  const all = [...new Set([...Object.keys(was.repos), ...Object.keys(next.repos)])].filter(r => r !== own);
+  const seen = (c: PrWorkflowConfig) => {
+    const { id: _id, name: _name, ship: setting, ...settings } = workflowFor(c, own, logins).workflow, entry = own ? c.repos[own] : undefined;
+    // `workflow`: the one picked for it, null while the rule picks.
+    return { ...(own ? { workflow: entry?.workflow ?? null, setting, ...settings, deploy: entry?.deploy ?? null, mergeQueue: entry?.mergeQueue ?? null } : {}), rule: c.rule, workflows: c.workflows, repos: all.map(repo => ({ repo, workflow: c.repos[repo]?.workflow ?? null })) };
+  };
+  return changedValues(seen(was), seen(next));
 }
 /** What a task waits for is saved whole, and a time to run isn't a pull request to wait for: one named without the other, which the task has, is asked for, never dropped. */
 export function halfAWait(c: { workspaceId?: string; obligationId?: string; trigger?: unknown; afterPrs?: unknown }, state: State): string | null {
