@@ -264,6 +264,10 @@ one-group filter, keyboard walk, Display's filters, search, phones), but its num
   is out of Needs you and every count (`runsNow`, `shared/questions.ts`); the row says "Running ..." under Working and the
   card keeps its terminal and Stop, uncounted. The worker presses Stop's Ctrl+C (`follow.command-run` with `stop`), so an
   end after it closes the ask and tells the agent (`stoppedMessage`) instead of coming back as a failure.
+- **A sign-in comes back to its command** (`a-sign-in-comes-back-to-its-command`, invariant 1599). A tool that waits on
+  `localhost` for its sign-in can't be reached from the developer's browser. They paste the failed page's address into the
+  card's terminal; `follow.sign-in-answer` asks for it on the command's computer (`server/local-answer.ts`), once, and only
+  on the port the tool printed (`endsAt`, `addressBack` in `shared/terminal-screen.ts`).
 - **Open in terminal lands on the tab it typed into** (`open-in-terminal-lands-on-typed-tab`). A focus call that
   returns is not proof: Paseo's plugin `focus()` returns nothing, and on 2026-12-20 it left an older terminal tab in
   front while the card said "Typed in the terminal". After focusing, `openInTerminal` reads which tab Paseo's

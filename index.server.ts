@@ -2348,6 +2348,8 @@ export default function contribute(host: PluginServerContext) {
     }
     return { can: terminalRuns.canRun, host: fleet.record()?.hosts.find(h => h.id === fleet.record()?.here)?.label ?? hostname(), folder: folder && shortFolder(folder), terminal, risks: risksOf(input.command), signIn: isSignIn(input.command), share: !SECRET_WORD.test(input.command), colours: TERMINAL_COLOURS };
   });
+  // A sign-in that ends on this computer (a-sign-in-comes-back-to-its-command): a person's paste, never an agent's.
+  handle(rpc.signInAnswerRpc, async ({ terminal, address }) => ({ ok: terminalRuns.hears(terminal) && await terminalScreens.answer(terminal, address) }));
   handle(rpc.declareDoneRpc, async ({ agentId, summary }, { paseo }) => {
     await requireReady();
     const result = await engine.declareDone(agentId, summary, await callerWorkspaceId(agentId, paseo, false));

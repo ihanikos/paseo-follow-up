@@ -8,9 +8,9 @@ export type Run = { t: string; f?: number | string; b?: number | string; s?: num
 export type Row = Run[];
 /** `wrap`: the row goes on from the one above (one long line). */
 export type DrawnRow = { runs: Row; wrap: boolean; /** It may go on in the next row, nobody can tell: an address up to its end is no link. */ cut?: boolean };
-export type Screen = { rows: Row[]; /** Row and column, or null while hidden. */ cursor: [number, number] | null; /** The newest https address on screen, whole. */ site: string | null; /** A one-time code the tool printed to be typed on that page. */ code: string | null };
+export type Screen = { rows: Row[]; /** Row and column, or null while hidden. */ cursor: [number, number] | null; /** The newest https address on screen, whole. */ site: string | null; /** A one-time code the tool printed to be typed on that page. */ code: string | null; /** The newest address on screen that ends on the computer the command runs on (`endsAt`), whole. */ back: string | null };
 /** One push: `drop` rows leave the top, then `set` replaces rows by index and `n` is how many there are. */
-export type ScreenEvent = { drop: number; n: number; set: [number, Row][]; cursor: Screen["cursor"]; site: string | null; code: string | null; /** How many of the rows the card may still show once the command ended (`keptRows`), and whether a sign-in was seen. */ keep: number; sign: boolean };
+export type ScreenEvent = { drop: number; n: number; set: [number, Row][]; cursor: Screen["cursor"]; site: string | null; code: string | null; /** Where that sign-in ends, such as localhost:8085. */ back: string | null; /** How many of the rows the card may still show once the command ended (`keptRows`), and whether a sign-in was seen. */ keep: number; sign: boolean };
 
 /** The rows a card gets: the screen and what just scrolled off it. Open in terminal has the rest. */
 export const SCREEN_ROWS = 24, SCREEN_MAX = 120;
@@ -31,12 +31,12 @@ export function plainRows(lines: readonly string[]): DrawnRow[] {
 
 /** Each address on the screen is one link, however many rows it wraps over: its runs all carry the whole address. */
 export function screenOf(drawn: readonly DrawnRow[], cursor: Screen["cursor"]): Screen {
-  const rows: Row[] = []; let site: string | null = null, code: string | null = null;
+  const rows: Row[] = []; let site: string | null = null, code: string | null = null, back: string | null = null;
   for (let i = 0; i < drawn.length;) {
     let j = i + 1; while (j < drawn.length && drawn[j]!.wrap) j++;
     const line = drawn.slice(i, j).map(r => r.runs), text = line.map(textOf).join("");
     const links = [...text.matchAll(ADDRESS)].map(m => ({ from: m.index, to: m.index + m[0].length, url: m[0] })).filter(l => l.to < text.length || !drawn[j - 1]!.cut);
-    for (const l of links) if (siteName(l.url)) site = l.url;
+    for (const l of links) if (siteName(l.url)) { site = l.url; if (endsAt(l.url)) back = l.url; }
     code = CODE.exec(text)?.[1] ?? code;
     let at = 0;
     for (const row of line) rows.push(!links.length ? row : row.flatMap(run => {
@@ -47,12 +47,24 @@ export function screenOf(drawn: readonly DrawnRow[], cursor: Screen["cursor"]): 
     }));
     i = j;
   }
-  return { rows, cursor, site, code };
+  return { rows, cursor, site, code, back };
 }
 
 /** The real host an https address opens, or null: only https gets a button. "https://bank.example@evil.example" is evil.example. */
 export function siteName(url: string | null): string | null {
   try { const u = new URL(url ?? ""); return u.protocol === "https:" && u.hostname ? u.host : null; } catch { return null; }
+}
+
+/** The address, when it is plain http to a port of this very computer. */
+function local(address: string | null): URL | null {
+  try { const u = new URL(address ?? ""); return u.protocol === "http:" && /^(?:localhost|127\.0\.0\.1|\[::1\])$/.test(u.hostname) && u.port && !u.username && !u.password ? u : null; } catch { return null; }
+}
+/** Where a sign-in's address sends the browser in the end, when that is a port of the computer the command runs on. */
+export function endsAt(url: string): string | null { const { searchParams: q } = new URL(url); return local(q.get("redirect_uri") ?? q.get("redirect_url"))?.host ?? null; }
+/** What was pasted, when it is the address a sign-in came back on: the same port as the command printed (`back`). */
+export function addressBack(pasted: string, back: string | null): string | null {
+  const u = /\s/.test(pasted.trim()) ? null : local(pasted.trim());
+  return u && u.search && back && u.port === local(`http://${back}`)?.port ? u.href : null;
 }
 
 const SIGN_IN = /(?:^|[/.?&=_-])(?:o?auth2?|authorize|re-?auth|log-?in|sign-?in|sso|saml|device|activate|verify)(?:[/.?&=_-]|$)/i;
@@ -89,8 +101,8 @@ export function screenChange(before: Screen | null, now: Screen, sign: string | 
   let drop = 0;
   if (was.length && is.length && was[0] !== is[0]) for (let k = 1; k < was.length; k++) if (was[k] === is[0] && was.slice(k, k + 5).every((r, i) => r === is[i])) { drop = k; break; }
   const set = is.flatMap((r, i): [number, Row][] => was[i + drop] === r ? [] : [[i, now.rows[i]!]]);
-  const same = before && !drop && !set.length && was.length === is.length && before.site === now.site && before.code === now.code && JSON.stringify(before.cursor) === JSON.stringify(now.cursor);
-  return same ? null : { drop, n: is.length, set, cursor: now.cursor, site: now.site, code: now.code, keep: keptRows(now.rows, sign), sign: sign !== null };
+  const same = before && !drop && !set.length && was.length === is.length && before.site === now.site && before.code === now.code && before.back === now.back && JSON.stringify(before.cursor) === JSON.stringify(now.cursor);
+  return same ? null : { drop, n: is.length, set, cursor: now.cursor, site: now.site, code: now.code, back: now.back && endsAt(now.back), keep: keptRows(now.rows, sign), sign: sign !== null };
 }
 /** The card's side of `screenChange`. Rows that didn't change stay the same objects, so only changed ones are painted. */
 export function applyChange(rows: readonly Row[], e: ScreenEvent): Row[] {

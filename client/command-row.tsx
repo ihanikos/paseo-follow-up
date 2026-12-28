@@ -11,7 +11,7 @@ import { Button, Switch, useNow, type Theme } from "./kit";
 import { useText } from "./i18n";
 import { notice } from "./toast-store";
 import { hostIdFor, ownerPaseoFor, useRoutedRpc } from "./fleet";
-import { commandRunRpc, terminalRunRpc } from "../shared/contracts";
+import { commandRunRpc, signInAnswerRpc, terminalRunRpc } from "../shared/contracts";
 import { took, type CommandEnd, type CommandRun } from "../shared/terminal-run";
 import type { Risk } from "../shared/hard-to-undo";
 import { openLink } from "./open-link";
@@ -22,6 +22,7 @@ import { CardBoundary } from "./card-boundary";
 import { canOpenTerminal, commandKey, knownTerminal, openInTerminal, terminalInFront, terminalName, terminalTab, typedClaim, type TerminalApi, type TerminalRef } from "../shared/terminal-command";
 import { monoFamily } from "./rich-text";
 import { gestureNow } from "./gesture-clock";
+import { addressBack } from "../shared/terminal-screen";
 
 
 /**
@@ -115,7 +116,7 @@ function Running({ at, theme }: { at: string; theme: Theme }) {
 
 export function CommandRow({ command, workspaceId, theme, compact, ran, running }: { command: string; workspaceId: string | null; theme: Theme; compact: boolean; ran?: CommandEnd; running?: CommandRun }) {
   const t = useText();
-  const prepare = useRoutedRpc(terminalRunRpc), runRpc = useRoutedRpc(commandRunRpc);
+  const prepare = useRoutedRpc(terminalRunRpc), runRpc = useRoutedRpc(commandRunRpc), answer = useRoutedRpc(signInAnswerRpc);
   const mounted = usePaseo();
   const [busy, setBusy] = useState(false);
   const key = workspaceId ? commandKey(workspaceId, command) : null;
@@ -161,6 +162,11 @@ export function CommandRow({ command, workspaceId, theme, compact, ran, running 
   };
   // Once it ended, the tab it ran in is no longer one the command waits in.
   useEffect(() => { began.current = gestureNow(); if (!running && key && lastTerminal.current && TYPED.get(key) === lastTerminal.current) { TYPED.delete(key); CLAIM.delete(key); } }, [running?.at]); // eslint-disable-line react-hooks/exhaustive-deps
+  const write = (d: string) => {
+    // The address a sign-in ended on belongs to the command's own computer (a-sign-in-comes-back-to-its-command).
+    if (running && addressBack(d, painted?.back ?? null)) void answer({ terminal: running.terminal, address: d.trim() }).then(r => r.ok, () => false).then(ok => { if (!ok) notice(t("needsYou.command.backFailed")); });
+    else handle()?.write(d);
+  };
   const site = running ? painted?.site && new URL(painted.site).host : null, risks = canRun && !running ? here!.risks : [];
   const openSite = () => { const go = () => { void openLink(painted!.site!, { workspaceId }).catch(() => undefined); }; if (painted!.code) void copyText(painted!.code).then(() => notice(t("needsYou.command.copied")), () => undefined); go(); };
   const copy = () => { void copyText(command).then(() => notice(t("needsYou.command.copied")), () => notice(t("needsYou.command.copyFailed"))); };
@@ -200,7 +206,8 @@ export function CommandRow({ command, workspaceId, theme, compact, ran, running 
       </Pressable>
     </View>
     {running && (running.asks ? <Text accessibilityLiveRegion="polite" style={{ ...line(c.statusWarning), fontWeight: "600" }}>{t("needsYou.command.asks")}</Text> : <Running at={running.at} theme={theme} />)}
-    {shownTerminal && hasTerminalFeed && ownHost && <RunTerminal key={shownTerminal} terminal={shownTerminal} palettes={here?.colours} live={!!running} write={d => { handle()?.write(d); }} theme={theme} compact={compact} workspaceId={workspaceId!} leaveTo={stopId} takeFocus={() => takeFocus(key!)} onPicture={setPainted} />}
+    {shownTerminal && hasTerminalFeed && ownHost && <RunTerminal key={shownTerminal} terminal={shownTerminal} palettes={here?.colours} live={!!running} write={write} theme={theme} compact={compact} workspaceId={workspaceId!} leaveTo={stopId} takeFocus={() => takeFocus(key!)} onPicture={setPainted} />}
+    {running && painted?.back && <Text style={line(c.foregroundMuted)}>{t("needsYou.command.back")}</Text>}
     {!!ran && <Text accessibilityLiveRegion="polite" style={line(c.statusDanger)}>{ran.code === null ? t("needsYou.command.lost") : t("needsYou.command.failed", { code: ran.code })}{ran.signIn && ` ${t("needsYou.command.signInCame")}`}</Text>}
     {risks.length > 0 && <Text style={{ color: c.statusDanger, fontSize: 13, lineHeight: 19, fontWeight: "700" }}>{risks.map(r => t(`needsYou.command.risk.${r}`)).join(" ")}</Text>}
     {canRun && !running && here && <Text style={line(c.foregroundMuted)}>{here.folder ? t("needsYou.command.where", { host: here.host, folder: here.folder }) : t("needsYou.command.whereHost", { host: here.host })}</Text>}

@@ -1,7 +1,8 @@
 import { readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
-import { plainRows, signInSeen, screenChange, screenOf, SCREEN_MAX, SCREEN_ROWS, type DrawnRow, type Run, type Screen, type ScreenEvent } from "../shared/terminal-screen";
+import { endsAt, plainRows, signInSeen, screenChange, screenOf, SCREEN_MAX, SCREEN_ROWS, type DrawnRow, type Run, type Screen, type ScreenEvent } from "../shared/terminal-screen";
 import type { Daemon } from "./daemon";
+import { answerLocally } from "./local-answer";
 import { paseoGhostty } from "./terminal-ghostty";
 
 /**
@@ -116,7 +117,21 @@ class Drawn {
   remove(push: Push): boolean { this.cards.delete(push); return !this.cards.size; }
   close(): void { this.closed = true; if (this.frame) clearTimeout(this.frame); this.done(); }
 
+  private asking = false;
+  /** The printed address whose sign-in came back: the card stops asking for it. */
+  private answered: string | null = null;
+  /** The address a sign-in ended on, pasted: one request at a time, only where the address on this screen ends. */
+  async answer(pasted: string): Promise<boolean> {
+    const printed = this.last?.back; if (this.asking || !printed) return false;
+    this.asking = true;
+    try {
+      if (!await answerLocally(pasted, endsAt(printed))) return false;
+      this.answered = printed; if (this.last) this.send(this.last); return true;
+    } finally { this.asking = false; }
+  }
+
   private send(now: Screen): void {
+    if (now.back !== null && now.back === this.answered) now = { ...now, back: null };
     const was = this.sign; this.sign = signInSeen(was, now.rows, this.last ? screenChange(this.last, now)?.drop ?? 0 : 0);
     if (was === null && this.sign !== null) this.signIn(this.id);
     this.last = now;
@@ -181,5 +196,7 @@ export class TerminalScreens {
     d.add(push);
     return () => { if (!d.remove(push) || this.drawn.get(id) !== d) return; d.close(); this.drawn.delete(id); if (!this.drawn.size) this.code = null; };
   }
+  /** Only for a terminal some card shows now. */
+  async answer(id: string, pasted: string): Promise<boolean> { return await this.drawn.get(id)?.answer(pasted) ?? false; }
   stop(): void { for (const d of this.drawn.values()) d.close(); this.drawn.clear(); this.code = null; }
 }
