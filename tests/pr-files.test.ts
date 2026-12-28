@@ -224,21 +224,21 @@ test("unfolding-reads-one-file-once: opened lines come from one read of the file
 });
 
 test("a-place-that-repeats-is-no-proof: where a comment's lines are is told from the file on both commits, each read once", async t => {
-  const dir = await tempDir(t, "pr-files-"), calls: Call[] = [], d = deps({ calls }), rest = d.repoApi.rest!; let fails: Error | null = null;
+  const dir = await tempDir(t, "pr-files-"), calls: Call[] = []; let head = "abc1234"; const d = deps({ calls, head: () => head }), rest = d.repoApi.rest!; let fails: Error | null = null;
   const was = ["function cap() {", "  return 40;", "  done();", "}"], files: Record<string, string[] | null> = { aaa1111: was, bbb2222: ["// The cap", ...was], ccc3333: was, ddd4444: null };
   // Where each commit left the base branch, and the file there.
   const left: Record<string, string> = { aaa1111: "ba5e001", bbb2222: "ba5e001", ccc3333: "ba5e002", ddd4444: "ba5e003" }; Object.assign(files, { ba5e001: was, ba5e002: ["import x;", ...was], ba5e003: ["function refund() {", "  return 40;", "  done();", "}"] });
   d.repoApi.rest = async (repo, path, ...more) => {
     const of = /\/compare\/[^.]+\.\.\.(\w+)/.exec(path)?.[1]; if (of) { calls.push({ kind: "rest", query: path }); if (!left[of]) throw Object.assign(new Error("Not Found"), { status: 404 }); return { merge_base_commit: { sha: left[of] } }; }
-    const head = /\/contents\/.*\?ref=(\w+)/.exec(path)?.[1]; if (!head) return rest(repo, path, ...more);
-    calls.push({ kind: "rest", query: path }); if (fails) throw fails; const f = files[head]; if (f === undefined) throw Object.assign(new Error("Not Found"), { status: 404 });
+    const ref = /\/contents\/.*\?ref=(\w+)/.exec(path)?.[1]; if (!ref) return rest(repo, path, ...more);
+    calls.push({ kind: "rest", query: path }); if (fails) throw fails; const f = files[ref]; if (f === undefined) throw Object.assign(new Error("Not Found"), { status: 404 });
     return f ? { encoding: "base64", content: Buffer.from(f.join("\n") + "\n").toString("base64") } : { encoding: "none", content: "" };
   };
   const inbox = trackPersistence(dir, new PrInbox(d)), reads = () => calls.filter(c => c.query.includes("/contents/")).length;
-  const at = (now: string, side: "old" | "new" = "new") => inbox.lineNow({ key: KEY, path: "src/webhooks/retry.ts", side, was: "aaa1111", now, from: 2, line: 2 });
+  const at = (now: string, side: "old" | "new" = "new") => (head = now, inbox).lineNow({ key: KEY, path: "src/webhooks/retry.ts", side, was: "aaa1111", now, from: 2, line: 2 });
   fails = new Error("GitHub is away"); await assert.rejects(at("bbb2222"), /GitHub is away/, "not known yet: never a no"); fails = null; const before = reads();
   assert.deepEqual(await Promise.all([at("bbb2222"), at("bbb2222")]), [3, 3]); assert.equal(await at("bbb2222"), 3); assert.equal(reads() - before, 2, "one read a commit, however many comments");
-  const some = calls.length; assert.deepEqual(await Promise.all([at("bbb2222", "old"), at("bbb2222", "old")]), [2, 2], "a deleted line: what the diff starts from didn't move"); assert.equal(calls.length - some, 2, "one read a commit, however many ask");
+  const some = calls.length; assert.deepEqual(await Promise.all([at("bbb2222", "old"), at("bbb2222", "old")]), [2, 2], "a deleted line: what the diff starts from didn't move"); assert.equal(calls.slice(some).filter(c => c.kind === "rest").length, 2, "one read a commit, however many ask");
   assert.equal(await at("ccc3333", "old"), 3, "it moved, and the line with it"); assert.equal(await at("ddd4444", "old"), null, "the same words in another function there"); assert.equal(await at("eee5555", "old"), null, "nobody can say");
   assert.equal(await at("ddd4444"), null, "GitHub doesn't send it"); assert.equal(await at("eee5555"), null, "no such file there");
   await assert.rejects(inbox.lineNow({ key: KEY, path: "src/elsewhere.ts", side: "new", was: "aaa1111", now: "bbb2222", from: 1, line: 1 }), /isn't in #2140/, "only a file the read listed");
@@ -249,12 +249,28 @@ test("a deleted line on a PR in a stack: once its base may have been another one
   const refund = ["function refund(card) {", "  if (!card) return null;", "}", "export {};"], pay = ["function pay(card) {", "  if (!card) return null;", "}"];
   const files: Record<string, string[]> = { ba5e001: ["// cards", ...refund], ba5e002: ["// cards, 2", ...pay, ...refund] };
   const ask = async (pr: { base?: string; changed?: number | null }) => {
-    const d = deps({ calls: [], pr: { baseRefName: pr.base ?? "main", rebased: pr.changed === null ? undefined : { filteredCount: pr.changed ?? 0 } } });
+    const d = deps({ calls: [], head: () => "bbb2222", pr: { baseRefName: pr.base ?? "main", rebased: pr.changed === null ? undefined : { filteredCount: pr.changed ?? 0 } } });
     d.repoApi.rest = async (_repo, path) => { const of = /\/compare\/.+\.\.\.(\w+)/.exec(path)?.[1]; return of ? { merge_base_commit: { sha: of === "aaa1111" ? "ba5e001" : "ba5e002" } } : { encoding: "base64", content: Buffer.from(files[/ref=(\w+)/.exec(path)![1]!]!.join("\n")).toString("base64") }; };
     return trackPersistence(await tempDir(t, "pr-files-"), new PrInbox(d)).lineNow({ key: KEY, path: "src/webhooks/retry.ts", side: "old", was: "aaa1111", now: "bbb2222", from: 3, line: 3 });
   };
   assert.equal(await ask({ base: "feat/pay" }), null, "never onto refund()"); assert.equal(await ask({ changed: 1 }), null, "the parent merged, and its child goes to main now"); assert.equal(await ask({ changed: null }), null, "GitHub didn't say");
   assert.equal(await ask({}), 6, "always on main: it goes along with refund()");
+});
+
+test("a deleted line is placed only with the base as it is on the commit asked about: one read before a push may be another", async t => {
+  const at = { head: "aaa1111", base: "main" }, calls: Call[] = [], d = deps({ calls, head: () => at.head, pr: { get baseRefName() { return at.base; } } }), file = ["// cards", "  if (!card) return null;"];
+  d.repoApi.rest = async (_repo, path) => path.includes("/compare/") ? { merge_base_commit: { sha: "ba5e001" } } : { encoding: "base64", content: Buffer.from(file.join("\n")).toString("base64") };
+  const inbox = trackPersistence(await tempDir(t, "pr-files-"), new PrInbox(d)), ask = (now: string) => inbox.lineNow({ key: KEY, path: "src/webhooks/retry.ts", side: "old", was: "aaa1111", now, from: 2, line: 2 });
+  await inbox.detail(KEY); at.head = "bbb2222"; at.base = "feat/pay"; assert.equal(await ask("bbb2222"), null, "on a parent now"); at.base = "main"; at.head = "ccc3333"; assert.equal(await ask("ccc3333"), 2, "read for that commit, and always on main");
+  assert.equal(await ask("ddd4444"), null, "GitHub doesn't show that one");
+});
+
+test("the PR gets another base without a push: its files' patches are read again, and nobody can say where a deleted line of the old diff is", async t => {
+  const at = { base: "feat/pay", changes: 0 }, calls: Call[] = [], d = deps({ calls, pr: { get baseRefName() { return at.base; }, get rebased() { return { filteredCount: at.changes }; } } });
+  const inbox = trackPersistence(await tempDir(t, "pr-files-"), new PrInbox(d)), path = "src/webhooks/retry.ts", pages = () => calls.filter(c => /pulls\/2140\/files/.test(c.query)).length;
+  assert.equal((await inbox.detail(KEY)).base, "feat/pay 0"); await inbox.patch(KEY, path); await inbox.patch(KEY, path); assert.equal(pages(), 1);
+  at.base = "main"; at.changes = 1; assert.equal((await inbox.detail(KEY, { again: true })).base, "main 1"); await inbox.patch(KEY, path); assert.equal(pages(), 2, "the diff starts from another file");
+  const asked = calls.length; assert.equal(await inbox.lineNow({ key: KEY, path, side: "old", was: "abc1234-", now: "abc1234", from: 2, line: 2 }), null); assert.equal(calls.length, asked, "and GitHub isn't asked");
 });
 
 /** A PR pushed to: `at` is the head each read answers with (the detail's, the files page's); each head has its own file and patch. */

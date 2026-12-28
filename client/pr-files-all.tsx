@@ -76,7 +76,7 @@ function scrollerOf(el: Dom): Dom {
 }
 
 /** Where the query cache keeps a file's whole patch: what is put there is drawn with no read (a page that reads ahead). */
-export const patchAllKey = (s: { key: string; headSha?: string | null }, path: string) => ["follow-up", "pr-patch-all", s.key, s.headSha, path] as const;
+export const patchAllKey = (s: { key: string; headSha?: string | null; base?: string | undefined }, path: string) => ["follow-up", "pr-patch-all", s.key, s.headSha, s.base, path] as const;
 
 type Drawn = { path: string; patch: PrPatch; layout: DiffLayout; /** A new or deleted file: one side, one number. */ sole: boolean; /** How far its lines' tint runs (px): to its longest line, at least half way. */ tint: number; cols: number; lineH: number; /** The code's font size. */ size: number; width: number; digits: number; open: OpenLines; lines: PatchLine[]; rows: DiffRow[]; heights: number[]; gutter: number; cut: number };
 /** A file's threads (invariant `threads-stand-on-their-line`): by the chunk and row they stand under, and those at its top, as tall as they last measured. */

@@ -34,7 +34,7 @@ import type { InboxAction } from "./pr-actions";
 import { PR_ISSUES_MAX, linearHome, prIssueLinks, type LinkedFile, type PrIssueLink } from "../shared/linked";
 import { changeRequestAnswer } from "../shared/pr-ownership";
 import { APPROVAL_RULES, approvalRule, approvalsGiven, type ApprovalRule } from "./pr-approvals";
-import { pendingOf } from "./pr-review";
+import { baseOf, pendingOf, REBASED } from "./pr-review";
 import { ALL_PATCH_LINES } from "../shared/diff-rows";
 import { changedRanges, highlightPatch } from "../shared/highlight";
 import { openedRanges, patchFits, unfoldPatch, type LineRange } from "./unfold";
@@ -156,7 +156,7 @@ export const detailQuery = (number: number) => `query($owner: String!, $name: St
   submitted: reviews(states: [APPROVED, CHANGES_REQUESTED, COMMENTED, DISMISSED], last: ${REVIEWS_PAGE}) { nodes { id body bodyHTML state url submittedAt author { login ... on User { name } } } }
   reviewThreads(first: ${THREADS_PAGE}) { ${THREAD_FIELDS} }
   files(first: ${FILES_PAGE}) { ${FILE_FIELDS} }
-  rebased: timelineItems(itemTypes: [BASE_REF_CHANGED_EVENT, AUTOMATIC_BASE_CHANGE_SUCCEEDED_EVENT, BASE_REF_FORCE_PUSHED_EVENT]) { filteredCount }
+  ${REBASED}
   ${FACT_FIELDS}
   ${ROW_FIELDS} } } }`;
 /**
@@ -506,7 +506,7 @@ export class PrInbox {
   /** Counts the Viewed marks sent, so a read that began before one never undoes it. */
   private marked = 0;
   /** Patches read when a file opens, by REST page, kept for the head they were read at (invariant 331). */
-  private patches = new Map<string, { head: string; pages: Map<number, Promise<Map<string, { patch: string | null; head: string | undefined }>>> }>();
+  private patches = new Map<string, { /** The commit and the base it is a diff of. */ of: string; pages: Map<number, Promise<Map<string, { patch: string | null; head: string | undefined }>>> }>();
   /** Files read whole for their unchanged lines, by repository, commit and path. */
   private texts = new Map<string, Promise<string[]>>();
   private lefts = new Map<string, Promise<string>>();
@@ -1354,7 +1354,7 @@ export class PrInbox {
     // waiting line draw from the first frame instead of arriving with the list and moving the pane (invariant 807).
     if (row) await this.owner(row);
     const value: PrDetail = { key, body: String(pr.body ?? ""), images, ...threads, reviews, ...filesOf(pr.files), ...facts, linked: await this.linkedOf(key, branch, closing),
-      ...(typeof pr.viewerDidAuthor === "boolean" ? { mine: pr.viewerDidAuthor } : {}),
+      ...(typeof pr.viewerDidAuthor === "boolean" ? { mine: pr.viewerDidAuthor } : {}), ...(baseOf(pr) ? { base: baseOf(pr) } : {}),
       ...(typeof pr.title === "string" ? { title: pr.title } : {}), ...(state ? { state } : {}), ...(row ? { pr: row, logins } : {}) };
     // Someone assigned or taken off while GitHub was answering: its answer may be from before, so the write goes on top.
     for (const w of this.writes.values()) if (w.at >= began && w.action.endsWith("_assignees") && samePrKey(w.key, key)) value.assignees = assigneesAfter(value.assignees, w, row?.author);
@@ -1397,9 +1397,9 @@ export class PrInbox {
    */
   /** The last list's PRs (no read): Settings' merge queue line for a repository no tracked PR shows (invariant 829). */
   lastPrs(): readonly InboxPr[] { return this.cache?.prs ?? []; }
-  kept(key: string): { body: string; pending: PendingReview | null } | null {
+  kept(key: string): { body: string; pending: PendingReview | null; base?: string | undefined } | null {
     const k = this.details.get(key);
-    return k ? { body: k.value.body, pending: k.pending } : null;
+    return k ? { body: k.value.body, pending: k.pending, base: k.value.base } : null;
   }
   /** After a review is sent: the pane reads again (the review is in the conversation) and so does the list. */
   reviewSent(key: string, event?: ReviewEvent) {
@@ -1482,9 +1482,9 @@ export class PrInbox {
    * every other file on that page opens without a read. Only a file the PR's read listed; nothing is read otherwise.
    */
   async patch(key: string, path: string, max = PATCH_LINES): Promise<PrPatch> {
-    const { ref, d, index, noun, head } = await this.listed(key, path);
+    const { ref, d, index, noun, head } = await this.listed(key, path), of = `${head} ${d.base}`;
     let kept = this.patches.get(key);
-    if (!kept || kept.head !== head) { kept = { head, pages: new Map() }; this.patches.set(key, kept); if (this.patches.size > 20) this.patches.delete(this.patches.keys().next().value!); }
+    if (!kept || kept.of !== of) { kept = { of, pages: new Map() }; this.patches.set(key, kept); if (this.patches.size > 20) this.patches.delete(this.patches.keys().next().value!); }
     const last = Math.max(1, Math.ceil(Math.max(d.filesTotal, d.files.length) / FILES_PAGE));
     const first = Math.floor(index / FILES_PAGE) + 1;
     // The page the list order puts it on first; GitHub's REST order is the same, so the others are a fallback.
@@ -1565,7 +1565,11 @@ export class PrInbox {
     try {
       let at = [a.was, a.now] as const;
       if (a.side === "old") {
-        const { base } = this.details.get(a.key)!; if (!base) return null;
+        // Counted on another base (`onBase`): not a commit's file.
+        if (a.was.endsWith("-")) return null;
+        // The base as it is with that commit: one read before it may have been another.
+        if (this.details.get(a.key)!.head !== a.now) await this.detail(a.key, { head: a.now });
+        const { base, head } = this.details.get(a.key)!; if (!base || head !== a.now) return null;
         at = await Promise.all([this.leftAt(ref.repo, base, a.was), this.leftAt(ref.repo, base, a.now)]);
       }
       if (at[0] === at[1]) return a.from;

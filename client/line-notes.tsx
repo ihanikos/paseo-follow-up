@@ -48,14 +48,16 @@ export function useLineNotes({ ctx, s, review, act, files, threads: talks = null
   /** A comment whose lines are gone, waiting for the press that says where it belongs now. */
   const [placing, setPlacing] = useState<string | null>(null);
   const [gone, setGone] = useState<Record<string, string>>({});
-  /** Which commit a file's lines on screen are of. */
-  const headOf = (path: string) => client.getQueryData<PrPatch>(patchAllKey(s, path))?.head ?? s.headSha;
+  /** Boxes whose words are being saved, by what they are kept under: one closed and opened again meanwhile can't be typed in either. */
+  const [saving, setSaving] = useState<Record<string, boolean>>({});
+  /** Lines picked on screen, with the diff they are counted in. */
+  const onDiff = (p: Omit<CodeLine, "head" | "base">): CodeLine => ({ ...p, head: client.getQueryData<PrPatch>(patchAllKey(s, p.path))?.head ?? s.headSha, base: p.side === "old" ? s.base : undefined });
   const [again, setAgain] = useState(0), alive = useRef(true); useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
   const notes = useMemo(() => on ? review!.comments.filter((c): c is OnLines => !!c.line) : [], [on, review]);
   // After a push each moves with its lines, as soon as the new diff says where they are. One that can't be told waits.
   const lost = (id: string) => gone[id] === s.headSha;
   const lineOf = (b: Box): CodeLine => b.id && !b.own ? notes.find(n => n.id === b.id)?.line ?? b.line : b.line;
-  const asked = useRef(new Set<string>());
+  const asked = useRef(new Set<string>()), live = useRef({ notes, s }); live.current = { notes, s };
   useEffect(() => {
     if (!on) return;
     // Words put away on another commit go along with their code too; without it they stay where they were written, and a verdict goes to them.
@@ -70,8 +72,10 @@ export function useLineNotes({ ctx, s, review, act, files, threads: talks = null
         // GitHub still shows another commit's diff: its numbers would be the wrong ones.
         if (p && offHead(p, s)) throw new Error("not this commit's");
         const { from = b.line.line, line, side, path, head: was } = b.line;
-        const to = p?.patch ? movedLines(b.line, patchLines(p.patch, p.open ? Infinity : ALL_PATCH_LINES), s.headSha, (await where({ key: s.key, path, side, was, now: s.headSha!, from, line })).first) : null;
+        const moved = p?.patch ? movedLines(b.line, patchLines(p.patch, p.open ? Infinity : ALL_PATCH_LINES), s.headSha, (await where({ key: s.key, path, side, was, now: s.headSha!, from, line })).first) : null, to = moved && onDiff(moved);
         asked.current.delete(once);
+        // Pushed to again, or put elsewhere by hand, while this was looked up: that is the newer place.
+        const by = JSON.stringify(b.line); if (live.current.s.headSha !== s.headSha || !b.was && b.id !== BOX && JSON.stringify(live.current.notes.find(n => n.id === b.id)?.line) !== by) return;
         if (b.was) { if (to) bring(b.was, { ...b.was, n: 0, line: to }); return; }
         if (!to) { setGone(g => ({ ...g, [b.id]: s.headSha })); return; }
         // Only where it is: its words may be newer elsewhere.
@@ -127,16 +131,16 @@ export function useLineNotes({ ctx, s, review, act, files, threads: talks = null
     close: () => { if (placing) { setPlacing(null); return true; } if (!box) return false; setBox(null); return true; },
     open: (p, move) => {
       const n = notes.find(x => x.id === placing);
-      if (n) { setPlacing(null); void act({ op: "edit", id: n.id, line: p, head: headOf(p.path) }).catch(tell); return; }
-      const line = { ...p, head: headOf(p.path) };
+      if (n) { setPlacing(null); const { head, ...line } = onDiff(p); void act({ op: "edit", id: n.id, line, head }).catch(tell); return; }
+      const line = onDiff(p);
       if (!typedIn(s.key, box)) setBox(putAway(s.key, null).find(x => !x.box.id && draftKey(s.key, { line: x.box.line }) === draftKey(s.key, { line }))?.box ?? { line });
       else if (move) carry(box!, { ...box!, line, own: true }); // words wait in a box: a stray press on the code doesn't move it
     },
   };
   const [press] = useState<LineWriting>(() => ({ get on() { return writing.current.on; }, far: () => writing.current.far(), close: () => writing.current.close(), open: (p, m) => writing.current.open(p, m) }));
-  const boxed = (at: Box) => { const b = { ...at, line: lineOf(at) }, key = draftKey(s.key, b); return <LineBox key={key} ctx={ctx} k={s.key} box={b} act={act} host={review?.host} note={notes.find(n => n.id === b.id)} onGone={() => setBox(bring(b, { line: b.line }))} lost={lost(b.id && !b.own ? b.id : BOX) && b.line.head !== s.headSha}
+  const boxed = (at: Box) => { const b = { ...at, line: lineOf(at) }, key = draftKey(s.key, b); return <LineBox key={key} ctx={ctx} k={s.key} box={b} busy={!!saving[key]} setBusy={is => setSaving(all => ({ ...all, [key]: is }))} act={act} host={review?.host} note={notes.find(n => n.id === b.id)} onGone={() => setBox(bring(b, { line: b.line }))} lost={lost(b.id && !b.own ? b.id : BOX) && b.line.head !== s.headSha}
     onClose={() => setBox(now => now && draftKey(s.key, now) !== key ? now : null)}
-    grow={by => { const p = growLines(b.line, linesOf(b.line.path), by); return p && (() => carry(b, { ...b, own: true, line: { ...p, head: headOf(p.path) } })); }} />; };
+    grow={by => { const p = growLines(b.line, linesOf(b.line.path), by); return p && (() => carry(b, { ...b, own: true, line: onDiff(p) })); }} />; };
   const card = (n: OnLines) => <NoteCard key={n.id} ctx={ctx} k={s.key} n={n} act={act} lost={n.line.head !== s.headSha && lost(n.id)} placing={placing === n.id} onPlace={inFiles(n.line) || files?.size ? () => setPlacing(p => p === n.id ? null : n.id) : null} onEdit={() => setBox(putAway(s.key, null).find(x => x.box.id === n.id)?.box ?? { line: n.line, id: n.id })} />;
   const off = notes.filter(n => !inFiles(n.line)), none = all ? strays(s.key) : [];
   return {
@@ -241,7 +245,7 @@ export function WaitingReply({ ctx, k, n, act, host, redraw }: { ctx: DetailCtx;
     if (!words.trim() || busy) return; setBusy(true);
     // Words that are a new reply's by now get a name of their own, kept until its answer is here, on the computer the review is on.
     const id = kept?.id ?? newId({ host }); if (left) keep(d => d && { ...d, id });
-    void act({ ...(left ? { op: "add", reply: n.reply, id } : { op: "edit", id: n.id, was }), body: words.trim() }).then(done, e => {
+    void act({ ...(left ? { op: "add", reply: n.reply, id } : { op: "edit", id: n.id, was }), body: words.trim() }).then(() => { if ((readKept<ReplyDraft | null>(editKey(k, n), null)?.words ?? words) === words) done(); }, e => {
       const no = errorText(e); if (left && no === ALREADY) keep(d => d && { ...d, id: undefined }); if (!left && no === GONE) keep(d => ({ was, ...d, words, thread: n.reply, left: true }));
       pushToast("error", tr("prs.lines.failed", { error: no }));
     }).finally(() => setBusy(false));
@@ -269,9 +273,9 @@ export function Foot({ ctx: { theme, compact }, title, off, busy, onCancel, onGo
 }
 
 /** Writing on lines. Esc puts it away with its words, which are there again on the same line; Cancel forgets them. */
-function LineBox({ ctx, k, box, act, host, note, onGone, lost, onClose, grow }: { ctx: DetailCtx; k: string; box: Box; act: Act; /** The computer the review is on. */ host: string | undefined; note?: Mine; /** The comment being changed was sent or deleted: the words are a new one's. */ onGone: () => void; lost: boolean; onClose: () => void; grow: (by: 1 | -1) => (() => void) | null }) {
+function LineBox({ ctx, k, box, busy, setBusy, act, host, note, onGone, lost, onClose, grow }: { ctx: DetailCtx; k: string; box: Box; busy: boolean; setBusy: (is: boolean) => void; act: Act; /** The computer the review is on. */ host: string | undefined; note?: Mine; /** The comment being changed was sent or deleted: the words are a new one's. */ onGone: () => void; lost: boolean; onClose: () => void; grow: (by: 1 | -1) => (() => void) | null }) {
   const { theme, compact } = ctx, c = theme.colors, tr = useText(), l = box.line, was = l.code.join("\n");
-  const [kept, keepD] = useKept<Draft>(draftKey(k, box), EMPTY), d: Draft = kept === EMPTY && note ? splitSuggestion(note.body) : kept, [busy, setBusy] = useState(false);
+  const [kept, keepD] = useKept<Draft>(draftKey(k, box), EMPTY), d: Draft = kept === EMPTY && note ? splitSuggestion(note.body) : kept;
   const off = lost || (d.code === null ? !d.words.trim() : d.code === was && !d.words.trim());
   const setD = (x: Partial<Draft>) => keepD({ ...d, ...note && d.was === undefined ? { was: note.body } : {}, ...x, line: l, ...(box.own ? { own: true } : {}), ...(box.n ? { n: box.n } : {}) });
   const cancel = () => { keepD(EMPTY); onClose(); };
@@ -279,7 +283,8 @@ function LineBox({ ctx, k, box, act, host, note, onGone, lost, onClose, grow }: 
     if (off || busy) return; setBusy(true);
     const { head, ...line } = l, id = d.id ?? newId({ host }), body = bodyOf(d, l);
     if (!box.id) setD({ id });
-    void act(box.id ? { op: "edit", id: box.id, body, was: d.was ?? note?.body, ...(box.own ? { line, head } : {}) } : { op: "add", id, line, head, body }).then(cancel, e => { setBusy(false); if (errorText(e) === ALREADY) setD({ id: undefined }); if (box.id && errorText(e) === GONE) onGone(); pushToast("error", tr("prs.lines.failed", { error: errorText(e) })); });
+    const typed = () => bodyOf(readKept(draftKey(k, box), EMPTY)), sent = typed();
+    void act(box.id ? { op: "edit", id: box.id, body, was: d.was ?? note?.body, ...(box.own ? { line, head } : {}) } : { op: "add", id, line, head, body }).then(() => { if (typed() === sent) cancel(); }, e => { const no = errorText(e); if (no === ALREADY) setD({ id: undefined }); if (box.id && no === GONE) onGone(); pushToast("error", tr("prs.lines.failed", { error: no })); }).finally(() => setBusy(false));
   };
   // Only the code as it is now can be replaced, and only where all of it was kept.
   const may = l.side === "new" && !lost && l.code.every(x => x.length < 2000), flip = () => { if (may) setD({ code: d.code === null ? was : null }); };

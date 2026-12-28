@@ -102,6 +102,18 @@ test("the storage is full: it is said once, and typing and sending go on", async
   const d = await device(t); const s = await d.open(); d.fill(true); await box(s, "A"); await s.type("Ab"); await s.type(WORDS);
   assert.equal(s.toasts().filter(x => /storage is full/.test(x)).length, 1); assert.equal(s.field(), WORDS); await s.press("Comment"); assert.equal(d.m.has[A]!.state, "held"); assert.ok(d.m.log.some(x => x.includes(WORDS)));
 });
+test("words another page left are changed here while the storage is full: what is on disk stays until the new ones are", async t => {
+  const d = await device(t), left = `follow-up:written:pr-review:words:old:${A}`; d.has.set(left, JSON.stringify({ text: WORDS, base: "", at: d.wall.now })); const s = await d.open({ act: never }); await s.press("Comment"); assert.equal(s.field(), WORDS);
+  d.fill(true); await s.type(`${WORDS} Always.`); assert.ok(d.has.get(left)?.includes(WORDS), "the only copy on disk"); await s.type(`${WORDS} Always so.`); assert.ok(d.has.has(left));
+  d.fill(false); await s.type(`${WORDS} Always.`); assert.ok(d.kept().includes(`${WORDS} Always.`)); assert.equal(d.has.has(left), false, "written: the older one goes");
+});
+test("another window went on with an old verdict while this one asked about it: its newer words are the ones shown, and nothing here is maybe sent", async t => {
+  const d = await device(t); let s = await d.open({ act: a => a.op === "hold" ? never() : d.m.act(a) }); await box(s, WORDS); await s.press("Comment"); await d.close(); d.wall.now += 25 * HOUR;
+  let go!: () => void; const wait = new Promise<void>(done => { go = done; }), [src] = [...d.has.keys()].filter(k => k.endsWith(A)); assert.ok(src);
+  s = await d.open({ act: async a => { if (a.op === "undo") await wait; return d.m.act(a); } }); await d.pass(1000);
+  d.has.set(src, JSON.stringify({ text: "Newer words.", base: "", at: d.wall.now })); go(); await d.pass(3000);
+  assert.doesNotMatch(s.texts(), /Maybe sent/); assert.equal(W.allMine()[A]?.text ?? d.m.sum[A], "Newer words."); assert.equal(holds(s.writes).length, 0);
+});
 test("a broken entry never stops the session: it is said once and dropped, the others are read", async t => {
   const d = await device(t); d.has.set(`follow-up:written:pr-review:words:old:${B}`, "{"); d.has.set(`follow-up:written:pr-review:words:old2:${B}`, "7");
   for (const [i, x] of [{ way: { id: "h", verdict: "changes", words: "x", at: 1 } }, { way: { verdict: "comment", words: "x", at: 1 } }, { text: "x", told: 7 }].entries()) d.has.set(`follow-up:written:pr-review:words:odd${i}:${B}`, JSON.stringify({ ...x, at: d.wall.now }));

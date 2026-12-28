@@ -21,7 +21,7 @@ import { actorBy, type Actor } from "../shared/actor";
 import { forgeOf, parsePrKey, isGithubRepo, prRef } from "../shared/forge";
 import { REPLY_MAX } from "../shared/pr-inbox";
 import {
-  ALREADY, APPROVED_ALREADY, GONE, GITHUB_EVENT, NEW_COMMITS, REVIEW_COMMENTS_MAX, QUOTE_MAX, areaWords, foundWaiting, linesOf, oldCode, outThreads, type CodeLine, type DiffFile, type OutThread, type WaitingComment, descriptionImages, descriptionText, fitBox, gitlabPlanBody, locateQuote, quoteOf, reviewBody, reviewDraftSchema, reviewRefusal, reviewView, fold,
+  ALREADY, APPROVED_ALREADY, GONE, GITHUB_EVENT, NEW_COMMITS, REVIEW_COMMENTS_MAX, QUOTE_MAX, areaWords, foundWaiting, linesOf, oldCode, onBase, outThreads, type CodeLine, type DiffFile, type OutThread, type WaitingComment, descriptionImages, descriptionText, fitBox, gitlabPlanBody, locateQuote, quoteOf, reviewBody, reviewDraftSchema, reviewRefusal, reviewView, fold,
   REVIEW_STATE, type HeldReview, type PendingReview, type ReviewAct, type ReviewDraft, type ReviewDrafts, type ReviewEvent, type ReviewPlan, type ReviewResult, type ReviewView,
 } from "../shared/pr-review";
 
@@ -29,7 +29,7 @@ type Node = Record<string, any>;
 import type { ReviewComments as ReviewCommentsMode } from "../shared/pr-workflow";
 
 /** The PR as Submit reads it, once: never guessed from the list. */
-export type PrForReview = { id: string; open: boolean; head: string; mine: boolean | undefined; body: string; pending: PendingReview | null; /** The newest hundred comments on the pending review (GitHub only). */ waiting?: WaitingComment[];
+export type PrForReview = { id: string; open: boolean; head: string; /** `baseOf`. */ base?: string | undefined; mine: boolean | undefined; body: string; pending: PendingReview | null; /** The newest hundred comments on the pending review (GitHub only). */ waiting?: WaitingComment[];
   /** The newest reviews submitted there, anyone's, oldest first (GitHub only); `more`: there are older ones. */ reviews?: { all: SubmittedReview[]; more: boolean };
   /** Its changed files in diff order (the first page): where each comment's thread sits. Empty on GitLab. */ files: DiffFile[] };
 /** A review on GitHub. A reply on a thread is one too, with no words. `body` and `commit` only when asked for. */
@@ -47,7 +47,7 @@ export type PrReviewsDeps = {
   /** Decides whose the review is before it is read to be sent: a review someone started on GitHub is seen only by them (invariant 394). */
   settle?: (repo: string) => Promise<unknown>;
   /** The description the pane last read (no request); null when none is kept. */
-  kept?: (key: string) => { body: string; pending: PendingReview | null } | null;
+  kept?: (key: string) => { body: string; pending: PendingReview | null; base?: string | undefined } | null;
   /** Whether the list says the developer's approval stands (dismissed or changed since: false); undefined: not on the list. */
   approved?: (key: string) => boolean | undefined;
   /** The repository's Review comments setting (invariant 245): an agent's review runs only under "reply". */
@@ -59,7 +59,11 @@ export type PrReviewsDeps = {
 };
 
 /** `words`: the submitted reviews' words and commits too, to look for one whose sending was cut off. */
-export const reviewQuery = (number: number, words = false) => `query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { pullRequest(number: ${Math.trunc(number)}) { id state headRefOid viewerDidAuthor body
+/** When a PR got another base, or its base was rewritten. */
+export const REBASED = "baseRefName rebased: timelineItems(itemTypes: [BASE_REF_CHANGED_EVENT, AUTOMATIC_BASE_CHANGE_SUCCEEDED_EVENT, BASE_REF_FORCE_PUSHED_EVENT]) { filteredCount }";
+/** `PrDetail.base`; undefined when GitHub didn't say. */
+export const baseOf = (pr: Node): string | undefined => pr?.baseRefName && typeof pr.rebased?.filteredCount === "number" ? `${pr.baseRefName} ${pr.rebased.filteredCount}` : undefined;
+export const reviewQuery = (number: number, words = false) => `query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { pullRequest(number: ${Math.trunc(number)}) { id state headRefOid viewerDidAuthor body ${REBASED}
   submitted: reviews(states: [APPROVED, CHANGES_REQUESTED, COMMENTED, DISMISSED], last: 50) { pageInfo { hasPreviousPage } nodes { id state submittedAt viewerDidAuthor${words ? " url body commit { oid }" : ""} } }
   reviews(states: [PENDING], first: 5) { nodes { id body viewerDidAuthor commit { oid } comments(last: 100) { totalCount nodes { id body path originalLine replyTo { id } } } } }
   files(first: 100) { nodes { path changeType } } } } }`;
@@ -185,7 +189,7 @@ export class PrReviews {
     const pending = kept?.pending;
     const view = reviewView(key, d, description ?? kept?.body ?? null, pending ? this.theirs({ pending }, d) : await this.labDrafts(key, d));
     const held = await this.held.view(key);
-    return { ...view, undoById: true, ...(isGithubRepo(parsePrKey(key)?.repo ?? "") ? { onCode: true } : {}), ...(!kept && isGithubRepo(parsePrKey(key)?.repo ?? "") ? { unread: true } : {}), ...(held ? { held } : {}) };
+    return { ...view, comments: onBase(view.comments, kept?.base), undoById: true, ...(isGithubRepo(parsePrKey(key)?.repo ?? "") ? { onCode: true } : {}), ...(!kept && isGithubRepo(parsePrKey(key)?.repo ?? "") ? { unread: true } : {}), ...(held ? { held } : {}) };
   }
   /** The review, and what became of one comment that isn't in it any more. It changes nothing (`asking-changes-nothing`). */
   async ask(key: string, of?: { id: string; body: string }): Promise<ReviewView> {
@@ -242,7 +246,7 @@ export class PrReviews {
     const reply = await withGithub({ path: "pr-details" }, () => this.d.graphql(ref.repo, reviewQuery(ref.number, words), { owner: owner!, name: name! }));
     const pr = reply?.data?.repository?.pullRequest, pending = pendingOf(pr);
     if (!pr || typeof pr.id !== "string") throw new Error(reply?.errors?.[0]?.message ?? `GitHub didn't return ${prRef(key)}.`);
-    return { id: pr.id, open: pr.state === "OPEN", head: String(pr.headRefOid ?? ""), mine: typeof pr.viewerDidAuthor === "boolean" ? pr.viewerDidAuthor : undefined, body: String(pr.body ?? ""), pending, waiting: waitingOf(pr, pending?.id), reviews: submittedOf(pr),
+    return { id: pr.id, open: pr.state === "OPEN", head: String(pr.headRefOid ?? ""), base: baseOf(pr), mine: typeof pr.viewerDidAuthor === "boolean" ? pr.viewerDidAuthor : undefined, body: String(pr.body ?? ""), pending, waiting: waitingOf(pr, pending?.id), reviews: submittedOf(pr),
       files: (pr.files?.nodes ?? []).filter((f: Node) => f && typeof f.path === "string").map((f: Node) => ({ path: f.path, change: String(f.changeType ?? "").toLowerCase() === "deleted" ? "removed" : "changed" })) };
   }
 
@@ -420,12 +424,15 @@ export class PrReviews {
     if (a.op === "submit" || a.op === "hold") { const there = await this.earlier(a); if (there) return there; }
     const all = await this.all();
     const d = all[a.key];
+    // An agent names no base: it is the one the PR was read with.
+    if (a.line?.side === "old" && !a.line.base) a = { ...a, line: { ...a.line, base: this.d.kept?.(a.key)?.base } };
+    const added = a.op === "add" && a.line ? { added: wordsHash(JSON.stringify([a.line, a.head])) } : {};
     const words = wordsHash(a.body ?? ""), had = (id: string) => d?.comments.find(c => c.id === id);
     // The page names the comment it adds. The same words under that name are that comment, wherever its lines are by now; other words are one of their own (`a-comment-says-what-it-changes`).
     if (a.op === "add") for (let id = a.id; id; id = wordsHash(id + words).slice(0, 12) + (/@.*/.exec(id)?.[0] ?? "")) {
       const c = had(id), was = c ? wordsHash(c.body) : await this.held.goneWords(a.key, id);
       if (was === words && !c) throw new Error(ALREADY);
-      if (was === words) { if (!a.line) return { review: await this.view(a.key) }; const { body: _, ...at } = a; a = { ...at, op: "edit", id }; break; }
+      if (was === words) { if (!a.line || c!.added === added.added) return { review: await this.view(a.key) }; const { body: _, ...at } = a; a = { ...at, op: "edit", id }; break; }
       if (was === null) { a = { ...a, id }; break; }
     }
     // An edit is done only on the words it was made from. Its comment is gone: with these very words, which is as good, or it is said.
@@ -446,7 +453,7 @@ export class PrReviews {
     switch (a.op) {
       case "add": {
         if (a.line || a.reply) {
-          const comment = { id: a.id ?? randomUUID().slice(0, 12), ...(a.line ? { line: { ...a.line, head: a.head! } } : { reply: a.reply! }), body: a.body!.trim().slice(0, REPLY_MAX), at: this.now(), by: actorBy(actor),
+          const comment = { id: a.id ?? randomUUID().slice(0, 12), ...(a.line ? { line: { ...a.line, head: a.head! }, ...added } : { reply: a.reply! }), body: a.body!.trim().slice(0, REPLY_MAX), at: this.now(), by: actorBy(actor),
             ...(actor.kind === "agent" && actor.title ? { byName: actor.title } : {}) };
           put({ ...draft, head: draft.head || a.head || "", comments: [...draft.comments, comment], at: this.now() });
           break;
@@ -480,7 +487,7 @@ export class PrReviews {
       // An edit may move an image comment's box too (the viewer's numbered boxes).
       case "edit": {
         const was = draft.comments.find(c => c.id === a.id)!;
-        const next = { ...was, ...(a.body === undefined ? {} : { body: a.body.trim().slice(0, REPLY_MAX) }), ...(was.image && a.box ? { image: { ...was.image, box: fitBox(a.box)! } } : {}), ...(a.line ? { line: { ...a.line, head: a.head! } } : {}) };
+        const next = { ...was, ...(a.body === undefined ? {} : { body: a.body.trim().slice(0, REPLY_MAX) }), ...(was.image && a.box ? { image: { ...was.image, box: fitBox(a.box)! } } : {}), ...(a.line ? { line: { ...a.line, head: a.head! }, ...added } : {}) };
         const moved = JSON.stringify(next) !== JSON.stringify(was);
         if (moved) { delete next.sent; delete next.sentId; delete next.sentWords; }
         put({ ...draft, comments: draft.comments.map(c => c === was ? next : c), ...(moved ? { ...off([was]), ...other(a.id) } : {}) }); break;
@@ -499,7 +506,7 @@ export class PrReviews {
       case "hold": {
         const event = a.event ?? "comment"; const summary = (a.summary ?? draft.summary).slice(0, REPLY_MAX);
         // What can be said without asking GitHub is said now; the rest when it is sent.
-        const why = reviewRefusal({ key: a.key, event, mine: undefined, open: true, pinned: a.head!, head: a.head!, comments: draft.comments.length, onGithub: this.d.kept?.(a.key)?.pending?.comments ?? 0, summary }) ?? oldCode(draft.comments, a.head!)
+        const why = reviewRefusal({ key: a.key, event, mine: undefined, open: true, pinned: a.head!, head: a.head!, comments: draft.comments.length, onGithub: this.d.kept?.(a.key)?.pending?.comments ?? 0, summary }) ?? oldCode(onBase(draft.comments, this.d.kept?.(a.key)?.base), a.head!)
           ?? (a.listed && draft.comments.some(c => !a.listed!.includes(c.id)) ? "A comment was added to this review since you looked. Read it, then send." : null);
         if (why) throw new Error(why);
         // Undone while the above was looked up: whatever was written since stays as it is.
@@ -572,7 +579,7 @@ export class PrReviews {
     for (const c of draft.comments) if (!before.includes(c)) this.mark(a.key, c);
     const pinned = a.head ?? draft.head ?? pr.head;
     const theirs = this.theirs(pr, draft);
-    const why = reviewRefusal({ key: a.key, event, mine: pr.mine, open: pr.open, pinned: pinned || pr.head, head: pr.head, comments: draft.comments.length, onGithub: theirs, summary, exact: !!held || onCode(draft.comments), startedOn: pr.pending?.commit, half: draft.comments.some(c => c.sent && c.sent === pr.pending?.id) }) ?? oldCode(draft.comments, pinned || pr.head);
+    const why = reviewRefusal({ key: a.key, event, mine: pr.mine, open: pr.open, pinned: pinned || pr.head, head: pr.head, comments: draft.comments.length, onGithub: theirs, summary, exact: !!held || onCode(draft.comments), startedOn: pr.pending?.commit, half: draft.comments.some(c => c.sent && c.sent === pr.pending?.id) }) ?? oldCode(onBase(draft.comments, pr.base), pinned || pr.head);
     if (why) throw new Error(why);
     if (forgeOf(parsePrKey(a.key)!.repo) === "gitlab") {
       // Invariant 410: draft notes, one publish with the verdict's state, then Approve pinned to the head seen.

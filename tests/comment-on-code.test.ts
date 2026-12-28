@@ -16,7 +16,7 @@ import { until } from "./support/until";
 
 async function start(t: TestContext) {
   const { g, api } = hub(), clock = { ms: Date.now() }, dir = await tempDir(t, "comment-on-code-");
-  const make = () => trackPersistence(dir, new PrReviews({ dir, now: () => clock.ms, graphql: api.graphql, kept: () => ({ body: BODY, pending: null }) }));
+  const make = () => trackPersistence(dir, new PrReviews({ dir, now: () => clock.ms, graphql: api.graphql, kept: () => ({ body: BODY, pending: null, ...(g.base ? { base: `${g.base.name} ${g.base.changes}` } : {}) }) }));
   const w = { r: make(), again: async () => { await w.r.flush(); w.r = make(); } };
   const act = (a: Omit<ReviewAct, "key">) => w.r.act({ key: KEY, ...a }, DEVELOPER), no = async (a: Omit<ReviewAct, "key">) => { try { await act(a); } catch (e) { return (e as Error).message; } return "ok"; };
   const code = (line: number, body: string, more: object = {}) => act({ op: "add", line: { path: "src/limiter.ts", side: "new", line, code: ["const cap = 40;"], ...more }, head: HEAD, body });
@@ -112,6 +112,22 @@ test("a push since the comment was written: refused until it is put on the new c
   assert.match(await s.submit(), /Commits were pushed/); assert.match(await s.submit("comment", NEXT), /on code from an older commit/); assert.match(await s.no({ op: "hold", event: "comment", head: NEXT }), /older commit/);
   assert.deepEqual(s.g.log, []); const id = await s.id("One.");
   await s.act({ op: "edit", id, line: { path: "src/limiter.ts", side: "new", line: 14, code: ["const cap = 40;"] }, head: NEXT, body: "One." }); assert.equal(await s.submit("comment", NEXT), "ok"); assert.deepEqual(s.g.sent[0]!.comments.map(c => c.line), [14]);
+});
+test("the PR gets another base without a push: a comment on a deleted line waits to be placed, one on a new line goes as it is", async t => {
+  const s = await start(t), base = "feat/pay 0"; s.g.base = { name: "feat/pay", changes: 0 };
+  const old = (line: number, of: string, more: Omit<ReviewAct, "key">) => s.no({ line: { path: "src/limiter.ts", side: "old", line, code: ["const cap = 20;"], base: of }, head: HEAD, ...more });
+  await old(7, base, { op: "add", body: "This was right." }); await s.code(12, "Why 40?");
+  const waits = async () => (await s.all()).filter(c => c.line!.head !== HEAD).map(c => c.body); assert.deepEqual(await waits(), []);
+  s.g.base = { name: "main", changes: 1 }; assert.deepEqual(await waits(), ["This was right."]);
+  const no = /A comment is on code from an older commit/, id = await s.id("This was right.");
+  assert.match(await s.no({ op: "hold", event: "comment", head: HEAD }), no); assert.match(await s.submit(), no); assert.equal(s.g.sent.length, 0); assert.equal((await s.all()).length, 2, "nothing is lost");
+  assert.equal(await old(31, "main 1", { op: "edit", id }), "ok"); assert.deepEqual(await waits(), []); assert.equal(await s.submit(), "ok");
+  assert.deepEqual(s.g.sent[0]!.comments.map(c => [c.body, c.line, c.side]), [["This was right.", 31, "LEFT"], ["Why 40?", 12, "RIGHT"]]);
+});
+test("the base is changed between the read and Submit: GitHub's answer decides, not what the page last read", async t => {
+  const s = await start(t); s.g.base = { name: "feat/pay", changes: 0 }; await s.code(7, "This was right.", { side: "old" });
+  assert.equal((await s.all())[0]!.line!.base, "feat/pay 0", "an agent names no base: the one the PR was read with"); s.g.base.changes = 1;
+  assert.match(await s.submit(), /code from an older commit/); assert.equal(s.g.sent.length, 0);
 });
 test("a push between the read and the comment: GitHub put it on other lines, so the review stays here and that comment is taken back", async t => {
   const s = await start(t); await s.code(12, "One."); s.g.on = op => { if (op === "addPullRequestReviewThread") s.g.head = NEXT; return undefined; };
@@ -242,6 +258,11 @@ test("the answer to adding one never came and GitHub isn't done with it yet: not
   const s = await start(t); await s.code(12, "One."); let late = false; s.g.on = op => op === "addPullRequestReviewThread" && !late ? (late = true, "late") : undefined; await s.submit(); assert.equal(await s.submit(), "ok"); assert.deepEqual(bodies(s.g), [["One."]]);
   // A no is an answer: nothing to wait for.
   const n = await start(t); await n.code(99, "Far off."); await n.code(12, "One."); assert.match(await n.submit(), /no place/); await n.act({ op: "remove", id: await n.id("Far off.") }); assert.equal(await n.no({ op: "submit", event: "comment", head: HEAD }), "ok");
+});
+test("the answer to an Add is lost and the comment is moved in another window: the same Add again leaves it where it is; the box put on other lines moves it", async t => {
+  const s = await start(t), id = "c7@kiln", add = (line: number) => s.act({ op: "add", id, line: { path: "src/limiter.ts", side: "new", line, code: ["const cap = 40;"] }, head: HEAD, body: "Why 40?" }), at = async () => (await s.all()).map(c => c.line?.line);
+  await add(12); await s.act({ op: "edit", id, line: { path: "src/limiter.ts", side: "new", line: 30, code: ["const cap = 40;"] }, head: HEAD }); await add(12); assert.deepEqual(await at(), [30], "moved since, and there"); await s.w.again(); await add(12); assert.deepEqual(await at(), [30], "after a restart too");
+  await add(14); assert.deepEqual(await at(), [14]); await add(12); assert.deepEqual(await at(), [12], "and back again"); assert.equal((await s.all()).length, 1);
 });
 test("a comment deleted on one PR says nothing about one of the same name on another", async t => {
   const s = await start(t), line = { path: "src/limiter.ts", side: "new" as const, line: 12, code: ["const cap = 40;"] }, add = { op: "add" as const, id: "comment-1", line, head: HEAD, body: "Looks good." };
