@@ -119,6 +119,17 @@ for (const op of ["addPullRequestReview", "addPullRequestReviewThread", "submitP
   assert.deepEqual([out(g), g.pending], [[["COMMENT", "", ["Why twelve?"]]], null]); assert.deepEqual(await next.words(), { "Still here.": "waits" });
 });
 
+test("one that opened a review on GitHub and never got into it isn't taken for sent when the next one goes out in that review", async t => {
+  const { h, g, w, dir } = await start(t);
+  await w.act(add("a", "Why twelve?", { now: true })); await w.act(add("b", "Is zero right?", { now: true, line: { ...LINE, line: 14 } }));
+  // The first never reached GitHub; the second started a review there and wasn't taken into it.
+  let first = true; g.on = op => { if (op === "addPullRequestReviewThread") return "fail"; if (op !== "addPullRequestReview" || !first) return undefined; first = false; return "fail"; };
+  await w.pass(); g.on = () => undefined; assert.deepEqual([await w.words(), g.pending?.comments.length], [{ "Why twelve?": "sending", "Is zero right?": "sending" }, 0]);
+  await w.r.close(); const next = worker(dir, h, 60_000); await next.r.held.start(); for (let i = 0; i < 6 && next.timers.pending.length; i++) await next.pass();
+  assert.deepEqual(out(g), [["COMMENT", "", ["Why twelve?"]]]); assert.deepEqual(await next.words(), { "Is zero right?": "returned" }, "it didn't go, and is still there");
+  await next.act({ key: KEY, op: "send", id: "b" }); await next.pass(); assert.deepEqual(out(g)[1], ["COMMENT", "", ["Is zero right?"]]); assert.deepEqual(await next.words(), {});
+});
+
 test("a review finished meanwhile leaves it alone, and it still goes by itself", async t => {
   const { g, w } = await start(t);
   await w.act(add("a", "Why twelve?", { now: true })); await w.act(add("b", "With the review."));
@@ -156,8 +167,9 @@ test("an agent's plan shows the exact words and why not, and names the words it 
 
 // Others: SEEDS=300 FROM=5000.
 test("random orders of add, change, send, Undo, delete, Send all and Approve, with lost answers and restarts: each comment goes once, as last written", async t => {
-  const from = Number(process.env.FROM ?? 0);
-  for (let seed = from; seed < from + Number(process.env.SEEDS ?? 40); seed++) {
+  const from = Number(process.env.FROM ?? 0), some = Array.from({ length: Number(process.env.SEEDS ?? 40) }, (_, i) => from + i);
+  // The last two once lost a comment or sent it twice.
+  for (const seed of process.env.SEEDS ? some : [...some, 136, 1609]) {
     let x = seed * 2654435761 >>> 0 || 1; const rnd = (n: number) => { x ^= x << 13; x >>>= 0; x ^= x >>> 17; x ^= x << 5; x >>>= 0; return x % n; };
     const h = hub(), g = h.g, dir = await tempDir(t, "one-"); let w = worker(dir, h), later = 0, n = 0; const log: string[] = [], last = new Map<string, string | null>(), /** Of those changed or deleted: what was on GitHub by then, its answer lost. */ before = new Map<string, string[]>();
     /** What was said about it: the words it has by now, null once deleted. A no, or no answer, changes nothing here. */
