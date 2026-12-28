@@ -170,7 +170,7 @@ test("a comment on a picture is deleted from the open picture while it is change
 test("a new comment on the description is slow to add, its box is closed and opened again: what is typed there since stays", async t => {
   const p = await pictured(t, true), hold = () => act(async () => { p.page.root.findAll(n => typeof n.props.onLongPress === "function")[0]!.props.onLongPress(); }), open = async () => { await hold(); await p.press(p.page, "Comment on this"); };
   await open(); await p.type(p.page, "Why here?"); await p.press(p.page, "Add to review"); assert.equal(p.wrote[0]!.op, "add"); await act(async () => { p.field(p.page)!.props.onKeyPress({ nativeEvent: { key: "Escape" } }); });
-  await open(); await p.type(p.page, "Why here? Or there?"); await p.answer(); await open(); assert.equal(p.field(p.page)?.props.value, "Why here? Or there?");
+  await open(); await p.type(p.page, "Why here? Or there?"); await p.answer(); assert.equal(p.field(p.page)?.props.value, "Why here? Or there?", "its box stays open");
 });
 for (const [saved, deleted] of [["box", "page"], ["page", "box"]] as const) test(`a comment on a picture is saved in the ${saved === "box" ? "open picture" : "page"} and deleted in the other before the answer: Undo brings back the words that were saved`, async t => {
   const p = await pictured(t); if (saved === "page") await p.press(p.page, "Edit comment"); await p.type(p[saved], "Why 40, and not 60?"); await p.press(p[saved], "Save"); await p.press(p[deleted], deleted === "page" ? "Delete comment" : "Delete"); await p.answer();

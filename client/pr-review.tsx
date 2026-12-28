@@ -285,7 +285,7 @@ export function ReviewDescription({ ctx, s, body, raw = body, shown = {}, style,
   const draw: DrawMode | undefined = viewing && viewed ? { boxes: boxesOf(viewed.src),
     composer: t => <ImageComposer ctx={ctx} keep={s.key} index={viewing.index} alt={viewed.alt} target={t} docked={t.docked}
       comment={t.id ? review?.comments.find(cm => cm.id === t.id) : undefined} act={act} onDone={t.done} />, color: c.statusWarning } : undefined;
-  const add = async (quote: Quote, words: string) => { try { await act({ op: "add", quote, body: words }); setComposing(null); return true; } catch (e) { pushToast("error", `Comment not added: ${errorText(e)}`); return false; } };
+  const add = async (quote: Quote, words: string) => { try { await act({ op: "add", quote, body: words }); /* One opened since stays. */ setComposing(x => x === composing ? null : x); return true; } catch (e) { pushToast("error", `Comment not added: ${errorText(e)}`); return false; } };
   const cards = (i: number) => [...placed.filter(p => p.block === i).map(p => <PendingCard key={p.cm.id} ctx={ctx} k={s.key} n={p.n} comment={p.cm} act={act} on={p === fp} />),
     ...sent.filter(x => x.block === i && thread).map(x => <View key={x.t.id}>{thread!(x.t, { gone: i < 0, on: x === ft })}</View>)];
   return <ImageCommentsContext.Provider value={imageComments}><View ref={root} collapsable={false} style={{ gap: READING_GAP, position: "relative" }}>
