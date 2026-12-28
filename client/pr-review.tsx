@@ -147,7 +147,7 @@ export function useSelected<T>(root: { current: unknown }, on: boolean, read: (r
     let down = false; const types = ["selectionchange", "pointerdown", "pointerup", "pointercancel"];
     const hear = (e: { type: string; target: Dom }) => {
       // A press on the button itself: gone under the mouse it would never be clicked.
-      if (e.type === "pointerdown" && e.target.closest?.(`#${HERE}`)) return;
+      if (e.type === "pointerdown" && e.target.closest?.("#" + HERE)) return;
       if (e.type !== "selectionchange") down = e.type === "pointerdown";
       const s = d.getSelection(), box = root.current as Dom | null, got = down || !box || !s || s.isCollapsed ? null : now.current(s.getRangeAt(0), box), at = box?.getBoundingClientRect();
       setSel(got && { ...got, x: Math.max(0, Math.min(got.end.right - at!.left, at!.width - 160)), y: got.end.bottom - at!.top + 4 });
