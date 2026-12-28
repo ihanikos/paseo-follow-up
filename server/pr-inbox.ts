@@ -32,6 +32,7 @@ import { MERGED_BASE_FIELDS, mergedBase } from "../shared/pr-actions";
 import type { InboxAction } from "./pr-actions";
 import { PR_ISSUES_MAX, linearHome, prIssueLinks, type LinkedFile, type PrIssueLink } from "../shared/linked";
 import { changeRequestAnswer } from "../shared/pr-ownership";
+import { APPROVAL_RULES, approvalRule, approvalsGiven, type ApprovalRule } from "./pr-approvals";
 import { pendingOf } from "./pr-review";
 import { ALL_PATCH_LINES } from "../shared/diff-rows";
 import { changedRanges, highlightPatch } from "../shared/highlight";
@@ -88,27 +89,11 @@ export { SIGNED_HOSTS } from "./pr-images";
 
 
 
-/**
- * How many approvals the base branch asks for, in the reads already made (measured: no point more). GitHub says it in
- * two places: a branch protection rule (`refUpdateRule`) and rulesets (`rules`), which don't include each other.
- */
-const APPROVAL_RULES = `refUpdateRule { requiredApprovingReviewCount requiresCodeOwnerReviews }
-    rules(first: 20) { nodes { parameters { ... on PullRequestParameters { requiredApprovingReviewCount requireCodeOwnerReview } } } }`;
-type ApprovalRule = { asked: number; owners: boolean };
-/** The strictest approvals rule of a PR's base branch, or null when GitHub tells none. */
-function approvalRule(n: Node): ApprovalRule | null {
-  const rule = n.baseRef?.refUpdateRule;
-  const all: Node[] = [...(rule ? [{ count: rule.requiredApprovingReviewCount, owners: rule.requiresCodeOwnerReviews }] : []),
-    ...(n.baseRef?.rules?.nodes ?? []).map((r: Node) => ({ count: r?.parameters?.requiredApprovingReviewCount, owners: r?.parameters?.requireCodeOwnerReview }))];
-  const asked = Math.max(0, ...all.map(r => Number(r.count) || 0));
-  return asked ? { asked, owners: all.some(r => r.owners) } : null;
-}
 /** The approvals a PR that needs review still lacks (InboxPr `needs`), or null when GitHub doesn't tell or counts them another way. `trunk`: its stack's rule (stackRules), for a base with none of its own, where GitHub sends no decision at all (null). */
 export function approvalsLeft(n: Node, trunk: ApprovalRule | null = null): NonNullable<InboxPr["needs"]> | null {
   const rule = n.reviewDecision === "REVIEW_REQUIRED" ? approvalRule(n) ?? trunk : n.reviewDecision ? null : trunk; if (!rule) return null;
-  // Only someone who can write to the repository counts towards it.
-  const given = (n.latestReviews?.nodes ?? []).filter((r: Node) => r?.state === "APPROVED" && r.authorCanPushToRepository !== false).length;
-  return rule.asked > given ? { left: rule.asked - given, ...(rule.owners ? { owners: true } : {}) } : null;
+  const left = rule.asked - approvalsGiven(n.latestReviews?.nodes ?? []);
+  return left > 0 ? { left, ...(rule.owners ? { owners: true } : {}) } : null;
 }
 /**
  * GitHub gives no approvals rule for a PR based on another PR's branch. The other PRs of the same read do: down the
