@@ -250,6 +250,23 @@ test("typed over the Summary the worker has it takes its place; with others writ
     await s.press("Comment"); assert.deepEqual(holds(s.writes).map(a => a.summary), [shown]); await d.close();
   }
 });
+test("the worker has the same words, its answer lost: changed, emptied or replaced in the session, exactly what was typed shows and goes", async t => {
+  for (const typed of [WORDS.slice(0, -1), "", "Something else."]) {
+    const d = await device(t); d.m.sum[A] = WORDS; await leftOnPage(d, WORDS); let s = await d.open(); await d.pass(1000); await s.press("Comment"); assert.equal(s.field(), WORDS);
+    await s.type(typed); assert.equal(s.field(), typed); await d.pass(2000); assert.equal(s.field(), typed); assert.equal(d.m.sum[A], typed); await d.close();
+    s = await d.open(); await d.pass(2000); assert.equal(s.field(), undefined, "nothing opens again"); await s.press("Approve"); if (!holds(s.writes).length) await s.press("Approve");
+    assert.deepEqual(holds(s.writes).map(a => [a.event, a.summary]), [["approve", typed]]); await d.close();
+  }
+});
+test("the worker has the same words: a verdict given with them leaves no copy on the device", async t => {
+  const d = await device(t); d.m.sum[A] = WORDS; await leftOnPage(d, WORDS); const s = await d.open(); await d.pass(1000); await s.press("Approve"); if (!holds(s.writes).length) await s.press("Approve");
+  assert.deepEqual(holds(s.writes).map(a => a.summary), [WORDS]); d.m.send(A); await d.pass(10_000); assert.equal(d.kept().includes(WORDS), false);
+});
+test("typed before what waits on the PR was read: the page's words are not lost, and both show once it is", async t => {
+  const d = await device(t); await leftOnPage(d, WORDS); let read: () => void = () => undefined; const later = new Promise<void>(done => { read = done; });
+  const s = await d.open({ ask: k => later.then(() => d.m.v(k)) }); await d.pass(500); await s.press("Comment"); assert.equal(s.field(), "", "not read yet"); await s.type("Typed early."); assert.equal(s.field(), "Typed early.");
+  assert.ok(d.has.get(`follow-up:written:${PAGE}`)?.includes(WORDS), "still kept"); read(); await d.pass(2000); assert.equal(s.field(), `Typed early.\n\n${WORDS}`); assert.ok(d.kept().includes(WORDS));
+});
 test("open with nobody typing: nothing is written", async t => {
   const d = await device(t); await leftOnPage(d, WORDS); const s = await d.open(); await d.pass(500); const n = JSON.stringify([...d.has]); let sets = 0;
   const real = (globalThis as unknown as { localStorage: Disk }).localStorage, set = real.setItem; real.setItem = (k, v) => { sets++; set(k, v); }; await d.pass(10_000); await d.pass(10_000);

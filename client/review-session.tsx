@@ -282,11 +282,11 @@ export function ReviewSessionScreen({ theme, compact, now, rows, stacks, all, pr
     return () => { on = false; clearTimeout(timer); };
   }, [at, unread, !review, box === null, pressed]); // eslint-disable-line react-hooks/exhaustive-deps
   const saved = review?.summary ?? "", typedOn = at ? typedHere(drafts[at]) : undefined, had = typedOn ?? saved;
-  // A Summary typed on the PR's own page and never sent is only drawn here, over what it was typed over or under what isn't its own; typing or a verdict takes it over (`a-kept-summary-opens-its-box`).
+  // A Summary typed on the PR's own page and never sent is only drawn here, over what it was typed over or under what isn't its own; typing or a verdict takes it over, also when its words are in the box already (`a-kept-summary-opens-its-box`).
   const [page, setPage] = useKept<KeptSummary | null>(at && summaryKey(at), null), [went, setWent] = useState<KeptSummary | null>(null);
-  const onPage = review?.key === at && page && page !== went && !had.includes(page.words.trim()) ? page : null;
+  const pages = review?.key === at ? page : null, onPage = pages && pages !== went && !had.includes(pages.words.trim()) ? pages : null;
   const words = !onPage ? had : typedOn === undefined && onPage.seen.includes(saved) || onPage.words.includes(had.trim()) ? onPage.words : `${had}\n\n${onPage.words}`;
-  const setWords = (v: string) => { if (!at) return; take(); const { back: _, maybe: __, ...m } = goOn(allMine()[at]), next: Mine = { ...m, text: v, ...(!review ? m.text === undefined ? { blind: true } : {} : m.base === undefined && !m.blind ? { base: review.summary } : {}) }; if (review) hosted(at, next); else keep(at, next); if (onPage) setPage(null); };
+  const setWords = (v: string) => { if (!at) return; take(); const { back: _, maybe: __, ...m } = goOn(allMine()[at]), next: Mine = { ...m, text: v, ...(!review ? m.text === undefined ? { blind: true } : {} : m.base === undefined && !m.blind ? { base: review.summary } : {}) }; if (review) hosted(at, next); else keep(at, next); if (pages) setPage(null); };
   useEffect(() => { if (at && review?.key === at && !away) join(at, review); }, [at, review]); // eslint-disable-line react-hooks/exhaustive-deps
   // Skipping one that maybe went out settles nothing: come back to, it still says so.
   const own = at ? s.marks[at] : undefined, unsaid = at ? drafts[at] : undefined;
@@ -357,7 +357,7 @@ export function ReviewSessionScreen({ theme, compact, now, rows, stacks, all, pr
     if (unadded(at, review.comments, tr)) { if (box) closeBox(); return; }
     if (stands(verdict)) { pushToast("info", tr("prs.session.already")); return; }
     const key = at, summary = words.trim(), id = newOneShot(); given.add(id); turn(key); const mine = still(key);
-    tell(key, summary); keep(key, { ...allMine()[key], way: { id, verdict, words: summary, at: gestureNow() } }); if (onPage) setPage(null); hold(key, { id, verdict, until: gestureNow() + UNDO_MS });
+    tell(key, summary); keep(key, { ...allMine()[key], way: { id, verdict, words: summary, at: gestureNow() } }); if (pages) setPage(null); hold(key, { id, verdict, until: gestureNow() + UNDO_MS });
     move(x => decide(x, verdict, summary, id), true);
     send(key, { key, head, op: "hold", hold: id, event: verdict, summary, seen: allMine()[key]!.told, listed: review.comments.map(x => x.id) }).then(out => { if (mine()) { learn(key, out.review); save(key); } },
       // The worker said no, or its answer was lost on the way: then it may hold the review all the same.
