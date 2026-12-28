@@ -335,7 +335,7 @@ test("the sign-in opens in a Paseo browser tab, or in the usual browser, always 
   try {
     await draw(off, async (r, press, calls) => {
       assert.ok(buttons(r).includes("Open in your usual browser instead: Linear"), "visible before Connect is pressed");
-      assert.match(words(r.toJSON()), /Linear signs in through MCP Proxy and works for all your agents\. The others connect on claude\.ai and work only for your Claude agents\./);
+      assert.match(words(r.toJSON()), /Linear signs in through MCP Proxy and works for all your agents\. The others connect on claude\.ai, for your Claude agents only\./);
       await press("Connect: Linear");
       assert.deepEqual(calls, [{ service: "linear" }]);
       assert.deepEqual(opened, [{ url, workspaceId: "w-assistant" }]);

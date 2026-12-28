@@ -30,7 +30,7 @@ export default texts(() => ({
       product: ["Follow-up (", "Before the Name on the app field: the fixed start of the app's name. A closing bracket follows the field."],
       namePlaceholder: ["your name", "Placeholder of the Name on the app field."],
       manifest: ["Copy the manifest instead", "Fold under the create button: the app manifest to paste into Slack by hand."],
-      manifestHint: ["In Slack: Create New App → From a manifest. Already have the app? Give it this name under App Home.", "Over the manifest box. Create New App, From a manifest and App Home are Slack's own words."],
+      manifestHint: ["In Slack: Create New App → From a manifest. Have the app already? Name it under App Home.", "Over the manifest box. Create New App, From a manifest and App Home are Slack's own words."],
       copy: ["Copy", "Button that copies the manifest or the DM link."],
       copied: ["Copied", "Toast after the manifest or the DM link was copied."],
       copyFailed: ["Couldn't copy", "Toast when the clipboard refused."],

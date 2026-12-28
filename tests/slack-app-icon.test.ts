@@ -88,7 +88,7 @@ test("slack icon: before the app is known, the file and the list of apps", async
   for (const compact of [false, true]) await drawn(status({}), compact, async ui => {
     await ui.press("Create your Slack app", false);
     assert.equal(ui.icon().length, 1);
-    assert.match(ui.words(), /Open the icon and save it\. Then add it in Slack, on Basic Information under Display Information\./);
+    assert.match(ui.words(), /Save it, then add it in Slack: Basic Information, Display Information\./);
     opened.length = 0;
     await ui.press("Open the icon");
     await ui.press("Your Slack apps");
