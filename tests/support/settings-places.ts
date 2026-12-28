@@ -47,6 +47,7 @@ export const FIELD_PLACE: Record<string, string | string[] | { none: string }> =
   "display.home_detail_fraction": { none: "a divider, set by dragging it" },
   "display.catch_up_rail_fraction": { none: "a divider, set by dragging it" },
   "display.prs_pane_fraction": { none: "a divider, set by dragging it" },
+  "display.review_pane_fraction": { none: "a divider, set by dragging it" },
   "display.view_index_fraction": { none: "a divider, set by dragging it" },
   "display.prs_files_view": { none: "the List and Tree switch over a PR's files" },
   "display.view_choices": { none: "each page's own tabs and menus; the one with a row is view_choices.prs_sidebar" },

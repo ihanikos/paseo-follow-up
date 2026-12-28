@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState, type Dispatch as SetState, type SetStateAction } from "react";
+import { useCallback, useEffect, useRef, useState, type Dispatch as SetState, type SetStateAction } from "react";
 
 /** The setter useKept hands back, as useState's. */
 export type SetKept<T> = SetState<SetStateAction<T>>;
@@ -18,6 +18,8 @@ export type SetKept<T> = SetState<SetStateAction<T>>;
  * initial one (a sheet closed, a draft sent and cleared) forgets the entry.
  */
 const kept = new Map<string, unknown>();
+/** Who shows a key: a write from anywhere else reaches them, as a slow answer that clears words a page opened since still shows. */
+const shown = new Map<string, Set<() => void>>();
 const WRITTEN = /^(pr-review:|prs:.*:(line-)?reply(ing)?$)/, ON_DISK = "follow-up:written:";
 export type Disk = { length: number; key(i: number): string | null; getItem(k: string): string | null; setItem(k: string, v: string): void; removeItem(k: string): void };
 /** What went wrong with the storage: words aren't written, or some that were can't be read. */
@@ -43,6 +45,7 @@ export function writeKept<T>(key: string, value: T, initial: T): void {
   if (none) kept.delete(key); else kept.set(key, value);
   // Cleared stays cleared here, also where the storage doesn't let go of it.
   if (WRITTEN.test(key)) disk(d => { if (!none) return d.setItem(ON_DISK + key, JSON.stringify(value)); kept.set(key, value); d.removeItem(ON_DISK + key); kept.delete(key); }, "write");
+  shown.get(key)?.forEach(f => f());
 }
 
 /** The keys under a prefix that hold something, those of an earlier load of the page too. */
@@ -73,6 +76,11 @@ export function useKept<T>(key: string | null, initial: T | (() => T)): [T, SetK
     latest.current = { key, value: v };
     if (key !== null) writeKept(key, v, first);
     setHeld({ key, value: v });
+  }, [key, first]);
+  useEffect(() => {
+    if (key === null) return;
+    const all = shown.get(key) ?? new Set(), hear = () => { const v = readKept(key, first); if (Object.is(latest.current.value, v)) return; latest.current = { key, value: v }; setHeld({ key, value: v }); };
+    shown.set(key, all.add(hear)); hear(); return () => { all.delete(hear); if (!all.size) shown.delete(key); };
   }, [key, first]);
   return [value, set];
 }

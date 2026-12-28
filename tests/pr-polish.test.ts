@@ -4,7 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   buildInbox, compactRef, foldedFacts, issueStateWord, issueTone, mergeWhenReadyShown, refusedLine, reviewerStateWord, rowLabel, rowSubLine, sheetReviewers,
-  threadsShort, threadsWords, type InboxPr,
+  threadsShort, threadsTone, threadsWords, type InboxPr,
 } from "../shared/pr-inbox";
 import { NOW, pr } from "./support/inbox-pr";
 
@@ -40,15 +40,14 @@ test("the pane's reviewers never say the review decision again: whom the decisio
   assert.equal(line(pr({ number: 5, author: DANA, decision: "required", requested: "you", reviewers: [{ login: "kai-dev", name: "Kai Doe", state: "waiting" }] }), ME), "You");
 });
 
-test("threads read the same on the row and in the pane: how many are open", () => {
+test("comments read the same everywhere: resolved of all, drawn short and said in full", () => {
   const p = pr({ number: 6, threads: { resolved: 1, total: 3, fromOthers: true } });
-  assert.equal(threadsShort(p), "2 open");
-  assert.equal(threadsWords(p), "2 open · 1 resolved");
+  assert.deepEqual([threadsShort(p), threadsWords(p), threadsTone(p)], ["1/3", "1 of 3 comments resolved", "warning"]);
   const done = pr({ number: 7, threads: { resolved: 3, total: 3, fromOthers: true } });
-  assert.equal(threadsShort(done), "3 resolved");
-  assert.equal(threadsWords(done), "3 resolved");
+  assert.deepEqual([threadsShort(done), threadsWords(done), threadsTone(done)], ["3/3", "3 of 3 comments resolved", "muted"]);
+  assert.equal(threadsWords(pr({ number: 8, threads: { resolved: 0, total: 1, fromOthers: true } })), "0 of 1 comment resolved");
   const inbox = buildInbox({ prs: [p], logins: ME, now: NOW });
-  assert.match(rowLabel(inbox.rows.get("example/app#6")!, NOW), /2 open · 1 resolved/);
+  assert.match(rowLabel(inbox.rows.get("example/app#6")!, NOW), /1 of 3 comments resolved/);
 });
 
 test("the developer's own PR leaves its author out of the row's second line; someone else's names them", () => {

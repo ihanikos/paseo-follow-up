@@ -6,7 +6,7 @@ import { act, create } from "./support/render";
 
 // open-work-survives-a-view-rebuild: Paseo rebuilds Follow-up's view when the window crosses 768 px (a rotate, a
 // resize), so every component mounts again. What the developer has open or typed must come back.
-const { useKept, forgetKept } = await import("../client/kept");
+const { useKept, forgetKept, writeKept } = await import("../client/kept");
 
 type Seen = { value: unknown; set: (v: unknown) => void };
 function Probe({ k, initial, out }: { k: string | null; initial: unknown; out: Seen }) {
@@ -67,6 +67,13 @@ test("a-clear-before-close-is-kept: a value set just before the component unmoun
   const b = await mount("dispatch:query:", "");
   await act(() => { b.out.set("half typed"); b.out.set((v: unknown) => `${v as string}, then closed`); b.unmount(); });
   assert.equal((await mount("dispatch:query:", "")).out.value, "half typed, then closed", "words not sent still come back");
+});
+
+test("words cleared and put back before anything is drawn are on screen again", async () => {
+  // A Delete that fails at once: its words were cleared with it, and come back.
+  forgetKept(); const draft = { words: "Per client?" }, a = await mount("pr-review:edit:c1", null); await act(() => a.out.set(draft));
+  await act(() => { writeKept<object | null>("pr-review:edit:c1", null, null); writeKept<object | null>("pr-review:edit:c1", draft, null); });
+  assert.deepEqual(a.out.value, draft); await a.unmount(); forgetKept();
 });
 
 /**
