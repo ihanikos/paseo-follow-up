@@ -11,4 +11,7 @@
    search took about 1.3 s. Measured on the smaller account: 63 points a read (138 before), 4.5-6.9 s, slowest chunk
    4.9 s, 0 of 9 chunks failed. Test stubs that answer the search with whole PRs get their `nodes(ids:)` reads from it
    (`scripts/split-search-stub.mjs`, through `checkedApi`). A list saved before the split (invariant 398) has no node
-   ids, so a PR's last node is found by its key too. Guarded by `tests/pr-search-split.test.ts`.
+   ids, so a PR's last node is found by its key too. A PR with more than 50 review
+   threads gets the rest in requests of its own, by its id, 50 threads each (a point, measured 2026-12-28; none for
+   any other PR), so its resolved count and its section see every thread; when one fails, the PR keeps its last whole
+   read's threads. Guarded by `tests/pr-search-split.test.ts` and `tests/pr-threads-whole.test.ts`.

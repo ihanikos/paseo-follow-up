@@ -116,6 +116,37 @@ export function stackRules(nodes: readonly Node[]): (n: Node) => ApprovalRule | 
     return rules.get(at(low, baseOpenPr(low) === null ? low.baseRefName : low.repository.defaultBranchRef.name)) ?? null;
   };
 }
+/** What a row reads of one thread: whether it is resolved, who started it and who spoke last. */
+const THREAD_FACTS = "isResolved first: comments(first: 1) { nodes { author { login } } } comments(last: 1) { nodes { author { login } } }";
+/** The threads past a PR's first page, asked only for a PR that has more. */
+const restQuery = `query($id: ID!, $after: String!) { rateLimit { cost } node(id: $id) { ... on PullRequest {
+  reviewThreads(first: ${THREADS_PAGE}, after: $after) { pageInfo { hasNextPage endCursor } nodes { ${THREAD_FACTS} } } } } }`;
+/** Pages read past the first at most, so a reply that never ends does. */
+const REST_PAGES = 20;
+/**
+ * A PR's threads whole: "3/4 resolved" counts every thread, and one open thread past the first page still puts the
+ * PR in its section. A page that fails leaves the PR as the last read had it (`was`, when it was whole and as many
+ * threads), else as its first page tells. Gives the points it cost.
+ */
+export async function wholeThreads(pr: Node, ask: (query: string, variables: Record<string, string>) => Promise<Node>, was?: Node): Promise<number> {
+  const first = pr?.reviewThreads; let page = first?.pageInfo, cost = 0;
+  if (!page?.hasNextPage || typeof pr.id !== "string") return 0;
+  const nodes: Node[] = [...first.nodes ?? []];
+  try {
+    for (let i = 0; i < REST_PAGES && page?.hasNextPage; i++) {
+      const r = await ask(restQuery, { id: pr.id, after: String(page.endCursor ?? "") });
+      cost += Number(r?.data?.rateLimit?.cost) || 0;
+      const got = r?.data?.node?.reviewThreads;
+      if (!Array.isArray(got?.nodes)) throw new Error(firstError(r) ?? "GitHub didn't return the review threads");
+      nodes.push(...got.nodes); page = got.pageInfo;
+    }
+    pr.reviewThreads = { ...first, pageInfo: page, nodes };
+  } catch {
+    const last = was?.reviewThreads;
+    if (last && last.totalCount === first.totalCount && last.nodes?.length >= first.totalCount) pr.reviewThreads = last;
+  }
+  return cost;
+}
 const PR_FIELDS = `
   number title url state isDraft updatedAt mergedAt additions deletions changedFiles baseRefName headRefName headRefOid
   author { login ... on User { name } }
@@ -128,7 +159,7 @@ const PR_FIELDS = `
     __typename ... on CheckRun { name status conclusion title detailsUrl databaseId startedAt ${CHECK_SOURCE} } ... on StatusContext { context state description targetUrl } } } } } } }
   reviewRequests(first: 20) { nodes { requestedReviewer { __typename ... on User { login name } ... on Team { combinedSlug } ... on Bot { login } } } }
   latestReviews(first: 20) { nodes { state authorCanPushToRepository submittedAt commit { oid } author { __typename login ... on User { name } } } }
-  reviewThreads(first: 50) { totalCount nodes { isResolved first: comments(first: 1) { nodes { author { login } } } comments(last: 1) { nodes { author { login } } } } }
+  reviewThreads(first: 50) { totalCount pageInfo { hasNextPage endCursor } nodes { ${THREAD_FACTS} } }
   labels(first: 20) { nodes { name } }`;
 
 const KEY_FIELDS = "nodes { ... on PullRequest { number repository { nameWithOwner } } }";
@@ -173,7 +204,7 @@ const ROW_FIELDS = PR_FIELDS.replace("commits(last: 1)", "rowCommits: commits(la
  * points, measured 12-14 with rateLimit { cost }).
  */
 export const rowNode = (pr: Node): Node => ({ ...pr, commits: pr.rowCommits, reviewThreads: pr.reviewThreads && {
-  totalCount: pr.reviewThreads.totalCount,
+  totalCount: pr.reviewThreads.totalCount, pageInfo: pr.reviewThreads.pageInfo,
   nodes: (pr.reviewThreads.nodes ?? []).map((t: Node) => { const c = t?.comments?.nodes ?? []; return { isResolved: !!t?.isResolved, first: { nodes: c.slice(0, 1) }, comments: { nodes: c.slice(-1) } }; }),
 } });
 /** GitHub's PR state as the detail keeps it: a closed PR has a title and a state, but no list row. */
@@ -834,6 +865,7 @@ export class PrInbox {
           } catch (error) { if (attempt === 1) failure ??= error; }
         }
       }));
+      for (const c of await Promise.all([...byId.values()].map(n => wholeThreads(n, (q, v) => withGithub({ path: "pr-page" }, () => api.graphqlAs!(account, q, v)), lastById.get(n.id))))) cost += c;
     }
     const full = (nodes: Node[] | undefined) => (nodes ?? []).map((n: Node) => byId.get(n?.id) ?? lastById.get(n?.id) ?? lastById.get(keyOf(n) ?? "")).filter(Boolean);
     const reply = { ...search, data: { ...search?.data, rateLimit: rl ? { ...rl, cost } : rl,
@@ -1352,7 +1384,7 @@ export class PrInbox {
     const state = stateOf(pr.state);
     // Before the list's first read, the host's gh accounts stand in for its logins (local, no GitHub request).
     const logins = this.cache?.logins ?? await this.d.api.accounts().catch(() => [] as string[]);
-    const row = state && state !== "CLOSED" && pr.repository?.nameWithOwner ? parsePrNode(rowNode(pr), logins, new Set(known?.requested ? [key] : []), labels, this.stackRule) : null;
+    const row = state && state !== "CLOSED" && pr.repository?.nameWithOwner ? parsePrNode(await this.wholeRow(ref, rowNode(pr)), logins, new Set(known?.requested ? [key] : []), labels, this.stackRule) : null;
     // Its tracked workspace too, as the list's rows have (a local lookup): the pane's Open workspace and the workspace's
     // waiting line draw from the first frame instead of arriving with the list and moving the pane (invariant 807).
     if (row) await this.owner(row);
@@ -1368,6 +1400,11 @@ export class PrInbox {
     this.details.set(key, { head: String(pr.headRefOid ?? ""), updatedAt: known?.updatedAt ?? row?.updatedAt ?? ms(pr.updatedAt), at: this.now(), value, branch, base: pr.baseRefName && pr.baseRefName === pr.repository?.defaultBranchRef?.name && pr.rebased?.filteredCount === 0 ? String(pr.baseRefName) : "", closing, pending: pendingOf(pr), id: String(pr.id ?? ""), viewedAt: marked === this.marked ? this.now() : 0 });
     if (this.details.size > 50) this.details.delete(this.details.keys().next().value!);
     return this.queuedDetail(value);
+  }
+  /** The pane's row counts every thread too; its own list of them still pages on ask. */
+  private async wholeRow(ref: { repo: string }, row: Node): Promise<Node> {
+    await wholeThreads(row, (q, v) => withGithub({ path: "pr-details" }, () => this.d.repoApi.graphql(ref.repo, q, v)));
+    return row;
   }
   /** GitHub numbers issues and PRs together, so a "#12" someone pointed at may be an issue: read only once it is no PR. */
   private async issueOf(ref: { repo: string; number: number; vars: Record<string, string> }): Promise<{ title: string; body: string; issue: string } | null> {

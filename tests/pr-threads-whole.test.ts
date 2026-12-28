@@ -1,0 +1,80 @@
+// A row's "resolved of all" counts every review thread (invariant 400). The list read a PR's first 50 and took the rest
+// for open, so a PR with all of them resolved read as unresolved. Every string and number here is invented.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { tempDir, trackPersistence } from "./support/store-temp-dir";
+import { checkedApi } from "./support/checked-graphql";
+import { PrInbox, detailQuery, rowNode, wholeThreads, type PrInboxDeps } from "../server/pr-inbox";
+
+const NOW = Date.parse("2026-05-06T10:00:00Z");
+const REPO = "birch-co/web";
+const thread = (isResolved: boolean, by = "oskar-rev") => ({ isResolved, first: { nodes: [{ author: { login: by } }] }, comments: { nodes: [{ author: { login: by } }] } });
+type Thread = ReturnType<typeof thread>;
+/** GitHub's paging, in pages of 30 to keep the numbers small. */
+const pageOf = (all: Thread[], after = 0, size = 30) => ({ totalCount: all.length, pageInfo: { hasNextPage: after + size < all.length, endCursor: String(Math.min(after + size, all.length)) }, nodes: all.slice(after, after + size) });
+const pr = (n: number, all: Thread[]) => ({
+  id: `PR_${n}`, number: n, title: `Change ${n}`, url: `https://github.com/${REPO}/pull/${n}`, state: "OPEN", isDraft: false, updatedAt: "2026-05-06T08:00:00Z",
+  additions: 1, deletions: 1, changedFiles: 1, baseRefName: "main", headRefName: `b${n}`, headRefOid: "abc1234", author: { login: "fern-dev", name: "Fern" },
+  repository: { nameWithOwner: REPO, viewerPermission: "WRITE" }, reviewDecision: "REVIEW_REQUIRED", mergeStateStatus: "BLOCKED", mergeable: "MERGEABLE",
+  isInMergeQueue: false, autoMergeRequest: null, commits: { nodes: [] }, reviewRequests: { nodes: [] }, latestReviews: { nodes: [] }, reviewThreads: pageOf(all), labels: { nodes: [] },
+});
+
+function page(dir: string, threads: Record<number, Thread[]>, gh: { asked: string[]; down?: boolean }) {
+  const rateLimit = { cost: 1, remaining: 4900, limit: 5000, resetAt: "2026-05-06T11:00:00Z" };
+  const all = () => Object.entries(threads).map(([n, t]) => pr(Number(n), t));
+  const rest = (v: Record<string, unknown>) => {
+    gh.asked.push(`${v.id} after ${v.after}`);
+    if (gh.down) throw Object.assign(new Error("GitHub HTTP 502"), { status: 502 });
+    return { data: { rateLimit, node: { reviewThreads: pageOf(threads[Number(String(v.id).slice(3))]!, Number(v.after)) } } };
+  };
+  return trackPersistence(dir, new PrInbox({
+    dir, now: () => NOW, on: () => true, workspaceOf: async () => null, act: async () => ({ state: "submitted", result: "ok" }),
+    repoApi: checkedApi({ graphql: async (_repo: string, query: string, v: Record<string, unknown>) => {
+      if (/\bnode\(id:/.test(query)) return rest(v);
+      const p = all().find(x => query === detailQuery(x.number));
+      return { data: { repository: { pullRequest: p && { ...p, rowCommits: { nodes: [] }, body: "", bodyHTML: "" } } } };
+    } }) as PrInboxDeps["repoApi"],
+    api: checkedApi({ accounts: async () => ["fern-dev"], graphqlAs: async (_a: string | null, query: string, v: Record<string, unknown>) => {
+      if (/\bnode\(id:/.test(query)) return rest(v);
+      if (/\bnodes\(ids:/.test(query)) return { data: { rateLimit, nodes: all().filter(p => (v.ids as string[]).includes(p.id)) } };
+      return { data: { viewer: { login: "fern-dev" }, rateLimit, open: { nodes: all().map(p => ({ id: p.id, number: p.number, repository: p.repository })) }, merged: { nodes: [] }, requested: { nodes: [] } } };
+    } }, { ownNodes: true }) as PrInboxDeps["api"],
+  }));
+}
+const many = (n: number, resolved: boolean) => Array.from({ length: n }, () => thread(resolved));
+
+test("a PR with more threads than one page counts them all, and only that PR costs another request", async t => {
+  const gh = { asked: [] as string[] };
+  const v = await page(await tempDir(t, "prs-whole-"), { 7: many(80, true), 8: [thread(true), thread(false)] }, gh).read({ wait: true });
+  const row = (n: number) => v.prs.find(p => p.number === n)!;
+  assert.deepEqual(row(7).threads, { resolved: 80, total: 80, fromOthers: false });
+  assert.deepEqual(row(8).threads, { resolved: 1, total: 2, fromOthers: true });
+  assert.deepEqual(gh.asked, ["PR_7 after 30", "PR_7 after 60"]);
+});
+
+test("an open thread past the first page still returns the PR to its author", async t => {
+  const v = await page(await tempDir(t, "prs-whole-"), { 7: [...many(60, true), thread(false)] }, { asked: [] }).read({ wait: true });
+  assert.deepEqual(v.prs[0]!.threads, { resolved: 60, total: 61, fromOthers: true });
+});
+
+test("a failed page keeps the count of the last whole read, while the PR has as many threads", async t => {
+  const gh = { asked: [] as string[], down: false }, threads = { 7: many(60, true) };
+  const inbox = page(await tempDir(t, "prs-whole-"), threads, gh);
+  await inbox.read({ wait: true });
+  gh.down = true;
+  assert.equal((await inbox.read({ wait: true, fresh: true })).prs[0]!.threads.resolved, 60);
+  threads[7] = many(61, true);
+  assert.deepEqual((await inbox.read({ wait: true, fresh: true })).prs[0]!.threads, { resolved: 30, total: 61, fromOthers: false }, "another count: only what this read saw");
+});
+
+test("a PR opened by its link counts them all too, and its own list still starts with the first page", async t => {
+  const d = await page(await tempDir(t, "prs-whole-"), { 7: many(60, true) }, { asked: [] }).detail(`${REPO}#7`);
+  assert.deepEqual(d.pr!.threads, { resolved: 60, total: 60, fromOthers: false });
+  assert.equal(d.threadsCursor, "30", "Show more still has the rest");
+});
+
+test("the paging ends when GitHub keeps saying there is more", async () => {
+  let asked = 0;
+  await wholeThreads(rowNode(pr(7, many(60, true))), async () => { asked++; return { data: { node: { reviewThreads: { pageInfo: { hasNextPage: true, endCursor: "50" }, nodes: [] } } } }; });
+  assert.equal(asked, 20);
+});
