@@ -111,19 +111,29 @@ async function shots({ shoot, call }) {
     for (const own of [false, true]) await add(`links${own ? "-page" : ""}-${size}-${theme}`, vp, theme, page => graphite(async () => { if (own) await page1(page, vp); else await start(page, vp); }));
     // How many comments are resolved: in the list and the head, then after the head's press; on the page's rows and head, beside its Close.
     await add(`counts-${size}-${theme}`, vp, theme, async page => { await start(page, vp); await goTo(page, "One invoice"); await page.waitForTimeout(700); });
-    await add(`counts-jump-${size}-${theme}`, vp, theme, async page => { await start(page, vp); await goTo(page, "One invoice"); await vis(page.getByRole("button", { name: "1 of 6 comments resolved", exact: true })).click(); await page.waitForTimeout(2500); });
+    await add(`counts-jump-${size}-${theme}`, vp, theme, async page => { await start(page, vp); await goTo(page, "One invoice"); await vis(page.getByRole("button", { name: "1 of 6 comments resolved", exact: true })).click(); await page.waitForTimeout(2500); page.keepFocus = true;
+      console.log(`[jump] ${size} ${theme} the keys are on ${JSON.stringify(await page.evaluate(() => { const b = document.activeElement?.closest('[id^="follow-up-line-"]'); return b && { top: Math.round(b.getBoundingClientRect().top), says: b.innerText.slice(0, 60) }; }))}`); });
     await add(`counts-page-${size}-${theme}`, vp, theme, async page => { await list(page, vp); await page.goto(`${url()}&param.item=${encodeURIComponent("example/app#6126")}`); await vis(page.getByRole("button", { name: "1 of 6 comments resolved", exact: true })).waitFor({ timeout: 60_000 }); await page.waitForTimeout(1500); });
     // The list dragged wider beside a big diff: what a frame of the drag takes, and that nothing of it moves once it rests.
     await add(`wide-${size}-${theme}`, vp, theme, async page => {
+      const cdp = await page.context().newCDPSession(page); await cdp.send("Performance.enable");
+      const spent = async () => Object.fromEntries((await cdp.send("Performance.getMetrics")).metrics.map(m => [m.name, m.value]));
+      /** 60 moves of 4 px from a divider (`held`), or beside it: a frame's time, and what the page's own thread did in them. */
+      const drag = async (what, h, by, held) => {
+        const x = h.x + h.width / 2 + (held ? 0 : 60), y = h.y + h.height * 0.6; await page.mouse.move(x, y); if (held) await page.mouse.down();
+        await page.evaluate(() => { const t = window.__t = []; let was = performance.now(); const f = n => { t.push(n - was); was = n; if (window.__t === t) requestAnimationFrame(f); }; requestAnimationFrame(f); });
+        const a = await spent(); for (let i = 1; i <= 60; i++) { await page.mouse.move(x + i * by, y); await page.waitForTimeout(16); } const b = await spent();
+        const took = await page.evaluate(() => { const t = window.__t.slice(1).sort((a, b) => a - b); window.__t = null; return { frames: t.length, middle: Math.round(t[t.length >> 1]), slow: Math.round(t[Math.floor(t.length * 0.95)]), worst: Math.round(t[t.length - 1]) }; });
+        const each = k => Math.round((b[k] - a[k]) / took.frames * 1e3);
+        console.log(`[wide] ${size} ${theme} ${what} ${JSON.stringify({ ...took, script: each("ScriptDuration"), layout: each("LayoutDuration"), style: each("RecalcStyleDuration"), task: each("TaskDuration") })}`);
+        if (held) await page.mouse.up(); await page.waitForTimeout(1200); return [x, y];
+      };
+      const box = id => vis(page.getByTestId(id)).boundingBox();
+      await list(page, vp); await page.goto(`${url()}&param.item=${encodeURIComponent("example/app#6133")}`); await vis(page.getByRole("radio", { name: "All", exact: true })).click({ timeout: 60_000 }); await page.waitForTimeout(2500);
+      await drag("the page's divider", await box("follow-up-prs-split-handle"), 4, true);
       await start(page, vp); await goTo(page, "Rebuild the search"); await page.waitForTimeout(1500);
-      const h = await vis(page.getByTestId("follow-up-review-split-handle")).boundingBox(), x = h.x + h.width / 2, y = h.y + h.height * 0.6;
-      await page.mouse.move(x, y); await page.mouse.down();
-      await page.evaluate(() => { const t = window.__t = []; let was = performance.now(); const f = n => { t.push(n - was); was = n; if (window.__t === t) requestAnimationFrame(f); }; requestAnimationFrame(f); });
-      for (let i = 1; i <= 60; i++) { await page.mouse.move(x + i * 4, y); await page.waitForTimeout(16); }
-      const took = await page.evaluate(() => { const t = window.__t.slice(1).sort((a, b) => a - b); window.__t = null; return { frames: t.length, middle: Math.round(t[t.length >> 1]), slow: Math.round(t[Math.floor(t.length * 0.95)]), worst: Math.round(t.at(-1)) }; });
-      await page.mouse.up(); await page.waitForTimeout(1200);
-      const w = await page.evaluate(() => Math.round(document.querySelector('[data-testid="follow-up-review-split-side"]').getBoundingClientRect().left));
-      console.log(`[wide] ${size} ${theme} drag frames ${JSON.stringify(took)}, the list is ${w} px`);
+      await drag("no drag", await box("follow-up-review-split-handle"), 4, false);
+      const [x, y] = await drag("the session's divider", await box("follow-up-review-split-handle"), 4, true);
       await page.mouse.move(x + 600, y); await page.waitForTimeout(400);
     });
     // A conversation: at 2560 it stands beside the description, and the facts at the right edge.
