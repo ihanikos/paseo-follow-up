@@ -17,6 +17,7 @@ import type { ConnectRow, ConnectView } from "../shared/connect-tools";
 import type { BriefSource, ReadTool, SourcesView } from "../shared/brief-sources";
 import { testQueryClient } from "./support/query-client";
 import { act, colors, create, createElement } from "./support/render";
+import { until } from "./support/until";
 
 const LINEAR = PROXY_SERVICES.linear!;
 const END = "http://127.0.0.1:41999/callback";
@@ -290,7 +291,8 @@ async function draw(v: ConnectView, use: (r: Rendered, press: (label: string) =>
   let r!: Rendered;
   const tick = () => act(async () => { await new Promise(next => setTimeout(next, 0)); });
   await act(async () => { r = create(createElement(QueryClientProvider, { client: cache }, createElement(Card, { theme: { colors } as never, c: colors as never, compact: false }))); });
-  for (let i = 0; i < 200 && (i < 2 || cache.isFetching()); i++) await tick();
+  await tick();
+  await until(async () => { await tick(); return !cache.isFetching(); }, "what the card reads");
   await tick();
   const press = async (label: string) => { const b = r.root.findAll(n => typeof n.type === "string" && n.props.accessibilityLabel === label && typeof n.props.onPress === "function")[0]; assert.ok(b, `${label} in ${buttons(r)}`); await act(async () => { b.props.onPress({}); }); await tick(); };
   try { await use(r, press, calls); } finally { await act(() => r.unmount()); cache.clear(); }

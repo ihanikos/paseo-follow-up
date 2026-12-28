@@ -48,6 +48,11 @@ export function writeKept<T>(key: string, value: T, initial: T): void {
   shown.get(key)?.forEach(f => f());
 }
 
+// Another window of this browser wrote or cleared words: its copy is on disk, so the one here goes, and both show one text. Where words couldn't be written, those here are nowhere else and stay.
+(globalThis as { addEventListener?: (type: "storage", f: (e: { key: string | null }) => void) => void }).addEventListener?.("storage", ({ key }) => {
+  if (!key?.startsWith(ON_DISK) || told.has("write")) return; const k = key.slice(ON_DISK.length); kept.delete(k); shown.get(k)?.forEach(f => f());
+});
+
 /** The keys under a prefix that hold something, those of an earlier load of the page too. */
 export function keptKeys(prefix: string): string[] {
   const out = new Set([...kept.keys()].filter(k => k.startsWith(prefix)));

@@ -1,0 +1,3 @@
+- Deleting a review comment that was just changed on another computer no longer loses the new words: the comment stays, and you see what it says now.
+- Words that already went out with one verdict are asked about before they go out again with another one, also when you typed more after them.
+- When lines at the very top of a file are deleted, your unsent comment further down stays on its line.

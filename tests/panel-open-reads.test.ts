@@ -15,6 +15,7 @@ import { bundleClient } from "./support/view-probe";
 import { workspace, pr, snapshot, clock } from "./fixtures";
 import { listEntry, newerReadStamps } from "../shared/list";
 import type { Workspace } from "../shared/model";
+import { until } from "./support/until";
 
 const { create, act } = await import("react-test-renderer" as string) as { create: (el: unknown) => { unmount(): void }; act: (f: () => Promise<void> | void) => Promise<void> };
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -53,7 +54,7 @@ test("opening-reads-the-workspace-once: the open view reads follow.get once, and
   const client = testQueryClient({ defaultOptions: { queries: { retry: false } } });
   let r!: { unmount(): void };
   await act(() => { r = create(createElement(QueryClientProvider, { client }, createElement(Panel))); });
-  for (let i = 0; i < 40 && !seen.at(-1); i++) await act(async () => { await wait(25); });
+  await until(async () => { await act(async () => { await wait(5); }); return !!seen.at(-1); }, "the workspace it read");
   shown(); const first = seen.at(-1);
   assert.ok(seen.at(-1), "the view drew the workspace it read");
   assert.equal(host.calls.filter(c => c === "follow.refresh").length, 1, "opening asks the worker to check its PRs");

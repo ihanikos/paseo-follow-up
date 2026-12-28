@@ -37,8 +37,9 @@ for (const [channel, text] of [["telegram", botText], ["slack", slackText]] as c
   };
   for (const n of [1, 2]) {
     const back = await failsInChat();
-    assert.equal(edits.length, n, "the message before says that it closed");
+    assert.equal(edits.length, 2 * n - 1); assert.match(edits.at(-1)!.words, /Closed in Paseo\.$/, "the message before says that it closed");
     assert.equal(await forward(back.question, back.again), true);
+    assert.deepEqual([edits.length, edits.at(-1)!.id], [2 * n, `m${n}`], "then that it was sent again, and no older one changes"); assert.match(edits.at(-1)!.words, /sent again as it is now\.$/);
     line = open();
     assert.equal(await forward(back.question, back.again), false, "never twice for one time, after a restart too");
     assert.equal(await forward(await f.question(id)), false, "and not as an ordinary card");
