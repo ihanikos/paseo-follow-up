@@ -21,6 +21,7 @@ import { prSheetFacts, prSheetWidth } from "../shared/dialog-fit";
 import { toneColor } from "./theme";
 import { useFeatureOn } from "./features";
 import { openPrPage } from "./pr-link";
+import { BRAND_ICONS } from "./brand-icons";
 import { DetailFacts, Disc, PrDetailBody, useDescription } from "./pr-detail";
 import { sheetReviewers, type PrDetail as PrDetailRead } from "../shared/pr-inbox";
 import { sheetEdit, sheetReads, subjectOfWorkspacePr } from "../shared/pr-subject";
@@ -119,7 +120,7 @@ function PrLinks({ workspace: w, pr, theme, compact, onLeave }: { workspace: Wor
     {viaGraphite(pr) && <View style={compact ? { flex: 1 } : undefined}><Button theme={theme} compact={compact} grow={compact} icon="ExternalLink" title="Open in Graphite" accessibilityLabel={`Open ${pr.repo} pull request ${pr.number} in Graphite`} onPress={() => open(graphitePrUrl(pr))} /></View>}
     {s?.url && s.prWorkflow === "github" && <View style={compact ? { flex: 1 } : undefined}><Button theme={theme} compact={compact} grow={compact} icon="ExternalLink" title="Open on GitHub" accessibilityLabel={`Open ${pr.repo} pull request ${pr.number} on GitHub`} onPress={() => open(s.url)} /></View>}
     {forgeOf(pr.repo) === "gitlab" && <View style={compact ? { flex: 1 } : undefined}><Button theme={theme} compact={compact} grow={compact} icon="ExternalLink" title="Open on GitLab" accessibilityLabel={`Open ${pr.repo} merge request ${pr.number} on GitLab`} onPress={() => open(prLink(pr).url)} /></View>}
-    {s?.url && viaGraphite(pr) && <View style={compact ? { flex: 1 } : undefined}><Button theme={theme} compact={compact} grow={compact} kind={compact ? "secondary" : "ghost"} icon="Github" title="GitHub" accessibilityLabel={`Open ${pr.repo} pull request ${pr.number} on GitHub`} onPress={() => open(s.url)} /></View>}
+    {s?.url && viaGraphite(pr) && <View style={compact ? { flex: 1 } : undefined}><Button theme={theme} compact={compact} grow={compact} kind={compact ? "secondary" : "ghost"} icon={BRAND_ICONS.github} title="GitHub" accessibilityLabel={`Open ${pr.repo} pull request ${pr.number} on GitHub`} onPress={() => open(s.url)} /></View>}
   </>;
 }
 

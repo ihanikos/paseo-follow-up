@@ -119,9 +119,9 @@ test("prs-copy-stack: the text/html twin is the same list as links, head first, 
   ].join("\n"));
 });
 
-test("prs-copy-link: the PR page's Copy link sits beside Open on (both heads) and reuses the menu's copy; one Copy stack path", async () => {
+test("prs-copy-link: the PR page's Copy link sits beside the names of its sites (both heads) and reuses the menu's copy; one Copy stack path", async () => {
   const src = await readFile("client/prs.tsx", "utf8");
-  assert.equal(src.match(/icon="ExternalLink" label=\{`Open on [^\n]*\n\s*<PaneCopyLink /g)?.length, 2, "PrPane's and LinkedPane's heads");
+  assert.equal(src.match(/<PrSites [^\n]*\n\s*<PaneCopyLink /g)?.length, 2, "PrPane's and LinkedPane's heads");
   assert.match(src, /const shown = \(ok: boolean\) => \{ if \(!ok\) return; setCopied\(true\); AccessibilityInfo\.announceForAccessibility/, "Copied only after the copy worked, said to screen readers");
   assert.match(src, /copyPrLink\(url, tr, \{ quiet: true \}\)\.then\(shown\)/, "a click: the Copied state, no toast");
   assert.match(src, /accessibilityLiveRegion="polite"[^\n]*\{copied \? done : ""\}/, "web screen readers hear it too");

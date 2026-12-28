@@ -13,7 +13,7 @@ import { CARDS_NOTE, cardAsInput, isVideo } from "../shared/cards";
 import { cardMedia } from "./cards";
 import type { Changed } from "../shared/plan-change";
 import type { State } from "../shared/model";
-import { actionChanges, agentSettingChanges, halfAWait, planNamed, workflowFits } from "./saved-parts";
+import { actionChanges, agentSettingChanges, halfAWait, planNamed, workflowChanges } from "./saved-parts";
 import { MAX_IMAGES } from "../shared/images";
 import { QUESTION_REF } from "../shared/outside-run";
 import { z } from "zod";
@@ -143,7 +143,7 @@ export const RPC_TOOLS: readonly RpcTool[] = [
     input: z.strictObject({ projectId: id.optional(), enable_default_tracking: z.boolean().optional(), ...confirm }) },
   // Settings -> Pull requests -> How they ship (workflow, merge method and review fixes, per repository or the default)
   { name: "pr_workflow", rpc: "follow.pr-workflow", kind: "read", input: z.strictObject({ refresh: z.boolean().optional() }) },
-  { name: "set_pr_workflow", rpc: "follow.set-pr-workflow", kind: "planned", before: { rpc: "follow.pr-workflow" }, changes: workflowFits, input: setPrWorkflowInputSchema.extend(confirm) },
+  { name: "set_pr_workflow", rpc: "follow.set-pr-workflow", kind: "planned", before: { rpc: "follow.pr-workflow" }, changes: workflowChanges, input: setPrWorkflowInputSchema.extend(confirm) },
   // PR statistics (docs/pr-stats.md): the page's model, Settings -> Pull requests -> Statistics, and its writes. Turning a repository
   // on shows the estimate first (the dry run's `before`), like the opt-in sheet.
   // The Pull requests page (docs/prs.md#the-pull-requests-page): its sections, a PR's description, its batches and its
@@ -457,6 +457,7 @@ export const PARITY: Record<string, { tools: readonly string[]; note?: string } 
   "follow.pr-detail": { tools: ["pr_detail"] },
   "follow.pr-patch": { tools: ["pr_patch"] },
   "follow.pr-lines": { exempt: "Opens the unchanged lines between a patch's hunks in the pane, read-only; an agent reads the file itself in its checkout." },
+  "follow.pr-changed-since": { exempt: "Tells a review session whether a push changed the PR's own diff, read-only; an agent names the commit it read (pr_review) and reads the new one with pr_detail." },
   "follow.pr-line-now": { exempt: "Tells the pane where an unsent comment's lines are after a push, read-only; an agent says itself which line its comment is on (pr_review)." },
   "follow.pr-viewed": { tools: ["pr_viewed"], note: "The All view's Viewed box on a file; pr_detail's files say which are marked." },
   "follow.pr-image": { exempt: "Draws an image in a PR's words (description, reviews, threads) in the pane, read-only; pr_detail gives the agent the words and their image links." },

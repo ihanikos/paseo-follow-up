@@ -190,6 +190,12 @@ export function copyLinks(p: { repo: string; number: number; url: string; graphi
   return p.graphite && forgeOf(p.repo) === "github" ? { url: graphiteUrl(p.repo, p.number), github: p.url } : { url: p.url, github: null };
 }
 
+/** Every site a PR opens on, by name, the one its repository ships through first: Graphite and GitHub, or its own alone. */
+export function prSites(p: Parameters<typeof copyLinks>[0]): { site: string; url: string }[] {
+  const { url, github } = copyLinks(p);
+  return github ? [{ site: "Graphite", url }, { site: "GitHub", url: github }] : [{ site: changeNoun([p.repo]).site, url }];
+}
+
 /** A PR named by a URL: GitHub's and Graphite's PR pages, and GitLab's merge request pages on any host (with or without `/-/`). */
 export function prOfUrl(url: string): { repo: string; number: number; forge: Forge } | null {
   let u: URL;

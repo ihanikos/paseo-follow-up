@@ -31,14 +31,14 @@ test("the screen takes its keys from sessionPress alone, so no second path can t
   assert.ok(!/sessionKey\(/.test(code), "the plain key table is only read through sessionPress");
 });
 test("the keys: one each, none with ⌘ but ⌘Z, and the keys window lists every one", () => {
-  const plain: Record<string, string> = { a: "approve", r: "request_changes", c: "comment", z: "undo", j: "skip", k: "back", ArrowRight: "skip", ArrowLeft: "back", f: "file", s: "keys", Escape: "leave", Enter: "enter" };
+  const plain: Record<string, string> = { a: "approve", r: "request_changes", c: "comment", z: "undo", j: "skip", k: "back", ArrowRight: "skip", ArrowLeft: "back", f: "file", s: "keys", Escape: "leave", Enter: "enter", o: "site" };
   for (const [key, what] of Object.entries(plain)) assert.equal(sessionKey({ key }), what);
   assert.equal(sessionKey({ key: "A", shiftKey: true }), "approve-words");
-  assert.equal(sessionKey({ key: "F", shiftKey: true }), "file-back");
+  assert.equal(sessionKey({ key: "F", shiftKey: true }), "file-back"); assert.equal(sessionKey({ key: "O", shiftKey: true }), "site");
   for (const mod of ["metaKey", "ctrlKey", "altKey"]) for (const key of ["a", "r", "c", "j", "k", "f", "s"]) assert.equal(sessionKey({ key, [mod]: true }), null, `${mod}+${key} isn't the session's`);
   assert.equal(sessionKey({ key: "z", metaKey: true }), "undo");
   const listed = SESSION_KEYS.map(([k]) => k).join(" ");
-  for (const k of ["A", "⇧A", "C", "R", "Z", "J", "K", "F", "⇧F", "N", "⇧N", "E", "S", "Esc"]) assert.ok(listed.includes(k), `${k} is in the window`);
+  for (const k of ["A", "⇧A", "C", "R", "Z", "J", "K", "F", "⇧F", "N", "⇧N", "E", "O", "⇧O", "S", "Esc"]) assert.ok(listed.includes(k), `${k} is in the window`);
   for (const [, what] of SESSION_KEYS) assert.ok(!english(what).startsWith("prs."), what);
 });
 

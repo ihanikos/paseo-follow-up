@@ -122,7 +122,7 @@ export function leftWhy(p: InboxPr | undefined, logins: readonly string[]): Left
   return !p.requested ? "notAsked" : reviewMet(p, logins) ? "approved" : null;
 }
 
-export type SessionKey = "skip" | "back" | "approve" | "approve-words" | "request_changes" | "comment" | "undo" | "file" | "file-back" | "leave" | "enter" | "keys";
+export type SessionKey = "skip" | "back" | "approve" | "approve-words" | "request_changes" | "comment" | "undo" | "file" | "file-back" | "leave" | "enter" | "keys" | /** O, and with ⇧ the other one (`prSites`). */ "site";
 /** The session's keys: Catch up's own J, K and arrows, and the page's A. Never while typing, never with ⌘ (but ⌘Z). */
 export function sessionKey(e: { key: string; metaKey?: boolean; ctrlKey?: boolean; altKey?: boolean; shiftKey?: boolean }): SessionKey | null {
   const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
@@ -130,6 +130,7 @@ export function sessionKey(e: { key: string; metaKey?: boolean; ctrlKey?: boolea
   if (e.metaKey || e.ctrlKey) return k === "z" && !e.shiftKey ? "undo" : null;
   if (k === "a") return e.shiftKey ? "approve-words" : "approve";
   if (k === "f") return e.shiftKey ? "file-back" : "file";
+  if (k === "o") return "site";
   if (e.shiftKey) return null;
   return ({ j: "skip", ArrowRight: "skip", k: "back", ArrowLeft: "back", r: "request_changes", c: "comment", z: "undo", Escape: "leave", Enter: "enter", s: "keys" } as Record<string, SessionKey>)[k] ?? null;
 }
@@ -147,5 +148,5 @@ export function sessionPress(e: Parameters<typeof sessionKey>[0], at: { typing: 
 /** The session's keys as its keys window lists them, each with its words' key. */
 export const SESSION_KEYS = [
   ["A", "prs.session.verdict.approve"], ["⇧A", "prs.session.keys.approveWords"], ["C", "prs.session.verdict.comment"], ["R", "prs.session.verdict.request_changes"], ["Z", "prs.session.keys.undo"],
-  ["J / →", "prs.session.keys.skip"], ["K / ←", "prs.session.keys.back"], ["F / ⇧F", "prs.session.keys.file"], ["N / ⇧N", "prs.session.keys.thread"], ["↵ / E", "prs.session.keys.answer"], ["↑ ↓", "prs.session.keys.lines"], ["Space", "prs.session.keys.scroll"], ["S", "prs.session.keys.keys"], ["Esc", "prs.session.backToList"],
+  ["J / →", "prs.session.keys.skip"], ["K / ←", "prs.session.keys.back"], ["F / ⇧F", "prs.session.keys.file"], ["N / ⇧N", "prs.session.keys.thread"], ["↵ / E", "prs.session.keys.answer"], ["↑ ↓", "prs.session.keys.lines"], ["Space", "prs.session.keys.scroll"], ["O / ⇧O", "prs.session.keys.site"], ["S", "prs.session.keys.keys"], ["Esc", "prs.session.backToList"],
 ] as const;
