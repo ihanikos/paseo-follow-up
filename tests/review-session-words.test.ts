@@ -156,6 +156,17 @@ test("maybe sent without words: skipped and come back to, it still says so", asy
   d.wall.now += 25 * HOUR; s = await d.open(); await d.pass(30_000); assert.match(s.texts(), /Maybe sent already/); await s.press("Skip"); await s.press("Back"); assert.match(s.texts(), /Maybe sent already/);
   await s.press("Comment"); assert.equal(s.field(), ""); assert.equal(holds(s.writes).length, 0);
 });
+test("maybe sent without words, then words are written on another device: they are shown, asked about before a verdict, and never covered", async t => {
+  for (const reopened of [false, true]) {
+    const d = await device(t); let s = await d.open({ act: a => a.op === "hold" ? never() : d.m.act(a) }); await s.press("Approve"); await d.close();
+    d.wall.now += 25 * HOUR; s = await d.open(); await d.pass(30_000); assert.match(s.texts(), /Maybe sent already/);
+    d.m.sum[A] = "From the laptop."; if (reopened) { await d.close(); s = await d.open(); } else await s.fresh(A, d.m.v(A) as never); await d.pass(3000);
+    // Changed there once more: what this page read first covers nothing either.
+    d.m.sum[A] = "From the laptop, again."; await s.fresh(A, d.m.v(A) as never); await d.pass(3000);
+    await s.press("Approve"); await d.pass(1000); assert.equal(holds(s.writes).length, 0, "it asks first: there are words"); assert.equal(s.field(), "From the laptop, again.");
+    await s.type("From the laptop, again. Fine."); await d.pass(3000); assert.equal(d.m.sum[A], "From the laptop, again. Fine."); await d.close();
+  }
+});
 test("closed right after a verdict, opened and Undo pressed, closed before anybody heard it: it is taken back when the app opens again", async t => {
   const d = await device(t); let s = await d.open(); await box(s, WORDS); await s.press("Comment"); assert.equal(d.m.has[A]!.state, "held"); await d.close();
   d.wall.now += 1500; s = await d.open({ act: a => a.op === "undo" ? never() : d.m.act(a) }); await d.pass(500); await s.press("Undo"); await d.close();

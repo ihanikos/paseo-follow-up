@@ -27,6 +27,8 @@ const WORDS = "review-session-words", NO_WORDS: Record<string, Mine> = {}, PRE =
 export const allMine = () => readKept(WORDS, NO_WORDS);
 export const readMine = (f: () => void) => { readers.add(f); return () => { readers.delete(f); }; };
 const set = (all: Record<string, Mine>) => { writeKept(WORDS, all, NO_WORDS); readers.forEach(f => f()); };
+/** Words of this page's own. A verdict without any that maybe went out (`unsure`) kept what the worker had by then: what it has now is shown, and never covered. */
+export const typedHere = (m?: Mine) => m?.maybe && m.text === m.base ? undefined : m?.text;
 /** This load of the page. */
 const page = () => { const id = readKept("review-session-page", "") || newOneShot(); writeKept("review-session-page", id, ""); return `${PRE}${id}:`; };
 

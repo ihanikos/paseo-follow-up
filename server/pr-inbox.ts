@@ -156,6 +156,7 @@ export const detailQuery = (number: number) => `query($owner: String!, $name: St
   submitted: reviews(states: [APPROVED, CHANGES_REQUESTED, COMMENTED, DISMISSED], last: ${REVIEWS_PAGE}) { nodes { id body bodyHTML state url submittedAt author { login ... on User { name } } } }
   reviewThreads(first: ${THREADS_PAGE}) { ${THREAD_FIELDS} }
   files(first: ${FILES_PAGE}) { ${FILE_FIELDS} }
+  rebased: timelineItems(itemTypes: [BASE_REF_CHANGED_EVENT, AUTOMATIC_BASE_CHANGE_SUCCEEDED_EVENT, BASE_REF_FORCE_PUSHED_EVENT]) { filteredCount }
   ${FACT_FIELDS}
   ${ROW_FIELDS} } } }`;
 /**
@@ -1361,7 +1362,7 @@ export class PrInbox {
     // the list's read of the same PR, landing after, reuses this one instead of asking GitHub again (invariant 807).
     // The reply's own update time when it draws no row, so which of the two reads lands first never moves the kept read
     // (invariant 443: a list landing after the pane's first read re-read a signed read inside its 300 s, 12-19).
-    this.details.set(key, { head: String(pr.headRefOid ?? ""), updatedAt: known?.updatedAt ?? row?.updatedAt ?? ms(pr.updatedAt), at: this.now(), value, branch, base: String(pr.baseRefName ?? known?.baseRef ?? ""), closing, pending: pendingOf(pr), id: String(pr.id ?? ""), viewedAt: marked === this.marked ? this.now() : 0 });
+    this.details.set(key, { head: String(pr.headRefOid ?? ""), updatedAt: known?.updatedAt ?? row?.updatedAt ?? ms(pr.updatedAt), at: this.now(), value, branch, base: pr.baseRefName && pr.baseRefName === pr.repository?.defaultBranchRef?.name && pr.rebased?.filteredCount === 0 ? String(pr.baseRefName) : "", closing, pending: pendingOf(pr), id: String(pr.id ?? ""), viewedAt: marked === this.marked ? this.now() : 0 });
     if (this.details.size > 50) this.details.delete(this.details.keys().next().value!);
     return this.queuedDetail(value);
   }
@@ -1557,7 +1558,7 @@ export class PrInbox {
   /**
    * Where a comment's lines are after a push (`a-place-that-repeats-is-no-proof`): the file whole on both commits, a read
    * each at most (the page checks that the code is there). A deleted line is counted in the file the diff starts from, which
-   * a push may move as well: that one is looked at, on where both commits left the base branch. Null: gone, or nobody can tell, a file GitHub doesn't send too. Throws while GitHub can't be asked.
+   * a push may move as well: that one is looked at, on where both commits left the base branch. Only on the default branch, and when the PR never had another base: a parent that was amended, or merged, meets the old commit at a file the comment was never counted in. Null: gone, or nobody can tell, a file GitHub doesn't send too. Throws while GitHub can't be asked.
    */
   async lineNow(a: { key: string; path: string; side: "old" | "new"; was: string; now: string; from: number; line: number }): Promise<number | null> {
     const { ref } = await this.listed(a.key, a.path);

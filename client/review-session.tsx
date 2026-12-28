@@ -16,7 +16,7 @@ import { keyIsMine, mayTakeFocus } from "./list-keys";
 import { OutOfSight } from "./pr-detail";
 import { KeysSheet } from "./catch-up";
 import { whenWordsCame } from "./kept-device";
-import { adopt, allMine, keep, readMine, stillThere, tooOld, type Mine } from "./review-words";
+import { adopt, allMine, keep, readMine, stillThere, tooOld, typedHere, type Mine } from "./review-words";
 import { homeOf, landOn, reviewKey, useReview } from "./pr-review";
 import { WaitCount } from "./pr-files-all";
 import { openBox, unadded } from "./open-words";
@@ -193,7 +193,7 @@ export function ReviewSessionScreen({ theme, compact, now, rows, stacks, all, pr
   };
   /** Words typed before the worker's were read, or before this page was loaded, and what the worker has by now. */
   const join = (key: string, v: ReviewView) => {
-    const m = allMine()[key]; if (!m || m.text === undefined || m.way || going(v) || !m.blind && !m.back) return;
+    const m = allMine()[key]; if (!m || m.text === undefined || typedHere(m) === undefined || m.way || going(v) || !m.blind && !m.back) return;
     // Their save was never answered and they aren't there: a review since may have taken them along.
     if (m.back && !m.maybe && m.told?.includes(m.text) && v.summary !== m.text && (tooOld(m) || v.held?.state === "sent" && v.held.at >= m.at!)) { unsure(key, "comment", m.text); return; }
     const text = [m.text, m.base, ...m.told ?? []].includes(v.summary) ? m.text : [v.summary, m.text].filter(Boolean).join("\n\n");
@@ -201,7 +201,7 @@ export function ReviewSessionScreen({ theme, compact, now, rows, stacks, all, pr
   };
   /** Nobody can tell any more whether a review went out. Its words are in its box again, and only the developer sends them. */
   const unsure = (key: string, verdict: Verdict, words: string) => {
-    hosted(key, { text: words || known(key), maybe: true });
+    hosted(key, words ? { text: words, maybe: true } : { text: known(key), base: known(key), maybe: true });
     sign(x => settled(x, key, { kind: "maybe", verdict, ...(words ? { words } : {}) })); if (atNow.current === key && words && !gone.current) setBox(verdict);
   };
   const tell = (key: string, text: string) => { const m = allMine()[key]; hosted(key, { ...m, told: [...new Set([...m?.told ?? [m?.base ?? known(key)], text])] }); };
@@ -268,8 +268,8 @@ export function ReviewSessionScreen({ theme, compact, now, rows, stacks, all, pr
     read();
     return () => { on = false; clearTimeout(timer); };
   }, [at, unread, !review, box === null, pressed]); // eslint-disable-line react-hooks/exhaustive-deps
-  const words = at ? drafts[at]?.text ?? review?.summary ?? "" : "";
-  const setWords = (v: string) => { if (!at) return; take(); const { back: _, maybe: __, ...m } = allMine()[at] ?? {}, next: Mine = { ...m, text: v, ...(!review ? m.text === undefined ? { blind: true } : {} : m.base === undefined && !m.blind ? { base: review.summary } : {}) }; if (review) hosted(at, next); else keep(at, next); };
+  const words = at ? typedHere(drafts[at]) ?? review?.summary ?? "" : "";
+  const setWords = (v: string) => { if (!at) return; take(); const mine = allMine()[at], { back: _, maybe: __, ...m } = mine && typedHere(mine) === undefined ? { ...mine, text: undefined, base: undefined } : mine ?? {}, next: Mine = { ...m, text: v, ...(!review ? m.text === undefined ? { blind: true } : {} : m.base === undefined && !m.blind ? { base: review.summary } : {}) }; if (review) hosted(at, next); else keep(at, next); };
   useEffect(() => { if (at && review?.key === at && !away) join(at, review); }, [at, review]); // eslint-disable-line react-hooks/exhaustive-deps
   // Skipping one that maybe went out settles nothing: come back to, it still says so.
   const own = at ? s.marks[at] : undefined, unsaid = at ? drafts[at] : undefined;
