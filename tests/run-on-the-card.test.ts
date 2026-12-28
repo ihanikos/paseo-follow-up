@@ -9,7 +9,7 @@ import { appendFile, readFile, writeFile } from "node:fs/promises";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { act, create, createElement, theme, type Rendered, type TestNode } from "./support/render";
-import { CLOSE_AFTER_MS, TerminalRuns, type RunTerminals } from "../server/terminal-runs";
+import { CLOSE_AFTER_MS, lastingTerminals, TerminalRuns, type RunTerminals } from "../server/terminal-runs";
 import { lostMessage, SECRET_WORD } from "../shared/terminal-run";
 import { rowChips } from "../shared/row-chips";
 import { shortFolder } from "../shared/terminal-command";
@@ -30,7 +30,7 @@ async function worker(t: { after(f: () => unknown): void }, over: { ready?: bool
   const at = { now: 100_000, up: true, asked: true };
   const terminals: RunTerminals = {
     async create(o) { made.push(o); if (over.ready !== false) await writeFile(join(o.args[1]!, "events"), "ready 1 42\n"); return { id: `t${made.length}` }; },
-    ref: id => ({ write(d) { writes.push(`${id} ${JSON.stringify(d)}`); return d.length; }, async kill() { killed.push(id); } }),
+    ref: id => ({ async write(d) { writes.push(`${id} ${JSON.stringify(d)}`); return d.length; }, async kill() { killed.push(id); } }),
   };
   const runs = new TerminalRuns(dir, { shell: () => "/bin/bash", asked: async () => at.asked, now: () => at.now, alive: () => at.up, terminals: () => terminals,
     worked: async (_r, e) => { heard.push(`worked ${e.code}`); }, failed: async (_r, e) => { heard.push(`failed ${e.code}`); }, started: async r => { heard.push(`started ${r.terminal}`); }, lost: async () => { heard.push("lost"); } });
@@ -47,6 +47,20 @@ test("Run types the ask's own words and Enter once, however often and from where
   assert.deepEqual(w.writes, [`t1 ${JSON.stringify("\x15make deploy\r")}`]); assert.deepEqual(w.heard, ["started t1"]);
   await w.shell(`start 1 ${b64("make deploy")}\n`);
   assert.equal(await w.runs.run({ ...ask, cols: 92 }), "t1"); assert.equal(w.writes.length, 1, "pressed while it runs: nothing is typed");
+});
+
+test("a run's terminal is reached over the worker's own connection, never over a request's client", async () => {
+  // Paseo 0.23 ends a request's client with its answer; a run is read and its tab closed long after.
+  const did: string[] = []; let made = 0;
+  const lasting = lastingTerminals<{ n: number }>(work => work({ n: ++made }), ({ n }) => ({ terminals: {
+    create: async () => ({ id: `t${n}` }), ref: (id: string) => ({ write: (d: string) => { did.push(`${n} ${id} ${d}`); return 1; }, kill: async () => { did.push(`${n} ${id} closed`); }, capture: async (o: { start: number }) => { did.push(`${n} ${id} read ${o.start}`); return { lines: ["done"] }; } }),
+  } }));
+  const { id } = await lasting.create({ workspaceId: "ws-1", name: "deploy", command: "bash", args: [], size: { rows: 24, cols: 80 } }), tab = lasting.ref(id);
+  await tab.write("y"); assert.deepEqual(await tab.capture!({ start: 0 }), { lines: ["done"] }); await tab.kill();
+  assert.deepEqual(did, ["2 t1 y", "3 t1 read 0", "4 t1 closed"], "the connection is taken anew each time, also for a tab kept from before");
+  const old = lastingTerminals<object>(work => work({}), () => ({}));
+  await assert.rejects(old.ref("t1").kill(), /can't run commands from a card/, "a Paseo without terminals");
+  assert.match(await readFile(new URL("../index.server.ts", import.meta.url), "utf8"), /lastingTerminals\(withDaemon, apiOver\)/);
 });
 
 test("a failure is told at once, and Run again uses the same tab unless the developer went on in it", async t => {

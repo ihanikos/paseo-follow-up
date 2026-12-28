@@ -24,8 +24,24 @@ export type TerminalRun = { workspaceId: string; command: string; createdAt: num
 /** The slice of Paseo's terminals Run uses. */
 export type RunTerminals = {
   create(o: { workspaceId: string; name: string; command: string; args: string[]; size: { rows: number; cols: number } }): Promise<{ id: string }>;
-  ref(id: string): { write(data: string): number; kill(): Promise<void>; capture?(o: { start: number }): Promise<{ lines?: readonly string[] }> };
+  ref(id: string): { write(data: string): Promise<unknown>; kill(): Promise<void>; capture?(o: { start: number }): Promise<{ lines?: readonly string[] }> };
 };
+type PaseoTerminals = { create: RunTerminals["create"]; ref(id: string): { write(data: string): number; kill(): Promise<void>; capture?: ReturnType<RunTerminals["ref"]>["capture"] } };
+/**
+ * Paseo's terminals over the worker's own connection, taken anew for every call. Never a request's own client: a run is
+ * read and its tab closed long after Run was answered, and Paseo 0.23 ends that client with the answer.
+ */
+export function lastingTerminals<C>(connect: <T>(work: (client: C) => Promise<T>) => Promise<T>, over: (client: C) => object): RunTerminals {
+  const use = <T>(work: (terminals: PaseoTerminals) => Promise<T>) => connect(async client => {
+    const { terminals } = over(client) as { terminals?: PaseoTerminals }; if (!terminals) throw new Error(CANT_RUN);
+    return work(terminals);
+  });
+  return {
+    create: o => use(async t => ({ id: (await t.create(o)).id })),
+    ref: id => ({ write: data => use(async t => t.ref(id).write(data)), kill: () => use(t => t.ref(id).kill()), capture: o => use(async t => await t.ref(id).capture?.(o) ?? {}) }),
+  };
+}
+const CANT_RUN = "This computer can't run commands from a card. Use Open in terminal.";
 export interface TerminalRunsDeps {
   shell(): string | undefined;
   /** Whether an open ask still shows this command. Throws while that can't be read. */
@@ -83,7 +99,7 @@ export class TerminalRuns {
   }
   private readonly starting = new Map<string, Promise<string>>();
   private async begin({ workspaceId, command, cols, share }: { workspaceId: string; command: string; cols: number; share?: boolean }): Promise<string> {
-    const terminals = this.o.terminals?.(); if (!terminals || !this.canRun) throw new Error("This computer can't run commands from a card. Use Open in terminal.");
+    const terminals = this.o.terminals?.(); if (!terminals || !this.canRun) throw new Error(CANT_RUN);
     const known = [...this.runs].find(([, r]) => r.terminal && !r.worked && r.workspaceId === workspaceId && r.command === command);
     if (known) {
       const [id, run] = known, events = await this.events(id) ?? [], last = events.at(-1), ready = events.find(e => e.kind === "ready");
@@ -92,7 +108,7 @@ export class TerminalRuns {
       // Run again in the same tab, unless the developer went on with something else there.
       // A sign-in's rows never come back on the card: Run again gets a new tab.
       if (up && last?.kind === "end" && (run.signIn || isSignIn(command))) await terminals.ref(run.terminal!).kill().catch(() => undefined);
-      else if (up && last?.kind === "end") { await this.shares(id, run, share); terminals.ref(run.terminal!).write(typed(command)); await this.o.started?.(run, run.at!); return run.terminal!; }
+      else if (up && last?.kind === "end") { await this.shares(id, run, share); await terminals.ref(run.terminal!).write(typed(command)); await this.o.started?.(run, run.at!); return run.terminal!; }
       await this.drop(id);
     }
     const made = await this.make({ workspaceId, command }); if (!made) throw new Error("The command couldn't be started.");
@@ -105,7 +121,7 @@ export class TerminalRuns {
       }
       await this.shares(made.id, made.run, share);
       await this.o.started?.(made.run, made.run.at!);
-      terminals.ref(terminal).write(typed(command));
+      await terminals.ref(terminal).write(typed(command));
       return terminal;
     } catch (error) { await this.drop(made.id); throw error; }
   }
