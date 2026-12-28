@@ -69,6 +69,10 @@ test("a card that comes back goes where its last message is: Slack, Telegram, or
   await until(() => sl.calls.some(c => c.method === "chat.update" && /You chose \*B\. Leave it\*/.test(JSON.stringify(c.body))), "the press was taken", 60_000);
   assert.equal(posted().filter(c => /Start 1 workspace/.test(JSON.stringify(c.body))).length, 1, "once on Slack");
   assert.equal(told().length, 1, "once on Telegram");
-  await until(() => sl.calls.some(c => c.method === "chat.update" && c.body.ts === "1700000002.000100" && /sent again as it is now\.$/.test(String(c.body.text))), "the old message says so and has no buttons", 60_000);
+  // The cards come back in any order. When another one's save is first, the line still sees this card closed, and its old message says that.
+  const old = () => sl.calls.filter(c => c.method === "chat.update" && c.body.ts === "1700000002.000100");
+  await until(() => old().length > 0, "the old message is updated", 60_000);
+  assert.match(String(old().at(-1)!.body.text), /(sent again as it is now|Closed in Paseo)\.$/, "it says that nothing is done from there");
+  assert.doesNotMatch(JSON.stringify(old().at(-1)!.body), /qa:/, "and has no buttons");
   assert.doesNotMatch(JSON.stringify([posted(), told()]), /Search box/, "never on a line: it stays in Paseo");
 });
