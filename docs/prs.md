@@ -1497,6 +1497,10 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
   `pr-page` path. Threads GitHub doesn't give keep their last known authors, else the row keeps whose turn it said
   (`keepTurn`), and the error line says the list is partly from the last read.
   `tests/pr-page-points.test.ts` prices an hour of reviewing from the queries' own text (`tests/support/graphql-cost.ts`).
+- **After an action, and with few points left** (invariant 1516.2): the next ask reads the PRs acted on and their stacks
+  by id (`rereadTouched`), and the list keeps its own minute. A merge, a queue, a label or another base still reads the
+  whole list. Under a fifth of the account's limit the badge's and the worker's reads stop; under a tenth the open page's
+  list does too, and only the PRs acted on or opened in the last ten minutes are read, every minute.
 - **One review-requested search** (invariant 373): the ranker, the daily message and Settings → Connections' Retry read
   the page's search (`PrInbox.reviewRequests`), never one of their own: its copy while under 10 minutes old
   (`BADGE_MS`), else that same search once, joined with one in flight; Retry reads fresh. With the feature off, that

@@ -6,7 +6,7 @@
    Threads GitHub doesn't give, asked twice, keep the authors of the last read; with none known the row keeps whose turn
    it said (`keepTurn`), a change request never reads as answered, and the error line says the list is partly from the
    last read. The next refresh reads everything again, so nothing of a failed read stays.
-   An hour of steady reviewing with 140 PRs costs an account at most 1,500 of its 5,000 points. The test prices it from
+   An hour of steady reviewing with 140 PRs costs an account at most 1,250 of its 5,000 points. The test prices it from
    the queries' own text by GitHub's rule, so a larger `first:` or a new nested list turns it red.
    2026-12-28, the developer's first real review session: a refresh cost about 1.1 points per PR, 20 of every 22 for
    those authors, and every verdict started one, so after an hour the list stood still until GitHub's reset.
