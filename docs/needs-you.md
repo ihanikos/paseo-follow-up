@@ -260,7 +260,7 @@ one-group filter, keyboard walk, Display's filters, search, phones), but its num
   (`server/terminal-asks.ts`, Linux) looks once a second whether its program waits for the developer; the rule is
   `asksNow` (`shared/terminal-asks.ts`). `running.asks` then says so on the card and the row. A command that doesn't end is
   told to the agent once (`stillMessage`).
-- **A running command needs nobody** (`a-running-command-needs-nobody`, invariant 1599). While it runs and asks nothing its ask
+- **A running command needs nobody** (`a-running-command-needs-nobody`, invariant 1564). While it runs and asks nothing its ask
   is out of Needs you and every count (`runsNow`, `shared/questions.ts`); the row says "Running ..." under Working and the
   card keeps its terminal and Stop, uncounted. The worker presses Stop's Ctrl+C (`follow.command-run` with `stop`), so an
   end after it closes the ask and tells the agent (`stoppedMessage`) instead of coming back as a failure.
