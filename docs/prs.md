@@ -1014,8 +1014,10 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
   the developer's own comments too, where Enter edits. The box stands under the lines (a sheet on a phone, after a long press, where + and −
   take a line more or less). Suggest a change (⌘G, Ctrl G) fills the lines in to edit and is sent as GitHub's own suggestion. Each
   comment waits in the worker with the rest of the review and says so; replies in the code wait too, but on the developer's own PR
-  they go at once, as in Conversation. Esc puts the box away with its words, Cancel forgets them. A line further than 3 from a change is
-  refused at the press, as GitHub would. After a push comments go along with their lines; one that can't be placed keeps its old code at
+  they go at once, as in Conversation. Esc puts the box away with its words, Cancel forgets them.
+  Words put away go along with their code after a push, two texts that come to the same lines stay apart, and a verdict asks about them first.
+  A comment sent or deleted elsewhere while it is changed here leaves those words as a new one on the same lines, a reply's in its thread. A line further than 3 from a change is
+  refused at the press, as GitHub would. After a push comments go along with their lines, when a line around them or their own code says it is the same place (`movedLines`); one that can't be placed keeps its old code at
   the file's top, holds the review back, and goes on another line or away. How many wait shows beside the title, in the file tree and in the
   session's queue; the verdict's box lists them, and the session's end names the PRs that still hold some. A session starts a PR the
   developer reviewed before with "What you wrote last time": who answered, and whether the code changed.
@@ -1164,6 +1166,14 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
   GitHub only). They are two more kinds of unsent comment (`line`, `reply`), added, changed, moved and deleted by the same
   ops, and sent through the same pending review. A comment on code goes only for the commit it was written on, which must be
   the newest. Agents write them with `pr_review`, the page under the lines (see Files above).
+  **Whose a comment on the pending review is** is told by GitHub's ids and a hash of its words, never by how many there are.
+  What is being added is on disk before GitHub is asked (`adding`: its words, its place, those there already with the same words), so when
+  the answer is lost the next try looks for that very one first (`settle`): there, it is marked, or taken back when it was changed or
+  deleted here since. A half of ours on an older commit is cleared only when all of it is ours, word for word; anything
+  else there is the developer's, and the review waits (`STARTED_EARLIER`). When the review they went into was submitted, by a
+  Submit cut off by a restart or on github.com, they are done with. The page names each comment it adds (`id`): pressed again after a lost
+  answer it is the same comment with the words as they are now, and one deleted or sent since stays so. While something of a review
+  waits, the page asks only the computer it is on (`homeOf`). A Follow-up before 2.12 drops the lines of comments that wait here.
 - **A review held for Undo** (invariant 1442, `a-held-review-goes-once`; `server/held-reviews.ts`). GitHub can't take a
   review back, so op `hold` leaves it with the worker for `UNDO_MS` (8 s) and `undo` until then means it never went.
   Closing the app, leaving the page or a plugin reload changes nothing: `pr-review-held.json` keeps it, and the next
