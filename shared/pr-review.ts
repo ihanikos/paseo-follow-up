@@ -172,7 +172,7 @@ export const reviewPlanSchema = lazySchema(() => z.object({
   where: z.string().optional(),
   event: z.enum(REVIEW_EVENTS).optional(), body: z.string().optional(), comments: z.number(), onGithub: z.number(),
   /** The head the review is pinned to. */ head: z.string().optional(),
-  /** The words an edit replaces, as they are now. */ was: z.string().optional(),
+  /** The words an edit, or a `summary` given with the act, replaces, as they are now. */ was: z.string().optional(),
   /** GitHub: each comment's own resolvable thread, the file it sits on and its exact body (invariant 1122). */
   threads: z.array(z.object({ path: z.string(), body: z.string(), line: z.number().optional(), from: z.number().optional(), side: z.enum(["old", "new"]).optional(), /** An answer in this thread. */ reply: z.string().optional() })).optional(),
 }));

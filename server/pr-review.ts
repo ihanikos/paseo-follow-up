@@ -254,7 +254,8 @@ export class PrReviews {
   async plan(a: ReviewAct, actor: Actor): Promise<ReviewPlan> {
     const blocked = this.agentBlocked(a.key, actor);
     const d = (await this.all())[a.key];
-    const base = { key: a.key, op: a.op, comments: d?.comments.length ?? 0 };
+    // The words of the review that these would replace; confirming names them as the ones that were seen.
+    const base = { key: a.key, op: a.op, comments: d?.comments.length ?? 0, ...(a.summary !== undefined && (a.op === "summary" || a.op === "submit" || a.op === "hold") ? { was: d?.summary ?? "" } : {}) };
     const local = this.localRefusal(a, d) ?? await this.heldRefusal(a);
     if (a.op === "submit" || a.op === "hold" || a.op === "add") {
       let pr: PrForReview;
@@ -448,7 +449,7 @@ export class PrReviews {
     // Words saved from another window or device since the caller looked: only one that has them, or takes them along, goes over them.
     const there = draft.summary.trim();
     if (a.seen && a.summary !== undefined && !a.summary.includes(there) && !a.seen.some(x => x.trim() === there)) {
-      if (a.op === "summary") return { review: await this.view(a.key), unseen: true };
+      if (a.op === "summary" && actor.kind !== "agent") return { review: await this.view(a.key), unseen: true };
       throw new Error("Something was written in this review since you looked. Read it, then send.");
     }
     const put = (next: ReviewDraft | null) => { const n = { ...(this.value ?? all) }; if (next && (next.comments.length || next.summary.trim())) n[a.key] = next; else if (next?.stale?.length || next?.adding) n[a.key] = { ...next, summary: "", head: "", comments: [] }; else delete n[a.key]; this.save(n); };

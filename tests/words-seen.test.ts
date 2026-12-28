@@ -10,6 +10,8 @@ import { tempDir, trackPersistence } from "./support/store-temp-dir";
 import { BODY, HEAD, KEY, hub } from "./support/review-hub";
 import { PrReviews } from "../server/pr-review";
 import { DEVELOPER } from "../shared/actor";
+import { RPC_TOOLS } from "../server/agent-parity";
+import { AgentActions } from "../server/agent-actions";
 import type { ReviewAct } from "../shared/pr-review";
 
 const { ReviewBox, useReview } = await import("../client/pr-review"), { toastsNow } = await import("../client/toast-store"), { forgetKept } = await import("../client/kept");
@@ -28,6 +30,16 @@ test("words-nobody-saw-stay: a verdict or a save that hasn't seen the review's w
 test("words that were seen, or go along, or a page of an older version that says nothing: as before", async t => {
   for (const a of [{ summary: MINE, seen: [THEIRS] }, { summary: BOTH, seen: [""] }, { summary: MINE }]) for (const op of ["summary", "hold", "submit"] as const) {
     const w = await worker(t); await w.act({ op: "summary", summary: THEIRS }); assert.equal(await w.no({ op, ...a, ...(op === "summary" ? {} : { event: "comment", head: HEAD }) }), "ok"); if (op !== "submit") assert.equal(await w.words(), a.summary); else assert.equal(w.g.sent[0]!.body, a.summary);
+  }
+});
+test("an agent's summary goes over the words its dry run showed, never over the developer's since", async t => {
+  for (const op of ["summary", "submit", "hold"]) for (const first of ["", "Old words."]) {
+    const w = await worker(t), tool = RPC_TOOLS.find(x => x.name === "pr_review")! as any; if (first) await w.act({ op: "summary", summary: first });
+    const rpc = { validate: async (_n: string, i: unknown) => i, call: async (n: string, i: any, actor: never) => n === "follow.pr-review-plan" ? w.r.plan(i, actor) : w.r.act(i, actor) };
+    const f = new AgentActions({ rpc, agentTitle: async () => "Agent" } as never) as any; f.note = async () => undefined; f.onTheirWord = (_c: string, _t: string, _i: unknown, run: (now?: unknown) => unknown) => run(_i);
+    const args = { key: KEY, op, summary: MINE, ...(op === "summary" ? {} : { event: "comment", head: HEAD }) }, dry = async () => { let run!: () => Promise<unknown>; f.plan = (_c: string, _t: string, go: () => Promise<unknown>) => { run = go; return "p1"; }; const out = await f.runRpc("a-2", tool, tool.input.parse(args)); return { out, run }; };
+    const plan = await dry(); assert.equal(plan.out.before.was, first, "the agent sees what it replaces"); await w.act({ op: "summary", summary: THEIRS }); await assert.rejects(plan.run(), NO); assert.equal(await w.words(), THEIRS); assert.equal(w.g.sent.length, 0);
+    const again = await dry(); assert.equal(again.out.before.was, THEIRS); await again.run(); if (op === "submit") assert.equal(w.g.sent[0]!.body, MINE); else assert.equal(await w.words(), MINE);
   }
 });
 test("in the session: a verdict pressed in a window that hasn't seen them doesn't go, and all the words are in its box", async t => {
