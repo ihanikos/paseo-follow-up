@@ -18,7 +18,7 @@ import { railLine } from "./prs-stacks";
 import { PrSites } from "./pr-sites";
 import { KeysSheet } from "./catch-up";
 import { whenWordsCame } from "./kept-device";
-import { adopt, allMine, goOn, keep, readMine, stillThere, tooOld, typedHere, type Mine } from "./review-words";
+import { adopt, allMine, alsoTold, goOn, keep, readMine, stillThere, tooOld, typedHere, type Mine } from "./review-words";
 import { commentKey } from "../shared/prs-keys";
 import { homeOf, landOn, reviewKey, useReview } from "./pr-review";
 import { patchAllKey, WaitCount } from "./pr-files-all";
@@ -212,12 +212,14 @@ export function ReviewSessionScreen({ theme, compact, now, rows, stacks, all, pr
     const text = [m.text, m.base, ...m.told ?? []].includes(v.summary) ? m.text : [v.summary, m.text].filter(Boolean).join("\n\n");
     hosted(key, { text, ...(m.maybe ? { maybe: true } : {}) });
   };
+  /** Others were written elsewhere since: both are kept, one under the other. */
+  const also = (key: string, v: ReviewView) => { const { text, way } = allMine()[key] ?? {}; if (text) { keep(key, { ...(way ? { way } : {}), text, blind: true }); join(key, v); } else keep(key, way ? { way } : {}); };
   /** Nobody can tell any more whether a review went out. Its words are in its box again, and only the developer sends them. */
   const unsure = (key: string, verdict: Verdict, words: string) => {
     hosted(key, words ? { text: words, maybe: true } : { text: known(key), base: known(key), maybe: true });
     sign(x => settled(x, key, { kind: "maybe", verdict, ...(words ? { words } : {}) })); if (atNow.current === key && words && !gone.current) setBox(verdict);
   };
-  const tell = (key: string, text: string) => { const m = goOn(allMine()[key]); hosted(key, { ...m, told: [...new Set([...m.told ?? [m.base ?? known(key)], text])] }); };
+  const tell = (key: string, text: string) => { const m = goOn(allMine()[key]); hosted(key, { ...m, told: alsoTold(m.told ?? [m.base ?? known(key)], text) }); };
   // Back in a session: whatever was on its way when it was left has an answer by now, or is asked about again.
   me.current = () => {
     adopt();
@@ -312,11 +314,11 @@ export function ReviewSessionScreen({ theme, compact, now, rows, stacks, all, pr
     // A write makes every read that began before its answer an old one. What the worker has is read before the first.
     const head = seen.current.get(key)?.pr.headSha; if (there) { turn(key); tell(key, text); } const mine = still(key);
     saving.current.add(key);
-    void (!there ? ask({ key }).then(v => { if (mine()) put(key, v); }) : write({ key, op: "summary", summary: text, ...(head ? { head } : {}) })).then(
+    void (!there ? ask({ key }).then(v => { if (mine()) put(key, v); }) : write({ key, op: "summary", summary: text, seen: allMine()[key]!.told, ...(head ? { head } : {}) })).then(
       out => { saving.current.delete(key); const h = out?.review.held;
         // Overtaken by a verdict given here that went with these words: the worker has them as unsent again. Only what was typed since is.
-        if (out && !mine() && h?.state === "sent" && h.id !== there?.held?.id && given.has(h.id)) { put(key, out.review); keep(key, { text: "", ...allMine()[key] }); active?.current(); return; }
-        if (out && mine()) { turn(key); put(key, out.review); forget(key, text, true); failed(false); } save(key); },
+        if (out && !mine() && h?.state === "sent" && h.id !== there?.held?.id && given.has(h.id)) { put(key, out.review); keep(key, { text: "", ...allMine()[key], base: text }); active?.current(); return; }
+        if (out && mine()) { turn(key); put(key, out.review); if (out.unseen) also(key, out.review); else forget(key, text, true); failed(false); } save(key); },
       () => { saving.current.delete(key); if (!mine()) { save(key); return; } failed(true); later(key, askIn(tries), tries + 1, () => save(key, tries + 1)); });
   };
   const typed = at ? drafts[at]?.text : undefined;
@@ -349,7 +351,7 @@ export function ReviewSessionScreen({ theme, compact, now, rows, stacks, all, pr
     const key = at, summary = words.trim(), id = newOneShot(); given.add(id); turn(key); const mine = still(key);
     tell(key, summary); keep(key, { ...allMine()[key], way: { id, verdict, words: summary, at: gestureNow() } }); hold(key, { id, verdict, until: gestureNow() + UNDO_MS });
     move(x => decide(x, verdict, summary, id), true);
-    send(key, { key, head, op: "hold", hold: id, event: verdict, summary, listed: review.comments.map(x => x.id) }).then(out => { if (mine()) { learn(key, out.review); save(key); } },
+    send(key, { key, head, op: "hold", hold: id, event: verdict, summary, seen: allMine()[key]!.told, listed: review.comments.map(x => x.id) }).then(out => { if (mine()) { learn(key, out.review); save(key); } },
       // The worker said no, or its answer was lost on the way: then it may hold the review all the same.
       () => { if (mine()) void follow(key); });
   };
@@ -392,7 +394,7 @@ export function ReviewSessionScreen({ theme, compact, now, rows, stacks, all, pr
         if (all!.back && tooOld(all!)) { unsure(key, m.verdict, all!.text ?? m.words); save(key); return; }
         // Its words are the newest unless the worker has others by now, written on the PR's own page or elsewhere.
         const has = allMine()[key];
-        if (v.summary && !has?.told?.includes(v.summary)) forget(key, m.words); else if (m.words && has?.text === undefined) keep(key, { ...has, text: m.words });
+        if (v.summary && !has?.told?.includes(v.summary)) also(key, v); else if (m.words && has?.text === undefined) keep(key, { ...has, text: m.words });
         sign(x => m.undo && m.why === undefined ? undone(x, key) : settled(x, key, { kind: "failed", verdict: m.verdict, ...words, why: m.why ?? tr("prs.session.lost") }));
         // Another window's verdict waits there: that one is left alone, and shown.
         if (going(v)) learn(key, v); else if (!gone.current && m.undo && m.words && atNow.current === key) setBox(m.verdict);

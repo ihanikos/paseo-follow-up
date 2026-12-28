@@ -51,6 +51,8 @@ not a patch for one instance.
   needs them, `createElement`, `colors`, `theme`) from `tests/support/render.ts`, which registers the phone's native
   rules (`tests/support/native`) before any client module loads and turns act's environment on. Import it before the
   client modules the test loads with `await import(...)`.
+  Check a rendered node by yes or no (`assert.ok(!node)`), never with `assert.equal`: when that fails it prints everything
+  the node hangs on, the whole page, until the memory is gone (2026-12-28: it stopped a machine).
 - **A test file exits when its tests end** (`a-test-file-exits-when-its-tests-end`). Every test builds its
   QueryClient with `testQueryClient()` (`tests/support/query-client.ts`), which forces `gcTime: Infinity` on every
   query and mutation, over a call's own option. A plain client's gc timer (`useWorkspace` sets 30 minutes) held a

@@ -57,7 +57,7 @@ export function useLineNotes({ ctx, s, review, act, files, threads: talks = null
   // After a push each moves with its lines, as soon as the new diff says where they are. One that can't be told waits.
   const lost = (id: string) => gone[id] === s.headSha;
   const lineOf = (b: Box): CodeLine => b.id && !b.own ? notes.find(n => n.id === b.id)?.line ?? b.line : b.line;
-  const asked = useRef(new Set<string>()), live = useRef({ notes, s }); live.current = { notes, s };
+  const asked = useRef(new Set<string>()), live = useRef({ notes, s, saving }); live.current = { notes, s, saving };
   useEffect(() => {
     if (!on) return;
     // Words put away on another commit go along with their code too; without it they stay where they were written, and a verdict goes to them.
@@ -76,6 +76,8 @@ export function useLineNotes({ ctx, s, review, act, files, threads: talks = null
         asked.current.delete(once);
         // Pushed to again, or put elsewhere by hand, while this was looked up: that is the newer place.
         const by = JSON.stringify(b.line); if (live.current.s.headSha !== s.headSha || !b.was && b.id !== BOX && JSON.stringify(live.current.notes.find(n => n.id === b.id)?.line) !== by) return;
+        // Its Add is on its way with the lines it has: the comment moves, or the box once it was refused.
+        if (live.current.saving[b.was ? b.id : b.id === BOX ? draftKey(s.key, box!) : ""]) return;
         if (b.was) { if (to) bring(b.was, { ...b.was, n: 0, line: to }); return; }
         if (!to) { setGone(g => ({ ...g, [b.id]: s.headSha })); return; }
         // Only where it is: its words may be newer elsewhere.
@@ -83,7 +85,7 @@ export function useLineNotes({ ctx, s, review, act, files, threads: talks = null
         const now = readKept<Box | null>(`pr-review:${s.key}:line-box`, null); if (now?.line === b.line) carry(now, { ...now, line: to });
       })().catch(() => { asked.current.delete(once); setTimeout(() => { if (alive.current) setAgain(n => n + 1); }, 5000); });
     }
-  }, [on, notes, box, s.headSha, files, again]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [on, notes, box, s.headSha, files, again, saving]); // eslint-disable-line react-hooks/exhaustive-deps
   const inFiles = (l: CodeLine) => !files || files.has(l.path), waits = !!box?.id && !notes.some(n => n.id === box.id);
   const threads = useMemo(() => [
     // The comment being changed isn't in the review: its box stays until it is known why.
@@ -138,7 +140,7 @@ export function useLineNotes({ ctx, s, review, act, files, threads: talks = null
         let own: Box = { line }; for (let n = 1; typedIn(s.key, own); n++) own = { line, n };
         setBox(putAway(s.key, null).find(x => !x.box.id && draftKey(s.key, { line: x.box.line }) === draftKey(s.key, { line }) && (x.box.line.from === line.from || move !== "new" && !line.from))?.box ?? own);
       }
-      else if (move) carry(box!, { ...box!, line, own: true }); // words wait in a box: a stray press on the code doesn't move it
+      else if (move && !saving[draftKey(s.key, box!)]) carry(box!, { ...box!, line, own: true }); // words wait in a box: a stray press on the code doesn't move it
     },
   };
   const [press] = useState<LineWriting>(() => ({ get on() { return writing.current.on; }, far: () => writing.current.far(), close: () => writing.current.close(), open: (p, m) => writing.current.open(p, m) }));
@@ -203,7 +205,7 @@ const waiting = (c: Colors) => ({ borderWidth: 1, borderStyle: "dashed", borderC
 /** Deletes a comment; its toast puts it back. */
 const drop = (k: string, act: Act, n: Mine, tr: ReturnType<typeof useText>) => {
   const key = editKey(k, n), was = readKept<unknown>(key, null); writeKept(key, null, null);
-  void act({ op: "remove", id: n.id }).then(() => undoable(act, n, tr), e => { writeKept(key, was, null); pushToast("error", errorText(e)); });
+  void act({ op: "remove", id: n.id }).then(() => undoable(act, n, tr, id => editKey(k, { ...n, id }), was), e => { writeKept(key, was, null); pushToast("error", errorText(e)); });
 };
 
 /** The developer's own comment, under its lines until the review takes it along. */
@@ -311,7 +313,7 @@ function LineBox({ ctx, k, box, busy, setBusy, act, host, note, onGone, lost, on
     };
     const up = setTimeout(look, 320); web.visualViewport?.addEventListener("resize", look); return () => { clearTimeout(up); web.visualViewport?.removeEventListener("resize", look); };
   }, [compact, l.line]);
-  const less = compact ? grow(-1) : null, more = compact ? grow(1) : null;
+  const can = compact && !busy, less = can ? grow(-1) : null, more = can ? grow(1) : null;
   const body = <View ref={at} collapsable={false} style={{ gap: 8, scrollMarginTop: 130, scrollMarginBottom: 72 } as object}>
     <View style={{ flexDirection: "row", alignItems: "center", gap: compact ? 0 : 6 }}>
       <LinesOf c={c} l={l} size={compact ? 14 : 12.5} />
