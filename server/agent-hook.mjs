@@ -7,8 +7,8 @@ import { realpathSync } from "node:fs";
 import { createHash, randomUUID } from "node:crypto";
 // One place for Follow-up's words and the one turn-end decision (shared/agent-text.mjs, shared/turn-checks.mjs).
 // scripts/build.mjs inlines both into hook-source.ts, so the copy in the data directory still imports nothing else.
-import { assistantAsksText, ownWorkspaceNudge, mentionsNewWorkspace, makesWorkspace, assistantSubagentNudge, startsSubagent, featuresOff, named, detachedNotice, quietInstruction, stopReason, nudgeReasonFor, syncBookkeeping, syncCall, checksLineFor, pollNudge, pollNudgeGitlab, workspaceText, demotedNotice, needsYouInstruction, actionInstruction, overseerInstruction, waitInstruction, backgroundWorkInstruction, runLineChange, stillOpenLine, openAskLine, unlinkedBriefLine, dispositionLine, taskUpdatesText, onlyForwarded, ownWords } from "../shared/agent-text.mjs";
-import { rollupReceipt, namedUpdates, unlinkedHandoff, isAskInput, isAgentReport, ownerBlock, readOnlyCall, pickNudges, nothingMovingBlock, closedBlock, turnEndDecision, reportCall, answerPrompt, developerPrompt, hasPartTool, sessionToolsFor, restartNoticeFor, dueBlock, bookkeepingTurn, treeFingerprint, runStat, TREE_GIT_TIMEOUT_MS, developerText, developerAsk, turnId, disposingCall, clearedTurn, pickDisposition, openWork, promisesLater, promptDone, freshUpdates, updatesReceipt } from "../shared/turn-checks.mjs";
+import { assistantAsksText, shownAsks, touchedAsksLine, ownWorkspaceNudge, mentionsNewWorkspace, makesWorkspace, assistantSubagentNudge, startsSubagent, featuresOff, named, detachedNotice, quietInstruction, stopReason, nudgeReasonFor, syncBookkeeping, syncCall, checksLineFor, pollNudge, pollNudgeGitlab, workspaceText, demotedNotice, needsYouInstruction, actionInstruction, overseerInstruction, waitInstruction, backgroundWorkInstruction, runLineChange, stillOpenLine, openAskLine, unlinkedBriefLine, dispositionLine, taskUpdatesText, onlyForwarded, ownWords } from "../shared/agent-text.mjs";
+import { rollupReceipt, namedUpdates, unlinkedHandoff, isAskInput, isAgentReport, ownerBlock, readOnlyCall, pickNudges, nothingMovingBlock, closedBlock, turnEndDecision, reportCall, answerPrompt, developerPrompt, hasPartTool, sessionToolsFor, restartNoticeFor, dueBlock, bookkeepingTurn, treeFingerprint, runStat, TREE_GIT_TIMEOUT_MS, developerText, developerAsk, turnId, disposingCall, clearedTurn, pickDisposition, openWork, promisesLater, promptDone, freshUpdates, updatesReceipt, touchedAsks, settledAsks, countAsks } from "../shared/turn-checks.mjs";
 import { ProgressLog, progressLines, reduceProgressRun } from "../shared/progress-run.mjs";
 import { toolsUnproven, unprovenLine } from "../shared/turn-checks.mjs";
 
@@ -348,6 +348,20 @@ async function main() {
       process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: "PostToolUse", additionalContext: assistantSubagentNudge } }) + "\n");
       return;
     }
+    const askedPath = join(directory, "hook-state", `assistant-touched-${agentId}.json`);
+    const openAsks = async () => { const f = await json(join(directory, "assistant-asks.json")).catch(() => null); return f?.agentId === agentId ? shownAsks(f.asks, Date.now()) : []; };
+    // a-touched-ask-is-settled: how the turn left the asks the developer's words touched. Never a word here (invariant 995):
+    // what was left is said at the next turn's start, once.
+    if (event.hook_event_name === "Stop") {
+      const turn = await json(askedPath).catch(() => null);
+      if (!turn?.open) return;
+      const reply = typeof event.last_assistant_message === "string" && event.last_assistant_message.trim() ? event.last_assistant_message : null;
+      const touched = Array.isArray(turn.touched) ? turn.touched : [], out = settledAsks(touched, touched.length ? await openAsks() : [], reply);
+      await save(askedPath, { left: out.left });
+      const countPath = join(directory, "assistant-asks-count.json");
+      await save(countPath, countAsks(await json(countPath).catch(() => null), new Date().toISOString().slice(0, 10), { turns: 1, touching: touched.length ? 1 : 0, ...Object.fromEntries(Object.entries(out).map(([k, v]) => [k, v.length])) }));
+      return;
+    }
     if (event.hook_event_name !== "UserPromptSubmit") return;
     const seenPath = join(directory, "hook-state", `overseer-seen-${agentId}.json`);
     const seen = await json(seenPath).catch(() => null);
@@ -355,9 +369,14 @@ async function main() {
     const digest = file?.agentId === agentId ? overseerDigest(file, seen) : null;
     if (digest) await save(seenPath, { ...digest.seen, ...(file.builtAt ? { builtAt: file.builtAt } : {}) });
     // the-assistant-sees-its-open-asks: a file of its own, so it is current when the digest is old or skipped.
-    const open = await json(join(directory, "assistant-asks.json")).catch(() => null);
-    const asks = open?.agentId === agentId && Array.isArray(open.asks) ? assistantAsksText(open.asks, Date.now()) : null;
-    const text = [asks, digest?.text].filter(Boolean).join("\n\n");
+    const open = await openAsks(), asks = assistantAsksText(open, Date.now());
+    const before = await json(askedPath).catch(() => null), still = ids => (Array.isArray(ids) ? ids : []).filter(id => open.some(a => a.id === id));
+    const theirs = open.length ? ownWords(developerText(event.prompt) ?? "").trim() : "";
+    // A message that joins a running turn: what the turn already touched stays with it, settled or not.
+    const running = before?.open ? before.touched ?? [] : [], now = touchedAsks(theirs, open);
+    const touched = [...new Set([...running, ...now])], left = before?.open ? [] : still(before?.left).filter(id => !now.includes(id));
+    if (theirs || before) await save(askedPath, { open: before?.open === true || !!theirs, touched }).catch(() => undefined);
+    const text = [[asks, asks ? touchedAsksLine(now, left) : null].filter(Boolean).join("\n"), digest?.text].filter(Boolean).join("\n\n");
     if (text) process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: "UserPromptSubmit", additionalContext: text } }) + "\n");
     return;
   }

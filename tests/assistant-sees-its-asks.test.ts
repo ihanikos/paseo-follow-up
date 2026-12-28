@@ -95,8 +95,8 @@ test("the words name every ask with its number and age", () => {
   assert.equal(assistantAsksText([{ id: "Q1", title: "Pot", at: "no date" }], NOW)!.split("\n")[1], "- Q1 Pot");
   assert.equal(assistantAsksText([{ id: null, title: "Token", at: iso(-20_000) }], NOW)!.split("\n")[1], "- Token (now)");
   assert.equal(assistantAsksText([], NOW), null);
-  // It names no tool that refuses the Assistant: dismissing, withdrawing and recording its own asks all do.
-  assert.doesNotMatch(text, /dismiss_question|withdraw_question|record_answer/);
+  // Only tools that take the Assistant's own asks (tests/asks-say-what-they-replace-worker.test.ts): dismissing refuses it.
+  assert.match(text, /record_answer.*withdraw_question.*replaces/); assert.doesNotMatch(text, /dismiss_question/);
 });
 
 test("the hook says the asks first, with or without a digest, and only to the Assistant they belong to", async t => {

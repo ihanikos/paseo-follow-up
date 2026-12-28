@@ -250,6 +250,17 @@ it answers itself, bigger work goes to a new workspace.
   `assistantAsks` and `assistantAlerts`, the card's own source), written when one changes, when a turn starts, and on the
   10-minute check. It is not part of the digest, because the digest can be skipped or old. A put-off ask is in the file
   with the time it is due, so the hook leaves it out until then without waiting for a write.
+- **The asks a message is about.** After that list the hook names the asks the developer's own words touch
+  (`touchedAsks`, `touchedAsksLine`), so the Assistant settles them in that turn: `record_answer`, `withdraw_question`,
+  or say in the reply that it stays open. Touched means the words name its number, share two words with its title or
+  options that no other open ask has, or are only a yes or a no while one thing is open. Unsure is not touched, and an
+  agent's report or a schedule touches nothing. Stop says nothing (invariant 995): it notes which touched asks are
+  still open and not named in the reply, and the next turn's start says those once. It also counts, in numbers only,
+  how turns end: `assistant-asks-count.json` ([data-files.md](data-files.md)). A provider without hooks gets none of it.
+- **It closes its own asks** with the tools any agent has: `record_answer` when the developer's words answered one,
+  `withdraw_question` when one no longer matters, and `needs_you` with `replaces` when a new ask takes an old one's place.
+  The handlers find its record through `onOwnAsks`. `dismiss_question` is for another agent's question; given the
+  Assistant's own workspace, it names the right id (`askWorkspaceRefusal`).
 - **Its tools** come through `follow.overseer-act`: `workstreams`, `agent_digest` (the transcript on disk for an
   unloaded agent, never its timeline), `route_candidates`, `send_to_agent`, `start_workspace` (dry run, then
   confirm; it runs as Dispatch's Create PR, or with `pr: false` as Do the work, [dispatch.md](dispatch.md); `provider`, `model` and `thinking` pick the new
