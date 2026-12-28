@@ -1,7 +1,7 @@
 import { keptKeys, readKept, trouble, writeKept, written } from "./kept";
 import { newOneShot } from "./one-shot";
 import { parsePrKey } from "../shared/forge";
-import { REVIEW_EVENTS } from "../shared/pr-review";
+import { REVIEW_EVENTS, SUMMARY_MAX } from "../shared/pr-review";
 import type { Verdict } from "../shared/review-session";
 
 /**
@@ -31,8 +31,8 @@ const set = (all: Record<string, Mine>) => { writeKept(WORDS, all, NO_WORDS); re
 export const typedHere = (m?: Mine) => m?.maybe && m.text === m.base ? undefined : m?.text;
 /** The entry to go on from, with a verdict or by typing: what it only kept of the worker's is left out, or it would come back as typed here. */
 export const goOn = (m?: Mine): Mine => m?.maybe && typedHere(m) === undefined ? { ...m, text: undefined, base: undefined, maybe: undefined } : m ?? {};
-/** Every text the worker may have by now, once each: what it had first, and the last ones that were sent. */
-export const alsoTold = (had: string[], text: string) => { const [first, ...rest] = new Set([...had, text]); return [first!, ...rest.slice(-19)]; };
+/** Every text the worker may have by now, once each: what it had first, and the last ones that were sent. One that is too long it never took, and it refuses all that is sent with it. */
+export const alsoTold = (had: string[], text: string) => { const all = [...new Set([...had, text])].filter(x => x.length <= SUMMARY_MAX); return [...all.slice(0, 1), ...all.slice(1).slice(-19)]; };
 /** This load of the page. */
 const page = () => { const id = readKept("review-session-page", "") || newOneShot(); writeKept("review-session-page", id, ""); return `${PRE}${id}:`; };
 

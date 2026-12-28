@@ -57,6 +57,18 @@ export const useWords = (key: string, body: string, thread?: string) => {
   const [kept, keep] = useKept<ReplyDraft | null>(key, null), was = kept?.was ?? body;
   return { kept, keep, words: kept?.words ?? body, was, type: (words: string) => keep(d => ({ ...d, words, was, ...(thread ? { thread } : {}) })), clear: () => keep(null) };
 };
+/** Saves, adds or deletes a comment on the description. Only the words that went are cleared: others typed since, here or where it is drawn a second time, stay, over the ones saved now; deleted, they go with its Undo. `done`: whether there are such. */
+const useSaves = (act: ReturnType<typeof useReview>["act"], key: string, cm: ReviewView["comments"][number] | undefined, done: (more: boolean) => void) => {
+  const w = useWords(key, cm?.body ?? ""), [busy, setBusy] = useState(false), tr = useText();
+  const run = async (a: Omit<ReviewAct, "key">, failed: string) => {
+    if (busy) return; setBusy(true);
+    try {
+      await act(a); const now = readKept<ReplyDraft | null>(key, null), gone = a.op === "remove", more = !gone && !!now && now.words !== w.kept?.words;
+      w.keep(more ? { ...now, was: a.body! } : null); if (gone) undoable(act, cm!, tr, wordsKey, now); done(more);
+    } catch (e) { pushToast("error", `${failed}: ${errorText(e)}`); } finally { setBusy(false); }
+  };
+  return { ...w, busy, run };
+};
 /** Where the ids of comments whose adding nobody answered are kept, by what each is on. */
 const adding = (k: string) => `pr-review:${k}:adding:`;
 /** The developer let go of the words: what is written there next is another comment. */
@@ -302,11 +314,7 @@ export function ReviewDescription({ ctx, s, body, raw = body, shown = {}, style,
 function ImageComposer({ ctx, keep, index, alt, target, docked, comment, act, onDone }: { ctx: Ctx; keep: string; index: number; alt: string; target: DrawTarget; docked: boolean;
   comment: ReviewView["comments"][number] | undefined; act: ReturnType<typeof useReview>["act"]; onDone: () => void }) {
   const { theme } = ctx; const c = theme.colors;
-  const { words, was, type, clear } = useWords(comment ? wordsKey(comment.id) : `pr-review:${keep}:image`, comment?.body ?? ""); const [busy, setBusy] = useState(false);
-  const run = async (a: Omit<ReviewAct, "key">, failed: string) => {
-    if (busy) return; setBusy(true);
-    try { await act(a); clear(); onDone(); } catch (e) { pushToast("error", `${failed}: ${errorText(e)}`); } finally { setBusy(false); }
-  };
+  const { words, was, type, clear, busy, run } = useSaves(act, comment ? wordsKey(comment.id) : `pr-review:${keep}:image`, comment, onDone);
   const go = () => { if (!words.trim()) return;
     void (comment ? run({ op: "edit", id: comment.id, body: words.trim(), was }, "Not saved")
       : run({ op: "add", image: index, ...(target.box ? { box: target.box } : {}), body: words.trim() }, "Comment not added")); };
@@ -357,7 +365,7 @@ function Composer({ ctx, keep, quote, files, onAdd, onCancel, trimmable = false 
   // The words outlive a view rebuild (open-work-survives-a-view-rebuild): kept per PR until added or cancelled.
   const [words, setWords] = useKept(composeKey(keep, quote), ""); const [busy, setBusy] = useState(false);
   const [exact, setExact] = useState(quote.exact); const [trimming, setTrimming] = useState(false);
-  const go = async () => { if (!words.trim() || busy) return; setBusy(true); if (await onAdd({ ...quote, exact: exact.trim() || quote.exact }, words.trim())) setWords(""); setBusy(false); };
+  const go = async () => { if (!words.trim() || busy) return; setBusy(true); if (await onAdd({ ...quote, exact: exact.trim() || quote.exact }, words.trim()) && readKept(composeKey(keep, quote), words) === words) setWords(""); setBusy(false); };
   const cancel = () => { setWords(""); forgetAdds(keep); onCancel(); };
   const actions = <View style={{ flexDirection: "row", alignItems: "center", gap: 8, ...(compact ? { padding: 16, paddingTop: 8 } : {}) }}>
     <Button theme={theme} compact={compact} kind="primary" icon="Plus" title="Add to review" loading={busy} shortcut disabled={!words.trim() || busy} onPress={() => void go()} />
@@ -390,8 +398,7 @@ const wordsKey = (id: string) => `pr-review:edit:${id}`;
 /** A comment waiting to be sent, in place under its paragraph: its number, Pending, the words, Edit and Delete. */
 function PendingCard({ ctx, k, n, comment: cm, act, on }: { ctx: Ctx; k: string; n: number; comment: ReviewView["comments"][number]; act: ReturnType<typeof useReview>["act"]; on: boolean }) {
   const { theme, compact } = ctx; const c = theme.colors; const t = text(c, compact); const tr = useText();
-  const [editing, setEditing] = useState(false); const { kept, words, was, type, clear } = useWords(wordsKey(cm.id), cm.body); const [busy, setBusy] = useState(false);
-  const run = async (a: Omit<ReviewAct, "key">, failed: string) => { setBusy(true); try { await act(a); clear(); setEditing(false); if (a.op === "remove") undoable(act, cm, tr, wordsKey, kept); } catch (e) { pushToast("error", `${failed}: ${errorText(e)}`); } finally { setBusy(false); } };
+  const [editing, setEditing] = useState(false); const { words, was, type, clear, busy, run } = useSaves(act, wordsKey(cm.id), cm, setEditing);
   return <View nativeID={`follow-up-review-${cm.id}`} accessibilityLabel={`Pending comment ${n}`} style={{ flexDirection: "row", gap: 10, padding: 10, borderWidth: 1, borderColor: on ? c.accent : withAlpha(c.statusWarning, 0.45), borderRadius: 8, backgroundColor: withAlpha(c.statusWarning, 0.06) }}>
     <View style={{ width: 20, height: 20, borderRadius: 10, alignItems: "center", justifyContent: "center", backgroundColor: withAlpha(c.statusWarning, 0.25) }}>
       <Text style={{ color: c.foreground, fontSize: 11, fontWeight: "700" }}>{String(n)}</Text>
@@ -526,7 +533,7 @@ export function ReviewBox({ ctx, pr, review, act, start, onClose }: { ctx: Ctx; 
       <View style={{ flex: 1 }} />
       {(comments.length > 0 || !!review?.summary) && (discarding
         ? <><Button theme={theme} compact={compact} kind="ghost" title="Keep" onPress={() => setDiscarding(false)} />
-          <Button theme={theme} compact={compact} kind="danger" title={`Discard ${comments.length} ${comments.length === 1 ? "comment" : "comments"}`} onPress={() => { void act({ op: "discard" }).then(() => { setMine(null); onClose(); }, e => pushToast("error", errorText(e))); }} /></>
+          <Button theme={theme} compact={compact} kind="danger" title={`Discard ${comments.length} ${comments.length === 1 ? "comment" : "comments"}`} onPress={() => { void act({ op: "discard" }).then(() => { const now = readKept(at, mine); if (now && now.words !== mine?.words) return setDiscarding(false); setMine(null); onClose(); }, e => pushToast("error", errorText(e))); }} /></>
         : <Button theme={theme} compact={compact} kind="ghost" title="Discard review" onPress={() => setDiscarding(true)} />)}
     </View>
   </SubmitScope>;
