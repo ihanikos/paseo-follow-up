@@ -1506,7 +1506,18 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
 - **Ids first, then the PRs** (invariant 400): each account's read is an ids-only search, then the PRs' fields by id in
   chunks of 20 (`nodes(ids:)`, in parallel, each retried once), so no request runs into GitHub's 10 s timeout. A chunk
   that fails keeps its PRs' rows from the last read and the error line says so; under the reserve no chunk is read and
-  the rows stay until GitHub's reset. About a point per PR (63 for 59 PRs; the one search cost 138).
+  the rows stay until GitHub's reset. A chunk costs 2 points.
+- **What a refresh costs** (invariant 1516, `a-refresh-pays-for-open-threads-only`): GitHub charges for the nodes a
+  query may return, not for those it does. Who began and last wrote in each thread, asked inside every PR, was 20 of
+  the 22 points a chunk of 20 PRs cost. The PRs' read now takes only each thread's id and whether it is resolved, and the
+  authors of the unresolved ones come by thread id (`threadsByIdQuery`, a hundred at a time, 2 points), under the same
+  `pr-page` path. Threads GitHub doesn't give keep their last known authors, else the row keeps whose turn it said
+  (`keepTurn`), and the error line says the list is partly from the last read.
+  `tests/pr-page-points.test.ts` prices an hour of reviewing from the queries' own text (`tests/support/graphql-cost.ts`).
+- **After an action, and with few points left** (invariant 1533): the next ask reads the PRs acted on and their stacks
+  by id (`rereadTouched`), and the list keeps its own minute. A merge, a queue, a label or another base still reads the
+  whole list. Under a fifth of the account's limit the badge's and the worker's reads stop; under a tenth the open page's
+  list does too, and only the PRs acted on or opened in the last ten minutes are read, every minute.
 - **One review-requested search** (invariant 373): the ranker, the daily message and Settings → Connections' Retry read
   the page's search (`PrInbox.reviewRequests`), never one of their own: its copy while under 10 minutes old
   (`BADGE_MS`), else that same search once, joined with one in flight; Retry reads fresh. With the feature off, that
