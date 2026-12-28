@@ -4755,13 +4755,13 @@ export default function contribute(host: PluginServerContext) {
     rpc: { validate: (method, input) => agentActionDeps.rpc!.validate(method, input), call: (method, input, actor) => agentActionDeps.rpc!.call(method, input, method === "follow.answer-question" ? actor : DEVELOPER) } });
   cardActs = new CardActs({
     store, reachable: () => dispatcher.reachable(),
-    dry: async (tool, args) => {
+    dry: async (tool, args, carries) => {
       const assistant = (await overseer!.state()).agentId;
       if (!assistant || !api) throw new Error("The Assistant isn't there now.");
       const paseo = api as unknown as OverseerPaseo;
-      return tool === "send_to_agent" ? { reply: await overseer!.sendPlan(paseo, args as never), run: () => overseer!.sendPressed(paseo, args as never) } : cardActions.dry(assistant, tool, args);
+      return tool === "send_to_agent" ? { reply: await overseer!.sendPlan(paseo, args as never), run: began => overseer!.sendPressed(paseo, args as never, began) } : cardActions.dry(assistant, tool, args, carries);
     },
-    world: async () => ({ state: await store.snapshot(), rows: (await inbox.list()).rows, now: Date.now(), timeZone: deviceZone.value }),
+    world: async () => ({ state: await store.snapshot(), rows: (await inbox.list()).rows, now: Date.now(), timeZone: deviceZone.value, workflows: await prWorkflow.read().then(config => ({ config, logins: reviewRules().logins }), () => null) }),
     send: questionId => engine.sendAnswer(ASSISTANT_KEY, questionId),
     asked: questions => { void overseer?.state().then(s => s.agentId ? decisionsOpened(s.agentId, ASSISTANT_KEY, questions) : undefined).catch(() => undefined); },
     log: line => console.warn(`[follow-up] ${line}`),

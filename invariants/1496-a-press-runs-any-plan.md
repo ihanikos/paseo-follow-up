@@ -4,8 +4,12 @@
    call and writes the option from it, a message whole, with whom it goes to. Only the developer's own press runs it, saved
    before it runs, so two presses or a restart do it once. Right before, the same dry run is made again: when it would do
    something else, nothing on that option runs and a new card says what it would do. A set that goes partly says which, and
-   its new card holds the rest. After a restart in the middle the worker looks first; a message, a rerun or a repair that
-   may have gone is never done again by itself, and a card says that nobody knows. A press from a place that couldn't show
+   its new card holds the rest. After a restart in the middle, or when it throws once it began, the worker looks first and
+   says "done" only for what that shows; a message, a rerun or a repair that may have gone is never done again by itself,
+   and a card says that nobody knows. Neither does one that doesn't answer hold up the next press. Another agent's question
+   shows its own words and the whole answer, isn't answered when it changed, and isn't on a card at all when it may ask to
+   merge, post, close or archive. A setting that lets agents merge or post by themselves says so in plain words, and a
+   workflow is shown and compared by what it holds. A press from a place that couldn't show
    the whole message sends nothing and says to open the card. A message goes out as the Assistant's, sent on the
    developer's press, never as their words. What merges, posts, closes, archives, starts work or says whom a chat line
    answers isn't on the list, and a new tool or settings field has to be sorted. 2026-12-27, the order: "a card's option

@@ -81,7 +81,19 @@ const REASONS: readonly [RegExp, NonNullable<Act["reason"]>][] = [
 ];
 
 /** The words that say what to do. A title made of nothing else ("Merge", "Wait") is no name in a sentence: it would hide them. */
-const SAYS = words("merge land fast-track approve unapprove reply comment answer post send submit review close archive file report no nope not never don't wait hold stop cancel skip leave forget undo yet yes yep yeah sure ok okay go ahead do on");
+const ACTS = "merge land fast-track approve unapprove reply comment post submit close archive";
+const SAYS = words(`${ACTS} answer send review file report no nope not never don't wait hold stop cancel skip leave forget undo yet yes yep yeah sure ok okay go ahead do on`);
+const ACTING = words(ACTS);
+/**
+ * Whether a text speaks of doing one of these acts, in any form ("merging", "post it"): a question that may ask for one
+ * isn't answered from a card. Read wide on purpose: too often only means that it is answered where it stands.
+ */
+export function speaksOfActing(text: string): boolean {
+  const all = flat(text).toLowerCase().split(/[^\p{L}\p{N}'-]+/u).filter(Boolean);
+  const stems = (w: string) => { const cut = w.replace(/(?:ing|ed|es|s|d)$/, ""); return [w, cut, `${cut}e`, cut.replace(/(.)\1$/, "$1")]; };
+  // A landing page isn't a landing.
+  return all.some((w, i) => (w === "landing" ? [] : stems(w)).some(s => ACTING.has(s)) || VERBS.some(([re, verb]) => verb !== "reply" && re.test(all.slice(i).join(" "))));
+}
 /** How the Assistant offers to do something itself. */
 /** Somebody else's question, or an offer the Assistant itself doubts. */
 const NOT_ITS_OWN = /\b(?:asks?|asked|asking|wants? to know|wonders?|wondering|says?|said|wrote|writes)\b/, DOUBTED = /^or\b|\b(?:rather not|your call|up to you|leave it|hold off|not sure|not recommend|don'?t think|advise against)\b/;

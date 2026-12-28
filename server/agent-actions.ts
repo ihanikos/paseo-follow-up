@@ -392,19 +392,19 @@ export class AgentActions {
     return { tool: plan.tool, args: plan.args };
   }
   /** The same dry run, whole, and how to run exactly it: for a press (server/card-runner.ts), on an instance of its own. */
-  async dry(caller: string, tool: AgentTool, args: Record<string, unknown>): Promise<{ reply: Record<string, any>; run: () => Promise<unknown> }> {
-    const reply = await this.dispatch(caller, tool, structuredClone(args)) as Record<string, any>, plan = this.plans.get(reply?.planId ?? "");
+  async dry(caller: string, tool: AgentTool, args: Record<string, unknown>, /** What the worker adds to the call itself, that no agent gives. */ carries: Record<string, unknown> = {}): Promise<{ reply: Record<string, any>; run: (began: () => void) => Promise<unknown> }> {
+    const reply = await this.dispatch(caller, tool, structuredClone(args), carries) as Record<string, any>, plan = this.plans.get(reply?.planId ?? "");
     this.plans.delete(reply?.planId ?? "");
-    return { reply, run: async () => { if (!plan) throw new Error("There is nothing to run."); return plan.run(); } };
+    return { reply, run: async began => { if (!plan) throw new Error("There is nothing to run."); began(); return plan.run(); } };
   }
 
-  private async dispatch(caller: string, tool: AgentTool, raw: unknown): Promise<unknown> {
+  private async dispatch(caller: string, tool: AgentTool, raw: unknown, carries?: Record<string, unknown>): Promise<unknown> {
     const parsed = TOOL_INPUT[tool].safeParse(raw ?? {});
     if (!parsed.success) throw new Error(`${tool}: ${parsed.error.issues.map(i => `${i.path.join(".") || "arguments"} ${i.message}`).join("; ")}`);
     const args = parsed.data as Record<string, any>;
     if (PLANNED_TOOLS.includes(tool) && args.confirm) return this.confirm(caller, tool, args.planId);
     const rpcTool = RPC_TOOL.get(tool);
-    if (rpcTool) return this.runRpc(caller, rpcTool, args);
+    if (rpcTool) return this.runRpc(caller, rpcTool, args, carries);
     if (tool === "display_settings" || tool === "set_display") return this.displayTool(caller, tool, args);
     if (tool === "use_sidebar_view") return this.planSidebarView(caller, (args.view as SidebarViewChoice | undefined) ?? "follow-up");
     if (tool === "question_settings" || tool === "set_question_mode") return this.questionTool(caller, tool, args);
@@ -494,7 +494,7 @@ export class AgentActions {
   }
 
   /** A tool that is one developer RPC: reads run it; writes run it and are noted; planned writes dry-run first. */
-  private async runRpc(caller: string, t: RpcTool, args: Record<string, any>) {
+  private async runRpc(caller: string, t: RpcTool, args: Record<string, any>, carries?: Record<string, unknown>) {
     if (!this.d.rpc) throw new Error(`${t.name} isn't available in this Follow-up.`);
     const refusal = t.guard?.(args, caller);
     if (refusal) throw new Error(refusal);
@@ -507,7 +507,7 @@ export class AgentActions {
     // an-image-alone-is-enough: a tool's images with no words say so in the words the RPC takes.
     const field = images?.length ? IMAGE_WORDS[t.name] : undefined;
     if (field && (t.name !== "question_action" || given.action === "reply")) given[field[0]] = wordsOrImages(given[field[0]], images!.length, field[1]);
-    const input = t.toRpc ? t.toRpc(given, caller) : given;
+    const own = t.toRpc ? t.toRpc(given, caller) : given, input = carries ? { ...(own as Record<string, unknown>), ...carries } : own;
     // Every RPC an agent tool runs carries the acting agent, so its handler never records the developer.
     const actor = agentActor(caller, await this.d.agentTitle?.(caller).catch(() => null));
     const seen = (out: unknown) => t.seen ? t.seen(out) : out;

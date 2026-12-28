@@ -5,6 +5,7 @@ import { AGENT_TOOLS, AgentActions, READ_ONLY_TOOLS, TOOL_INPUT, type AgentActio
 import { BATCH_ON_A_CARD, OFF_CARD, ON_A_CARD, SETTING_FIELDS, actOption, refusedField, type CardTool, type CardWorld, type Said } from "../server/card-acts";
 import { DISPLAY_KEYS } from "../shared/display";
 import { BATCH_VERB, HELD, HELD_ELSEWHERE } from "../server/held-acts";
+import type { PrWorkflowConfig } from "../shared/workflows";
 import type { BatchKind } from "../shared/pr-inbox";
 
 // a-press-runs-any-plan: every tool is sorted, every field of a settings tool too, and the words say what would be done. Invented data only.
@@ -35,7 +36,7 @@ test("a new field of a settings tool is sorted: a card can change it, or only a 
 });
 
 const NOW = Date.parse("2026-11-23T09:00:00.000Z");
-const world = (more: Partial<CardWorld> = {}): CardWorld => ({ state: { version: 1, workspaces: [] } as never, rows: [], now: NOW, timeZone: "Europe/Lisbon", ...more });
+const world = (more: Partial<CardWorld> = {}): CardWorld => ({ state: { version: 1, workspaces: [] } as never, rows: [], now: NOW, timeZone: "Europe/Lisbon", workflows: null, ...more });
 const say = (tool: CardTool, reply: object, args: object = {}, w = world()) => ON_A_CARD[tool]!.say(reply, args, w) as Said;
 const said = (tool: CardTool, reply: object, args: object = {}, w = world()) => { const s = say(tool, reply, args, w); assert.equal(typeof s, "object", String(s)); const o = actOption([{ ...s, detail: s.detail ?? "" }]); assert.equal(typeof o, "object", String(o)); return o as { label: string; consequence?: string }; };
 
@@ -80,7 +81,38 @@ test("settings: each value, and what it is now", () => {
   assert.equal(said("save_reviewers", { change: { repo: "acme/app", reviewers: [{ login: "dana" }] }, before: { config: { repos: { "acme/app": [{ login: "lee" }] }, defaults: [] } } }).consequence, "Now lee.");
   assert.equal(said("set_feature", { change: { id: "prs", on: false }, before: { features: [{ id: "prs", label: "Pull requests", on: true, does: "Lists them.", off: "The page goes away." }] } }).label, "Turn Pull requests off");
   assert.match(String(ON_A_CARD.set_feature!.say({ change: { id: "prs", on: false }, before: { features: [{ id: "prs", label: "Pull requests", on: false }] } }, {}, world())), /nothing left to do/);
-  assert.equal(said("set_pr_workflow", { change: { repo: "acme/app", mergeMethod: "rebase" }, before: { repos: [{ repo: "acme/app", mergeMethod: "squash" }] } }).label, "Change a setting for acme/app: Merge method: rebase (now squash)");
+});
+
+const flow = (id: string, name: string, more: object = {}) => ({ id, name, ship: "auto", mergeMethod: "squash", review: "team", reviewComments: "fix", reviewFix: { kind: "builtin" }, ...more });
+const flows = (more: object = {}, repos: object = {}) => ({ version: 2, workflows: [flow("team", "Team"), flow("solo", "Solo", { review: "none", ...more })], rule: { own: "team", other: "team" }, repos }) as unknown as PrWorkflowConfig;
+const works = (config: PrWorkflowConfig) => world({ workflows: { config, logins: ["dana"] } });
+
+test("how pull requests ship: what merges or posts by itself is said in plain words, from and to", () => {
+  const ship = (change: object, config = flows()) => said("set_pr_workflow", { change }, {}, works(config));
+  assert.deepEqual(ship({ repo: "acme/app", mergeMethod: "rebase" }), { label: "Change a setting for acme/app: Merge method: rebase (now squash)" });
+  assert.deepEqual(ship({ repo: "acme/app", review: "none" }), { label: "Let agents merge their own pull requests in acme/app without a review", consequence: "Now a person reviews and merges them." });
+  assert.deepEqual(ship({ repo: "acme/app", reviewComments: "reply" }), { label: "Let agents reply and close review threads on GitHub in acme/app by themselves", consequence: "Now they only push the fix, and people write there." });
+  assert.match(ship({ repo: "acme/app", review: "team" }, flows({}, { "acme/app": { workflow: "solo" } })).label, /Review: a person reviews and merges \(now agents merge their own pull requests\)/);
+  const pick = ship({ repo: "acme/app", workflow: "Solo" });
+  assert.equal(pick.label, "Let agents merge their own pull requests in acme/app without a review, and use the workflow \"Solo\" there");
+  assert.match(pick.consequence!, /"Solo" \(now "Team"\) holds: agents merge their own pull requests without a review; agents only push the fix.*; merge method squash; /);
+  const all = ship({ edit: { workflow: "team", review: "none" } }, flows({}, { "acme/web": { workflow: "team" } }));
+  assert.match(all.label, /in acme\/web, your own repositories and every other repository without a review/);
+  assert.match(ship({ rule: { own: "solo" } }).label, /in your own repositories without a review/);
+  const queue = { kind: "label", label: "ship-it", needsYou: "stuck" };
+  assert.match(JSON.stringify(ship({ repo: "acme/app", mergeQueue: { kind: "label", label: "land-it" } }, flows({}, { "acme/app": { mergeQueue: queue } }))), /land-it \(now ship-it\).*not set \(now stuck\)/, "what a new queue drops is said too");
+  assert.match(String(ON_A_CARD.set_pr_workflow!.say({ change: { repo: "acme/app", mergeMethod: "squash" } }, {}, works(flows()))), /nothing left to do/);
+  assert.match(String(ON_A_CARD.set_pr_workflow!.say({ change: { repo: "acme/app", review: "none" } }, {}, world())), /couldn't be read/);
+});
+
+test("a workflow is compared by what it holds, not by its name", () => {
+  const exact = (change: object, config: PrWorkflowConfig) => say("set_pr_workflow", { change }, {}, works(config)).items.map(i => i.exact), pick = { repo: "acme/app", workflow: "Solo" };
+  assert.deepEqual(exact(pick, flows()), exact(pick, flows()));
+  assert.notDeepEqual(exact(pick, flows()), exact(pick, flows({ reviewComments: "reply" })));
+  assert.notDeepEqual(exact({ edit: { workflow: "team", mergeMethod: "rebase" } }, flows()), exact({ edit: { workflow: "team", mergeMethod: "rebase" } }, flows({}, { "acme/web": { workflow: "team" } })), "another repository is on it now");
+  const define = { define: { name: "Fast", review: "none" } }, made = flows(); made.workflows.push(flow("fast", "Fast", { review: "none" }) as never);
+  assert.match(say("set_pr_workflow", { change: define }, {}, works(flows())).detail!, /"Fast" holds: /);
+  assert.match(String(ON_A_CARD.set_pr_workflow!.say({ change: define }, {}, works(made))), /nothing left to do/, "it is there already");
 });
 
 test("the dry run the card holds is the tool's own, and from then on only a press runs it", async () => {
@@ -94,6 +126,17 @@ test("the dry run the card holds is the tool's own, and from then on only a pres
   const { reply, run } = await new AgentActions(deps).dry("a-1", "pin_workspace", args);
   assert.equal(said("pin_workspace", reply).label, 'Pin "Menu"');
   assert.deepEqual(pinned, []);
-  await run();
+  await run(() => undefined);
   assert.deepEqual(pinned, [true]);
+});
+
+test("what the worker adds to a call goes with it, and a run says when it begins", async () => {
+  const calls: unknown[] = [], order: string[] = [];
+  const rpc = { validate: async (_m: string, input: unknown) => input, call: async (method: string, input: unknown) => { order.push(method); calls.push(input); return {}; } };
+  const actions = new AgentActions({ store: { snapshot: async () => ({ version: 1, workspaces: [] }) }, inbox: { noteAction: async () => undefined }, engine: {}, prActions: {}, rpc } as unknown as AgentActionDeps);
+  const { run } = await actions.dry("a-1", "answer_question", { workspaceId: "w1", questionId: "Q3", choice: "A" }, { asked: "Wide or tall?", askedText: "" });
+  await run(() => order.push("began"));
+  assert.deepEqual(order, ["began", "follow.answer-question"]);
+  assert.deepEqual(calls, [{ workspaceId: "w1", questionId: "Q3", choice: "A", words: undefined, action: "send", asked: "Wide or tall?", askedText: "" }]);
+  await assert.rejects(actions.run("a-1", "answer_question", { workspaceId: "w1", questionId: "Q3", choice: "A", asked: "x" }), /asked/, "no agent gives it itself");
 });

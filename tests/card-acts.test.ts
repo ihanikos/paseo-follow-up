@@ -21,7 +21,10 @@ const SKIP = { label: "Leave it" }, PRS = ["acme/app#12", "acme/app#13", "acme/a
 const planned = (f: F, tool: CardTool, args: Record<string, unknown>) => { const id = randomUUID(); f.tools.plans.set(id, { tool, args }); return id; };
 /** The reviewers' tool: `has` has them already, so it leaves those out, as the real one does. */
 function reviewers(f: F) {
-  const has = new Set<string>(), failing = new Set<string>(), who = { now: ["dana", "lee"] };
+  const failing = new Set<string>(), who = { now: ["dana", "lee"] };
+  /** Who GitHub says is asked, as the store holds it. */
+  const prs: { key: string; snapshot: object }[] = [], has = new class extends Set<string> { override add(pr: string) { prs.push({ key: pr, snapshot: { state: "OPEN", reviewers: { requested: [...who.now], teams: [], reviewed: [] } } }); return super.add(pr); } }();
+  f.tools.world = { ...f.tools.world, state: { version: 1, workspaces: [{ id: "w1", title: "Refunds", prs, questions: [], obligations: [], batches: [] }] } as never };
   f.tools.dry.add_reviewers = a => ({ dryRun: true, rows: (a.prs as string[]).map(pr => ({ pr, title: "Refunds", reviewers: who.now, blockers: has.has(pr) ? ["Reviewers already assigned."] : [] })) });
   f.tools.run.add_reviewers = a => ({ results: (a.prs as string[]).map(pr => { if (failing.has(pr)) return { pr, state: "failed", result: "GitHub said no" }; has.add(pr); return { pr, state: "submitted", result: "Asked." }; }) });
   return { has, failing, who };
@@ -168,6 +171,128 @@ test("an end that can't be written yet is never done again for that", async t =>
   await f.press(id); await f.settle();
   assert.equal(f.tools.ran.length, 1);
   assert.match(f.told().at(-1)!, /What this press did: done:/);
+});
+
+// ---------- it started, and then? ----------
+
+const pins = (f: F) => { f.tools.dry.pin_workspace = a => ({ workspaceId: a.workspaceId, workspace: `Menu ${a.workspaceId}`, pinned: { from: false, to: true } }); };
+const pinCard = (f: F, workspaceId: string) => f.card(`Pin ${workspaceId}?`, [{ label: "Yes", approves: [planned(f, "pin_workspace", { workspaceId })] }, SKIP]);
+const pressWhole = async (f: F, id: string) => f.press(id, "A", undefined, undefined, [], { starts: startsOf(await f.question(id), "A"), whole: true });
+
+test("a message that throws after it started may have gone; one refused before that wasn't sent", async t => {
+  const f = await heldFixture(t); messages(f);
+  f.tools.run.send_to_agent = () => { throw new Error("socket closed"); };
+  await pressWhole(f, await sendCard(f, "Please fix the login page.")); await f.settle();
+  const said = f.told().at(-1)!, next = f.asked.at(-1)!;
+  assert.match(said, /Nobody knows whether this was done: sending the message to Login page/);
+  assert.doesNotMatch(said, /Not done/);
+  assert.match(next.title, /^Nobody knows whether this was done/);
+  assert.match(next.question, /^It broke off: socket closed\. Look there first\./);
+  assert.equal(next.recommend, "B");
+  f.tools.refuses = "Agent a-9 is gone or archived.";
+  await pressWhole(f, await f.card("And the menu?", [{ label: "Yes", approves: [planned(f, "send_to_agent", { agentId: "a-9", text: "Fix the menu." })] }, SKIP])); await f.settle();
+  assert.match(f.told().at(-1)!, /Not done: sending the message .* Agent a-9 is gone or archived\./);
+});
+
+test("one that throws after it started is looked at where that can be read", async t => {
+  const f = await heldFixture(t), r = reviewers(f);
+  f.tools.run.add_reviewers = () => { r.has.add(PRS[0]!); throw new Error("GitHub timed out"); };
+  await f.press(await reviewCard(f, PRS.slice(0, 2))); await f.settle();
+  assert.match(f.told().at(-1)!, /done: asking dana and lee to review acme\/app#12\. Don't do it again\. Not done: asking dana and lee to review acme\/app#13\. GitHub timed out\./);
+});
+
+test("one that ran nothing and says why isn't done", async t => {
+  const f = await heldFixture(t); pins(f);
+  f.tools.run.pin_workspace = () => ({ ran: false, why: "Paseo refused it." });
+  await f.press(await pinCard(f, "w1")); await f.settle();
+  assert.match(f.told().at(-1)!, /Not done: .*Paseo refused it\./);
+});
+
+test("one that never answers lets the next press through, and isn't run again by itself", async t => {
+  const f = await heldFixture(t); pins(f); f.tools.runMs = 20;
+  let late = () => {};
+  f.tools.run.pin_workspace = a => a.workspaceId === "w1" ? new Promise(done => { late = () => done({}); }) : {};
+  const one = await pinCard(f, "w1"), two = await pinCard(f, "w2");
+  await f.press(one); await f.press(two); await f.settle();
+  assert.deepEqual(f.tools.ran.map(r => r.args.workspaceId), ["w1", "w2"]);
+  assert.match(f.told()[0]!, /Nobody knows whether this was done: pin "Menu w1"/);
+  assert.match(f.asked.at(-1)!.question, /^It didn't answer in time\. Look there first\./);
+  const cards = f.asked.length, told = f.told().length;
+  late(); await f.settle(); await f.restart(); await f.settle();
+  assert.deepEqual([f.tools.ran.length, f.asked.length, f.told().length], [2, cards, told]);
+});
+
+test("after a restart it is done only when that shows; what can't be done any more says so", async t => {
+  const f = await heldFixture(t); let closed = false;
+  f.tools.dry.add_reviewers = a => ({ rows: (a.prs as string[]).map(pr => ({ pr, reviewers: ["dana"], blockers: closed ? ["Not an open PR that is ready for review."] : [] })) });
+  f.tools.run.add_reviewers = () => new Promise(() => undefined);
+  const id = await reviewCard(f, [PRS[0]!]);
+  await f.press(id);
+  while (!f.tools.ran.length) await new Promise(done => setImmediate(done));
+  closed = true; await f.restart(); await f.settle();
+  const said = f.told().at(-1)!;
+  assert.match(said, /Not done: asking dana to review acme\/app#12\. Not an open PR that is ready for review\./);
+  assert.doesNotMatch(said, /Don't do it again/);
+});
+
+// ---------- another agent's question ----------
+
+const asks = (f: F, question: string, more: object = {}) => {
+  const q = { id: "Q3", title: "Refunds page", question, options: [{ letter: "A", label: "Yes" }, { letter: "B", label: "No" }], answer: null as unknown, closed: null, ...more };
+  f.tools.world = { ...f.tools.world, state: { version: 1, workspaces: [{ id: "w1", title: "Refunds", prs: [], questions: [q], obligations: [], batches: [] }] } as never };
+  f.tools.dry.answer_question = a => ({ dryRun: true, change: a });
+  return q;
+};
+const answerCard = (f: F, choice = "A", words?: string) => f.card("Refunds waits for an answer", [{ label: "Yes", approves: [planned(f, "answer_question", { workspaceId: "w1", questionId: "Q3", choice, ...(words ? { words } : {}) })] }, SKIP]);
+
+test("a card that answers a question shows its own words and the whole answer", async t => {
+  const f = await heldFixture(t); asks(f, "Should the banner stay on the refunds page?", { text: "The banner says: refunds take 3 days." });
+  const q = await f.question(await answerCard(f, "A", "Keep it short.")), shown = withoutPlans(q);
+  assert.equal(q.options[0]!.consequence, 'It asks: "Should the banner stay on the refunds page?" With the text: "The banner says: refunds take 3 days."');
+  assert.equal(shown.options[0]!.sends!.text, "A. Yes\nKeep it short.");
+  assert.match(startUnder(q, "A")!, /^It asks: "Should the banner stay on the refunds page\?".*\nA\. Yes\nKeep it short\.$/, "a chat line shows both");
+  await pressWhole(f, q.id); await f.settle();
+  assert.deepEqual(f.tools.carried, [{ asked: "Should the banner stay on the refunds page?", askedText: "The banner says: refunds take 3 days." }], "and the worker's own check of both comes along");
+  asks(f, `Which one? ${"The wide banner or the tall one. ".repeat(30)}`);
+  await assert.rejects(answerCard(f), /longer than a card can show.*answers it where it stands.*Nothing was asked/);
+});
+
+test("a question that changed under the card isn't answered", async t => {
+  const f = await heldFixture(t);
+  for (const change of [{ question: "Should the footer stay?" }, { text: "Another text." }, { options: [{ letter: "A", label: "No" }, { letter: "B", label: "Yes" }] }, { taskRevision: 2 }, { background: "It is slow now." }]) {
+    const q = asks(f, "Should the banner stay?"), id = await answerCard(f);
+    Object.assign(q, change);
+    await pressWhole(f, id); await f.settle();
+    assert.match(f.told().at(-1)!, /The question changed since the card showed it\. Look again\./, JSON.stringify(change));
+  }
+  assert.deepEqual(f.tools.ran, []);
+});
+
+test("a question that asks to merge, post, close or archive isn't answered from a card", async t => {
+  const f = await heldFixture(t);
+  for (const words of ["Checks are green. Should I merge #12 now?", "Ready for merging?", "Can I post it on the pull request?", "Is it fine to close the old issue?", "Archive this workspace?", "Shall I turn on auto-merge?", "Do you approve #12?", "OK to land it?"]) {
+    asks(f, words);
+    await assert.rejects(answerCard(f), /asks to merge, post, close or archive.*answers it where it stands.*Nothing was asked/, words);
+  }
+  asks(f, "What next?", { options: [{ letter: "A", label: "Merge it" }, { letter: "B", label: "Wait" }] });
+  await assert.rejects(answerCard(f), /where it stands/, "in an option");
+  asks(f, "What next?");
+  await assert.rejects(answerCard(f, "other", "Merge it once it's green."), /where it stands/, "in the answer");
+  asks(f, "Which banner goes on the landing page, wide or tall?"); await answerCard(f);
+  const q = asks(f, "Should the banner stay?"), id = await f.card("The banner?", [{ label: "Yes", approves: [planned(f, "answer_question", { workspaceId: "w1", questionId: "Q3", choice: "A" })] }, SKIP]);
+  q.question = "Should I merge #12?";
+  await pressWhole(f, id); await f.settle();
+  assert.deepEqual(f.tools.ran, []);
+});
+
+test("an answer that may have been recorded is looked up", async t => {
+  const f = await heldFixture(t), q = asks(f, "Should the banner stay?");
+  f.tools.run.answer_question = () => { q.answer = { choice: "A", by: "agent", agentId: f.parts.assistant }; throw new Error("socket closed"); };
+  await pressWhole(f, await answerCard(f)); await f.settle();
+  assert.match(f.told().at(-1)!, /What this press did: done:/);
+  const other = asks(f, "And the footer?"); f.tools.run.answer_question = () => { other.answer = { choice: "B", by: "developer" }; throw new Error("Q3 is already answered."); };
+  await pressWhole(f, await answerCard(f)); await f.settle();
+  assert.match(f.told().at(-1)!, /Not done: .*answered meanwhile/);
 });
 
 // ---------- the whole message ----------

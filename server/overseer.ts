@@ -662,13 +662,13 @@ export class Overseer {
     return { agentId: args.agentId, to: where && agent.title && where !== agent.title ? `${where} (${agent.title})` : where ?? agent.title ?? args.agentId, text: args.text };
   }
   /** The developer pressed it on a card: the same message, from the Assistant with their press, never as words they typed. */
-  async sendPressed(paseo: OverseerPaseo, args: SendArgs & { origin?: RelayOrigin }): Promise<unknown> {
+  async sendPressed(paseo: OverseerPaseo, args: SendArgs & { origin?: RelayOrigin }, /** Right before anything can go out. */ began: () => void): Promise<unknown> {
     const { origin, ...rest } = args;
-    return this.send(paseo, await this.known(), rest, { origin: origin ?? null });
+    return this.send(paseo, await this.known(), rest, { origin: origin ?? null, began });
   }
 
   /** Forward the developer's words. The inbox ledger records who sent it (the forwarded-message rule). */
-  private async send(paseo: OverseerPaseo, s: OverseerState, args: SendArgs, /** From a card: where it was asked, kept with the card. */ pressed?: { origin: RelayOrigin | null }) {
+  private async send(paseo: OverseerPaseo, s: OverseerState, args: SendArgs, /** From a card: where it was asked, kept with the card. */ pressed?: { origin: RelayOrigin | null; began: () => void }) {
     const words = pressed ? pressedText : forwardText;
     if (args.agentId === s.agentId) throw new Error("That's you. Pick the agent that owns the work.");
     const agent = (await paseo.agents.ref(args.agentId).refresh().catch(() => null))?.agent;
@@ -677,6 +677,7 @@ export class Overseer {
     const away = agent ? null : this.d.fleet?.hostOfAgent(args.agentId);
     if (away) {
       const sender = forwardedSender({ replyToAsk: !!args.reply_to_ask, targetFlagged: !!away.rows?.find(r => r.agentId === args.agentId)?.ask });
+      pressed?.began();
       await this.d.fleet!.queue(away, args.agentId, words(args.text), !pressed && sender === "developer" ? "developer" : undefined);
       return { sent: false, queued: true, agentId: args.agentId, host: away.label, next: `Tell the developer in one line: "Queued for ${away.label}; it goes out the next time the app sees ${away.label}."` };
     }
@@ -689,6 +690,7 @@ export class Overseer {
     // asked comes from the prompt the Assistant is answering, or with several Slack threads open from `thread`. The developer's answer to the agent's own ask and the Assistant's task
     // forwards stay plain forwards: no request, no row, no unread answer.
     const origin = pressed ? pressed.origin : args.reply_to_ask || !this.d.relay ? null : await this.relayOrigin(paseo, s.agentId!, args.text, args.thread);
+    pressed?.began();
     const developerAsked = !args.reply_to_ask && (!!origin || !!args.question);
     const relay = developerAsked && this.d.relay ? await this.d.relay({ agentId: args.agentId, ask: args.text, origin }) : null;
     const request = relay && "id" in relay ? relay.id : null;

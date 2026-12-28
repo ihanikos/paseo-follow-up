@@ -3,7 +3,7 @@ import { clipText } from "../shared/clip-text";
 import { andList } from "../shared/dispatch";
 import { ASSISTANT_KEY, type State, type Workspace } from "../shared/model";
 import { isOpen, closeAsk, nextQuestionId, QUESTION_ASK_TITLE_MAX, questionTitle, type Question } from "../shared/questions";
-import { actOption, actsOf, isActing, ON_A_CARD, OFF_CARD, type ActItem, type CardAct, type CardTool, type CardWorld, type FrozenAct, type Said } from "./card-acts";
+import { actOption, actsOf, isActing, NOTHING, ON_A_CARD, OFF_CARD, type ActItem, type CardAct, type CardTool, type CardWorld, type FrozenAct, type Said } from "./card-acts";
 
 import { withPlans, type FrozenPlan } from "./held-plans";
 
@@ -14,13 +14,14 @@ import { withPlans, type FrozenPlan } from "./held-plans";
  * known what became of all of it. What didn't happen gets a new card with only that.
  */
 type Args = Record<string, unknown>;
-type Dry = { reply: Record<string, any>; run(): Promise<unknown> };
-/** `done`: the items that are done. `left`: the ones that aren't, and why. `lost`: nobody can tell. */
-type End = { done: string[]; left: { key: string; why: string }[]; lost: string[] };
+/** `began` is called right before anything can be done: what throws earlier refused, and what throws later may have done it. */
+type Dry = { reply: Record<string, any>; run(began: () => void): Promise<unknown> };
+/** `done`: the items that are done. `left`: the ones that aren't, and why. `lost`: nobody can tell, because of `cause`. */
+type End = { done: string[]; left: { key: string; why: string }[]; lost: string[]; cause?: string };
 export type CardActsDeps = {
   store: { snapshot(): Promise<State>; mutateWorkspace<T>(id: string, work: (w: Workspace) => T): Promise<T> };
   /** The same dry run as the Assistant's tool, whole, and how to run exactly it. */
-  dry(tool: CardTool, args: Args): Promise<Dry>;
+  dry(tool: CardTool, args: Args, carries: Args): Promise<Dry>;
   world(): Promise<CardWorld>;
   reachable(): Promise<boolean>;
   /** Puts the recorded answer on the message queue (Engine.sendAnswer). */
@@ -30,10 +31,12 @@ export type CardActsDeps = {
   now?(): number;
   log?(line: string): void;
   retryMs?: number;
+  /** How long one act, or a look at it, may take. */ runMs?: number;
 };
 
 const AWAY = "Paseo can't be reached, so nothing was done yet. It goes when Paseo is back.";
-const LATER = "It waited for the others on that option.", CUT_OFF = "Follow-up restarted before it was done.";
+const LATER = "It waited for the others on that option.", CUT_OFF = "Follow-up restarted before it was done.", RESTARTED = "Follow-up restarted in the middle of it.", NO_ANSWER = "It didn't answer in time.";
+class TookTooLong extends Error { constructor() { super(NO_ANSWER); } }
 const line = (e: unknown) => (e instanceof Error ? e.message : String(e)).split("\n")[0]!.slice(0, 300);
 const sentence = (t: string) => /[.!?]$/.test(t.trim()) ? t.trim() : `${t.trim()}.`;
 const named = (items: readonly ActItem[], keys: readonly string[]) => andList(items.filter(i => keys.includes(i.key)).map(i => i.name));
@@ -63,10 +66,16 @@ export class CardActs {
   }
   private async say(tool: CardTool, args: Args): Promise<{ said: Said; run: Dry["run"] } | { why: string }> {
     const on = ON_A_CARD[tool]!, world = await this.d.world(), given = on.now?.(args, world) ?? args;
-    const { reply, run } = await this.d.dry(tool, given), said = on.say(reply, given, world);
+    const { reply, run } = await this.d.dry(tool, given, on.carries?.(given, world) ?? {}), said = on.say(reply, given, world);
     if (typeof said === "string") return { why: said };
     const option = actOption([{ ...said, detail: said.detail ?? "" }]);
     return typeof option === "string" ? { why: option } : { said, run };
+  }
+
+  /** One that never answers doesn't hold the presses after it. What it still does is not waited for, and never done again. */
+  private within<T>(work: Promise<T>): Promise<T> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    return Promise.race([work, new Promise<never>((_, no) => { timer = setTimeout(() => no(new TookTooLong()), this.d.runMs ?? 120_000); timer.unref?.(); })]).finally(() => clearTimeout(timer));
   }
 
   /** After a start: what was pressed before it goes on. */
@@ -103,9 +112,9 @@ export class CardActs {
     const q = await this.question(id), acts = q ? actsOf(q).filter(a => a.state === "due" || a.state === "begun") : [];
     if (!q?.answer || !acts.length) return;
     // Paseo away says nothing about the plan: it stays due, and is tried again.
-    if (!await this.d.reachable()) { await this.wait(id, AWAY); return this.later(id); }
+    if (!await this.within(this.d.reachable())) { await this.wait(id, AWAY); return this.later(id); }
     // A restart cut these off: what can be read again is read, and the rest nobody knows.
-    for (const a of acts) if (a.state === "begun" && !this.mine.has(a.id) && !this.ends.has(a.id)) this.ends.set(a.id, await this.lookUp(a));
+    for (const a of acts) if (a.state === "begun" && !this.mine.has(a.id) && !this.ends.has(a.id)) this.ends.set(a.id, await this.lookUp(a, CUT_OFF, RESTARTED));
     const due = acts.filter(a => a.state === "due" && !this.ends.has(a.id)), ready: { a: CardAct; run: Dry["run"] }[] = [], why = new Map<string, string>();
     for (const a of due) { const now = await this.same(a); if (typeof now === "string") why.set(a.id, now); else ready.push({ a, run: now }); }
     // One press, one act: when one of them would do something else now, none of them runs.
@@ -120,29 +129,40 @@ export class CardActs {
   /** How to run it when it would still do exactly what its card says; else why not. */
   private async same(a: CardAct): Promise<Dry["run"] | string> {
     let now: Awaited<ReturnType<CardActs["say"]>>;
-    try { now = await this.say(a.tool as CardTool, a.args); } catch (error) { return sentence(line(error)); }
+    try { now = await this.within(this.say(a.tool as CardTool, a.args)); } catch (error) { return sentence(line(error)); }
     if ("why" in now) return sentence(now.why);
     const items = now.said.items, other = a.items.length !== items.length || a.items.some(i => items.find(x => x.key === i.key)?.exact !== i.exact);
-    return other || (now.said.sends?.text ?? null) !== (a.sends?.text ?? null) ? `It would do something else now: ${now.said.label}.` : now.run;
+    return other || (now.said.sends?.text ?? null) !== (a.sends?.text ?? null) ? ON_A_CARD[a.tool as CardTool]!.changed ?? `It would do something else now: ${now.said.label}.` : now.run;
   }
   private async end(a: CardAct, run: Dry["run"]): Promise<End> {
     const all = a.items.map(i => i.key);
-    let result: unknown;
-    try { result = await run(); } catch (error) { return { done: [], left: all.map(key => ({ key, why: sentence(line(error)) })), lost: [] }; }
-    const of = ON_A_CARD[a.tool as CardTool]!.ended?.((result ?? {}) as Record<string, any>) ?? (() => null), end: End = { done: [], left: [], lost: [] };
+    let result: unknown, began = false;
+    try { result = await this.within(run(() => { began = true; })); } catch (error) {
+      if (!began) return { done: [], left: all.map(key => ({ key, why: sentence(line(error)) })), lost: [] };
+      // It may still be at it, so a look now proves nothing.
+      // A worker that stopped meanwhile leaves it to the next one.
+      if (error instanceof TookTooLong && this.stopped) throw error;
+      if (error instanceof TookTooLong) return { done: [], left: [], lost: all, cause: NO_ANSWER };
+      return this.lookUp(a, sentence(line(error)), `It broke off: ${sentence(line(error))}`);
+    }
+    const none = result as { ran?: unknown; why?: unknown } | null | undefined;
+    if (none?.ran === false) return { done: [], left: all.map(key => ({ key, why: sentence(String(none.why ?? "Nothing was done")) })), lost: [] };
+    const of = ON_A_CARD[a.tool as CardTool]!.ended?.((result ?? {}) as Record<string, any>) ?? (() => null), end: End = { done: [], left: [], lost: [], cause: "Its answer didn't say." };
     for (const key of all) { const why = of(key); if (why === null) end.done.push(key); else if (why === undefined) end.lost.push(key); else end.left.push({ key, why: sentence(why) }); }
     return end;
   }
-  /** One that had begun when Follow-up restarted. */
-  private async lookUp(a: CardAct): Promise<End> {
-    const all = a.items.map(i => i.key);
-    if (!ON_A_CARD[a.tool as CardTool]!.readBack) return { done: [], left: [], lost: all };
-    const on = ON_A_CARD[a.tool as CardTool]!, world = await this.d.world(), args = on.now?.(a.args, world) ?? a.args;
-    const said = await this.d.dry(a.tool as CardTool, args).then(d => on.say(d.reply, args, world), (error: unknown) => ({ error }));
-    if (typeof said === "object" && "error" in said) return { done: [], left: [], lost: all };
-    // What the same dry run would no longer do is done.
-    const still = typeof said === "string" ? [] : said.items.map(i => i.key);
-    return { done: all.filter(k => !still.includes(k)), left: all.filter(k => still.includes(k)).map(key => ({ key, why: CUT_OFF })), lost: [] };
+  /** One that began and gave no answer: what can be read says whether it is done. `why`: what is said of one that isn't. */
+  private async lookUp(a: CardAct, why: string, cause: string): Promise<End> {
+    const all = a.items.map(i => i.key), on = ON_A_CARD[a.tool as CardTool]!, lost: End = { done: [], left: [], lost: all, cause };
+    if (!on.readBack) return lost;
+    try {
+      const world = await this.within(this.d.world()), args = on.now?.(a.args, world) ?? a.args, { reply } = await this.within(this.d.dry(a.tool as CardTool, args, {}));
+      const said = on.shows ? null : on.say(reply, args, world);
+      const shows = on.shows?.(reply, args, world) ?? ((key: string) => typeof said === "string" ? said === NOTHING ? null : said : said!.items.some(i => i.key === key) ? undefined : null);
+      const end: End = { done: [], left: [], lost: [] };
+      for (const key of all) { const now = shows(key); if (now === null) end.done.push(key); else end.left.push({ key, why: now === undefined ? why : sentence(now) }); }
+      return end;
+    } catch { return lost; }
   }
 
   private async wait(id: string, reason: string) {
@@ -190,16 +210,16 @@ const strip = ({ planId: _p, confirm: _c, dry_run: _d, ...args }: Args): Args =>
 /** Why each part of it didn't happen, one sentence a reason. */
 function whys(a: CardAct, end: End): string[] {
   const reasons = [...new Set(end.left.map(l => l.why))];
-  return [...reasons.map(why => `Not done: ${named(a.items, end.left.filter(l => l.why === why).map(l => l.key))}. ${why}`), ...(end.lost.length ? [`Nobody knows whether this was done: ${named(a.items, end.lost)}. Look before anything else.`] : [])];
+  return [...reasons.map(why => `Not done: ${named(a.items, end.left.filter(l => l.why === why).map(l => l.key))}. ${why}`), ...(end.lost.length ? [`Nobody knows whether this was done: ${named(a.items, end.lost)}. ${end.cause ?? RESTARTED} Look before anything else.`] : [])];
 }
 /** The card for what didn't happen, or for what nobody can tell of: the same again, only if they want it. */
 function retryCard(w: Workspace, of: Question, over: readonly { a: CardAct; end: End }[], fresh: readonly FrozenAct[], whole: boolean, lost: boolean, at: string): Question {
   const option = whole ? actOption(fresh) : "", again = typeof option === "string" ? null : option;
   const done = over.flatMap(o => o.end.done.length ? [`Done: ${named(o.a.items, o.end.done)}.`] : []), what = over.filter(o => o.end.left.length || o.end.lost.length).flatMap(o => o.a.items.filter(i => !o.end.done.includes(i.key)));
   const title = lost ? `Nobody knows whether this was done: ${what[0]!.name}` : `${what.length === 1 ? what[0]!.name[0]!.toUpperCase() + what[0]!.name.slice(1) : `${what.length} things`} didn't happen`;
-  const CUT = "Follow-up restarted in the middle of it. Look there first.";
+  const LOOK = "Look there first.", cause = over.find(o => o.end.lost.length)?.end.cause ?? RESTARTED;
   // One thing alone: the title names it, so the text only says why.
-  const why = what.length === 1 && !done.length ? [lost ? CUT : over.flatMap(o => o.end.left)[0]!.why] : over.flatMap(o => whys(o.a, o.end)).map(t => t.replace("Look before anything else.", CUT));
+  const why = what.length === 1 && !done.length ? [lost ? `${cause} ${LOOK}` : over.flatMap(o => o.end.left)[0]!.why] : over.flatMap(o => whys(o.a, o.end)).map(t => t.replace("Look before anything else.", LOOK));
   const plan = { label: "Plan it again", consequence: "The Assistant makes a new plan and shows it to you." };
   return {
     id: nextQuestionId(w.questions), title: questionTitle(clipText(title, QUESTION_ASK_TITLE_MAX)),

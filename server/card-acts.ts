@@ -8,7 +8,11 @@ import { lazySchema } from "../shared/lazy-schema";
 import type { State, Workspace } from "../shared/model";
 import type { BatchKind } from "../shared/pr-inbox";
 import type { Question } from "../shared/questions";
+import { isDismissed, isOther } from "../shared/questions";
+import type { SetPrWorkflowInput } from "../shared/workflows";
 import type { AgentTool } from "./agent-actions";
+import { speaksOfActing } from "./their-word";
+import { workflowWords, type Workflows } from "./workflow-words";
 
 /**
  * a-press-runs-any-plan (docs/ai-roles.md#one-press-does-it): what a press on the Assistant's card can do besides
@@ -44,7 +48,7 @@ export type FrozenAct = Omit<CardAct, "letter" | "state" | "outcome">;
 export const actsOf = (q: Pick<Question, "acts">): CardAct[] => (q.acts ?? []).flatMap(a => { const r = cardActSchema.safeParse(a); return r.success ? [r.data] : []; });
 
 /** What the words are made from besides the dry run's reply. */
-export type CardWorld = { state: State; rows: readonly InboxRow[]; now: number; timeZone: string | null };
+export type CardWorld = { state: State; rows: readonly InboxRow[]; now: number; timeZone: string | null; /** null: they can't be read now. */ workflows: Workflows | null };
 /** `items` leaves out what is that way already. A string: why it can't be on a card. */
 export type Said = { label: string; detail?: string; sends?: { to: string; text: string }; items: ActItem[] };
 type Reply = Record<string, any>;
@@ -54,6 +58,15 @@ type Ended = (key: string) => string | null | undefined;
 export type OnCard = {
   /** What was done can be read again, so after a restart it is looked at before anything is asked. */
   readBack: boolean;
+  /**
+   * What a look afterwards shows of an item: null when it is done, a sentence when it can't be done any more, undefined
+   * when it could still be done. Without it: `NOTHING` or an item that `say` leaves out is done, any other refusal isn't.
+   */
+  shows?(reply: Reply, args: Args, world: CardWorld): (key: string) => string | null | undefined;
+  /** What goes along with the call that no agent gives: the worker's own check that it is still what the card showed. */
+  carries?(args: Args, world: CardWorld): Args;
+  /** Said instead of "It would do something else now" when what it is about changed. */
+  changed?: string;
   say(reply: Reply, args: Args, world: CardWorld): Said | string;
   /** The same call for some of its items. */
   only?(args: Args, keys: readonly string[]): Args;
@@ -79,6 +92,7 @@ const prEnds = (result: Reply): Ended => key => {
   const r = (result.results ?? []).find((r: Reply) => String(r.pr ?? r.key).toLowerCase() === key.toLowerCase());
   return !r ? UNKNOWN : r.state === "failed" ? String(r.result || FAILED) : r.state === "uncertain" || r.state === "running" ? UNKNOWN : null;
 };
+const prOf = (world: CardWorld, key: string) => world.state.workspaces.flatMap(w => w.prs).find(p => p.key.toLowerCase() === key.toLowerCase());
 const headOf = (world: CardWorld, key: string) => { for (const w of world.state.workspaces) { const p = w.prs.find(p => p.key.toLowerCase() === key.toLowerCase()); if (p) return p.snapshot?.head ?? null; } return null; };
 /** "dana and lee on acme/app#12 and acme/app#13." */
 function askReviewers(rows: readonly { key: string; reviewers: readonly string[] }[]): Said {
@@ -96,7 +110,8 @@ const rerun = (rows: readonly { key: string; head: string | null; failed?: reado
   items: rows.map(r => ({ key: r.key, name: `rerunning the failed checks on ${r.key}`, exact: json([r.head, [...r.failed ?? []].sort()]) })),
 });
 const onPrs = { only: (args: Args, keys: readonly string[]) => ({ ...args, ...(args.keys ? { keys } : { prs: keys }) }), ended: prEnds };
-const NOTHING = "There is nothing left to do in this plan. Run its dry run again.";
+/** All of it is that way already, seen in what was read. Any other refusal says its own reason. */
+export const NOTHING = "There is nothing left to do in this plan. Run its dry run again.";
 /** The page's actions a card can hold: they ask people or agents for work, and merge, post or close nothing. */
 export const BATCH_ON_A_CARD: Partial<Record<BatchKind, (runs: readonly { key: string; head: string; reviewers?: string[] }[]) => Said>> = {
   add_reviewers: runs => askReviewers(runs.map(r => ({ key: r.key, reviewers: r.reviewers ?? [] }))),
@@ -125,12 +140,14 @@ const inboxAct = (label: (names: string, args: Args, world: CardWorld) => string
     return { label: label(oneOr(rows.map(({ r }) => rowName(r)), "items"), args, world), detail: rows.map(({ r }) => [rows.length > 1 ? rowName(r) : "", r.headline].filter(Boolean).join(": ")).filter(Boolean).map(t => `${t}.`).join(" "),
       items: rows.map(({ r, row }) => ({ key: r.agentId, name: `${doing} ${rowName(r)}`, exact: json(exact(row, args, world)) })) };
   },
+  shows: (reply, args, world) => key => { const row = world.rows.find(x => x.agentId === key); return !row ? "It isn't in the list any more." : already(row, args, world) ? null : (reply.rows as Row[]).find(r => r.agentId === key)?.blockers[0]; },
   only: (args, keys) => ({ ...args, agentIds: keys }),
   ended: result => key => { const r = (result.results ?? []).find((r: Reply) => r.agentId === key); return !r ? UNKNOWN : r.ok ? null : "It changed right then."; },
 });
 const read = inboxAct(names => `Mark ${names} as read`, "marking as read:", row => row.seq, row => !row.needs);
 const single = (key: string, label: string, exact: unknown, detail = ""): Said => ({ label, ...(detail ? { detail } : {}), items: [{ key, name: label[0]!.toLowerCase() + label.slice(1), exact: json(exact) }] });
 const taskOf = (world: CardWorld, args: Args) => { const w = workspaceOf(world, args.workspaceId), o = w?.obligations.find(o => o.id === args.obligationId); return w && o ? { w, o } : null; };
+const questionOf = (world: CardWorld, args: Args) => workspaceOf(world, args.workspaceId)?.questions.find(q => q.id === args.questionId);
 /** An ask's own words, as the list shows them. */
 const needOf = (world: CardWorld, args: Args) => { const w = workspaceOf(world, args.workspaceId), i = w && needsYou(w, world.now).find(i => i.key === args.key); return w && i ? { w, i } : null; };
 
@@ -175,9 +192,9 @@ export function refusedField(tool: AgentTool, given: Record<string, unknown>): s
   const fields = SETTING_FIELDS[tool], bad = Object.keys(given).find(k => given[k] !== undefined && !fields?.card.includes(k));
   return bad ? `${tool}'s ${bad} can't be changed from a card: the developer sets it in Follow-up's Settings.` : null;
 }
-const change = (tool: AgentTool, say: (change: Record<string, any>, before: Record<string, any>) => Said | string): OnCard => ({
+const change = (tool: AgentTool, say: (change: Record<string, any>, before: Record<string, any>, world: CardWorld) => Said | string): OnCard => ({
   readBack: true,
-  say: reply => refusedField(tool, reply.change ?? {}) ?? say(reply.change ?? {}, reply.before ?? {}),
+  say: (reply, _args, world) => refusedField(tool, reply.change ?? {}) ?? say(reply.change ?? {}, reply.before ?? {}, world),
 });
 
 // ---------- the lists ----------
@@ -187,16 +204,30 @@ const message = (key: string, to: string, text: string, label = `Send this to ${
 export const ON_A_CARD: Partial<Record<CardTool, OnCard>> = {
   // Hand work to an agent, forward an answer.
   send_to_agent: { readBack: false, say: reply => message(String(reply.agentId), `${reply.to}${reply.host ? ` on ${reply.host}` : ""}`, String(reply.text)) },
-  answer_question: { readBack: false, say(reply, args, world) {
-    const w = workspaceOf(world, args.workspaceId), q = w?.questions.find(q => q.id === args.questionId);
+  // The question's own words stand beside the answer, so the press says yes to what it asks and not to its title. One that
+  // may ask to merge, post, close or archive is answered on its own card.
+  answer_question: { readBack: true, changed: "The question changed since the card showed it. Look again.",
+    carries(args, world) { const q = questionOf(world, args); return q ? { asked: q.question, askedText: q.text ?? "" } : {}; },
+    say(_reply, args, world) {
+    const w = workspaceOf(world, args.workspaceId), q = questionOf(world, args);
     if (!w || !q) return "This card can only answer an open question of a followed workspace.";
-    if (q.answer || q.closed) return NOTHING;
+    if (q.answer) return q.answer.by === "agent" && (!world.state.assistant || q.answer.agentId === world.state.assistant.mainAgentId) && (q.answer.choice.toLowerCase() === String(args.choice).trim().toLowerCase() || (isOther(q.answer.choice) && isOther(String(args.choice)))) && (q.answer.words ?? "") === (args.words?.trim() ?? "") ? NOTHING : "It was answered meanwhile.";
+    if (q.closed) return "It is closed.";
     if (args.images?.length) return "A card can't show the pictures that would go along. Send it without a card.";
     const option = q.options.find(o => o.letter === String(args.choice).trim().toUpperCase()), said = [option ? `${option.letter}. ${option.label}` : null, args.words?.trim()].filter(Boolean).join("\n");
-    return message(`${w.id}:${q.id}`, `${w.title}, as the answer to "${clipText(q.title, 80)}"`, said || String(args.choice), `Answer ${w.title}'s question "${clipText(q.title, 80)}"`);
+    const own = `The developer answers it where it stands, on its own card of ${name(w.title, 60)}.`;
+    if ([q.title, q.question, q.text, q.background, said, args.choice, ...q.options.flatMap(o => [o.label, o.consequence])].some(t => t && speaksOfActing(String(t)))) return `That question asks to merge, post, close or archive, or may. ${own}`;
+    const detail = `It asks: "${q.question.trim()}"${q.text ? ` With the text: "${q.text.trim()}"` : ""}`;
+    if (detail.length > CONSEQUENCE_MAX) return `That question is longer than a card can show. ${own}`;
+    const m = message(`${w.id}:${q.id}`, `${w.title}, as the answer to "${clipText(q.title, 80)}"`, said || String(args.choice), `Answer ${w.title}'s question "${clipText(q.title, 80)}"`);
+    return { ...m, detail, items: m.items.map(i => ({ ...i, exact: json([args.choice, args.words ?? null, q.title, q.question, q.text ?? null, q.options.map(o => [o.letter, o.label, o.consequence ?? null]), q.background ?? null, q.taskRevision ?? null]) })) };
   } },
   // PR help.
-  add_reviewers: { readBack: true, ...onPrs, say: reply => { const rows = reply.rows.filter((r: Reply) => !r.blockers.length); return rows.length ? askReviewers(rows.map((r: Reply) => ({ key: r.pr, reviewers: r.reviewers }))) : NOTHING; } },
+  add_reviewers: { readBack: true, ...onPrs,
+    shows: (reply, _args, world) => key => {
+      const row = reply.rows.find((r: Reply) => r.pr.toLowerCase() === key.toLowerCase()), who = prOf(world, key)?.snapshot?.reviewers, has = new Set([...who?.requested ?? [], ...who?.reviewed ?? []].map(l => l.toLowerCase()));
+      return row?.reviewers.length && row.reviewers.every((l: string) => has.has(l.toLowerCase())) ? null : row?.blockers[0];
+    }, say: reply => { const rows = reply.rows.filter((r: Reply) => !r.blockers.length); return rows.length ? askReviewers(rows.map((r: Reply) => ({ key: r.pr, reviewers: r.reviewers }))) : NOTHING; } },
   rerun_checks: { readBack: false, ...onPrs, say: (reply, _args, world) => { const rows = reply.rows.filter((r: Reply) => !r.blockers.length); return rows.length ? rerun(rows.map((r: Reply) => ({ key: r.pr, head: headOf(world, r.pr), failed: r.failed }))) : NOTHING; } },
   send_repairs: { readBack: false, say(reply) {
     const tasks = reply.tasks as { key: string; title: string; head: string | null }[];
@@ -212,9 +243,14 @@ export const ON_A_CARD: Partial<Record<CardTool, OnCard>> = {
   read, sign_off: read,
   snooze: inboxAct((names, args, world) => `Put ${names} off ${untilWords(args.until, resolveUntil(args.until, new Date(world.now), world.timeZone) ?? args.until, world)}`, "putting off",
     (row, args, world) => [row.seq, untilExact(args.until, resolveUntil(args.until, new Date(world.now), world.timeZone) ?? args.until)], row => !!row.snooze),
-  snooze_workspace: { readBack: true, say(reply, args, world) {
+  snooze_workspace: { readBack: true, shows: (reply, args, world) => key => {
+    const w = workspaceOf(world, key), until = w?.snooze?.until, hours = /^(\d+)\s*h$/.exec(String(args.until ?? "").trim());
+    if (!w) return "That workspace isn't followed any more.";
+    // An hour from the press ends within the hour that starts now.
+    return (args.bring_back ? !until : hours ? !!until && Date.parse(until) - world.now <= Number(hours[1]) * 3_600_000 : !!until && until === reply.snooze?.until) ? null : undefined;
+  }, say(reply, args, world) {
     const w = workspaceOf(world, reply.workspaceId);
-    if (!w) return NOTHING;
+    if (!w) return "That workspace isn't followed any more.";
     if (args.bring_back) return w.snooze ? single(w.id, `Bring ${name(w.title)} back now`, "back") : NOTHING;
     if (w.snooze && w.snooze.until === reply.snooze?.until) return NOTHING;
     const needs = needsYou(w, world.now);
@@ -223,21 +259,25 @@ export const ON_A_CARD: Partial<Record<CardTool, OnCard>> = {
   set_finish_flags: inboxAct((names, args) => `Turn finish flags ${args.value === false ? "off" : "on"} for ${names}`, "changing the finish flags of", (_row, args) => args.value ?? true, (row, args) => row.enable_finish_flags === (args.value ?? true)),
   dismiss_question: { readBack: true, say(_reply, args, world) {
     const w = workspaceOf(world, args.workspaceId), q = w?.questions.find(q => q.id === args.questionId);
-    return !w || !q || args.undo ? "This card can only dismiss an open question of a followed workspace." : q.answer || q.closed ? NOTHING : single(`${w.id}:${q.id}`, `Dismiss ${name(w.title, 60)}'s question ${name(q.title)}`, q.question, "Its agent isn't told.");
+    return !w || !q || args.undo ? "This card can only dismiss an open question of a followed workspace." : isDismissed(q) ? NOTHING : q.answer ? "It was answered meanwhile." : q.closed ? "It is closed." : single(`${w.id}:${q.id}`, `Dismiss ${name(w.title, 60)}'s question ${name(q.title)}`, q.question, "Its agent isn't told.");
   } },
   dismiss_item: { readBack: true, say(_reply, args, world) {
     const at = needOf(world, args);
+    if (!at && !args.undo && args.key && workspaceOf(world, args.workspaceId)) return workspaceOf(world, args.workspaceId)!.dismissed?.some(d => d.key === args.key) ? NOTHING : "It isn't in Needs you any more.";
     return at && !args.undo ? single(`${at.w.id}:${args.key}`, `Dismiss ${name(at.i.title)} of ${name(at.w.title, 60)}`, needKey(at.i), "Its agent isn't told.") : "This card can only dismiss a workspace's own item in Needs you.";
   } },
-  keep_or_drop_task: { readBack: true, now: args => { const { expectedRevision: _at, ...rest } = args; return rest; }, say(_reply, args, world) {
+  keep_or_drop_task: { readBack: true, shows: (_reply, args, world) => () => {
+    const o = taskOf(world, args)?.o;
+    return !o ? "That task isn't there any more." : o.status === "done" ? "It is done." : o.status === "waived" ? args.answer === "drop" ? null : "It is closed." : args.answer === "keep" && o.kept && world.now - Date.parse(o.kept.at) < 86_400_000 ? null : undefined;
+  }, now: args => { const { expectedRevision: _at, ...rest } = args; return rest; }, say(_reply, args, world) {
     const at = taskOf(world, args);
     if (!at || args.ask || args.answer === "undo") return "This card can only keep or drop a workspace's task.";
-    if (["done", "waived"].includes(at.o.status)) return NOTHING;
+    if (["done", "waived"].includes(at.o.status)) return "It is closed already.";
     return single(`${at.w.id}:${at.o.id}`, `${args.answer === "keep" ? "Keep" : "Drop"} the task ${name(at.o.title)} of ${name(at.w.title, 60)}`, [args.answer, at.o.title, at.o.ask ?? null, args.note ?? null], args.note ? `With the note: ${args.note}` : "");
   } },
   waive_task: { readBack: true, now: (args, world) => ({ ...args, expectedRevision: taskOf(world, args)?.o.revision ?? args.expectedRevision }), say(_reply, args, world) {
     const at = taskOf(world, args);
-    return !at ? "That task isn't there any more." : ["done", "waived"].includes(at.o.status) ? NOTHING : single(`${at.w.id}:${at.o.id}`, `Close the task ${name(at.o.title)} of ${name(at.w.title, 60)} as not needed`, [at.o.title, at.o.ask ?? null, args.reason], `Because: ${args.reason}`);
+    return !at ? "That task isn't there any more." : at.o.status === "waived" ? NOTHING : at.o.status === "done" ? "It is done." : single(`${at.w.id}:${at.o.id}`, `Close the task ${name(at.o.title)} of ${name(at.w.title, 60)} as not needed`, [at.o.title, at.o.ask ?? null, args.reason], `Because: ${args.reason}`);
   } },
   mark_important: { readBack: true, say: reply => reply.important.from === reply.important.to ? NOTHING : single(String(reply.workspaceId), `Mark ${name(reply.title)} as ${reply.important.to ? "important" : "not important"}`, reply.important.to) },
   pin_workspace: { readBack: true, say: reply => reply.pinned.from === reply.pinned.to ? NOTHING : single(String(reply.workspaceId), `${reply.pinned.to ? "Pin" : "Unpin"} ${name(reply.workspace)}`, reply.pinned.to) },
@@ -256,10 +296,10 @@ export const ON_A_CARD: Partial<Record<CardTool, OnCard>> = {
     if (was && json(logins(was)) === json(logins(to.reviewers))) return NOTHING;
     return single(`reviewers:${to.repo ?? "default"}`, `Set the reviewers${where} to ${logins(to.reviewers).length ? andList(logins(to.reviewers)) : "nobody"}`, logins(to.reviewers), was ? `Now ${andList(logins(was)) || "nobody"}.` : "");
   }),
-  set_pr_workflow: change("set_pr_workflow", (to, before) => {
-    const { repo, ...rest } = to, row = repo ? ((before.repos ?? []) as Reply[]).find(r => String(r.repo).toLowerCase() === String(repo).toLowerCase()) : before;
-    const c = leaves(rest, row, false);
-    return c.length ? settings(c, repo ? ` for ${repo}` : "") : NOTHING;
+  set_pr_workflow: change("set_pr_workflow", (to, _before, world) => {
+    if (!world.workflows) return "How pull requests ship couldn't be read just now.";
+    const said = workflowWords(to as SetPrWorkflowInput, world.workflows);
+    return typeof said === "string" ? said : !said ? NOTHING : { label: said.label, detail: said.detail, items: [{ key: "workflow", name: "changing how pull requests ship", exact: json(said.exact) }] };
   }),
   set_feature: change("set_feature", (to, before) => {
     const f = ((before.features ?? []) as Reply[]).find(f => f.id === to.id);
@@ -298,15 +338,18 @@ export const isActing = (q: Pick<Question, "acts">) => actsOf(q).some(a => a.sta
 export const actIds = (q: Pick<Question, "acts">, letter: string): string[] => on(q, letter).map(a => `do:${a.id.slice(0, 8)}`);
 /** The message an option sends, for the surfaces that show it whole. */
 export const sendsOf = (q: Pick<Question, "acts">, letter: string) => on(q, letter).find(a => a.sends)?.sends ?? null;
+/** A message with what it answers over it. */
+const said = (a: CardAct) => [a.detail, a.sends?.text].filter(Boolean).join("\n");
 /** What a chat line says under such an option. A message it can't hold isn't sent from there (`wholeInChat`). */
 export function actUnder(q: Pick<Question, "acts">, letter: string): string | null {
   const acts = on(q, letter), sends = sendsOf(q, letter);
   if (!acts.length) return null;
   if (!sends) return acts.map(a => a.detail).filter(Boolean).join(" ") || null;
-  return sends.text.length <= CHAT_MESSAGE_MAX ? sends.text : `${clipText(sends.text, CHAT_MESSAGE_MAX)}\nThe message is longer than fits here, so this button doesn't send it. Open its card in Paseo.`;
+  const all = said(acts[0]!);
+  return all.length <= CHAT_MESSAGE_MAX ? all : `${clipText(all, CHAT_MESSAGE_MAX)}\nThe message is longer than fits here, so this button doesn't send it. Open its card in Paseo.`;
 }
 /** Whether a chat line's message shows everything a press on that option does. */
-export const wholeInChat = (q: Pick<Question, "acts">, letter: string) => (sendsOf(q, letter)?.text.length ?? 0) <= CHAT_MESSAGE_MAX;
+export const wholeInChat = (q: Pick<Question, "acts">, letter: string) => { const a = on(q, letter).find(a => a.sends); return !a || said(a).length <= CHAT_MESSAGE_MAX; };
 /** The press came from a place that doesn't show the whole message, so nothing was recorded and nothing went. */
 export class NotWhole extends Error { constructor(id: string) { super(`Nothing was sent: the message on ${id} is longer than fits there. Open its card in Paseo to read it and press.`); } }
 
