@@ -6,10 +6,14 @@ import { RPC_TOOLS } from "../server/agent-parity";
 import { actsOf, ON_A_CARD, type CardAct, type CardTool, type CardWorld } from "../server/card-acts";
 import type { CardActsDeps } from "../server/card-runner";
 import { Overseer } from "../server/overseer";
+import { PrWorkflowStore } from "../server/pr-workflow";
+import { saveWorkflow } from "../server/workflow-words";
+import { setPrWorkflowRpc } from "../shared/contracts";
 import { needsYou } from "../shared/attention";
 import type { State } from "../shared/model";
 import { pr, snapshot, workspace } from "./fixtures";
 import { heldFixture, NOW } from "./support/held-plans";
+import { tempDir, testStore } from "./support/store-temp-dir";
 
 // a-press-runs-any-plan: whatever a card holds, making it, checking it again and looking at it after a restart do nothing,
 // and the press does it once. Through the worker's real tools: everything they call is watched, and what isn't known
@@ -143,4 +147,27 @@ test("a card's reviewers are the ones it showed, whoever is the default when it 
 test("a rerun is compared by the commit it reruns, not by the one the list showed", async () => {
   const real = wired([]), { reply } = await real.dry("rerun_checks", { prs: [KEY] }, {}), said = ON_A_CARD.rerun_checks!.say(reply, {}, { state: { workspaces: [] } } as unknown as CardWorld);
   assert.equal(typeof said === "string" ? said : said.items[0]!.exact, JSON.stringify(["first-head", ["lint"]]));
+});
+
+test("a workflow edited after the press was checked isn't saved over: the real tool, its contract and the store it saves to", async t => {
+  const dir = await tempDir(t, "card-workflow-save-"), store = testStore(PrWorkflowStore, dir, { gtInstalled: async () => false, signedIn: async () => false, initialised: async () => false }), logins = ["dana"]; let between: (() => Promise<unknown>) | null = null;
+  const save = (input: unknown) => store.mutate(c => saveWorkflow(c, setPrWorkflowRpc.input.parse(input), logins));
+  const rpc = { validate: async (_m: string, input: unknown) => setPrWorkflowRpc.input.parse(input), call: async (method: string, input: unknown) => { if (method !== setPrWorkflowRpc.name) return {}; await between?.(); between = null; return save(input); } };
+  const actions = new AgentActions({ store: { snapshot: async () => theState() }, inbox: { noteAction: async () => undefined }, engine: {}, prActions: {}, rpc } as unknown as AgentActionDeps);
+  const f = await heldFixture(t), d = (f.parts.acts as unknown as { d: object }).d;
+  const dry: CardActsDeps["dry"] = (tool, args, carries) => actions.dry("assistant", tool as AgentTool, args, carries);
+  const world = async () => ({ state: theState(), rows: [], now: NOW, timeZone: "Europe/Lisbon", workflows: { config: await store.read(), logins } }) as unknown as CardWorld;
+  for (const [k, value] of Object.entries({ dry, world })) Object.defineProperty(d, k, { value, configurable: true });
+  const press = async () => {
+    const planId = randomUUID(); f.tools.plans.set(planId, { tool: "set_pr_workflow", args: { repo: "example/app", workflow: "Agent merges" } });
+    await f.press(await f.card("Shall I?", [{ label: "Yes", approves: [planId] }, { label: "Leave it" }])); await f.settle();
+  };
+  between = () => save({ edit: { workflow: "Agent merges", mergeMethod: "rebase" } });
+  await press();
+  assert.equal((await store.read()).repos["example/app"], undefined, "nothing was saved");
+  assert.match(f.told().at(-1)!, /Not done: .*changed since the card showed it, so nothing was changed/);
+  assert.match(f.asked.at(-1)!.options[0]!.consequence!, /merge method rebase/, "the new card says what it is now");
+  await press();
+  assert.equal((await store.read()).repos["example/app"]!.workflow, "agent-merges");
+  await assert.rejects(actions.run("a-2", "set_pr_workflow", { repo: "example/app", workflow: null, shown: "x" }), /shown/, "no agent gives it itself");
 });
