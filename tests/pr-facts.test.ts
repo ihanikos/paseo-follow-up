@@ -171,7 +171,7 @@ test("the folded lines: Checks · Reviewers · Linked · Assignees, each left ou
   const d = { linked: [{ kind: "linear" as const, key: "ACME-77", title: "Retry webhooks", url: null, status: null, tone: null }, { kind: "issue" as const, key: "example/app#88", title: null, url: null, status: null, tone: null }] };
   assert.deepEqual(foldedFacts(p, d), [
     { id: "checks", label: "Checks", text: "3 passed" },
-    { id: "reviewers", label: "Reviewers", text: "Rin approved · @example/web" },
+    { id: "reviewers", label: "Reviewers", text: "Rin approved · @example/web requested" },
     { id: "linked", label: "Linked", text: "ACME-77 Retry webhooks · +1" },
   ]);
   assert.equal(foldedFacts(p, { linked: [d.linked[1]!] }).at(-1)!.text, "#88", "a GitHub issue reads as its #N");
@@ -182,7 +182,7 @@ test("the folded lines: Checks · Reviewers · Linked · Assignees, each left ou
   assert.deepEqual(foldedFacts(bare, undefined).map(f => [f.id, f.text]), [["reviewers", "Nobody asked yet"]]);
   // The developer is "You", never their own name (docs/prs.md), asked or after their review; a team is never "You".
   const asked = pr({ number: 13, reviewers: [{ login: "kai-dev", name: "Kai Doe", state: "waiting" }, { login: "rin-q", name: "Rin Quill", state: "approved" }] });
-  assert.equal(foldedFacts(asked, undefined, ["kai-dev"]).find(f => f.id === "reviewers")!.text, "You · Rin approved", "the decision's own reviewers by name alone: Status says Needs your review");
+  assert.equal(foldedFacts(asked, undefined, ["kai-dev"]).find(f => f.id === "reviewers")!.text, "You · Rin approved", "their own awaited review is You alone");
   assert.equal(reviewerName({ login: "kai-dev", name: "Kai Doe" }, ["Kai-Dev"]), "You");
   assert.equal(reviewerName({ login: "kai-dev", name: "Kai Doe", team: true }, ["kai-dev"]), "Kai Doe");
 });
