@@ -11,7 +11,7 @@
    setting's words name what changes, from what and to what. Another agent's question
    shows its own words and the whole answer, isn't answered when it changed, and isn't on a card at all when it may ask to
    merge, post, close or archive. A setting that lets agents merge or post by themselves says so in plain words, and a
-   workflow is shown and compared by what it holds, once more in the save itself, which changes nothing when it was edited
+   workflow is shown and compared by what it holds and held before, once more in the save itself, which changes nothing when it was edited
    in between. Reviewers are the ones the card named, and a rerun is of the commit it was checked for. A press from a place that couldn't show
    the whole message, or hid a part of it, does nothing and says to open the card. A message goes out as the Assistant's, sent on the
    developer's press, never as their words. What merges, posts, closes, archives, starts work or says whom a chat line

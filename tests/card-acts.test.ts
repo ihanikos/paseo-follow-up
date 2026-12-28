@@ -8,7 +8,7 @@ import { isOpen, type Question } from "../shared/questions";
 import { ASSISTANT_KEY } from "../shared/model";
 import { newCards, recordAnswer, undoDismiss, dismissQuestion } from "../server/questions";
 import { startLines, startsOf, startUnder, withoutPlans } from "../server/held-plans";
-import { actsOf, wholeInChat, type CardTool } from "../server/card-acts";
+import { actsOf, ON_A_CARD, wholeInChat, type CardTool } from "../server/card-acts";
 import { chipActs, rowChips } from "../shared/row-chips";
 import { ChannelDecisions, type DecisionText } from "../server/telegram-decisions";
 import { botText } from "../server/telegram-text";
@@ -483,23 +483,30 @@ test("Home's quick buttons open the card for a message, and for anything with mo
 });
 
 test("a message whose press was given up on is never queued, whatever it was waiting for", async () => {
-  const send = async (givenUp: boolean) => {
+  const withdrawn: string[] = [];
+  const send = async (givenUp: boolean, question?: true) => {
     let go: (() => void) | undefined, over = false; const queued: string[] = [], agent = { id: "a-9", title: "Login page", status: "idle", workspaceId: "w1" };
-    const overseer = Object.assign(Object.create(Overseer.prototype) as object, { known: async () => ({ agentId: "assistant" }), d: { inbox: { list: async () => ({ rows: [] }), noteDelivery: () => new Promise<void>(r => { go = r; }) }, enqueue: (_: string, text: string) => queued.push(text), workspaces: async () => [] } }) as unknown as Overseer;
-    const sent = overseer.sendPressed({ agents: { ref: () => ({ refresh: async () => ({ agent }) }) } } as never, { agentId: "a-9", text: "Fix the login page." }, () => { if (over) throw new Error("given up"); }).then(() => "sent", (e: Error) => e.message);
+    const overseer = Object.assign(Object.create(Overseer.prototype) as object, { known: async () => ({ agentId: "assistant" }), d: { relay: async () => ({ id: "q-1" }), withdraw: async (id: string) => { withdrawn.push(id); }, inbox: { list: async () => ({ rows: [] }), noteDelivery: () => new Promise<void>(r => { go = r; }) }, enqueue: (_: string, text: string) => queued.push(text), workspaces: async () => [] } }) as unknown as Overseer;
+    const sent = overseer.sendPressed({ agents: { ref: () => ({ refresh: async () => ({ agent }) }) } } as never, { agentId: "a-9", text: "Fix the login page.", ...(question ? { question } : {}) }, () => { if (over) throw new Error("given up"); }).then(() => "sent", (e: Error) => e.message);
     await until(() => !!go, "the delivery being noted"); over = givenUp; go!();
     return [await sent, queued.length];
   };
   assert.deepEqual(await send(true), ["given up", 0]);
   assert.deepEqual(await send(false), ["sent", 1]);
+  // A question it asked is taken back with it: nobody was asked, so nothing waits for the answer.
+  assert.deepEqual([await send(true, true), withdrawn], [["given up", 0], ["q-1"]]);
+  assert.deepEqual([await send(false, true), withdrawn.length], [["sent", 1], 1]);
 });
 
-test("a message sent in chat to an agent on another host closes its card too", async () => {
-  const told: unknown[] = [];
-  const overseer = Object.assign(Object.create(Overseer.prototype) as object, { onSent: (...a: unknown[]) => { told.push(a); }, d: { fleet: { hostOfAgent: () => ({ label: "laptop", rows: [] }), queue: async () => undefined } } }) as unknown as { send(p: unknown, s: unknown, a: unknown, pressed?: unknown): Promise<unknown> };
-  const paseo = { agents: { ref: () => ({ refresh: async () => null }) } }, message = { agentId: "a-9", text: "Fix the login page." };
-  await overseer.send(paseo, { agentId: "assistant" }, message, { origin: null, began: () => undefined });
-  assert.deepEqual(told, [], "a press closes its own card");
-  await overseer.send(paseo, { agentId: "assistant" }, message);
-  assert.deepEqual(told, [["a-9", "Fix the login page."]]);
+test("a message for an agent on another host is only queued: its card stays, and a question says the answer doesn't come back", async () => {
+  const told: unknown[] = [], paseo = { agents: { ref: () => ({ refresh: async () => null }) } }, message = { agentId: "a-9", text: "Is the login page fixed?" };
+  const overseer = Object.assign(Object.create(Overseer.prototype) as object, { onSent: (...a: unknown[]) => { told.push(a); }, d: { fleet: { hostOfAgent: () => ({ label: "laptop", rows: [] }), queue: async () => undefined } } }) as unknown as { send(p: unknown, s: unknown, a: unknown, pressed?: unknown): Promise<{ answersBack?: false; next: string }> };
+  const press = { origin: null, began: () => undefined }, send = (more: object, pressed?: object) => overseer.send(paseo, { agentId: "assistant" }, { ...message, ...more }, pressed);
+  // It can still expire or be refused there, and then the card is what is left of it.
+  assert.equal((await send({})).answersBack, undefined); assert.equal((await send({}, press)).answersBack, undefined);
+  assert.deepEqual(told, []);
+  for (const asked of [await send({ question: true }), await send({ question: true }, press), await send({}, { ...press, origin: { channel: "slack" } })]) {
+    assert.equal(asked.answersBack, false); assert.match(asked.next, /its answer stays in its chat/);
+    assert.match(ON_A_CARD.send_to_agent!.tells!(asked)!, /its answer stays in its chat/);
+  }
 });

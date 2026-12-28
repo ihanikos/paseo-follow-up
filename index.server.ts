@@ -3231,6 +3231,7 @@ export default function contribute(host: PluginServerContext) {
       if (origin?.chat !== undefined) await (await telegramRelay()).bind(id, origin.chat === null ? null : Number(origin.chat)).catch(error => telegramLog(`telegram: who asked couldn't be saved: ${String((error as Error)?.message ?? error).slice(0, 200)}`));
       return { id };
     },
+    withdraw: id => contextRequests.withdraw(id, "follow-up"),
     asker: async (channel, prompt) => await (await lineOwed()).askedBy(channel, prompt) ?? ((await telegram.chats()).length > 1 ? null : undefined),
     sources: senderSources, priorities: priorityStore, workspaces: paseoWorkspaces, enabled: overseerOn, linearTeams: async () => knownTeams(await linkedStore.read()), catalog: () => providerCatalog.read(), paseoHome, tight: async () => !governor.allowsBackground(),
     windowMs: async () => activeWindowMs(await store.snapshot()), agent: () => agentSettings.role("overseer"),

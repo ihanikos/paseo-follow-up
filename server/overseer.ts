@@ -22,7 +22,7 @@ import { rowFlagHeadline, tailSteps, HOME_GROUPS, type PaseoWorkspaceLite, type 
 import { isOpen as questionOpen } from "../shared/questions";
 import { classify, latestPrompt, ledgerSender, type Sources } from "./inbox-classifier";
 import type { ChannelId } from "../shared/channel-id";
-import { answerThere, noticeOrigin, noticeThreads, relayPrompt, type RelayOrigin } from "../shared/relay";
+import { NO_WAY_BACK, answerThere, noticeOrigin, noticeThreads, relayPrompt, type RelayOrigin } from "../shared/relay";
 import { channelOf, threadOf, threadsOf } from "../shared/channel";
 import {
   EMPTY_OVERSEER, OVERSEER_LABEL, OVERSEER_TITLE, LEGACY_OVERSEER_TITLE, approvalCovers, endedLine, endedSince, rememberedPress, startKeyOf, type AskTurn, type PressCard, asksForWork, notesFor, startApproval, workRefs, startRefusal, branchFor, digestFile, forwardText, pressedText, forwardedSender, linearKeys,
@@ -133,6 +133,8 @@ export type OverseerDeps = {
    * contributor). Absent (tests of the plain forward), every send is a plain forward.
    */
   relay?(input: { agentId: string; ask: string; origin: RelayOrigin | null }): Promise<{ id: string } | { refused: string }>;
+  /** Takes back a request whose message never went out. */
+  withdraw?(id: string): Promise<unknown>;
   /** Whose chat a prompt from a line came from (a-line-answers-the-person-who-asked); null when several could have written it, undefined when there is nothing to keep. */
   asker?(channel: ChannelId, prompt: string): Promise<string | null | undefined>;
   /** The permission part of an agent's launch config (shared/launch-mode.ts), from Paseo's catalog and config. */
@@ -679,8 +681,10 @@ export class Overseer {
       const sender = forwardedSender({ replyToAsk: !!args.reply_to_ask, targetFlagged: !!away.rows?.find(r => r.agentId === args.agentId)?.ask });
       pressed?.began();
       await this.d.fleet!.queue(away, args.agentId, words(args.text), !pressed && sender === "developer" ? "developer" : undefined);
-      if (!pressed) void this.onSent?.(args.agentId, args.text);
-      return { sent: false, queued: true, agentId: args.agentId, host: away.label, next: `Tell the developer in one line: "Queued for ${away.label}; it goes out the next time the app sees ${away.label}."` };
+      // Queued isn't sent: it can still expire or be refused there, so a card that offers the same stays. Its answer has no way back.
+      const asks = !args.reply_to_ask && (!!args.question || !!pressed?.origin);
+      return { sent: false, queued: true, agentId: args.agentId, host: away.label, ...(asks ? { answersBack: false, why: `It runs on ${away.label}.` } : {}),
+        next: `Tell the developer in one line: "Queued for ${away.label}; it goes out the next time the app sees ${away.label}."${asks ? ` ${NO_WAY_BACK}` : ""}` };
     }
     if (!agent || agent.archivedAt) throw new Error(`Agent ${args.agentId} is gone or archived. Read workstreams again.`);
     const row = (await this.d.inbox.list()).rows.find(r => r.agentId === args.agentId);
@@ -697,10 +701,16 @@ export class Overseer {
     const request = relay && "id" in relay ? relay.id : null;
     const text = request ? relayPrompt({ id: request, ask: args.text, origin, ...(pressed ? { pressed: true } : {}) }) : words(args.text);
     const messageId = request ?? randomUUID();
-    pressed?.began();
-    await this.d.inbox.noteDelivery(args.agentId, messageId, sender === "developer" ? "developer" : undefined);
-    // That write can take long too: this is the last look before the message is on its way.
-    pressed?.began();
+    try {
+      pressed?.began();
+      await this.d.inbox.noteDelivery(args.agentId, messageId, sender === "developer" ? "developer" : undefined);
+      // That write can take long too: this is the last look before the message is on its way.
+      pressed?.began();
+    } catch (error) {
+      // Nobody was asked, so nothing may wait for the answer.
+      if (request) await this.d.withdraw?.(request).catch(() => undefined);
+      throw error;
+    }
     // Sending to an unloaded agent wakes it. That's Tom's explicit ask here, so it's allowed, and the reply says so.
     const woke = !isLoaded(agent);
     // Queued, not awaited: the forward is saved and goes out in the background, retried until it lands.
@@ -723,7 +733,7 @@ export class Overseer {
       sent: true, queued: !!this.d.enqueue, agentId: args.agentId, workspace: where, woke, clearsNeedsYou: sender === "developer",
       ...(request ? { requestId: request, origin: origin?.channel ?? "paseo" } : {}),
       ...(relay && "refused" in relay ? { answersBack: false, why: relay.refused } : {}),
-      next: `${next}${relay && "refused" in relay ? " That agent can't answer with context_reply, so its answer stays in its chat: say so." : ""}`,
+      next: `${next}${relay && "refused" in relay ? ` ${NO_WAY_BACK}` : ""}`,
     };
   }
 

@@ -52,8 +52,11 @@ export const detectionSchema = lazySchema(() => z.object({
   queue: repoQueueSchema.nullable(),
   /** Labels that may be the queue's, best first, for Settings' list. Never added by Follow-up. */
   likely: z.array(z.string().max(100)).max(LIKELY_LABELS_MAX).default([]),
-  /** Every label whose own words say it merges, whatever queue was found. Only what asks before a label goes on reads them (`mergeLabels`). */
-  says: z.array(z.string().max(100)).max(LABELS_READ).optional(),
+  /**
+   * Every label whose own words say it merges, whatever queue was found. Only what asks before a label goes on reads them
+   * (`mergeLabels`). A new rule for the words takes a new name here, so what an older one kept is read anew: `says` was one.
+   */
+  merging: z.array(z.string().max(100)).max(LABELS_READ).optional(),
   /** The same for its other two labels: needs a person, fast-track. */
   others: queueOthersSchema.optional(),
 }));
@@ -121,9 +124,9 @@ function owningApp(rules: readonly Node[], landed: readonly Node[], trunk: strin
  * most of the newest stacks.
  */
 export function detectQueue(repository: Node | null | undefined, before: RepoQueue | null = null): Omit<Detection, "at"> {
-  return { ...queueIn(repository, before), says: mergingLabels((repository?.labels?.nodes ?? []).filter((l: Node) => typeof l?.name === "string")) };
+  return { ...queueIn(repository, before), merging: mergingLabels((repository?.labels?.nodes ?? []).filter((l: Node) => typeof l?.name === "string")) };
 }
-function queueIn(repository: Node | null | undefined, before: RepoQueue | null): Omit<Detection, "at" | "says"> {
+function queueIn(repository: Node | null | undefined, before: RepoQueue | null): Omit<Detection, "at" | "merging"> {
   const none = { queue: null, likely: [] };
   const trunk = repository?.defaultBranchRef?.name;
   const rules = (repository?.defaultBranchRef?.rules?.nodes ?? []).filter((r: Node) => r?.type === "UPDATE" && enforced(r));
@@ -226,8 +229,8 @@ export class LabelQueues {
     await this.load();
     const before = this.repos.get(repoKey(repo));
     // One kept from before these words were read is read anew, unless a read that failed still rests.
-    const queue = await this.detect(repo, !!before && !before.says && !this.backoff.resting(repoKey(repo))), says = this.repos.get(repoKey(repo))?.says;
-    return this.fresh(repo) && says ? { merge: [...queue?.label ? [queue.label] : [], ...this.likely(repo), ...says], fast: [...queue?.fast ? [queue.fast] : [], ...this.others(repo)?.fast ?? []], unsure: queue?.kind === "other" } : null;
+    const queue = await this.detect(repo, !!before && !before.merging && !this.backoff.resting(repoKey(repo))), merging = this.repos.get(repoKey(repo))?.merging;
+    return this.fresh(repo) && merging ? { merge: [...queue?.label ? [queue.label] : [], ...this.likely(repo), ...merging], fast: [...queue?.fast ? [queue.fast] : [], ...this.others(repo)?.fast ?? []], unsure: queue?.kind === "other" } : null;
   }
   private async read(repo: string, key: string): Promise<RepoQueue | null> {
     const [owner, name] = repo.split("/");

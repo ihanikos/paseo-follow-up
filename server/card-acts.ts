@@ -13,6 +13,7 @@ import { isDismissed, isOther } from "../shared/questions";
 import type { SetPrWorkflowInput } from "../shared/workflows";
 import type { AgentTool } from "./agent-actions";
 import { speaksOfActing } from "./their-word";
+import { NO_WAY_BACK } from "../shared/relay";
 import { workflowShown, workflowWords, type Workflows } from "./workflow-words";
 
 /**
@@ -223,7 +224,7 @@ const message = (key: string, to: string, text: string, label = `Send this to ${
 /** Every tool a card's option can run, with the worker's words for it. A new tool goes here or in `OFF_CARD`. */
 export const ON_A_CARD: Partial<Record<CardTool, OnCard>> = {
   // Hand work to an agent, forward an answer.
-  send_to_agent: { readBack: false, tells: result => result.answersBack === false ? "That agent can't answer with context_reply, so its answer stays in its chat: say so." : null, say: reply => message(String(reply.agentId), `${reply.to}${reply.host ? ` on ${reply.host}` : ""}`, String(reply.text)) },
+  send_to_agent: { readBack: false, tells: result => result.answersBack === false ? NO_WAY_BACK : null, say: reply => message(String(reply.agentId), `${reply.to}${reply.host ? ` on ${reply.host}` : ""}`, String(reply.text)) },
   // The question's own words stand beside the answer, so the press says yes to what it asks and not to its title. One that
   // may ask to merge, post, close or archive is answered on its own card.
   answer_question: { readBack: true, changed: "The question changed since the card showed it. Look again.",

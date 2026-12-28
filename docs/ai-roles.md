@@ -441,7 +441,7 @@ it answers itself, bigger work goes to a new workspace.
     there still reach the Assistant, which puts the message on a card again if it stands. When the agent can't answer back, the
     answer says so. It goes out as the Assistant's, with "sent on
     the developer's press", never as words they typed, so it approves nothing with that agent. The same message sent in
-    chat meanwhile closes the card. What a line hides (redaction) isn't shown either (`shown`): when the message there
+    chat meanwhile closes the card; one only queued for another host doesn't, since it can still expire there. What a line hides (redaction) isn't shown either (`shown`): when the message there
     isn't word for word what was meant, no option that does something is pressed on it.
   - **Only a press does it.** Making a card, checking it and looking after a restart all go through `AgentActions.dry`,
     which only ever plans, whatever the arguments say; a tool that would act without a plan is refused before it is
