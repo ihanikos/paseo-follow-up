@@ -319,7 +319,9 @@ export const askQuestionRpc = defineRpc({ name: "follow.ask-question", input: la
   agentId: idSchema, title: z.string().trim().min(1).max(120), question: z.string().trim().min(1).max(2000),
   options: z.array(optionInput).max(26).optional(), recommend: z.string().trim().max(200).optional(), big: z.string().trim().max(300).optional(),
   background: z.string().trim().max(4000).optional(), links: z.array(linkInput).max(10).optional(), text: z.string().optional(),
-  pr: z.string().trim().max(200).optional(), task: idSchema.optional(), supersedes: z.string().regex(/^Q\d+$/).optional(),
+  pr: z.string().trim().max(200).optional(), task: idSchema.optional(),
+  /** The open questions this one replaces. `supersedes`: the old name, for one; a session opened before an update still sends it. */
+  replaces: z.array(z.string().regex(/^Q\d+$/)).max(SCALE.perWorkspace).optional(), supersedes: z.string().regex(/^Q\d+$/).optional(),
 })), output: lazySchema(() => z.object({ workspaceId: idSchema, question: questionSchema, mode: z.enum(QUESTION_MODES), instruction: z.string(),
   outcome: z.enum(["asked", "duplicate", "superseded", "dismissed"]).default("asked"), of: z.string().nullable().default(null) })) });
 /** `id: "card"` (invariant 280): the developer's chat message answered the agent's own open card; it reads "You replied". */
@@ -426,6 +428,7 @@ export const needsYouRpc = defineRpc({ name: "follow.needs-you", input: lazySche
   agentId: idSchema, ask: z.string(), kind: z.enum(["decision", "action", "review", "done"]),
   decisions: z.array(z.strictObject({ question: z.string(), options: z.array(needsYouOption).optional(), recommend: z.number().int().optional() })).optional(),
   questions: z.array(z.string()).optional(),
+  replaces: z.array(z.string().regex(/^Q\d+$/)).max(SCALE.perWorkspace).optional(),
   context: z.string().optional(),
   links: z.array(z.strictObject({ label: z.string(), url: z.string().optional(), path: z.string().optional(), pr: z.string().optional(), card: z.string().optional() })).optional(),
   /** What the developer sends or pastes, whole (shared/ask-text.ts). */

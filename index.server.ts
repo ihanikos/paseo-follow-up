@@ -46,7 +46,7 @@ import { isRecovery, withRuntimePrelude, invokeSelf, PLUGIN_ID } from "./shared/
 import { displayPreferences, followUpRowMigration, rankerEnabled, trustBypassEnabled } from "./shared/display";
 import { closeAsk, deferredNow, DEFAULT_QUESTION_MODE, QUESTION_DEDUPE_MIGRATION, anyAnsweredInChat, dropUnsentAnswers, collapseDuplicateQuestions, questionPreferences, isOpen as questionOpen, type Question, type QuestionMode } from "./shared/questions";
 import { HeldPlans, arrival, withPlans, withoutPlans } from "./server/held-plans";
-import { askQuestion, coverNote, mergedDecisionsNote, needsYouLinks, needsYouQuestions, recordAnswer, settleAsks, syncTaskQuestions, turnQuestionsRecord, undoDismiss, withdrawQuestion } from "./server/questions";
+import { askQuestion, coverNote, mergedDecisionsNote, stillOpenNote, needsYouLinks, needsYouQuestions, recordAnswer, settleAsks, syncTaskQuestions, turnQuestionsRecord, undoDismiss, withdrawQuestion } from "./server/questions";
 import { dismissItem, dismissedNeeds, undoDismissItem } from "./server/dismiss";
 import { developerSetSpec } from "./server/spec";
 import { Cards, CardsStore, cardMedia } from "./server/cards";
@@ -213,7 +213,7 @@ import { DEFAULT_MAX_AUTO_SENDS } from "./shared/send-decision";
 import { ACTIVE_SCOPE_MIGRATION, PRUNE_MIGRATION, turnAutoSendOn, autoSendsByDefault, FOLLOW_EVERY_MIGRATION, followsByDefault, followsEvery, migrateFollowEvery, optedOut } from "./shared/settings";
 import { Overseer, OVERSEER_TOOLS, type OverseerPaseo, type OverseerTool, providerModel } from "./server/overseer";
 import { OVERSEER_LABEL } from "./shared/overseer";
-import { assistantCaller, assistantHolder } from "./server/assistant-caller";
+import { askWorkspaceRefusal, assistantCaller, assistantHolder } from "./server/assistant-caller";
 import { mayAct } from "./server/may-act";
 import { withDaemon } from "./server/daemon";
 import { AgentCommands, CommandsStore } from "./server/agent-commands";
@@ -2046,6 +2046,16 @@ export default function contribute(host: PluginServerContext) {
     if (out.shown) { await stampCards(workspaceId); feeds.workspaces(); }
     return out;
   };
+  /**
+   * The record an agent's own questions are on, changed in one write: its workspace's, or the Assistant's own
+   * (`assistant`), which has no tracked workspace. Every other caller keeps the usual access rules.
+   */
+  const onOwnAsks = async <T>(agentId: string, paseo: PaseoApi, work: (w: Workspace) => T): Promise<T> => {
+    const agent = (await paseo.agents.ref(agentId).refresh())?.agent;
+    if (agent && await assistantHolder(agent, currentAssistant, store)) return store.mutateWorkspace(ASSISTANT_KEY, work);
+    const workspaceId = await callerWorkspaceId(agentId, paseo);
+    return store.mutate(state => work(agentWorkspace(state, agentId, "write", workspaceId)));
+  };
   handle(rpc.askQuestionRpc, async ({ agentId, ...input }, { paseo }) => {
     await requireReady();
     const workspaceId = await callerWorkspaceId(agentId, paseo);
@@ -2055,11 +2065,11 @@ export default function contribute(host: PluginServerContext) {
     const pictures = await askPictures(agentId, workspaceId, input.links, paseo);
     const asked = await store.mutate(state => {
       const w = agentWorkspace(state, agentId, "write", workspaceId);
-      const { supersedes, ...ask } = { ...input, ...(pictures ? { links: pictures.links } : {}) };
-      const { question, instruction, outcome, of } = askQuestion(w, agentId, ask, mode, Date.now(), { via: "ask", canShow, ...(supersedes ? { supersedes } : {}) });
+      const { supersedes, replaces = [], ...ask } = { ...input, ...(pictures ? { links: pictures.links } : {}) };
+      const { question, instruction, outcome, of } = askQuestion(w, agentId, ask, mode, Date.now(), { via: "ask", canShow, supersedes: [...replaces, ...(supersedes ? [supersedes] : [])] });
       // A card a blocked task made for this decision closes now (one-decision-one-card), not on the next tick.
       if (outcome !== "duplicate") { syncTaskQuestions(w, Date.now()); changed(w); }
-      return { workspaceId: w.id, question, mode, instruction: [instruction, ...(pictures?.notes ?? [])].join(" "), outcome, of };
+      return { workspaceId: w.id, question, mode, instruction: [instruction, stillOpenNote(w, [question.id], Date.now()), ...(pictures?.notes ?? [])].filter(Boolean).join(" "), outcome, of };
     });
     // About something the developer asked for on a line: it reaches them there, through the Assistant.
     if (asked.outcome !== "duplicate") void decisionsOpened(agentId, asked.workspaceId, [asked.question]);
@@ -2069,19 +2079,11 @@ export default function contribute(host: PluginServerContext) {
     await requireReady();
     // Invariant 280: "card" is the caller's own open card, in any workspace (the inbox holds it, not the workspace).
     if (id === "card") return { workspaceId: (await trackedMain(agentId))?.id ?? null, brief: await inbox.recordReply(agentId) };
-    const workspaceId = await callerWorkspaceId(agentId, paseo);
-    return store.mutate(state => {
-      const w = agentWorkspace(state, agentId, "write", workspaceId);
-      return { workspaceId: w.id, question: recordAnswer(w, agentId, id, choice, words, Date.now()) };
-    });
+    return onOwnAsks(agentId, paseo, w => ({ workspaceId: w.id, question: recordAnswer(w, agentId, id, choice, words, Date.now()) }));
   });
   handle(rpc.withdrawQuestionRpc, async ({ agentId, id, reason }, { paseo }) => {
     await requireReady();
-    const workspaceId = await callerWorkspaceId(agentId, paseo);
-    return store.mutate(state => {
-      const w = agentWorkspace(state, agentId, "write", workspaceId);
-      return { workspaceId: w.id, question: withdrawQuestion(w, agentId, id, reason, Date.now()) };
-    });
+    return onOwnAsks(agentId, paseo, w => ({ workspaceId: w.id, question: withdrawQuestion(w, agentId, id, reason, Date.now()) }));
   });
   // Cards (server/cards.ts): what an agent shows the developer in the workspace view. Main agents and contributors.
   /** The workspace's copy of its card list (`shownCards`): a change moves its updatedAt, so open views read the cards again. */
@@ -4990,6 +4992,8 @@ export default function contribute(host: PluginServerContext) {
     const agent = (await paseo.agents.ref(agentId).refresh())?.agent;
     if (!agent?.workspaceId || agent.archivedAt) throw new Error("Cannot locate the caller's workspace.");
     if (tool === "start_workspace" && await assistantCaller(agent, currentAssistant)) throw new Error("start_workspace is a tool of its own here, not an action: call it directly.");
+    const elsewhere = askWorkspaceRefusal(args, overseer ? (await overseer.state()).workspaceId : null);
+    if (elsewhere) throw new Error(elsewhere);
     await mayAct(tool, agent, await store.snapshot(), async id => (await paseo.agents.ref(id).refresh())?.agent);
     const result = await agentActions.run(agentId, tool as AgentTool, args);
     void engine.nudge(agent.workspaceId);
@@ -5171,7 +5175,7 @@ export default function contribute(host: PluginServerContext) {
     const turn = inbox.currentTurn(agentId);
     const previous = await readFile(needsYouPath(agentId), "utf8").then(t => JSON.parse(t) as NeedsYouRecord).catch(() => null);
     const sameTurn = !!previous && (turn?.turnId ? previous.turnId === turn.turnId : !!turn && previous.at >= turn.at);
-    let questionIds: string[] = []; let createdIds: string[] = []; let dismissed: string[] = []; let folded = false; let foldedLinks: string | null = null; let mergedNote: string | null = null;
+    let questionIds: string[] = []; let createdIds: string[] = []; let dismissed: string[] = []; let folded = false; let foldedLinks: string | null = null; let mergedNote: string | null = null, openNote: string | null = null;
     let pictureNotes: string[] = [];
     // an-ask-carries-what-it-points-at: a card link names a shown card (the Assistant's live in its chat only), and an ask
     // that makes no question of its own is held to the rule here (a decision's is, in askQuestion).
@@ -5195,16 +5199,16 @@ export default function contribute(host: PluginServerContext) {
         const result = needsYouQuestions(w, agentId, asking, mode, Date.now(), sameTurn ? previous : null, turn?.at ?? null, { actionCard: !!assistant, canShow, arrived });
         if (result.createdIds.length) syncTaskQuestions(w, Date.now());
         if (result.questionIds.length || sameTurn) changed(w);
-        return { ...result, ask: foldedAsk(call.ask, result.questionIds, w.questions), shownAs: w.questions.filter(q => result.questionIds.includes(q.id)).map(q => ({ id: q.id, taskId: q.taskId, via: q.via, text: q.text })), created: w.questions.filter(q => result.createdIds.includes(q.id)) };
+        return { ...result, open: stillOpenNote(w, result.questionIds, Date.now()), ask: foldedAsk(call.ask, result.questionIds, w.questions), shownAs: w.questions.filter(q => result.questionIds.includes(q.id)).map(q => ({ id: q.id, taskId: q.taskId, via: q.via, text: q.text })), created: w.questions.filter(q => result.createdIds.includes(q.id)) };
       });
-      questionIds = linked.questionIds; createdIds = linked.createdIds; dismissed = linked.dismissed; mergedNote = mergedDecisionsNote(linked.merged);
+      questionIds = linked.questionIds; createdIds = linked.createdIds; dismissed = linked.dismissed; mergedNote = mergedDecisionsNote(linked.merged); openNote = linked.open;
       if (linked.created.length) void decisionsOpened(agentId, tracked.id, linked.created);
       // one-ask-one-title: a brief that folds into its question is named by the question everywhere.
       call = { ...call, ask: linked.ask };
       // Invariant 302: an ask that only pointed at open questions is those questions, a decision like questions=[...].
       if (linked.pointed.length) call = { ...call, kind: "decision" };
       // The brief maps decisions to questions by position, so the record keeps them aligned (a linked question shows as itself).
-      const { questions: _refs, ...rest } = call;
+      const { questions: _refs, replaces: _gone, ...rest } = call;
       call = { ...rest, ...(linked.decisions.length ? { decisions: linked.decisions } : {}) };
       if (!linked.decisions.length) delete call.decisions;
       // one-needs-you-item-per-ask: a brief that is question cards carries no context of its own. A decision's context
@@ -5217,7 +5221,8 @@ export default function contribute(host: PluginServerContext) {
         const links = !!ownLinks?.some(l => l.url || l.path || l.card);
         if (links || ownText) foldedLinks = foldedLinksNote(linked.shownAs, { links, text: ownText });
       }
-    } else if (call.questions?.length) throw new Error(stillArchived ? "questions point at a tracked workspace's open questions, and Paseo has this workspace archived. Leave questions out and state the ask in ask and decisions; ask the developer to unarchive the workspace." : "questions point at a tracked workspace's open questions, and this workspace isn't tracked.");
+    } else if (call.replaces?.length) throw new Error("replaces names a tracked workspace's open questions, and this workspace isn't tracked. Leave it out.");
+    else if (call.questions?.length) throw new Error(stillArchived ? "questions point at a tracked workspace's open questions, and Paseo has this workspace archived. Leave questions out and state the ask in ask and decisions; ask the developer to unarchive the workspace." : "questions point at a tracked workspace's open questions, and this workspace isn't tracked.");
     // dismissing-anything-in-needs-you-sends-the-agent-nothing: an ask the developer dismissed, stated again with nothing
     // new to decide, isn't flagged again: the turn ends quiet, and the call says why.
     const gone = await inbox.dismissedAsk(agentId);
@@ -5236,7 +5241,7 @@ export default function contribute(host: PluginServerContext) {
         // A decision that made no card of its own is always said, whatever else the reply says.
         dismissed.length ? `The developer dismissed ${dismissed.join(", ")}: ${dismissed.length === 1 ? "it no longer matters, so it was" : "they no longer matter, so they were"} left off the card. Don't raise ${dismissed.length === 1 ? "it" : "them"} again.` : null,
         mergedNote,
-        folded ? FOLDED_CONTEXT_NOTE : null, foldedLinks, ...pictureNotes,
+        folded ? FOLDED_CONTEXT_NOTE : null, foldedLinks, ...pictureNotes, openNote,
       ]) };
   });
   // Replies once the answer is recorded; the send runs after (Inbox.briefAction), so a dormant agent's slow resume never
