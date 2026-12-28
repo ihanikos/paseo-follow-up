@@ -457,6 +457,7 @@ export const PARITY: Record<string, { tools: readonly string[]; note?: string } 
   "follow.pr-detail": { tools: ["pr_detail"] },
   "follow.pr-patch": { tools: ["pr_patch"] },
   "follow.pr-lines": { exempt: "Opens the unchanged lines between a patch's hunks in the pane, read-only; an agent reads the file itself in its checkout." },
+  "follow.pr-changed-since": { exempt: "Tells a review session whether a push changed the PR's own diff, read-only; an agent names the commit it read (pr_review) and reads the new one with pr_detail." },
   "follow.pr-line-now": { exempt: "Tells the pane where an unsent comment's lines are after a push, read-only; an agent says itself which line its comment is on (pr_review)." },
   "follow.pr-viewed": { tools: ["pr_viewed"], note: "The All view's Viewed box on a file; pr_detail's files say which are marked." },
   "follow.pr-image": { exempt: "Draws an image in a PR's words (description, reviews, threads) in the pane, read-only; pr_detail gives the agent the words and their image links." },
