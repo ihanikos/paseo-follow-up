@@ -380,7 +380,7 @@ export default function contribute(host: PluginClientContext) {
       openAgent: agentId => { if (!openAgentChat(agentId)) briefDeps.openAgent(agentId); },
       archive: archiveAgent(client) } }),
     // Paseo 0.17.1+: Done on sidebar workspace rows, in place of the worker's Done label (client/row-badges.tsx).
-    contributeRowBadges(scaled, store),
+    contributeRowBadges(scaled, store, inbox),
     contributeInboxCommands(client, inbox, store, openNext),
     contributeBrief(client, briefDeps),
     // Today's message's card in the Overseer's chat: a tap opens the Overseer panel (which marks it read).
