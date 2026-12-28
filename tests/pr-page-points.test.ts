@@ -1,4 +1,4 @@
-// Invariant 400.2 `a-refresh-pays-for-open-threads-only`. 2026-12-28: an hour of reviewing on the Pull requests page used
+// Invariant 1516 `a-refresh-pays-for-open-threads-only`. 2026-12-28: an hour of reviewing on the Pull requests page used
 // up the account's GitHub limit and the list stood still until the reset. A refresh cost about 1.1 points per PR, nearly
 // all of it for who began and last wrote in up to 50 threads on every PR. Every string and number here is invented.
 import { test } from "node:test";

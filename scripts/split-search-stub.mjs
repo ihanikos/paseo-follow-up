@@ -9,7 +9,7 @@ export function rememberSearch(reply, known) {
   for (const key of ["open", "merged"]) for (const n of reply?.data?.[key]?.nodes ?? []) {
     const id = idOf(n); if (!id || !n || typeof n !== "object") continue;
     n.id = id; known.set(id, n);
-    // Invariant 400.2: an unresolved thread's authors are read by the thread's id, so the PR's own read has none.
+    // Invariant 1516: an unresolved thread's authors are read by the thread's id, so the PR's own read has none.
     for (const [i, t] of (n.reviewThreads?.nodes ?? []).entries()) if (t && typeof t === "object") { t.id ??= `THREAD_${id}_${i}`; known.set(t.id, t); }
   }
   return reply;

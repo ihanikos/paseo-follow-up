@@ -144,7 +144,7 @@ export const detailsQuery = `query($ids: [ID!]!) {
   nodes(ids: $ids) { ... on PullRequest { id ${PR_FIELDS} } }
 }`;
 /**
- * Invariant 400.2 `a-refresh-pays-for-open-threads-only`: who began and who last wrote in each unresolved thread, by the
+ * Invariant 1516 `a-refresh-pays-for-open-threads-only`: who began and who last wrote in each unresolved thread, by the
  * thread's id. GitHub charges for the threads a request may hold, not for those it finds: asked inside each PR (up to
  * 50 threads, two authors each) they were 20 of the 22 points that 20 PRs cost. A resolved thread's are never used.
  */

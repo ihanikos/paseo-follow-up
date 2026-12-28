@@ -1,4 +1,4 @@
-400.2. **A refresh of the list pays for open threads only** (`a-refresh-pays-for-open-threads-only`). GitHub charges for the
+1516. **A refresh of the list pays for open threads only** (`a-refresh-pays-for-open-threads-only`). GitHub charges for the
    nodes a query may return, not for those it does, so nothing nested under a PR's lists is asked inside the PRs' own
    read: it takes each review thread's id and whether it is resolved, and who began and last wrote in the unresolved ones
    comes by thread id, a hundred at a time (`threadsByIdQuery`), under the same `pr-page` path. Resolved threads' authors are
