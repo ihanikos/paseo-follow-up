@@ -116,7 +116,7 @@ export const commandKey = (workspaceId: string, command: string) => JSON.stringi
 export async function openInTerminal(input: { create: TerminalApi["create"]; focus: (id: string) => void; workspaceId: string; command: string;
   typed: Map<string, string>; alive?: (id: string) => boolean | null; wait?: (ms: number) => Promise<void>;
   landed?: (id: string) => boolean | null; front?: (id: string) => void;
-  /** The start script that reports the command's end (invariant 1530); null, an error or no answer in time opens a plain terminal. */
+  /** The start script that reports the command's end (invariant 1537); null, an error or no answer in time opens a plain terminal. */
   prepare?: () => Promise<{ command: string; args: string[] } | null> }): Promise<OpenedTerminal> {
   const command = checkedCommand(input.command);
   const key = commandKey(input.workspaceId, command);

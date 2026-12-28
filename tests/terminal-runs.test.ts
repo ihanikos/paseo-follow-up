@@ -1,5 +1,5 @@
 /**
- * a-typed-command-reports-its-end (invariant 1530): the start script in a real terminal with bash and zsh, and what the
+ * a-typed-command-reports-its-end (invariant 1537): the start script in a real terminal with bash and zsh, and what the
  * worker makes of the lines it writes.
  */
 import test from "node:test";

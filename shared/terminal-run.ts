@@ -1,6 +1,6 @@
 import { clipText } from "./clip-text";
 /**
- * What the start script of an Open in terminal tab reports, and what the agent hears of it (invariant 1530,
+ * What the start script of an Open in terminal tab reports, and what the agent hears of it (invariant 1537,
  * `a-typed-command-reports-its-end`). Pure: server/terminal-runs.ts owns the files and the timers.
  */
 

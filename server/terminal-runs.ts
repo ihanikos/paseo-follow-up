@@ -6,7 +6,7 @@ import { terminalName } from "../shared/terminal-command";
 import { SHELL_FILES } from "./terminal-shell";
 
 /**
- * Open in terminal reports the end (invariant 1530, `a-typed-command-reports-its-end`). The app opens the tab with the
+ * Open in terminal reports the end (invariant 1537, `a-typed-command-reports-its-end`). The app opens the tab with the
  * start script this prepares (server/terminal-shell.ts); the shell writes when the ask's command starts and ends, and
  * the worker reads that file. It never presses Enter and reads no output.
  *

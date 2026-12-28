@@ -926,7 +926,7 @@ export class Inbox {
    * recorded answer instead of sending it twice. The messageId is derived from it, so Paseo's own receipts also make a
    * resend a no-op.
    */
-  async briefAction(agentId: string, input: { briefId: string; decisionId?: string; choice?: string; words?: string; choices?: { decisionId: string; choice: string; words?: string }[]; move?: "retry" | "done"; answerId?: string; images?: ImageRef[]; reply?: string; /** What Follow-up saw of the command, with Done (invariant 1530). */ note?: string }, actor: Actor = DEVELOPER): Promise<Brief> {
+  async briefAction(agentId: string, input: { briefId: string; decisionId?: string; choice?: string; words?: string; choices?: { decisionId: string; choice: string; words?: string }[]; move?: "retry" | "done"; answerId?: string; images?: ImageRef[]; reply?: string; /** What Follow-up saw of the command, with Done (invariant 1537). */ note?: string }, actor: Actor = DEVELOPER): Promise<Brief> {
     const state = await this.store.snapshot();
     const b = state.entries[agentId]?.brief;
     // The same answer again (Retry after a lost reply, a double click): what was recorded, and delivery resumed if it had failed.
@@ -1032,7 +1032,7 @@ export class Inbox {
     return result;
   }
 
-  /** Open asks of this workspace that show this command (invariant 1530). */
+  /** Open asks of this workspace that show this command (invariant 1537). */
   async commandBriefs(workspaceId: string, command: string): Promise<{ agentId: string; brief: Brief }[]> {
     return Object.entries((await this.store.snapshot()).entries).flatMap(([agentId, e]) => e.brief?.state === "open" && e.brief.command === command && e.brief.workspaceId === workspaceId ? [{ agentId, brief: e.brief }] : []);
   }

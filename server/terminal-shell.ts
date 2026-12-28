@@ -1,5 +1,5 @@
 /**
- * The start script of an Open in terminal tab (invariant 1530): the developer's own shell, with their own start-up
+ * The start script of an Open in terminal tab (invariant 1537): the developer's own shell, with their own start-up
  * files, plus hooks that write when the ask's command starts and ends. Written beside the runs (server/terminal-runs.ts).
  *
  * Only a line that holds the asked program's name is written down, so nothing else typed in the tab is. When the run's

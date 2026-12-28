@@ -2257,7 +2257,7 @@ export default function contribute(host: PluginServerContext) {
     // Images go only with a send (Copy and Put in chat send nothing).
     return withImages(action === "send" || action === "resend" ? images : undefined, refs => engine.answer(workspaceId, questionId, choice, words, action, actorOf(context), refs, asked, askedText, { starts, whole }), true);
   });
-  // Open in terminal reports the end (invariant 1530): what the tab starts, and what its command's end does to the ask.
+  // Open in terminal reports the end (invariant 1537): what the tab starts, and what its command's end does to the ask.
   const commandAsks = async ({ workspaceId, command }: { workspaceId: string; command: string }) => {
     const w = (await store.snapshot()).workspaces.find(w => w.id === workspaceId);
     return { w, questions: w && !w.archived ? w.questions.filter(q => questionOpen(q) && q.command === command) : [], briefs: await inbox.commandBriefs(workspaceId, command) };

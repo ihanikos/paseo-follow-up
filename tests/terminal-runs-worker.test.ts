@@ -9,7 +9,7 @@ import { FIXTURE } from "./support/sample-input";
 import { until } from "./support/until";
 
 /**
- * a-typed-command-reports-its-end (invariant 1530), on the real worker (contribute() from index.server.ts): what the
+ * a-typed-command-reports-its-end (invariant 1537), on the real worker (contribute() from index.server.ts): what the
  * end of a command does to the question and the brief that asked for it. The shell's own part is terminal-runs.test.ts.
  */
 type Asked = { id?: string; command?: string; ran?: { code: number; ms: number }; closed?: unknown; answer?: { words?: string } | null; state?: string };

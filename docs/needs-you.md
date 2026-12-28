@@ -241,7 +241,7 @@ one-group filter, keyboard walk, Display's filters, search, phones), but its num
   workspace on its own host (`ownerPaseoFor`, `hostIdFor`), writes the command without a newline, and focuses the tab
   through the app (`openInTerminal`). The developer presses Enter. A second press focuses the same tab without typing
   again. Hosts that can't create or focus a terminal hide the button; phones keep it.
-- **A command typed by Open in terminal reports its end** (`a-typed-command-reports-its-end`, invariant 1530). The tab
+- **A command typed by Open in terminal reports its end** (`a-typed-command-reports-its-end`, invariant 1537). The tab
   starts the developer's own shell through a start script (`follow.terminal-run`, `server/terminal-runs.ts`,
   `server/terminal-shell.ts`; the rules in `shared/terminal-run.ts`). Worked: the ask is settled as Done, with a note
   for the agent. Failed: the ask stays, its card says so, and the agent gets one message unless the command is run again

@@ -1,4 +1,4 @@
-1530. **A command typed by Open in terminal reports its end** (`a-typed-command-reports-its-end`). The tab Open in
+1537. **A command typed by Open in terminal reports its end** (`a-typed-command-reports-its-end`). The tab Open in
    terminal creates starts the developer's own shell (bash or zsh, `$SHELL`) through a small start script
    (`server/terminal-shell.ts`), prepared by `follow.terminal-run` on the workspace's own host. The developer still
    presses Enter. When the ask's command ends, the worker (`server/terminal-runs.ts`) hears its exit code and how long
@@ -15,5 +15,5 @@
    exists, and a reload picks it up again. Any other shell, an older bash, Windows, an older Follow-up on that host or a
    slow answer opens the plain terminal of before, with Done.
    2026-12-28, the developer, on a design for a better Open in terminal; agents waited on a Done nobody pressed after the
-   command had long finished. Guarded by `tests/terminal-runs.test.ts` (both shells in a real terminal) and
+   command had long finished. Guarded by `tests/terminal-runs.test.ts` (both shells in a real terminal), `tests/terminal-runs-worker.test.ts` and
    `tests/open-in-terminal.test.ts`.
