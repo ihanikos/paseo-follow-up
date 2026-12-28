@@ -107,7 +107,6 @@ export function useTopInset(): number {
 type DomKey = { key: string; metaKey: boolean; ctrlKey: boolean; altKey: boolean; shiftKey: boolean; repeat: boolean; isComposing?: boolean; keyCode?: number; defaultPrevented?: boolean; target: unknown; preventDefault(): void; stopPropagation(): void };
 type DomNode = { addEventListener(t: "keydown", f: (e: DomKey) => void): void; removeEventListener(t: "keydown", f: (e: DomKey) => void): void };
 export const isMac = () => typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test((navigator as { platform?: string }).platform ?? navigator.userAgent ?? "");
-/** The page's localStorage, or null where there is none or it throws (a sandboxed frame). */
 /** "⌘↵" on a Mac, "Ctrl ↵" elsewhere: the hint a primary Button shows on desktop web. */
 export const submitHint = () => isMac() ? "⌘↵" : "Ctrl ↵";
 

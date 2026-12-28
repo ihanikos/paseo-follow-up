@@ -31,7 +31,6 @@ const revs = new Map<string, number>();
 let epoch = 0;
 const PREFIX = "follow-up:answer-draft:";
 
-
 let prunedOnce = false;
 
 /** Memory's copy when there is one, so an unchanged draft is the same object (a stable useSyncExternalStore snapshot). */

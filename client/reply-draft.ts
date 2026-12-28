@@ -22,7 +22,6 @@ function touch(agentId: string, patch: Kept): void {
   while (mem.size > DRAFT_AGENTS) mem.delete(mem.keys().next().value!);
 }
 
-
 /** This agent's own kept words (the fallback when the composer can't be reached). */
 export function ownText(agentId: string): string {
   const m = mem.get(agentId)?.text;
