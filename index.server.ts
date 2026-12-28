@@ -3122,6 +3122,7 @@ export default function contribute(host: PluginServerContext) {
   handle(rpc.prReviewRpc, async ({ key, of }) => { await requireReady(); await prInbox(); return (await prReviews()).ask(key, of); });
   handle(rpc.prReviewPlanRpc, async (input, context) => { await requireReady(); await prInbox(); return (await prReviews()).plan(input, actorOf(context)); });
   handle(rpc.prReviewActRpc, async (input, context) => { await requireReady(); await prInbox(); return (await prReviews()).act(input, actorOf(context)); });
+  handle(rpc.prChangedSinceRpc, async input => { await requireReady(); return { files: await (await prInbox()).changedSince(input) }; });
   handle(rpc.prLineNowRpc, async input => { await requireReady(); return { first: await (await prInbox()).lineNow(input) }; });
   handle(rpc.prLinesRpc, async ({ key, path, open }) => { await requireReady(); return (await prInbox()).lines(key, path, open); });
   handle(rpc.prViewedRpc, async ({ key, path, viewed }) => { await requireReady(); return (await prInbox()).viewed(key, path, viewed); });
