@@ -103,10 +103,10 @@ async function slackSettingsShots({ shoot, call, out }) {
     await call("follow.slack-act", { action: "name", name: "" });
     await state("no-name", "Create your Slack app", [id("slack-make")], async page => {
       await id("slack-create")(page).click();
-      await visible(page.getByText("Add a name", { exact: true })).click();
+      await visible(page.getByRole("button", { name: "Add a name" })).click();
       if (await page.evaluate(() => document.activeElement?.getAttribute("aria-label")) !== "Name on the app") fail("slack-settings: Add a name didn't go back to the field");
       await id("slack-create")(page).click();
-      await visible(page.getByText("Create without a name", { exact: true })).waitFor({ timeout: 10_000 });
+      await visible(page.getByRole("button", { name: "Create without a name" })).waitFor({ timeout: 10_000 });
     });
     await call("follow.slack-act", { action: "name", name: "\u05e0\u05d5\u05e2\u05d4" });
     await state("other-letters", "Create your Slack app", [id("slack-name-note")]);
