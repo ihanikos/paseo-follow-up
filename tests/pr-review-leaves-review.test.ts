@@ -5,7 +5,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { tempDir, trackPersistence } from "./support/store-temp-dir";
 import { checkedApi } from "./support/checked-graphql";
-import { buildInbox, foldedFacts, needsYourReview, reviewCount, reviewWords, sectionOf, SECTION_IDS, type SectionId } from "../shared/pr-inbox";
+import { buildInbox, foldedFacts, landed, needsYourReview, reviewCount, reviewWords, sectionOf, SECTION_IDS, type SectionId } from "../shared/pr-inbox";
 import { PrInbox, type PrInboxDeps } from "../server/pr-inbox";
 import { WRITE_KEEP_MS } from "../shared/pr-undo";
 
@@ -79,4 +79,24 @@ test("a review sent from the pane leaves Needs your review before GitHub's searc
   now += WRITE_KEEP_MS + 1000;
   const later = await box.read({ fresh: true, wait: true });
   assert.equal(later.prs.find(p => p.number === 6301)!.yourReview, null);
+});
+
+test("an approval sent from the pane counts on a stacked PR at once, and once", async t => {
+  const dir = await tempDir(t, "pr-review-stacked-"); let now = NOW;
+  // #6302 on #6301's branch: no rule and no decision (null) of its own. Main asks for `asks` approvals.
+  const repository = { ...node(6301).repository, defaultBranchRef: { name: "main" } };
+  const stack = (asks: number, mine = false) => [{ ...node(6301), repository, reviewDecision: "APPROVED", headRefName: "low", baseRef: { refUpdateRule: { requiredApprovingReviewCount: asks, requiresCodeOwnerReviews: false }, rules: { nodes: [] } } },
+    { ...node(6302), repository, reviewDecision: null, baseRefName: "low", baseRef: { refUpdateRule: null, rules: { nodes: [] }, associatedPullRequests: { nodes: [{ number: 6301, state: "OPEN" }] } },
+      ...(mine ? { reviewRequests: { nodes: [] }, latestReviews: { nodes: [{ state: "APPROVED", authorCanPushToRepository: true, submittedAt: new Date(NOW + 2_500).toISOString(), author: { __typename: "User", login: "kai-dev", name: "Kai Doe" } }] } } : {}) }];
+  let nodes = stack(1);
+  const box = trackPersistence(dir, new PrInbox({ dir, now: () => now, on: () => true, workspaceOf: async () => null, repoApi: checkedApi({ graphql: async () => ({ data: {} }) }),
+    api: checkedApi({ accounts: async () => ["kai-dev"], graphqlAs: async () => ({ data: { viewer: { login: "kai-dev" }, rateLimit: { remaining: 4990, limit: 5000, cost: 2, resetAt: "2026-03-10T13:00:00Z" }, open: { nodes }, merged: { nodes: [] }, requested: { nodes: [] } } }) }),
+    act: async () => ({ state: "submitted", result: "ok" }) } as PrInboxDeps));
+  const row = async (fresh: boolean) => { const v = await box.read({ fresh, wait: true }); return landed(v.prs, v.logins).find(p => p.number === 6302)!; };
+  assert.deepEqual([(await row(true)).decision, (await row(false)).needs], ["required", { left: 1 }]);
+  now += 3_000; box.reviewSent("example/app#6302", "approve");
+  assert.equal((await row(false)).decision, "approved");
+  now += 5000; nodes = stack(2); assert.deepEqual((await row(true)).needs, { left: 1 }, "two asked for, and a read that doesn't show it yet");
+  now += 5000; nodes = stack(2, true); const p = await row(true);
+  assert.deepEqual([p.decision, p.needs], ["required", { left: 1 }], "a read that counts it itself");
 });

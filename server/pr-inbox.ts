@@ -27,7 +27,7 @@ import { withQueueRead, type QueuedPr, type QueueReads } from "./queue-reads";
 import { inboxQueueState, mergesStack } from "../shared/pr-inbox";
 import type { Actor } from "../shared/actor";
 import { WriteBehind } from "./write-behind";
-import { addsNames, afterWrite, writeSlot, WRITE_KEEP_MS } from "../shared/pr-undo";
+import { addsNames, afterReview, afterWrite, writeSlot, WRITE_KEEP_MS } from "../shared/pr-undo";
 import { MERGED_BASE_FIELDS, mergedBase } from "../shared/pr-actions";
 import type { InboxAction } from "./pr-actions";
 import { PR_ISSUES_MAX, linearHome, prIssueLinks, type LinkedFile, type PrIssueLink } from "../shared/linked";
@@ -1039,18 +1039,17 @@ export class PrInbox {
   private withReviewed(prs: InboxPr[], logins: readonly string[]): InboxPr[] {
     for (const [k, r] of this.reviewed) if (cacheAge(this.now(), r.at) > WRITE_KEEP_MS) this.reviewed.delete(k);
     if (!this.reviewed.size) return prs;
-    const me = (login: string) => logins.some(l => l.toLowerCase() === login.replace(/^@/, "").toLowerCase());
     return prs.map(p => {
       const r = this.reviewed.get(prKeyOf(p.repo, p.number));
       if (!r || (p.yourReview && p.yourReview.at >= r.at)) return p;
       // The pane's review line reads the reviewers: the developer is no longer waiting there either.
-      return { ...p, yourReview: r, reviewers: p.reviewers.map(x => !x.team && me(x.login) ? { ...x, state: r.state } : x) };
+      return afterReview(p, r, logins);
     });
   }
 
-  private withWrites(prs: InboxPr[]): InboxPr[] {
+  private withWrites(prs: InboxPr[], logins: readonly string[] = []): InboxPr[] {
     if (!this.writes.size) return prs;
-    return prs.map(p => { let q = p; const key = prKeyOf(p.repo, p.number); for (const w of this.writes.values()) if (w.key === key) q = afterWrite(q, w.action, w.reviewers); return q; });
+    return prs.map(p => { let q = p; const key = prKeyOf(p.repo, p.number); for (const w of this.writes.values()) if (w.key === key) q = afterWrite(q, w.action, w.reviewers, logins); return q; });
   }
 
   /** Opening a PR in the pane marks it read at what it showed. Per host, so every device agrees. */
@@ -1084,7 +1083,7 @@ export class PrInbox {
   /** What one batch action would do with these keys, from the last read. */
   async plan(action: BatchKind, keys: readonly string[], reviewers?: readonly string[], by?: "agent"): Promise<BatchPlan> {
     const v = await this.actingCopy();
-    const inbox = buildInbox({ ...inboxInputOf(v, this.now()), prs: this.withWrites(v.prs) });
+    const inbox = buildInbox({ ...inboxInputOf(v, this.now()), prs: this.withWrites(v.prs, v.logins) });
     return this.agentsPlan(batchPlan(action, keys, inbox, reviewers), inbox, by);
   }
   /**
@@ -1123,7 +1122,7 @@ export class PrInbox {
     if (tagsPr(action) && !reviewers?.length) throw new Error(`${action} takes names: ${action.endsWith("labels") ? "labels" : "assignees"}.`);
     if (action === "remove_reviewers" && !reviewers?.length) throw new Error("remove_reviewers takes reviewers: the logins whose review request to take back.");
     const v = await this.actingCopy();
-    const inbox = buildInbox({ ...inboxInputOf(v, this.now()), prs: this.withWrites(v.prs) });
+    const inbox = buildInbox({ ...inboxInputOf(v, this.now()), prs: this.withWrites(v.prs, v.logins) });
     const plan = await this.agentsPlan(batchPlan(action, keys, inbox, reviewers), inbox, o.by);
     const batch = `b${++this.batchSeq}-${this.now()}`;
     for (const r of plan.runs) this.claims.set(r.key, batch);

@@ -129,8 +129,18 @@ export function undoToast(action: BatchKind, results: readonly BatchResult[], sa
 }
 
 const sameLogin = (a: string, b: string) => a.replace(/^@/, "").toLowerCase() === b.replace(/^@/, "").toLowerCase();
-/** A row as the page's own write left it, before GitHub's search shows it. Only a merge that joined a label queue shows here. */
-export function afterWrite(p: InboxPr, action: BatchKind, reviewers: readonly string[] = []): InboxPr {
+/**
+ * A row with the developer's own review on it before the forge's read shows it. A stacked PR's count (`needs`, no decision
+ * from GitHub) takes a new approval off at once, never one the read counted already; the next read puts right what this
+ * can't know (a code owner's rule). Where GitHub decides, its next answer does.
+ */
+export function afterReview(p: InboxPr, review: InboxPr["yourReview"], logins: readonly string[]): InboxPr {
+  const left = p.needs && p.decision === "none" ? p.needs.left + Number(p.yourReview?.state === "approved") - Number(review?.state === "approved") : null;
+  return { ...p, yourReview: review, ...(left === null ? {} : { needs: left > 0 ? { ...p.needs, left } : undefined }),
+    ...(review ? { reviewers: p.reviewers.map(x => !x.team && logins.some(l => sameLogin(l, x.login)) ? { ...x, state: review.state } : x) } : {}) };
+}
+/** A row as the page's own write left it (`logins`: the developer's own), before GitHub's search shows it. Only a merge that joined a label queue shows here. */
+export function afterWrite(p: InboxPr, action: BatchKind, reviewers: readonly string[] = [], logins: readonly string[] = []): InboxPr {
   switch (action) {
     case "auto_merge": return { ...p, autoMerge: true };
     case "auto_merge_off": return { ...p, autoMerge: false };
@@ -149,8 +159,8 @@ export function afterWrite(p: InboxPr, action: BatchKind, reviewers: readonly st
       return field === "assignees" && !p.assignees ? p : { ...p, [field]: addsNames(action) ? [...rest, ...reviewers] : rest };
     }
     // Approve's write shows as the developer's approval, so its Undo (unapprove, GitLab) isn't refused as "not approved".
-    case "approve": return { ...p, yourReview: { state: "approved", at: Date.now() } };
-    case "unapprove": return { ...p, yourReview: null };
+    case "approve": return afterReview(p, { state: "approved", at: Date.now() }, logins);
+    case "unapprove": return afterReview(p, null, logins);
     // Joining a label queue shows as its label on the PR, so its Undo isn't refused as "not in the merge queue".
     case "merge": return labelQueue(p.queue) && !hasLabel(p.labels, p.queue.label) ? { ...p, labels: [...p.labels ?? [], p.queue.label] } : p;
     case "fast_track": return labelQueue(p.queue) ? { ...p, labels: [...p.labels ?? [], ...joinLabels(p.queue, true).filter(l => !hasLabel(p.labels, l))] } : p;

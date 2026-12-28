@@ -827,7 +827,7 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
   GitHub gives a PR on another open PR's branch (`basePr`) no review decision, so `landed` gives it the one its stack
   lands on: when the stack's PR into that branch needs or got an approval, the ones above need one until somebody
   approved them, and read as blocked by it. With the branch's rule known they need its whole count (`needs`): one
-  approval of two is not approved. When that PR isn't in what was read and no rule is known, the review is `unknown`: a blank slot,
+  approval of two is not approved. The developer's own approval comes off that count as it is sent (`afterReview`), once. When that PR isn't in what was read and no rule is known, the review is `unknown`: a blank slot,
   "Waits on" the PR below it, and the Merge into that branch stays. Merge N stops at the first PR nobody approved.
   A tracked PR has the same answer in its snapshot (`stackReview`, set after each read by `Github.withStackReviews` from
   every PR known; both use `landedReview`), so Home, the panel, a merge plan, `list_prs` and an agent's wake wait for

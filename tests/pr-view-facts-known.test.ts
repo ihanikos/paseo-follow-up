@@ -6,6 +6,7 @@ import { approvalsLeft, detailQuery, detailsQuery, parsePrNode, stackRules } fro
 import { linkbacksOf } from "../server/pr-text-links";
 import { emptyLinkedFile, prIssueLinks, type LinkedFile, type LinkedItem } from "../shared/linked";
 import { landed, reviewWords, type InboxPr } from "../shared/pr-inbox";
+import { afterWrite } from "../shared/pr-undo";
 import { pr } from "./support/inbox-pr";
 
 // Invented data only: people, repositories, keys, numbers and titles are made up.
@@ -99,6 +100,25 @@ test("one approval of two is not approved", () => {
   const stack = (asks: number) => { const n = inList(52, "part-51", { on: 51, reviews: [["APPROVED", true]] }); Object.assign(n.latestReviews.nodes[0]!, by); return [inList(51, "main", { rule: asks }), n]; };
   assert.deepEqual(lineOf(stack(2), 52), ["required", "1 approval needed: you or Dana"]);
   assert.deepEqual(lineOf(stack(1), 52), ["approved", "Approved by Omar"]);
+});
+
+test("the developer's own approval counts at once, once, and Undo gives it back", () => {
+  const OMAR = { author: { __typename: "User", login: "omar-v", name: "Omar Vale" }, submittedAt: "2026-12-01T10:00:00Z" }, MINE = { author: { __typename: "User", login: "kai-dev", name: "Kai Doe" }, submittedAt: "2026-12-01T11:00:00Z" };
+  /** The stacked PR as read, `by` having approved it, in a stack whose branch asks for `asks`. */
+  const read = (asks: number, by: object[] = [], decision?: string) => {
+    const base = inList(51, "main", { rule: asks }), n = inList(52, "part-51", { on: 51, reviews: by.map(() => ["APPROVED", true]), ...(decision ? { decision } : {}) });
+    n.latestReviews.nodes.forEach((r, i) => Object.assign(r, by[i])); if (by.includes(MINE)) n.reviewRequests.nodes.shift();
+    return [base, n].map(x => parsePrNode(x, ME, new Set(), null, stackRules([base, n]))!);
+  };
+  const line = (rows: InboxPr[]) => { const p = landed(rows, ME)[1]!; return [p.decision, reviewWords(p, ME)]; };
+  const press = (action: "approve" | "unapprove", rows: InboxPr[]) => rows.map((p, i) => i ? afterWrite(p, action, [], ME) : p);
+  assert.deepEqual(line(press("approve", read(1))), ["approved", "Approved by you"]);
+  assert.deepEqual(line(press("approve", read(2))), ["required", "1 approval needed: Dana"]);
+  assert.deepEqual(line(press("approve", read(2, [OMAR]))), ["approved", "Approved by you and Omar"]);
+  assert.deepEqual(line(press("approve", read(2, [MINE]))), ["required", "1 approval needed: Dana"], "the read counted it: not taken off again");
+  assert.equal(press("unapprove", read(2))[1]!.needs?.left, 2, "taken back before a read counted it");
+  assert.equal(press("unapprove", read(2, [MINE]))[1]!.needs?.left, 2, "and after one did");
+  const asked = read(1, [], "REVIEW_REQUIRED"); assert.deepEqual(press("approve", asked)[1]!.needs, asked[1]!.needs, "where GitHub decides, its next answer does");
 });
 
 test("GitHub's own answer stays, and a branch that asks for nothing stays silent", () => {
