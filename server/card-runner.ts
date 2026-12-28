@@ -14,7 +14,10 @@ import { withPlans, type FrozenPlan } from "./held-plans";
  * known what became of all of it. What didn't happen gets a new card with only that.
  */
 type Args = Record<string, unknown>;
-/** `began` is called right before anything can be done: what throws earlier refused, and what throws later may have done it. */
+/**
+ * `began` is called right before each thing that can't be taken back: what throws before the first one refused, and what
+ * throws later may have done it. It throws once the press was given up on, so nothing happens after its end was told.
+ */
 type Dry = { reply: Record<string, any>; run(began: () => void): Promise<unknown> };
 /** `done`: the items that are done. `left`: the ones that aren't, and why. `lost`: nobody can tell, because of `cause`. */
 type End = { done: string[]; left: { key: string; why: string }[]; lost: string[]; cause?: string };
@@ -31,11 +34,11 @@ export type CardActsDeps = {
   now?(): number;
   log?(line: string): void;
   retryMs?: number;
-  /** How long one act, or a look at it, may take. */ runMs?: number;
+  /** How long a whole press may take; its new card has a quarter of that more. */ runMs?: number;
 };
 
 const AWAY = "Paseo can't be reached, so nothing was done yet. It goes when Paseo is back.";
-const LATER = "It waited for the others on that option.", CUT_OFF = "Follow-up restarted before it was done.", RESTARTED = "Follow-up restarted in the middle of it.", NO_ANSWER = "It didn't answer in time.";
+const LATER = "It waited for the others on that option.", CUT_OFF = "Follow-up restarted before it was done.", RESTARTED = "Follow-up restarted in the middle of it.", NO_ANSWER = "It didn't answer in time.", NO_TIME = "There was no time left for it.";
 class TookTooLong extends Error { constructor() { super(NO_ANSWER); } }
 const line = (e: unknown) => (e instanceof Error ? e.message : String(e)).split("\n")[0]!.slice(0, 300);
 const sentence = (t: string) => /[.!?]$/.test(t.trim()) ? t.trim() : `${t.trim()}.`;
@@ -72,10 +75,11 @@ export class CardActs {
     return typeof option === "string" ? { why: option } : { said, run };
   }
 
-  /** One that never answers doesn't hold the presses after it. What it still does is not waited for, and never done again. */
+  /** When the press that goes now has to be over: one that never answers doesn't hold the presses after it. */
+  private by = 0;
   private within<T>(work: Promise<T>): Promise<T> {
     let timer: ReturnType<typeof setTimeout> | undefined;
-    return Promise.race([work, new Promise<never>((_, no) => { timer = setTimeout(() => no(new TookTooLong()), this.d.runMs ?? 120_000); timer.unref?.(); })]).finally(() => clearTimeout(timer));
+    return Promise.race([work, new Promise<never>((_, no) => { timer = setTimeout(() => no(new TookTooLong()), Math.max(0, this.by - Date.now())); timer.unref?.(); })]).finally(() => clearTimeout(timer));
   }
 
   /** After a start: what was pressed before it goes on. */
@@ -111,18 +115,21 @@ export class CardActs {
   private async step(id: string): Promise<void> {
     const q = await this.question(id), acts = q ? actsOf(q).filter(a => a.state === "due" || a.state === "begun") : [];
     if (!q?.answer || !acts.length) return;
+    this.by = Date.now() + (this.d.runMs ?? 120_000);
     // Paseo away says nothing about the plan: it stays due, and is tried again.
     if (!await this.within(this.d.reachable())) { await this.wait(id, AWAY); return this.later(id); }
+    const since = Date.parse(q.answer.at);
     // A restart cut these off: what can be read again is read, and the rest nobody knows.
-    for (const a of acts) if (a.state === "begun" && !this.mine.has(a.id) && !this.ends.has(a.id)) this.ends.set(a.id, await this.lookUp(a, CUT_OFF, RESTARTED));
+    for (const a of acts) if (a.state === "begun" && !this.mine.has(a.id) && !this.ends.has(a.id)) this.ends.set(a.id, await this.lookUp(a, CUT_OFF, RESTARTED, since));
     const due = acts.filter(a => a.state === "due" && !this.ends.has(a.id)), ready: { a: CardAct; run: Dry["run"] }[] = [], why = new Map<string, string>();
     for (const a of due) { const now = await this.same(a); if (typeof now === "string") why.set(a.id, now); else ready.push({ a, run: now }); }
     // One press, one act: when one of them would do something else now, none of them runs.
     if (why.size) for (const a of due) this.ends.set(a.id, { done: [], left: a.items.map(i => ({ key: i.key, why: why.get(a.id) ?? LATER })), lost: [] });
     else for (const { a, run } of ready) {
+      if (Date.now() >= this.by) { this.ends.set(a.id, { done: [], left: a.items.map(i => ({ key: i.key, why: NO_TIME })), lost: [] }); continue; }
       await this.patch(id, a.id, { state: "begun" });
       this.mine.add(a.id);
-      this.ends.set(a.id, await this.end(a, run));
+      this.ends.set(a.id, await this.end(a, run, since));
     }
     await this.finish(id, acts);
   }
@@ -134,16 +141,18 @@ export class CardActs {
     const items = now.said.items, other = a.items.length !== items.length || a.items.some(i => items.find(x => x.key === i.key)?.exact !== i.exact);
     return other || (now.said.sends?.text ?? null) !== (a.sends?.text ?? null) ? ON_A_CARD[a.tool as CardTool]!.changed ?? `It would do something else now: ${now.said.label}.` : now.run;
   }
-  private async end(a: CardAct, run: Dry["run"]): Promise<End> {
+  private async end(a: CardAct, run: Dry["run"], since: number): Promise<End> {
     const all = a.items.map(i => i.key);
-    let result: unknown, began = false;
-    try { result = await this.within(run(() => { began = true; })); } catch (error) {
+    let result: unknown, began = false, over = false;
+    try { result = await this.within(run(() => { if (over || this.stopped) throw new TookTooLong(); began = true; })); } catch (error) {
+      // From here on it can't begin anything any more, so what is said of it now stays true.
+      over = true;
       if (!began) return { done: [], left: all.map(key => ({ key, why: sentence(line(error)) })), lost: [] };
       // It may still be at it, so a look now proves nothing.
       // A worker that stopped meanwhile leaves it to the next one.
       if (error instanceof TookTooLong && this.stopped) throw error;
       if (error instanceof TookTooLong) return { done: [], left: [], lost: all, cause: NO_ANSWER };
-      return this.lookUp(a, sentence(line(error)), `It broke off: ${sentence(line(error))}`);
+      return this.lookUp(a, sentence(line(error)), `It broke off: ${sentence(line(error))}`, since);
     }
     const none = result as { ran?: unknown; why?: unknown } | null | undefined;
     if (none?.ran === false) return { done: [], left: all.map(key => ({ key, why: sentence(String(none.why ?? "Nothing was done")) })), lost: [] };
@@ -152,13 +161,13 @@ export class CardActs {
     return end;
   }
   /** One that began and gave no answer: what can be read says whether it is done. `why`: what is said of one that isn't. */
-  private async lookUp(a: CardAct, why: string, cause: string): Promise<End> {
+  private async lookUp(a: CardAct, why: string, cause: string, since: number): Promise<End> {
     const all = a.items.map(i => i.key), on = ON_A_CARD[a.tool as CardTool]!, lost: End = { done: [], left: [], lost: all, cause };
     if (!on.readBack) return lost;
     try {
       const world = await this.within(this.d.world()), args = on.now?.(a.args, world) ?? a.args, { reply } = await this.within(this.d.dry(a.tool as CardTool, args, {}));
       const said = on.shows ? null : on.say(reply, args, world);
-      const shows = on.shows?.(reply, args, world) ?? ((key: string) => typeof said === "string" ? said === NOTHING ? null : said : said!.items.some(i => i.key === key) ? undefined : null);
+      const shows = on.shows?.(reply, args, world, since) ?? ((key: string) => typeof said === "string" ? said === NOTHING ? null : said : said!.items.some(i => i.key === key) ? undefined : null);
       const end: End = { done: [], left: [], lost: [] };
       for (const key of all) { const now = shows(key); if (now === null) end.done.push(key); else end.left.push({ key, why: now === undefined ? why : sentence(now) }); }
       return end;
@@ -171,11 +180,13 @@ export class CardActs {
   }
   /** What became of each, and a card for what didn't happen, in one write; then the answer goes. */
   private async finish(id: string, acts: readonly CardAct[]): Promise<void> {
-    const over = acts.map(a => ({ a, end: this.ends.get(a.id)! })), again: { a: CardAct; keys: string[]; fresh: FrozenAct | null }[] = [];
-    for (const { a, end } of over) {
+    const over = acts.map(a => ({ a, end: this.ends.get(a.id)! }));
+    // The new card's dry runs have the rest of the time: one that never answers gives a card that asks for a new plan.
+    this.by += (this.d.runMs ?? 120_000) / 4;
+    const again = (await Promise.all(over.map(async ({ a, end }) => {
       const keys = [...end.left.map(l => l.key), ...end.lost], on = ON_A_CARD[a.tool as CardTool]!;
-      if (keys.length) again.push({ a, keys, fresh: await this.freeze(randomUUID(), a.tool, on.only ? on.only(a.args, keys) : a.args).catch(() => null) });
-    }
+      return keys.length ? [{ fresh: await this.within(this.freeze(randomUUID(), a.tool, on.only ? on.only(a.args, keys) : a.args)).catch(() => null) }] : [];
+    }))).flat();
     const made = await this.d.store.mutateWorkspace(ASSISTANT_KEY, w => {
       const q = w.questions.find(q => q.id === id);
       if (!q?.answer || !isActing(q)) return null;
@@ -192,8 +203,9 @@ export class CardActs {
       return { next };
     });
     for (const { a } of over) { this.ends.delete(a.id); this.mine.delete(a.id); }
-    if (made) await this.d.send(id);
+    // The answer is on its way by itself from here: a queue that hangs doesn't hold the next press or the new card.
     if (made?.next) this.d.asked([made.next]);
+    if (made) await this.within(this.d.send(id)).catch(error => { if (!(error instanceof TookTooLong)) throw error; });
   }
 
   /** The Assistant sent this very message in chat, so an open card that offers it doesn't send it again. */

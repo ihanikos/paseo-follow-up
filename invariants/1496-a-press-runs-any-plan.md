@@ -6,7 +6,9 @@
    something else, nothing on that option runs and a new card says what it would do. A set that goes partly says which, and
    its new card holds the rest. After a restart in the middle, or when it throws once it began, the worker looks first and
    says "done" only for what that shows; a message, a rerun or a repair that may have gone is never done again by itself,
-   and a card says that nobody knows. Neither does one that doesn't answer hold up the next press. Another agent's question
+   and a card says that nobody knows. One limit holds for the whole press, its new card included, so one that doesn't answer
+   doesn't hold up the next. It is given up on before the card says so, and what wakes up later does nothing any more. A
+   setting's words name what changes, from what and to what. Another agent's question
    shows its own words and the whole answer, isn't answered when it changed, and isn't on a card at all when it may ask to
    merge, post, close or archive. A setting that lets agents merge or post by themselves says so in plain words, and a
    workflow is shown and compared by what it holds. A press from a place that couldn't show

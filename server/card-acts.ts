@@ -62,7 +62,7 @@ export type OnCard = {
    * What a look afterwards shows of an item: null when it is done, a sentence when it can't be done any more, undefined
    * when it could still be done. Without it: `NOTHING` or an item that `say` leaves out is done, any other refusal isn't.
    */
-  shows?(reply: Reply, args: Args, world: CardWorld): (key: string) => string | null | undefined;
+  shows?(reply: Reply, args: Args, world: CardWorld, /** When it was pressed. */ since: number): (key: string) => string | null | undefined;
   /** What goes along with the call that no agent gives: the worker's own check that it is still what the card showed. */
   carries?(args: Args, world: CardWorld): Args;
   /** Said instead of "It would do something else now" when what it is about changed. */
@@ -174,27 +174,28 @@ const isRecord = (v: unknown): v is Record<string, unknown> => !!v && typeof v =
 const fieldWords = (path: readonly string[]) => path.map(k => k.replace(/^enable_/, "").replace(/_/g, " ").replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase()).join(" ");
 const valueWords = (v: unknown): string => v === null || v === undefined ? "not set" : v === true ? "on" : v === false ? "off" : typeof v === "string" ? v.includes("\n") || v.length > 60 ? `\n${v.trim().split("\n").map(l => `> ${l}`.trimEnd()).join("\n")}\n` : v.trim() || "empty"
   : typeof v === "number" ? String(v) : Array.isArray(v) ? v.length ? v.map(valueWords).join(", ") : "none" : Object.entries(v as object).map(([k, x]) => `${fieldWords([k])} ${valueWords(x)}`).join(", ") || "none";
-type Leaf = { path: string[]; to: unknown; from?: unknown; known: boolean };
+type Leaf = { path: string[]; to: unknown; from?: unknown; known: boolean; /** Its name, where the path is no words. */ what?: string };
 /** Every value that would change, one by one. A list is one value. */
 function leaves(to: unknown, from: unknown, known: boolean, path: string[] = []): Leaf[] {
   if (!isRecord(to)) return known && json(to) === json(from ?? null) ? [] : [{ path, to, from, known }];
   return Object.entries(to).flatMap(([k, v]) => leaves(v, isRecord(from) ? from[k] : undefined, isRecord(from) && k in from, [...path, k]));
 }
-const settingWords = (l: Leaf) => { const what = fieldWords(l.path), now = l.known ? ` (now ${valueWords(l.from).trim()})` : ""; return `${what[0]!.toUpperCase()}${what.slice(1)}: ${valueWords(l.to)}${now}`; };
+const settingWords = (l: Leaf) => { const what = l.what ?? fieldWords(l.path), now = l.known ? ` (now ${valueWords(l.from).trim()})` : ""; return `${what[0]!.toUpperCase()}${what.slice(1)}: ${valueWords(l.to)}${now}`; };
 function settings(changed: readonly Leaf[], where = ""): Said {
   const lines = changed.map(settingWords);
   return { label: changed.length === 1 && lines[0]!.length <= 90 && !lines[0]!.includes("\n") ? `Change a setting${where}: ${lines[0]}` : `Change ${n(changed.length, "setting")}${where}`,
     detail: changed.length === 1 && lines[0]!.length <= 90 && !lines[0]!.includes("\n") ? "" : lines.join(". ").replace(/\n\. /g, "\n"),
-    items: changed.map(l => ({ key: l.path.join("."), name: `setting ${fieldWords(l.path)}`, exact: json(l.to) })) };
+    items: changed.map(l => ({ key: l.path.join("."), name: `setting ${l.what ?? fieldWords(l.path)}`, exact: json(l.to) })) };
 }
 /** The field that can't be changed from a card, or null. */
 export function refusedField(tool: AgentTool, given: Record<string, unknown>): string | null {
   const fields = SETTING_FIELDS[tool], bad = Object.keys(given).find(k => given[k] !== undefined && !fields?.card.includes(k));
   return bad ? `${tool}'s ${bad} can't be changed from a card: the developer sets it in Follow-up's Settings.` : null;
 }
+const NOW_UNREAD = "What is set now couldn't be read just now.";
 const change = (tool: AgentTool, say: (change: Record<string, any>, before: Record<string, any>, world: CardWorld) => Said | string): OnCard => ({
   readBack: true,
-  say: (reply, _args, world) => refusedField(tool, reply.change ?? {}) ?? say(reply.change ?? {}, reply.before ?? {}, world),
+  say: (reply, _args, world) => refusedField(tool, reply.change ?? {}) ?? (reply.before ? say(reply.change ?? {}, reply.before, world) : NOW_UNREAD),
 });
 
 // ---------- the lists ----------
@@ -215,7 +216,7 @@ export const ON_A_CARD: Partial<Record<CardTool, OnCard>> = {
     if (q.closed) return "It is closed.";
     if (args.images?.length) return "A card can't show the pictures that would go along. Send it without a card.";
     const option = q.options.find(o => o.letter === String(args.choice).trim().toUpperCase()), said = [option ? `${option.letter}. ${option.label}` : null, args.words?.trim()].filter(Boolean).join("\n");
-    const own = `The developer answers it where it stands, on its own card of ${name(w.title, 60)}.`;
+    const own = `Tell them in words: the question is "${clipText(q.title, 80)}", in the workspace ${name(w.title, 60)}, and they answer it on its own card there.`;
     if ([q.title, q.question, q.text, q.background, said, args.choice, ...q.options.flatMap(o => [o.label, o.consequence])].some(t => t && speaksOfActing(String(t)))) return `That question asks to merge, post, close or archive, or may. ${own}`;
     const detail = `It asks: "${q.question.trim()}"${q.text ? ` With the text: "${q.text.trim()}"` : ""}`;
     if (detail.length > CONSEQUENCE_MAX) return `That question is longer than a card can show. ${own}`;
@@ -243,11 +244,11 @@ export const ON_A_CARD: Partial<Record<CardTool, OnCard>> = {
   read, sign_off: read,
   snooze: inboxAct((names, args, world) => `Put ${names} off ${untilWords(args.until, resolveUntil(args.until, new Date(world.now), world.timeZone) ?? args.until, world)}`, "putting off",
     (row, args, world) => [row.seq, untilExact(args.until, resolveUntil(args.until, new Date(world.now), world.timeZone) ?? args.until)], row => !!row.snooze),
-  snooze_workspace: { readBack: true, shows: (reply, args, world) => key => {
-    const w = workspaceOf(world, key), until = w?.snooze?.until, hours = /^(\d+)\s*h$/.exec(String(args.until ?? "").trim());
+  snooze_workspace: { readBack: true, shows: (_reply, args, world, since) => key => {
+    const w = workspaceOf(world, key);
     if (!w) return "That workspace isn't followed any more.";
-    // An hour from the press ends within the hour that starts now.
-    return (args.bring_back ? !until : hours ? !!until && Date.parse(until) - world.now <= Number(hours[1]) * 3_600_000 : !!until && until === reply.snooze?.until) ? null : undefined;
+    // One put off before the press says nothing about this one.
+    return (args.bring_back ? !w.snooze : !!w.snooze && Date.parse(w.snooze.at) >= since) ? null : undefined;
   }, say(reply, args, world) {
     const w = workspaceOf(world, reply.workspaceId);
     if (!w) return "That workspace isn't followed any more.";
@@ -266,9 +267,9 @@ export const ON_A_CARD: Partial<Record<CardTool, OnCard>> = {
     if (!at && !args.undo && args.key && workspaceOf(world, args.workspaceId)) return workspaceOf(world, args.workspaceId)!.dismissed?.some(d => d.key === args.key) ? NOTHING : "It isn't in Needs you any more.";
     return at && !args.undo ? single(`${at.w.id}:${args.key}`, `Dismiss ${name(at.i.title)} of ${name(at.w.title, 60)}`, needKey(at.i), "Its agent isn't told.") : "This card can only dismiss a workspace's own item in Needs you.";
   } },
-  keep_or_drop_task: { readBack: true, shows: (_reply, args, world) => () => {
+  keep_or_drop_task: { readBack: true, shows: (_reply, args, world, since) => () => {
     const o = taskOf(world, args)?.o;
-    return !o ? "That task isn't there any more." : o.status === "done" ? "It is done." : o.status === "waived" ? args.answer === "drop" ? null : "It is closed." : args.answer === "keep" && o.kept && world.now - Date.parse(o.kept.at) < 86_400_000 ? null : undefined;
+    return !o ? "That task isn't there any more." : o.status === "done" ? "It is done." : o.status === "waived" ? args.answer === "drop" ? null : "It is closed." : args.answer === "keep" && o.kept && Date.parse(o.kept.at) >= since ? null : undefined;
   }, now: args => { const { expectedRevision: _at, ...rest } = args; return rest; }, say(_reply, args, world) {
     const at = taskOf(world, args);
     if (!at || args.ask || args.answer === "undo") return "This card can only keep or drop a workspace's task.";
@@ -288,22 +289,32 @@ export const ON_A_CARD: Partial<Record<CardTool, OnCard>> = {
     const changed = (reply.changes as { key: string; from: unknown; to: unknown }[]).flatMap(c => leaves(c.to, c.from, true, [c.key]));
     return changed.length ? settings(changed) : NOTHING;
   } },
-  set_brief_settings: change("set_brief_settings", (to, before) => { const c = leaves(to, before.settings ?? before, true); return c.length ? settings(c, " of the brief") : NOTHING; }),
-  set_compass: change("set_compass", (to, before) => { const c = leaves(to, before.config ?? before, false); return c.length ? settings(c, " of Compass") : NOTHING; }),
+  set_brief_settings: change("set_brief_settings", (to, before) => { const c = leaves(to, before.queue, true); return c.length ? settings(c, " of the brief") : NOTHING; }),
+  set_compass: change("set_compass", (to, before) => { 
+    const { source, remove, ...rest } = to, now = before.settings ?? {}, sources = (now.sources ?? []) as Reply[], c = leaves(rest, { ...now, plan: before.plan, queue: before.brief?.queue }, false);
+    const at = source?.id ? sources.find(s => s.id === source.id) : null, gone = remove ? sources.find(s => s.id === remove) : null;
+    if (source?.id && !at) return "That source isn't in Compass any more.";
+    if (source) { const { id: _id, label, ...fields } = source, of = at ? `source "${at.label}"` : `new source "${label ?? "Untitled"}"`;
+      c.push(...leaves(at ? { ...(label === undefined ? {} : { label }), ...fields } : fields, at ?? undefined, !!at, ["source", String(source.id ?? "new")]).map(l => ({ ...l, what: `${of} ${fieldWords(l.path.slice(2))}` }))); }
+    if (gone) c.push({ path: ["remove", String(remove)], to: "removed", from: gone.enabled, known: true, what: `source "${gone.label}"` });
+    return c.length ? settings(c, " of Compass") : NOTHING;
+  }),
   save_reviewers: change("save_reviewers", (to, before) => {
     const logins = (list: unknown) => ((list ?? []) as { login: string }[]).map(r => r.login), where = to.repo ? ` for ${to.repo}` : "";
-    const was = to.repo ? before.config?.repos?.[String(to.repo).toLowerCase()] : before.config?.defaults;
-    if (was && json(logins(was)) === json(logins(to.reviewers))) return NOTHING;
-    return single(`reviewers:${to.repo ?? "default"}`, `Set the reviewers${where} to ${logins(to.reviewers).length ? andList(logins(to.reviewers)) : "nobody"}`, logins(to.reviewers), was ? `Now ${andList(logins(was)) || "nobody"}.` : "");
+    const own = to.repo ? before.config?.repos?.[String(to.repo).toLowerCase()] : before.config?.defaults ?? [], was = own ?? before.config?.defaults ?? [];
+    if (own && json(logins(own)) === json(logins(to.reviewers))) return NOTHING;
+    return single(`reviewers:${to.repo ?? "default"}`, `Set the ${to.repo ? "" : "default "}reviewers${where} to ${logins(to.reviewers).length ? andList(logins(to.reviewers)) : "nobody"}`, logins(to.reviewers), `Now ${own ? "" : "the default list: "}${andList(logins(was)) || "nobody"}.`);
   }),
-  set_pr_workflow: change("set_pr_workflow", (to, _before, world) => {
+  set_pr_workflow: { readBack: true, say(reply, _args, world) {
+    const to = reply.change ?? {}, bad = refusedField("set_pr_workflow", to);
+    if (bad) return bad;
     if (!world.workflows) return "How pull requests ship couldn't be read just now.";
     const said = workflowWords(to as SetPrWorkflowInput, world.workflows);
     return typeof said === "string" ? said : !said ? NOTHING : { label: said.label, detail: said.detail, items: [{ key: "workflow", name: "changing how pull requests ship", exact: json(said.exact) }] };
-  }),
+  } },
   set_feature: change("set_feature", (to, before) => {
     const f = ((before.features ?? []) as Reply[]).find(f => f.id === to.id);
-    return f && f.on === to.on ? NOTHING : single(`feature:${to.id}`, `Turn ${f?.label ?? to.id} ${to.on ? "on" : "off"}`, to.on, (to.on ? f?.does : f?.off) ?? "");
+    return f && f.on === to.on ? NOTHING : single(`feature:${to.id}`, `Turn ${f?.label ?? to.id} ${to.on ? "on" : "off"}`, to.on, [`Now ${f?.on === undefined ? "not known" : f.on ? "on" : "off"}.`, to.on ? f?.does : f?.off].filter(Boolean).join(" "));
   }),
 };
 

@@ -222,6 +222,26 @@ test("one that never answers lets the next press through, and isn't run again by
   assert.deepEqual([f.tools.ran.length, f.asked.length, f.told().length], [2, cards, told]);
 });
 
+test("one that is too slow to start doesn't go out late, so its new card sends it once", async t => {
+  const f = await heldFixture(t); messages(f); f.tools.runMs = 20;
+  let wake = () => {}; f.tools.before = () => new Promise<void>(done => { wake = done; });
+  await pressWhole(f, await sendCard(f, "Please fix the login page.")); await f.settle();
+  assert.match(f.told().at(-1)!, /Not done: sending the message .*It didn't answer in time\./);
+  f.tools.before = null; wake(); await new Promise(done => setImmediate(done));
+  assert.deepEqual(f.tools.ran, []);
+  await pressWhole(f, f.asked.at(-1)!.id); await f.settle();
+  assert.equal(f.tools.ran.length, 1);
+});
+
+test("a dry run that never answers doesn't hold the next press either", async t => {
+  const f = await heldFixture(t); pins(f); f.tools.runMs = 20;
+  const one = await pinCard(f, "w1"), two = await pinCard(f, "w2"), dry = f.tools.dry.pin_workspace!;
+  f.tools.dry.pin_workspace = a => a.workspaceId === "w1" ? new Promise(() => undefined) : dry(a);
+  await f.press(one); await f.press(two); await f.settle();
+  assert.deepEqual(f.tools.ran.map(r => r.args.workspaceId), ["w2"]);
+  assert.equal(f.asked.at(-1)!.options[0]!.label, "Plan it again");
+});
+
 test("after a restart it is done only when that shows; what can't be done any more says so", async t => {
   const f = await heldFixture(t); let closed = false;
   f.tools.dry.add_reviewers = a => ({ rows: (a.prs as string[]).map(pr => ({ pr, reviewers: ["dana"], blockers: closed ? ["Not an open PR that is ready for review."] : [] })) });
@@ -254,7 +274,7 @@ test("a card that answers a question shows its own words and the whole answer", 
   await pressWhole(f, q.id); await f.settle();
   assert.deepEqual(f.tools.carried, [{ asked: "Should the banner stay on the refunds page?", askedText: "The banner says: refunds take 3 days." }], "and the worker's own check of both comes along");
   asks(f, `Which one? ${"The wide banner or the tall one. ".repeat(30)}`);
-  await assert.rejects(answerCard(f), /longer than a card can show.*answers it where it stands.*Nothing was asked/);
+  await assert.rejects(answerCard(f), /longer than a card can show.*Tell them in words.*Nothing was asked/);
 });
 
 test("a question that changed under the card isn't answered", async t => {
@@ -272,12 +292,14 @@ test("a question that asks to merge, post, close or archive isn't answered from 
   const f = await heldFixture(t);
   for (const words of ["Checks are green. Should I merge #12 now?", "Ready for merging?", "Can I post it on the pull request?", "Is it fine to close the old issue?", "Archive this workspace?", "Shall I turn on auto-merge?", "Do you approve #12?", "OK to land it?"]) {
     asks(f, words);
-    await assert.rejects(answerCard(f), /asks to merge, post, close or archive.*answers it where it stands.*Nothing was asked/, words);
+    await assert.rejects(answerCard(f), /asks to merge, post, close or archive.*Tell them in words.*Nothing was asked/, words);
   }
+  const titled = asks(f, "Should I merge it?"); titled.title = "The refunds change";
+  await assert.rejects(answerCard(f), /the question is "The refunds change", in the workspace "Refunds", and they answer it on its own card there\./, "which question and where, so the developer finds it");
   asks(f, "What next?", { options: [{ letter: "A", label: "Merge it" }, { letter: "B", label: "Wait" }] });
-  await assert.rejects(answerCard(f), /where it stands/, "in an option");
+  await assert.rejects(answerCard(f), /on its own card there/, "in an option");
   asks(f, "What next?");
-  await assert.rejects(answerCard(f, "other", "Merge it once it's green."), /where it stands/, "in the answer");
+  await assert.rejects(answerCard(f, "other", "Merge it once it's green."), /on its own card there/, "in the answer");
   asks(f, "Which banner goes on the landing page, wide or tall?"); await answerCard(f);
   const q = asks(f, "Should the banner stay?"), id = await f.card("The banner?", [{ label: "Yes", approves: [planned(f, "answer_question", { workspaceId: "w1", questionId: "Q3", choice: "A" })] }, SKIP]);
   q.question = "Should I merge #12?";

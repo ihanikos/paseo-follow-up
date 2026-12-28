@@ -696,6 +696,7 @@ export class Overseer {
     const request = relay && "id" in relay ? relay.id : null;
     const text = request ? relayPrompt({ id: request, ask: args.text, origin, ...(pressed ? { pressed: true } : {}) }) : words(args.text);
     const messageId = request ?? randomUUID();
+    pressed?.began();
     await this.d.inbox.noteDelivery(args.agentId, messageId, sender === "developer" ? "developer" : undefined);
     // Sending to an unloaded agent wakes it. That's Tom's explicit ask here, so it's allowed, and the reply says so.
     const woke = !isLoaded(agent);

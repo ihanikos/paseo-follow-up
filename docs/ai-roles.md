@@ -420,7 +420,7 @@ it answers itself, bigger work goes to a new workspace.
   - **Another agent's question** stands on the option in its own words, with the whole answer. The press carries both the
     question and its text (`carries`), and one that changed since isn't answered. One that may ask to merge, post, close or
     archive (`speaksOfActing` in `server/their-word.ts`, the same verbs as for the developer's own words) can't go on a
-    card: it is answered on its own.
+    card: it is answered on its own, and the refusal has the Assistant say which question it is and in which workspace.
   - **How pull requests ship** (`server/workflow-words.ts`) is worked out from the saved workflows before and after the
     change. Letting agents merge, or reply and close threads, by themselves is said first and in those words, with what
     is so now. A workflow it names is shown with all it holds, and that is what the press is compared with.
@@ -438,8 +438,11 @@ it answers itself, bigger work goes to a new workspace.
     planned anew. Only a refusal before it began is "not done". When Follow-up restarts in the middle, or
     the act throws, what can be read again is (`readBack`, `shows`): done only when that shows it, else offered again or
     said why it can't be done any more. A message, a rerun or a repair may have gone, so the card says that nobody knows,
-    and why, and recommends leaving it. The same after two minutes without an answer: the next press goes on, and the
-    late one is neither waited for nor run again.
+    and why, and recommends leaving it.
+  - **Two minutes for a press** (`runMs`), everything in it included, and half a minute more for its new card: then the next
+    press goes on. A press that is over is given up on before the card says anything. Whatever wakes up later asks right
+    before it sends, starts or saves (`began`), also between two pull requests, and stops there. So "not done" stays
+    true, and one that had begun is "nobody knows". A new card whose dry run doesn't answer in time asks for a new plan.
   - **A note or a picture** with the press: nothing runs, and the Assistant reads it and does it itself. While Paseo is away the press stays due and is tried again.
 - **What it does only on the developer's word** (invariant 1484, `the-assistant-acts-on-their-word`): Follow-up's own tools
   merge, turn on merge when ready, fast-track, approve, send a review, reply, close an issue, archive a workspace and

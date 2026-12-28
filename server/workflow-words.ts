@@ -11,7 +11,7 @@ import { applyChange, findWorkflow, sameSettings, workflowById, workflowFor, typ
 export type Workflows = { config: PrWorkflowConfig; logins: readonly string[] };
 type Place = { name: string; was: Record<string, unknown>; now: Record<string, unknown> };
 
-const comments = { reply: "agents reply and close review threads on GitHub by themselves", fix: "agents only push the fix, and people write there", off: "agents are sent no review comments" } as const;
+const comments = { reply: "agents reply and close review threads on GitHub by themselves", fix: "agents only push the fix, and people write the comments", off: "agents are sent no review comments" } as const;
 const words: Record<keyof WorkflowSettings, (v: any) => string> = {
   review: v => v === "none" ? "agents merge their own pull requests" : "a person reviews and merges",
   reviewComments: (v: keyof typeof comments) => comments[v],
@@ -36,8 +36,9 @@ export function workflowWords(change: SetPrWorkflowInput, { config, logins }: Wo
   const next = structuredClone(config), given = { ...change };
   // Taken away, or made with these very settings: it is so already.
   if (given.delete && !findWorkflow(config, given.delete.workflow)) delete given.delete;
-  if (given.define?.name) {
-    const there = findWorkflow(config, given.define.name), from = given.define.from ? findWorkflow(config, given.define.from) : workflowById(config, config.rule.other);
+  if (given.define) {
+    // The name `defineWorkflow` gives one without.
+    const from = given.define.from ? findWorkflow(config, given.define.from) : workflowById(config, config.rule.other), there = from && findWorkflow(config, given.define.name ?? `${from.name} copy`);
     const { name: _n, from: _f, ...patch } = given.define;
     if (there && from && sameSettings(there, { ...from, ...Object.fromEntries(Object.entries(patch).filter(([, v]) => v !== undefined)) })) delete given.define;
   }
@@ -59,7 +60,7 @@ export function workflowWords(change: SetPrWorkflowInput, { config, logins }: Wo
   for (const g of groups.values()) {
     const where = andList(g.where);
     if (g.field === "review" && g.now === "none") lets.unshift({ label: `let agents merge their own pull requests in ${where} without a review`, was: "Now a person reviews and merges them." });
-    else if (g.field === "reviewComments" && g.now === "reply") lets.push({ label: `let agents reply and close review threads on GitHub in ${where} by themselves`, was: g.was === "off" ? "Now they are sent no review comments." : "Now they only push the fix, and people write there." });
+    else if (g.field === "reviewComments" && g.now === "reply") lets.push({ label: `let agents reply and close review threads on GitHub in ${where} by themselves`, was: g.was === "off" ? "Now they are sent no review comments." : "Now they only push the fix, and people write the comments." });
     else if (g.field === "deploy" || g.field === "mergeQueue") for (const text of parts(g.was, g.now, g.field === "deploy" ? "Deploy check" : "Merge queue")) rest.push({ text, where });
     else { const f = g.field as keyof WorkflowSettings; rest.push({ text: `${FIELDS.find(([k]) => k === f)![1]}: ${words[f](g.now)} (now ${words[f](g.was)})`, where }); }
   }
@@ -68,7 +69,7 @@ export function workflowWords(change: SetPrWorkflowInput, { config, logins }: Wo
   const flows: Workflow[] = [], held: string[] = [], does: string[] = [];
   const show = (w: Workflow, was?: string) => { if (flows.includes(w)) return; flows.push(w); held.push(`"${w.name}"${was ? ` (now "${was}")` : ""} holds: ${holds(w)}.`); };
   const uses = (c: PrWorkflowConfig, repo: string) => workflowFor(c, repo, logins).workflow;
-  if (named && change.workflow !== undefined && uses(config, named).id !== uses(next, named).id) { does.push(`use the workflow "${uses(next, named).name}" ${places.length ? "there" : `in ${named}`}`); show(uses(next, named), uses(config, named).name); }
+  if (named && change.workflow !== undefined && uses(config, named).id !== uses(next, named).id) { does.push(`use the workflow "${uses(next, named).name}" in ${named}`); show(uses(next, named), uses(config, named).name); }
   for (const k of ["own", "other"] as const) if (change.rule?.[k] && config.rule[k] !== next.rule[k]) { does.push(`use the workflow "${workflowById(next, next.rule[k]).name}" in ${rule(k).name}`); show(workflowById(next, next.rule[k]), workflowById(config, config.rule[k]).name); }
   if (given.define) { const made = next.workflows.find(w => !config.workflows.some(x => x.id === w.id)); if (made) { does.push(`make the workflow "${made.name}"`); show(made); } }
   if (given.edit) { const was = findWorkflow(config, given.edit.workflow), now = was && next.workflows.find(w => w.id === was.id); if (was && now && JSON.stringify(was) !== JSON.stringify(now)) { does.push(`change the workflow "${was.name}"`); show(now, was.name === now.name ? undefined : was.name); } }
@@ -78,9 +79,10 @@ export function workflowWords(change: SetPrWorkflowInput, { config, logins }: Wo
 
   const one = rest.length && rest.every(r => r.where === rest[0]!.where) ? ` for ${rest[0]!.where}` : "";
   const alone = !lets.length && !does.length && rest.length === 1 && rest[0]!.text.length <= 90;
-  const lines = alone ? [] : [...new Set(lets.map(l => l.was)), ...rest.map(r => `${r.text}${one ? "" : ` for ${r.where}`}.`), ...held];
   // Under a workflow's own words its single settings are said below, not counted.
   const label = [...lets.map(l => l.label), ...does, ...(rest.length && !does.length ? [alone ? `change a setting${one}: ${rest[0]!.text}` : `change ${rest.length} ${lets.length ? "more " : ""}setting${rest.length === 1 ? "" : "s"}${one}`] : [])];
+  // Where stands on each line, unless the label says that very place.
+  const lines = alone ? [] : [...new Set(lets.map(l => l.was)), ...rest.map(r => `${r.text}${one && !does.length ? "" : ` for ${r.where}`}.`), ...held];
   return { label: `${label[0]![0]!.toUpperCase()}${label.join(", and ").slice(1)}`, detail: lines.join(" "),
     exact: { places: places.map(p => [p.name, p.now]), flows: flows.map(({ id: _id, ...w }) => w), gone: gone ?? null } };
 }

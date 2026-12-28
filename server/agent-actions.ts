@@ -366,7 +366,7 @@ export function prRow(w: Workspace, p: Pr) {
   };
 }
 
-type Plan = { id: string; tool: AgentTool; caller: string; expiresAt: number; run: () => Promise<unknown>; /** The dry run's own arguments, for a card. */ args?: Record<string, unknown>; /** On a card: the developer's press runs it. */ carded?: true };
+type Plan = { id: string; tool: AgentTool; caller: string; expiresAt: number; /** `began`: right before each thing that can't be taken back; it throws when a press was given up on. */ run: (began?: () => void) => Promise<unknown>; /** The dry run's own arguments, for a card. */ args?: Record<string, unknown>; /** On a card: the developer's press runs it. */ carded?: true };
 
 const PLAN_TTL_MS = 5 * 60_000;
 export class AgentActions {
@@ -395,7 +395,10 @@ export class AgentActions {
   async dry(caller: string, tool: AgentTool, args: Record<string, unknown>, /** What the worker adds to the call itself, that no agent gives. */ carries: Record<string, unknown> = {}): Promise<{ reply: Record<string, any>; run: (began: () => void) => Promise<unknown> }> {
     const reply = await this.dispatch(caller, tool, structuredClone(args), carries) as Record<string, any>, plan = this.plans.get(reply?.planId ?? "");
     this.plans.delete(reply?.planId ?? "");
-    return { reply, run: async began => { if (!plan) throw new Error("There is nothing to run."); began(); return plan.run(); } };
+    return { reply, run: async began => { if (!plan) throw new Error("There is nothing to run."); 
+      // One that doesn't say itself when it begins counts as begun from the start.
+      if (!plan.run.length) began();
+      return plan.run(began); } };
   }
 
   private async dispatch(caller: string, tool: AgentTool, raw: unknown, carries?: Record<string, unknown>): Promise<unknown> {
@@ -462,7 +465,7 @@ export class AgentActions {
     for (const w of this.tracked(state)) { const p = w.prs.find(p => p.key.toLowerCase() === key.toLowerCase()); if (p) return { w, p }; }
     throw new Error(`${key} isn't a PR in a tracked workspace. Use a key from list_prs.`);
   }
-  private plan(caller: string, tool: AgentTool, run: () => Promise<unknown>, ttl = PLAN_TTL_MS): string {
+  private plan(caller: string, tool: AgentTool, run: (began?: () => void) => Promise<unknown>, ttl = PLAN_TTL_MS): string {
     for (const [key, p] of this.plans) if (p.expiresAt <= this.now()) this.plans.delete(key);
     const planId = randomUUID();
     this.plans.set(planId, { id: planId, tool, caller, expiresAt: this.now() + ttl, run });
@@ -520,7 +523,8 @@ export class AgentActions {
     // Read as the acting agent, the caller its confirm runs as, so a read that answers per caller shows the agent what
     // its confirm would meet (a refusal reads as no before).
     const readBefore = () => this.d.rpc!.call(t.before!.rpc, t.before!.input ? t.before!.input(given) : {}, actor).then(seen);
-    const before = t.before ? await readBefore().then(out => reader?.view ? reader.view(out, {}) : out).catch(() => null) : undefined;
+    // A card says what is so now, so it gets all of it.
+    const before = t.before ? await readBefore().then(out => reader?.view && !carries ? reader.view(out, {}) : out).catch(() => null) : undefined;
     // Invariant 310: code from outside Follow-up (an install, an update, a plugin started) runs only on the developer's
     // Approve. The confirm files the request in Needs you and runs nothing; the dry run says so up front.
     const outside = outsideCode(t.rpc, checked);
@@ -536,8 +540,9 @@ export class AgentActions {
         next: `Only when the developer asked for this: call ${t.name} with confirm=true and planId=${planId} within 5 minutes to send them the request.` };
     }
     // Invariant 264: the confirm answers with what changed against the read just before it ran, never the whole config.
-    const planId = this.plan(caller, t.name as AgentTool, () => this.onTheirWord(caller, t.name as AgentTool, checked, async (now = checked, saw) => {
+    const planId = this.plan(caller, t.name as AgentTool, began => this.onTheirWord(caller, t.name as AgentTool, checked, async (now = checked, saw) => {
       const was = t.before ? await readBefore().catch(() => null) : undefined;
+      began?.();
       const out = await this.d.rpc!.call(t.rpc, now, actor); saw?.(out); await this.note(caller, caller, t.name);
       return confirmedResult(t.name, was, seen(out));
     }));
@@ -545,7 +550,7 @@ export class AgentActions {
     const masked = t.hidden?.some(k => (checked as Record<string, unknown>)?.[k] !== undefined)
       ? { ...(checked as Record<string, unknown>), ...Object.fromEntries(t.hidden.filter(k => (checked as Record<string, unknown>)[k] !== undefined).map(k => [k, "(hidden)"])) } : checked;
     const shown = images ? { ...(masked as Record<string, unknown>), images: images.map(i => ({ name: i.name, mimeType: i.mimeType, bytes: base64Bytes(i.data) })) } : masked;
-    return { dryRun: true, planId, tool: t.name, change: shown, ...(images ? { images: imagesPlanLine(images.map(i => ({ name: i.name, bytes: base64Bytes(i.data) }))) } : {}), ...(before !== undefined ? { before: touchedBefore(before, given) } : {}),
+    return { dryRun: true, planId, tool: t.name, change: shown, ...(images ? { images: imagesPlanLine(images.map(i => ({ name: i.name, bytes: base64Bytes(i.data) }))) } : {}), ...(before !== undefined ? { before: carries ? before : touchedBefore(before, given) } : {}),
       next: `Only when the developer asked for this: call ${t.name} with confirm=true and planId=${planId} within 5 minutes.` };
   }
 
@@ -728,9 +733,10 @@ export class AgentActions {
       } catch (error) { return { pr: key, workspaceId: null, title: null, reviewers: [] as string[], source: args.reviewers ? "given" : "defaults", blockers: [error instanceof Error ? error.message : String(error)] }; }
     });
     const ready = rows.filter(r => !r.blockers.length);
-    const planId = ready.length ? this.plan(caller, "add_reviewers", async () => {
+    const planId = ready.length ? this.plan(caller, "add_reviewers", async began => {
       const results = [];
       for (const r of ready) {
+        began?.();
         try {
           const result = await this.d.prActions.requestReviewers(r.workspaceId!, r.pr, args.reviewers ? r.reviewers : undefined);
           await this.note(caller, findWorkspace(await this.d.store.snapshot(), r.workspaceId!).mainAgentId, "add_reviewers");
@@ -760,9 +766,10 @@ export class AgentActions {
       } catch (error) { return { pr: key, workspaceId: null, title: null, failed: [] as string[], target: null, blockers: [error instanceof Error ? error.message : String(error)] }; }
     }));
     const ready = rows.filter(r => !r.blockers.length);
-    const planId = ready.length ? this.plan(caller, "rerun_checks", async () => {
+    const planId = ready.length ? this.plan(caller, "rerun_checks", async began => {
       const results = [];
       for (const r of ready) {
+        began?.();
         const out = await rerunChecks.call(this.d.prActions, r.target!).catch((e: unknown) => ({ state: "failed" as const, result: e instanceof Error ? e.message : String(e) }));
         await this.note(caller, findWorkspace(await this.d.store.snapshot(), r.workspaceId!).mainAgentId, "rerun_checks");
         results.push({ pr: r.pr, ...out });
