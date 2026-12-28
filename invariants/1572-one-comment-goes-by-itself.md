@@ -1,4 +1,4 @@
-9999. **One comment goes by itself, once, and nothing goes with it unseen** (`one-comment-goes-by-itself`). A comment on code, on the
+1572. **One comment goes by itself, once, and nothing goes with it unseen** (`one-comment-goes-by-itself`). A comment on code, on the
    description or one of its images, and a reply in a thread, can be sent to GitHub alone: Send now in its box, under it while it
    waits, or `pr_review`'s `send`, planned and confirmed. No verdict goes with it and nothing else of the review. It is held 8
    seconds for Undo and takes a held review's own path (invariant 1442): on disk before GitHub is asked, looked for there when no
