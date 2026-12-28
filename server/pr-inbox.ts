@@ -27,11 +27,12 @@ import { withQueueRead, type QueuedPr, type QueueReads } from "./queue-reads";
 import { inboxQueueState, mergesStack } from "../shared/pr-inbox";
 import type { Actor } from "../shared/actor";
 import { WriteBehind } from "./write-behind";
-import { addsNames, afterWrite, writeSlot, WRITE_KEEP_MS } from "../shared/pr-undo";
+import { addsNames, afterReview, afterWrite, writeSlot, WRITE_KEEP_MS } from "../shared/pr-undo";
 import { MERGED_BASE_FIELDS, mergedBase } from "../shared/pr-actions";
 import type { InboxAction } from "./pr-actions";
 import { PR_ISSUES_MAX, linearHome, prIssueLinks, type LinkedFile, type PrIssueLink } from "../shared/linked";
 import { changeRequestAnswer } from "../shared/pr-ownership";
+import { APPROVAL_RULES, approvalRule, approvalsGiven, type ApprovalRule } from "./pr-approvals";
 import { pendingOf } from "./pr-review";
 import { ALL_PATCH_LINES } from "../shared/diff-rows";
 import { changedRanges, highlightPatch } from "../shared/highlight";
@@ -88,27 +89,11 @@ export { SIGNED_HOSTS } from "./pr-images";
 
 
 
-/**
- * How many approvals the base branch asks for, in the reads already made (measured: no point more). GitHub says it in
- * two places: a branch protection rule (`refUpdateRule`) and rulesets (`rules`), which don't include each other.
- */
-const APPROVAL_RULES = `refUpdateRule { requiredApprovingReviewCount requiresCodeOwnerReviews }
-    rules(first: 20) { nodes { parameters { ... on PullRequestParameters { requiredApprovingReviewCount requireCodeOwnerReview } } } }`;
-type ApprovalRule = { asked: number; owners: boolean };
-/** The strictest approvals rule of a PR's base branch, or null when GitHub tells none. */
-function approvalRule(n: Node): ApprovalRule | null {
-  const rule = n.baseRef?.refUpdateRule;
-  const all: Node[] = [...(rule ? [{ count: rule.requiredApprovingReviewCount, owners: rule.requiresCodeOwnerReviews }] : []),
-    ...(n.baseRef?.rules?.nodes ?? []).map((r: Node) => ({ count: r?.parameters?.requiredApprovingReviewCount, owners: r?.parameters?.requireCodeOwnerReview }))];
-  const asked = Math.max(0, ...all.map(r => Number(r.count) || 0));
-  return asked ? { asked, owners: all.some(r => r.owners) } : null;
-}
-/** The approvals a PR that needs review still lacks (InboxPr `needs`), or null when GitHub doesn't tell or counts them another way. `trunk`: its stack's rule (stackRules), for a base with none of its own. */
+/** The approvals a PR that needs review still lacks (InboxPr `needs`), or null when GitHub doesn't tell or counts them another way. `trunk`: its stack's rule (stackRules), for a base with none of its own, where GitHub sends no decision at all (null). */
 export function approvalsLeft(n: Node, trunk: ApprovalRule | null = null): NonNullable<InboxPr["needs"]> | null {
-  const rule = n.reviewDecision === "REVIEW_REQUIRED" ? approvalRule(n) ?? trunk : null; if (!rule) return null;
-  // Only someone who can write to the repository counts towards it.
-  const given = (n.latestReviews?.nodes ?? []).filter((r: Node) => r?.state === "APPROVED" && r.authorCanPushToRepository !== false).length;
-  return rule.asked > given ? { left: rule.asked - given, ...(rule.owners ? { owners: true } : {}) } : null;
+  const rule = n.reviewDecision === "REVIEW_REQUIRED" ? approvalRule(n) ?? trunk : n.reviewDecision ? null : trunk; if (!rule) return null;
+  const left = rule.asked - approvalsGiven(n.latestReviews?.nodes ?? []);
+  return left > 0 ? { left, ...(rule.owners ? { owners: true } : {}) } : null;
 }
 /**
  * GitHub gives no approvals rule for a PR based on another PR's branch. The other PRs of the same read do: down the
@@ -123,7 +108,7 @@ export function stackRules(nodes: readonly Node[]): (n: Node) => ApprovalRule | 
     if (n?.state === "OPEN") byHead.set(at(n, n.headRefName), n);
   }
   return n => {
-    if (baseOpenPr(n) === null) return null;
+    if (n.state !== "OPEN" || baseOpenPr(n) === null) return null;
     const seen = new Set<Node>(); let low = n;
     for (let below: Node | undefined; baseOpenPr(low) !== null && (below = byHead.get(at(low, low.baseRefName))) && !seen.has(below); low = below) seen.add(below);
     return rules.get(at(low, baseOpenPr(low) === null ? low.baseRefName : low.repository.defaultBranchRef.name)) ?? null;
@@ -1039,18 +1024,17 @@ export class PrInbox {
   private withReviewed(prs: InboxPr[], logins: readonly string[]): InboxPr[] {
     for (const [k, r] of this.reviewed) if (cacheAge(this.now(), r.at) > WRITE_KEEP_MS) this.reviewed.delete(k);
     if (!this.reviewed.size) return prs;
-    const me = (login: string) => logins.some(l => l.toLowerCase() === login.replace(/^@/, "").toLowerCase());
     return prs.map(p => {
       const r = this.reviewed.get(prKeyOf(p.repo, p.number));
       if (!r || (p.yourReview && p.yourReview.at >= r.at)) return p;
       // The pane's review line reads the reviewers: the developer is no longer waiting there either.
-      return { ...p, yourReview: r, reviewers: p.reviewers.map(x => !x.team && me(x.login) ? { ...x, state: r.state } : x) };
+      return afterReview(p, r, logins);
     });
   }
 
-  private withWrites(prs: InboxPr[]): InboxPr[] {
+  private withWrites(prs: InboxPr[], logins: readonly string[] = []): InboxPr[] {
     if (!this.writes.size) return prs;
-    return prs.map(p => { let q = p; const key = prKeyOf(p.repo, p.number); for (const w of this.writes.values()) if (w.key === key) q = afterWrite(q, w.action, w.reviewers); return q; });
+    return prs.map(p => { let q = p; const key = prKeyOf(p.repo, p.number); for (const w of this.writes.values()) if (w.key === key) q = afterWrite(q, w.action, w.reviewers, logins); return q; });
   }
 
   /** Opening a PR in the pane marks it read at what it showed. Per host, so every device agrees. */
@@ -1084,7 +1068,7 @@ export class PrInbox {
   /** What one batch action would do with these keys, from the last read. */
   async plan(action: BatchKind, keys: readonly string[], reviewers?: readonly string[], by?: "agent"): Promise<BatchPlan> {
     const v = await this.actingCopy();
-    const inbox = buildInbox({ ...inboxInputOf(v, this.now()), prs: this.withWrites(v.prs) });
+    const inbox = buildInbox({ ...inboxInputOf(v, this.now()), prs: this.withWrites(v.prs, v.logins) });
     return this.agentsPlan(batchPlan(action, keys, inbox, reviewers), inbox, by);
   }
   /**
@@ -1123,7 +1107,7 @@ export class PrInbox {
     if (tagsPr(action) && !reviewers?.length) throw new Error(`${action} takes names: ${action.endsWith("labels") ? "labels" : "assignees"}.`);
     if (action === "remove_reviewers" && !reviewers?.length) throw new Error("remove_reviewers takes reviewers: the logins whose review request to take back.");
     const v = await this.actingCopy();
-    const inbox = buildInbox({ ...inboxInputOf(v, this.now()), prs: this.withWrites(v.prs) });
+    const inbox = buildInbox({ ...inboxInputOf(v, this.now()), prs: this.withWrites(v.prs, v.logins) });
     const plan = await this.agentsPlan(batchPlan(action, keys, inbox, reviewers), inbox, o.by);
     if (o.only && plan.runs.some(r => !o.only!.some(k => samePrKey(k, r.key)))) throw new Error("The stack changed since this was checked, so nothing ran. Run the dry run again.");
     const batch = `b${++this.batchSeq}-${this.now()}`;

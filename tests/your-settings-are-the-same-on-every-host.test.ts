@@ -28,7 +28,7 @@ const NOW = Date.parse("2026-12-15T09:00:00.000Z");
 
 // ---------- every field has a kind ----------
 
-const FULL_AGENTS: Required<AgentSettingsFile> = { version: 1, roles: {}, enable_wait: false, enable_outside_runs: false, enable_keep_tasks: false, enable_coordination_tips: false, enable_task_links: false, enable_task_movers: false, enable_task_updates: false, task_updates: { dry_run: false }, outdated_asks: { dry_run: false }, enable_task_nudges: false, enable_landed_closes: false, landed_closes: {dry_run: false}, enable_turn_dispositions: false, turn_dispositions: {dry_run: false}, enable_parked_wakes: false, agent_messages_per_hour: 40 };
+const FULL_AGENTS: Required<AgentSettingsFile> = { version: 1, roles: {}, enable_wait: false, enable_outside_runs: false, enable_keep_tasks: false, enable_coordination_tips: false, enable_task_links: false, enable_task_movers: false, enable_task_updates: false, task_updates: { dry_run: false }, outdated_asks: { dry_run: true }, enable_task_nudges: false, enable_landed_closes: false, landed_closes: {dry_run: false}, enable_turn_dispositions: false, turn_dispositions: {dry_run: false}, enable_parked_wakes: false, agent_messages_per_hour: 40 };
 test("481: every field of every settings store has a kind, so a new setting picks one once", () => {
   const shapes: [keyof typeof SETTING_SCOPE, Record<string, unknown>][] = [
     ["display", (displayPreferences.schema as unknown as { shape: Record<string, unknown> }).shape],

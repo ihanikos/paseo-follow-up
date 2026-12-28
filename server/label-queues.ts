@@ -9,6 +9,7 @@ import { LIKELY_LABELS_MAX, queueOthersSchema, repoQueueSchema, type QueueOthers
 import { repoKey } from "../shared/reviewers";
 import type { GithubApi } from "./github-api";
 import { withGithub } from "./github-usage";
+import { enforced } from "./pr-approvals";
 import { ReadBackoff } from "./read-backoff";
 import { WriteBehind } from "./write-behind";
 
@@ -39,9 +40,8 @@ labels(first:100){nodes{name description}}
 landed:pullRequests(states:[MERGED],first:20,orderBy:{field:UPDATED_AT,direction:DESC}){nodes{mergedAt mergedBy{__typename login} ${PR}}}
 open:pullRequests(states:[OPEN],first:20,orderBy:{field:UPDATED_AT,direction:DESC}){nodes{${PR}}}}}`;
 
-const active = (r: Node) => !["EVALUATE", "DISABLED"].includes(r?.repositoryRuleset?.enforcement);
 /** Whether a branch's rules let only named bypassers push to it (`UPDATE`): what a full read already knows, for free. */
-export const pushRestricted = (ref: Node | null | undefined): boolean => (ref?.rules?.nodes ?? []).some((r: Node) => r?.type === "UPDATE" && active(r));
+export const pushRestricted = (ref: Node | null | undefined): boolean => (ref?.rules?.nodes ?? []).some((r: Node) => r?.type === "UPDATE" && enforced(r));
 
 export const detectionSchema = lazySchema(() => z.object({
   at: z.number(),
@@ -118,7 +118,7 @@ function owningApp(rules: readonly Node[], landed: readonly Node[], trunk: strin
 export function detectQueue(repository: Node | null | undefined, before: RepoQueue | null = null): Omit<Detection, "at"> {
   const none = { queue: null, likely: [] };
   const trunk = repository?.defaultBranchRef?.name;
-  const rules = (repository?.defaultBranchRef?.rules?.nodes ?? []).filter((r: Node) => r?.type === "UPDATE" && active(r));
+  const rules = (repository?.defaultBranchRef?.rules?.nodes ?? []).filter((r: Node) => r?.type === "UPDATE" && enforced(r));
   if (typeof trunk !== "string" || !rules.length) return none;
   const landed: Node[] = (repository!.landed?.nodes ?? []).filter(Boolean).sort((a: Node, b: Node) => Date.parse(b.mergedAt) - Date.parse(a.mergedAt));
   const open: Node[] = (repository!.open?.nodes ?? []).filter(Boolean);
