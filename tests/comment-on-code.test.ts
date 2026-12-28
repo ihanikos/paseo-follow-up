@@ -14,11 +14,11 @@ const KEY = "acme/app#4417", HEAD = "c0ffee1", NEXT = "c0ffee2", BODY = "Caps ea
 type There = { id: string; body: string; path: string; line: number | null; from?: number; side?: string; reply?: string };
 /** GitHub: one pending review, which goes away with its last comment; a line it has no place for is an empty thread. */
 function hub() {
-  const g = { head: HEAD, pending: null as null | { id: string; commit?: string; comments: There[] }, sent: [] as { id: string; event: string; body: string; comments: There[]; commit: string }[], n: 0, log: [] as string[], files: ["src/limiter.ts"],
+  const g = { head: HEAD, pending: null as null | { id: string; commit?: string; comments: There[] }, sent: [] as { id: string; event: string; body: string; comments: There[]; commit: string }[], n: 0, /** Comments past the ones a read brings. */ unread: 0, log: [] as string[], files: ["src/limiter.ts"],
     /** Runs before each write; "lost": it is done but the answer never comes. */ on: (_: string) => undefined as undefined | "lost" | "fail" };
   const api = checkedApi({ graphql: async (_r: string, q: string, v: Record<string, string>) => {
     if (!q.startsWith("mutation")) return { data: { repository: { pullRequest: { id: "PR_1", state: "OPEN", headRefOid: g.head, viewerDidAuthor: false, body: BODY,
-      reviews: { nodes: g.pending ? [{ id: g.pending.id, body: "", viewerDidAuthor: true, commit: { oid: g.pending.commit ?? g.head }, comments: { totalCount: g.pending.comments.length, nodes: g.pending.comments.map(c => ({ ...c, replyTo: c.reply ? { id: "PRRC_first" } : null })) } }] : [] },
+      reviews: { nodes: g.pending ? [{ id: g.pending.id, body: "", viewerDidAuthor: true, commit: { oid: g.pending.commit ?? g.head }, comments: { totalCount: g.pending.comments.length + g.unread, nodes: g.pending.comments.map(c => ({ ...c, replyTo: c.reply ? { id: "PRRC_first" } : null })) } }] : [] },
       submitted: { nodes: g.sent.map((x, i) => ({ id: x.id, state: ({ APPROVE: "APPROVED", REQUEST_CHANGES: "CHANGES_REQUESTED" } as Record<string, string>)[x.event] ?? "COMMENTED", submittedAt: new Date(Date.UTC(2027, 0, 5, 9, i)).toISOString(), viewerDidAuthor: true, url: `https://github.com/acme/app/pull/4417#${x.id}`, body: x.body, commit: { oid: x.commit } })), pageInfo: { hasPreviousPage: false } },
       files: { nodes: g.files.map(path => ({ path, changeType: "MODIFIED" })) } } } } };
     const op = /\{ (\w+)\(/.exec(q)![1]!; g.log.push(op); const how = g.on(op);
@@ -107,6 +107,29 @@ test("a try that failed halfway, then a push: our own half on the older commit i
 test("an unsent review the developer started on github.com on an older commit is never cleared: refused, with what to do", async t => {
   const s = await start(t); await s.code(12, "One."); await s.code(99, "Far off."); await s.submit(); s.g.pending!.comments.push({ id: "PRRC_a", body: "Started there.", path: "src/limiter.ts", line: 12 }); s.g.head = NEXT;
   await s.act({ op: "discard" }); await s.act({ op: "add", line: { path: "src/limiter.ts", side: "new", line: 14, code: [] }, head: NEXT, body: "Now." }); assert.match(await s.submit("comment", NEXT), /unsent review on GitHub from an older commit/); assert.deepEqual(s.g.pending!.comments.map(c => c.body), ["Started there."]);
+});
+/** Two answers on the pending review there, whose Submit failed. */
+async function halfway(t: TestContext) {
+  const s = await start(t); await s.act({ op: "add", reply: "PRRT_kw1", body: "One." }); await s.act({ op: "add", reply: "PRRT_kw2", body: "Two." });
+  s.g.on = op => op === "submitPullRequestReview" ? "fail" : undefined; assert.match(await s.submit(), /didn't take the review/); s.g.on = () => undefined; s.g.log.length = 0; return s;
+}
+const MINE = { id: "PRRC_hub", body: "Mine on GitHub.", path: "src/limiter.ts", line: 12 };
+test("what the developer wrote into our own half on github.com is never cleared: counted by which comments they are, not by how many", async t => {
+  const s = await halfway(t); s.g.pending!.comments = [s.g.pending!.comments[1]!, MINE];
+  assert.equal((await s.w.r.plan({ key: KEY, op: "submit", event: "comment", head: HEAD }, DEVELOPER)).onGithub, 1, "one of theirs, though there are two as we sent two");
+  s.g.head = NEXT; assert.match((await s.w.r.plan({ key: KEY, op: "submit", event: "comment", head: NEXT }, DEVELOPER)).refused!, /unsent review on GitHub from an older commit/);
+  assert.match(await s.submit("comment", NEXT), /unsent review on GitHub from an older commit/); assert.deepEqual(s.g.pending!.comments.map(c => c.body), ["Two.", "Mine on GitHub."]); assert.deepEqual(s.g.log, []);
+});
+test("one of ours the developer changed on github.com is their words now: never cleared, and never taken back for a change made here", async t => {
+  const a = await halfway(t); a.g.pending!.comments[0]!.body = "One, and why."; a.g.head = NEXT;
+  assert.match(await a.submit("comment", NEXT), /unsent review on GitHub from an older commit/); assert.equal(a.g.pending!.comments[0]!.body, "One, and why.");
+  const b = await halfway(t); b.g.pending!.comments[0]!.body = "One, and why."; await b.act({ op: "remove", id: await b.id("One.") });
+  assert.equal((await b.w.r.plan({ key: KEY, op: "submit", event: "comment", head: HEAD }, DEVELOPER)).onGithub, 1); assert.equal(await b.submit(), "ok"); assert.deepEqual(bodies(b.g), [["One, and why.", "Two."]]);
+  const c = await halfway(t); c.g.pending!.comments[0]!.body = "One, and why."; await c.act({ op: "remove", id: await c.id("One.") }); c.g.head = NEXT;
+  assert.match(await c.submit("comment", NEXT), /unsent review on GitHub from an older commit/); assert.equal(c.g.pending!.comments.length, 2);
+});
+test("more there than one read brings: nobody knows whose the rest are, so nothing is cleared", async t => {
+  const s = await halfway(t); s.g.unread = 1; s.g.head = NEXT; assert.match(await s.submit("comment", NEXT), /unsent review on GitHub from an older commit/); assert.equal(s.g.pending!.comments.length, 2);
 });
 test("comments the developer started on github.com go along and are never taken for ours", async t => {
   const s = await start(t); s.g.pending = { id: "PRR_hub", comments: [{ id: "PRRC_a", body: "Started there.", path: "src/limiter.ts", line: 12 }] }; await s.code(12, "One.");

@@ -68,20 +68,21 @@ export const reviewCommentSchema = lazySchema(() => z.object({
    * The pending GitHub review this comment's thread was already added to (a Submit that failed after it): a retry on
    * the same pending review skips it instead of adding the thread twice.
    */
-  sent: z.string().max(200).optional(), /** Its id there. */ sentId: z.string().max(200).optional(),
+  sent: z.string().max(200).optional(), /** Its id there, and a hash of the words that went: changed there since, they are the developer's own. */ sentId: z.string().max(200).optional(), sentWords: z.string().max(64).optional(),
 }));
 export type ReviewComment = z.infer<typeof reviewCommentSchema>;
 /** One PR's unsent review: the summary, the comments, and the head the developer saw when they started it. */
 export const reviewDraftSchema = lazySchema(() => z.object({ summary: z.string().max(SUMMARY_MAX).default(""), head: z.string().max(200).default(""), comments: z.array(reviewCommentSchema).max(REVIEW_COMMENTS_MAX).default([]), at: z.number().default(0),
   /** Comments already on a pending GitHub review and changed or deleted since: they go from there before the review is sent. */
-  stale: z.array(z.object({ review: z.string().max(200), id: z.string().max(200) })).max(500).optional() }));
+  stale: z.array(z.object({ review: z.string().max(200), id: z.string().max(200), words: z.string().max(64).optional() })).max(500).optional() }));
 export type ReviewDraft = z.infer<typeof reviewDraftSchema>;
 /** pr-review-drafts.json: PR key -> its unsent review. */
 export const reviewDraftsFileSchema = lazySchema(() => z.record(z.string(), reviewDraftSchema));
 export type ReviewDrafts = z.infer<typeof reviewDraftsFileSchema>;
 
 /** A review GitHub holds unsent for the developer (one they started on github.com): it goes with Follow-up's. `commit`: the one it was started on ("" when that is gone), only when asked for. */
-export const pendingReviewSchema = lazySchema(() => z.object({ id: z.string(), comments: z.number(), body: z.string(), commit: z.string().optional() }));
+export const pendingReviewSchema = lazySchema(() => z.object({ id: z.string(), comments: z.number(), body: z.string(), commit: z.string().optional(),
+  /** Its first hundred comments: which they are, and a hash of their words. */ there: z.array(z.object({ id: z.string(), words: z.string() })).optional() }));
 export type PendingReview = z.infer<typeof pendingReviewSchema>;
 
 /**
@@ -477,7 +478,7 @@ export type WaitingComment = { id: string; body: string; path: string; line: num
  */
 export function foundWaiting<C extends Pick<ReviewComment, "quote" | "image" | "line" | "reply" | "body" | "at" | "sent" | "sentId">>(comments: readonly C[], id: string, there: readonly WaitingComment[], description: string, files: readonly DiffFile[]): C[] {
   const words = (b: string) => b.replace(/\r\n?/g, "\n").trim(), left = there.filter(w => !comments.some(c => c.sent === id && c.sentId === w.id));
-  const hit = new Map(outThreads(comments.filter(c => c.sent !== id), description, files).flatMap(({ c, t }) => {
+  const hit = new Map(outThreads(comments.filter(c => c.sent !== id || !c.sentId), description, files).flatMap(({ c, t }) => {
     const i = left.findIndex(w => words(w.body) === words(t.body) && (t.reply ? w.reply : !w.reply && w.path === t.path && (t.line === undefined || w.line === t.line)));
     return i < 0 ? [] : [[c, left.splice(i, 1)[0]!.id] as const];
   }));
@@ -522,7 +523,7 @@ export type ReviewFacts = {
   /** The head the review is pinned to, and the PR's head now. */ pinned: string; head: string;
   comments: number; onGithub: number; summary: string;
   /** Any verdict only on the commit seen (a held review, sent while the developer already reads the next PR). */ exact?: boolean;
-  /** The commit of the developer's unsent review on GitHub, which this one would go in. */ startedOn?: string | undefined;
+  /** The commit of the developer's unsent review on GitHub, which this one would go in. */ startedOn?: string | undefined; /** Part of this review is on that one already. */ half?: boolean;
 };
 export const APPROVED_ALREADY = "You already approved this commit.";
 export const NEW_COMMITS = "Commits were pushed since you looked, so your review wasn't sent.";
@@ -543,7 +544,7 @@ export function reviewRefusal(f: ReviewFacts): string | null {
   if (f.event === "approve" && !lab && f.mine) return "You can't approve your own pull request.";
   if (f.mine && f.event === "request_changes") return `You can't request changes on your own ${one}.`;
   if (f.exact && f.pinned !== f.head) return NEW_COMMITS;
-  if (f.exact && f.startedOn !== undefined && f.startedOn !== f.head) return STARTED_EARLIER;
+  if ((f.exact || f.half) && f.startedOn !== undefined && f.startedOn !== f.head) return STARTED_EARLIER;
   if (f.event !== "comment" && f.pinned && f.head && f.pinned !== f.head) return "Commits were pushed since you looked. Read them first, or send it as Comment.";
   // GitHub needs words for Comment and Request changes.
   if (f.event !== "approve" && !f.comments && !f.onGithub && !f.summary.trim()) return "Write a comment or a summary first.";
