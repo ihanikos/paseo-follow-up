@@ -10,6 +10,7 @@ import { forwardNote, isAgentNote, messageSender } from "../shared/message-sende
 import { approvalCovers, linearKeys, startAsk, workAsked, type AskTurn } from "../shared/overseer";
 import { NO_PROJECT_ID } from "../shared/settings";
 import type { DispatchInput, DispatchPlan } from "./dispatch";
+import type { ChatTail } from "./chat-tail";
 import { classify, ledgerSender, type Sources } from "./inbox-classifier";
 
 /**
@@ -31,7 +32,6 @@ export const START_WAIT_MS = 45_000;
 /** The same words from the same agent within this long are the same start. */
 const SAME_START_MS = 60 * 60_000;
 
-type Entry = { seqStart: number; item: unknown; timestamp?: string };
 
 export type PromptItem = { type: "user_message"; text: string; messageId?: string; clientMessageId?: string };
 /** The developer's own words in one prompt of an agent's chat, or null when it is anyone else's or holds none of theirs. */
@@ -46,10 +46,13 @@ export async function theirOwn(item: PromptItem, at: number, agentId: string, so
 }
 
 /** The developer's last messages in an agent's chat, newest first, each with what the agent said before it. */
-export async function developerTurns(read: (limit: number) => Promise<Entry[]>, agentId: string, sources: Sources, now: number, max = DEVELOPER_TURNS, enough: (turns: AskTurn[]) => boolean = turns => !!startAsk(turns)): Promise<AskTurn[]> {
+export async function developerTurns(read: (limit: number) => Promise<ChatTail>, agentId: string, sources: Sources, now: number, max = DEVELOPER_TURNS, enough: (turns: AskTurn[]) => boolean = turns => !!startAsk(turns)): Promise<AskTurn[]> {
   let turns: AskTurn[] = [];
   for (const limit of TAILS) {
-    const entries = [...await read(limit).catch(() => [])].sort((a, b) => a.seqStart - b.seqStart);
+    const tail = await read(limit).catch(() => null);
+    // Unreadable: what a shorter read found stands, and nothing more is taken for theirs.
+    if (!tail) break;
+    const { entries } = tail;
     turns = [];
     let open: AskTurn | null = null;
     for (let i = entries.length - 1; i >= 0; i--) {
@@ -66,7 +69,7 @@ export async function developerTurns(read: (limit: number) => Promise<Entry[]>, 
       open = { message: own, proposal: "" };
       turns.push(open);
     }
-    if (turns.length >= max || (turns.length && enough(turns)) || entries.length < limit) break;
+    if (turns.length >= max || (turns.length && enough(turns)) || tail.start) break;
   }
   return turns;
 }

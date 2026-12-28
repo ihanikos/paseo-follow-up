@@ -183,7 +183,7 @@ function fakePaseo(agents: Record<string, { workspaceId: string; title?: string;
     },
     agents: {
       ref: (id: string) => ({
-        refresh: async () => agents[id] ? { agent: { id, workspaceId: agents[id].workspaceId, status: agents[id].status ?? "idle", archivedAt: agents[id].archivedAt ?? null, title: agents[id].title ?? "Main", ...(agents[id].loaded === false ? {} : { activeTurn: null }) } } : null,
+        refresh: async () => agents[id] ? { agent: { id, workspaceId: agents[id].workspaceId, status: agents[id].status ?? "idle", archivedAt: agents[id].archivedAt ?? null, title: agents[id].title ?? "Main", ...(({ provider, cwd, persistence }) => ({ provider, cwd, persistence }))(agents[id] as any), ...(agents[id].loaded === false ? {} : { activeTurn: null }) } } : null,
         send: async (text: string, options?: Record<string, unknown>) => { sent.push({ agentId: id, text, messageId: options?.messageId as string | undefined }); },
         timeline: { refetch: async () => { timelineReads.push(id); return { entries: (tails[id] ?? []).map((item, i) => ({ seqStart: i, item, ...((item as { at?: string }).at ? { timestamp: (item as { at?: string }).at } : {}) })) }; } },
       }),
@@ -193,7 +193,7 @@ function fakePaseo(agents: Record<string, { workspaceId: string; title?: string;
   return { paseo, sent, created, agents, timelineReads };
 }
 
-async function overseerFixture(t: any, rows: InboxRow[], tails: Record<string, unknown[]> = {}, extra: { w1?: Parameters<typeof workspace>[0]; relay?: ConstructorParameters<typeof Overseer>[0]["relay"]; turnStart?: ConstructorParameters<typeof Overseer>[0]["turnStart"]; titles?: ConstructorParameters<typeof Overseer>[0]["titles"]; renameProject?: ConstructorParameters<typeof Overseer>[0]["renameProject"]; renameAgent?: ConstructorParameters<typeof Overseer>[0]["renameAgent"]; paseoHome?: string; tight?: () => Promise<boolean>; start?: boolean; enabled?: () => Promise<boolean> } = {}) {
+async function overseerFixture(t: any, rows: InboxRow[], tails: Record<string, unknown[]> = {}, extra: { w1?: Parameters<typeof workspace>[0]; relay?: ConstructorParameters<typeof Overseer>[0]["relay"]; turnStart?: ConstructorParameters<typeof Overseer>[0]["turnStart"]; titles?: ConstructorParameters<typeof Overseer>[0]["titles"]; renameProject?: ConstructorParameters<typeof Overseer>[0]["renameProject"]; renameAgent?: ConstructorParameters<typeof Overseer>[0]["renameAgent"]; tight?: () => Promise<boolean>; start?: boolean; enabled?: () => Promise<boolean> } = {}) {
   const dir = await tempDir(t, "overseer-");
   const ledger: Ledger = [];
   const inbox = {
@@ -202,7 +202,7 @@ async function overseerFixture(t: any, rows: InboxRow[], tails: Record<string, u
   };
   const state: State = { version: 1, workspaces: [workspace({ id: "w1", title: "Moss", mainAgentId: "a1", prs: [pr({ key: "acme/app#7002", repo: "acme/app", number: 7002, snapshot: snapshot({ title: "ACME-3333 Moss sync" }) })], ...extra.w1 })] };
   const overseer = new Overseer({ directory: dir, store: { snapshot: async () => state }, inbox, sources: sources(ledger), priorities: { read: async () => [] }, enabled: extra.enabled ?? (async () => true), provider: "demo/claude-opus-5-5", now: () => NOW,
-    tight: extra.tight ?? (async () => false), paseoHome: extra.paseoHome, titles: extra.titles, renameProject: extra.renameProject, renameAgent: extra.renameAgent, relay: extra.relay, turnStart: extra.turnStart,
+    tight: extra.tight ?? (async () => false), titles: extra.titles, renameProject: extra.renameProject, renameAgent: extra.renameAgent, relay: extra.relay, turnStart: extra.turnStart,
     workspaces: async () => [{ id: "w1", name: "Moss", project: "acme-app", projectId: "p", activityAt: at(5), branch: "tom/acme-3333-moss" }, { id: "w2", name: "Export", project: "acme-app", projectId: "p", activityAt: at(9), branch: "tom/export" }] });
   const fake = fakePaseo({ a1: { workspaceId: "w1" }, a2: { workspaceId: "w2" } }, tails);
   if (extra.start !== false) { await overseer.start(fake.paseo); await overseer.naming; }
@@ -341,15 +341,16 @@ import { encodeProjectDir, transcriptSteps, transcriptTail } from "../server/tra
 import { mkdir } from "node:fs/promises";
 import { hookEnv } from "./support/hook-env";
 
-/** A Paseo home with one stored agent record and its Claude transcript, plus a Codex one. Synthetic only. */
+/** One agent as Paseo returns it and its Claude transcript, plus a Codex one. Synthetic only. */
 async function transcriptHome(t: any) {
   const root = await tempDir(t, "overseer-transcripts-");
-  const home = join(root, "paseo"), claude = join(root, "claude"), codex = join(root, "codex");
+  const claude = join(root, "claude"), codex = join(root, "codex");
   const cwd = join(root, "work", "export");
   await mkdir(cwd, { recursive: true });
-  await mkdir(join(home, "agents", "work-export"), { recursive: true });
-  await writeFile(join(home, "agents", "work-export", "a2.json"), JSON.stringify({ id: "a2", provider: "claude", cwd, persistence: { sessionId: "sess-a2", metadata: { secret: "x" } } }));
-  await writeFile(join(home, "agents", "work-export", "a3.json"), JSON.stringify({ id: "a3", provider: "codex", cwd, persistence: { sessionId: "thread-a3" } }));
+  const records = {
+    a2: { id: "a2", provider: "claude", cwd, persistence: { sessionId: "sess-a2", metadata: { secret: "x" } } },
+    a3: { id: "a3", provider: "codex", cwd, persistence: { sessionId: "thread-a3" } },
+  };
   const { realpath } = await import("node:fs/promises");
   await mkdir(join(claude, "projects", encodeProjectDir(await realpath(cwd))), { recursive: true });
   await writeFile(join(claude, "projects", encodeProjectDir(await realpath(cwd)), "sess-a2.jsonl"), [
@@ -371,26 +372,27 @@ async function transcriptHome(t: any) {
   const prior = { CLAUDE_CONFIG_DIR: process.env.CLAUDE_CONFIG_DIR, CODEX_HOME: process.env.CODEX_HOME };
   process.env.CLAUDE_CONFIG_DIR = claude; process.env.CODEX_HOME = codex;
   t.after(() => { for (const [k, v] of Object.entries(prior)) if (v === undefined) delete process.env[k]; else process.env[k] = v; });
-  return { home };
+  return { records };
 }
 
 test("transcripts: Claude and Codex steps from disk, tolerant of junk lines and harness wrappers", async t => {
-  const { home } = await transcriptHome(t);
-  assert.deepEqual(await transcriptTail(home, "a2", 10), [
+  const { records } = await transcriptHome(t);
+  assert.deepEqual(await transcriptTail(records.a2 as never, 10), [
     { kind: "you", text: "the CSV export drops the last row" },
     { kind: "agent", text: "Looking at the writer." },
     { kind: "tool", text: "workspace_status" },
     { kind: "agent", text: "Fixed the off-by-one; PR #114 is up." },
   ]);
-  assert.deepEqual((await transcriptTail(home, "a3", 2))!.map(s => s.text), ["shell", "Done."]);
-  assert.equal(await transcriptTail(home, "nobody", 5), null);
-  assert.equal(await transcriptTail(home, "../etc", 5), null, "ids never become paths");
+  assert.deepEqual((await transcriptTail(records.a3 as never, 2))!.map(s => s.text), ["shell", "Done."]);
+  assert.equal(await transcriptTail(null, 5), null);
+  assert.equal(await transcriptTail({ ...records.a2, persistence: { sessionId: "../etc" } }, 5), null, "ids never become paths");
   assert.deepEqual(transcriptSteps(["", "null", "[]", JSON.stringify({ type: "assistant", message: { content: 7 } })]), []);
 });
 
 test("agent_digest never reads an unloaded agent's timeline: transcript first, then Follow-up's cache", async t => {
-  const { home } = await transcriptHome(t);
-  const f = await overseerFixture(t, [row("a1", { workspaceId: "w1" }), row("a2", { workspaceId: "w2" })], {}, { paseoHome: home });
+  const { records } = await transcriptHome(t);
+  const f = await overseerFixture(t, [row("a1", { workspaceId: "w1" }), row("a2", { workspaceId: "w2" })], {}, {});
+  Object.assign(f.agents.a2, records.a2);
   f.agents.a2.loaded = false; f.agents.a1.loaded = false;
   f.timelineReads.length = 0;
   const d = await f.overseer.act(f.paseo, f.ov, "agent_digest", { agentId: "a2" }) as { source: string; loaded: boolean; note: string; steps: { text: string }[] };
