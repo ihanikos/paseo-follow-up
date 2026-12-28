@@ -779,7 +779,8 @@ export function Threads({ c, p, fontSize = 12, lineHeight = 16, compact = false,
 /** The pane's facts (invariant 376). Status reads the row's three glyphs in the same words as their hover tips (paneFacts). */
 export function Facts({ ctx, row: shown, state, compact, folded, detail }: { ctx: FactsCtx; row: Row; state: { text: string; tone: Tone }; compact: boolean; folded: boolean; detail: PrDetail | undefined }) {
   const { theme } = ctx; const c = theme.colors; const t = text(c, compact); const tr = useText();
-  const now = useContext(Newest), row = now ?? shown, p = row.pr, ck = p.checks;
+  // A link in the description opens another PR's preview in here: that one's facts are its own.
+  const newest = useContext(Newest), now = newest?.key === shown.key, row = now ? newest! : shown, p = row.pr, ck = p.checks;
   const glyphs = paneFacts(row, !now);
   // Narrow pane and phone: the column folds into lines (invariant 376), each opening its block in place. Pick
   // reviewers… from the row menu opens Reviewers, where the picker is.

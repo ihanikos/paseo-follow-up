@@ -7,7 +7,7 @@ import { testQueryClient } from "./support/query-client";
 import { NOW, pr } from "./support/inbox-pr";
 import { until } from "./support/until";
 import { QueryClientProvider } from "@tanstack/react-query";
-import { type InboxPr } from "../shared/pr-inbox";
+import { linkedRow, type InboxPr } from "../shared/pr-inbox";
 import type { ReviewView } from "../shared/pr-review";
 import { prInboxRpc, prReviewActRpc, prReviewRpc } from "../shared/contracts";
 import assert from "node:assert/strict";
@@ -45,6 +45,21 @@ test("one that others approved meanwhile says who, shows the reviewers and check
   assert.match(s.texts(), /18 passed · 7 running/, "the checks of now"); assert.equal(s.texts().match(/Approved by Mo/g)!.length > 1, true, "and Status says who approved, beside the row");
   assert.equal(s.off("Approve"), false); assert.equal(s.off("Comment"), false);
   await s.press("Approve"); assert.equal(holds(s.writes).at(-1)?.key, A);
+});
+test("another PR's preview, opened from a link in the PR on screen, shows its own facts; a preview of the PR on screen shows the newest", async t => {
+  const ctx = { theme, readOnly: true, now: NOW, openLink() {}, picking: null } as never;
+  const checks = (p: InboxPr, passed: number) => ({ ...p, checks: { ...p.checks, state: "passed" as const, passed, failed: 0, running: 0 } });
+  const other = checks(pr({ number: 77, reviewers: [{ login: "zoe-h", name: "Zoe Hart", state: "approved" }], decision: "approved", labels: ["billing"] }), 3);
+  const facts = (key: string, row: unknown) => createElement(Facts, { key, ctx, row, state: { text: "", tone: "muted" }, compact: true, folded: true, detail: undefined } as never);
+  const drawn = async (preview: (own: InboxPr) => InboxPr) => {
+    const s = await open(t, { wide: 760, pane: row => createElement("View", null, facts("own", row), facts("preview", linkedRow(preview(row.pr), ["kai-dev"], NOW))) as never });
+    await s.update([{ ...checks(s.prs[0]!, 18), reviewers: [{ login: "mo-w", name: "Mo Winter", state: "approved" as const }], decision: "approved" as const }, s.prs[1]!]);
+    const said = s.texts(); await s.leave(); forgetKept(); t.mock.timers.reset(); t.mock.restoreAll(); return { times: (w: string) => said.split(w).length - 1, said };
+  };
+  const a = await drawn(() => other);
+  assert.equal(a.times("18 passed"), 1, `the PR on screen, and only it: ${a.said}`); assert.equal(a.times("3 passed"), 1, "the preview's own checks");
+  assert.match(a.said, /Zoe/); assert.match(a.said, /billing/);
+  const b = await drawn(own => own); assert.equal(b.times("18 passed"), 2, `the same PR under a link is the same key: ${b.said}`);
 });
 test("Approve shows the comments that wait on the description before it sends them", async t => {
   for (const waiting of [{ comments: [comment] }, { onGithub: 2 }] as { comments?: ReviewView["comments"]; onGithub?: number }[]) {
