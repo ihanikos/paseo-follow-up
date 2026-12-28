@@ -635,7 +635,7 @@ export class AgentActions {
     if (unknown.length) throw new Error(`set_display: unknown setting ${unknown.join(", ")}. display_settings lists them.`);
     const parsed = displayPreferences.schema.safeParse({ ...current.values, ...values });
     if (!parsed.success) throw new Error(`set_display: ${parsed.error.issues.map(i => `${i.path.join(".")}: ${i.message}`).join("; ")}`);
-    const was = (k: string) => k === "enable_follow_up_sidebar_row" ? followUpRowOn(current.values) : current.values[k] ?? (k === "home_sort" ? DEFAULT_SORT : k === "sidebar_sort" ? current.values.home_sort ?? DEFAULT_SORT : k === "home_view" ? DEFAULT_HOME_VIEW : k === "home_active" || k === "sidebar_active" ? "any" : k === "home_detail_fraction" ? HOME_DETAIL_DEFAULT : k === "catch_up_rail_fraction" ? CATCH_UP_RAIL_DEFAULT : k === "search_shortcut" ? DEFAULT_SEARCH_SHORTCUT : k === "open_workspace_on" ? DEFAULT_OPEN_WORKSPACE_ON : k === "header_button_opens" ? DEFAULT_HEADER_BUTTON_OPENS : k === "prs_files_view" ? DEFAULT_FILES_VIEW : k === "view_choices" ? {} : k === "language" ? SAME_AS_PASEO : k === "sidebar_rows" ? "one" : undefined);
+    const was = (k: string, set = current.values) => k === "enable_follow_up_sidebar_row" ? followUpRowOn(set) : set[k] ?? (k === "home_sort" ? DEFAULT_SORT : k === "sidebar_sort" ? set.home_sort ?? DEFAULT_SORT : k === "home_view" ? DEFAULT_HOME_VIEW : k === "home_active" || k === "sidebar_active" ? "any" : k === "home_detail_fraction" ? HOME_DETAIL_DEFAULT : k === "catch_up_rail_fraction" ? CATCH_UP_RAIL_DEFAULT : k === "search_shortcut" ? DEFAULT_SEARCH_SHORTCUT : k === "open_workspace_on" ? DEFAULT_OPEN_WORKSPACE_ON : k === "header_button_opens" ? DEFAULT_HEADER_BUTTON_OPENS : k === "prs_files_view" ? DEFAULT_FILES_VIEW : k === "view_choices" ? {} : k === "language" ? SAME_AS_PASEO : k === "sidebar_rows" ? "one" : undefined);
     const changes = Object.entries(values).filter(([k, v]) => JSON.stringify(was(k)) !== JSON.stringify(v)).map(([key, to]) => ({ key, from: was(key), to }));
     const planId = changes.length ? this.plan(caller, "set_display", async began => {
       const now = await this.d.display!.read(), values = onto(now.values);
@@ -643,7 +643,7 @@ export class AgentActions {
       began?.();
       await this.d.display!.write(now.revision, { ...(values.enable_follow_up_sidebar_row !== undefined ? kept : now.values), ...values });
       await this.note(caller, caller, "set_display");
-      return { changed: changes.map(c => c.key), values: { ...now.values, ...values } };
+      return { changed: Object.keys(values).filter(k => JSON.stringify(was(k, now.values)) !== JSON.stringify(values[k])), values: { ...now.values, ...values } };
     }) : null;
     return { dryRun: true, planId, changes, next: planId ? `Only when the developer asked for this: call set_display with confirm=true and planId=${planId}.` : "Nothing changes." };
   }

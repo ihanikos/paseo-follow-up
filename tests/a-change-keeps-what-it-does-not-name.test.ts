@@ -5,6 +5,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { EMPTY_AGENT_SETTINGS, resolveRole } from "../shared/agent-settings";
 import { displayPreferences } from "../shared/display";
 import { changedValues, type Changed } from "../shared/plan-change";
 import { fileDocId } from "../shared/compass";
@@ -48,12 +49,14 @@ const CASES: Record<string, Case[]> = {
   ],
   set_dispatch_actions: [{ saved: [{ change: { op: "upsert", action: ACTION } }], read: "follow.dispatch-actions", at: v => v.actions.map(({ by: _by, ...a }: Args) => a), change: [
     [{ change: { op: "upsert", action: { ...ACTION, agent: { model: "m-2" } } } }, /^\[tidy\]\.agent\.(model|thinking)$/], [{ change: { op: "upsert", action: { ...ACTION, agent: { provider: "claude", model: "m-3" } } } }, /^\[tidy\]\.agent\.model$/],
-    [{ change: { op: "upsert", action: { ...ACTION, agent: { model: "m-3", thinking: "low" } } } }, /^\[tidy\]\.agent\.thinking$/], [{ change: { op: "upsert", action: { ...ACTION, agent: { mode: "acceptEdits" } } } }, /^\[tidy\]\.agent\.mode$/]] }],
+    [{ change: { op: "upsert", action: { ...ACTION, agent: { model: "m-3", thinking: "low" } } } }, /^\[tidy\]\.agent\.thinking$/], [{ change: { op: "upsert", action: { ...ACTION, agent: { mode: "acceptEdits" } } } }, /^\[tidy\]\.agent\.mode$/], ...[false, true].map((hidden): [Args, RegExp] => [{ change: { op: "hide", id: "tidy", hidden } }, /^\[tidy\]\.hidden$/])] }],
   set_dispatch_settings: [{ saved: [{ rules: { ACME: "p1", SHOP: "p2" }, bases: { p1: "main", p2: "next" }, noTeam: "ask" }], read: "follow.dispatch-settings", change: [
     [{ rules: { ACME: "p2" } }, /^rules/], [{ bases: { p1: "trunk" } }, /^(bases|projects)/], [{ noTeam: "last" }, /^noTeam$/]] }],
   set_pr_workflow: [
     { saved: [{ repo: REPO, deploy: DEPLOY, mergeQueue: LABELS }], read: "follow.pr-workflow", at: repoRow, change: [
-      [{ repo: REPO, mergeQueue: { kind: "label", label: "merge it" } }, /queue.*label$/i], [{ repo: REPO, deploy: { ...NO_ENV, roles: ["web", "jobs"] } }, /^deploy\.roles/], [{ repo: REPO, deploy: { ...DEPLOY, roles: ["web", "jobs"], buildShaEnv: "MADE_FROM" } }, /^deploy\.buildShaEnv$/], [{ repo: REPO, mergeMethod: "rebase" }, SHIPS], [{ repo: REPO, setting: "github" }, SHIPS], [{ repo: REPO, review: "none" }, SHIPS], [{ repo: REPO, reviewComments: "off" }, SHIPS]] },
+      [{ repo: REPO, mergeQueue: { kind: "label", label: "merge it" } }, /queue.*label$/i],
+      ...Object.entries({ check: "queue / door", needsYou: "wait", fast: "first", every: false }).map(([k, v]): [Args, RegExp] => [{ repo: REPO, mergeQueue: { kind: "label", label: "merge it", [k]: v } }, new RegExp(`queue.*${k}$`, "i")]),
+      [{ repo: REPO, deploy: { ...NO_ENV, roles: ["web", "jobs"] } }, /^deploy\.roles/], [{ repo: REPO, deploy: { ...DEPLOY, roles: ["web", "jobs"], buildShaEnv: "MADE_FROM" } }, /^deploy\.buildShaEnv$/], [{ repo: REPO, mergeMethod: "rebase" }, SHIPS], [{ repo: REPO, setting: "github" }, SHIPS], [{ repo: REPO, review: "none" }, SHIPS], [{ repo: REPO, reviewComments: "off" }, SHIPS]] },
     { saved: [{ define: { name: "Mine", ship: "github" } }, { define: { name: "Theirs", ship: "github" } }, { rule: { own: "Mine", other: "Theirs" } }], read: "follow.pr-workflow", at: v => v.rule, change: [[{ rule: { own: "Theirs" } }, /^own$/], [{ rule: { other: "Mine" } }, /^other$/]] },
     { saved: [{ define: { name: "Slow", ship: "github", mergeMethod: "merge", review: "team", reviewComments: "off", reviewFix: { kind: "builtin" } } }], read: "follow.pr-workflow", at: v => v.workflows.map(({ line: _l, repos: _r, ...w }: Args) => w), change: [
       [{ edit: { workflow: "Slow", mergeMethod: "squash" } }, /\.mergeMethod$/], [{ edit: { workflow: "Slow", review: "none" } }, /\.review$/], [{ edit: { workflow: "Slow", reviewComments: "reply" } }, /\.reviewComments$/]] },
@@ -78,8 +81,8 @@ const CASES: Record<string, Case[]> = {
   set_updates: [{ saved: [{ mode: "off", enable_whats_new: false }], read: "follow.updates", at: v => ({ mode: v.mode, channel: v.channel, enable_whats_new: v.enable_whats_new }), change: [[{ mode: "notify" }, /^mode$/], [{ enable_whats_new: true }, /^enable_whats_new$/]] }],
   telegram_act: [{ saved: [{ action: "redaction", enable_redaction: false, rules: [{ pattern: "acme-\\d+", replace: "[id]" }] }, { action: "reactions", enable_reactions: false }, { action: "questions", enable_questions: false }], read: "follow.telegram-status", at: v => ({ redaction: v.redaction, reactions: v.reactions, questions: v.questions }), change: [
     [{ action: "redaction", enable_redaction: true }, /^redaction\.enable_redaction$/], [{ action: "redaction", rules: [] }, /^redaction\.rules/], [{ action: "reactions", enable_reactions: true }, /^reactions$/], [{ action: "questions", enable_questions: true }, /^questions$/]] }],
-  set_question_mode: [{ saved: [{ mode: "stop", secret_lifetime: "30d", still_needed_after: "60d" }], read: "question_settings", at: v => ({ mode: v.mode, secret_lifetime: v.secret_lifetime, still_needed_after: v.still_needed_after }), change: [
-    [{ mode: "keep-building" }, /^mode$/], [{ secret_lifetime: "1d" }, /^secret_lifetime$/], [{ still_needed_after: "30d" }, /^still_needed_after$/]] }],
+  set_question_mode: [{ saved: [{ mode: "stop", secret_lifetime: "30d", still_needed_after: "60d" }], read: "question_settings", at: v => ({ mode: v.mode, secret_lifetime: v.secret_lifetime, still_needed_after: v.still_needed_after, hidden: v.still_needed_hidden_until }), change: [
+    [{ mode: "keep-building" }, /^mode$/], [{ secret_lifetime: "1d" }, /^secret_lifetime$/], [{ still_needed_after: "30d" }, /^still_needed_after$/], [{ still_needed_hide: "2w" }, /^hidden$/]] }],
   set_display: [{ saved: [{ values: { home_sort: "name", sidebar_sort: "recent", home_active: "7", enable_cards: false, home_view: { grouping: "project", labels: ["billing"], show: { branch: true } }, issue_triage: { repos: [REPO], queue: "open", labels: ["bug"], decisions: ["mine"], lookalikes: false }, view_choices: { stats_period: "30d", prs_files: "all" }, notices_seen: { welcome: "1" } } }], read: "display_settings", at: v => v.values, change: [
     [{ values: { enable_cards: true } }, /^enable_cards$/], [{ values: { home_sort: "oldest" } }, /^home_sort$/], [{ values: { sidebar_sort: "priority" } }, /^sidebar_sort$/], [{ values: { home_view: { grouping: "status" } } }, /^home_view\.grouping$/], [{ values: { home_view: { show: { branch: false } } } }, /^home_view\.show\.branch$/],
     [{ values: { issue_triage: { queue: "unassigned" } } }, /^issue_triage\.queue$/], [{ values: { issue_triage: { repos: [REPO, "example/site"] } } }, /^issue_triage\.repos/], [{ values: { view_choices: { stats_period: "90d" } } }, /^view_choices\.stats_period$/], [{ values: { notices_seen: { tips: "1" } } }, /^notices_seen\.tips$/]] }],
@@ -100,7 +103,7 @@ test("a change keeps every saved field it doesn't name, in every settings tool",
     obligations: [task("o1", { trigger: { event: "deploy", delayDays: 2 }, enable_follow_up: true }), task("o2", { afterPrs: ["example/app#1"] })] as never })] })), { mode: 0o600 });
   const docs = new Map<string, { revision: string; values: Args }>();
   const daemon: Args = { connectionState: { status: "connected" }, connect: async () => undefined, close: async () => undefined, getLastServerInfoMessage: () => ({ version: "0.22.4", features: {} }),
-    fetchWorkspaces: async () => ({ entries: [{ id: "wa", name: "Notes", projectId: "p1" }, { id: "w1", name: "Refunds", projectId: "p1" }], pageInfo: { hasMore: false, nextCursor: null } }), fetchAgents: async () => ({ entries: [{ agent }], pageInfo: { hasMore: false, nextCursor: null } }), fetchAgent: async () => ({ agent }), listProjects: async () => ({ projects: [] }), listPlugins: async () => [{ id: "follow-up", enabled: true, status: "running", path: host.root, installation: { identity: { kind: "npm" }, currentRevision: "2.11.0" } }],
+    fetchWorkspaces: async () => ({ entries: [{ id: "wa", name: "Notes", projectId: "p1" }, { id: "w1", name: "Refunds", projectId: "p1" }], pageInfo: { hasMore: false, nextCursor: null } }), fetchAgents: async () => ({ entries: [{ agent }, { agent: { ...agent, id: "main", workspaceId: "w1", title: "Refunds" } }], pageInfo: { hasMore: false, nextCursor: null } }), fetchAgent: async () => ({ agent }), listProjects: async () => ({ projects: [] }), listPlugins: async () => [{ id: "follow-up", enabled: true, status: "running", path: host.root, installation: { identity: { kind: "npm" }, currentRevision: "2.11.0" } }],
     invokePluginRpc: async (_id: string, name: string, { values }: Args) => { const id = /^settings\.(.+)\.write$/.exec(name)?.[1] ?? ""; docs.set(id, { revision: String(Number(docs.get(id)!.revision) + 1), values }); return { status: "saved" }; } };
   const agent = { id: "fen", workspaceId: "wa", provider: "claude", cwd: host.root, title: "Fen", labels: {}, status: "idle", createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), archivedAt: null };
   class DaemonClient { constructor() { return new Proxy(daemon, { get: (of, key) => key === "then" || typeof key === "symbol" ? undefined : key in of ? of[key] : () => Promise.reject(new Error(`no ${key} here`)) }) as never; } }
@@ -174,7 +177,7 @@ test("a change keeps every saved field it doesn't name, in every settings tool",
   assert.ok((await wait("o2", { trigger: { event: "merge", delayDays: 0 }, afterPrs: [] })).planId, "said, it is cleared");
 
   // A new label that is another of the saved ones is refused before anybody is asked for a yes.
-  await assert.rejects(act("set_pr_workflow", { repo: REPO, mergeQueue: { kind: "label", label: LABELS.fast } }), /One label can't mean two things/);
+  await assert.rejects(act("set_pr_workflow", { repo: REPO, mergeQueue: { kind: "label", label: "first" } }), /One label can't mean two things/);
 
   // What the developer changes between the dry run and the confirm stays.
   const args = { values: { issue_triage: { queue: "open" }, home_view: { grouping: "project" } } }, planned = await act("set_display", args), now = docs.get(displayPreferences.id)!;
@@ -188,43 +191,98 @@ test("a change keeps every saved field it doesn't name, in every settings tool",
   await set("set_display", { values: { home_sort: "name", sidebar_sort: "name" } }); await set("set_display", { values: { home_sort: "recent" } });
   assert.equal(docs.get(displayPreferences.id)!.values.sidebar_sort, "recent");
 
-  // A computer without Claude, and nobody picked a provider: the role runs on Codex, and a mode named alone holds it back there.
+  // The reply says what was saved, not what the dry run expected.
+  await set("set_display", { values: { home_sort: "priority", sidebar_sort: "priority" } });
+  const sort = { values: { home_sort: "recent" } }, sorted = await act("set_display", sort), apart = docs.get(displayPreferences.id)!;
+  docs.set(displayPreferences.id, { ...apart, values: { ...apart.values, sidebar_sort: "name" } });
+  assert.deepEqual((await act("set_display", { ...sort, confirm: true, planId: sorted.planId })).changed, ["home_sort"], "the sidebar was set apart meanwhile, and stays");
+
+  // A computer without Claude, and nobody picked a provider: the role runs on Codex. What is picked for it there needs
+  // the provider said, and the dry run lists all that is then saved.
   await set("set_agent_setting", { role: "overseer", entry: null });
   providers = [{ provider: "codex", status: "ready", label: "Codex", models: [{ id: "c-1", label: "C 1", isDefault: true }] }];
   await call("follow.agent-settings", { catalog: true, fresh: true });
   assert.deepEqual([(await over()).provider, (await over()).mode], ["codex", "full-access"]);
-  assert.deepEqual(await plan("set_agent_setting", { role: "overseer", entry: { mode: "read-only" } }), [{ at: "overseer.mode", before: "full-access", after: "read-only" }]);
-  assert.ok((await act("set_agent_setting", { role: "overseer", entry: { provider: "claude" } })).planId, "it may do everything there already, so there is no mode to lose");
+  const provider = { at: "overseer.provider", before: "claude", after: "codex" };
+  await assert.rejects(act("set_agent_setting", { role: "overseer", entry: { mode: "read-only" } }), /Name the provider too: claude isn't on this computer, so the overseer agent runs on codex/);
+  assert.deepEqual(await plan("set_agent_setting", { role: "overseer", entry: { provider: "codex", mode: "read-only" } }), [provider, { at: "overseer.mode", before: "full-access", after: "read-only" }]);
   const ran = await over();
-  await set("set_agent_setting", { role: "overseer", entry: { mode: "read-only" } });
+  await set("set_agent_setting", { role: "overseer", entry: { provider: "codex", mode: "read-only" } });
   assert.deepEqual(changedValues(ran, await over()).filter(c => !/isDefault|summary/.test(c.at)), [{ at: "mode", before: "full-access", after: "read-only" }], "it runs as the reply said");
   await set("set_agent_setting", { role: "overseer", entry: null });
-  assert.deepEqual(await plan("set_agent_setting", { role: "overseer", entry: { provider: "codex", model: "c-2" } }), [{ at: "overseer.model", before: null, after: "c-2" }]);
+  assert.deepEqual(await plan("set_agent_setting", { role: "overseer", entry: null }), [], "nothing is saved, so a reset changes nothing");
+  assert.deepEqual(await plan("set_agent_setting", { role: "overseer", entry: { provider: "codex", model: "c-2" } }), [provider, { at: "overseer.model", before: null, after: "c-2" }, { at: "overseer.mode", before: "bypassPermissions", after: "full-access" }], "the mode it runs with is saved with it, and said");
   await set("set_agent_setting", { role: "overseer", entry: { provider: "codex", model: "c-2" } });
   assert.deepEqual([(await over()).model, (await over()).mode], ["c-2", "full-access"]);
+  // Only a model was saved, one of Claude's.
+  await set("set_agent_setting", { role: "overseer", entry: null });
+  const codex = providers; providers = [{ provider: "claude", status: "ready", label: "Claude", models: [{ id: "m-1", label: "M 1", isDefault: true }] }]; await call("follow.agent-settings", { catalog: true, fresh: true });
+  await set("set_agent_setting", { role: "overseer", entry: { model: "m-1" } });
+  providers = codex; await call("follow.agent-settings", { catalog: true, fresh: true });
+  await assert.rejects(act("set_agent_setting", { role: "overseer", entry: { model: "c-2" } }), /Name the provider too/);
+  assert.deepEqual(await plan("set_agent_setting", { role: "overseer", entry: { provider: "codex", thinking: "low" } }), [provider, { at: "overseer.model", before: "m-1", after: null }, { at: "overseer.thinking", before: null, after: "low" }, { at: "overseer.mode", before: "bypassPermissions", after: "full-access" }], "the model that goes is said");
+  await set("set_agent_setting", { role: "overseer", entry: null });
   await set("set_agent_setting", { role: "about", entry: null }); await set("set_agent_setting", { role: "about", entry: { dailyCap: 7 } });
   let about: Args | undefined;
   await until(async () => (about = JSON.parse(await readFile(join(host.directory, "agents.json"), "utf8").catch(() => "{}")).roles?.about)?.dailyCap === 7, "the limit on the disk");
   assert.equal(about!.provider, undefined, "a limit picks no provider");
-  // Under "same as the main agent" the reply can't show the provider, so the call has to name it.
+  // "Same as the main agent" too: the dry run refuses it, not first the save.
+  await set("set_agent_setting", { role: "dispatch", entry: null });
+  await assert.rejects(act("set_agent_setting", { role: "dispatch", entry: { model: "c-2" } }), /Name the provider too: claude isn't on this computer, so the dispatch agent runs on codex/);
   await set("set_agent_setting", { role: "recovery", entry: null });
-  await assert.rejects(set("set_agent_setting", { role: "recovery", entry: { same: false, mode: "read-only" } }), /Name the provider too: claude isn't on this computer, so the recovery agent would run on codex/);
+  await assert.rejects(act("set_agent_setting", { role: "recovery", entry: { same: false, mode: "read-only" } }), /Name the provider too: claude isn't on this computer, so the recovery agent runs on codex/);
+
+  // Any change over anything saved, with Claude and without it: the dry run says all that the save does and nothing else,
+  // what is saved goes only by name or as said, and a refusal says what to name.
+  let n = 7; const pick = <T,>(...of: T[]): T => of[(n = (n * 48271) % 2147483647) % of.length]!;
+  const CODEX = { provider: "codex", status: "ready", label: "Codex", models: [{ id: "c-1", label: "C 1", isDefault: true }, { id: "c-2", label: "C 2" }] };
+  const both = [{ provider: "claude", status: "ready", label: "Claude", models: [{ id: "m-1", label: "M 1", isDefault: true }] }, CODEX];
+  const on = async (list: unknown[]) => { providers = list; await call("follow.agent-settings", { catalog: true, fresh: true }); };
+  const any = (role: string): Args => Object.fromEntries(Object.entries({ provider: pick(undefined, undefined, "claude", "codex"), model: pick(undefined, undefined, null, "m-1", "c-2"), thinking: pick(undefined, undefined, null, "low", "high"),
+    ...role === "about" ? { dailyCap: pick(undefined, 4, 9) } : { mode: pick(undefined, undefined, null, "plan", "read-only", "full-access", "bypassPermissions") }, ...role === "recovery" || role === "dispatch" ? { same: pick(undefined, true, false) } : {} }).filter(([, v]) => v !== undefined));
+  const odd: string[] = [], seen = { done: 0, refused: 0 };
+  for (let i = 0; i < 250; i++) {
+    const role = pick("overseer", "recovery", "dispatch", "about"), saved = any(role), entry = pick(0, 1, 2, 3, 4) ? any(role) : null, only = pick(true, false);
+    if (entry && !Object.keys(entry).length) continue;
+    // Saved as the app saves it: the whole record, on a computer with both.
+    await on(both); await call("follow.set-agent-setting", { role, entry: null }); if (Object.keys(saved).length) await call("follow.set-agent-setting", { role, entry: saved });
+    await on(only ? [CODEX] : both);
+    const what = `${only ? "codex only" : "both"} ${role} saved ${JSON.stringify(saved)} call ${JSON.stringify(entry)}`;
+    const now = async () => { const v = structuredClone(await handlers.get("follow.agent-settings")!.run({}, { paseo, parts: true } as never)) as Args; const { summary: _s, isDefault: _d, ...row } = v.roles.find((r: Args) => r.role === role); const { isDefault: _i, ...is } = resolveRole({ ...EMPTY_AGENT_SETTINGS, roles: v.saved }, role); return { row, file: v.saved[role] ?? {}, set: is as Args }; };
+    const was = await now(); let list: Changed[];
+    try { list = await plan("set_agent_setting", { role, entry }); } catch (e) {
+      seen.refused++; if (!/^Name the (provider|mode)/.test((e as Error).message) || entry?.provider !== undefined && entry.mode !== undefined) odd.push(`${what}: refused with ${(e as Error).message}`); continue;
+    }
+    try { await set("set_agent_setting", { role, entry }); } catch (e) { odd.push(`${what}: the dry run was fine, and the save said ${(e as Error).message}`); continue; }
+    seen.done++;
+    const is = await now(), said = new Map(list.map(c => [c.at.slice(role.length + 1), c]));
+    for (const c of changedValues(was.row, is.row)) if (JSON.stringify([said.get(c.at)?.before, said.get(c.at)?.after]) !== JSON.stringify([c.before, c.after])) odd.push(`${what}: ${JSON.stringify(c)} wasn't said`);
+    for (const f of Object.keys(is.set)) if (was.set[f] !== is.set[f] && !said.has(f)) odd.push(`${what}: ${f} set to ${was.set[f]} is now ${is.set[f]}, and nobody said so`);
+    for (const f of said.keys()) if (was.set[f] === is.set[f] && was.row[f] === is.row[f]) odd.push(`${what}: said ${f} changes, and it didn't`);
+    const held = was.file.mode && !/^(bypassPermissions|full-access)$/.test(was.file.mode);
+    if (held && entry && entry.mode === undefined && is.file.mode !== was.file.mode) odd.push(`${what}: ${was.file.mode} was lost`);
+  }
+  assert.deepEqual(odd.slice(0, 12), [], `${odd.length} of them`);
+  assert.ok(seen.done > 90 && seen.refused > 20, JSON.stringify(seen));
 });
 
 // ---------- nothing is left out ----------
 
-/** An object's fields, through optional, nullable, default and catch; null for anything else (a list or a choice is one value). */
+/** An object's fields, through optional, nullable, default and catch, and of every branch of a choice; null for anything else (a list is one value). */
 function fieldsOf(schema: unknown): Record<string, unknown> | null {
-  let s = schema as { shape?: Record<string, unknown>; def?: { innerType?: unknown } } | undefined;
+  let s = schema as { shape?: Record<string, unknown>; def?: { innerType?: unknown; options?: unknown[] } } | undefined;
   while (s && !s.shape && s.def?.innerType) s = s.def.innerType as typeof s;
-  return s?.shape ?? null;
+  const branches = s?.def?.options?.map(fieldsOf).filter(f => f !== null);
+  return s?.shape ?? (branches?.length ? Object.assign({}, ...branches) as Record<string, unknown> : null);
 }
 const paths = (schema: unknown, at = ""): string[] => Object.entries(fieldsOf(schema) ?? {}).flatMap(([k, s]) => fieldsOf(s) ? paths(s, `${at}${k}.`) : [`${at}${k}`]);
 const has = (args: unknown, path: string) => path.split(".").reduce<any>((v, k) => v?.[k], args) !== undefined;
 /** A field no case names, and why it can't take another saved one along. */
 const ALONE: Record<string, string> = {
-  ...Object.fromEntries(["name", "ship", "mergeMethod", "review", "reviewComments", "reviewFix", "from"].map(f => [`set_pr_workflow.define.${f}`, "a new workflow"])),
-  ...Object.fromEntries(["workflow", "edit.workflow", "edit.name", "edit.ship", "edit.reviewFix", "delete.workflow", "delete.moveTo", "reviewFix", "default"].map(f => [`set_pr_workflow.${f}`, "a workflow's name or one more of its fields, all through editWorkflow and changeRepo, as the ones above"])),
+  ...Object.fromEntries(["name", "ship", "mergeMethod", "review", "reviewComments", "reviewFix.kind", "reviewFix.command", "from"].map(f => [`set_pr_workflow.define.${f}`, "a new workflow"])),
+  ...Object.fromEntries(["workflow", "edit.workflow", "edit.name", "edit.ship", "edit.reviewFix.kind", "edit.reviewFix.command", "delete.workflow", "delete.moveTo", "reviewFix.kind", "reviewFix.command", "default"].map(f => [`set_pr_workflow.${f}`, "a workflow's name or one more of its fields, all through editWorkflow and changeRepo, as the ones above"])),
+  "set_dispatch_actions.change.id": "which one", "set_dispatch_actions.change.to": "its place in the list",
+  ...Object.fromEntries(["set_pr_stats.team.logins", "set_pr_stats.team.team", "set_compass.source.who.person.id", "set_compass.source.who.person.name", "set_compass.source.who.people"].map(f => [f, "whose: one value, said whole"])),
   "set_pr_stats.repo": "which one", "set_pr_stats.enable": "saved to begin with", "set_pr_stats.delete": "deletes, as it says", ...Object.fromEntries(["days", "from", "to"].map(f => [`set_pr_stats.hours.${f}`, "one value: a call without all three is refused"])),
   "telegram_act.action": "which one", "telegram_act.secret_file": "one act on the line", "telegram_act.who": "one act on the line", "set_updates.reviewed_only": "moves the install", "set_updates.channel": "takes the developer's Approve",
   ...Object.fromEntries(["plan.", ""].flatMap(p => ["person.id", "person.name", "channels"].map(f => [`${p ? "set_compass" : "set_brief_plan"}.${p}${f}`, "refused: it is a Compass source now"]))),
@@ -232,13 +290,16 @@ const ALONE: Record<string, string> = {
   "set_compass.queue.states": "set_brief_settings'", "set_compass.queue.calendarDays": "set_brief_settings'",
   ...Object.fromEntries(["on", "retry", "check", "preview", "endpoint.url", "endpoint.keyFile", "endpoint.header"].map(f => [`set_compass.inputs.${f}`, "set_brief_sources'"])),
 };
-const inputs = new Map(RPC_TOOLS.map(t => [t.name, t.input as unknown]));
 
-test("every settings tool is here, with every field it saves", () => {
+test("every settings tool is here, with every field it saves", async () => {
+  // Read here: loaded at the top, it would come before the first test's own host folder.
+  const { TOOL_INPUT } = await import("../server/agent-actions");
+  const inputs = new Map<string, unknown>([...Object.entries(TOOL_INPUT), ...RPC_TOOLS.map(t => [t.name, t.input] as const)]);
   const setters = (actionTools.map((t: unknown[]) => t[0]) as string[]).filter(n => (/^(set|use|save)_|_act$/.test(n) || /^install_/.test(n)) && !NOT_SETTINGS[n]);
   assert.deepEqual(setters.filter(n => !CASES[n] && !WHOLE[n]), [], "a new settings tool: a case for each field it saves, or why a call always says all of it");
   assert.deepEqual([...Object.keys(CASES), ...Object.keys(WHOLE)].filter(n => !setters.includes(n) && !NOT_SETTINGS[n]), [], "a tool that is gone");
-  const fields = Object.keys(CASES).flatMap(tool => inputs.has(tool) ? paths(inputs.get(tool)).filter(p => p !== "confirm" && p !== "planId").map(p => [tool, p] as const) : []);
+  const fields = Object.keys(CASES).flatMap(tool => paths(inputs.get(tool)).filter(p => p !== "confirm" && p !== "planId").map(p => [tool, p] as const));
+  assert.deepEqual(Object.keys(CASES).filter(tool => !fields.some(([t]) => t === tool)), [], "a tool whose input can't be read");
   const named = (tool: string, p: string) => CASES[tool]!.some(c => c.change.some(([args]) => p.split(".").reduce<any>((v, k) => v?.[k], args) !== undefined));
   assert.deepEqual(fields.filter(([tool, p]) => !named(tool, p) && !ALONE[`${tool}.${p}`] && !(p in { role: 1, repo: 1 })).map(f => f.join(".")), [], "a new field: a case that changes it alone");
   assert.deepEqual(Object.keys(ALONE).filter(k => !fields.some(f => f.join(".") === k)), [], "ALONE names a field that is gone");

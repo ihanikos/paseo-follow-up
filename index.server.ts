@@ -3633,7 +3633,12 @@ export default function contribute(host: PluginServerContext) {
   });
   handle(rpc.retryMoveRpc, async () => { await pluginMove.retry(); return updatesView(); });
   handle(rpc.dismissUpdateNoticeRpc, async ({ id }) => { await updater.dismiss(id); return updatesView(); });
-  handle(rpc.agentSettingsRpc, async ({ catalog, fresh }, { paseo }) => { await requireReady(); seen(paseo); return agentSettingsView(!!catalog, !!fresh); });
+  handle(rpc.agentSettingsRpc, async ({ catalog, fresh }, context) => {
+    await requireReady(); seen(context.paseo);
+    const view = await agentSettingsView(!!catalog, !!fresh);
+    // The rows show how a role runs here; a tool's dry run also needs what is saved for it (server/saved-parts.ts).
+    return namesParts(context) ? { ...view, saved: (await agentSettings.load()).file.roles } : view;
+  });
   handle(rpc.setAgentSettingRpc, async ({ role, entry, agent_messages_per_hour: perHour, landed_closes: landedChange, turn_dispositions: dispositionChange, task_updates: updateChange, outdated_asks: outdatedChange }, context) => {
     await requireReady(); seen(context.paseo);
     if (role && entry !== undefined) await agentSettings.save(role, entry, namesParts(context));

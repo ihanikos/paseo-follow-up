@@ -3,6 +3,7 @@ import { LOAD } from "../shared/coordination";
 import type { DispatchAction } from "../shared/dispatch";
 import { mergeQueueSettingSchema } from "../shared/merge-queue";
 import type { Obligation, State } from "../shared/model";
+import { runnableRole } from "../shared/job-rows";
 import { landedSettings, mergeLandedSettings, type LandedSettingsFile } from "../shared/landed-closes";
 import { changedValues, type Changed } from "../shared/plan-change";
 import { repoKey } from "../shared/reviewers";
@@ -29,18 +30,18 @@ function over<T extends Picked>(saved: T, given: T, { provider: now, model: runs
   return { ...rest, ...given } as T;
 }
 /**
- * A role's saved entry after an agent's change. `runs`: the role as it runs, which is on another provider than its default
- * when this computer lacks that one (runnableRole). A pick changed there is one of that provider's, so it is saved too:
- * a pick saved without its provider would never be used. Under "same as the main agent" nothing runs on it yet, and the
- * dry run can't show which provider it would be, so the call has to say it.
+ * A role's saved entry after an agent's change. `runs`: the role as it runs on its own pick, which is on another provider
+ * than the one it is set to when this computer lacks that one (runnableRole). A pick made there is that provider's, and one
+ * saved without its provider would never be used, so the call has to name the provider: it is never saved unasked. The
+ * rest of what the role runs with there is saved beside it, and the dry run lists it (roleChanges).
  */
 export function roleAfter(file: AgentSettingsFile, role: AgentRole, entry: SavedRole, runs: RoleConfig = resolveRole(file, role)): SavedRole {
   const saved = file.roles[role] ?? {}, own = resolveRole(file, role), what = `the ${role} agent`, { provider, model, thinking, mode } = runs;
-  const moved = saved.provider === undefined && provider !== own.provider && PICKS.some(k => entry[k] !== undefined);
-  if (!moved) return over(saved, entry, own, what);
-  if (!own.same) return over({ ...saved, provider, model, thinking, ...(mode ? { mode } : {}) }, entry, runs, what);
-  if (entry.provider === undefined) throw new Error(`Name the provider too: ${own.provider} isn't on this computer, so ${what} would run on ${provider}, and a model, an effort or a mode without a provider would not be used.`);
-  return over(saved, entry, own, what);
+  if (saved.provider !== undefined || provider === own.provider || !PICKS.some(k => entry[k] !== undefined)) return over(saved, entry, own, what);
+  const held = !!saved.mode && !FULL_TRUST_MODES.has(saved.mode) && entry.mode === undefined;
+  if (entry.provider === undefined) throw new Error(`Name the provider${held ? " and the mode" : ""} too: ${own.provider} isn't on this computer, so ${what} runs on ${provider}, and a model, an effort or a mode without a provider would not be used.${held ? ` The mode is set to "${saved.mode}" now.` : ""}`);
+  if (own.same || held || entry.provider !== provider) return over(saved, entry, own, what);
+  return over({ ...saved, provider, model, thinking, ...(mode ? { mode } : {}) }, entry, runs, what);
 }
 const PICKS = ["provider", "model", "thinking", "mode"] as const;
 /** An action of New after an agent's change: its agent is the one part a call can name in part. null: New's own agent. */
@@ -75,15 +76,24 @@ export const planNamed = (c: Record<string, any>): Record<string, any> => c.link
 
 const ROLE_FIELDS = ["provider", "model", "thinking", "mode", "same", "dailyCap", "maxPromptChars", "cadenceMinutes", "renameWords", "renameChars"] as const;
 const fields = (r: RoleConfig) => Object.fromEntries(ROLE_FIELDS.map(k => [k, r[k]]));
+/** What an agent's tools read beside the view (index.server.ts): each role's saved entry, where the rows show how it runs. */
+export type SavedRoles = { saved?: AgentSettingsFile["roles"] };
+/**
+ * Every value a change of a role makes other than it is: as the role runs, on a provider this computer has, and what is
+ * saved for it that running doesn't show (a mode set for a provider that isn't here).
+ */
+function roleChanges(role: AgentRole, entry: SavedRole | null, { saved, catalog }: SavedRoles & Partial<AgentSettingsView>, out: Changed[]): void {
+  const holding = (e: SavedRole | undefined): AgentSettingsFile => ({ ...EMPTY_AGENT_SETTINGS, roles: e ? { [role]: e } : {} });
+  const runs = (file: AgentSettingsFile, own = {}) => runnableRole({ ...resolveRole(file, role), ...own }, file.roles[role], catalog);
+  const was = holding(saved?.[role]), is = holding(entry === null ? undefined : roleAfter(was, role, entry, runs(was, { same: false })));
+  const [set, then] = [was, is].map(f => fields(resolveRole(f, role))) as [Record<string, unknown>, Record<string, unknown>], [ran, will] = [was, is].map(f => fields(runs(f))) as [Record<string, unknown>, Record<string, unknown>];
+  for (const k of ROLE_FIELDS) { const at = `${role}.${k}`; if (changedValues(ran[k], will[k], at, out).every(c => c.at !== at)) changedValues(set[k], then[k], at, out); }
+}
 type AgentChange = { role?: AgentRole; entry?: SavedRole | null; agent_messages_per_hour?: number | null; landed_closes?: LandedSettingsFile | null; turn_dispositions?: TurnDispositionSettingsFile | null; task_updates?: TaskUpdateSettingsFile | null; outdated_asks?: OutdatedAskSettingsFile | null };
 /** Every value set_agent_setting changes, the ones that go back to a default too. */
-export function agentSettingChanges(c: AgentChange, now: Partial<AgentSettingsView>): Changed[] {
-  const out: Changed[] = [], row = now.roles?.find(r => r.role === c.role), dry = (saved: boolean, is: { dry_run?: boolean } | null) => is === null ? null : { dry_run: is.dry_run ?? saved };
-  if (c.role && c.entry !== undefined && row) {
-    const saved = Object.fromEntries(Object.entries(fields(row)).filter(([k, v]) => v !== null || k === "model" || k === "thinking" || k === "mode")) as SavedRole;
-    const file: AgentSettingsFile = { ...EMPTY_AGENT_SETTINGS, roles: { [c.role]: saved } };
-    changedValues(fields(row), fields(resolveRole(c.entry === null ? null : { ...file, roles: { [c.role]: roleAfter(file, c.role, c.entry) } }, c.role)), c.role, out);
-  }
+export function agentSettingChanges(c: AgentChange, now: Partial<AgentSettingsView> & SavedRoles): Changed[] {
+  const out: Changed[] = [], dry = (saved: boolean, is: { dry_run?: boolean } | null) => is === null ? null : { dry_run: is.dry_run ?? saved };
+  if (c.role && c.entry !== undefined && now.roles) roleChanges(c.role, c.entry, now, out);
   if (c.agent_messages_per_hour !== undefined && now.agentMessagesPerHour !== undefined) changedValues(now.agentMessagesPerHour, c.agent_messages_per_hour ?? LOAD.agentMessagesPerHour, "agent_messages_per_hour", out);
   if (c.landed_closes !== undefined && now.landedCloses) {
     const { dryRun, settleHours, releaseSources } = now.landedCloses, was = { dry_run: dryRun, settle_hours: settleHours, release_sources: releaseSources };
