@@ -72,7 +72,7 @@ test("Waiting longest orders Needs your review by the wait, a stack by its longe
 
 test("a row there shows the wait, and says it with the last commit's age; another section's keeps its last activity", () => {
   const p = asked(91, 72, 5, { pushedAt: NOW - 4 * H });
-  assert.equal(age(p, NOW, "review"), "3d");
+  assert.equal(age(p, NOW, "review"), "waiting 3d");
   assert.equal(waitWords(p, NOW, "review"), "Waiting for you 3 days · last commit 4 hours ago");
   assert.equal(waitWords({ ...p, waitsSince: NOW - H, pushedAt: NOW - 60_000 }, NOW, "review"), "Waiting for you 1 hour · last commit 1 minute ago");
   assert.equal(age(p, NOW, "waiting"), "5h"); assert.equal(waitWords(p, NOW, "waiting"), null);

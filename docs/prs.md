@@ -817,9 +817,10 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
   399): asked, not a draft, not reviewed since its last push, and its review requirement not met. Once GitHub says
   approved (or, with no requirement, someone else approved and no change request is open) it moves to Waiting on the
   author with "Approved by Dana" and no Approve at rest; the sidebar's count, `pr_inbox` and the review requests read
-  the same rule. Its rows' age is how long each PR waits for the developer (`waitsSince`, invariant 1567): "3d", on hover
-  and to a screen reader "Waiting for you 3 days · last commit 4 hours ago". The column is called Age, since the other
-  sections' rows count from the last push, review or comment. GitLab's list doesn't say when a review was asked, so its
+  the same rule. Its rows' time is how long each PR waits for the developer (`waitsSince`, invariant 1567): "waiting 3d", on
+  hover and to a screen reader "Waiting for you 3 days · last commit 4 hours ago"; the other sections' rows count from
+  the last push, review or comment. When several teams are asked, the wait counts from the request to the team the row
+  names: GitHub's reply doesn't say which teams the developer is in. GitLab's list doesn't say when a review was asked, so its
   rows count as those do.
   The developer's own stack sits whole in its lowest open PR's section, a colleague's PR always in its own (Group by
   stack, below), head first and its base last (the order the pane's Stack rail

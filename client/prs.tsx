@@ -1088,8 +1088,8 @@ function AskAll({ ctx, section }: { ctx: RowCtx; section: Section }) {
 }
 
 // Wide columns (px). The title takes the free width; a column no visible section fills is left out (pageColumns).
-// action: the cap fits "Add 3 to merge queue" (invariant 829); actionWidth sizes the column to its widest label under it.
-const COL: Partial<Record<Column, number>> = { reviewers: 72, status: 60, changes: 72, updated: 56, action: 180 };
+// updated: fits "waiting 59m". action: the cap fits "Add 3 to merge queue" (invariant 829); actionWidth sizes the column to its widest label under it.
+const COL: Partial<Record<Column, number>> = { reviewers: 72, status: 60, changes: 72, updated: 72, action: 180 };
 /** The Repository column, on a roomy list (`wideLayout`). */
 const REPO_W = 150;
 const firstName = (r: InboxPr["reviewers"][number], row: Row) => reviewerName(r, row.me ?? []).split(" ")[0]!;
@@ -1109,7 +1109,7 @@ function actionWidth(rows: readonly Row[], ctx: RowCtx): number {
 }
 const HEADS: Partial<Record<Column, { label: string; align: "left" | "right" | "center" }>> = {
   reviewers: { label: "Reviewers", align: "left" },
-  status: { label: "Status", align: "center" }, changes: { label: "Changes", align: "right" }, updated: { label: "Age", align: "right" }, action: { label: "", align: "right" },
+  status: { label: "Status", align: "center" }, changes: { label: "Changes", align: "right" }, updated: { label: "Updated", align: "right" }, action: { label: "", align: "right" },
 };
 
 /**
@@ -1389,7 +1389,8 @@ function WideRow({ ctx, row, first, grid, section, rail, }: { ctx: RowCtx; row: 
 /**
  * The narrow row's meta line: #N and the word, then the columns folded in, glyphs in their tones, changes last. Each
  * part is whole: one that doesn't fit wraps onto a second line the box clips, so the line drops parts from the end
- * (changes first) and never draws half a number.
+ * (changes first) and never draws half a number. In Needs your review the second line shows too, so a long team name
+ * never costs the row its wait. Each part's dot stands before it, and a line's first dot falls outside the box.
  */
 function MetaLine({ ctx, row, section }: { ctx: RowCtx; row: Row; section: string }) {
   const { theme, now, compact } = ctx; const c = theme.colors;
@@ -1409,11 +1410,11 @@ function MetaLine({ ctx, row, section }: { ctx: RowCtx; row: Row; section: strin
     <Text style={[num, { color: c.foregroundMuted }]}>{age(p, now, section)}</Text>,
     p.additions + p.deletions > 0 && <Text style={num}><Text style={{ color: c.statusSuccess }}>{`+${p.additions}`}</Text> <Text style={{ color: c.statusDanger }}>{`−${p.deletions}`}</Text></Text>,
   ].filter(Boolean);
-  return <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", height: lh, overflow: "hidden" }}>
+  return <View style={{ maxHeight: waitWords(p, now, section) ? lh * 2 : lh, overflow: "hidden" }}><View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", marginLeft: -17 }}>
     {parts.map((x, i) => <View key={i} style={{ flexDirection: "row", alignItems: "center", gap: 3, flexShrink: 0, height: lh }}>
-      {i > 0 && <Text style={{ color: c.foregroundMuted, fontSize: fs, lineHeight: lh, marginHorizontal: 5 }}>·</Text>}{x}
+      <Text style={{ width: 14, textAlign: "center", color: c.foregroundMuted, fontSize: fs, lineHeight: lh }}>·</Text>{x}
     </View>)}
-  </View>;
+  </View></View>;
 }
 
 function NarrowRow({ ctx, row, first, section, rail }: { ctx: RowCtx; row: Row; first: boolean; section: string; rail?: { up: boolean; down: boolean } }) {

@@ -47,7 +47,7 @@ export const inboxPrSchema = lazySchema(() => z.object({
   pushedAt: z.number(),
   /** Since when it waits for the developer's review (server/pr-inbox.ts `waitingSince`); none for a PR not asked of them, or where the forge doesn't say. */
   waitsSince: z.number().optional(),
-  /** Last push, review or comment (ms): the Age column, but in Needs your review (`waitsSince`). */
+  /** Last push, review or comment (ms): the Updated column, but in Needs your review (`waitsSince`). */
   updatedAt: z.number(),
   mergedAt: z.number().optional(),
   additions: z.number(), deletions: z.number(), files: z.number(),
@@ -544,9 +544,10 @@ export const ago = (ms: number) => {
   const h = Math.round(m / 60); if (h < 24) return `${h}h`;
   return `${Math.round(h / 24)}d`;
 };
-export const age = (p: InboxPr, now: number, section?: string) => ago(now - (section === "review" && p.waitsSince || p.updatedAt));
+/** A row's time: its last activity, and in Needs your review how long it waits for the developer, said as that ("waiting 1d"). */
+export const age = (p: InboxPr, now: number, section?: string) => section === "review" && p.waitsSince ? `waiting ${ago(now - p.waitsSince)}` : ago(now - p.updatedAt);
 const spelled = (ms: number) => { const a = ago(ms), n = parseInt(a); return `${n} ${a.endsWith("m") ? "minute" : a.endsWith("h") ? "hour" : "day"}${n === 1 ? "" : "s"}`; };
-/** What a row's age in Needs your review counts, for its tooltip and a screen reader. */
+/** The wait in full with the last commit's age, for its tooltip and a screen reader. */
 export const waitWords = (p: InboxPr, now: number, section: string) => section === "review" && p.waitsSince ? `Waiting for you ${spelled(now - p.waitsSince)} · last commit ${spelled(now - p.pushedAt)} ago` : null;
 
 export function initials(name: string): string {
