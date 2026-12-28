@@ -24,7 +24,7 @@ async function page(t: TestContext) {
   const opened: [Picked, unknown][] = []; let far = 0, r!: Rendered;
   await act(async () => { r = create(createElement(CodeSelection, { root: { current: { querySelectorAll: () => cells, getBoundingClientRect: () => rect(0) } }, on: { open: (p: Picked, how?: unknown) => { opened.push([p, how]); }, far: () => { far++; }, close: () => false, on: null }, lines: () => lines, theme, clear() {} } as never)); });
   t.after(async () => { await act(async () => r.unmount()); assert.equal([...heard.values()].reduce((n, x) => n + x.size, 0), 0, "nothing listens any more"); for (const [k, d] of Object.entries(before)) if (d) Object.defineProperty(globalThis, k, d); else delete (globalThis as Record<string, unknown>)[k]; });
-  const fire = (type: string, e: object = {}) => act(async () => { for (const f of [...heard.get(type) ?? []]) f({ type, preventDefault() {}, ...e }); });
+  const fire = (type: string, e: object = {}) => act(async () => { for (const f of [...heard.get(type) ?? []]) f({ type, target: {}, preventDefault() {}, ...e }); });
   const buttons = () => r.root.findAll(n => n.type === "Pressable");
   return { opened, fire, buttons, field: (tagName: string | null) => { fake.document.activeElement = tagName ? { tagName } : null; }, far: () => far, gone: () => gone, select: async (a: number, x: number, b: number, y: number) => { on = { a, x, b, y }; await fire("selectionchange"); }, none: async () => { on = null; await fire("selectionchange"); }, press: () => act(async () => { buttons()[0]!.props.onPress(); }) };
 }
@@ -44,4 +44,8 @@ test("C is the button's press, but a letter in a field and ⌘C are not", async 
 });
 test("lines GitHub takes no comment on: the press says so", async t => {
   const p = await page(t); await p.select(3, 0, 8, 3); await p.press(); assert.deepEqual([p.opened.length, p.far()], [0, 1]);
+});
+test("the press on the button itself doesn't take it away before the click arrives; a press anywhere else does", async t => {
+  const p = await page(t); await p.select(2, 0, 2, 5); await p.fire("pointerdown", { target: { closest: (q: string) => q.startsWith("#") ? {} : null } }); assert.equal(p.buttons().length, 1); await p.fire("pointerup"); assert.equal(p.buttons().length, 1);
+  await p.fire("pointerdown", { target: { closest: () => null } }); assert.equal(p.buttons().length, 0); await p.fire("pointercancel"); assert.equal(p.buttons().length, 1, "a finger's press that became a selection ends without coming up");
 });

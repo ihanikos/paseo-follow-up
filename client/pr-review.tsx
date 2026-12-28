@@ -121,6 +121,7 @@ const parentEl = (n: unknown): Dom | null => { const x = n as { nodeType?: numbe
 
 type Selected = { quote: Quote; block: number };
 type End = { right: number; bottom: number };
+const HERE = "follow-up-comment-here";
 type Spot = { x: number; y: number };
 /** Whether text is selected in a description or in code now: the keys sheet lists C only then (PRS_KEYS `quote`). */
 let quoting = 0; const quoteListeners = new Set<() => void>();
@@ -143,8 +144,10 @@ export function useSelected<T>(root: { current: unknown }, on: boolean, read: (r
   const [sel, setSel] = useState<T & Spot | null>(null), now = useRef(read); now.current = read;
   useEffect(() => {
     const d = doc(); if (!d || !on) return;
-    let down = false; const types = ["selectionchange", "pointerdown", "pointerup"];
-    const hear = (e: { type: string }) => {
+    let down = false; const types = ["selectionchange", "pointerdown", "pointerup", "pointercancel"];
+    const hear = (e: { type: string; target: Dom }) => {
+      // A press on the button itself: gone under the mouse it would never be clicked.
+      if (e.type === "pointerdown" && e.target.closest?.(`#${HERE}`)) return;
       if (e.type !== "selectionchange") down = e.type === "pointerdown";
       const s = d.getSelection(), box = root.current as Dom | null, got = down || !box || !s || s.isCollapsed ? null : now.current(s.getRangeAt(0), box), at = box?.getBoundingClientRect();
       setSel(got && { ...got, x: Math.max(0, Math.min(got.end.right - at!.left, at!.width - 160)), y: got.end.bottom - at!.top + 4 });
@@ -163,7 +166,7 @@ export function CommentHere({ theme, x, y, onPress }: { theme: Theme; x: number;
     setQuoting(1); d.addEventListener("keydown", key as never);
     return () => { setQuoting(-1); d.removeEventListener("keydown", key as never); };
   }, []);
-  return <View {...{ onMouseDown: (e: { preventDefault(): void }) => e.preventDefault() } as object} style={{ position: "absolute", left: x, top: y, zIndex: 20 }}>
+  return <View nativeID={HERE} {...{ onMouseDown: (e: { preventDefault(): void }) => e.preventDefault() } as object} style={{ position: "absolute", left: x, top: y, zIndex: 20 }}>
     <Button theme={theme} kind="primary" icon="MessageSquarePlus" title={tr("prs.session.verdict.comment")} keyHint="C" onPress={go} />
   </View>;
 }

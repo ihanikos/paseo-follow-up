@@ -122,10 +122,14 @@ async function shots({ shoot }) {
     // Code selected with the mouse, in a session and on the PR's own page: a Comment button at its end. Each step says when it isn't as it should be.
     for (const where of ["session", "page"]) await add(`select-${where}-${size}-${theme}`, vp, theme, async page => {
       if (where === "session") { await start(page, vp); await goTo(page, "One invoice"); }
-      else { await list(page, vp); await vis(page.getByText(/^One invoice total/)).click(); await vis(page.getByRole("button", { name: /^Go to src\/billing\/types\.ts/ })).waitFor({ timeout: 30_000 }); }
+      else { await list(page, vp); await vis(page.getByText(/^One invoice total/)).click(); const words = vis(page.locator("[data-review-block]")); await words.waitFor({ timeout: 30_000 }); await page.waitForTimeout(1500);
+        // The description's own selection is the same button.
+        const b = await words.boundingBox(); await page.mouse.move(b.x + 4, b.y + 10); await page.mouse.down(); await page.mouse.move(b.x + 170, b.y + 10, { steps: 6 }); await page.mouse.up(); await page.waitForTimeout(300); await page.screenshot({ path: join(out, `select-${where}-${size}-${theme}-0-description.png`) });
+        console.log(`[select] ${where} ${size} description: ${await page.locator("[data-review-block]").first().locator("xpath=..").getByRole("button", { name: /^Comment/ }).filter({ visible: true }).count() ? "ok" : "NOT OK"}`);
+        const here = vis(page.locator("#follow-up-comment-here")).getByRole("button"); await here.click(); await page.getByLabel("Your comment").filter({ visible: true }).first().waitFor({ timeout: 5000 }); console.log(`[select] ${where} ${size} description, pressed with the mouse: ok`); await page.keyboard.press("Escape"); await page.waitForTimeout(300); await vis(page.getByRole("button", { name: /^Go to src\/billing\/types\.ts/ })).waitFor({ timeout: 30_000 }); }
       const file = '[data-path="src/billing/types.ts"]', box = page.getByTestId("follow-up-line-box"), button = page.locator('[data-testid="follow-up-pr-files-all"]').getByRole("button", { name: /^Comment/ }).filter({ visible: true });
       await vis(page.getByRole("button", { name: /^Go to src\/billing\/types\.ts/ })).click(); await page.waitForTimeout(1500);
-      const cell = (text, side) => vis(page.locator(`${file} [data-ln^="${side}"]`).filter({ hasText: text })).locator("code");
+      const cell = (text, side) => vis(page.locator(`${file} [data-ln^="${side}"]`).filter({ hasText: text })).locator(":scope > :last-child");
       const is = async (what, ok) => { console.log(`[select] ${where} ${size} ${what}: ${ok ? "ok" : "NOT OK"}`); if (!ok) { await page.screenshot({ path: join(out, `select-${where}-${size}-${theme}-FAILED.png`) }); throw new Error(what); } };
       const drag = async (a, b, x = [70, 190]) => { const p = await a.boundingBox(), q = await b.boundingBox(); await page.mouse.move(p.x + x[0], p.y + 9); await page.mouse.down(); await page.mouse.move(q.x + x[1], q.y + 9, { steps: 8 }); const early = await button.count(); await page.mouse.up(); await page.waitForTimeout(250); return early; };
       const step = name => page.screenshot({ path: join(out, `select-${where}-${size}-${theme}-${name}.png`) }), said = () => page.evaluate(() => document.querySelectorAll("[data-ln][data-on]").length);
@@ -136,6 +140,9 @@ async function shots({ shoot }) {
       await page.keyboard.press("Escape"); await page.waitForTimeout(300); await drag(last, first, [190, 70]); await is("dragged upwards", await button.count() === 1);
       await page.evaluate(() => getSelection().removeAllRanges()); await page.waitForTimeout(200); await is("cleared", await button.count() === 0);
       await first.click({ clickCount: 3, position: { x: 80, y: 9 } }); await page.waitForTimeout(250); await is("three presses take one line", await button.count() === 1); await button.click(); await box.waitFor(); await is("one line", await said() === 1); await page.keyboard.press("Escape"); await page.waitForTimeout(300);
+      // A finger on a wide screen: its own events, in the order a browser sends them.
+      await drag(first, last); const touch = await page.context().newCDPSession(page), b = await button.boundingBox(), x = b.x + b.width / 2, y = b.y + b.height / 2;
+      await touch.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] }); await touch.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] }); await page.waitForTimeout(700); await is("a tap writes too", await box.count() === 1); await page.keyboard.press("Escape"); await page.waitForTimeout(300);
       if (split) { await drag(cell("private readonly max", "old"), last); await is("no button over both sides", await button.count() === 0); }
       await drag(first, last); page.keepFocus = true;
     });
