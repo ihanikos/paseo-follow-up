@@ -1,4 +1,4 @@
-1599. **An ask's command runs on its card** (`run-on-the-card`). Beside Open in terminal the command has Run. A press runs
+1551. **An ask's command runs on its card** (`run-on-the-card`). Beside Open in terminal the command has Run. A press runs
    exactly the words an open ask shows, on the computer and in the folder the card names, and a terminal opens on the
    card, on every surface that draws it: the chat, Home, Catch up, the panel and phones.
    - **Only a person's press runs a command.** No agent tool does, and nothing starts by itself. One terminal per ask,
