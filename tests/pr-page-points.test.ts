@@ -11,13 +11,15 @@ import { PrInbox, detailsQuery, threadsByIdQuery, THREADS_CHUNK, type PrInboxDep
 const START = Date.parse("2026-05-06T10:00:00Z"), MIN = 60_000;
 const REPO = "birch-co/web", ME = "fern-dev", OTHER = "moss-dev";
 type Thread = { id: string; isResolved: boolean; by: string; last: string };
-type Fake = { login: string; prs: Map<number, { author: string; decision: string; threads: Thread[]; total?: number }>; points: number; asked: { threads: string[][]; searches: number }; threadReply?: (ids: string[]) => Record<string, any> };
+type Pr = { author: string; decision: string; threads: Thread[]; total?: number; head?: string; draft?: boolean; on?: number };
+type Fake = { login: string; remaining?: number; prs: Map<number, Pr>; points: number; asked: { threads: string[][]; searches: number; prs: number[][] }; threadReply?: (ids: string[]) => Record<string, any>; /** Runs once GitHub has its answer to a read of PRs by id, before it sends it. */ onPrs?: () => Promise<void>; onSearch?: () => Promise<void> };
 
 const author = (login: string) => ({ nodes: [{ author: { login } }] });
-const node = (n: number, p: { author: string; decision: string; threads: Thread[]; total?: number }) => ({
-  id: `PR_${n}`, number: n, title: `Change ${n}`, url: `https://github.com/${REPO}/pull/${n}`, state: "OPEN", isDraft: false, updatedAt: "2026-05-06T08:00:00Z",
-  additions: 1, deletions: 1, changedFiles: 1, baseRefName: "main", headRefName: `b${n}`, headRefOid: "abc1234", author: { login: p.author, name: "Invented" },
-  repository: { nameWithOwner: REPO, viewerPermission: "WRITE" }, reviewDecision: p.decision, mergeStateStatus: "BLOCKED", mergeable: "MERGEABLE",
+const node = (n: number, p: Pr) => ({
+  id: `PR_${n}`, number: n, title: `Change ${n}`, url: `https://github.com/${REPO}/pull/${n}`, state: "OPEN", isDraft: !!p.draft, updatedAt: "2026-05-06T08:00:00Z",
+  additions: 1, deletions: 1, changedFiles: 1, baseRefName: p.on ? `b${p.on}` : "main", headRefName: `b${n}`, headRefOid: p.head ?? "abc1234", author: { login: p.author, name: "Invented" },
+  baseRef: { associatedPullRequests: { nodes: p.on ? [{ number: p.on, state: "OPEN" }] : [] } },
+  repository: { nameWithOwner: REPO, viewerPermission: "WRITE", defaultBranchRef: { name: "main" } }, reviewDecision: p.decision, mergeStateStatus: "BLOCKED", mergeable: "MERGEABLE",
   isInMergeQueue: false, autoMergeRequest: null, commits: { nodes: [] }, reviewRequests: { nodes: [] }, labels: { nodes: [] },
   latestReviews: { nodes: p.decision === "CHANGES_REQUESTED" ? [{ state: "CHANGES_REQUESTED", submittedAt: "2026-05-06T07:00:00Z", commit: { oid: "abc1234" }, author: { __typename: "User", login: OTHER } }] : [] },
   reviewThreads: { totalCount: p.total ?? p.threads.length, nodes: p.threads.map(t => ({ id: t.id, isResolved: t.isResolved })) },
@@ -29,7 +31,7 @@ function github(fakes: Fake[]) {
     graphqlAs: async (account: string | null, query: string, variables: Record<string, unknown>): Promise<Record<string, any>> => {
       const f = fakes.find(x => x.login === account)!;
       const cost = graphqlCost(query, variables); f.points += cost;
-      const rateLimit = { cost, remaining: 4900, limit: 5000, resetAt: "2026-05-06T11:00:00Z" };
+      const rateLimit = { cost, remaining: f.remaining ?? 4900, limit: 5000, resetAt: "2026-05-06T11:00:00Z" };
       const ids = variables.ids as string[] | undefined;
       if (query === threadsByIdQuery) {
         f.asked.threads.push(ids!);
@@ -37,13 +39,15 @@ function github(fakes: Fake[]) {
         const all = new Map([...f.prs.values()].flatMap(p => p.threads).map(t => [t.id, t]));
         return { data: { rateLimit, nodes: ids!.map(id => { const t = all.get(id); return t ? { id, first: author(t.by), comments: author(t.last) } : null; }) } };
       }
-      if (ids) return { data: { rateLimit, nodes: ids.map(id => { const n = Number(id.slice(3)), p = f.prs.get(n); return p ? node(n, p) : null; }) } };
+      if (ids) f.asked.prs.push(ids.map(id => Number(id.slice(3))).sort((a, b) => a - b));
+      if (ids) { const nodes = ids.map(id => { const n = Number(id.slice(3)), p = f.prs.get(n); return p ? node(n, p) : null; }); await f.onPrs?.(); return { data: { rateLimit, nodes } }; }
       f.asked.searches++;
+      await f.onSearch?.();
       return { data: { viewer: { login: f.login }, rateLimit, open: { nodes: [...f.prs.keys()].map(n => ({ id: `PR_${n}`, number: n, repository: { nameWithOwner: REPO } })) }, merged: { nodes: [] }, requested: { nodes: [] } } };
     },
   }, { ownNodes: true });
 }
-const fake = (login: string, prs: Fake["prs"]): Fake => ({ login, prs, points: 0, asked: { threads: [], searches: 0 } });
+const fake = (login: string, prs: Fake["prs"]): Fake => ({ login, prs, points: 0, asked: { threads: [], searches: 0, prs: [] } });
 const thread = (id: string, o: Partial<Thread> = {}): Thread => ({ id, isResolved: false, by: OTHER, last: OTHER, ...o });
 const mine = (threads: Thread[], decision = "REVIEW_REQUIRED", total?: number) => ({ author: ME, decision, threads, ...(total ? { total } : {}) });
 const page = (dir: string, api: PrInboxDeps["api"], clock = { now: START }) => trackPersistence(dir, new PrInbox({ dir, now: () => clock.now, on: () => true, workspaceOf: async () => null,
@@ -60,12 +64,12 @@ test("the price is GitHub's own: what rateLimit(dryRun: true) said on 2026-12-28
 });
 
 /** At most this many of an account's 5000 points for an hour of steady reviewing (docs/prs.md#what-a-refresh-costs). */
-const HOUR_POINTS = 1_500;
+const HOUR_POINTS = 1_250;
 test("a-refresh-pays-for-open-threads-only: an hour of reviewing with 140 PRs on each of two accounts stays far below the limit", async t => {
   const prs = () => new Map(Array.from({ length: 140 }, (_, i) => [200 + i, mine([thread(`T${i}a`, { last: i % 2 ? ME : OTHER }), ...Array.from({ length: 6 }, (_, k) => thread(`T${i}r${k}`, { isResolved: true }))])]));
   const fakes = [fake(ME, prs()), fake("fern-work", prs())];
   const clock = { now: START }, inbox = page(await tempDir(t, "prs-points-"), github(fakes), clock);
-  // The page asks every 30 s; a verdict goes every 90 s, and the page asks right after it.
+  // The page asks every 30 s; a verdict goes every 90 s, and the page asks right after it, for that PR alone.
   for (let s = 0; s < 3600; s += 30) {
     clock.now = START + s * MIN / 60;
     if (s % 90 === 60) inbox.reviewSent(`${REPO}#${200 + s / 30 % 140}`, "approve");
@@ -145,4 +149,103 @@ test("a thread resolved or answered between the two reads is at most one refresh
   delete f.threadReply;
   const next = await fresh(inbox);
   assert.deepEqual([351, 352].map(n => next.row(n).threads), [{ resolved: 1, total: 1, fromOthers: false }, { resolved: 0, total: 1, fromOthers: false }]);
+});
+
+const minute = async (inbox: PrInbox, clock: { now: number }, ms = MIN) => { clock.now += ms; const v = await inbox.read({ wait: true }); return { v, row: (n: number) => v.prs.find(p => p.number === n)! }; };
+const plain = (ns: number[]) => new Map<number, Pr>(ns.map(n => [n, mine([])]));
+
+test("a-press-reads-its-own-stack: after a verdict the page reads that PR and its stack, never the whole list again", async t => {
+  const f = fake(ME, plain(Array.from({ length: 60 }, (_, i) => 400 + i)));
+  // 402 on 401 on 400, and 410 alone.
+  f.prs.get(401)!.on = 400; f.prs.get(402)!.on = 401;
+  const clock = { now: START }, inbox = page(await tempDir(t, "prs-points-"), github([f]), clock);
+  const first = await fresh(inbox);
+  f.asked.prs = []; const before = f.points;
+  for (const p of f.prs.values()) p.decision = "APPROVED";
+  inbox.reviewSent(`${REPO}#401`, "approve");
+  const after = await minute(inbox, clock, 5_000);
+  assert.deepEqual(f.asked.prs, [[400, 401, 402]]);
+  assert.equal(f.asked.searches, 1, "no search");
+  assert.ok(f.points - before <= 2, `${f.points - before} points`);
+  assert.deepEqual([400, 401, 402, 410].map(n => after.row(n).decision), ["approved", "approved", "approved", "required"]);
+  assert.equal(after.v.at, first.v.at, "the list's own time stays");
+  await minute(inbox, clock);
+  assert.equal(f.asked.searches, 2, "the whole list keeps its minute");
+});
+
+test("a verdict sent while the whole list is on its way is read after it, never hidden by the older answer", async t => {
+  const f = fake(ME, plain([420, 421]));
+  const clock = { now: START }, inbox = page(await tempDir(t, "prs-points-"), github([f]), clock);
+  await fresh(inbox);
+  let go!: () => void, asked!: () => void; const gate = new Promise<void>(r => { go = r; }), reached = new Promise<void>(r => { asked = r; });
+  f.onPrs = async () => { delete f.onPrs; asked(); await gate; };
+  clock.now += MIN;
+  const whole = inbox.read({ wait: true });
+  await reached;
+  f.prs.get(420)!.draft = true;
+  inbox.reviewSent(`${REPO}#420`, "comment");
+  go(); assert.equal((await whole).prs.find(p => p.number === 420)!.draft, false, "asked before the press");
+  assert.equal((await minute(inbox, clock, 1_000)).row(420).draft, true);
+});
+
+test("when a PR can't be read on its own, the whole list is read instead", async t => {
+  const f = fake(ME, plain([530, 531]));
+  const clock = { now: START }, inbox = page(await tempDir(t, "prs-points-"), github([f]), clock);
+  await fresh(inbox);
+  f.onPrs = async () => { delete f.onPrs; throw new Error("GitHub HTTP 502"); };
+  f.prs.get(530)!.decision = "APPROVED";
+  inbox.reviewSent(`${REPO}#530`, "approve");
+  assert.equal((await minute(inbox, clock, 1_000)).row(530).decision, "approved");
+  assert.equal(f.asked.searches, 2);
+});
+
+test("the-open-pr-outlasts-the-limit: background reads stop first, then the list, and the open PR still shows a new commit", async t => {
+  const f = fake(ME, plain([440, 441]));
+  const clock = { now: START }, inbox = page(await tempDir(t, "prs-points-"), github([f]), clock);
+  await fresh(inbox);
+  await inbox.detail(`${REPO}#440`).catch(() => undefined);
+  // Under a fifth left: the badge's read stops, the open page's goes on.
+  f.remaining = 700; f.asked.prs = [];
+  clock.now += 11 * MIN; await inbox.warm();
+  assert.deepEqual(f.asked.prs, [], "background: held");
+  f.prs.get(441)!.head = "new0441";
+  const low = await minute(inbox, clock, 1_000);
+  assert.equal(low.row(441).headSha, "new0441"); assert.equal(low.v.waitUntil, null);
+  // Under a tenth: the list waits and says so.
+  await inbox.detail(`${REPO}#440`).catch(() => undefined);
+  f.remaining = 300;
+  assert.ok((await minute(inbox, clock)).v.waitUntil);
+  f.asked.prs = []; const searches = f.asked.searches;
+  f.prs.get(440)!.head = "new0440"; f.prs.get(441)!.head = "newer441";
+  const out = await minute(inbox, clock);
+  assert.deepEqual([out.row(440).headSha, out.row(441).headSha], ["new0440", "new0441"]);
+  assert.deepEqual(f.asked.prs, [[440]]); assert.equal(f.asked.searches, searches);
+  // A verdict is read too.
+  f.prs.get(441)!.decision = "APPROVED"; inbox.reviewSent(`${REPO}#441`, "approve");
+  assert.equal((await minute(inbox, clock, 1_000)).row(441).decision, "approved");
+});
+
+test("a whole read an action asked for is never lost to a held one: the page reads right after it, or right after the reset", async t => {
+  const f = fake(ME, plain([550, 551]));
+  const clock = { now: START }, inbox = page(await tempDir(t, "prs-points-"), github([f]), clock);
+  await fresh(inbox);
+  f.remaining = 700; f.asked.prs = [];
+  let go!: () => void; const gate = new Promise<void>(r => { go = r; });
+  f.onSearch = async () => { delete f.onSearch; await gate; };
+  // Something changed other PRs too, and the worker's read is the first to go; the page asks while it is on its way.
+  f.prs.get(551)!.head = "new0551"; inbox.queueChanged();
+  const held = inbox.warm();
+  assert.equal((await inbox.read()).reading, true);
+  go(); await held;
+  assert.deepEqual(f.asked.prs, [], "the reserve held it");
+  assert.equal((await minute(inbox, clock, 1_000)).row(551).headSha, "new0551", "a second later, not a minute");
+  // The page's own read held too: nothing until the reset, then at once.
+  const reset = Date.parse("2026-05-06T11:00:00Z");
+  f.remaining = 4900; clock.now = reset - 10_000; await fresh(inbox);
+  f.remaining = 300; f.prs.get(551)!.head = "newer551"; inbox.queueChanged();
+  assert.equal((await minute(inbox, clock, 1_000)).row(551).headSha, "new0551");
+  const searches = f.asked.searches;
+  await minute(inbox, clock, 1_000); assert.equal(f.asked.searches, searches, "no search while it waits");
+  f.remaining = 4900;
+  assert.equal((await minute(inbox, clock, 9_000)).row(551).headSha, "newer551", "a second after the reset");
 });
