@@ -13,6 +13,7 @@ import { claudeAiLogin, claudeAuthStatusIsSafe } from "../shared/source-hosts";
 import type { BriefSource, SourcesView } from "../shared/brief-sources";
 import { testQueryClient } from "./support/query-client";
 import { act, colors, create, createElement } from "./support/render";
+import { until } from "./support/until";
 
 const src = (server: string, o: Partial<BriefSource> = {}): BriefSource => ({ id: `mcp:${server}`, kind: "recipe", recipe: null, label: server, server, via: "claude", adds: "", cost: null, on: false, canToggle: true,
   health: "off", live: "ok", detail: null, command: null, readAt: null, readTools: 2, ...o });
@@ -176,7 +177,8 @@ async function draw(view: Omit<ConnectView, "mcpProxy" | "through"> & Partial<Co
   await act(async () => { r = create(createElement(QueryClientProvider, { client: cache }, createElement(what as typeof Card, { theme: { colors }, c: colors, compact: false, ...props }))); });
   // React Query hands an answer to the card in a timer of its own, so the last tick is a timer set after the read ended.
   const tick = () => act(async () => { await new Promise(next => setTimeout(next, 0)); });
-  for (let i = 0; i < 200 && (i < 2 || cache.isFetching()); i++) await tick();
+  await tick();
+  await until(async () => { await tick(); return !cache.isFetching(); }, "what the card reads");
   await tick();
   try { await use(r, calls); } finally { await act(() => r.unmount()); cache.clear(); }
 }
