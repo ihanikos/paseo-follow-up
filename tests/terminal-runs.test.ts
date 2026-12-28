@@ -10,6 +10,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { RETRY_WAIT_MS, TerminalRuns, type TerminalRun } from "../server/terminal-runs";
 import { changedNote, failedMessage, isTheCommand, terminalEnds, terminalEvents, took, workedNote, type TerminalEnd } from "../shared/terminal-run";
+import { messageSender } from "../shared/message-sender";
 import { tempDir } from "./support/store-temp-dir";
 import { until } from "./support/until";
 
@@ -41,6 +42,7 @@ test("the agent hears what ran and how long it took, and never a word that may b
   }
   const failed = failedMessage("make deploy", end({ code: 130 }));
   assert.match(failed, /exit code 130 \(stopped with Ctrl\+C\) after 12 s/); assert.match(failed, /still open/);
+  assert.equal(messageSender(failed).kind, "follow-up", "never the developer's own words");
   assert.deepEqual([400, 60_000, 245_000, 3_780_000].map(took), ["0 s", "1 min", "4 min 5 s", "1 h 3 min"]);
 });
 
