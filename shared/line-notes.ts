@@ -65,8 +65,8 @@ export function withSuggestion(words: string, code: string): string {
 }
 /** The two apart again; `code` null: no change is suggested. */
 export function splitSuggestion(body: string): { words: string; code: string | null } {
-  const m = /(?:^|\n)(`{3,})suggestion[^\S\n]*\n(?:([\s\S]*)\n)?\1\s*$/.exec(body);
-  return m ? { words: body.slice(0, m.index).trim(), code: m[2] ?? "" } : { words: body, code: null };
+  const m = /(?:^|\n)(`{3,})suggestion[^\S\n]*\n((?:(?!\1)[^\n]*\n)*)\1\s*$/.exec(body);
+  return m ? { words: body.slice(0, m.index).trim(), code: m[2]!.slice(0, -1) } : { words: body, code: null };
 }
 
 /** An unsent comment and the open box stand in the diff as threads do, by these ids. */

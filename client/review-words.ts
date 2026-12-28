@@ -43,7 +43,7 @@ const same = (f: From) => { const m = entry(f.key); return !!m && m.at === f.at;
 /** The one place that writes. `host` stays; an entry of another page is taken over once something changed here. */
 export const keep = (key: string, m: Mine) => {
   const { [key]: was, ...rest } = allMine(), from = was?.from, none = m.text === undefined && !m.told && !m.way;
-  if (from && !none && m.text === was!.text && m.way?.id === was!.way?.id && m.maybe === was!.maybe) {
+  if (from && !none && m.text === was!.text && m.way?.id === was!.way?.id && m.way?.undo === was!.way?.undo && m.maybe === was!.maybe) {
     const next = { ...m, host: was!.host, at: was!.at, from };
     // That a save was tried is known here only, so it is written here; the words are still that page's, which may send them.
     if (`${m.told}` !== `${was!.told}`) writeKept(page() + key, { ...next, at: next.at = Date.now() }, null);

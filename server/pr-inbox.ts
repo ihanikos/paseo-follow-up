@@ -501,13 +501,14 @@ export class PrInbox {
   private bodies = new Map<string, string>();
   /** The pane's images: what each paired address stands for, and the bytes read (invariant 443). */
   private images = new PrImages();
-  private details = new Map<string, { head: string; updatedAt: number; at: number; value: PrDetail; branch: string; closing: PrIssueLink[]; pending: PendingReview | null; /** GitHub's id for it, and when its Viewed marks were last read. */ id: string; viewedAt: number }>();
+  private details = new Map<string, { head: string; updatedAt: number; at: number; value: PrDetail; branch: string; base: string; closing: PrIssueLink[]; pending: PendingReview | null; /** GitHub's id for it, and when its Viewed marks were last read. */ id: string; viewedAt: number }>();
   /** Counts the Viewed marks sent, so a read that began before one never undoes it. */
   private marked = 0;
   /** Patches read when a file opens, by REST page, kept for the head they were read at (invariant 331). */
   private patches = new Map<string, { head: string; pages: Map<number, Promise<Map<string, { patch: string | null; head: string | undefined }>>> }>();
   /** Files read whole for their unchanged lines, by repository, commit and path. */
   private texts = new Map<string, Promise<string[]>>();
+  private lefts = new Map<string, Promise<string>>();
   private seenStore: WriteBehind<Record<string, number>> | null = null;
   private seenValue: Record<string, number> | null = null;
   private sectionsValue: PrSections | null = null;
@@ -1360,7 +1361,7 @@ export class PrInbox {
     // the list's read of the same PR, landing after, reuses this one instead of asking GitHub again (invariant 807).
     // The reply's own update time when it draws no row, so which of the two reads lands first never moves the kept read
     // (invariant 443: a list landing after the pane's first read re-read a signed read inside its 300 s, 12-19).
-    this.details.set(key, { head: String(pr.headRefOid ?? ""), updatedAt: known?.updatedAt ?? row?.updatedAt ?? ms(pr.updatedAt), at: this.now(), value, branch, closing, pending: pendingOf(pr), id: String(pr.id ?? ""), viewedAt: marked === this.marked ? this.now() : 0 });
+    this.details.set(key, { head: String(pr.headRefOid ?? ""), updatedAt: known?.updatedAt ?? row?.updatedAt ?? ms(pr.updatedAt), at: this.now(), value, branch, base: String(pr.baseRefName ?? known?.baseRef ?? ""), closing, pending: pendingOf(pr), id: String(pr.id ?? ""), viewedAt: marked === this.marked ? this.now() : 0 });
     if (this.details.size > 50) this.details.delete(this.details.keys().next().value!);
     return this.queuedDetail(value);
   }
@@ -1545,17 +1546,30 @@ export class PrInbox {
     }
     return reading;
   }
+  /** Where a commit left the base branch: what its diff starts from. One read, however many comments ask at once. */
+  private leftAt(repo: string, base: string, head: string): Promise<string> {
+    const id = `${repo}:${base}...${head}`, asked = this.lefts.get(id); if (asked) return asked;
+    const mine = withGithub({ path: "pr-details" }, () => this.d.repoApi.rest!(repo, `repos/${repo}/compare/${encodeURIComponent(base)}...${head}?per_page=1`)).then(v => {
+      const sha = (v as Node)?.merge_base_commit?.sha; if (typeof sha !== "string") throw new NoText("GitHub doesn't say where that commit left the base branch."); return sha;
+    }).finally(() => { this.lefts.delete(id); });
+    this.lefts.set(id, mine); return mine;
+  }
   /**
    * Where a comment's lines are after a push (`a-place-that-repeats-is-no-proof`): the file whole on both commits, a read
-   * each at most. The same file: the same lines, on either side of its diff (the page checks that the code is there). Else only
-   * the code as it is now can be looked for. Null: gone, or nobody can tell, a file GitHub doesn't send too. Throws while GitHub can't be asked.
+   * each at most (the page checks that the code is there). A deleted line is counted in the file the diff starts from, which
+   * a push may move as well: that one is looked at, on where both commits left the base branch. Null: gone, or nobody can tell, a file GitHub doesn't send too. Throws while GitHub can't be asked.
    */
   async lineNow(a: { key: string; path: string; side: "old" | "new"; was: string; now: string; from: number; line: number }): Promise<number | null> {
     const { ref } = await this.listed(a.key, a.path);
     try {
-      const [was, now] = await Promise.all([this.text(ref.repo, a.was, a.path), this.text(ref.repo, a.now, a.path)]);
-      if (was.length === now.length && was.every((t, i) => t === now[i])) return a.from;
-      return a.side === "old" ? null : lineNow(was, now, a.from, a.line - a.from + 1);
+      let at = [a.was, a.now] as const;
+      if (a.side === "old") {
+        const { base } = this.details.get(a.key)!; if (!base) return null;
+        at = await Promise.all([this.leftAt(ref.repo, base, a.was), this.leftAt(ref.repo, base, a.now)]);
+      }
+      if (at[0] === at[1]) return a.from;
+      const [was, now] = await Promise.all([this.text(ref.repo, at[0], a.path), this.text(ref.repo, at[1], a.path)]);
+      return lineNow(was, now, a.from, a.line - a.from + 1);
     } catch (e) { if (e instanceof NoText || (e as { status?: unknown }).status === 404) return null; throw e; }
   }
   /** Several files' patches for the All view (`also`), whole up to ALL_PATCH_LINES: the same kept pages, no read of their own. One that can't be read says so and the rest come. */

@@ -12,16 +12,16 @@
 import { withGithub } from "./github-usage";
 import { cacheAge } from "../shared/cache-age";
 import { join } from "node:path";
-import { readFile } from "node:fs/promises";
 import { createHash, randomUUID } from "node:crypto";
 import { WriteBehind } from "./write-behind";
-import { ABOUT_TO_GO, HeldReviews, NotAsked, ON_ITS_WAY, Refused, type Arrived, type Mark } from "./held-reviews";
+import { checkRecords, readRecords } from "./kept-records";
+import { ABOUT_TO_GO, HeldReviews, LANDING_MS, NotAsked, ON_ITS_WAY, Refused, type Arrived, type Mark } from "./held-reviews";
 import type { Timers } from "./delivery";
 import { actorBy, type Actor } from "../shared/actor";
 import { forgeOf, parsePrKey, isGithubRepo, prRef } from "../shared/forge";
 import { REPLY_MAX } from "../shared/pr-inbox";
 import {
-  ALREADY, APPROVED_ALREADY, GONE, GITHUB_EVENT, NEW_COMMITS, REVIEW_COMMENTS_MAX, QUOTE_MAX, areaWords, foundWaiting, linesOf, oldCode, outThreads, type CodeLine, type DiffFile, type OutThread, type WaitingComment, descriptionImages, descriptionText, fitBox, gitlabPlanBody, locateQuote, quoteOf, reviewBody, reviewDraftsFileSchema, reviewRefusal, reviewView, fold,
+  ALREADY, APPROVED_ALREADY, GONE, GITHUB_EVENT, NEW_COMMITS, REVIEW_COMMENTS_MAX, QUOTE_MAX, areaWords, foundWaiting, linesOf, oldCode, outThreads, type CodeLine, type DiffFile, type OutThread, type WaitingComment, descriptionImages, descriptionText, fitBox, gitlabPlanBody, locateQuote, quoteOf, reviewBody, reviewDraftSchema, reviewRefusal, reviewView, fold,
   REVIEW_STATE, type HeldReview, type PendingReview, type ReviewAct, type ReviewDraft, type ReviewDrafts, type ReviewEvent, type ReviewPlan, type ReviewResult, type ReviewView,
 } from "../shared/pr-review";
 
@@ -111,6 +111,8 @@ const TOO_MANY = "Your unsent review on GitHub has too many comments to read the
 const OTHERS = "That comment was changed meanwhile, so yours wasn't saved over it.";
 /** This computer never had it, or it is long gone: nobody here can say what became of it. */
 const NOT_HERE = "That comment isn't in the review on this computer.";
+/** One more would go in twice: the first may still get there. */
+const LANDING = "GitHub may still be taking what you sent last. Nothing is lost; try again in a few seconds.";
 const CANT_TELL = "There is a newer review of yours on this PR, so it isn't clear whether this one arrived. Look there before you send it again.";
 /**
  * Whether the held review `h` is among the reviews there: one of the developer's, newer than what was there right before
@@ -129,10 +131,13 @@ export function foundAmong(h: HeldReview, reviews: PrForReview["reviews"]): Arri
   const unread = more && (all[0]?.at ?? "") > (h.since ?? "");
   return newer.length || unread ? { sent: false, why: CANT_TELL } : { sent: false };
 }
+/** The request ended and GitHub said nothing, so it may still be at work on it. */
+class Unanswered extends Error {}
 const without = (all: ReviewDrafts, key: string): ReviewDrafts => { const next = { ...all }; delete next[key]; return next; };
 
 export class PrReviews {
   private value: ReviewDrafts | null = null;
+  private loading: Promise<void> | null = null;
   /** The last GitLab read per key, for the review box's line about drafts the developer started on GitLab. */
   private labRead = new Map<string, { at: number; mr: Promise<import("./gitlab-review").GitlabMrForReview> }>();
   private store: WriteBehind<ReviewDrafts> | null = null;
@@ -152,13 +157,16 @@ export class PrReviews {
   private get path() { return join(this.d.dir, "pr-review-drafts.json"); }
   private async all(): Promise<ReviewDrafts> {
     if (this.value) return this.value;
-    try { const p = reviewDraftsFileSchema.safeParse(JSON.parse(await readFile(this.path, "utf8"))); this.value = p.success ? p.data : {}; }
-    catch { this.value = {}; }
-    this.store ??= new WriteBehind<ReviewDrafts>({ path: this.path, encode: v => JSON.stringify(v) });
-    return this.value;
+    await (this.loading ??= (async () => {
+      const { records, found } = await readRecords<ReviewDraft>(this.path, reviewDraftSchema as never);
+      this.store = new WriteBehind<ReviewDrafts>({ path: this.path, encode: v => JSON.stringify(v) });
+      this.value = records; if (found) this.store.set(records);
+    })());
+    return this.value!;
   }
   private save(next: ReviewDrafts) {
-    const gone = Object.entries(this.value ?? {}).flatMap(([k, d]) => d === next[k] ? [] : d.comments.filter(c => !next[k]?.comments.some(x => x.id === c.id)).map(c => `${c.id} ${wordsHash(c.body)}`));
+    checkRecords(this.value ?? {}, next, reviewDraftSchema as never);
+    const gone = Object.entries(this.value ?? {}).flatMap(([k, d]) => d === next[k] ? [] : d.comments.filter(c => !next[k]?.comments.some(x => x.id === c.id)).map(c => `${k} ${c.id} ${wordsHash(c.body)}`));
     this.value = next; this.store?.set(next); if (gone.length) void this.held.forgo(gone);
   }
 
@@ -181,7 +189,7 @@ export class PrReviews {
   async ask(key: string, of?: { id: string; body: string }): Promise<ReviewView> {
     if (!of) return this.view(key);
     await this.turns.get(key)?.catch(() => undefined);
-    const v = await this.view(key), was = v.comments.some(c => c.id === of.id) ? null : await this.held.goneWords(of.id);
+    const v = await this.view(key), was = v.comments.some(c => c.id === of.id) ? null : await this.held.goneWords(key, of.id);
     return was === null ? v : { ...v, became: was === wordsHash(of.body) ? "same" : "other" };
   }
   /**
@@ -270,7 +278,8 @@ export class PrReviews {
         ...(threads.length ? { threads } : {}),
         refused: blocked ?? local ?? (went ? ARRIVED : null) ?? reviewRefusal({ key: a.key, event, mine: pr.mine, open: pr.open, pinned, head: pr.head, comments: comments.length, onGithub: theirs, summary, exact: a.op === "hold" || onCode(comments), startedOn: this.oursAlone(pr, { ...now, comments }) ? undefined : pr.pending?.commit, half: comments.some(c => c.sent && c.sent === pr.pending?.id) }) ?? oldCode(comments, pinned) };
     }
-    return { ...base, onGithub: this.d.kept?.(a.key)?.pending?.comments ?? 0, refused: blocked ?? local };
+    const was = a.op === "edit" ? d?.comments.find(c => c.id === a.id)?.body : undefined;
+    return { ...base, onGithub: this.d.kept?.(a.key)?.pending?.comments ?? 0, refused: blocked ?? local, ...(was === undefined ? {} : { was }) };
   }
   /**
    * Comments the developer started on the forge, less the threads a failed Submit of this review already added there. By
@@ -305,6 +314,8 @@ export class PrReviews {
     }
     const out = settled(d, on?.p, id => !!on?.waiting.some(w => w.id === id && w.replyTo === first && (first !== null || w.path === a.path && (a.line === undefined || w.line === a.line))));
     if (on && (on.p.there?.length ?? 0) < on.p.comments && out.comments === d.comments && out.stale === d.stale) unsure();
+    // Not there yet says nothing as long as GitHub may still be working on it.
+    if (on && out.comments === d.comments && out.stale === d.stale && cacheAge(this.now(), a.at ?? 0) < LANDING_MS) throw new Error(LANDING);
     return out;
   }
   /** A review of the developer's by its id; null: there is none (any more). */
@@ -364,7 +375,7 @@ export class PrReviews {
   private turns = new Map<string, Promise<unknown>>();
   /** PRs whose review Submit is sending now, and those whose Submit ended without GitHub's answer. */
   private direct = new Set<string>();
-  private tries = new Map<string, { h: HeldReview; had: Set<string> }>();
+  private tries = new Map<string, { h: HeldReview; had: Set<string>; at: number }>();
 
   /** Runs one change: the pane's buttons at once, pr_review once confirmed. */
   async act(a: ReviewAct, actor: Actor): Promise<ReviewResult> {
@@ -389,6 +400,7 @@ export class PrReviews {
     const t = this.tries.get(a.key); if (!t) return null;
     await withGithub({ path: "pr-actions" }, () => this.d.settle?.(parsePrKey(a.key)!.repo));
     const there = foundAmong(t.h, (await this.read(a.key, true)).reviews);
+    if (!there.sent && !there.why && cacheAge(this.now(), t.at) < LANDING_MS) throw new Error(LANDING);
     this.tries.delete(a.key);
     if (!there.sent) { if (there.why) throw new Error(there.why); return null; }
     const all = await this.all(), d = all[a.key], said = a.summary ?? d?.summary ?? "";
@@ -409,14 +421,14 @@ export class PrReviews {
     const words = wordsHash(a.body ?? ""), had = (id: string) => d?.comments.find(c => c.id === id);
     // The page names the comment it adds. The same words under that name are that comment, wherever its lines are by now; other words are one of their own (`a-comment-says-what-it-changes`).
     if (a.op === "add") for (let id = a.id; id; id = wordsHash(id + words).slice(0, 12) + (/@.*/.exec(id)?.[0] ?? "")) {
-      const c = had(id), was = c ? wordsHash(c.body) : await this.held.goneWords(id);
+      const c = had(id), was = c ? wordsHash(c.body) : await this.held.goneWords(a.key, id);
       if (was === words && !c) throw new Error(ALREADY);
       if (was === words) { if (!a.line) return { review: await this.view(a.key) }; const { body: _, ...at } = a; a = { ...at, op: "edit", id }; break; }
       if (was === null) { a = { ...a, id }; break; }
     }
     // An edit is done only on the words it was made from. Its comment is gone: with these very words, which is as good, or it is said.
     if (a.op === "edit" && a.body?.trim()) {
-      const c = had(a.id ?? ""), was = c ? wordsHash(c.body) : await this.held.goneWords(a.id ?? "");
+      const c = had(a.id ?? ""), was = c ? wordsHash(c.body) : await this.held.goneWords(a.key, a.id ?? "");
       if (!c && was === words) return { review: await this.view(a.key) };
       if (!c) throw new Error(was === null ? NOT_HERE : GONE);
       if (a.was !== undefined && was !== words && was !== wordsHash(a.was)) throw new Error(OTHERS);
@@ -428,7 +440,7 @@ export class PrReviews {
     /** A comment that is on a pending review already: what is there goes before the review is sent. */
     const off = (cs: ReviewDraft["comments"]) => { const more = cs.flatMap(c => c.sent && c.sentId ? [{ review: c.sent, id: c.sentId, ...(c.sentWords ? { words: c.sentWords } : {}) }] : []); return more.length ? { stale: [...draft.stale ?? [], ...more].slice(-500) } : {}; };
     /** The words being added are no longer this comment's. */
-    const other = (id?: string) => draft.adding?.id === id ? { adding: { ...draft.adding!, id: "" } } : {};
+    const other = (id?: string) => draft.adding && draft.adding.id === id ? { adding: { ...draft.adding, id: "" } } : {};
     switch (a.op) {
       case "add": {
         if (a.line || a.reply) {
@@ -480,7 +492,7 @@ export class PrReviews {
         const h: HeldReview = { id: "", key: a.key, state: "sending", event: a.event ?? "comment", head: a.head || draft.head, summary: a.summary ?? draft.summary, at: this.now(), sendAt: 0, by: actorBy(actor) };
         const had = new Set(draft.comments.map(c => c.id + c.body));
         try { return await this.submit(a, draft, undefined, async mark => { Object.assign(h, mark); }); }
-        catch (e) { if (h.before !== undefined && !(e instanceof Refused)) this.tries.set(a.key, { h, had }); throw e; }
+        catch (e) { if (h.before !== undefined && !(e instanceof Refused)) this.tries.set(a.key, { h, had, at: e instanceof Unanswered ? this.now() : 0 }); throw e; }
       }
       case "hold": {
         const event = a.event ?? "comment"; const summary = (a.summary ?? draft.summary).slice(0, REPLY_MAX);
@@ -527,7 +539,7 @@ export class PrReviews {
     const event: ReviewEvent = a.event ?? "comment";
     const summary = a.summary ?? draft.summary;
     const repo = parsePrKey(a.key)!.repo;
-    const ask = (query: string, variables: Record<string, string>) => withGithub({ path: "pr-actions" }, () => this.d.graphql(repo, query, variables));
+    const ask = (query: string, variables: Record<string, string>) => withGithub({ path: "pr-actions" }, () => this.d.graphql(repo, query, variables)).catch(e => { throw new Unanswered((e as Error).message, { cause: e }); });
     // What GitHub was asked to add without us seeing its answer: looked for before anything is added, taken back or counted.
     if (draft.adding || draft.stale) { draft = await this.settle(a.key, pr, draft); this.patch(a.key, { comments: draft.comments, stale: draft.stale, adding: undefined }); }
     const gone = await this.went(a.key, pr, draft.comments);
@@ -592,12 +604,13 @@ export class PrReviews {
         if (c.sent === pendingId) continue;
         const what = t.reply ? "your reply" : `the comment on ${t.path}${t.line ? ` ${linesOf({ line: t.line, from: t.from })}` : ""}`;
         // Kept before it is asked for: without its answer, the next try knows what to look for, whatever was changed here since.
-        const words = wordsHash(t.body), place = { path: t.path, ...(t.line ? { line: t.line } : {}), ...(t.reply ? { reply: t.reply } : {}) };
-        this.patch(a.key, { adding: { id: c.id, review: pendingId, words, ...place, had: pr.pending?.there?.filter(x => x.words === words).map(x => x.id) ?? [] } });
-        await this.store?.flush();
-        const out = await ask(...asks(pendingId, t));
+        const words = wordsHash(t.body), adding = { id: c.id, review: pendingId, words, had: pr.pending?.there?.filter(x => x.words === words).map(x => x.id) ?? [], path: t.path, ...(t.line ? { line: t.line } : {}), ...(t.reply ? { reply: t.reply } : {}) };
+        const kept = (at?: number) => this.patch(a.key, { adding: { ...adding, ...(at ? { at } : {}) } });
+        kept(this.now()); await this.store?.flush();
+        const out = await ask(...asks(pendingId, t)).catch(e => { kept(this.now()); throw e; });
         const there = t.reply ? out?.data?.addPullRequestReviewThreadReply?.comment : out?.data?.addPullRequestReviewThread?.thread;
         if (!there) {
+          kept();
           // A line it has no place for comes back as an empty thread with no error: a no, and the review must not go without it.
           if (!out?.errors?.length && out?.data && (t.line || t.reply)) throw new Refused(`GitHub has no place for ${what}, so your review wasn't sent.`);
           throw no(out, `GitHub didn't take ${what}: ${out?.errors?.[0]?.message ?? "no answer"}. Nothing is lost; Submit again to finish.`);

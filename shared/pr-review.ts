@@ -78,11 +78,10 @@ export const reviewDraftSchema = lazySchema(() => z.object({ summary: z.string()
    * changed or deleted), a hash of its words and its place. The next try looks for it there before anything else; `had`
    * are those there with the same words that aren't it.
    */
-  adding: z.object({ id: z.string().max(64), review: z.string().max(200), words: z.string().max(64), path: z.string().max(1000), line: z.number().optional(), reply: z.string().max(200).optional(), had: z.array(z.string().max(200)).max(100) }).optional() }));
+  adding: z.object({ id: z.string().max(64), review: z.string().max(200), words: z.string().max(64), path: z.string().max(1000), line: z.number().optional(), reply: z.string().max(200).optional(), had: z.array(z.string().max(200)).max(100), /** When it was asked for, or when that ended without an answer; none: GitHub answered. */ at: z.number().optional() }).optional() }));
 export type ReviewDraft = z.infer<typeof reviewDraftSchema>;
 /** pr-review-drafts.json: PR key -> its unsent review. */
-export const reviewDraftsFileSchema = lazySchema(() => z.record(z.string(), reviewDraftSchema));
-export type ReviewDrafts = z.infer<typeof reviewDraftsFileSchema>;
+export type ReviewDrafts = Record<string, ReviewDraft>;
 
 /** A review GitHub holds unsent for the developer (one they started on github.com): it goes with Follow-up's. `commit`: the one it was started on ("" when that is gone), only when asked for. */
 export const pendingReviewSchema = lazySchema(() => z.object({ id: z.string(), comments: z.number(), body: z.string(), commit: z.string().optional(),
@@ -170,6 +169,7 @@ export const reviewPlanSchema = lazySchema(() => z.object({
   where: z.string().optional(),
   event: z.enum(REVIEW_EVENTS).optional(), body: z.string().optional(), comments: z.number(), onGithub: z.number(),
   /** The head the review is pinned to. */ head: z.string().optional(),
+  /** The words an edit replaces, as they are now. */ was: z.string().optional(),
   /** GitHub: each comment's own resolvable thread, the file it sits on and its exact body (invariant 1122). */
   threads: z.array(z.object({ path: z.string(), body: z.string(), line: z.number().optional(), from: z.number().optional(), side: z.enum(["old", "new"]).optional(), /** An answer in this thread. */ reply: z.string().optional() })).optional(),
 }));

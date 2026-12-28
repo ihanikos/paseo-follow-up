@@ -59,7 +59,7 @@ export function useLineNotes({ ctx, s, review, act, files, threads: talks = null
   useEffect(() => {
     if (!on) return;
     // Words put away on another commit go along with their code too; without it they stay where they were written, and a verdict goes to them.
-    const shut = putAway(s.key, box).filter(x => !x.box.id).map(x => ({ id: x.key, line: x.box.line, was: x.box }));
+    const shut = putAway(s.key, box).filter(x => !x.box.id || x.box.own).map(x => ({ id: x.key, line: x.box.line, was: x.box }));
     for (const b of [...notes.map(n => ({ id: n.id, line: n.line, was: null })), ...box && (!box.id || box.own) ? [{ id: BOX, line: box.line, was: null }] : [], ...shut]) {
       const once = `${b.id} ${s.headSha}`; if (b.line.head === s.headSha || lost(b.id) || asked.current.has(once)) continue;
       asked.current.add(once);
@@ -72,7 +72,7 @@ export function useLineNotes({ ctx, s, review, act, files, threads: talks = null
         const { from = b.line.line, line, side, path, head: was } = b.line;
         const to = p?.patch ? movedLines(b.line, patchLines(p.patch, p.open ? Infinity : ALL_PATCH_LINES), s.headSha, (await where({ key: s.key, path, side, was, now: s.headSha!, from, line })).first) : null;
         asked.current.delete(once);
-        if (b.was) { if (to) bring(b.was, { line: to }); return; }
+        if (b.was) { if (to) bring(b.was, { ...b.was, n: 0, line: to }); return; }
         if (!to) { setGone(g => ({ ...g, [b.id]: s.headSha })); return; }
         // Only where it is: its words may be newer elsewhere.
         if (b.id !== BOX) { const { head: _, ...line } = to; await act({ op: "edit", id: b.id, line }); return; }
@@ -96,10 +96,10 @@ export function useLineNotes({ ctx, s, review, act, files, threads: talks = null
   const carry = (was: Box, to: Box) => setBox(bring(was, to));
   /** A box's words and suggested change go to other lines; where others wait already, beside them. */
   const bring = (was: Box, to: Box): Box => {
-    const from = draftKey(s.key, was), kept = readKept(from, EMPTY), note = kept === EMPTY && was.id ? notes.find(n => n.id === was.id) : null, d: Draft = note ? splitSuggestion(note.body) : kept;
+    const from = draftKey(s.key, was), kept = readKept(from, EMPTY), note = kept === EMPTY && was.id ? notes.find(n => n.id === was.id) : null, d: Draft = note ? { ...splitSuggestion(note.body), was: note.body } : kept;
     const { n: _, ...at } = to; let n = 0; const box = (): Box => n ? { ...at, n } : at; while (!to.id && draftKey(s.key, box()) !== from && typedIn(s.key, box())) n++;
     writeKept(from, EMPTY, EMPTY);
-    if (d.words.trim() || d.code !== null) writeKept<Draft>(draftKey(s.key, box()), { words: d.words, code: d.code === null ? null : codeFor(d.code, lineOf(was).code, to.line.code), line: to.line, ...(n ? { n } : {}), ...(!was.id && d.id ? { id: d.id } : {}) }, EMPTY);
+    if (d.words.trim() || d.code !== null) writeKept<Draft>(draftKey(s.key, box()), { words: d.words, code: d.code === null ? null : codeFor(d.code, lineOf(was).code, to.line.code), line: to.line, ...(n ? { n } : {}), ...(!was.id && d.id ? { id: d.id } : {}), ...(to.id ? { own: true, ...(d.was === undefined ? {} : { was: d.was }) } : {}) }, EMPTY);
     return box();
   };
   // A verdict goes to words that were put away: their box is opened for it.
@@ -113,7 +113,7 @@ export function useLineNotes({ ctx, s, review, act, files, threads: talks = null
     for (const { key, box: x } of putAway(s.key, null)) {
       if (!x.id) continue;
       const n = notes.find(c => c.id === x.id), d = readKept(key, EMPTY), body = bodyOf(d), id = x.id;
-      const now = (to: Box | null) => { setBox(b => b?.id === id ? to : b); setAgain(i => i + 1); }, done = () => { if (bodyOf(readKept(key, EMPTY)) !== body) return left(); writeKept(key, EMPTY, EMPTY); now(null); }, left = () => { if (readKept(key, EMPTY) !== EMPTY) now(bring(x, { line: n?.line ?? x.line })); };
+      const now = (to: Box | null) => { setBox(b => b?.id === id ? to : b); setAgain(i => i + 1); }, done = () => { if (bodyOf(readKept(key, EMPTY)) !== body) return left(); writeKept(key, EMPTY, EMPTY); now(null); }, left = () => { if (readKept(key, EMPTY) !== EMPTY) now(bring(x, { line: !x.own && n?.line || x.line })); };
       if (n) { if (d.was === undefined || n.body === d.was) continue; if (n.body === body) done(); else left(); continue; }
       const once = `${id} ${review!.host}`; if (told.current.has(once)) continue; told.current.add(once);
       // Still waiting there with the words it had: it is in the review again and its box stays. No answer: asked again with the next read.
@@ -137,7 +137,7 @@ export function useLineNotes({ ctx, s, review, act, files, threads: talks = null
   const boxed = (at: Box) => { const b = { ...at, line: lineOf(at) }, key = draftKey(s.key, b); return <LineBox key={key} ctx={ctx} k={s.key} box={b} act={act} host={review?.host} note={notes.find(n => n.id === b.id)} onGone={() => setBox(bring(b, { line: b.line }))} lost={lost(b.id && !b.own ? b.id : BOX) && b.line.head !== s.headSha}
     onClose={() => setBox(now => now && draftKey(s.key, now) !== key ? now : null)}
     grow={by => { const p = growLines(b.line, linesOf(b.line.path), by); return p && (() => carry(b, { ...b, own: true, line: { ...p, head: headOf(p.path) } })); }} />; };
-  const card = (n: OnLines) => <NoteCard key={n.id} ctx={ctx} k={s.key} n={n} act={act} lost={n.line.head !== s.headSha && lost(n.id)} placing={placing === n.id} onPlace={inFiles(n.line) || files?.size ? () => setPlacing(p => p === n.id ? null : n.id) : null} onEdit={() => setBox({ line: n.line, id: n.id })} />;
+  const card = (n: OnLines) => <NoteCard key={n.id} ctx={ctx} k={s.key} n={n} act={act} lost={n.line.head !== s.headSha && lost(n.id)} placing={placing === n.id} onPlace={inFiles(n.line) || files?.size ? () => setPlacing(p => p === n.id ? null : n.id) : null} onEdit={() => setBox(putAway(s.key, null).find(x => x.box.id === n.id)?.box ?? { line: n.line, id: n.id })} />;
   const off = notes.filter(n => !inFiles(n.line)), none = all ? strays(s.key) : [];
   return {
     /** Null: this PR takes no comments on lines here. */ press: on ? press : null, threads,
@@ -271,10 +271,9 @@ export function Foot({ ctx: { theme, compact }, title, off, busy, onCancel, onGo
 /** Writing on lines. Esc puts it away with its words, which are there again on the same line; Cancel forgets them. */
 function LineBox({ ctx, k, box, act, host, note, onGone, lost, onClose, grow }: { ctx: DetailCtx; k: string; box: Box; act: Act; /** The computer the review is on. */ host: string | undefined; note?: Mine; /** The comment being changed was sent or deleted: the words are a new one's. */ onGone: () => void; lost: boolean; onClose: () => void; grow: (by: 1 | -1) => (() => void) | null }) {
   const { theme, compact } = ctx, c = theme.colors, tr = useText(), l = box.line, was = l.code.join("\n");
-  const [first] = useState<Draft>(() => note ? splitSuggestion(note.body) : EMPTY);
-  const [kept, keepD] = useKept<Draft>(draftKey(k, box), EMPTY), d = kept === EMPTY ? first : kept, [busy, setBusy] = useState(false);
+  const [kept, keepD] = useKept<Draft>(draftKey(k, box), EMPTY), d: Draft = kept === EMPTY && note ? splitSuggestion(note.body) : kept, [busy, setBusy] = useState(false);
   const off = lost || (d.code === null ? !d.words.trim() : d.code === was && !d.words.trim());
-  const setD = (x: Partial<Draft>) => keepD({ ...d, ...note && d.was === undefined ? { was: note.body } : {}, ...x, line: l, ...(box.n ? { n: box.n } : {}) });
+  const setD = (x: Partial<Draft>) => keepD({ ...d, ...note && d.was === undefined ? { was: note.body } : {}, ...x, line: l, ...(box.own ? { own: true } : {}), ...(box.n ? { n: box.n } : {}) });
   const cancel = () => { keepD(EMPTY); onClose(); };
   const go = () => {
     if (off || busy) return; setBusy(true);

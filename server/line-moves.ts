@@ -17,7 +17,13 @@ function keptLines(was: readonly string[], now: readonly string[]): number[] | n
   for (let i = 0, j = 0; i < a && j < b;) if (was[same + i] === now[same + j]) to[same + i++] = same + j++; else if (run[(i + 1) * w + j]! >= run[i * w + j + 1]!) i++; else j++;
   return to;
 }
-const times = (file: readonly string[], piece: readonly string[]) => file.filter((_, i) => piece.every((t, k) => file[i + k] === t)).length;
+/** How often `piece` stands in `file`. Each line is looked at about twice however alike they are (Knuth, Morris and Pratt): a long file of equal lines doesn't hold the worker up. */
+export function times(file: readonly string[], piece: readonly string[], same = (a: string | undefined, b: string | undefined) => a === b): number {
+  const back = [0]; let n = 0;
+  for (let i = 1, k = 0; i < piece.length; i++) { while (k && !same(piece[i], piece[k])) k = back[k - 1]!; if (same(piece[i], piece[k])) k++; back.push(k); }
+  for (let i = 0, k = 0; i < file.length; i++) { while (k && (k === piece.length || !same(file[i], piece[k]))) k = back[k - 1]!; if (same(file[i], piece[k])) k++; if (k === piece.length) n++; }
+  return n;
+}
 /**
  * The first line now of the `n` lines that began at line `from`; null when one of them is gone or changed, or it can't be
  * told which they are. Told is: the file is the same down to them; or they are still there with worded lines right above and

@@ -144,3 +144,20 @@ test("tried again on every start while nobody answers: little is left on the dev
   let size = 0; for (const start of ["first", "second", "third", "fourth", "fifth"]) { d.wall.now += 60_000; s = await d.open({ act: never }); await d.pass(2000); await d.close(); size ||= d.kept().length; assert.ok(d.kept().length < size * 10, `${start}: ${d.kept().length}, at first ${size}`); }
   d.wall.now += 60_000; s = await d.open(); await d.pass(3000); assert.equal(d.m.sum[A], WORDS); assert.equal(d.has.size, 0, d.kept());
 });
+test("words that belong to another computer's review: this computer's own words for that PR are never mixed into them", async t => {
+  const d = await device(t); d.m.sum[A] = "Written on this computer."; let mixed = "";
+  d.has.set(`follow-up:written:pr-review:words:before:${A}`, JSON.stringify({ text: WORDS, base: "", host: "harbor", at: d.wall.now - HOUR }));
+  // The page has this computer's review from before the session, and the other one doesn't answer yet.
+  const s = await d.open({ ask: never, act: a => { mixed += a.summary ?? ""; return d.m.act(a); } }); await d.pass(3000); await s.fresh(A, { ...(d.m.v(A) as object), host: "kiln" } as never); await d.pass(3000);
+  await s.press("Comment"); assert.equal(s.field(), WORDS); assert.doesNotMatch(d.kept(), /Written on this computer/); assert.doesNotMatch(mixed, /Written on this computer/);
+});
+test("maybe sent without words: skipped and come back to, it still says so", async t => {
+  const d = await device(t); let s = await d.open({ act: a => a.op === "hold" ? never() : d.m.act(a) }); await s.press("Approve"); assert.equal(holds(s.writes).length, 1); await d.close();
+  d.wall.now += 25 * HOUR; s = await d.open(); await d.pass(30_000); assert.match(s.texts(), /Maybe sent already/); await s.press("Skip"); await s.press("Back"); assert.match(s.texts(), /Maybe sent already/);
+  await s.press("Comment"); assert.equal(s.field(), ""); assert.equal(holds(s.writes).length, 0);
+});
+test("closed right after a verdict, opened and Undo pressed, closed before anybody heard it: it is taken back when the app opens again", async t => {
+  const d = await device(t); let s = await d.open(); await box(s, WORDS); await s.press("Comment"); assert.equal(d.m.has[A]!.state, "held"); await d.close();
+  d.wall.now += 1500; s = await d.open({ act: a => a.op === "undo" ? never() : d.m.act(a) }); await d.pass(500); await s.press("Undo"); await d.close();
+  d.wall.now += 1500; s = await d.open(); await d.pass(2000); assert.equal(d.m.has[A], undefined, "taken back"); assert.equal(d.m.log.filter(x => x.startsWith("undo")).length, 1); assert.ok(d.m.sum[A] === WORDS || d.kept().includes(WORDS));
+});

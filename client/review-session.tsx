@@ -133,6 +133,8 @@ export function ReviewSessionScreen({ theme, compact, now, rows, stacks, all, pr
   /** The computer a PR's review is on: where what is kept here goes, else the one that last said something waits there. */
   const home = (key: string) => { const v = client.getQueryData<ReviewView>(reviewKey(key)); return allMine()[key]?.host ?? homeOf(v); };
   const ask: typeof askAt = i => calls.current.askAt(i, home(i.key)), write: typeof writeAt = i => calls.current.writeAt(i, home(i.key));
+  /** What the page has of the review its words belong to: another computer's says nothing about them. */
+  const theirs = (key: string) => { const v = client.getQueryData<ReviewView>(reviewKey(key)), at = allMine()[key]?.host; return v?.host && at && v.host !== at ? undefined : v; };
   /** Kept with its computer: the one whose answer the words were written on. Only those typed before any answer have none yet. */
   const hosted = (key: string, m: Mine) => { const host = allMine()[key]?.host ?? client.getQueryData<ReviewView>(reviewKey(key))?.host ?? calls.current.owner(key); keep(key, { ...m, ...(host ? { host } : {}) }); };
   // What the worker holds. `turns`: only the answer to the last thing done to a PR counts.
@@ -175,7 +177,7 @@ export function ReviewSessionScreen({ theme, compact, now, rows, stacks, all, pr
     for (const queryKey of [PRS_KEY, BADGE_KEY, ["follow-up", "pr-detail", key]]) void client.invalidateQueries({ queryKey });
   };
   /** The words the worker had when it was last heard. */
-  const known = (key: string) => client.getQueryData<ReviewView>(reviewKey(key))?.summary ?? "";
+  const known = (key: string) => theirs(key)?.summary ?? "";
   /** The worker has these words, or had them last; anything typed since stays. `exact`: spaces count, as saved; a verdict's words went without the outer ones. */
   const forget = (key: string, sent: string, exact = false) => { const { text, way } = allMine()[key] ?? {}; keep(key, { ...(way ? { way } : {}), ...( text === undefined || (exact ? text : text.trim()) === sent ? {} : { text, base: sent }) }); };
   /** What became of the verdict on its way is known: the one place that ends it. `went`: its words did too, and only what was typed since is still unsent. */
@@ -199,7 +201,7 @@ export function ReviewSessionScreen({ theme, compact, now, rows, stacks, all, pr
   };
   /** Nobody can tell any more whether a review went out. Its words are in its box again, and only the developer sends them. */
   const unsure = (key: string, verdict: Verdict, words: string) => {
-    if (words) hosted(key, { text: words, maybe: true });
+    hosted(key, { text: words || known(key), maybe: true });
     sign(x => settled(x, key, { kind: "maybe", verdict, ...(words ? { words } : {}) })); if (atNow.current === key && words && !gone.current) setBox(verdict);
   };
   const tell = (key: string, text: string) => { const m = allMine()[key]; hosted(key, { ...m, told: [...new Set([...m?.told ?? [m?.base ?? known(key)], text])] }); };
@@ -248,7 +250,7 @@ export function ReviewSessionScreen({ theme, compact, now, rows, stacks, all, pr
 
   const { review, failed: noRead } = useReview({ key: at ?? "example/none#0", repo: row?.pr.repo ?? "", headSha: row?.pr.headSha ?? "" }, !!row, home);
   // Read from a computer that isn't the PR's any more, or wasn't while a read of the list missed one: nothing waits there, so the PR's own is asked.
-  const from = (review as ReviewView | undefined)?.host, away = !!at && review?.key === at && !!from && !home(at) && owner(at) !== from;
+  const from = (review as ReviewView | undefined)?.host, away = !!at && review?.key === at && !!from && (home(at) ?? owner(at)) !== from;
   useEffect(() => { if (away) void client.invalidateQueries({ queryKey: reviewKey(at!) }); }, [away, at]); // eslint-disable-line react-hooks/exhaustive-deps
   // Not known until the worker read this PR from GitHub: comments started there would go with any verdict.
   // Another computer handles this PR and its Follow-up can't hold a review for Undo: read here, reviewed on its own page.
@@ -268,7 +270,7 @@ export function ReviewSessionScreen({ theme, compact, now, rows, stacks, all, pr
   }, [at, unread, !review, box === null, pressed]); // eslint-disable-line react-hooks/exhaustive-deps
   const words = at ? drafts[at]?.text ?? review?.summary ?? "" : "";
   const setWords = (v: string) => { if (!at) return; take(); const { back: _, maybe: __, ...m } = allMine()[at] ?? {}, next: Mine = { ...m, text: v, ...(!review ? m.text === undefined ? { blind: true } : {} : m.base === undefined && !m.blind ? { base: review.summary } : {}) }; if (review) hosted(at, next); else keep(at, next); };
-  useEffect(() => { if (at && review?.key === at) join(at, review); }, [at, review]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (at && review?.key === at && !away) join(at, review); }, [at, review]); // eslint-disable-line react-hooks/exhaustive-deps
   // Skipping one that maybe went out settles nothing: come back to, it still says so.
   const own = at ? s.marks[at] : undefined, unsaid = at ? drafts[at] : undefined;
   const mark: Mark | undefined = own?.kind === "skipped" && unsaid?.maybe ? { kind: "maybe", verdict: "comment", words: unsaid.text! } : own;
@@ -283,7 +285,7 @@ export function ReviewSessionScreen({ theme, compact, now, rows, stacks, all, pr
    */
   const save = (key = at, tries = 0) => {
     if (!key) return; stillThere(key);
-    const there = client.getQueryData<ReviewView>(reviewKey(key)); if (there) join(key, there);
+    const there = theirs(key); if (there) join(key, there);
     const m = allMine()[key], text = m?.text;
     if (active !== me || saving.current.has(key)) return;
     // Its verdict is on its way: asked about, by whoever sent it or else from here.

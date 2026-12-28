@@ -199,7 +199,7 @@ export function FilesAll({ ctx, s, files, tree, filter, layout: wanted, width, c
       const d = plan(f), talk = talkOf(f, d), body = bodyOf(f, d), mine = top, lead = HEAD_H + (shut(f) ? 0 : talk?.topH ?? 0);
       // What is being written in stays on the page, however far the reader scrolls.
       const on = pen && body && talk ? [...talk.chunks].find(([, rows]) => [...rows.values()].some(h => [...h.old, ...h.new].some(t => t.id === pen)))?.[0] : undefined;
-      const near = on !== undefined || mine < to + DRAW_AHEAD && mine + lead + body > from - DRAW_AHEAD;
+      const near = on !== undefined || !!pen && !!talk?.top.some(t => t.id === pen) || mine < to + DRAW_AHEAD && mine + lead + body > from - DRAW_AHEAD;
       let [a, b] = d && near && body ? inBand(d.heights, mine + lead, from - DRAW_AHEAD, to + DRAW_AHEAD) : [0, 0];
       if (on !== undefined) [a, b] = b > a ? [Math.min(a, on), Math.max(b, on + 1)] : [on, on + 1];
       if (mine <= from + room.held + FILE_GAP) at = f.path; // the gap forgives fractions of a pixel that add up over a long diff
@@ -309,7 +309,8 @@ export function FilesAll({ ctx, s, files, tree, filter, layout: wanted, width, c
       return [...at(talk.top, y), ...[...talk.chunks].sort(([a], [b]) => a - b).flatMap(([k, rows]) => [...rows].sort(([a], [b]) => a - b).flatMap(([, h]) => at([...h.old, ...h.new], y + talk.topH + sum(d!.heights, 0, k))))];
     });
   };
-  useThreadSteps(() => dom(root.current)?.closest('[data-testid="follow-up-prs-page"]') ?? scroller.current, by => {
+  // The next PR of a review session is drawn out of sight on the same page: the keys aren't for it.
+  useThreadSteps(() => { const el = dom(root.current); return el?.closest('[aria-hidden="true"]') ? null : el?.closest('[data-testid="follow-up-prs-page"]') ?? scroller.current; }, by => {
     const all = spots(), on = goal.current?.id ?? threadOn(), to = stepThread(all, on, band.current.from + room.held + HEAD_H, by); if (!to) return;
     goal.current = to; lines.clear(true); const f = files.find(x => x.path === to.path)!; if (shut(f)) setFold(to.path, false); redraw();
   }, () => { goal.current = null; });

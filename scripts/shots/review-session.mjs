@@ -112,9 +112,13 @@ async function shots({ shoot }) {
     await add(`code-pushed-${size}-${theme}`, vp, theme, async page => {
       await start(page, vp); await goTo(page, "Limit login"); const line = page.locator('[data-testid="follow-up-review-now"] [data-ln^="new"]').filter({ hasText: /\w{4}/ });
       await line.nth(2).click(); await page.getByTestId("follow-up-line-box").waitFor(); await page.keyboard.type("Who clears this map?"); await page.keyboard.press("Control+Enter"); await vis(page.locator('[id^="follow-up-line-note:"]')).waitFor();
-      await key(page, "r"); await page.keyboard.type(words); await page.waitForTimeout(200); PUSHED.add(6131); await page.keyboard.press("Control+Enter");
-      await vis(page.getByText("Not sent", { exact: true })).waitFor({ timeout: 30_000 }); await goTo(page, "Limit login"); const show = page.getByRole("button", { name: /^New commits came in/ }).filter({ visible: true }); if (await show.count()) await show.first().click();
-      await ready(page); await vis(page.locator('[id^="follow-up-line-note:"]')).waitFor({ timeout: 20_000 }); await page.waitForTimeout(1500); await key(page, "r"); await page.waitForTimeout(800); PUSHED.delete(6131); page.keepFocus = true;
+      await key(page, "r"); await page.keyboard.type(words); await page.waitForTimeout(200); PUSHED.add(6131);
+      try {
+        await page.keyboard.press("Control+Enter");
+        await vis(page.getByText("Not sent", { exact: true })).waitFor({ timeout: 30_000 }); await goTo(page, "Limit login"); const show = page.getByRole("button", { name: /^New commits came in/ }).filter({ visible: true }); if (await show.count()) await show.first().click();
+        await ready(page); await vis(page.locator('[id^="follow-up-line-note:"]')).waitFor({ timeout: 20_000 }); await page.waitForTimeout(1500); await key(page, "r"); await page.waitForTimeout(800);
+      } finally { PUSHED.delete(6131); }
+      page.keepFocus = true;
       console.log(`[code] pushed: ${JSON.stringify(await page.evaluate(() => [...document.querySelectorAll('[id^="follow-up-line-note:"],[data-testid="follow-up-review-together"]')].map(x => x.innerText.replace(/\s+/g, " "))))}`);
     });
     await add(`strays-${size}-${theme}`, vp, theme, async page => { await start(page, vp); await goTo(page, "Limit login"); await strays(page, vp); });
