@@ -1061,20 +1061,21 @@ on the developer's clock, the one the morning brief and Compass use.
 hour. So a weekly run has a share of its own, half the hour's tokens and half its calls (`REVIEW_SHARE`), beside the
 hour's ceiling: the next digest is made only when the review is under its share and the hour has room, its job starts only when it
 fits in what is left of the share (at about four characters a token; one larger than the whole share runs alone), and Summaries and
-AI priority get the rest. While it waits the card says so. What is still to read is in `archive-review.json`, so a
+AI priority get the rest. While it waits nothing is in Needs you (`archive_review` says why). What is still to read is in `archive-review.json`, so a
 restart carries on. Twelve hours after it started (`REVIEW_END_MS`, on the clock) a weekly run ends with the verdicts it
-has: the card says how many wait for the next review, which reads them first. If it read none, it says so and why.
+has: the review says how many wait for the next one, which reads them first. If it read none, it says so and why.
 Review now is never held and doesn't end early; pressed while a weekly run waits, it carries that run on. It counts in the
 hour like any job, so Summaries and AI priority can wait up to an hour after a large one.
 
-A run in which every job failed says so on the card, archives nothing, and has Review again.
+A run in which every job failed says so on its row, archives nothing, and has Try again.
 
-**The card** (`client/archive-review.tsx`) is one row of its own at the head of Needs you
+**The card** (`client/archive-review.tsx`) is one row at the end of Needs you, closed until a press opens it
 ([needs-you.md](needs-you.md#the-weekly-archive-review)).
 
 **A pick** (`review-archives-only-picks`, 1223) is the only way a review archives. It is recorded by
 `follow.archive-review-pick`, which only the app's card calls: it isn't in the handler map that agent tools, the bridge
-and `run_action` run from. Proven rows go together, a Can't prove row alone, a loose end never. Then, one workspace at a
+and `run_action` run from. Proven rows go together or one at a time, a Can't prove row alone, and a loose end alone and only with
+`anyway`, which the card sends after it said what is open and asked again. Then, one workspace at a
 time, right before its archive (`review-rereads-before-archive`, 1223.2): its agents, PRs, tasks and git are read again,
 and anything at work, open, uncommitted, unread, too slow or different from what the verdict saw keeps it, with the
 reason on its row. So does a workspace Follow-up no longer follows; only an archived one reads Already archived.

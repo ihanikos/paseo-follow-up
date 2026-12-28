@@ -19,7 +19,7 @@ import { PARITY, RPC_TOOLS } from "../server/agent-parity";
 import { actionTools, overseerTools, tools } from "../server/mcp.mjs";
 import { featuresOff } from "../shared/agent-text.mjs";
 import { listEntries } from "../shared/list-entries";
-import { countedAlerts, drawnAlerts } from "../shared/source-setup";
+import { countedAlerts, drawnAlerts, INVITE_KEY, lastAlerts } from "../shared/source-setup";
 import { MODEL_CEILING, parseUsageLine, type UsageRow } from "../shared/usage-record";
 import { stateSchema, type Workspace } from "../shared/model";
 import type { Agent } from "../server/daemon";
@@ -174,7 +174,7 @@ test("review-archives-only-picks: a worker stopped at any step before Paseo's ar
   }
 });
 
-test("review-archives-only-picks: Proven rows together, a Can't prove row alone, a loose end or an unknown id never", async t => {
+test("review-archives-only-picks: Proven rows together, a Can't prove row alone, a loose end only when asked again, an unknown id never", async t => {
   const w = await world(t, ["a", "b", "loose", "dark", "dim"]);
   const v = await w.run({ a: "proven", b: "proven", loose: "loose_ends", dark: "cant_prove", dim: "cant_prove" });
   for (const ids of [["loose"], ["a", "loose"], ["dark", "dim"], ["a", "dark"], ["ghost"], []]) await assert.rejects(w.review.pick(v.id, ids), Error, ids.join());
@@ -183,6 +183,25 @@ test("review-archives-only-picks: Proven rows together, a Can't prove row alone,
   await w.review.pick(v.id, ["a", "b"]); await w.review.pick(v.id, ["dark"]); await w.review.idle();
   assert.deepEqual(w.archived, ["a", "b", "dark"]);
   assert.match(pickRefusal([], ["x"])!, /isn't in this review/);
+});
+
+test("review-archives-only-picks: a loose end goes only alone and asked again; its pick is kept, so a retry needs no second question", async t => {
+  const w = await world(t, ["a", "loose", "other", "dark"]);
+  const v = await w.run({ a: "proven", loose: "loose_ends", other: "loose_ends", dark: "cant_prove" });
+  await assert.rejects(w.review.pick(v.id, ["loose"]), /has loose ends, so its row asks once more/);
+  for (const ids of [["loose", "a"], ["loose", "other"], ["loose", "dark"]]) await assert.rejects(w.review.pick(v.id, ids, true), /one at a time/, ids.join());
+  await w.review.idle(); assert.deepEqual(w.archived, []);
+  // Asked again, it goes through the same read and Paseo's own refusal as any other.
+  w.refuse.set("loose", "The worktree is in use");
+  await w.review.pick(v.id, ["loose"], true); await w.review.idle();
+  assert.deepEqual(await state(w, "loose"), ["stayed", "Paseo refused: The worktree is in use"]);
+  w.refuse.clear();
+  assert.deepEqual(await w.review.retry(["loose", "other"], "agent:x"), { again: ["loose"], suggested: [], refused: ["other"] });
+  await w.review.idle();
+  assert.deepEqual(w.archived, ["loose"], "only the one the developer pressed");
+  await writeFile(join(w.cwd("other"), "new.txt"), "unsaved");
+  await w.review.pick(v.id, ["other"], true); await w.review.idle();
+  assert.equal((await state(w, "other"))![0], "stayed", "new work since the verdict still keeps it");
 });
 
 test("review-archives-only-picks: an agent's archive retries a pick and only marks anything else suggested", async t => {
@@ -901,12 +920,16 @@ test("review-stays-on-its-card: the daily message, the Assistant's count and eve
   for (const f of ["archive-review.ts", "archive-review-digest.ts", "archive-review-guide.ts"]) assert.doesNotMatch(await readFile(join(root, "server", f), "utf8"), /from "\.\/(telegram|slack|channel|relay|questions|inbox|message-queue)/, f);
 });
 
-test("a run at work or a settled card counts nowhere, and is still drawn", () => {
+test("review-comes-last: a run at work or a settled review is not in Needs you; the others are drawn after every ask", () => {
   const view = (patch: Partial<ReviewView>): ReviewView => ({ id: "r", state: "done", when: "Mon 09:00", at: "", count: 1, read: 1, later: 0, reason: null, rows: [], ...patch });
-  const row = (state: "open" | "archived") => ({ workspaceId: "a", title: "A", verdict: "proven" as const, line: "", state, note: null, agentId: null });
+  const row = (state: "open" | "archiving" | "archived") => ({ workspaceId: "a", title: "A", verdict: "proven" as const, line: "", state, note: null, agentId: null });
   const alert = (review: ReviewView) => ({ source: "follow-up", key: "archive-review", review });
   assert.ok(isArchiveReview(alert(view({}))));
-  for (const [v, counted] of [[view({ state: "running" }), 0], [view({ rows: [row("archived")] }), 0], [view({ rows: [row("open")] }), 1], [view({ state: "failed" }), 1]] as const) assert.deepEqual([countedAlerts([alert(v)]).length, drawnAlerts([alert(v)]).length], [counted, 1]);
+  // [counted, among the asks, last]: a pick on its way counts no more, and its row stays until it is archived.
+  for (const [v, want] of [[view({ state: "running" }), [0, 0, 0]], [view({ rows: [row("archived")] }), [0, 0, 0]], [view({ rows: [row("archiving")] }), [0, 0, 1]], [view({ rows: [row("open")] }), [1, 0, 1]], [view({ state: "failed" }), [1, 0, 1]]] as const)
+    assert.deepEqual([countedAlerts([alert(v)]).length, drawnAlerts([alert(v)]).length, lastAlerts([alert(v)]).length], want);
+  const invite = { source: "follow-up", key: INVITE_KEY };
+  assert.deepEqual(lastAlerts([invite, alert(view({ rows: [row("open")] }))]).map(a => a.key), ["archive-review", INVITE_KEY], "before the invite, which asks nothing");
   // The list draws the slot for it at a count of zero, in an empty Needs you or beside rows, with no "0".
   const list = (raised: number, uncounted: boolean, closed = new Set<string>()) => listEntries({ model: { groups: [], needs: 0, byKey: new Map(), hold: null, raised } as never, closed, openProjects: new Set(), pages: {}, results: null, hits: null, filter: null, overseer: false, touch: false, afterNeeds: false, uncounted })
     .map(e => e.type === "header" ? `${e.group}:${e.count}` : e.type);
@@ -918,9 +941,12 @@ test("a run at work or a settled card counts nowhere, and is still drawn", () =>
   const item = { key: "ws:a", group: "quiet" };
   for (const kind of ["project", "none"]) {
     const arranged = { sections: [{ key: `${kind}:x`, kind, title: "x", items: [item], count: 1 }], byGroup: [], pinned: [], hidden: 0 };
-    const drawn = (o: object) => listEntries({ model: { groups: [], needs: 0, byKey: new Map(), hold: null, raised: 0 } as never, closed: new Set(), openProjects: new Set(), pages: {}, results: null, hits: null, filter: null, overseer: false, touch: false, afterNeeds: false, uncounted: true, arranged: arranged as never, ...o }).map(e => e.type).filter(x => x === "raised" || x === "row");
+    const drawn = (o: object) => listEntries({ model: { groups: [], needs: 0, byKey: new Map(), hold: null, raised: 0 } as never, closed: new Set(), openProjects: new Set(), pages: {}, results: null, hits: null, filter: null, overseer: false, touch: false, afterNeeds: false, uncounted: true, arranged: arranged as never, ...o }).map(e => e.type).filter(x => x === "raised" || x === "row" || x === "suggested");
     assert.deepEqual(drawn({}), ["raised", "row"], kind);
     assert.deepEqual(drawn({ hits: new Map() }), ["row"], kind);
+    // The review is no lead: in every grouping it is the last thing drawn; the invite alone isn't drawn there.
+    const last = (suggested: boolean | "asks") => drawn({ uncounted: false, suggested }).at(-1);
+    assert.equal(last("asks"), "suggested", kind); assert.equal(last(true), "row", kind);
   }
 });
 

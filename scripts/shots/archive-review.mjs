@@ -1,8 +1,8 @@
 // --only archive-review: the weekly archive review (invariants 1223-1223.8, docs/needs-you.md#the-weekly-archive-review).
 // Finished workspaces are seeded, the worker starts a real run (it notes what each verdict saw), and the scene then
-// writes the verdicts a reviewer would have given, since no model runs here. Shots: the card with its three groups, its
-// open Reply, its
-// confirm, a run at work, a failed one, the setting; last, a real press of Archive N: Paseo archives them, one that got
+// writes the verdicts a reviewer would have given, since no model runs here. Shots: the closed row, the row opened to its
+// three groups, its open Reply, its confirm, a loose end's second question, dismissed, a run at work (no row), a failed one,
+// the setting; last, a real press of Archive N: Paseo archives them, one that got
 // a new task meanwhile stays, and one row is given a refusal in Paseo's place. All data fictional. The parts to look at
 // go to archive-review.json.
 import * as fs from "node:fs/promises";
@@ -70,7 +70,12 @@ async function shots({ shoot, call, seeded, home }) {
   const at = new Date(Date.parse(real.run.startedAt)).toISOString();
   const rows = real.rows.flatMap(g => { const r = ROWS.find(x => x.title === g.title); return r ? [{ ...g, verdict: r.verdict, line: r.line, evidence: [`#${r.number} merged`], judged: true }] : []; });
   rows.sort((a, b) => ROWS.findIndex(r => r.title === a.title) - ROWS.findIndex(r => r.title === b.title));
-  const put = async change => { const f = structuredClone(real); f.rows = rows; Object.assign(f.run, { state: "done", reason: null, endedAt: at, closed: false }); Object.assign(f.run, { by: "now", todo: [], held: null, later: 0 }); change?.(f); await fs.writeFile(file, JSON.stringify(f)); await call("follow.archive-review-act", { action: "open" }); };
+  // A new id each time, so a review one shot left open is closed in the next.
+  let shot = 0;
+  const put = async change => { const f = structuredClone(real); f.rows = rows; Object.assign(f.run, { id: `${real.run.id}-${++shot}`, state: "done", reason: null, endedAt: at, closed: false }); Object.assign(f.run, { by: "now", todo: [], held: null, later: 0 }); change?.(f); await fs.writeFile(file, JSON.stringify(f)); await call("follow.archive-review-act", { action: "open" }); };
+
+  /** The same review under a new id: closed again. */
+  const fresh = async () => { const f = await read(); f.run.id = `${real.run.id}-${++shot}`; await fs.writeFile(file, JSON.stringify(f)); await call("follow.archive-review-act", { action: "open" }); };
 
   // A weekly run that waits for its budget.
   const waiting = f => { f.rows = []; Object.assign(f.run, { by: "weekly", state: "running", startedAt: new Date().toISOString(), endedAt: null, total: 28, read: 9, failed: 0, held: "share", waited: "share", todo: rows.map(r => ({ workspaceId: r.workspaceId, title: r.title })) }); };
@@ -87,42 +92,64 @@ async function shots({ shoot, call, seeded, home }) {
     for (const p of parts) { const b = await p.boundingBox(); if (b) boxes[name].push([Math.max(0, b.x - 4), Math.max(0, b.y - 4), Math.min(size.width, b.width + 8), b.height + 8].map(v => Math.round(v * dpr)).join(",")); }
     await fs.writeFile(join(out, `archive-review-${name}.png`), await page.screenshot());
   };
-  const open = async (page, view, size) => {
+  const look = async (page, view, size, there = true) => {
     page.keepPointer = true;
-    if (view === "panel") {
+    const panel = view.startsWith("panel");
+    if (panel) {
       await page.goto(`${ORIGIN}/settings/sidebar`);
       await page.getByText("Default view", { exact: true }).first().click();
       await page.getByText("Follow-up: Needs you", { exact: true }).last().click();
     }
     await openHome(page); await page.setViewportSize(size);
-    const root = view === "panel" ? page.getByTestId("plugin-sidebar-view") : page;
-    await see(root.getByTestId("archive-review")).waitFor({ timeout: 60_000 });
+    const root = panel ? page.getByTestId("plugin-sidebar-view") : page;
+    if (there) await see(root.getByTestId("archive-review")).waitFor({ timeout: 60_000 });
     await page.mouse.move(Math.round(size.width / 2), 6);
     return root;
   };
+  /** The row, pressed: its list is under it. */
+  const open = async (page, view, size) => { const root = await look(page, view, size); await see(root.getByTestId("archive-review")).click(); await page.mouse.move(Math.round(size.width / 2), 6); return root; };
+  const WIDE = { width: 2560 };
   const tall = s => ({ width: s.width, height: 1100 });
-  const VIEWS = [["1440", tall(DESKTOP)], ["panel", tall(SIDEBAR)], ["phone", { ...PHONE, height: 1100 }]];
+  const VIEWS = [["1440", tall(DESKTOP)], ["panel", tall(SIDEBAR)], ["panel-2560", tall(WIDE)], ["phone", tall(PHONE)]];
   for (const [view, size] of VIEWS) for (const theme of ["light", "dark"]) {
-    // The whole card on a phone takes more than one screen: its shot is as tall as its three groups.
-    const each = (state, setup, drive, box = size) => shoot(`archive-review-${state}-${view}-${theme}`, box, theme, async page => {
-      const root = await open(page, view, box);
+    // The whole list on a phone takes more than one screen: its shot is as tall as its three groups.
+    const each = (state, setup, drive, { box = size, how = open } = {}) => shoot(`archive-review-${state}-${view}-${theme}`, box, theme, async page => {
+      const root = await how(page, view, box);
       await mark(page, `${state}-${view}-${theme}`, box, await drive(root, page));
     }, { noWide: true, setup });
-    await each("card", () => put(), async root => [see(root.getByText("Proven safe")), see(root.getByTestId("archive-review-archive")), see(root.getByText("Loose ends")), see(root.getByText("Can't prove"))], view === "phone" ? { ...size, height: 1500 } : size);
+    const one = root => see(root.getByTestId("archive-review"));
+    await each("closed", () => put(), async root => { if (await root.getByText("Proven safe").filter({ visible: true }).count()) failures.push(`archive-review: open by itself (${view})`); return [one(root)]; }, { how: look });
+    await each("open", () => put(), async root => { await see(root.getByText("Can't prove")).waitFor(); return [one(root), see(root.getByTestId("archive-review-archive")), ...["Archive", "Keep"].map(name => see(root.getByRole("button", { name, exact: true })))]; }, { box: { ...size, height: view === "phone" ? 1700 : 1300 } });
+    await each("dismissed", () => put(), async (root, page) => {
+      await one(root).hover(); const x = see(root.getByRole("button", { name: "Remove the archive review" })); await x.click();
+      // The x asks once more in place, as on every row.
+      await see(root.getByRole("button", { name: /^Remove/ })).click();
+      const toast = see(page.getByText(/^Dismissed\. The next review comes/)); await toast.waitFor();
+      if (await root.getByTestId("archive-review").filter({ visible: true }).count()) failures.push(`archive-review: still there after the x (${view})`);
+      return [toast];
+    }, { how: look });
+    await each("failed", () => put(f => { f.rows = []; Object.assign(f.run, { state: "failed", reason: "No workspace was read in 12 hours: the account background work uses stayed near its usage limit", later: 28 }); }), async root => { await see(root.getByText("Didn't finish")).waitFor(); return [one(root), see(root.getByRole("button", { name: "Try again" }))]; }, { how: look });
+    // While it reads there is nothing to do, so nothing is there.
+    await each("running", () => put(waiting), async (root, page) => { await page.waitForTimeout(1500); if (await root.getByTestId("archive-review").filter({ visible: true }).count()) failures.push(`archive-review: a run at work is in Needs you (${view})`); return []; }, { how: (page, v, b) => look(page, v, b, false) });
+    if (view === "panel-2560") continue;
+    await each("loose", () => put(), async root => {
+      await see(root.getByText("Loose ends")).waitFor();
+      // The loose ends' Archive buttons come after the Proven rows on screen.
+      await root.getByRole("button", { name: "Archive", exact: true }).filter({ visible: true }).nth(3).click();
+      await see(root.getByTestId("archive-review-loose-confirm")).waitFor(); return [see(root.getByTestId("archive-review-loose-confirm"))];
+    }, { box: { ...size, height: view === "phone" ? 1700 : 1300 } });
     await each("reply", () => put(), async (root, page) => {
       await see(root.getByRole("button", { name: /^Reply about Archive review/ })).click();
       await see(page.getByLabel(/^Your reply about/)).fill("Keep Ledger search until Friday, Dana still reads it.");
       return [see(page.getByLabel(/^Your reply about/)), see(root.getByRole("button", { name: "Send reply" }))];
-    });
+    }, { box: { ...size, height: view === "phone" ? 1700 : 1300 } });
     await each("confirm", () => put(), async root => {
       await see(root.getByTestId("archive-review-archive")).click(); await see(root.getByTestId("archive-review-confirm")).waitFor();
       for (const r of ROWS.filter(x => x.verdict === "proven")) await see(root.getByText(r.title, { exact: true })).waitFor();
       return [see(root.getByTestId("archive-review-confirm"))];
     });
-    await each("running", () => put(waiting), async root => { await see(root.getByText(/^Read 9 of 28 workspaces/)).waitFor(); return [see(root.getByTestId("archive-review"))]; });
-    await each("failed", () => put(f => { f.rows = []; Object.assign(f.run, { state: "failed", reason: "No workspace was read in 12 hours: the account background work uses stayed near its usage limit", later: 28 }); }), async root => { await see(root.getByText(/^Didn't finish/)).waitFor(); return [see(root.getByTestId("archive-review"))]; });
   }
-  const setting = async name => { for (const [view, size] of VIEWS.filter(v => v[0] !== "panel")) for (const theme of ["light", "dark"]) await shoot(`archive-review-${name}-${view}-${theme}`, size, theme, async page => {
+  const setting = async name => { for (const [view, size] of VIEWS.filter(v => !v[0].startsWith("panel"))) for (const theme of ["light", "dark"]) await shoot(`archive-review-${name}-${view}-${theme}`, size, theme, async page => {
     page.keepPointer = true;
     await page.setViewportSize(DESKTOP); await openSettingsAt(page, "agents", DESKTOP); await page.setViewportSize(size);
     await kit.openSettingsFold(page, /^Fixes pause after/);
@@ -138,10 +165,10 @@ async function shots({ shoot, call, seeded, home }) {
   // The reply can come before the workspaces are found; the refusal is then on the run.
   await until("the refusal", async () => /can't do the archive review/.test((await read()).run?.reason ?? ""), { tries: 60, every: 500 }).catch(() => undefined);
   if (!/can't do the archive review/.test((await read()).run.reason ?? "")) failures.push("archive-review: a review ran on a provider with tools");
-  for (const [view, size] of VIEWS) for (const theme of ["light", "dark"]) await shoot(`archive-review-blocked-${view}-${theme}`, size, theme, async page => {
+  for (const [view, size] of VIEWS.filter(v => v[0] !== "panel-2560")) for (const theme of ["light", "dark"]) await shoot(`archive-review-blocked-${view}-${theme}`, size, theme, async page => {
     const root = await open(page, view, size); await see(root.getByText(/can't do the archive review/)).waitFor();
     await mark(page, `blocked-${view}-${theme}`, size, [see(root.getByTestId("archive-review"))]);
-  }, { noWide: true });
+  }, { noWide: true, setup: fresh });
   await setting("setting-blocked");
   await call("follow.set-agent-setting", { role: "dispatch", entry: null });
 
@@ -166,11 +193,11 @@ async function shots({ shoot, call, seeded, home }) {
   // Its workspace is archived in this home; a row that stayed needs a live one, so it stands on the skipped one's twin.
   const live = rows.find(r => r.title === "Margin dashboard");
   settled.rows = settled.rows.filter(r => r.title !== "Margin dashboard").map(r => r.workspaceId === refused.workspaceId ? { ...r, workspaceId: live.workspaceId } : r);
-  await fs.writeFile(file, JSON.stringify(settled)); await call("follow.archive-review-act", { action: "open" });
-  for (const [view, size] of VIEWS) for (const theme of ["light", "dark"]) await shoot(`archive-review-after-${view}-${theme}`, size, theme, async page => {
+  await fs.writeFile(file, JSON.stringify(settled));
+  for (const [view, size] of VIEWS.filter(v => v[0] !== "panel-2560")) for (const theme of ["light", "dark"]) await shoot(`archive-review-after-${view}-${theme}`, size, theme, async page => {
     const root = await open(page, view, size);
     const stayed = root.getByTestId("archive-review-stayed").filter({ visible: true }); await stayed.nth(1).waitFor({ timeout: 30_000 });
     await mark(page, `after-${view}-${theme}`, size, [stayed.nth(0), stayed.nth(1), see(root.getByTestId("archive-review-archived"))]);
-  }, { noWide: true });
+  }, { noWide: true, setup: fresh });
   await fs.writeFile(join(out, "archive-review.json"), JSON.stringify(boxes, null, 2));
 }

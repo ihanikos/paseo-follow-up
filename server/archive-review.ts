@@ -55,7 +55,7 @@ const rowSchema = lazySchema(() => z.object({
   /** The `.mcp.json` edit the verdict saw. */
   mcp: z.string().nullable(),
   /** The developer's click on the card, and nothing else (`pick`). */
-  pick: z.object({ at: z.string() }).nullable(),
+  pick: z.object({ at: z.string(), /** A loose end's: the row asked once more. */ anyway: z.boolean().optional() }).nullable(),
   outcome: z.object({ kind: z.enum(["archived", "stayed"]), line: z.string().nullable(), at: z.string() }).nullable(),
   /** An agent asked for it; it waits for the developer's click like any other row. */
   suggested: z.object({ at: z.string(), by: z.string() }).nullable(),
@@ -450,16 +450,16 @@ export class ArchiveReview {
    * The card's click. The only place a pick is recorded, reached only by follow.archive-review-pick, which no agent tool,
    * bridge or in-worker route can call (index.server.ts, `review-archives-only-picks`).
    */
-  async pick(reviewId: string, ids: readonly string[]): Promise<void> {
+  async pick(reviewId: string, ids: readonly string[], anyway = false): Promise<void> {
     const v = await this.view();
     if (!v || v.id !== reviewId || v.state !== "done") throw new Error("This review is over. Look at the card again.");
-    const refused = pickRefusal(v.rows, ids);
+    const refused = pickRefusal(v.rows, ids, anyway);
     if (refused) throw new Error(refused);
     const at = this.iso();
     const open = new Set(v.rows.filter(r => r.state === "open" || r.state === "stayed").map(r => r.workspaceId));
     const picked = ids.filter(id => open.has(id));
     for (const id of picked) this.busy.add(id);
-    await this.store.mutate(f => { for (const r of f.rows) if (picked.includes(r.workspaceId)) { r.pick = { at }; r.outcome = null; } });
+    await this.store.mutate(f => { for (const r of f.rows) if (picked.includes(r.workspaceId)) { r.pick = { at, ...(anyway ? { anyway } : {}) }; r.outcome = null; } });
     this.enqueue(picked);
   }
   /**
@@ -473,7 +473,7 @@ export class ArchiveReview {
     await this.store.mutate(f => {
       for (const id of new Set(ids)) {
         const r = f.rows.find(x => x.workspaceId === id), shown = v.rows.find(x => x.workspaceId === id);
-        if (!r || !shown || shown.state === "archived" || shown.state === "archiving" || r.verdict === "loose_ends") out.refused.push(id);
+        if (!r || !shown || shown.state === "archived" || shown.state === "archiving" || (r.verdict === "loose_ends" && !r.pick?.anyway)) out.refused.push(id);
         else if (r.pick) { r.outcome = null; this.busy.add(id); out.again.push(id); }
         else { r.suggested = { at: this.iso(), by }; out.suggested.push(id); }
       }
@@ -494,7 +494,7 @@ export class ArchiveReview {
     const gone = () => this.stopped;
     if (gone()) return;
     const row = (await this.store.read()).rows.find(r => r.workspaceId === id);
-    if (!row?.pick || row.outcome || row.verdict === "loose_ends") return;
+    if (!row?.pick || row.outcome || (row.verdict === "loose_ends" && !row.pick.anyway)) return;
     const ms = this.d.rereadMs ?? REREAD_MS;
     const settle = async (kind: "archived" | "stayed", line: string | null) => gone() ? undefined : this.patch(id, r => { r.outcome = { kind, line, at: this.iso() }; });
     let w: Workspace | null;

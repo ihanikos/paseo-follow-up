@@ -424,7 +424,7 @@ export function updatesReceipt(list, said, fresh, now) {
  * mid-session, so a part goes only to a session that has its tool (`tools`, from hook-state/tools-<agent>.json,
  * server/session-tools.ts). A part that names a Follow-up tool has an entry here (tests/checks-follow-session-tools.test.ts).
  */
-export const PART_TOOLS = Object.freeze({ sync: "sync_workspace", nudge: "needs_you", due: "update_obligation", stillOpen: "record_answer" });
+export const PART_TOOLS = /* @__PURE__ */ (() => Object.freeze({ sync: "sync_workspace", nudge: "needs_you", due: "update_obligation", stillOpen: "record_answer" }))();
 /** Whether a session with these tools can do this part; `tools` null or absent: not recorded (an older session), the role decides. */
 export const hasPartTool = (tools, part) => !Array.isArray(tools) || tools.includes(PART_TOOLS[part]);
 /**
@@ -635,7 +635,7 @@ const TC_LATER = /\b(?:I\x27ll|I\u2019ll|I will|will (?:do|add|build|fix|ship|op
 export const promisesLater = text => TC_LATER.test(String(text ?? ""));
 
 /** Words that say nothing about which ask a message is about, however often both hold them. */
-const TC_PLAIN = new Set("about after again also always another anything back been before being both change could does done each every first from give going good have here into just keep know last later like look made make maybe more much need next only open other over please question really right same should since some something start still stop sure take tell than thanks that their them then there these they thing think this those today tomorrow want well were what when where which while will with work workspace would yesterday your".split(" "));
+const TC_PLAIN = /* @__PURE__ */ (() => new Set("about after again also always another anything back been before being both change could does done each every first from give going good have here into just keep know last later like look made make maybe more much need next only open other over please question really right same should since some something start still stop sure take tell than thanks that their them then there these they thing think this those today tomorrow want well were what when where which while will with work workspace would yesterday your".split(" ")))();
 /** A message that is only a yes or a no, a few words long. */
 const TC_YES_NO = /^(?:yes|yep|yeah|yup|ok|okay|sure|no|nope|go ahead|do it|not now|not yet|don\x27?t)(?![\p{L}\p{N}])/iu;
 const tcWords = text => new Set((String(text ?? "").toLowerCase().match(/[\p{L}\p{N}]+(?:-[\p{L}\p{N}]+)*/gu) ?? []).filter(w => (w.length > 3 || /\d/.test(w)) && !TC_PLAIN.has(w)).map(w => w.length > 4 && w.endsWith("s") ? w.slice(0, -1) : w));
