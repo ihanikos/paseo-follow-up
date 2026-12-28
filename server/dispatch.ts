@@ -165,6 +165,13 @@ const errorLine = (error: unknown) => (error instanceof Error ? error.message : 
 type Started = { dispatchId: string; record: DispatchRecord; /** Null for a start that was recorded before. */ plan: DispatchPlan | null };
 /** Refused hand-overs from another host that are remembered; one waits there for a day at most. */
 const REFUSED_KEPT = 200;
+/** A file error as it goes to another host: its message names a path here, which stays in this host's log. */
+function withoutPath(error: unknown): unknown {
+  const e = error as { path?: unknown; syscall?: unknown } | null;
+  if (!(error instanceof Error) || typeof e?.path !== "string" || typeof e.syscall !== "string" || e.syscall.startsWith("spawn")) return error;
+  console.warn(`[follow-up] a start handed over here: ${error.message}`);
+  return new Error("Follow-up couldn't read or save its own files there.");
+}
 export class DispatchService {
   private running = new Map<string, Promise<void>>();
   private timer: ReturnType<typeof setTimeout> | null = null;
@@ -328,7 +335,7 @@ export class DispatchService {
         if (error instanceof Refused) await this.d.store.mutate(f => { f.refused = Object.fromEntries([...Object.entries(f.refused ?? {}), [id, clipText(error.message, 500)]].slice(-REFUSED_KEPT)); });
         throw error;
       });
-    })().finally(() => this.handed.delete(id));
+    })().catch(error => { throw withoutPath(error); }).finally(() => this.handed.delete(id));
     this.handed.set(id, answer);
     return answer;
   }

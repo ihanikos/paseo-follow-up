@@ -39,7 +39,7 @@ async function two(t: { after(fn: () => unknown): void }, o: { older?: boolean; 
   await settleAssistantHost(HOSTS, [devBox, lapTop], NOW);
   const item = await fleet.queueDispatch({ hostId: "srv-lap", label: "laptop" }, { source: "Fix the login", projectId: "acme/app" }, "Fix the login");
   let beat = NOW;
-  return { world, fleet, laptop, /** The laptop's worker, started again on the same files. */ restarted: start, lapTop, dev, item, courier: () => runCourier(beat += 120_000), readFacts: (at: number) => settleAssistantHost(HOSTS, [devBox, lapTop], at), started: async () => (await laptop.records()).length };
+  return { world, fleet, laptop, /** The laptop's worker, started again on the same files. */ restarted: start, lapTop, dev, lap, item, courier: () => runCourier(beat += 120_000), readFacts: (at: number) => settleAssistantHost(HOSTS, [devBox, lapTop], at), started: async () => (await laptop.records()).length };
 }
 
 test("the word that it was delivered is lost: handing it over again starts nothing more, and then it is delivered", async t => {
@@ -189,4 +189,41 @@ test("nothing is handed over while the file can't say so; it goes once it can", 
   await chmod(f.dev, 0o700);
   await f.courier();
   assert.deepEqual([await f.started(), f.fleet.outbox().length], [1, 0]);
+});
+
+test("a press counts again only once the file says that its start ended: refused there, or a day old", async t => {
+  for (const how of ["refused", "expired"] as const) {
+    const f = await two(t), ends: unknown[] = []; f.fleet.onEnd = async (i, end) => { ends.push([i.id, end]); };
+    await f.fleet.flush();
+    await chmod(f.dev, 0o500); t.after(() => chmod(f.dev, 0o700).catch(() => undefined));
+    if (how === "refused") await f.fleet.ack([], [{ id: f.item.id, error: "Dispatch is off." }]);
+    else { f.world.now = NOW + 25 * 3600_000; await f.fleet.due(); }
+    assert.deepEqual([ends, f.fleet.outbox().length], [[], 0], `${how}: a restart would hand it over again`);
+    assert.deepEqual([await f.fleet.due(), ends], [[], []], `${how}: the disk still says no`);
+    await chmod(f.dev, 0o700);
+    await f.fleet.due(); await f.fleet.due();
+    assert.deepEqual(ends, [[f.item.id, { ok: false, error: how === "refused" ? "Dispatch is off." : null }]], `${how}: said once`);
+    assert.equal(JSON.parse(await readFile(join(f.dev, "fleet.json"), "utf8")).outbox.length, 0);
+  }
+});
+
+test("a start that was delivered is told at once, whatever the disk says", async t => {
+  const f = await two(t), ends: unknown[] = []; f.fleet.onEnd = async (_i, end) => { ends.push(end); };
+  await f.fleet.flush();
+  await chmod(f.dev, 0o500); t.after(() => chmod(f.dev, 0o700).catch(() => undefined));
+  await f.fleet.ack([f.item.id]);
+  await chmod(f.dev, 0o700);
+  assert.deepEqual(ends, [{ ok: true }]);
+});
+
+test("a host that can't save what it refused says so without a path, and never that nothing started", async t => {
+  const f = await two(t), id = handedOver(f.item.id);
+  (f.laptop as unknown as { requireOn: () => Promise<void> }).requireOn = async () => { throw new Refused("Dispatch is off."); };
+  await f.laptop.records();
+  await chmod(f.lap, 0o500); t.after(() => chmod(f.lap, 0o700).catch(() => undefined));
+  const error = await f.laptop.dispatch({ source: "Fix the login", projectId: "acme/app", id }).then(() => null, e => e as Error);
+  await chmod(f.lap, 0o700);
+  assert.ok(error && !(error instanceof Refused));
+  assert.match(error.message, /couldn't read or save its own files there\.$/);
+  assert.ok(!error.message.includes(f.lap) && !/dispatch\.json|EACCES/.test(error.message), error.message);
 });

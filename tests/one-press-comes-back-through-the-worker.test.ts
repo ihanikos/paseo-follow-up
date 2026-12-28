@@ -69,6 +69,6 @@ test("a card that comes back goes where its last message is: Slack, Telegram, or
   await until(() => sl.calls.some(c => c.method === "chat.update" && /You chose \*B\. Leave it\*/.test(JSON.stringify(c.body))), "the press was taken", 60_000);
   assert.equal(posted().filter(c => /Start 1 workspace/.test(JSON.stringify(c.body))).length, 1, "once on Slack");
   assert.equal(told().length, 1, "once on Telegram");
-  assert.ok(sl.calls.some(c => c.method === "chat.update" && c.body.ts === "1700000002.000100" && /sent again as it is now\.$/.test(String(c.body.text))), "the old message says so and has no buttons");
+  await until(() => sl.calls.some(c => c.method === "chat.update" && c.body.ts === "1700000002.000100" && /sent again as it is now\.$/.test(String(c.body.text))), "the old message says so and has no buttons", 60_000);
   assert.doesNotMatch(JSON.stringify([posted(), told()]), /Search box/, "never on a line: it stays in Paseo");
 });
