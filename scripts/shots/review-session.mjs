@@ -2,7 +2,7 @@
 // another: the pictures, then a whole session by keyboard and one by mouse with presses and waits counted.
 import * as fs from "node:fs/promises";
 import { join } from "node:path";
-import { MET, PUSHED } from "../review-session-fixture.mjs";
+import { MET, PUSH, PUSHED } from "../review-session-fixture.mjs";
 let kit;
 export default { names: ["review-session"], review: true, traits: ["prs-api"], init: k => { kit = k; }, run: ({ shoot, call }) => shots({ shoot, call }) };
 
@@ -59,6 +59,20 @@ async function shots({ shoot, call }) {
     const plain = m => typeof m === "string" ? m.replaceAll('"deflate-raw"', '"deflate-off"') : m;
     ws.onMessage(m => server.send(plain(side === "out" ? other(m) : m))); server.onMessage(m => ws.send(side === "in" ? other(m) : m));
   };
+  const tap = async (page, name) => { await vis(page.getByRole("button", { name })).click(); await page.waitForTimeout(700); };
+  const pushedOnScreen = async (page, vp, did) => {
+    await start(page, vp); if (vp.width < 600) await tap(page, /\d+ of \d+ done$/); await goTo(page, "Limit login");
+    await ready(page); await page.waitForTimeout(1500);
+    const says = page.getByText(/New commits came in/).filter({ visible: true }), approve = page.getByRole("button", { name: /^Approve/ }).filter({ visible: true }); let seen = 0;
+    try {
+      PUSH.did = did; PUSHED.add(6131); const until = Date.now() + 150_000;
+      while (Date.now() < until && !seen) { seen = await says.count(); await page.waitForTimeout(25); }
+      console.log(`[pushed] ${vp.width} ${did}: it says so: ${seen ? "ok" : "NOT OK"}`);
+      if (did !== "same") { if (did === "changed") await vis(page.getByText(/1 file changed since you looked/)).waitFor({ timeout: 20_000 }); else await page.waitForTimeout(2500); console.log(`[pushed] ${vp.width} ${did}, no verdict beside it: ${await approve.count() ? "NOT OK" : "ok"}`); }
+      else { await approve.first().waitFor({ timeout: 20_000 }); await page.waitForTimeout(800); console.log(`[pushed] ${vp.width} same: the verdicts are back, nothing to press: ${await approve.first().isEnabled() && !await says.count() ? "ok" : "NOT OK"}`); }
+      await page.waitForTimeout(400);
+    } finally { PUSHED.delete(6131); PUSH.did = "same"; }
+  };
   const words = "The counts live in memory, so each server keeps its own and a restart clears them. Can they go in the shared cache?";
 
   for (const theme of ["dark", "light"]) for (const [size, vp] of [["2560", W2560], ["1920", { width: 1920, height: 1920 / 16 * 9 }], ["1440", W1440]]) {
@@ -75,6 +89,8 @@ async function shots({ shoot, call }) {
         await vis(page.getByText("Not sent", { exact: true })).waitFor({ timeout: 30_000 }); await goTo(page, "Limit login"); await page.waitForTimeout(500);
       } finally { PUSHED.delete(6131); }
     });
+    // A push while the PR is on screen. It changed one of its files: one button stands where the verdicts were. It only moved to a newer base: nothing to press.
+    for (const did of ["changed", "same", "unsaid"]) await add(`pushed-${did}-${size}-${theme}`, vp, theme, page => pushedOnScreen(page, vp, did));
     // Every mark in one list: two on their way, one skipped, one that came back, one on screen, the rest to do.
     await add(`marks-${size}-${theme}`, vp, theme, async page => {
       await start(page, vp); await goTo(page, "Limit login"); await key(page, "r"); await page.keyboard.type(words); await page.waitForTimeout(200);
@@ -164,7 +180,7 @@ async function shots({ shoot, call }) {
       await key(page, "r"); await page.keyboard.type(words); await page.waitForTimeout(200); PUSHED.add(6131);
       try {
         await page.keyboard.press("Control+Enter");
-        await vis(page.getByText("Not sent", { exact: true })).waitFor({ timeout: 30_000 }); await goTo(page, "Limit login"); const show = page.getByRole("button", { name: /^New commits came in/ }).filter({ visible: true }); if (await show.count()) await show.first().click();
+        await vis(page.getByText("Not sent", { exact: true })).waitFor({ timeout: 30_000 }); await goTo(page, "Limit login"); const show = page.getByRole("button", { name: "Show the new commits" }).filter({ visible: true }); if (await show.count()) await show.first().click();
         await ready(page); await vis(page.locator('[id^="follow-up-line-note:"]')).waitFor({ timeout: 20_000 }); await page.waitForTimeout(1500); await key(page, "r"); await page.waitForTimeout(800);
       } finally { PUSHED.delete(6131); }
       page.keepFocus = true;
@@ -188,8 +204,8 @@ async function shots({ shoot, call }) {
     });
   }
   for (const theme of ["dark", "light"]) {
-    const tap = async (page, name) => { await vis(page.getByRole("button", { name })).click(); await page.waitForTimeout(700); };
     await add(`phone-start-${theme}`, PHONE, theme, page => start(page, PHONE));
+    for (const did of ["changed", "same", "unsaid"]) await add(`phone-pushed-${did}-${theme}`, PHONE, theme, page => pushedOnScreen(page, PHONE, did));
     await add(`phone-undo-${theme}`, PHONE, theme, async page => { await start(page, PHONE); await tap(page, "Approve"); await ready(page); });
     await add(`phone-threads-${theme}`, PHONE, theme, async page => { await start(page, PHONE); await tap(page, /\d+ of \d+ done$/); await goTo(page, "One invoice"); await page.mouse.move(195, 500);
       // A file is drawn once it is near: scrolled down until its thread is there.
