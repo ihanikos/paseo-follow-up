@@ -40,9 +40,10 @@ import { tempDir } from "./support/store-temp-dir";
  * gzip set to 858,500, raw by the same factor; the same day, only for what the review of that train found (words typed while a save
  * runs, comments on deleted lines when the pull request's base changes) 2,673,113 / 858,687, gzip set to 858,800, raw by the same factor;
  * the same day, for a review session's stack line and stacks that stay in one place, on top of its author pictures 2,673,698 / 858,929,
- * gzip set to 859,000, raw by the same factor.
+ * gzip set to 859,000, raw by the same factor; the same day, for the links to a pull request's own page by name, on top of that
+ * 2,674,914 / 859,405, gzip set to 859,500, raw by the same factor.
  */
-export const CLIENT_BUDGET = { raw: 2_687_900, gzip: 859_000 };
+export const CLIENT_BUDGET = { raw: 2_689_500, gzip: 859_500 };
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const shipped: string = await buildClientEntry();
