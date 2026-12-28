@@ -45,7 +45,8 @@ import { moveData, dataDirs, writeLegacyHeartbeat, type DataMove } from "./serve
 import { isRecovery, withRuntimePrelude, invokeSelf, PLUGIN_ID } from "./shared/legacy";
 import { displayPreferences, followUpRowMigration, rankerEnabled, trustBypassEnabled } from "./shared/display";
 import { closeAsk, deferredNow, DEFAULT_QUESTION_MODE, QUESTION_DEDUPE_MIGRATION, anyAnsweredInChat, dropUnsentAnswers, collapseDuplicateQuestions, questionPreferences, isOpen as questionOpen, type Question, type QuestionMode } from "./shared/questions";
-import { HeldPlans, arrival, withPlans, withoutPlans } from "./server/held-plans";
+import { cardDecisions, CardActs } from "./server/card-runner";
+import { HeldPlans, arrival, withoutPlans } from "./server/held-plans";
 import { askQuestion, coverNote, mergedDecisionsNote, stillOpenNote, needsYouLinks, needsYouQuestions, recordAnswer, settleAsks, syncTaskQuestions, turnQuestionsRecord, undoDismiss, withdrawQuestion } from "./server/questions";
 import { dismissItem, dismissedNeeds, undoDismissItem } from "./server/dismiss";
 import { developerSetSpec } from "./server/spec";
@@ -128,7 +129,7 @@ import { Graphite } from "./server/graphite";
 import { BrowserBridge } from "./server/browser-bridge";
 import { PrActions } from "./server/pr-actions";
 import { StartWorkspace, developerTurns } from "./server/start-workspace";
-import { AgentActions, AGENT_TOOLS, controlAndSend, type AgentTool } from "./server/agent-actions";
+import { AgentActions, AGENT_TOOLS, controlAndSend, type AgentActionDeps, type AgentTool } from "./server/agent-actions";
 import { SendToPaseoSetup, installSource, serverIdFrom, CACHE_MS as SEND_CACHE_MS } from "./server/send-to-paseo";
 import { WorksWell, CACHE_MS as WORKS_CACHE_MS } from "./server/works-well";
 import { ListedPlugin } from "./server/listed-plugin";
@@ -942,8 +943,8 @@ export default function contribute(host: PluginServerContext) {
       async settledQuestions(workspaceId, ids, picking) {
         const w = holderOf(await store.snapshot(), workspaceId);
         // a-press-runs-its-plan: only the question's own answer runs a start, so a brief's copy of it never stands in.
-        const starts = picking ? w?.questions.find(q => ids.includes(q.id) && !q.answer && !q.closed && q.plans?.length) : null;
-        if (starts) throw new Error(`${starts.id} starts work, so nothing was sent. Answer it on its own card, or reload to see it.`);
+        const starts = picking ? w?.questions.find(q => ids.includes(q.id) && !q.answer && !q.closed && (q.plans?.length || q.acts?.length)) : null;
+        if (starts) throw new Error(`${starts.id} does something when pressed, so nothing was sent. Answer it on its own card, or reload to see it.`);
         return new Map((w?.questions ?? []).filter(q => ids.includes(q.id) && (q.answer || q.closed)).map(q => [q.id, q.answer ? "answered" as const : q.closed!.dismissed ? "removed" as const : "closed" as const]));
       },
       async replied(agentId, ids) {
@@ -2248,10 +2249,10 @@ export default function contribute(host: PluginServerContext) {
     const told = secret ? await secretRequests.decline(secret).catch(() => null) : plugin ? await alerts.tellRemoved(plugin.source, plugin.key, workspaceId!).catch(() => null) : null;
     return told ? { ...out, note: told } : out;
   });
-  handle(rpc.answerQuestionRpc, async ({ workspaceId, questionId, choice, words, action, images, asked, askedText, starts }, context) => {
+  handle(rpc.answerQuestionRpc, async ({ workspaceId, questionId, choice, words, action, images, asked, askedText, starts, whole }, context) => {
     await requireReady();
     // Images go only with a send (Copy and Put in chat send nothing).
-    return withImages(action === "send" || action === "resend" ? images : undefined, refs => engine.answer(workspaceId, questionId, choice, words, action, actorOf(context), refs, asked, askedText, { starts }), true);
+    return withImages(action === "send" || action === "resend" ? images : undefined, refs => engine.answer(workspaceId, questionId, choice, words, action, actorOf(context), refs, asked, askedText, { starts, whole }), true);
   });
   handle(rpc.declareDoneRpc, async ({ agentId, summary }, { paseo }) => {
     await requireReady();
@@ -2471,7 +2472,7 @@ export default function contribute(host: PluginServerContext) {
   let decisionsMade: Promise<import("./server/telegram-decisions").TelegramDecisions> | null = null;
   const telegramDecisions = (): Promise<import("./server/telegram-decisions").TelegramDecisions> => decisionsMade ??= import("./server/telegram-decisions").then(({ TelegramDecisions }) => new TelegramDecisions({
     directory: join(directory, "telegram"), log: telegramLog,
-    bot: () => telegram.botId(),
+    bot: () => telegram.botId(), shown: text => telegram.outgoing(text, "html"),
     send: async (route, text, key, agentId, buttons, pictures) => {
       const r = await (await telegramInbound()).reply(route.chatId, text, key, await lineAuthor(agentId), route.replyTo ?? null, buttons, pictures); // a decision goes only to a chat someone is paired in
       return r.sent ? r.messageId : null;
@@ -2653,7 +2654,7 @@ export default function contribute(host: PluginServerContext) {
   let slackDecisionsMade: Promise<import("./server/telegram-decisions").ChannelDecisions<string>> | null = null;
   const slackDecisions = (): Promise<import("./server/telegram-decisions").ChannelDecisions<string>> => slackDecisionsMade ??= Promise.all([import("./server/telegram-decisions"), import("./server/slack-text")]).then(([{ ChannelDecisions }, { slackText }]) => new ChannelDecisions<string>({
     directory: join(directory, "slack"), log: telegramLog, channel: "slack", text: slackText, cards: decisionCards, prs: decisionPrs,
-    bot: async () => slackKept ? slackKept.appKey() : null,
+    bot: async () => slackKept ? slackKept.appKey() : null, shown: async text => slackKept ? slackKept.outgoing(text) : null,
     // Posted in the request's thread: a reply there carries the thread's root.
     threadOf: (route, ts) => route.replyTo ?? ts,
     send: async (route, text, key, agentId, buttons, _pictures, plain) => {
@@ -3821,12 +3822,15 @@ export default function contribute(host: PluginServerContext) {
     asked: (questions, again) => { void overseer?.state().then(s => s.agentId ? again ? relayAgain?.(s.agentId, ASSISTANT_KEY, questions) : decisionsOpened(s.agentId, ASSISTANT_KEY, questions) : undefined).catch(() => undefined); },
     log: line => console.warn(`[follow-up] ${line}`),
   });
-  engine.pressed = id => heldPlans.run(id);
+  let cardActs: CardActs | null = null;
+  // An option starts work or does something else, so one of the two has nothing to do.
+  engine.pressed = async id => { await Promise.all([heldPlans.run(id), cardActs?.run(id)]); };
   overseer!.held = heldPlans;
   fleet.onEnd = (item, end) => heldPlans.landed(item, end);
   void ready.then(async () => {
     if (stopped || loadError) return;
     await heldPlans.open(() => dispatcher.start());
+    await cardActs?.open().catch(error => console.warn(`[follow-up] pressed cards can't go on: ${error instanceof Error ? error.message : String(error)}`));
     // Pasted images no queue item or waiting dispatch references (a crash between saving and queueing) are removed.
     const removed = await imageStore.sweep(async () => {
       // The chat lines' files first, the queue after: a batch that moves meanwhile is in one or the other.
@@ -4723,7 +4727,7 @@ export default function contribute(host: PluginServerContext) {
     fleet: { record: () => fleet.record(), queueDispatch: (host, input, text) => fleet.queueDispatch(host, input, text) },
     link: async workspaceId => workspaceLink(await serverIdFrom(paseoHome)(), workspaceId),
   });
-  const agentActions = new AgentActions({ startWorkspace,
+  const agentActionDeps: AgentActionDeps = { startWorkspace,
     theirWord: { applies: caller => theirWord.applies(caller), run: (caller, act, work) => theirWord.run(caller, act, work),
       workspace: async id => { const w = (await gateway.directory.read()).workspaces.find(w => w.id === id) as { title?: string | null; name?: string | null } | undefined; return { title: w?.title || w?.name || id, url: workspaceLink(await serverIdFrom(paseoHome)(), id) }; },
       mergeLabels: async repo => {
@@ -4743,7 +4747,26 @@ export default function contribute(host: PluginServerContext) {
       },
     },
     // The directory's agent list (metadata only): a claim never loads or refreshes the main agent.
-    agentInfo: async agentId => { const row = gateway.directory.cached(agentId) ?? (await gateway.directory.read()).agents.find(r => r.agent.id === agentId)?.agent; return row ? { status: row.status, activeTurn: row.activeTurn, pendingPermissions: row.pendingPermissions, archivedAt: row.archivedAt } : null; } });
+    agentInfo: async agentId => { const row = gateway.directory.cached(agentId) ?? (await gateway.directory.read()).agents.find(r => r.agent.id === agentId)?.agent; return row ? { status: row.status, activeTurn: row.activeTurn, pendingPermissions: row.pendingPermissions, archivedAt: row.archivedAt } : null; } };
+  const agentActions = new AgentActions(agentActionDeps);
+  // a-press-runs-any-plan: a pressed card runs the same dry run as the Assistant's tool, as the developer's own click. Only
+  // a message says who wrote it, so an answer it sends goes as the Assistant's.
+  const cardActions = new AgentActions({ ...agentActionDeps, theirWord: undefined, approvals: undefined, inbox: { list: () => inbox.list(), act: input => inbox.act(input), noteAction: async () => undefined },
+    rpc: { validate: (method, input) => agentActionDeps.rpc!.validate(method, input), call: (method, input, actor) => agentActionDeps.rpc!.call(method, input, method === "follow.answer-question" ? actor : DEVELOPER) } });
+  cardActs = new CardActs({
+    store, reachable: () => dispatcher.reachable(),
+    dry: async (tool, args, carries) => {
+      const assistant = (await overseer!.state()).agentId;
+      if (!assistant || !api) throw new Error("The Assistant isn't there now.");
+      const paseo = api as unknown as OverseerPaseo;
+      return tool === "send_to_agent" ? { reply: await overseer!.sendPlan(paseo, args as never), run: began => overseer!.sendPressed(paseo, args as never, began) } : cardActions.dry(assistant, tool, args, carries);
+    },
+    world: async () => ({ state: await store.snapshot(), rows: (await inbox.list()).rows, now: Date.now(), timeZone: deviceZone.value, workflows: await prWorkflow.read().then(config => ({ config, logins: reviewRules().logins }), () => null) }),
+    send: questionId => engine.sendAnswer(ASSISTANT_KEY, questionId),
+    asked: questions => { void overseer?.state().then(s => s.agentId ? decisionsOpened(s.agentId, ASSISTANT_KEY, questions) : undefined).catch(() => undefined); },
+    log: line => console.warn(`[follow-up] ${line}`),
+  });
+  overseer!.onSent = (agentId, text) => { void cardActs?.sent(agentId, text).catch(() => undefined); };
   // 0.15 polls priorities once a minute; the raised issues (Q8) ride the same answer instead of a read of their own.
   handle(rpc.prioritiesRpc, async () => { polledAt = Date.now(); return { items: await shownPriorities(), queue: await nobodyOnIt(), alerts: await homeAlerts(), compass: await compassLines() }; });
   // The chat's created cards: the engine's directory snapshot as it stands (never waits on or asks the daemon, wakes
@@ -5227,8 +5250,8 @@ export default function contribute(host: PluginServerContext) {
     else if (call.links?.some(l => l.card)) throw new Error("A card link needs a workspace Follow-up tracks. Link a file or a page instead: links:[{label, path}] or [{label, url}].");
     const ownLinks = call.links;
     // a-press-runs-its-plan: an option's plans, and the card's words for them, are the worker's.
-    if (!assistant && call.decisions?.some(d => d.options?.some(o => o.approves?.length))) throw new Error("approves is for the Assistant's own plans (start_workspace). Leave it out.");
-    if (assistant && call.decisions) call = { ...call, decisions: withPlans(call.decisions, call.context, id => overseer!.frozenPlan(id)) };
+    if (!assistant && call.decisions?.some(d => d.options?.some(o => o.approves?.length))) throw new Error("approves is for the Assistant's own plans. Leave it out.");
+    if (assistant && call.decisions) call = { ...call, decisions: await cardDecisions(call.decisions, call.context, { start: id => overseer!.frozenPlan(id), other: id => { const args = overseer!.sendForCard(id); return args ? { tool: "send_to_agent", args } : agentActions.toCard(agentId, id); }, acts: cardActs! }) };
     call = { ...call, ...needsYouLinks(call, tracked ?? null, agentId, { cards: !assistant, canShow, turnStartedAt: turn?.at ?? null }) };
     if (tracked) {
       const mode = await questionMode();
@@ -5697,7 +5720,7 @@ export default function contribute(host: PluginServerContext) {
     gateway.directory.onAgentsChanged = () => {};
     gateway.directory.onWorkspacesRead = () => {}; workspaceStates.stop();
     clearInterval(reviewTimer); archiveReview.stop();
-    stopped = true; void prReviewsMade?.then(r => r.held.stop(), () => undefined); signInMade?.stop(); wait.close(); updater.stop(); pluginMove.stop(); governor.stop(); if (timer) clearTimeout(timer); if (aboutTimer) clearTimeout(aboutTimer); if (linkedTimer) clearTimeout(linkedTimer); if (titleTimer) clearTimeout(titleTimer); if (reportTimer) clearTimeout(reportTimer); aiJobs.stop(); inboundKept?.stop(); relayKept?.stop(); answersKept?.stop(); bundleKept?.stop(); owedKept?.stop(); void telegram.stop(); void slackKept?.stop(); slackInboundKept?.stop(); slackRelayKept?.stop(); slackVoicePool?.close(); voicePoolKept?.close(); dispatcher.stop(); heldPlans.stop(); ranker = null; if (inboxTimer) clearTimeout(inboxTimer); inbox.stop(); fullConversations.stop(); queue.stop(); rpcTiming.stop(); if (hookTimer) clearInterval(hookTimer); clearInterval(ghCommandsTimer); if (dueTimer) clearInterval(dueTimer); if (prsWarmTimer) clearTimeout(prsWarmTimer); memoryWatch?.stop(); displayOff?.(); usageWatch?.close(); removers.forEach(remove => remove());
+    stopped = true; cardActs?.stop(); void prReviewsMade?.then(r => r.held.stop(), () => undefined); signInMade?.stop(); wait.close(); updater.stop(); pluginMove.stop(); governor.stop(); if (timer) clearTimeout(timer); if (aboutTimer) clearTimeout(aboutTimer); if (linkedTimer) clearTimeout(linkedTimer); if (titleTimer) clearTimeout(titleTimer); if (reportTimer) clearTimeout(reportTimer); aiJobs.stop(); inboundKept?.stop(); relayKept?.stop(); answersKept?.stop(); bundleKept?.stop(); owedKept?.stop(); void telegram.stop(); void slackKept?.stop(); slackInboundKept?.stop(); slackRelayKept?.stop(); slackVoicePool?.close(); voicePoolKept?.close(); dispatcher.stop(); heldPlans.stop(); ranker = null; if (inboxTimer) clearTimeout(inboxTimer); inbox.stop(); fullConversations.stop(); queue.stop(); rpcTiming.stop(); if (hookTimer) clearInterval(hookTimer); clearInterval(ghCommandsTimer); if (dueTimer) clearInterval(dueTimer); if (prsWarmTimer) clearTimeout(prsWarmTimer); memoryWatch?.stop(); displayOff?.(); usageWatch?.close(); removers.forEach(remove => remove());
     // One deadline for every wait (worker-stop-never-waits-on-a-stuck-pass, server/teardown.ts): start-up and the work
     // in flight may be stuck on a daemon or CLI that never answers. Work that ends inside the deadline is saved; what
     // outlives it can't write, because the store closes before the lock is released. Nothing is awaited before

@@ -355,7 +355,7 @@ export const answerQuestionRpc = defineRpc({ name: "follow.answer-question", inp
   /** The text to send that surface showed ("": none): replaced since, the answer is refused the same way (an-ask-carries-its-text). */
   askedText: z.string().max(TEXT_MAX).optional(),
   /** What the picked option said it starts (its `starts`): the developer's press on one that starts anything else, or without this, is refused (a-press-runs-its-plan). */
-  starts: z.string().max(2000).optional() })), output: lazySchema(() => z.object({ workspace: workspaceSchema, question: questionSchema })) });
+  starts: z.string().max(2000).optional(), /** It showed the whole message that option sends (a-press-runs-any-plan). */ whole: z.boolean().optional() })), output: lazySchema(() => z.object({ workspace: workspaceSchema, question: questionSchema })) });
 // Cards an agent shows the developer (shared/cards.ts, docs/cards.md). show is the agent's; the rest the view's, with agent parity.
 const cardOut = lazySchema(() => cardSchema.extend({ freshness: z.object({ kind: z.enum(["live", "updated", "stale", "old"]), label: z.string() }), summary: z.string(), contents: z.string(), question: z.string().nullable() }));
 export const showRpc = defineRpc({ name: "follow.show", input: lazySchema(() => z.object({ agentId: idSchema }).passthrough()), output: lazySchema(() => z.object({ workspaceId: idSchema.nullable(), id: z.string(), shown: z.boolean(), removed: z.boolean().optional(), blocks: z.number(), bytes: z.number(), notes: z.array(z.string()),

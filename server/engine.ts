@@ -716,7 +716,7 @@ export class Engine {
   /** What the app and an agent get back: never the starts a card holds (a-press-runs-its-plan). */
   private async answered(workspaceId: string, questionId: string): Promise<{ workspace: Workspace; question: Question }> {
     const w = findWorkspace(await this.store.snapshot(), workspaceId);
-    const workspace = w.questions.some(q => q.plans) ? { ...w, questions: w.questions.map(withoutPlans) } : w;
+    const workspace = w.questions.some(q => q.plans || q.acts) ? { ...w, questions: w.questions.map(withoutPlans) } : w;
     return { workspace, question: workspace.questions.find(q => q.id === questionId)! };
   }
   /**

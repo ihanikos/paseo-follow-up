@@ -64,7 +64,8 @@ export function questionState(q: Pick<Question, "mode" | "big" | "recommend">): 
 const text = lazySchema(() => z.string().trim().min(1));
 const httpUrl = lazySchema(() => z.string().url().refine(v => /^https?:\/\//i.test(v), "Use an HTTP or HTTPS link"));
 export const questionOptionSchema = lazySchema(() => z.object({ letter: z.string().regex(/^[A-Z]$/), label: text.max(200), consequence: z.string().trim().max(600).optional(),
-  /** Picking it starts work (a-press-runs-its-plan): which starts, said by the worker when the question leaves it, never stored. A press gives it back. */ starts: z.string().optional() }));
+  /** Picking it starts work (a-press-runs-its-plan): which starts, said by the worker when the question leaves it, never stored. A press gives it back. */ starts: z.string().optional(),
+  /** Picking it sends this message (a-press-runs-any-plan): whom to and the whole text, said by the worker when the question leaves it. Drawn whole where it is pressed. */ sends: z.object({ to: z.string(), text: z.string() }).optional() }));
 // card: a card the asking agent showed in the workspace view (shared/cards.ts); the question card points at it.
 export const questionLinkSchema = lazySchema(() => z.object({ url: httpUrl.optional(), path: z.string().trim().min(1).max(1000).optional(), card: z.string().trim().min(1).max(40).optional(), label: z.string().trim().max(200).optional() })
   .refine(link => [link.url, link.path, link.card].filter(Boolean).length === 1, "Give a link, a file path or a card id"));
@@ -161,6 +162,8 @@ export const questionSchema = lazySchema(() => z.object({
   awaits: z.object({ verb: z.string(), targets: z.array(z.string()), reason: z.string().optional(), of: z.number().optional() }).optional(),
   /** a-press-runs-its-plan: the starts its options run, the worker's own (server/held-plans.ts); no surface reads them. */
   plans: z.array(z.unknown()).optional(),
+  /** a-press-runs-any-plan: what else its options do, the worker's own (server/card-acts.ts); no surface reads them. */
+  acts: z.array(z.unknown()).optional(),
   /** What the Assistant started on the developer's answer to it (a-press-is-remembered): the issue, or "" for work without one, and the start's id. `open`: that start can still fail, and the answer then counts again. */
   used: z.array(z.object({ key: z.string(), by: z.string(), open: z.literal(true).optional() })).optional(),
   /**
@@ -216,8 +219,9 @@ export function closeAsk(q: Pick<Question, "answer" | "closed">, how: { reason: 
  * one-close-path: how every closed ask opens again (Undo, an unarchived workspace), the same ask with the same id. The
  * starts on it get new ids (a-press-runs-its-plan), so an id used meanwhile is never on an open card.
  */
-export function reopenAsk(q: Pick<Question, "closed" | "plans">): void {
+export function reopenAsk(q: Pick<Question, "closed" | "plans" | "acts">): void {
   q.closed = null;
+  if (q.acts) q.acts = q.acts.map(a => ({ ...a as object, id: crypto.randomUUID() }));
   if (q.plans) q.plans = q.plans.map(p => ({ ...p as object, id: crypto.randomUUID() }));
 }
 /** a-press-runs-its-plan: how a card that came back begins, with why its start in chat failed on that line. */

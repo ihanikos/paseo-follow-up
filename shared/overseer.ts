@@ -31,6 +31,7 @@ export const OVERSEER_TITLE = "Assistant";
 /** The title versions before 2.8.0 gave its Paseo agent and workspace: matched to rename them, never shown. */
 export const LEGACY_OVERSEER_TITLE = "Overseer";
 /** Prefix on every task the Overseer forwards, so the receiving agent knows whose words they are. */
+export const PRESSED_PREFIX = "From the Assistant, sent on the developer's press:";
 export const FORWARD_PREFIX = "From the developer via the Assistant:";
 /**
  * Every prefix a forwarded message has carried. An earlier one named the developer; old transcripts keep that spelling,
@@ -325,6 +326,8 @@ export function routeDecision(candidates: Candidate[]): { confident: boolean; to
 export function forwardedSender(input: { replyToAsk: boolean; targetFlagged: boolean }): "developer" | "follow-up" {
   return input.replyToAsk && input.targetFlagged ? "developer" : "follow-up";
 }
+/** a-press-runs-any-plan: the Assistant wrote it and the developer pressed it on a card, so it is never told as their words. */
+export const pressedText = (text: string) => `${PRESSED_PREFIX} ${text.trim()}`;
 export const forwardText = (text: string) => `${FORWARD_PREFIX} ${text.trim()}`;
 
 /** A workspace name from a task: the Linear key first when there is one, then the first words, at most 60 chars. */
