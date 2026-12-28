@@ -38,7 +38,7 @@
   menu Sort writes only its own key, and each is the same on every device. The first client to read a document with
   `home_sort` and no `sidebar_sort` copies one into the other, once (`homeSortSync`), and a write while the other is
   still unset stores what that surface shows (`sortPatch`), so nothing changes until the developer changes one.
-  `set_display` with `{ values: { home_sort: "recent" } }` sets both, as before; `sidebar_sort` sets the sidebar's.
+  `set_display` with `{ values: { home_sort: "recent" } }` sets both until the sidebar's order is set apart; `sidebar_sort` sets the sidebar's.
 - **Each list's Active filter** (invariant 294) is per surface like the sort: Home's is the Display field `home_active`,
   the sidebar view's `sidebar_active` (`any`, `1`, `7` or `30` days; absent reads `any`). Each surface's Display menu
   Active, and Settings → Display's two rows, write only that surface's key; neither is ever seeded from the

@@ -101,6 +101,39 @@ return a dry run and run only with `confirm: true` and the plan id. Both stay sm
 `shared/plan-change.ts`): the dry run shows only the rows its change touches as they are now, and the confirm each
 changed value before → after, never the whole config. `PARITY` maps every client RPC to its tools.
 
+### A change keeps what it does not name
+
+An agent's tool changes the fields its call names, and every other saved field stays (invariant 1506,
+`server/saved-parts.ts`). Null for a whole record resets all of it, and a field that takes null goes back by itself.
+A list is one value, and so is a choice such as whose statistics to show. The app sends whole records, and its undo
+leaves out what wasn't there, so its saves still replace: the worker's RPC bridge marks a call that came through a tool
+(`namesParts`, `server/rpc-bridge.ts`), and the store merges in its own queue, over what is saved at that moment.
+
+- **Roles** (`set_agent_setting`) and **the agent of a New action** (`set_dispatch_actions`): a model, an effort and a mode
+  belong to one provider, so another provider starts without them. When the mode saved now holds the agent back, the
+  call is refused until it names the new one. An effort belongs to one model, so another model starts without it too,
+  unless the call names one. A role nobody picked a provider for runs on one this computer has. A model, an effort or a
+  mode without a provider wouldn't be used there, so the call has to name the provider, and the mode too when the saved
+  one holds the agent back. For a role, null resets the model (to the provider's default), the effort or the mode; its
+  other fields take a value.
+- **A repository's merge queue and deploy check** (`set_pr_workflow`): merged while the kind of queue is the same.
+  A card says, and its press saves, the change with those saved parts in it. A new label that is another of the saved
+  ones is refused at the dry run.
+- **One optional part can't be cleared alone**: the model, effort or mode of a New action's agent, a label queue's
+  `check`, `needsYou` and `fast`, and the deploy check's `buildShaEnv`. It takes two calls: null for the whole agent,
+  merge queue or deploy check, then the ones to keep.
+- **Display** (`set_display`): `home_view`, `issue_triage`, `view_choices` and `notices_seen` merge, again right before the
+  save. `home_sort` moves the sidebar's order along only until that is set apart.
+- **What a task waits for** (`set_task_trigger`): a call that names the trigger or the pull requests while the task has the
+  other too is refused with what it has now.
+- **The dry run** lists every value that will change, old and new, under `changes` where one call can move fields it
+  doesn't name (a reset, another provider, another model). For a role that is both how it runs on this computer and what
+  is saved for it. A plan link says its
+  `mode` too.
+
+`tests/a-change-keeps-what-it-does-not-name.test.ts` changes each field of each settings tool through the real worker. A
+new tool or field without a case there fails.
+
 **Who acted** (`shared/actor.ts`): an agent tool runs the same handler as the developer's click, but it is never the
 developer's action. `AgentActions.runRpc` hands every RPC the acting agent (id and title) through the worker's RPC
 bridge (`context.actor`); a call without one came from the app. Handlers read `actorOf(context)` and record it: the

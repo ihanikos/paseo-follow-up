@@ -19,7 +19,7 @@ const rowKey = (row: unknown): string | null => {
   for (const k of ROW_KEYS) if (typeof row[k] === "string" || typeof row[k] === "number") return String(row[k]);
   return null;
 };
-const clip = (v: unknown): unknown => { const text = JSON.stringify(v ?? null); return text.length > VALUE_MAX ? `${text.slice(0, VALUE_MAX - 1)}…` : v; };
+export const clip = (v: unknown): unknown => { const text = JSON.stringify(v ?? null); return text.length > VALUE_MAX ? `${text.slice(0, VALUE_MAX - 1)}…` : v; };
 
 /** Every string an input names (a repository, an id, a key), lower-cased, a few levels deep. */
 function named(input: unknown, out = new Set<string>(), depth = 0): Set<string> {
