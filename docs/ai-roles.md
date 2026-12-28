@@ -329,7 +329,8 @@ it answers itself, bigger work goes to a new workspace.
   - **The Assistant's brief** may name other issues. The card's line lists only the approved ones, and `briefLines`
     tells the new agent that the work is those only.
   - **It didn't start** (something changed, it failed, or a restart cut it off): the developer gets a new card with the
-    reason and a new plan, or Plan it again when none can be made. The old plan is used up. While Paseo is away the
+    reason and a new plan, or Plan it again when none can be made. The Assistant's chat draws that card at the end of the
+    turn that tells the Assistant about it ([assistant-cards.md](assistant-cards.md)). The old plan is used up. While Paseo is away the
     press stays due and is tried again; at the worker's start, `HeldPlans.open` picks up what was due.
   - **A press with a note or a picture** runs nothing by itself, whatever the note says. It approves exactly that plan:
     the Assistant reads the note, then confirms the plan by its id, and the note goes along. It runs and ends as a

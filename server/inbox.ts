@@ -288,8 +288,9 @@ export type BriefHost = {
   /**
    * invariant 905: the questions this agent asked since `since` (its turn's start) that are still open, as the needs_you
    * record `questions: [...]` would make. Read only when the turn made no needs_you call. Null when there are none.
+   * `heard`: the messages that arrived in the turn, which can tell of a card the worker made (a-new-card-is-in-the-chat).
    */
-  turnQuestions?(agentId: string, since: number, until: number, turnId: string | null): Promise<NeedsYouRecord | null>;
+  turnQuestions?(agentId: string, since: number, until: number, turnId: string | null, heard?: readonly string[]): Promise<NeedsYouRecord | null>;
   /** The agent's newest open PR in a tracked workspace, with facts. */
   pr(agentId: string, event?: string | null): Promise<PrState | null>;
   /** Every open PR in the agent's tracked workspace, each with its own facts: a brief that links one shows that PR. */
@@ -385,6 +386,8 @@ const DAY = 24 * 3_600_000;
 const LIST_FRESH_MS = 3_000;
 /** The longest one directory call (list agents, clear the unread dot) may stay in flight. */
 const DIRECTORY_MS = 20_000;
+/** What a turn asks, from its needs_you record. */
+const asIts = (r: NeedsYouRecord | null): Pick<TurnSources, "agent" | "askedAt" | "questionIds"> => ({ agent: r?.call ?? null, ...(r ? { askedAt: new Date(r.at).toISOString(), questionIds: r.questionIds ?? [] } : {}) });
 const stub = (a: InboxAgent): AgentInfo => ({ id: a.id, workspaceId: a.workspaceId, parentAgentId: a.parentAgentId ?? null, title: null, status: "", archivedAt: null, updatedAt: null, lastUserMessageAt: null, requiresAttention: false, attentionReason: null });
 const one = (text: string, max = 140) => { const line = text.replace(/\s+/g, " ").trim(); return line.length > max ? `${line.slice(0, max - 1)}…` : line; };
 const lastLine = (text: string) => one(text.split(/\n+/).map(l => l.trim()).filter(Boolean).at(-1) ?? "");
@@ -528,7 +531,17 @@ export class Inbox {
     const [record, pr, prs] = await Promise.all([b.call(agentId).catch(() => null), b.pr(agentId).catch(() => null), b.prs?.(agentId).catch(() => []) ?? []]);
     const stated = record && (turnId && record.turnId === turnId || since !== null && record.at >= since && record.at <= until) ? record : null;
     const current = stated ?? (since !== null ? await b.turnQuestions?.(agentId, since, until, turnId).catch(() => null) ?? null : null);
-    return { agent: current?.call ?? null, ...(current ? { askedAt: new Date(current.at).toISOString(), questionIds: current.questionIds ?? [] } : {}), pr, prs };
+    return { ...asIts(current), pr, prs };
+  }
+  /**
+   * a-new-card-is-in-the-chat: a turn that heard of a card the worker made has it as its ask, also when it said that
+   * nothing is needed. One that asks something itself keeps that, and its card shows every open item anyway.
+   */
+  private async withNewCards(agentId: string, stated: TurnSources, items: readonly unknown[], since: number | null, until: number, turnId: string | null): Promise<TurnSources> {
+    const done = stated.agent?.kind === "done", heard = items.flatMap(i => { const m = i as { type?: string; text?: unknown }; return m?.type === "user_message" && typeof m.text === "string" ? [m.text] : []; });
+    if (!heard.length || stated.agent && !done) return stated;
+    const asks = await this.o.briefs?.turnQuestions?.(agentId, done || since === null ? Infinity : since, until, turnId, heard).catch(() => null);
+    return asks ? { ...stated, ...asIts(asks) } : stated;
   }
 
   /** A decider that creates a brief, flagged when the event's reason is newly on the entry. */
@@ -685,7 +698,7 @@ export class Inbox {
     const asked = !!this.turns.get(agent.id)?.asked;
     const since = turnAt ?? await this.previousBriefAt(root.rootId);
     this.turns.delete(agent.id);
-    const stated = await this.sources(agent.id, since, turnId, endedAt);
+    let stated = await this.sources(agent.id, since, turnId, endedAt);
     if (outcome.kind === "completed") {
       const items = await (this.o.directory.turnItems?.(agent.id, turnId) ?? this.o.directory.tail(agent.id, 20)).catch(() => []);
       await this.countJoined(agent.id, endedAt);
@@ -694,6 +707,7 @@ export class Inbox {
       if (compactionOnly(items)) return;
       // One that failed to, while a full conversation is compacted: whoever runs it says what came of it, on the card.
       if (compactionFailed(items) && (await this.store.snapshot()).entries[root.rootId]?.compacting) return;
+      stated = await this.withNewCards(agent.id, stated, items, since, endedAt, turnId);
       // Never Follow-up's own bookkeeping continuation's reply (finishedReply).
       const saved = /^[\w-]+$/.test(agent.id) ? await readFile(join(this.hookState, `bookkeeping-${agent.id}.json`), "utf8").then(t => JSON.parse(t), () => null) : null;
       const reply = { text: finishedReply(items, saved, turnAt) };

@@ -152,6 +152,8 @@ export const questionSchema = lazySchema(() => z.object({
    * me when they've picked"), not to decide: one Done option (TASK_DONE), never "write the decision" (one-ask-one-item).
    */
   need: z.enum(["decision", "action"]).optional(),
+  /** a-new-card-is-in-the-chat: the worker made this card after what was picked on that one came to nothing. */
+  follows: z.string().optional(),
   /** A Done card's command, from its task (`ask-to-run-shows-the-command`): drawn with Copy and Open in terminal. */
   command: z.string().max(2000).optional(),
   /** What the developer sends or pastes, whole (an-ask-carries-its-text): drawn with Copy. */
