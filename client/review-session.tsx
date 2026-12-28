@@ -17,6 +17,7 @@ import { OutOfSight } from "./pr-detail";
 import { KeysSheet } from "./catch-up";
 import { landOn, reviewKey, useReview } from "./pr-review";
 import { WaitCount } from "./pr-files-all";
+import { openBox, unadded } from "./line-notes";
 import { askLine } from "./thread-keys";
 import { RichText } from "./rich-text";
 import { STABLE_GUTTER } from "./scroll-gutter";
@@ -313,11 +314,12 @@ export function ReviewSessionScreen({ theme, compact, now, rows, stacks, all, pr
     if (!row || !at || pushed || older || shut) return;
     if (!review) { setPressed(n => n + 1); return; }
     if (why(verdict)) { setBox(verdict); return; }
+    if (unadded(at, review.comments, tr)) { if (box) closeBox(); return; }
     if (stands(verdict)) { pushToast("info", tr("prs.session.already")); return; }
     const key = at, summary = words.trim(), head = row.pr.headSha, id = newOneShot(); given.add(id); turn(key); const mine = still(key);
     tell(key, summary); keep(key, { ...allMine()[key], way: { id, verdict, words: summary, at: gestureNow() } }); hold(key, { id, verdict, until: gestureNow() + UNDO_MS });
     move(x => decide(x, verdict, summary, id), true);
-    send(key, { key, head, op: "hold", hold: id, event: verdict, summary }).then(out => { if (mine()) { learn(key, out.review); save(key); } },
+    send(key, { key, head, op: "hold", hold: id, event: verdict, summary, listed: review.comments.map(x => x.id) }).then(out => { if (mine()) { learn(key, out.review); save(key); } },
       // The worker said no, or its answer was lost on the way: then it may hold the review all the same.
       () => { if (mine()) void follow(key); });
   };
@@ -413,9 +415,10 @@ export function ReviewSessionScreen({ theme, compact, now, rows, stacks, all, pr
       const typing = !!el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || !!el.isContentEditable);
       // A comment or a reply being written on the PR is a box too: a letter pressed beside it is for it (`a-typed-letter-is-never-a-verdict`).
       const field = (root.current as unknown as Dom | null)?.querySelector(box ? "textarea" : '[data-testid="follow-up-review-now"] textarea');
-      const k = sessionPress(e, { typing, box: !!box || !typing && !!field });
+      const pen = !typing && !box && at ? openBox(at, review?.comments ?? []) : null;
+      const k = sessionPress(e, { typing, box: !!box || !typing && !!(field || pen) });
       if (k === "close-box" && box) { closeBox(); e.preventDefault(); e.stopPropagation(); return; }
-      if (k === "box" || k === "close-box") { e.preventDefault(); e.stopPropagation(); field?.focus({}); return; }
+      if (k === "box" || k === "close-box") { e.preventDefault(); e.stopPropagation(); if (field) field.focus({}); else if (pen) askLine(at!, pen.at, true); return; }
       if (typing) return;
       // The keys window is read, not acted from: only its own key and Esc, which close it.
       if (keys && k !== "keys" && k !== "leave") { if (e.key.length === 1 && e.key !== " ") e.stopPropagation(); return; }
@@ -475,7 +478,7 @@ export function ReviewSessionScreen({ theme, compact, now, rows, stacks, all, pr
     <IconButton theme={theme} compact={compact} icon="ArrowLeft" label={tr("prs.session.prev")} disabled={place <= 1 && !!at} onPress={() => move(back)} />
     {at && <Button theme={theme} compact={compact} kind="ghost" title={tr(mark && mark.kind !== "failed" ? "prs.session.next" : "prs.session.skip")} icon="ArrowRight" keyHint={compact ? undefined : "J"} onPress={() => move(forward)} />}
   </View>;
-  const words_ = box && row && !older && <Words theme={theme} compact={compact} verdict={box} value={words} onChange={setWords} comments={review && comments !== null ? review.comments : null} onGithub={review?.onGithub ? tr("prs.session.onGithub", { count: review.onGithub }) : null} old={old} onJump={cm => { const to = placeOfNote(cm); closeBox(); if (to) askLine(row.key, to); else landOn({ key: row.key, id: cm.id }); }} unsaved={unsaved.includes(row.key)} missed={missed === row.key} why={pushed ? tr("prs.session.newCommits") : review ? why(box) : missed === row.key ? null : tr("prs.session.notRead")} onSend={() => submit(box)} onClose={closeBox} />;
+  const words_ = box && row && !older && <Words theme={theme} compact={compact} verdict={box} value={words} onChange={setWords} comments={review ? review.comments : null} unread={comments === null} onGithub={review?.onGithub ? tr("prs.session.onGithub", { count: review.onGithub }) : null} old={old} onJump={cm => { const to = placeOfNote(cm); closeBox(); if (to) askLine(row.key, to); else landOn({ key: row.key, id: cm.id }); }} unsaved={unsaved.includes(row.key)} missed={missed === row.key} why={pushed ? tr("prs.session.newCommits") : review ? why(box) : missed === row.key ? null : tr("prs.session.notRead")} onSend={() => submit(box)} onClose={closeBox} />;
   const meta = row && mark?.kind !== "failed" && mark?.kind !== "unknown" && <Meta c={c} row={row} now={now} />;
   const checks = row && <Checks c={c} compact={compact} p={newer && !pushed ? newer.pr : row.pr} openLink={openLink} />;
   const status = row && <Status c={c} mark={mark} pushed={pushed} onShow={() => newer && look(newer)} onOpen={older ? () => { save(); onOpen(row.key); } : null} />;
@@ -622,7 +625,7 @@ function UndoPill({ theme, compact, hold, refText: ref_, onUndo }: { theme: Them
 }
 
 /** The words that go with the verdict, under its buttons and beside the code: the diff still scrolls while it is open. */
-function Words({ theme, compact, verdict, value, onChange, comments, onGithub, old, onJump, unsaved, missed, why, onSend, onClose }: { theme: Theme; compact: boolean; verdict: Verdict; value: string; onChange: (v: string) => void; /** What goes along; null: not known yet. */ comments: ReviewView["comments"] | null; onGithub: string | null; /** Why nothing can be sent yet. */ old: string | null; onJump: (cm: ReviewView["comments"][number]) => void; unsaved: boolean; /** Reading what waits there failed. */ missed: boolean; why: string | null; onSend: () => void; onClose: () => void }) {
+function Words({ theme, compact, verdict, value, onChange, comments, unread, onGithub, old, onJump, unsaved, missed, why, onSend, onClose }: { theme: Theme; compact: boolean; verdict: Verdict; value: string; onChange: (v: string) => void; /** What goes along; null: not known yet. */ comments: ReviewView["comments"] | null; /** What waits on GitHub isn't known yet. */ unread: boolean; onGithub: string | null; /** Why nothing can be sent yet. */ old: string | null; onJump: (cm: ReviewView["comments"][number]) => void; unsaved: boolean; /** Reading what waits there failed. */ missed: boolean; why: string | null; onSend: () => void; onClose: () => void }) {
   const c = theme.colors; const tr = useText(); const ask = tr(SAY[verdict][1]);
   return <SubmitScope enabled={!why} onSubmit={onSend} compact={compact} style={{ gap: 10, padding: compact ? 16 : 12, backgroundColor: c.surface0, borderColor: c.border,
     ...(compact ? { borderTopWidth: 1 } : { position: "absolute", top: BAR_H - 6, right: 20, width: 440, borderRadius: 10, zIndex: 20, ...floating(c) } as const) }}>
@@ -637,7 +640,7 @@ function Words({ theme, compact, verdict, value, onChange, comments, onGithub, o
         </Pressable>; })}</ScrollView>
     </View>}
     <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-      <Text style={{ flex: 1, color: c.foregroundMuted, fontSize: 12 }}>{old ? <Text style={{ color: c.statusWarning }}>{old}</Text> : missed ? tr("prs.session.readFailed") : comments === null ? tr("prs.session.notRead") : onGithub ?? ""}{unsaved && <Text style={{ color: c.statusWarning }}>{`${comments && !onGithub ? "" : " "}${tr("prs.session.unsaved")}`}</Text>}</Text>
+      <Text style={{ flex: 1, color: c.foregroundMuted, fontSize: 12 }}>{old ? <Text style={{ color: c.statusWarning }}>{old}</Text> : missed ? tr("prs.session.readFailed") : unread ? tr("prs.session.notRead") : onGithub ?? ""}{unsaved && <Text style={{ color: c.statusWarning }}>{`${!unread && !onGithub ? "" : " "}${tr("prs.session.unsaved")}`}</Text>}</Text>
       <Button theme={theme} compact={compact} kind="ghost" title={tr("prs.session.close")} onPress={onClose} />
       <Button theme={theme} compact={compact} kind="primary" title={tr(SAY[verdict][0])} shortcut disabled={!!why} onPress={onSend} />
     </View>

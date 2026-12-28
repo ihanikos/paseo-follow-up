@@ -51,7 +51,9 @@ const lineNumber = lazySchema(() => z.number().int().min(1).max(10_000_000));
  * code before it. `code` is what they said, for when they are gone; `head` the commit whose diff they are in.
  */
 const linePlace = () => ({ path: z.string().min(1).max(1000), side: z.enum(["old", "new"]), line: lineNumber, /** The first line, of several. */ from: lineNumber.optional() });
-export const codeLineSchema = lazySchema(() => z.object({ ...linePlace(), code: z.array(z.string().max(2000)).max(CODE_KEPT).default([]), head: z.string().min(1).max(200) }));
+/** Its code, and a few lines above and below it: which of several like it is meant, once the diff is another. */
+const lineCode = () => ({ code: z.array(z.string().max(2000)).max(CODE_KEPT).default([]), around: z.tuple([z.array(z.string().max(2000)).max(5), z.array(z.string().max(2000)).max(5)]).optional() });
+export const codeLineSchema = lazySchema(() => z.object({ ...linePlace(), ...lineCode(), head: z.string().min(1).max(200) }));
 export type CodeLine = z.infer<typeof codeLineSchema>;
 /** One pending comment: on quoted text (`quote`), on an image (`image`), on lines of code (`line`) or an answer in a thread (`reply`, its id): one of them. */
 export const reviewCommentSchema = lazySchema(() => z.object({
@@ -137,7 +139,7 @@ export const reviewActSchema = lazySchema(() => z.object({
   /** add: the description image (1-based) the comment is on, instead of a quote; add, edit: its box (none: the whole image). */
   image: z.number().int().min(1).max(REVIEW_IMAGES_MAX).optional(), box: boxSchema.optional(),
   /** add: the lines of code the comment is on (`head`: the commit read); edit: where they are now. */
-  line: z.object({ ...linePlace(), code: z.array(z.string().max(2000)).max(CODE_KEPT).default([]) }).optional(),
+  line: z.object({ ...linePlace(), ...lineCode() }).optional(),
   /** add: the thread it answers. */ reply: z.string().min(1).max(200).optional(),
   /** hold: the comments that were shown with it. One that isn't among them stops it. */ listed: z.array(z.string().max(64)).max(REVIEW_COMMENTS_MAX).optional(),
   /** add, edit: the comment's words; an edit of only its `line` leaves them. */ body: z.string().max(REPLY_MAX).optional(),

@@ -101,3 +101,17 @@ test("open-work-survives-a-view-rebuild: no open sheet or draft is held in useSt
   }
   assert.deepEqual(found, [], `kept outside the component with useKept (client/kept.ts): ${found.join(", ")}`);
 });
+
+test("words for a review last over a reload, until they are added or sent; nothing else does, and a page without storage goes on", async t => {
+  const g = globalThis as { localStorage?: unknown }, was = Object.getOwnPropertyDescriptor(g, "localStorage"), m = new Map<string, string>();
+  const put = (value: unknown) => Object.defineProperty(g, "localStorage", { value, configurable: true, writable: true });
+  t.after(() => { if (was) Object.defineProperty(g, "localStorage", was); else delete g.localStorage; });
+  put({ get length() { return m.size; }, key: (i: number) => [...m.keys()][i] ?? null, getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => { m.set(k, v); }, removeItem: (k: string) => { m.delete(k); } });
+  /** The module as a page that was just loaded has it. */
+  const page = (n: number) => import(`../client/kept?reload=${n}`) as Promise<typeof import("../client/kept")>;
+  const a = await page(1), box = "pr-review:acme/app#4417:line:a.ts|new|3", reply = "prs:acme/app#4417:T1:line-reply";
+  a.writeKept(box, { words: "half a thought", code: null }, null as never); a.writeKept(reply, "Yes, but", ""); a.writeKept("prs:acme/app#4417:files-filter", "src", "");
+  const b = await page(2); assert.deepEqual(b.keptKeys("prs:acme/app#4417:"), [reply]); assert.deepEqual(b.readKept(box, null), { words: "half a thought", code: null }); assert.equal(b.readKept(reply, ""), "Yes, but"); assert.equal(b.readKept("prs:acme/app#4417:files-filter", ""), "");
+  b.writeKept(reply, "", ""); assert.equal((await page(3)).readKept(reply, ""), ""); m.set("follow-up:written:pr-review:x", "{"); assert.equal(b.readKept("pr-review:x", 7), 7);
+  put({ get length() { throw new Error("shut off"); }, getItem() { throw new Error("shut off"); }, setItem() { throw new Error("full"); } }); const c = await page(4); c.writeKept(box, "kept here", ""); assert.equal(c.readKept(box, ""), "kept here"); assert.deepEqual(c.keptKeys("pr-review:"), [box]);
+});

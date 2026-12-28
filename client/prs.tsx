@@ -67,10 +67,12 @@ import { browserTarget, fallbackShown, FALLBACK_MS, keyCopyLinks, PR_FROM_LINK, 
 import { canGoBack, goBack, issues } from "./pr-link";
 import type { Description } from "./pr-detail";
 import { useFilesView } from "./pr-detail";
-import { ReviewButton, RevealContext, useQuoting } from "./pr-review";
+import { ReviewButton, RevealContext, reviewKey, useQuoting } from "./pr-review";
+import { openBox } from "./line-notes";
+import { askLine } from "./thread-keys";
 import { AfterDelay, Skeleton, Spinner, skeletonColor } from "./motion";
 import { DescriptionSkeleton, ListSkeleton, PaneHeadSkeleton, PhoneListSkeleton } from "./prs-skeleton";
-import { startEvent, type ReviewEvent } from "../shared/pr-review";
+import { startEvent, type ReviewEvent, type ReviewView } from "../shared/pr-review";
 /** Kept here too for tests that import it from the page (tests/pr-copy-line.test.ts). */
 export { CodeText } from "./pr-detail";
 import {
@@ -581,6 +583,8 @@ function PrsPageBody({ theme, compact, params, deps, stats, fleet, sidebar, onSe
         case "merge": case "approve": {
           const b = k === "merge" ? keyMerge : keyApprove;
           if (!b || e.repeat) return false;
+          // Words are being written on the open PR: the letter was for them (`a-typed-letter-is-never-a-verdict`).
+          const pen = open && openBox(open, cache.getQueryData<ReviewView>(reviewKey(open))?.comments ?? []); if (pen) { askLine(open, pen.at, true); return true; }
           act(b.action, b.keys);
           if (selected.length) clearSelection();
           return true;

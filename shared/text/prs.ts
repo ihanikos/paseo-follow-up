@@ -422,6 +422,7 @@ export default texts(() => ({
       failed: ["Not saved: {{error}}", "Toast when a comment couldn't be kept."],
       waiting_one: ["{{count}} comment not sent", "Screen-reader label of a clock with a number: comments that wait for the review, on a file or a pull request."],
       waiting_other: ["{{count}} comments not sent", "Screen-reader label of a clock with a number: comments that wait for the review, on a file or a pull request."],
+      unadded: ["You wrote something that isn't added yet. Press again to send without it.", "Toast when the developer approves, requests changes or comments while words are still in an open box on the code or under a thread: the page goes to that box."],
       together: ["Goes out together", "In the box for the review's words, over the list of comments and replies that go with it."],
       lastTime: ["What you wrote last time", "Over the list of the developer's own comments on a pull request they reviewed before."],
       answered: ["{{who}} answered", "In that list. {{who}} is a first name."],

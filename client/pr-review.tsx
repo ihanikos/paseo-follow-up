@@ -31,6 +31,7 @@ import {
 import type { PrSubject } from "../shared/pr-subject";
 import { DictatedField } from "./dictation";
 import { useText } from "./i18n";
+import { unadded } from "./line-notes";
 import { askLine } from "./thread-keys";
 import { placeOfNote } from "../shared/line-notes";
 import type { ReviewThread } from "../shared/pr-inbox";
@@ -417,7 +418,7 @@ export function ReviewButton({ ctx, pr, approve, dock = false, open, setOpen, bu
 
 /** The review box: each pending comment (a click goes to it), the Summary, the three verdicts, Submit, Discard review. */
 export function ReviewBox({ ctx, pr, review, act, start, onClose }: { ctx: Ctx; pr: ReviewTarget; review: ReviewView | undefined; act: ReturnType<typeof useReview>["act"]; start: ReviewEvent; onClose: () => void }) {
-  const { theme, compact } = ctx; const c = theme.colors; const t = text(c, compact);
+  const { theme, compact } = ctx; const c = theme.colors; const tr = useText(); const t = text(c, compact);
   const [event, setEvent] = useState<ReviewEvent>(start);
   const [summary, setSummary] = useState(review?.summary ?? "");
   const [busy, setBusy] = useState(false); const [discarding, setDiscarding] = useState(false);
@@ -426,6 +427,7 @@ export function ReviewBox({ ctx, pr, review, act, start, onClose }: { ctx: Ctx; 
   const saveSummary = () => { if (summary !== (review?.summary ?? "")) void act({ op: "summary", summary }).catch(() => undefined); };
   const submit = async () => {
     if (busy || why(event)) return;
+    if (unadded(pr.key, comments, tr)) { saveSummary(); onClose(); return; }
     setBusy(true);
     try {
       const out = await act({ op: "submit", event, summary });

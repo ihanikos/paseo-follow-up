@@ -21,10 +21,16 @@ export function threadOn(): string | null {
   const at = doc().activeElement, box = at?.closest(`[id^="${ID}"]`);
   return box ? box.id.slice(ID.length) : last;
 }
-/** Puts the keys on a thread that is drawn. */
-export function landOn(id: string, color: string): void {
+/** The thread or comment whose field has the cursor: it stays drawn, so a word typed there goes nowhere else. */
+export function typingIn(): string | null {
+  const at = doc().activeElement as El & { tagName?: string } | null;
+  return at?.tagName === "TEXTAREA" ? at.closest(`[id^="${ID}"]`)?.id.slice(ID.length) ?? null : null;
+}
+/** Puts the keys on a thread that is drawn; `write`: the cursor in its open field. */
+export function landOn(id: string, color: string, write = false): void {
   const el = doc().getElementById(ID + id); if (!el) return;
   last = id;
+  const field = write ? (el as unknown as { querySelector(q: string): El | null }).querySelector("textarea") : null; if (field) { field.focus({ preventScroll: true }); return; }
   if (!el.hasAttribute("tabindex")) el.setAttribute("tabindex", "-1");
   el.focus({ preventScroll: true });
   el.style.outline = `2px solid ${color}`; el.style.outlineOffset = "-1px";
@@ -32,11 +38,11 @@ export function landOn(id: string, color: string): void {
 }
 
 /** Something in the code that was asked for elsewhere on the page, until the files' diffs have it on screen. */
-type Ask = { key: string; id: string };
+type Ask = { key: string; id: string; write?: boolean };
 let ask: Ask | null = null; const hears = new Set<() => void>();
 const say = (a: Ask | null) => { ask = a; for (const f of [...hears]) f(); };
-/** Goes to a thread or an unsent comment in a PR's code. */
-export const askLine = (key: string, id: string) => say({ key, id });
+/** Goes to a thread or an unsent comment in a PR's code; `write`: to go on writing in its open box. */
+export const askLine = (key: string, id: string, write = false) => say({ key, id, write });
 export const askDone = () => { if (ask) say(null); };
 /** What was asked for on this PR; a second press asks again. */
 export const useAsked = (key: string): Ask | null => { const a = useSyncExternalStore(f => { hears.add(f); return () => { hears.delete(f); }; }, () => ask, () => null); return a?.key === key ? a : null; };

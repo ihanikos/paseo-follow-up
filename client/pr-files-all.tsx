@@ -21,7 +21,7 @@ import { ALL_PATCH_LINES, CHUNK_ROWS, chunkHeights, diffRows, GAP_H, guessedHeig
 import { hangThreads, stepThread, threadHeight, type Hung, type Spot } from "../shared/line-threads";
 import { BOX, isMine, NOTE, pickLines, sideOf } from "../shared/line-notes";
 import { HOLD_MS, HOLD_PX, useLinePress, type LineWriting } from "./line-press";
-import { askDone, landOn, threadOn, useAsked, useThreadSteps } from "./thread-keys";
+import { askDone, landOn, threadOn, typingIn, useAsked, useThreadSteps } from "./thread-keys";
 
 /**
  * Files' All view (invariant `all-files-read-in-one-scroll`): every file's diff under the last one, as Graphite's Files
@@ -85,6 +85,8 @@ type Talk = { d: Drawn | null; list: readonly ReviewThread[]; chunks: Map<number
 export type DrawThread = (t: ReviewThread, at: "line" | "hidden" | "top") => ReactNode;
 const ThreadContext = createContext<DrawThread>(() => null);
 const WriteContext = createContext<LineWriting | null>(null);
+/** A diff that says it is of another commit than the PR's: its line numbers are that one's. */
+export const offHead = (p: PrPatch, s: { headSha?: string | null }) => !!p.head && !!s.headSha && p.head !== s.headSha;
 const NONE: readonly ReviewThread[] = [];
 type Counts = { /** Open threads. */ open: number; /** The developer's own comments that wait for the review. */ waits: number };
 type OpenLines = (from: number, to: number) => Promise<void>;
@@ -191,12 +193,15 @@ export function FilesAll({ ctx, s, files, tree, filter, layout: wanted, width, c
 
   /** Where every file stands and what of it is near the screen. */
   const place = () => {
-    const { from, to } = band.current;
+    const { from, to } = band.current, pen = WEB ? typingIn() : null;
     let top = 0; let at: string | null = files[0]?.path ?? null;
     const out = files.map(f => {
       const d = plan(f), talk = talkOf(f, d), body = bodyOf(f, d), mine = top, lead = HEAD_H + (shut(f) ? 0 : talk?.topH ?? 0);
-      const near = mine < to + DRAW_AHEAD && mine + lead + body > from - DRAW_AHEAD;
-      const [a, b] = d && near && body ? inBand(d.heights, mine + lead, from - DRAW_AHEAD, to + DRAW_AHEAD) : [0, 0];
+      // What is being written in stays on the page, however far the reader scrolls.
+      const on = pen && body && talk ? [...talk.chunks].find(([, rows]) => [...rows.values()].some(h => [...h.old, ...h.new].some(t => t.id === pen)))?.[0] : undefined;
+      const near = on !== undefined || mine < to + DRAW_AHEAD && mine + lead + body > from - DRAW_AHEAD;
+      let [a, b] = d && near && body ? inBand(d.heights, mine + lead, from - DRAW_AHEAD, to + DRAW_AHEAD) : [0, 0];
+      if (on !== undefined) [a, b] = b > a ? [Math.min(a, on), Math.max(b, on + 1)] : [on, on + 1];
       if (mine <= from + room.held + FILE_GAP) at = f.path; // the gap forgives fractions of a pixel that add up over a long diff
       top += lead + body + 2 + FILE_GAP;
       return { f, d, talk, tall: lead + body + 2, body, near, a, b, wanted: mine < to + READ_AHEAD && top > from - READ_AHEAD };
@@ -211,6 +216,13 @@ export function FilesAll({ ctx, s, files, tree, filter, layout: wanted, width, c
   const reading = useRef(false);
   const alive = useRef(true);
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
+  /** GitHub's diff was still another commit's: read again until it is this one's. */
+  const later = (path: string, tries = 0) => {
+    if (tries < 6) setTimeout(() => { if (alive.current) void read({ key: s.key, path }).then(({ also: _, ...p }) => {
+      if (!alive.current) return; if (p.error || offHead(p, s)) { later(path, tries + 1); return; }
+      client.setQueryData(cacheKey(path), p); patches.current.set(path, p); redraw();
+    }, () => later(path, tries + 1)); }, 4000 * (tries + 1));
+  };
   const fetchNear = async () => {
     if (reading.current) return;
     const need = place().out.filter(x => x.wanted && !patchOf(x.f.path) && !failed.current.has(x.f.path) && !shut(x.f));
@@ -220,7 +232,7 @@ export function FilesAll({ ctx, s, files, tree, filter, layout: wanted, width, c
     reading.current = true;
     try {
       const { also, ...first } = await read({ key: s.key, path: paths[0]!, ...(paths.length > 1 ? { also: paths.slice(1) } : {}) });
-      for (const p of [first, ...also ?? []]) if (p.error) failed.current.set(p.path, p.error); else client.setQueryData(cacheKey(p.path), p);
+      for (const p of [first, ...also ?? []]) if (p.error) failed.current.set(p.path, p.error); else { client.setQueryData(cacheKey(p.path), p); if (offHead(p, s)) later(p.path); }
     } catch (error) { for (const p of paths) failed.current.set(p, errorText(error)); }
     reading.current = false;
     if (alive.current) redraw();
@@ -285,7 +297,7 @@ export function FilesAll({ ctx, s, files, tree, filter, layout: wanted, width, c
   };
   // N and Shift N (client/thread-keys.ts): the thread they go to may stand in a file that is folded, not read or not
   // drawn yet, so every draw on the way brings it nearer. The reader's own scroll or press ends that.
-  const goal = useRef<Spot | null>(null);
+  const goal = useRef<Spot | null>(null), pen = useRef(false);
   const boxOf = (id: string) => dom(root.current)?.querySelector(`[id="follow-up-line-${id}"]`) ?? null;
   const spots = (): Spot[] => {
     let top = 0; const from = dom(root.current)!.getBoundingClientRect().top;
@@ -304,7 +316,7 @@ export function FilesAll({ ctx, s, files, tree, filter, layout: wanted, width, c
   const asked = useAsked(s.key), found = asked && threads.find(t => t.id === asked.id), there = found && files.find(f => f.path === found.path);
   useEffect(() => {
     if (!found || !there) return;
-    goal.current = { id: found.id, path: found.path, open: true, y: 0 }; askDone(); if (shut(there)) setFold(there.path, false); redraw();
+    goal.current = { id: found.id, path: found.path, open: true, y: 0 }; pen.current = !!asked.write; askDone(); if (shut(there)) setFold(there.path, false); redraw();
   }, [asked, !there]); // eslint-disable-line react-hooks/exhaustive-deps
   useLayoutEffect(() => {
     const to = goal.current, sc = scroller.current; if (!to || !sc) return;
@@ -312,7 +324,7 @@ export function FilesAll({ ctx, s, files, tree, filter, layout: wanted, width, c
     const top = box?.top ?? dom(root.current)!.getBoundingClientRect().top + (spots().find(x => x.id === to.id)?.y ?? 0);
     // Four lines of the code above it stay in view.
     if (!box || top < under || box.bottom > edge(sc) + sc.clientHeight - 8) { const was = sc.scrollTop; sc.scrollTop += top - under - 4 * lineH; if (sc.scrollTop !== was) hear.current(); }
-    if (el) { goal.current = null; landOn(to.id, c.accent); }
+    if (el) { goal.current = null; landOn(to.id, c.accent, pen.current); pen.current = false; }
   });
   const lines = useLinePress(root, writing, { compact, walks: !!room.all, accent: c.accent, tint: withAlpha(c.accent, 0.16), lines: path => drawn.current.get(path)?.lines,
     screen: () => { const sc = scroller.current!, top = edge(sc); return { top: top + room.held + HEAD_H, bottom: top + sc.clientHeight }; }, scroll: by => { scroller.current!.scrollTop += by; hear.current(); } });

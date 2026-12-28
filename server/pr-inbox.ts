@@ -1505,7 +1505,9 @@ export class PrInbox {
         reading = (async () => { const rows = await withGithub({ path: "pr-details" }, () => this.d.repoApi.rest!(ref.repo, `repos/${ref.repo}/pulls/${ref.number}/files?per_page=${FILES_PAGE}&page=${page}`));
           return new Map((Array.isArray(rows) ? rows : []).filter((r: Node) => r && typeof r.filename === "string").map((r: Node) => [String(r.filename), { patch: typeof r.patch === "string" ? r.patch as string : null, head: /[?&]ref=([0-9a-f]+)$/i.exec(String(r.contents_url))?.[1] }] as const)); })();
         const pages = kept.pages, mine = reading;
-        pages.set(page, mine); mine.catch(() => { if (pages.get(page) === mine) pages.delete(page); });
+        pages.set(page, mine); const drop = () => { if (pages.get(page) === mine) pages.delete(page); };
+        // GitHub's files page can be a push behind (or ahead): it isn't kept as this head's.
+        mine.then(m => { if ([...m.values()].some(x => x.head && x.head !== head)) setTimeout(drop, 3000).unref?.(); }, drop);
       }
       const got = await reading;
       if (got.has(path)) {

@@ -35,7 +35,12 @@ export function pickLines(path: string, lines: readonly PatchLine[], side: Side,
   }
   if (step < 0) out.reverse();
   const from = out[0]?.[side], line = out[out.length - 1]?.[side];
-  return from == null || line == null ? null : { path, side, line, ...(from < line ? { from } : {}), code: out.map(kept) };
+  return from == null || line == null ? null : { path, side, line, ...(from < line ? { from } : {}), code: out.map(kept), around: aroundOf(lines.filter(l => l[side] !== null), side, from, line) };
+}
+/** Up to three lines above and three below, nearest first, of those the diff shows without a break. */
+function aroundOf(on: readonly PatchLine[], side: Side, from: number, line: number): [string[], string[]] {
+  const run = (n: number, step: 1 | -1) => { const out: string[] = []; for (let k = 1; k <= 3; k++) { const l = on.find(x => x[side] === n + step * k); if (!l) break; out.push(kept(l)); } return out; };
+  return [run(from, -1), run(line, 1)];
 }
 /** The same lines with one more or one less at the end; null when GitHub doesn't take that. */
 export function growLines(p: Picked, lines: readonly PatchLine[], by: 1 | -1): Picked | null {
@@ -45,16 +50,29 @@ export function growLines(p: Picked, lines: readonly PatchLine[], by: 1 | -1): P
 }
 /**
  * Where a comment's lines are in the diff of a later commit, or null when they are gone or it can't be told which they
- * are: the same words at the same line, else the only place with those words. A brace alone says nothing about its place.
+ * are: the only place with those words, or among several the one whose lines around it are most like they were. A brace
+ * alone says nothing about its place.
  */
 export function movedLines(l: CodeLine, lines: readonly PatchLine[], head: string): CodeLine | null {
   const near = commentable(lines), on = lines.flatMap((x, i) => x[l.side] !== null && near[i] ? [x] : []), n = l.code.length, was = l.from ?? l.line;
   if (!n) return null;
   const at = on.flatMap((x, i) => { const end = on[i + n - 1]; return end && end[l.side]! - x[l.side]! === n - 1 && l.code.every((t, k) => kept(on[i + k]!) === t) ? [x[l.side]!] : []; });
-  const to = at.includes(was) ? was : at.length === 1 && /[\p{L}\p{N}]/u.test(l.code.join("")) ? at[0]! : null;
+  const all = lines.filter(x => x[l.side] !== null), like = (to: number) => {
+    const now = aroundOf(all, l.side, to, to + n - 1); return (l.around ?? []).reduce((sum, was, k) => { const i = was.findIndex((t, j) => now[k]![j] !== t); return sum + (i < 0 ? was.length : i); }, 0);
+  };
+  const best = Math.max(...at.map(like)), of = at.length > 1 ? best ? at.filter(x => like(x) === best) : [] : at;
+  const to = of.length === 1 && (of[0] === was || at.length > 1 || best > 0 || /[\p{L}\p{N}]/u.test(l.code.join(""))) ? of[0]! : null;
   if (to === null) return null;
   const { from: _, ...rest } = l;
-  return { ...rest, line: to + n - 1, ...(n > 1 ? { from: to } : {}), head };
+  return { ...rest, line: to + n - 1, ...(n > 1 ? { from: to } : {}), ...(l.around ? { around: aroundOf(all, l.side, to, to + n - 1) } : {}), head };
+}
+
+/** A suggested change when its comment goes to other lines: untouched it is those lines, else a line more or less at the end comes or goes with them. */
+export function codeFor(code: string, was: readonly string[], to: readonly string[]): string {
+  if (code === was.join("\n")) return to.join("\n");
+  const n = Math.min(was.length, to.length); if (was.length === to.length || was.slice(0, n).some((l, i) => l !== to[i])) return code;
+  if (to.length > n) return [...code ? [code] : [], ...to.slice(n)].join("\n");
+  const end = `\n${was.slice(n).join("\n")}`; return code.endsWith(end) ? code.slice(0, -end.length) : code;
 }
 
 /** A comment's words with the lines as they should be, the way GitHub reads a suggested change. None: the lines go away. */

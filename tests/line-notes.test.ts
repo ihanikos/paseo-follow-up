@@ -2,7 +2,7 @@
 // suggested change. Invented data only.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { asThread, commentable, growLines, movedLines, pickLines, sideOf, splitSuggestion, withSuggestion } from "../shared/line-notes";
+import { asThread, codeFor, commentable, growLines, movedLines, pickLines, sideOf, splitSuggestion, withSuggestion } from "../shared/line-notes";
 import { diffRows } from "../shared/diff-rows";
 import { hangThreads } from "../shared/line-threads";
 import { patchLines } from "../shared/pr-inbox";
@@ -55,4 +55,17 @@ test("an unsent comment stands under its last line; one whose code is gone at th
   const rows = diffRows(lines, "split"), hung = hangThreads(rows, lines, [asThread("note:1", on(), "Words", 1), asThread("note:2", on(), "Words", 2, true)]);
   assert.deepEqual([...hung.at.values()].flatMap(h => h.new.map(t => t.id)), ["note:1"]);
   assert.deepEqual(hung.top.map(t => [t.id, t.was]), [["note:2", { from: 11, lines: ["new eleven", "new twelve"] }]]);
+});
+
+test("the same words in several places: the lines around tell which is meant, else it waits", () => {
+  const same = ["+start", "+return null;", "+one", "+return null;", "+two", "+return null;"], was = patchLines(["@@ -0,0 +1,6 @@", ...same].join("\n")), now = patchLines(["@@ -0,0 +1,7 @@", "+const a = 1;", ...same].join("\n"));
+  const third = pickLines("a.ts", was, "new", was.findIndex(l => l.new === 4))!; assert.deepEqual(third.around, [["one", "return null;", "start"], ["two", "return null;"]]);
+  assert.equal(movedLines({ ...third, head: "sha1" }, now, "sha2")!.line, 5, "one line was added above: never the copy that stands on its old number"); assert.equal(movedLines({ ...third, head: "sha1" }, was, "sha2")!.line, 4);
+  const { around: _, ...bare } = third; assert.equal(movedLines({ ...bare, head: "sha1" }, now, "sha2"), null, "nothing known of the lines around");
+  const all = patchLines("@@ -0,0 +1,9 @@\n" + Array.from({ length: 9 }, () => "+x();").join("\n")); assert.equal(movedLines({ ...pickLines("a.ts", all, "new", all.findIndex(l => l.new === 5))!, head: "sha1" }, all, "sha2"), null, "several fit as well");
+  const once = movedLines(movedLines({ ...third, head: "sha1" }, now, "sha2")!, was, "sha3")!; assert.equal(once.line, 4, "and again after the next push");
+});
+test("a suggested change keeps up with the lines its comment is on", () => {
+  assert.equal(codeFor("a\nb", ["a", "b"], ["c"]), "c", "nobody edited it: the lines themselves"); assert.equal(codeFor("A\nb", ["a", "b"], ["a", "b", "c"]), "A\nb\nc", "a line more: applying it must not delete that line");
+  assert.equal(codeFor("A\nb\nc", ["a", "b", "c"], ["a", "b"]), "A\nb"); assert.equal(codeFor("A\nB", ["a", "b"], ["a"]), "A\nB"); assert.equal(codeFor("", ["a"], ["a", "b"]), "b"); assert.equal(codeFor("A", ["a"], ["x", "y"]), "A");
 });

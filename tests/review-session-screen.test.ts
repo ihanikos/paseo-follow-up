@@ -15,13 +15,13 @@ const host = await import("./support/native/plugin-client.mjs" as string) as { r
 const native = await import("./support/native/react-native.mjs" as string) as { Platform: { OS: string } };
 const { ReviewSessionScreen } = await import("../client/review-session");
 const { createPrsFleet, PrsFleetRouter } = await import("../client/prs-fleet");
-const { forgetKept, readKept } = await import("../client/kept");
+const { forgetKept, readKept, writeKept } = await import("../client/kept");
 /** What the page keeps of the words. */
 const allMine = () => JSON.stringify(readKept("review-session-words", {}));
 const toasts = await import("../client/toast-store");
 
 const A = "example/app#41", B = "example/app#42";
-type Act = { key: string; op: string; event?: HeldView["event"]; summary?: string; head?: string; hold?: string };
+type Act = { key: string; op: string; event?: HeldView["event"]; summary?: string; head?: string; hold?: string; listed?: string[] };
 const view = (key: string, o: Partial<ReviewView> = {}): ReviewView => ({ key, summary: "", head: "", comments: [], onGithub: 0, undoById: true, ...o });
 const held = (o: Partial<HeldView> = {}): HeldView => ({ id: "h1", state: "held", event: "approve", head: "sha41", at: NOW, left: 8000, ...o });
 const comment = { id: "c1", body: "Is this still true?", found: true, at: NOW, quote: { exact: "a line", before: "", after: "" } } as unknown as ReviewView["comments"][number];
@@ -286,6 +286,34 @@ test("with its keys window open no key is a verdict; Shift+A opens nothing at th
   await key("k"); await key("A", true); assert.equal(s.field(), undefined, "one on its way");
   await key("j"); await key("a"); assert.equal(holds(s.writes).length, 2); await key("A", true); assert.equal(s.field(), undefined, "the end");
   await s.leave();
+});
+
+/** An open box on a line of code of `key`, which the page drew earlier and doesn't now (scrolled away, its file folded). */
+const penOn = (key: string, words: string) => { writeKept(`pr-review:${key}:line-box`, { line: { path: "a.ts", side: "new", line: 3, code: ["x"], head: "sha41" } }, null as never); writeKept(`pr-review:${key}:line:a.ts|new|3`, { words, code: null }, null as never); };
+test("a-typed-letter-is-never-a-verdict: also beside a box, a reply or an edit on the code that isn't drawn now", async t => {
+  const g = globalThis as any, was = { os: native.Platform.OS, doc: g.document, add: g.addEventListener, off: g.removeEventListener }; let hear: ((e: any) => void) | null = null;
+  native.Platform.OS = "web"; g.document = { body: {}, activeElement: null, visibilityState: "visible", querySelectorAll: () => [], querySelector: () => null };
+  g.addEventListener = (type: string, f: any) => { if (type === "keydown") hear = f; }; g.removeEventListener = () => {};
+  t.after(() => { native.Platform.OS = was.os; g.document = was.doc; g.addEventListener = was.add; g.removeEventListener = was.off; });
+  const reply = { id: "c2", body: "Yes.", found: true, at: NOW, by: "you", reply: "T1" } as unknown as ReviewView["comments"][number];
+  const { s } = await openReal(t); const key = async (k: string) => { await s.pass(600); await s.settle(() => hear!({ key: k, shiftKey: false, metaKey: false, ctrlKey: false, altKey: false, repeat: false, target: null, preventDefault() {}, stopPropagation() {} })); };
+  const keys = async (what: string) => { for (const k of ["a", "c", "r", "j", "z", "s"]) await key(k); assert.equal(s.writes.length, 0, what); assert.equal(s.field(), undefined, what); assert.match(s.texts(), /1 of 2/, what); };
+  penOn(A, "half a tho"); await keys("a box"); forgetKept("pr-review:");
+  writeKept(`prs:${A}:T1:line-replying`, true, false); await keys("a reply"); forgetKept("prs:");
+  await s.fresh(A, view(A, { comments: [reply] })); writeKept("pr-review:editing:c2", true, false); await keys("an edited reply"); forgetKept("pr-review:"); await s.fresh(A, view(A));
+  writeKept(`pr-review:${A}:line-box`, { id: "gone", line: { path: "a.ts", side: "new", line: 3, code: [], head: "sha41" } }, null as never); await key("a"); assert.equal(holds(s.writes).length, 1, "a comment that went since holds no key");
+  await s.leave();
+});
+test("a verdict never leaves words in an open box behind unasked: the first press goes to them and says so, the next one sends", async t => {
+  const { s } = await openReal(t); penOn(A, "half a thought");
+  await s.press("Approve"); assert.equal(s.writes.length, 0); assert.ok(s.toasts().some(x => /isn't added yet/.test(x as string)));
+  penOn(A, "half a thought, and more"); await s.press("Approve"); assert.equal(s.writes.length, 0, "written on since: asked again");
+  await s.press("Approve"); assert.equal(holds(s.writes).length, 1); assert.deepEqual(holds(s.writes)[0]!.listed, []);
+  assert.equal((readKept(`pr-review:${A}:line:a.ts|new|3`, null) as any).words, "half a thought, and more", "and they stay here"); await s.leave();
+});
+test("a verdict names the comments its box showed, also while what waits on GitHub isn't known", async t => {
+  const s = await open(t, { ask: key => view(key, { comments: [comment], unread: true }) }); await s.press("Approve"); assert.equal(holds(s.writes).length, 0); assert.match(s.texts(), /Goes out together.*Is this still true/);
+  await s.press("Approve"); assert.deepEqual(holds(s.writes).map(x => x.listed), [["c1"]]); await s.leave();
 });
 
 /** An older Follow-up on the PR's computer. 2.11.0 knows no hold; the first beta with one takes no id, so its Undo takes back whatever waits. */
