@@ -39,3 +39,12 @@ export function threadHeight(t: ReviewThread, width: number): number {
 /** "Line 24", "Lines 22–24": a thread's lines; null when it has none. */
 export const threadLines = (t: Pick<ReviewThread, "line" | "from" | "was">): { from: number; to: number } | null =>
   t.line !== null ? { from: t.from ?? t.line, to: t.line } : t.was ? { from: t.was.from, to: t.was.from + t.was.lines.length - 1 } : null;
+
+/** A thread and how far down the diffs it stands (px), in reading order. */
+export type Spot = { id: string; path: string; /** Not resolved. */ open: boolean; y: number };
+/** The open thread N (1) or Shift N (-1) goes to: from the one the keys are on, resolved by now or not, else from the line being read. */
+export function stepThread(spots: readonly Spot[], on: string | null, line: number, step: 1 | -1): Spot | null {
+  const i = on === null ? -1 : spots.findIndex(s => s.id === on);
+  const ahead = i >= 0 ? step > 0 ? spots.slice(i + 1) : spots.slice(0, i) : spots.filter(s => step > 0 ? s.y >= line : s.y < line);
+  return (step > 0 ? ahead : [...ahead].reverse()).find(s => s.open) ?? null;
+}

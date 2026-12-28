@@ -56,6 +56,15 @@ async function shots({ shoot }) {
     // Threads on the code: where they stand, then further down.
     const threads = async page => { await start(page, vp); await goTo(page, "One invoice"); await vis(page.getByRole("button", { name: /^Go to src\/billing\/totals\.ts/ })).click(); await vis(page.getByText(/Adding floats/)).waitFor({ timeout: 20_000 }); await page.waitForTimeout(1500); };
     await add(`threads-${size}-${theme}`, vp, theme, threads);
+    await add(`thread-keys-${size}-${theme}`, vp, theme, async page => {
+      await start(page, vp); await goTo(page, "One invoice"); await vis(page.getByText(/^One invoice total/)).first().waitFor();
+      const on = () => page.evaluate(() => { const b = document.activeElement?.closest?.('[id^="follow-up-line-"]'); const r = b?.getBoundingClientRect(); return b && { id: b.id, own: b === document.activeElement, text: b.innerText.replace(/\s+/g, " ").slice(0, 60), seen: r.top > 0 && r.bottom < innerHeight }; });
+      const say = [], press = async key => { await page.keyboard.press(key); await page.waitForTimeout(900); say.push(`${key}: ${JSON.stringify(await on())}`); };
+      for (const k of ["n", "n", "n", "n", "Shift+N", "Enter"]) await press(k);
+      await page.keyboard.type("Yes, n and e are only letters here."); await press("Escape"); await press("e"); await press("n"); await press("n"); await press("Shift+N"); await press("Shift+N");
+      page.keepFocus = true;
+      console.log(`[thread-keys] ${size} ${theme}\n${say.join("\n")}`);
+    });
     await add(`threads-more-${size}-${theme}`, vp, theme, async page => { await start(page, vp); await goTo(page, "One invoice"); await vis(page.getByRole("button", { name: /^Go to web\/invoices\/list/ })).click(); await page.waitForTimeout(1500); });
     await add(`checks-${size}-${theme}`, vp, theme, async page => { await start(page, vp); await goTo(page, "Email a link"); });
     await add(`keys-${size}-${theme}`, vp, theme, async page => { await start(page, vp); await key(page, "s"); });

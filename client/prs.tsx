@@ -185,7 +185,7 @@ export function PrsPage(props: PrsPageProps) {
   const [inSession, setInSession] = useState(false);
   useSidebarHidden(box, can && known && inSession ? true : hides);
   const closed = useSidebarClosed(can, hides === true);
-  return <PrsFleetRouter fleet={fleet} alone={props.deps.copies?.[0]?.hostId}><View ref={box} style={{ flex: 1 }}><PrsPageBody {...props} onSession={setInSession} deps={closed ? props.deps : { ...props.deps, leave: undefined }} fleet={fleet} sidebar={can ? { hidden: sidebar !== "shown", set: on => setSidebar(on ? "hidden" : "shown") } : null} /></View></PrsFleetRouter>;
+  return <PrsFleetRouter fleet={fleet} alone={props.deps.copies?.[0]?.hostId}><View ref={box} testID="follow-up-prs-page" style={{ flex: 1 }}><PrsPageBody {...props} onSession={setInSession} deps={closed ? props.deps : { ...props.deps, leave: undefined }} fleet={fleet} sidebar={can ? { hidden: sidebar !== "shown", set: on => setSidebar(on ? "hidden" : "shown") } : null} /></View></PrsFleetRouter>;
 }
 function PrsPageBody({ theme, compact, params, deps, stats, fleet, sidebar, onSession }: PrsPageProps & { onSession: (on: boolean) => void; fleet: PrsFleet | null; sidebar: SidebarChoice | null }) {
   const c = theme.colors;
@@ -601,7 +601,7 @@ function PrsPageBody({ theme, compact, params, deps, stats, fleet, sidebar, onSe
   });
   const sheet = keysOpen && listOn ? <KeysSheet theme={theme} label={`${inbox.noun.Many} keys`} keyWidth={84} onClose={() => setKeysOpen(false)} sections={prsKeysSheet({
     rows: drawn().length || [...inbox.rows.values()].length, sections: new Set(drawn().map(r => r.section)).size, pane: !!open, selected: selected.length,
-    merge: keyMerge, approve: keyApprove, cursor, quote: quoting, review: toReview.length, graphite: !!copyTarget()?.github,
+    merge: keyMerge, approve: keyApprove, cursor, quote: quoting, review: toReview.length, graphite: !!copyTarget()?.github, threads: !!(globalThis as { document?: { querySelector(s: string): unknown } }).document?.querySelector("[data-threads]"),
   })} /> : null;
 
   // The phone's PR screen (params.item): the host's ← returns to the list.
