@@ -1,4 +1,5 @@
 import { STOPPED_REASON } from "./stopped-prompt";
+import { COMMAND_ASKS } from "./terminal-run";
 import { MERGE_QUEUED_STATUSES as QUEUED, checksState } from "./pr-status";
 import { dateText } from "./kept-intl";
 export { mergeQueued } from "./pr-status";
@@ -516,7 +517,7 @@ function computeAllNeeds(w: Workspace, now: number): NeedItem[] {
   const carried = new Set([...onCards.values()].flat());
   const questionItem = (q: (typeof open)[number], state: QuestionState): NeedItem => {
     const on = onCards.get(q.id);
-    return { kind: "question", key: `question:${q.id}`, questionId: q.id, title: q.title, detail: q.question, state, big: q.big, ...(on ? { alerts: on } : {}) };
+    return { kind: "question", key: `question:${q.id}`, questionId: q.id, title: q.title, detail: `${(q as { running?: { asks?: boolean } }).running?.asks ? COMMAND_ASKS : ""}${q.question}`, state, big: q.big, ...(on ? { alerts: on } : {}) };
   };
   for (const q of open.filter(q => questionState(q) === "stopped")) items.push(questionItem(q, "stopped"));
   // Another plugin's urgent item comes next: the machine or a guard needs a person before work can move.

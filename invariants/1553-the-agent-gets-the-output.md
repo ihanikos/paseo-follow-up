@@ -5,7 +5,7 @@
    and saves them in one private file (`server/terminal-output.ts`, `terminal-output/<workspace>/`, mode 0600).
    - **It failed:** the agent's message carries the last 20 lines, marked as printed by the command, and the file's path.
      **It worked:** the agent hears the path with the rest.
-   - **Nothing is read** when it isn't shared, and nothing while the command runs. Open in terminal never shares.
+   - **Nothing is read for the agent** when it isn't shared, and once more only when a command doesn't end (invariant 1599). Open in terminal never shares.
    - **Nothing of a sign-in is saved or sent:** not for a command that is one (its card has a line instead of the switch),
      and not when a sign-in address or a one-time code is anywhere in that tab or a card saw one there. Nothing is kept
      either once anything else was typed in the tab. A sign-in is known by the command's words (`isSignIn`), or by an

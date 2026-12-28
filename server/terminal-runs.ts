@@ -7,6 +7,8 @@ import { isSignIn, SCREEN_ROWS } from "../shared/terminal-screen";
 import { outputOf, promptOf, withoutSecrets, type RunFrom, type SavedOutput } from "../shared/terminal-output";
 import { SHELL_FILES } from "./terminal-shell";
 import { cacheAge } from "../shared/cache-age";
+import { keepsRunning } from "../shared/terminal-asks";
+import { AskWatch } from "./terminal-asks";
 
 /**
  * Open in terminal reports the end (invariant 1537, `a-typed-command-reports-its-end`). The app opens the tab with the
@@ -18,7 +20,7 @@ import { cacheAge } from "../shared/cache-age";
  * while its ask is open and its shell is, so a reload picks it up again. The file is read once a second, only while a
  * run exists.
  */
-export type TerminalRun = { workspaceId: string; command: string; createdAt: number; /** Ends already told. */ told: number; /** Run on the card: the terminal the worker made for it. */ terminal?: string; /** It worked: its tab closes soon. */ worked?: boolean; /** Its output goes to the agent, and the prompt it was typed at. */ share?: boolean; from?: RunFrom; /** It showed a sign-in, so its tab is never run in again. */ signIn?: boolean };
+export type TerminalRun = { workspaceId: string; command: string; createdAt: number; /** Ends already told. */ told: number; /** Run on the card: the terminal the worker made for it. */ terminal?: string; /** It worked: its tab closes soon. */ worked?: boolean; /** Its output goes to the agent, and the prompt it was typed at. */ share?: boolean; from?: RunFrom; /** It showed a sign-in, so its tab is never run in again. */ signIn?: boolean; /** When it was started from the card, whether it waits for the developer, and whether the agent heard that it still runs. */ at?: number; asks?: boolean; still?: boolean };
 /** The slice of Paseo's terminals Run uses. */
 export type RunTerminals = {
   create(o: { workspaceId: string; name: string; command: string; args: string[]; size: { rows: number; cols: number } }): Promise<{ id: string }>;
@@ -35,6 +37,11 @@ export interface TerminalRunsDeps {
   /** Run on the card: it started, and its terminal closed before it ended. */
   started?(run: TerminalRun, at: number): Promise<void>;
   lost?(run: TerminalRun, startedAt: number): Promise<void>;
+  /** It waits for the developer now, or no longer does (`run.asks`). */
+  asks?(run: TerminalRun): Promise<void>;
+  /** It still runs: told once a run. */
+  still?(run: TerminalRun, startedAt: number, output: SavedOutput | null): Promise<void>;
+  watch?(shell: number, command: string, lines: () => Promise<readonly string[] | null>): Pick<AskWatch, "look" | "quiet">;
   terminals?(): RunTerminals | null;
   now?(): number;
   alive?(pid: number): boolean;
@@ -48,12 +55,17 @@ const START_WITHIN_MS = 10_000, START_POLL_MS = 50, PROMPT_WITHIN_MS = 1_000;
 export const READY_WITHIN_MS = 60_000;
 /** A Run's tab stays this long after it worked, so its last lines can be read. */
 export const CLOSE_AFTER_MS = 10_000;
+/** A command that keeps running (a server) has started once it printed and went quiet; one that never goes quiet, after the longer wait. */
+const STARTED_MS = 5_000, STARTED_AT_LATEST_MS = 30_000;
+/** Any other command: the agent hears that it still runs, in case it never ends. */
+export const STILL_MS = 2 * 60_000;
 /** Ctrl+U first: anything already typed at that prompt is not run with it. */
 const typed = (command: string) => `\x15${command}\r`;
 const ID = /^[0-9a-f-]{36}$/;
 
 export class TerminalRuns {
   private readonly runs = new Map<string, TerminalRun>();
+  private readonly watches = new Map<string, Pick<AskWatch, "look" | "quiet">>();
   private timer: ReturnType<typeof setTimeout> | null = null;
   private stopped = false;
   private reading: Promise<void> | null = null;
@@ -80,7 +92,7 @@ export class TerminalRuns {
       // Run again in the same tab, unless the developer went on with something else there.
       // A sign-in's rows never come back on the card: Run again gets a new tab.
       if (up && last?.kind === "end" && (run.signIn || isSignIn(command))) await terminals.ref(run.terminal!).kill().catch(() => undefined);
-      else if (up && last?.kind === "end") { await this.shares(id, run, share); terminals.ref(run.terminal!).write(typed(command)); await this.o.started?.(run, this.now()); return run.terminal!; }
+      else if (up && last?.kind === "end") { await this.shares(id, run, share); terminals.ref(run.terminal!).write(typed(command)); await this.o.started?.(run, run.at!); return run.terminal!; }
       await this.drop(id);
     }
     const made = await this.make({ workspaceId, command }); if (!made) throw new Error("The command couldn't be started.");
@@ -92,14 +104,14 @@ export class TerminalRuns {
         await new Promise(r => setTimeout(r, START_POLL_MS));
       }
       await this.shares(made.id, made.run, share);
-      await this.o.started?.(made.run, this.now());
+      await this.o.started?.(made.run, made.run.at!);
       terminals.ref(terminal).write(typed(command));
       return terminal;
     } catch (error) { await this.drop(made.id); throw error; }
   }
   /** Before the words are typed: whether this run's output is the agent's, and where it will begin. Nothing is read when it isn't. */
   private async shares(id: string, run: TerminalRun, share = false): Promise<void> {
-    run.share = share && !isSignIn(run.command); delete run.from;
+    run.share = share && !isSignIn(run.command); delete run.from; run.at = this.now(); delete run.asks; delete run.still; this.watches.delete(id);
     // The shell reports it is ready just before it draws its prompt.
     for (let t = 0; run.share && !run.from && t < PROMPT_WITHIN_MS && !this.stopped; t += START_POLL_MS) {
       const lines = await this.lines(run); if (!lines) break;
@@ -107,8 +119,8 @@ export class TerminalRuns {
     }
     await this.save(id, run);
   }
-  private async lines(run: TerminalRun): Promise<readonly string[] | null> {
-    try { return (await this.o.terminals?.()?.ref(run.terminal!).capture?.({ start: 0 }))?.lines ?? null; } catch { return null; }
+  private async lines(run: TerminalRun, start = 0): Promise<readonly string[] | null> {
+    try { return (await this.o.terminals?.()?.ref(run.terminal!).capture?.({ start }))?.lines ?? null; } catch { return null; }
   }
   /** One read of the tab, once the command ended, and none when anything else was typed there since. */
   private async output(id: string, run: TerminalRun, end: TerminalEnd): Promise<SavedOutput | null> {
@@ -156,7 +168,7 @@ export class TerminalRuns {
 
   private now(): number { return this.o.now?.() ?? Date.now(); }
   private save(id: string, run: TerminalRun): Promise<void> { return writeFile(join(this.dir, id, "run.json"), JSON.stringify(run), { mode: 0o600 }); }
-  private async drop(id: string): Promise<void> { this.runs.delete(id); await rm(join(this.dir, id), { recursive: true, force: true }).catch(() => undefined); }
+  private async drop(id: string): Promise<void> { this.runs.delete(id); this.watches.delete(id); await rm(join(this.dir, id), { recursive: true, force: true }).catch(() => undefined); }
   private next(): void {
     if (this.stopped || this.timer || !this.runs.size) return;
     this.timer = setTimeout(() => { this.timer = null; void this.read().finally(() => this.next()); }, RUN_POLL_MS);
@@ -192,8 +204,24 @@ export class TerminalRuns {
       }
       if (!gone || run.told < ends.length) return;
     }
+    if (!gone && run.terminal && last?.kind === "start" && isTheCommand(run.command, last.command)) await this.runsOn(id, run, ready!, last);
     if (gone && run.terminal && last?.kind === "start" && await this.o.asked(run)) await this.o.lost?.(run, last.at);
     if (gone || !await this.o.asked(run)) await this.drop(id);
+  }
+  /** While it runs: whether it waits for the developer, and once, that it still runs. */
+  private async runsOn(id: string, run: TerminalRun, ready: Extract<TerminalEvent, { kind: "ready" }>, start: Extract<TerminalEvent, { kind: "start" }>): Promise<void> {
+    let watch = this.watches.get(id);
+    if (!watch) this.watches.set(id, watch = (this.o.watch ?? ((...a) => new AskWatch(...a)))(ready.pid, run.command, () => this.lines(run, -SCREEN_ROWS)));
+    const asks = await watch.look();
+    // It ended while we looked: its end is told next, never that it asks.
+    if ((await this.events(id))?.at(-1)?.kind !== "start") return;
+    if (asks !== !!run.asks) { run.asks = asks; await this.save(id, run); await this.o.asks?.(run); }
+    const ms = this.now() - start.at;
+    if (run.still || asks || isSignIn(run.command) || run.signIn || !(keepsRunning(run.command) ? watch.quiet && ms >= STARTED_MS || ms >= STARTED_AT_LATEST_MS : ms >= STILL_MS)) return;
+    const lines = run.share && this.o.save ? await this.lines(run) : null, out = lines && outputOf(lines, run.from, run.command);
+    if (lines && !out) { run.signIn = true; return this.save(id, run); }
+    if (await this.o.asked(run)) await this.o.still?.(run, start.at, out?.text ? await this.o.save!(run, { command: start.command, startedAt: start.at, endedAt: start.at, code: 0 }, { ...out, text: withoutSecrets(out.text) }).catch(() => null) : null);
+    run.still = true; await this.save(id, run);
   }
   private alive(pid: number): boolean {
     if (this.o.alive) return this.o.alive(pid);

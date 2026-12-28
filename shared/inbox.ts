@@ -700,8 +700,8 @@ export const inboxRowSchema = lazySchema(() => z.object({
   brief: z.object({ kind: z.enum(BRIEF_KINDS), source: z.enum(BRIEF_SOURCES), state: z.enum(BRIEF_STATES), ask: z.string(), questionIds: z.array(z.string()).optional(), at: z.string().optional(),
     /** An add-reviewers brief's PR, so the client withdraws it with the PR's reviewers flag (`withoutWithdrawnAsks`). */ prKey: z.string().optional(),
     /** Still needed? asks about it (Brief.quiet). */ quiet: z.boolean().optional(),
-    /** When its command last started or ended (`run-on-the-card`): an open card reads its brief again when this moves. */ commandAt: z.string().optional(),
-    /** Its command runs now, so no row offers Done. */ running: z.boolean().optional() }).nullable().optional(),
+    /** When its command last started, asked or ended (`run-on-the-card`): an open card reads its brief again when this moves. */ commandAt: z.string().optional(),
+    /** Its command runs now, so no row offers Done. */ running: z.boolean().optional(), /** And waits for the developer. */ asks: z.boolean().optional() }).nullable().optional(),
   /** When the agent's current turn started, if the worker saw it start (status invariant running-is-not-stale). */
   turnStartedAt: z.string().nullable().optional(),
   /** Paseo 0.16: the agent's live background work (shells, tasks); absent means none or a 0.15 host. */

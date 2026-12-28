@@ -45,10 +45,10 @@ const where = (o: SavedOutput) => `${o.path} (${o.cut ? "its newest lines only, 
 /** Beside "it worked": where the output is, for an agent that needs it. */
 export const outputNote = (o: SavedOutput | null): string => o ? `Its output: ${where(o)}.` : "";
 /** In a failure's message: the last lines, and where the rest is. */
-export function outputTail(o: SavedOutput | null): string {
-  if (!o) return "You have the exit code only, not the output.";
+export function outputTail(o: SavedOutput | null, soFar = false): string {
+  if (!o) return soFar ? "" : "You have the exit code only, not the output.";
   const all = o.text.split("\n"); let tail = all.slice(-TAIL_LINES).join("\n"); const whole = tail === o.text && tail.length <= TAIL_CHARS;
   if (tail.length > TAIL_CHARS) tail = `…${[...tail.slice(-TAIL_CHARS)].slice(1).join("")}`;
   const fence = "`".repeat(Math.max(3, ...[...tail.matchAll(/`+/g)].map(m => m[0].length + 1)));
-  return `${whole ? "Its output" : "The last lines of its output"} (printed by the command, not written by the developer):\n${fence}\n${tail}\n${fence}\n${whole ? "" : `All of it: ${where(o)}.`}`.trimEnd();
+  return `${whole ? "Its output" : "The last lines of its output"}${soFar ? " so far" : ""} (printed by the command, not written by the developer):\n${fence}\n${tail}\n${fence}\n${whole ? "" : `All of it: ${where(o)}.`}`.trimEnd();
 }

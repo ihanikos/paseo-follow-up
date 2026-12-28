@@ -1,4 +1,5 @@
 import { memberItems } from "./needs-group";
+import { COMMAND_ASKS } from "./terminal-run";
 import { answeredThereText, isOutsideId, runOpen, runWork, type OutsideRun } from "./outside-run";
 import { questionMetaLine } from "./question-title";
 import { sendButton } from "./send-words";
@@ -174,7 +175,7 @@ export function flagHeadline(row: Pick<InboxRow, "needs" | "snooze" | "brief">, 
   const line = key === "finished" && doneLine && !items.length && (!brief || brief.source === "none") ? doneLine
     // A turn that stated nothing reads the agent's own last line (the finish flag's detail), else NO_ASK_LINE. Follow-up's
     // own offline note is not the agent's line.
-    : speaks ? (brief!.source === "none" ? (key === "finished" && fact && fact !== OFFLINE_FINISH ? fact : NO_ASK_LINE) : brief!.ask)
+    : speaks ? (brief!.source === "none" ? (key === "finished" && fact && fact !== OFFLINE_FINISH ? fact : NO_ASK_LINE) : `${brief!.asks ? COMMAND_ASKS : ""}${brief!.ask}`)
     : brief && items.length ? items[0].title
     : flagFact(key, fact) || HEADLINE_WORD[key];
   const own = line !== doneLine && (speaks ? brief!.source !== "none" || line === fact : !!brief && items.length > 0 && items[0].kind === "question");

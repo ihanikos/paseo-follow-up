@@ -198,7 +198,7 @@ export function CommandRow({ command, workspaceId, theme, compact, ran, running 
         <Text style={{ color: c.foregroundMuted, fontSize: 12, lineHeight: 16, fontWeight: "500" }}>{t("needsYou.command.copy")}</Text>
       </Pressable>
     </View>
-    {running && <Running at={running.at} theme={theme} />}
+    {running && (running.asks ? <Text accessibilityLiveRegion="polite" style={{ color: c.statusWarning, fontSize: 12, lineHeight: 17, fontWeight: "600" }}>{t("needsYou.command.asks")}</Text> : <Running at={running.at} theme={theme} />)}
     {shownTerminal && hasTerminalFeed && ownHost && <RunTerminal key={shownTerminal} terminal={shownTerminal} command={command} live={!!running} write={d => { handle()?.write(d); }} theme={theme} compact={compact} workspaceId={workspaceId!} leaveTo={stopId} takeFocus={() => takeFocus(key!)} onPicture={setPainted} />}
     {!!ran && <Text accessibilityLiveRegion="polite" style={{ color: c.statusDanger, fontSize: 12, lineHeight: 17 }}>{ran.code === null ? t("needsYou.command.lost") : t("needsYou.command.failed", { code: ran.code })}{ran.signIn && ` ${t("needsYou.command.signInCame")}`}</Text>}
     {risks.length > 0 && <Text style={{ color: c.statusDanger, fontSize: 13, lineHeight: 19, fontWeight: "700" }}>{risks.map(r => t(`needsYou.command.risk.${r}`)).join(" ")}</Text>}

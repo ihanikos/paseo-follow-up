@@ -5,10 +5,13 @@ import { outputNote, outputTail, type SavedOutput } from "./terminal-output";
  * `a-typed-command-reports-its-end`). Pure: server/terminal-runs.ts owns the files and the timers.
  */
 
+/** Before an ask's own words on a row, while its command waits for the developer (`a-command-that-asks-says-so`). */
+export const COMMAND_ASKS = "It asks you something: ";
+
 /** How a run of an ask's command ended: its exit code, how long it took and when. On an open ask it failed; a run that worked settles the ask. */
 export type CommandEnd = { /** Null: its terminal closed while it ran, so nobody knows. */ code: number | null; ms: number; at: string; /** The output was to go to the agent, and a sign-in in the middle kept it back. */ signIn?: boolean };
 /** A command running from the card's Run (`run-on-the-card`): its terminal, and since when. */
-export type CommandRun = { terminal: string; at: string };
+export type CommandRun = { terminal: string; at: string; /** It waits for the developer (`a-command-that-asks-says-so`). */ asks?: boolean };
 
 /** A command's leading words: env assignments and sudo skipped, up to the first flag, at most three. */
 export function leadWords(command: string): string[] {
@@ -76,6 +79,12 @@ export function workedNote(asked: string, end: TerminalEnd, output: SavedOutput 
 export function failedMessage(asked: string, end: TerminalEnd, output: SavedOutput | null = null): string {
   return [`Follow-up notice: the command you asked the developer to run failed: exit code ${end.code}${end.code === 130 ? " (stopped with Ctrl+C)" : ""} after ${took(end.endedAt - end.startedAt)}.`, `Command: ${asked}`, changedNote(asked, end.command),
     "Your ask is still open and the developer sees that it failed. If you can find and fix the cause yourself, do that, then ask again.", outputTail(output)].filter(Boolean).join("\n");
+}
+
+/** Told once while a Run still runs: a server never ends, and nobody but the agent knows whether this one should. */
+export function stillMessage(asked: string, ms: number, output: SavedOutput | null = null): string {
+  return [`Follow-up notice: the command you asked the developer to run is still running after ${took(ms)}.`, `Command: ${asked}`, outputTail(output, true),
+    "Your ask stays open and you hear when it ends. If it is meant to keep running (a server, a watcher), go on with your work now. If it has to end first, wait for that; don't ask again."].filter(Boolean).join("\n");
 }
 
 /** The message when the terminal of a Run closed before the command ended. */

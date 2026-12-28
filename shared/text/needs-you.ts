@@ -92,6 +92,8 @@ export default texts(() => ({
         "Follows the line that says it failed on an action card in Needs you, for the shell command an agent asked the developer to run, when the output was to go to the agent."],
       running: ["Running, {{time}}",
         "Line over the terminal while the command runs on an action card in Needs you, for the shell command an agent asked the developer to run. {{time}}: how long so far, such as 12 s or 4 min."],
+      asks: ["It asks you something",
+        "In place of that line on an action card in Needs you, while the shell command an agent asked the developer to run waits for an answer in the terminal below it."],
       lost: ["Stopped before it ended: its terminal closed. It may have done part of the work.",
         "Line under the command on an action card in Needs you, for the shell command an agent asked the developer to run. Nobody knows how it ended."],
       stop: ["Stop",

@@ -159,6 +159,12 @@ test("the card reads the terminal only while the command runs and it is on scree
   assert.equal(subscribed.size, 0, "ended: not read"); assert.match(text(r.root), /Apply\? \(y\/N\)/, "its last picture stays"); assert.match(text(r.root), /exit code 3/); assert.ok(button(r, /^Run again$/));
 });
 
+test("the card says it asks, in place of Running, and Running again once it goes on", async t => {
+  const r = await draw(t, { running: { ...running, asks: true } }) as Rendered & { props(p: object): Promise<void> };
+  assert.match(text(r.root), /It asks you something/); assert.doesNotMatch(text(r.root), /Running,/);
+  await r.props({ running }); assert.match(text(r.root), /Running,/); assert.doesNotMatch(text(r.root), /It asks you something/);
+});
+
 test("after a sign-in ended the card shows how it ended and nothing the terminal showed from its address on", async t => {
   const url = "https://accounts.example.com/o/oauth2/auth?state=made-up", rows: ScreenEvent = { drop: 0, n: 3, set: [[0, [{ t: "Applying" }]], [1, [{ t: url, u: url }]], [2, [{ t: "Code: 4/made-up" }]]], cursor: [2, 15], site: url, code: null };
   const ran = { code: 3, ms: 900, at: new Date().toISOString() };

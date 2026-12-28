@@ -256,7 +256,7 @@ import { CheckWatches } from "./server/check-watches";
 import { TerminalOutput } from "./server/terminal-output";
 import { TerminalRuns, type RunTerminals, type TerminalRun } from "./server/terminal-runs";
 import { TerminalScreens } from "./server/terminal-screens";
-import { failedMessage, lostMessage, workedNote, type CommandEnd, type CommandRun } from "./shared/terminal-run";
+import { failedMessage, lostMessage, stillMessage, workedNote, type CommandEnd, type CommandRun } from "./shared/terminal-run";
 import { ScheduledTasks } from "./server/scheduled-tasks";
 import { githubOffChecksAnswer, waitForChecksAnswer } from "./server/wait-for-checks";
 import { ArchiveReview } from "./server/archive-review";
@@ -2278,7 +2278,7 @@ export default function contribute(host: PluginServerContext) {
     for (const { agentId, brief } of briefs) await inbox.commandIs(agentId, brief.id, now);
     if (briefs.length) feeds.inbox();
   };
-  const tellAskers = async (run: TerminalRun, at: number, text: string) => {
+  const tellAskers = async (run: TerminalRun, at: number | string, text: string) => {
     const { w, questions, briefs } = await commandAsks(run);
     const agents = new Set([...questions.map(q => answerRecipients(w!, q)[0]), ...briefs.map(b => b.agentId)].filter((id): id is string => !!id));
     for (const agentId of agents) {
@@ -2291,6 +2291,8 @@ export default function contribute(host: PluginServerContext) {
     shell: () => process.env.SHELL,
     terminals: () => (api as { terminals?: unknown } | null)?.terminals as RunTerminals | undefined ?? null,
     started: (run, at) => commandIs(run, { running: { terminal: run.terminal!, at: new Date(at).toISOString() } }),
+    asks: run => commandIs(run, { running: { terminal: run.terminal!, at: new Date(run.at!).toISOString(), ...(run.asks ? { asks: true } : {}) } }),
+    still: (run, startedAt, output) => tellAskers(run, `${startedAt}:still`, stillMessage(run.command, Date.now() - startedAt, output)),
     async lost(run, startedAt) {
       await commandIs(run, { ran: { code: null, ms: Date.now() - startedAt, at: new Date().toISOString() } });
       await tellAskers(run, startedAt, lostMessage(run.command));

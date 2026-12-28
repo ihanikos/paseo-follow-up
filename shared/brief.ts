@@ -87,7 +87,7 @@ export const briefSchema = lazySchema(() => z.object({
   /** Its command ran in the tab Open in terminal opened and failed (`a-typed-command-reports-its-end`). */
   ran: z.object({ code: z.number().nullable(), ms: z.number(), at: z.string(), signIn: z.boolean().optional() }).optional(),
   /** Its command runs now, from the card's Run (`run-on-the-card`). */
-  running: z.object({ terminal: z.string(), at: z.string() }).optional(),
+  running: z.object({ terminal: z.string(), at: z.string(), asks: z.boolean().optional() }).optional(),
   /** What the developer sends or pastes, whole (an-ask-carries-its-text): drawn with Copy. */
   text: z.string().nullable().optional(),
   facts: z.array(briefFactSchema).default([]),
