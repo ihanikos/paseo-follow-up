@@ -30,7 +30,7 @@ import { applyHtml, applyPlain, substitute, type Find } from "./telegram-html";
 
 export const TOKEN_FILE = "token";
 /** The status's `privacy`: what a bot chat is and what goes into it. Said by the worker alone, so no client carries it. */
-const CLOUD_CHATS = "Telegram bot chats are cloud chats, not end-to-end encrypted: Telegram keeps them on its servers. Your Assistant's words go there as written, from every workspace. Only the bot token is always cut out; redaction rules, when you turn them on, rewrite the rest.";
+const CLOUD_CHATS = "Telegram bot chats aren't end-to-end encrypted: Telegram keeps them on its servers. Your Assistant's words go there as written, from every workspace. The bot token is always cut out; redaction rules, when on, rewrite the rest.";
 /** The redaction setting (docs/channels.md#redaction). Kept through disconnect and a bot change: it's the developer's choice, not the bot's. */
 export const SETTINGS_FILE = "settings.json";
 /** How long one redaction rule may run on one message before the message is dropped (a ReDoS can't stall the worker). */

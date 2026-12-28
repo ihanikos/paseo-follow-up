@@ -329,15 +329,37 @@ const MARKER = /<!--\s*follow-up:box v1 image=(\d+)(?: x=([\d.]+) y=([\d.]+) w=(
 export function parseBoxMarker(text: string): { image: number; box?: Box } | null {
   const m = MARKER.exec(text); if (!m) return null;
   const image = Number(m[1]);
-  if (!m[2]) return { image };
+  // Without its four numbers it is the whole image.
   const box = boxSchema.safeParse({ x: Number(m[2]), y: Number(m[3]), w: Number(m[4]), h: Number(m[5]) });
   return box.success ? { image, box: box.data } : { image };
+}
+const unattr = (s: string) => s.replace(/&lt;/g, "<").replace(/&quot;/g, '"').replace(/&amp;/g, "&");
+/** The tag `imageSection` writes: its source, its alt less the place `drawnAlt` adds, and the image's own source where another picture stands. */
+const IMAGE = /<img src="([^"]+)"[^>]*? alt="([^"]*?)(?: ?\(red box: [^")]*\))?"(?: data-from="([^"]+)")?>/;
+/**
+ * An image section read back, or null for any other text. `src` is the description's image, on which the pane draws the
+ * box itself; `at`, the picture the comment shows (the same, or one with the box in it already), is for when that image is
+ * gone from the description. The words come without their lead.
+ */
+function readImage(text: string) {
+  const marker = parseBoxMarker(text), img = IMAGE.exec(text); if (!marker || !img) return null;
+  const [tag, at, alt, from] = img;
+  return { ...marker, src: unattr(from ?? at!), at: unattr(at!), alt: unattr(alt!), words: drawnWords(text.replace(tag, "").replace(MARKER, "").trim()) };
 }
 /** The width the image is embedded at in a review body. */
 export const REVIEW_IMAGE_WIDTH = 360;
 const attr = (s: string) => s.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
-/** One image comment's section: the image again (its own source, small), the box in words, the words, the marker. */
-export function imageSection(image: ImageRef, words: string, index = image.index): string {
+/** The alt of a picture with its box drawn in: the image's own, then where the box is. */
+const drawnAlt = (alt: string, box: Box) => `${alt} (red box: ${areaWords(box)})`.trim();
+/** What the images of comments say of a picture made for them on Submit: `drawn`, where the image with the box in it is (server/box-picture.ts). */
+export type SentImage = ImageRef & { drawn?: string };
+/**
+ * One image comment's section: the image again (its own source, small), the box in words, the words, the marker. With
+ * `drawn` that picture shows the place, so the words follow it directly; its alt says the place to whoever reads the text
+ * (`drawnAlt`), and the tag keeps the image's own source in `data-from`, which GitHub leaves out of the page.
+ */
+export function imageSection(image: SentImage, words: string, index = image.index): string {
+  if (image.drawn && image.box) return `<img src="${attr(image.drawn)}" width="${REVIEW_IMAGE_WIDTH}" alt="${attr(drawnAlt(image.alt, image.box))}" data-from="${attr(image.src)}">\n\n${words.trim()}\n${boxMarker(index, image.box)}`;
   const lead = image.box ? `**In the image above, ${areaWords(image.box)}:**` : "**On the image above:**";
   return `<img src="${attr(image.src)}" width="${REVIEW_IMAGE_WIDTH}" alt="${attr(image.alt)}">\n\n${lead} ${words.trim()}\n${boxMarker(index, image.box)}`;
 }
@@ -345,14 +367,14 @@ export function imageSection(image: ImageRef, words: string, index = image.index
 export const originalImage = (image: Pick<ImageRef, "alt" | "src">) => `![${image.alt.replace(/[[\]\n]/g, " ").trim()}](${image.src})`;
 /**
  * One comment as a GitLab draft note (invariants 410, 411): a quote and the words, or an image comment. With `uploaded`
- * (GitLab markdown for the image) and a box: `drawn`, the PNG with its box drawn into it, says "In the box drawn above";
+ * (GitLab markdown for the image) and a box: `drawn`, the PNG with its box drawn into it, has the place in its alt and the words right after it;
  * otherwise (the original image, a type Follow-up doesn't draw on) "In the image above", the box only in words. Without
  * `uploaded` (not one of the project's uploads, or a whole-image comment) it is the GitHub section (the image again from
  * its own source, the area in words). Every image note keeps Follow-up's marker.
  */
 export function gitlabNote(c: Pick<ReviewComment, "quote" | "image" | "body">, index: number | undefined, uploaded?: string | null, drawn = true): string {
   if (!c.image) return `${quoteMarkdown(c.quote?.exact ?? "")}\n\n${c.body.trim()}`;
-  if (uploaded && c.image.box) return `${uploaded}\n\n**In the ${drawn ? "box drawn" : "image"} above (${areaWords(c.image.box)}):** ${c.body.trim()}\n${boxMarker(index ?? c.image.index, c.image.box)}`;
+  if (uploaded && c.image.box) return `${drawn ? uploaded.replace(/^!\[[^\]]*\]/, () => `![${drawnAlt(c.image!.alt.replace(/[[\]\n]/g, " ").trim(), c.image!.box!)}]`) : uploaded}\n\n${drawn ? "" : `**In the image above (${areaWords(c.image.box)}):** `}${c.body.trim()}\n${boxMarker(index ?? c.image.index, c.image.box)}`;
   return imageSection(c.image, c.body, index ?? c.image.index);
 }
 
@@ -373,24 +395,18 @@ export function commentWhere(c: Pick<ReviewComment, "quote" | "image" | "line" |
 export type ReviewSection =
   | { kind: "text"; markdown: string }
   | { kind: "quote"; quote: string; words: string }
-  | { kind: "box"; image: number; src: string; alt: string; box?: Box; words: string };
+  | { kind: "box"; image: number; src: string; alt: string; box?: Box; words: string; at: string };
 /**
  * A submitted review's body as sections the pane draws: Follow-up's image sections (read by their marker) draw the
  * box on the image, a quoted section can jump to its place in the description, anything else is plain Markdown.
  */
 /** A box section's words without their lead ("**In the image above, the top right:**"): the pane draws the box itself. */
-export const drawnWords = (words: string) => words.replace(/^\*\*(?:(?:In|On) the image above|In the box drawn above)[^*]*:\*\*\s*/, "");
+export const drawnWords = (words: string) => words.replace(/^\*\*(In|On) the (image|box drawn) above[^*]*:\*\*\s*/, "");
 
 export function reviewSections(body: string): ReviewSection[] {
   return body.split(/\n\n---\n\n/).map((part): ReviewSection => {
-    const marker = parseBoxMarker(part);
-    const img = /<img\b[^>]*\bsrc="([^"]+)"[^>]*>/i.exec(part);
-    if (marker && img) {
-      const alt = /\balt="([^"]*)"/i.exec(img[0])?.[1] ?? "";
-      const unattr = (s: string) => s.replace(/&lt;/g, "<").replace(/&quot;/g, '"').replace(/&amp;/g, "&");
-      const words = part.replace(img[0], "").replace(MARKER, "").trim();
-      return { kind: "box", image: marker.image, src: unattr(img[1]!), alt: unattr(alt), ...(marker.box ? { box: marker.box } : {}), words };
-    }
+    const img = readImage(part);
+    if (img) return { kind: "box", ...img };
     const lines = part.split("\n"); let n = 0;
     while (n < lines.length && /^>/.test(lines[n]!)) n++;
     if (n > 0 && n < lines.length) return { kind: "quote", quote: lines.slice(0, n).map(l => l.replace(/^> ?/, "")).join("\n").trim(), words: lines.slice(n).join("\n").trim() };
@@ -499,12 +515,8 @@ export type DescriptionThread = { quote?: string; image?: { index: number; src: 
 export function descriptionThread(body: string): DescriptionThread | null {
   if (!body.includes(DESCRIPTION_MARKER)) return null;
   const rest = body.replace(DESCRIPTION_MARKER, "").trim().replace(/^\*\*On [^*\n]*\*\*[^\n]*\n+/, "");
-  const marker = parseBoxMarker(rest); const img = /<img\b[^>]*\bsrc="([^"]+)"[^>]*>/i.exec(rest);
-  if (marker && img) {
-    const unattr = (v: string) => v.replace(/&lt;/g, "<").replace(/&quot;/g, '"').replace(/&amp;/g, "&");
-    const alt = /\balt="([^"]*)"/i.exec(img[0])?.[1] ?? "";
-    return { image: { index: marker.image, src: unattr(img[1]!), alt: unattr(alt), ...(marker.box ? { box: marker.box } : {}) }, words: drawnWords(rest.replace(img[0], "").replace(MARKER, "").trim()) };
-  }
+  const img = readImage(rest);
+  if (img) return { image: { ...img, index: img.image }, words: img.words };
   const m = new RegExp(`^\\*\\*${FROM_DESCRIPTION}\\*\\*\\n((?:>[^\\n]*(?:\\n|$))+)`).exec(rest);
   if (!m) return { words: rest };
   return { quote: m[1]!.split("\n").map(l => l.replace(/^> ?/, "")).join("\n").trim(), words: rest.slice(m[0].length).trim() };
