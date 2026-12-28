@@ -69,6 +69,7 @@ export async function open(t: TestContext, o: { /** The same app, the session op
     /** `after`: how long since the last thing (a finger is 600 ms). */
     press: async (label: string, at: "first" | "last" = "last", after = 600) => { clock.now += after; const b = buttons(label).at(at === "last" ? -1 : 0); assert.ok(b, `a button "${label}" in: ${texts()}`); await settle(() => { if (!b.props.disabled) b.props.onPress({ stopPropagation() {} }); }); },
     link: async (words: string) => { const l = r.root.findAll(n => n.type === "Text" && n.props.accessibilityRole === "link" && n.children.includes(words))[0]; assert.ok(l, `a link "${words}" in: ${texts()}`); await settle(() => l.props.onPress()); },
+    /** What the buttons are called: a long press on a phone shows it. */ labels: () => r.root.findAll(n => typeof n.props.accessibilityLabel === "string").map(n => n.props.accessibilityLabel as string),
     off: (label: string) => !!buttons(label).at(-1)?.props.disabled,
     field: () => r.root.findAll(n => n.type === "TextInput")[0]?.props.value as string | undefined,
     type: async (v: string) => { const f = r.root.findAll(n => n.type === "TextInput")[0]; assert.ok(f, `a field in: ${texts()}`); await settle(() => f.props.onChangeText(v)); },

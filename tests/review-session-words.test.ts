@@ -73,7 +73,7 @@ test("too long ago for the worker to know: the words are shown as maybe sent wit
   d.wall.now += 25 * HOUR; s = await d.open(); await d.pass(30_000);
   assert.match(s.texts(), /Maybe sent already\. Look before you send it again\..*Open it on GitHub/); assert.equal(s.field(), WORDS); assert.equal(holds(s.writes).length, 0); assert.equal(d.m.sum[A] ?? "", "", "not saved as unsent ones either");
   await d.close(); s = await d.open(); await d.pass(30_000); assert.match(s.texts(), /Maybe sent already/, "still so after another start"); assert.equal(holds(s.writes).length, 0);
-  await s.press("Skip"); assert.doesNotMatch(s.texts(), /Maybe sent already/); await s.press("Back (K)"); assert.match(s.texts(), /Maybe sent already/, "skipped and come back to");
+  await s.press("Skip"); assert.doesNotMatch(s.texts(), /Maybe sent already/); await s.press("Back"); assert.match(s.texts(), /Maybe sent already/, "skipped and come back to");
   if (s.field() === undefined) await s.press("Comment"); assert.equal(s.field(), WORDS); await s.press("Comment"); assert.equal(holds(s.writes).length, 1); d.m.send(A); await d.pass(10_000); assert.ok(!d.kept().includes(WORDS));
 });
 test("the clock was set back: how old the words are isn't known, so they are maybe sent", async t => {
