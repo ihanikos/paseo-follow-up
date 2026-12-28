@@ -1,3 +1,4 @@
+import type { AskedStarts, RequestUse } from "./open-requests";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { DEVELOPER, type Actor } from "../shared/actor";
@@ -235,7 +236,7 @@ export function onePlanOneCard(w: Pick<Workspace, "questions">, arrived: Arrived
 /** What a start is about, to tell whether two are the same work. */
 export type StartOf = { id: string; keys: readonly string[]; projectId: string | null; branch: string | null; title: string };
 /** A start the Assistant asks for: with what the gate is asked for (Dispatch's `gate`), every key of either kind or null. */
-export type AskedStart = StartOf & { ask: string | readonly string[] | null; /** The Assistant's handoff. */ handoff?: boolean };
+export type AskedStart = StartOf & { ask: string | readonly string[] | null; /** The Assistant's handoff. */ handoff?: boolean; /** Its task and title, to tell which request it is for. */ work?: string };
 /** The id of a start that gets no record here (another host's, or one Paseo makes directly): after a restart nobody knows whether it began. */
 export const unrecorded = (planId: string) => `unrecorded:${planId}`;
 /** A press a start stands on (a-press-is-remembered): its question, the issue ("" for work without one), and whether it counts for one start only. */
@@ -437,6 +438,8 @@ export type HeldPlansDeps = {
   handoffs?: { started(input: { dispatchId: string; title: string; origin: HandoffOrigin }): Promise<void> };
   /** The starts that still wait for another host (server/fleet.ts outbox). */
   elsewhere?(): Promise<readonly OutboxItem[]>;
+  /** Which of the developer's requests in chat a start used up (a-request-counts-until-it-is-done). Absent (tests): only their newest message counts. */
+  requests?: AskedStarts;
   now?(): number;
   log?(line: string): void;
   retryMs?: number;
@@ -463,6 +466,8 @@ export class HeldPlans {
   private confirming = new Set<string>();
   private turn: Promise<unknown> = Promise.resolve();
   constructor(private d: HeldPlansDeps) {}
+  /** Read by the gate, off the same moment as the chat. */
+  get asked(): AskedStarts | undefined { return this.d.requests; }
   private now() { return this.d.now?.() ?? Date.now(); }
   private get checkMs() { return this.d.checkMs ?? CHECK_MS; }
   private async question(id: string): Promise<Question | undefined> { return (await this.d.store.snapshot()).assistant?.questions.find(q => q.id === id); }
@@ -474,10 +479,11 @@ export class HeldPlans {
   async open(ready: () => Promise<void> = async () => undefined): Promise<void> {
     try {
       await ready();
+      await this.d.requests?.begin();
       this.opened = true;
       for (const i of await this.d.elsewhere?.() ?? []) if (i.start) this.inChat.set(i.start.id, { ...i.start, branch: null, host: i.hostLabel });
       const questions = (await this.d.store.snapshot()).assistant?.questions ?? [];
-      for (const by of questions.flatMap(openStarts)) if (!this.inChat.has(by)) this.inChat.set(by, null);
+      for (const by of [...questions.flatMap(openStarts), ...await this.d.requests?.open() ?? []]) if (!this.inChat.has(by)) this.inChat.set(by, null);
       await Promise.all([...questions.filter(isStarting).map(q => this.run(q.id)), ...[...this.inChat.keys()].map(id => this.settleChat(id))]);
     } catch (error) {
       this.d.log?.(`pressed plans can't start: ${line(error)}`);
@@ -532,16 +538,19 @@ export class HeldPlans {
   }
   private async over(id: string, off: boolean): Promise<void> {
     if (await this.used(id)) await this.d.store.mutateWorkspace(ASSISTANT_KEY, w => settleIn(w, id, off));
+    await this.d.requests?.settled(id);
     this.inChat.delete(id);
   }
   /** A restart cut off a start that has no record: it may be running, so what it used up stays used, and that is said. */
   private async unknown(id: string): Promise<void> {
-    const on = ((await this.d.store.snapshot()).assistant?.questions ?? []).filter(q => openStarts(q).includes(id)).map(q => q.id);
+    const on = ((await this.d.store.snapshot()).assistant?.questions ?? []).filter(q => openStarts(q).includes(id)).map(q => q.id), words = !on.length && !!(await this.d.requests?.open())?.includes(id);
     await this.over(id, false);
+    if (words) this.d.tell("Follow-up notice: a start the developer asked for in chat was cut off when Follow-up restarted, and it can't tell whether it started. Look for it before anything else. If it isn't there, ask the developer again on a card.");
     if (on.length) this.d.tell(`Follow-up notice: a start of what ${on.join(" and ")} asked about was cut off when Follow-up restarted, and it can't tell whether it started. Look for it before anything else. If it isn't there, ask the developer again on a card.`);
   }
   /** `why` null: it was refused before it began, and the tool's reply says so. */
   private async giveBack(id: string, why: string | null, /** What to say it was when nothing comes back: it stood on their own words. */ named?: string): Promise<void> {
+    await this.d.requests?.giveBack(id);
     const back = await this.used(id) ? await this.d.store.mutateWorkspace(ASSISTANT_KEY, w => giveBackIn(w, id, why)) : [];
     this.inChat.delete(id);
     // Its old message on a line closed with it, so it goes out again, whether or not the start had begun.
@@ -788,15 +797,17 @@ export class HeldPlans {
    * refused while the same work is on its way, when its own card has gone, or when a press it stands on (`presses`) was
    * used. Returns how to give everything back when the start is refused after all.
    */
-  async claim(start: StartOf, presses: readonly UsedPress[] = []): Promise<(() => Promise<void>) | null> {
+  async claim(start: StartOf, presses: readonly UsedPress[] = [], /** Their words it stands on. */ requests: readonly RequestUse[] = []): Promise<(() => Promise<void>) | null> {
     const records = await this.d.dispatch.records(), busy = this.busy(start, records);
     if (busy) throw new Error(`Nothing started: ${busy}`);
     // The same plan again at the same moment: the first one's entry is its own to remove.
     if (this.inChat.has(start.id)) throw new Error("Nothing started: this plan is starting already.");
     // In the same step as the check, so two at the same moment see each other.
     this.inChat.set(start.id, start);
+    let took = false;
     try {
       const arrived = await this.arrivals();
+      if (requests.length) { await this.d.requests?.use(start.id, requests); took = true; }
       if (presses.length || (await this.d.store.snapshot()).assistant?.questions.some(q => q.plans)) await this.d.store.mutateWorkspace(ASSISTANT_KEY, w => {
         const unread = w.questions.find(q => reading(q, arrived) === "waits" && plansOf(q).some(p => p.id !== start.id && overlaps(startOf(p), start))), own = holding(w.questions, start.id);
         // A noted plan that is starting: its answer was read long ago.
@@ -807,7 +818,11 @@ export class HeldPlans {
         usePresses(w, start, presses);
         claimIn(w, start, "in chat", new Date(this.now()).toISOString(), start.id);
       });
-    } catch (error) { this.inChat.delete(start.id); throw error; }
+    } catch (error) {
+      if (took) await this.unclaim(start.id);
+      this.inChat.delete(start.id);
+      throw error;
+    }
     return () => this.unclaim(start.id);
   }
 }

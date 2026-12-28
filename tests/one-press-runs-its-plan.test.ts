@@ -75,7 +75,7 @@ test("another agent's answer, a recorded one and a quoted one start nothing", as
   await f.settle();
   assert.equal((await f.question(b.id)).plans, undefined);
   f.typed(`For reference, what I got:\n${answerMessage(await f.question(b.id), "A")}`);
-  await assert.rejects(f.confirm(b.planId), /doesn't ask for/);
+  await assert.rejects(f.confirm(b.planId), /Nothing the developer asked for covers/);
   assert.deepEqual(f.made, []);
 });
 
@@ -376,7 +376,7 @@ test("one plan goes on one card and one option; an unknown or old id goes on non
 test("the go-ahead in chat starts the card's plan and closes the card; without one it is refused as today", async t => {
   const f = await heldFixture(t);
   const { id, planId } = await asked(f);
-  await assert.rejects(f.confirm(planId), /doesn't ask for|approve/);
+  await assert.rejects(f.confirm(planId), /Nothing the developer asked for covers|approve/);
   assert.equal((await f.question(id)).closed, null);
   f.typed("yes, start a workspace for ACME-12");
   await f.confirm(planId); await f.settle();

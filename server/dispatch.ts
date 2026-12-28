@@ -97,7 +97,7 @@ export type DispatchDeps = {
    * null. `key`: the source's Linear key, or every key of a start with several; null for any other source. `actionId`: the action it would run ("task" is
    * the Assistant's handoff, which the developer's own request covers). A check that fails blocks the start.
    */
-  gate?(actor: Actor, key: string | readonly string[] | null, actionId?: string | null): Promise<string | null>;
+  gate?(actor: Actor, key: string | readonly string[] | null, actionId?: string | null, /** Its task and title, to tell which of the developer's requests it is for. */ work?: string): Promise<string | null>;
   /**
    * Right before a start is recorded, for every caller: throws when this work is starting already; else what the start
    * settles is settled in one write (server/held-plans.ts). Returns how to give it back when nothing was recorded.
@@ -173,6 +173,9 @@ function withoutPath(error: unknown): unknown {
   console.warn(`[follow-up] a start handed over here: ${error.message}`);
   return new Error("Follow-up couldn't read or save its own files there.");
 }
+/** What a start is about: its name, an issue's title or the task's words, and the brief. Never the developer's note. */
+const workOf = (title: string, source: DispatchSource, brief: string | undefined) => [title, source.title, source.kind === "text" ? source.body : "", brief ?? ""].filter(Boolean).join("\n");
+
 export class DispatchService {
   private running = new Map<string, Promise<void>>();
   private timer: ReturnType<typeof setTimeout> | null = null;
@@ -292,7 +295,7 @@ export class DispatchService {
     }, input.note) : "";
     const instructions = input.instructions ?? (rendered && [rendered, alsoLine(also, action?.id), input.context].filter(Boolean).join("\n\n"));
     const ask = askedKeys(source, also);
-    const gate = await this.d.gate?.(actor, ask, action?.id ?? null).catch(error => { blockers.push(errorLine(error)); return null; });
+    const gate = await this.d.gate?.(actor, ask, action?.id ?? null, workOf(title, source, input.context)).catch(error => { blockers.push(errorLine(error)); return null; });
     if (gate) blockers.push(gate);
     // This dispatch's own agent (the Agent chip, dispatch's `agent`, start_workspace's provider/model/thinking): ids or
     // labels, checked against Paseo's catalog by the one check (invariant 369).
@@ -364,7 +367,7 @@ export class DispatchService {
       promptHash: plan.hash, prompt: plan.instructions, images, ...(ourLine(plan.source.body, images) ? { imagesOnly: true } : {}), state: "queued", step: "Waiting to start", workspaceId: null, agentId: null, error: null, leftBehind: null,
       attempts: 0, nextTryAt: null, undoUntil: null, ...(input.start ? { start: input.start } : {}),
     })).catch(refused);
-    const giveBack = await this.d.claim?.(actor, { id, keys: [...plan.source.kind === "linear" && plan.source.key ? [plan.source.key] : [], ...plan.also ?? []], projectId: plan.where.projectId, branch: plan.branch, title: plan.title, ask: askedKeys(plan.source, plan.also ?? []), handoff: action.id === HANDOFF_ACTION }).catch(refused);
+    const giveBack = await this.d.claim?.(actor, { id, keys: [...plan.source.kind === "linear" && plan.source.key ? [plan.source.key] : [], ...plan.also ?? []], projectId: plan.where.projectId, branch: plan.branch, title: plan.title, ask: askedKeys(plan.source, plan.also ?? []), handoff: action.id === HANDOFF_ACTION, work: workOf(plan.title, plan.source, input.context) }).catch(refused);
     const dropped: ImageRef[] = [];
     const first = await this.d.store.mutate(f => {
       // Two presses at once: the first one's record stands, and only it starts.

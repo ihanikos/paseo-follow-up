@@ -46,6 +46,7 @@ import { isRecovery, withRuntimePrelude, invokeSelf, PLUGIN_ID } from "./shared/
 import { displayPreferences, followUpRowMigration, rankerEnabled, trustBypassEnabled } from "./shared/display";
 import { closeAsk, deferredNow, DEFAULT_QUESTION_MODE, QUESTION_DEDUPE_MIGRATION, anyAnsweredInChat, dropUnsentAnswers, collapseDuplicateQuestions, questionPreferences, isOpen as questionOpen, type Question, type QuestionMode } from "./shared/questions";
 import { cardDecisions, CardActs } from "./server/card-runner";
+import { AskedStarts } from "./server/open-requests";
 import { HeldPlans, arrival, withoutPlans } from "./server/held-plans";
 import { askQuestion, coverNote, mergedDecisionsNote, stillOpenNote, needsYouLinks, needsYouQuestions, recordAnswer, settleAsks, syncTaskQuestions, turnQuestionsRecord, undoDismiss, withdrawQuestion } from "./server/questions";
 import { dismissItem, dismissedNeeds, undoDismissItem } from "./server/dismiss";
@@ -3808,10 +3809,10 @@ export default function contribute(host: PluginServerContext) {
       },
     } : null,
     // The Overseer's own dispatch needs the developer's ask or approval, as start_workspace always did.
-    gate: async (actor, key, actionId) => {
+    gate: async (actor, key, actionId, work) => {
       if (!overseer || !await overseer.isAssistant(actor)) return null;
       if (!api) throw new Error(NO_CHAT);
-      return overseer.newWorkspaceGate(api as unknown as OverseerPaseo, key, actionId === HANDOFF_ACTION);
+      return overseer.newWorkspaceGate(api as unknown as OverseerPaseo, key, actionId === HANDOFF_ACTION, work);
     },
     claim: async (actor, start) => {
       if (!overseer || !await overseer.isAssistant(actor)) return heldPlans.stands(start.id);
@@ -3833,7 +3834,7 @@ export default function contribute(host: PluginServerContext) {
   });
   // a-press-runs-its-plan: the starts on the Assistant's cards.
   const heldPlans: HeldPlans = new HeldPlans({
-    store, dispatch: dispatcher, handoffs: { started: h => handoffs?.started(h) ?? Promise.resolve() },
+    store, dispatch: dispatcher, requests: new AskedStarts({ directory }), handoffs: { started: h => handoffs?.started(h) ?? Promise.resolve() },
     elsewhere: async () => { await fleet.load(); return fleet.outbox(); },
     send: questionId => engine.sendAnswer(ASSISTANT_KEY, questionId),
     counts: async (questionId, key) => !!api && await overseer!.stillCounts(api as unknown as OverseerPaseo, questionId, key),
