@@ -25,7 +25,7 @@ async function shots({ shoot }) {
   const title = page => page.evaluate(() => document.querySelector('[data-testid="follow-up-review-session"] [aria-current="true"]')?.getAttribute("aria-label") ?? "END");
   const goTo = async (page, name) => { await vis(page.getByRole("button", { name: new RegExp(`^${name}`) })).click(); await ready(page); await page.waitForTimeout(700); };
   // The worker remembers what it sent and the fake GitHub has it: a second picture that sends would start from the first one's end.
-  let sent = null; const SENDS = /^(stack|undo|sent|end|walk|phone-undo|phone-list)-/;
+  let sent = null; const SENDS = /^(stack|undo|returned|sent|end|walk|phone-undo|phone-list)-/;
   const add = (name, vp, theme, drive, o = {}) => shoot(`review-session-${name}`, vp, theme, !SENDS.test(name) ? drive : page => { if (sent) throw new Error(`${sent} sent reviews in this run already: render ${name} in one of its own`); sent = name; return drive(page); }, { noWide: true, ...o });
   /** One word of the frames changed on the way, as long as before: what an older worker leaves out, or a save it refuses. */
   const swap = (side, from, to) => ws => {

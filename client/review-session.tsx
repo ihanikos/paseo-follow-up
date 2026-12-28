@@ -41,7 +41,7 @@ import { again, ASK_MS, askIn, back, decide, doneCount, forward, go, heard, left
 const GUARD_MS = 500;
 /** A session left this long ago starts over. */
 const KEEP_MS = 12 * 3600_000;
-/** After leaving, the worker is asked what became of a verdict this often at most: what comes later the list's own read shows. Words it doesn't have yet are saved for as long as it takes. */
+/** After leaving, the worker is asked what became of a verdict this often at most: what comes later the list's own read shows. Words typed and not saved yet are tried for as long as it takes; those that went with that verdict wait for the session to be opened again. */
 const ASKS_AFTER = 5;
 /** Words in an open box are saved with the worker this long after the last letter. */
 const SAVE_MS = 1e3;
