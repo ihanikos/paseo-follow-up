@@ -7165,12 +7165,12 @@ function prsSearchReply(variables = {}) {
   const green = [check("test"), check("lint"), check("build")];
   const person = (login, name) => ({ __typename: "User", login, name });
   const node = ({ repo = "example/app", n, title, author = ["kai-dev", "Kai Doe"], hours = 3, pushed = hours + 0.5, base = "main", head = `kai/change-${n}`, add = 120, del = 30, files = 6,
-    decision = "REVIEW_REQUIRED", merge = "BLOCKED", draft = false, checks = green, asked = [], reviews = [], threads = [], labels = [], merged = null, auto = false, permission = "WRITE", entry = null, events = [], baseRef = null }) => ({
+    decision = "REVIEW_REQUIRED", merge = "BLOCKED", draft = false, checks = green, asked = [], waited = hours + 26, reviews = [], threads = [], labels = [], merged = null, auto = false, permission = "WRITE", entry = null, events = [], baseRef = null }) => ({
     number: n, title, url: `https://github.com/${repo}/pull/${n}`, state: merged ? "MERGED" : "OPEN", isDraft: draft,
-    updatedAt: iso(hours), mergedAt: merged ? iso(merged) : null, additions: add, deletions: del, changedFiles: files, baseRefName: base, headRefName: head, headRefOid: `7d1e${n}a`,
+    createdAt: iso(waited + 30), updatedAt: iso(hours), mergedAt: merged ? iso(merged) : null, additions: add, deletions: del, changedFiles: files, baseRefName: base, headRefName: head, headRefOid: `7d1e${n}a`,
     author: { login: author[0], name: author[1] }, repository: { nameWithOwner: repo, viewerPermission: permission, defaultBranchRef: { name: "main" }, mergeQueue: PRS_FIXTURE.queue && repo === "example/web" ? { id: "MQ_web" } : null, queueLabels: { nodes: PRS_FIXTURE.queue && repo === "example/app" ? [{ name: "merge-queue", description: "Graphite merge queue" }] : [] } },
     reviewDecision: decision, mergeStateStatus: merge, mergeable: merge === "DIRTY" ? "CONFLICTING" : "MERGEABLE", isInMergeQueue: !!entry, autoMergeRequest: auto ? { enabledAt: iso(1) } : null,
-    mergeQueueEntry: entry, queueEvents: { nodes: events.map(([kind, h, extra]) => ({ __typename: kind, createdAt: iso(h), ...extra })) },
+    mergeQueueEntry: entry, queueEvents: { nodes: [{ __typename: "PullRequestCommit", commit: { committedDate: iso(pushed) } }, ...asked.map(requestedReviewer => ({ __typename: "ReviewRequestedEvent", createdAt: iso(waited), requestedReviewer })), ...events.map(([kind, h, extra]) => ({ __typename: kind, createdAt: iso(h), ...extra }))] },
     commits: { nodes: [{ commit: { committedDate: PRS_PUSHED[n] ? new Date(PRS_PUSHED[n]).toISOString() : iso(pushed), statusCheckRollup: { contexts: { nodes: checks } } } }] },
     reviewRequests: { nodes: asked.map(r => ({ requestedReviewer: r })) },
     latestReviews: { nodes: reviews.map(([who, state, h]) => ({ state, submittedAt: iso(h), author: who })) },

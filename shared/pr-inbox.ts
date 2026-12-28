@@ -45,7 +45,9 @@ export const inboxPrSchema = lazySchema(() => z.object({
   basePr: z.number().int().optional(),
   /** Last push (ms). */
   pushedAt: z.number(),
-  /** Last push, review or comment (ms): the Updated column. */
+  /** Since when it waits for the developer's review (server/pr-inbox.ts `waitingSince`); none for a PR not asked of them, or where the forge doesn't say. */
+  waitsSince: z.number().optional(),
+  /** Last push, review or comment (ms): the Age column, but in Needs your review (`waitsSince`). */
   updatedAt: z.number(),
   mergedAt: z.number().optional(),
   additions: z.number(), deletions: z.number(), files: z.number(),
@@ -173,6 +175,8 @@ export type Tone = "danger" | "warning" | "approved" | "merged" | "muted";
 export const SORT_KEYS = ["updated", "waiting", "title", "changes"] as const;
 export type SortKey = typeof SORT_KEYS[number];
 export const SORTS: Record<SortKey, string> = { updated: "Updated", waiting: "Waiting longest", title: "Title", changes: "Changes" };
+/** A sort's name in a section: only Needs your review waits for the developer, elsewhere the same order goes by the last activity. */
+export const sortName = (s: SortKey, section: string) => s === "waiting" && section !== "review" ? "Oldest update" : SORTS[s];
 
 /** The per-host section settings (`pr-sections.json`): custom sections, and each section's sort, fold and hide. */
 export const customSectionSchema = lazySchema(() => z.object({ id: z.string().regex(/^[a-z0-9-]{1,24}$/), name: z.string().trim().min(1).max(40), filter: z.string().trim().min(1).max(200) }));
@@ -540,7 +544,10 @@ export const ago = (ms: number) => {
   const h = Math.round(m / 60); if (h < 24) return `${h}h`;
   return `${Math.round(h / 24)}d`;
 };
-export const age = (p: InboxPr, now: number) => ago(now - p.updatedAt);
+export const age = (p: InboxPr, now: number, section?: string) => ago(now - (section === "review" && p.waitsSince || p.updatedAt));
+const spelled = (ms: number) => { const a = ago(ms), n = parseInt(a); return `${n} ${a.endsWith("m") ? "minute" : a.endsWith("h") ? "hour" : "day"}${n === 1 ? "" : "s"}`; };
+/** What a row's age in Needs your review counts, for its tooltip and a screen reader. */
+export const waitWords = (p: InboxPr, now: number, section: string) => section === "review" && p.waitsSince ? `Waiting for you ${spelled(now - p.waitsSince)} · last commit ${spelled(now - p.pushedAt)} ago` : null;
 
 export function initials(name: string): string {
   const parts = name.replace(/^@/, "").split(/[\s/._-]+/).filter(Boolean);
@@ -782,7 +789,7 @@ export function linkedRow(p: InboxPr, logins: readonly string[], now: number): R
  * Merged rows sort by when they merged, newest first.
  */
 export function sortRows(rows: Row[], sort: SortKey, stacks: Map<string, Stack>, section: AnySection, blocks = sort === "updated" || sort === "waiting"): Row[] {
-  const when = (r: Row) => section === "merging" && r.pr.mergedAt ? r.pr.mergedAt : r.pr.updatedAt;
+  const when = (r: Row) => sort === "waiting" && section === "review" && r.pr.waitsSince ? r.pr.waitsSince : section === "merging" && r.pr.mergedAt ? r.pr.mergedAt : r.pr.updatedAt;
   const size = (r: Row) => r.pr.additions + r.pr.deletions;
   // Before: a sorts ahead of b under the section's sort.
   const by = (a: Row, b: Row) => sort === "title" ? a.pr.title.localeCompare(b.pr.title)
@@ -993,7 +1000,7 @@ export function rowLabel(r: Row, now: number): string {
   if (r.stack) parts.push(`${r.stack.at} of ${r.stack.of} in its stack`);
   // GitLab's list has no line counts: none is said rather than "+0 -0".
   if (p.additions + p.deletions > 0) parts.push(`+${p.additions} −${p.deletions}`);
-  parts.push(`updated ${age(p, now)} ago`);
+  parts.push(waitWords(p, now, r.section) ?? `updated ${age(p, now)} ago`);
   if (r.unread) parts.unshift("Unread");
   return parts.join(", ");
 }
@@ -1401,6 +1408,7 @@ export function inboxForAgent(v: PrInboxView, now: number, query?: string) {
         word: r.word.text || null, status: statusGlyphs(r.pr, r.me).filter(g => !g.unknown).map(g => g.words),
         ...(r.stack ? { stack: `${r.stack.at} of ${r.stack.of}`, stackName: stackLabel(inbox.stacks.get(r.key)!.prs) } : {}),
         ...(r.pr.threads.total ? { threads: threadsWords(r.pr) } : {}),
+        ...(s.id === "review" && r.pr.waitsSince ? { waitingForYouSince: new Date(r.pr.waitsSince).toISOString() } : {}),
         ...(r.pr.workspace ? { workspace: r.pr.workspace } : {}),
         ...(r.pr.workspaceTitle ? { workspaceTitle: r.pr.workspaceTitle } : {}),
         ...(r.reviewing ? { unsentReviewComments: r.reviewing } : {}),

@@ -817,7 +817,10 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
   399): asked, not a draft, not reviewed since its last push, and its review requirement not met. Once GitHub says
   approved (or, with no requirement, someone else approved and no change request is open) it moves to Waiting on the
   author with "Approved by Dana" and no Approve at rest; the sidebar's count, `pr_inbox` and the review requests read
-  the same rule.
+  the same rule. Its rows' age is how long each PR waits for the developer (`waitsSince`, invariant 1567): "3d", on hover
+  and to a screen reader "Waiting for you 3 days · last commit 4 hours ago". The column is called Age, since the other
+  sections' rows count from the last push, review or comment. GitLab's list doesn't say when a review was asked, so its
+  rows count as those do.
   The developer's own stack sits whole in its lowest open PR's section, a colleague's PR always in its own (Group by
   stack, below), head first and its base last (the order the pane's Stack rail
   and a stack card draw: bottom = next to merge), and each stacked row says its own state then the PR below it
@@ -1405,7 +1408,7 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
   pane's Stack header), says where the stack's other PRs sit when some are in another section ("+1 in Returned to
   you", hover "#12 in Returned to you", `stackElsewhere`, `elsewhereCue`) and offers Copy stack. A stack with one PR
   in a section is a plain row with its place. The row's own Merge N still merges the ready run from the base. Every
-  section's header shows its sort ("Updated", "Waiting longest"; hover "Sorted by: …", a press opens the section's
+  section's header shows its sort ("Updated", "Waiting longest", which is "Oldest update" outside Needs your review, where nothing waits for the developer: `sortName`; hover "Sorted by: …", a press opens the section's
   settings, where it changes). Grouped or not, each row of a stack draws a rail node in its left padding joined to the
   stacked rows beside it (`railLinks`), and its place ("2/3") says on hover which stack and where (`stackTip`: "2 of 3
   open in a stack, counting from the base · on #N · under #M", and "also #N in Returned to you" when the stack is

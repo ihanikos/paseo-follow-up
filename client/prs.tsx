@@ -79,7 +79,7 @@ export { CodeText } from "./pr-detail";
 import {
   BATCH_ACTIONS, queueMoving, tagsPr, ago, age, batchOf, forgeActs, buildInbox, inboxInputOf, drawnSections, searchInbox, sectionAsks, countLine, mergeState, narrowWord, isUndoAction, outcomeButton, outcomeOver, outcomeWord, pageColumns, pageOffered, prKey, readFailedEmpty, PREVIEW, railItems, railPill, refusedLine,
   editLink,
-  rowLabel, CUSTOM_MAX, SORTS, statusGlyphs, type Action, type BatchKind, type Column, type Glyph, type Inbox, type InboxPr,
+  rowLabel, CUSTOM_MAX, sortName, waitWords, statusGlyphs, type Action, type BatchKind, type Column, type Glyph, type Inbox, type InboxPr,
   type Outcome, type PageNoun, type PrDetail, type PrInboxView, type PrSections, type Row, type Section, type SectionPref, type Tone,
   offerOf, refuseWhy, stackLabel,
   compactRef, rowSubLine, wideLayout, shareRoom, previews, facesWidth, namedReviewers, peopleFirst, COLUMNS, changesWidth, reviewerName, linkedRow,
@@ -1109,7 +1109,7 @@ function actionWidth(rows: readonly Row[], ctx: RowCtx): number {
 }
 const HEADS: Partial<Record<Column, { label: string; align: "left" | "right" | "center" }>> = {
   reviewers: { label: "Reviewers", align: "left" },
-  status: { label: "Status", align: "center" }, changes: { label: "Changes", align: "right" }, updated: { label: "Updated", align: "right" }, action: { label: "", align: "right" },
+  status: { label: "Status", align: "center" }, changes: { label: "Changes", align: "right" }, updated: { label: "Age", align: "right" }, action: { label: "", align: "right" },
 };
 
 /**
@@ -1296,13 +1296,13 @@ function StackedRow({ ctx, row, first, section, rail, left, draw }: { ctx: RowCt
 function SortLabel({ ctx, section }: { ctx: RowCtx; section: Section }) {
   const { theme } = ctx; const c = theme.colors; const tr = useText();
   const ref = useRef<View>(null);
-  const tip = tr("prs.stack.sortedBy", { sort: SORTS[section.sort] });
+  const tip = tr("prs.stack.sortedBy", { sort: sortName(section.sort, section.id) });
   const at = (): MenuAnchor => { const b = (ref.current as unknown as DomNode | null)?.getBoundingClientRect?.() as { right?: number; left: number; bottom: number } | undefined; return b ? { x: (b.right ?? b.left) - 220, y: b.bottom + 4 } : null; };
   return <View ref={ref} collapsable={false}>
     <Pressable {...hoverTitle(tip)} accessibilityRole="button" accessibilityLabel={tip} onPress={() => ctx.openGear(section.id, at(), ref.current as unknown as DomNode | null)}
       style={state => ({ ...focusRing(focused(state), c), flexDirection: "row", alignItems: "center", gap: 4, minHeight: ctx.compact ? 44 : 26, paddingHorizontal: 6, borderRadius: 6, backgroundColor: hovered(state) ? c.surface1 : "transparent" })}>
       <Icon name="ArrowDownWideNarrow" size={12} color={c.foregroundMuted} />
-      <Text numberOfLines={1} style={{ color: c.foregroundMuted, fontSize: 12 }}>{SORTS[section.sort]}</Text>
+      <Text numberOfLines={1} style={{ color: c.foregroundMuted, fontSize: 12 }}>{sortName(section.sort, section.id)}</Text>
     </Pressable>
   </View>;
 }
@@ -1350,7 +1350,7 @@ function WideRow({ ctx, row, first, grid, section, rail, }: { ctx: RowCtx; row: 
       case "changes": return <Text key={k} numberOfLines={1} style={{ width: widths.changes, textAlign: "right", fontSize: 12, fontVariant: ["tabular-nums"], opacity: floating ? 0 : 1 }}>
         {p.additions + p.deletions > 0 && <><Text style={{ color: c.statusSuccess }}>{`+${p.additions}`}</Text><Text style={{ color: c.foregroundMuted }}>{" "}</Text><Text style={{ color: c.statusDanger }}>{`−${p.deletions}`}</Text></>}
       </Text>;
-      case "updated": return <Text key={k} style={{ width: widths.updated, textAlign: "right", color: c.foregroundMuted, fontSize: 12, fontVariant: ["tabular-nums"], opacity: floating ? 0 : 1 }}>{age(p, now)}</Text>;
+      case "updated": return <Text key={k} {...hoverTitle(waitWords(p, now, section))} style={{ width: widths.updated, textAlign: "right", color: c.foregroundMuted, fontSize: 12, fontVariant: ["tabular-nums"], opacity: floating ? 0 : 1 }}>{age(p, now, section)}</Text>;
       case "action": return <View key={k} style={{ width: widths.action, paddingLeft: 4, alignItems: "flex-end" }}><ActionCell ctx={ctx} row={row} show={row.restful || hw.shown} /></View>;
       default: return null;
     }
@@ -1406,7 +1406,7 @@ function MetaLine({ ctx, row, section }: { ctx: RowCtx; row: Row; section: strin
     <View style={{ flexDirection: "row", marginHorizontal: -4 }}>{statusGlyphs(p, row.me).filter(g => !g.unknown).map(g => <GlyphIcon key={g.what} theme={theme} g={g} p={p} me={row.me} touch={compact} size={ic} />)}</View>,
     // After the icons: the rail beside the row already shows the stack, and the approval must not be what is dropped.
     row.stack && <StackPlace theme={theme} row={row} stack={ctx.inbox.stacks.get(row.key)?.prs} elsewhere={elsewhereOf(ctx, row, section)} size={ic} fontSize={fs} lineHeight={lh} />,
-    <Text style={[num, { color: c.foregroundMuted }]}>{age(p, now)}</Text>,
+    <Text style={[num, { color: c.foregroundMuted }]}>{age(p, now, section)}</Text>,
     p.additions + p.deletions > 0 && <Text style={num}><Text style={{ color: c.statusSuccess }}>{`+${p.additions}`}</Text> <Text style={{ color: c.statusDanger }}>{`−${p.deletions}`}</Text></Text>,
   ].filter(Boolean);
   return <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", height: lh, overflow: "hidden" }}>

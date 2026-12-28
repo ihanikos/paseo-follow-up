@@ -33,7 +33,7 @@ import { prChangedSinceRpc, prDetailRpc, prPatchRpc, prReviewActRpc, prReviewRpc
 import { fileTree } from "../shared/file-tree";
 import { parsePrKey, prSites, prUrl, refOf } from "../shared/forge";
 import { UNDO_MS } from "../shared/pr-undo";
-import { ago, checksUrl, checksWords, PATCHES_PER_READ, prKey, reviewWords, SORTS, stackLabel, threadsWords, type InboxPr, type PrDetail, type Row, type SortKey, type Stack } from "../shared/pr-inbox";
+import { age, ago, checksUrl, checksWords, PATCHES_PER_READ, prKey, reviewWords, SORTS, stackLabel, threadsWords, type InboxPr, type PrDetail, type Row, type SortKey, type Stack } from "../shared/pr-inbox";
 import { placeOfNote, splitSuggestion } from "../shared/line-notes";
 import { commentWhere, going, NEW_COMMITS, oldCode, reviewRefusal, type ReviewView } from "../shared/pr-review";
 import { again, ASK_MS, askIn, back, decide, doneCount, forward, go, heard, joined, leftWhy, locked, nextTodo, queueOrder, SESSION_KEYS, sessionPress, settled, showsFirst, startReview, synced, todo, undoing, undone, type Mark, type ReviewSession, type Verdict } from "../shared/review-session";
@@ -579,7 +579,7 @@ const refText = (r: Row | undefined) => r ? refOf(r.pr.repo, r.pr.number) : "";
 function Meta({ theme, compact, row, count, now, brief, openLink }: { theme: Theme; compact: boolean; row: Row; /** The list's own copy, for its comments: a Resolve shows at once. */ count: InboxPr; now: number; brief: boolean; openLink: (url: string) => void }) {
   const p = row.pr, c = theme.colors, sites = prSites(p), small = { color: c.foregroundMuted, fontSize: 12, lineHeight: 16 }; const tr = useText();
   return <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flexShrink: brief ? 0 : 1, minWidth: 0 }}><Author theme={theme} p={p} size={16} />{!brief && <Text numberOfLines={1} style={{ ...small, flexShrink: 99999 }}>{`${p.author.name} ·`}</Text>}<Text numberOfLines={1} style={{ ...small, flexShrink: 1, marginLeft: brief ? 0 : -3 }}>
-    <Text accessibilityRole="link" onPress={() => openLink(sites[0]!.url)}>{refText(row)}</Text>{!brief && <>{` · ${tr("prs.session.files", { count: p.files })} · `}<Size c={c} row={row} />{` · ${ago(now - p.pushedAt)}`}</>}
+    <Text accessibilityRole="link" onPress={() => openLink(sites[0]!.url)}>{refText(row)}</Text>{!brief && <>{` · ${tr("prs.session.files", { count: p.files })} · `}<Size c={c} row={row} />{` · ${tr("prs.session.lastCommit", { age: ago(now - p.pushedAt) })}`}</>}
   </Text>{!brief && <Threads c={c} p={count} compact={compact} onPress={() => askLine(row.key, FIRST_OPEN)} />}<PrSites theme={theme} compact={compact} sites={sites} openLink={openLink} inline /></View>;
 }
 /** Checks that failed or still run, beside the title: a verdict is allowed all the same, but never without seeing them. */
@@ -637,7 +637,7 @@ function Queue({ theme, compact, s, all, rows, stacks, now, sort, onSort, onGo, 
           </View>
           <View style={{ flex: 1, minWidth: 0, gap: 1 }}>
             <Text numberOfLines={2} style={{ color: m && !on ? c.foregroundMuted : c.foreground, fontSize: compact ? 15 : 13, lineHeight: compact ? 20 : 17 }}>{r.pr.title}</Text>
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 5 }}><Author theme={theme} p={r.pr} size={16} /><Text numberOfLines={1} style={{ ...small, flexShrink: 1 }}>{r.pr.author.name.split(" ")[0]}{" · "}{!m && <><Size c={c} row={r} />{` · ${ago(now - r.pr.pushedAt)}`}</>}</Text>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 5 }}><Author theme={theme} p={r.pr} size={16} /><Text numberOfLines={1} style={{ ...small, flexShrink: 1 }}>{r.pr.author.name.split(" ")[0]}{" · "}{!m && <><Size c={c} row={r} />{` · ${age(r.pr, now, "review")}`}</>}</Text>
               {m && <><Text numberOfLines={1} style={{ ...small, marginLeft: -2, flexShrink: 1, color: m.kind === "failed" ? c.statusDanger : c.foregroundMuted }}>{markWords(m, tr)}</Text>
               {held.includes(k) && <Pressable style={{ marginLeft: 5 }} accessibilityRole="button" accessibilityLabel={tr("prs.session.undoOf", { ref: refText(r) })} hitSlop={compact ? 14 : 6} onPress={e => { e.stopPropagation(); onUndo(k); }}><Text style={{ ...small, color: c.foreground, fontWeight: "600", textDecorationLine: "underline" }}>{tr("prs.session.undo")}</Text></Pressable>}</>}<Threads c={c} p={n} /></View>
           </View>

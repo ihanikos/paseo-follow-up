@@ -13,7 +13,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { build } from "esbuild";
 // @ts-expect-error: a plain .mjs build script, no types
-import { buildClientEntry, CLIENT_EXTERNALS, stripTranslatorNotes, textKeyIds, shortenTextKeys } from "../scripts/build-client.mjs";
+import { buildClientEntry, bundleClient, CLIENT_EXTERNALS, stripTranslatorNotes, textKeyIds, shortenTextKeys } from "../scripts/build-client.mjs";
 import { paseoCompile, sizeOf, growthBase, baseSizeAt, assertNotMissingGenerated, addedReasons, judgeClientSize, parseReason, parseCap, capAt, trainMembers, trainGrowth, trainAllowed, judgeMaybeTrain, GROWTH_ALLOWANCE, CAP_HEADROOM } from "../scripts/client-size.mjs";
 import * as babel from "@babel/core";
 import { english, englishText, flatKeys, textNotes } from "../shared/i18n";
@@ -403,13 +403,17 @@ const compiled: string = await paseoCompile(shipped, root, CLIENT_EXTERNALS);
 const unescaped = compiled.replace(/\\u\{([0-9a-f]+)\}|\\u([0-9a-f]{4})|\\x([0-9a-f]{2})|\\(.)/gi, (_, cp, u, x, ch) =>
   cp || u || x ? String.fromCodePoint(parseInt(cp || u || x, 16)) : ({ n: "\n", t: "\t", r: "\r" } as Record<string, string>)[ch] ?? ch);
 
-test("translator notes never ship: no note reaches the compiled client, every English string does (invariant 1027)", () => {
+test("translator notes never ship: no note reaches the compiled client, every English string it asks for does (invariant 1027)", { timeout: 120_000 }, async () => {
   const notes = Object.entries(textNotes());
   assert.ok(notes.length > 1000, "the tables still carry their notes in source, for npm run i18n:export");
   const shipped = notes.filter(([, note]) => unescaped.includes(note)).map(([key]) => key);
   assert.deepEqual(shipped, [], "notes in the compiled client: strip them in scripts/build-client.mjs (stripTranslatorNotes)");
-  const leaves = (o: object): string[] => Object.values(o).flatMap(v => typeof v === "string" ? [v] : leaves(v));
-  const missing = leaves(englishText()).filter(text => !unescaped.includes(text));
+  // The bundle before its keys were shortened names every key it can ask for: as a literal, or by a template's start.
+  const bundle: string = await bundleClient(await textKeyIds(babel)), starts = [...bundle.matchAll(/`((?:[a-zA-Z]+\.)+[^`$]*)\$\{/g)].map(m => m[1]!);
+  const names = (key: string) => [key, key.replace(/_(one|other)$/, "")].some(k => bundle.includes(`"${k}"`) || bundle.includes(`\`${k}\``)) || starts.some(s => key.startsWith(s));
+  const asked = notes.map(([key]) => key).filter(names);
+  assert.ok(asked.length > notes.length * 0.9 && asked.length < notes.length, `${asked.length} of ${notes.length} are asked for`);
+  const missing = asked.filter(key => !unescaped.includes(key.split(".").reduce<any>((o, part) => o[part], englishText())));
   assert.deepEqual(missing, [], "English the client lost with its notes");
 });
 
@@ -480,6 +484,17 @@ test("every key, plural forms too, reads the same English through the packed cli
   const want = [...leafKeys.map(k => english(k as never)), ...pluralBases.flatMap(k => [1, 2].map(n => english(k as never, { count: n })))];
   assert.deepEqual(mod.read(), want);
   assert.ok(Object.keys(mod.table()).every(id => /^[A-Za-z][A-Za-z0-9]*(_[a-z]+)?$/.test(id)), "the packed table is flat, keyed by short ids");
+});
+
+test("a text only the worker says never ships: the tables hold the keys the client can ask for (invariant 1092)", async () => {
+  const contents = `import { english, englishText } from "./shared/i18n";\nexport const read = (d: string) => [english("prs.session.undo"), english("prs.session.files", { count: 2 }), english(\`laterChoices.\${d}\` as "laterChoices.hour")];\nexport const table = () => englishText();\n`;
+  const text: string = await buildClientEntry({ stdin: { contents, resolveDir: root, loader: "ts" } });
+  const mod = await import(`data:text/javascript;base64,${Buffer.from(text).toString("base64")}`) as { read: (d: string) => string[]; table: () => Record<string, unknown> };
+  assert.deepEqual(mod.read("tonight"), [english("prs.session.undo"), english("prs.session.files", { count: 2 }), english("laterChoices.tonight")]);
+  const later = leafKeys.filter(k => /^laterChoices\.[^.]+$/.test(k)).length;
+  assert.equal(Object.keys(mod.table()).length, 1 + 2 + later, "one text, both plural forms and every key the template can spell");
+  assert.ok(!compiled.includes(english("prs.queue.noAutoMerge")), "said by server/pr-actions.ts alone");
+  assert.doesNotMatch(compiled, /\$texts/);
 });
 
 test("a key built at run time resolves from the keys it can be, and one the build can't see fails it (invariant 1092)", async t => {
