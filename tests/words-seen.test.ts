@@ -10,7 +10,7 @@ import { until as waitFor } from "./support/until";
 import { tempDir, trackPersistence } from "./support/store-temp-dir";
 import { BODY, HEAD, KEY, NEXT, hub } from "./support/review-hub";
 import { PrReviews } from "../server/pr-review";
-import { DEVELOPER } from "../shared/actor";
+import { DEVELOPER, agentActor } from "../shared/actor";
 import { RPC_TOOLS } from "../server/agent-parity";
 import { AgentActions } from "../server/agent-actions";
 import { reviewActSchema, SUMMARY_MAX, type ReviewAct } from "../shared/pr-review";
@@ -135,6 +135,30 @@ test("words that were sent on this commit already are asked about once before th
   // Another verdict after one that arrived without its answer: it is said, and the words are asked about too.
   const b = await unanswered(t), approve = { op: "submit" as const, event: "approve" as const, head: HEAD, summary: MINE, seen: ["", MINE] }; assert.match(await b.no(approve), /arrived on the first try/); assert.match(await b.no(approve), again); assert.equal(b.g.sent.length, 1);
   b.g.head = NEXT; assert.equal(await b.no({ ...approve, head: NEXT }), "ok", "on a new commit the same words are new");
+});
+test("the same words with another verdict are another review: they go, and each verdict is asked about for itself", async t => {
+  const again = /sent already. Press again to send them once more/, a = (event: ReviewAct["event"], summary = MINE) => ({ op: "submit" as const, event, head: HEAD, summary, seen: ["", MINE] });
+  const w = await worker(t); await w.act(a("comment")); assert.equal(await w.no(a("approve")), "ok"); assert.equal(await w.no(a("request_changes", `${MINE} Per key.`)), "ok", "a part of them neither"); assert.equal(w.g.sent.length, 3);
+  for (const event of ["comment", "approve"] as const) assert.match(await w.no(a(event)), again); assert.equal(w.g.sent.length, 3); assert.equal(await w.no(a("approve")), "ok"); assert.equal(await w.no(a("comment")), "ok");
+});
+test("an agent that sends words which went already is asked the same, and gets through the same way; its answer is never the developer's", async t => {
+  const again = /sent already. Press again to send them once more/, agent = agentActor("a-2", "Agent"), a = { key: KEY, op: "submit" as const, event: "comment" as const, head: HEAD, summary: MINE };
+  const w = await worker(t); await w.act({ op: "submit", event: "comment", head: HEAD, summary: MINE });
+  const tool = RPC_TOOLS.find(x => x.name === "pr_review")! as any, rpc = { validate: async (_n: string, i: unknown) => i, call: async (n: string, i: any, actor: never) => n === "follow.pr-review-plan" ? w.r.plan(i, actor) : w.r.act(i, actor) };
+  const f = new AgentActions({ rpc, agentTitle: async () => "Agent" } as never) as any; f.note = async () => undefined; f.onTheirWord = (_c: string, _t: string, _i: unknown, run: (now?: unknown) => unknown) => run(_i);
+  const dry = async () => { let run!: () => Promise<unknown>; f.plan = (_c: string, _t: string, go: () => Promise<unknown>) => { run = go; return "p1"; }; await f.runRpc("a-2", tool, tool.input.parse(a)); return run; };
+  await assert.rejects((await dry())(), again); assert.equal(w.g.sent.length, 1);
+  assert.match(await w.no({ op: "submit", event: "comment", head: HEAD, summary: MINE }), again, "the developer wasn't asked yet"); await assert.rejects(w.r.act(a, agent), again);
+  await (await dry())(); assert.equal(w.g.sent.length, 2, "confirmed again it goes");
+});
+test("refused, the words stay in the box: in the session and on the PR's own page the second press sends them", async t => {
+  const again = /sent already. Press again to send them once more/; forgetKept();
+  const w = await worker(t); await w.act({ op: "submit", event: "approve", head: HEAD, summary: MINE }); await w.act({ op: "submit", event: "comment", head: HEAD, summary: MINE });
+  const p = await prPage(t, w); await p.type(MINE); await p.press(); await p.until("said", () => toastsNow().some(x => again.test(x.message))); await p.until("not busy", () => !p.button()?.props.disabled); assert.equal(p.words(), MINE); assert.equal(w.g.sent.length, 2);
+  await p.press(); await p.until("sent", () => w.g.sent.length === 3); assert.equal(w.g.sent[2]!.body, MINE); await p.close();
+  let asked = false; const { m, s } = await openReal(t, { onAct: (m, a) => { if (a.op === "hold" && !asked) { asked = true; throw new Error("These very words were sent already. Press again to send them once more."); } return m.act(a); } });
+  await s.pass(2000); await s.press("Comment"); await s.type(MINE); await s.press("Comment"); await s.pass(3000); assert.equal(m.has[A], undefined);
+  await s.press("Back"); assert.match(s.texts(), again, "it is said why"); await s.press("Comment"); assert.equal(s.field(), MINE); await s.press("Comment"); await s.pass(1000); assert.equal(holds(s.writes).length, 2); assert.equal(holds(s.writes)[1]!.summary, MINE); assert.ok(m.has[A], "and it waits to go");
 });
 test("words that went while more was typed after them are asked about too: only the new ones go once the first part is taken out", async t => {
   const start = /Part of this was sent already/, more = { op: "submit" as const, event: "comment" as const, head: HEAD, seen: [MINE] };
