@@ -3108,8 +3108,9 @@ export default function contribute(host: PluginServerContext) {
   // the page being opened. Nothing loads while none is waiting.
   void ready.then(async () => {
     if (stopped || loadError) return;
-    const held = await readFile(join(directory, "pr-review-held.json"), "utf8").catch(() => "");
-    if (/"state":"(held|sending)"/.test(held) && !stopped) { await prInbox(); await (await prReviews()).held.start(); }
+    // One that can't be read right now may hold some: `start` reads it again later.
+    const held = await readFile(join(directory, "pr-review-held.json"), "utf8").catch(e => (e as NodeJS.ErrnoException).code === "ENOENT" ? "" : null);
+    if ((held === null || /"state":"(held|sending)"/.test(held)) && !stopped) { await prInbox(); await (await prReviews()).held.start(); }
   }).catch(() => undefined);
   let gitlabReviewMade: Promise<import("./server/gitlab-review").GitlabReview> | null = null;
   let prInboxKept: import("./server/pr-inbox").PrInbox | null = null;

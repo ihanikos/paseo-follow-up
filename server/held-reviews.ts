@@ -90,11 +90,20 @@ export class HeldReviews {
       for (const h of Object.values(file)) if (h.state === "sent") this.wentOut.add(h.id);
       if (found) this.store.set({ ...file });
       for (const h of Object.values(file)) if (h.state === "sending") this.asks.set(h.key, { at: this.d.now() + LANDING_MS, tries: 0 });
-    })());
+    })().catch(e => { this.loading = null; throw e; }));
     return this.value!;
   }
-  /** Picks up what an earlier worker held (the worker's start; every other call does it too). */
-  async start(): Promise<void> { await this.load(); this.arm(); }
+  /** Throws while the file can't be read. Once it was, no later call here can fail on it. */
+  async ready(): Promise<void> { await this.load(); }
+  /** Picks up what an earlier worker held (the worker's start). A file that can't be read now is read again a little later each time. */
+  async start(tries = 0): Promise<void> {
+    try { await this.load(); } catch (e) {
+      console.warn(`[follow-up] ${message(e)}`);
+      if (!this.stopped) this.timer = this.timers.set(() => { this.timer = null; void this.start(tries + 1); }, ASK_AGAIN_MS[Math.min(tries, ASK_AGAIN_MS.length - 1)]!);
+      return;
+    }
+    this.arm();
+  }
 
   private put(key: string, h: HeldReview | null) {
     const next = { ...this.value };
