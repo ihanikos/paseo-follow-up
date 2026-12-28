@@ -134,7 +134,9 @@ export function useLineNotes({ ctx, s, review, act, files, threads: talks = null
       if (move === "new" || !typedIn(s.key, box)) {
         // Other words may wait on the same last line: lines chosen for a comment get a box on exactly them, beside theirs. A press on one line brings back what ends there.
         let own: Box = { line }; for (let n = 1; typedIn(s.key, own); n++) own = { line, n };
-        setBox(putAway(s.key, null).find(x => !x.box.id && draftKey(s.key, { line: here(x.box.line) }) === draftKey(s.key, { line }) && (here(x.box.line).from === line.from || move !== "new" && !line.from))?.box ?? own);
+        const left = putAway(s.key, null).filter(x => !x.box.id && typedIn(s.key, x.box) && draftKey(s.key, { line: here(x.box.line) }) === draftKey(s.key, { line }) && (here(x.box.line).from === line.from || move !== "new" && !line.from));
+        // Of two that came to this line, the one written on this commit first.
+        setBox((left.find(x => x.box.line.head === line.head) ?? left[0])?.box ?? own);
       }
       else if (move && !saving[draftKey(s.key, box!)]) carry(box!, { ...box!, line, own: true }); // words wait in a box: a stray press on the code doesn't move it
     },
