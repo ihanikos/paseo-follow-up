@@ -2290,7 +2290,7 @@ export default function contribute(host: PluginServerContext) {
     }
   };
   const terminalOutput = new TerminalOutput(join(directory, "terminal-output"));
-  const runTerminals = lastingTerminals(withDaemon, apiOver);
+  const runTerminals = lastingTerminals();
   const terminalRuns = new TerminalRuns(join(directory, "terminal-runs"), {
     shell: () => process.env.SHELL,
     terminals: () => runTerminals,
