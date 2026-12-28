@@ -15,6 +15,7 @@ import { Field } from "./field";
 import { FloatingSurface } from "./floating-surface";
 import { DialogFrame } from "./dialog-frame";
 import { forgetKept, readKept, useKept, writeKept } from "./kept";
+import { alsoTold } from "./review-words";
 import { ImageCommentsContext, ImageViewer, refocus, type DrawMode, type DrawTarget } from "./image-viewer";
 import type { ViewedImage } from "../shared/image-fit";
 import { MenuItemContent, menuItemRow } from "./menu-item";
@@ -463,11 +464,11 @@ export function ReviewBox({ ctx, pr, review, act, start, onClose }: { ctx: Ctx; 
   // Written elsewhere since: both are kept, one under the other.
   useEffect(() => {
     if (!mine || !there) return;
-    const had = mine.seen.includes(there); if (had ? there === mine.words : there.includes(mine.words.trim())) setMine(null); else if (!had) setMine({ words: `${there}\n\n${mine.words}`, seen: [...mine.seen, there] });
+    const had = mine.seen.includes(there); if (had ? there === mine.words : there.includes(mine.words.trim())) setMine(null); else if (!had) setMine({ words: `${there}\n\n${mine.words}`, seen: alsoTold(mine.seen, there) });
   }, [there]); // eslint-disable-line react-hooks/exhaustive-deps
   /** Saves or sends them; only the words that went are cleared. */
   const say = async (a: Pick<ReviewAct, "op" | "event">) => {
-    const seen = [...mine?.seen ?? [there], summary]; if (mine) setMine({ words: summary, seen });
+    const seen = alsoTold(mine?.seen ?? [there], summary); if (mine) setMine({ words: summary, seen });
     const out = await act({ ...a, summary, seen }); if (!out.unseen && readKept(at, mine)?.words === summary) setMine(null); return out;
   };
   const [busy, setBusy] = useState(false); const [discarding, setDiscarding] = useState(false);

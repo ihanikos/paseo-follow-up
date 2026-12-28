@@ -16,7 +16,7 @@ import { keyIsMine, mayTakeFocus } from "./list-keys";
 import { OutOfSight } from "./pr-detail";
 import { KeysSheet } from "./catch-up";
 import { whenWordsCame } from "./kept-device";
-import { adopt, allMine, goOn, keep, readMine, stillThere, tooOld, typedHere, type Mine } from "./review-words";
+import { adopt, allMine, alsoTold, goOn, keep, readMine, stillThere, tooOld, typedHere, type Mine } from "./review-words";
 import { homeOf, landOn, reviewKey, useReview } from "./pr-review";
 import { patchAllKey, WaitCount } from "./pr-files-all";
 import { openBox, unadded } from "./open-words";
@@ -206,7 +206,7 @@ export function ReviewSessionScreen({ theme, compact, now, rows, stacks, all, pr
     hosted(key, words ? { text: words, maybe: true } : { text: known(key), base: known(key), maybe: true });
     sign(x => settled(x, key, { kind: "maybe", verdict, ...(words ? { words } : {}) })); if (atNow.current === key && words && !gone.current) setBox(verdict);
   };
-  const tell = (key: string, text: string) => { const m = goOn(allMine()[key]); hosted(key, { ...m, told: [...new Set([...m.told ?? [m.base ?? known(key)], text])] }); };
+  const tell = (key: string, text: string) => { const m = goOn(allMine()[key]); hosted(key, { ...m, told: alsoTold(m.told ?? [m.base ?? known(key)], text) }); };
   // Back in a session: whatever was on its way when it was left has an answer by now, or is asked about again.
   me.current = () => {
     adopt();
@@ -373,7 +373,7 @@ export function ReviewSessionScreen({ theme, compact, now, rows, stacks, all, pr
         if (all!.back && tooOld(all!)) { unsure(key, m.verdict, all!.text ?? m.words); save(key); return; }
         // Its words are the newest unless the worker has others by now, written on the PR's own page or elsewhere.
         const has = allMine()[key];
-        if (v.summary && !has?.told?.includes(v.summary)) if (m.undo || !m.why) forget(key, m.words); else also(key, v); else if (m.words && has?.text === undefined) keep(key, { ...has, text: m.words });
+        if (v.summary && !has?.told?.includes(v.summary)) also(key, v); else if (m.words && has?.text === undefined) keep(key, { ...has, text: m.words });
         sign(x => m.undo && m.why === undefined ? undone(x, key) : settled(x, key, { kind: "failed", verdict: m.verdict, ...words, why: m.why ?? tr("prs.session.lost") }));
         // Another window's verdict waits there: that one is left alone, and shown.
         if (going(v)) learn(key, v); else if (!gone.current && m.undo && m.words && atNow.current === key) setBox(m.verdict);

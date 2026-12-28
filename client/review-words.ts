@@ -31,6 +31,8 @@ const set = (all: Record<string, Mine>) => { writeKept(WORDS, all, NO_WORDS); re
 export const typedHere = (m?: Mine) => m?.maybe && m.text === m.base ? undefined : m?.text;
 /** The entry to go on from, with a verdict or by typing: what it only kept of the worker's is left out, or it would come back as typed here. */
 export const goOn = (m?: Mine): Mine => m?.maybe && typedHere(m) === undefined ? { ...m, text: undefined, base: undefined, maybe: undefined } : m ?? {};
+/** Every text the worker may have by now, once each: what it had first, and the last ones that were sent. */
+export const alsoTold = (had: string[], text: string) => { const [first, ...rest] = new Set([...had, text]); return [first!, ...rest.slice(-19)]; };
 /** This load of the page. */
 const page = () => { const id = readKept("review-session-page", "") || newOneShot(); writeKept("review-session-page", id, ""); return `${PRE}${id}:`; };
 

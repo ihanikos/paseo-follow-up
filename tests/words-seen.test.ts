@@ -14,7 +14,7 @@ import { RPC_TOOLS } from "../server/agent-parity";
 import { AgentActions } from "../server/agent-actions";
 import type { ReviewAct } from "../shared/pr-review";
 
-const { ReviewBox, useReview } = await import("../client/pr-review"), { toastsNow } = await import("../client/toast-store"), { forgetKept } = await import("../client/kept");
+const { ReviewBox, useReview } = await import("../client/pr-review"), { toastsNow } = await import("../client/toast-store"), { forgetKept } = await import("../client/kept"), { alsoTold } = await import("../client/review-words");
 const THEIRS = "The queue is never emptied.", MINE = "And the cap is too low.", BOTH = `${THEIRS}\n\n${MINE}`, NO = /written in this review since you looked/;
 
 async function worker(t: TestContext) {
@@ -41,6 +41,15 @@ test("an agent's summary goes over the words its dry run showed, never over the 
     const plan = await dry(); assert.equal(plan.out.before.was, first, "the agent sees what it replaces"); await w.act({ op: "summary", summary: THEIRS }); await assert.rejects(plan.run(), NO); assert.equal(await w.words(), THEIRS); assert.equal(w.g.sent.length, 0);
     const again = await dry(); assert.equal(again.out.before.was, THEIRS); await again.run(); if (op === "submit") assert.equal(w.g.sent[0]!.body, MINE); else assert.equal(await w.words(), MINE);
   }
+});
+test("in the session: Undo before the verdict is answered, and another window's words are there: both are in the box", async t => {
+  let free!: () => void; const slow = new Promise<void>(done => { free = done; }), { m, s } = await openReal(t, { onAct: (m, a) => a.op === "hold" ? slow.then(() => m.act(a)) : m.act(a) });
+  await s.pass(2000); await s.press("Comment"); await s.type(MINE); m.sum[A] = THEIRS; await s.press("Comment"); await s.press("Undo"); await s.settle(); free(); await s.pass(8000);
+  assert.equal(m.has[A], undefined); assert.equal(m.sum[A], BOTH); assert.equal(s.field(), BOTH);
+});
+test("many saves that fail: the texts that are remembered stay few, the first one among them", () => {
+  let had = ["What was there."]; for (let i = 0; i < 90; i++) had = alsoTold(alsoTold(had, `Text ${i}`), `Text ${i}`);
+  assert.equal(had.length, 20); assert.equal(had[0], "What was there."); assert.equal(had.at(-1), "Text 89"); assert.equal(new Set(had).size, had.length);
 });
 test("in the session: a verdict pressed in a window that hasn't seen them doesn't go, and all the words are in its box", async t => {
   for (const mine of ["", MINE]) {
