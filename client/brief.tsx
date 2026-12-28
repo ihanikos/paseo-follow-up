@@ -515,6 +515,7 @@ function BriefCardBody({ item, theme, layout, agentId, deps, embedded = false, s
   // agent for every card in its chat. A card is actionable only when the server says this exact brief is open.
   const readBrief = useRpc(inboxBriefRpc);
   const cache = useQueryClient();
+  useCommandNow(deps, agentId);
   const live = useQuery({ queryKey: liveBriefKey(agentId), queryFn: () => readBrief({ agentId }), enabled: row.state === "open" && !!agentId, refetchInterval: LIVE_BRIEF_POLL_MS, staleTime: 5_000 });
   // an-answered-question-leaves-the-card: subscribed, so a question answered on another surface, by an agent or before
   // this page loaded (the list lands after the first frame) leaves the card without anything else redrawing it.
@@ -922,7 +923,6 @@ function useCommandNow(deps: BriefDeps, agentId: string) {
 function ChatAsk(props: BriefCardProps) {
   const { item: { data: row }, agentId, deps, theme, layout } = props;
   const readBrief = useRpc(inboxBriefRpc);
-  useCommandNow(deps, agentId);
   // An item settled on another surface redraws the card, as a question does (an-answered-question-leaves-the-card).
   useSyncExternalStore(deps.live?.subscribe ?? noLive, deps.live?.version ?? noVersion, deps.live?.version ?? noVersion);
   const [settling, setSettling] = useState(false);

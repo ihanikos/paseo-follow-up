@@ -486,9 +486,9 @@ test("a-typed-command-reports-its-end: the row says when the ask's command faile
   assert.equal((await row()).brief?.commandAt, at(3));
   await s.done();
   // The card's own read is every 30 s: found in the real app (2026-12-28), an open card said nothing for that long.
-  const card = readFileSync(new URL("../client/brief.tsx", import.meta.url), "utf8"), chat = card.slice(card.indexOf("function ChatAsk("));
-  assert.ok(chat.indexOf("useCommandNow(deps, agentId)") > 0 && chat.indexOf("useCommandNow(deps, agentId)") < chat.indexOf("return"), "the chat's card follows it, before any early return");
-  assert.match(readFileSync(new URL("../index.client.tsx", import.meta.url), "utf8"), /rows: inbox,/);
+  const card = readFileSync(new URL("../client/brief.tsx", import.meta.url), "utf8"), body = card.slice(card.indexOf("function BriefCardBody("));
+  assert.ok(body.indexOf("useCommandNow(deps, agentId)") > 0 && body.indexOf("useCommandNow(deps, agentId)") < body.indexOf("  return"), "the one card every surface draws follows it (the chat, Home, Catch up, the panel)");
+  for (const f of ["../index.client.tsx", "../client/home.tsx"]) assert.match(readFileSync(new URL(f, import.meta.url), "utf8"), /row: agentId => inbox\.rows\(\)[^\n]*rows: inbox,/, "and is handed the store its row comes from");
   assert.match(readFileSync(new URL("../index.server.ts", import.meta.url), "utf8"), /inbox\.commandFailed\(agentId, brief\.id, ran\);\n\s+if \(briefs\.length\) feeds\.inbox\(\);/, "and the worker pushes the row at once");
 });
 test("invariant 280: an unrelated message while an Action card is open keeps its Needs-you row and the count through the agent's turn", async () => {
