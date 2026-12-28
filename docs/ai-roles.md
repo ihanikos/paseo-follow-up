@@ -308,7 +308,7 @@ it answers itself, bigger work goes to a new workspace.
   queued for another host isn't reported back. If the Assistant starts a subagent anyway (Claude Code's Agent, Paseo's
   `create_agent`, `paseo run`), the hook's PostToolUse adds one plain line pointing at `start_workspace` pr=false, at
   most once in 10 minutes (`assistantSubagentNudge`); nothing is blocked.
-- <a id="a-request-counts-until-it-is-done"></a>**A request counts until it is done** (invariant `a-request-counts-until-it-is-done`,
+- <a id="a-request-counts-until-it-is-done"></a>**A request counts until it is done** (invariant 1561, `a-request-counts-until-it-is-done`,
   `requestFor` and `AskedStarts` in `server/open-requests.ts`). The start gate goes through the developer's last 20
   messages in the chat, newest first (`developerTurns`: theirs alone, whether typed, steered into a running turn, or
   from Slack, Telegram or a voice note), so an agent's message, a notification or a schedule after a request never hides it.
