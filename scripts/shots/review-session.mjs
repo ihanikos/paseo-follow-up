@@ -37,6 +37,17 @@ async function shots({ shoot }) {
     if (vp === PHONE) { await vis(page.getByRole("button", { name: /\d+ of \d+ done$/ })).click(); await page.waitForTimeout(700); }
     await goTo(page, "Limit login"); await page.waitForTimeout(1500); await page.locator("#follow-up-line-strays").filter({ visible: true }).scrollIntoViewIfNeeded(); await page.waitForTimeout(500);
   };
+  /** Sent, no answer, and Follow-up closed for more than a day: nobody can tell any more. One of them left the list since. */
+  const maybe = async (page, vp, end) => {
+    await page.evaluate(([mine, gone]) => {
+      const at = Date.now() - 30 * 3600_000, put = (k, words) => localStorage.setItem(`follow-up:written:pr-review:words:earlier:${k}`, JSON.stringify({ way: { id: `hold-${k}`, verdict: "request_changes", words, at }, at }));
+      put("example/app#6131", mine); put("example/app#6017", gone);
+    }, [words, "The old importer still reads this column. Can it stay until that is gone?"]);
+    await page.reload(); await vis(page.getByRole("button", { name: /^Review \d+$/ })).click(); await ready(page);
+    if (end) { for (let i = 0; i < 24 && !await page.getByTestId("follow-up-review-end").isVisible().catch(() => false); i++) { await vis(page.getByRole("button", { name: /^(Skip|Next)/ })).click(); await page.waitForTimeout(620); } await page.waitForTimeout(500); return; }
+    if (vp === PHONE) { await vis(page.getByRole("button", { name: /\d+ of \d+ done$/ })).click(); await page.waitForTimeout(700); }
+    await goTo(page, "Limit login"); await vis(page.getByText(/^Maybe sent already/)).waitFor({ timeout: 20_000 }); await page.waitForTimeout(500);
+  };
   let sent = null; const SENDS = /^(stack|undo|returned|sent|end|walk|phone-undo|phone-list)-/;
   const add = (name, vp, theme, drive, o = {}) => shoot(`review-session-${name}`, vp, theme, !SENDS.test(name) ? drive : page => { if (sent) throw new Error(`${sent} sent reviews in this run already: render ${name} in one of its own`); sent = name; return drive(page); }, { noWide: true, ...o });
   /** One word of the frames changed on the way, as long as before: what an older worker leaves out, or a save it refuses. */
@@ -107,6 +118,8 @@ async function shots({ shoot }) {
       console.log(`[code] pushed: ${JSON.stringify(await page.evaluate(() => [...document.querySelectorAll('[id^="follow-up-line-note:"],[data-testid="follow-up-review-together"]')].map(x => x.innerText.replace(/\s+/g, " "))))}`);
     });
     await add(`strays-${size}-${theme}`, vp, theme, async page => { await start(page, vp); await goTo(page, "Limit login"); await strays(page, vp); });
+    await add(`maybe-${size}-${theme}`, vp, theme, async page => { await start(page, vp); await maybe(page, vp); });
+    await add(`maybe-over-${size}-${theme}`, vp, theme, async page => { await start(page, vp); await maybe(page, vp, true); });
     await add(`threads-more-${size}-${theme}`, vp, theme, async page => { await start(page, vp); await goTo(page, "One invoice"); await vis(page.getByRole("button", { name: /^Go to web\/invoices\/list/ })).click(); await page.waitForTimeout(1500); });
     await add(`checks-${size}-${theme}`, vp, theme, async page => { await start(page, vp); await goTo(page, "Email a link"); });
     await add(`keys-${size}-${theme}`, vp, theme, async page => { await start(page, vp); await key(page, "s"); });
@@ -138,6 +151,7 @@ async function shots({ shoot }) {
       console.log("[code] low", await page.evaluate(() => { const b = document.querySelector('[data-testid="follow-up-line-box"]').getBoundingClientRect(); return JSON.stringify({ top: b.top, bottom: b.bottom, high: innerHeight }); }));
       await vis(page.getByRole("button", { name: /^Just a comment/ })).click(); await page.setViewportSize(PHONE); await page.waitForTimeout(500); page.keepFocus = true; });
     await add(`phone-strays-${theme}`, PHONE, theme, async page => { await start(page, PHONE); await strays(page, PHONE); });
+    await add(`phone-maybe-${theme}`, PHONE, theme, async page => { await start(page, PHONE); await maybe(page, PHONE); });
     await add(`phone-list-${theme}`, PHONE, theme, async page => { await start(page, PHONE); await tap(page, "Approve"); await tap(page, "Skip"); await tap(page, /\d+ of \d+ done$/); });
     await add(`phone-writing-${theme}`, PHONE, theme, async page => { await start(page, PHONE); await tap(page, "Request changes"); await page.keyboard.type(words); });
   }

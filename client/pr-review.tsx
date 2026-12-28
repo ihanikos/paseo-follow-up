@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
-import { usePrRpc } from "./prs-fleet";
+import { useHostName, usePrRpc } from "./prs-fleet";
 import { useRaiseWhile } from "./raise-over";
 import { Image, Platform, View } from "react-native";
 import { useRoutedRpc as useRpc } from "./fleet";
@@ -60,8 +60,8 @@ export const useWords = (key: string, body: string, thread?: string) => {
 const adding = (k: string) => `pr-review:${k}:adding:`;
 /** The developer let go of the words: what is written there next is another comment. */
 export const forgetAdds = (k: string) => forgetKept(adding(k));
-/** Puts what a computer answered on screen, unless a review waits on another one: that is the PR's review, and stays. */
-const show = (client: QueryClient, k: string, v: ReviewView) => { const home = homeOf(client.getQueryData<ReviewView>(reviewKey(k))); if (!home || home === v.host) client.setQueryData(reviewKey(k), v); };
+/** Puts what a computer answered on screen, unless a review waits on another one: that is the PR's review, and stays. Whether it is on screen now. */
+const show = (client: QueryClient, k: string, v: ReviewView) => { const home = homeOf(client.getQueryData<ReviewView>(reviewKey(k))), on = !home || home === v.host; if (on) client.setQueryData(reviewKey(k), v); return on; };
 /** Asks the computer a comment was first tried on what became of it, and shows its review. Nothing is changed by it (`asking-changes-nothing`). */
 export function useBecame(k: string) {
   const read = usePrRpc(prReviewRpc), client = useQueryClient();
@@ -73,7 +73,7 @@ export function useBecame(k: string) {
 /** One PR's review: the pending comments and summary (no GitHub read), and one change at a time. `home`: the computer it is on, when that is known. */
 export function useReview(s: Pick<PrSubject, "key" | "repo" | "headSha">, enabled = true, home?: (key: string) => string | undefined) {
   const read = usePrRpc(prReviewRpc); const write = usePrRpc(prReviewActRpc);
-  const queryClient = useQueryClient();
+  const queryClient = useQueryClient(), nameOf = useHostName(), tr = useText();
   // One read of the list that misses a computer must not split a review over two.
   const at = () => home ? home(s.key) : homeOf(queryClient.getQueryData<ReviewView>(reviewKey(s.key)));
   // Nothing waits there any more: the PR's review is where the list says by now.
@@ -96,7 +96,8 @@ export function useReview(s: Pick<PrSubject, "key" | "repo" | "headSha">, enable
       return { review: v } as Awaited<ReturnType<typeof write>>;
     });
     if (place) writeKept(place, "", "");
-    show(queryClient, s.key, out.review);
+    // Saved, but in a review that isn't the one on screen: said, or nobody would look for it there.
+    const v: ReviewView = out.review; if (!show(queryClient, s.key, v) && v.comments.some(c => c.id === a.id)) pushToast("info", tr("prs.lines.onHost", { host: nameOf(v.host!) }));
     // The list's Submit review · N and Approve's refusal follow (invariant 385).
     void queryClient.invalidateQueries({ queryKey: PRS_KEY });
     // A sent review takes its PR out of Needs your review at once, and the sidebar's count with it (invariant 384).

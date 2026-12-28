@@ -1,0 +1,119 @@
+// The words of a review when the app closes before anybody has them (words-survive-closing, invariant 1465.7): they are there
+// when it is opened again, gone from this device once they went, and never sent by themselves or twice. Invented data only.
+import test, { type TestContext } from "node:test";
+import assert from "node:assert/strict";
+import { act, create, createElement, theme, type Rendered } from "./support/render";
+import { testQueryClient } from "./support/query-client";
+import { QueryClientProvider } from "@tanstack/react-query";
+import { NOW } from "./support/inbox-pr";
+import { A, B, holds, host, open, real, toasts, view, type Act, type Real } from "./support/session-screen";
+import type { Disk } from "../client/kept";
+
+const { forgetKept, writeKept } = await import("../client/kept"), W = await import("../client/review-words"), { Conversation } = await import("../client/pr-detail");
+const HOUR = 3600_000, WORDS = "The retry loop never stops when the queue is empty.";
+let loads = 0;
+/** One device: its storage, its clock, the worker, and the app that is opened and closed on it. */
+async function device(t: TestContext, m: Real = real()) {
+  const has = new Map<string, string>(), wall = { now: NOW }, g = globalThis as { localStorage?: unknown }, was = Object.getOwnPropertyDescriptor(g, "localStorage"); let full = false;
+  const disk: Disk = { get length() { return has.size; }, key: i => [...has.keys()][i] ?? null, getItem: k => has.get(k) ?? null, setItem: (k, v) => { if (full) throw new Error("QuotaExceededError"); has.set(k, v); }, removeItem: k => { has.delete(k); } };
+  forgetKept(); Object.defineProperty(g, "localStorage", { value: disk, configurable: true, writable: true });
+  t.after(() => { forgetKept(); if (was) Object.defineProperty(g, "localStorage", was); else delete g.localStorage; });
+  let page!: Awaited<ReturnType<typeof open>>;
+  const d = {
+    m, has, wall, fill: (yes: boolean) => { full = yes; }, get page() { return page; },
+    /** The words on disk, whichever key they are under. */ kept: () => [...has.values()].join("\n"),
+    /** The app opened. `act`: what the worker does with what is sent; `ask`: what it says. */
+    open: async (o: { act?: (a: Act) => unknown; ask?: (k: string) => unknown; prs?: Parameters<typeof open>[1] extends { prs?: infer P } | undefined ? P : never } = {}) => {
+      const load = (await import(`../client/review-session?load=${++loads}`) as typeof import("../client/review-session")).ReviewSessionScreen;
+      for (const x of toasts.toastsNow()) toasts.dismissToast(x.id);
+      t.mock.method(Date, "now", () => wall.now); page = await open(t, { act: a => m.act(a), ask: k => m.v(k), ...o, load }); return page;
+    },
+    /** The app is gone, at once: what it had on disk is all that is left. Nothing it still does reaches anybody. */
+    close: async () => {
+      const left = new Map(has); host.rpc.reply = () => new Promise(() => undefined); await page.leave(); t.mock.timers.reset(); t.mock.restoreAll();
+      forgetKept(); has.clear(); for (const [k, v] of left) has.set(k, v);
+    },
+    pass: async (ms: number) => { wall.now += ms; await page.pass(ms); },
+  };
+  return d;
+}
+const never = () => new Promise(() => undefined);
+const box = async (s: { press(l: string): Promise<void>; type(v: string): Promise<void> }, words: string) => { await s.press("Comment"); await s.type(words); };
+
+test("words-survive-closing: sent, no answer, the app closed; opened again the words are there, and nothing goes by itself", async t => {
+  const d = await device(t); let s = await d.open({ act: a => a.op === "hold" ? never() : d.m.act(a) });
+  await box(s, WORDS); await s.press("Comment"); assert.equal(holds(s.writes).length, 1); await d.close(); assert.ok(d.kept().includes(WORDS), "on this device");
+  d.wall.now += 60_000; s = await d.open(); await d.pass(1000);
+  assert.match(s.texts(), /Not sent/); await s.press("Comment"); assert.equal(s.field(), WORDS); assert.equal(holds(s.writes).length, 0);
+  await d.pass(HOUR); assert.equal(holds(s.writes).length, 0, "nor later");
+  await s.press("Comment"); assert.equal(holds(s.writes).length, 1); d.m.send(A); await d.pass(10_000); assert.ok(!d.kept().includes(WORDS), "gone from the device once it went");
+  assert.deepEqual(d.m.log.filter(x => x.startsWith("hold") && x.includes(WORDS)).length, 1);
+});
+test("typed and closed right after the last letter: the words are there, saved with the worker, and off this device then", async t => {
+  const d = await device(t); let s = await d.open(); await box(s, WORDS.slice(0, -1)); await s.type(WORDS); await d.close();
+  assert.equal(d.m.sum[A] ?? "", "", "the worker never got them"); s = await d.open(); await d.pass(2000); await s.press("Comment"); assert.equal(s.field(), WORDS);
+  assert.equal(d.m.sum[A], WORDS); assert.equal(d.kept().includes(WORDS), false); assert.equal(holds(s.writes).length, 0);
+  // Emptied is a change too.
+  await s.type(""); await d.close(); s = await d.open(); await d.pass(2000); assert.equal(d.m.sum[A], ""); assert.equal(d.has.size, 0, JSON.stringify([...d.has]));
+});
+test("the worker sent it while the app was closed: the PR says so and its words are not offered again", async t => {
+  for (const later of [5_000, 60_000, 25 * HOUR]) {
+    const d = await device(t); let s = await d.open({ act: a => { const out = d.m.act(a); return a.op === "hold" ? never() : out; } }); await box(s, WORDS); await s.press("Comment"); await d.close(); d.m.send(A);
+    d.wall.now += later; s = await d.open(); await d.pass(30_000); assert.equal(holds(s.writes).length, 0); assert.equal(d.kept().includes(WORDS), false, `after ${later}`); assert.doesNotMatch(s.texts(), /Not sent|Maybe sent/);
+    await s.press("Previous PR").catch(() => undefined); await d.close();
+  }
+});
+test("closed and opened within its 8 seconds: the review goes on, and is not taken back", async t => {
+  const d = await device(t); let s = await d.open({ act: a => { const out = d.m.act(a); return a.op === "hold" ? never() : out; } }); await box(s, WORDS); await s.press("Comment"); await d.close();
+  d.wall.now += 2000; s = await d.open(); await d.pass(1000); assert.equal(d.m.log.filter(x => x.startsWith("undo")).length, 0); assert.equal(d.m.has[A]!.state, "held");
+  d.m.send(A); await d.pass(30_000); assert.equal(d.kept().includes(WORDS), false); assert.equal(holds(s.writes).length, 0);
+});
+test("too long ago for the worker to know: the words are shown as maybe sent with a link, and go only by the developer's press, once", async t => {
+  const d = await device(t); let s = await d.open({ act: a => a.op === "hold" ? never() : d.m.act(a) }); await box(s, WORDS); await s.press("Comment"); await d.close();
+  d.wall.now += 25 * HOUR; s = await d.open(); await d.pass(30_000);
+  assert.match(s.texts(), /Maybe sent already\. Look before you send it again\..*Open it on GitHub/); assert.equal(s.field(), WORDS); assert.equal(holds(s.writes).length, 0); assert.equal(d.m.sum[A] ?? "", "", "not saved as unsent ones either");
+  await d.close(); s = await d.open(); await d.pass(30_000); assert.match(s.texts(), /Maybe sent already/, "still so after another start"); assert.equal(holds(s.writes).length, 0);
+  await s.press("Skip"); assert.doesNotMatch(s.texts(), /Maybe sent already/); await s.press("Back (K)"); assert.match(s.texts(), /Maybe sent already/, "skipped and come back to");
+  if (s.field() === undefined) await s.press("Comment"); assert.equal(s.field(), WORDS); await s.press("Comment"); assert.equal(holds(s.writes).length, 1); d.m.send(A); await d.pass(10_000); assert.ok(!d.kept().includes(WORDS));
+});
+test("the clock was set back: how old the words are isn't known, so they are maybe sent", async t => {
+  const d = await device(t); let s = await d.open({ act: a => a.op === "hold" ? never() : d.m.act(a) }); await box(s, WORDS); await s.press("Comment"); await d.close();
+  d.wall.now -= HOUR; s = await d.open(); await d.pass(30_000); assert.match(s.texts(), /Maybe sent already/); assert.equal(holds(s.writes).length, 0);
+});
+test("other words came to the worker while the app was closed: both are kept", async t => {
+  const d = await device(t); let s = await d.open(); await box(s, WORDS); await d.close(); d.m.sum[A] = "From the other device.";
+  s = await d.open(); await d.pass(2000); await s.press("Comment"); assert.equal(s.field(), `From the other device.\n\n${WORDS}`); assert.equal(d.m.sum[A], s.field());
+});
+test("each PR has its own entry, and a page only writes and clears its own", async t => {
+  const d = await device(t); const s = await d.open(); await box(s, WORDS);
+  const mine = [...d.has.keys()].filter(k => k.includes("pr-review:words:")); assert.equal(mine.length, 1); assert.ok(mine[0]!.endsWith(A));
+  // Another window of this app writes for the same PR, and for another one.
+  const theirs = (k: string) => `follow-up:written:pr-review:words:other:${k}`; d.has.set(theirs(A), JSON.stringify({ text: "Theirs.", at: d.wall.now })); d.has.set(theirs(B), JSON.stringify({ text: "Theirs too.", at: d.wall.now }));
+  await s.type(`${WORDS} More.`); await d.pass(2000); assert.equal(d.m.sum[A], `${WORDS} More.`); assert.deepEqual([...d.has.keys()].filter(k => k.includes("words:")).sort(), [theirs(A), theirs(B)].sort(), "ours is cleared, theirs stay");
+});
+test("an entry another window goes on writing is left to it: neither cleared nor put back", async t => {
+  const d = await device(t); await d.open(); const theirs = `pr-review:words:other:${A}`, on = `follow-up:written:${theirs}`;
+  d.has.set(on, JSON.stringify({ text: "First.", at: d.wall.now })); await act(async () => { W.adopt(); }); assert.equal(W.allMine()[A]!.text, "First.");
+  d.has.set(on, JSON.stringify({ text: "First, and more.", at: d.wall.now })); await act(async () => { W.keep(A, { text: "Mine." }); }); assert.match(d.has.get(on)!, /First, and more/);
+  // Cleared there: it isn't taken up here again.
+  await act(async () => { W.keep(A, {}); W.adopt(); }); assert.equal(W.allMine()[A]!.text, "First, and more."); d.has.delete(on); await act(async () => { W.stillThere(A); }); assert.equal(W.allMine()[A], undefined);
+});
+test("the storage is full: it is said once, and typing and sending go on", async t => {
+  const d = await device(t); const s = await d.open(); d.fill(true); await box(s, "A"); await s.type("Ab"); await s.type(WORDS);
+  assert.equal(s.toasts().filter(x => /storage is full/.test(x)).length, 1); assert.equal(s.field(), WORDS); await s.press("Comment"); assert.equal(d.m.has[A]!.state, "held"); assert.ok(d.m.log.some(x => x.includes(WORDS)));
+});
+test("a broken entry never stops the session: it is said once and dropped, the others are read", async t => {
+  const d = await device(t); d.has.set(`follow-up:written:pr-review:words:old:${B}`, "{"); d.has.set(`follow-up:written:pr-review:words:old2:${B}`, "7");
+  for (const [i, x] of [{ way: { id: "h", verdict: "changes", words: "x", at: 1 } }, { way: { verdict: "comment", words: "x", at: 1 } }, { text: "x", told: 7 }].entries()) d.has.set(`follow-up:written:pr-review:words:odd${i}:${B}`, JSON.stringify({ ...x, at: d.wall.now }));
+  d.has.set(`follow-up:written:pr-review:words:old:${A}`, JSON.stringify({ text: WORDS, base: "", at: d.wall.now }));
+  const s = await d.open(); await d.pass(2000); await s.press("Comment"); assert.equal(s.field(), WORDS); assert.equal(d.kept().includes("{"), false);
+});
+test("a reply put away with Esc, the app closed: opened again its button says there is a draft, and a press shows the words", async t => {
+  const d = await device(t), said = "Because the first one can be lost."; let r!: Rendered;
+  const thread = { id: "T1", path: "src/a.ts", line: 3, side: "new", resolved: false, outdated: false, canReply: true, canResolve: true, canUnresolve: true, more: 0, comments: [{ id: "c1", author: "rin-q", body: "Why twice?", at: NOW, url: "" }] };
+  const show = () => act(async () => { r = create(createElement(QueryClientProvider, { client: testQueryClient() }, createElement(Conversation as never, { ctx: { theme, compact: false, now: NOW, openLink() {} }, s: { key: A, repo: "example/app", number: 41, url: "", headSha: "sha41", updatedAt: 1 }, detail: { files: [], threads: [thread], comments: [], reviews: [], links: {} }, queryKey: ["x"] }))); });
+  const field = () => r.root.findAll(n => n.type === "TextInput")[0], press = (title: string) => act(async () => { r.root.findAll(n => n.type === "Pressable" && n.findAll(x => x.type === "Text").some(x => x.children.includes(title)))[0]!.props.onPress({ stopPropagation() {} }); });
+  await show(); await press("Reply"); await act(async () => { field()!.props.onChangeText(said); }); await act(async () => { field()!.props.onKeyPress({ nativeEvent: { key: "Escape" } }); }); assert.equal(field(), undefined);
+  const left = new Map(d.has); act(() => r.unmount()); forgetKept(); assert.equal(d.has.size, 0); for (const [k, v] of left) d.has.set(k, v);
+  await show(); t.after(() => act(() => r.unmount())); assert.equal(field(), undefined); await press("Reply · draft"); assert.equal(field()!.props.value, said);
+});

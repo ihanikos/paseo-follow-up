@@ -87,6 +87,7 @@ import { STABLE_GUTTER } from "./scroll-gutter";
 import { ReviewSessionScreen } from "./review-session";
 import { IssuesView } from "./issue-triage";
 import { PrsFleetRouter, prsPageKey, usePrsFleet, type PrsCopy, type PrsFleet } from "./prs-fleet";
+import { useWordsDevice } from "./kept-device";
 import { isKeptPrs, keptPrs, notePrsRead, onKeptPrs } from "./prs-kept";
 import { hoverTitle } from "./hover-title";
 import { dateText } from "../shared/kept-intl";
@@ -176,6 +177,7 @@ const PR_LIST_MIN_PX = 380;
 const SPLIT_ID = "follow-up-prs-split";
 
 export function PrsPage(props: PrsPageProps) {
+  useWordsDevice();
   const fleet = usePrsFleet(props.deps.copies ?? NO_COPIES, props.deps.lead ?? null);
   // Paseo's own sidebar while this page is open (docs/prs.md#paseos-sidebar): a phone's is a drawer, so there is no choice there.
   const [sidebar, setSidebar] = useViewChoice<string>("prs_sidebar", "hidden");

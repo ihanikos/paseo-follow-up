@@ -16,7 +16,7 @@ import { prInboxRpc, prLineNowRpc, prPatchRpc, prReviewActRpc, prReviewRpc } fro
 
 const host = await import("./support/native/plugin-client.mjs" as string) as any;
 const { useLineNotes, WaitingReply } = await import("../client/line-notes"); const { undoable, useReview } = await import("../client/pr-review"); const { toastsNow: toasts, dismissToast } = await import("../client/toast-store");
-const { createPrsFleet, PrsFleetRouter } = await import("../client/prs-fleet"); const { forgetKept, keptKeys, readKept, writeKept } = await import("../client/kept"); const W = await import("../client/open-words");
+const { createPrsFleet, PrsFleetRouter } = await import("../client/prs-fleet"); const { forgetKept, keptKeys, readKept, writeKept } = await import("../client/kept"); const W = await import("../client/open-words"), { askDone } = await import("../client/thread-keys");
 
 /** Until no worker is answering, and what its answers start has run. */
 let busy = 0; const rest = async () => { await act(async () => { let calm = 0; await until(() => (calm = busy ? 0 : calm + 1) > 2, "the workers' answers"); }); };
@@ -175,6 +175,21 @@ test("one read of the list misses a computer: a review stays whole on the one it
   assert.deepEqual(await bodies(kiln), ["First.", "Second."]); assert.deepEqual(await bodies(harbor), []); assert.deepEqual(p.api.review.comments.map((c: any) => c.body), ["First.", "Second."]);
 });
 // SEEDS=200 FROM=0 for more of them.
+test("a comment is saved in the review on one computer while the one on screen is on another: it says on which, by its name", async t => {
+  host.refHost.set({ hosts: [{ serverId: "kiln", label: "Kiln in the attic", status: "online" }, { serverId: "harbor", label: "Harbor", status: "online" }], workspaces: [], titles: {} }); t.after(() => host.refHost.set({ hosts: [], workspaces: [], titles: {} }));
+  const SAYS = /in the review on Kiln in the attic/, told = () => toasts().filter(x => SAYS.test(x.message)), quiet = () => { for (const x of toasts()) dismissToast(x.id); };
+  const agents = (w: Worker) => w.r.act({ key: KEY, op: "add", id: "agents-own", line: on("d();"), head: HEAD, body: "On harbor." } as never, DEVELOPER);
+  // An Add that had arrived there and was never answered, and a change of a comment that waits there.
+  askDone(); // What an earlier test asked to be shown.
+  for (const change of [false, true]) { forgetKept(); quiet(); const kiln = await worker(t), harbor = await worker(t); let at = "kiln", cut = false;
+    const net = (w: Worker) => async (c: unknown, i: any) => { if (c === prInboxRpc) return LIST(w === kiln ? "kiln" : "harbor", at); if (cut && w === kiln && c !== prPatchRpc) { if (i.op) await answer(w, c, i, HEAD); throw new Error("lost"); } return answer(w, c, i, HEAD); };
+    const f = createPrsFleet([{ hostId: "harbor", rpc: net(harbor) }, { hostId: "kiln", rpc: net(kiln) }] as never, () => "harbor")!; await f.read({} as never); if (!change) open("charge(card);", "First."); let p = await page(t, { fleet: f });
+    if (change) { await p.read(); await p.do(() => p.api.act({ op: "add", line: on("charge(card);"), head: HEAD, body: "First." })); await p.press("Edit"); await p.type("Second."); p.close(); } else { cut = true; await p.press("Add"); cut = false; }
+    assert.equal(told().length, 0, "nothing to say yet"); at = "harbor"; await agents(harbor); await f.read({} as never); if (change) p = await page(t, { fleet: f }); await p.read();
+    await p.press(change ? "Save" : "Add"); assert.deepEqual([await bodies(kiln), await bodies(harbor)], [[change ? "Second." : "First."], ["On harbor."]]); assert.deepEqual(p.api.review.comments.map((c: any) => c.body), ["On harbor."]); assert.equal(told().length, 1, `change: ${change}`);
+    // One saved in the review on screen says nothing.
+    quiet(); await p.do(() => p.api.act({ op: "add", line: on("a();"), head: HEAD, body: "Here." })); assert.deepEqual(await bodies(harbor), ["On harbor.", "Here."]); assert.equal(told().length, 0); p.close(); }
+});
 test("random orders on two computers, one of them at times a push behind and answers lost: each goes once, with its newest words, on its own code", async t => {
   const from = Number(process.env.FROM ?? 0);
   for (let seed = from; seed < from + Number(process.env.SEEDS ?? 6); seed++) {
