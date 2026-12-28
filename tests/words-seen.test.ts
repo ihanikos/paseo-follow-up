@@ -141,6 +141,12 @@ test("the same words with another verdict are another review: they go, and each 
   const w = await worker(t); await w.act(a("comment")); assert.equal(await w.no(a("approve")), "ok"); assert.equal(await w.no(a("request_changes", `${MINE} Per key.`)), "ok", "a part of them neither"); assert.equal(w.g.sent.length, 3);
   for (const event of ["comment", "approve"] as const) assert.match(await w.no(a(event)), again); assert.equal(w.g.sent.length, 3); assert.equal(await w.no(a("approve")), "ok"); assert.equal(await w.no(a("comment")), "ok");
 });
+test("a verdict that waits is replaced by another one with its words: the first one's window still has them, so they are asked about", async t => {
+  const again = /sent already. Press again to send them once more/, a = (op: "hold" | "submit", event: ReviewAct["event"], hold?: string) => ({ op, event, head: HEAD, summary: MINE, seen: ["", MINE], ...(hold ? { hold } : {}) });
+  const w = await worker(t); await w.act(a("hold", "comment", "h1")); assert.equal(await w.no(a("submit", "approve")), "ok"); assert.equal(w.g.sent.length, 1);
+  assert.match(await w.no(a("hold", "comment", "h2")), again); assert.equal(await w.no(a("hold", "comment", "h3")), "ok", "pressed again it waits to go");
+  const b = await worker(t); await b.act(a("hold", "comment", "h1")); await b.act({ op: "undo", hold: "h1" }); await b.act(a("submit", "approve")); assert.match(await b.no(a("submit", "comment")), again); assert.equal(await b.no(a("submit", "request_changes")), "ok", "never pressed before");
+});
 test("an agent that sends words which went already is asked the same, and gets through the same way; its answer is never the developer's", async t => {
   const again = /sent already. Press again to send them once more/, agent = agentActor("a-2", "Agent"), a = { key: KEY, op: "submit" as const, event: "comment" as const, head: HEAD, summary: MINE };
   const w = await worker(t); await w.act({ op: "submit", event: "comment", head: HEAD, summary: MINE });

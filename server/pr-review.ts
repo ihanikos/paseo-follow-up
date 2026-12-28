@@ -15,7 +15,7 @@ import { join } from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { WriteBehind } from "./write-behind";
 import { checkRecords, readRecords } from "./kept-records";
-import { ABOUT_TO_GO, HeldReviews, LANDING_MS, NotAsked, ON_ITS_WAY, Refused, type Arrived, type Mark } from "./held-reviews";
+import { ABOUT_TO_GO, HeldReviews, LANDING_MS, NotAsked, ON_ITS_WAY, Refused, SETTLED_KEEP, type Arrived, type Mark } from "./held-reviews";
 import type { Timers } from "./delivery";
 import { actorBy, type Actor } from "../shared/actor";
 import { forgeOf, parsePrKey, isGithubRepo, prRef } from "../shared/forge";
@@ -391,10 +391,13 @@ export class PrReviews {
   private asked = new Map<string, string>();
   /** The last words sent on each PR with each verdict: more may have been typed after them while they went, or a box still has a part of them. */
   private lastSent = new Map<string, { head: string; text: string }>();
-  /** `events`: what they went as, and the verdict that was pressed when that is another one: its box still has them. */
-  private async sentWords(key: string, head: string, summary: string, ...events: ReviewEvent[]) {
-    const text = summary.trim(); if (!text) return;
+  /** The verdicts pressed on each PR since its last review went: one that was replaced or undone, or arrived as another one, still has its words in a box. */
+  private pressed = new Map<string, ReviewEvent[]>();
+  private press(key: string, event: ReviewEvent) { this.pressed.set(key, [event, ...(this.pressed.get(key) ?? []).filter(e => e !== event)]); }
+  private async sentWords(key: string, head: string, summary: string, event: ReviewEvent) {
+    this.press(key, event); const events = this.pressed.get(key)!, text = summary.trim(); this.pressed.delete(key); if (!text) return;
     const ids = events.map(e => { this.lastSent.set(`${key} ${e}`, { head, text }); return this.wentWith(key, head, e, text); });
+    for (const old of [...this.lastSent.keys()].slice(0, -SETTLED_KEEP)) this.lastSent.delete(old);
     for (const id of ids) this.asked.delete(id);
     await this.held.forgo(ids);
   }
@@ -404,7 +407,7 @@ export class PrReviews {
     /** Whole words of it, wherever the spaces and line ends are. */
     const has = (all: string, part: string) => ` ${all.replace(/\s+/g, " ")} `.includes(` ${part.replace(/\s+/g, " ")} `), at = last?.head === head ? last.text : null;
     const went = !!at && has(at, text) || await this.held.isGone(id);
-    if (!text || this.asked.get(id) === by || !went && !(at && has(text, at))) return;
+    if (!text || this.asked.get(id) === by || !went && !(at && has(text, at))) { this.press(key, event); return; }
     this.asked.set(id, by); throw new Error(went ? SENT_ALREADY : SENT_PART);
   }
 
@@ -439,7 +442,7 @@ export class PrReviews {
     const theirs = !own.includes(saved) && ![t.h.summary, t.was, ...a.seen ?? [said]].some(x => x.trim() === saved), summary = theirs ? [saved, own].filter(Boolean).join("\n\n") : own;
     const more = comments.length > 0 || !!own.trim();
     this.save(more || theirs ? { ...all, [a.key]: { summary, head: d?.head ?? "", comments, at: this.now() } } : without(all, a.key));
-    this.d.sent?.(a.key, t.h.event); await this.sentWords(a.key, t.h.head, t.h.summary, t.h.event, a.event ?? "comment");
+    this.d.sent?.(a.key, t.h.event); this.press(a.key, a.event ?? "comment"); await this.sentWords(a.key, t.h.head, t.h.summary, t.h.event);
     if (more || (a.event ?? "comment") !== t.h.event) throw new Error(ARRIVED);
     // The very same verdict from the session: it is this one, so the page is told what it is told of its own.
     if (a.op === "hold") await this.held.found({ ...t.h, ...(a.hold ? { id: a.hold } : {}), url: there.url, comments: t.had.size });
@@ -626,7 +629,7 @@ export class PrReviews {
       this.save(without(await this.all(), a.key)); this.labRead.delete(a.key);
       // What GitLab took: an approval that didn't go leaves the sent comments a Comment, and the warning says why.
       const took: ReviewEvent = out.warning && event === "approve" ? "comment" : event;
-      this.d.sent?.(a.key, took); await this.sentWords(a.key, pinned || pr.head, summary, took, event);
+      this.d.sent?.(a.key, took); await this.sentWords(a.key, pinned || pr.head, summary, took);
       return { review: await this.view(a.key), sent: { event: took, comments: out.published, url: out.url, ...(out.warning ? { warning: out.warning } : {}) } };
     }
     // Invariant 1122: with changed files, every comment is its own resolvable thread; without, those on the description are quotes in the body.
