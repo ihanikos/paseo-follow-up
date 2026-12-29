@@ -253,6 +253,23 @@ test("with its keys window open no key is a verdict; Shift+A opens nothing at th
   await s.leave();
 });
 
+test("Esc is for the PR open beside the session while there is one, and leaves the session once it is closed", async t => {
+  const g = globalThis as any, was = { os: native.Platform.OS, doc: g.document, add: g.addEventListener, off: g.removeEventListener }; const hears = new Set<(e: any) => void>();
+  native.Platform.OS = "web"; g.document = { body: {}, activeElement: null, visibilityState: "visible", querySelectorAll: () => [], querySelector: () => null };
+  g.addEventListener = (type: string, f: any) => { if (type === "keydown") hears.add(f); }; g.removeEventListener = (type: string, f: any) => { if (type === "keydown") hears.delete(f); };
+  t.after(() => { native.Platform.OS = was.os; g.document = was.doc; g.addEventListener = was.add; g.removeEventListener = was.off; });
+  const { openPanel, closePanel, prOpen, PrPanelHost } = await import("../client/pr-panel"), { displayValues, publishDisplay } = await import("../client/display-store"); let r!: Rendered;
+  publishDisplay({ ...displayValues(), enable_pr_beside: true } as never); t.after(() => publishDisplay({ ...displayValues(), enable_pr_beside: undefined } as never));
+  const node = { contains: () => false, isConnected: true, parentElement: null, closest: () => null, getClientRects: () => [1], getBoundingClientRect: () => ({ left: 0, right: 900, top: 0, width: 900 }), querySelectorAll: () => [], focus() {}, addEventListener() {}, removeEventListener() {} };
+  const { s } = await openReal(t);
+  await s.settle(() => { r = create(createElement(PrPanelHost, { theme }), { createNodeMock: () => ({ ...node, parentElement: node }) }); });
+  await s.settle(() => { assert.ok(openPanel({ label: "Pull request #43", draw: () => null })); });
+  const esc = () => s.settle(() => { for (const f of [...hears]) f({ key: "Escape", shiftKey: false, metaKey: false, ctrlKey: false, altKey: false, repeat: false, target: null, preventDefault() {}, stopPropagation() {} }); });
+  await esc(); assert.deepEqual([prOpen(), s.exits], [true, 0], "the panel's own Esc: tests/pr-beside-web.test.ts");
+  await s.settle(() => closePanel()); await esc(); assert.deepEqual([prOpen(), s.exits], [false, 1]);
+  await act(async () => r.unmount()); await s.leave();
+});
+
 /** An open box on a line of code of `key`, which the page drew earlier and doesn't now (scrolled away, its file folded). */
 const penOn = (key: string, words: string) => { writeKept(`pr-review:${key}:line-box`, { line: { path: "a.ts", side: "new", line: 3, code: ["x"], head: "sha41" } }, null as never); writeKept(`pr-review:${key}:line:a.ts|new|3|sha41`, { words, code: null }, null as never); };
 test("a-typed-letter-is-never-a-verdict: also beside a box, a reply or an edit on the code that isn't drawn now", async t => {
