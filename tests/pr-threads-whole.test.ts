@@ -172,6 +172,22 @@ test("a push or a re-request answers a change request on its page, whatever thre
   }
 });
 
+test("the list says replied only when every thread was read, now or by the last read", async t => {
+  const pr = asked(6, "abc1234"), first = thread(false, "oskar-rev", "fern-dev");
+  const failed: { asked: string[]; down?: boolean; pr: object } = { asked: [], down: true, pr }, threads = { 7: [first, ...many(60, true)] };
+  const inbox = page(await tempDir(t, "prs-whole-"), threads, failed);
+  const row = async () => (await inbox.read({ wait: true, fresh: true })).prs[0]!.answered;
+  assert.equal(await row(), undefined, "a page failed on the first read");
+  failed.down = false;
+  assert.equal(await row(), "replied", "all read");
+  failed.down = true;
+  assert.equal(await row(), "replied", "the last read has the rest");
+  threads[7] = [...threads[7], thread(false)];
+  assert.equal(await row(), undefined, "one more came, and it wasn't read");
+  const long = page(await tempDir(t, "prs-whole-"), { 7: [first, ...many(660, true)] }, { asked: [], pr });
+  assert.equal((await long.read({ wait: true })).prs[0]!.answered, undefined, "past the limit");
+});
+
 test("a page of the rest costs a point, with or without who wrote", () => {
   assert.deepEqual([graphqlCost(restThreadsQuery(false)), graphqlCost(restThreadsQuery(true))], [1, 1]);
 });
