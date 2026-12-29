@@ -421,7 +421,7 @@ export function Waits({ c, k, warn, n, act, children }: { c: Colors; k: string; 
   const bad = going ? c.statusSuccess : way ? c.statusDanger : c.statusWarning, said = going ? tr("prs.lines.sending") : way ? tr("prs.lines.refused", { why: way.why! }) : warn;
   return <View style={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: 12 }}>
     {/* A long reason wraps in its own lines, on a phone too. */}
-    <View style={{ flexDirection: "row", alignItems: "center", gap: 5, flexShrink: 1 }}><Icon name={going ? "Check" : said ? "CircleAlert" : "Clock"} size={12} color={bad} /><Text style={{ flexShrink: 1, color: bad, fontSize: 12.5, lineHeight: 18, fontWeight: "600" }}>{said ?? tr("prs.lines.goesOut")}</Text></View>
+    <View style={{ flexDirection: "row", gap: 5, flexShrink: 1 }}><View style={{ height: 18, flexShrink: 0, justifyContent: "center" }}><Icon name={going ? "Check" : said ? "CircleAlert" : "Clock"} size={12} color={bad} /></View><Text style={{ flexShrink: 1, color: bad, fontSize: 12.5, lineHeight: 18, fontWeight: "600" }}>{said ?? tr("prs.lines.goesOut")}</Text></View>
     {going ? way.state === "held" && link(tr("prs.review.undo"), { op: "undo" }) : <>
       {single && !warn && <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}><Icon name="Check" size={13} color={c.foregroundMuted} />{link(tr("prs.lines.now"), { op: "send", was: n.body })}</View>}{children}</>}
   </View>;
