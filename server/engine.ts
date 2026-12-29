@@ -13,7 +13,7 @@ import { prRoutes } from "../shared/coordination";
 import { dueOwnerRepairs, ownerPrs, planOwnerRepairs, repairAgentIds, withOwner, type RepairAgent, type RepairAgents, type RepairLeads } from "../shared/owner-repairs";
 import { OwnerRepairs } from "./owner-repairs";
 import type { PrOpeners } from "./pr-openers";
-import { batchPrompt, messageText, openTasks, tasksFor, isRecovery, needsPrObservations, type TaskWording } from "./tasks";
+import { batchPrompt, messageText, openTasks, tasksFor, isRecovery, needsPrObservations, type TaskWording, sentForThisRequest } from "./tasks";
 import { isDue, pressedLine, withoutPlans, type Shown } from "./held-plans";
 import { answerRecipients, archivedAnswerError, developerAnswer, dismissQuestion, undoDismiss, syncTaskQuestions, type AnswerAction } from "./questions";
 import { answerMessage, isOther, isOpen as isOpenQuestion, type Question } from "../shared/questions";
@@ -147,7 +147,8 @@ export function sameSnapshot(a: object | null | undefined, b: object | null | un
   if (keys.length !== Object.keys(y).length) return false;
   for (const k of keys) {
     const u = x[k], v = y[k];
-    if (u === v || ignoreReadTimes && k === "observedAt") continue;
+    // Which checks still run is only said by a wait: one of several finishing is no change by itself.
+    if (u === v || ignoreReadTimes && (k === "observedAt" || k === "runningChecks")) continue;
     if (!u || !v || typeof u !== "object" || typeof v !== "object") return false;
     if (ignoreReadTimes && k === "deployment") { if (JSON.stringify({ ...u, observedAt: null }) !== JSON.stringify({ ...v, observedAt: null })) return false; continue; }
     if (JSON.stringify(u) !== JSON.stringify(v)) return false;
@@ -1126,7 +1127,8 @@ export class Engine {
    */
   settleTasks(w: Workspace): void { if (w.enable_tracking && !w.archived) this.reconcile(w); }
   private reconcile(w: Workspace, repairAgents?: RepairRead, all?: State): void {
-    let tasks = openTasks(w, this.now(), this.wording);
+    // Before anything plans a send, the main agent's or the PR's own agent's.
+    let tasks = openTasks(w, this.now(), this.wording).filter(t => !sentForThisRequest(w, t));
     // Invariant 203: Auto-send's baseline. Turned on (an install, or the switch), it takes the conditions its first
     // complete PR read finds; those wait for the developer's Send. Off, the baseline goes, so on again takes a new one.
     if (!w.enable_auto_sends) { if (w.autoSendsBaseline) delete w.autoSendsBaseline; }

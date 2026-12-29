@@ -129,6 +129,82 @@ test("a repair the agent gets anyway isn't said twice, and the wait goes on", as
   assert.deepEqual((await r.pass(T0 + 5 * MIN)).map(s => s.text), ["Follow-up: example/app#41: all checks passed on b2b2b2b.\nYou wanted to: merge it"]);
 });
 
+const STACK = "Graphite / mergeability_check";
+/** Checks as a read names them: what runs, what failed, and the stack's own check while the PR below is open. */
+const checks = (running: string[], failed: string[] = [], stack = false): Partial<Snap> => ({ checksRunning: running.length > 0 || stack, checksPending: running.length > 0, failedChecks: failed, runningChecks: running, ...(stack ? { stackChecks: [STACK] } : { stackChecks: undefined }) });
+
+test("a stacked PR with only the stack's own check left is done with its checks, and never said to have passed them all", async t => {
+  const a = pr(41, checks(["build"], [], true));
+  const r = await rig(t, [space("own", "docs", [a])]);
+  await r.ask("docs", { about: ["41"], note: "ask for a review" });
+  assert.deepEqual(await r.pass(T0 + 2 * MIN), [], "its build still runs");
+  Object.assign(snap(a), checks([], [], true), { observedAt: iso(T0 + 3 * MIN) });
+  const [sent, more] = await r.pass(T0 + 3 * MIN);
+  assert.equal(more, undefined);
+  assert.match(sent!.text, /^Follow-up: example\/app#41: every other check passed on a1b2c3d\. Graphite \/ mergeability_check waits until the PR below it merges/);
+  assert.doesNotMatch(sent!.text, /all checks passed|call tell_me_when again/);
+  const now = await r.ask("docs", { about: ["41"] });
+  assert.deepEqual([now.waiting, now.done.map(d => d.result)], [[], ["stack-waits"]], "asked again: said in the reply");
+  // An approval or a merge of it still waits, and its failure doesn't claim that others run.
+  const both = await r.ask("docs", { about: ["41"], events: ["checks", "merged"] });
+  assert.deepEqual(both.waiting, ["example/app#41"]);
+  Object.assign(snap(a), checks([], ["build"], true), { observedAt: iso(T0 + 4 * MIN) });
+  const [failed] = await r.pass(T0 + 4 * MIN);
+  assert.match(failed!.text, /1 check failed on a1b2c3d: build\. Details/);
+});
+
+test("a failure is told at once with what still runs; asked again, only another one or the end of the rest is news", async t => {
+  for (const restart of [false, true]) for (const other of [false, true]) {
+    const a = pr(41, checks(["lint", "build", "docs"]));
+    const r = await rig(t, [space("own", "docs", [a])]);
+    let store = r.store;
+    const pass = async (at: number) => { r.clock.now = at; const n = r.q.delivered.length; for (let i = 0; i < 3; i++) { await store.evaluate(); await r.q.queue.idle(); } return r.q.delivered.slice(n).map(d => d.text); };
+    await r.ask("docs", { about: ["41"] });
+    Object.assign(snap(a), checks(["build", "docs"], ["lint"]), { observedAt: iso(T0 + 2 * MIN) });
+    const [first] = await pass(T0 + 2 * MIN);
+    assert.match(first!, /1 check failed on a1b2c3d: lint\. Still running: build, docs\. Wait again to hear how the rest ends/);
+    if (restart) { await store.flush(); store = r.make(); store.attachQueue(r.q.queue); }
+    const again = await r.ask("docs", { about: ["41"] }, store);
+    assert.deepEqual([again.waiting, again.done], [["example/app#41"], []], "not the same failure once more");
+    assert.match(again.text, /example\/app#41: lint failed on this commit, as you know/);
+    assert.deepEqual(await pass(T0 + 3 * MIN), []);
+    if (other) Object.assign(snap(a), checks(["build"], ["lint", "docs"]), { observedAt: iso(T0 + 4 * MIN) });
+    else Object.assign(snap(a), checks([], ["lint"]), { observedAt: iso(T0 + 4 * MIN) });
+    const end = await pass(T0 + 4 * MIN);
+    assert.equal(end.length, 1);
+    assert.match(end[0]!, other ? /2 checks failed on a1b2c3d: lint, docs\. Still running: build/ : /1 check failed on a1b2c3d: lint\. The others have finished/);
+    // A new commit owes it nothing: the same check failing there is told at once.
+    Object.assign(snap(a), checks(["build"], ["lint"]), { head: "f0e1d2c3b4", observedAt: iso(T0 + 5 * MIN) });
+    await r.ask("docs", { about: ["41"] }, store).then(x => assert.deepEqual(x.done.map(d => d.result), ["failed"]));
+  }
+});
+
+test("a failure its repair carries isn't said while the rest runs or ends; another one the repair doesn't name is", async t => {
+  for (const other of [false, true]) {
+    const a = pr(41, checks(["lint", "build", "docs"]));
+    const w = space("own", "docs", [a], { enable_auto_sends: true });
+    const r = await rig(t, [w]);
+    await r.ask("docs", { about: ["41"] });
+    Object.assign(snap(a), checks(["build", "docs"], ["lint"]), { observedAt: iso(T0 + 2 * MIN) });
+    (w as unknown as { batches: unknown[] }).batches = [{ state: "sent", sentAt: iso(T0 + 2 * MIN), tasks: [{ kind: "checks", target: "example/app#41", title: "Fix failing checks on example/app#41: lint" }] }];
+    assert.deepEqual(await r.pass(T0 + 2 * MIN), [], "the repair says it");
+    assert.deepEqual(await r.pass(T0 + 3 * MIN), []);
+    Object.assign(snap(a), other ? checks(["build"], ["lint", "docs"]) : checks([], ["lint"]), { observedAt: iso(T0 + 4 * MIN) });
+    const sent = await r.pass(T0 + 4 * MIN);
+    if (!other) { assert.deepEqual(sent, []); assert.equal((await r.store.listTells()).length, 1, "it goes on for what comes after"); }
+    else assert.match(sent[0]!.text, /2 checks failed on a1b2c3d: lint, docs/);
+  }
+  // Two failures it carries, one passes on a rerun: still nothing new.
+  const a = pr(42, checks(["build"], ["lint", "docs"]));
+  const w = space("own", "docs", [a], { enable_auto_sends: true, batches: [{ state: "sent", sentAt: iso(T0 + 2 * MIN), tasks: [{ kind: "checks", target: "example/app#42", title: "Fix failing checks on example/app#42: lint, docs" }] }] });
+  const r = await rig(t, [w]);
+  await r.ask("docs", { about: ["42"] }); await r.pass(T0 + 2 * MIN);
+  for (const [at, c] of [[3, checks(["build", "docs"], ["lint"])], [4, checks([], ["lint"])]] as const) {
+    Object.assign(snap(a), c, { observedAt: iso(T0 + at * MIN) });
+    assert.deepEqual(await r.pass(T0 + at * MIN), [], `${at}`);
+  }
+});
+
 test("a message held for a busy turn is judged again right before it goes", async t => {
   const a = pr(41);
   const r = await rig(t, [space("own", "docs", [a])]);

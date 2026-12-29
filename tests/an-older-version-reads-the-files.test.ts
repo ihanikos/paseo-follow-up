@@ -35,7 +35,8 @@ test("beta 11 reads every file that repairs, waiting tasks and tell_me_when writ
   await store.mutate(s => {
     const w = workspace({ id: "kiln", mainAgentId: "lead", enable_auto_sends: true, ownerRepairs: [repair, ...(["queued", "sending", "sent", "done"] as const).map(state => ({ ...repair, id: state, state }))], prs: [
       pr({ key: KEY, number: 1, openedBy: "potter", release: { state: "out", version: "v2.1.0", at: iso(clock + MIN) }, snapshot: snapshot({ state: "MERGED", mergedAt: iso(clock), mergeCommit: "c0ffee", observedAt: iso(clock), approvedBy: [{ by: "dana", commit: "c0ffee" }] }) }),
-      pr({ key: "example/app#2", number: 2, release: { state: "none" }, snapshot: snapshot() })] });
+      pr({ key: "example/app#2", number: 2, release: { state: "none" }, snapshot: snapshot() }),
+      pr({ key: "example/app#3", number: 3, snapshot: snapshot({ failedChecks: ["glaze"], checksRunning: true, checksPending: true, runningChecks: ["fire"], stackChecks: ["Graphite / mergeability_check"], observedAt: iso(clock + 11 * MIN) }) })] });
     updateObligation(w, { title: "Fire the second kiln", status: "waiting", afterPrs: [KEY], dependencyStage: "released", workingAgentId: "potter", now: clock });
     s.workspaces.push(w);
   });
@@ -45,9 +46,14 @@ test("beta 11 reads every file that repairs, waiting tasks and tell_me_when writ
   watches.attachQueue(queue);
   const wait = (events: TellEvent[], prKey: string, workspaceId: string) => watches.tell({ agentId: "docs", events, note: "merge it", ms: 60 * MIN, prs: [{ prKey, workspaceId, url: "" }] });
   await watches.answerTell((await wait([...TELL_EVENTS], "example/app#2", "kiln")).id); await wait(["live"], "example/lib#7", "");
+  // A failure it heard, and what waits on the rest: a wait for checks and tell_me_when's own.
+  await watches.replied("lead", "kiln", [{ pr: "example/app#3", result: "failed", text: "1 check failed" }], []);
+  await watches.answered((await watches.add({ agentId: "lead", workspaceId: "kiln", prKey: "example/app#3", url: "", ms: 60 * MIN })).id, false);
+  await watches.answerTell((await watches.tell({ agentId: "lead", events: ["checks"], note: null, ms: 60 * MIN, prs: [{ prKey: "example/app#3", workspaceId: "kiln", url: "" }] })).id);
   await store.mutateWorkspace("kiln", w => { w.prs[1]!.snapshot = snapshot({ state: "CLOSED", closedAt: iso(clock + 10 * MIN), observedAt: iso(clock + 11 * MIN) }); });
   await watches.evaluate();
-  assert.deepEqual((await watches.listTells()).map(x => [x.sending, x.prs[0]!.workspaceId]), [[true, "kiln"], [false, ""]]);
+  assert.deepEqual((await watches.listTells()).map(x => [x.sending, x.prs[0]!.workspaceId]), [[true, "kiln"], [false, ""], [false, "kiln"]]);
+  assert.deepEqual([(await watches.list())[0]?.told?.kind, (await watches.listTells())[2]?.prs[0]?.told?.kind], ["failed", "failed"]);
   const wakes = new WaitWakes(directory, { snapshot: () => store.snapshot(), mode: async () => "live", agent: async () => ({ title: "Potter", busy: false }), held: () => false, releases: async () => undefined, now: () => at });
   let at = clock - MIN; await wakes.load(); wakes.attachQueue(queue);
   at = clock + 10 * MIN; await wakes.pass();
@@ -57,7 +63,9 @@ test("beta 11 reads every file that repairs, waiting tasks and tell_me_when writ
   await store.flush(); await queue.flush(); await watches.flush(); await openers.flush();
 
   const file = async (name: string) => JSON.parse(await readFile(join(directory, name), "utf8")) as State;
-  for (const name of ["state.json", "queue.json", WATCH_FILE]) oldReads(name, await file(name));
+  for (const name of ["state.json", "queue.json"]) oldReads(name, await file(name));
+  // Its list of heard results is `.catch([])` there, which a JSON schema can't say: a failure in it empties that list, no more.
+  oldReads(WATCH_FILE, { ...await file(WATCH_FILE), told: [] });
   const w = (await store.snapshot()).workspaces[0]!;
   oldReads("bundle", JSON.parse(JSON.stringify(exportBundle(w, undefined, "move", "Kiln"))));
   oldReads("list", JSON.parse(JSON.stringify(listWorkspaceSchema.parse(w))));

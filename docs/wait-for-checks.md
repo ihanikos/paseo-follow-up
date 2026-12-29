@@ -28,7 +28,10 @@ for, ends its turn, and gets **one message** (`a-wait-ends-with-one-message-and-
 conflict and requested changes: when they are new. One that was there when the agent asked for an approval or a merge is said in the
 reply and doesn't end the wait (`known`); when it goes away and comes back it is news. In a wait for `checks`, failed checks of any
 kind, a cancelled one and a required one that never reported end it too, judged by `watchVerdict` (below), and requested changes
-don't. A problem the agent gets as its repair anyway (`coveredByRepair`) isn't said twice: the wait goes on for what comes after it.
+don't. A problem the agent gets as its repair anyway (`coveredByRepair`) isn't said twice: the wait goes on for what comes after it. A failed
+check ends it at once, naming what still runs. Asked again on that commit, the reply names what already failed, and the message comes
+when another check fails or the rest finish (`told`, invariant 876.5; a repair already sent keeps it quiet only for the failures it names).
+On a stacked PR, `checks` counts as done when only Graphite's own is left (`stack-waits`), and the message says that, never "all checks passed".
 About a PR of a workspace that isn't the agent's, the message says the fix is that workspace's.
 
 **When its message is lost** (`unstick`): a wait whose message left the queue without a word (a lost `queue.json`) waits again and
@@ -90,8 +93,9 @@ caller's own workspace (the caller is `context.agent.id`; there is no `agentId` 
    - all checks passed on the current head, every required one included;
    - which required check never reported while nothing runs (a draft's gate, a check only a label starts, a fork's
      unapproved run), and how many passed;
-   - which failed, with their names and the PR's checks link; a required check failing goes out at once, other
-     failures once nothing runs;
+   - which failed, with their names, what still runs and the PR's checks link, as soon as a read shows it, required or
+     not;
+   - every other check passed and only Graphite's own is left, which waits for the PR below (`stack-waits`);
    - merged, closed, or a merge conflict, whichever comes first;
    - a check cancelled with nothing newer, a required one or one that kept a required check from reporting, once nothing runs and the head has been quiet 3 minutes;
    - Follow-up couldn't read the PR's full status for 10 minutes (`unread`, `WATCH_UNREAD_MS`): it says so and stops, never silence;
@@ -192,6 +196,17 @@ and the developer decides when those go out.
   nothing is running, so GitHub still blocks the merge." The gap between a job and the one that needs it looks the same for a few seconds, so
   that waits for 60 s of quiet after checks were seen running on the head, 3 min when none were, and 10 min when the
   head lists none. Guarded by `tests/cancelled-checks.test.ts`, over every mix of results.
+- **A wait ends when only the stack is left, and a failure is told at once**
+  (`a-wait-ends-when-only-the-stack-is-left`, invariant 876.5). Graphite's check on a PR above an open one is in progress
+  until the PRs below merge. `parsePr` keeps it in `checksRunning` and `checksPending`, so no other reader sees "passed",
+  and names it in `stackChecks` only when its name, its title, the missing workflow run and the open PR below prove it.
+  With nothing else running (`runningChecks`), `watchVerdict` judges the head as finished, by the same settle times, and
+  a pass is `stack-waits`; "all checks passed" stays news for after the merge below. A failure ends the wait at once and
+  names up to 5 checks that still run. It is kept like a green result (`told`), so a new wait on that head only speaks
+  again for another failure, a rerun that failed or the end of the rest, and a repair that was already out doesn't
+  silence that (`repairTellsMore`). A wait keeps the kinds an older version doesn't
+  know in its own `told`, since one unknown `heard` would make that version drop every wait. Guarded by
+  `tests/waits-on-stacked-prs.test.ts`.
 - **The tool call owns its own verdict.** While the call answers, its watches are `answering` and passes skip them, so a
   verdict in the reply isn't also messaged. A worker that stops mid-call clears the flag on load.
 
@@ -246,4 +261,4 @@ system prompt instead, it still names GitHub's commands.
 - `shared/tell-me.ts`: tell_me_when's wait, `judgePr`, `approvalOf`, `problemsOf`, the message text; `server/tell-me-when.ts`: its answer; `server/tell-outside.ts`: the reads for what no workspace follows.
 - `server/wait-for-checks.ts`: the old tool's answer (`waitForChecksAnswer`), `hostWatches`, `unseenAdvice`.
 - `server/agent-hook.mjs`: `pollsGithub`, `pollsGitlab`, `pollFor`; `shared/agent-text.mjs`: `pollNudge`, `checksLine`, `checksLineFor`.
-- Tests: `tests/tell-me-when.test.ts`, `tests/tell-me-live.test.ts`, `tests/wait-for-checks.test.ts`, `tests/merges-told-once.test.ts`, `tests/unread-prs.test.ts`; the live check `scripts/check-wait-for-checks.mjs`.
+- Tests: `tests/tell-me-when.test.ts`, `tests/tell-me-live.test.ts`, `tests/wait-for-checks.test.ts`, `tests/waits-on-stacked-prs.test.ts`, `tests/merges-told-once.test.ts`, `tests/unread-prs.test.ts`; the live check `scripts/check-wait-for-checks.mjs`.
