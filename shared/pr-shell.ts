@@ -97,15 +97,31 @@ function split(text: string, docs: string[], depth: number): Item[] {
     out.push(words); words = [];
   };
   const nested = (body: string) => { if (depth < MAX_DEPTH) { inner.push("("); for (const x of split(body, docs, depth + 1)) inner.push(x); inner.push(")"); } };
+  /** Where the bracket that opens before `from` ends, for each one a scan passed: brackets in brackets are read once, not once per level. */
+  const ends = new Map<number, number>();
   /** From right after an opening bracket to right after its closing one. */
   const bracket = (from: number): [string, number] => {
-    let deep = 1, j = from, q = "";
-    for (; j < n && deep; j++) {
-      const c = text[j]!;
-      if (q) { if (c === "\\" && q === '"') j++; else if (c === q) q = ""; }
-      else if (c === "'" || c === '"') q = c; else if (c === "\\") j++; else if (c === "(") deep++; else if (c === ")") deep--;
+    if (!ends.has(from)) {
+      const inside = [from];
+      let q = "";
+      for (let j = from; j < n && inside.length; j++) {
+        const c = text[j]!;
+        if (q) { if (c === "\\" && q === '"') j++; else if (c === q) q = ""; }
+        else if (c === "'" || c === '"') q = c; else if (c === "\\") j++; else if (c === ")") ends.set(inside.pop()!, j + 1);
+        else if (c === "(") { const known = ends.get(j + 1); if (known === undefined) inside.push(j + 1); else j = (known < 0 ? n : known) - 1; }
+      }
+      // Never closed.
+      for (const at of inside) ends.set(at, -1);
     }
-    return [text.slice(from, deep ? j : j - 1), j];
+    const end = ends.get(from)!;
+    return end < 0 ? [text.slice(from), n] : [text.slice(from, end - 1), end];
+  };
+  /** Whether one of SHELL_WORDS stands from `from` to `to`. Asked from left to right, so the text is searched once. */
+  let programs: { at: number; end: number }[] | null = null, passed = 0;
+  const names = (from: number, to: number): boolean => {
+    programs ??= [...text.matchAll(new RegExp(SHELL_WORDS, "g"))].map(m => ({ at: m.index, end: m.index + m[0].length }));
+    while (passed < programs.length && programs[passed]!.at < from) passed++;
+    return passed < programs.length && programs[passed]!.end <= to;
   };
   /** `$...` or a backtick at i: what stands in the word for it. */
   const fill = (): string => {
@@ -143,7 +159,7 @@ function split(text: string, docs: string[], depth: number): Item[] {
     if (c === "(" && text[i + 1] === "(" && w === null) {
       // ((N++)): sums, no commands.
       const [body, end] = bracket(i + 1);
-      if (!SHELL_WORDS.test(body)) { command(); words = ["let", body]; command(); i = end; continue; }
+      if (!names(i + 1, end)) { command(); words = ["let", body]; command(); i = end; continue; }
     }
     if (/[;\n|()&]/.test(c)) {
       command();
@@ -581,6 +597,8 @@ type Value = readonly string[] | null | undefined;
 type Frame = { kind: "sub" | "group" | "loop" | "if" | "case" | "and" | "or"; dir: string | null; moves: number; moved: ReadonlyMap<string, ShellPr>; /** What each variable set in here was before. */ before: Map<string, Value>; /** What the finished branches of an `if` or a `case` left. */ outs: Map<string, Value[]>; dirs: (string | null)[] };
 class Scope {
   private frames: Frame[] = [];
+  /** How many of each kind are open, so an end without its beginning needs no search. */ private count = new Map<Frame["kind"], number>();
+  private counted(kind: Frame["kind"], by: number) { this.count.set(kind, (this.count.get(kind) ?? 0) + by); }
   constructor(readonly vars: Vars, readonly place: Place) {}
   set(name: string, value: Value) {
     const top = this.frames.at(-1);
@@ -588,7 +606,7 @@ class Scope {
     this.put(name, value);
   }
   private put(name: string, value: Value) { if (value === undefined) this.vars.delete(name); else this.vars.set(name, value); }
-  open(kind: Frame["kind"]) { this.frames.push({ kind, dir: this.place.dir, moves: this.place.moves, moved: this.place.folders(), before: new Map(), outs: new Map(), dirs: [] }); }
+  open(kind: Frame["kind"]) { this.counted(kind, 1); this.frames.push({ kind, dir: this.place.dir, moves: this.place.moves, moved: this.place.folders(), before: new Map(), outs: new Map(), dirs: [] }); }
   /** The next branch starts where the first one did. */
   next(kind: "if" | "case") {
     this.line();
@@ -600,6 +618,7 @@ class Scope {
   }
   private pop() {
     const top = this.frames.pop()!, up = this.frames.at(-1);
+    this.counted(top.kind, -1);
     for (const [name, was] of top.before) {
       if (top.kind === "sub") { this.put(name, was); continue; }
       if (up && !up.before.has(name)) up.before.set(name, was);
@@ -616,7 +635,7 @@ class Scope {
   }
   /** The end of a line: what && and || began ends here. */
   line() { while (this.frames.at(-1)?.kind === "and" || this.frames.at(-1)?.kind === "or") this.pop(); }
-  close(kind: Frame["kind"]) { if (!this.frames.some(f => f.kind === kind)) return; while (this.frames.at(-1)!.kind !== kind) this.pop(); this.pop(); }
+  close(kind: Frame["kind"]) { if (!this.count.get(kind)) return; while (this.frames.at(-1)!.kind !== kind) this.pop(); this.pop(); }
   /** Loops in loops, deeper than anybody writes. */
   get deep() { return this.frames.length > 40; }
   op(op: Op) {

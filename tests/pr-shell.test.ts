@@ -96,3 +96,19 @@ test("a-pr-step-needs-permission: text nobody can read has no step, and a long o
   shellSteps(long);
   assert.ok(performance.now() - started < 2_000, "it stays short");
 });
+test("a-pr-step-needs-permission: brackets in brackets take time with the length of the text, not its square", () => {
+  const n = 60_000, rows: [string, string[]][] = [
+    ["(".repeat(n) + " gh pr merge 1", ["merge 1 folder"]],
+    ["X=" + "(".repeat(n) + " gh pr merge 1", ["merge 1 folder"]],
+    ["(".repeat(n / 2) + " gh pr merge 1 " + ")".repeat(n / 2), ["merge 1 folder"]],
+    ["((a) ".repeat(n / 5) + "; gh pr merge 1", ["merge 1 folder"]],
+    ["(".repeat(n / 2) + "fi;".repeat(n / 6) + " gh pr merge 1", ["merge 1 folder"]],
+    ["((N++)); ".repeat(n / 9) + "gh pr merge 1", ["merge 1 folder"]],
+  ];
+  for (const [command, want] of rows) {
+    const started = process.cpuUsage(), got = shellSteps(command).map(brief), used = process.cpuUsage(started), ms = (used.user + used.system) / 1e3;
+    assert.deepEqual(got, want, command.slice(0, 20));
+    // The processor's time, so other work on the computer doesn't count. Read once per level it was over 10 s.
+    assert.ok(ms < 3_000, `${command.slice(0, 20)} took ${Math.round(ms)} ms of processor time`);
+  }
+});
