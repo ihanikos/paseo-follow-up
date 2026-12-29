@@ -13,8 +13,8 @@ import { onlyWork, plainNames, shortSteps } from "./step-words";
  * Unsure is always a card.
  */
 export type Verb = "merge" | "merge-when-ready" | "fast-track" | "approve" | "unapprove" | "review" | "request-changes" | "reply" | "close" | "archive" | "report" | StepVerb;
-/** a-pr-step-needs-permission: the steps on a pull request that no other verb names. "open" is read and held by nothing. */
-export type StepVerb = "open" | "ready" | "draft" | "ask-review" | "unask-review" | "label" | "unlabel" | "assign" | "unassign" | "retarget" | "resolve";
+/** a-pr-step-needs-permission: the steps on a pull request that no other verb names. "open" is read and held by nothing; no words are read as "comment" (its text) or "update", so those are always a card. */
+export type StepVerb = "open" | "ready" | "draft" | "ask-review" | "unask-review" | "label" | "unlabel" | "assign" | "unassign" | "retarget" | "resolve" | "reopen" | "comment" | "update";
 export type Target = { kind: "pr" | "issue" | "workspace" | "report"; /** owner/repo#12, a workspace's id, a report's plan. */ key: string; name: string; url?: string };
 export type Act = {
   verb: Verb; targets: readonly Target[];
@@ -28,7 +28,7 @@ export type Act = {
   /** Why an issue closes. */ reason?: "completed" | "not_planned" | "duplicate"; /** The issue it repeats. */ of?: number;
 };
 /** One message of theirs, with the Assistant's last message before it. `picked`: an option's words, not theirs: it can only take back. */
-export type Said = { id: string; text: string; before: string; picked?: true };
+export type Said = { id: string; text: string; before: string; picked?: true; /** When (ms), where the chat says it. */ at?: number; /** The open pull requests of the agent it was written to, when that isn't the one asking: "it" is one of those. */ own?: readonly string[] };
 export type Known = {
   /** Every workspace's title, on every host. */ workspaces: readonly { key: string; title: string }[];
   /** Every pull request known here. */ prs: readonly string[];
@@ -53,6 +53,7 @@ const VERBS: readonly [RegExp, Verb][] = [
   [/^(?:reply|comment|answer)(?: (?:to|on))?\b/, "reply"],
   [/^(?:post|send) (?:my|the|a|this|that) reply(?: (?:to|on))?\b/, "reply"],
   [/^close\b/, "close"],
+  [/^re-?open\b/, "reopen"],
   [/^archive\b/, "archive"],
   [/^(?:file|report|send) (?:the|this|that|my|a) (?:report|issue|bug)\b/, "report"],
   [/^(?:file|report)(?= (?:it|this|that)\b|$)/, "report"],
@@ -222,7 +223,7 @@ function sentence(given: string, refs: readonly Ref[], /** An agent's own work i
   return { kind: "read", orders, yes };
 }
 
-const STEPS = new Set<Verb>(["open", "ready", "draft", "ask-review", "unask-review", "label", "unlabel", "assign", "unassign", "retarget", "resolve"] satisfies StepVerb[]);
+const STEPS = new Set<Verb>(["open", "ready", "draft", "ask-review", "unask-review", "label", "unlabel", "assign", "unassign", "retarget", "resolve", "reopen", "comment", "update"] satisfies StepVerb[]);
 const MORE = "Your message says more than that.";
 /** Whether the Assistant's last question asked what to say or write. */
 const asksText = (before: string, known: Known): boolean => ASKS_TEXT.test(sentences(named(withoutQuotes(before, " "), known).text).findLast(x => x.end.includes("?") && x.s)?.s ?? "");
@@ -334,7 +335,7 @@ const calls = (s: string) => flat(s).toLowerCase().replace(/[:]+/g, " ");
 const namesAll = (act: Act, names: readonly string[]): boolean => names.length ? act.names!.every(n => names.some(x => [n.is, ...n.also ?? []].some(y => calls(y) === calls(x)))) : !!act.saved;
 
 const DOES: Record<Verb, string> = { merge: "merge it", "merge-when-ready": "merge it when it's ready", "fast-track": "fast-track it", approve: "approve it", unapprove: "take back your approval", review: "send this review", "request-changes": "request changes", reply: "post this reply", close: "close it", archive: "archive it", report: "file it",
-  open: "open it", ready: "mark it ready for review", draft: "turn it back into a draft", "ask-review": "ask for this review", "unask-review": "take back this review request", label: "add this label", unlabel: "remove this label", assign: "assign it", unassign: "unassign it", retarget: "change its base branch", resolve: "resolve this thread" };
+  open: "open it", ready: "mark it ready for review", draft: "turn it back into a draft", "ask-review": "ask for this review", "unask-review": "take back this review request", label: "add this label", unlabel: "remove this label", assign: "assign it", unassign: "unassign it", retarget: "change its base branch", resolve: "resolve this thread", reopen: "reopen it", comment: "comment on it", update: "update it" };
 export const NOT_SAID = (v: Verb) => `You haven't said to ${DOES[v]}.`;
 
 /** Which of their messages allows each target, or why none does. The order they wrote in decides: a later no takes it back. */
@@ -345,6 +346,7 @@ export function coveredBy(messages: readonly Said[], act: Act, known: Known): Co
     if (talk?.before !== m.before) talk = { before: m.before, own: [], unclear: false };
     return read(m, known, talk!);
   });
+  const knownTo = (said: Said): Known => said.own && known.own ? { ...known, own: said.own } : known;
   const one = (target: Target): Cover => {
     let by: Said | null = null, why = NOT_SAID(act.verb), loose = false;
     if (act.unseen) return { target, by, why: act.unseen };
@@ -360,7 +362,7 @@ export function coveredBy(messages: readonly Said[], act: Act, known: Known): Co
       const top = act.top ? act.targets.find(t => t.key === act.top) : undefined;
       const names = hits.includes(true) || (!!order?.stack && !!top && about.some(r => is(r, top, known, e.said.before) === true));
       if (!names && hits.includes(null)) { why = target.kind === "workspace" ? "Several workspaces have this name." : "Several repositories may have this number."; continue; }
-      if (!names && (about.length || (order && !order.points) || !pointsAt(e, act, known))) continue;
+      if (!names && (about.length || (order && !order.points) || !pointsAt(e, act, knownTo(e.said)))) continue;
       if (act.verb === "close" && order && (act.reason ?? "completed") !== (order.reason ?? "completed")) { why = "You haven't said to close it for this reason."; continue; }
       if (act.reason === "duplicate" && act.of !== undefined && order && order.of !== act.of) { why = "You haven't said which issue it repeats."; continue; }
       if ((e.text !== null && !(act.texts ?? []).some(t => flat(t) === e.text)) || (act.texts ?? []).some(t => ![...quoted(e.said.text), ...quoted(e.said.before)].includes(flat(t)))) { why = "You haven't seen this text."; continue; }

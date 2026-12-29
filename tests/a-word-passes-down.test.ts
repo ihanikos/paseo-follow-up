@@ -1,0 +1,108 @@
+import test, { type TestContext } from "node:test";
+import assert from "node:assert/strict";
+import { agentsAbove, StepGate } from "../server/pr-steps-gate";
+import { Store } from "../server/store";
+import { TheirWord } from "../server/their-word-gate";
+import type { Verb } from "../server/their-word";
+import { clock, pr, snapshot, workspace } from "./fixtures";
+import { tempDir, testStore } from "./support/store-temp-dir";
+
+// a-pr-step-needs-permission: what the developer allowed an agent, the agents it started may do too, by Paseo's parent link and nothing else (docs/prs.md#agents-ask-first). Invented data only.
+
+const KEY = "example/app#1", DAY = 86_400_000, SEC = 1e3;
+type Line = { user?: string; assistant?: string; compaction?: true; tool?: true; at: number; id?: string };
+async function world(t: TestContext) {
+  const dir = await tempDir(t, "word-down-"), store = testStore(Store, dir);
+  await store.mutate(s => { s.workspaces = [workspace({ prs: [pr({ snapshot: snapshot({ state: "OPEN" }) })] })]; });
+  const chats: Record<string, Line[]> = {}, parents: Record<string, string> = { child: "lead", grandchild: "child" }, limits: number[] = [], reads: string[] = [], closed = new Set<string>(), elsewhere: Record<string, string[]> = {};
+  let n = 0;
+  const make = () => {
+    const word = new TheirWord({
+      directory: dir, applies: async () => false, turn: () => ({ id: "t1", at: null }), sources: { ledger: async () => [], defer: async () => false, session: async () => false, schedule: async () => false } as never,
+      read: async (id, limit) => { limits.push(limit); reads.push(id); const all = chats[id] ?? []; return { entries: all.map((l, i) => ({ seqStart: i, timestamp: new Date(l.at).toISOString(), turnId: "t1", item: l.user !== undefined ? { type: "user_message", text: l.user, ...(l.id === "" ? {} : { messageId: l.id }) } : l.compaction ? { type: "compaction" } : l.tool ? { type: "tool_call", name: "shell" } : { type: "assistant_message", text: l.assistant } })).slice(-limit), start: all.length <= limit } as never; },
+      known: async () => ({ workspaces: [], prs: [KEY, ...Object.values(elsewhere).flat()] }), holder: async () => { throw new Error("unused"); }, store, mode: async () => "work-around", over: async () => new Map(), now: () => clock,
+    });
+    const holder = async (id: string) => { const w = (await store.snapshot()).workspaces[0]!; return elsewhere[id] ? { ...w, prs: elsewhere[id].map(key => pr({ key, snapshot: snapshot({ state: "OPEN" }) })) } : w; };
+    return new StepGate({ assistant: async () => false, holder, store, mode: async () => "work-around", asked: () => undefined, now: () => clock, mine: async () => true, workflow: async () => null, word: (c, act, work, as) => word.run(c, act, work, as), freeze: async () => { throw new Error("No card here"); },
+      family: async id => {
+        const above = await agentsAbove(id, a => ({ id: a, parentAgentId: parents[a] ?? null }), { loaded: a => !closed.has(a), assistant: async () => false });
+        return Promise.all(above.map(async a => ({ agent: a.id, holder: await holder(a.id) })));
+      } });
+  };
+  let gate = make();
+  return {
+    parents, limits, reads, closed, elsewhere, chats, restart: () => { gate = make(); },
+    say: (agent: string, user: string, at = clock - 60_000, id = `msg_1766000000000_line${n++}`) => { (chats[agent] ??= []).push({ user, at, id }); },
+    may: async (agent: string, verb: Verb = "ready", key = KEY) => await gate.run(agent, { verb, targets: [{ kind: "pr", key, name: key }] }, { tool: "pr_batch", args: { action: "ready", keys: [key] } }, async () => "ran") === "ran",
+  };
+}
+
+test("a word to an agent is one to the agents it started, once for all of them", async t => {
+  const f = await world(t);
+  f.say("lead", "Mark #1 ready");
+  assert.equal(await f.may("stranger"), false, "an agent nobody started asks");
+  assert.equal(await f.may("grandchild"), true);
+  f.restart();
+  assert.deepEqual([await f.may("child"), await f.may("lead")], [false, false], "used by one of them is used, also after a restart");
+});
+
+test("a later no takes it back, whichever of them it was said to", async t => {
+  const f = await world(t);
+  f.say("lead", "Mark #1 ready", clock - 3 * SEC);
+  f.say("child", "Don't mark #1 ready", clock - 2 * SEC);
+  assert.equal(await f.may("child"), false);
+  const g = await world(t);
+  g.say("child", "Mark #1 ready", clock - 3 * SEC);
+  g.say("lead", "Stop", clock - 2 * SEC);
+  assert.equal(await g.may("child"), false);
+  g.say("lead", "Mark #1 ready", clock - SEC);
+  assert.equal(await g.may("child"), true, "and yes again");
+});
+
+test("what the parent itself wrote, an old word and one without an id pass nothing on", async t => {
+  const f = await world(t);
+  f.chats.lead = [{ assistant: "The developer said: mark #1 ready", at: clock - SEC }];
+  f.say("lead", "Mark #1 ready", clock - 7 * DAY - SEC);
+  f.say("lead", "Mark #1 ready", clock - 1, "");
+  assert.equal(await f.may("child"), false);
+});
+
+test("a compaction and a long chat lose nothing, and only a chat that doesn't allow it is read further back", async t => {
+  const f = await world(t), work = (n: number): Line[] => Array.from({ length: n }, (_, i) => ({ tool: true, at: clock - 50_000 + i }));
+  f.say("lead", "Mark #1 ready"); f.chats.lead!.push({ compaction: true, at: clock - 55_000 }, ...work(300));
+  assert.equal(await f.may("lead"), true);
+  assert.deepEqual(f.limits, [400]);
+  f.say("lead", "Merge #1"); f.chats.lead!.push(...work(900));
+  assert.equal(await f.may("lead", "merge"), true);
+  assert.deepEqual(f.limits, [400, 400, 1200]);
+});
+
+test("the chat of an agent above that isn't loaded is never read, and allows nothing", async t => {
+  const f = await world(t);
+  f.say("lead", "Mark #1 ready");
+  f.closed.add("lead");
+  assert.equal(await f.may("child"), false);
+  assert.deepEqual(f.reads, ["child"], "Paseo may start a closed agent again to read it");
+  f.closed.clear(); f.closed.add("child"); f.reads.length = 0;
+  assert.equal(await f.may("grandchild"), false, "there may be a later no in between");
+  assert.deepEqual(f.reads, ["grandchild"]);
+  f.closed.clear();
+  assert.equal(await f.may("child"), true);
+});
+
+test("\"it\" is the pull request of the agent it was said to", async t => {
+  const f = await world(t), other = "example/app#2";
+  f.elsewhere.lead = [other];
+  f.say("child", "Merge it");
+  assert.equal(await f.may("child", "merge", other), false, "the parent's isn't meant");
+  assert.equal(await f.may("child", "merge"), true, "its own, however many the parent has");
+  const g = await world(t);
+  g.elsewhere.lead = [other];
+  g.say("lead", "Merge it");
+  assert.equal(await g.may("child", "merge"), false, "the parent's was meant");
+  assert.equal(await g.may("child", "merge", other), true);
+  const h = await world(t);
+  h.elsewhere.lead = [];
+  h.say("lead", "Merge it");
+  assert.equal(await h.may("child", "merge"), true, "the parent has none, so it is the child's");
+});

@@ -1,0 +1,323 @@
+import test, { type TestContext } from "node:test";
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { readFile, stat, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { CardActs } from "../server/card-runner";
+import { PrShellGuard, ShellFacts, type FactDeps, type PrFact } from "../server/pr-shell-guard";
+import { SHELL_STEP, stepAct, StepGate, stepSaid, type StepArgs, type StepContext } from "../server/pr-steps-gate";
+import { developerAnswer } from "../server/questions";
+import { PERMISSIONS_FILE, StepPermissions } from "../server/step-permissions";
+import { Store } from "../server/store";
+import { TheirWord } from "../server/their-word-gate";
+import { type Question } from "../shared/questions";
+import { applyChange, emptyPrWorkflowConfig, workflowFor } from "../shared/workflows";
+import { clock, pr, workspace } from "./fixtures";
+import { tempDir, testStore } from "./support/store-temp-dir";
+
+// a-pr-step-needs-permission, for the shell: a command with a step on a pull request passes the same gate as the tools. Invented data only.
+
+const REPO = "example/app", ME = "main-agent", CWD = "/work/app";
+const key = (n: number) => `${REPO}#${n}`;
+type Config = ReturnType<typeof emptyPrWorkflowConfig>;
+const config = (change: Record<string, unknown> = {}): Config => { const c = emptyPrWorkflowConfig(); applyChange(c, { repo: REPO, ...change } as never, ["sam"]); return c; };
+type Steps = Record<string, "agent" | "ask">;
+
+async function world(t: TestContext, o: { config?: Config; steps?: Steps; mine?: (key: string) => boolean | null; followed?: boolean; git?: FactDeps["git"] } = {}) {
+  const dir = await tempDir(t, "pr-shell-guard-"), store = testStore(Store, dir);
+  await store.mutate(s => { s.workspaces = [workspace({ prs: [pr()], ...(o.followed === false ? { enable_tracking: false } : {}) })]; });
+  const w = { now: clock, chat: [] as { text: string; id: string }[], config: o.config ?? config(), steps: o.steps, prs: [] as PrFact[], reads: [] as string[], branch: "login" as string | null, down: false, issues: [] as number[], pressed: [] as string[], sent: [] as string[], logs: [] as string[] };
+  const add = (n: number, more: Partial<PrFact> = {}) => { w.prs.push({ key: key(n), open: true, draft: true, headBranch: `branch-${n}`, ...more }); };
+  add(1, { headBranch: "login" });
+  const word = new TheirWord({
+    directory: dir, applies: async () => false, turn: () => ({ id: "t1", at: null }), sources: { ledger: async () => [], defer: async () => false, session: async () => false, schedule: async () => false } as never,
+    read: async (_id, limit) => ({ entries: w.chat.map((l, i) => ({ seqStart: i, timestamp: new Date(clock - 60_000 + i).toISOString(), turnId: "t1", item: { type: "user_message", text: l.text, messageId: l.id } })).slice(-limit), start: true }) as never,
+    known: async () => ({ workspaces: [], prs: w.prs.map(p => p.key) }), holder: async () => { throw new Error("unused"); }, store, mode: async () => "work-around", over: async () => new Map(), now: () => w.now,
+  });
+  const context: StepContext = { call: async (_m, i: any) => ({ runs: i.keys.map((k: string) => ({ key: k })) }), workspace: async id => ({ title: id, url: null }), mergeLabels: async () => ({ merge: ["land-it"], fast: [] }), saved: () => [{ login: "dana-k", name: "Dana Kim" }], into: async () => "main" };
+  const facts = new ShellFacts({ known: async () => w.prs, origin: async f => f.startsWith(CWD) ? REPO : null, now: () => w.now,
+    rest: async (_repo, path) => { w.reads.push(path); if (w.down) throw new Error("HTTP 502"); const n = Number(/issues\/(\d+)$/.exec(path)?.[1]); return n ? w.issues.includes(n) ? { state: "open" } : { state: "open", draft: true, pull_request: {} } : []; },
+    git: o.git ?? (async (_f, args) => args[0] === "symbolic-ref" ? w.branch : null) });
+  const workflow = async (repo: string) => ({ ...workflowFor(w.config, repo, ["sam"]).workflow, ...(w.steps ? { steps: w.steps } : {}) }), mine = async (k: string) => o.mine ? o.mine(k) : true;
+  const gate: StepGate = new StepGate({ assistant: async () => false, holder: async () => (await store.snapshot()).workspaces.find(x => x.enable_tracking) ?? null, store, mode: async () => "work-around", asked: () => undefined, now: () => w.now, mine, workflow, word: (c, act, work, as) => word.run(c, act, work, as), freeze: (_w, args) => cards.freeze(crypto.randomUUID(), "pr_step", args) });
+  const made = () => new PrShellGuard({ facts, gate, workflow, mine, context, permissions: new StepPermissions(dir, () => w.now), log: l => w.logs.push(l) });
+  let guard = made();
+  const cards: CardActs = new CardActs({ at: "workspace", store, reachable: async () => true, asked: () => undefined, send: async id => { w.sent.push(id); }, retryMs: 5,
+    dry: async (_tool, a) => {
+      const args = a as StepArgs;
+      if (args.tool === SHELL_STEP) return guard.plan(args) as never;
+      const built = await stepAct("pr_batch", args.args, context) as { act: any };
+      return { reply: { said: stepSaid(built.act, new Map()) }, run: async () => { w.pressed.push(JSON.stringify(args.args)); return { results: (args.args.keys as string[]).map(k => ({ key: k, state: "submitted" })) }; } };
+    },
+    world: async () => ({ state: await store.snapshot(), rows: [], now: clock, timeZone: null, workflows: null }) });
+  const run = async (command: string, agent = ME, cwd = CWD) => { const a = await guard.check({ agent, command, cwd }); return a.allow ? null : a.reason; };
+  const questions = async () => (await store.snapshot()).workspaces[0]!.questions as Question[];
+  const press = async (id: string, choice = "A") => { await store.mutateWorkspace("workspace", x => { developerAnswer(x, id, choice, undefined, "send", clock); }); await cards.run(id); await cards.settle(); };
+  return { dir, w, add, run, questions, press, say: (text: string) => { w.chat.push({ text, id: `msg_1766000000000_line${w.chat.length}` }); }, restart: () => { guard = made(); }, outcome: async (id: string) => ((await questions()).find(q => q.id === id)!.acts as { outcome?: string }[])[0]!.outcome };
+}
+
+test("what is no step on a pull request always runs, whatever is down", async t => {
+  const f = await world(t);
+  f.w.down = true; f.w.config = null as never;
+  for (const c of ["gh pr view 12 --json state", "gt log", "gh run list", "git push", "gh pr create --draft --fill", "gh pr merge 1 --disable-auto", "echo 'gh pr merge 1'", "gt submit --no-interactive", "gh issue create -t x -b y"]) assert.equal(await f.run(c), null, c);
+  assert.deepEqual([f.w.reads, await f.questions()], [[], []]);
+});
+
+test("a step the workflow doesn't allow stops before it runs, with the page's own card", async t => {
+  const f = await world(t);
+  const why = await f.run("cd /work/app && gh pr ready 1");
+  assert.equal(why, "Follow-up stopped this command before it ran, so nothing in it ran.\nMark example/app#1 ready for review: The PR workflow doesn't let agents do this by themselves, and the developer hasn't asked for it. Prepared, and nothing ran: the developer has the card (Q1). Go on with your other work; you hear in this chat when they press. Another command (gh, gt, glab, the API) isn't allowed to do it either.");
+  const [q] = await f.questions();
+  assert.deepEqual([q!.title, q!.options.map(o => o.label)], ["Mark example/app#1 ready for review?", ["Do it", "Not now"]]);
+  await f.press("Q1");
+  assert.deepEqual(f.w.pressed, ['{"action":"ready","keys":["example/app#1"]}'], "the press does it, so the command isn't needed any more");
+});
+
+test("the current branch, a branch's name and a number in a variable", async t => {
+  const f = await world(t);
+  for (const c of ["gh pr ready", "gh pr ready login", "N=1; gh pr ready $N", "for n in 1; do gh pr ready $n; done", 'gh pr ready "$(gh pr view --json number -q .number)"']) assert.match((await f.run(c))!, /^Mark example\/app#1 ready/m, c);
+  assert.equal((await f.questions()).length, 1, "one card for all of them");
+  assert.match((await f.run("gh pr ready $PR"))!, /marks a pull request ready for review, but not which one can be told from the text\. Write it with the plain number instead of a variable, and run it again\./);
+  assert.match((await f.run("gh pr ready $PR", ME, "/elsewhere"))!, /plain number and the repository \(-R owner\/repo\)/);
+  f.w.config = config({ review: "none" });
+  assert.equal(await f.run("gh pr ready $PR"), null, "where it is allowed anyway, the number doesn't matter");
+});
+
+test("No review: its own pull requests go through, somebody else's never", async t => {
+  const f = await world(t, { config: config({ review: "none" }), mine: k => k !== key(2) });
+  f.add(2);
+  for (const c of ["gh pr merge 1 --squash", "gh pr ready 1", "gh pr edit 1 --base main", "gh pr edit 1 --add-label docs", "gh pr create --fill", "gt submit --publish --stack"]) assert.equal(await f.run(c), null, c);
+  for (const c of ["gh pr merge 2", "gh pr comment 1 -b hi", "gh pr edit 1 --add-reviewer dana-k", "gh pr edit 2 -t 'New title'", "gh pr review 1 --approve"]) assert.ok(await f.run(c), c);
+});
+
+test("their own word allows it once, and a failed command may run again just as it was", async t => {
+  const f = await world(t);
+  f.say("Mark #1 ready");
+  assert.equal(await f.run("gh pr ready 1"), null);
+  assert.equal(await f.run("gh pr ready 1"), null, "the same command, a moment later");
+  assert.ok(await f.run("gh pr ready 1 && echo done"), "another command is another time");
+  f.w.now += 11 * 60_000;
+  assert.ok(await f.run("gh pr ready 1"));
+});
+
+test("a stopped step stops the whole command, names itself, and doesn't use their word up", async t => {
+  const f = await world(t);
+  f.say("Mark #1 ready");
+  const why = (await f.run("gh pr ready 1 && gh pr merge 1"))!;
+  assert.match(why, /Merge example\/app#1/); assert.doesNotMatch(why, /Mark example/);
+  f.restart();
+  assert.equal(await f.run("gh pr ready 1"), null, "still theirs after a restart");
+  f.say("Merge #1");
+  assert.match((await f.run("gh pr ready $X; gh pr merge 1"))!, /plain number/);
+  assert.equal(await f.run("gh pr merge 1"), null, "what can't be told is said before any word is used");
+});
+
+test("Allow once: the step, the pull request and the names it showed, for this agent, never the text", async t => {
+  const f = await world(t);
+  const why = (await f.run("gh pr comment 1 -b 'A long private thought'"))!;
+  assert.match(why, /you hear in this chat when they press, and then you run the command again/);
+  const [q] = await f.questions();
+  assert.deepEqual([q!.title, q!.options.map(o => o.label)], ["Comment on example/app#1?", ["Allow once", "Not now"]]);
+  assert.match(q!.question, /The agent writes the text itself, and it isn't shown here\./);
+  assert.doesNotMatch(JSON.stringify(q), /private thought/);
+  await f.press("Q1");
+  assert.equal(await f.outcome("Q1"), "Nothing ran yet: run your command again now. This allows it once.");
+  f.restart();
+  assert.ok(await f.run("gh pr comment 1 -b hi", "another-agent"));
+  assert.ok(await f.run("gh pr close 1"));
+  assert.equal(await f.run("gh pr comment 1 --body-file /tmp/other.md"), null, "another text is fine");
+  assert.ok(await f.run("gh pr comment 1 -b 'and one more'"), "once");
+  const path = join(f.dir, PERMISSIONS_FILE);
+  assert.equal((await stat(path)).mode & 0o777, 0o600);
+  assert.doesNotMatch(await readFile(path, "utf8"), /private|other\.md/);
+});
+
+test("a permission ends after 7 days, and a file nobody can read allows nothing", async t => {
+  const f = await world(t);
+  await f.run("gh pr close 1"); await f.press("Q1");
+  f.w.now += 7 * 86_400_000 + 1;
+  assert.ok(await f.run("gh pr close 1"));
+  await writeFile(join(f.dir, PERMISSIONS_FILE), "{broken");
+  f.restart();
+  assert.ok(await f.run("gh pr close 1"));
+});
+
+test("Not now holds for the shell too, and Allow once says when the pull request is over", async t => {
+  const f = await world(t);
+  await f.run("gh pr close 1"); await f.press("Q1", "B");
+  assert.match((await f.run("gh pr close 1"))!, /already said not now/);
+  await f.run("gh pr comment 1 -b x");
+  f.w.prs[0]!.open = false;
+  await f.press("Q2");
+  assert.match((await f.outcome("Q2"))!, /isn't open any more/);
+  assert.ok(await f.run("gh pr comment 1 -b x"));
+});
+
+test("opening: a draft is free, one that is ready says how", async t => {
+  const f = await world(t);
+  f.w.branch = "new-branch";
+  assert.match((await f.run("gh pr create --fill"))!, /Open it as a draft \(--draft\), and then mark it ready with pr_batch/);
+  assert.match((await f.run("gt submit --publish"))!, /Leave out --publish/);
+  assert.match((await f.run("gh pr create --draft --fill --reviewer dana-k"))!, /together with opening it\. Open the draft first, without that, and then do it with add_reviewers/);
+  assert.match((await f.run("gh pr create --draft --fill && gh pr ready"))!, /together with opening it/);
+  assert.match((await f.run("gh pr ready"))!, /finds no pull request for this branch/);
+  assert.deepEqual(await f.questions(), []);
+  f.w.steps = { ready: "agent", reviewers: "agent" };
+  assert.equal(await f.run("gh pr create --fill --reviewer dana-k"), null);
+  assert.ok(await f.run("gh pr create --fill --reviewer lee"), "only people they saved");
+});
+
+test("gt submit --publish on a draft marks it ready; --stack counts every branch of the stack", async t => {
+  const parents: Record<string, string> = { "branch-2": "login", login: "main", "branch-3": "branch-2", "branch-4": "login", old: "main" };
+  const f = await world(t, { git: async (_f, a) => a[0] === "symbolic-ref" ? "branch-2" : a[0] === "for-each-ref" ? Object.keys(parents).join("\n") : a[0] === "cat-file" ? JSON.stringify({ parentBranchName: parents[a[2]!.replace("refs/branch-metadata/", "")] }) : null });
+  f.add(2); f.add(3); f.add(4);
+  assert.match((await f.run("gt submit --publish"))!, /^Mark 2 pull requests ready for review/m);
+  assert.equal(((await f.questions()).at(-1)!.acts as { items: { key: string }[] }[])[0]!.items.map(i => i.key).join(), [key(2), key(1)].join());
+  assert.match((await f.run("gt submit --stack --publish"))!, /^Mark 3 pull requests ready for review/m, "not branch-4, which is beside it");
+  f.w.prs = f.w.prs.filter(p => p.key !== key(3));
+  assert.match((await f.run("gt submit --stack --publish"))!, /Leave out --publish/, "one of them would open");
+  assert.equal(await f.run("gt submit --stack"), null);
+});
+
+/** Graphite's own file, as its 1.8 writes it. */
+async function graphite(t: TestContext, rows: Record<string, string | null>, more = "") {
+  const dir = await tempDir(t, "graphite-"), db = new DatabaseSync(join(dir, ".graphite_metadata.db"));
+  db.exec(`CREATE TABLE branch_metadata (branch_name text not null primary key, parent_branch_name text, validation_result text); ${more}`);
+  for (const [b, p] of Object.entries(rows)) db.prepare("INSERT INTO branch_metadata VALUES (?, ?, ?)").run(b, p, b === "main" ? "TRUNK" : p ? "VALID" : "BAD_PARENT_NAME");
+  db.close();
+  return (current: string): FactDeps["git"] => async (_f, a) => a[0] === "symbolic-ref" ? current : a[0] === "rev-parse" ? `${dir}\n` : null;
+}
+const STACK = { main: null, login: "main", "branch-2": "login", "branch-3": "branch-2", "branch-4": "login", lost: null };
+
+test("gt merge is every pull request from trunk up to this branch", async t => {
+  const at = await graphite(t, STACK), f = await world(t, { git: at("branch-3") });
+  f.add(2); f.add(3); f.add(4);
+  assert.match((await f.run("gt merge"))!, /^Merge 3 pull requests: /m);
+  const items = async () => ((await f.questions()).at(-1)!.acts as { items: { key: string }[] }[])[0]!.items.map(i => i.key);
+  assert.deepEqual(await items(), [key(3), key(2), key(1)], "not branch-4, which is beside it");
+  f.say("Merge #3");
+  assert.match((await f.run("gt merge"))!, /^Merge 3 pull requests: /m, "a word for one of them is no word for all");
+  f.w.prs[1]!.open = false;
+  assert.match((await f.run("gt merge"))!, /^Merge 2 pull requests: /m, "one that is merged already is left behind");
+  f.w.prs = f.w.prs.filter(p => p.key !== key(2)); f.w.now += 61_000;
+  assert.match((await f.run("gt merge"))!, /finds no pull request for branch-2\. Merge with pr_batch and the plain numbers instead/);
+  f.w.config = config({ review: "none" });
+  assert.match((await f.run("gt merge"))!, /finds no pull request for branch-2/, "also where merging is allowed");
+});
+
+test("what goes along with gt submit is for every pull request it submits", async t => {
+  const at = await graphite(t, STACK), f = await world(t, { git: at("branch-2") });
+  f.add(2); f.add(3); f.add(4);
+  assert.match((await f.run("gt submit -m"))!, /^Merge 2 pull requests by itself|^Merge 2 pull requests .*once/m);
+  assert.match((await f.run("gt submit --stack -m"))!, /^Merge 3 pull requests/m);
+  assert.match((await f.run("gt submit --reviewers dana-k"))!, /^Ask Dana Kim \(dana-k\) to review 2 pull requests/m);
+  assert.match((await f.run("gt submit --stack --comment hi"))!, /^Comment on 3 pull requests/m);
+  assert.match((await f.run("gt submit --rerequest-review"))!, /Write the reviewer in plain words/);
+  assert.equal(await f.run("gt submit --stack"), null);
+  f.w.prs = f.w.prs.filter(p => p.key !== key(3));
+  assert.match((await f.run("gt submit --stack --comment hi"))!, /together with opening it/);
+  assert.match((await f.run("gt submit --stack --update-only --comment hi"))!, /^Comment on 2 pull requests/m);
+});
+
+test("a stack nobody can read is never taken for one pull request", async t => {
+  const at = await graphite(t, STACK);
+  for (const git of [undefined, at("lost"), at("never-tracked"), await graphite(t, { main: null, login: "branch-2", "branch-2": "login" }).then(g => g("login"))]) {
+    const f = await world(t, git ? { git } : {});
+    f.add(2);
+    assert.match((await f.run("gt merge"))!, /can't tell from Graphite's records here which ones those are\. Merge with pr_batch/);
+    assert.match((await f.run("gt submit -m"))!, /can't tell from Graphite's records/);
+    assert.deepEqual(await f.questions(), []);
+  }
+});
+
+test("a branch the command changes first is the one it is about", async t => {
+  const f = await world(t);
+  f.add(2, { headBranch: "other" });
+  for (const c of ["git switch other && gh pr merge", "gh pr checkout 2 && gh pr merge", "(cd /elsewhere && ls); git switch other; gh pr merge", "X=$(cd /elsewhere && pwd); git checkout other; gh pr merge"]) assert.match((await f.run(c))!, /^Merge example\/app#2: /m, c);
+  assert.match((await f.run("(cd /elsewhere && ls); gh pr merge"))!, /^Merge example\/app#1: /m);
+  assert.match((await f.run("gt down && gh pr ready"))!, /not which one can be told from the text\. Write it with the plain number/);
+  assert.match((await f.run("cd /work/app && cd - && gh pr ready"))!, /plain number and the repository/);
+});
+
+test("whose it is can't be read: an update of a pull request runs", async t => {
+  const f = await world(t, { mine: () => { throw new Error("HTTP 502"); } });
+  assert.equal(await f.run("gh pr edit 1 --title x"), null);
+  assert.ok(await f.run("gh pr merge 1"));
+});
+
+test("two commands at the same time never run on one Allow once, and a stopped one gives it back", async t => {
+  const f = await world(t);
+  await f.run("gh pr comment 1 -b x"); await f.press("Q1");
+  assert.ok(await f.run("gh pr comment 1 -b x && gh pr merge 1"), "stopped for its merge");
+  assert.ok(await f.run("gh pr comment 1 -b x && gh pr merge $N"));
+  const both = await Promise.all([f.run("gh pr comment 1 -b one"), f.run("gh pr comment 1 -b two")]);
+  assert.equal(both.filter(a => a === null).length, 1);
+});
+
+test("labels: one that merges is a merge; people: the card names them", async t => {
+  const f = await world(t, { steps: { labels: "agent" } });
+  assert.equal(await f.run("gh pr edit 1 --add-label docs"), null);
+  assert.match((await f.run("gh pr edit 1 --add-label land-it"))!, /^Merge example\/app#1/m);
+  assert.match((await f.run("gh pr edit 1 --add-label $L"))!, /Write the label in plain words/);
+  assert.match((await f.run("gh pr edit 1 --add-reviewer dana-k,lee"))!, /^Ask Dana Kim \(dana-k\) and lee to review example\/app#1/m);
+  f.say("Ask Dana to review #1");
+  assert.equal(await f.run("gh pr edit 1 --add-reviewer dana-k"), null);
+});
+
+test("several pull requests in one command are one card", async t => {
+  const f = await world(t);
+  f.add(2);
+  assert.match((await f.run("for n in 1 2; do gh pr ready $n; done"))!, /^Mark 2 pull requests ready/m);
+  assert.equal((await f.questions()).length, 1);
+});
+
+test("a number that is an issue's is free; when nobody can tell, it runs and the log says so", async t => {
+  const f = await world(t);
+  f.w.issues = [40];
+  assert.equal(await f.run("gh api repos/example/app/issues/40/comments -f body=hi"), null);
+  assert.ok(await f.run("gh api repos/example/app/issues/41/comments -f body=hi"), "that one is a pull request");
+  f.w.down = true;
+  assert.equal(await f.run("gh issue close 42"), null);
+  assert.equal(f.w.logs.length, 1); assert.doesNotMatch(f.w.logs[0]!, /42/);
+});
+
+test("reviews: never by a setting; their word covers a plain approval, not a text they haven't seen", async t => {
+  const f = await world(t);
+  f.say("Approve #1");
+  assert.match((await f.run("gh pr review 1 --approve -b 'Nice'"))!, /Only the developer reviews a pull request/);
+  assert.equal(await f.run("gh pr review 1 --approve"), null);
+  assert.deepEqual(await f.questions(), []);
+});
+
+test("replies and threads follow Review comments alone", async t => {
+  const f = await world(t, { config: config({ reviewComments: "reply" }) }), reply = "gh api repos/example/app/pulls/1/comments/9/replies -f body=Done";
+  assert.equal(await f.run(reply), null);
+  f.w.config = config({ reviewComments: "fix" });
+  assert.match((await f.run(reply))!, /PR workflow doesn't let agents do that here/);
+});
+
+test("their close and reopen, in their own words", async t => {
+  const f = await world(t);
+  f.say("Close #1");
+  assert.equal(await f.run("gh pr close 1"), null);
+  f.say("Reopen #1");
+  assert.equal(await f.run("gh pr reopen 1"), null);
+  assert.ok(await f.run("gh pr reopen 1 --comment 'Back'"), "the comment is a step of its own");
+});
+
+test("a workspace Follow-up doesn't follow gets a plain no, and a check that breaks says try again", async t => {
+  const f = await world(t, { followed: false });
+  assert.match((await f.run("gh pr close 1"))!, /doesn't follow this workspace, so there is no card/);
+  f.w.config = null as never;
+  assert.match((await f.run("gh pr close 1"))!, /couldn't check just now whether it may\. Try again in a minute\./);
+});
+
+test("the repository gh picked for a fork is the one a command is about", async t => {
+  const dir = await tempDir(t, "pr-shell-repo-"), git = (...a: string[]) => execFileSync("git", ["-C", dir, ...a]);
+  git("init", "-q", "-b", "topic"); git("remote", "add", "origin", "https://github.com/me/app.git"); git("remote", "add", "upstream", "https://github.com/example/app.git");
+  const facts = new ShellFacts({ known: async () => [], origin: async () => "me/app", rest: async () => [] });
+  assert.deepEqual([await facts.repo(dir), await facts.branch(dir)], ["me/app", "topic"]);
+  git("config", "remote.upstream.gh-resolved", "example/app");
+  assert.equal(await facts.repo(dir), "example/app");
+});

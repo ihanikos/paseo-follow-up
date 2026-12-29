@@ -4,9 +4,13 @@
    that asks. One table says which step is which (`shared/pr-steps.ts`), one gate stands right before the act
    (`StepGate` in `server/pr-steps-gate.ts`), and the bridge refuses an agent's write that didn't pass it
    (`PR_WRITES`). What can't be read counts as no. A message allows one step on a pull request once, also after a
-   restart; a subagent has none, and a register_pr `agentMerges` answer is no permission. The card is the worker's:
+   restart. A message to an agent is one to the agents it started, by Paseo's parent link; one above that isn't loaded is
+   never read and allows nothing (`agentsAbove`). An agent's shell commands (gh, gt, glab, GitHub's API) pass the same gate right
+   before they run (`PrShellGuard`): every pull request the command would touch, a stack's too, and one the text doesn't say is
+   asked for by number. A command that takes no step always runs, whatever is broken. A register_pr `agentMerges` answer is no permission. The card is the worker's:
    it names the step and the pull request, a press runs only that, once, asked twice is one card, and one that was
    merged, closed or changed since runs nothing and says so. After Not now it isn't asked again by itself. A setting
    that would let agents do more takes the same press when an agent changes it. Stopping a merge is free and says why.
    2026-12-29, the developer: "if the PR workflow allows the agent to do it himself, sure, but if not, he needs the user
-   to explicitly allow him to". Guarded by `tests/pr-steps-gate.test.ts` and `tests/pr-steps-words.test.ts`.
+   to explicitly allow him to". Guarded by `tests/pr-steps-gate.test.ts`, `tests/pr-steps-words.test.ts`,
+   `tests/a-word-passes-down.test.ts`, `tests/pr-shell-order.test.ts`, `tests/pr-shell-guard.test.ts` and `tests/pr-guard-hook.test.ts`.

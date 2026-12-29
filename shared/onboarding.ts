@@ -315,6 +315,8 @@ export type ToolsInput = {
   hookError: string | null;
   /** Follow-up's hook events Codex won't run until the developer reviews them in Codex's /hooks (server/codex-hooks.ts). */
   codexHooksOff?: readonly string[];
+  /** The command that turns the check of agents' shell commands on again, while it is turned off here (server/agent-hooks.ts guardOff). */
+  guardOff?: string | null;
 };
 /** Whether Follow-up's tools reach agents: through Paseo's MCP, or a small bridge per agent; and its hooks. */
 /**
@@ -324,8 +326,8 @@ export type ToolsInput = {
  */
 export const setupChecks = (checks: readonly Check[]): Check[] => checks.filter(c => c.id !== "tools" || c.state === "fail");
 
-export function toolsCheck({ config, nativeAgents, hookError, codexHooksOff = [] }: ToolsInput): Check[] {
-  const codex = codexHooksOff.length ? [codexHooksRow] : [];
+export function toolsCheck({ config, nativeAgents, hookError, codexHooksOff = [], guardOff = null }: ToolsInput): Check[] {
+  const own = [...(codexHooksOff.length ? [codexHooksRow] : []), ...(guardOff ? [guardOffRow(guardOff)] : [])];
   const label = "Agent tools";
   const mcpOff = config?.daemon?.mcp?.enabled === false || config?.daemon?.mcp?.injectIntoAgents === false;
   const blocked = Object.keys(config?.agents?.providers ?? {}).filter(id => { const p = config?.agents?.providers?.[id]?.paseoTools; return p?.enabled === false || !!p?.disabledTools?.some(n => n.startsWith("follow_")); });
@@ -337,11 +339,11 @@ export function toolsCheck({ config, nativeAgents, hookError, codexHooksOff = []
       fix: mcpOff ? fix("Optional. To serve them through Paseo instead, set this in Paseo's config.json (in Paseo's home folder) and restart Paseo.", `"daemon": { "mcp": { "enabled": true } }`) : fix("Optional. Turn Paseo tools back on for that provider in Paseo's config.json, under agents.providers.") };
   } else if (!nativeAgents) {
     // Nothing to check or do until the first agent starts: no row (every row on the checks step says something).
-    return [...(hookError ? [hooksRow(hookError)] : []), ...codex];
+    return [...(hookError ? [hooksRow(hookError)] : []), ...own];
   } else row = { id: "tools", label, state: "ok", detail: `Agents get Follow-up's tools through Paseo.${seen}`, fix: null };
   const rows = [row];
   if (hookError) rows.push(hooksRow(hookError));
-  rows.push(...codex);
+  rows.push(...own);
   return rows;
 }
 const hooksRow = (_error: string): Check => ({ id: "hooks", label: "Agent instructions", state: "warn", detail: "Follow-up couldn't add its instructions for every provider. Following still works; agents just aren't reminded to report PRs.", fix: fix("Check your providers' hook settings (Claude Code and Codex have them), then restart Follow-up from Paseo's plugin settings.") });
@@ -350,7 +352,9 @@ const hooksRow = (_error: string): Check => ({ id: "hooks", label: "Agent instru
  * Codex runs a hook only after the developer reviews it in its /hooks (a-hook-codex-doesnt-run-falls-back). Until then
  * Codex agents get the turn-end reminders as a message after the turn instead of inside it: said once here, plainly.
  */
-const codexHooksRow: Check = { id: "codex-hooks", label: "Codex hooks", state: "warn", detail: "Codex skips Follow-up's hooks until you approve them. Until then, Codex agents get Follow-up's end-of-turn reminders as a message after each turn.", fix: fix("In Codex, type /hooks and approve Follow-up's hooks (the ones that run agent-hook.mjs). Then choose Check again.") };
+const codexHooksRow: Check = { id: "codex-hooks", label: "Codex hooks", state: "warn", detail: "Codex skips Follow-up's hooks until you approve them. Until then, Codex agents get Follow-up's end-of-turn reminders as a message after each turn, and their shell commands aren't checked for steps on a pull request.", fix: fix("In Codex, type /hooks and approve Follow-up's hooks (the ones that name agent-hook.mjs). Then choose Check again.") };
+
+const guardOffRow = (command: string): Check => ({ id: "shell-guard", label: "Shell commands aren't checked", state: "warn", detail: "The check before an agent's gh, gt, glab and hub commands is turned off on this computer.", fix: fix("To turn it on again, run this on the computer running Paseo. Then choose Check again.", command) });
 
 /** The rows the checks step leads with: the worst state first is the one to fix. */
 export function checksSummary(checks: readonly Check[]): { state: CheckState; line: string } {

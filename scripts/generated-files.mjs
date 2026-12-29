@@ -12,6 +12,8 @@
 export const BUILT_FILES = [
   "server/mcp-source.ts",
   "server/hook-source.ts",
+  "server/pr-guard-source.ts",
+  "server/pr-guard-hook-source.ts",
   "server/overseer-prompt-source.ts",
   "server/wait-runner-source.ts",
   "server/update-watchdog-source.ts",

@@ -71,7 +71,7 @@ const listed = (trust: Record<string, string>, extra: ListedHook[] = []): Listed
 
 test("a-hook-codex-doesnt-run-falls-back: Codex's own list decides, for Follow-up's hooks only", () => {
   assert.deepEqual(readCodexHooks(listed({}), SCRIPT, USER_HOME), { stopRuns: true, notRunning: [] }, "all reviewed");
-  const fresh = readCodexHooks(listed({ sessionStart: "untrusted", userPromptSubmit: "untrusted", postToolUse: "untrusted", stop: "untrusted" }), SCRIPT, USER_HOME);
+  const fresh = readCodexHooks(listed({ sessionStart: "untrusted", userPromptSubmit: "untrusted", postToolUse: "untrusted", stop: "untrusted", preToolUse: "untrusted" }), SCRIPT, USER_HOME);
   assert.equal(fresh.stopRuns, false, "a new user: nothing reviewed");
   assert.deepEqual(fresh.notRunning, [...FOLLOW_UP_CODEX_EVENTS]);
   const changed = readCodexHooks(listed({ stop: "modified" }), SCRIPT, USER_HOME);
