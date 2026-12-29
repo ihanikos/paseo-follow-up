@@ -12,7 +12,7 @@ with the evidence for the feature PRs.
 | `server/cards.ts` | `CardsStore` (`cards.json`), `Cards`: show (create, replace, replace blocks by id, remove), media copied by hash into `cards-media/`, `resolveInside` (paths stay inside the workspace after symlinks), Undo, Keep, the sweep, `forget` and the one-time spec migration. |
 | `shared/card-view.ts` | The view's layout math, pure and unit-tested (`tests/card-view.test.ts`): `cardMode` (pairs side by side from 520 px, freshness in the subtitle under 440), `tableLayout` (fit, or scroll with the first column pinned), `fitInto`/`singleBox` (never cropped, never blown up past 2×), `textClips`, `barFractions`, `linePoints`, `foldedBudget`, `stableOrder`, `pointedCards`, `startsFolded`, `freshLabel`. |
 | `shared/card-md.ts` | `parseMd`: a text block's Markdown (paragraphs, lists, headings, fenced code, bold, italic, code, http(s) links); raw HTML stays text. |
-| `client/card-data.ts` | `useCards` (re-read `follow.cards` when the workspace's `shownCards` stamp moves; never a poll), `useCardAct`, `useMediaData` (bytes by hash, the newest 48 kept in memory), `readVideo`, and going to a card (`goToCard`: scroll on desktop, its own screen on a phone). |
+| `client/card-data.ts` | `useCards` (re-read `follow.cards` when the workspace's `shownCards` stamp moves; never a poll), `useCardAct`, `useNear` (is this box on screen, or close to it), `useMediaData` (a picture's bytes by hash and width, through `client/media-reads.ts`: 4 reads at once, kept in memory up to 24 MB), `readVideo`, and going to a card (`goToCard`: scroll on desktop, its own screen on a phone). |
 | `client/card-blocks.tsx` | The eight blocks (`BlockView`), each at its limits: clipped text with Read all, pairs and grids, tables with a pinned first column and edge fades, facts, lists, bar and line charts, files (Copy path), code (Copy takes the whole block, invariant 1250). |
 | `client/card-viewer.tsx` | `MediaViewer`: an image large inside Paseo; a pair side by side from 900 px, else one Before/After switch and press-and-hold to flip. In the phone apps it zooms (`client/zoomable.tsx`). |
 | `client/shown-cards.tsx` | `ShownCard` (head, fold, freshness, ⋯ menu), `useShownCards` (pointed vs. the rest, stable order), and `CardScreen` (Open large: the `follow-up-card` screen, the question's answers docked). |
@@ -49,6 +49,12 @@ secret the agent made, [below](#a-secret)). A card is a title
   a card survives `git clean` and the worktree's removal; the agent shows it again to update it. A file that's missing
   is drawn as missing and the reply's `notes` say so; a wrong type or a file over its cap (image 8 MB, video 60 MB, a
   card's media 80 MB, a workspace's 200 MB) refuses the call with the limit named, and the previous version stays.
+- A view reads the pictures it shows, not every picture its cards hold: a picture is read when its box comes within 400 px
+  of the screen, at most 4 at once, and at the size of the box. `follow.card-media` takes an optional `width` (480 or 960
+  pixels, `smallWidth`); the server makes that smaller PNG once (`server/small-png.ts`) and keeps it beside the original
+  as `<sha256>.w480.png`, empty when it wouldn't be smaller. Opened large, the full picture is read, with the small one
+  shown until it's here. `follow.cards` brings each picture's own size (`sizes`, from the copy's first bytes, read once), so
+  one nobody has read yet keeps its height and nothing below it moves. The phone apps can't tell what is on screen, so there every picture is read small, 4 at once.
 - No remote image loads: a URL is only ever a `files` row the developer opens outside Paseo.
 - The 13th card is refused: "12 cards. Remove one to add another (show_card {id, remove: true})."
 - Main agents and contributors list it (a contributor's card says who wrote it). Recovery agents don't.
