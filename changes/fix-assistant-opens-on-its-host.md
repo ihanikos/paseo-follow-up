@@ -1,0 +1,1 @@
+- With Follow-up on two hosts, the Assistant's row and Open full always open the Assistant that is running, never the other host's old, archived one.

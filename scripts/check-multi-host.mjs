@@ -22,6 +22,11 @@
 //   with the Assistant panel ("on host-a"), Settings on B (what runs on host-a, the one-time line), and after the
 //   courier's minute what A holds from B (follow.assistant-host); then those two screens at 1440, 2560 and the phone,
 //   light and dark (8r-<screen>-<size>-<scheme>).
+// --assistant --press [--stays b]: a-press-on-the-assistant-opens-its-host. B's Assistant has stepped aside, its
+//   overseer.json kept; the Assistant's row in the sidebar view and Open full in its panel, each pressed on both hosts' routes,
+//   must open the chat of the Assistant that runs (`right`: its host and agent in the address). --stays b: B's Assistant is
+//   the one that stays, so whichever host's copy Paseo draws the sidebar from, one of the two runs presses across hosts.
+//   Last, the Assistant's host is stopped: no press may open the other one's old chat (`openedOld` false).
 // --hosts-card: the-hosts-card-updates-every-host-to-one-version (invariant 493). Host B's updates view is a demo
 //   (FOLLOW_UP_UPDATES_DEMO, updates-demo.json: it runs 2.8.0, an update is ready), so Settings → General on host A
 //   shows the Hosts card with B behind and Update; then B waiting for its agents; then B stopped (its version when last
@@ -114,6 +119,7 @@ const byHost = titles => ({ a: titles.filter(t => TITLES.a.includes(t)), b: titl
 
 // --prs: the PRs both hosts' fake GitHub lists (invented), and each host's own GitHub requests.
 const PRS = argv.includes("--prs");
+const STAYS = arg("--stays", "a");
 const PR_SEED = [
   { n: 401, title: "Retry export uploads on a timeout", author: ["dana-l", "Dana Lee"], asked: true },
   { n: 402, title: "Default new accounts to mentions only", author: ["kai-dev", "Kai Doe"], fail: true },
@@ -281,7 +287,7 @@ try {
   }
   // --assistant: two Assistants before the app has met both hosts (A's first: the one started first stays).
   if (LINES) await connectLines(hosts.b);
-  if (argv.includes("--assistant") || LINES) for (const name of LINES ? ["a"] : ["a", "b"]) { await call(hosts[name], "follow.overseer-start", {}); await sleep(1500); }
+  if (argv.includes("--assistant") || LINES) for (const name of LINES ? ["a"] : STAYS === "b" ? ["b", "a"] : ["a", "b"]) { await call(hosts[name], "follow.overseer-start", {}); await sleep(1500); }
   log("seeded", JSON.stringify(Object.fromEntries(Object.entries(hosts).map(([n, h]) => [n, h.workspaces.map(w => w.title)]))));
 
   // The page: served by A, with both hosts in its registry before the app's first script.
@@ -487,6 +493,44 @@ try {
     retiredB: (await readJson(hosts.b, "fleet.json"))?.retired ?? null,
     overseerB: await call(hosts.b, "follow.overseer-status", {}).then(s => ({ agentId: s.agentId, workspaceId: s.workspaceId }), e => String(e.message)),
   });
+  // Presses on the Assistant from both hosts' routes: which host's chat each one opened.
+  const pressSteps = async () => {
+    const stays = hosts[STAYS], other = hosts[STAYS === "a" ? "b" : "a"];
+    const status = h => readJson(h, "overseer.json").then(s => ({ agentId: s.agentId, workspaceId: s.workspaceId }));
+    await step("17a-one-stays", `The app settles on host ${STAYS}'s Assistant; host ${other.name}'s stepped aside, its overseer.json kept`, async () => {
+      const picked = await pickSidebarView(); await goHome(other.serverId);
+      await waitUntil("the other Assistant stepped aside", async () => !!(await readJson(other, "fleet.json"))?.retired, { baseMs: 60_000 });
+      return { ...picked, runs: await status(stays), old: await status(other) };
+    });
+    const runs = await status(stays), old = await status(other);
+    const opened = async () => { await settle(7000); const url = decodeURIComponent(page.url());
+      const text = await page.locator("body").innerText().catch(() => "");
+      return { right: url.includes(stays.serverId) && (url.includes(runs.workspaceId) || url.includes(runs.agentId)), openedOld: url.includes(old.workspaceId) || url.includes(old.agentId), onHost: Object.values(hosts).find(h => url.includes(h.serverId))?.name ?? null, archivedNote: /archived/i.test(text) }; };
+    for (const h of [other, stays]) {
+      await step(`17b-row-on-${h.name}`, `The Assistant's row in the sidebar view, on host ${h.name}'s route`, async () => {
+        await goHome(h.serverId); await openDrawer();
+        await page.getByTestId("plugin-sidebar-view").first().getByText("Assistant", { exact: true }).filter({ visible: true }).first().click({ timeout: 15_000 });
+        return opened();
+      });
+      await step(`17c-open-full-on-${h.name}`, `Open full in the Assistant's panel, on host ${h.name}'s route`, async () => {
+        await page.goto(`${ORIGIN}/h/${h.serverId}/plugin/follow-up/surface/follow-up?param.view=overseer&param.n=${Date.now()}`); await closeSheets(); await settle(6000);
+        await page.getByRole("button", { name: /^Open full/ }).filter({ visible: true }).first().click({ timeout: 15_000 });
+        return opened();
+      });
+    }
+    // Its host stopped: whatever still shows on the other host's route, no press opens that one's old chat.
+    await stopDaemon(stays);
+    await step("17d-its-host-stopped", `Host ${stays.name} stopped, on host ${other.name}'s route: the row if it shows, then the panel's Open full if it shows`, async () => {
+      if (other.name === "a") await page.goto(homeUrl(ORIGIN, other.serverId)); await settle(8000);
+      const row = page.getByTestId("plugin-sidebar-view").first().getByText("Assistant", { exact: true }).filter({ visible: true }).first();
+      const rowShown = await row.isVisible().catch(() => false); let afterRow = null;
+      if (rowShown) { await row.click({ timeout: 5000 }); afterRow = await opened(); }
+      const full = page.getByRole("button", { name: /^Open full/ }).filter({ visible: true }).first();
+      const fullShown = await full.isVisible().catch(() => false);
+      if (fullShown) await full.click({ timeout: 5000 });
+      return { rowShown, afterRow, fullShown, ...(await opened()) };
+    });
+  };
   const assistantSteps = async () => {
     await step("8a-assistant-on-b-route", "Home on host B's route, the Assistant opened: the panel says it lives on host-a", async () => ({ ...(await openAssistant(hosts.b.serverId)), ...(await fleetFiles()) }));
     await step("8b-settings-on-b", "Settings on host B: what runs on host-a, and that B's own Assistant stopped", async () => assistantSettings(hosts.b.serverId));
@@ -847,7 +891,7 @@ try {
     await lineSteps();
   } else if (argv.includes("--assistant")) {
     if (mode !== "both") throw new Error("--assistant needs --follow-up both");
-    await assistantSteps();
+    await (argv.includes("--press") ? pressSteps() : assistantSteps());
   } else if (argv.includes("--settings")) {
     await settingsSteps();
     if (mode === "both") await sameSettingsSteps();

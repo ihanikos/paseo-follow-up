@@ -60,6 +60,9 @@ export function registerSidebarSection(section: SidebarSection): () => void {
   return () => { if (reg.sections.delete(key)) bumpSections(reg); };
 }
 
+/** What the copy registered under `key` gave the merged list, or undefined once it left. */
+export const copyOf = (key: string | undefined) => sectionRegistry().sections.get(key ?? "")?.fleet;
+
 export function useSections(): ReadonlyMap<string, SidebarSection> {
   const reg = sectionRegistry();
   useSyncExternalStore(useCallback((f: () => void) => { reg.listeners.add(f); return () => { reg.listeners.delete(f); }; }, [reg]), () => reg.version, () => reg.version);
@@ -230,7 +233,7 @@ export function FleetCore({ hosts, own, openView: ownView, dockSide: ownDock, ch
   const assistantLabel = useAssistantHostLabel();
   const chosenHost = assistantLabel ? assistantChoice()?.hostId ?? null : null;
   const chosen = chosenHost ? copies.find(c => c.hostId === chosenHost) ?? null : null;
-  const fleet = useMemo(() => lead ? createFleetSources(lead, copies, hosts, plain, chosen) : null, [lead, copyKey, hostKey, plain, chosen?.key]); // eslint-disable-line react-hooks/exhaustive-deps
+  const fleet = useMemo(() => lead ? createFleetSources(lead, copies, hosts, plain, chosen, !!chosenHost && !chosen) : null, [lead, copyKey, hostKey, plain, chosenHost, chosen?.key]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => (fleet ? setFleetRouter(fleet) : undefined), [fleet]);
   const rowsOn = (hostId: string) => (copies.find(x => x.hostId === hostId)?.sources.paseo.all().length ?? 0) + plain.filter(r => r.hostId === hostId).length;
   const lines = [
