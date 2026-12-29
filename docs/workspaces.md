@@ -689,11 +689,14 @@ waiting one, and a waiting one says what moves it ("Check alert emails in stagin
     `server/wait-wakes.ts` the queue kind `waited`, gate `parked-wakes:facts` of Parked work names its wake). When what
     a waiting task's `afterPrs` had to reach is true (`waitFact`), the task's own agent (`workingAgentId`, else the main
     agent) gets one message, once per task and fact, five minutes later (`WAKE_SETTLE_MS`: PRs land in groups). The
-    facts: all merged, all deployed, all out in a release (`dependencyStage: "released"`, saved as `untilReleased`, so an older version reads the task as waiting for the deploy), or one closed unmerged. A PR
-    is named with its repository (`example/web#7`) where the workspace has PRs in more than one.
+    facts: all merged, all deployed, all out in a release (`dependencyStage: "released"`), or one closed
+    unmerged. A PR is named with its repository (`example/web#7`) where the workspace has PRs in more than one.
+    - **An older version still reads the files**: the stage is saved as `untilReleased` beside `deployed`, which it drops, and
+      a `waited` message as the kind `updates` (`writtenQueue`), which it takes off its queue.
     - **Released** is the first published version, pre-releases included, whose tag contains the PR's merge commit.
       `server/pr-releases.ts` reads it from GitHub only while a waiting task needs it (a repository at most every ten
-      minutes) and keeps it on the PR (`Pr.release`). A hotfix cut from an older version is newer than the merge without
+      minutes) and keeps it on the PR (`Pr.release`), beside the engine's pass and never in it.
+      A version or commit GitHub no longer has answers for itself alone. A hotfix cut from an older version is newer than the merge without
       having it, so the time alone never decides. A task that waits for a deploy in a repository with no deploy check
       waits for the release there, and for the merge only when the repository publishes none. `update_obligation` says
       at once when a task waits for releases of a repository that has none (`noReleasesNote`).
