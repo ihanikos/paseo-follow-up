@@ -111,11 +111,14 @@ async function stateSection(d: FollowUpReportDeps): Promise<DiagnosticsSection> 
   return { title: "Follow-up state", level: "state", rows };
 }
 
-/** Repository names and PR titles Follow-up knows: private ones become repo-N and PR-N in a report. */
+/**
+ * Repository names and PR titles Follow-up knows: private ones become repo-N and PR-N in a report. Throws when they can't
+ * be read, and the kit then makes no plan, issue or link (no-report-without-the-names-to-hide).
+ */
 async function redaction(d: FollowUpReportDeps) {
-  const s = await d.snapshot().catch(() => null);
+  const s = await d.snapshot();
   const repos = new Set<string>(); const titles = new Set<string>();
-  for (const w of s?.workspaces ?? []) {
+  for (const w of s.workspaces) {
     if (w.repo) repos.add(w.repo);
     for (const p of w.prs) { repos.add(p.repo); if (p.snapshot?.title) titles.add(p.snapshot.title); }
     if (w.title) titles.add(w.title);
@@ -138,11 +141,10 @@ const errorCode = (e: string) => { const status = httpStatusOf(e); return /\b[A-
  * reporting agent to diagnose with, and stays on this machine. `section` is all the public issue gets: states, counts,
  * timings, check and conflict states and error codes, built from structure only, so no title, goal, summary, task or
  * question text, branch or repository name can reach it. `privateTitles` adds the workspace's own text to the
- * redaction list, in case the agent quotes it in a field.
+ * redaction list, in case the agent quotes it in a field. Null: no such workspace; throws when that can't be read.
  */
 export async function workspaceSubject(d: FollowUpReportDeps, workspaceId: string) {
-  const s = await d.snapshot().catch(() => null);
-  const w = s?.workspaces.find(x => x.id === workspaceId);
+  const w = (await d.snapshot()).workspaces.find(x => x.id === workspaceId);
   if (!w) return null;
   const now = (d.now ?? Date.now)();
   const agents = await d.agents?.(workspaceId).catch(() => []) ?? [];
@@ -238,7 +240,7 @@ export function followUpReportConfig(d: FollowUpReportDeps): ReportPluginConfig 
     subject: { param: "workspace_id", read: id => workspaceSubject(d, id) },
     ...(d.session ? { session: d.session } : {}),
     // While a workspace is set, reports go there instead of GitHub (invariant 470); read on every call.
-    ...(d.local ? { local: { target: async () => reportTarget(await d.local!.snapshot()), deliver: report => deliverLocalReport(d.local!, report) } } : {}),
+    ...(d.local ? { local: { target: async () => reportTarget(await d.local!.snapshot().catch((error: unknown) => { throw new Error(`Follow-up couldn't read where reports go, so nothing was filed: ${unknownReason(error)}`); })), deliver: report => deliverLocalReport(d.local!, report) } } : {}),
     now: d.now,
   };
 }
