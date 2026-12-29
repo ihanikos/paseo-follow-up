@@ -86,6 +86,8 @@ export default texts(() => ({
         "The same line when the folder is not known on an action card in Needs you, for the shell command an agent asked the developer to run. {{host}}: the computer."],
       share: ["Share the output with the agent",
         "Switch above Run on an action card in Needs you, for the shell command an agent asked the developer to run. On by default: when the command ends, the agent can read what it printed."],
+      shareLimit: ["Sign-ins and keys we recognize are left out. Anything else is not: a password in plain words or a short code reaches the agent too.",
+        "Quiet line under that switch, whether it is on or off, on an action card in Needs you, for the shell command an agent asked the developer to run."],
       signIn: ["This is a sign-in: the agent hears only whether it worked.",
         "Quiet line in place of that switch on an action card in Needs you, when the shell command an agent asked the developer to run is a sign-in. Its output is never saved."],
       signInCame: ["It asked for a sign-in, so the agent didn't get the output.",

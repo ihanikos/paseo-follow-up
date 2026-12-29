@@ -13,7 +13,8 @@
      of a shared command, its card says the agent didn't get the output.
    - **A secret printed by any other command is left out** of the file and the message when it reads as one: a known kind
      of key or token, a private key, a value given to a secret's name, a random-looking run (`withoutSecrets`, the shapes
-     of `shared/secret-shape.ts`). A password in plain words is not recognised, so it stays; the switch is for that.
+     of `shared/secret-shape.ts`). A password in plain words, or a short code
+     nobody recognises, stays; the card says so under the switch, on or off, before Run.
    - **It doesn't stay:** the file goes 24 hours after the command ended, and at once when its workspace is archived.
    Paseo keeps the newest 10,000 lines of a terminal, so a longer output has lost its start and the agent is told so. This
    keeps what the agent is given clean; it can't hide a terminal, since Paseo lets agents read any open one.

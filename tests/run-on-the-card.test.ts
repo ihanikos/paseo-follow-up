@@ -167,6 +167,8 @@ test("the card: the output is shared unless switched off, Run again remembers it
   assert.match(text((await failed({ signIn: true })).root), /It asked for a sign-in, so the agent didn't get the output\./); assert.doesNotMatch(text((await failed({})).root), /asked for a sign-in/);
   // A command that names a secret starts unshared, and the developer can still share it.
   const token = await draw(t, { command: "make deploy-token" }); assert.equal(toggle(token)!.props["aria-checked"], false);
+  // What can still reach the agent stands under the switch before it goes on, and while it is on.
+  const limit = /a password in plain words or a short code reaches the agent too/; assert.match(text(token.root), limit); assert.match(text(r.root), limit); assert.doesNotMatch(text(login.root), limit);
   await act(async () => { toggle(token)!.props.onPress(); }); assert.equal(toggle(token)!.props["aria-checked"], true);
 });
 
