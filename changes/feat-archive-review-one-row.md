@@ -1,0 +1,3 @@
+- The weekly archive review is one row at the end of Needs you. Press it to open the list, and again to close it; × dismisses that week's review.
+- Archive any single workspace from the archive review: every one has Archive beside Keep, and one with loose ends says what is still open and asks first.
+- Nothing in Needs you takes more than about two rows until you open it: long reasons are cut, and a press shows them whole.
