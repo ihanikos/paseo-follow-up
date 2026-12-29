@@ -39,6 +39,13 @@ export async function isTheirs(message: Message, agentId: string, sources: Sourc
   }
 }
 
+/** Whether a program is known to have sent it: by Follow-up's own list, or a record of what others sent. One that can't be read says nothing. */
+export async function programSent(message: Message, agentId: string, sources: Sources): Promise<boolean> {
+  const ids = idsOf(message), listed = (await sources.ledger().catch(() => [])).filter(l => l.agentId === agentId && !l.action && !!l.messageId && ids.includes(l.messageId));
+  if (listed.length && listed.every(l => l.by !== "developer")) return true;
+  return isSent(message, await sources.sent?.(agentId).catch(() => null) ?? { ids: [], texts: [] });
+}
+
 const gone = (e: unknown) => (e as NodeJS.ErrnoException | null)?.code === "ENOENT";
 /** A record in a form this code doesn't know isn't read halfway. */
 const known = (ok: boolean, file: string) => { if (!ok) throw new Error(`${file} isn't in a form Follow-up knows`); };
@@ -101,7 +108,8 @@ export function sentReader(paseoHome: string): (agentId: string) => Promise<Sent
 const SENT_WITHIN = 60_000;
 /**
  * The words the developer sent to this agent with Dictation's Send: its recording says that it was stopped with Send for
- * this very agent. Only the recorded words count, not what stood in the box before them. Dictation keeps it for a day.
+ * this very agent. They count when they are the whole message, spaces aside: what else stood in the box can turn them
+ * around ("Please don't"). Dictation keeps its record for a day, so only what allows something may depend on it.
  */
 export const dictated = (paseoHome: string) => async (agentId: string, text: string, at: number): Promise<string | null> => (await recorded(paseoHome, agentId, text, at))?.words ?? null;
 /** When that recording began, by this host's clock. Its record doesn't hold the press of Send, which came after this. */
@@ -114,7 +122,7 @@ async function recorded(paseoHome: string, agentId: string, text: string, at: nu
     const r = await readFile(join(directory, id, "meta.json"), "utf8").then(raw => JSON.parse(raw) as Row, () => null);
     if (r?.intent !== "send" || r.state !== "done" || typeof r.target !== "string" || !r.target.startsWith("agent:") || !r.target.endsWith(`:${agentId}`)) continue;
     const words = isText(r.text) ? r.text.trim() : "";
-    if (!words || typeof r.insertedAt !== "number" || said !== flat(words) && !said.endsWith(` ${flat(words)}`)) continue;
+    if (!words || typeof r.insertedAt !== "number" || said !== flat(words)) continue;
     const off = Math.abs(r.insertedAt - at), began = typeof r.createdAt === "number" ? r.createdAt : null;
     if (off <= SENT_WITHIN && !(began !== null && began > at) && (!best || off < best.off)) best = { words, began, off };
   }
