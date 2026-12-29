@@ -9,7 +9,7 @@ import { ContextRequests } from "../server/context-requests";
 import { compactionOnly } from "../server/inbox-classifier";
 import { comebacks } from "../server/outside-answers";
 import { capturedAnswer } from "../shared/your-questions";
-import { lookBack } from "../server/turn-timeline";
+import { lookBack, readTurn } from "../server/turn-timeline";
 import type { Daemon } from "../server/daemon";
 import type { Workspace } from "../shared/model";
 import { outsideRunSchema } from "../shared/outside-run";
@@ -43,14 +43,14 @@ async function asked(t: { after(f: () => unknown): void }) {
   const chat: { rows: Entry[] | null; looks: number } = { rows: null, looks: 0 };
   store.look = async (agent, o) => { chat.looks++; return chat.rows && lookBack(pages(chat.rows), agent, o); };
   /** A turn of the asked agent ends at `to` (seconds). */
-  const ends = async (to: number, items: unknown[] | null | (() => Promise<unknown[] | null>), end: { turnId?: string; finished?: boolean } = {}) => { now = T0 + to * 1e3; await store.turnEnded("pilot", items, { at: now, ...end }); await back.changed(await store.list()); return (await store.get(id))!; };
+  const ends = async (to: number, items: unknown[] | null | (() => Promise<unknown[] | null>), { started, ...end }: { turnId?: string; finished?: boolean; /** When it started, in seconds; not given: not known. */ started?: number } = {}) => { now = T0 + to * 1e3; await store.turnEnded("pilot", items, { at: now, ...end, startedAt: started === undefined ? null : T0 + started * 1e3 }); await back.changed(await store.list()); return (await store.get(id))!; };
   return { store, id, told, ends, chat, clock: (s: number) => { now = T0 + s * 1e3; return back.changed([]).then(async () => back.changed(await store.list())); } };
 }
 
 test("a question that lands in a running /compact waits for the agent's own turn, and the asker hears only that answer", async t => {
   const { store, id, told, ends, chat } = await asked(t);
   await store.delivered(id, iso(13));
-  assert.equal((await ends(33, [COMPACT, LOADING, note(id), DONE])).state, "asking");
+  assert.equal((await ends(33, [COMPACT, LOADING, note(id), DONE], { started: 0 })).state, "asking");
   assert.deepEqual([told, chat.looks], [[], 0], "nobody is told it answered, and nothing more was read");
   // The turn that takes it up doesn't repeat it: its message stands in the compaction's turn.
   chat.rows = rows([0, "t1", COMPACT], [1, "t1", LOADING], [13, "t1", note(id)], [33, "t1", DONE], [50, "t2", said("At ten past eleven.")]);
@@ -70,11 +70,11 @@ test("a turn that began before the question came is no answer to it, whatever it
 });
 
 // A recovery batch's turn, and one of an agent Follow-up no longer follows: their end reads nothing unless a question is owed.
-test("a question that joins a recovery batch and is answered there settles with that answer at the turn's end", async t => {
+test("a question that joins a recovery batch and is worked on and answered there settles with that answer at the turn's end", async t => {
   const { store, id, told, ends } = await asked(t);
   await store.delivered(id, iso(13));
   let reads = 0;
-  const r = await ends(33, async () => { reads++; return [{ type: "user_message", text: "Recover the timetable" }, said("On it."), note(id), said("At ten past eleven.")]; });
+  const r = await ends(33, async () => { reads++; return [{ type: "user_message", text: "Recover the timetable" }, said("On it."), note(id), { type: "tool_call", name: "read" }, said("At ten past eleven.")]; }, { started: 1 });
   assert.deepEqual([r.state, r.answer, reads], ["chat", "At ten past eleven.", 1]);
   assert.equal(told.length, 1, "the asker hears it now, though the agent stays idle");
 });
@@ -196,6 +196,17 @@ test("the chat is read only while a question is owed, back to when it left and n
   assert.deepEqual((await lookBack(pages(work(1_000, 0)), "pilot", { ids: ["ctx-1"], since: T0, turnId: "t1" })).missing, ["ctx-1"], "the start of the chat");
 });
 
+test("a finished turn is read once more by its id: only its own rows, and not further back than its start", async () => {
+  const chat = rows([0, "t0", said("Printed.")], [1, undefined, said("Old words.")], [2, "t1", COMPACT], [3, undefined, LOADING], [4, "t1", DONE], [5, "t2", said("At ten past eleven.")]);
+  const read = await readTurn(pages(chat), "pilot", "t1");
+  assert.deepEqual(read, [COMPACT, LOADING, DONE]); assert.equal(compactionOnly(read), true);
+  assert.deepEqual(await readTurn(pages(chat), "pilot", "t2"), [said("At ten past eleven.")]);
+  assert.deepEqual(await readTurn(pages(chat), "pilot", "t9"), [], "not in the chat: nothing is known about it");
+  const work = (n: number): Entry[] => rows(...Array.from({ length: n }, (_, i): [number, string, unknown] => [i, i < n - 150 ? "t0" : "t1", { type: "tool_call", name: "read" }])), count = { pages: 0 };
+  assert.equal((await readTurn(pages(work(1_000), count), "pilot", "t1")).length, 150); assert.equal(count.pages, 2);
+  count.pages = 0; await readTurn(pages(work(5_000), count), "pilot", "t9"); assert.equal(count.pages, 10, "never more than ten pages");
+});
+
 test("a question that isn't in the chat yet is looked for only in what came since", async t => {
   const { store, id, ends, chat } = await asked(t), since: number[] = [];
   const look = store.look!; store.look = (agent, o) => { since.push((o.since - T0) / 1e3); return look(agent, o); };
@@ -227,30 +238,32 @@ test("the turn ends that used to pass no items hand over the turn's one read", a
   const source = await readFile("index.server.ts", "utf8");
   assert.equal(source.match(/await contextRequests\.turnEnded\(event\.agent\.id, turnRead, thisEnd\)\.catch\(\(\) => undefined\); return;/g)?.length, 2);
   assert.match(source, /contextRequests\.turnEnded\(event\.agent\.id, items, thisEnd\)/);
-  assert.match(source, /const thisEnd = \{ turnId: event\.turnId \?\? null, finished: event\.outcome\.kind === "completed", at: endedAt \};/);
+  assert.match(source, /const thisEnd = \{ turnId: event\.turnId \?\? null, finished: event\.outcome\.kind === "completed", at: endedAt, startedAt: startedAt \|\| null \};/);
   assert.match(source, /contextRequests\.look = \(agentId, o\) => inboxDirectory\.lookBack!\(agentId, o\);/);
+  // A line's message: a read that failed or came back empty is told as unread, never as a finish.
+  assert.match(source, /turnItems!\(event\.agent\.id, event\.turnId \?\? null\)\.then\(items => items\.length \? compactionOnly\(items\) : null, \(\) => null\)/);
   assert.doesNotMatch(source, /contextRequests\.turnEnded\(event\.agent\.id, null/);
 });
 
-test("a question that joined a running turn and was answered there counts, an agent's or the Assistant's message too", async t => {
+test("a question that joined a running turn, was worked on and answered there counts, an agent's or the Assistant's message too", async t => {
   for (const row of [(id: string) => note(id), (id: string) => ({ type: "user_message", text: `Your question (${id})\nWhen does the last ferry leave?` })]) {
     const { store, id, told, ends } = await asked(t);
     await store.delivered(id, iso(13));
-    const r = await ends(33, [{ type: "user_message", text: "Print the timetable" }, said("Printing."), row(id), said("At ten past eleven.")]);
+    const r = await ends(33, [{ type: "user_message", text: "Print the timetable" }, said("Printing."), row(id), { type: "tool_call", name: "read" }, said("At ten past eleven.")], { started: 1 });
     assert.deepEqual([r.state, r.answer], ["chat", "At ten past eleven."]);
     assert.match(told.join(), /At ten past eleven\./);
   }
   // Worked on it and said nothing: it was its turn, so the asker hears where to look.
   const quiet = await asked(t);
   await quiet.store.delivered(quiet.id, iso(13));
-  assert.equal((await quiet.ends(33, [note(quiet.id), { type: "tool_call", name: "read" }])).state, "chat");
+  assert.equal((await quiet.ends(33, [note(quiet.id), { type: "tool_call", name: "read" }], { started: 14 })).state, "chat");
   assert.match(quiet.told.join(), /answered only in its own chat/);
 });
 
 test("the question's own turn can begin before the queue has written that it went", async t => {
   const { store, id, ends } = await asked(t);
   await store.delivered(id, iso(13));
-  assert.equal((await ends(20, [note(id), said("At ten past eleven.")])).answer, "At ten past eleven.");
+  assert.equal((await ends(20, [note(id), said("At ten past eleven.")], { started: 13 })).answer, "At ten past eleven.");
   const source = await readFile("index.server.ts", "utf8");
   assert.match(source, /contextRequests\.delivered\(item\.messageId, leftAt\(item\)/, "delivered when it left, not when that was written");
 });

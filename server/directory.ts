@@ -3,11 +3,12 @@ import type { Project } from "../shared/settings";
 import { pages, withDaemon, type Agent, type Daemon } from "./daemon";
 import { isBackgroundAgent } from "./background-agents";
 import { isLoaded } from "./agent-load";
+import { isRecovery } from "../shared/legacy";
 import { cacheAge } from "../shared/cache-age";
 import { TICK_MS } from "../shared/poll";
 
 /** A row of Paseo's workspace list. fetch_workspaces carries more (git and GitHub runtime) for the Overseer. */
-export type WorkspaceRow = { id: string; name: string; projectId?: string | null; labels?: string[]; archivingAt?: string | null; [key: string]: unknown };
+export type WorkspaceRow = { id: string; name: string; projectId?: string | null; labels?: string[]; archivingAt?: string | null; workspaceKind?: string; gitRuntime?: { isPaseoOwnedWorktree?: boolean } | null; [key: string]: unknown };
 export type DirectoryRows = { agents: { agent: Agent }[]; workspaces: WorkspaceRow[]; projects: Project[] };
 type HookAgent = { id: string; workspaceId: string | null; parentAgentId?: string | null; provider: string; cwd: string; title: string | null };
 
@@ -16,8 +17,13 @@ export const DIRTY_REFRESH_MS = 60_000;
 export const BACKSTOP_REFRESH_MS = 600_000;
 /** Archived agents the directory remembers across re-reads (Paseo's list leaves them out), least recently used first out. */
 export const ARCHIVED_MEMO_MAX = 500;
-/** Agents per page of Paseo's agent list. */
-const AGENT_PAGE = 100;
+/** Agents per page of Paseo's agent list: the most it gives. */
+const AGENT_PAGE = 200;
+/** By creation, so an agent that moves up during a list is never skipped between two of its pages. */
+const BY_CREATION = [{ key: "created_at", direction: "desc" }];
+/** The order Paseo gives a list nobody sorted, for whoever takes the first agent of some kind. Stable where it isn't said. */
+const updatedOf = (agent: Agent) => (agent as Agent & { updatedAt?: string | null }).updatedAt ?? "";
+const latestFirst = (a: { agent: Agent }, b: { agent: Agent }) => { const x = updatedOf(a.agent), y = updatedOf(b.agent); return x === y ? 0 : x < y ? 1 : -1; };
 /** At most this many ids looked up by one call (the created-items RPC caps its input at 40 too). */
 export const LOOKUP_MAX = 40;
 
@@ -52,7 +58,20 @@ const settleStopped = (agent: Agent): void => {
   if (a.status === "error") a.status = "idle";
   if (a.attentionReason === "error") { a.requiresAttention = false; a.attentionReason = null; }
 };
+/** What an index files an agent under. */
+const placeOf = (a: Agent) => JSON.stringify([a.workspaceId, a.parentAgentId ?? a.labels?.["paseo.parent-agent-id"], isRecovery(a.labels), !!a.archivedAt]);
+/** One workspace's agents as Paseo answered: the ones it has there, and the ones our rows have there and Paseo doesn't (archived, or gone). */
+type Part = { tick: number; there: Set<string>; absent: Set<string> };
 const markClosed = (agent: Agent): void => { agent.status = "closed"; delete agent.activeTurn; };
+/** What events said about an agent while a read ran, newest word each. `archivedAt`: null once a turn unarchived it. */
+type Since = { closed?: boolean; turn?: { id: string | null }; archivedAt?: string | null };
+/** Puts that onto an answer, which may predate it. */
+const settleSince = (agent: Agent, since: Since | undefined): void => {
+  if (since?.turn) { agent.status = "running"; agent.activeTurn = since.turn; }
+  else if (since?.closed) markClosed(agent);
+  else settleStopped(agent);
+  if (since?.archivedAt !== undefined) agent.archivedAt = since.archivedAt;
+};
 
 export class DaemonDirectory {
   /** Discovery metadata changed; passive consumers can retry work for agents now loaded. */
@@ -109,10 +128,26 @@ export class DaemonDirectory {
    * The list the agent rows came from: its order, and the tick and time it STARTED, since Paseo may answer from any
    * moment after that. `size`: its rows, helpers included, which is what its pages cost.
    */
-  private agentList = { order: 0, tick: -1, at: -Infinity, size: 0 };
+  private agentList = { order: 0, ask: 0, tick: -1, at: -Infinity, size: 0 };
   private lists = 0;
-  /** Reads of agents in flight, each with the agents that closed since it started: its answer may predate the close. */
-  private closedDuring = new Set<Set<string>>();
+  /**
+   * Every read of agents by when it was ASKED for: whole lists, one workspace's agents, one agent. `asked`: the newest
+   * read that brought an agent's row by itself or with its workspace, so a whole list asked for before that and landing
+   * after it keeps the row (a-part-read-never-replaces-the-whole-list).
+   */
+  private asks = 0;
+  private asked = new Map<string, number>();
+  /** The agents a workspace or single read answered for in this tick: `trusted` and `freshThisTick` count them as listed. */
+  private seen = new Map<string, { tick: number; at: number }>();
+  /** This tick's reads of one workspace's agents (`workspaceAgents`), and the ones in flight, which later callers join. */
+  private parts = new Map<string, Part>();
+  private loadingParts = new Map<string, Promise<Part>>();
+  /**
+   * Reads of agents in flight, each with what happened to an agent since it started (it closed, was archived, or a turn
+   * started): the answer may predate that, so it is put onto the answer again (an-archive-outlives-a-read).
+   */
+  private during = new Set<Map<string, Since>>();
+  private sinceReads(id: string, change: (since: Since) => Since): void { for (const during of this.during) during.set(id, change(during.get(id) ?? {})); }
   private subagents = new Map<string, { tick: number; running: boolean }>();
   /**
    * An older list never takes an agent off (an-older-list-never-drops-a-contributor): the agents a session open made
@@ -139,11 +174,15 @@ export class DaemonDirectory {
       return [...listed, ...current.filter(id => !listed.includes(id) && this.joins.get(id)?.workspaceId === workspaceId)];
     };
   }
-  tickStarted(): void { this.tick++; this.subagents.clear(); }
+  tickStarted(): void { this.tick++; this.subagents.clear(); this.seen.clear(); this.parts.clear(); }
   /** Whether the agent rows were listed during this engine tick. */
   listedThisTick(): boolean { return this.tick > 0 && this.agentList.tick === this.tick; }
   /** Whether the rows may answer `confirmLoaded`: a list that started this tick, under 15 s ago (a paused engine holds its tick). */
   private trusted(): boolean { return this.listedThisTick() && cacheAge(this.now(), this.agentList.at) < TICK_MS; }
+  /** The same for one agent, which a read of its workspace or of itself may have answered for. */
+  private trustedAgent(id: string): boolean { const s = this.seen.get(id); return this.trusted() || this.tick > 0 && s?.tick === this.tick && cacheAge(this.now(), s.at) < TICK_MS; }
+  /** The row of an agent Paseo was asked about in this tick, in a list or by itself, patched by events since. Undefined: not asked. */
+  freshThisTick(id: string): Agent | undefined { return this.listedThisTick() || this.tick > 0 && this.seen.get(id)?.tick === this.tick ? this.cached(id) : undefined; }
   /** An agent's subagent answer from earlier in this tick, or undefined. */
   subagentsThisTick(id: string): boolean | undefined { const m = this.subagents.get(id); return this.tick > 0 && m?.tick === this.tick ? m.running : undefined; }
   rememberSubagents(id: string, running: boolean): void { if (this.tick > 0) this.subagents.set(id, { tick: this.tick, running }); }
@@ -157,25 +196,56 @@ export class DaemonDirectory {
   }
 
   /**
-   * One read of agents, from its request to its rows landing here. An agent that closed in between stays closed, whatever
-   * the answer says: `settle` marks it, called on the answer's agents just before they land.
+   * One read of agents, from its request to its rows landing here. An agent that closed or was archived in between stays
+   * so, and one whose turn started stays running, whatever the answer says: `settle` marks it, called on the answer's
+   * agents just before they land.
    */
   private async reading<T>(work: (settle: (agents: readonly { agent: Agent }[]) => void) => Promise<T>): Promise<T> {
-    const closed = new Set<string>(); this.closedDuring.add(closed);
-    try { return await work(agents => { for (const { agent } of agents) if (closed.has(agent.id)) markClosed(agent); else settleStopped(agent); }); }
-    finally { this.closedDuring.delete(closed); }
+    const during = new Map<string, Since>(); this.during.add(during);
+    try { return await work(agents => { for (const { agent } of agents) settleSince(agent, during.get(agent.id)); }); }
+    finally { this.during.delete(during); }
   }
-  /** Every page of Paseo's agent list, with where it stands among the others. */
+  /**
+   * Every page of Paseo's agent list, with where it stands among the others. A date sort and no `filter` key at all, not
+   * even an empty one: only so does Paseo 0.23 build a page's agents alone, not every agent for every page
+   * (a-whole-list-is-asked-for-by-date).
+   */
   private async listed(client: Daemon) {
-    const list = { order: ++this.lists, tick: this.tick, at: this.now(), size: 0 };
-    const agents = await this.list("fetch_agents_request", cursor => client.fetchAgents({ page: { limit: AGENT_PAGE, ...(cursor ? { cursor } : {}) } }));
+    const list = { order: ++this.lists, ask: ++this.asks, tick: this.tick, at: this.now(), size: 0 };
+    const agents = await this.list("fetch_agents_request", cursor => client.fetchAgents({ sort: BY_CREATION, page: { limit: AGENT_PAGE, ...(cursor ? { cursor } : {}) } }));
+    agents.sort(latestFirst);
     list.size = agents.length;
     return { agents, list };
   }
-  /** The agent rows to keep once `list` answered: its own, or the ones here when a list that started later landed first. */
+  /**
+   * The agent rows to keep once `list` answered: its own, or the ones here when a list that started later landed first.
+   * An agent asked about after `list` was (with its workspace or by itself) keeps the row that brought.
+   */
   private newest(agents: { agent: Agent }[], list: typeof this.agentList): { agent: Agent }[] {
     if (this.rows && list.order < this.agentList.order) return this.rows.agents;
-    this.agentList = list; return agents;
+    this.agentList = list;
+    const newer = new Map<string, Agent>();
+    for (const [id, ask] of this.asked) { const row = ask > list.ask ? this.cached(id) : undefined; if (row) newer.set(id, row); else if (ask <= list.ask) this.asked.delete(id); }
+    if (!newer.size) return agents;
+    const kept = agents.map(row => { const agent = newer.get(row.agent.id); return agent && newer.delete(agent.id) ? { agent } : row; });
+    return [...kept, ...[...newer.values()].map(agent => ({ agent }))];
+  }
+  /**
+   * One agent's row from a workspace or single read asked for as number `ask`. The other rows stay as they are. The row's
+   * object is kept and filled anew, as events do, so an index of these rows (`agentIndex`) stays right; an agent that is
+   * new here or changed its workspace, parent or label makes a new array, and so a new index. An answer older than the
+   * whole list changes nothing, and adds no agent that list no longer had (archived since: an-archive-outlives-a-read).
+   */
+  private put(agent: Agent, ask: number): Agent {
+    const rows = this.rows, now = this.cached(agent.id);
+    if (!rows || ask < Math.max(this.agentList.ask, this.asked.get(agent.id) ?? 0)) return now ?? agent;
+    this.asked.set(agent.id, ask);
+    if (now && placeOf(now) === placeOf(agent)) {
+      for (const key of Object.keys(now)) if (!(key in agent)) delete (now as Record<string, unknown>)[key];
+      return Object.assign(now, agent);
+    }
+    rows.agents = now ? rows.agents.map(row => row.agent === now ? { agent } : row) : [...rows.agents, { agent }];
+    return agent;
   }
 
   /** Something changed that events don't fully describe: re-read on the next read at least a minute after the last. */
@@ -197,13 +267,17 @@ export class DaemonDirectory {
    */
   async read(options: { fresh?: boolean | "agents"; force?: boolean } = {}): Promise<DirectoryRows> {
     if (this.loading) { await this.loading.catch(() => undefined); if (!options.fresh) return this.read(); }
-    const now = this.now();
     const rows = this.rows;
-    const due = !rows || options.fresh === true || cacheAge(now, rows.at) >= BACKSTOP_REFRESH_MS || (this.dirty && cacheAge(now, rows.at) >= DIRTY_REFRESH_MS);
+    const due = options.fresh === true || this.due();
     if (!due && rows && options.fresh === "agents") return this.listedThisTick() && !options.force ? rows : this.refreshAgents(options.force === true);
     if (!due && rows && !this.projectsStale) return rows;
     if (!due && rows) return this.refreshProjects();
     return this.reading(settle => this.readAll(settle));
+  }
+  /** The full re-read is due: never read, dirty for a minute, or past the backstop. */
+  private due(): boolean {
+    const age = this.rows ? cacheAge(this.now(), this.rows.at) : Infinity;
+    return age >= BACKSTOP_REFRESH_MS || this.dirty && age >= DIRTY_REFRESH_MS;
   }
   private async readAll(settle: (agents: readonly { agent: Agent }[]) => void): Promise<DirectoryRows> {
     const now = this.now();
@@ -252,6 +326,63 @@ export class DaemonDirectory {
   async listAgentsNow(): Promise<void> {
     if (this.loading) await this.loading.catch(() => undefined);
     if (this.rows && this.tick > 0 && !this.trusted()) await this.refreshAgents(false);
+  }
+  /**
+   * The rows with ONE workspace's agents asked of Paseo now, at most once per tick: what a send is decided on
+   * (a-send-lists-agents-at-most-once-per-tick). A list of this tick has the answer already. Otherwise one request with
+   * Paseo's workspace filter, which narrows before Paseo builds an agent, and an agent it doesn't have is asked about by
+   * itself: ours that Paseo no longer lists there, and `mainAgentId`, wherever it is now. So an empty answer never says
+   * that nobody works. Any part that fails, or a list that stays incomplete, throws: that is never "not there".
+   * `absent`: agents of these rows that are archived or that Paseo doesn't have.
+   */
+  async workspaceAgents(workspaceId: string, mainAgentId?: string): Promise<{ rows: DirectoryRows; absent: ReadonlySet<string> }> {
+    // A full re-read that is due goes first, as before any read. A stale project list is no reason: no send waits for it.
+    if (this.loading) await this.loading.catch(() => undefined);
+    if (this.due()) await this.read();
+    let part = this.tick > 0 ? this.parts.get(workspaceId) : undefined;
+    if (!part) {
+      if (this.listedThisTick()) return { rows: this.rows!, absent: new Set() };
+      let loading = this.loadingParts.get(workspaceId);
+      if (!loading) {
+        loading = this.readWorkspace(workspaceId).finally(() => { if (this.loadingParts.get(workspaceId) === loading) this.loadingParts.delete(workspaceId); });
+        this.loadingParts.set(workspaceId, loading);
+      }
+      part = await loading;
+    }
+    if (mainAgentId && !part.there.has(mainAgentId) && !part.absent.has(mainAgentId)) await this.connect(client => this.askInto(client, mainAgentId, part));
+    return { rows: this.rows!, absent: part.absent };
+  }
+  private async readWorkspace(workspaceId: string): Promise<Part> {
+    const part: Part = { tick: this.tick, there: new Set(), absent: new Set() }, at = this.now(), ask = ++this.asks;
+    await this.connect(async client => {
+      await this.reading(async settle => {
+        const listed = await this.list("fetch_agents_request", cursor => client.fetchAgents({ filter: { workspaceId }, sort: BY_CREATION, page: { limit: AGENT_PAGE, ...(cursor ? { cursor } : {}) } }));
+        const { agents } = withoutHelpers({ agents: listed }, this.onAgentsSeen);
+        settle(agents);
+        for (const { agent } of agents) { this.put(agent, ask); this.seen.set(agent.id, { tick: part.tick, at }); (agent.archivedAt ? part.absent : part.there).add(agent.id); }
+        this.onAgentsChanged();
+      });
+      for (const { agent } of [...this.rows!.agents]) if (agent.workspaceId === workspaceId && !agent.archivedAt && !part.there.has(agent.id)) await this.askInto(client, agent.id, part);
+    });
+    if (part.tick === this.tick) this.parts.set(workspaceId, part);
+    return part;
+  }
+  /** One agent a workspace's answer didn't have, asked by its id. */
+  private async askInto(client: Daemon, id: string, part: Part): Promise<void> {
+    const agent = await this.live(client, id);
+    if (agent && !agent.archivedAt) part.there.add(id); else part.absent.add(id);
+  }
+  /** One agent for a decision that needs it as it is now: from this tick's reads, else one fetch_agent. Null: Paseo has no such agent. */
+  async agentNow(id: string): Promise<Agent | null> { return this.freshThisTick(id) ?? await this.connect(client => this.live(client, id)); }
+  /**
+   * One agent by its exact id: the row, else one fetch_agent. Null when Paseo has none, and for an archived or helper agent,
+   * which Paseo's list leaves out too. A read that fails throws.
+   */
+  async find(id: string): Promise<Agent | null> {
+    const row = this.cached(id);
+    if (row || !/^[\w-]+$/.test(id)) return row ?? null;
+    const agent = await this.connect(client => this.live(client, id));
+    return agent?.id === id && !agent.archivedAt && !isBackgroundAgent(agent) ? agent : null;
   }
   agentPages(): number { return Math.max(1, Math.ceil(this.agentList.size / AGENT_PAGE)); }
 
@@ -333,7 +464,7 @@ export class DaemonDirectory {
   /**
    * One map read (invariant 276, status-never-waits-on-a-cache-ttl): every list that serves an agent's status reads
    * it here, where lifecycle events patch it, so a copy kept for a few seconds never decides running or idle. The index
-   * is built once per agent list and dropped wherever the list changes (`reindex`); a patch edits the indexed object.
+   * is built once per array of rows, and a list or row that lands makes a new array or edits the indexed object.
    */
   cached(id: string): Agent | undefined {
     const agents = this.rows?.agents;
@@ -343,7 +474,6 @@ export class DaemonDirectory {
   }
   private byId = new Map<string, Agent>();
   private indexed: unknown = null;
-  private reindex(): void { this.indexed = null; }
 
   /**
    * One agent as Paseo has it now (a single fetch_agent), patched into the directory. Call before anything that
@@ -351,7 +481,8 @@ export class DaemonDirectory {
    */
   live(client: Daemon, id: string): Promise<Agent | null> { return this.reading(async settle => {
     this.count("fetch_agent_request");
-    const agent = (await client.fetchAgent(id))?.agent ?? null;
+    const tick = this.tick, at = this.now(), ask = ++this.asks;
+    let agent = (await client.fetchAgent(id))?.agent ?? null;
     if (agent) this.gone.delete(id); else this.gone.add(id);
     if (!agent || agent.archivedAt) this.joins.delete(id);
     if (agent) { settle([{ agent }]); this.onAgentsSeen([agent]); }
@@ -360,11 +491,7 @@ export class DaemonDirectory {
     // Paseo's own lists leave background agents out, so a row for one would only flicker until the next re-read.
     // A helper-labelled agent leaves them too (isBackgroundAgent reads the label).
     if (agent && isBackgroundAgent(agent)) { if (this.rows) this.rows.agents = this.rows.agents.filter(row => row.agent.id !== id); return agent; }
-    if (agent && this.rows) {
-      const i = this.rows.agents.findIndex(row => row.agent.id === id);
-      if (i >= 0) this.rows.agents[i] = { agent }; else this.rows.agents.push({ agent });
-      this.reindex();
-    }
+    if (agent) { agent = this.put(agent, ask); this.seen.set(agent.id, { tick, at }); }
     this.onAgentsChanged();
     return agent;
   }); }
@@ -378,7 +505,7 @@ export class DaemonDirectory {
   async confirmLoaded(client: Daemon, agent: Agent): Promise<Agent | null> {
     if (["running", "initializing"].includes(agent.status)) return agent;
     // A closed row that still reads loaded (a permission it held) is asked about.
-    if (this.trusted() && this.cached(agent.id) === agent && !(agent.status === "closed" && isLoaded(agent))) return isLoaded(agent) ? agent : null;
+    if (this.trustedAgent(agent.id) && this.cached(agent.id) === agent && !(agent.status === "closed" && isLoaded(agent))) return isLoaded(agent) ? agent : null;
     const current = await this.live(client, agent.id);
     return current && isLoaded(current) ? current : null;
   }
@@ -407,11 +534,13 @@ export class DaemonDirectory {
   turnStarted(agent: HookAgent, turnId: string | null): void {
     // A turn runs only on an agent Paseo unarchived (a prompt unarchives it, with no event of its own).
     this.archived.delete(agent.id);
-    for (const closed of this.closedDuring) closed.delete(agent.id); // closed, and loaded again since
+    // Newer than whatever a read in flight answers, and than a close before it (loaded again since).
+    this.sinceReads(agent.id, () => ({ turn: { id: turnId }, archivedAt: null }));
     this.patch(agent.id, a => { a.status = "running"; a.activeTurn = { id: turnId }; a.archivedAt = null; if (agent.title) a.title = agent.title; });
     this.dirty = true;
   }
   turnEnded(agent: HookAgent, outcome: { kind: string; error?: { message?: unknown } | null }): void {
+    this.sinceReads(agent.id, since => ({ ...since, turn: undefined })); // the answer says how it ended
     // A failed turn may leave the agent in error; until the re-read says so, keep it busy rather than guess idle.
     this.patch(agent.id, a => { if (outcome.kind !== "failed" || endsOnStoppedPrompt(outcome)) a.status = "idle"; a.activeTurn = null; if (agent.title) a.title = agent.title; });
     this.dirty = true;
@@ -422,9 +551,13 @@ export class DaemonDirectory {
   permissionResolved(agentId: string, requestId: string): void {
     this.patch(agentId, a => { a.pendingPermissions = a.pendingPermissions.filter(p => (p as { id?: string })?.id !== requestId); });
   }
-  agentArchived(agentId: string, at: string): void { this.joins.delete(agentId); this.patch(agentId, a => { a.archivedAt = at; this.remember(a); }); }
+  agentArchived(agentId: string, at: string): void {
+    this.joins.delete(agentId);
+    this.sinceReads(agentId, since => ({ ...since, archivedAt: at }));
+    this.patch(agentId, a => { a.archivedAt = at; this.remember(a); });
+  }
   agentClosed(agentId: string): void {
-    for (const closed of this.closedDuring) closed.add(agentId);
+    this.sinceReads(agentId, since => ({ ...since, turn: undefined, closed: true }));
     this.patch(agentId, markClosed);
   }
   /** A new agent: its full snapshot (labels, parent) comes from one fetch_agent, so discovery can place it. */

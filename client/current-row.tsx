@@ -7,6 +7,7 @@ import { useReducedMotion } from "./motion";
 import { focusRing, type Theme } from "./kit";
 import { currentIndex, currentSide, mayReveal, sideOfBox, type CurrentSide } from "../shared/current-row";
 import { rowDomId } from "./kit";
+import { FILL } from "./full-window";
 import type { Entry } from "../shared/list-entries";
 
 /**
@@ -177,7 +178,7 @@ export function CurrentMark({ c, store, inset }: { c: Colors; store: Store; inse
     return () => run.stop();
   }, [pulse, reduced, glow]);
   return <>
-    <Animated.View testID="follow-up-current-pulse" pointerEvents="none" style={{ position: "absolute", left: 0, right: 0, top: 0, bottom: 0, backgroundColor: c.foreground, opacity: glow.interpolate({ inputRange: [0, 1], outputRange: [0, 0.14] }) }} />
+    <Animated.View testID="follow-up-current-pulse" pointerEvents="none" style={{ ...FILL, backgroundColor: c.foreground, opacity: glow.interpolate({ inputRange: [0, 1], outputRange: [0, 0.14] }) }} />
     <View testID="follow-up-current-mark" pointerEvents="none" style={{ position: "absolute", left: 0, top: inset, bottom: inset, width: 3, borderTopRightRadius: 2, borderBottomRightRadius: 2, backgroundColor: c.foreground }} />
   </>;
 }

@@ -90,6 +90,7 @@ export type AgentIndex = { list: Agent[]; byId: Map<string, Agent>; byWorkspace:
 const agentIndexes = new WeakMap<object, AgentIndex>();
 /** How many indexes were built (tests: at most one per directory snapshot, so one per tick). */
 export const agentIndexStats = { builds: 0 };
+const NONE_ABSENT: ReadonlySet<string> = new Set();
 export function agentIndex(rows: readonly { agent: Agent }[]): AgentIndex {
   const cached = agentIndexes.get(rows);
   if (cached) return cached;
@@ -158,7 +159,7 @@ export function withDaemon<T>(work: (client: Daemon) => Promise<T>): Promise<T> 
  * It is in `clients`, so closeConnections closes it within the stop's deadline, and nothing opens after stop.
  *
  * A running worker holds it (a-running-worker-holds-one-daemon-connection): nothing closes it for being unused. It
- * closes on stop, when it drops (retired at once, the next call opens a fresh one), and SHARED_CLIENT_MAX_MS replaces a
+ * closes on stop, when it drops (at once, its open calls fail; the next call opens a fresh one), and SHARED_CLIENT_MAX_MS replaces a
  * long-lived one. No idle bound is safe: the engine's loop waits TICK_MS after a tick ends, a tick's daemon calls come
  * before its GitHub reads, and a paused tick (the governor) calls the daemon not at all. 2026-11-13 live (2.0.1-beta.7):
  * with a TICK_MS + 10 s idle close the worker closed and reopened it every 80-130 s (22 hellos in 30 min); before that,
@@ -201,7 +202,7 @@ export function daemonReopenGap(ms: number): void { reopenGapMs = ms; }
 /** Calls the gap failed without a socket (tests/rpc-ack.test.ts counts each as a slow wait that gave up). */
 export const daemonGate = { refused: 0 };
 export type SharedConnect = <T>(work: (client: Daemon) => Promise<T>) => Promise<T>;
-type Shared = { client: Promise<Daemon>; opened: number; users: number; retired: boolean };
+type Shared = { client: Promise<Daemon>; opened: number; users: number; retired: boolean; closed?: boolean };
 export function sharedDaemon(open: () => Promise<Daemon> = openDaemon, o: { maxMs?: number; now?: () => number; log?: (line: string) => void; gapMs?: () => number } = {}): SharedConnect & { /** How long a failed open still holds new ones, in ms; 0 when one may be tried now. */ heldFor(): number } {
   const maxMs = o.maxMs ?? SHARED_CLIENT_MAX_MS, now = o.now ?? Date.now, log = o.log ?? (line => console.warn(line)), gapMs = o.gapMs ?? (() => reopenGapMs);
   let current: Shared | null = null;
@@ -216,11 +217,22 @@ export function sharedDaemon(open: () => Promise<Daemon> = openDaemon, o: { maxM
   let logged: string | null = null;
   const close = async (entry: Shared) => {
     if (current === entry) current = null;
+    if (entry.closed) return;
+    entry.closed = true;
     const client = await entry.client.catch(() => null);
     if (client) { clients.delete(client); await client.close().catch(() => undefined); }
   };
   // A retired connection closes once its last call is done; the current one stays open.
   const settle = (entry: Shared) => { if (entry.users === 0 && entry.retired) void close(entry); };
+  /**
+   * A dropped connection closes at once, with its calls still open (a-dropped-connection-ends-its-calls): Paseo's client
+   * holds a create through a drop and answers it only after its own reconnect, which is off here, or its close.
+   */
+  const watch = (entry: Shared, client: Daemon) => (client as unknown as { subscribeConnectionStatus?(on: (state: { status: string }) => void): unknown }).subscribeConnectionStatus?.(state => {
+    if (state.status !== "disconnected" || entry.closed) return;
+    lost = true; entry.retired = true;
+    void close(entry);
+  });
   const connect = async <T>(work: (client: Daemon) => Promise<T>): Promise<T> => {
     if (stopped) throw new Error("Follow-up is stopping");
     if (current && now() - current.opened >= maxMs) { current.retired = true; const old = current; current = null; settle(old); }
@@ -230,6 +242,7 @@ export function sharedDaemon(open: () => Promise<Daemon> = openDaemon, o: { maxM
       const client = open().then(c => { if (stopped) { void c.close().catch(() => undefined); throw new Error("Follow-up is stopping"); } clients.add(c); everOpened = true; logged = null; failed = null; if (lost) { lost = false; reopened(); } connected(); return c; });
       const entry: Shared = { client, opened: now(), users: 0, retired: false };
       current = entry;
+      void client.then(c => watch(entry, c)).catch(() => undefined);
       void client.catch(error => {
         lost = true; if (current === entry) current = null;
         if (!stopped) { const startingUp = !everOpened && now() - entry.opened < QUICK_REFUSAL_MS; if (startingUp) refusals++; failed = { at: now(), error, startingUp }; }
@@ -654,7 +667,7 @@ export class PaseoGateway implements Gateway {
    * agent) are only asked about when an answer depends on them: a send is due or awaiting acknowledgment, or
    * completion is being checked. `fresh` (just before a send) re-reads the agent list first.
    */
-  /** A new engine tick: sends re-list agents at most once in it (a-send-lists-agents-at-most-once-per-tick). */
+  /** A new engine tick: a send reads its workspace's agents at most once in it (a-send-lists-agents-at-most-once-per-tick). */
   tickStarted(): void { this.directory.tickStarted(); }
   /** Settings -> Agents -> Let long commands run in the background (index.server.ts sets it). Unset or unreadable: on (Unknown is not off). */
   waitForJobs?: () => Promise<boolean>;
@@ -684,8 +697,16 @@ export class PaseoGateway implements Gateway {
       id: a.id, parentAgentId: a.parentAgentId ?? a.labels?.["paseo.parent-agent-id"] ?? null, archived: !!a.archivedAt, live: ["running", "initializing"].includes(a.status),
     })) ?? null;
   }
+  /**
+   * `fresh`: a send is decided on it, so this workspace's own agents and its main agent are asked of Paseo first, once a
+   * tick (`DaemonDirectory.workspaceAgents`). The agents its tasks name (`taskAgents`) decide no send: they come from the
+   * rows in memory, as the tick reads them.
+   */
   async observe(w: Workspace, fresh = false): Promise<Runtime> {
-    const [rows, compacting, pauses] = await Promise.all([this.directory.read(fresh ? { fresh: "agents" } : {}), this.compacting(w.mainAgentId), this.guard.read()]);
+    const [{ rows, absent }, compacting, pauses] = await Promise.all([
+      fresh ? this.directory.workspaceAgents(w.id, w.mainAgentId) : this.directory.read().then(rows => ({ rows, absent: NONE_ABSENT })),
+      this.compacting(w.mainAgentId), this.guard.read(),
+    ]);
     const { agents, workspaces } = rows;
     const index = agentIndex(agents);
     // The agents working tasks name, live (invariant `a-task-only-says-working-when-its-agent-is`): every return carries them.
@@ -707,12 +728,13 @@ export class PaseoGateway implements Gateway {
     if (workspace?.archivingAt) return { taskAgents, taskMovers, parkedWakes, busy: false, reason: "Workspace is archived", archived: true };
     // An archived workspace record whose main agent Paseo unarchived (the developer prompted it) is live again
     // (paseoShowsLive, invariant 111); only Paseo's list of unarchived agents is read for it.
-    if (!workspace && !paseoShowsLive(w.id, workspace, index.byId.get(w.mainAgentId))) return { taskAgents, taskMovers, parkedWakes, busy: false, reason: "Workspace is archived", archived: true };
-    const a = index.byId.get(w.mainAgentId) ?? await this.connect(client => this.directory.live(client, w.mainAgentId));
+    const main = absent.has(w.mainAgentId) ? null : index.byId.get(w.mainAgentId);
+    if (!workspace && !paseoShowsLive(w.id, workspace, main)) return { taskAgents, taskMovers, parkedWakes, busy: false, reason: "Workspace is archived", archived: true };
+    const a = main === null ? null : main ?? await this.connect(client => this.directory.live(client, w.mainAgentId));
     if (!a || a.archivedAt || a.workspaceId !== w.id) return { taskAgents, taskMovers, parkedWakes, busy: false, reason: MAIN_UNAVAILABLE, archived: false };
     const recoveryIds = new Set(w.batches.filter(b => b.tasks.every(t => t.kind === "inventory")).flatMap(b => [b.recipientAgentId, ...b.recoveryHandoffs.map(h => h.fromAgentId)]));
     for (const id of index.recoveryLabeled) recoveryIds.add(id);
-    const here = index.byWorkspace.get(w.id) ?? [];
+    const here = (index.byWorkspace.get(w.id) ?? []).filter(agent => !absent.has(agent.id));
     const scoped = here.filter(agent => !agent.archivedAt && !recoveryIds.has(agent.id));
     // Only the main agent's own pause holds the workspace (invariant 56, `a-guard-pause-holds-its-own-agent`). Another
     // agent's pause that stopped its work keeps the workspace busy for Done; an idle one's pause holds nothing here.
@@ -757,12 +779,11 @@ export class PaseoGateway implements Gateway {
   /**
    * A PR's own agent for its repairs (Gateway.repairAgent). Busy is what `mainBusy` is for the main agent (Q96 = A): its own
    * turn, its own job while Wait for background jobs is on, a permission prompt, a Guard pause, a compaction. Agents it
-   * awaits never hold a repair. `fresh`: a send is about to go, so the list is read again (once a tick): a turn's end
-   * says nothing of a job it left running.
+   * awaits never hold a repair. `fresh`: a send is about to go, so this agent is asked about again (once a tick): a turn's
+   * end says nothing of a job it left running.
    */
   async repairAgent(id: string, o: { fresh?: boolean } = {}): Promise<RepairAgent | null> {
-    if (o.fresh) await this.directory.listAgentsNow();
-    const a = this.directory.cached(id) ?? await this.connect(client => this.directory.live(client, id));
+    const a = (o.fresh ? undefined : this.directory.cached(id)) ?? await this.directory.agentNow(id);
     if (!a || a.archivedAt || a.status === "error" || conversationGone(a.lastError) || !isLive(a) && !recentlyUsed(a, this.windowMs, this.now())) return null;
     const turn = ["running", "initializing"].includes(a.status);
     const busy = turn || !!a.pendingPermissions.length || backgroundCount(a) > 0 && await this.waitsForJobs() || !!this.guard.waiting(await this.guard.read(), { agentIds: [id] }) || await this.compacting(id);
@@ -792,7 +813,7 @@ export class PaseoGateway implements Gateway {
   async send(w: Workspace, batch: Batch, text: string): Promise<void> {
     if (!(batch.tasks.length > 0 && batch.tasks.every(t => t.kind === "inventory"))) {
       let runtime: Runtime;
-      // The dispatch observed fresh this tick; this re-check reads the same tick's list (a-send-lists-agents-at-most-once-per-tick).
+      // The dispatch observed fresh this tick; this re-check reads the same answer, patched by events (a-send-lists-agents-at-most-once-per-tick).
       try { runtime = await this.observe(w, true); }
       catch { throw new DeliveryDeferred("Agent or Session Guard state is unavailable; follow-up will wait and retry."); }
       // A repair waits only for the main agent itself (Q96 = A); the Done check for the whole workspace to be quiet.
@@ -802,9 +823,8 @@ export class PaseoGateway implements Gateway {
     }
     await this.connect(async client => {
       const recipient = batch.recipientAgentId ?? w.mainAgentId;
-      // The tick's list, patched by turn and permission events, has the recipient; fetch it only when it lacks it.
-      const listed = this.directory.listedThisTick() ? this.directory.cached(recipient) : undefined;
-      const a = listed ?? await this.directory.live(client, recipient);
+      // This tick's read, patched by turn and permission events, has the recipient; fetch it only when it lacks it.
+      const a = this.directory.freshThisTick(recipient) ?? await this.directory.live(client, recipient);
       if (!a || !["idle", "closed"].includes(a.status) || a.pendingPermissions.length || a.archivedAt || a.workspaceId !== w.id) throw new DeliveryDeferred("Assigned agent is no longer idle or available; follow-up will wait.");
       let guarded: boolean;
       // The recipient's own pause only (`a-guard-pause-holds-its-own-agent`), as deliverTo and recoveryRuntime check.

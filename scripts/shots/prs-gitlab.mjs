@@ -155,7 +155,7 @@ async function prsGitlabShots({ shoot, call }) {
     const notes = bodies.filter(b => b.kind === "input" && /draft_notes$/.test(b.call)).map(b => JSON.parse(b.body).note);
     const publish = bodies.find(b => /bulk_publish/.test(b.call));
     const upload = bodies.find(b => b.kind === "form");
-    const noteHtml = n => esc(n).split("\n").map(l => /^!\[.*\]\(\/uploads\//.test(l) ? `<span id="upload-md">${l}</span>` : /^\*\*In the box drawn above/.test(l) ? `<span id="words">${l}</span>` : /^&lt;!-- follow-up:box/.test(l) ? `<span id="marker">${l}</span>` : l).join("\n");
+    const noteHtml = n => esc(n).split("\n").map((l, i, all) => /^!\[.*\]\(\/uploads\//.test(l) ? `<span id="upload-md">${l}</span>` : /^!\[.*\]\(\/uploads\//.test(all[i - 2] ?? "") ? `<span id="words">${l}</span>` : /^&lt;!-- follow-up:box/.test(l) ? `<span id="marker">${l}</span>` : l).join("\n");
     const html = `<!doctype html><meta charset="utf-8"><style>
       :root { color-scheme: light dark; --bg: #fff; --fg: #1d2126; --muted: #6b7280; --card: #f6f7f9; --line: #e3e5e8; }
       @media (prefers-color-scheme: dark) { :root { --bg: #1b1d1f; --fg: #e8eaed; --muted: #9aa0a6; --card: #24272a; --line: #3a3e42; } }

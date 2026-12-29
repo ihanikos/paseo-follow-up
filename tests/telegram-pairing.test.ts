@@ -166,7 +166,7 @@ test("telegram redaction: off by default, the token always cut out, rules apply 
   await channel.connect(secretFile);
   const before = await channel.status();
   assert.deepEqual(before.redaction, { enable_redaction: false, rules: [] }, "off, no rules, no exclusions by default");
-  assert.match(before.privacy, /cloud chats, not end-to-end encrypted/);
+  assert.match(before.privacy, /aren't end-to-end encrypted/);
   // Off: the words go as written, but the token never does.
   assert.equal(await channel.outgoing(`ticket ACME-42 is done; token ${fake.token}`, "plain"), "ticket ACME-42 is done; token <token>");
   await assert.rejects(channel.setRedaction({ rules: [{ pattern: "(", replace: "x" }] }), "a broken pattern is refused, nothing kept");

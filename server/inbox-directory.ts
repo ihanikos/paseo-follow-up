@@ -4,7 +4,7 @@ import { BACKSTOP_REFRESH_MS, DaemonDirectory } from "./directory";
 import { cacheAge } from "../shared/cache-age";
 import type { AgentInfo, Directory } from "./inbox";
 import { isLoaded, liveStatus, waitingCount } from "./agent-load";
-import { lookBack, TurnTimeline } from "./turn-timeline";
+import { lookBack, readTurn, TurnTimeline } from "./turn-timeline";
 import { chatTail } from "./chat-tail";
 import { localServerId } from "./workspace-agent";
 
@@ -90,6 +90,9 @@ export function daemonDirectory(shared: DaemonDirectory = new DaemonDirectory(),
         const agent = o.turnId ? shared.cached(id) ?? (await client.fetchAgent(id))?.agent : await shared.live(client, id);
         return isLoaded(agent) ? lookBack(client, id, o) : null;
       });
+    },
+    async turnAgain(id, turnId) {
+      return connect(async client => isLoaded(await shared.live(client, id)) ? readTurn(client, id, turnId) : []);
     },
     async tail(id, limit) {
       return connect(async client => {

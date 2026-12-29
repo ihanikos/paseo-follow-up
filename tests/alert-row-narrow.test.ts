@@ -23,3 +23,18 @@ test("a row in a narrow list stacks its button under the text, and goes back whe
   await row(900); assert.equal(title().props.numberOfLines, 1);
   await act(async () => { r.unmount(); });
 });
+
+test("a short text with a line break opens too, when the closed row can't show all its lines", async () => {
+  const drawn = async (detail: string) => {
+    let r!: Rendered;
+    await act(async () => { r = create(createElement(QueryClientProvider, { client: testQueryClient() }, createElement(AlertRows, { theme, compact: true, stacked: true, alerts: [{ ...alert, source: "acme-sync", key: "k", detail, failed: { at: "2026-01-01T08:00:00.000Z", text: "The plugin said no" } }], onDismissed: () => {}, openShipping: () => {} }))); });
+    try {
+      const line = () => r.root.findAll((n: TestNode) => n.props.children === detail && "numberOfLines" in n.props)[0]!.props.numberOfLines;
+      const opens = r.root.findAll((n: TestNode) => typeof n.type === "string" && n.props.accessibilityLabel === detail && n.props["aria-expanded"] === false)[0], closed = line();
+      if (opens) await act(async () => { opens.props.onPress(); });
+      return [closed, !!opens, line()];
+    } finally { await act(async () => { r.unmount(); }); }
+  };
+  assert.deepEqual(await drawn("Use staging.\nDo not deploy."), [1, true, undefined]);
+  assert.deepEqual(await drawn("Use staging."), [1, false, 1], "all of it shows");
+});

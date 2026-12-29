@@ -59,7 +59,7 @@ test("where nothing says which, the candidates are listed in the order to check 
   assert.deepEqual(blind, { reasons: ["host", "provider", "no-mcp", "daemon"], sure: false });
   const text = toolsOffText(blind, "codex", "Codex");
   assert.match(text, /^Paseo doesn't say which of these it is; check them in this order: 1\. Paseo's Enable tools/);
-  assert.match(text, / 4\. This agent opened while Paseo was still starting/);
+  assert.match(text, / 4\. This agent opened before Paseo could serve it tools/);
   // Config read and fine, the session takes MCP: only the endpoint is left, said without a list, never a restart.
   const left = toolsOffWhy("codex", { mcpServers: true }, {});
   assert.deepEqual(left, { reasons: ["daemon"], sure: false });

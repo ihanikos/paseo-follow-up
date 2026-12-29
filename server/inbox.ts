@@ -274,6 +274,8 @@ export interface Directory {
   turnItems?(id: string, turnId: string | null): Promise<unknown[]>;
   /** A turn start's read: what's new since the agent's last read, normally the prompt (a-turn-s-timeline-is-read-once). */
   turnStart?(id: string): Promise<unknown[]>;
+  /** One finished turn by its id, read once more after its own read failed; empty when the agent isn't loaded. */
+  turnAgain?(id: string, turnId: string): Promise<unknown[]>;
   /** The chat back to questions the agent owes (turn-timeline.ts lookBack); null when the agent isn't loaded. Read only while one is owed. */
   lookBack?(id: string, o: import("./turn-timeline").LookBack): Promise<import("./turn-timeline").LookedBack | null>;
   /** Messages that joined the agent's running turns since the last call, from those same reads (turn-timeline.ts takeJoined). */
@@ -385,6 +387,16 @@ export function pauseSource(p: GuardPause): { note: string | null; resetsAt: str
 export type Root = { rootId: string; subagent: AgentInfo | null; delegated: boolean };
 const DAY = 24 * 3_600_000;
 /** A cached directory snapshot younger than this answers a list without asking Paseo again. */
+/**
+ * The deliveries Follow-up remembers: an hour of them, newest 200, and what it delivered for the developer for 30 days, so a
+ * request they sent from a line still counts as theirs when the work takes days (only-their-message-counts).
+ */
+const LEDGER_MS = 3_600_000, THEIRS_MS = 30 * 86_400_000, LEDGER_MAX = 200, THEIRS_MAX = 400;
+export function keptLedger<L extends { at: string; by?: string; action?: string; messageId: string | null }>(ledger: readonly L[], now: number): L[] {
+  const recent = new Set(ledger.filter(l => now - Date.parse(l.at) < LEDGER_MS).slice(-LEDGER_MAX));
+  const theirs = new Set(ledger.filter(l => l.by === "developer" && !l.action && l.messageId && now - Date.parse(l.at) < THEIRS_MS).slice(-THEIRS_MAX));
+  return ledger.filter(l => recent.has(l) || theirs.has(l));
+}
 const LIST_FRESH_MS = 3_000;
 /** The longest one directory call (list agents, clear the unread dot) may stay in flight. */
 const DIRECTORY_MS = 20_000;
@@ -903,17 +915,17 @@ export class Inbox {
   }
 
   /** Written before Follow-up sends, so the classifier recognises its own messages. */
-  async noteDelivery(agentId: string, messageId: string | null, by?: "developer" | `agent:${string}`): Promise<void> {
-    const at = this.iso();
+  async noteDelivery(agentId: string, messageId: string | null, by?: "developer" | `agent:${string}`, /** When they wrote it, for one that waited. */ written?: string): Promise<void> {
+    const at = written ?? this.iso();
     // One entry per message: a resend (or the send after the click noted it) keeps the first, which says who sent it.
     if (messageId && (await this.store.snapshot()).ledger.some(l => l.agentId === agentId && l.messageId === messageId)) return;
-    await this.store.mutate(state => { state.ledger = [...state.ledger.filter(l => this.now() - Date.parse(l.at) < 3_600_000), { agentId, messageId, at, ...(by ? { by } : {}) }].slice(-200); });
+    await this.store.mutate(state => { state.ledger = keptLedger([...state.ledger, { agentId, messageId, at, ...(by ? { by } : {}) }], this.now()); });
   }
 
   /** An agent's Follow-up action (agent parity), kept beside the deliveries as `by: "agent:<id>"`. Not a message. */
   async noteAction(by: string, agentId: string, action: string): Promise<void> {
     const at = this.iso();
-    await this.store.mutate(state => { state.ledger = [...state.ledger.filter(l => this.now() - Date.parse(l.at) < 3_600_000), { agentId, messageId: null, at, by, action }].slice(-200); });
+    await this.store.mutate(state => { state.ledger = keptLedger([...state.ledger, { agentId, messageId: null, at, by, action }], this.now()); });
   }
 
   /**

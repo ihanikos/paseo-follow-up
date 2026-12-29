@@ -3,9 +3,9 @@
 // A PR is judged on its own growth: the client it ships against the client its base ships, both built on the same
 // runner. 2026-12-17: the check was one absolute cap every PR measured against a moving main, so #1006 and #1009 each
 // failed by about 1 KB once other PRs merged, though neither grew much, and the cap was a file 10+ open PRs edited.
-// The absolute cap stays, but it is main's: judged on a push (main, release/**), at publish, and on a PR's merged tree
-// too (2026-12-20: wave 1's train PR passed on growth alone and main went over the gzip cap, 758,653 against 755,356;
-// the v2.10.0-beta.0 publish failed and burned its tag). A PR that changes CLIENT_BUDGET is judged against its own cap.
+// The total is one budget for a whole release (CAP_FILE), the captain's: judged on a merge train, on a push (main,
+// release/**) and at publish, never on a single PR (2026-12-29: 27 of 31 red size checks were PRs inside their own growth, red
+// only because main stood at its limit, and 27 commits in a week did nothing but move that number).
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync, symlinkSync, readFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -16,8 +16,6 @@ import { BUILT_FILES } from "./generated-files.mjs";
 
 /** What a PR may grow the compiled client without a stated reason. */
 export const GROWTH_ALLOWANCE = { raw: 4_096, gzip: 1_280 };
-/** The headroom main's absolute cap keeps over main when a PR sets it (CLIENT_BUDGET). */
-export const CAP_HEADROOM = { raw: 49_152, gzip: 12_288 };
 /** A PR that grows the client past GROWTH_ALLOWANCE adds one file here, its own, so no two PRs edit the same one. */
 export const REASONS_DIR = "tests/client-growth";
 
@@ -43,14 +41,22 @@ export async function compiledClient(root) {
 
 const git = (cwd, args, opts = {}) => execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], ...opts });
 
+/** The branch checked out at `root`, or "" (a detached HEAD: a gate's merge result, a release's exact commit). */
+const branchOf = root => { try { return git(root, ["branch", "--show-current"]).trim(); } catch { return ""; } };
+
 /**
- * The commit a PR's client is compared with, or null (judge main's cap instead). On a pull_request run the checkout is
+ * The commit a PR's client is compared with, or null (judge the release's budget instead). On a pull_request run the checkout is
  * the merge ref, whose first parent is the PR's base as it is now (main with every PR merged so far), so the delta is
- * this PR's change alone. CLIENT_SIZE_BASE names a base by hand (a local run).
+ * this PR's change alone. CLIENT_SIZE_BASE names a base by hand. A local run on a branch compares with where it left
+ * origin/main, so it says what the PR's own check will.
  */
 export function growthBase({ env = process.env, root }) {
   if (env.CLIENT_SIZE_BASE) return { base: git(root, ["rev-parse", env.CLIENT_SIZE_BASE]).trim(), tip: git(root, ["rev-parse", "HEAD"]).trim(), from: `CLIENT_SIZE_BASE (${env.CLIENT_SIZE_BASE})` };
-  if (env.GITHUB_EVENT_NAME !== "pull_request") return null;
+  if (env.GITHUB_EVENT_NAME !== "pull_request") {
+    const branch = env.CI || env.GITHUB_ACTIONS ? "" : branchOf(root);
+    if (!branch || /^(main$|release\/)/.test(branch)) return null;
+    try { return { base: git(root, ["merge-base", "origin/main", "HEAD"]).trim(), tip: git(root, ["rev-parse", "HEAD"]).trim(), from: "where this branch left origin/main", local: true }; } catch { return null; }
+  }
   const parents = git(root, ["rev-list", "--parents", "-n", "1", "HEAD"]).trim().split(" ").slice(1);
   if (parents.length < 2) return { base: null, from: "the merge ref's first parent", error: "the checkout is not the PR's merge ref (one parent)" };
   // `tip`: the PR's own head (the merge ref's second parent), whose history says whether the PR is a merge train.
@@ -80,8 +86,8 @@ export function trainMembers(root, base, tip) {
  * "Merge #N" subjects, and each member gets a full allowance, so a fork with five made-up merges would grow the client
  * five times over (review of the train rule, 2026-12-21). A local CLIENT_SIZE_BASE run may. Anything else: one sum.
  */
-export function trainAllowed({ env = process.env, readEvent = path => JSON.parse(readFileSync(path, "utf8")) } = {}) {
-  if (env.CLIENT_SIZE_BASE) return { ok: true };
+export function trainAllowed({ env = process.env, local = false, readEvent = path => JSON.parse(readFileSync(path, "utf8")) } = {}) {
+  if (env.CLIENT_SIZE_BASE || local) return { ok: true };
   if (env.GITHUB_EVENT_NAME !== "pull_request" || !env.GITHUB_EVENT_PATH) return { ok: false, why: "not a pull_request run" };
   let pr;
   try { pr = readEvent(env.GITHUB_EVENT_PATH)?.pull_request; } catch (e) { return { ok: false, why: `the event can't be read (${e?.code ?? e?.message ?? e})` }; }
@@ -94,34 +100,62 @@ export function trainAllowed({ env = process.env, readEvent = path => JSON.parse
 /**
  * The verdict for a PR that may be a merge train: the one-sum verdict, judged again per member when it is over the
  * allowance and trainAllowed lets it. `sizeAt` is baseSizeAt's shape. Returns judgeClientSize's verdict, plus `note`.
+ * Only a train answers for the release's budget and may change it: a `train/` branch of this repository, also with one PR
+ * or none in it.
  */
 export async function judgeMaybeTrain({ root, env = process.env, readEvent, found, head, base, baseBroken = null, cap, baseCap = null, reasons = [], sizeAt }) {
-  const verdict = judgeClientSize({ head, base, baseBroken, cap, baseCap, reasons });
+  const allowed = trainAllowed({ env, local: !!found?.local, ...(readEvent ? { readEvent } : {}) });
+  const total = env.CLIENT_SIZE_BASE || found?.local ? branchOf(root).startsWith("train/") : allowed.ok;
+  const verdict = judgeClientSize({ head, base, baseBroken, cap, baseCap, reasons, total });
   // The gate is the bare growth against the plain GROWTH_ALLOWANCE, before any reason file's credit: a file the train's
   // own commits added must never lift the sum under the allowance and wave a member through past its own (review).
   const grew = base && ["raw", "gzip"].some(k => head[k] - base[k] > GROWTH_ALLOWANCE[k]);
   if (!grew || !found?.tip || !found.base) return { ...verdict, note: [] };
   const members = trainMembers(root, found.base, found.tip);
   if (!members) return { ...verdict, note: [] };
-  const allowed = trainAllowed({ env, ...(readEvent ? { readEvent } : {}) });
   if (!allowed.ok) return { ...verdict, note: [`Merges of ${members.length} PRs, judged as one sum: ${allowed.why}.`] };
   const split = await trainGrowth(root, found.base, base, members, sizeAt);
   // The remainder keeps every reason file no sized member added: the train's own, and an unsized member's.
   const theirs = new Set(split.members.flatMap(m => m.reasons.map(r => r.name)));
-  return { ...judgeClientSize({ head, base, cap, baseCap, reasons: reasons.filter(r => !theirs.has(r.name)), train: split.members, unsized: split.unsized }), note: [] };
+  return { ...judgeClientSize({ head, base, cap, baseCap, reasons: reasons.filter(r => !theirs.has(r.name)), train: split.members, unsized: split.unsized, total }), note: [] };
 }
 
 /**
- * A commit of `heads` merged onto `base`, one after the other, or null when they conflict. It is in no branch and touches
- * no working tree. Any git failure but a conflict throws.
+ * A train judged before it is built (`npm run check:client-cap -- --train <PR numbers>`): each PR's own growth on `base`,
+ * and the tree of all of them against the budget. When they conflict, that tree is only known once the captain resolved them, so the
+ * total is `base` and their growths added up, the lines say so, and `unknown` is set unless something is over anyway.
+ */
+export async function judgePlannedTrain({ root, base, members, cap, sizeAt = commit => baseSizeAt(root, commit) }) {
+  const at = await sizeAt(base);
+  if (at.broken) return { ok: false, lines: [`The base does not build (${at.broken}).`] };
+  const split = await trainGrowth(root, base, at.size, members, sizeAt);
+  const all = mergedOnto(root, base, members.map(m => m.head)), whole = all ? await sizeAt(all) : null, why = all ? whole.broken && `don't build together: ${whole.broken}` : "conflict with each other or the base";
+  const sum = split.members.reduce((s, m) => ({ raw: s.raw + m.growth.raw, gzip: s.gzip + m.growth.gzip }), at.size);
+  const verdict = judgeClientSize({ head: why ? sum : whole.size, base: at.size, cap, train: split.members, unsized: split.unsized, total: true });
+  return { ...verdict, ...(why ? { ok: false, ...(verdict.ok ? { unknown: true } : {}) } : {}), lines: [...verdict.lines, ...(why ? [`No verdict: these PRs ${why}, so the total is their growths added up${split.unsized.length ? `, without ${split.unsized.map(m => m.name).join(", ")}` : ""}.`] : [])] };
+}
+
+/** Files no client build reads (inBaseTree leaves tests, docs and video out). */
+const NOT_CLIENT = /^(tests|docs|video|invariants|changes)\//;
+
+/**
+ * A commit of `heads` merged onto `base`, one after the other, or null when they conflict in a file the client's size can
+ * depend on: a conflict in tests or prose alone (NOT_CLIENT) leaves the client known. It is in no branch and touches no
+ * working tree. Any git failure but a conflict throws.
  */
 function mergedOnto(root, base, heads) {
   const who = { GIT_AUTHOR_NAME: "client-size", GIT_AUTHOR_EMAIL: "client-size@example.com", GIT_COMMITTER_NAME: "client-size", GIT_COMMITTER_EMAIL: "client-size@example.com" };
   let at = base;
   for (const head of heads) {
     let tree;
-    try { tree = git(root, ["merge-tree", "--write-tree", at, head]).split("\n")[0].trim(); }
-    catch (e) { if (e?.status === 1) return null; throw e; }
+    try { tree = git(root, ["merge-tree", "--write-tree", "--name-only", "-z", at, head]).split("\0")[0].trim(); }
+    catch (e) {
+      if (e?.status !== 1) throw e;
+      // The tree, then the files in conflict, then an empty field and git's messages.
+      const said = String(e.stdout).split("\0"), files = said.slice(1, said.indexOf("", 1));
+      if (!files.length || files.some(f => !NOT_CLIENT.test(f) || f.startsWith(`${REASONS_DIR}/`))) return null;
+      tree = said[0].trim();
+    }
     at = git(root, ["commit-tree", tree, "-p", at, "-p", head, "-m", "client size"], { env: { ...process.env, ...who } }).trim();
   }
   return at;
@@ -238,16 +272,16 @@ export function parseReason(name, text) {
   return { raw, gzip, reason };
 }
 
-/** The file that holds main's cap, `CLIENT_BUDGET`. */
-export const CAP_FILE = "tests/client-bundle-size.test.ts";
+/** The client's budget for the release being built: `release`, `raw` and `gzip` bytes. Only a merge train changes it. */
+export const CAP_FILE = "scripts/client-budget.json";
 
-/** A `CLIENT_BUDGET = { raw, gzip }` read from the cap file's text, or null when it has none. */
+/** The budget in CAP_FILE's text, or null when it has none. */
 export function parseCap(text) {
-  const m = /CLIENT_BUDGET\s*=\s*\{\s*raw:\s*([\d_]+),\s*gzip:\s*([\d_]+)\s*\}/.exec(text);
-  return m ? { raw: Number(m[1].replace(/_/g, "")), gzip: Number(m[2].replace(/_/g, "")) } : null;
+  let v; try { v = JSON.parse(text); } catch { return null; }
+  return [v?.raw, v?.gzip].every(n => Number.isInteger(n) && n > 0) ? { raw: v.raw, gzip: v.gzip } : null;
 }
 
-/** Main's cap as the base commit has it (so a PR that changes CLIENT_BUDGET is seen to), or null when it has none. */
+/** The budget as the base commit has it (so a PR that changes it is seen to), or null when it has none. */
 export function capAt(root, commit) {
   try { return parseCap(git(root, ["show", `${commit}:${CAP_FILE}`])); } catch { return null; }
 }
@@ -265,22 +299,22 @@ export function addedReasons(root, base, head) {
 const kb = n => `${n >= 0 ? "+" : ""}${n.toLocaleString("en-US")}`;
 
 /**
- * The verdict. With a base: the PR's growth against GROWTH_ALLOWANCE plus what its own reason files cover, and the
- * merged tree (`head`, the merge ref on a PR run) against main's cap. `cap` is the cap the merged tree carries: main's,
- * or the PR's own when it changes CLIENT_BUDGET (`baseCap`, the base's, tells which); a cap the PR raises may sit at most
- * CAP_HEADROOM over main. Without a base: the size against the cap. `train` (trainGrowth's members): a merge train's
- * growth is judged per member, `reasons` then being the reason files no sized member added; `unsized` names the others.
+ * The verdict. With a base: the PR's growth against GROWTH_ALLOWANCE plus what its own reason files cover. `total`: this is
+ * a merge train, so its merged tree (`head`) also answers to `cap`, the release's budget as that tree carries it, and it may
+ * change it. Any other PR only reads the total as a note, and fails when it changes the budget (`baseCap`, the base's, tells).
+ * Without a base: the size against the budget. `train` (trainGrowth's members): a merge train's growth is judged per
+ * member, `reasons` then being the reason files no sized member added; `unsized` names the others.
  */
-export function judgeClientSize({ head, base = null, baseBroken = null, cap, baseCap = null, allowance = GROWTH_ALLOWANCE, reasons = [], train = null, unsized = [] }) {
+export function judgeClientSize({ head, base = null, baseBroken = null, cap, baseCap = null, allowance = GROWTH_ALLOWANCE, reasons = [], train = null, unsized = [], total = false }) {
   const bad = [...reasons, ...(train ?? []).flatMap(m => m.reasons)].filter(r => r.error);
   if (bad.length) return { ok: false, lines: bad.map(r => r.error) };
   if (!base) {
     // A base whose client doesn't build (a broken main the PR repairs, invariant 1068) has no size to grow from: the head,
-    // which must build, answers to the absolute cap alone. A broken base never excuses a head over the cap.
+    // which must build, answers to the release's budget alone. A broken base never excuses a head over it.
     const over = ["raw", "gzip"].filter(k => head[k] > cap[k]);
     return {
       ok: over.length === 0,
-      lines: [...(baseBroken ? [`The base does not build; judged by the absolute cap (${baseBroken}).`] : []), `Compiled client ${head.raw} raw / ${head.gzip} gzip bytes, main's cap ${cap.raw} / ${cap.gzip}: ${over.length ? `over (${over.join(", ")}). Raise CLIENT_BUDGET in one PR, to main + CAP_HEADROOM, with the reason in its PR` : "within"}.`],
+      lines: [...(baseBroken ? [`The base does not build; judged by the release's budget (${baseBroken}).`] : []), `Compiled client ${head.raw} raw / ${head.gzip} gzip bytes, the release's budget ${cap.raw} / ${cap.gzip}: ${over.length ? `over (${over.join(", ")}). Trim the client, or the captain raises ${CAP_FILE} in a merge train, with the reason in its PR` : "within"}.`],
     };
   }
   const growth = { raw: head.raw - base.raw, gzip: head.gzip - base.gzip };
@@ -296,7 +330,7 @@ export function judgeClientSize({ head, base = null, baseBroken = null, cap, bas
     // A merge train: each member answers for its growth alone on the base, with its own allowance and the reason files it
     // adds; a stack of PRs answers as one, with an allowance each. The rest (the train's own commits and what the members
     // cost together) answers with one allowance and the reason files no sized member added, plus an allowance for each
-    // member with no size of its own. Main's cap below still judges the whole merged tree.
+    // member with no size of its own. The budget below still judges the whole merged tree.
     const rest = train.reduce((s, m) => ({ raw: s.raw - m.growth.raw, gzip: s.gzip - m.growth.gzip }), growth);
     const parts = [
       ...train.map(({ count = 1, ...m }) => ({ ...m, count, label: count > 1 ? `Stacked members ${m.name}, judged together:` : `Member ${m.name}` })),
@@ -312,21 +346,15 @@ export function judgeClientSize({ head, base = null, baseBroken = null, cap, bas
       if (o.length) lines.push(p.rest ? fix(p.growth, "<this-train>", p.count) : `${fix(p.growth, "<its-change>", p.count)} The file lands in ${p.name} itself, so its merge carries it.`);
     }
   }
-  // Main's cap, on the merged tree (2026-12-20). A PR that changes CLIENT_BUDGET is judged against its own new cap, which
-  // may sit at most CAP_HEADROOM over main (the base, or the merged tree when it is larger).
-  const raised = baseCap && (baseCap.raw !== cap.raw || baseCap.gzip !== cap.gzip);
-  const overCap = ["raw", "gzip"].filter(k => head[k] > cap[k]);
-  // Only a dimension the PR raises answers to the headroom: an unchanged raw cap is never judged as a raise.
-  const tooHigh = raised ? ["raw", "gzip"].filter(k => cap[k] > baseCap[k] && cap[k] > Math.max(base[k], head[k]) + CAP_HEADROOM[k]) : [];
-  const raise = `raise CLIENT_BUDGET (${CAP_FILE}) in one PR to main + CAP_HEADROOM (${CAP_HEADROOM.raw} / ${CAP_HEADROOM.gzip}), with the reason in that PR`;
-  if (overCap.length) {
-    const mainOver = ["raw", "gzip"].some(k => base[k] > (baseCap ?? cap)[k]);
-    lines.push(`Main + this PR is ${head.raw} raw / ${head.gzip} gzip bytes, over ${raised ? "this PR's new" : "main's"} cap (${cap.raw} / ${cap.gzip}): over (${overCap.join(", ")}).`);
-    lines.push(raised ? `Set CLIENT_BUDGET to at least the merged size, at most main + CAP_HEADROOM.`
-      : mainOver ? `Main itself (${base.raw} / ${base.gzip}) is already over its cap, so trimming this PR alone won't pass: a PR that brings main back under it lands first, or one PR ${raise.replace("raise", "raises").replace(" in one PR", "")}; then rerun this check.`
-      : `Trim the change, or ${raise}.`);
+  // The release's budget, on the merged tree (2026-12-20: a train passed on growth alone and main went over), judged for trains only.
+  const changed = baseCap && (baseCap.raw !== cap.raw || baseCap.gzip !== cap.gzip);
+  const overCap = ["raw", "gzip"].filter(k => head[k] > cap[k]), sum = `${head.raw} raw / ${head.gzip} gzip bytes of the release's ${cap.raw} / ${cap.gzip}`;
+  if (!total) {
+    if (changed) lines.push(`This PR changes ${CAP_FILE}: only the captain does, in a merge train. Take the change out; this PR answers for its own growth alone.`);
+    else if (overCap.length) lines.push(`Note, not a failure: with this PR the client is ${sum}. The merge train answers for that.`);
+    return { ok: over.length === 0 && !changed, lines, growth, overGrowth: over.length > 0 };
   }
-  if (tooHigh.length) lines.push(`This PR raises CLIENT_BUDGET to ${cap.raw} / ${cap.gzip}, more than main + CAP_HEADROOM (${Math.max(base.raw, head.raw) + CAP_HEADROOM.raw} / ${Math.max(base.gzip, head.gzip) + CAP_HEADROOM.gzip}): over (${tooHigh.join(", ")}). Set it to main + CAP_HEADROOM.`);
-  else if (raised && !overCap.length) lines.push(`This PR raises CLIENT_BUDGET from ${baseCap.raw} / ${baseCap.gzip} to ${cap.raw} / ${cap.gzip}: within main + CAP_HEADROOM. Say why in the PR.`);
-  return { ok: over.length === 0 && overCap.length === 0 && tooHigh.length === 0, lines, growth, overGrowth: over.length > 0 };
+  lines.push(`The whole client: ${sum}: ${overCap.length ? `over (${overCap.join(", ")}). Leave a member out, or the captain raises ${CAP_FILE} in this train, with the reason in its PR` : "within"}.`);
+  if (changed) lines.push(`This train changes the budget from ${baseCap.raw} / ${baseCap.gzip} to ${cap.raw} / ${cap.gzip}. Say why in its PR.`);
+  return { ok: over.length === 0 && overCap.length === 0, lines, growth, overGrowth: over.length > 0 };
 }

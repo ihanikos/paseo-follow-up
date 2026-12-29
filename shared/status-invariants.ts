@@ -67,11 +67,19 @@ import { changeKey, changeOfUrl, plainChangeLink } from "./change-refs";
 import { questionState, questionText, repeatsTitle } from "./questions";
 import { isRepair } from "./send-words";
 import { shownTone } from "./overview-waits";
-import { estFormHeight, footPin, pinnedHeight, PIN_SHARE, questionLayout, questionColumns, MEASURE_PX, PANE_PX, WIDE_MIN, WIDE_READERS } from "./question-layout";
+import { estFormHeight, footPin, pinnedHeight, PIN_SHARE, questionLayout, questionColumns, MEASURE_PX, PANE_PX, WIDE_MIN } from "./question-layout";
 import { refOf, prRef, refsIn } from "./forge";
 import { lazySchema } from "./lazy-schema";
 import { cardChecksPr } from "./rerun-checks";
 import { fitLatch, foldsMore, settleFit } from "./steady-fit";
+
+/**
+ * The reader's content width (px) in a 2000 and a 2560 px window: the window less Paseo's 320 px sidebar, the 380 px
+ * index and its divider, and the reader's 28 px padding each side. What invariant 301 and tests/wide-screens.test.ts
+ * check a question at.
+ */
+export const WIDE_READERS = [2000, 2560].map(win => win - 320 - PANE_PX - 1 - 56);
+
 export { reopenViolations } from "./reopen";
 
 /** Invariants 313 and 314: two invented projects, app and web, one row labelled billing. */
@@ -1189,12 +1197,14 @@ export const INVARIANTS: Invariant[] = [
   },
   {
     id: "a-checks-action-names-its-own-pr",
-    why: "2026-12-17, the developer: an action card asking them to renew a login (a task with no PR) showed \"Rerun failed checks\", because the card fell back to its workspace's only failing PR. A card's checks actions speak only for the PR the card names; a card naming none gets them only when it states no ask of its own (cardChecksPr).",
+    why: "2026-12-17, the developer: an action card asking them to renew a login (a task with no PR) showed \"Rerun failed checks\", because the card fell back to its workspace's only failing PR. A card's checks actions speak only for the PR the card names; a card naming none gets them only when it states no ask of its own (cardChecksPr). Asked for open PRs only.",
     check(w) {
+      // The PRs somebody can still act on: every kind times every PR a big workspace ever had was the check's largest cost.
+      const open = w.prs.filter(p => p.snapshot?.state !== "MERGED" && p.snapshot?.state !== "CLOSED");
       for (const kind of BRIEF_KINDS) {
         const own = cardChecksPr({ kind, factsPr: null, moves: [], links: [] }, w.prs);
         if (own && kind !== "unknown") return `a ${kind} card naming no PR offers checks actions for ${own.key}`;
-        for (const named of w.prs) {
+        for (const named of open) {
           const got = cardChecksPr({ kind, factsPr: null, moves: [], links: [{ pr: named.key }] }, w.prs);
           if (got && got.key !== named.key) return `a ${kind} card about ${named.key} offers checks actions for ${got.key}`;
         }

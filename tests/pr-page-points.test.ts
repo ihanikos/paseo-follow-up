@@ -13,11 +13,11 @@ import { PrInbox, detailsQuery, threadsByIdQuery, THREADS_CHUNK, type PrInboxDep
 
 const START = Date.parse("2026-05-06T10:00:00Z"), MIN = 60_000;
 const REPO = "birch-co/web", ME = "fern-dev", OTHER = "moss-dev";
-type Thread = { id: string; isResolved: boolean; by: string; last: string };
+type Thread = { id: string; isResolved: boolean; by: string; last: string; /** When the last comment was written, if GitHub says. */ at?: string };
 type Pr = { author: string; decision: string; threads: Thread[]; total?: number; head?: string; draft?: boolean; on?: number; /** When the change request was sent. */ asked?: string; /** Whose review is asked. */ review?: string };
 type Fake = { login: string; remaining?: number; prs: Map<number, Pr>; points: number; asked: { threads: string[][]; searches: number; prs: number[][] }; threadReply?: (ids: string[]) => Record<string, any>; /** Runs once GitHub has its answer to a read of PRs by id, before it sends it. */ onPrs?: () => Promise<void>; onSearch?: () => Promise<void> };
 
-const author = (login: string) => ({ nodes: [{ author: { login } }] });
+const author = (login: string, createdAt?: string) => ({ nodes: [{ author: { login }, ...(createdAt ? { createdAt } : {}) }] });
 const node = (n: number, p: Pr) => ({
   id: `PR_${n}`, number: n, title: `Change ${n}`, url: `https://github.com/${REPO}/pull/${n}`, state: "OPEN", isDraft: !!p.draft, updatedAt: "2026-05-06T08:00:00Z",
   additions: 1, deletions: 1, changedFiles: 1, baseRefName: p.on ? `b${p.on}` : "main", headRefName: `b${n}`, headRefOid: p.head ?? "abc1234", author: { login: p.author, name: "Invented" },
@@ -40,7 +40,7 @@ function github(fakes: Fake[]) {
         f.asked.threads.push(ids!);
         if (f.threadReply) return f.threadReply(ids!);
         const all = new Map([...f.prs.values()].flatMap(p => p.threads).map(t => [t.id, t]));
-        return { data: { rateLimit, nodes: ids!.map(id => { const t = all.get(id); return t ? { id, first: author(t.by), comments: author(t.last) } : null; }) } };
+        return { data: { rateLimit, nodes: ids!.map(id => { const t = all.get(id); return t ? { id, first: author(t.by), comments: author(t.last, t.at) } : null; }) } };
       }
       if (ids) f.asked.prs.push(ids.map(id => Number(id.slice(3))).sort((a, b) => a - b));
       if (ids) { const nodes = ids.map(id => { const n = Number(id.slice(3)), p = f.prs.get(n); return p ? node(n, p) : null; }); await f.onPrs?.(); return { data: { rateLimit, nodes } }; }
@@ -350,4 +350,67 @@ test("the page's reserve counts the threads' authors too, and a list it holds sa
   f.remaining = 510; f.points = 0;
   assert.ok((await minute(inbox, clock)).v.waitUntil);
   assert.ok(510 - f.points >= 500, `${510 - f.points} left`);
+});
+
+test("a reply from before the change request that stands now doesn't answer it, read well or not", async t => {
+  const f = fake(ME, new Map([
+    [740, mine([thread("L1", { last: ME, at: "2026-05-06T08:00:00Z" })], "CHANGES_REQUESTED")],
+    // One thread of each request, both with the developer's last word: the newer reply answers the newer request.
+    [741, mine([thread("L2", { last: ME, at: "2026-05-06T08:00:00Z" }), thread("L3", { last: ME, at: "2026-05-06T09:30:00Z" })], "CHANGES_REQUESTED")],
+    [742, mine([thread("L4", { last: ME })], "CHANGES_REQUESTED")],
+  ]));
+  const inbox = page(await tempDir(t, "prs-points-"), github([f])), answers = async () => { const { row } = await fresh(inbox); return [740, 741, 742].map(n => row(n).answered); };
+  assert.deepEqual(await answers(), ["replied", "replied", "replied"]);
+  for (const p of f.prs.values()) p.asked = "2026-05-06T09:00:00Z";
+  assert.deepEqual(await answers(), [undefined, "replied", "replied"], "742: GitHub gave no time, so as before");
+  f.threadReply = () => { throw new Error("GitHub HTTP 502"); };
+  assert.deepEqual(await answers(), [undefined, "replied", "replied"], "the last read's replies");
+});
+
+const refusing = (f: Fake[], refuse: (account: string | null) => Error | null) => { const inner = github(f); return checkedApi({ ...inner, graphqlAs: async (account: string | null, query: string, variables: Record<string, unknown>) => { const e = refuse(account); if (e) throw e; return inner.graphqlAs(account, query, variables); } }, { ownNodes: true }); };
+const heldBack = () => Object.assign(new Error("GitHub API rate limit exceeded"), { rateLimited: true, held: true, resetAt: START + 60 * MIN });
+
+test("one account's read held and the other's failing is a failure, whichever comes first", async t => {
+  for (const held of [ME, "fern-work"]) {
+    let bad = false;
+    const api = refusing([fake(ME, plain([710])), fake("fern-work", plain([711]))], account => !bad ? null : account === held ? heldBack() : new Error("GitHub HTTP 502"));
+    const clock = { now: START }, inbox = page(await tempDir(t, "prs-points-"), api, clock);
+    await fresh(inbox); bad = true; clock.now += 11 * MIN;
+    await assert.rejects(inbox.reviewRequests(), /502/, `${held} held`);
+    assert.match(inbox.last()!.error ?? "", /502/);
+    assert.equal(inbox.last()!.prs.length, 2, "the rows stay");
+  }
+});
+
+test("GitLab's error is gone once GitLab answers, also while GitHub is held or waits for its reset", async t => {
+  const f = fake(ME, plain([720])); let held = false, down = true;
+  const clock = { now: START }, gitlab = { hosts: () => ["gitlab.example.com"], list: async () => { if (down) throw new Error("no answer"); return { login: null, prs: [], bodies: {} }; } };
+  const inbox = page(await tempDir(t, "prs-points-"), refusing([f], () => held ? heldBack() : null), clock, { gitlab });
+  assert.match((await fresh(inbox)).v.error ?? "", /^GitLab/);
+  held = true; down = false; clock.now += 11 * MIN; await inbox.warm();
+  assert.equal(inbox.last()!.error, null, "held in the background");
+  // The page's own list waits: GitLab is asked all the same, and what it says now is what shows.
+  held = false; down = true; f.remaining = 300;
+  const low = await fresh(inbox);
+  assert.ok(low.v.waitUntil); assert.match(low.v.error ?? "", /^GitLab/);
+  down = false; const searches = f.asked.searches;
+  const back = await minute(inbox, clock);
+  assert.equal(back.v.error, null); assert.ok(back.v.waitUntil); assert.equal(f.asked.searches, searches);
+});
+
+test("while GitHub waits, a GitLab host is asked as often as ever: once in ten minutes, once a minute with the page open", async t => {
+  for (const login of [null, "fern-lab"]) {
+    let held = false, asks = 0, down = false;
+    const clock = { now: START }, gitlab = { hosts: () => ["gitlab.example.com"], list: async () => { asks++; if (down) throw new Error("no answer"); return { login, prs: [], bodies: {} }; } };
+    const inbox = page(await tempDir(t, "prs-points-"), refusing([fake(ME, plain([730]))], () => held ? heldBack() : null), clock, { gitlab });
+    await fresh(inbox);
+    held = down = true; clock.now += 11 * MIN; asks = 0;
+    // Closed: the warm read, two windows' badges and the ranker, every minute for half an hour.
+    for (let i = 0; i < 30; i++) { await inbox.warm(); await inbox.badge(); await inbox.badge(); await inbox.reviewRequests(); clock.now += MIN; }
+    assert.equal(asks, 3, `closed, signed in as ${login}`);
+    // Open: the page asks every 30 s, the others go on.
+    held = false; asks = 0;
+    for (let i = 0; i < 20; i++) { await inbox.read({ wait: true }); await inbox.warm(); await inbox.badge(); clock.now += MIN / 2; }
+    assert.equal(asks, 10, `open, signed in as ${login}`);
+  }
 });

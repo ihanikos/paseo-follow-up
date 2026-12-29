@@ -46,10 +46,11 @@ async function page(t: TestContext, o: { compact?: boolean; single?: false } = {
   await act(async () => { r = create(createElement(QueryClientProvider, { client }, createElement(Page, {})), { createNodeMock: () => null } as never); }); await rest(); assert.ok(lines.press, "the page has the review"); t.after(() => act(() => r.unmount()));
   const words = (n: TestNode): string => n.children.map(c => typeof c === "string" ? c : words(c)).join(" ");
   const buttons = (title: string) => r.root.findAll(n => n.type === "Pressable" && (n.props.accessibilityLabel === title || n.findAll(x => x.type === "Text" && x.children.includes(title)).length > 0));
+  const press = async (title: string, at = -1) => { const b = buttons(title).at(at); assert.ok(b, `a button "${title}" in: ${words(r.root)}`); await act(async () => { b.props.onPress({}); }); await rest(); };
   return { g, w, asked, pressed, rest, buttons, text: () => words(r.root), count: (title: string) => buttons(title).length,
-    press: async (title: string, at = -1) => { const b = buttons(title).at(at); assert.ok(b, `a button "${title}" in: ${words(r.root)}`); await act(async () => { b.props.onPress({}); }); await rest(); },
+    press,
     /** The code pressed, and words typed in its box. */
-    write: async (line: number, body: string) => { await act(async () => { (lines.press as unknown as { open(p: object): void }).open({ path: FILE, side: "new", line, code: [CODE[line - 1]] }); }); await rest(); const f = r.root.findAll(n => n.type === "TextInput").at(-1)!; await act(async () => { f.props.onChangeText(body); }); await rest(); },
+    write: async (line: number, body: string) => { await act(async () => { (lines.press as unknown as { open(p: object): void }).open({ path: FILE, side: "new", line, code: [CODE[line - 1]] }); }); await rest(); if (o.compact) await press("Comment"); const f = r.root.findAll(n => n.type === "TextInput").at(-1)!; await act(async () => { f.props.onChangeText(body); }); await rest(); },
     bar: () => { const b = r.root.findAll(n => n.type === "View" && n.props.testID === "follow-up-unsent")[0]; return b ? words(b).replace(/\s+/g, " ").trim() : null; },
     /** The worker's wait ends, GitHub answers, and the page looks again. */
     pass: async () => { await timers.fire(); await (w.held as unknown as { tail: Promise<void> }).tail; await act(async () => { await client.refetchQueries({ queryKey: reviewKey(KEY) }); }); await rest(); } };

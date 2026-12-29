@@ -131,7 +131,8 @@ async function prsReviewShots({ shoot, call }) {
       await open(page, MID, false);
       await visible(page.getByRole("button", { name: "Approve…", exact: true })).click(); await page.waitForTimeout(400);
       const summary = visible(page.getByRole("textbox", { name: "Summary" }));
-      await summary.fill("Looks right overall; two questions on the retry window."); await summary.blur(); await page.waitForTimeout(500);
+      // Each theme its own words: the same ones sent twice on one commit are asked about first.
+      await summary.fill(`Looks right overall; two ${theme === "light" ? "questions" : "remarks"} on the retry window.`); await summary.blur(); await page.waitForTimeout(500);
       const s = await state(page);
       results.push({ shot: `prs-review-box-1440-${theme}`, overflow: s.overflow, ok: !s.overflow && s.text.includes("Discard review") && s.text.includes("Approve") });
     }, { noWide: true });
@@ -151,8 +152,9 @@ async function prsReviewShots({ shoot, call }) {
       await sentIt.or(again).first().waitFor({ timeout: 30_000 });
       // The second theme sends what the first one did: the page asks once more before the same words go again.
       if (await again.isVisible()) { await visible(page.getByRole("button", { name: /^Submit(?! review)/ }).last()).click(); await sentIt.waitFor({ timeout: 30_000 }); }
-      // The PR just reviewed leaves Needs your review before the fake's search shows the review (invariant 384); the list holds still until its "1 update" is pressed.
-      const update = visible(page.getByText(/^1 update$/)); await update.waitFor({ timeout: 15_000 }).then(() => update.click()).catch(() => undefined);
+      // The list stands still under the pointer (invariant 489), and Submit left it there.
+      await page.mouse.move(MID.width - 20, 20);
+      // The PR just reviewed leaves Needs your review at once, before the fake's search shows the review (invariant 384).
       await page.waitForFunction(() => /Needs your review\s*2\b/.test(document.body.innerText), null, { timeout: 15_000 }).catch(() => undefined);
       await page.waitForTimeout(300);
       const s = await state(page); const got = PRS_REVIEWS_SENT[sent];

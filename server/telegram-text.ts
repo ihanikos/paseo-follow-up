@@ -2,6 +2,8 @@ import type { TextRun } from "../shared/links";
 import { clipText } from "../shared/clip-text";
 import type { StraightAnswer } from "../shared/straight";
 import { partsList, straightWords } from "./line-notes";
+import { untag } from "./telegram-html";
+import { SHOWS } from "./line-decision";
 /**
  * What the Telegram bot says to whoever writes to it. Only the worker ever sends these, so they live here, beside
  * the bot, and never in `shared/text/` (every area there ships in the client bundle; the worker sent its earlier
@@ -28,6 +30,8 @@ const straight = (name: string) => `Straight from <b>${esc(name)}</b>, because t
 
 export const botText = {
   escaped: esc,
+  /** A message as it is read, for the agent that sent it. */
+  read: untag,
   /** How to pair, beside the code in the status (`pairing.say`): for the developer's screen, never an agent's. */
   pairSteps: (bot: string, code: string) => `Tap this link on your phone, then tap Start. That's all: https://t.me/${bot}?start=${code}\nIf the link doesn't open, send the bot this code instead: ${code} (works for ${CODE_MINUTES} minutes).`,
   /** To someone not paired who wrote without a code (/start, or anything else), while pairing is possible. */
@@ -68,12 +72,14 @@ export const botText = {
    * (the card's Something else).
    */
   decision: (name: string, q: { title: string; question: string; options: readonly { letter: string; label: string; under?: string | null }[]; recommend?: string | null; /** Linked cards it can't send: named, to open in Paseo. */ cards?: readonly string[]; /** The question with its links (an-ask-shows-its-links), and the pages it links without naming them. */ asked?: readonly TextRun[]; links?: readonly { url: string; label: string }[] }) =>
-    [`<b>${esc(name)}</b> needs a decision: <b>${esc(q.title)}</b>`, "", q.asked ? q.asked.map(r => r.url && r.url !== r.text ? link(r.url, r.text) : esc(r.text)).join("") : esc(q.question), ...(q.links?.length ? ["", ...q.links.map(l => link(l.url, l.label))] : []), ...(q.cards?.length ? ["", ...q.cards.map(c => `In Paseo: <b>${esc(c)}</b>`)] : []), ...(q.options.length ? ["", ...q.options.flatMap(o => [esc(optionLine(o, q.recommend)), ...(o.under ? [esc(o.under)] : [])])] : []), "",
+    [`<b>${esc(name)}</b> needs a decision: <b>${esc(q.title)}</b>`, ...(q.question ? ["", q.asked ? q.asked.map(r => r.url && r.url !== r.text ? link(r.url, r.text) : esc(r.text)).join("") : esc(q.question)] : []), ...(q.links?.length ? ["", ...q.links.map(l => link(l.url, l.label))] : []), ...(q.cards?.length ? ["", ...q.cards.map(c => `In Paseo: <b>${esc(c)}</b>`)] : []), ...(q.options.length ? ["", ...q.options.flatMap(o => [esc(optionLine(o, q.recommend)), ...(o.under ? [esc(o.under)] : [])])] : []), "",
       q.options.length ? "Tap an option, or reply with its letter or your own answer." : "Reply to this message with your answer."].join("\n"),
-  /** A decision's text to send, alone in its message (an-ask-carries-its-text). */
+  /** A text a press shows, alone in its message (an-ask-carries-its-text): every character as it went in. */
   decisionCopy: (text: string) => esc(text),
-  /** A button: the option line as the message shows it. */
-  decisionButton: (o: { letter: string; label: string }, recommend?: string | null) => optionLine(o, recommend).slice(0, 60),
+  copied: untag,
+  max: 3800,
+  /** What a decision asks, above its words. */
+  asks: (title: string) => `<b>${esc(title)}</b>`,
   /** The decision's message once it's settled: the question stays, the way to answer becomes who answered what. */
   decided: (decision: string, how: { by: "here" | "telegram" | "paseo" | "agent"; letter: string | null; label: string | null; words?: string | null } | "closed" | "changed" | "changed elsewhere") => {
     const head = decision.slice(0, decision.lastIndexOf("\n") + 1);
@@ -93,6 +99,7 @@ export const botText = {
   decisionFailed: "That didn't go through, so nothing was sent. Try again, or answer it in Paseo.",
   /** a-press-runs-its-plan: the card starts something its message didn't say. */
   decisionNotWhole: "Nothing was done: not all of it is shown here. Open its card in Paseo to read it and press.",
+  ...SHOWS,
   decisionStale: "That card has changed since, so nothing was done. It was sent again as it is now.",
   decisionStaleUnsent: "That card has changed since, so nothing was done. It couldn't be sent again: open it in Paseo.",
   decisionStaleElsewhere: "That card has changed since, so nothing was done. Open it in Paseo.",

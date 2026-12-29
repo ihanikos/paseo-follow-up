@@ -20,6 +20,7 @@ import { answerMessage, chatPick, parseAnswerMessage } from "../shared/questions
 import { workspace } from "./fixtures";
 import { rm, testStore, fileTempDir } from "./support/store-temp-dir";
 import { testQueue } from "./support/queue";
+import { chatRows } from "./support/typed";
 
 // a-card-answer-is-the-developers. A start the developer approved on the Assistant's own card was refused: the answer
 // went out without saying who gave it, so the ledger read it as Follow-up's own send. These run the real path: the
@@ -52,7 +53,7 @@ async function setup(t: { after(fn: () => unknown): void }, quiet = 0) {
   engine.attachQueue(q.queue);
   const paseo = { agents: { ref: () => ({
     refresh: async () => ({ agent: { id: ASSISTANT, workspaceId: "w-assistant", status: "running", archivedAt: null, title: "Assistant", activeTurn: null } }),
-    timeline: { refetch: async () => ({ entries: tail.map((item, i) => ({ seqStart: i, item })) }) },
+    timeline: { refetch: async () => ({ entries: chatRows(tail, NOW) }) },
   }) } } as unknown as OverseerPaseo;
   const overseer = new Overseer({ directory: root, store: { snapshot: async () => ({ version: 1, workspaces: [] }) }, inbox, priorities: { read: async () => [] }, enabled: async () => true, provider: "demo/claude", now: () => NOW,
     tight: async () => false, workspaces: async () => [], sources } as never);
@@ -239,7 +240,8 @@ test("a-card-answer-is-the-developers: a forwarded message that quotes a card an
   const own = answerMessage({ id: "Q1", title: "Start a new workspace for ACME-12?", options: picks } as never, "B");
   const quotes = forward(given);
   assert.equal(startApproval(envelopeText([own, quotes])), null, "Skip stays Skip");
-  // As the Assistant's latest message, through the real gate.
+  // Alone in the Assistant's chat, through the real gate: their own answers before it still count.
+  f.tail.length = 0;
   f.tail.push({ type: "user_message", text: quotes, messageId: "forward-1" });
   await f.inbox.noteDelivery(ASSISTANT, "forward-1", "developer");
   for (const key of ["ACME-12", "ACME-14"]) assert.equal(await f.starts(key), false, key);

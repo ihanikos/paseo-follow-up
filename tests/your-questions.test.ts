@@ -32,11 +32,13 @@ test("a free question has no card, is always new, and is asked of the agent name
   assert.equal(a.request.askedOf, "a1");
 });
 
+/** The turn started with the question; its items do too (`slice(2)`), as the worker reads them. */
+const began = { startedAt: Date.parse("2026-11-26T10:00:01.000Z") };
 test("turn-end capture: the last assistant message after the question is the answer, from its chat", async t => {
   const { store } = await fixture(t);
   const { request } = await store.ask(free, "developer", "a1");
   await store.delivered(request.id, "2026-11-26T10:00:00.000Z");
-  await store.turnEnded("a1", turn(request.id, { type: "assistant_message", text: "Looking." }, { type: "tool_call", text: "" } as never, { type: "assistant_message", text: "**Because** the gateway retries for 60 s." }));
+  await store.turnEnded("a1", turn(request.id, { type: "assistant_message", text: "Looking." }, { type: "tool_call", text: "" } as never, { type: "assistant_message", text: "**Because** the gateway retries for 60 s." }), began);
   const r = (await store.get(request.id))!;
   assert.equal(r.state, "chat");
   assert.equal(r.answer, "Because the gateway retries for 60 s.", "the last message, Markdown emphasis dropped");
@@ -50,7 +52,7 @@ test("a turn that only compacted answers nothing: the question keeps asking unti
   await store.delivered(request.id, "2026-11-26T10:00:00.000Z");
   await store.turnEnded("a1", [{ type: "user_message", text: "/compact" }, { type: "compaction", status: "completed", trigger: "manual" }]);
   assert.equal((await store.get(request.id))!.state, "asking");
-  await store.turnEnded("a1", turn(request.id, { type: "assistant_message", text: "Because the gateway retries." }));
+  await store.turnEnded("a1", turn(request.id, { type: "assistant_message", text: "Because the gateway retries." }).slice(2), began);
   assert.equal((await store.get(request.id))!.answer, "Because the gateway retries.");
 });
 
@@ -61,7 +63,7 @@ test("the agent worked on it and said nothing: answered in its chat, no answer; 
   await store.delivered(a.id, "2026-11-26T10:00:00.000Z");
   await store.delivered(b.id, "2026-11-26T10:00:00.000Z");
   await store.turnEnded("a1", null);
-  await store.turnEnded("a2", turn(b.id, { type: "tool_call", text: "" } as never));
+  await store.turnEnded("a2", turn(b.id, { type: "tool_call", text: "" } as never).slice(2), began);
   assert.equal((await store.get(a.id))!.state, "asking");
   const r = (await store.get(b.id))!;
   assert.deepEqual([r.state, r.answer, questionOutcome(r)], ["chat", null, "Answered in its chat"]);

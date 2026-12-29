@@ -38,7 +38,7 @@ test("decisions: one message per question with a button per option, threaded to 
   assert.equal(sent.length, 1);
   assert.equal(sent[0].text, DECISION);
   assert.equal(sent[0].agentId, "agent-uploads");
-  assert.deepEqual(sent[0].buttons, [[{ text: "A. Retry twice", data: "qa:tok1:A" }], [{ text: "B. Fail fast (Recommended)", data: "qa:tok1:B" }]], "the agent's pick says Recommended, as on the card");
+  assert.deepEqual(sent[0].buttons, [[{ text: "A. Retry twice", data: "qa:tok1:A" }, { text: "B. Fail fast", data: "qa:tok1:B", primary: true }]], "the agent's pick is marked");
 });
 
 test("decisions: a press answers it as the card does, once; the message keeps the question and says what was chosen", async t => {
@@ -171,4 +171,19 @@ test("decisions on a threaded line (Slack): a letter in the request's thread ans
   await d.forward(route, "agent-uploads", "ws-uploads", { ...Q, id: "Q9" });
   assert.match(await d.typed("D0ACMEDM01", ROOT, "a") ?? "", /Two decisions/, "two in one thread: the line asks which");
   assert.deepEqual(answers, ["Q7:B"]);
+});
+
+test("decisions: what stands under a title is shortened when the message would be too long for Telegram; the rest stays whole", async t => {
+  const long = Array.from({ length: 700 }, (_, i) => `menu${i}`).join(" ").slice(0, 3_990), title = "Mark acme/app#12 ready for review?", options = [{ letter: "A", label: "Do it" }, { letter: "B", label: "Not now" }];
+  const { d, sent, edits } = await setup(t), plain = (s: string) => s.replace(/<[^>]+>/g, "");
+  await d.forward(ROUTE, "agent-uploads", "ws-uploads", { id: "Q7", title, question: title, background: long, options } as DecisionQuestion);
+  const text = plain(sent[0]!.text);
+  assert.ok(text.length <= 3_800 && text.length > 3_600, `${text.length} characters`);
+  assert.match(text, /^acme uploads needs a decision: Mark acme\/app#12 ready for review\?\n\nmenu0 menu1 /);
+  assert.match(text, / menu\d+\u2026\n\nA\. Do it\nB\. Not now\n\nTap an option, or reply with its letter or your own answer\.$/);
+  const cut = /(menu\d+)\u2026/.exec(text)![1]!; assert.ok(long.split(" ").includes(cut), "it ends at a whole word");
+  assert.equal(sent[0]!.buttons.flat().length, 2);
+  await d.press(CHAT, "qa:tok1:A"); assert.ok(plain(edits[0]!.text).length <= 4_096, "also once it is answered");
+  await d.forward(ROUTE, "agent-uploads", "ws-uploads", { id: "Q8", title, question: title, background: "It is green.", options } as DecisionQuestion);
+  assert.ok(sent[1]!.text.includes("\n\nIt is green.\n\n"), "a short one is whole");
 });

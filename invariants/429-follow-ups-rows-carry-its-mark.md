@@ -1,5 +1,5 @@
 429. **Follow-up's rows carry its mark** (`follow-ups-rows-carry-its-mark`). Every row Follow-up adds to Paseo's
-   sidebar other than Follow-up's own (Catch up, Dispatch, Pull requests: `MARKED_ROWS`, every `SIDEBAR_CARD_ROWS` id
+   sidebar other than Follow-up's own (Catch up, Dispatch, Pull requests: every `SIDEBAR_CARD_ROWS` id
    but `follow-up-overview`) draws through `OwnedSidebarRow` (`client/sidebar-mark.tsx`), which adds Follow-up's
    glyph, so its rows read apart from Paseo's at a glance. Follow-up's own row needs none: its icon is the glyph.
    It is a faint 12 px glyph last in the row's trailing slot (`markedTrailing`), after any count or key; a corner badge

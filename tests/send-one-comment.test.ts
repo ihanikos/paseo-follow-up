@@ -4,6 +4,7 @@
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { tempDir, trackPersistence } from "./support/store-temp-dir";
+import { checkedApi } from "./support/checked-graphql";
 import { FakeTimers } from "./support/fake-timers";
 import { BODY, HEAD, KEY, NEXT, hub } from "./support/review-hub";
 import { PrReviews } from "../server/pr-review";
@@ -163,6 +164,18 @@ test("an agent's plan shows the exact words and why not, and names the words it 
   assert.match((await w.r.plan({ key: KEY, op: "send", id: "zz" }, agent)).refused!, /isn't in this review/);
   assert.match((await w.r.plan({ key: "gitlab:acme/app!7", op: "send", id: "a" }, agent)).refused!, /isn't in this review|Only a comment on GitHub/);
   assert.deepEqual(g.log, []);
+});
+
+test("a box on an image: the dry run says a picture may stand for it, and sent alone it goes with that picture", async t => {
+  const h = hub(), dir = await tempDir(t, "one-"), timers = new FakeTimers(), drawn: string[][] = [];
+  const api = checkedApi({ graphql: (async (...a) => { const out = await h.api.graphql(...a) as any, pr = out.data?.repository?.pullRequest; if (pr) pr.body = "![Panel](https://example.com/panel.png)"; return out; }) as typeof h.api.graphql });
+  const r = trackPersistence(dir, new PrReviews({ dir, now: () => NOW + timers.now, timers, graphql: api.graphql, pictures: async (_k, all) => { drawn.push(all.map(c => (c as { id?: string }).id ?? "?")); return all.map(c => ({ ...c, image: { ...c.image!, drawn: "https://example.com/drawn.png" } })); } }));
+  const box = { x: 0.1, y: 0.1, w: 0.2, h: 0.2 }, on = (id: string, more: object): ReviewAct => ({ key: KEY, op: "add", id, image: 1, body: `Words of ${id}`, ...more });
+  await r.act(on("a", { box }), DEVELOPER); await r.act(on("b", { box }), DEVELOPER); await r.act(on("whole", {}), DEVELOPER);
+  assert.match((await r.plan({ key: KEY, op: "send", id: "a" }, agentActor("ag"))).pictures!, /^1 box may go as a copy of its image/);
+  assert.equal((await r.plan({ key: KEY, op: "send", id: "whole" }, agentActor("ag"))).pictures, undefined); assert.deepEqual(drawn, [], "a dry run uploads nothing");
+  await r.act({ key: KEY, op: "send", id: "a" }, DEVELOPER); await timers.fire(); await (r.held as unknown as { tail: Promise<void> }).tail;
+  assert.deepEqual(drawn, [["a"]], "only its own"); assert.equal(h.g.sent.length, 1); assert.match(JSON.stringify(h.g.sent[0]), /drawn\.png.*Words of a/); assert.deepEqual((await r.view(KEY)).comments.map(c => c.id), ["b", "whole"]);
 });
 
 // Others: SEEDS=300 FROM=5000.

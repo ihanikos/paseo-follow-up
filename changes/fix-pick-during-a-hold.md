@@ -1,0 +1,1 @@
+- Archiving a workspace from the weekly archive review also works right after Follow-up starts on a busy computer. Before, it stayed and said that git couldn't be read. When Follow-up has to wait, the row says so.

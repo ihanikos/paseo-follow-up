@@ -102,16 +102,23 @@ export const FINISHED_WORD = "Finished";
 
 /**
  * Archive N's confirm (`archive-never-forces`, invariant 087): what Paseo's archive does to these workspaces, in the
- * same words as the row menu's single-workspace confirm (archiveConfirm, shared/row-menu.ts).
+ * same words as the row menu's single-workspace confirm (archiveConfirm, shared/row-menu.ts). Git status, all that
+ * `finished` reads, doesn't show files git ignores, so it names them (`archive-questions-name-what-is-lost`).
  */
 export function archiveAllConfirm(count: number): string {
-  return [
-    count === 1 ? "Archive 1 finished workspace?" : `Archive ${count} finished workspaces?`,
+  return (count === 1 ? [
+    "Archive 1 finished workspace?",
+    "Its agents stop, its terminals close and it leaves the list. No agent is messaged.",
+    "Paseo deletes its worktree folder, if Paseo made it. The branch and its commits stay, but files that are only in that folder are gone for good.",
+    "With uncommitted changes it is skipped, never forced.",
+    "Paseo can restore it later, without those files.",
+  ] : [
+    `Archive ${count} finished workspaces?`,
     "Their agents stop, their terminals close and they leave the list. No agent is messaged.",
-    "Paseo deletes the worktree folders it owns. The branches and their commits stay.",
+    "Paseo deletes the worktree folders it owns. The branches and their commits stay, but files that are only in those folders are gone for good.",
     "A workspace with uncommitted changes is skipped, never forced.",
-    "Paseo can restore them later.",
-  ].join("\n");
+    "Paseo can restore them later, without those files.",
+  ]).join("\n");
 }
 
 /** One workspace's outcome from Archive N or archive_finished. */

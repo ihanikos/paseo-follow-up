@@ -1,6 +1,6 @@
 105. **The Overseer starts what the developer asked** (`the-overseer-starts-what-the-developer-asked`). The Overseer's
-   `start_workspace`, and New's `dispatch` when the Overseer calls it, start a workspace only for what the developer's
-   latest message approves (`startApproval`, `shared/overseer.ts`): a request in chat in any grammar (plurals,
+   `start_workspace`, and New's `dispatch` when the Overseer calls it, start a workspace only for what the developer
+   approved and no start has used yet (`a-request-counts-until-it-is-done`; `startApproval`, `shared/overseer.ts`): a request in chat in any grammar (plurals,
    imperatives, polite questions, keys on their own lines) approves the keys it names; "yes", "go ahead" or "do both"
    approves the keys the Overseer proposed since the developer's previous message (its reply and its card); a card
    answer approves exactly the decisions answered New workspace. A key the developer didn't approve, or declined (Skip,

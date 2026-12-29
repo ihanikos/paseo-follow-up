@@ -26,7 +26,7 @@ export const linearIssueSchema = lazySchema(() => z.object({
   branchName: z.string().max(200).nullable(),
   /** Only a single-issue read asks for the description (a list doesn't: mcpproxy caps a reply near 20 k characters). */
   description: z.string().nullable(),
-  /** The Morning brief's sweep asks for these too (QUEUE_FIELDS); New's list doesn't. */
+  /** The Morning brief's sweep asks for these too (QUEUE_FIELDS, server/linear-issues.ts); New's list doesn't. */
   due: z.string().max(40).nullable().default(null),
   project: z.string().max(200).nullable().default(null),
   milestone: z.string().max(200).nullable().default(null),
@@ -34,24 +34,13 @@ export const linearIssueSchema = lazySchema(() => z.object({
   assignee: z.string().max(200).nullable().default(null),
   /** The assignee's Linear user id, when the read asked for it: compared with the viewer's to tell "still mine". */
   assigneeId: z.string().max(100).nullable().default(null),
-  /** When the issue was opened, and who opened it (display name, Linear user id): the sweep asks (QUEUE_FIELDS). */
+  /** When the issue was opened, and who opened it (display name, Linear user id): the sweep asks (QUEUE_FIELDS, server/linear-issues.ts). */
   createdAt: z.string().max(40).nullable().default(null),
   creator: z.string().max(200).nullable().default(null),
   creatorId: z.string().max(100).nullable().default(null),
 }));
 export type LinearIssue = z.infer<typeof linearIssueSchema>;
 
-/** Fields a list read asks for: small enough that a page of 25 stays under mcpproxy's reply cap. */
-export const LIST_FIELDS = ["id", "uuid", "title", "url", "gitBranchName", "status", "statusType", "team", "updatedAt", "priority"] as const;
-/** Fields a single-issue read asks for. */
-export const ISSUE_FIELDS = [...LIST_FIELDS, "description", "assignee"] as const;
-/** Fields the Morning brief's sweep asks for: New's, plus what the brief and the ranker show (due, project, milestone, who opened it and when). */
-export const QUEUE_FIELDS = ["id", "uuid", "title", "url", "status", "statusType", "team", "updatedAt", "priority", "dueDate", "project", "projectMilestone", "createdAt", "createdBy", "createdById"] as const;
-/**
- * Fields the sweep's lookup of an issue that left the queue asks for: enough to say why, and (the queue's fields plus
- * `assigneeId`) to put it back when it never left: still the developer's, in a queue state, missed by the walk.
- */
-export const LEFT_FIELDS = [...QUEUE_FIELDS, "assignee", "assigneeId"] as const;
 /** Issues per list_issues page (60 at once came back cut off; server/ranker.ts). Not a cap on how many are read. */
 /** One read of the developer's list: the issues, or why there are none ("missing": Linear isn't connected). */
 export type LinearList = { status: "ok"; issues: LinearIssue[]; at: number; more: boolean } | { status: "missing" | "error"; issues: []; at: number; error: string; more: false };

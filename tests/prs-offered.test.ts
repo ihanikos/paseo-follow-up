@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { pageOffered } from "../shared/pr-inbox";
 import { bundleStores, settle } from "./client-stores";
+import { until } from "./support/until";
 
 // A host with nothing the page lists (no GitHub sign-in; GitLab isn't listed yet) is never offered the page: no sidebar
 // row and no ⌘K item, and both wait for the worker's answer, so a GitLab-only host never sees an empty page offered.
@@ -20,7 +21,7 @@ test("the Pull requests page is offered only once the host is found to have some
   assert.equal(entry.prsEntryShown(true), false, "before the worker answers, nothing is offered");
   entry.publishDisplay({ sidebar_rows: "four" }); // the row of its own (one row, the default, makes it a button)
   const stop = entry.contributePrsRow(client as never, (() => undefined) as never);
-  await settle();
+  await until(async () => { await settle(); return entry.prsOffered() !== undefined; }, "the host's answer, after the first paint");
   assert.equal(entry.prsOffered(), false);
   assert.deepEqual(added, [], "no sidebar row on a host with nothing to list");
   assert.equal(entry.prsEntryShown(true), false, "no ⌘K item either");

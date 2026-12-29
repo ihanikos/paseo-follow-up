@@ -1,5 +1,6 @@
 // --only side-panel: moved from scripts/screenshots.mjs (one file per scene, AGENTS.md "Screenshots and the gallery").
 import { openHomeRow } from "../ui-home.mjs";
+import { chatComposer } from "../composer.mjs";
 
 /** The screenshot script's helpers and run state (scripts/screenshots.mjs `kit`), set before the scene runs. */
 let kit;
@@ -33,7 +34,7 @@ async function sidePanelShots({ shoot, call, seeded }) {
     return view;
   };
   // The chat is on screen: its first prompt, or (a chat already scrolled to its end) its composer.
-  const chatShown = page => page.getByText(spec.prompt).or(page.getByPlaceholder(/^Message the agent/)).filter({ visible: true });
+  const chatShown = page => page.getByText(spec.prompt).or(chatComposer(page)).filter({ visible: true });
   const chatWithSide = async (page, name) => {
     await chatShown(page).first().waitFor({ timeout: 60_000 });
     await shown(page, "panel").first().waitFor({ timeout: 60_000 });

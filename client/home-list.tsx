@@ -26,6 +26,7 @@ import { looksLikeMarkdown } from "../shared/markdown";
 import { Spinner } from "./motion";
 import { Button, focusRing, rowDomId, type Theme } from "./kit";
 import { useListKeys } from "./list-keys";
+import { NeedsRow } from "./needs-row";
 import { bindRowDoubleClick, useRowOpen } from "./row-open";
 import { ChipLine, heldKey, isHeld, useHeldChip, useHeldVersion, type ChipRow } from "./row-chips";
 import { keepInPlace } from "../shared/keep-in-place";
@@ -83,10 +84,12 @@ export type HomeListProps = {
   afterNeeds?: ReactNode;
   /** Decision Q8's raised Linear issues, drawn first in Needs you when `model.raised` counts any. */
   raised?: ReactNode;
-  /** `raised` holds a row even when the model counts none (a running archive review). */
+  /** `raised` holds a row even when the model counts none. */
   uncounted?: boolean;
   /** A suggestion row drawn last in Needs you, counted nowhere (the sources invite). */
   suggested?: ReactNode;
+  /** `suggested` holds the archive review, which every grouping draws, at its end. */
+  asksLast?: boolean;
   /** Phones: the action under the "Nothing followed yet" empty state. */
   emptyAction?: ReactNode;
   /** While searching: one flat ranked list instead of the groups. */
@@ -143,7 +146,7 @@ const noMenu: OpenRowMenu = () => undefined;
 /** Where a phone row's text starts: its 14 padding, the 18 glyph, the 10 gap. Older's explainer lines up with it. */
 export const TOUCH_ROW_TEXT = 14 + 18 + 10;
 
-export function HomeList({ model, theme, dense = false, touch, selectedKey, onSelect, renderExpanded, header, footer, endRoom = 8, top, afterNeeds, raised, uncounted, suggested, emptyAction, results, hits = null, activeResult = 0, onResult, filter = null, arranged = null, view = DEFAULT_HOME_VIEW, facts, overseer = null, stackOverseer = false, asking = false, menu, onSendNow, keys, selectedBg, overseerInResults = false, overseerActive = false, activeBg, onChip, onArchiveAll }: HomeListProps) {
+export function HomeList({ model, theme, dense = false, touch, selectedKey, onSelect, renderExpanded, header, footer, endRoom = 8, top, afterNeeds, raised, uncounted, suggested, asksLast, emptyAction, results, hits = null, activeResult = 0, onResult, filter = null, arranged = null, view = DEFAULT_HOME_VIEW, facts, overseer = null, stackOverseer = false, asking = false, menu, onSendNow, keys, selectedBg, overseerInResults = false, overseerActive = false, activeBg, onChip, onArchiveAll }: HomeListProps) {
   const tr = useText();
   const c = theme.colors;
   const onOpen = useRowOpen(keys?.onOpen);
@@ -165,9 +168,9 @@ export function HomeList({ model, theme, dense = false, touch, selectedKey, onSe
   const toggleProject = useCallback((p: string) => setOpenProjects(s => { const n = new Set(s); if (n.has(p)) n.delete(p); else n.add(p); return n; }), []);
 
   // the-current-row-is-always-drawn: folds, pages and Display's filters never hide the selected (open) row.
-  const entries = useMemo(() => listEntries({ model, closed, openProjects, pages, results, hits, filter, overseer: !!overseer, touch, afterNeeds: !!afterNeeds, suggested: !!suggested, uncounted, arranged, overseerInResults, current: selectedKey }),
+  const entries = useMemo(() => listEntries({ model, closed, openProjects, pages, results, hits, filter, overseer: !!overseer, touch, afterNeeds: !!afterNeeds, suggested: asksLast ? "asks" : !!suggested, uncounted, arranged, overseerInResults, current: selectedKey }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [model, closed, openProjects, pages, results, hits, filter, !!overseer, touch, !!afterNeeds, !!suggested, uncounted, arranged, overseerInResults, selectedKey]);
+    [model, closed, openProjects, pages, results, hits, filter, !!overseer, touch, !!afterNeeds, !!suggested, asksLast, uncounted, arranged, overseerInResults, selectedKey]);
   // a-clicked-row-holds-its-place (#397): a row whose chip just sent stays where it was, showing "Sent", until its
   // line clears, even when the send takes it out of Needs you; rows nobody touched come and go as usual.
   const heldV = useHeldVersion();
@@ -241,17 +244,7 @@ export function HomeList({ model, theme, dense = false, touch, selectedKey, onSe
           </Pressable></View>;
       }
       // invariant 249: a fresh install's backlog is one Needs-you line; it opens to the workspaces, each with its own Send.
-      case "backlog": return <Pressable testID="follow-up-backlog" accessibilityRole="button" aria-expanded={item.open} accessibilityState={{ expanded: item.open }}
-        accessibilityLabel={`${backlogTitle(item.repairs)}. ${backlogLine(item.workspaces)}. ${item.open ? tr("home.homeList.collapse") : tr("home.homeList.showThem")}`} onPress={() => toggleProject(BACKLOG_KEY)}
-        style={state => ({ flexDirection: "row", alignItems: "flex-start", gap: touch ? 10 : dense ? 8 : 10, minHeight: touch ? 56 : dense ? 36 : 38, paddingHorizontal: touch ? 14 : dense ? 8 : 16, paddingVertical: touch ? 12 : 6,
-          ...(touch ? { borderBottomWidth: 1, borderBottomColor: withAlpha(c.border, 0.6) } : {}), backgroundColor: (state as { hovered?: boolean }).hovered ? c.surface1 : "transparent" })}>
-        <View style={{ width: touch ? 18 : 16, alignItems: "center", paddingTop: touch ? 2 : 1 }}><Icon name="Send" size={touch ? 17 : 15} color={c.statusWarning} /></View>
-        <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-          <Text numberOfLines={touch ? 2 : 1} style={{ color: c.foreground, fontSize: touch ? 15 : 13, lineHeight: touch ? 20 : 18, fontWeight: "500" }}>{backlogTitle(item.repairs)}</Text>
-          <Text numberOfLines={2} style={{ color: c.foregroundMuted, fontSize: touch ? 13 : 12, lineHeight: touch ? 18 : 16 }}>{backlogLine(item.workspaces)}</Text>
-        </View>
-        <View style={{ paddingTop: touch ? 2 : 1 }}><Icon name={item.open ? "ChevronDown" : "ChevronRight"} size={14} color={c.foregroundMuted} /></View>
-      </Pressable>;
+      case "backlog": return <NeedsRow testID="follow-up-backlog" theme={theme} compact={touch} stacked={dense} icon="Send" color={c.statusWarning} title={backlogTitle(item.repairs)} line={backlogLine(item.workspaces)} lines={2} open={item.open} onPress={() => toggleProject(BACKLOG_KEY)} />;
       case "fold": return <Pressable accessibilityRole="button" aria-expanded={item.open} accessibilityState={{ expanded: item.open }} accessibilityLabel={`${item.project}, ${item.count}. ${item.open ? tr("home.homeList.collapse") : tr("home.homeList.expand")}`} onPress={() => toggleProject(item.project)}
         style={state => ({ flexDirection: "row", alignItems: "center", gap: 8, minHeight: touch ? 44 : dense ? 28 : 34, paddingHorizontal: dense ? 8 : 16, backgroundColor: (state as { hovered?: boolean }).hovered ? c.surface1 : "transparent" })}>
         <Icon name={item.open ? "ChevronDown" : "ChevronRight"} size={13} color={c.foregroundMuted} />
