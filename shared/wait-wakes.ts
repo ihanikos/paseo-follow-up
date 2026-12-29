@@ -2,7 +2,7 @@ import type { Obligation, Pr, Workspace } from "./model";
 import { communicationReady } from "./communication";
 import { deployState } from "./follow-up";
 import { finishedTask } from "./finished";
-import { refOf } from "./forge";
+import { fullRefOf, refOf } from "./forge";
 import { reachedDependency } from "./task-due";
 import { waitWakeLine } from "./agent-text.mjs";
 
@@ -35,7 +35,11 @@ export type WakeMode = "off" | "dry-run" | "live";
 export type WaitFact = { key: string; at: number; fact: string };
 
 const time = (iso: string | null | undefined): number | null => { const t = iso ? Date.parse(iso) : NaN; return Number.isFinite(t) ? t : null; };
-const refs = (prs: readonly Pr[]) => prs.map(p => refOf(p.repo, p.number)).join(", ");
+/** "#7", or "example/web#7" where the workspace has PRs in several repositories: there the number alone can be two PRs. */
+const refsIn = (w: Pick<Workspace, "prs">) => {
+  const ref = new Set(w.prs.map(p => p.repo.toLowerCase())).size > 1 ? fullRefOf : refOf;
+  return (prs: readonly Pr[]) => prs.map(p => ref(p.repo, p.number)).join(", ");
+};
 /** The stage a task's PRs have to reach: its trigger's, else the one it names. */
 const stageOf = (o: Pick<Obligation, "trigger" | "dependencyStage">) => o.trigger?.event === "merge" ? "merged" : o.trigger?.event === "deploy" ? "deployed" : o.dependencyStage ?? "deployed";
 /** A trigger that isn't a time and that Follow-up follows: the task was told to go then, whatever its agent knows. */
@@ -75,7 +79,7 @@ export function waitFact(o: Obligation, w: Pick<Workspace, "prs">, now: number):
   }
   const prs = o.afterPrs.map(k => w.prs.find(p => p.key === k));
   if (prs.some(p => !p?.snapshot?.complete)) return null;
-  const all = prs as Pr[], keys = o.afterPrs.join(",");
+  const all = prs as Pr[], keys = o.afterPrs.join(","), refs = refsIn(w);
   const closed = all.find(p => p.snapshot!.state === "CLOSED");
   if (closed) { const at = time(closed.snapshot!.closedAt); return at === null ? null : { key: `closed:${keys}`, at, fact: `${refs([closed])} closed unmerged` }; }
   if (all.some(p => p.snapshot!.state !== "MERGED")) return null;

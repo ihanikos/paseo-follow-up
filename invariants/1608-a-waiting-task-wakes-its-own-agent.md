@@ -4,7 +4,8 @@
    lead remembers. Only such a fact does it, never a quiet task, an idle agent or a date (invariant 1411). Once per task
    and fact, over restarts too; joined when several are true for one agent; only while Auto-send is on; never into a
    running turn; an agent that is archived or gone hands it to the main agent. What was true before the task was last
-   written, or before this was switched on, is never sent. A re-check date set before the fact doesn't hold it. A task's
+   written, or before this was switched on, is never sent. The message names the PR's repository too where the workspace
+   has PRs in several. A re-check date set before the fact doesn't hold it. A task's
    own agent may set what it waits for and its trigger, and now, merge and deploy triggers go to it. Ships as a dry run
    (`parked_wakes.dry_run`, on): every message goes to `wait-wakes.jsonl` instead. Switch: Say what will wake a waiting
    task (`enable_parked_wakes`). 2026-12-29: agents that waited for a merge or a release heard of it only when another

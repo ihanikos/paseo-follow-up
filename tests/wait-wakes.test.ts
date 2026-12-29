@@ -110,6 +110,22 @@ test("the task's own agent hears it once, minutes after the merge, also over a r
   assert.equal(s.delivered.length, 1, "once per task and fact");
 });
 
+test("the message names the repository where the workspace has PRs in several, and only there", async t => {
+  const web = (n: number, s: Snapshot, patch: Partial<Pr> = {}) => onPr(n, s, { key: `example/web#${n}`, repo: "example/web", ...patch });
+  const at = clock + MIN, out = { release: { state: "out" as const, version: "v2.1.0", at: iso(at) } };
+  const fact = (o: Partial<Obligation>, prs: Pr[]) => waitFact(task(o), kiln([], prs), at + MIN)?.fact;
+  // The same number in two repositories, one of them only there beside the task's own PR.
+  assert.equal(fact({ afterPrs: ["example/web#1"] }, [onPr(1, snapshot()), web(1, merged(at))]), "example/web#1 merged");
+  assert.equal(fact({ afterPrs: ["example/web#1"] }, [onPr(1, snapshot()), web(1, snapshot({ state: "CLOSED", closedAt: iso(at) }))]), "example/web#1 closed unmerged");
+  assert.equal(fact({ afterPrs: [K1, "example/web#1"], dependencyStage: "released" }, [onPr(1, merged(at), out), web(1, merged(at), out)]), "example/app#1, example/web#1 are out in v2.1.0");
+  assert.equal(fact({}, [onPr(1, merged(at)), onPr(2, snapshot())]), "#1 merged", "one repository: the number says it");
+  assert.equal(fact({}, [onPr(1, merged(at)), onPr(2, snapshot(), { repo: "Example/App" })]), "#1 merged", "a name in another case is the same repository");
+  const s = await studio(t, kiln([task({ afterPrs: ["example/web#1"] })], [onPr(1, snapshot()), web(1, merged(at))]));
+  await s.run(HOUR);
+  assert.deepEqual(s.delivered.map(d => d.to), ["potter"]);
+  assert.match(s.delivered[0]!.text, /"Fire the second kiln": example\/web#1 merged\./);
+});
+
 test("never into a running turn, and not at all once the agent wrote the task itself", async t => {
   const s = await studio(t, kiln([task()], [onPr(1, merged(clock + MIN))]));
   s.agents.potter = { title: "Potter", busy: true, turn: true };
