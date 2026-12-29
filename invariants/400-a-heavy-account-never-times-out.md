@@ -17,5 +17,6 @@
    more remain, the threads not read are the last read's, the error line says so, and after a failed page the row counts as that read's
    (invariant 1533). After a failed page the PR's own page keeps the counts its row
    had and reads again a minute later at the earliest; at the limit it doesn't, nor does the list: such a PR is never read
-   more often than another.
+   more often than another. An answer to a change request that needs no thread (a push, a re-request) stays on the PR's own page
+   either way; "replied" stays only from the row before, for that same change request.
    Guarded by `tests/pr-search-split.test.ts` and `tests/pr-threads-whole.test.ts`.
