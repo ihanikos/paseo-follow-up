@@ -1,0 +1,1 @@
+- A comment on an image keeps all of your words in the PR pane, also when they start like Follow-up's own.

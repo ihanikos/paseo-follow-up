@@ -21,7 +21,7 @@ export async function turnOnTools(input: { provider: string; turn_on: TurnOnTarg
   const words = turnOnWords(input.turn_on, label, t);
   if (!d.patch) {
     const fix = toolsOffText({ reasons: input.turn_on, sure: true }, input.provider, label, t);
-    throw new Error(t("settings.toolPolicy.turnOn.unsupported", { fix }));
+    throw new Error(`This Paseo can't change its tool settings from a plugin. ${fix}`);
   }
   const config = await d.config();
   // Unread config: write what was asked (each patch is idempotent); read: only what is still off.

@@ -64,6 +64,12 @@ export function fitInto(natural: { width: number; height: number }, box: { width
   return { width: Math.max(1, Math.round(natural.width * k)), height: Math.max(1, Math.round(natural.height * k)) };
 }
 
+/**
+ * The width a picture is read at for a box this wide on a screen this sharp: the smallest small version that still fills
+ * it, or none (the full picture), so nothing is drawn softer than the screen shows.
+ */
+export const smallWidth = (box: number, sharpness: number): 480 | 960 | undefined => { const w = box * sharpness; return w <= 480 ? 480 : w <= 960 ? 960 : undefined; };
+
 /** A thumbnail box for a cell width. */
 export const thumbBox = (width: number) => ({ width, height: Math.round(width / CARD_VIEW.thumbAspect) });
 

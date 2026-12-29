@@ -4,7 +4,7 @@ import test, { type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { act as drawn, create, createElement, theme, type Rendered, type TestNode } from "./support/render";
 import { testQueryClient } from "./support/query-client";
-import { QueryClientProvider } from "@tanstack/react-query";
+import { notifyManager, QueryClientProvider } from "@tanstack/react-query";
 import { A, holds, host, openReal } from "./support/session-screen";
 import { until as waitFor } from "./support/until";
 import { tempDir, trackPersistence } from "./support/store-temp-dir";
@@ -90,6 +90,18 @@ test("on the PR's own page a Summary that was too long to save is made shorter: 
   forgetKept(); const w = await worker(t), sent = (a: ReviewAct) => w.r.act(reviewActSchema.parse(a) as ReviewAct, DEVELOPER); let p = await prPage(t, w, sent); const n = toastsNow().length;
   await p.type("x".repeat(SUMMARY_MAX + 1)); await p.blur(); await p.until("said", () => toastsNow().length > n); await p.close(); assert.equal(await w.words(), "");
   p = await prPage(t, w, sent); await p.type(MINE); await p.blur(); await p.until("saved", async () => await w.words() === MINE); await p.press(); await p.until("sent", () => w.g.sent.length); assert.equal(w.g.sent[0]!.body, MINE);
+});
+test("on the PR's own page Submit is pressed while a save is on its way, or right after its answer: the box is never empty in between, and the words go", async t => {
+  // The page hears of what the worker answered a moment later than the box: held back here, so it doesn't depend on which comes first.
+  const later: (() => void)[] = []; t.after(() => notifyManager.setScheduler(f => setTimeout(f, 0)));
+  for (const when of ["on its way", "answered"]) {
+    forgetKept(); const w = await worker(t); let answer!: () => void; const slow = new Promise<void>(done => { answer = done; }), n = toastsNow().length;
+    const p = await prPage(t, w, async a => { const out = await w.r.act(a, DEVELOPER); if (a.op === "summary") await slow; return out; });
+    await p.type(MINE); await p.blur(); await p.until("saved", async () => await w.words() === MINE);
+    if (when === "answered") { notifyManager.setScheduler(f => { later.push(f); }); answer(); await p.until("the answer", () => later.length); for (let i = 0; i < 20; i++) { await drawn(async () => { await new Promise(done => setImmediate(done)); }); assert.equal(p.words(), MINE); } }
+    await p.press(); notifyManager.setScheduler(f => setTimeout(f, 0)); for (const f of later.splice(0)) f();
+    await p.until("sent, or why not", () => w.g.sent.length || toastsNow().length > n); assert.deepEqual(w.g.sent.map(x => x.body), [MINE], toastsNow().at(-1)?.message); answer(); await p.close();
+  }
 });
 test("on the PR's own page more is typed while Discard review is on its way: only what was there is cleared", async t => {
   for (const more of [true, false]) {

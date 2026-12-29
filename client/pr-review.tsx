@@ -7,11 +7,10 @@ import { Icon, Modal } from "@getpaseo/plugin/client/ui";
 import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { Pressable, Text } from "./text";
 import { Button, errorText, IconButton, SubmitScope, text, focusRing, type Theme, hovered, focused } from "./kit";
-import { inkOn, withAlpha, type Colors } from "./theme";
+import { withAlpha, type Colors } from "./theme";
 import { HEADING_AIR, READING_GAP, RichText } from "./rich-text";
 import { isHeading } from "../shared/markdown";
 import { TextRole } from "./type-scale";
-import { Field } from "./field";
 import { FloatingSurface } from "./floating-surface";
 import { DialogFrame } from "./dialog-frame";
 import { forgetKept, readKept, useKept, writeKept } from "./kept";
@@ -27,11 +26,13 @@ import { bodyMarkdown } from "../shared/pr-inbox";
 import { commentKey } from "../shared/prs-keys";
 import type { ListKeyEvent } from "../shared/list-keys";
 import {
-  ALREADY, EVENT_LABEL, QUOTE_MAX, composeKey, going, restoreAct, REVIEW_EVENTS, blockOfImage, blockOfThread, descriptionThread, startedOn, blockOfQuote, boxWhere, commentWhere, descriptionBlocks, descriptionImages, descriptionText, drawnWords, fold, locateQuote, reviewSections, quoteOf, reviewRefusal, sentWords, startEvent, submitLabel, submitShort,
+  ALREADY, EVENT_LABEL, QUOTE_MAX, composeKey, going, restoreAct, REVIEW_EVENTS, blockOfImage, blockOfThread, descriptionThread, startedOn, blockOfQuote, boxWhere, commentWhere, descriptionBlocks, descriptionImages, descriptionText, fold, locateQuote, reviewSections, quoteOf, reviewRefusal, sentWords, startEvent, submitLabel, submitShort,
   type ImageRef, type Quote, type ReviewAct, type ReviewEvent, type ReviewView,
 } from "../shared/pr-review";
 import type { PrSubject } from "../shared/pr-subject";
 import { DictatedField } from "./dictation";
+import { useGrowHeight } from "./grow";
+import { MONO } from "./pr-code";
 import { useText } from "./i18n";
 import { newId, unadded, type ReplyDraft } from "./open-words";
 import { askLine } from "./thread-keys";
@@ -331,7 +332,7 @@ function ImageComposer({ ctx, keep, index, alt, target, docked, comment, act, on
       <Icon name="Image" size={14} color={c.foregroundMuted} />
       <Text numberOfLines={1} style={{ flex: 1, color: c.foregroundMuted, fontSize: docked ? 14 : 13 }}>{`${name} · ${where}`}</Text>
     </View>
-    <Words theme={theme} compact={docked} value={words} onChange={type} ask={comment ? undefined : "Comment on this…"} busy={busy} onEscape={cancel} />
+    <Words theme={theme} compact={docked} value={words} onChange={type} ask={comment ? undefined : "Comment on this…"} label="Your comment" busy={busy} onEscape={cancel} />
     <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
       {comment ? <Button theme={theme} compact={docked} kind="ghost" icon="Trash2" title="Delete" disabled={busy} onPress={() => void run({ op: "remove", id: comment.id }, "Not deleted")} /> : null}
       <View style={{ flex: 1 }} />
@@ -359,11 +360,11 @@ export function QuoteLink({ c, k, id, quote, image, muted }: { c: Colors; k: str
   </Pressable>;
 }
 
-const FIELD = (c: Colors, compact: boolean) => ({ minHeight: compact ? 88 : 72, borderWidth: 1, borderColor: c.border, borderRadius: 6, paddingHorizontal: 10, paddingVertical: 8, color: c.foreground, backgroundColor: c.surface0, fontSize: compact ? 15 : 13, lineHeight: compact ? 20 : 18, textAlignVertical: "top" as const });
-
-/** The field a comment on the description is written in. */
-function Words({ theme, compact, value, onChange, ask = "Your comment", label = "Your comment", busy = false, onEscape }: { theme: Theme; compact: boolean; value: string; onChange: (v: string) => void; ask?: string | undefined; label?: string; /** What is typed now would go away with what is being kept. */ busy?: boolean; onEscape: () => void }) {
-  return <DictatedField theme={theme} compact={compact} multiline autoFocus value={value} onChangeText={onChange} placeholder={[ask]} accessibilityLabel={label} editable={!busy} onKeyPress={e => { if (e.nativeEvent.key === "Escape") onEscape(); }} style={FIELD(theme.colors, compact)} />;
+/** The field a comment, an answer or a review's words are written in: `least` high, and as tall as its words. `bare`: the box around it is its border. */
+export function Words({ theme, compact, value, onChange, ask = "Your comment", label = ask, busy = false, onEscape, onBlur, code, bare, least = 0, autoFocus = true, dictate = true }: { theme: Theme; compact: boolean; value: string; onChange: (v: string) => void; ask?: string | undefined; label?: string; /** What is typed now would go away with what is being kept. */ busy?: boolean; onEscape?: () => void; onBlur?: () => void; code?: boolean; bare?: boolean; least?: number; autoFocus?: boolean; dictate?: boolean }) {
+  const c = theme.colors, pad = compact ? 14 : 10, grow = useGrowHeight(value, { min: Math.max(least, 20 + 2 * pad), max: 340, pad: 2 * pad });
+  return <DictatedField ref={grow.ref as never} onContentSizeChange={grow.onContentSizeChange} theme={theme} compact={compact} dictate={dictate} multiline editable={!busy} autoFocus={autoFocus} nativeID={code ? "follow-up-line-code" : undefined} spellCheck={!code} value={value} onChangeText={onChange} onBlur={onBlur} placeholder={[ask]} accessibilityLabel={label} onKeyPress={e => { if (e.nativeEvent.key === "Escape") onEscape?.(); }}
+    style={{ height: grow.height + 2, borderWidth: bare ? 0 : 1, borderColor: c.border, borderRadius: 6, paddingHorizontal: bare ? 0 : 10, paddingVertical: pad, color: c.foreground, backgroundColor: c.surface0, fontSize: compact ? 16 : code ? 12.5 : 14, lineHeight: 20, textAlignVertical: "top", ...(code ? { fontFamily: MONO } : {}), ...(bare && Platform.OS === "web" ? { outlineStyle: "none" } as object : {}) }} />;
 }
 
 /** The composer: the quote in a ruled block, the words, Add to review (⌘↵) and Cancel (Esc). */
@@ -380,10 +381,10 @@ function Composer({ ctx, keep, quote, files, onAdd, onCancel, trimmable = false 
   </View>;
   const body = <>
     {trimming
-      ? <Field multiline value={exact} onChangeText={setExact} accessibilityLabel="The quoted text" placeholder={["The quoted text"]} style={FIELD(c, compact)} />
+      ? <Words theme={theme} compact={compact} value={exact} onChange={setExact} ask="The quoted text" dictate={false} />
       : trimmable ? <Pressable accessibilityRole="button" accessibilityLabel="Trim the quote" onPress={() => setTrimming(true)}><QuoteBlock c={c}>{exact}</QuoteBlock></Pressable>
       : <QuoteBlock c={c}>{exact}</QuoteBlock>}
-    <Words theme={theme} compact={compact} value={words} onChange={setWords} ask="Comment on this…" busy={busy} onEscape={onCancel} />
+    <Words theme={theme} compact={compact} value={words} onChange={setWords} ask="Comment on this…" label="Your comment" busy={busy} onEscape={onCancel} />
     {files === 0 && <Text style={text(c, compact).meta}>{tr("prs.review.noFiles")}</Text>}
   </>;
   const scope = (inner: ReactNode) => <SubmitScope enabled={!!words.trim() && !busy} onSubmit={() => void go()} compact={compact} style={{ gap: 8 }}>{inner}</SubmitScope>;
@@ -472,13 +473,16 @@ export function ReviewButton({ ctx, pr, approve, dock = false, open, setOpen, bu
   </View>;
 }
 
+/** Words of a review's box the worker doesn't have yet, and those they were typed over: kept until they are saved, also when nobody answers or the app closes. A review session shows them and takes them along. */
+export type KeptSummary = { words: string; seen: string[] };
+export const summaryKey = (k: string) => `pr-review:${k}:summary`;
 /** The review box: each pending comment (a click goes to it), the Summary, the three verdicts, Submit, Discard review. */
 export function ReviewBox({ ctx, pr, review, act, start, onClose }: { ctx: Ctx; pr: ReviewTarget; review: ReviewView | undefined; act: ReturnType<typeof useReview>["act"]; start: ReviewEvent; onClose: () => void }) {
   const { theme, compact } = ctx; const c = theme.colors; const tr = useText(); const t = text(c, compact);
   const [event, setEvent] = useState<ReviewEvent>(start);
-  const there = review?.summary ?? "", at = `pr-review:${pr.key}:summary`;
-  /** Words the worker doesn't have yet, and those they were typed over: kept until they are saved, also when nobody answers or the app closes. */
-  const [mine, setMine] = useKept<{ words: string; seen: string[] } | null>(at, null), summary = mine?.words ?? there, setSummary = (words: string) => setMine({ words, seen: mine?.seen ?? [there] });
+  // The newest there is: `review` hears of a save's answer a moment later, and in between the box would be empty.
+  const there = (useQueryClient().getQueryData<ReviewView>(reviewKey(pr.key)) ?? review)?.summary ?? "", at = summaryKey(pr.key);
+  const [mine, setMine] = useKept<KeptSummary | null>(at, null), summary = mine?.words ?? there, setSummary = (words: string) => setMine({ words, seen: mine?.seen ?? [there] });
   // Written elsewhere since: both are kept, one under the other.
   useEffect(() => {
     if (!mine || !there) return;
@@ -520,7 +524,7 @@ export function ReviewBox({ ctx, pr, review, act, start, onClose }: { ctx: Ctx; 
       </Pressable>)}
     </View>}
     {onGithub > 0 && <Text style={t.meta}>{startedOn(pr.repo, onGithub)}</Text>}
-    <DictatedField theme={theme} compact={compact} multiline value={summary} onChangeText={setSummary} onBlur={saveSummary} placeholder={["Summary (optional)"]} accessibilityLabel="Summary" style={FIELD(c, compact)} />
+    <Words theme={theme} compact={compact} value={summary} onChange={setSummary} onBlur={saveSummary} ask="Summary (optional)" least={72} autoFocus={false} />
     <View accessibilityRole="radiogroup" style={{ gap: 4 }}>
       {REVIEW_EVENTS.map(e => { const no = e === "comment" ? null : why(e); const on = event === e;
         return <Pressable key={e} accessibilityRole="radio" aria-checked={on} disabled={!!no} onPress={() => setEvent(e)}
@@ -550,7 +554,7 @@ export function ReviewBox({ ctx, pr, review, act, start, onClose }: { ctx: Ctx; 
  * One image section of a sent review: the image as the description loaded it, with Follow-up's box drawn where its
  * marker says, then the words. An image that didn't load is its name.
  */
-export function BoxedImage({ c, src, alt, box, n }: { c: Colors; src: string | null; alt: string; box?: { x: number; y: number; w: number; h: number }; n?: number }) {
+export function BoxedImage({ c, src, alt, box }: { c: Colors; src: string | null; alt: string; box?: { x: number; y: number; w: number; h: number } }) {
   const [aspect, setAspect] = useState(16 / 9);
   const [w, setW] = useState(0);
   const width = Math.min(360, w || 360); const height = width / aspect;
@@ -559,11 +563,7 @@ export function BoxedImage({ c, src, alt, box, n }: { c: Colors; src: string | n
     <View accessibilityLabel={box ? `${alt || "Image"}, a box at ${boxWhere(box)}` : alt || "Image"} style={{ width, height, borderRadius: 6, overflow: "hidden", borderWidth: 1, borderColor: c.border }}>
       <Image source={{ uri: src }} accessibilityIgnoresInvertColors resizeMode="contain" style={{ width: "100%", height: "100%" }}
         onLoad={e => { const s = (e?.nativeEvent as { source?: { width?: number; height?: number } } | undefined)?.source; if (s?.width && s?.height) setAspect(s.width / s.height); }} />
-      {box && <View pointerEvents="none" style={{ position: "absolute", left: box.x * width, top: box.y * height, width: box.w * width, height: box.h * height, borderWidth: 2, borderColor: c.statusWarning, borderRadius: 2 }}>
-        {n !== undefined && <View style={{ position: "absolute", left: 1, top: 1, minWidth: 16, height: 16, borderRadius: 8, paddingHorizontal: 3, backgroundColor: c.statusWarning, alignItems: "center", justifyContent: "center" }}>
-          <Text style={{ color: inkOn(c.statusWarning), fontSize: 10, fontWeight: "700" }}>{String(n)}</Text>
-        </View>}
-      </View>}
+      {box && <View pointerEvents="none" style={{ position: "absolute", left: box.x * width, top: box.y * height, width: box.w * width, height: box.h * height, borderWidth: 2, borderColor: c.statusWarning, borderRadius: 2 }} />}
     </View>
   </View>;
 }
@@ -578,8 +578,8 @@ export function ReviewBodyView({ c, style, body, description, shown, k }: { c: C
   return <View style={{ gap: READING_GAP }}>
     {sections.map((sec, i) => {
       if (sec.kind === "box") return <View key={i} style={{ gap: 6 }}>
-        <BoxedImage c={c} src={shown[sec.src] ?? null} alt={sec.alt} box={sec.box} />
-        <RichText reading={c} style={style}>{drawnWords(sec.words)}</RichText>
+        <BoxedImage c={c} src={shown[sec.src] ?? shown[sec.at] ?? null} alt={sec.alt} box={shown[sec.src] ? sec.box : undefined} />
+        <RichText reading={c} style={style}>{sec.words}</RichText>
       </View>;
       if (sec.kind === "quote") {
         const there = locateQuote(text, { exact: sec.quote }) >= 0;

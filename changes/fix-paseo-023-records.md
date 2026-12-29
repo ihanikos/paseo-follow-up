@@ -1,0 +1,1 @@
+- Works with Paseo 0.23: agent summaries, link titles, the archive review and recovery no longer depend on files that Paseo moved, and notices from the Assistant's cards sit above the message box again.

@@ -20,12 +20,20 @@ import { fileURLToPath } from "node:url";
  * bundled twice (a second React), one extra would be imported from a host that never supplies it. Mirrors Paseo's
  * `compileTarget` in packages/server/src/server/plugins/compiler.ts (dist: compiler-build.js), whose client list is
  * `PLUGIN_SDK_SPECIFIERS` (plugin-sdk-specifiers.ts) plus five names. tests/hermes-sees-what-v8-sees.test.ts reads that
- * list from the installed Paseo and fails when the two differ.
+ * list from the installed Paseo and fails when the two differ in more than NEWER_PASEO_EXTERNALS.
  */
 export const CLIENT_EXTERNALS = [
   "@getpaseo/plugin", "@getpaseo/plugin/server", "@getpaseo/plugin/server/provider", "@getpaseo/plugin/server/usage",
   "@getpaseo/plugin/server/acp", "@getpaseo/plugin/client", "@getpaseo/plugin/client/ui", "@getpaseo/plugin/client/react-native",
   "@tanstack/react-query", "react", "react/jsx-runtime", "react-native", "zod",
+];
+/**
+ * Names only a newer Paseo's client list has (since the version named), so an older supported one can't supply them.
+ * Our client may not import them: such an import stays in the built entry (esbuild keeps all of @getpaseo/plugin out), and
+ * tests/hermes-sees-what-v8-sees.test.ts fails on it. Once every supported Paseo has a name, it moves to CLIENT_EXTERNALS.
+ */
+export const NEWER_PASEO_EXTERNALS = [
+  "@getpaseo/plugin/server/authentication", // 0.23.0
 ];
 export const SHIPPED_ENTRY = "index.client.ts";
 const root = fileURLToPath(new URL("..", import.meta.url));

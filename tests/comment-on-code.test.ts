@@ -312,6 +312,14 @@ test("while a Submit waits for GitHub: the plain read answers at once, an add is
   const id = await s.id("One."), sent = s.submit(); await until(() => asked > 0, "GitHub being asked"); let said = false; const became = s.w.r.ask(KEY, { id, body: "One." }).then(v => { said = true; return v; });
   assert.equal((await s.w.r.ask(KEY)).comments.length, 1); assert.match(await s.no({ op: "add", reply: "PRRT_kw1", body: "Two." }), /already on its way/); assert.equal(said, false); go(); assert.equal(await sent, "ok"); assert.equal((await became).became, "same");
 });
+test("a-kept-summary-opens-its-box: asked by the commit it went on, the worker says a review with these words went, after a restart too, never of other words or another commit", async t => {
+  const s = await start(t), asks = async (body: string, id = HEAD) => (await s.w.r.ask(KEY, { id, body })).became;
+  assert.equal(await asks("Looks right."), undefined, "never sent");
+  await s.act({ op: "submit", head: HEAD, event: "comment", summary: "Looks right." });
+  for (const when of ["at once", "after a restart"]) {
+    assert.deepEqual([await asks("Looks right."), await asks("Looks right to me."), await asks("Looks right.", NEXT)], ["same", "other", undefined], when); await s.w.again();
+  }
+});
 // SEEDS=250 FROM=0 for more of them.
 test("random orders of writing, changing, deleting, a push, a restart and lost or failed answers: each goes once, with its newest words, on its own code or in its own thread, and nothing deleted goes", async t => {
   const from = Number(process.env.FROM ?? 0), heads = [HEAD, NEXT, "c0ffee3", "c0ffee4"], shift = [0, 1, 0, 2];

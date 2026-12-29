@@ -23,8 +23,14 @@ function liveStore(rows: ReturnType<typeof workspace>[]) {
   };
 }
 
+/** The inbox the badges read; `push` is the worker's feed. */
+function inboxStore() {
+  let rows: unknown[] = []; const listeners = new Set<() => void>();
+  return { rows: () => rows as never, subscribe: (l: () => void) => { listeners.add(l); return () => { listeners.delete(l); }; }, push(next: unknown[]) { rows = next; for (const l of listeners) l(); }, listening: () => listeners.size };
+}
+
 test("an older Paseo gets no row badge item", () => {
-  const remove = contributeRowBadges({} as never, liveStore([]) as never);
+  const remove = contributeRowBadges({} as never, liveStore([]) as never, inboxStore());
   assert.equal(typeof remove, "function");
   remove();
 });
@@ -32,8 +38,8 @@ test("an older Paseo gets no row badge item", () => {
 test("a Paseo with row badges gets a Done item that shows only on Done rows, and the Waiting item (463)", async t => {
   const items: { id: string; title: string; icon: string; Component: (p: { workspaceId: string }) => unknown }[] = [];
   let removed = 0;
-  const store = liveStore([done, open]);
-  const remove = contributeRowBadges({ addWorkspaceRowBadgeItem: (c: never) => { items.push(c); return () => { removed++; }; } } as never, store as never);
+  const store = liveStore([done, open]), inbox = inboxStore();
+  const remove = contributeRowBadges({ addWorkspaceRowBadgeItem: (c: never) => { items.push(c); return () => { removed++; }; } } as never, store as never, inbox);
   assert.deepEqual(items.map(({ id, title, icon }) => ({ id, title, icon })), [{ id: "done", title: "Follow-up: Finished", icon: "CircleCheck" }, { id: "waiting", title: "Follow-up: Waiting", icon: "Clock" }]);
   const Done = items[0].Component as never;
   const badges = (r: ReturnType<typeof create>) => r.root.findAll(n => typeof n.type === "string" && n.props.testID === "row-badge").map(n => n.props.accessibilityLabel);
@@ -43,6 +49,12 @@ test("a Paseo with row badges gets a Done item that shows only on Done rows, and
   assert.deepEqual(badges(a), ["Follow-up: Finished"]);
   assert.deepEqual(badges(b), []);
   assert.deepEqual(badges(c), []);
+  // An agent's open ask takes the badge off its workspace the moment the inbox hears of it; the answer brings it back.
+  const askedAt = new Date().toISOString();
+  await act(() => { inbox.push([{ agentId: "a", workspaceId: "w-done", workspaceTitle: "Signup form", status: "idle", snooze: null, brief: null, needs: { since: askedAt, reasons: [{ reason: "permission", at: askedAt, detail: "Run it?", dedupeKey: "p" }] } }]); });
+  assert.deepEqual(badges(a), []);
+  await act(() => { inbox.push([]); });
+  assert.deepEqual(badges(a), ["Follow-up: Finished"]);
   // The store's next push (the worker's feed) moves the badge with no read of its own.
   await act(() => { store.set([{ ...done, completion: null }, { ...open, prs: done.prs, completion: done.completion }]); });
   assert.deepEqual(badges(a), []);

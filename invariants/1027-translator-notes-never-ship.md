@@ -5,6 +5,6 @@
    strings fails the build rather than ship its note. Nothing in the client reads `textNotes()`. 2026-12-17: the
    compiled client carried all 1,303 notes, ~150 KB raw and ~28 KB gzip of its 2.46 MB. Guarded by
    `tests/client-bundle-size.test.ts` (no note in the compiled client, every English string still in it, stripped
-   tables keep their English, a leaf not written in place as two plain strings fails); `CLIENT_BUDGET` stays where it was, since the per-PR delta
+   tables keep their English, a leaf not written in place as two plain strings fails); the client's budget stays where it was, since the per-PR delta
    check judges each PR's growth. The worker's bundle still holds the notes: Paseo compiles `index.server.ts` from
    source, so no Follow-up build step runs there.

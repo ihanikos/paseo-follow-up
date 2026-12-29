@@ -3,9 +3,9 @@
 // phone actually evaluates: the shipped entry compiled the way Paseo compiles a plugin's client (compiler-build.js:
 // a cjs bundle, then a whitespace and syntax minify with identifiers kept).
 //
-// A PR is judged on its own growth against its base, built on the same runner, and its merged tree against main's cap;
-// main's cap is also judged on a push and at publish (scripts/client-size.mjs, invariant 1031,
-// `a-pr-pays-only-for-its-own-bytes`).
+// A PR is judged on its own growth against its base, built on the same runner. The whole client answers to one budget per
+// release (scripts/client-budget.json), on a merge train, on a push and at publish (scripts/client-size.mjs, the rule
+// `a-pr-pays-only-for-its-own-bytes` in invariant 1031).
 import test from "node:test";
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
@@ -14,48 +14,19 @@ import { join } from "node:path";
 import { build } from "esbuild";
 // @ts-expect-error: a plain .mjs build script, no types
 import { buildClientEntry, CLIENT_EXTERNALS, keepShortNames, stripTranslatorNotes, textKeyIds, shortenTextKeys } from "../scripts/build-client.mjs";
-import { paseoCompile, sizeOf, growthBase, baseSizeAt, assertNotMissingGenerated, addedReasons, judgeClientSize, parseReason, parseCap, capAt, trainMembers, trainGrowth, trainAllowed, judgeMaybeTrain, GROWTH_ALLOWANCE, CAP_HEADROOM } from "../scripts/client-size.mjs";
+import { paseoCompile, sizeOf, growthBase, baseSizeAt, assertNotMissingGenerated, addedReasons, judgeClientSize, parseReason, parseCap, capAt, trainMembers, trainGrowth, trainAllowed, judgeMaybeTrain, judgePlannedTrain, GROWTH_ALLOWANCE, CAP_FILE } from "../scripts/client-size.mjs";
 import * as babel from "@babel/core";
 import { english, englishText, flatKeys, textNotes } from "../shared/i18n";
 import { readFileSync, readdirSync } from "node:fs";
 import { tempDir } from "./support/store-temp-dir";
 
-/**
- * Main's cap on the compiled client, raw and gzip bytes: judged on a push to main or release/**, at publish, before
- * release-fu.sh tags, and on a PR's merged tree (a PR also answers for its growth, GROWTH_ALLOWANCE). When main reaches it, one PR raises it to main +
- * CAP_HEADROOM with the reason in its PR. History: 2026-12-16 2,276,214 / 700,141 (unminified 3,071,864 / 789,374).
- * 2026-12-17 (PR #900) raised for the lite list form, +8,651 / +2,894. 2026-12-18 (PR #1031) main 2,464,690 / 751,211,
- * set to main + CAP_HEADROOM. 2026-12-18 (translator notes stripped, PR #1027): measured there 2,461,256 / 750,132 before
- * and 2,309,677 / 721,605 after (-151,579 / -28,527); main after it 2,313,005 / 722,658. 2026-12-19: main d83a6e60 (after issue triage and other 12-18 merges) 2,378,427 /
- * 743,068, set to main + CAP_HEADROOM. 2026-12-21: main cae4b6d5 (after train w5: Telegram images and others) 2,390,226 /
- * 752,933, set to main + CAP_HEADROOM (PR #1113, the Slack section). 2026-12-23: main e4d0de18 (2.11.0-beta.1) 2,482,365 /
- * 783,140, set to main + CAP_HEADROOM. 2026-12-24: main 8bfdef42a (after 2.11.0-beta.2) 2,504,633 / 791,353, set to main + CAP_HEADROOM;
- * the same day main 89eb6be4 (after 2.11.0-beta.3) 2,519,937 / 796,155, set to main + CAP_HEADROOM;
- * later that day main be1bcb7f (after 2.11.0-beta.5) 2,557,453 / 807,260, set to main + CAP_HEADROOM. 2026-12-27: main
- * after train/2.12-b3c (4dc75e20) 2,559,314 / 817,538; gzip set to main + CAP_HEADROOM, raw left as it was; the same
- * day, for the review session (invariant 1465), landing in one train with it: main 3481bc34 with fix/pr-title-links and
- * feat/review-session 2,610,614 / 834,898, gzip set to 20,000 over 819,548 (main when the session was agreed), raw to that sum + 16,384;
- * 2026-12-28, for commenting on a line of code (invariant 1465.6), landing in one train with it: main cfa703ec with the threads on
- * their lines, their keys, the writing, words kept on disk (2,576 gzip, estimated at 1,000) and a tidying (-267) 2,671,956 / 858,281,
- * gzip set to 858,500, raw by the same factor; the same day, only for what the review of that train found (words typed while a save
- * runs, comments on deleted lines when the pull request's base changes) 2,673,113 / 858,687, gzip set to 858,800, raw by the same factor;
- * the same day, for a review session's stack line and stacks that stay in one place (#1514), on top of its author pictures (#1512) 2,673,698 / 858,929,
- * gzip set to 859,000; and for commenting on code selected with the mouse (#1513, 699 gzip, its button shared with the description's), all three
- * 2,675,367 / 859,628, gzip set to 859,700; and with a verdict that says why it is off, in its place (fix/session-says-why, 537 gzip), all four
- * 2,676,381 / 860,163, gzip set to 860,200; and with the icons that open a pull request's own page (#1515, 499 gzip), all five
- * 2,677,287 / 860,658, gzip set to 860,700; and with who approved a pull request while a review session is open (132 gzip), all six
- * 2,677,814 / 860,790, on main with the whole train 860,801, gzip set to 861,300 with room for the next one; and with comments as resolved
- * of all, a session list as wide as it is dragged and a short Close (470 gzip), all seven 2,679,209 / 861,271;
- * and only for words of a review that were lost, doubled or written over another window's (#1509, `words-nobody-saw-stay`, invariant 1465.3),
- * all eight 2,680,757 / 862,263, gzip set to 862,300, raw by the same factor.
- */
-export const CLIENT_BUDGET = { raw: 2_698_200, gzip: 862_300 };
-
 const root = fileURLToPath(new URL("..", import.meta.url));
 const shipped: string = await buildClientEntry();
+/** The release's budget, raw and gzip bytes. Its number is the captain's, changed in a merge train alone. */
+const BUDGET = parseCap(readFileSync(join(root, CAP_FILE), "utf8"))!;
 
 // A merge train over the allowance builds each member alone on its base (about 8 s each), hence the longer timeout.
-test("the compiled client fits its budget: a PR its own growth and main's cap, main its cap", { timeout: 1_200_000 }, async () => {
+test("the compiled client fits its budget: a PR its own growth, a merge train and main the release's", { timeout: 1_200_000 }, async () => {
   const head = sizeOf(await paseoCompile(shipped, root, CLIENT_EXTERNALS));
   const found = growthBase({ root });
   if (found?.error) assert.fail(`client size: ${found.error}`);
@@ -63,23 +34,22 @@ test("the compiled client fits its budget: a PR its own growth and main's cap, m
   const base = at?.size ?? null;
   const reasons = base ? addedReasons(root, found!.base!) : [];
   // Over the allowance as one sum: a merge train from this repo's train/ branch is judged per member (2026-12-21).
-  const verdict = await judgeMaybeTrain({ root, found, head, base, baseBroken: at?.broken ?? null, cap: CLIENT_BUDGET, baseCap: base ? capAt(root, found!.base!) : null, reasons });
+  const verdict = await judgeMaybeTrain({ root, found, head, base, baseBroken: at?.broken ?? null, cap: BUDGET, baseCap: base ? capAt(root, found!.base!) : null, reasons });
   const note = verdict.note;
-  console.log([found ? `Base: ${found.from}, ${found.base}.` : "No base (not a PR): main's cap.", ...note, ...verdict.lines].join("\n"));
+  console.log([found ? `Base: ${found.from}, ${found.base}.` : "No base (not a PR): the release's budget.", ...note, ...verdict.lines].join("\n"));
   assert.ok(verdict.ok, [...note, ...verdict.lines].join("\n"));
 });
 
-test("two PRs that each fit their own growth and main's cap pass in either order", () => {
-  // Invented sizes: main at 1,000,000 / 300,000, its cap main + CAP_HEADROOM; each PR adds 3,000 / 1,000, inside the
-  // allowance. Each is judged against its own base on the merge ref, so the order they merge in never matters.
+test("two PRs that each fit their own growth pass in either order, and main answers to the release's budget", () => {
+  // Invented sizes; each PR adds 3,000 / 1,000, inside the allowance, and is judged against its own base on the merge ref.
   const main = { raw: 1_000_000, gzip: 300_000 }, grow = (s: typeof main) => ({ raw: s.raw + 3_000, gzip: s.gzip + 1_000 });
-  const cap = { raw: main.raw + CAP_HEADROOM.raw, gzip: main.gzip + CAP_HEADROOM.gzip };
-  const first = grow(main), second = grow(first);
+  const cap = { raw: 1_050_000, gzip: 320_000 }, first = grow(main), second = grow(first);
   assert.equal(judgeClientSize({ head: first, base: main, cap, baseCap: cap }).ok, true);
   assert.equal(judgeClientSize({ head: second, base: first, cap, baseCap: cap }).ok, true);
-  // ... and main's own run judges the same cap.
   assert.equal(judgeClientSize({ head: second, cap }).ok, true);
-  assert.match(judgeClientSize({ head: second, cap: main }).lines[0]!, /Raise CLIENT_BUDGET in one PR/);
+  const over = judgeClientSize({ head: second, cap: main });
+  assert.equal(over.ok, false);
+  assert.match(over.lines[0]!, /the captain raises scripts\/client-budget\.json in a merge train/);
 });
 
 test("growth past the allowance fails unless the PR adds its own reason file", () => {
@@ -96,21 +66,36 @@ test("growth past the allowance fails unless the PR adds its own reason file", (
   assert.equal(judgeClientSize({ head, base, cap, reasons: [{ name: "x.md", ...parseReason("x.md", "raw: 1") }] }).ok, false);
 });
 
-test("a PR whose merged tree is over main's cap fails, though its growth fits (2026-12-20)", () => {
-  // Invented sizes, the shape of wave 1's train: growth inside the allowance, main + the PR just past the gzip cap.
-  // Before: a PR saw the cap as a note, passed, and main went over it; the next publish failed and burned its tag.
+test("a PR inside its own growth passes when the whole client is over the budget: the train answers for that (2026-12-29)", () => {
+  // Invented sizes: growth inside the allowance, main + the PR past the gzip budget. Before, that failed every open PR
+  // once main stood at its limit, and each raised the shared number.
   const cap = { raw: 2_000_000, gzip: 600_000 };
   const base = { raw: 1_990_000, gzip: 599_500 }, head = { raw: 1_992_000, gzip: 600_400 };
   const v = judgeClientSize({ head, base, cap, baseCap: cap });
-  assert.equal(v.ok, false, "a merged tree over main's cap fails the PR");
-  assert.match(v.lines.join("\n"), /over main's cap \(2000000 \/ 600000\): over \(gzip\)/);
-  assert.match(v.lines.join("\n"), /Trim the change, or raise CLIENT_BUDGET .* in one PR to main \+ CAP_HEADROOM/);
-  // Main already over its cap: trimming alone can't pass, and the message says what can.
-  const late = judgeClientSize({ head: { raw: 1_990_100, gzip: 600_600 }, base: { raw: 1_990_000, gzip: 600_500 }, cap, baseCap: cap });
-  assert.equal(late.ok, false);
-  assert.match(late.lines.join("\n"), /Main itself .* is already over its cap, so trimming this PR alone won't pass: a PR that brings main back under it lands first, or one PR raises CLIENT_BUDGET/);
-  // Under the cap, growth alone decides, as before.
-  assert.equal(judgeClientSize({ head: { raw: 1_991_000, gzip: 599_900 }, base, cap, baseCap: cap }).ok, true);
+  assert.equal(v.ok, true, v.lines.join("\n"));
+  assert.match(v.lines.join("\n"), /Note, not a failure: with this PR the client is 1992000 raw \/ 600400 gzip/);
+  assert.equal(judgeClientSize({ head: { raw: 1_991_000, gzip: 599_900 }, base, cap, baseCap: cap }).lines.length, 1, "under the budget nothing is said");
+  // The same tree as a train (2026-12-20: one passed on growth alone and main went over): it fails, and says what to do.
+  const train = judgeClientSize({ head, base, cap, baseCap: cap, total: true });
+  assert.equal(train.ok, false); assert.equal(train.overGrowth, false);
+  assert.match(train.lines.join("\n"), /over \(gzip\)\. Leave a member out, or the captain raises/);
+  // Its own growth still fails a PR, whatever room the budget has.
+  assert.equal(judgeClientSize({ head: { raw: base.raw, gzip: base.gzip + GROWTH_ALLOWANCE.gzip + 1 }, base, cap: { raw: 9_000_000, gzip: 9_000_000 } }).ok, false);
+});
+
+test("only a merge train changes the release's budget", () => {
+  const baseCap = { raw: 2_000_000, gzip: 600_000 }, cap = { raw: 2_000_000, gzip: 620_000 };
+  const base = { raw: 1_990_000, gzip: 599_900 }, head = { raw: 1_990_100, gzip: 600_100 };
+  for (const to of [cap, { raw: 1_999_000, gzip: 600_000 }]) {
+    const v = judgeClientSize({ head, base, cap: to, baseCap });
+    assert.equal(v.ok, false);
+    assert.match(v.lines.join("\n"), /only the captain does, in a merge train/);
+  }
+  const train = judgeClientSize({ head, base, cap, baseCap, total: true });
+  assert.equal(train.ok, true, train.lines.join("\n"));
+  assert.match(train.lines.join("\n"), /changes the budget from 2000000 \/ 600000 to 2000000 \/ 620000/);
+  assert.equal(judgeClientSize({ head, base, cap: { raw: 2_000_000, gzip: 600_050 }, baseCap, total: true }).ok, false, "raised, and still under the merged tree");
+  assert.equal(judgeClientSize({ head, base, cap }).ok, true, "a base from before the file has no budget to compare with");
 });
 
 test("a merge train passes when each member fits its own growth, though the sum is over one PR's (2026-12-21)", () => {
@@ -148,14 +133,14 @@ test("a merge train with one member over its own allowance fails, unless that me
   assert.match(rest.lines.join("\n"), /The train's own commits and overlap between members \+4,106 raw .*: over/);
 });
 
-test("a merge train whose members each fit still fails when the merged tree is over main's cap", () => {
+test("a merge train whose members each fit still fails when the merged tree is over the budget", () => {
   const cap = { raw: 2_000_000, gzip: 600_000 };
   const base = { raw: 1_995_000, gzip: 598_500 }, step = { raw: 3_000, gzip: 1_000 };
   const head = { raw: base.raw + 6_000, gzip: base.gzip + 2_000 };
-  const v = judgeClientSize({ head, base, cap, baseCap: cap, train: [{ name: "#61", growth: step, reasons: [] }, { name: "#62", growth: step, reasons: [] }] });
-  assert.equal(v.ok, false, "per-member growth never lifts main's cap");
+  const v = judgeClientSize({ head, base, cap, baseCap: cap, total: true, train: [{ name: "#61", growth: step, reasons: [] }, { name: "#62", growth: step, reasons: [] }] });
+  assert.equal(v.ok, false, "per-member growth never lifts the budget");
   assert.equal(v.overGrowth, false);
-  assert.match(v.lines.join("\n"), /over main's cap \(2000000 \/ 600000\): over \(raw, gzip\)/);
+  assert.match(v.lines.join("\n"), /2001000 raw \/ 600500 gzip bytes of the release's 2000000 \/ 600000: over \(raw, gzip\)/);
 });
 
 /**
@@ -323,64 +308,88 @@ test("a train's own reason file never lifts the sum past the per-member gate (20
   assert.equal(addedReasons(r.dir, r.base, tip)[0]!.raw, 9_000, "a named revision reads that commit's file");
 });
 
-test("a PR that raises CLIENT_BUDGET is judged against its own cap, at most main + CAP_HEADROOM", () => {
-  const oldCap = { raw: 2_000_000, gzip: 600_000 };
-  const base = { raw: 2_000_000, gzip: 600_500 }, head = { raw: 2_000_100, gzip: 600_520 };
-  // The base carries main's cap; the merged tree carries the PR's new one.
-  const raised = { raw: base.raw + CAP_HEADROOM.raw, gzip: base.gzip + CAP_HEADROOM.gzip };
-  const ok = judgeClientSize({ head, base, cap: raised, baseCap: oldCap });
-  assert.equal(ok.ok, true, ok.lines.join("\n"));
-  assert.match(ok.lines.join("\n"), /raises CLIENT_BUDGET from 2000000 \/ 600000/);
-  // Past main + CAP_HEADROOM: refused.
-  const tooHigh = judgeClientSize({ head, base, cap: { raw: raised.raw + 1_000, gzip: raised.gzip + 1_000 }, baseCap: oldCap });
-  assert.equal(tooHigh.ok, false);
-  assert.match(tooHigh.lines.join("\n"), /more than main \+ CAP_HEADROOM/);
-  // Raised, but still under the merged tree: fails against its own new cap.
-  const short = judgeClientSize({ head, base, cap: { raw: 2_000_050, gzip: 600_510 }, baseCap: oldCap });
-  assert.equal(short.ok, false);
-  assert.match(short.lines.join("\n"), /over this PR's new cap/);
+test("the budget is judged on a same-repo train/ branch alone, with one PR in it or none", async t => {
+  const r = await fakeRepo(t);
+  await r.branch("part-31", "main", { "parts/a": "500 300" });
+  const tip = r.train([31]), run = { GITHUB_EVENT_NAME: "pull_request", GITHUB_EVENT_PATH: "/made-up/event.json" };
+  const pr = (headRepo: string, ref: string) => ({ pull_request: { head: { ref, repo: { full_name: headRepo } }, base: { repo: { full_name: "acme/app" } } } });
+  const cap = { raw: 99_999, gzip: 310 }, ok = async (more: Partial<Parameters<typeof judgeMaybeTrain>[0]>) => (await r.judge(tip, { cap, baseCap: cap, ...more })).ok;
+  assert.equal(await ok({ env: run, readEvent: () => pr("acme/app", "train/acme") }), false);
+  assert.equal(await ok({ env: run, readEvent: () => pr("acme/app", "fix/acme") }), true);
+  assert.equal(await ok({ env: run, readEvent: () => pr("someone/app", "train/acme") }), true, "a fork answers for its own growth");
+  assert.equal(await ok({ env: run, readEvent: () => pr("someone/app", "train/acme"), baseCap: { raw: 99_999, gzip: 305 } }), false, "and never changes the budget");
+  // By hand the branch checked out says which it is, as its PR will.
+  assert.equal(await ok({}), false, "on train/acme");
+  r.g("checkout", "-q", "part-31");
+  assert.equal(await ok({}), true);
+  assert.equal(await ok({ env: {}, found: { base: r.base, tip, local: true } }), true);
 });
 
-test("a PR that raises only one dimension of CLIENT_BUDGET is held to the headroom on that one alone", () => {
-  // Invented sizes. Main's raw is a byte more than CAP_HEADROOM under the unchanged raw cap; the PR raises gzip only.
-  // Before: the unchanged raw cap was judged as a raise too and failed "over (raw)".
-  const oldCap = { raw: 2_000_000, gzip: 600_000 };
-  const base = { raw: oldCap.raw - CAP_HEADROOM.raw - 1, gzip: 600_500 }, head = { raw: base.raw, gzip: 600_520 };
-  const v = judgeClientSize({ head, base, cap: { raw: oldCap.raw, gzip: base.gzip + CAP_HEADROOM.gzip }, baseCap: oldCap });
-  assert.equal(v.ok, true, v.lines.join("\n"));
-  // The raised dimension still answers to the headroom.
-  const high = judgeClientSize({ head, base, cap: { raw: oldCap.raw, gzip: base.gzip + CAP_HEADROOM.gzip + 1_000 }, baseCap: oldCap });
-  assert.equal(high.ok, false);
-  assert.match(high.lines.join("\n"), /more than main \+ CAP_HEADROOM .*: over \(gzip\)/);
+test("a train is judged before it is built, from its PRs alone", async t => {
+  const r = await fakeRepo(t), head = (n: number) => ({ name: `#${n}`, head: r.g("rev-parse", `part-${n}`) });
+  await r.branch("part-21", "main", { "parts/a": "2000 700" });
+  await r.branch("part-22", "main", { "parts/b": "700 500\n300 60 a" });
+  await r.branch("part-23", "main", { "parts/a": "1700 200" });
+  await r.branch("part-24", "main", { "parts/d": "10 1300" });
+  r.g("checkout", "-q", "main");
+  const plan = (ns: number[], gzip: number) => judgePlannedTrain({ root: r.dir, base: r.base, members: ns.map(head), cap: { raw: 99_999, gzip }, sizeAt: async c => ({ size: r.size(c) }) });
+  const fits = await plan([21, 22], 1_290);
+  assert.equal(fits.ok, true, fits.lines.join("\n"));
+  assert.match(fits.lines.join("\n"), /The whole client: 4000 raw \/ 1290 gzip bytes of the release's 99999 \/ 1290: within/);
+  assert.equal((await plan([21, 22], 1_289)).ok, false, "what they cost only together counts");
+  const own = await plan([21, 24], 9_999);
+  assert.equal(own.ok, false); assert.match(own.lines.join("\n"), /Member #24 .*: over\./);
+  const clash = await plan([21, 23], 9_999);
+  assert.deepEqual([clash.ok, clash.unknown], [false, true]); assert.match(clash.lines.join("\n"), /No verdict: these PRs conflict with each other or the base, so the total is their growths added up/);
+  const clashOver = await plan([21, 23, 24], 9_999);
+  assert.deepEqual([clashOver.ok, clashOver.unknown], [false, undefined], "one over its own growth is over, conflict or not");
+  // Two PRs that add to the same test file conflict there on most trains (2026-12-29); the client is known all the same.
+  await r.branch("part-25", "main", { "parts/a": "2000 700", "tests/one.test.ts": "first" });
+  await r.branch("part-26", "main", { "parts/b": "700 500\n300 60 a", "tests/one.test.ts": "second", "tests/client-growth/b.md": "raw: 1\ngzip: 1\n\nThe second part draws one more list on the page." });
+  r.g("checkout", "-q", "main");
+  const inTests = await plan([25, 26], 1_290);
+  assert.equal(inTests.ok, true, inTests.lines.join("\n"));
+  assert.match(inTests.lines.join("\n"), /The whole client: 4000 raw \/ 1290 gzip bytes/);
+  await r.branch("part-27", "main", { "tests/client-growth/b.md": "raw: 9\ngzip: 9\n\nAnother list on the page needs these bytes." });
+  r.g("checkout", "-q", "main");
+  assert.equal((await plan([26, 27], 9_999)).unknown, true, "a reason file they both wrote is not settled");
+  assert.equal(r.g("status", "--porcelain") + r.g("branch", "--show-current"), "main", "no file and no branch changed");
 });
 
-test("check:client-cap exits 2, not 1, when the cap file can't be read", async t => {
+test("check:client-cap exits 2, not 1, when the budget can't be read or the train isn't PR numbers", async t => {
   const { spawnSync } = await import("node:child_process");
   const { cp } = await import("node:fs/promises");
   const dir = await tempDir(t, "follow-up-cap-cli-");
   await mkdir(join(dir, "scripts"), { recursive: true });
   for (const f of ["check-client-cap.mjs", "client-size.mjs", "generated-files.mjs"]) await cp(join(root, "scripts", f), join(dir, "scripts", f));
-  const run = spawnSync(process.execPath, [join(dir, "scripts", "check-client-cap.mjs")], { cwd: dir, encoding: "utf8" });
+  const cli = (...args: string[]) => spawnSync(process.execPath, [join(dir, "scripts", "check-client-cap.mjs"), ...args], { cwd: dir, encoding: "utf8" });
+  const run = cli();
   assert.equal(run.status, 2, run.stderr);
-  assert.match(run.stderr, /client cap: can't read tests\/client-bundle-size\.test\.ts/);
+  assert.match(run.stderr, /client cap: can't read scripts\/client-budget\.json/);
+  await writeFile(join(dir, CAP_FILE), '{ "raw": 10, "gzip": 5 }');
+  for (const args of [["--train"], ["--train", "fix/acme"], ["12"]]) { const bad = cli(...args); assert.equal(bad.status, 2); assert.match(bad.stderr, /usage: /); }
 });
 
-test("main's cap is read from the base commit: the cap file parses, and a PR sees whether it changed CLIENT_BUDGET", () => {
-  assert.deepEqual(parseCap(readFileSync(fileURLToPath(import.meta.url), "utf8")), CLIENT_BUDGET);
-  assert.deepEqual(parseCap("export const CLIENT_BUDGET = { raw: 1_234, gzip: 56 };"), { raw: 1234, gzip: 56 });
-  assert.equal(parseCap("no cap here"), null);
-  assert.ok(capAt(root, "HEAD"), "this commit's cap reads back");
-  assert.equal(capAt(root, "0".repeat(40)), null, "a commit without the file has no cap to compare");
+test("the budget is read from its own file, of this tree and of the base commit", async t => {
+  assert.ok(BUDGET, `${CAP_FILE} holds raw and gzip bytes`);
+  assert.deepEqual(parseCap('{ "release": "1.2", "raw": 1234, "gzip": 56 }'), { raw: 1234, gzip: 56 });
+  for (const bad of ["no budget here", "{}", '{ "raw": 1234 }', '{ "raw": 1234, "gzip": "56" }']) assert.equal(parseCap(bad), null);
+  const r = await fakeRepo(t);
+  assert.equal(capAt(r.dir, "HEAD"), null, "a commit without the file has no budget to compare");
+  await r.commit("budget", { [CAP_FILE]: '{ "raw": 1234, "gzip": 56 }' });
+  assert.deepEqual(capAt(r.dir, "HEAD"), { raw: 1234, gzip: 56 });
 });
 
-test("main's cap keeps the headroom it was set with: no PR leaves it under main + CAP_HEADROOM's floor", () => {
-  // The cap is never set to zero headroom (2026-12-17: lowering it to ~2 KB over main made the next PR's 1 KB fail).
-  assert.ok(CAP_HEADROOM.raw >= 8 * GROWTH_ALLOWANCE.raw && CAP_HEADROOM.gzip >= 8 * GROWTH_ALLOWANCE.gzip);
-});
-
-test("the base is the merge ref's first parent on a PR, none on a push", () => {
-  assert.equal(growthBase({ root, env: { GITHUB_EVENT_NAME: "push" } }), null);
-  assert.equal(growthBase({ root, env: {} }), null);
+test("the base is the merge ref's first parent on a PR, where a local branch left main, and none on a push", async t => {
+  assert.equal(growthBase({ root, env: { GITHUB_EVENT_NAME: "push", GITHUB_ACTIONS: "true" } }), null);
+  assert.equal(growthBase({ root, env: { CI: "true" } }), null);
+  const r = await fakeRepo(t), at = () => growthBase({ root: r.dir, env: {} });
+  await r.branch("part-11", "main", { "parts/a": "10 1" });
+  assert.equal(at(), null, "no origin/main to compare with");
+  r.g("update-ref", "refs/remotes/origin/main", r.base);
+  assert.deepEqual([at()!.base, at()!.local], [r.base, true]);
+  r.g("checkout", "-q", "--detach"); assert.equal(at(), null, "a gate's merge result, or the commit a release tags");
+  r.g("checkout", "-q", "main"); assert.equal(at(), null);
 });
 
 test("the shipped entry reads each external once, into one namespace, and imports nothing by name", () => {
@@ -542,12 +551,12 @@ test("client code reads text by key, never through englishText()'s nesting, whic
   assert.deepEqual(nested, []);
 });
 
-test("a base that doesn't build: the head is judged by the absolute cap alone, and a head failure still fails", () => {
+test("a base that doesn't build: the head is judged by the release's budget alone, and a head failure still fails", () => {
   // Invented sizes. The base is main with a build the PR repairs, so there is no size to grow from.
   const cap = { raw: 1_000_000, gzip: 300_000 };
   const under = judgeClientSize({ head: { raw: 900_000, gzip: 280_000 }, base: null, baseBroken: "Build failed with 1 error", cap });
   assert.equal(under.ok, true);
-  assert.match(under.lines[0]!, /base does not build; judged by the absolute cap/);
+  assert.match(under.lines[0]!, /base does not build; judged by the release's budget/);
   const over = judgeClientSize({ head: { raw: 1_000_001, gzip: 280_000 }, base: null, baseBroken: "Build failed with 1 error", cap });
   assert.equal(over.ok, false, "a broken base never hides a head over the cap");
   assert.match(over.lines.join("\n"), /base does not build/);
@@ -574,11 +583,11 @@ test("a base 'broken' only by a missing generated file fails loudly instead of f
   assert.doesNotThrow(() => assertNotMissingGenerated("Expected \";\" but found \"}\""), "a real client build error stays invariant 1068's cap judgment");
 });
 
-test("npm run check:client-cap judges this tree's client against its own CLIENT_BUDGET, as main's run does", { timeout: 240_000 }, async () => {
+test("npm run check:client-cap judges this tree's client against the release's budget, as main's run does", { timeout: 240_000 }, async () => {
   // The release script runs it on the commit it will tag, before it tags (invariant 1031): its exit is main's verdict.
   const { spawnSync } = await import("node:child_process");
   const run = spawnSync(process.execPath, [join(root, "scripts", "check-client-cap.mjs")], { cwd: root, encoding: "utf8" });
-  const verdict = judgeClientSize({ head: sizeOf(await paseoCompile(shipped, root, CLIENT_EXTERNALS)), cap: CLIENT_BUDGET });
+  const verdict = judgeClientSize({ head: sizeOf(await paseoCompile(shipped, root, CLIENT_EXTERNALS)), cap: BUDGET });
   assert.equal(run.stdout.trim(), verdict.lines.join("\n"), run.stderr);
   assert.equal(run.status, verdict.ok ? 0 : 1);
 });
