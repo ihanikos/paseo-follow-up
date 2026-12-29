@@ -19,7 +19,7 @@ import { NOT_SETTINGS } from "./support/settings-places";
 import { until } from "./support/until";
 
 type Args = Record<string, any>;
-type Case = { /** Everything the tool can set, saved to begin with, none of it a default. */ saved: Args[]; read: string; at?: (view: any) => unknown;
+type Case = { /** Everything the tool can set, saved to begin with, none of it a default. */ saved: Args[]; /** What only they can turn on, saved in Settings before that: values by document. */ theirs?: Record<string, Args>; read: string; at?: (view: any) => unknown;
   /** One call for each field, and the only paths it may change. */ change: [Args, RegExp][] };
 const REPO = "example/app";
 const role = (role: string, saved: Args, change: Args[]): Case => ({ saved: [{ role, entry: saved }], read: "follow.agent-settings", at: v => v.roles.map(({ summary: _s, isDefault: _d, ...r }: Args) => ({ id: r.role, ...r })),
@@ -81,8 +81,8 @@ const CASES: Record<string, Case[]> = {
   set_updates: [{ saved: [{ mode: "off", enable_whats_new: false }], read: "follow.updates", at: v => ({ mode: v.mode, channel: v.channel, enable_whats_new: v.enable_whats_new }), change: [[{ mode: "notify" }, /^mode$/], [{ enable_whats_new: true }, /^enable_whats_new$/]] }],
   telegram_act: [{ saved: [{ action: "redaction", enable_redaction: false, rules: [{ pattern: "acme-\\d+", replace: "[id]" }] }, { action: "reactions", enable_reactions: false }, { action: "questions", enable_questions: false }], read: "follow.telegram-status", at: v => ({ redaction: v.redaction, reactions: v.reactions, questions: v.questions }), change: [
     [{ action: "redaction", enable_redaction: true }, /^redaction\.enable_redaction$/], [{ action: "redaction", rules: [] }, /^redaction\.rules/], [{ action: "reactions", enable_reactions: true }, /^reactions$/], [{ action: "questions", enable_questions: true }, /^questions$/]] }],
-  set_question_mode: [{ saved: [{ mode: "stop", secret_lifetime: "30d", still_needed_after: "60d" }], read: "question_settings", at: v => ({ mode: v.mode, secret_lifetime: v.secret_lifetime, still_needed_after: v.still_needed_after, hidden: v.still_needed_hidden_until }), change: [
-    [{ mode: "keep-building" }, /^mode$/], [{ secret_lifetime: "1d" }, /^secret_lifetime$/], [{ still_needed_after: "30d" }, /^still_needed_after$/], [{ still_needed_hide: "2w" }, /^hidden$/]] }],
+  set_question_mode: [{ saved: [{ mode: "stop", secret_lifetime: "30d", still_needed_after: "60d" }], theirs: { questions: { own_ideas: "do" } }, read: "question_settings", at: v => ({ mode: v.mode, own_ideas: v.own_ideas, secret_lifetime: v.secret_lifetime, still_needed_after: v.still_needed_after, hidden: v.still_needed_hidden_until }), change: [
+    [{ mode: "keep-building" }, /^mode$/], [{ secret_lifetime: "1d" }, /^secret_lifetime$/], [{ still_needed_after: "30d" }, /^still_needed_after$/], [{ still_needed_hide: "2w" }, /^hidden$/], [{ own_ideas: "ask" }, /^own_ideas$/]] }],
   set_display: [{ saved: [{ values: { home_sort: "name", sidebar_sort: "recent", home_active: "7", enable_cards: false, home_view: { grouping: "project", labels: ["billing"], show: { branch: true } }, issue_triage: { repos: [REPO], queue: "open", labels: ["bug"], decisions: ["mine"], lookalikes: false }, view_choices: { stats_period: "30d", prs_files: "all" }, notices_seen: { welcome: "1" } } }], read: "display_settings", at: v => v.values, change: [
     [{ values: { enable_cards: true } }, /^enable_cards$/], [{ values: { home_sort: "oldest" } }, /^home_sort$/], [{ values: { sidebar_sort: "priority" } }, /^sidebar_sort$/], [{ values: { home_view: { grouping: "status" } } }, /^home_view\.grouping$/], [{ values: { home_view: { show: { branch: false } } } }, /^home_view\.show\.branch$/],
     [{ values: { issue_triage: { queue: "unassigned" } } }, /^issue_triage\.queue$/], [{ values: { issue_triage: { repos: [REPO, "example/site"] } } }, /^issue_triage\.repos/], [{ values: { view_choices: { stats_period: "90d" } } }, /^view_choices\.stats_period$/], [{ values: { notices_seen: { tips: "1" } } }, /^notices_seen\.tips$/]] }],
@@ -122,6 +122,7 @@ test("a change keeps every saved field it doesn't name, in every settings tool",
   const wrong: string[] = [];
   for (const [tool, cases] of Object.entries(CASES)) for (const c of cases) {
     const read = async () => { const v = c.read.startsWith("follow.") ? await call(c.read, {}) : await act(c.read, {}); return structuredClone(c.at ? c.at(v) : v); };
+    for (const [id, values] of Object.entries(c.theirs ?? {})) { const doc = docs.get(id)!; docs.set(id, { revision: String(Number(doc.revision) + 1), values: { ...doc.values, ...values } }); }
     try { for (const args of c.saved) await set(tool, args); } catch (e) { wrong.push(`${tool}: the start wasn't saved: ${(e as Error).message}`); continue; }
     for (const [given, may] of c.change) {
       // A source is changed by the id it got.
@@ -406,7 +407,7 @@ const NO_NULL: [reason: string, tool: string, ...fields: string[]][] = [
   [VALUE, "set_follow_settings", "enable_follow_every", "enable_auto_sends_default", "activeWindowDays", "maxAutoSends", "workspace.follow", "workspace.enable_auto_sends"], [ACT, "set_follow_settings", "workspace", "workspaces"],
   [VALUE, "set_updates", "mode", "channel", "enable_whats_new", "reviewed_only"],
   [ACT, "telegram_act", "action", "secret_file", "who"], [VALUE, "telegram_act", "enable_redaction", "enable_reactions", "enable_questions", "rules"],
-  [VALUE, "set_question_mode", "mode", "secret_lifetime", "still_needed_after"], [ACT, "set_question_mode", "still_needed_hide"],
+  [VALUE, "set_question_mode", "mode", "secret_lifetime", "still_needed_after", "own_ideas"], [ACT, "set_question_mode", "still_needed_hide"],
   ["the settings to change, each with its own null (server/agent-actions.ts displayTool)", "set_display", "values"],
   [ACT, "set_project_tracking", "projectId"], [VALUE, "set_project_tracking", "enable_default_tracking"], [ACT, "set_feature", "id"], [VALUE, "set_feature", "on"], [VALUE, "set_wait_for_jobs", "enable_wait"], [VALUE, "set_outside_runs", "progress"],
   [ACT, "set_onboarding", "action", "step"], [VALUE, "use_sidebar_view", "view"], ["a list: [] for none", "save_reviewers", "reviewers"],

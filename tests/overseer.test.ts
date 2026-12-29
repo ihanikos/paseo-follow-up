@@ -5,7 +5,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
-  approvesNewWorkspace, branchFor, digestFile, digestLine, forwardedSender, listOverseerRow, overseerAsk, overseerCard, overseerRowState, OVERSEER_LABEL, pageRows, routeDecision, scoreCandidates,
+  branchFor, digestFile, digestLine, forwardedSender, listOverseerRow, overseerAsk, overseerCard, overseerRowState, OVERSEER_LABEL, pageRows, routeDecision, scoreCandidates,
   workspaceTitleFor, workstreams, type WorkstreamRow,
 } from "../shared/overseer";
 import { buildHome } from "../shared/home";
@@ -64,11 +64,6 @@ test("routing: an ambiguous ask is not confident and returns the top candidates"
 test("routing: a new workspace gets its name and branch from the task and key", () => {
   assert.equal(workspaceTitleFor("ACME-7000 add Fern moss deprovisioning"), "ACME-7000 Add Fern moss deprovisioning");
   assert.equal(branchFor("ACME-7000 Add Fern moss deprovisioning"), "acme-7000-add-fern-moss-deprovisioning");
-  assert.equal(approvesNewWorkspace("start a new workspace for it"), true);
-  assert.equal(approvesNewWorkspace("Follow-up answer D1 (Which agent should take it?): C — New workspace\nContinue with this choice."), true);
-  assert.equal(approvesNewWorkspace("yes, go ahead"), true);
-  assert.equal(approvesNewWorkspace("tell the export agent to fix it"), false);
-  assert.equal(approvesNewWorkspace(null), false);
 });
 
 // ---------- digest size and paging ----------
@@ -253,7 +248,7 @@ test("route_candidates, workstreams and agent_digest answer from Follow-up's sta
   assert.deepEqual(d.steps.map(s => s.kind), ["you", "tool", "agent"]); assert.equal(d.workspace, "Moss"); assert.equal(d.openAsks.length, 1);
 });
 
-test("a new workspace waits for the developer's approval", async t => {
+test("a new workspace waits for the developer's own words", async t => {
   const f = await overseerFixture(t, [], {});
   // The fake's ref() builds a new handle per call, so swap the Overseer's tail through a map.
   const tails: Record<string, unknown[]> = {};
@@ -261,12 +256,9 @@ test("a new workspace waits for the developer's approval", async t => {
   f.paseo.agents.ref = (id: string) => { const h = original(id); h.timeline.refetch = async () => ({ entries: (tails[id] ?? []).map((item, i) => ({ seqStart: i, item })) }); return h; };
   tails[f.ov] = [{ type: "user_message", text: "the export is broken, someone should look" }];
   const blocked = await f.overseer.act(f.paseo, f.ov, "start_workspace", { task: "ACME-7000 fix the CSV export" }) as { planId: string | null; blockers: string[]; plan: { title: string; branch: string; project: string } };
-  assert.equal(blocked.planId, null); assert.match(blocked.blockers.join(), /Nothing the developer asked for covers a workspace for ACME-7000/);
+  assert.equal(blocked.planId, null); assert.match(blocked.blockers.join(), /Nothing here says the developer asked for this/);
   assert.equal(f.created.filter(c => c.kind === "workspace").length, 1, "nothing but the Assistant's own workspace");
-  // The answer is the developer's click on the Overseer's card: the brief action records it in the ledger first.
-  f.ledger.push({ agentId: f.ov, messageId: "answer-1", at: new Date(NOW).toISOString(), by: "developer" });
-  tails[f.ov] = [{ type: "user_message", text: "Follow-up answer D1 (Which agent?): C — New workspace\nContinue with this choice.", messageId: "answer-1" }];
-  const plan = await f.overseer.act(f.paseo, f.ov, "start_workspace", { task: "ACME-7000 fix the CSV export" }) as { planId: string; plan: { title: string; branch: string; project: string } };
+  const plan = await f.overseer.act(f.paseo, f.ov, "start_workspace", { task: "ACME-7000 fix the CSV export", asked: "The export is broken, someone should look" }) as { planId: string; plan: { title: string; branch: string; project: string } };
   assert.ok(plan.planId); assert.deepEqual(plan.plan, { ...plan.plan, title: "ACME-7000 Fix the CSV export", branch: "acme-7000-fix-the-csv-export", project: "acme-app" });
   const done = await f.overseer.act(f.paseo, f.ov, "start_workspace", { confirm: true, planId: plan.planId }) as { started: boolean };
   assert.equal(done.started, true);

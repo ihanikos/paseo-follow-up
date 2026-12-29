@@ -230,6 +230,17 @@ test("set_question_mode hides the Still needed? row and shows it again, planned 
   assert.equal(await until(), null); assert.equal(doc.values.still_needed_after, "14d");
 });
 
+test("set_question_mode turns the Assistant's own ideas back to asking, and never on: that is the developer's press alone (invariant 1601)", async () => {
+  let values: Record<string, unknown> = { mode: "stop" };
+  const f = rpcFixture({ questions: { read: async () => ({ revision: "q1", values }), write: async (_: string, next: Record<string, unknown>) => { values = next; return { status: "saved" }; } } } as Partial<AgentActionDeps>);
+  assert.equal((await f.agent.run("a", "question_settings", {}) as { own_ideas: string }).own_ideas, "ask");
+  await assert.rejects(f.agent.run("a", "set_question_mode", { own_ideas: "do" }), /only the developer turns on/);
+  values = { mode: "stop", own_ideas: "do" };
+  const { planId } = await f.agent.run("a", "set_question_mode", { own_ideas: "ask" }) as { planId: string };
+  await f.agent.run("a", "set_question_mode", { confirm: true, planId });
+  assert.deepEqual(values, { mode: "stop", own_ideas: "ask" });
+});
+
 test("set_display: the one sidebar row is a planned Display switch, and display_settings reads it on by default", async () => {
   const f = rpcFixture();
   const read = await f.agent.run("a", "display_settings", {}) as { values: Record<string, unknown> };

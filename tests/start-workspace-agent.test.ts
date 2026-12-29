@@ -75,7 +75,7 @@ async function overseerWith(t: { after(fn: () => unknown): void }) {
   await overseer.start(paseo);
   created.length = 0;
   const ov = (await overseer.state()).agentId!;
-  const act = (args: Record<string, unknown>) => overseer.act(paseo, ov, "start_workspace", { project: "acme-app", ...args }) as Promise<{ planId: string | null; blockers: string[]; plan: { agent?: string } }>;
+  const act = (args: Record<string, unknown>) => overseer.act(paseo, ov, "start_workspace", { project: "acme-app", asked: tail[0]!.text, ...args }) as Promise<{ planId: string | null; blockers: string[]; plan: { agent?: string } }>;
   return { overseer, act, created };
 }
 
@@ -113,7 +113,7 @@ test("without New's dispatch the pick is checked and starts the agent it names",
 
 test("the tool lists take the pick", () => {
   const mcp = readFileSync(join(import.meta.dirname, "..", "server", "mcp.mjs"), "utf8");
-  const start = mcp.split("\n").find(l => l.includes('["start_workspace", "Start a new workspace with an agent'))!; // the Assistant's
+  const start = mcp.split("\n").find(l => l.includes('["start_workspace", "Start a workspace with an agent'))!; // the Assistant's
   for (const k of ["provider: string", "model: string", "thinking: string"]) assert.ok(start.includes(k), k);
   const dispatch = mcp.split("\n").find(l => l.includes('["dispatch", "Start work like New'))!;
   assert.match(dispatch, /agent: dispatchAgent\b/);

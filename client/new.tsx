@@ -828,17 +828,19 @@ export function NewHost({ theme, layout, navigation, openSettings, fleet = null 
  * Home's strip of New's dispatches (from the home feed: no reads of its own): in progress, failed in the last hour, or
  * still undoable. A dispatch that finishes while New is closed says so in a toast with Undo.
  */
-export function DispatchRows({ records, theme, compact, navigation }: { records: DispatchRecord[]; theme: Theme; compact: boolean; navigation?: { openWorkspace(i: { workspaceId: string }): void } }) {
+export function DispatchRows({ records, theme, compact, navigation, chat }: { records: DispatchRecord[]; theme: Theme; compact: boolean; /** The one start a chat's card is about: it stays, says no toast of its own, and reads again after Undo. */ chat?: () => void; navigation?: { openWorkspace(i: { workspaceId: string }): void } }) {
   const c = theme.colors;
   const now = useNow(15_000);
   const undoCall = useRpc(dispatchUndoRpc);
   const undoRef = useRef(undoCall); undoRef.current = undoCall;
-  const shown = homeRecords(records, now);
+  const shown = chat ? records : homeRecords(records, now);
   const seen = useRef(new Map<string, string>());
   const undo = useCallback(async (r: DispatchRecord) => {
     try { await undoRef.current({ dispatchId: r.id }); pushToast("success", `Undone: ${r.title}`); } catch (e) { pushToast("error", errorText(e)); }
-  }, []);
+    chat?.();
+  }, [chat]);
   useEffect(() => {
+    if (chat) return;
     for (const r of records) {
       const before = seen.current.get(r.id);
       seen.current.set(r.id, r.state);
@@ -847,9 +849,9 @@ export function DispatchRows({ records, theme, compact, navigation }: { records:
       if (before && before !== r.state && r.state === "created" && !newIsOpen()) pushToast("success", `Started ${r.title}`, recordLine(r, Date.now()).undo ? [{ label: "Undo", onPress: () => void undo(r) }] : [], { durationMs: 10_000 });
       if (before && before !== r.state && r.state === "failed" && !newIsOpen()) pushToast("warning", `${r.title} didn't start: ${r.error ?? ""}`);
     }
-  }, [records, undo]);
+  }, [records, undo, chat]);
   if (!shown.length) return null;
-  return <View style={{ gap: 2, paddingHorizontal: compact ? 16 : 16 }}>
+  return <View style={{ gap: 2, paddingHorizontal: chat ? 0 : 16 }}>
     {shown.map(r => {
       const l = recordLine(r, now);
       const color = l.tone === "failed" ? c.statusWarning : l.tone === "done" ? c.statusSuccess : c.foregroundMuted;

@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { ownWords } from "../shared/agent-text.mjs";
-import { asksForWork, startApproval } from "../shared/overseer";
+import { startApproval } from "../shared/overseer";
 import { MAX_IMAGE_BYTES, MAX_IMAGES, type ImageRef } from "../shared/images";
 import { ImageStore, lineImageIds } from "../server/image-store";
 import { batchFor, LineImages, PictureRefused, type Picture } from "../server/line-images";
@@ -171,7 +171,6 @@ test("an image is no decision's answer, and its name is never read as the develo
   r.send("", { files: [r.image("please fix the importer.png", png())] });
   await until(() => r.sent.length === 2, "delivered");
   assert.equal(ownWords(r.sent[1].text), "[image]", "still a message of theirs");
-  assert.equal(asksForWork(r.sent[1].text), false);
   assert.equal(startApproval(r.sent[1].text, "Start ACME-12?"), null);
 });
 

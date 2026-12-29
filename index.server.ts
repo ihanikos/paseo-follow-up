@@ -183,6 +183,7 @@ import { readFailedEmpty, type PrInboxView } from "./shared/pr-inbox";
 import { TheirWord } from "./server/their-word-gate";
 import { askPrReader, OutdatedAsks } from "./server/outdated-asks";
 import { FinishGitReader, restoreMcpConfig } from "./server/finish-git";
+import { stopAndCheck, type UndoClient } from "./server/started-undo";
 import { foldersOf, knowsFolder } from "./server/proven-folder";
 import { archiveFinished, type ArchiveResult } from "./server/finish-archive";
 import { archiveAllConfirm, archiveResultLine, finished, FINISHED_WORD } from "./shared/finish";
@@ -242,7 +243,7 @@ import { issueWorkspaces, sourceHolder } from "./shared/issue-workspace";
 import { accountHold, jobAccount } from "./server/account-room";
 import { currentSummary } from "./shared/about";
 import { RpcTiming } from "./server/rpc-timing";
-import { hostAtLeast, hostFeature, hostVersionAtLeast, ROW_BADGES_SINCE, TOOLS_REATTACH_SINCE, type ServerInfo } from "./server/host-features";
+import { hostAtLeast, hostFeature, hostVersionAtLeast, ROW_BADGES_SINCE, STORED_CHATS_SINCE, TOOLS_REATTACH_SINCE, type ServerInfo } from "./server/host-features";
 import { ToolsInstance } from "./server/tools-instance";
 import { WorkspaceStatePublisher } from "./server/workspace-state";
 import { workspaceStates as statesOf, WORKSPACE_STATE_KEY } from "./shared/workspace-state";
@@ -3268,7 +3269,8 @@ export default function contribute(host: PluginServerContext) {
     name: async workspaceId => (await paseoWorkspaces()).find(w => w.id === workspaceId)?.name ?? "",
     log: line => console.warn(`[follow-up] ${line}`),
   });
-  overseer = new Overseer({ directory, store, launch: helperLaunch, inbox, handoffs, turnStart: id => turnsSeen.open(id) ? turnStartedAt.get(id) ?? null : null,
+  const storedChats = hostAtLeast(STORED_CHATS_SINCE, () => withDaemon(async client => (client as ServerInfoClient).getLastServerInfoMessage?.()));
+  overseer = new Overseer({ directory, store, storedChats, ownIdeas: async () => { const s = await questionSettings.read(); return s.status === "ready" ? s.values.own_ideas : "ask"; }, launch: helperLaunch, inbox, handoffs, turnStart: id => turnsSeen.open(id) ? turnStartedAt.get(id) ?? null : null,
     fleet: { elsewhere: () => oneHost() ? null : fleet.record()?.assistantLabel || fleet.record()?.assistantHost || null, merged: rows => fleet.merged(rows), hostOfAgent: id => fleet.hostOfAgent(id) as never, queue: (host, agentId, text, by) => fleet.queue(host, agentId, text, by), record: () => fleet.record(), queueDispatch: (host, input, text, start) => fleet.queueDispatch(host, input, text, start) }, titles: renameDaemon(withDaemon as never, () => gateway.directory.markDirty()), agentTitle: async id => (await api.agents.ref(id).refresh())?.agent.title ?? null, renameAgent: (agentId, name) => withDaemon(c => c.updateAgent(agentId, { name })), renameProject: async (projectId, name) => { if (await withDaemon(async c => { if (typeof c.renameProject !== "function") return false; await c.renameProject(projectId, name); return true; })) gateway.directory.markDirty(); }, enqueue: (agentId, text, messageId, by, from) => enqueueMessage(agentId, text, messageId, by, [], from),
     // A relayed request (shared/relay.ts): recorded as a Your-questions request of an agent that has context_reply
     // (an-ask-goes-only-to-an-agent-that-can-answer-it); the Assistant enqueues the relay with the request's id.
@@ -3836,12 +3838,12 @@ export default function contribute(host: PluginServerContext) {
     multiplicity: () => hostMultiplicity(),
     paseo: async () => api,
     // The Overseer's own dispatch needs the developer's ask or approval, as start_workspace always did.
-    gate: async (actor, key, actionId, work) => {
+    gate: async (actor, key, asked, work) => {
       if (!overseer || !await overseer.isAssistant(actor)) return null;
-      return overseer.newWorkspaceGate(api, key, actionId === HANDOFF_ACTION, work);
+      return overseer.newWorkspaceGate(api, key, asked, work);
     },
     claim: async (actor, start) => {
-      if (!overseer || !await overseer.isAssistant(actor)) return heldPlans.stands(start.id);
+      if (!overseer || !await overseer.isAssistant(actor)) return null;
       return overseer.claimStart(api, start);
     },
     afterCreate: async (record, source) => {
@@ -3854,6 +3856,12 @@ export default function contribute(host: PluginServerContext) {
       if (record.start) await engine.activate(record.workspaceId).then(() => store.mutateWorkspace(record.workspaceId!, w => { w.goal = record.start!.goal; })).catch(error => console.warn(`[follow-up] following a started workspace: ${(error as Error).message}`));
       if (record.actionId === HANDOFF_ACTION) await handoffs?.created({ dispatchId: record.id, workspaceId: record.workspaceId, agentId: record.agentId }).catch(() => undefined);
     },
+    stopAndCheck: r => stopAndCheck(r, {
+      stop: id => withDaemon(client => (client as unknown as UndoClient).cancelAgent(id)),
+      agents: async id => (await gateway.directory.read()).agents.map(row => row.agent).filter(a => a.workspaceId === id && !a.archivedAt),
+      terminals: async id => (await withDaemon(client => (client as unknown as UndoClient).listTerminals(undefined, undefined, { workspaceId: id }))).terminals.length,
+      cwds: id => gateway.workspaceCwds.get(id) ?? [],
+    }),
     onChange: () => { feeds.home(); heldPlans.changed(); },
     log: line => console.warn(`[follow-up] ${line}`),
   });
@@ -3862,8 +3870,6 @@ export default function contribute(host: PluginServerContext) {
     store, dispatch: dispatcher, requests: new AskedStarts({ directory }), handoffs: { started: h => handoffs?.started(h) ?? Promise.resolve() },
     elsewhere: async () => { await fleet.load(); return fleet.outbox(); },
     send: questionId => engine.sendAnswer(ASSISTANT_KEY, questionId),
-    counts: async (questionId, key) => overseer!.stillCounts(api, questionId, key),
-    ended: async (questionId, keys) => overseer!.approvalGone(api, questionId, keys),
     arrived: async d => arrival({ to: d.to, assistant: (await overseer!.state()).agentId, sentAt: Date.parse(d.at), inChat: d.to && d.messageId ? await gateway.arrivedMessage(d.to, d.messageId, d.at, d.messageId) : null,
       turnStart: turnStartedAt.get(d.to ?? "") ?? null, endedTurn: endedTurnStart.get(d.to ?? "") ?? null, inTurn: d.to && turnsSeen.known(d.to) ? turnsSeen.open(d.to) : null }),
     tell: text => { void overseer?.state().then(s => { if (s.agentId) enqueueMessage(s.agentId, text, randomUUID()); }).catch(() => undefined); },
@@ -3970,6 +3976,7 @@ export default function contribute(host: PluginServerContext) {
     preview: (input, actor) => dispatcher.preview(input as never, actor),
     dispatch: (input, actor) => dispatcher.dispatch(input as never, actor),
     projects: dispatchProjects,
+    record: id => dispatcher.record(id),
   };
   // Summary: small model jobs through the shared runner, cached per workspace in about.json.
   // Every model call lands in the usage record (usage.jsonl, invariant 203); background jobs stop at the hourly
@@ -4774,7 +4781,7 @@ export default function contribute(host: PluginServerContext) {
     fleet: { record: () => fleet.record(), queueDispatch: (host, input, text) => fleet.queueDispatch(host, input, text) },
     link: async workspaceId => workspaceLink(await serverIdFrom(paseoHome)(), workspaceId),
   });
-  const agentActionDeps: AgentActionDeps = { startWorkspace,
+  const agentActionDeps: AgentActionDeps = { startWorkspace, assistantElsewhere: async (caller, target, asked, input) => await overseer?.dispatchElsewhere(api, caller, target, asked, input) ?? null,
     theirWord: { applies: caller => theirWord.applies(caller), run: (caller, act, work) => theirWord.run(caller, act, work),
       workspace: async id => { const w = (await gateway.directory.read()).workspaces.find(w => w.id === id) as { title?: string | null; name?: string | null } | undefined; return { title: w?.title || w?.name || id, url: workspaceLink(await serverIdFrom(paseoHome)(), id) }; },
       mergeLabels: async repo => {

@@ -225,6 +225,8 @@ export type AgentActionDeps = {
    * dispatch-starts-on-the-chosen-host (invariant 505, server/fleet.ts): the hosts the app told this copy about, and the
    * queue for a dispatch on another host, which the app starts through that host's own copy. Absent: one host.
    */
+  /** The Assistant's own dry run for a start on another host; null for any other agent. */
+  assistantElsewhere?(caller: string, target: { hostId: string; label: string }, asked: string | undefined, input: NonNullable<OutboxItem["dispatch"]>): Promise<object | null>;
   fleet?: { record(): FleetRecord | null; queueDispatch(host: { hostId: string; label: string }, input: NonNullable<OutboxItem["dispatch"]>, text: string): Promise<{ id: string }> };
   /** The resource governor holds auto-sends machine-wide: queued Sending rows say they go out when it eases. */
   autoSendsHeld?: () => boolean;
@@ -337,7 +339,7 @@ export const TOOL_INPUT = {
   display_settings: z.strictObject({}),
   use_sidebar_view: z.strictObject({ view: z.enum(SIDEBAR_VIEW_CHOICES).optional(), ...confirm }),
   question_settings: z.strictObject({}),
-  set_question_mode: z.strictObject({ mode: z.enum(QUESTION_MODES).optional(), secret_lifetime: z.enum(SECRET_LIFETIMES).optional(), still_needed_after: z.enum(STILL_NEEDED_CHOICES).optional(), still_needed_hide: z.enum(["2w", "show"]).optional(), ...confirm }),
+  set_question_mode: z.strictObject({ mode: z.enum(QUESTION_MODES).optional(), secret_lifetime: z.enum(SECRET_LIFETIMES).optional(), still_needed_after: z.enum(STILL_NEEDED_CHOICES).optional(), still_needed_hide: z.enum(["2w", "show"]).optional(), own_ideas: z.enum(["ask"], { error: "only the developer turns on own_ideas=do, in Settings → Agents → Work you didn't ask for." }).optional(), ...confirm }),
   make_main_agent: z.strictObject({ agentId: id.optional(), reason: z.string().trim().min(1).max(200).optional(), requested: z.enum(["developer", "self"]).optional(), ...confirm }),
   set_display: z.strictObject({ values: z.record(z.string(), z.union([z.boolean(), z.string(), z.number(), z.record(z.string(), z.unknown())])).optional(), ...confirm }),
   // workspace_id is the shared module's subject (followUpReportConfig): it reads and strips it before its own schema.
@@ -686,14 +688,17 @@ export class AgentActions {
     const modes = QUESTION_MODES.map(id => ({ id, label: QUESTION_MODE_RULES[id].label, hint: QUESTION_MODE_RULES[id].hint }));
     const lifetime = secretLifetimeOf(current.values.secret_lifetime);
     const now = Date.now(), saved = stillNeededValues(current.values, now), stillNeeded = saved.still_needed_after;
-    if (tool === "question_settings") return { mode, modes, secret_lifetime: lifetime, secret_lifetimes: [...SECRET_LIFETIMES], still_needed_after: stillNeeded, still_needed_choices: [...STILL_NEEDED_CHOICES], still_needed_hidden_until: saved.still_needed_hidden_until, change: "set_question_mode changes them, only when the developer asked. The mode applies to every agent's open questions from the next turn; secret_lifetime to secrets written from now on; still_needed_after to Needs you's Still needed? row at once." };
-    if (!args.mode && !args.secret_lifetime && !args.still_needed_after && !args.still_needed_hide) throw new Error(`set_question_mode: give mode (${QUESTION_MODES.join(", ")}), secret_lifetime (${SECRET_LIFETIMES.join(", ")}), still_needed_after (${STILL_NEEDED_CHOICES.join(", ")}) or still_needed_hide (2w, show). question_settings lists them.`);
+    const ownIdeas = current.values.own_ideas === "do" ? "do" : "ask";
+    if (tool === "question_settings") return { mode, modes, secret_lifetime: lifetime, secret_lifetimes: [...SECRET_LIFETIMES], still_needed_after: stillNeeded, still_needed_choices: [...STILL_NEEDED_CHOICES], still_needed_hidden_until: saved.still_needed_hidden_until, own_ideas: ownIdeas, change: "set_question_mode changes them, only when the developer asked. The mode applies to every agent's open questions from the next turn; secret_lifetime to secrets written from now on; still_needed_after to Needs you's Still needed? row at once." };
+    // It lets the Assistant start what nobody asked for, so an agent can turn it off, never on (TOOL_INPUT).
+    if (!args.mode && !args.secret_lifetime && !args.still_needed_after && !args.still_needed_hide && !args.own_ideas) throw new Error(`set_question_mode: give mode (${QUESTION_MODES.join(", ")}), secret_lifetime (${SECRET_LIFETIMES.join(", ")}), still_needed_after (${STILL_NEEDED_CHOICES.join(", ")}) or still_needed_hide (2w, show). question_settings lists them.`);
     // A new period shows the row again; then still_needed_hide, as the row's x and its Undo (the-still-needed-row-can-be-hidden).
     const period = args.still_needed_after ? { still_needed_after: args.still_needed_after, still_needed_hidden_until: null } : saved;
     const row = args.still_needed_hide ? hideStillNeeded(period, args.still_needed_hide, now) : period;
     const changes = [
       ...(args.mode && args.mode !== mode ? [{ key: "mode", from: mode, to: args.mode }] : []),
       ...(args.secret_lifetime && args.secret_lifetime !== lifetime ? [{ key: "secret_lifetime", from: lifetime, to: args.secret_lifetime }] : []),
+      ...(args.own_ideas && args.own_ideas !== ownIdeas ? [{ key: "own_ideas", from: ownIdeas, to: args.own_ideas }] : []),
       ...(["still_needed_after", "still_needed_hidden_until"] as const).flatMap(key => row[key] === saved[key] ? [] : [{ key, from: saved[key], to: row[key] }]),
     ];
     const planId = changes.length ? this.plan(caller, "set_question_mode", async () => {
@@ -952,7 +957,8 @@ export class AgentActions {
       workspace: plan.workspace, base: plan.base, branch: plan.branch, title: plan.title, agent: plan.agent, instructions: plan.instructions,
       ...(images ? { images: imagesPlanLine(images.map(i => ({ name: i.name, bytes: base64Bytes(i.data) }))) } : {}),
       ...(plan.existing ? { existing: plan.existing, note: `${plan.existing.title} already has this. Open it instead unless the developer wants a second workspace.` } : {}),
-      next: planId ? `Only when the developer asked for this: call ${tool} with confirm=true and planId=${planId} within 10 minutes. It starts in the background; dispatch_records shows how it went, and dispatch_undo can undo it for 10 minutes.` : "Blocked: resolve the blockers (a projectId, an actionId) and run the dry run again.",
+      ...(plan.said ? { said: plan.said } : {}),
+      next: planId ? `Only when the developer asked for this: call ${tool} with confirm=true and planId=${planId} within 10 minutes. It starts in the background; dispatch_records shows how it went, and dispatch_undo can undo it for ${plan.assistant ? "an hour" : "10 minutes"}.` : "Blocked: resolve the blockers (a projectId, an actionId) and run the dry run again.",
     };
   }
 
@@ -964,7 +970,10 @@ export class AgentActions {
   private async planRemoteDispatch(caller: string, tool: "dispatch" | "pr_send_to_agent", target: { hostId: string; label: string }, input: Omit<DispatchToolInput, "images" | "dry_run" | "planId" | "confirm" | "host"> & { source: string }, paths: string[] | undefined, hosts: ReturnType<typeof hostsForDryRun>) {
     if (paths?.length) throw new Error(`${tool}: pasted images stay on this host. Start it on ${target.label} without images, or from ${target.label}'s own agents. Nothing started.`);
     if (!this.d.fleet) throw new Error(`${tool}: this Follow-up can't queue for another host.`);
-    const queued = dispatchInputSchema.omit({ images: true }).parse(input);
+    const { asked, ...queued } = dispatchInputSchema.omit({ images: true }).parse(input);
+    // The Assistant's starts stand on the developer's press or words, on any host.
+    const own = await this.d.assistantElsewhere?.(caller, target, asked, queued);
+    if (own) return own;
     const text = clipText((queued.title ?? queued.source).replace(/\s+/g, " ").trim(), 200);
     const planId = this.plan(caller, tool, async () => {
       const item = await this.d.fleet!.queueDispatch(target, queued, text);

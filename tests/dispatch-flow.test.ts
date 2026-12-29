@@ -256,7 +256,7 @@ test("a project that isn't a Git repository defaults to its folder, so the plan 
 });
 
 test("the Assistant's gate blocks its dispatch with the gate's reason", async t => {
-  const { service, fake } = await setup(t, { gate: async actor => actor.kind === "agent" ? "Ask the developer first." : null });
+  const { service, fake } = await setup(t, { gate: async actor => ({ refusal: actor.kind === "agent" ? "Ask the developer first." : null }) });
   await assert.rejects(service.dispatch({ source: "ACME-142", projectId: "web" }, { kind: "agent", agentId: "overseer-1", title: null }), /Ask the developer first/);
   await service.settle();
   assert.equal(fake.creates.length, 0);
@@ -292,7 +292,7 @@ test("a saved built-in with the old pasted-body text reads as the current built-
 
 test("the gate sees the source's Linear key, so the Assistant's dispatch is scoped to what the developer approved", async t => {
   const seen: (string | null)[] = [];
-  const { service } = await setup(t, { gate: async (actor, keys) => { const key = keys as string | null; seen.push(key); return actor.kind === "agent" && key !== "ACME-142" ? `The developer approved ACME-142, not ${key ?? "this"}.` : null; } });
+  const { service } = await setup(t, { gate: async (actor, keys) => { const key = keys as string | null; seen.push(key); return { refusal: actor.kind === "agent" && key !== "ACME-142" ? `The developer approved ACME-142, not ${key ?? "this"}.` : null }; } });
   const overseer = { kind: "agent" as const, agentId: "overseer-1", title: null };
   assert.deepEqual((await service.preview({ source: "ACME-142", projectId: "web" }, overseer)).blockers, []);
   assert.match((await service.preview({ source: "fix the flaky login test", projectId: "web" }, overseer)).blockers.join(), /not this/);
@@ -301,7 +301,7 @@ test("the gate sees the source's Linear key, so the Assistant's dispatch is scop
 
 test("417: the gate sees a GitHub issue's owner/repo#N, so the Assistant can start an issue the developer approved", async t => {
   const seen: (string | null)[] = [];
-  const { service } = await setup(t, { gate: async (actor, keys) => { const key = keys as string | null; seen.push(key); return actor.kind === "agent" && key?.toLowerCase() !== "example/app#12" ? `Not approved: ${key ?? "this"}.` : null; } });
+  const { service } = await setup(t, { gate: async (actor, keys) => { const key = keys as string | null; seen.push(key); return { refusal: actor.kind === "agent" && key?.toLowerCase() !== "example/app#12" ? `Not approved: ${key ?? "this"}.` : null }; } });
   const overseer = { kind: "agent" as const, agentId: "overseer-1", title: null };
   assert.deepEqual((await service.preview({ source: "https://github.com/example/app/issues/12", projectId: "web" }, overseer)).blockers.filter(b => /approved/.test(b)), []);
   assert.deepEqual(seen.map(k => k?.toLowerCase() ?? null), ["example/app#12"]);

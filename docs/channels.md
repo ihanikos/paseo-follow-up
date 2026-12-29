@@ -777,7 +777,7 @@ or at start when `slack/inbound.json` is there; with the switch off it never loa
   `[undelivered] `. The line is saved with the message (`notes` in `slack/inbound.json`) and sent again until Slack takes
   it (`server/line-notes.ts`), across restarts too.
 - **Someone else's words.** The checks that ask what the developer asked, approved or answered read one function (`ownWords`,
-  `shared/agent-text.mjs`: `startApproval`, `asksForWork`, `developerNote`, the open card, the hook's turn start, a pick in the chat); it skips the marked
+  `shared/agent-text.mjs`: `startApproval`, `findQuote`, the open card, the hook's turn start, a pick in the chat); it skips the marked
   lines and Paseo's envelope, and a message with a forward never answers a decision.
 
 ### Images on a line

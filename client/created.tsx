@@ -1,5 +1,5 @@
 import { View } from "react-native";
-import { useEffect } from "react";
+import { useCallback, useEffect } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { type PluginClientContext, type PluginTimelineItemProps } from "@getpaseo/plugin/client";
 import { useRoutedRpc as useRpc } from "./fleet";
@@ -12,7 +12,9 @@ import { BRAND_ICONS } from "./brand-icons";
 import { mergedColor, tint } from "./theme";
 import { appVisible } from "./visibility";
 import { taskAgentStates } from "../shared/task-status";
-import { createdItemsRpc } from "../shared/contracts";
+import { createdItemsRpc, dispatchRecordsRpc } from "../shared/contracts";
+import { DISPATCH_PENDING, undoable } from "../shared/dispatch";
+import { DispatchRows } from "./new";
 import { CREATED_KIND, CREATED_VERSION, cardFollow, cardMeta, cardPresence, cardTitle, createdCardSchema, type CreatedCard, type CreatedLive } from "../shared/created";
 import { questionSpoken } from "../shared/question-title";
 
@@ -111,6 +113,18 @@ function CreatedCardView({ item, theme, layout, deps }: PluginTimelineItemProps<
   </TimelineCard>;
 }
 
+/** A start the Assistant made: Home's row for it, with its workspace and Undo, once its record is read. */
+function StartedCardView({ deps, ...props }: PluginTimelineItemProps<CreatedCard> & { deps: CreatedDeps }) {
+  const { item, theme, layout } = props;
+  const read = useRpc(dispatchRecordsRpc), cache = useQueryClient(), key = ["follow-up", "dispatches"];
+  const query = useQuery({ queryKey: key, queryFn: () => read({}), staleTime: 5_000,
+    refetchInterval: q => { const r = q.state.data?.records.find(r => r.id === item.data.dispatchId); return r && (DISPATCH_PENDING.includes(r.state) || undoable(r, Date.now())) && appVisible() ? DISPATCH_PENDING.includes(r.state) ? 5_000 : CREATED_POLL_MS : false; } });
+  const again = useCallback(() => void cache.invalidateQueries({ queryKey: key }), [cache]);
+  const record = query.data?.records.find(r => r.id === item.data.dispatchId);
+  if (!record) return <CreatedCardView {...props} deps={deps} />;
+  return <DispatchRows records={[record]} theme={theme} compact={layout.compact} chat={again} navigation={{ openWorkspace: i => deps.openWorkspace(i.workspaceId) }} />;
+}
+
 /**
  * Paseo's create_agent / create_workspace calls become a card that opens what they made (docs/client.md). The card
  * replaces the raw call, so Paseo's "N tool calls" group no longer counts it, like the Done card. The transform lives
@@ -123,6 +137,6 @@ export const timelineSupported = (client: PluginClientContext) => {
 };
 export function contributeCreated(client: PluginClientContext, deps: CreatedDeps): () => void {
   if (!timelineSupported(client)) return () => {};
-  const remove = client.addTimelineRenderer({ kind: CREATED_KIND, version: CREATED_VERSION, schema: createdCardSchema, Component: props => <CreatedCardView {...props} deps={deps} /> });
+  const remove = client.addTimelineRenderer({ kind: CREATED_KIND, version: CREATED_VERSION, schema: createdCardSchema, Component: props => props.item.data.dispatchId ? <StartedCardView {...props} deps={deps} /> : <CreatedCardView {...props} deps={deps} /> });
   return () => { void remove(); };
 }

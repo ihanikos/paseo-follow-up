@@ -30,7 +30,9 @@ export const questionPreferences = defineSettings({
     /** one-row-for-old-tasks (shared/still-needed.ts): how long a task goes untouched before the Still needed? row asks about it. */
     still_needed_after: z.enum(STILL_NEEDED_CHOICES).default(DEFAULT_STILL_NEEDED),
     /** The row's x, "Hide for 2 weeks" (the-still-needed-row-can-be-hidden): no row until this time; null: shown. */
-    still_needed_hidden_until: z.string().nullable().default(null) })),
+    still_needed_hidden_until: z.string().nullable().default(null),
+    /** What the Assistant does with work the developer didn't ask for: a card first, or start it. Only they turn on "do". */
+    own_ideas: z.enum(["ask", "do"]).default("ask") })),
 });
 
 const HOLD = "Build no option before the answer, not even your recommendation. Keep working on everything the question doesn't affect. If nothing else is left, end your turn and say in chat which question you're waiting on.";

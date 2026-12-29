@@ -35,19 +35,11 @@ test("a press used while it was the newest message is used later too", async t =
   assert.equal((await dry(f, "ACME-12")).planId, null, "after a restart too");
 });
 
-for (const words of ["not now", "never mind", "hold off on that", "don't start ACME-12 after all"]) test(`taken back: ${words}`, async t => {
+test("Skip on a later card that holds this start ends the older press; Skip on another issue's doesn't", async t => {
   const f = await heldFixture(t);
-  await press(f, "ACME-12");
-  f.typed(words); f.typed("what's next?");
-  const plan = await dry(f, "ACME-12");
-  assert.equal(plan.planId, null);
-  assert.ok(plan.askPlanId, "a card with the plan is the way to ask again");
-});
-
-test("Skip on a later card takes it back; Skip on another issue's doesn't", async t => {
-  const f = await heldFixture(t);
-  await press(f, "ACME-12"); await press(f, "ACME-14");
-  await press(f, "ACME-12", "B"); f.typed("what's next?");
+  await press(f, "ACME-14");
+  const held = await dry(f, "ACME-12"); await press(f, "ACME-12");
+  await f.press(await f.card("One is free", [{ label: "Yes", approves: [held.askPlanId!] }, { label: "Skip" }]), "B"); await f.settle(); f.typed("what's next?");
   assert.equal((await dry(f, "ACME-12")).planId, null);
   assert.ok((await dry(f, "ACME-14")).planId);
 });
@@ -125,16 +117,6 @@ test("an issue's own press behind such a pick still counts", async t => {
   const f = await heldFixture(t);
   await press(f, "ACME-12"); await pickWork(f); f.typed("what's next?");
   assert.ok((await dry(f, "ACME-12")).planId);
-});
-
-test("a plan approved with a note is refused once the developer took it back", async t => {
-  const f = await heldFixture(t);
-  const plan = await dry(f, "ACME-12");
-  const id = await f.card("ACME-12 is free", [{ label: "Yes", approves: [plan.askPlanId!] }, { label: "Skip" }]);
-  await f.press(id, "A", "use the small fixture"); await f.settle();
-  f.typed("not now"); f.typed("what's next?");
-  await assert.rejects(f.confirm(plan.askPlanId!), /doesn.t count any more/);
-  assert.equal(f.made.length, 0);
 });
 
 // ---------- the press is used up before the start, whichever way it starts (findings 4 and 5) ----------
@@ -228,11 +210,10 @@ test("a later press on a card that holds the start replaces the older press for 
   assert.equal((await dry(f, "ACME-12")).planId, null);
 });
 
-// ---------- taken back (finding 7) ----------
+// ---------- approved with a note ----------
 
 /** A plan for ACME-12 the developer approved with a note, so the Assistant still has to start it. */
 const noted = async (f: F) => { const plan = await dry(f, "ACME-12"); await f.press(await f.card("One is free", [{ label: "Yes", approves: [plan.askPlanId!] }, { label: "Skip" }]), "A", "use the small fixture"); await f.settle(); return plan.askPlanId!; };
-const refused = async (f: F, id: string) => { await assert.rejects(f.confirm(id), /put it on a card/); await f.settle(); assert.equal(f.made.length, 0); };
 
 test("a plan approved with a note starts while the answer stands, whatever else they said", async t => {
   const f = await heldFixture(t);
@@ -242,44 +223,13 @@ test("a plan approved with a note starts while the answer stands, whatever else 
   assert.equal(f.made.length, 1);
 });
 
-test("it is refused when their answer is too far back to be read", async t => {
-  const f = await heldFixture(t);
-  const id = await noted(f);
-  f.typed("not now");
-  for (let i = 0; i < 21; i++) f.typed(`and what about part ${i}?`);
-  await refused(f, id);
-});
-
-test("it is refused after Skip on a later card for that issue, though the card's question doesn't name it", async t => {
-  const f = await heldFixture(t);
-  const id = await noted(f), later = await f.plan({ linear_keys: ["ACME-12"], project: "acme/app", title: "Another name" });
-  await f.press(await f.card("Shall I go on with it?", [{ label: "Yes", approves: [(later.askPlanId ?? later.planId)!] }, { label: "Skip" }]), "B"); await f.settle();
-  await refused(f, id);
-});
-
-test("it is refused when Something else on another card says not to start it", async t => {
-  const f = await heldFixture(t);
-  const id = await noted(f);
-  await f.press(await f.card("Archive the old previews?", [{ label: "Archive them" }, { label: "Keep them" }]), "other", "not now, and don't start ACME-12"); await f.settle();
-  await refused(f, id);
-});
-
-test("it is refused when the chat can't be read, or reads as empty", async t => {
-  const f = await heldFixture(t);
-  const id = await noted(f);
-  f.world.chat = "fails"; await refused(f, id);
-  f.world.chat = "empty"; await refused(f, id);
-  f.world.chat = "reads"; await f.confirm(id); await f.settle();
-  assert.equal(f.made.length, 1);
-});
-
 // ---------- a start on another host passes the same claim ----------
 
 for (const [what, args] of [["an issue", { linear_keys: ["ACME-12"] }], ["work without an issue", { task: "Give the export a refunds column.", project: "acme/app" }], ["work whose project isn't named", { task: "Give the export a refunds column." }]] as const) test(`started on another host: the open card here closes, or comes back when it couldn't be queued (${what})`, async t => {
   const f = await heldFixture(t);
   const here = await f.plan({ project: "acme/app", ...args });
   const id = await f.card("One is free", [{ label: "Yes", approves: [here.askPlanId!] }, { label: "Skip" }]);
-  f.typed("yes, start a new workspace for ACME-12"); if (what !== "an issue") f.typed("yes, start a new workspace for it");
+  f.asks("yes, start a new workspace for ACME-12"); if (what !== "an issue") f.asks("yes, start a new workspace for it");
   const there = async () => { const d = await f.plan({ ...args, host: "laptop" }); assert.ok(d.planId, d.blockers.join(" ")); return d.planId; };
   f.world.queueFails = true;
   await assert.rejects(f.confirm(await there()), /disk full/);
@@ -296,10 +246,10 @@ for (const [what, args] of [["an issue", { linear_keys: ["ACME-12"] }], ["work w
 test("a start on another host is refused while a press for the same work is on its way", async t => {
   const f = await heldFixture(t);
   const here = await dry(f, "ACME-12"), id = await f.card("One is free", [{ label: "Yes", approves: [here.askPlanId!] }, { label: "Skip" }]);
-  f.typed("start ACME-12 in a new workspace");
+  f.asks("start ACME-12 in a new workspace");
   const there = await f.plan({ linear_keys: ["ACME-12"], host: "laptop" });
   f.world.up = false; await f.press(id); await f.held.settled();
-  f.typed("start ACME-12 in a new workspace");
+  f.asks("start ACME-12 in a new workspace");
   await assert.rejects(f.confirm(there.planId!), /starting already/);
   f.world.up = true; await f.settle();
   assert.deepEqual([f.queued.length, f.made.length], [0, 1]);

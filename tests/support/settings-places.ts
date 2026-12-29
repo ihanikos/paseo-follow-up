@@ -63,6 +63,7 @@ export const FIELD_PLACE: Record<string, string | string[] | { none: string }> =
   "set_question_mode.mode": "agents.what-follow-up-does-by-itself.while-a-question-waits-for-you",
   "set_question_mode.secret_lifetime": "agents.what-follow-up-does-by-itself.keep-secrets-i-gave-agents",
   "set_question_mode.still_needed_after": "agents.what-follow-up-does-by-itself.ask-about-tasks-nobody-touched-for",
+  "set_question_mode.own_ideas": "agents.what-follow-up-does-by-itself.work-you-didn-t-ask-for",
   "set_question_mode.still_needed_hide": "agents.what-follow-up-does-by-itself.ask-about-tasks-nobody-touched-for",
   // Each feature's one switch (set_feature).
   "feature.dispatch": "new.dispatch",

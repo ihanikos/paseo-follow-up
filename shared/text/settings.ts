@@ -104,6 +104,7 @@ export default texts(() => ({
           secret_lifetime: ["Secrets agents ask for", "Name of the Agents setting for how long a pasted secret stays on disk, as listed on the settings-sync card's list of what differs."],
           still_needed_after: ["Ask about tasks untouched for", "Name of the Agents setting for when an untouched task asks \"still needed?\", as listed on the settings-sync card's list of what differs."],
           still_needed_hidden_until: ["Still needed? hidden until", "Name of the time until which the \"still needed?\" row stays hidden, as listed on the settings-sync card's list of what differs."],
+          own_ideas: ["Work you didn't ask for", "Name of the Agents setting for what the Assistant does with its own ideas, as listed on the settings-sync card's list of what differs."],
         },
         state: {
           enable_follow_every: ["Follow every workspace", "Name of the Following setting, as listed on the settings-sync card's list of what differs."],
@@ -285,6 +286,10 @@ export default texts(() => ({
         "Settings → Agents. Recovery row label offering to replace invalid settings with the Work around question mode."],
       "reset": ["Reset",
         "Settings → Agents. Button label; pressing replaces invalid question settings with the default Work around mode."],
+      "ownIdeas": ["Work you didn't ask for", "Settings → Agents. Label of the select for what the Assistant does when starting some work is its own idea."],
+      "ownIdeasHint": ["What you ask the Assistant for starts at once either way.", "Settings → Agents. Hint under Work you didn't ask for."],
+      "ownIdeasAsk": ["Ask me first", "Settings → Agents. Work you didn't ask for: the Assistant puts it on a card (the default)."],
+      "ownIdeasDo": ["Do it", "Settings → Agents. Work you didn't ask for: the Assistant starts it and says so."],
       "whileAQuestionIsOpen": ["While a question waits for you",
         "Settings → Agents. Select row label for choosing what an agent does while waiting for an answer."],
       "questions": ["Questions: {{mode}}",

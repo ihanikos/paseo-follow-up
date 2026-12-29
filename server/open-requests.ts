@@ -1,139 +1,225 @@
 import { join } from "node:path";
 import { z } from "zod";
 import { JsonFileStore } from "./json-file-store";
+import type { ChatTail, TailRow } from "./chat-tail";
+import type { Sources } from "./inbox-classifier";
+import { theirOwn, type PromptItem } from "./start-workspace";
 import { textHash } from "../shared/dispatch";
 import { ownWords } from "../shared/agent-text.mjs";
-import {
-  answeredDecisions, approvalCovers, asksForWork, clauses, decisionStart, endsRequest, holds, offers, offersWorkspace, otherScript, plainlyAsks, sameStart, saysNo,
-  startApproval, startKeyOf, type AskTurn, type PressCard, type Since, type Teams,
-} from "../shared/overseer";
+import { forwardNote, isDelivered, messageSender } from "../shared/message-sender";
+import { ANSWER_PREFIX } from "../shared/questions";
+import { answersOf, sameStart, startKeyOf, startKeys, type Teams } from "../shared/overseer";
 
 /**
- * a-request-counts-until-it-is-done (docs/ai-roles.md): which of the developer's own messages asked for a start of the
- * Assistant's, and which of them a start has used up. Their newest message counts as it always did while nobody wrote
- * after it. Any other counts while nothing took it back, no start used it, and it is about this very work: it names the
- * issue, or it shares its words with the task. When that can't be told, it doesn't count and the start goes on a card.
+ * a-true-quote-starts-it (docs/ai-roles.md): the Assistant says which words of the developer's ask for a start, and this
+ * checks one thing: that they stand in a message the developer wrote to it. Where words stand, never what they mean:
+ * whether it was asked, and whether it was taken back since, is the Assistant's to read. What was started on which words
+ * is remembered, so the same words never start the same work twice.
  */
 
-/** Words that say nothing about which work is meant. */
-const FILLER = new Set(("a an the this that these those it its them they and or but so then also of for to in on at by from with into about as is are was be do does did done go get got let me my i we us our you your "
-  + "please pls can could would will should shall want need like just now today asap ok okay yes yeah sure hey hi thanks start create open make begin launch spin kick set up off out give have has put run work works working job task thing things stuff "
-  + "new separate own another other fresh dedicated extra workspace worktree agent one two three all any some each both here there new not no don't").split(" "));
-const word = (w: string) => w.replace(/['\u2019]s$/, "").replace(/^(\p{L}{3,})s$/u, "$1");
-/** What a text is about, as words to compare. */
-export function workWords(text: string): string[] {
-  return [...new Set((text.toLowerCase().match(/[\p{L}\p{N}]+(?:['\u2019][\p{L}]+)?/gu) ?? []).filter(w => !FILLER.has(w)).map(word).filter(w => w.length > 1 && !FILLER.has(w)))];
+/** A quote shorter than this counts only as a whole message, and then only as an answer or for the issue it names. */
+const WORDS_MIN = 4;
+/** How far back the chat is read for a quote, and by how many rows at a time (the first page is a recent quote's only one). */
+export const QUOTE_ROWS = 4000, QUOTE_BACK_MS = 14 * 86_400_000;
+const PAGE = [40, 200] as const;
+
+// ---------- words in a row ----------
+
+type Word = { word: string; from: number; to: number; /** It begins a word of the text: "12" in "ACME-12" doesn't. */ begins: boolean };
+/** Scripts written without spaces: each sign is a word here, and three of them count as one. */
+const SIGN = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Khmer}\p{Script=Lao}\p{Script=Myanmar}]/u;
+/** The words of a text, without what a chat line, a keyboard or a copy changes: case, spaces, quote marks, `*bold*`, `&amp;`. */
+function wordsIn(text: string): Word[] {
+  const out: Word[] = [];
+  let end = 0;
+  for (const m of text.matchAll(/&(?:amp|lt|gt|quot|nbsp|#39);|[\p{L}\p{N}\p{M}'\u2019\u02bc\u200b-\u200d\u2060\ufeff]+/gu)) {
+    if (m[0].startsWith("&")) continue;
+    const at = m.index, begins = !out.length || /\s/.test(text.slice(end, at));
+    const parts = SIGN.test(m[0]) ? [...m[0].matchAll(new RegExp(`${SIGN.source}|(?:(?!${SIGN.source}).)+`, "gsu"))] : [{ 0: m[0], index: 0 }];
+    for (const [i, p] of parts.entries()) {
+      const word = p[0].normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}\p{M}]/gu, "");
+      if (word) out.push({ word, from: at + p.index!, to: at + p.index! + p[0].length, begins: begins && !i });
+    }
+    end = at + m[0].length;
+  }
+  return out;
 }
-/** "Workspaces for these", "one for the docs and another for the tests": one message that asks for more than one start. */
-const SEVERAL = /\bwork(?:space|tree)s\b|\bagents\b|\b(?:both|each)\b|\band (?:another|a (?:second|separate|new)|one (?:for|to))\b/i;
-const several = (message: string) => SEVERAL.test(message) || clauses(message).filter(plainlyAsks).length > 1;
-/** The Assistant's last question before a "yes": what the yes is about. */
-const lastQuestion = (proposal: string) => proposal.match(/[^.?!\n]+\?/g)?.at(-1) ?? "";
+const size = (words: readonly Word[]) => { const signs = words.filter(w => SIGN.test(w.word)).length; return words.filter(w => w.begins && !SIGN.test(w.word)).length + Math.floor(signs / 3); };
+/** Every place where `quote` stands in `words`, word for word. */
+function* places(words: readonly Word[], quote: readonly Word[]): Generator<number> {
+  for (let i = 0; quote.length && i + quote.length <= words.length; i++) if (quote.every((q, j) => words[i + j]!.word === q.word)) yield i;
+}
 
-/** What one start took from a message: the issue ("" without one), and the message's words it was about. */
-export type Took = { key: string; words: readonly string[]; /** When that start was made. */ at: number };
-export type Asked =
-  | { kind: "open"; turn: AskTurn; index: number; /** It names this issue itself. */ named: boolean; words: string[]; /** It asks for one start. */ alone: boolean; /** It won only by being the newest, so its words may be about other work. */ guess?: true }
-  | { kind: "used" } | { kind: "unclear"; /** They wrote something since that can't be read here. */ unread?: true } | { kind: "ended"; since: Since };
-export type AskedFor = {
-  /** The task and title of this start. Never the developer's note: their own words would always fit. */
-  work: string;
-  /** The Assistant's handoff: any instruction of theirs asks for it. */
-  handoff: boolean;
-  /** What starts took from this message already. */
-  took: (t: AskTurn) => readonly Took[];
-  /** Since when starts are remembered. Null: they aren't, so only their newest message counts. */
-  since: number | null;
-  cards: readonly PressCard[];
-  teams?: Teams;
-};
+// ---------- the developer's words in one message ----------
 
-/** The developer's message this start stands on (`key` null: work without an issue), or why there is none. `turns`: theirs alone, newest first. */
-export function requestFor(turns: readonly AskTurn[], key: string | null, o: AskedFor): Asked | null {
-  type Seen = { turn: AskTurn; index: number; words: string[]; shared: number; fits: boolean; plain: boolean; alone: boolean; /** They wrote something since that can't be read here. */ unread: boolean };
-  const k = key ? startKeyOf(key) : null, work = new Set(workWords(o.work)), open: Seen[] = [], used: Seen[] = [];
-  const about = (text: string) => { const words = workWords(text), shared = words.filter(w => work.has(w)); return { words: shared, shared: shared.length, fits: shared.length > 0 && shared.length >= Math.min(2, words.length), all: words.length }; };
-  const card = (id: string) => o.cards.find(c => c.id === id) ?? null;
-  let since: Since | null = null, wrote = false;
-  for (const [index, turn] of turns.entries()) {
-    // From before starts were remembered, or at no known time: nobody can tell whether it was served.
-    if (index && (o.since === null || !turn.at || turn.at < o.since)) break;
-    const message = ownWords(turn.message.trim()), answers = answeredDecisions(message, true), unread = wrote;
-    wrote ||= otherScript(answers ? answers.map(d => d.words ?? "").join("\n") : message);
-    if (answers) {
-      // A pick on a card about this work: the press decides (a-press-is-remembered), and nothing older does.
-      const mine = answers.filter(d => {
-        const keys = decisionStart(d, o.teams, card(d.id)?.asks);
-        if (k) return !!keys && holds(keys, k) || !!d.plan && !!card(d.id)?.plans.some(p => p.letter === d.choice && holds(p.keys, k));
-        return (!!keys || !!d.plan) && about(`${d.question} ${card(d.id)?.asks ?? ""} ${d.label ?? ""}`).fits;
-      });
-      if (mine.length) return used.length || !open.length ? { kind: "used" } : pick();
-      const no = answers.map(d => ({ d, no: saysNo(d, k, card(d.id), o.teams) })).find(x => x.no && (k || "wrote" in x.no || about(`${x.d.question} ${card(x.d.id)?.asks ?? ""}`).fits));
-      if (no) { since = no.no; break; }
-      continue;
-    }
-    // A card that offered this and was dismissed after they asked.
-    const dropped = o.cards.find(c => c.dismissedAt !== null && !!turn.at && c.dismissedAt > turn.at && offers(c, k, o.teams) && (k || about(c.asks).fits));
-    if (dropped) { since = { dismissed: dropped.id }; break; }
-    const a = startApproval(message, turn.proposal, o.teams), covers = !!a && approvalCovers(a, k);
-    const named = covers && !!k && !!a!.keys?.some(x => sameStart(x, k)), offered = a?.via === "yes" && offersWorkspace(turn.proposal);
-    if (named) return o.took(turn).some(u => u.key ? sameStart(u.key, k!) : a!.keys!.length === 1 && !several(message)) ? { kind: "used" } : unread ? { kind: "unclear", unread } : { kind: "open", turn, index, named, words: [], alone: false };
-    // "Forget it" is an instruction too, and asks for nothing.
-    const left = clauses(message, true).filter(c => !endsRequest(c, k, o.teams)).join(". ");
-    if (k ? covers && !a!.keys : o.handoff ? asksForWork(message) && asksForWork(left) || offered : covers) {
-      const plain = plainlyAsks(message) || offered, { words, shared, fits, all } = about(offered || !workWords(message).length ? `${message} ${lastQuestion(turn.proposal)}` : message);
-      const took = o.took(turn), more = several(message);
-      // One message that asks for several starts: each of them once.
-      const spent = took.length > 0 && !(more && (k ? took.every(u => u.key && !sameStart(u.key, k)) : words.some(w => took.every(u => !u.words.includes(w)))));
-      (spent ? used : open).push({ turn, index, words, shared, fits: fits && (plain || all > 1), plain, alone: !more, unread });
-    }
-    if (endsRequest(message, k, o.teams)) { since = { wrote: message }; break; }
+/** Words that were pasted from somewhere else, marked so; the block ends at its own mark, whatever it holds. */
+const PASTED = /<pasted_content\b([^>]*)>/i;
+function withoutPasted(text: string): string {
+  let out = text;
+  for (let m = PASTED.exec(out); m; m = PASTED.exec(out)) {
+    const id = /\bid="([^"]*)"/.exec(m[1]!)?.[1], rest = out.slice(m.index + m[0].length);
+    const ends = [...rest.matchAll(/<\/pasted_content\b([^>]*)>/gi)].filter(e => !id || e[1]!.includes(id)), end = id ? ends[0] : ends.at(-1);
+    out = `${out.slice(0, m.index)}\n> \n${end ? rest.slice(end.index + end[0].length) : ""}`;
   }
-  return pick();
-
-  function pick(): Asked | null {
-    const it = (s: Seen): Asked => ({ kind: "open", turn: s.turn, index: s.index, named: false, words: s.words, alone: s.alone });
-    // Written before the start that used the other one; written after it, it is a new request.
-    const before = (s: Seen, spent: Seen) => !s.turn.at || o.took(spent.turn).some(u => s.turn.at! <= u.at);
-    const newest = open.find(s => !s.index), best = open.filter(s => s.fits).sort((a, b) => Number(a.unread) - Number(b.unread) || b.shared - a.shared || a.index - b.index)[0];
-    if (best) {
-      // Asked twice, and a start took one of them: the other is no second request.
-      if (used.some(s => s.shared >= best.shared && before(best, s))) return { kind: "used" };
-      // One in another script that names this work takes the older request back, or asks again: the same doubt.
-      if (best.unread || otherScript(ownWords(best.turn.message.trim())) && open.some(s => s.unread && s.fits)) return { kind: "unclear", unread: true };
-      const same = open.filter(s => s.fits && !s.unread && s.shared === best.shared && s !== best && (s.plain || !best.plain));
-      return same.every(s => s.words.join(" ") === best.words.join(" ")) ? it(best) : { kind: "unclear" };
-    }
-    if (newest) {
-      // Somebody else wrote since, maybe about work of their own: theirs has to say that it is this one.
-      if (newest.turn.followed) return used.some(s => s.fits && before(newest, s)) ? { kind: "used" } : { kind: "unclear" };
-      if (used.some(s => s.fits && before(newest, s))) return { kind: "used" };
-      const older = open.filter(s => s.index && s.plain);
-      if (older.some(s => s.shared && s.shared >= newest.shared)) return { kind: "unclear" };
-      // Neither says a word about this work: the newest counts as it does alone. One that can't be read may be a no to the older.
-      if (older.length && otherScript(ownWords(newest.turn.message.trim()))) return { kind: "unclear", unread: true };
-      return older.length && !newest.shared ? { ...it(newest) as Extract<Asked, { kind: "open" }>, guess: true } : it(newest);
-    }
-    return used.some(s => !s.index || s.fits) ? { kind: "used" } : since ? { kind: "ended", since } : null;
+  return out;
+}
+/** Somebody else's line that `ownWords` leaves in: one they quoted, or an image's name. */
+const QUOTED = /^\s*(?:>|&gt;|\[image\])/;
+type Stretch = { text: string; /** The question on the card these words answer. */ asked?: string };
+/** Their own words in a message, each stretch that nothing of anybody else's stands in: a quote never runs across. */
+function stretches(raw: string): Stretch[] {
+  const text = messageSender(raw).text.trim();
+  // An answer to a card holds the card's words too: only what they typed on it is theirs.
+  if (text.startsWith(ANSWER_PREFIX)) return (answersOf(text) ?? []).flatMap(a => a.typed ?? a.note ? [{ text: (a.typed ?? a.note)!, asked: a.question }] : []);
+  const out: string[][] = [[]];
+  for (const line of withoutPasted(text).split("\n")) {
+    if (line.trim() && (QUOTED.test(line) || !ownWords(line).trim())) out.push([]);
+    else out.at(-1)!.push(line.replace(/^\[voice \d+:\d\d\] /, ""));
   }
+  return out.map(l => ({ text: l.join("\n").trim() })).filter(s => s.text);
+}
+
+type Hit = { /** The quote as they wrote it. */ said: string; /** All of their own words in that message. */ text: string; from: number; to: number; /** The quote is all they wrote. */ whole: boolean; asked?: string; /** What stands in quote marks around it: maybe not theirs. */ inMarks: string | null };
+const MARKS = /"[^"\n]+"|\u201c[^\u201d\n]+\u201d|`[^`\n]+`|\u00ab[^\u00bb\n]+\u00bb/g;
+function* hitsIn(raw: string, quote: readonly Word[]): Generator<Hit> {
+  const all = stretches(raw).map(s => ({ ...s, words: wordsIn(s.text) })), total = all.reduce((n, s) => n + s.words.length, 0), text = all.map(s => s.text).join("\n\n");
+  let before = 0;
+  for (const s of all) {
+    for (const i of places(s.words, quote)) {
+      const from = s.words[i]!.from, to = s.words[i + quote.length - 1]!.to;
+      yield { said: s.text.slice(from, to), text, from: before + i, to: before + i + quote.length, whole: quote.length === total, ...(s.asked ? { asked: s.asked } : {}),
+        inMarks: [...s.text.matchAll(MARKS)].find(m => m.index < from && to < m.index + m[0].length)?.[0] ?? null };
+    }
+    before += s.words.length;
+  }
+}
+
+// ---------- in the chat ----------
+
+export type Quote = Omit<Hit, "inMarks" | "asked"> & { id: string | null; hash: string; at: number | null; /** Too short to stand alone: the question it answers, and what the Assistant said with it. */ short: { question: string | null; proposal: string } | null };
+export type Found = { kind: "found"; quote: Quote }
+  /** Not in any message of theirs that was read. `back`: since when it was read; null: the whole chat. */
+  | { kind: "none"; back: number | null }
+  /** Only in a message, or a part of one, that isn't theirs. */
+  | { kind: "others" }
+  | { kind: "unread" };
+/** One of the Assistant's chats, read back page by page (`chatPages`). */
+export type Chat = { agentId: string; pages: (want: () => number) => AsyncIterable<ChatTail> };
+
+const itemOf = (row: TailRow) => (forwardNote(row.item) ?? row.item) as { type?: string; text?: unknown; name?: string; detail?: unknown; input?: unknown; messageId?: string; clientMessageId?: string } | null;
+const timeOf = (row: TailRow) => Date.parse(row.timestamp ?? "") || null;
+const ASKS = /(?:needs_you|ask_question)$/;
+/** The last thing the Assistant asked in a text. */
+const lastQuestion = (text: string) => text.match(/[^.?!\n]+(?:\.(?=\S)[^.?!\n]+)*\?/g)?.at(-1)?.trim() ?? null;
+
+/** Finds the newest message of theirs that holds these words. A page that can't be read ends it: nothing is guessed. */
+export async function findQuote(asked: string, chats: readonly Chat[], sources: Sources, now: number): Promise<Found> {
+  const quote = wordsIn(asked);
+  let others = false, back: number | null = null;
+  if (!quote.length) return { kind: "none", back };
+  let left = QUOTE_ROWS;
+  for (const chat of chats) {
+    const rows: TailRow[] = [];
+    /** What the Assistant said right before a row, up to the message before it. `whole`: that was reached. */
+    const before = async (i: number): Promise<{ said: string; whole: boolean }> => {
+      let said = "";
+      for (let j = i - 1; j >= 0; j--) {
+        const item = itemOf(rows[j]!);
+        if (item?.type === "assistant_message" && typeof item.text === "string") said = `${item.text}\n${said}`;
+        else if (item?.type === "tool_call" && !isDelivered(item)) { if (ASKS.test(item.name ?? "")) said = `${JSON.stringify(item.detail ?? item.input ?? "").replace(/\\n/g, "\n")}\n${said}`; }
+        else if (item?.type === "user_message" && typeof item.text === "string") {
+          const sender = messageSender(item.text);
+          if (sender.kind === "system" && sender.source === "harness") continue;
+          // Somebody else's message after what it said leaves that standing; one of theirs answered it already.
+          if (said || sender.kind === "developer" || await theirOwn(item as PromptItem, timeOf(rows[j]!) ?? now, chat.agentId, sources)) return { said, whole: true };
+        }
+      }
+      return { said, whole: false };
+    };
+    let waits: { i: number; hit: Hit } | null = null, seen = 0;
+    const found = async (last: boolean): Promise<Found | null> => {
+      if (waits) {
+        const { i, hit } = waits, at = i + rows.length, { said, whole } = await before(at);
+        if (!whole && !last) return null;
+        waits = null;
+        const row = rows[at]!, item = itemOf(row)!;
+        // Words of the Assistant's own that they put in quote marks are still the Assistant's.
+        const marked = hit.inMarks && wordsIn(hit.inMarks);
+        if (marked && rows.slice(0, at).some(r => { const x = itemOf(r); return x?.type === "assistant_message" && typeof x.text === "string" && !places(wordsIn(x.text), marked).next().done; })) others = true;
+        else {
+          const { inMarks: _marks, asked: card, ...rest } = hit;
+          return { kind: "found", quote: { ...rest, id: item.messageId ?? item.clientMessageId ?? null, hash: textHash(hit.text), at: timeOf(row), short: size(quote) < WORDS_MIN ? { question: card ?? lastQuestion(said), proposal: card ?? said } : null } };
+        }
+      }
+      for (let i = rows.length - 1 - seen; i >= 0; i--) {
+        seen++;
+        const item = itemOf(rows[i]!);
+        if (item?.type !== "user_message" || typeof item.text !== "string" || places(wordsIn(item.text), quote).next().done) continue;
+        const own = await theirOwn(item as PromptItem, timeOf(rows[i]!) ?? now, chat.agentId, sources), hits = own ? [...hitsIn(item.text, quote)] : [];
+        const hit = hits.find(h => !h.inMarks) ?? hits[0];
+        if (!hit || size(quote) < WORDS_MIN && !hit.whole) { others ||= !hit; continue; }
+        waits = { i: i - rows.length, hit };
+        return found(last || size(quote) >= WORDS_MIN && !hit.inMarks);
+      }
+      return null;
+    };
+    try {
+      let first = true;
+      for await (const page of chat.pages(() => left > 0 ? Math.min(left, PAGE[first ? 0 : 1]) : 0)) {
+        first = false; left -= Math.max(page.entries.length, 1);
+        rows.unshift(...page.entries.sort((a, b) => a.seqStart - b.seqStart));
+        const oldest = page.entries.map(timeOf).find(t => t !== null) ?? null, far = left <= 0 || oldest !== null && now - oldest > QUOTE_BACK_MS;
+        const is = await found(page.start || far);
+        if (is) return is;
+        if (far && !page.start) return others ? { kind: "others" } : { kind: "none", back: oldest ?? now };
+      }
+    } catch { return { kind: "unread" }; }
+  }
+  return others ? { kind: "others" } : { kind: "none", back };
+}
+
+/** Why these words start nothing, and what to do. */
+export const noQuoteLine = (f: Exclude<Found, { kind: "found" }>): string => f.kind === "unread" ? "Nothing started: Follow-up couldn't read the whole chat with the developer, so it can't check these words. That says nothing about whether they asked. Put it on a card."
+  : f.kind === "others" ? "Nothing started: these words are in the chat, but only in a message or a part of one that isn't the developer's own (forwarded, pasted, quoted, or an agent's). Quote what the developer wrote, or put it on a card."
+  : `Nothing started: these words aren't in any message the developer wrote here${f.back === null ? "" : ` since ${new Date(f.back).toISOString()}, and older ones aren't read`}. Quote their words exactly as they wrote them, or put it on a card.`;
+
+/** Why a quote that is theirs doesn't cover this start (`key` null: work without an issue), or null when it does. */
+export function shortFor(q: Quote, key: string | null, teams?: Teams): string | null {
+  if (!q.short) return null;
+  const has = (text: string) => startKeys([text], teams).some(k => sameStart(k, startKeyOf(key!)));
+  if (key && has(q.said)) return null;
+  const { question, proposal } = q.short, names = question ? startKeys([question], teams) : [];
+  if (!question) return `"${q.said}" counts only as the answer to a question in your message right before it, and there is none.`;
+  if (key ? has(question) || !names.length && has(proposal) : !names.length) return null;
+  return `"${q.said}" answers a question about ${(names.length ? names : startKeys([proposal ?? ""], teams)).join(", ") || "other work"}, not ${key ?? "this work"}.`;
 }
 
 // ---------- what was started on them ----------
 
 export const ASKED_FILE = "asked-starts.json";
-const KEPT = 200;
-/** A request a start stands on. */
-export type RequestUse = { id: string | null; hash: string; key: string; words: string[]; /** It asks for one start. */ alone: boolean };
-const useSchema = z.object({ by: z.string(), id: z.string().nullable(), hash: z.string(), at: z.number(), key: z.string(), words: z.array(z.string()), open: z.literal(true).optional() });
+const KEPT = 400;
+/** What a start stands on: the words' message and their place in it, the issue ("" without one), and the work. `id` and `hash` empty: the Assistant's own idea. */
+export type RequestUse = { id: string | null; hash: string; from: number; to: number; /** When the message was written. */ sent: number | null; key: string; task: string };
+// `words` is from before 2.12.0-beta.11: such a use took the whole message.
+const useSchema = z.object({ by: z.string(), id: z.string().nullable(), hash: z.string(), at: z.number(), key: z.string(), words: z.array(z.string()).optional(), from: z.number().optional(), to: z.number().optional(), task: z.string().optional(), open: z.literal(true).optional() });
+type Use = z.infer<typeof useSchema>;
 const fileSchema = z.object({ version: z.literal(1), since: z.number().nullable(), uses: z.array(useSchema) });
 type AskedFile = z.infer<typeof fileSchema>;
-export const useOf = (a: Extract<Asked, { kind: "open" }>, key: string | null): RequestUse => ({ id: a.turn.id ?? null, hash: textHash(a.turn.message), key: key ? startKeyOf(key) : "", words: a.words, alone: a.alone });
-export const REQUEST_USED = "What the developer asked for here was started already, and one request counts for one start. Nothing more started. If they want another one, put it on a card.";
+export const useOf = (q: Quote | null, key: string | null, work: string): RequestUse => ({ id: q?.id ?? null, hash: q?.hash ?? "", from: q?.from ?? 0, to: q?.to ?? 0, sent: q?.at ?? null, key: key ? startKeyOf(key) : "", task: textHash(wordsIn(work).map(w => w.word).join(" ")) });
+export const REQUEST_USED = "This was started already on what the developer asked for, and the same words start the same work once. Nothing more started. If they want another one, put it on a card.";
 
 /**
- * `asked-starts.json`: which requests a start used up, by the message's id, or its words' hash up to that start, so the
- * same words written again later are a new request. A start that failed gives its request back.
+ * Whether that start used up what this one stands on. A message written after it is a new request. An issue starts once
+ * on what was written before; several issues can stand on one quote. Work without one: the same task, or words of the
+ * message that a start stands on already.
  */
+function spent(u: Use, r: RequestUse): boolean {
+  const same = !!r.hash && (u.id && r.id ? u.id === r.id : u.hash === r.hash), before = same || r.sent === null || r.sent <= u.at;
+  if (r.key) return before && !!u.key && sameStart(u.key, r.key);
+  return before && !!u.task && u.task === r.task || same && (u.from === undefined || u.from < r.to && r.from < u.to!);
+}
+
+/** `asked-starts.json`: which words a start stands on, by the message and the place in it. A start that failed gives them back. */
 export class AskedStarts {
   private store: JsonFileStore<AskedFile>;
   constructor(private d: { directory: string; now?: () => number }) {
@@ -142,16 +228,17 @@ export class AskedStarts {
   private now() { return this.d.now?.() ?? Date.now(); }
   /** Remembers from now on, once. An unreadable file starts over: nothing older than that counts. */
   async begin(): Promise<void> { if ((await this.store.read()).since === null) await this.store.mutate(f => { f.since ??= this.now(); }); }
-  async read(): Promise<{ since: number | null; took: (t: AskTurn) => Took[] }> {
-    const { since, uses } = await this.store.read();
-    return { since, took: t => uses.filter(u => hits(u, t.id ?? null, textHash(t.message), t.at ?? null)) };
+  /** The start that used this up (`by`), "before" when starts weren't remembered yet when it was written, or null. */
+  async taken(r: RequestUse): Promise<{ by: string } | "before" | null> {
+    const { since, uses } = await this.store.read(), u = uses.findLast(u => spent(u, r));
+    return u ? { by: u.by } : r.sent !== null && (since === null || r.sent < since) ? "before" : null;
   }
-  /** Used up by this start, in one write with the check: of two starts on one request the second is refused. */
+  /** Used up by this start, in one write with the check: of two starts on the same words the second is refused. */
   async use(by: string, requests: readonly RequestUse[]): Promise<void> {
     if (requests.length) await this.store.mutate(f => {
       const others = f.uses.filter(u => u.by !== by);
-      if (requests.some(r => others.some(u => hits(u, r.id, r.hash, null, true) && (r.alone || u.key === r.key && r.words.every(w => u.words.includes(w)))))) throw new Error(REQUEST_USED);
-      f.uses = [...others, ...requests.map(({ alone: _alone, ...r }) => ({ by, ...r, at: this.now(), open: true as const }))].slice(-KEPT);
+      if (requests.some(r => others.some(u => spent(u, r)))) throw new Error(REQUEST_USED);
+      f.uses = [...others, ...requests.map(({ sent: _sent, ...r }) => ({ by, ...r, at: this.now(), open: true as const }))].slice(-KEPT);
     });
   }
   /** The starts that can still fail. */
@@ -162,9 +249,4 @@ export class AskedStarts {
     await this.store.mutate(f => { f.uses = f.uses.filter(u => u.by !== by); });
     return true;
   }
-}
-/** Whether a use is of this message. `strict`: only by its id when both have one. */
-function hits(u: { id: string | null; hash: string; at: number }, id: string | null, hash: string, at: number | null, strict = false): boolean {
-  if (u.id && u.id === id) return true;
-  return u.hash === hash && !(strict && u.id && id) && (at === null || at <= u.at);
 }

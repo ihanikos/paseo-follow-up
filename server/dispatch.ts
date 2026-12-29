@@ -12,7 +12,7 @@ import { ourLine, type ImageRef, type ImageUpload } from "../shared/images";
 import type { Actor } from "../shared/actor";
 import { actorBy } from "../shared/actor";
 import {
-  ACTIONS_MAX, DISPATCH_PENDING, HANDOFF_ACTION, alsoLine, KIND_WORD, LIST_SHOWN, RECORDS_MAX, UNDO_WINDOW_MS, actionsFor, baseReason, branchFor, dispatchFileSchema, dispatchRecordSchema,
+  ACTIONS_MAX, DISPATCH_PENDING, HANDOFF_ACTION, alsoLine, KIND_WORD, LIST_SHOWN, RECORDS_MAX, UNDO_WINDOW_MS, ASSISTANT_UNDO_MS, type Said, actionsFor, baseReason, branchFor, dispatchFileSchema, dispatchRecordSchema,
   effectiveActions, emptyDispatchFile, linearSource, parseSource, recentRecords, renderAction, resolveWhere, retryDelay, textHash, titleFor,
   undoable, usesBody, validateAction, builtinAction,
   type ActionAgent, type DispatchPlan, type ExistingWorkspace, type SourceRoute, type DispatchAction, type DispatchFile, type DispatchRecord, type DispatchSource, type WhereProject,
@@ -118,16 +118,21 @@ export type DispatchDeps = {
   /** The Paseo API, or null while it can't be reached. */
   paseo(): Promise<DispatchPaseo | null>;
   /**
-   * A blocker for this caller and source (the Overseer's new-workspace gate: the developer approved this key), or
-   * null. `key`: the source's Linear key, or every key of a start with several; null for any other source. `actionId`: the action it would run ("task" is
-   * the Assistant's handoff, which the developer's own request covers). A check that fails blocks the start.
+   * The Assistant's new-workspace gate (a-true-quote-starts-it): why it can't start, and what the developer wrote; null
+   * for any other caller. `key`: the source's key, or every key of a start with several; null for any other source.
+   * A check that fails blocks the start.
    */
-  gate?(actor: Actor, key: string | readonly string[] | null, actionId?: string | null, /** Its task and title, to tell which of the developer's requests it is for. */ work?: string): Promise<string | null>;
+  gate?(actor: Actor, key: string | readonly string[] | null, asked?: string, /** Its task and title: the same work starts once. */ work?: string): Promise<{ refusal: string | null; said?: Said } | null>;
   /**
    * Right before a start is recorded, for every caller: throws when this work is starting already; else what the start
    * settles is settled in one write (server/held-plans.ts). Returns how to give it back when nothing was recorded.
    */
   claim?(actor: Actor, start: AskedStart): Promise<(() => Promise<void>) | null>;
+  /**
+   * an-undo-loses-nothing: stops the agent of a start of the Assistant's, then says what else its workspace holds (work
+   * that isn't saved, another agent, a terminal), or null when nothing would be lost. What can't be read counts as held.
+   */
+  stopAndCheck?(record: DispatchRecord): Promise<string | null>;
   /** After the agent starts: link the source, set the goal. Best effort. */
   afterCreate?(record: DispatchRecord, source: DispatchSource, action: DispatchAction): Promise<void>;
   /** Pasted images on disk (server/image-store.ts). Absent (tests): images are refused. */
@@ -158,6 +163,8 @@ export type DispatchInput = {
    * chat's, not a pick, so it saves no rule and no last used project.
    */
   context?: string;
+  /** The developer's words the Assistant quotes for this start (`gate`); the dispatch tool passes it on. */
+  asked?: string;
   /** More Linear keys for the same workspace, approved, listed to the agent and linked like the source's. */
   also?: readonly string[];
   /**
@@ -166,6 +173,7 @@ export type DispatchInput = {
    */
   id?: string;
   instructions?: string;
+  undoMs?: number;
   start?: DispatchRecord["start"];
 };
 
@@ -340,8 +348,8 @@ export class DispatchService {
     }, input.note) : "";
     const instructions = input.instructions ?? (rendered && [rendered, alsoLine(also, action?.id), input.context].filter(Boolean).join("\n\n"));
     const ask = askedKeys(source, also);
-    const gate = await this.d.gate?.(actor, ask, action?.id ?? null, workOf(title, source, input.context)).catch(error => { blockers.push(errorLine(error)); return null; });
-    if (gate) blockers.push(gate);
+    const gate = await this.d.gate?.(actor, ask, input.asked, workOf(title, source, input.context)).catch(error => { blockers.push(errorLine(error)); return null; });
+    if (gate?.refusal) blockers.push(gate.refusal);
     // This dispatch's own agent (the Agent chip, dispatch's `agent`, start_workspace's provider/model/thinking): ids or
     // labels, checked against Paseo's catalog by the one check (invariant 369).
     // A partial pick keeps the configured rest: it's laid over the agent this action would start without it.
@@ -352,7 +360,7 @@ export class DispatchService {
     const others = await Promise.all(also.map(async key => ({ key, ws: await this.d.existing(parseSource(key)).catch(() => null) })));
     const taken = [...existing && source.key ? [{ key: source.key, ws: existing }] : [], ...others].flatMap(o => o.ws ? [{ key: o.key, workspaceId: o.ws.workspaceId, title: o.ws.title }] : []);
     return {
-      ...(taken.length ? { taken } : {}), ...(gate ? { gate } : {}), ...(also.length ? { also } : {}),
+      ...(taken.length ? { taken } : {}), ...(gate ? { assistant: true as const } : {}), ...(gate?.refusal ? { gate: gate.refusal } : {}), ...(gate?.said ? { said: gate.said } : {}), ...(also.length ? { also } : {}),
       source, action: action ? { id: action.id, name: action.name } : null,
       actions: offered.map(a => ({ id: a.id, name: a.name, icon: a.icon, description: a.description })),
       where, base, branch, title, workspace, takesWorktree, agent: agent.label,
@@ -410,9 +418,9 @@ export class DispatchService {
       actionId: action.id, actionName: action.name, projectId: plan.where.projectId!, projectName: plan.where.projectName!, workspace: plan.workspace,
       base: plan.base?.name ?? null, branch: plan.branch, prNumber: plan.source.kind === "pr" ? plan.source.number : null, title: plan.title, nameFrom: paseoNamesFrom({ kind: plan.source.kind, words: plan.source.body, typedTitle: input.title, images: images.length }), agentLabel: plan.agent, agent: input.agent ? plan.agentPick.own ?? input.agent : null,
       promptHash: plan.hash, prompt: plan.instructions, images, ...(ourLine(plan.source.body, images) ? { imagesOnly: true } : {}), state: "queued", step: "Waiting to start", workspaceId: null, agentId: null, error: null, leftBehind: null,
-      attempts: 0, nextTryAt: null, undoUntil: null, ...(input.start ? { start: input.start } : {}),
+      attempts: 0, nextTryAt: null, undoUntil: null, ...(input.undoMs ?? (plan.assistant ? ASSISTANT_UNDO_MS : 0) ? { undoMs: input.undoMs ?? ASSISTANT_UNDO_MS } : {}), ...(input.start ? { start: input.start } : {}),
     })).catch(refused);
-    const giveBack = await this.d.claim?.(actor, { id, keys: [...plan.source.kind === "linear" && plan.source.key ? [plan.source.key] : [], ...plan.also ?? []], projectId: plan.where.projectId, branch: plan.branch, title: plan.title, ask: askedKeys(plan.source, plan.also ?? []), handoff: action.id === HANDOFF_ACTION, work: workOf(plan.title, plan.source, input.context) }).catch(refused);
+    const giveBack = await this.d.claim?.(actor, { id, keys: [...plan.source.kind === "linear" && plan.source.key ? [plan.source.key] : [], ...plan.also ?? []], projectId: plan.where.projectId, branch: plan.branch, title: plan.title, ask: askedKeys(plan.source, plan.also ?? []), ...(input.asked ? { asked: input.asked } : {}), work: workOf(plan.title, plan.source, input.context) }).catch(refused);
     const dropped: ImageRef[] = [];
     const first = await this.d.store.mutate(f => {
       // Two presses at once: the first one's record stands, and only it starts.
@@ -536,7 +544,7 @@ export class DispatchService {
       await this.patch(id, { state: "failed", error: errorLine(error), leftBehind: archived ? "The workspace was archived again; nothing is left behind." : "The workspace couldn't be archived; archive it from Paseo's sidebar.", workspaceId: archived ? null : workspace.id, prompt: null, made: undefined });
       return;
     }
-    const done = await this.patch(id, { state: "created", step: null, agentId, prompt: null, made: undefined, undoUntil: this.iso(this.now() + UNDO_WINDOW_MS) });
+    const done = await this.patch(id, { state: "created", step: null, agentId, prompt: null, made: undefined, undoUntil: this.iso(this.now() + (r.undoMs ?? UNDO_WINDOW_MS)) });
     if (done && act) await this.d.afterCreate?.(done, source ?? { kind: r.source.kind, key: r.source.key, title: r.source.title, url: r.source.url, body: "", team: null, repo: null, number: r.prNumber, branchHint: null, state: null, read: false }, act).catch(error => this.d.log?.(`dispatch ${id} after create: ${errorLine(error)}`));
   }
 
@@ -650,9 +658,11 @@ export class DispatchService {
     if (!r) throw new Error("No such dispatch. It may be older than the last 50.");
     // Still waiting for Paseo: nothing exists yet, so Undo is a cancel.
     if (r.state === "queued") return this.cancel(dispatchId);
-    if (!undoable(r, this.now())) throw new Error(r.state === "undone" ? "Already undone." : r.state !== "created" ? "Only a created workspace can be undone." : "Undo is offered for 10 minutes after the start; archive it from Paseo's sidebar instead.");
+    if (!undoable(r, this.now())) throw new Error(r.state === "undone" ? "Already undone." : r.state !== "created" ? "Only a created workspace can be undone." : `Undo was offered for ${r.undoMs ? "an hour" : "10 minutes"} after the start. "${r.title}" is still there: archive it from Paseo's sidebar.`);
     const paseo = await this.d.paseo();
     if (!paseo) throw new Error("Paseo can't be reached. Try again in a moment.");
+    const held = r.undoMs ? await this.d.stopAndCheck?.(r) : null;
+    if (held) return (await this.patch(dispatchId, { state: "undone", undoUntil: null, leftBehind: held }))!;
     if (!archivedNow(await paseo.workspaces.archive(r.workspaceId!))) throw new Error("Paseo didn't archive it: something in it isn't saved yet. Archive it from Paseo's sidebar.");
     return (await this.patch(dispatchId, { state: "undone", undoUntil: null }))!;
   }
