@@ -46,7 +46,7 @@ export async function theirOwn(item: PromptItem, at: number, agentId: string, so
 }
 
 /** The developer's last messages in an agent's chat, newest first, each with what the agent said before it. */
-export async function developerTurns(read: (limit: number) => Promise<ChatTail>, agentId: string, sources: Sources, now: number, max = DEVELOPER_TURNS, enough: (turns: AskTurn[]) => boolean = turns => !!startAsk(turns), /** A proposal holds the agent's own tool calls too: what it put on a card. */ cards = false): Promise<AskTurn[]> {
+export async function developerTurns(read: (limit: number) => Promise<ChatTail>, agentId: string, sources: Sources, now: number, max = DEVELOPER_TURNS, enough: (turns: AskTurn[]) => boolean = turns => !!startAsk(turns)): Promise<AskTurn[]> {
   let turns: AskTurn[] = [];
   for (const limit of TAILS) {
     const tail = await read(limit).catch(() => null);
@@ -54,14 +54,13 @@ export async function developerTurns(read: (limit: number) => Promise<ChatTail>,
     if (!tail) break;
     const { entries } = tail;
     turns = [];
-    let open: AskTurn | null = null, followed = false;
+    let open: AskTurn | null = null;
     for (let i = entries.length - 1; i >= 0; i--) {
       const item = (forwardNote(entries[i]!.item) ?? entries[i]!.item) as { type?: string; text?: unknown; messageId?: string; clientMessageId?: string } | null;
       if (item?.type === "assistant_message" && typeof item.text === "string") { if (open) open.proposal = `${item.text}\n${open.proposal}`; continue; }
       if (item?.type !== "user_message" || typeof item.text !== "string") {
         // Another agent's message after the offer leaves it standing; one before what the agent said last ends it.
-        if (isDelivered(item)) { if (!turns.length) followed = true; if (open?.proposal) open = null; }
-        else if (cards && open && item?.type === "tool_call") { const { detail, input } = item as { detail?: unknown; input?: unknown }, body = detail ?? input; if (body) open.proposal = `${typeof body === "string" ? body : JSON.stringify(body)}\n${open.proposal}`; }
+        if (isDelivered(item) && open?.proposal) open = null;
         continue;
       }
       const sender = messageSender(item.text);
@@ -69,9 +68,9 @@ export async function developerTurns(read: (limit: number) => Promise<ChatTail>,
       if (turns.length >= max) break;
       // A message they forwarded isn't their words (invariant 1282): it asks for nothing and is never quoted as theirs.
       const own = await theirOwn(item as PromptItem, Date.parse(entries[i]!.timestamp ?? "") || now, agentId, sources);
-      if (!own) { if (!turns.length) followed = true; if (open?.proposal || sender.kind === "developer") open = null; continue; }
+      if (!own) { if (open?.proposal || sender.kind === "developer") open = null; continue; }
       // How a line marks a voice note, not a word of theirs.
-      open = { message: own.replace(/^\[voice \d+:\d\d\] /gm, ""), proposal: "", id: item.messageId ?? item.clientMessageId ?? null, at: Date.parse(entries[i]!.timestamp ?? "") || null, ...(followed && !turns.length ? { followed: true as const } : {}) };
+      open = { message: own.replace(/^\[voice \d+:\d\d\] /gm, ""), proposal: "" };
       turns.push(open);
     }
     if (turns.length >= max || (turns.length && enough(turns)) || tail.start) break;
