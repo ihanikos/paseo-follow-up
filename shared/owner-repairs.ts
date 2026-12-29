@@ -46,16 +46,17 @@ export const OWNER_QUIET_MS = 60 * 60_000;
 /**
  * Each open PR's opener: the agent whose command opened it, else the one that registered it when that isn't the main
  * agent, else (PRs from before the opener was kept) the one agent whose task says it opened it. A PR the main agent
- * opened isn't in here, nor one that nobody is known to have opened. A task that only lists the PR (`afterPrs`) may just wait for it.
+ * opened isn't in here, nor one of an agent that was the main agent here before (the role went on, and its PRs with it),
+ * nor one that nobody is known to have opened. A task that only lists the PR (`afterPrs`) may just wait for it.
  */
-export function prAgents(w: Pick<Workspace, "mainAgentId" | "prs" | "obligations" | "prRoutes">): Map<string, string> {
-  const out = new Map<string, string>();
+export function prAgents(w: Pick<Workspace, "mainAgentId" | "mainHistory" | "prs" | "obligations" | "prRoutes">): Map<string, string> {
+  const out = new Map<string, string>(), mains = new Set([w.mainAgentId, ...(w.mainHistory ?? []).map(c => c.from)]);
   for (const p of w.prs) {
     if (finishedPr(p) || w.prRoutes?.[p.key]) continue;
-    const registered = p.registeredAgentId === w.mainAgentId ? undefined : p.registeredAgentId;
+    const registered = mains.has(p.registeredAgentId ?? "") ? undefined : p.registeredAgentId;
     const said = p.openedBy ?? registered ? [] : [...new Set(w.obligations.filter(o => handedOff(w, o) && o.opened?.some(k => samePrKey(k, p.key))).map(o => o.workingAgentId!))];
     const by = p.openedBy ?? registered ?? (said.length === 1 ? said[0] : undefined);
-    if (by && by !== w.mainAgentId) out.set(p.key, by);
+    if (by && !mains.has(by)) out.set(p.key, by);
   }
   return out;
 }
@@ -117,7 +118,10 @@ export function planOwnerRepairs(w: Workspace, tasks: readonly Task[], agents: R
     if (went) { r.state = "sent"; r.sentAt = r.activityAt = went; }
     const print = printOf(w, r.tasks);
     if (r.print !== print) { if (r.print) r.changedAt = at; r.print = print; }
-    if (a?.moving) r.activityAt = at;
+    // A job its turn left running is movement for a while only: a dev server never ends, and would keep the repair, and one of Auto-send's turns, for good.
+    if (a?.turn) delete r.jobSince; else if (a?.moving) r.jobSince ??= at;
+    const left = !!a?.moving && !a.turn && o.now - Date.parse(r.jobSince!) > IN_PROGRESS_MAX_MS, moving = !!a?.moving && !left;
+    if (moving) r.activityAt = at;
     // Its message left the queue without a word (a lost queue file): never sent, so the next agent gets it.
     if (r.state === "sending" && !o.onQueue(r.id)) { settle(r); continue; }
     const waits = r.state === "queued" || r.state === "sending" && o.unsent(r.id);
@@ -125,10 +129,10 @@ export function planOwnerRepairs(w: Workspace, tasks: readonly Task[], agents: R
     if (a === undefined) { if (o.now - Date.parse(r.sentAt ?? r.createdAt) > IN_PROGRESS_MAX_MS && (waits || r.state === "sent")) settle(r); continue; }
     if (a === null) { if (r.state === "sent") settle(r); continue; }
     const open = r.tasks.filter(t => openNow.has(conditionId(t)));
-    if (r.state === "sent" && !a.moving) {
+    if (r.state === "sent" && !moving) {
       // Judged on a GitHub read newer than its work: the read from before its push still shows what it fixed.
       const since = r.activityAt ?? r.sentAt ?? at, unread = open.some(t => !readSince(w, t, since));
-      if (!a.busy && o.now - Date.parse(since) > (unread ? OWNER_READ_MAX_MS : UNACKNOWLEDGED_MS)) {
+      if ((!a.busy || left) && o.now - Date.parse(since) > (unread ? OWNER_READ_MAX_MS : UNACKNOWLEDGED_MS)) {
         // Only its merge queue's word is left: the developer's at once (invariant 1235), an hour would change nothing.
         if (open.every(queueTask)) { settle(r); continue; }
         r.triedAt ??= at;
@@ -136,7 +140,7 @@ export function planOwnerRepairs(w: Workspace, tasks: readonly Task[], agents: R
     }
     // The hour counts from when the message was in its line. One it is free for waits for Auto-send's pace, not for it.
     const moved = Math.max(...[r.sentAt ?? r.createdAt, r.activityAt, r.changedAt].map(x => x ? Date.parse(x) : 0));
-    if ((r.triedAt || a.busy && !a.moving && (waits || r.state === "sent")) && o.now - moved > OWNER_QUIET_MS) settle(r);
+    if ((r.triedAt || a.busy && !moving && (waits || r.state === "sent")) && o.now - moved > OWNER_QUIET_MS) settle(r);
   }
   const auto = w.enable_tracking && !w.archived && !w.dormant && w.enable_auto_sends && !w.hold && !o.held;
   const owners = auto ? prAgents(w) : new Map<string, string>();
@@ -165,7 +169,9 @@ export function planOwnerRepairs(w: Workspace, tasks: readonly Task[], agents: R
     const line = lineOf(next), mine = fresh.get(line);
     if (mine) mine.tasks.push(t); else fresh.set(line, { ...next, tasks: [t] });
   }
-  const next = list.filter(r => r.state !== "queued" || fresh.has(lineOf(r)));
+  // Paseo couldn't be asked about its agent this once: it keeps its place in the line.
+  const unread = (r: OwnerRepair) => auto && agents[r.agentId] === undefined && !ownerMoved(w, r) && r.tasks.every(t => openNow.has(conditionId(t)) && !manual.has(t.key));
+  const next = list.filter(r => r.state !== "queued" || fresh.has(lineOf(r)) || unread(r));
   for (const [line, { agentId, opener, from, tasks: mine }] of fresh) {
     const title = agents[agentId]!.title;
     const r = next.find(r => r.state === "queued" && lineOf(r) === line);
@@ -179,12 +185,12 @@ export function planOwnerRepairs(w: Workspace, tasks: readonly Task[], agents: R
   if (kept.length) w.ownerRepairs = kept; else delete w.ownerRepairs;
 }
 
-/** The queued repairs that may go now: their settle minute is over, their agent is free and is on no other one. */
+/** The queued repairs that may go now: their settle minute is over, their agent is free and is on no other one, and no other agent is on their PR. */
 export function dueOwnerRepairs(w: Workspace, agents: RepairAgents, now: number, settleMs = SETTLE_MS): OwnerRepair[] {
-  const list = w.ownerRepairs ?? [];
-  const due = list.filter(r => r.state === "queued" && agents[r.agentId]?.busy === false && now - Date.parse(r.createdAt) >= settleMs &&
-    !list.some(x => x.agentId === r.agentId && ["sending", "sent"].includes(x.state) && !x.triedAt));
-  return due.filter((r, i) => due.findIndex(x => x.agentId === r.agentId) === i);
+  const list = w.ownerRepairs ?? [], on = list.filter(x => ["sending", "sent"].includes(x.state) && !x.triedAt), due: OwnerRepair[] = [];
+  for (const r of list) if (r.state === "queued" && agents[r.agentId]?.busy === false && now - Date.parse(r.createdAt) >= settleMs &&
+    ![...on, ...due].some(x => x.agentId === r.agentId || x.tasks.some(a => r.tasks.some(b => a.target === b.target)))) due.push(r);
+  return due;
 }
 /** Why a repair is no longer this agent's: the PR has another opener now. */
 export const ownerMoved = (w: Workspace, r: OwnerRepair): boolean => { const owners = prAgents(w); return !r.from && r.tasks.some(t => owners.get(t.target) !== (r.opener ?? r.agentId)); };

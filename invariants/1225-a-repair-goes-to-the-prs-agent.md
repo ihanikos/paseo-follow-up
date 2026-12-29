@@ -1,11 +1,11 @@
 1225. **A repair goes to the PR's own agent** (`a-repair-goes-to-the-prs-agent`). What Auto-send would send the main
    agent about a PR goes to the agent whose command opened it (`Pr.openedBy`), wherever it runs, whoever registered the PR
-   and with or without a task; when nobody saw it opened, to the agent that registered it, unless that is the main agent.
+   and with or without a task; when nobody saw it opened, to the agent that registered it, unless that is the main agent, or was (its PRs go with the role).
    A task that only lists the PR may just wait for it, so that is never enough. Who opened a PR is said by the agent hook
    when the command runs, by the whole ended turn (also what came before another agent's message joined it) and by
-   histories read anyway; nothing is loaded for it. The repair waits for what holds one to the main agent (invariant 56),
+   histories read anyway; nothing is loaded for it, and a link that may be another PR's (its output cut, a second command that reads PRs) credits nobody. The repair waits for what holds one to the main agent (invariant 56),
    and for the agent's own turn however long it takes. One try per condition, and no condition is ever with two agents.
-   The agent keeps what is still open while anything moves (its turn or job, a push, a change on the PR; never a permission
+   The agent keeps what is still open while anything moves (its turn, a job it left running for two hours, a push, a change on the PR; never a permission
    prompt). After an hour without, the nearest live agent above it hears once who had it and since when; without one, or
    after a quiet hour there too, the main agent does. A new problem on the PR is the opener's again. One agent per PR
    (`one-agent-per-pr`): while the main agent is on a PR, new conditions there are its own, and its message leaves out a PR
