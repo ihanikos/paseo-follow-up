@@ -33,7 +33,7 @@ import { realpathNearest } from "./server/write-through";
 import { pluginCaller } from "./server/call-plugin/index";
 import { EngineLink, engineSocketPath, relayDictation } from "./server/dictation-engine";
 import { ALERT_TTL, parseAlertId } from "./shared/alerts";
-import { WriteHealth } from "./server/write-behind";
+import { awaitLock, WriteHealth } from "./server/write-behind";
 import { actorBy, actorOf, DEVELOPER, type Actor } from "./shared/actor";
 import { TICK_MS } from "./shared/poll";
 import { PluginMove } from "./server/plugin-move";
@@ -78,7 +78,7 @@ import type { ZodType, output as zOutput } from "zod";
 import { mkdir, writeFile } from "node:fs/promises";
 import { agentRunning, DISMISSED_ASK_NOTE, sameAsk } from "./shared/inbox";
 import { DeviceZoneStore } from "./server/device-zone";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { hostname } from "node:os";
@@ -189,7 +189,7 @@ import { TheirWord } from "./server/their-word-gate";
 import { BY_AGENT } from "./shared/activity";
 import { moreAllowed, StepGate, stepPlan, type StepArgs, type StepContext } from "./server/pr-steps-gate";
 import { askPrReader, OutdatedAsks } from "./server/outdated-asks";
-import { FinishGitReader, restoreMcpConfig } from "./server/finish-git";
+import { FinishGitReader, restoreMcpConfig, writeFinishGit } from "./server/finish-git";
 import { foldersOf, knowsFolder } from "./server/proven-folder";
 import { archiveFinished, type ArchiveResult } from "./server/finish-archive";
 import { archiveAllConfirm, archiveResultLine, finished, FINISHED_WORD } from "./shared/finish";
@@ -368,6 +368,7 @@ export default function contribute(host: PluginServerContext) {
   try { dataMove = moveData(paseoHome); if (dataMove.status === "moved") console.warn(`[follow-up] moved data from ${dataMove.from} to ${dataMove.to}`); }
   catch (error) { console.error("[follow-up] couldn't move 1.x's data; starting on whatever the new directory holds", error); }
   const directory = dataDirs(paseoHome).directory;
+  awaitLock(directory); // before the first store is made: the previous worker may still be saving, and `ready` takes the lock
   const deviceZone = new DeviceZoneStore(directory);
   // Resolved, as the agent hook names it (its own import.meta.url): the workspace text in the system prompt and the
   // hook's must be the same words, or every session start says it all again under a symlinked Paseo home.
@@ -375,11 +376,8 @@ export default function contribute(host: PluginServerContext) {
   // Which worker's native tools a session has, for the agent hook. Its file is written once this worker holds
   // the lock, which every session it opens waits for (`ready`).
   const toolsInstance = new ToolsInstance(directory);
-  // Invariant 439: the GitHub request counts live beside the rest of the data; agents' gh commands come in from the
+  // Invariant 439: the GitHub request counts live beside the rest of the data (read by `ready`, with the lock held); agents' gh commands come in from the
   // provider hook's file every 10 minutes (and on each read), so the file stays small.
-  void githubUsage().attach(directory).catch(() => undefined);
-  // The job register (server/job-runs.ts): each loop reports to it where it already starts, finishes and fails.
-  void jobRuns().attach(directory).catch(() => undefined);
   const ghCommandsTimer = setInterval(() => void ingestCommands(join(directory, "hook-state"), githubUsage()).catch(() => 0), 10 * 60_000); ghCommandsTimer.unref?.();
   // Every RPC handler, also callable in-process: native agent tools run the same handlers the stdio bridge reaches.
   const handlers = new Map<string, { input: { parseAsync(value: unknown): Promise<unknown> }; run: (input: any, context: Omit<PluginHandlerContext, "paseo"> & { paseo: LastingApi }) => unknown }>();
@@ -630,7 +628,8 @@ export default function contribute(host: PluginServerContext) {
   engine.checkWatches = checkWatches;
   // a-repair-goes-to-the-prs-agent: who opened each PR, from the hook, the end of a turn and the histories discovery reads.
   const prOpeners = engine.openers = new PrOpeners(directory);
-  const noteOpened = (agentId: string, items: readonly unknown[]) => void prOpeners.read(agentId, items).catch(() => undefined);
+  // A turn that ends while the previous worker still holds the lock is noted once it is gone, not refused.
+  const noteOpened = (agentId: string, items: readonly unknown[]) => void ready.then(() => prOpeners.read(agentId, items)).catch(() => undefined);
   turnTimeline.whole = noteOpened; gateway.opened = noteOpened;
   // Scheduled tasks (a-scheduled-task-arrives-once-at-its-time): a task's time trigger goes out once, at its time,
   // Auto-send or not; the agent is read the same way as for a checks verdict (no load).
@@ -711,7 +710,6 @@ export default function contribute(host: PluginServerContext) {
           made.push(c);
           changed(w);
         }
-        return state;
       });
       return made;
     },
@@ -721,7 +719,7 @@ export default function contribute(host: PluginServerContext) {
   const finishGit = new FinishGitReader({
     snapshot: () => store.snapshot(),
     cwds: id => gateway.workspaceCwds.get(id) ?? [],
-    write: async (id, git) => { await store.mutate(state => { const w = state.workspaces.find(x => x.id === id); if (w) w.finishGit = git; return state; }); },
+    write: writeFinishGit(store),
   });
   engine.finishGit = finishGit;
   engine.stopClock = stopClock;
@@ -1460,12 +1458,16 @@ export default function contribute(host: PluginServerContext) {
     await copyFile(join(directory, "state.json"), join(directory, "state.before-active-scope.json.bak"), 1).catch(error => { if (!["ENOENT", "EEXIST"].includes((error as NodeJS.ErrnoException).code ?? "")) throw error; });
   };
   const ready = (async () => {
-    // Getting started: fresh or existing is decided from what's on disk before anything below writes state.
-    await onboarding.init().catch(() => undefined);
+    // Which host runs the one-host jobs is known during the wait too; the lock reads it anew.
     await fleet.load();
     // The store releases its own claim (invariant 380); stop never reads a release start-up may not have handed back yet.
     await store.lock({ onWait: pid => { waiting = `Waiting for the previous Follow-up worker to exit${pid ? ` (pid ${pid})` : ""}.`; } });
     waiting = null; lockHeld = true; toolsInstance.hold();
+    // Getting started: fresh or existing is decided from what's on disk before anything below writes state.
+    await onboarding.init().catch(() => undefined);
+    // The GitHub request counts, and the job register (server/job-runs.ts: each loop reports to it where it already
+    // starts, finishes and fails). Added to what was counted since this worker started.
+    await Promise.allSettled([githubUsage().attach(directory), jobRuns().attach(directory)]);
     // Before anything ticks: which repositories are No review (agentMerges), so the first tick after a restart is already quiet.
     await prWorkflow.read();
     // And whose repositories are the developer's own (the default's "No review in your own repos"): gh's local
@@ -3616,7 +3618,8 @@ export default function contribute(host: PluginServerContext) {
     return { ...row, version, name: pkg.name, notes: pkg.notes, releases: pkg.releases };
   }).catch(error => { self = null; throw error; });
   // Record the version at start (in the background), so "Updated to X 2h ago" counts from the reload, not first view.
-  void ready.then(() => selfInstall()).catch(() => undefined);
+  // Asked before the lock was held, the version read then wasn't recorded: `started` does nothing the second time.
+  void ready.then(async () => { const { version } = await selfInstall(); await versions.started(version, (await onboarding.init()).install === "existing"); }).catch(() => undefined);
   const releaseNotesView = async (): Promise<ReleaseNotesView> => {
     const [me, file, updates] = await Promise.all([selfInstall(), versions.read(), updatesStore.read()]);
     return demoOverride(directory, "release-notes", releaseNotesViewSchema, { version: me.version, name: me.name ?? PLUGIN_NAME, installKind: me.installKind, previous: file.previous ?? null, updatedAt: file.startedAt ?? null, hostSeen: file.hostSeen ?? null, enable_whats_new: updates.enable_whats_new !== false, notes: me.notes, releases: me.releases });
@@ -5571,8 +5574,7 @@ export default function contribute(host: PluginServerContext) {
   // Stop-hook nudge. The flag is only in the agent snapshot, so session open reads it once per agent.
   let saveBackground: () => Promise<void> = async () => {};
   const background = new BackgroundAgents(() => saveBackground());
-  saveBackground = backgroundAgentsFile(directory, () => background.ids);
-  try { background.seed(JSON.parse(readFileSync(join(directory, "background-agents.json"), "utf8"))?.agents); } catch { /* none yet */ }
+  saveBackground = backgroundAgentsFile(directory, background);
   const isBackground = (agentId: string, paseo: PluginHandlerContext["paseo"]) => background.check(agentId, async id => {
     const agent = (await paseo.agents.ref(id).refresh())?.agent as { background?: unknown; workspaceId?: string | null; labels?: Record<string, string> } | undefined;
     // The snapshot also tells the helper-workspace memo this agent's workspace and kind.
@@ -5845,7 +5847,7 @@ export default function contribute(host: PluginServerContext) {
           // Last, so everything above is as it was when the turn ended. The read is the one the handlers below share; one that failed or is empty says nothing.
           compacted: event.outcome.kind === "completed" && await inboxDirectory.turnItems!(event.agent.id, event.turnId ?? null).then(items => items.length ? compactionOnly(items) : null, () => null) }))(owedKept);
       const turnRead = () => inboxDirectory.turnItems!(event.agent.id, event.turnId ?? null);
-      const thisEnd = { turnId: event.turnId ?? null, finished: event.outcome.kind === "completed", at: endedAt };
+      const thisEnd = { turnId: event.turnId ?? null, finished: event.outcome.kind === "completed", at: endedAt, startedAt: startedAt || null };
       if (event.outcome.kind === "failed" && conversationGone(event.outcome.error)) await contextRequests.gone(event.agent.id, GONE_REASON).catch(() => undefined);
       void answersKept?.turnEnded(event.agent.id, event.outcome.kind === "completed" ? "finished" : event.outcome.kind === "failed" ? "failed" : "stopped", endedAt).catch(() => undefined);
       const interruption = event.outcome.kind === "canceled" || event.outcome.kind === "failed" ? { turnId: event.turnId, at: new Date().toISOString(), kind: event.outcome.kind } : null;

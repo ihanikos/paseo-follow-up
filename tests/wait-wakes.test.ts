@@ -360,4 +360,9 @@ test("a start that couldn't read its settings or its book is tried again, and go
   await rmdir(join(directory, WAKE_BOOK)); await wakes.load();
   now += 10 * MIN; await wakes.pass();
   assert.deepEqual(agents, ["potter"]);
+  // The next worker hears of a stopped message before it read the book (the previous one may still hold the lock).
+  const book = await readFile(join(directory, WAKE_BOOK), "utf8"); assert.match(book, /dry-run/);
+  const next = new WaitWakes(directory, { snapshot: async () => ({ version: 2, workspaces: [w] }) as unknown as State, held: () => false, now: () => now, releases: async () => undefined, mode: async () => "dry-run", agent: async () => null });
+  await next.neverRan([{ id: "waited:potter:1" }]);
+  assert.equal(await readFile(join(directory, WAKE_BOOK), "utf8"), book);
 });

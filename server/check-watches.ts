@@ -65,7 +65,7 @@ export class CheckWatches {
     outside?: Pick<OutsideReads, "pr" | "branch" | "look" | "read">;
     now?: () => number;
   }) {
-    this.persist = new WriteBehind({ path: join(directory, WATCH_FILE), encode: v => JSON.stringify(v) });
+    this.persist = new WriteBehind({ path: join(directory, WATCH_FILE), encode: v => JSON.stringify(v), forget: () => { this.value = null; this.tells = []; this.heard = []; } });
   }
   private now(): number { return (this.deps.now ?? Date.now)(); }
   async flush(): Promise<void> { await this.persist.flush(); }
@@ -73,7 +73,7 @@ export class CheckWatches {
     if (this.value) return this.value;
     let file: { watches: CheckWatch[]; told: ToldResult[] }; let tells: Tell[] = [];
     try {
-      const raw = JSON.parse(await readFile(join(this.directory, WATCH_FILE), "utf8"));
+      const raw = JSON.parse(await this.persist.read());
       file = checkWatchFileSchema.parse(raw);
       tells = z.array(tellSchema).catch([]).parse(raw.tells ?? []);
     }

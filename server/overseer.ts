@@ -109,7 +109,7 @@ export type OverseerDeps = {
    */
   handoffs?: { started(input: { dispatchId?: string; workspaceId?: string; agentId?: string; title: string; origin: HandoffOrigin }): Promise<void> };
   store: { snapshot(): Promise<State> };
-  inbox: { list(): Promise<{ rows: InboxRow[] }>; brief(agentId: string): Promise<Brief | null>; noteDelivery(agentId: string, messageId: string | null, by?: "developer"): Promise<void> };
+  inbox: { list(): Promise<{ rows: InboxRow[] }>; brief(agentId: string): Promise<Brief | null>; noteDelivery(agentId: string, messageId: string | null, by?: "developer", written?: string): Promise<void> };
   priorities: { read(): Promise<Priority[]> };
   /** Who sent a message (the inbox's ledger and other plugins' files): the new-workspace gate reads the same sources as Needs-you. */
   sources?: Sources;
@@ -354,9 +354,9 @@ export class Overseer {
   async ask(paseo: OverseerPaseo, text: string, images?: { data: string; mimeType: string }[], theirs = false): Promise<OverseerState> {
     const ask = text.trim();
     if (!ask) throw new Error("Type what you want the Assistant to do.");
-    const s = await this.begin(paseo);
-    const messageId = randomUUID();
-    if (theirs) await this.d.inbox.noteDelivery(s.agentId!, messageId, "developer");
+    // When they sent it: starting the Assistant can take a while.
+    const written = new Date(this.now()).toISOString(), s = await this.begin(paseo), messageId = randomUUID();
+    if (theirs) await this.d.inbox.noteDelivery(s.agentId!, messageId, "developer", written);
     await sendToAgent(paseo.agents.ref(s.agentId!), ask, { messageId, ...(images?.length ? { images } : {}) });
     return s;
   }
