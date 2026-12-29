@@ -201,3 +201,17 @@ test("note_question's answer settles only the question it names, never another o
   const same = await h.store.note({ workspaceId: "w1", agentId: "pilot", question: "when does the last ferry leave", answer: REAL });
   assert.deepEqual([same.already, same.request.id, (await h.get()).answer], [true, h.id, REAL]);
 });
+
+test("a short question is only the same in the same words; a longer one may have more around it", async t => {
+  const h = await harbour(t);
+  await h.store.delivered(h.id, iso(1));
+  for (const question of ["When?", "The last ferry?", "leave the last ferry when does"]) {
+    const other = await h.store.note({ workspaceId: "w1", agentId: "pilot", question, answer: "No idea." });
+    assert.deepEqual([other.already, (await h.get()).state], [false, "asking"], question);
+  }
+  const longer = await h.store.note({ workspaceId: "w1", agentId: "pilot", question: "One more thing: when does the last ferry leave?", answer: REAL });
+  assert.deepEqual([longer.request.id, (await h.get()).answer], [h.id, REAL]);
+  const why = await harbour(t), short = (await why.store.ask({ workspaceId: "w1", agentId: "pilot", cardKey: null, card: "", target: "agent", ask: "Why?", via: "assistant" }, "developer", "pilot")).request.id;
+  await why.store.delivered(short, iso(1));
+  assert.equal((await why.store.note({ workspaceId: "w1", agentId: "pilot", question: "why", answer: "The tide." })).request.id, short, "equal words");
+});

@@ -70,10 +70,15 @@ export function questionRecipient(workspaces: readonly TrackedLite[], input: { w
 
 /** Turns that were stopped or failed while a question was owed, kept in memory: this many. */
 const CUT_KEPT = 50;
-/** The same question in other punctuation or case, or one said with more around it. */
+/** A question this short ("Why?") stands inside too many others to be one of them. */
+const SAME_WORDS_MIN = 4;
+/** The same question in other punctuation or case, or, from SAME_WORDS_MIN words on, one said with more around it. */
 function sameWords(a: string, b: string): boolean {
-  const [x, y] = [a, b].map(t => ` ${t.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim()} `) as [string, string];
-  return x.trim() !== "" && y.trim() !== "" && (x.includes(y) || y.includes(x));
+  const words = (t: string): string[] => t.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+  const x = words(a), y = words(b), [short, long] = x.length <= y.length ? [x, y] : [y, x];
+  if (!short.length) return false;
+  const inside = ` ${long.join(" ")} `.includes(` ${short.join(" ")} `);
+  return inside && (short.length === long.length || short.length >= SAME_WORDS_MIN);
 }
 
 /**
