@@ -361,8 +361,8 @@ const cardOut = lazySchema(() => cardSchema.extend({ freshness: z.object({ kind:
 export const showRpc = defineRpc({ name: "follow.show", input: lazySchema(() => z.object({ agentId: idSchema }).passthrough()), output: lazySchema(() => z.object({ workspaceId: idSchema.nullable(), id: z.string(), shown: z.boolean(), removed: z.boolean().optional(), blocks: z.number(), bytes: z.number(), notes: z.array(z.string()),
   /** The id alone: the card as show_card takes it (shared/cards.ts cardAsInput). */
   card: z.object({ id: z.string(), title: z.string(), blocks: z.array(z.record(z.string(), z.unknown())) }).optional() })) });
-export const cardsRpc = defineRpc({ name: "follow.cards", input: lazySchema(() => z.strictObject({ workspaceId: idSchema })), output: lazySchema(() => z.object({ cards: z.array(cardOut), removed: z.array(z.object({ id: z.string(), title: z.string(), removedAt: z.string() })) })) });
-export const cardMediaRpc = defineRpc({ name: "follow.card-media", input: lazySchema(() => z.strictObject({ workspaceId: idSchema, hash: z.string().regex(/^[a-f0-9]{64}$/) })), output: lazySchema(() => z.object({ mime: z.string(), data: z.string(), bytes: z.number() })) });
+export const cardsRpc = defineRpc({ name: "follow.cards", input: lazySchema(() => z.strictObject({ workspaceId: idSchema })), output: lazySchema(() => z.object({ /** Pictures' own sizes by hash, so the view keeps their place before it reads them. */ sizes: z.record(z.string(), z.tuple([z.number(), z.number()])).optional(), cards: z.array(cardOut), removed: z.array(z.object({ id: z.string(), title: z.string(), removedAt: z.string() })) })) });
+export const cardMediaRpc = defineRpc({ name: "follow.card-media", input: lazySchema(() => z.strictObject({ workspaceId: idSchema, hash: z.string().regex(/^[a-f0-9]{64}$/), /** A smaller version for a thumbnail (smallWidth in shared/card-view.ts); none: the full picture. */ width: z.union([z.literal(480), z.literal(960)]).optional() })), output: lazySchema(() => z.object({ mime: z.string(), data: z.string(), bytes: z.number() })) });
 /**
  * A given secret's value for the one client that pressed the eye or Copy (docs/cards.md#a-secret, invariant 1020):
  * read from the store on the agent's host at that moment, never kept. No agent tool reaches it (PARITY exempt).
@@ -988,6 +988,8 @@ const homePartSchema = lazySchema(() => z.object({
     notes: z.object({ set: z.array(sentNoteSchema), gone: z.array(z.string()) }).optional(),
   }),
 }));
+/** Several plain reads in one call (client/joined-reads.ts; which ones: server/joined-reads.ts). An answer without `output` failed: the app asks for that one by itself, and gets its error there. */
+export const readsRpc = defineRpc({ name: "follow.reads", input: lazySchema(() => z.strictObject({ reads: z.array(z.object({ name: z.string(), input: z.unknown() })) })), output: lazySchema(() => z.object({ answers: z.array(z.object({ output: z.unknown().optional() })) })) });
 /** `patch`: the client applies parts. An older worker ignores it and sends whole values; an older client never asks. */
 export const homeFeed = subscription("follow.home-feed", lazySchema(() => z.object({ patch: z.boolean().optional() })), lazySchema(() => z.union([homePartSchema, homeValueSchema])));
 export const displayFeed = subscription("follow.display-feed", lazySchema(() => z.object({})), lazySchema(() => z.object({ status: z.string(), revision: z.string().optional(), values: z.unknown().optional() })));

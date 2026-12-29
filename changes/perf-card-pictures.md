@@ -1,0 +1,1 @@
+- A workspace with many pictures in its cards opens faster: it reads only the pictures near the screen, a few at a time and at the size they're shown. The full picture is read when you open it.
