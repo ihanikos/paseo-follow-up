@@ -42,7 +42,8 @@ async function page(t: TestContext, config: PrWorkflowConfig = emptyPrWorkflowCo
   const row = () => label(l => l.startsWith("Agents on their own"))[0]?.props.accessibilityLabel as string | undefined;
   const toggle = (name: string) => root.findAll(n => n.props.accessibilityRole === "switch" && n.props.accessibilityLabel === name)[0]?.props;
   const comments = () => root.findAll(n => n.props.label === "Review comments" && typeof n.props.onValueChange === "function")[0]!.props;
-  return { store, sent, words, press, open, ways, steps, row, toggle, comments, soon };
+  const selects = () => [...new Set(root.findAll(n => typeof n.props.label === "string").map(n => n.props.label as string))];
+  return { store, sent, words, press, open, ways, steps, row, toggle, comments, selects, soon };
 }
 const NAMES = { ready: "Mark it ready for review", reviewers: "Ask for reviews", comment: "Comment on it", labels: "Change labels and assignees", retarget: "Change its base branch", close: "Close or reopen it" };
 
@@ -92,6 +93,15 @@ test("Review comments is not chosen until somebody picks, names the saved comman
     assert.equal(f.comments().options.some((o: { value: string }) => o.value === "open"), false);
     assert.equal(replyChoice((await f.store.read()).workflows.find(w => w.id === "team-review")!), then);
   }
+});
+
+test("Fix with follows Review comments, and Off hides it", async t => {
+  const f = await page(t);
+  await f.open("Team review"); await f.soon(() => !!f.comments(), "the row");
+  const rows = () => f.selects().filter(l => l === "Review comments" || l === "Fix with");
+  assert.deepEqual(rows(), ["Review comments", "Fix with"]);
+  await act(async () => { f.comments().onValueChange("off"); });
+  await f.soon(() => f.comments().value === "off", "Off"); assert.deepEqual(rows(), ["Review comments"]);
 });
 
 test("an older host sends no steps: nothing of this is shown, and a pick writes what that host knows", async t => {
