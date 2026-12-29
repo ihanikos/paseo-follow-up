@@ -45,3 +45,35 @@ test("incomplete-reads-more: the round reads one more batch on `more`, which bri
   assert.match(src, /if \(verdicts\.some\(v => v\.more\)\) \{[\s\S]*?await read\(pairOrder\(\)/, "any leg's `more` reads another batch");
   assert.equal(b.pairOrder().length * 2, MAX_READS, "the first batch and the extra one are the cap pairedVerdict counts to");
 });
+
+// two-clear-pairs-end-the-round (2026-12-28, run 52278025746): the head's first read was out of phase, so the round read
+// more; reads 5 and 6 gave its second pair, -8 and -2, clear of the limit. Two clear pairs decide alone, whatever is read
+// after them, but the round read on and reached its deadline in read 8.
+test("incomplete-reads-more: the round stops at its second pair when the two are clear, with the verdict all its reads give", () => {
+  const round = [read("base", 248), read("head", 228, false), read("base", 237), read("head", 229), read("base", 240), read("head", 238), read("base", 240, false), read("head", 239)];
+  assert.deepEqual([4, 5, 6].map(n => b.moreSettled(round.slice(0, n), ["idle"])), [false, false, true]);
+  assert.deepEqual(b.pairedVerdict(round.slice(0, 6), { leg: "idle" }), b.pairedVerdict(round, { leg: "idle" }));
+  // The peak drops no read, so its own two pairs were clear all along; a leg that isn't settled keeps the round reading.
+  assert.equal(b.moreSettled(round.slice(0, 6), ["idle", "peak"]), true);
+  const split = round.map((r, i) => ({ ...r, peakMb: [230, 250, 240, 240, 235, 243][i] ?? 240 }));
+  assert.equal(b.moreSettled(split.slice(0, 6), ["idle"]), true);
+  assert.equal(b.moreSettled(split.slice(0, 6), ["idle", "peak"]), false);
+  // Two pairs that read close under the limit don't decide.
+  assert.equal(b.moreSettled([read("base", 230, false), read("head", 236), read("base", 230), read("head", 236), read("base", 230), read("head", 236)], ["idle"]), false);
+});
+
+test("incomplete-reads-more: a round that stops early gives the verdict of all eight reads, whatever they are", () => {
+  let seed = 7; const rand = () => ((seed = (seed * 16807) % (2 ** 31 - 1)) / 2 ** 31);
+  const stopped = { pass: 0, fail: 0 }; let saved = 0;
+  for (let k = 0; k < 6000; k++) {
+    const step = [0, 5, 10][k % 3]!;
+    const round = Array.from({ length: MAX_READS }, (_, i) => ({ ...read(i % 2 ? "head" : "base", Math.round(230 + rand() * 12 + (i % 2 ? step : 0)), rand() > 0.25), peakMb: Math.round(230 + rand() * 10 + (i % 2 ? step : 0)) }));
+    for (const legs of [["idle"], ["idle", "peak"]] as const) {
+      const all = legs.map(leg => b.pairedVerdict(round, { leg }).over);
+      const at = [5, 6, 7].find(n => b.moreSettled(round.slice(0, n), legs)); if (!at) continue;
+      assert.deepEqual(legs.map(leg => b.pairedVerdict(round.slice(0, at), { leg }).over), all, JSON.stringify({ at, legs, round }));
+      stopped[all.some(Boolean) ? "fail" : "pass"]++; saved += MAX_READS - at;
+    }
+  }
+  assert.ok(stopped.pass > 500 && stopped.fail > 500, JSON.stringify({ stopped, saved }));
+});

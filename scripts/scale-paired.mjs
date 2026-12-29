@@ -3,7 +3,8 @@
 // the file SCALE_PAIRED_FALLBACK names instead of failing), so judge those legs once more on this runner: build the PR's
 // base next to the checkout and read both trees, base, head, base, head, all fresh (scale-budget.mjs pairOrder), then pairedVerdict per
 // over-budget leg. One round, no retries; a leg whose two pairs split or read close under the limit reads two more pairs
-// and is judged by their median and mean (pairs-that-disagree-read-more). The peak compares each read's cold-start mean. Exit 0:
+// and is judged by their median and mean (pairs-that-disagree-read-more). One that lost a pair to a read out of phase
+// reads on only until it has two clear ones (incomplete-reads-more). The peak compares each read's cold-start mean. Exit 0:
 // every over-budget leg read as this runner's level. Exit 1: a step, or too few pairs to tell (an over-budget reading never passes unconfirmed).
 //
 //   node scripts/scale-paired.mjs <reading.json>
@@ -70,7 +71,7 @@ async function read(order, settled = () => false) {
     const [r] = scaleDiagReadings(out);
     // exit: a head-only round fails on a head read that failed (headOnlyVerdict); a paired round judges its pairs as before.
     reads.push({ tree, idleMb: r?.idleMb ?? null, peakMb: r?.peakMb ?? null, roundPeakMb: r?.roundPeakMb ?? null, inPhase: r ? r.inPhase : false, exit: code, readS: Math.round((Date.now() - readStarted) / 1000) });
-    if (settled()) { console.log(`The last pair can't change any leg's verdict (moreSettled): stopping after ${reads.length} reads.`); return; }
+    if (settled()) { console.log(`No further read can change any leg's verdict (moreSettled): stopping after ${reads.length} reads.`); return; }
   }
 }
 // a-base-that-does-not-build-is-judged-by-the-cap (invariant 1068): a base whose client doesn't build reads no readings,
