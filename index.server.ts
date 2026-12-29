@@ -34,7 +34,7 @@ import { pluginCaller } from "./server/call-plugin/index";
 import { EngineLink, engineSocketPath, relayDictation } from "./server/dictation-engine";
 import { ALERT_TTL, parseAlertId } from "./shared/alerts";
 import { WriteHealth } from "./server/write-behind";
-import { actorBy, actorOf, DEVELOPER, type Actor } from "./shared/actor";
+import { actorBy, actorOf, ledgerBy, DEVELOPER, type Actor } from "./shared/actor";
 import { TICK_MS } from "./shared/poll";
 import { PluginMove } from "./server/plugin-move";
 import { recordDrop } from "./server/client-drops";
@@ -184,9 +184,9 @@ import { LandedCloses, releaseReader } from "./server/landed-closes";
 import { mineOf, readFailedEmpty, type PrInboxView } from "./shared/pr-inbox";
 import { TheirWord } from "./server/their-word-gate";
 import { BY_AGENT } from "./shared/activity";
-import { moreAllowed, StepGate, stepPlan, type StepArgs, type StepContext } from "./server/pr-steps-gate";
+import { moreAllowed, noteStopped, StepGate, stepPlan, type StepArgs, type StepContext } from "./server/pr-steps-gate";
 import { askPrReader, OutdatedAsks } from "./server/outdated-asks";
-import { FinishGitReader, restoreMcpConfig } from "./server/finish-git";
+import { FinishGitReader, restoreMcpConfig, writeFinishGit } from "./server/finish-git";
 import { foldersOf, knowsFolder } from "./server/proven-folder";
 import { archiveFinished, type ArchiveResult } from "./server/finish-archive";
 import { archiveAllConfirm, archiveResultLine, finished, FINISHED_WORD } from "./shared/finish";
@@ -686,7 +686,6 @@ export default function contribute(host: PluginServerContext) {
           made.push(c);
           changed(w);
         }
-        return state;
       });
       return made;
     },
@@ -696,7 +695,7 @@ export default function contribute(host: PluginServerContext) {
   const finishGit = new FinishGitReader({
     snapshot: () => store.snapshot(),
     cwds: id => gateway.workspaceCwds.get(id) ?? [],
-    write: async (id, git) => { await store.mutate(state => { const w = state.workspaces.find(x => x.id === id); if (w) w.finishGit = git; return state; }); },
+    write: writeFinishGit(store),
   });
   engine.finishGit = finishGit;
   engine.stopClock = stopClock;
@@ -928,7 +927,7 @@ export default function contribute(host: PluginServerContext) {
   let polledAt = 0;
   // Who sent a message (server/inbox-classifier.ts): the inbox and the Overseer's new-workspace gate read one ledger.
   const fromFiles = fileSources(paseoHome, async () => (await inbox.store.snapshot()).ledger);
-  const senderSources: Sources = { ...fromFiles, typed: async (agentId, text, at) => await dispatcher.typedFor(agentId, text, at) ?? await fromFiles.typed!(agentId, text, at) };
+  const senderSources: Sources = { ...fromFiles, typed: async (agentId, text, at, again) => (again ? null : await dispatcher.typedFor(agentId, text, at)) ?? await fromFiles.typed!(agentId, text, at) };
   // The main agent's load (docs/coordination.md section 3): fed by the inbox's turn-start classification, read on demand.
   const turnLoad = new TurnLoad();
   const inbox: Inbox = new Inbox(directory, {
@@ -3327,7 +3326,7 @@ export default function contribute(host: PluginServerContext) {
   handle(rpc.overseerStatusRpc, async () => { await requireReady(); return overseerStatus(); });
   handle(rpc.overseerStartRpc, async (_input, { paseo }) => { await requireReady(); seen(); await overseer!.start(paseo); return overseerStatus(); });
   // The Overseer's ask goes straight to it (Overseer.ask, not the queue): its images are sent from memory, never stored.
-  handle(rpc.overseerAskRpc, async ({ text, images }, context) => { await requireReady(); seen(); await overseer!.ask(context.paseo, text, images?.map(i => ({ data: i.data, mimeType: i.mimeType })), actorOf(context).kind === "developer"); return overseerStatus(); });
+  handle(rpc.overseerAskRpc, async ({ text, images }, context) => { await requireReady(); seen(); await overseer!.ask(context.paseo, text, images?.map(i => ({ data: i.data, mimeType: i.mimeType })), ledgerBy(actorOf(context))); return overseerStatus(); });
   // An attached image's thumbnail in agent text: a Paseo attachment path only, read-only (readAttachmentImage).
   handle(rpc.answerImageRpc, async ({ id, mimeType }) => imageStore.answerImage({ id, mimeType }));
   handle(rpc.attachmentImageRpc, async ({ src }) => readAttachmentImage(src, paseoHome));
@@ -4821,6 +4820,7 @@ export default function contribute(host: PluginServerContext) {
   const stepContext: StepContext = {
     call: (method, input) => rpcBridge.call(method, input), workspace: id => agentActionDeps.theirWord!.workspace(id), mergeLabels: repo => agentActionDeps.theirWord!.mergeLabels(repo), saved: savedReviewers,
     into: async key => (await prPage()).prs.find(p => prKeyOf(p.repo, p.number).toLowerCase() === key.toLowerCase())?.baseMerged?.into ?? null,
+    back: async key => (await prInbox()).undoBase(key),
   };
   const prPage = () => rpcBridge.call("follow.pr-inbox", {}) as Promise<PrInboxView>;
   /** Whether the developer opened it, from any of their accounts; null: not known. */
@@ -4845,7 +4845,7 @@ export default function contribute(host: PluginServerContext) {
     asked: (caller, workspaceId, question) => { void decisionsOpened(caller, workspaceId, [question]).catch(() => undefined); feeds.home(); },
   });
   agentActionDeps.prSteps = {
-    run: (...a) => stepGate.run(...a), loosen: (...a) => stepGate.loosen(...a), saved: stepContext.saved, into: stepContext.into,
+    run: (...a) => stepGate.run(...a), loosen: (...a) => stepGate.loosen(...a), saved: stepContext.saved, into: stepContext.into, back: stepContext.back,
     more: async (tool, args) => {
       if (tool === "use_host_settings") return ["Agents may then do on pull requests what that host's settings allow."];
       const now = await prWorkflow.read(), next = structuredClone(now);
@@ -4854,12 +4854,8 @@ export default function contribute(host: PluginServerContext) {
     },
   };
   agentActionDeps.stoppedMerge = async (keys, reason) => {
-    const why = `${BY_AGENT}${reason}`, at = new Date().toISOString(), is = (a: string) => keys.some(k => k.toLowerCase() === a.toLowerCase());
-    for (const w of (await store.snapshot()).workspaces.filter(w => !w.archived && w.prs.some(p => is(p.key)))) await store.mutateWorkspace(w.id, w => {
-      const last = w.prActions.findLast(a => a.kind === "disable_mwr" && a.prs.some(is) && Date.now() - Date.parse(a.createdAt) < 60_000);
-      if (last) last.result = why;
-      else { const prs = w.prs.filter(p => is(p.key)); w.prActions.push({ id: randomUUID(), kind: "disable_mwr", prs: prs.map(p => p.key), heads: Object.fromEntries(prs.map(p => [p.key, p.snapshot?.head ?? ""])), createdAt: at, state: "submitted", result: why }); }
-    });
+    const why = `${BY_AGENT}${reason}`, is = (a: string) => keys.some(k => k.toLowerCase() === a.toLowerCase());
+    for (const w of (await store.snapshot()).workspaces.filter(w => !w.archived && w.prs.some(p => is(p.key)))) await store.mutateWorkspace(w.id, w => noteStopped(w, keys, why, Date.now(), randomUUID()));
     const page = await prInbox(); for (const k of keys) page.noteStop(k, why);
   };
   const agentActions = new AgentActions(agentActionDeps);
@@ -5815,7 +5811,7 @@ export default function contribute(host: PluginServerContext) {
           // Last, so everything above is as it was when the turn ended. The read is the one the handlers below share; one that failed or is empty says nothing.
           compacted: event.outcome.kind === "completed" && await inboxDirectory.turnItems!(event.agent.id, event.turnId ?? null).then(items => items.length ? compactionOnly(items) : null, () => null) }))(owedKept);
       const turnRead = () => inboxDirectory.turnItems!(event.agent.id, event.turnId ?? null);
-      const thisEnd = { turnId: event.turnId ?? null, finished: event.outcome.kind === "completed", at: endedAt };
+      const thisEnd = { turnId: event.turnId ?? null, finished: event.outcome.kind === "completed", at: endedAt, startedAt: startedAt || null };
       if (event.outcome.kind === "failed" && conversationGone(event.outcome.error)) await contextRequests.gone(event.agent.id, GONE_REASON).catch(() => undefined);
       void answersKept?.turnEnded(event.agent.id, event.outcome.kind === "completed" ? "finished" : event.outcome.kind === "failed" ? "failed" : "stopped", endedAt).catch(() => undefined);
       const interruption = event.outcome.kind === "canceled" || event.outcome.kind === "failed" ? { turnId: event.turnId, at: new Date().toISOString(), kind: event.outcome.kind } : null;

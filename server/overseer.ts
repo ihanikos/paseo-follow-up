@@ -11,7 +11,7 @@ import { randomUUID } from "node:crypto";
 import { resolveDispatchHost } from "../shared/dispatch-host";
 import type { FleetRecord, OutboxItem } from "../shared/assistant-host";
 import { z } from "zod";
-import { agentActor, DEVELOPER, type Actor } from "../shared/actor";
+import { agentActor, DEVELOPER, ledgerBy, type Actor } from "../shared/actor";
 import type { InboxRow } from "../shared/inbox";
 import { assistantAsks, type State } from "../shared/model";
 import { assistantAlerts } from "../shared/attention";
@@ -20,7 +20,7 @@ import type { Brief } from "../shared/brief";
 import { flagHeadline } from "../shared/headline";
 import { rowFlagHeadline, tailSteps, HOME_GROUPS, type PaseoWorkspaceLite, type TailStep } from "../shared/home";
 import { isOpen as questionOpen } from "../shared/questions";
-import { latestPrompt, ledgerSender, type Sources } from "./inbox-classifier";
+import { isResent, latestPrompt, ledgerSender, type Sources } from "./inbox-classifier";
 import { isTheirs } from "./sent-records";
 import type { ChannelId } from "../shared/channel-id";
 import { NO_WAY_BACK, answerThere, noticeOrigin, noticeThreads, relayPrompt, type RelayOrigin } from "../shared/relay";
@@ -41,7 +41,7 @@ import { transcriptTail } from "./transcript";
 import { modelName, resolveAgentPick, type AgentPick, type Catalog } from "../shared/agent-settings";
 import { refOf } from "../shared/forge";
 import { linearKey } from "../shared/linked";
-import { developerTurns, replyWords, seenBefore } from "./start-workspace";
+import { developerTurns, replyWords, judgedAt, seenBefore } from "./start-workspace";
 import { chatTail, type TailPage } from "./chat-tail";
 import { recordOf } from "./agent-records";
 import { cardBrief, unrecorded, usedUp, type FrozenPlan, type AskedStart, type HeldPlans, type UsedPress } from "./held-plans";
@@ -109,7 +109,7 @@ export type OverseerDeps = {
    */
   handoffs?: { started(input: { dispatchId?: string; workspaceId?: string; agentId?: string; title: string; origin: HandoffOrigin }): Promise<void> };
   store: { snapshot(): Promise<State> };
-  inbox: { list(): Promise<{ rows: InboxRow[] }>; brief(agentId: string): Promise<Brief | null>; noteDelivery(agentId: string, messageId: string | null, by?: "developer"): Promise<void> };
+  inbox: { list(): Promise<{ rows: InboxRow[] }>; brief(agentId: string): Promise<Brief | null>; noteDelivery(agentId: string, messageId: string | null, by?: "developer" | `agent:${string}`, written?: string): Promise<void> };
   priorities: { read(): Promise<Priority[]> };
   /** Who sent a message (the inbox's ledger and other plugins' files): the new-workspace gate reads the same sources as Needs-you. */
   sources?: Sources;
@@ -350,13 +350,13 @@ export class Overseer {
    * The developer's words from the omnibox: start the Overseer if this is the first use (asking is the click), bring
    * it back if it was archived, then send the text unchanged. Sending may load the Overseer; that's the ask.
    */
-  /** `theirs`: the developer typed it in Follow-up's own box, so it is noted as their message (only-their-message-counts). An agent's overseer_ask comes the same way and never is. */
-  async ask(paseo: OverseerPaseo, text: string, images?: { data: string; mimeType: string }[], theirs = false): Promise<OverseerState> {
+  /** `by`: who wrote it, always noted (only-their-message-counts): the developer in Follow-up's own box, an agent with overseer_ask. Without one it is Follow-up's own text. */
+  async ask(paseo: OverseerPaseo, text: string, images?: { data: string; mimeType: string }[], by?: ReturnType<typeof ledgerBy>): Promise<OverseerState> {
     const ask = text.trim();
     if (!ask) throw new Error("Type what you want the Assistant to do.");
-    const s = await this.begin(paseo);
-    const messageId = randomUUID();
-    if (theirs) await this.d.inbox.noteDelivery(s.agentId!, messageId, "developer");
+    // When they sent it: starting the Assistant can take a while.
+    const written = new Date(this.now()).toISOString(), s = await this.begin(paseo), messageId = randomUUID();
+    await this.d.inbox.noteDelivery(s.agentId!, messageId, by, written);
     await sendToAgent(paseo.agents.ref(s.agentId!), ask, { messageId, ...(images?.length ? { images } : {}) });
     return s;
   }
@@ -789,15 +789,21 @@ export class Overseer {
     const agent = (await paseo.agents.ref(agentId).refresh().catch(() => null))?.agent ?? null;
     if (agent && isLoaded(agent)) {
       const page = await this.chatTail(paseo, agentId, 40).catch(() => null);
-      const rows = page ? [...page.entries].sort((a, b) => a.seqStart - b.seqStart) : [], items = rows.map(e => e.item);
-      const prompt = page ? latestPrompt(items) : null;
+      let rows = page ? [...page.entries].sort((a, b) => a.seqStart - b.seqStart) : [], items = rows.map(e => e.item), prompt = page ? latestPrompt(items) : null;
+      const sources = this.d.sources ?? NO_SOURCES;
+      if (prompt?.message && isResent(prompt.message)) {
+        // Sent again by Smart Session: it speaks from its first row, or not at all when they wrote something else since.
+        const id = prompt.message.messageId ?? prompt.message.clientMessageId, at = await judgedAt({ entries: rows, start: !!page?.start }, items.findLastIndex(i => { const u = i as { messageId?: string; clientMessageId?: string } | null; return (u?.messageId ?? u?.clientMessageId) === id; }), agentId, sources);
+        if (at === null) return { message: null, proposal: "" };
+        rows = rows.slice(0, at + 1); items = rows.map(e => e.item); prompt = latestPrompt(items);
+      }
       if (!prompt?.message || typeof prompt.sender === "string") return { message: null, proposal: "" };
-      const sources = this.d.sources ?? NO_SOURCES, asked = items.findLastIndex(i => (i as { type?: string; text?: unknown } | null)?.type === "user_message" && (i as { text?: unknown }).text === prompt.message!.text);
+      const asked = items.findLastIndex(i => (i as { type?: string; text?: unknown } | null)?.type === "user_message" && (i as { text?: unknown }).text === prompt.message!.text);
       const seen = await seenBefore(rows, asked, agentId, sources), from = items.slice(0, asked).findLastIndex(i => (i as { type?: string } | null)?.type === "user_message") + 1;
       // With a reply still being written, nothing before it is a proposal; a card not yet there isn't one either.
       const shown = rows.map((_, i) => i < from || i >= asked || seen(i)), cut = items.some((it, i) => !shown[i] && (it as { type?: string } | null)?.type === "assistant_message");
       const proposal = cut ? "" : proposalBefore(items.filter((_, i) => shown[i]), prompt.message.text);
-      const when = page!.entries.findLast(e => (e.item as { text?: unknown }).text === prompt.message!.text)?.timestamp, said = await sources.typed?.(agentId, prompt.message.text, Date.parse(when ?? "") || this.now()).catch(() => null);
+      const when = rows.findLast(e => (e.item as { text?: unknown }).text === prompt.message!.text)?.timestamp, said = await sources.typed?.(agentId, prompt.message.text, Date.parse(when ?? "") || this.now()).catch(() => null);
       if (said) return { message: said, proposal };
       if (!await isTheirs(prompt.message, agentId, sources)) return { message: null, proposal: "" };
       if (prompt.sender.kind === "follow-up" && prompt.sender.what === "answer") return { message: await ledgerSender(prompt.message, agentId, this.now(), sources) === "tom" ? prompt.message.text : null, proposal };

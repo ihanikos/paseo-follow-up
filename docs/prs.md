@@ -442,7 +442,7 @@ rerunning checks, and turning off a merge or leaving a queue, which needs a `rea
   newest comment, all of them or an error) and keeps them as the record's `allows`. It covers that agent, that pull request
   and those threads, one reply and one resolve each, while nobody wrote since (`DispatchService.allowedFor`). An agent's
   start, a held plan and one another host handed over never get it. When the threads can't be read the agent starts
-  without it, and the answer says so (`replyAsks`). In New it is the switch **Reply to them too**, off whenever the form
+  without it, and the answer says so (`replyAsks`). The first message says it may reply, except with Send as is, which adds nothing. In New it is the switch **Reply to them too**, off whenever the form
   opens. The preview offers it (`mayReply`) only for the developer's own pull request with open comments, where agents ask first.
 - **In Settings** (Pull requests → How they ship → one workflow) **Agents on their own** is one closed row that names
   the steps that are on, with a switch for each inside. What No review brings is on and locked there; it brings labels but not assignees, so that switch stays free, and off takes the setting away again (`null`). **Review comments**
@@ -816,7 +816,8 @@ Agents call `rerun_checks` (tracked PRs) or `pr_batch` `rerun_checks` (the page)
   it beside Send only while exactly one open PR in the workspace has failing checks (`onlyFailingPr`). Any other card
   that names no PR (an agent's action, decision or review ask, a permission, an error) never gets it: it is about
   something else (`cardChecksPr`, `shared/rerun-checks.ts`, status invariant `a-checks-action-names-its-own-pr`;
-  2026-12-17, a card asking to renew a login showed Rerun failed checks).
+  2026-12-17, a card asking to renew a login showed Rerun failed checks). The status check asks it for open PRs and PRs
+  not read yet, never for merged or closed ones.
 - **Not offered:** a closed PR, one whose checks pass, a head Follow-up hasn't read, a repository the developer can't
   write to (the page knows from its read).
 - **Add to repairs on the page:** the pane lists a tracked PR's failing optional checks (not required to merge) with

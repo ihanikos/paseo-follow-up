@@ -12,7 +12,7 @@ import { repoKey } from "../shared/reviewers";
 import type { AgentTool } from "./agent-actions";
 import { actsOf, isStepCard, type FrozenAct, type Said } from "./card-acts";
 import { BATCH_VERB, HELD, type ActContext } from "./held-acts";
-import type { Act, Cover, Known, Target, Verb } from "./their-word";
+import { foldName, type Act, type Cover, type Known, type Target, type Verb } from "./their-word";
 import { SWITCH_CAN } from "./workflow-words";
 
 /**
@@ -52,6 +52,7 @@ const prTarget = (key: string): Target => ({ kind: "pr", key, name: key, ...(prK
 export type StepContext = ActContext & {
   /** Whom the developer saved for the repository: never who was only asked last. */ saved(repo: string): readonly { login: string; name: string | null }[];
   /** The branch a retarget would move it to; null when that isn't known. */ into(key: string): Promise<string | null>;
+  /** The branch its undo would move it back to; null when there is nothing to undo. */ back?(key: string): Promise<string | null>;
 };
 type Built = { act: Act | null; input?: unknown } | { stop: string };
 
@@ -76,8 +77,13 @@ export async function stepAct(tool: AgentTool, args: any, at: StepContext): Prom
   if (verb === "ask-review" || verb === "unask-review") return { act: { ...named(verb, keys.map(key => ({ key, logins: (args.reviewers as string[] | undefined) ?? plan.runs.filter(r => r.key === key).flatMap(r => r.reviewers ?? []) })), at), ...(args.reviewers ? {} : { filled: true as const }) }, input };
   if (verb === "retarget") {
     // It only ever goes to one branch, so "retarget it" says enough, and another branch's name says something else.
-    const to = args.action === "retarget" ? await Promise.all(keys.map(k => at.into(k).catch(() => null))) : [null];
+    const to = await Promise.all(keys.map(async k => await (args.action === "retarget" ? at.into(k) : at.back?.(k))?.catch(() => null) ?? null));
     return { act: { verb, targets: keys.map(prTarget), ...(to.includes(null) ? {} : { names: [...new Set(to as string[])].map(is => ({ is })), saved: true as const }) }, input };
+  }
+  if ((verb === "assign" || verb === "unassign") && args.reviewers?.length) {
+    // The people saved for a repository are its reviewers: they tell who a name means, never whom to assign when none is named.
+    const { saved: _saved, ...act } = named(verb, keys.map(key => ({ key, logins: args.reviewers as string[] })), at);
+    return { act, input };
   }
   return { act: { verb, targets: keys.map(prTarget), ...(args.reviewers?.length ? { names: (args.reviewers as string[]).map(is => ({ is })) } : {}) }, input };
 }
@@ -85,8 +91,12 @@ export async function stepAct(tool: AgentTool, args: any, at: StepContext): Prom
 function named(verb: Verb, rows: readonly { key: string; logins: readonly string[] }[], at: StepContext): Act {
   const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase(), listOf = (key: string) => { const p = parsePrKey(key); return p ? at.saved(p.repo) : []; };
   const logins = rows.flatMap(r => r.logins).filter((l, i, all) => all.findIndex(x => same(x, l)) === i), of = (r: { logins: readonly string[] }) => JSON.stringify(r.logins.map(l => l.toLowerCase()).sort());
-  return { verb, targets: rows.map(r => prTarget(r.key)),
-    names: logins.map(is => { const name = rows.flatMap(r => listOf(r.key)).find(p => same(p.login, is))?.name; return { is, ...(name ? { also: [name, name.split(" ")[0]!] } : {}) }; }),
+  const lists = rows.flatMap(r => listOf(r.key)), names = logins.map(is => { const name = lists.find(p => same(p.login, is))?.name; return { is, ...(name ? { also: [name, name.split(" ")[0]!] } : {}) }; });
+  // Everybody each word could mean: a login, a whole name, or the start of one.
+  const people = new Map<string, Set<string>>();
+  for (const p of [...lists, ...logins.map(login => ({ login, name: null }))]) { const id = p.login.toLowerCase(), all = people.get(id) ?? new Set<string>(); all.add(foldName(p.login)); if (p.name) all.add(foldName(p.name)); people.set(id, all); }
+  const vague = [...new Set(names.flatMap(n => [n.is, ...n.also ?? []]).map(foldName))].filter(x => [...people.values()].filter(all => [...all].some(a => a === x || a.startsWith(`${x} `))).length > 1);
+  return { verb, targets: rows.map(r => prTarget(r.key)), names, ...(vague.length ? { vague } : {}),
     ...(new Set(rows.map(of)).size > 1 ? { each: Object.fromEntries(rows.map(r => [r.key, r.logins])) } : {}),
     ...(logins.length && rows.every(r => r.logins.every(l => listOf(r.key).some(p => same(p.login, l)))) ? { saved: true as const } : {}) };
 }
@@ -125,7 +135,7 @@ export function stepSaid(act: Act, heads: ReadonlyMap<string, string | null>): S
   const merges = VERB_STEP[act.verb] === "merge", groups = new Map<string, string[]>(), one = act.targets.length === 1;
   if (act.each) for (const t of act.targets) { const people = who(onOne(act, t)); groups.set(people, [...groups.get(people) ?? [], t.name]); }
   return { label: stepWords(act), detail: act.each ? [...groups].map(([people, on]) => `${people}: ${on.join(", ")}.`).join(" ") : [counted(act) ? `${who(act)}.` : "", one ? "" : `${act.targets.map(t => t.name).join(", ")}.`].filter(Boolean).join(" "),
-    items: act.targets.map(t => { const one = onOne(act, t); return { key: t.key, name: stepWords(one, true).replace(/^./, c => c.toLowerCase()), exact: JSON.stringify([act.verb, (one.names ?? []).map(n => n.is.toLowerCase()).sort(), merges ? heads.get(t.key) ?? null : null]) }; }) };
+    items: act.targets.map(t => { const one = onOne(act, t); return { key: t.key, name: stepWords(one, true).replace(/^./, c => c.toLowerCase()), exact: JSON.stringify([act.verb, (one.names ?? []).map(n => act.verb === "retarget" ? n.is : n.is.toLowerCase()).sort(), merges ? heads.get(t.key) ?? null : null]) }; }) };
 }
 
 /** The verbs the Assistant's own rule holds already, with its own card (server/their-word-gate.ts). */
@@ -243,8 +253,16 @@ function stepCard(w: Workspace, act: FrozenAct, caller: string, mode: QuestionMo
   };
 }
 
+/** An agent stopped a merge and says why: on the record of that stop, or on a new one. An older stop that failed keeps its own words. */
+export function noteStopped(w: Workspace, keys: readonly string[], why: string, now: number, id: string): void {
+  const is = (a: string) => keys.some(k => k.toLowerCase() === a.toLowerCase()), prs = w.prs.filter(p => is(p.key));
+  const last = w.prActions.findLast(a => a.kind === "disable_mwr" && a.state === "submitted" && a.prs.length === prs.length && a.prs.every(is) && now - Date.parse(a.createdAt) < 60_000);
+  if (last) last.result = why;
+  else w.prActions.push({ id, kind: "disable_mwr", prs: prs.map(p => p.key), heads: Object.fromEntries(prs.map(p => [p.key, p.snapshot?.head ?? ""])), createdAt: new Date(now).toISOString(), state: "submitted", result: why });
+}
+
 /** What `AgentActions` needs of the gate (index.server.ts puts it together). */
-export type PrSteps = Pick<StepGate, "run" | "loosen"> & Pick<StepContext, "saved" | "into"> & {
+export type PrSteps = Pick<StepGate, "run" | "loosen"> & Pick<StepContext, "saved" | "into" | "back"> & {
   /** What a change of the settings lets agents do that they can't now, one line each. */ more(tool: AgentTool, args: unknown): Promise<readonly string[]>;
 };
 
