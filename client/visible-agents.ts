@@ -1,5 +1,6 @@
 import { useEffect, type ComponentType } from "react";
 import type { PluginClientContext } from "@getpaseo/plugin/client";
+import { noteLastKnownHost } from "./last-known";
 
 /**
  * The agents whose composer is on screen, on Paseo 0.20+ (pill-registers-only-agents-on-screen).
@@ -13,7 +14,7 @@ import type { PluginClientContext } from "@getpaseo/plugin/client";
  * phone sheet's title and follows the ask live, while a pill item's sheet title is its fixed registration title.
  * An older host keeps registering a pill per wanted agent.
  */
-interface PillItemProps { workspaceId: string; agentId: string }
+interface PillItemProps { workspaceId: string; agentId: string; host?: { id: string } }
 type PillItemHost = { addComposerPillItem?: (item: { id: string; title: string; Component: ComponentType<PillItemProps> }) => () => void | Promise<void> };
 
 export interface VisibleAgents {
@@ -46,7 +47,9 @@ export function visibleAgents(client: PluginClientContext, title: string): Visib
     };
   }
 
-  function FollowUpPillItem({ agentId, workspaceId }: PillItemProps) {
+  function FollowUpPillItem({ agentId, workspaceId, host }: PillItemProps) {
+    // A page opened straight on a chat has no Follow-up screen to name the host (Open in terminal needs it).
+    noteLastKnownHost(host?.id);
     useEffect(() => show(`${agentId}\n${workspaceId}`), [agentId, workspaceId]);
     return null;
   }

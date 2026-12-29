@@ -11,6 +11,7 @@ import { dialogBodyMax } from "../shared/dialog-fit";
 import type { DockState } from "./dock";
 import { STABLE_GUTTER } from "./scroll-gutter";
 import { hoverTitle } from "./hover-title";
+import { FILL } from "./full-window";
 
 /**
  * The body of every Follow-up dialog and sheet that ends in a row of actions (`a-focused-field-and-its-send-stay-in-view`,
@@ -70,7 +71,7 @@ export function WideDialog({ theme, title, icon, open, onClose, width, footer, c
   useEffect(() => { if (open) (close.current as unknown as { focus?: () => void } | null)?.focus?.(); }, [open]);
   return <Layer visible={open} animationType={reduced ? "none" : "fade"} onRequestClose={onClose}>
     <View style={{ flex: 1, alignItems: "center", justifyContent: "center", padding: 24, paddingTop: 24 + inset, backgroundColor: "rgba(0,0,0,0.55)" }}>
-      <Pressable accessible={false} focusable={false} importantForAccessibility="no" onPress={onClose} style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0 }} />
+      <Pressable accessible={false} focusable={false} importantForAccessibility="no" onPress={onClose} style={FILL} />
       <View role="dialog" aria-modal aria-label={title} style={{ width, maxHeight: "85%", flexShrink: 1, minHeight: 0, overflow: "hidden", backgroundColor: c.surface0, borderRadius: 12, borderWidth: 1, borderColor: c.surface2 }}>
         <View style={{ flexDirection: "row", alignItems: "center", gap: 10, paddingLeft: 20, paddingRight: 12, paddingVertical: 14, borderBottomWidth: 1, borderBottomColor: c.surface2 }}>
           {icon}

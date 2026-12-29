@@ -366,3 +366,51 @@ test("a reply from before the change request that stands now doesn't answer it, 
   f.threadReply = () => { throw new Error("GitHub HTTP 502"); };
   assert.deepEqual(await answers(), [undefined, "replied", "replied"], "the last read's replies");
 });
+
+const refusing = (f: Fake[], refuse: (account: string | null) => Error | null) => { const inner = github(f); return checkedApi({ ...inner, graphqlAs: async (account: string | null, query: string, variables: Record<string, unknown>) => { const e = refuse(account); if (e) throw e; return inner.graphqlAs(account, query, variables); } }, { ownNodes: true }); };
+const heldBack = () => Object.assign(new Error("GitHub API rate limit exceeded"), { rateLimited: true, held: true, resetAt: START + 60 * MIN });
+
+test("one account's read held and the other's failing is a failure, whichever comes first", async t => {
+  for (const held of [ME, "fern-work"]) {
+    let bad = false;
+    const api = refusing([fake(ME, plain([710])), fake("fern-work", plain([711]))], account => !bad ? null : account === held ? heldBack() : new Error("GitHub HTTP 502"));
+    const clock = { now: START }, inbox = page(await tempDir(t, "prs-points-"), api, clock);
+    await fresh(inbox); bad = true; clock.now += 11 * MIN;
+    await assert.rejects(inbox.reviewRequests(), /502/, `${held} held`);
+    assert.match(inbox.last()!.error ?? "", /502/);
+    assert.equal(inbox.last()!.prs.length, 2, "the rows stay");
+  }
+});
+
+test("GitLab's error is gone once GitLab answers, also while GitHub is held or waits for its reset", async t => {
+  const f = fake(ME, plain([720])); let held = false, down = true;
+  const clock = { now: START }, gitlab = { hosts: () => ["gitlab.example.com"], list: async () => { if (down) throw new Error("no answer"); return { login: null, prs: [], bodies: {} }; } };
+  const inbox = page(await tempDir(t, "prs-points-"), refusing([f], () => held ? heldBack() : null), clock, { gitlab });
+  assert.match((await fresh(inbox)).v.error ?? "", /^GitLab/);
+  held = true; down = false; clock.now += 11 * MIN; await inbox.warm();
+  assert.equal(inbox.last()!.error, null, "held in the background");
+  // The page's own list waits: GitLab is asked all the same, and what it says now is what shows.
+  held = false; down = true; f.remaining = 300;
+  const low = await fresh(inbox);
+  assert.ok(low.v.waitUntil); assert.match(low.v.error ?? "", /^GitLab/);
+  down = false; const searches = f.asked.searches;
+  const back = await minute(inbox, clock);
+  assert.equal(back.v.error, null); assert.ok(back.v.waitUntil); assert.equal(f.asked.searches, searches);
+});
+
+test("while GitHub waits, a GitLab host is asked as often as ever: once in ten minutes, once a minute with the page open", async t => {
+  for (const login of [null, "fern-lab"]) {
+    let held = false, asks = 0, down = false;
+    const clock = { now: START }, gitlab = { hosts: () => ["gitlab.example.com"], list: async () => { asks++; if (down) throw new Error("no answer"); return { login, prs: [], bodies: {} }; } };
+    const inbox = page(await tempDir(t, "prs-points-"), refusing([fake(ME, plain([730]))], () => held ? heldBack() : null), clock, { gitlab });
+    await fresh(inbox);
+    held = down = true; clock.now += 11 * MIN; asks = 0;
+    // Closed: the warm read, two windows' badges and the ranker, every minute for half an hour.
+    for (let i = 0; i < 30; i++) { await inbox.warm(); await inbox.badge(); await inbox.badge(); await inbox.reviewRequests(); clock.now += MIN; }
+    assert.equal(asks, 3, `closed, signed in as ${login}`);
+    // Open: the page asks every 30 s, the others go on.
+    held = false; asks = 0;
+    for (let i = 0; i < 20; i++) { await inbox.read({ wait: true }); await inbox.warm(); await inbox.badge(); clock.now += MIN / 2; }
+    assert.equal(asks, 10, `open, signed in as ${login}`);
+  }
+});

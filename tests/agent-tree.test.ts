@@ -146,19 +146,23 @@ test("a line is the reply's first sentence without a lead-in", () => {
 
 test("lines never wake an agent: the store first, else the transcript tail on disk, re-read only when it changed", async () => {
   const home = fileTempDir("fu-tree-");
-  const paseoHome = join(home, "paseo"); const claude = join(home, "claude");
+  const claude = join(home, "claude");
   const cwd = join(home, "acme-app");
-  await mkdir(join(paseoHome, "agents", "acme"), { recursive: true });
   await mkdir(join(claude, "projects", encodeProjectDir(cwd)), { recursive: true });
   const file = join(claude, "projects", encodeProjectDir(cwd), "sess-retry.jsonl");
-  await writeFile(join(paseoHome, "agents", "acme", "retry.json"), JSON.stringify({ id: "retry", provider: "claude", cwd, persistence: { sessionId: "sess-retry" } }));
+  const retry = { id: "retry", provider: "claude", cwd, persistence: { sessionId: "sess-retry" } };
+  let down = true;
   const reply = (text: string) => `${JSON.stringify({ type: "assistant", timestamp: at(2), message: { content: [{ type: "text", text }] } })}\n`;
   await writeFile(file, reply("Let me run the 10x load test. It takes a minute."));
   const reads: string[] = [];
   const workspace = { id: "ws-acme", mainAgentId: "chat", milestones: { coord: { now: "3 of 5 pages done", done: [], next: [], at: at(0) } }, batches: [], obligations: [], prs: [] };
-  const reader = lineReader({ paseoHome, roots: { claude }, workspaces: async () => [workspace], onRead: id => reads.push(id) });
+  const reader = lineReader({ record: async id => { if (down) throw new Error("Paseo is not answering"); return id === "retry" ? retry : null; }, roots: { claude }, workspaces: async () => [workspace], onRead: id => reads.push(id) });
   const node = (agentId: string) => ({ agentId, parentAgentId: "chat", depth: 1, title: agentId, status: "idle", workspaceId: "ws-acme", lastActivityAt: null });
-  let lines = await reader.lines([node("retry"), node("coord"), node("nothing")]);
+  let lines = await reader.lines([node("retry")]);
+  assert.equal(lines.get("retry"), null);
+  // Paseo not answering is not "no transcript": the next look asks again.
+  down = false;
+  lines = await reader.lines([node("retry"), node("coord"), node("nothing")]);
   assert.equal(lines.get("retry"), "Run the 10x load test");
   assert.equal(lines.get("coord"), "3 of 5 pages done", "the stated milestone wins, no transcript read");
   assert.equal(lines.get("nothing"), null);
@@ -173,7 +177,7 @@ test("lines never wake an agent: the store first, else the transcript tail on di
 
 test("an agent with no transcript on disk reads its loaded timeline, again only when it moved; an unloaded one reads nothing", async () => {
   const asked: string[] = [];
-  const reader = lineReader({ paseoHome: fileTempDir("fu-tree-"), workspaces: async () => [],
+  const reader = lineReader({ record: async () => null, workspaces: async () => [],
     loadedTail: async id => { asked.push(id); return id === "live" ? [{ type: "assistant_message", text: "Now I'll replay the failed webhooks in batches." }] : []; } });
   const node = (agentId: string, lastActivityAt: string) => ({ agentId, parentAgentId: "chat", depth: 1, title: agentId, status: "running", workspaceId: null, lastActivityAt });
   assert.equal((await reader.lines([node("live", at(1)), node("cold", at(1))])).get("live"), "Replay the failed webhooks in batches");

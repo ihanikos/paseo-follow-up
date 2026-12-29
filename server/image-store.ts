@@ -168,32 +168,31 @@ export async function readImageFiles(paths: unknown): Promise<ImageUpload[] | un
 
 /**
  * An image Paseo attached to a message (follow.attachment-image, images in agent text). Read only when the source has
- * Paseo's attachment shape (shared/images.ts attachmentImagePath) and its real path, symlinks resolved, sits directly in
- * a `paseo-attachments` or `paseo-attachments-<x>` folder (or its `user-<uid>/` folder) of the OS temp dir, where Paseo
- * writes them; then the same checks as an agent tool's image (a regular file, an image by its bytes, its extension's
- * type, at most 5 MB). Anything else is refused with the reason, before a byte is read. `tempRoot` is for tests.
+ * Paseo's attachment shape (shared/images.ts attachmentImagePath) and its real path, symlinks resolved, is where Paseo
+ * writes them: `paseo-attachments` in the daemon's home, or, before Paseo kept them there, a folder of the OS temp dir;
+ * then the same checks as an agent tool's image (a regular file, an image by its bytes, its extension's type, at most
+ * 5 MB). Anything else is refused with the reason, before a byte is read. `temp` is for tests.
  */
-export async function readAttachmentImage(src: string, tempRoot: string = tmpdir()): Promise<{ mimeType: ImageUpload["mimeType"]; data: string }> {
+export async function readAttachmentImage(src: string, home: string, temp: string = tmpdir()): Promise<{ mimeType: ImageUpload["mimeType"]; data: string }> {
   const path = attachmentImagePath(src);
   if (!path) throw new Error(NOT_AN_ATTACHMENT);
-  let real: string; let temp: string;
-  try { real = await realpath(path); } catch { throw new Error("That image is gone (Paseo clears its attachments when it restarts)."); }
-  try { temp = await realpath(tempRoot); } catch { throw new Error(NOT_AN_ATTACHMENT); }
-  if (!inAttachmentFolder(real, temp)) throw new Error(NOT_AN_ATTACHMENT);
+  let real: string;
+  try { real = await realpath(path); } catch { throw new Error("That image is no longer on this machine."); }
+  if (attachmentImagePath(real) !== real || !(await under(real, home, IN_HOME) || await under(real, temp, IN_TEMP))) throw new Error(NOT_AN_ATTACHMENT);
   const image = await readImageFile(real);
   const ext = real.slice(real.lastIndexOf(".") + 1).toLowerCase().replace("jpeg", "jpg");
   if (IMAGE_EXTENSIONS[image.mimeType] !== ext) throw new Error(NOT_AN_ATTACHMENT);
   return { mimeType: image.mimeType, data: image.data };
 }
 
-/** `real` is `<temp>/paseo-attachments[-x]/[user-<uid>/]<64 hex>.<ext>`, nothing between or above. */
-function inAttachmentFolder(real: string, temp: string): boolean {
-  const sep = /[\\/]+$/;
-  const root = temp.replace(sep, "");
-  if (!real.startsWith(root) || !/^[\\/]/.test(real.slice(root.length))) return false;
-  const rest = real.slice(root.length + 1).split(/[\\/]/);
-  if (rest.length !== 2 && rest.length !== 3) return false;
-  if (!/^paseo-attachments(?:-[A-Za-z0-9_]{1,40})?$/.test(rest[0]!)) return false;
-  if (rest.length === 3 && !/^user-\d{1,10}$/.test(rest[1]!)) return false;
-  return /^[0-9a-f]{64}\.(?:png|jpe?g|gif|webp)$/.test(rest[rest.length - 1]!) && attachmentImagePath(real) === real;
+/** Paseo's names under its home (its attachment-files.js), the image types Follow-up shows: the file directly in the one folder. */
+const IN_HOME = /^paseo-attachments[\\/][0-9a-f]{64}\.(?:png|jpg|gif|webp)$/;
+/** An older Paseo's in the OS temp dir: `paseo-attachments[-x]/[user-<uid>/]<64 hex>.<ext>`. */
+const IN_TEMP = /^paseo-attachments(?:-[A-Za-z0-9_]{1,40})?[\\/](?:user-\d{1,10}[\\/])?[0-9a-f]{64}\.(?:png|jpe?g|gif|webp)$/;
+
+/** Whether `real` is a file of `folder` (its own symlinks resolved) whose path from there is exactly `shape`. */
+async function under(real: string, folder: string, shape: RegExp): Promise<boolean> {
+  let root: string;
+  try { root = (await realpath(folder)).replace(/[\\/]+$/, ""); } catch { return false; }
+  return real.startsWith(root) && /^[\\/]/.test(real.slice(root.length)) && shape.test(real.slice(root.length + 1));
 }

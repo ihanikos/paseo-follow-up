@@ -126,10 +126,10 @@ export class FinishGitReader {
   }
 
   /** Reads one workspace now (Archive re-reads right before its call) and stores a change. */
-  async read(w: Workspace): Promise<FinishGit> {
+  async read(w: Workspace, cwds = this.deps.cwds(w.id)): Promise<FinishGit> {
     const now = this.now();
     this.last.set(w.id, now);
-    const git = await readFinishGit(this.deps.cwds(w.id), mergedHeads(w), now, this.deps.git);
+    const git = await readFinishGit(cwds, mergedHeads(w), now, this.deps.git);
     if (!sameGit(w.finishGit, git)) await this.deps.write(w.id, git);
     return sameGit(w.finishGit, git) ? w.finishGit! : git;
   }

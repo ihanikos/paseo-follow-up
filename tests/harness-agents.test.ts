@@ -103,6 +103,14 @@ test("timeline-reads-await: the reader takes a synchronous or an async getTimeli
   }
 });
 
+// 2026-12-28, Paseo 0.23: getTimeline is gone, and every check that reads a chat would have failed on it.
+test("timeline-reads-await: on a Paseo without getTimeline the chat is walked back, and one with neither says so", async () => {
+  const rows = [{ type: "user_message" }, { type: "tool_call" }, { type: "assistant_message" }];
+  const { refresh, items } = timelineReader(() => ({ async *walkTimelineBack() { for (const item of [...rows].reverse()) yield { item }; } }));
+  assert.deepEqual(await refresh("a"), rows); assert.deepEqual(items("a"), rows);
+  await assert.rejects(timelineReader(() => ({})).refresh("a"), /neither getTimeline nor walkTimelineBack/);
+});
+
 test("timeline-reads-await: no script calls getTimeline except through timelineReader", async () => {
   const offenders: string[] = [];
   for (const name of (await readdir("scripts")).filter(n => /\.(mjs|ts)$/.test(n) && n !== "harness-agents.mjs")) {

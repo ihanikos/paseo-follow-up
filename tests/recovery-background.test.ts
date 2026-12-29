@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { rm, fileTempDir } from "./support/store-temp-dir";
 
@@ -22,15 +22,12 @@ const { SessionGuard } = await import("../server/session-guard");
 const { HistoryCache } = await import("../server/history-cache");
 const { clock, workspace } = await import("./fixtures");
 test.after(() => rm(home, { recursive: true, force: true }));
-// The main agent's saved configuration, which recovery copies (server/recovery-config.ts): synthetic.
-await mkdir(join(home, "agents", "fixture"), { recursive: true });
-await writeFile(join(home, "agents", "fixture", "main-agent.json"), JSON.stringify({ id: "main-agent", workspaceId: "w1", cwd: "/fixture", provider: "claude", config: { modeId: "default" } }));
-
 type Created = Record<string, unknown>;
 function gatewayWith(background: boolean | "throws") {
   const created: Created[] = []; const timelineReads: string[] = [];
   const main = { id: "main-agent", workspaceId: "w1", provider: "claude", cwd: "/fixture", createdAt: "2026-01-01T00:00:00Z", status: "idle", labels: {}, lastUserMessageAt: null, pendingPermissions: [] };
   const client = {
+    getLastServerInfoMessage: () => ({ version: "0.23.0" }),
     fetchAgent: async (id: string) => id === main.id ? { agent: main } : null,
     fetchAgentTimeline: async (id: string) => { timelineReads.push(id); throw new Error("an unloaded main agent's timeline is never read"); },
     createAgent: async (options: Created) => { created.push(options); return { id: `recovery-${created.length}` }; },

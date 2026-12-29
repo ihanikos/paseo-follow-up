@@ -118,7 +118,7 @@ test("gitlab-review-is-draft-notes: each comment its own draft note, then one pu
   const plan = await reviews.plan({ key: KEY, op: "submit", event: "comment", summary: "Close, two notes." }, DEVELOPER);
   assert.equal(plan.refused, null);
   assert.match(plan.body!, /^Note 1 \(its own discussion\):\n> 1 min, 5 min, then every 30 min for a day\n\nA day feels long/);
-  assert.match(plan.body!, /Note 2 \(its own discussion\):\n!\[the image with the box drawn on it\]\(uploaded on Submit\)\n\n\*\*In the box drawn above \(top right, about a third of the width\):\*\* Show the next retry time/);
+  assert.match(plan.body!, /Note 2 \(its own discussion\):\n!\[Delivery log \(red box: top right, about a third of the width\)\]\(uploaded on Submit\)\n\nShow the next retry time/);
   assert.match(plan.body!, /Publish 2 notes; with the summary:\nClose, two notes\.; reviewer state: reviewed$/);
   assert.deepEqual(await writes(), [], "a plan writes nothing");
   const out = await reviews.act({ key: KEY, op: "submit", event: "comment", summary: "Close, two notes." }, DEVELOPER);
@@ -130,7 +130,7 @@ test("gitlab-review-is-draft-notes: each comment its own draft note, then one pu
   assert.match(lines[2]!, new RegExp(`^api --method POST --form file=@\\S+/Delivery-log-box\\.png --hostname ${HOST} projects/platform%2Fapp/uploads$`));
   assert.match(lines[3]!, /^ {2}form: Delivery-log-box\.png \d+ bytes .PNG/u);
   const note2 = JSON.parse(lines[5]!.replace(/^ {2}input: /, "")).note as string;
-  assert.equal(note2, "![Delivery-log-box](/uploads/fedcba9876543210fedcba9876543210/Delivery-log-box.png)\n\n**In the box drawn above (top right, about a third of the width):** Show the next retry time here too.\n<!-- follow-up:box v1 image=1 x=0.6 y=0.1 w=0.3 h=0.2 -->");
+  assert.equal(note2, "![Delivery log (red box: top right, about a third of the width)](/uploads/fedcba9876543210fedcba9876543210/Delivery-log-box.png)\n\nShow the next retry time here too.\n<!-- follow-up:box v1 image=1 x=0.6 y=0.1 w=0.3 h=0.2 -->");
   assert.match(lines[6]!, new RegExp(`^api --method POST --input \\S+ --hostname ${HOST} ${MR}/draft_notes/bulk_publish$`));
   assert.deepEqual(JSON.parse(lines[7]!.replace(/^ {2}input: /, "")), { note: "Close, two notes.", reviewer_state: "reviewed", ids: [1, 2] }, "GitLab 19.7: only Follow-up's drafts");
   assert.equal(lines.length, 8, "Comment approves nothing");

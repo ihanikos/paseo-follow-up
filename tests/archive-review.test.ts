@@ -2,24 +2,25 @@ import test, { type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { chmod, mkdir, readFile, readdir, symlink, unlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readFile, readdir, realpath, symlink, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { REVIEW_MAX, isArchiveReview, lastSlot, pickRefusal, reviewAsks, reviewDue, weekOf, type ArchiveReviewSetting, type ReviewView, type Verdict } from "../shared/archive-review";
-import { changedSince, readVerdict } from "../shared/archive-verdicts";
-import { ArchiveReview, REVIEW_END_MS, REVIEW_JOB, REVIEW_SHARE, type ArchiveReviewDeps } from "../server/archive-review";
+import { changedSince, keepsFolder, readVerdict } from "../shared/archive-verdicts";
+import { ArchiveReview, REREAD_MS, REVIEW_END_MS, REVIEW_JOB, REVIEW_SHARE, type ArchiveReviewDeps } from "../server/archive-review";
 import { AiJobs, parseStrictReply, type JobSpec, type RunInput, type RunOutput } from "../server/ai-jobs";
 import { listIgnored, maskMcp, readChat, streamLines, writeDigest } from "../server/archive-review-digest";
 import { Engine } from "../server/engine";
 import { Github } from "../server/github";
 import { REVIEW_GUIDE } from "../server/archive-review-guide";
 import { readFinishGit, restoreMcpConfig } from "../server/finish-git";
+import { foldersOf, knowsFolder } from "../server/proven-folder";
 import { rpcBridge } from "../server/rpc-bridge";
 import { AGENT_TOOLS } from "../server/agent-actions";
 import { PARITY, RPC_TOOLS } from "../server/agent-parity";
 import { actionTools, overseerTools, tools } from "../server/mcp.mjs";
 import { featuresOff } from "../shared/agent-text.mjs";
 import { listEntries } from "../shared/list-entries";
-import { countedAlerts, drawnAlerts } from "../shared/source-setup";
+import { countedAlerts, drawnAlerts, INVITE_KEY, lastAlerts } from "../shared/source-setup";
 import { MODEL_CEILING, parseUsageLine, type UsageRow } from "../shared/usage-record";
 import { stateSchema, type Workspace } from "../shared/model";
 import type { Agent } from "../server/daemon";
@@ -41,7 +42,7 @@ const agent = (id: string, workspaceId: string, patch: Partial<Agent> = {}): Age
 
 type Says = Partial<Record<string, Verdict | object | string>>;
 type World = {
-  dir: string; review: ArchiveReview; now: number; setting: ArchiveReviewSetting | null; list: Workspace[]; agents: Map<string, Agent[]>;
+  dir: string; review: ArchiveReview; now: number; setting: ArchiveReviewSetting | null; list: Workspace[]; agents: Map<string, Agent[]>; /** Agents Paseo's list leaves out, by id; an error: Paseo can't say. */ unlisted: Map<string, Agent | Error>;
   archived: string[]; refuse: Map<string, string>;
   /** The model's side: what each job was given, the reply per workspace (a verdict, an object, or raw text), its size, and a wait before it answers. */
   jobs: RunInput[]; read: string[]; says: Says; tokens: number; gate: (id: string) => Promise<void>; provider: string;
@@ -53,7 +54,7 @@ type World = {
 async function world(t: TestContext, ids: readonly string[], deps: Partial<ArchiveReviewDeps> = {}): Promise<World> {
   const dir = await tempDir(t, "archive-review-");
   await mkdir(join(dir, "chats"), { recursive: true });
-  const w = { dir, now: at("2026-01-05T09:30:00Z"), setting: SETTING, list: [], agents: new Map(), archived: [], refuse: new Map(), jobs: [], read: [], says: {}, tokens: 1_000, gate: async () => {}, provider: "claude", prsAnswer: async (x: Workspace) => x } as unknown as World;
+  const w = { dir, now: at("2026-01-05T09:30:00Z"), setting: SETTING, list: [], agents: new Map(), unlisted: new Map(), archived: [], refuse: new Map(), jobs: [], read: [], says: {}, tokens: 1_000, gate: async () => {}, provider: "claude", prsAnswer: async (x: Workspace) => x } as unknown as World;
   w.chat = id => join(dir, "chats", `${id}.jsonl`); w.cwd = id => join(dir, "trees", id);
   for (const id of ids) {
     await mkdir(w.cwd(id), { recursive: true });
@@ -76,8 +77,8 @@ async function world(t: TestContext, ids: readonly string[], deps: Partial<Archi
     directory: dir, setting: async () => w.setting, timeZone: async () => "UTC", now: () => w.now, onChange: () => {},
     jobs: w.ai = new AiJobs({ runner, logPath: join(dir, "usage.jsonl"), now: () => w.now }), reviewer: async () => ({ provider: w.provider, label: "Acme" }), model: async () => ({ model: "opus", thinking: "high" }),
     candidates: async () => w.list.filter(x => !x.archived).map(x => ({ w: x, title: x.title })),
-    workspace: async id => w.list.find(x => x.id === id) ?? null, agents: async id => w.agents.get(id) ?? [], cwds: id => [w.cwd(id)],
-    readGit: x => readFinishGit([w.cwd(x.id)], [], w.now), restoreMcp: id => restoreMcpConfig([w.cwd(id)]), refreshPrs: x => w.prsAnswer(x),
+    workspace: async id => w.list.find(x => x.id === id) ?? null, agents: async id => w.agents.get(id) ?? [], agent: async id => { const a = w.unlisted.get(id); if (a instanceof Error) throw a; return a ?? null; }, cwds: id => [w.cwd(id)], folderStays: async () => false,
+    readGit: x => readFinishGit([w.cwd(x.id)], [], w.now), restoreMcp: id => restoreMcpConfig([w.cwd(id)]), knowsFolder: async () => true, refreshPrs: x => w.prsAnswer(x),
     locate: async id => existsSync(w.chat(id)) ? w.chat(id) : null,
     archive: async id => { const no = w.refuse.get(id); if (no) return { archivedAt: null, error: no }; w.archived.push(id); w.list.find(x => x.id === id)!.archived = true; return { archivedAt: new Date(w.now).toISOString() }; },
     ...deps,
@@ -174,7 +175,7 @@ test("review-archives-only-picks: a worker stopped at any step before Paseo's ar
   }
 });
 
-test("review-archives-only-picks: Proven rows together, a Can't prove row alone, a loose end or an unknown id never", async t => {
+test("review-archives-only-picks: Proven rows together, a Can't prove row alone, a loose end only when asked again, an unknown id never", async t => {
   const w = await world(t, ["a", "b", "loose", "dark", "dim"]);
   const v = await w.run({ a: "proven", b: "proven", loose: "loose_ends", dark: "cant_prove", dim: "cant_prove" });
   for (const ids of [["loose"], ["a", "loose"], ["dark", "dim"], ["a", "dark"], ["ghost"], []]) await assert.rejects(w.review.pick(v.id, ids), Error, ids.join());
@@ -183,6 +184,25 @@ test("review-archives-only-picks: Proven rows together, a Can't prove row alone,
   await w.review.pick(v.id, ["a", "b"]); await w.review.pick(v.id, ["dark"]); await w.review.idle();
   assert.deepEqual(w.archived, ["a", "b", "dark"]);
   assert.match(pickRefusal([], ["x"])!, /isn't in this review/);
+});
+
+test("review-archives-only-picks: a loose end goes only alone and asked again; its pick is kept, so a retry needs no second question", async t => {
+  const w = await world(t, ["a", "loose", "other", "dark"]);
+  const v = await w.run({ a: "proven", loose: "loose_ends", other: "loose_ends", dark: "cant_prove" });
+  await assert.rejects(w.review.pick(v.id, ["loose"]), /has loose ends, so its row asks once more/);
+  for (const ids of [["loose", "a"], ["loose", "other"], ["loose", "dark"]]) await assert.rejects(w.review.pick(v.id, ids, true), /one at a time/, ids.join());
+  await w.review.idle(); assert.deepEqual(w.archived, []);
+  // Asked again, it goes through the same read and Paseo's own refusal as any other.
+  w.refuse.set("loose", "The worktree is in use");
+  await w.review.pick(v.id, ["loose"], true); await w.review.idle();
+  assert.deepEqual(await state(w, "loose"), ["stayed", "Paseo refused: The worktree is in use"]);
+  w.refuse.clear();
+  assert.deepEqual(await w.review.retry(["loose", "other"], "agent:x"), { again: ["loose"], suggested: [], refused: ["other"] });
+  await w.review.idle();
+  assert.deepEqual(w.archived, ["loose"], "only the one the developer pressed");
+  await writeFile(join(w.cwd("other"), "new.txt"), "unsaved");
+  await w.review.pick(v.id, ["other"], true); await w.review.idle();
+  assert.equal((await state(w, "other"))![0], "stayed", "new work since the verdict still keeps it");
 });
 
 test("review-archives-only-picks: an agent's archive retries a pick and only marks anything else suggested", async t => {
@@ -232,7 +252,7 @@ test("a pick on a workspace Follow-up no longer follows stays, and only an archi
 
 test("review-rereads-before-archive: new work, git, agents, PRs, tasks and failed reads keep the workspace, with why", async t => {
   const ids = ["chat", "dirty", "commit", "busy", "prs", "fail", "slow", "task", "done", "new-agent", "fine"];
-  const w = await world(t, ids, { rereadMs: 400 });
+  const w = await world(t, ids);
   const v = await w.run(Object.fromEntries(ids.map(id => [id, "proven" as const])));
   await writeFile(w.chat("agent-chat"), `${await readFile(w.chat("agent-chat"), "utf8")}${line("user", "One more thing")}\n`);
   await writeFile(join(w.cwd("dirty"), "new.txt"), "x");
@@ -245,7 +265,12 @@ test("review-rereads-before-archive: new work, git, agents, PRs, tasks and faile
   find("done").completion = { summary: "Done", declaredAt: "2026-01-01T00:00:00Z" } as never; find("done").runtimeBusy = true;
   w.prsAnswer = async x => {
     if (x.id === "fail") throw new Error("acme/app#4 didn't answer");
-    if (x.id === "slow") return new Promise(() => {});
+    // Only this row runs out of time, on a clock of its own: its limit starts as this returns and passes right after, so
+    // the git the other rows really read has the usual limit however busy the machine is. Its answer comes just too late.
+    if (x.id === "slow") {
+      t.mock.timers.enable({ apis: ["setTimeout"] });
+      return new Promise(answer => queueMicrotask(() => { t.mock.timers.tick(REREAD_MS); t.mock.timers.reset(); answer(x); }));
+    }
     return x.id === "prs" ? { ...x, prs: [pr({ key: "acme/app#9", number: 9 })] } : x;
   };
   await w.review.pick(v.id, ids); await w.review.idle();
@@ -253,6 +278,68 @@ test("review-rereads-before-archive: new work, git, agents, PRs, tasks and faile
   const notes = Object.fromEntries((await w.review.view())!.rows.map(r => [r.workspaceId, r.note]));
   assert.deepEqual(notes, { chat: "Messages arrived since this review", dirty: "1 changed file", commit: "1 commit not on the remote", busy: "An agent is at work", prs: "Open PR #9", fail: "Couldn't check it again: acme/app#4 didn't answer",
     slow: "Couldn't check it again: Reading its pull requests took too long", task: "Task open: Tell the team", done: "Agent is running", "new-agent": "Messages arrived since this review", fine: null });
+});
+
+/** A review whose worker started anew while the machine is busy: no pass of it has found a folder yet. */
+async function heldWorld(t: TestContext, ids: readonly string[]) {
+  const known = new Map<string, string[]>(), proven = new Map<string, string[]>(), read = (id: string) => foldersOf(id, known, proven), directories = new Map<string, string>(), at = { held: true, fails: false };
+  const w: World = await world(t, ids, {
+    cwds: read, readGit: x => readFinishGit(read(x.id), [], w.now), restoreMcp: id => restoreMcpConfig(read(id)), background: () => !at.held,
+    knowsFolder: id => knowsFolder(id, known, proven, async () => { if (at.fails) throw new Error("Paseo didn't answer"); return { agents: [...w.agents.values()].flat().map(agent => ({ agent })), workspaces: [...directories].map(([id, workspaceDirectory]) => ({ id, workspaceDirectory })) }; }),
+  });
+  for (const id of ids) { known.set(id, [w.cwd(id)]); directories.set(id, w.cwd(id)); w.agents.set(id, [agent(`agent-${id}`, id, { cwd: w.cwd(id) })]); }
+  const v = await w.run({}); known.clear();
+  return { w, v, known, proven, directories, at, press: async (...picked: string[]) => { await w.review.pick(v.id, picked); await w.review.idle(); } };
+}
+const NOT_LOOKED = "Follow-up hasn't looked at this workspace yet, because this computer is busy. Try again later";
+
+test("review-rereads-before-archive, during a hold: the press archives, on the folder Paseo and the workspace's agents agree on, with every check", async t => {
+  const { w, press, known, proven } = await heldWorld(t, ["plain", "deep", "dirty", "commit", "busy", "git"]);
+  await mkdir(join(w.cwd("deep"), "src")); w.agents.get("deep")![0]!.cwd = join(w.cwd("deep"), "src");
+  await writeFile(join(w.cwd("dirty"), "new.txt"), "x");
+  await writeFile(join(w.cwd("commit"), "a.txt"), "y"); git(w.cwd("commit"), "commit", "-qam", "More");
+  w.agents.get("busy")![0]!.status = "running";
+  await writeFile(join(w.cwd("git"), ".git", "index"), "not an index");
+  await press("plain", "deep", "dirty", "commit", "busy", "git");
+  assert.deepEqual(w.archived, ["plain", "deep"]);
+  assert.deepEqual(await Promise.all(["dirty", "commit", "busy", "git"].map(id => state(w, id))), [["stayed", "1 changed file"], ["stayed", "1 commit not on the remote"], ["stayed", "An agent is at work"], ["stayed", "Couldn't read git status"]]);
+  assert.deepEqual(proven.get("deep"), [await realpath(w.cwd("deep"))], "the checkout, not the agent's subfolder");
+  assert.equal(known.size, 0, "kept apart from what a pass finds: Archive N reads that without asking again");
+});
+
+test("review-rereads-before-archive, during a hold: a folder nobody can prove archives nothing and says so, until a pass finds it", async t => {
+  const ids = ["two", "other", "none", "gone", "unknown"], { w, press, known, proven, directories, at } = await heldWorld(t, ids);
+  const elsewhere = w.cwd("elsewhere"); await mkdir(elsewhere, { recursive: true }); git(elsewhere, "init", "-q", "-b", "main");
+  // One of its agents in another checkout; its only agent in another checkout; no agent; a folder that isn't there; none from Paseo.
+  w.agents.get("two")!.push(agent("second", "two", { cwd: elsewhere })); w.agents.get("other")![0]!.cwd = elsewhere;
+  w.agents.set("none", []); w.agents.get("gone")![0]!.cwd = join(w.dir, "nowhere"); directories.delete("unknown");
+  await press(...ids);
+  assert.deepEqual(w.archived, []); assert.equal(proven.size, 0);
+  for (const id of ids) assert.deepEqual(await state(w, id), ["stayed", NOT_LOOKED], id);
+  // The hold ends and the pass finds the folders: Try again archives, and what it compares is still what the verdict saw.
+  at.held = false; for (const id of ids) known.set(id, [w.cwd(id)]);
+  w.agents.set("two", [agent("agent-two", "two", { cwd: w.cwd("two") })]);
+  await press("two", "gone"); assert.deepEqual(w.archived, ["two", "gone"]);
+  // Not busy, and still no folder: never git's words when git wasn't asked.
+  known.clear(); await press("none"); assert.deepEqual(await state(w, "none"), ["stayed", "Follow-up doesn't know this workspace's folder, so nothing was checked"]);
+  at.fails = true; await press("other"); assert.deepEqual(await state(w, "other"), ["stayed", "Couldn't check it again: Paseo didn't answer"]);
+});
+
+test("review-rereads-before-archive, during a hold: a folder proven at one press is proven again at the next", async t => {
+  const { w, press, known, proven } = await heldWorld(t, ["joined", "reviewed"]);
+  const elsewhere = w.cwd("elsewhere"); await mkdir(elsewhere, { recursive: true }); git(elsewhere, "init", "-q", "-b", "main");
+  for (const id of ["joined", "reviewed"]) w.refuse.set(id, "Paseo refused");
+  await press("joined", "reviewed"); assert.deepEqual([w.archived, proven.size], [[], 2], "both proven, and neither archived");
+  w.refuse.clear();
+  for (const id of ["joined", "reviewed"]) w.agents.get(id)!.push(agent(`second-${id}`, id, { cwd: elsewhere }));
+  await press("joined"); assert.deepEqual([w.archived, await state(w, "joined")], [[], ["stayed", NOT_LOOKED]]);
+  // A new review saw the second agent too, so nothing changed since: only its folder says no.
+  const again = await w.run({}); await w.review.pick(again.id, ["reviewed"]); await w.review.idle();
+  assert.deepEqual(w.archived, []); assert.deepEqual(await state(w, "reviewed"), ["stayed", NOT_LOOKED]);
+  assert.equal(proven.size, 0, "a proof that no longer holds is dropped");
+  // What a pass found is no press's proof: it stays, whatever the agents' folders are.
+  const pass = [w.cwd("joined"), elsewhere]; known.set("joined", pass);
+  assert.equal(await knowsFolder("joined", known, proven, async () => { throw new Error("not asked"); }), true); assert.equal(foldersOf("joined", known, proven), pass);
 });
 
 test("review-rereads-before-archive: a change while the reviewer was reading counts as a change", async t => {
@@ -492,7 +579,9 @@ test("Review now answers at once: finding the workspaces goes on after the reply
   await w.review.pick((await w.review.view())!.id, ["a"]); await w.review.idle();
   assert.match((await w.review.ask("now", 5_000)).text, /^No finished workspace to review/);
   fail = true; await assert.rejects(w.review.ask("now", 5_000), /Paseo didn't answer/);
-  let late!: () => void; real.candidates = async () => { await new Promise<void>(r => { late = r; }); throw new Error("Paseo didn't answer"); };
+  // Made before the ask: its reply can come before the workspaces are asked for.
+  let late!: () => void; const held = new Promise<void>(r => { late = r; });
+  real.candidates = async () => { await held; throw new Error("Paseo didn't answer"); };
   await w.review.ask("now", 20); late();
   await until(async () => (await w.review.view())?.state === "failed", "the failed card");
   assert.equal((await w.review.view())!.reason, "The finished workspaces couldn't be read: Paseo didn't answer");
@@ -901,12 +990,34 @@ test("review-stays-on-its-card: the daily message, the Assistant's count and eve
   for (const f of ["archive-review.ts", "archive-review-digest.ts", "archive-review-guide.ts"]) assert.doesNotMatch(await readFile(join(root, "server", f), "utf8"), /from "\.\/(telegram|slack|channel|relay|questions|inbox|message-queue)/, f);
 });
 
-test("a run at work or a settled card counts nowhere, and is still drawn", () => {
+test("a-loose-end-says-what-is-lost: only an open loose end says its folder stays, and only when Paseo is known to leave it", async t => {
+  const asked: string[] = [], w = await world(t, ["a", "b", "c", "d"], { folderStays: async id => { asked.push(id); if (id === "d") throw new Error("Paseo didn't answer"); return id !== "c"; } });
+  const says = { a: "proven", b: "loose_ends", c: "loose_ends", d: "loose_ends" } as const;
+  const stays = (v: ReviewView) => Object.fromEntries(v.rows.map(r => [r.workspaceId, r.folderStays]));
+  assert.deepEqual(stays(await w.run(says)), { a: undefined, b: true, c: undefined, d: undefined });
+  assert.ok(!asked.includes("a"), "a Proven row's question is another one");
+  await w.review.keep(["b"]);
+  assert.equal(stays((await w.review.view())!).b, undefined, "kept: nothing asks");
+});
+
+test("a-loose-end-says-what-is-lost: a folder stays only when Paseo says what the workspace is and doesn't own its worktree", () => {
+  assert.equal(keepsFolder({ workspaceKind: "directory" }), true);
+  assert.equal(keepsFolder({ workspaceKind: "local_checkout", gitRuntime: null }), true);
+  assert.equal(keepsFolder({ workspaceKind: "worktree", gitRuntime: { isPaseoOwnedWorktree: false } }), true);
+  assert.equal(keepsFolder({ workspaceKind: "worktree", gitRuntime: { isPaseoOwnedWorktree: true } }), false);
+  for (const unknown of [undefined, {}, { gitRuntime: { isPaseoOwnedWorktree: false } }, { workspaceKind: "worktree" }, { workspaceKind: "worktree", gitRuntime: null }]) assert.equal(keepsFolder(unknown), false);
+});
+
+test("review-comes-last: a run at work or a settled review is not in Needs you; the others are drawn after every ask", () => {
   const view = (patch: Partial<ReviewView>): ReviewView => ({ id: "r", state: "done", when: "Mon 09:00", at: "", count: 1, read: 1, later: 0, reason: null, rows: [], ...patch });
-  const row = (state: "open" | "archived") => ({ workspaceId: "a", title: "A", verdict: "proven" as const, line: "", state, note: null, agentId: null });
+  const row = (state: "open" | "archiving" | "archived") => ({ workspaceId: "a", title: "A", verdict: "proven" as const, line: "", state, note: null, agentId: null });
   const alert = (review: ReviewView) => ({ source: "follow-up", key: "archive-review", review });
   assert.ok(isArchiveReview(alert(view({}))));
-  for (const [v, counted] of [[view({ state: "running" }), 0], [view({ rows: [row("archived")] }), 0], [view({ rows: [row("open")] }), 1], [view({ state: "failed" }), 1]] as const) assert.deepEqual([countedAlerts([alert(v)]).length, drawnAlerts([alert(v)]).length], [counted, 1]);
+  // [counted, among the asks, last]: a pick on its way counts no more, and its row stays until it is archived.
+  for (const [v, want] of [[view({ state: "running" }), [0, 0, 0]], [view({ rows: [row("archived")] }), [0, 0, 0]], [view({ rows: [row("archiving")] }), [0, 0, 1]], [view({ rows: [row("open")] }), [1, 0, 1]], [view({ state: "failed" }), [1, 0, 1]]] as const)
+    assert.deepEqual([countedAlerts([alert(v)]).length, drawnAlerts([alert(v)]).length, lastAlerts([alert(v)]).length], want);
+  const invite = { source: "follow-up", key: INVITE_KEY };
+  assert.deepEqual(lastAlerts([invite, alert(view({ rows: [row("open")] }))]).map(a => a.key), ["archive-review", INVITE_KEY], "before the invite, which asks nothing");
   // The list draws the slot for it at a count of zero, in an empty Needs you or beside rows, with no "0".
   const list = (raised: number, uncounted: boolean, closed = new Set<string>()) => listEntries({ model: { groups: [], needs: 0, byKey: new Map(), hold: null, raised } as never, closed, openProjects: new Set(), pages: {}, results: null, hits: null, filter: null, overseer: false, touch: false, afterNeeds: false, uncounted })
     .map(e => e.type === "header" ? `${e.group}:${e.count}` : e.type);
@@ -918,9 +1029,12 @@ test("a run at work or a settled card counts nowhere, and is still drawn", () =>
   const item = { key: "ws:a", group: "quiet" };
   for (const kind of ["project", "none"]) {
     const arranged = { sections: [{ key: `${kind}:x`, kind, title: "x", items: [item], count: 1 }], byGroup: [], pinned: [], hidden: 0 };
-    const drawn = (o: object) => listEntries({ model: { groups: [], needs: 0, byKey: new Map(), hold: null, raised: 0 } as never, closed: new Set(), openProjects: new Set(), pages: {}, results: null, hits: null, filter: null, overseer: false, touch: false, afterNeeds: false, uncounted: true, arranged: arranged as never, ...o }).map(e => e.type).filter(x => x === "raised" || x === "row");
+    const drawn = (o: object) => listEntries({ model: { groups: [], needs: 0, byKey: new Map(), hold: null, raised: 0 } as never, closed: new Set(), openProjects: new Set(), pages: {}, results: null, hits: null, filter: null, overseer: false, touch: false, afterNeeds: false, uncounted: true, arranged: arranged as never, ...o }).map(e => e.type).filter(x => x === "raised" || x === "row" || x === "suggested");
     assert.deepEqual(drawn({}), ["raised", "row"], kind);
     assert.deepEqual(drawn({ hits: new Map() }), ["row"], kind);
+    // The review is no lead: in every grouping it is the last thing drawn; the invite alone isn't drawn there.
+    const last = (suggested: boolean | "asks") => drawn({ uncounted: false, suggested }).at(-1);
+    assert.equal(last("asks"), "suggested", kind); assert.equal(last(true), "row", kind);
   }
 });
 
@@ -935,4 +1049,43 @@ test("a pick's PRs are read whatever host they are on: GitHub off never keeps a 
   };
   assert.equal((await read([lab])).prs[0]!.snapshot?.state, "MERGED");
   for (const prs of [[hub], [lab, hub]]) await assert.rejects(read(prs), /example\/app#8 couldn't be read: PR status needs GitHub/);
+});
+
+// 2026-12-28: Paseo leaves agents out of a list for a connection that doesn't say it can show them. A list without the
+// main agent reads like a workspace at rest.
+test("review-rereads-before-archive: a main agent Paseo doesn't list is unknown, so the workspace is neither judged nor archived", async t => {
+  const w = await world(t, ["a", "b"]);
+  w.agents.set("b", []);
+  const v = await w.run({ a: "proven", b: "proven" });
+  assert.deepEqual(w.read, ["a"], "b isn't judged");
+  assert.deepEqual(v.rows.map(r => r.workspaceId), ["a"]);
+  w.agents.set("a", []);
+  await w.review.pick(v.id, ["a"]); await w.review.idle();
+  assert.deepEqual(w.archived, []);
+  assert.match((await state(w, "a"))!.join(" "), /stayed.*doesn't list its main agent/);
+});
+
+// 2026-12-28: that list leaves archived agents out as well, and a workspace nobody used for days keeps an archived main
+// agent as its own: it is finished, and was reviewed before.
+test("review-rereads-before-archive: a main agent the list lacks is asked about by id: archived is at rest, anything else is unknown", async t => {
+  const ids = ["archived", "back", "active", "silent", "none"], w = await world(t, ids), when = "2026-01-03T10:00:00.000Z";
+  for (const id of ids) w.agents.set(id, []);
+  const gone = (id: string, patch: Partial<Agent> = {}) => w.unlisted.set(`agent-${id}`, agent(`agent-${id}`, id, { status: "closed", archivedAt: when, ...patch }));
+  gone("archived"); gone("back"); gone("active", { archivedAt: null, workspaceId: "elsewhere" }); w.unlisted.set("agent-silent", new Error("Paseo didn't answer"));
+  const v = await w.run({ archived: "proven", back: "proven", active: "proven", silent: "proven", none: "proven" });
+  assert.deepEqual([...w.read].sort(), ["archived", "back"], "only the archived ones are judged");
+  // Unarchived since the verdict.
+  gone("back", { archivedAt: null });
+  await w.review.pick(v.id, ["archived", "back"]); await w.review.idle();
+  assert.deepEqual(w.archived, ["archived"]);
+  assert.match((await state(w, "back"))!.join(" "), /stayed.*doesn't list its main agent/);
+});
+
+test("review-rereads-before-archive: Paseo not answering for an archived main agent right before the archive stops it", async t => {
+  const w = await world(t, ["a"]);
+  w.agents.set("a", []); w.unlisted.set("agent-a", agent("agent-a", "a", { status: "closed", archivedAt: "2026-01-03T10:00:00.000Z" }));
+  const v = await w.run({ a: "proven" });
+  w.unlisted.set("agent-a", new Error("Paseo didn't answer"));
+  await w.review.pick(v.id, ["a"]); await w.review.idle();
+  assert.deepEqual(w.archived, []); assert.match((await state(w, "a"))!.join(" "), /didn't answer/);
 });

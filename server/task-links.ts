@@ -22,7 +22,8 @@ type Created = { id: string; parentAgentId: string | null; workspaceId: string |
 export type LinkerDeps = {
   enabled(): Promise<boolean>;
   state(): Promise<Pick<State, "workspaces">>;
-  tail(agentId: string, limit: number): Promise<unknown[]>;
+  /** The chat's last items, and whether they reach its first one. */
+  tail(agentId: string, limit: number): Promise<{ items: unknown[]; start: boolean }>;
   /** The workspace Paseo lists an agent in (the parent's), from the directory the worker holds; null when unknown. */
   workspaceOf(agentId: string): string | null;
   /** Writes the link on the task; false when nothing changed (already linked, the task closed meanwhile). */
@@ -56,9 +57,9 @@ export class TaskLinker {
     if (cacheAge(this.d.now(), p.at) > PENDING_MS || p.reads >= ATTEMPTS_MAX || !await this.d.enabled()) return done();
     if (await p.background?.catch(() => false)) return done();
     const limit = p.reads++ ? RETRY_ITEMS : FIRST_TURN_ITEMS;
-    const items = await this.d.tail(agentId, limit).catch(() => []);
-    // A full page on a retry may no longer reach the prompt: a later message is never taken for it.
-    if (limit === RETRY_ITEMS && items.length >= limit) return done();
+    const { items, start } = await this.d.tail(agentId, limit).catch(() => ({ items: [], start: true }));
+    // A retry that doesn't reach the chat's start may have missed the prompt: a later message is never taken for it.
+    if (limit === RETRY_ITEMS && items.length && !start) return done();
     const text = firstPrompt(items);
     if (!text) return null;
     done();

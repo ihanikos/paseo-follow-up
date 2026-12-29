@@ -32,7 +32,7 @@ test("reads Paseo's cgroup and the host CPU, and levels follow the thresholds", 
   assert.match(lines[0], /ok → constrained/);
 });
 
-test("reclaimable cache doesn't count: memory.current above memory.high with a 45% working set is ok", async () => {
+test("reclaimable cache doesn't count: memory.current above memory.high with a 41% working set is ok", async () => {
   const g = "/sys/fs/cgroup/system.slice/paseo.service";
   // The 2026-11-09 disk scan: ~10 GB inactive_file and 7.7 GB slab_reclaimable charged to paseo.service.
   const stat = `anon ${Math.round(11.8 * GB)}\nfile ${Math.round(12 * GB)}\nactive_file ${1 * GB}\ninactive_file ${10 * GB}\nslab_reclaimable ${Math.round(7.7 * GB)}\nslab_unreclaimable ${200 * 1024 ** 2}\n`;
@@ -40,10 +40,34 @@ test("reclaimable cache doesn't count: memory.current above memory.high with a 4
   const f = files({ "/proc/self/cgroup": "0::/system.slice/paseo.service\n", [`${g}/memory.high`]: String(28 * GB), [`${g}/memory.current`]: String(current), [`${g}/memory.stat`]: stat, [`${g}/memory.pressure`]: psi(0), "/proc/pressure/cpu": psi(0) });
   assert.ok(current > 28 * GB, "memory.current alone is over memory.high");
   const r = await new Governor(f.read, () => {}).sample();
-  assert.equal(r.memoryPct, 45); assert.equal(r.level, "ok");
-  assert.equal(r.memoryBytes, Math.round(12.6 * GB));
+  assert.equal(r.memoryPct, 41); assert.equal(r.level, "ok");
+  assert.equal(r.memoryBytes, Math.round(12.6 * GB) - 1 * GB);
   assert.equal(workingSet(100, null), 100, "without memory.stat it falls back to memory.current");
   assert.equal(workingSet(100, "inactive_file 300\n"), 0, "never negative");
+});
+
+/** A cgroup with a 26 GB memory.high; `current` is the sum of the parts, as the kernel counts it (shmem is part of file, not of *_file). */
+function cgroup(parts: { anon: number; shmem?: number; active: number; inactive?: number; slab?: number; pressure?: number }) {
+  const g = "/sys/fs/cgroup/system.slice/paseo.service", bytes = (gb = 0) => Math.round(gb * GB);
+  const { anon, active, shmem = 0, inactive = 0, slab = 0 } = parts;
+  const stat = Object.entries({ anon, file: shmem + active + inactive, shmem, active_file: active, inactive_file: inactive, slab_reclaimable: slab }).map(([k, v]) => `${k} ${bytes(v)}\n`).join("");
+  const current = [anon, shmem, active, inactive, slab].reduce((sum, v) => sum + bytes(v), 0);
+  return files({ "/proc/self/cgroup": "0::/system.slice/paseo.service\n", [`${g}/memory.high`]: String(26 * GB), [`${g}/memory.current`]: String(current), [`${g}/memory.stat`]: stat, [`${g}/memory.pressure`]: psi(parts.pressure ?? 0), "/proc/pressure/cpu": psi(0) }).read;
+}
+const levelOf = async (parts: Parameters<typeof cgroup>[0]) => { const r = await new Governor(cgroup(parts), () => {}).sample(); return [r.memoryPct, r.level]; };
+
+test("file cache in use doesn't hold background work: 5.4 GB anon beside 16.7 GB active_file is 21%, not 85%", async () => {
+  assert.deepEqual(await levelOf({ anon: 5.4, active: 16.7 }), [21, "ok"]);
+  assert.deepEqual(await levelOf({ anon: 5.4, active: 16.7, inactive: 1.5, slab: 2 }), [21, "ok"], "nor does the rest of the cache");
+});
+
+test("memory the kernel can't drop still holds work before the limit, however much cache is beside it", async () => {
+  // The kernel drops cache as anon grows, so memory.current stays near memory.high the whole way up.
+  assert.deepEqual(await levelOf({ anon: 19, active: 6.5 }), [73, "ok"]);
+  assert.deepEqual(await levelOf({ anon: 19.6, active: 6 }), [75, "constrained"]);
+  assert.deepEqual(await levelOf({ anon: 22.2, active: 3.5 }), [85, "critical"]);
+  assert.deepEqual(await levelOf({ anon: 5.4, shmem: 16.7, active: 1 }), [85, "critical"], "shmem can't be dropped, so it counts");
+  assert.deepEqual(await levelOf({ anon: 5.4, active: 16.7, pressure: 15 }), [21, "constrained"], "cache that keeps being read back shows as pressure");
 });
 
 test("sustained pressure counts as constrained; unreadable sources are unknown, never over budget", async () => {

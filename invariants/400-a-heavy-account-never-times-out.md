@@ -11,4 +11,12 @@
    search took about 1.3 s. Measured on the smaller account: 63 points a read (138 before), 4.5-6.9 s, slowest chunk
    4.9 s, 0 of 9 chunks failed. Test stubs that answer the search with whole PRs get their `nodes(ids:)` reads from it
    (`scripts/split-search-stub.mjs`, through `checkedApi`). A list saved before the split (invariant 398) has no node
-   ids, so a PR's last node is found by its key too. Guarded by `tests/pr-search-split.test.ts`.
+   ids, so a PR's last node is found by its key too. A PR with more than 50 review
+   threads gets the rest in requests of its own, by its id, a hundred threads each (`restThreadsQuery`, a point; none for
+   any other PR), so its resolved count and its section see every thread; when one fails, or 2,000 threads are read and
+   more remain, the threads not read are the last read's, the error line says so, and after a failed page the row counts as that read's
+   (invariant 1533). After a failed page the PR's own page keeps the counts its row
+   had and reads again a minute later at the earliest; at the limit it doesn't, nor does the list: such a PR is never read
+   more often than another. An answer to a change request that needs no thread (a push, a re-request) stays on the PR's own page
+   either way; "replied" stays only from the row before, for that same change request.
+   Guarded by `tests/pr-search-split.test.ts` and `tests/pr-threads-whole.test.ts`.

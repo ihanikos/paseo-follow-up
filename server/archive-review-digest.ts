@@ -10,7 +10,7 @@ import { uncheckedLine, type Seen } from "../shared/archive-verdicts";
 import type { Workspace } from "../shared/model";
 import type { Agent } from "./daemon";
 import { providerKind, baseProvider } from "../shared/provider-support";
-import { agentRecord, parseLine, transcriptFile } from "./transcript";
+import { parseLine, transcriptFile, type AgentRecordLite } from "./transcript";
 import { runGit, type GitRun } from "./finish-git";
 
 /**
@@ -291,11 +291,11 @@ export const maskMcp = (diff: string) => diff.split("\n").map(line => {
 // ---------- what the verdict saw ----------
 
 const print = (v: unknown) => createHash("sha256").update(JSON.stringify(v)).digest("hex").slice(0, 24);
-/** Where an agent's chat is on disk (null: Follow-up can't read it). */
+/** Where an agent's chat is on disk (null: there is none). It throws when Paseo can't be asked, and nothing is judged then. */
 export type Locate = (agentId: string) => Promise<string | null>;
-/** The real one: the agent's own record on disk, in its provider's own home when a custom provider has one. Loads no agent. */
-export const chatFile = (paseoHome: string): Locate => async agentId => {
-  const record = await agentRecord(paseoHome, agentId);
+/** The real one: the agent's record as Paseo has it, in its provider's own home when a custom provider has one. Loads no agent. */
+export const chatFile = (recordOf: (agentId: string) => Promise<AgentRecordLite | null>): Locate => async agentId => {
+  const record = await recordOf(agentId);
   if (!record) return null;
   const env = providerKind(record.provider)?.env ?? {};
   return transcriptFile({ ...record, provider: baseProvider(record.provider) }, { ...(env.CLAUDE_CONFIG_DIR ? { claude: env.CLAUDE_CONFIG_DIR } : {}), ...(env.CODEX_HOME ? { codex: env.CODEX_HOME } : {}) });

@@ -131,7 +131,8 @@ async function prsReviewShots({ shoot, call }) {
       await open(page, MID, false);
       await visible(page.getByRole("button", { name: /Submit review · 2/ })).click(); await page.waitForTimeout(400);
       const summary = visible(page.getByRole("textbox", { name: "Summary" }));
-      await summary.fill("Looks right overall; two questions on the retry window."); await summary.blur(); await page.waitForTimeout(500);
+      // Each theme its own words: the same ones sent twice on one commit are asked about first.
+      await summary.fill(`Looks right overall; two ${theme === "light" ? "questions" : "remarks"} on the retry window.`); await summary.blur(); await page.waitForTimeout(500);
       const s = await state(page);
       results.push({ shot: `prs-review-box-1440-${theme}`, overflow: s.overflow, ok: !s.overflow && s.text.includes("Discard review") && s.text.includes("Approve") });
     }, { noWide: true });
@@ -148,6 +149,8 @@ async function prsReviewShots({ shoot, call }) {
       await visible(page.getByRole("button", { name: /Submit review · 2/ })).click(); await page.waitForTimeout(400);
       await visible(page.getByRole("button", { name: /^Submit(?! review)/ }).last()).click();
       await visible(page.getByText(/Approved #2210 with 2 comments/)).waitFor({ timeout: 30_000 });
+      // The list stands still under the pointer (invariant 489), and Submit left it there.
+      await page.mouse.move(MID.width - 20, 20);
       // The PR just reviewed leaves Needs your review at once, before the fake's search shows the review (invariant 384).
       await page.waitForFunction(() => /Needs your review\s*2\b/.test(document.body.innerText), null, { timeout: 15_000 }).catch(() => undefined);
       await page.waitForTimeout(300);
