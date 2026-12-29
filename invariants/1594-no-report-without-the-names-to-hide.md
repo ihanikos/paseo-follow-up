@@ -1,0 +1,6 @@
+1594. **No report without the names to hide** (`no-report-without-the-names-to-hide`). A report to GitHub, and the sheet's
+   Open on GitHub link, first read which repository names and titles to hide. When that read fails there is no plan, no
+   issue and no link, and one line says why and that nothing was filed. A failed read is never taken for an empty list,
+   in the kit's module (`server/report-issue/`) or in the adapter: `redaction`, `workspaceSubject` and the read of where
+   reports go all throw. A plan is only made after a good read and keeps the text it showed. A plugin without a
+   `redaction` hook has no names to hide. Guarded by `tests/report-needs-the-names.test.ts`.

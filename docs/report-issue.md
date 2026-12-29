@@ -100,6 +100,11 @@ Public repositories keep their names (checked on GitHub; unknown counts as priva
 name through (`allow_names`). The dry run says what was replaced. If anything still looks like a secret after
 redaction, the dry run refuses. Guarded by `tests/report-issue-redact.test.ts` and `tests/report-issue.test.ts`.
 
+When Follow-up can't read the names to hide, nothing goes out: no plan, no issue and no Open on GitHub link
+(`no-report-without-the-names-to-hide`). The agent, or the sheet ("Not sent: …"), gets one line with why, and that
+nothing was filed. The sheet stays open with the text. A plan is only made after a good read and keeps the text it
+showed. Guarded by `tests/report-needs-the-names.test.ts`.
+
 ### Diagnostics
 
 Collected only while a report is prepared, never in the background, inside a collapsed `<details>`:
