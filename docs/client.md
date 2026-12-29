@@ -1008,13 +1008,13 @@ made, as `![Image](<path>)` to a content-hashed file in its private temp folder.
 - **A thumbnail** (96 px tall, its own shape, on its own line; a click or tap opens the image viewer,
   `client/image-viewer.tsx`) when the text has room (not `plain`, and no clamp under 4 lines) and the source loads here:
   a Paseo attachment, read on the host through `follow.attachment-image` (only Paseo's attachment path shape,
-  `attachmentImagePath` in `shared/images.ts`; the real path, symlinks resolved, must sit directly in a
-  `paseo-attachments` or `paseo-attachments-<x>` folder, or its `user-<uid>/` folder, of the host's temp dir; then a
-  regular file, an image by its bytes that matches its extension, at most 5 MB), or a `data:image/...` URI. While it reads, the frame
+  `attachmentImagePath` in `shared/images.ts`; the real path, symlinks resolved, must be directly in
+  `paseo-attachments` in the daemon's home, where Paseo keeps them, or in the folder a Paseo before 0.19 used:
+  `paseo-attachments` or `paseo-attachments-<x>`, or its `user-<uid>/` folder, of the host's temp dir; then a regular file, an image by its bytes that matches its extension, at most 5 MB), or a `data:image/...` URI. While it reads, the frame
   holds the thumbnail's place. Reads are cached per source in the client (24 MB at most).
 - **A quiet "Image" chip** (inline, muted, an image glyph before its words; the alt text, up to 40 characters, when it
-  says more) otherwise: a clamped or inert line, a read the host refused (Paseo clears its temp folder when it
-  restarts), bytes that don't draw, another local path. It says why on hover and to screen readers ("This image is no
+  says more) otherwise: a clamped or inert line, a read the host refused (the file is gone: an older Paseo kept them in the temp
+  dir, which the system clears), bytes that don't draw, another local path. It says why on hover and to screen readers ("This image is no
   longer on this machine." for an attachment, else "Can't show this image here.").
 - **A remote http(s) image** is a chip that opens it in the browser (the link colour, an external-link glyph after its
   words, no fill), never loaded in place: loading it on render would tell whatever host the text names (an agent
