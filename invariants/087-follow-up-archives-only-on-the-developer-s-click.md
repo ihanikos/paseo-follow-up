@@ -3,7 +3,8 @@
    sends Paseo's own archive request (`workspaces.archive`, the one Paseo's sidebar and agents' `archive_workspace`
    send) and only from its confirm step, whose lines say what Paseo's archive does: agents stop, terminals close, a
    worktree Paseo owns is deleted, uncommitted changes in it are lost (named as possible while its git status is
-   unread), unpushed commits stay on the branch, and Paseo can restore it (`archiveConfirm`). Ready to archive's
+   unread), unpushed commits stay on the branch, and Paseo can restore it without the files
+   that were only in that folder (`archiveConfirm`, invariant 1148.7). Ready to archive's
    Archive N (Home) archives the finished and Done rows it lists after one confirm in the same words, and an agent's
    `archive_finished` does the same only as a confirmed plan on the developer's ask (`follow.archive-finished`, never
    forced: invariant 1148.3). The weekly archive review (off by default) archives

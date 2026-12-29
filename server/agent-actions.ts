@@ -535,7 +535,8 @@ export class AgentActions {
     // its confirm would meet (a refusal reads as no before).
     const readBefore = () => this.d.rpc!.call(t.before!.rpc, t.before!.input ? t.before!.input(given) : {}, actor).then(seen);
     // A card says what is so now, so it gets all of it.
-    const before = t.before ? await readBefore().then(out => reader?.view && !carries ? reader.view(out, {}) : out).catch(() => null) : undefined;
+    let asks: string | undefined;
+    const before = t.before ? await readBefore().then(out => { asks = t.asks?.(given, out); return reader?.view && !carries ? reader.view(out, {}) : out; }).catch(() => null) : undefined;
     // Invariant 310: code from outside Follow-up (an install, an update, a plugin started) runs only on the developer's
     // Approve. The confirm files the request in Needs you and runs nothing; the dry run says so up front.
     const outside = outsideCode(t.rpc, checked);
@@ -564,7 +565,7 @@ export class AgentActions {
     const masked = t.hidden?.some(k => (checked as Record<string, unknown>)?.[k] !== undefined)
       ? { ...(checked as Record<string, unknown>), ...Object.fromEntries(t.hidden.filter(k => (checked as Record<string, unknown>)[k] !== undefined).map(k => [k, "(hidden)"])) } : checked;
     const shown = images ? { ...(masked as Record<string, unknown>), images: images.map(i => ({ name: i.name, mimeType: i.mimeType, bytes: base64Bytes(i.data) })) } : masked;
-    return { dryRun: true, planId, tool: t.name, change: shown, ...(will ? { changes: will.slice(0, PLAN_CHANGES_MAX).map(c => ({ at: c.at, before: clip(c.before), after: clip(c.after) })), ...(will.length > PLAN_CHANGES_MAX ? { more: will.length - PLAN_CHANGES_MAX } : {}) } : {}), ...(images ? { images: imagesPlanLine(images.map(i => ({ name: i.name, bytes: base64Bytes(i.data) }))) } : {}), ...(before !== undefined ? { before: carries ? before : touchedBefore(before, given) } : {}),
+    return { dryRun: true, planId, tool: t.name, change: shown, ...(will ? { changes: will.slice(0, PLAN_CHANGES_MAX).map(c => ({ at: c.at, before: clip(c.before), after: clip(c.after) })), ...(will.length > PLAN_CHANGES_MAX ? { more: will.length - PLAN_CHANGES_MAX } : {}) } : {}), ...(images ? { images: imagesPlanLine(images.map(i => ({ name: i.name, bytes: base64Bytes(i.data) }))) } : {}), ...(before !== undefined ? { before: carries ? before : touchedBefore(before, given) } : {}), ...(asks ? { question: asks } : {}),
       next: `Only when the developer asked for this: call ${t.name} with confirm=true and planId=${planId} within 5 minutes.` };
   }
 
