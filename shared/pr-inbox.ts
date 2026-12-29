@@ -544,11 +544,14 @@ export const ago = (ms: number) => {
   const h = Math.round(m / 60); if (h < 24) return `${h}h`;
   return `${Math.round(h / 24)}d`;
 };
+/** Since when a row waits for the developer: in Needs your review only. */
+const waits = (p: InboxPr, section?: string) => section === "review" && p.waitsSince;
 /** A row's time: its last activity, and in Needs your review how long it waits for the developer, said as that ("waiting 1d"). */
-export const age = (p: InboxPr, now: number, section?: string) => section === "review" && p.waitsSince ? `waiting ${ago(now - p.waitsSince)}` : ago(now - p.updatedAt);
-const spelled = (ms: number) => { const a = ago(ms), n = parseInt(a); return `${n} ${a.endsWith("m") ? "minute" : a.endsWith("h") ? "hour" : "day"}${n === 1 ? "" : "s"}`; };
+export const age = (p: InboxPr, now: number, section?: string) => { const w = waits(p, section); return w ? `waiting ${ago(now - w)}` : ago(now - p.updatedAt); };
+const UNITS: Record<string, string> = { m: " minute", h: " hour", d: " day" };
+const spelled = (ms: number) => ago(ms).replace(/\D/, u => UNITS[u]!).replace(/^(?!1 ).*/, "$&s");
 /** The wait in full with the last commit's age, for its tooltip and a screen reader. */
-export const waitWords = (p: InboxPr, now: number, section: string) => section === "review" && p.waitsSince ? `Waiting for you ${spelled(now - p.waitsSince)} · last commit ${spelled(now - p.pushedAt)} ago` : null;
+export const waitWords = (p: InboxPr, now: number, section: string) => { const w = waits(p, section); return w ? `Waiting for you ${spelled(now - w)} · last commit ${spelled(now - p.pushedAt)} ago` : null; };
 
 export function initials(name: string): string {
   const parts = name.replace(/^@/, "").split(/[\s/._-]+/).filter(Boolean);
@@ -790,7 +793,7 @@ export function linkedRow(p: InboxPr, logins: readonly string[], now: number): R
  * Merged rows sort by when they merged, newest first.
  */
 export function sortRows(rows: Row[], sort: SortKey, stacks: Map<string, Stack>, section: AnySection, blocks = sort === "updated" || sort === "waiting"): Row[] {
-  const when = (r: Row) => sort === "waiting" && section === "review" && r.pr.waitsSince ? r.pr.waitsSince : section === "merging" && r.pr.mergedAt ? r.pr.mergedAt : r.pr.updatedAt;
+  const when = (r: Row) => sort === "waiting" && waits(r.pr, section) || section === "merging" && r.pr.mergedAt || r.pr.updatedAt;
   const size = (r: Row) => r.pr.additions + r.pr.deletions;
   // Before: a sorts ahead of b under the section's sort.
   const by = (a: Row, b: Row) => sort === "title" ? a.pr.title.localeCompare(b.pr.title)

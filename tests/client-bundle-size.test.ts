@@ -469,7 +469,10 @@ test("stripping a table's notes leaves its English unchanged and only cuts notes
     logLevel: "silent", external: CLIENT_EXTERNALS, plugins: [stripTranslatorNotes(babel)] });
   const stripped = await import(`data:text/javascript;base64,${Buffer.from(out.outputFiles[0]!.text).toString("base64")}`) as typeof import("../shared/i18n");
   assert.deepEqual(stripped.englishText(), englishText());
-  assert.ok(Object.values(stripped.textNotes()).every(note => note === undefined), "every note is gone");
+  const leaves = (at: unknown): unknown[] => at && typeof at === "object" && !Array.isArray(at) ? Object.values(at).flatMap(leaves) : [at];
+  const left = Object.values(stripped.AREAS).flatMap(area => leaves(area()));
+  assert.equal(left.length, Object.keys(textNotes()).length);
+  assert.ok(left.every(leaf => typeof leaf === "string"), "every leaf is its English alone: its note is gone");
 });
 
 test("a text leaf that isn't two plain strings fails the client build instead of shipping its note", async t => {
@@ -515,14 +518,14 @@ test("every key, plural forms too, reads the same English through the packed cli
   assert.ok(Object.keys(mod.table()).every(id => /^[A-Za-z][A-Za-z0-9]*(_[a-z]+)?$/.test(id)), "the packed table is flat, keyed by short ids");
 });
 
-test("a text only the worker says never ships: the tables hold the keys the client can ask for (invariant 1092)", async () => {
+test("a text the bundle never asks for never ships: the tables hold the keys the client can ask for (invariant 1092)", async () => {
   const contents = `import { english, englishText } from "./shared/i18n";\nexport const read = (d: string) => [english("prs.session.undo"), english("prs.session.files", { count: 2 }), english(\`laterChoices.\${d}\` as "laterChoices.hour")];\nexport const table = () => englishText();\n`;
   const text: string = await buildClientEntry({ stdin: { contents, resolveDir: root, loader: "ts" } });
   const mod = await import(`data:text/javascript;base64,${Buffer.from(text).toString("base64")}`) as { read: (d: string) => string[]; table: () => Record<string, unknown> };
   assert.deepEqual(mod.read("tonight"), [english("prs.session.undo"), english("prs.session.files", { count: 2 }), english("laterChoices.tonight")]);
   const later = leafKeys.filter(k => /^laterChoices\.[^.]+$/.test(k)).length;
   assert.equal(Object.keys(mod.table()).length, 1 + 2 + later, "one text, both plural forms and every key the template can spell");
-  assert.ok(!compiled.includes(english("prs.queue.noAutoMerge")), "said by server/pr-actions.ts alone");
+  assert.ok(!unescaped.includes(english("settings.toolPolicy.turnOn.from")), "said by the worker alone (shared/approvals.ts)");
   assert.doesNotMatch(compiled, /\$texts/);
 });
 

@@ -91,12 +91,12 @@ export const TEXT_AREA_FILE = /[\\/]shared[\\/]text[\\/][^\\/]+\.ts$/;
  * Translator notes never ship (`translator-notes-never-ship`, invariant 1027). Each UI string is `[English, note]`
  * (shared/text/define.ts) and the note is for translators only: `npm run i18n:export` reads it from source through tsx,
  * and nothing in the client reads `textNotes()`. So the client bundle loads each area file with every leaf cut to
- * `[English]` (`textOf` reads `[0]`, `isLeaf` asks only for an array): 1,303 notes, ~145 KB of source, 2026-12-17.
+ * its English, a plain string (`textOf` takes it as it is): 1,303 notes, ~145 KB of source, 2026-12-17.
  * The build walks each file's `texts(() => ({ ... }))` table: every value must be a nested table or a leaf written in
  * place whose parts are plain strings (a literal, or a template with no `${}`). Anything else (a leaf held in a
  * variable, a spread, a computed key, a file with no table) fails the build, so a note can't slip through in another shape.
  *
- * With `ids` (textKeyIds), the table is also flattened to `{ <short id>: [English] }` (invariant 1092,
+ * With `ids` (textKeyIds), the table is also flattened to `{ <short id>: English }` (invariant 1092,
  * `text-keys-ship-short`): shortenTextKeys gives every call site the same ids.
  */
 export function stripTranslatorNotes(babel, ids) {
@@ -137,7 +137,7 @@ async function loadTextArea(babel, file, ids) {
           const [text, note] = value.node.elements;
           if (value.node.elements.length !== 2 || !plain(text) || !plain(note))
             fail(value, "a text leaf is [English, note], two plain string literals");
-          value.node.elements = [text];
+          value.replaceWith(text);
           keys.push({ key: `${prefix}${name}`, text });
         }
       };
@@ -152,7 +152,7 @@ async function loadTextArea(babel, file, ids) {
           if (ids) fn.get("body").replaceWith(t.objectExpression([t.objectProperty(t.identifier(TABLE_MARK), t.numericLiteral(0)), ...keys.map(({ key, text }) => {
             const id = ids.get(key);
             if (!id) fail(fn, `no short id for the text key ${key}`);
-            return t.objectProperty(t.isValidIdentifier(id) ? t.identifier(id) : t.stringLiteral(id), t.arrayExpression([text]));
+            return t.objectProperty(t.isValidIdentifier(id) ? t.identifier(id) : t.stringLiteral(id), text);
           })]));
         },
       } };
@@ -224,8 +224,8 @@ export async function textKeyIds(babel, dir = join(root, "shared", "text")) {
  * `{ __proto__: null, mine: "<id>", ... }[d] || ""`, which reads no key ("" → nothing shown) for a value outside them,
  * as the full key would. A key the build can't see fails it: a literal ending in `.` that starts keys (a key built with
  * `+`), or a template that starts like a key and spells none, so nothing reaches the client unresolved.
- * So the pass sees every key the client can ask for, and the texts of the others, which only the worker says, leave
- * the tables: a full key the worker sent could never be read here, the tables hold short ids.
+ * So the pass sees every key the bundle can ask for, and the texts of the others (the worker's own, and those of
+ * components nothing in the bundle draws) leave the tables: a full key the worker sent could never be read here, the tables hold short ids.
  */
 export function shortenTextKeys(ids) {
   const keys = [...ids.keys()];
