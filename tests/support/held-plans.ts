@@ -12,6 +12,7 @@ import { DEVELOPER, type Actor } from "../../shared/actor";
 import type { ImageRef } from "../../shared/images";
 import { ASSISTANT_KEY, assistantRecord } from "../../shared/model";
 import type { Question } from "../../shared/questions";
+import { ASKED_FILE, AskedStarts } from "../../server/open-requests";
 import { rm, fileTempDir, testStore, trackPersistence } from "./store-temp-dir";
 import { FleetStore } from "../../server/fleet";
 import { testQueue } from "./queue";
@@ -36,6 +37,7 @@ export async function heldFixture(t: T) {
   /** What the Assistant's other tools would do and did: a test says what each dry run answers. */
   const tools = { dry: {} as Partial<Record<CardTool, (args: Record<string, unknown>) => Record<string, any> | Promise<Record<string, any>>>>, run: {} as Partial<Record<CardTool, (args: Record<string, unknown>) => unknown>>, ran: [] as { tool: string; args: Record<string, unknown> }[], world: { state: { version: 1, workspaces: [] }, rows: [], now: NOW, timeZone: "Europe/Lisbon", workflows: null } as unknown as CardWorld, /** What went with a dry run besides its arguments. */ carried: [] as unknown[], /** Refused before it starts. */ refuses: "", /** What a run waits for before it starts. */ before: null as null | (() => Promise<unknown>), /** How long a run may take. */ runMs: 120_000,
     /** Dry runs the Assistant made, by plan id. */ plans: new Map<string, { tool: string; args: Record<string, unknown> }>() };
+  /** When an entry was written; one without is as old as Paseo says, which is nothing. */ const times = new Map<unknown, string>();
   const later: unknown[] = [];
   const ledger: { agentId: string; messageId: string; at: string; by?: "developer" }[] = [];
   const agents: Record<string, string> = {};
@@ -47,17 +49,19 @@ export async function heldFixture(t: T) {
         const id = `w${++n}`;
         return { id, agents: { async create(a: { prompt: string }) { agents[`a${n}`] = id; made.push({ branch: w.source.branchName, base: w.source.baseBranch, prompt: a.prompt }); return { id: `a${n}` }; } } };
       },
-      ref: () => ({ refresh: async () => ({ archivedAt: null }) }), archive: async () => undefined,
+      ref: (id: string) => ({ id, refresh: async () => Object.values(agents).includes(id) ? { archivedAt: null } : null }), archive: async () => undefined,
     },
     agents: { ref: (id: string) => ({
       refresh: async () => agents[id] ? { agent: { id, workspaceId: agents[id], status: "idle", archivedAt: null, title: "Assistant", activeTurn: null } } : null,
-      send: async () => undefined, timeline: { refetch: async (o: { limit?: number }) => { reads.push(o.limit ?? 0); if (world.chat === "fails") throw new Error("no answer"); return { entries: world.chat === "empty" ? [] : tail.map((item, i) => ({ seqStart: i, item })) }; } },
+      send: async () => undefined, timeline: { refetch: async (o: { limit?: number }) => { reads.push(o.limit ?? 0); if (world.chat === "fails") throw new Error("no answer"); return { entries: world.chat === "empty" ? [] : tail.map((item, i) => ({ seqStart: i, item, ...times.has(item) ? { timestamp: times.get(item) } : {} })) }; } },
     }) },
     projects: { list: async () => ({ entries: world.projects.map(p => ({ projectId: p.id, projectName: p.name })) }) },
   } as unknown as OverseerPaseo;
   const sources = { ledger: async () => ledger, defer: async () => false, session: async () => false, schedule: async () => false };
   const stops: (() => Promise<void> | void)[] = [];
 
+  // Follow-up remembers what was started on their words since an hour ago.
+  await writeFile(join(root, ASKED_FILE), JSON.stringify({ version: 1, since: NOW - 60 * 60_000, uses: [] }));
   async function boot() {
     const store = testStore(Store, root);
     const fleet = trackPersistence(root, new FleetStore({ directory: root, now: () => NOW + world.laterBy }));
@@ -86,12 +90,12 @@ export async function heldFixture(t: T) {
       projects: async () => world.projects, learned: async () => ({}), defaultBase: async () => "main",
       existing: async (s: { key?: string | null }) => s.key && world.issues[s.key] ? { workspaceId: world.shared[s.key] ?? `ws-${s.key}`, title: world.issues[s.key]!, state: "tracked", projectId: "p", via: "linear" } : null,
       agent: async (action: { agent?: { model?: string } | null }) => ({ config: { provider: "claude" }, label: [world.agent, action.agent?.model].filter(Boolean).join(" ") }), multiplicity: async () => true, paseo: async () => world.up ? paseo : null, now: () => NOW,
-      gate: async (actor: Actor, key: string | readonly string[] | null, actionId?: string | null) => await overseer.isAssistant(actor) ? overseer.newWorkspaceGate(paseo, key, actionId === "task") : null,
+      gate: async (actor: Actor, key: string | readonly string[] | null, actionId?: string | null, work?: string) => await overseer.isAssistant(actor) ? overseer.newWorkspaceGate(paseo, key, actionId === "task", work) : null,
       claim: async (actor: Actor, start: never) => await overseer.isAssistant(actor) ? overseer.claimStart(paseo, start) : held!.stands((start as { id: string }).id),
       onChange: () => held?.changed(),
     } as unknown as DispatchDeps);
     overseer.dispatcher = { preview: (i, a) => dispatch.preview(i as never, a), dispatch: (i, a) => dispatch.dispatch(i as never, a), projects: async () => world.projects };
-    held = new HeldPlans({ store, dispatch, elsewhere: async () => fleet.outbox(), send: id => engine.sendAnswer(ASSISTANT_KEY, id), asked: (qs: readonly Question[], again?: boolean) => { asked.push(...qs); if (again) reopened.push(...qs.map(question => ({ question, again }))); }, tell: text => { noticed.push(text); }, handoffs: { started: async h => { handed.push(h); } }, now: () => NOW, retryMs: 5, get checkMs() { return world.checkMs; }, counts: (id, key) => overseer.stillCounts(paseo, id, key), ended: (id, keys) => overseer.approvalGone(paseo, id, keys), arrived: async d => world.neverComes ? "never" : tail.some(m => (m as { messageId?: string }).messageId === d.messageId) ? "read" : "waits" });
+    held = new HeldPlans({ store, dispatch, requests: new AskedStarts({ directory: root, now: () => NOW + world.laterBy }), elsewhere: async () => fleet.outbox(), send: id => engine.sendAnswer(ASSISTANT_KEY, id), asked: (qs: readonly Question[], again?: boolean) => { asked.push(...qs); if (again) reopened.push(...qs.map(question => ({ question, again }))); }, tell: text => { noticed.push(text); }, handoffs: { started: async h => { handed.push(h); } }, now: () => NOW, retryMs: 5, get checkMs() { return world.checkMs; }, counts: (id, key) => overseer.stillCounts(paseo, id, key), ended: (id, keys) => overseer.approvalGone(paseo, id, keys), arrived: async d => world.neverComes ? "never" : tail.some(m => (m as { messageId?: string }).messageId === d.messageId) ? "read" : "waits" });
     const acts = new CardActs({ store, now: () => NOW, retryMs: 5, reachable: async () => world.up, world: async () => tools.world, send: id => engine.sendAnswer(ASSISTANT_KEY, id), asked: qs => { asked.push(...qs); },
       get runMs() { return tools.runMs; },
       dry: async (tool, args, carries) => { const dry = tools.dry[tool]; if (!dry) throw new Error(`no ${tool} here`); return { reply: await dry(args), run: async began => { await tools.before?.(); if (tools.refuses) throw new Error(tools.refuses); began(); tools.carried.push(carries); tools.ran.push({ tool, args }); return await tools.run[tool]?.(args) ?? {}; } }; } });
@@ -118,7 +122,7 @@ export async function heldFixture(t: T) {
   return {
     /** Where its files are, for a test that hands them to the real worker. */ root,
     /** Every read of the Assistant's chat, by how many entries it asked for. */ reads,
-    tools, world, made, asked, /** The cards that came back, as they went out again. */ reopened, noticed, handed, queued, tail, settle, questions,
+    tools, times, world, made, asked, /** The cards that came back, as they went out again. */ reopened, noticed, handed, queued, tail, settle, questions,
     get parts() { return it; },
     /** The file that says who the Assistant is can't be read any more. */
     losesAssistant: () => writeFile(join(root, "overseer.json"), "{ cut off"),

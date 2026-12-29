@@ -2,6 +2,7 @@
 import { openTurnsFor } from "../ui-turns.mjs";
 import { answerButton, cardNote, openQuestion } from "../ui-question-card.mjs";
 import { openHomeRow } from "../ui-home.mjs";
+import { composer, composerHolds } from "../composer.mjs";
 
 /** The screenshot script's helpers and run state (scripts/screenshots.mjs `kit`), set before the scene runs. */
 let kit;
@@ -64,7 +65,7 @@ async function putInChatShots({ shoot, seeded, call, billing }) {
   // Invariant 292 (a-draft-is-not-an-answer): Put in chat and Copy record nothing. The chat's own card over Billing's Q1
   // stays open with a quiet "In <agent>'s message box, not sent yet" line while the answer sits in the composer, and
   // settles as the pick only once the developer sends that message.
-  const box = page => page.locator("textarea").filter({ visible: true }).last();
+  const box = composer;
   // Plain open: no recorded answer and no pick left on the card (the pick lives in the box once it is put there).
   const plainOpen = async page => {
     if (await page.getByText(/^Answered|In your message box · not sent yet|^Your answer$/).locator("visible=true").count()) throw new Error("a draft reads as an answer");
@@ -75,7 +76,7 @@ async function putInChatShots({ shoot, seeded, call, billing }) {
     if (size) await page.setViewportSize(size);
     await pickAnswer(page);
     await (await revealPut(page)).click();
-    await page.waitForFunction(() => [...document.querySelectorAll("textarea")].some(t => t.offsetParent && t.value.includes("Follow-up answer Q1 (")), null, { timeout: 15000 });
+    await composerHolds(page, "Follow-up answer Q1 (");
     const hint = page.getByText(/^In .*'s message box, not sent yet$/).locator("visible=true").first();
     await hint.waitFor();
     await plainOpen(page);

@@ -9,7 +9,7 @@ import { ContextRequests } from "../server/context-requests";
 import { compactionOnly } from "../server/inbox-classifier";
 import { comebacks } from "../server/outside-answers";
 import { capturedAnswer } from "../shared/your-questions";
-import { lookBack } from "../server/turn-timeline";
+import { lookBack, readTurn } from "../server/turn-timeline";
 import type { Daemon } from "../server/daemon";
 import type { Workspace } from "../shared/model";
 import { outsideRunSchema } from "../shared/outside-run";
@@ -196,6 +196,17 @@ test("the chat is read only while a question is owed, back to when it left and n
   assert.deepEqual((await lookBack(pages(work(1_000, 0)), "pilot", { ids: ["ctx-1"], since: T0, turnId: "t1" })).missing, ["ctx-1"], "the start of the chat");
 });
 
+test("a finished turn is read once more by its id: only its own rows, and not further back than its start", async () => {
+  const chat = rows([0, "t0", said("Printed.")], [1, undefined, said("Old words.")], [2, "t1", COMPACT], [3, undefined, LOADING], [4, "t1", DONE], [5, "t2", said("At ten past eleven.")]);
+  const read = await readTurn(pages(chat), "pilot", "t1");
+  assert.deepEqual(read, [COMPACT, LOADING, DONE]); assert.equal(compactionOnly(read), true);
+  assert.deepEqual(await readTurn(pages(chat), "pilot", "t2"), [said("At ten past eleven.")]);
+  assert.deepEqual(await readTurn(pages(chat), "pilot", "t9"), [], "not in the chat: nothing is known about it");
+  const work = (n: number): Entry[] => rows(...Array.from({ length: n }, (_, i): [number, string, unknown] => [i, i < n - 150 ? "t0" : "t1", { type: "tool_call", name: "read" }])), count = { pages: 0 };
+  assert.equal((await readTurn(pages(work(1_000), count), "pilot", "t1")).length, 150); assert.equal(count.pages, 2);
+  count.pages = 0; await readTurn(pages(work(5_000), count), "pilot", "t9"); assert.equal(count.pages, 10, "never more than ten pages");
+});
+
 test("a question that isn't in the chat yet is looked for only in what came since", async t => {
   const { store, id, ends, chat } = await asked(t), since: number[] = [];
   const look = store.look!; store.look = (agent, o) => { since.push((o.since - T0) / 1e3); return look(agent, o); };
@@ -229,6 +240,8 @@ test("the turn ends that used to pass no items hand over the turn's one read", a
   assert.match(source, /contextRequests\.turnEnded\(event\.agent\.id, items, thisEnd\)/);
   assert.match(source, /const thisEnd = \{ turnId: event\.turnId \?\? null, finished: event\.outcome\.kind === "completed", at: endedAt \};/);
   assert.match(source, /contextRequests\.look = \(agentId, o\) => inboxDirectory\.lookBack!\(agentId, o\);/);
+  // A line's message: a read that failed or came back empty is told as unread, never as a finish.
+  assert.match(source, /turnItems!\(event\.agent\.id, event\.turnId \?\? null\)\.then\(items => items\.length \? compactionOnly\(items\) : null, \(\) => null\)/);
   assert.doesNotMatch(source, /contextRequests\.turnEnded\(event\.agent\.id, null/);
 });
 

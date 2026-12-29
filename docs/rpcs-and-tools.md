@@ -367,6 +367,7 @@ These have no tool because only another component calls them:
 | RPC | Caller |
 | --- | --- |
 | `follow.agent-act`, `follow.overseer-act` | The tool dispatchers above. |
+| `follow.plugin-call` | Follow-up's own worker, never the app or an agent: a chat row (`timeline.append`) that is due outside a handler waits in the worker, which calls this RPC, and its handler adds the row (`server/plugin-call.ts`, `an-rpc-s-client-ends-with-it`). Carries nothing. |
 | `follow.activate` | The `track` tool runs the same `engine.activate`; integration scripts call the RPC to track one workspace explicitly. |
 | `follow.refine-tasks` | Integration scripts: replace a workspace's task list. |
 | `follow.source-setup-start` | Set up (Home's invite, New's Linear line, onboarding's Sources row, the message's footer): starts the Assistant if needed (the click is the consent), records that setup started and asks it to set up the developer's sources. Agents: `overseer_ask` with that ask. |

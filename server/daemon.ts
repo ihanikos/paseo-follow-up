@@ -158,7 +158,7 @@ export function withDaemon<T>(work: (client: Daemon) => Promise<T>): Promise<T> 
  * It is in `clients`, so closeConnections closes it within the stop's deadline, and nothing opens after stop.
  *
  * A running worker holds it (a-running-worker-holds-one-daemon-connection): nothing closes it for being unused. It
- * closes on stop, when it drops (retired at once, the next call opens a fresh one), and SHARED_CLIENT_MAX_MS replaces a
+ * closes on stop, when it drops (at once, its open calls fail; the next call opens a fresh one), and SHARED_CLIENT_MAX_MS replaces a
  * long-lived one. No idle bound is safe: the engine's loop waits TICK_MS after a tick ends, a tick's daemon calls come
  * before its GitHub reads, and a paused tick (the governor) calls the daemon not at all. 2026-11-13 live (2.0.1-beta.7):
  * with a TICK_MS + 10 s idle close the worker closed and reopened it every 80-130 s (22 hellos in 30 min); before that,
@@ -201,7 +201,7 @@ export function daemonReopenGap(ms: number): void { reopenGapMs = ms; }
 /** Calls the gap failed without a socket (tests/rpc-ack.test.ts counts each as a slow wait that gave up). */
 export const daemonGate = { refused: 0 };
 export type SharedConnect = <T>(work: (client: Daemon) => Promise<T>) => Promise<T>;
-type Shared = { client: Promise<Daemon>; opened: number; users: number; retired: boolean };
+type Shared = { client: Promise<Daemon>; opened: number; users: number; retired: boolean; closed?: boolean };
 export function sharedDaemon(open: () => Promise<Daemon> = openDaemon, o: { maxMs?: number; now?: () => number; log?: (line: string) => void; gapMs?: () => number } = {}): SharedConnect & { /** How long a failed open still holds new ones, in ms; 0 when one may be tried now. */ heldFor(): number } {
   const maxMs = o.maxMs ?? SHARED_CLIENT_MAX_MS, now = o.now ?? Date.now, log = o.log ?? (line => console.warn(line)), gapMs = o.gapMs ?? (() => reopenGapMs);
   let current: Shared | null = null;
@@ -216,11 +216,22 @@ export function sharedDaemon(open: () => Promise<Daemon> = openDaemon, o: { maxM
   let logged: string | null = null;
   const close = async (entry: Shared) => {
     if (current === entry) current = null;
+    if (entry.closed) return;
+    entry.closed = true;
     const client = await entry.client.catch(() => null);
     if (client) { clients.delete(client); await client.close().catch(() => undefined); }
   };
   // A retired connection closes once its last call is done; the current one stays open.
   const settle = (entry: Shared) => { if (entry.users === 0 && entry.retired) void close(entry); };
+  /**
+   * A dropped connection closes at once, with its calls still open (a-dropped-connection-ends-its-calls): Paseo's client
+   * holds a create through a drop and answers it only after its own reconnect, which is off here, or its close.
+   */
+  const watch = (entry: Shared, client: Daemon) => (client as unknown as { subscribeConnectionStatus?(on: (state: { status: string }) => void): unknown }).subscribeConnectionStatus?.(state => {
+    if (state.status !== "disconnected" || entry.closed) return;
+    lost = true; entry.retired = true;
+    void close(entry);
+  });
   const connect = async <T>(work: (client: Daemon) => Promise<T>): Promise<T> => {
     if (stopped) throw new Error("Follow-up is stopping");
     if (current && now() - current.opened >= maxMs) { current.retired = true; const old = current; current = null; settle(old); }
@@ -230,6 +241,7 @@ export function sharedDaemon(open: () => Promise<Daemon> = openDaemon, o: { maxM
       const client = open().then(c => { if (stopped) { void c.close().catch(() => undefined); throw new Error("Follow-up is stopping"); } clients.add(c); everOpened = true; logged = null; failed = null; if (lost) { lost = false; reopened(); } connected(); return c; });
       const entry: Shared = { client, opened: now(), users: 0, retired: false };
       current = entry;
+      void client.then(c => watch(entry, c)).catch(() => undefined);
       void client.catch(error => {
         lost = true; if (current === entry) current = null;
         if (!stopped) { const startingUp = !everOpened && now() - entry.opened < QUICK_REFUSAL_MS; if (startingUp) refusals++; failed = { at: now(), error, startingUp }; }

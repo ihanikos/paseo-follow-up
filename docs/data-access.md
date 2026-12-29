@@ -35,6 +35,17 @@ the PR read the pane already makes), a GitLab project's uploads through glab, an
 when a PR it read names it, only from a public internet address, with no cookies or tokens. An image from GitHub has 15 s to arrive. Image bytes only, at most
 5 MB each and 40 a PR, kept in the worker's memory (at most 16 MB in all) and never stored.
 
+A review with a box on a PNG in a GitHub PR's description uploads one new file per box to that PR's repository, when the
+review is sent and never before: the image with the box drawn on it (`uploads.github.com`, the way GitHub's own CLI attaches
+files, with the token of the account the review goes out as). GitHub shows it to whoever can read the repository. A copy
+is made only of an image anyone can already open or, in a private repository, of an attachment that the person who uploaded
+it put into this description themselves. To tell, Follow-up reads the description's earlier versions and who wrote each.
+Of any other image, or when it can't be told, nothing is uploaded and the box goes in words: GitHub also shows the reviewer
+attachments of other private repositories, which this one's readers may not be allowed to see. GitHub has no way to delete an attachment, so if the
+review then fails, the file stays there with nothing linking to it. Sending again uses the same one while its address is kept: in
+the worker's memory only, for an hour, at most 200 of them. Later, or after Follow-up restarted, sending again uploads the
+picture once more.
+
 GitLab merge requests go through the GitLab CLI, `glab`, signed in on the daemon host (`glab auth login`, or
 `GITLAB_TOKEN` with `GITLAB_HOST` in the daemon's environment); Follow-up keeps no GitLab token of its own. A project
 whose remote isn't on github.com counts as GitLab when its host is gitlab.com or the host in `GITLAB_HOST`, or when
@@ -50,7 +61,7 @@ time is honoured. The Summary reads a linked merge request's title and descripti
 never through GitHub. Merge, When ready and turning When ready off (`glab api`), retargeting a stacked merge request
 and Add reviewers (`glab mr update`), Approve and its Undo, and a review's draft notes and their publish (`glab api`) run only
 from your click or a plan you confirmed, like on GitHub. A review with a box on a description image uploads one new
-file to that project: the image with the box drawn on it, as an SVG (`POST projects/:id/uploads`). To show a GitLab
+file to that project: the PNG with the box drawn on it (`POST projects/:id/uploads`). To show a GitLab
 description's uploaded images in the pane, and to draw that box, Follow-up reads each image through glab (`GET
 projects/:id/uploads/…`): image bytes only, at most 5 MB, held in memory for that answer and never stored. The review
 box reads your draft notes on the merge request, its approvals, your GitLab user and the host's version, the last two

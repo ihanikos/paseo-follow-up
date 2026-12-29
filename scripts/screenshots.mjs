@@ -62,6 +62,7 @@ import { numberedLine } from "./numbered-line.mjs";
 
 import { linkRuntimeDeps } from "./plugin-deps.mjs";
 import { packLock } from "./pack-lock.mjs";
+import { composer, composerSettled } from "./composer.mjs";
 const exec = promisify(execFile);
 const argv = process.argv.slice(2);
 const arg = (name, fallback) => { const i = argv.indexOf(name); return i >= 0 ? argv[i + 1] : fallback; };
@@ -3454,16 +3455,6 @@ async function offSidebarRow(page, row) {
   for (let i = 0; i < 8 && await card.count(); i++) await page.waitForTimeout(250);
 }
 
-// Paseo focuses an agent's composer on open and retries until it holds focus or 1.5 s pass by Date.now(); the scenes
-// pin the clock, so those 1.5 s never pass and the composer takes focus back from any field a scene clicks first (a
-// note's caret "lost on refresh" was this). A scene that opens a chat lets the composer take its focus first.
-async function composerSettled(page) {
-  for (let i = 0; i < 30; i++) {
-    if (await page.evaluate(() => { const a = document.activeElement; return a?.tagName === "TEXTAREA" && /^Message/.test(a.getAttribute("aria-label") ?? a.getAttribute("placeholder") ?? ""); }).catch(() => false)) return;
-    await page.waitForTimeout(100);
-  }
-}
-
 async function shootAll({ shoot, seeded, plugin, home, cli, call }) {
   // dictation-boxes rides on another set's seed and renders only its own shots, so the set's own shots never run.
   if (only.includes("dictation-boxes")) { await dictationBoxesShots({ shoot, call, seeded, home }); return; }
@@ -5959,7 +5950,7 @@ async function searchFocusChecks({ shoot, out, billing }) {
     return s;
   };
   // A chat opened inside the app (Paseo's stack keeps what was before it mounted), the caret in its composer.
-  const composer = async (page, keep = false) => { await openChat(page, billing.title, billing.prompt); if (vp !== DESKTOP && !keep) { await page.setViewportSize(vp); await page.waitForTimeout(300); } const c = page.locator("textarea").filter({ visible: true }).last(); await c.click(); await c.fill("draft"); if (vp !== DESKTOP && !keep) await page.setViewportSize(DESKTOP); };
+  const inComposer = async (page, keep = false) => { await openChat(page, billing.title, billing.prompt); if (vp !== DESKTOP && !keep) { await page.setViewportSize(vp); await page.waitForTimeout(300); } const c = composer(page); await c.click(); await c.fill("draft"); if (vp !== DESKTOP && !keep) await page.setViewportSize(DESKTOP); };
   // Home opened inside the app: the sidebar's Follow-up row, never a page load.
   const appHome = async page => { await clickTop(page.getByText("Follow-up", { exact: true })); await page.getByRole("toolbar", { name: "Status", exact: true }).filter({ visible: true }).first().waitFor(); };
   for (const [device, size] of [["desktop", DESKTOP], ["phone", PHONE]]) {
@@ -5967,7 +5958,7 @@ async function searchFocusChecks({ shoot, out, billing }) {
       vp = size;
       // 1. Home closed: a fresh app, the caret in a chat's composer.
       await page.goto(ORIGIN); await page.getByText("Follow-up", { exact: true }).first().waitFor();
-      await composer(page);
+      await inComposer(page);
       await press(page, `${device}: from a chat with Home never opened`);
       // The caret in Home's search after the key from a chat, at the device's size (focus kept for the frame).
       if (vp !== DESKTOP) { await page.setViewportSize(vp); await page.waitForTimeout(400); }
@@ -5977,10 +5968,10 @@ async function searchFocusChecks({ shoot, out, billing }) {
       await page.evaluate(() => document.activeElement?.blur?.());
       await press(page, `${device}: a second press on Home`);
       // 3. Home in the back history: Home and a chat, both opened inside the app.
-      await appHome(page); await composer(page);
+      await appHome(page); await inComposer(page);
       await press(page, `${device}: from a chat with Home in the history`);
       // 4. Home twice in the history.
-      await appHome(page); await composer(page);
+      await appHome(page); await inComposer(page);
       await press(page, `${device}: from a chat after Home was opened twice`);
       // 5. Home open, a row selected.
       await appHome(page);
@@ -6006,7 +5997,7 @@ async function searchFocusChecks({ shoot, out, billing }) {
       await page.getByText("Follow-up", { exact: true }).first().waitFor({ state: "attached" });
       await press(page, `${device}: while Home is loading`);
       // 10. ⌘K "Follow-up: Search" from a chat with Home in the history, then `/` on Home.
-      await composer(page);
+      await inComposer(page);
       await press(page, `${device}: ⌘K Follow-up: Search from a chat`, "cmdk");
       await page.evaluate(() => document.activeElement?.blur?.());
       await press(page, `${device}: / on Home`, "slash");
@@ -6020,9 +6011,9 @@ async function searchFocusChecks({ shoot, out, billing }) {
     await page.getByText("Default view", { exact: true }).first().click();
     await page.getByText("Follow-up: Needs you", { exact: true }).last().click();
     await page.goto(ORIGIN); await page.waitForTimeout(1500);
-    await composer(page);
+    await inComposer(page);
     await press(page, "sidebar view: from a chat");
-    await composer(page);
+    await inComposer(page);
     await press(page, "sidebar view: from a chat with Home in the history");
     return null;
   });
@@ -6039,13 +6030,13 @@ async function searchFocusChecks({ shoot, out, billing }) {
     };
     const held = async name => { await hold(); const s = await landed(page); check(name, s.focusedShown, s); };
     await page.goto(ORIGIN); await page.getByText("Follow-up", { exact: true }).first().waitFor();
-    await composer(page);
+    await inComposer(page);
     await held(`${os}: the key held (auto-repeat) from a chat with Home never opened`);
     await shoot.now(`search-focus-caret-held-${os}`, page, "dark");
-    await appHome(page); await composer(page);
+    await appHome(page); await inComposer(page);
     await held(`${os}: the key held from a chat with Home in the history`);
     // Type-ahead: the chord, then a query typed at once (before Home has drawn).
-    for (const [where, before] of [["a chat with Home never opened", async () => { await page.goto(ORIGIN); await page.getByText("Follow-up", { exact: true }).first().waitFor(); await composer(page); }], ["a chat with Home in the history", async () => { await appHome(page); await composer(page); }]]) {
+    for (const [where, before] of [["a chat with Home never opened", async () => { await page.goto(ORIGIN); await page.getByText("Follow-up", { exact: true }).first().waitFor(); await inComposer(page); }], ["a chat with Home in the history", async () => { await appHome(page); await inComposer(page); }]]) {
       await before();
       await page.keyboard.press(`${mod}+Shift+K`); await page.keyboard.type("acme");
       const s = await landed(page);
@@ -6057,7 +6048,7 @@ async function searchFocusChecks({ shoot, out, billing }) {
     const busy = WORKSPACES.find(w => w.key === "audit");
     for (const [what, act] of [["held", hold], ["typed at once", async () => { await page.keyboard.press(`${mod}+Shift+K`); await page.keyboard.type("acme"); }]]) {
       await openChat(page, busy.title, busy.prompt);
-      const c = page.locator("textarea").filter({ visible: true }).last(); await c.click(); await c.fill("draft");
+      const c = composer(page); await c.click(); await c.fill("draft");
       await act();
       const s = await landed(page);
       check(`${os}: the key ${what} from a running agent's chat composer`, s.focusedShown && (what === "held" || s.value === "acme"), s);

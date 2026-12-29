@@ -1,4 +1,4 @@
-// Vendored from paseo-plugin-kit v0.5.1-beta.4 (slack-setup/index.mjs). Do not edit; change the kit and run `paseo-kit vendor slack-setup <dir>`.
+// Vendored from paseo-plugin-kit v0.5.1-beta.4.2 (slack-setup/index.mjs). Do not edit; change the kit and run `paseo-kit vendor slack-setup <dir>`.
 /**
  * The pure parts of setting up a Slack app: the link that creates it, a name that fits, which token was pasted, the
  * app's own pages, and Slack's error codes in plain words. No imports, nothing calls Slack, and no text here ever
@@ -21,33 +21,43 @@ export function cleanName(name) {
   return String(name ?? "").replace(/[\ud800-\udfff]/gu, "").replace(/[\u202a-\u202e\u2066-\u2069]/g, "").replace(/[\x00-\x1f\x7f-\x9f\s]+/g, " ").trim().normalize("NFC");
 }
 
-/** Whether `cp` joins onto the character before it: accents, variation selectors, skin tones, the joiner, tags. */
-const joins = cp => (cp >= 0x300 && cp <= 0x36f) || (cp >= 0x1ab0 && cp <= 0x1aff) || (cp >= 0x1dc0 && cp <= 0x1dff) || (cp >= 0x20d0 && cp <= 0x20ff)
-  || (cp >= 0xfe00 && cp <= 0xfe0f) || (cp >= 0xfe20 && cp <= 0xfe2f) || (cp >= 0x1f3fb && cp <= 0x1f3ff) || cp === 0x200d || (cp >= 0xe0020 && cp <= 0xe007f);
-const isFlagHalf = cp => cp >= 0x1f1e6 && cp <= 0x1f1ff;
+/** Letters that don't come apart into a plain letter and an accent. */
+const PLAIN = { "\u00c6": "AE", "\u00e6": "ae", "\u00d8": "O", "\u00f8": "o", "\u00df": "ss", "\u00d0": "D", "\u00f0": "d", "\u00de": "Th", "\u00fe": "th", "\u0110": "D", "\u0111": "d", "\u0131": "i", "\u0141": "L", "\u0142": "l", "\u0152": "OE", "\u0153": "oe" };
 
-/** The characters as a reader sees them; without Intl.Segmenter (some phones) emoji and accents still stay whole. */
-export function characters(text, Segmenter = globalThis.Intl?.Segmenter) {
-  if (Segmenter) return Array.from(new Segmenter(undefined, { granularity: "grapheme" }).segment(text), s => s.segment);
-  const out = [];
-  let joined = false, flag = false;
-  for (const ch of text) {
-    const cp = ch.codePointAt(0);
-    const half = isFlagHalf(cp);
-    if (out.length && (joined || joins(cp) || (flag && half))) { out[out.length - 1] += ch; flag = false; } else { out.push(ch); flag = half; }
-    joined = cp === 0x200d;
-  }
-  return out;
+/**
+ * What of a person's name an app can be called in Slack, or "" for nothing. Slack makes the bot's username out of its
+ * display name and refuses the whole manifest when it can't ("The display_name cannot be converted to a username"): a
+ * middle dot is enough, and so are names in other alphabets. Its reference (docs.slack.dev/reference/app-manifest, read
+ * 2026-12-28) lists no characters for the app's and the shortcut's names, so all three get the ones known to work:
+ * letters a to z, digits, space, dot, dash and underscore. Accents become their plain letters, the rest goes.
+ */
+export function slackName(name) {
+  const plain = cleanName(name).replace(/[\u00c6-\u0153]/g, c => PLAIN[c] ?? c).normalize("NFD")
+    .replace(/['`\u0300-\u036f\u02bc\u2018\u2019\u200b-\u200f\u2060\ufeff]/g, "").replace(/[^A-Za-z0-9._-]+/g, " ").trim();
+  return /[A-Za-z0-9]/.test(plain) ? plain : "";
 }
 
-/** "Product · name", cut between characters to at most `limit`; just the product when there is no name. */
+/** "Product (name)" in at most `limit` characters: the name is cut, never the bracket. Just the product when there is no name Slack takes. */
 export function ownedName(product, name, limit) {
-  const owner = cleanName(name);
-  let out = `${product} · `;
-  const bare = out.length;
-  if (!owner) return product;
-  for (const ch of characters(owner)) { if (out.length + ch.length > limit) break; out += ch; }
-  return out.length === bare ? product : out.trim();
+  const owner = slackName(name).slice(0, Math.max(0, limit - product.length - 3)).trim();
+  return owner ? `${product} (${owner})` : product;
+}
+
+/** The line under the name field when the app won't be called exactly what was typed; null when it will, or nothing was typed. */
+export function nameNote(product, name) {
+  const typed = cleanName(name), shown = ownedName(product, name, SLACK_LIMITS.appName);
+  if (!typed || shown === `${product} (${typed})`) return null;
+  return shown === product ? `Slack only takes names in English letters, so the app would be called just ${product}.` : `In Slack it will be called ${shown}.`;
+}
+
+/** What to ask, in the page, when Create is pressed and `slackName` is "". Only for an app that isn't made yet; `back` is the default. */
+export function noNameAsk(product) {
+  return {
+    title: "Create it without a name?",
+    why: `Everyone in your Slack workspace sees this app. When a teammate makes one too, two apps called just "${product}" look the same, and it's easy to pick the wrong one.`,
+    back: "Add a name",
+    create: "Create without a name",
+  };
 }
 
 /** An app-level token carries its app's id: xapp-1-A0EXAMPLE1-... */
@@ -71,7 +81,7 @@ export function appPages(appId) {
 
 const FIND = {
   app: "Copy the App-level token (it starts with xapp-) from Basic Information → App-Level Tokens.",
-  bot: "Copy the Bot User OAuth Token (it starts with xoxb-) from OAuth & Permissions.",
+  bot: "Copy the Bot User OAuth Token (it starts with xoxb-) from Install App.",
 };
 const AGAIN = "Wait a moment, then try again.";
 
@@ -88,11 +98,11 @@ export function explainSlackError(code, tokenKind) {
     case "not_a_token": return { problem: "That isn't a Slack token.", fix: find };
     case "not_allowed_token_type": return { problem: "That's the wrong kind of token.", fix: find };
     case "invalid_auth": case "not_authed": return { problem: "Slack doesn't know this token.", fix: `It may be cut short. ${find}` };
-    case "token_revoked": case "token_expired": return { problem: "This token no longer works.", fix: app ? "Make a new one under Basic Information → App-Level Tokens." : "Reinstall the app to your workspace, then copy the new Bot User OAuth Token." };
-    case "account_inactive": return { problem: "The app was removed from the workspace.", fix: "Install it again, then copy the new Bot User OAuth Token." };
+    case "token_revoked": case "token_expired": return { problem: "This token no longer works.", fix: app ? "Make a new one under Basic Information → App-Level Tokens." : "Under Install App, install it again, then copy the new Bot User OAuth Token." };
+    case "account_inactive": return { problem: "The app was removed from the workspace.", fix: "Under Install App, install it again, then copy the new Bot User OAuth Token." };
     case "missing_scope": case "no_permission": return app
       ? { problem: "This token is missing the connections:write permission.", fix: "Make a new App-level token and add connections:write to it." }
-      : { problem: "The app is missing a permission.", fix: "Add the missing scopes under OAuth & Permissions, reinstall the app, then copy the new token." };
+      : { problem: "The app is missing a permission.", fix: "Add the missing scopes under OAuth & Permissions, install it again under Install App, then copy the new token." };
     case "access_denied": case "team_access_not_granted": case "app_not_approved": case "admin_approval_required": return { problem: "Your workspace hasn't approved the app.", fix: "Ask a workspace admin to approve it, then try again." };
     case "ratelimited": case "rate_limited": return { problem: "Slack is limiting requests.", fix: AGAIN };
     case "internal_error": case "fatal_error": case "service_unavailable": case "request_timeout": return { problem: "Slack is having trouble.", fix: AGAIN };

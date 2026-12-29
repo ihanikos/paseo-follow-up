@@ -176,7 +176,7 @@ test("a sent thread reads back to its place in the description: the quote's para
   assert.equal(blockOfThread(blocks, quoted!), 3);
   const box = { x: 0.5, y: 0.5, w: 0.25, h: 0.25 };
   const img = descriptionThread(threadBody({ image: { index: 1, alt: "Limiter dashboard", src: SHOT, box }, body: "Axis labels missing." }, { own: false }));
-  assert.deepEqual(img, { image: { index: 1, src: SHOT, alt: "Limiter dashboard", box }, words: "Axis labels missing." });
+  assert.deepEqual([img!.image!.index, img!.image!.src, img!.image!.alt, img!.image!.box, img!.words], [1, SHOT, "Limiter dashboard", box, "Axis labels missing."]);
   assert.equal(blockOfThread(blocks, img!), 1);
   const multi = descriptionThread(threadBody({ quote: { exact: "line one\nline two", prefix: "", suffix: "" }, body: "x" }, { own: false }));
   assert.equal(multi!.quote, "line one\nline two");

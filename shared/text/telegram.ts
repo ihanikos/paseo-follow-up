@@ -15,10 +15,10 @@ export default texts(() => ({
     },
     setup: {
       make: ["Make your bot", "Title of the first setup step."],
-      makeHint: ["Telegram opens a chat with BotFather, its own bot for making bots, with /newbot written for you. Press Send, then pick a name and a username that ends in bot.", "Under the first setup step's title. BotFather and /newbot are Telegram's own words."],
+      makeHint: ["Telegram opens a chat with BotFather, its own bot for making bots, with /newbot written for you. Press Send, then pick a name and a username ending in bot.", "Under the first setup step's title. BotFather and /newbot are Telegram's own words."],
       open: ["Open BotFather", "Button and link: opens Telegram's BotFather chat with the command already written."],
       token: ["Paste its token", "Title of the second setup step."],
-      tokenHint: ["Copy BotFather's last message, all of it, and paste it here. The token in it is checked as you paste, and it connects by itself.", "Under the second setup step's title."],
+      tokenHint: ["Paste BotFather's whole last message here. The token in it is checked, and it connects by itself.", "Under the second setup step's title."],
       box: ["Bot token", "Label of the masked box for the Telegram bot's token."],
       shape: ["123456789:AA…", "Placeholder of the token box: how a Telegram bot token starts."],
       renew: ["Send BotFather /token, pick your bot, and paste its answer here.", "Over the token box after Telegram refused the kept token. /token is Telegram's own command. A link to BotFather follows."],

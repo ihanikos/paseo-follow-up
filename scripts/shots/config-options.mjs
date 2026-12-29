@@ -1,6 +1,7 @@
 // --only config-options: moved from scripts/screenshots.mjs (one file per scene, AGENTS.md "Screenshots and the gallery").
 import { homeRow } from "../ui-home.mjs";
 import { askPlace } from "../view-ask.mjs";
+import { chatComposer } from "../composer.mjs";
 
 /** The screenshot script's helpers and run state (scripts/screenshots.mjs `kit`), set before the scene runs. */
 let kit;
@@ -29,7 +30,7 @@ async function configOptionShots({ shoot, call, seeded }) {
   const vis = (page, text) => page.getByText(text, { exact: true }).filter({ visible: true }).first();
   // Follow-up's own layout must not widen the page. A failure names Follow-up's elements past the right edge (inside a
   // follow-up-* testid, no ancestor inside the viewport clipping it). The host's own elements are logged, not failed:
-  // the phone shots open the chat at desktop width and then narrow, and Paseo's composer textarea keeps its desktop
+  // the phone shots open the chat at desktop width and then narrow, and Paseo's composer keeps its desktop
   // width under the view (2026-12-17: about twice the phone's width, no Follow-up ancestor, no Follow-up element
   // past the edge).
   const noSideways = async (page, name) => {
@@ -98,7 +99,7 @@ async function configOptionShots({ shoot, call, seeded }) {
         await page.setViewportSize(DESKTOP); await openChat(page, spec.title, spec.prompt);
         // Paseo's own chat, nothing of Follow-up's docked (the panel has its own shot below).
         if (device === "phone") await page.setViewportSize(PHONE);
-        await page.getByPlaceholder(/^(Message the agent|Message, @files)/).filter({ visible: true }).first().waitFor({ timeout: 60_000 });
+        await chatComposer(page).first().waitFor({ timeout: 60_000 });
         await page.waitForTimeout(2500);
         if (state === "on") { await pill(page).first().waitFor({ timeout: 30_000 }); if (!await cards(page).count()) throw new Error("cfg-chat-on: no Follow-up card in the chat"); }
         else { if (await pill(page).count()) throw new Error("cfg-chat-off: the pill shows with it off"); if (await cards(page).count()) throw new Error(`cfg-chat-off: a Follow-up card shows with Cards in the chat off: ${await cards(page).first().innerText()}`); }

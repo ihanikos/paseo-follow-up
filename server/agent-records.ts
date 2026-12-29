@@ -12,6 +12,8 @@ import { cacheAge } from "../shared/cache-age";
 export type ListedRecord = AgentRecordLite & { workspaceId: string | null };
 /** How long one list answers everybody. */
 export const RECORDS_FRESH_MS = 60_000;
+/** After a list that failed, a pass nobody waits for asks again only this much later. A person's or a send's read asks at once. */
+export const RECORDS_RETRY_MS = 5 * 60_000;
 /** Paseo's largest page. */
 const PAGE = 200;
 const PAGES_MAX = 100;
@@ -35,6 +37,7 @@ type Archived = { record: ListedRecord; archivedAt: string };
 export class AgentRecords {
   private listed: { at: number; rows: ReadonlyMap<string, ListedRecord> } | null = null;
   private loading: Promise<ReadonlyMap<string, ListedRecord>> | null = null;
+  private failed: { at: number; error: unknown } | null = null;
   /** Archived agents don't change, so each is listed once per worker: a later list stops at the first one known. */
   private archived = new Map<string, Archived>();
   private archivedWhole = false;
@@ -47,16 +50,22 @@ export class AgentRecords {
    * One agent for a pass over many: the shared directory's row (no request), else the shared list. Only an agent in
    * neither is asked about by itself.
    */
-  known = async (agentId: string): Promise<ListedRecord | null> => {
+  known = async (agentId: string, o: { background?: boolean } = {}): Promise<ListedRecord | null> => {
     const row = this.d.directory.cached(agentId);
     if (row?.persistence) return recordOf(row);
-    return (await this.all()).get(agentId) ?? this.one(agentId);
+    return (await this.all(o)).get(agentId) ?? this.one(agentId);
   };
 
-  /** Every agent Paseo lists, archived and background ones too, by id. Concurrent readers share one list. */
-  all(): Promise<ReadonlyMap<string, ListedRecord>> {
+  /**
+   * Every agent Paseo lists, archived and background ones too, by id. Concurrent readers share one list. `background`:
+   * nobody waits for it, so a list that failed lately fails again without being asked for.
+   */
+  all(o: { background?: boolean } = {}): Promise<ReadonlyMap<string, ListedRecord>> {
     if (this.listed && cacheAge((this.d.now ?? Date.now)(), this.listed.at) < RECORDS_FRESH_MS) return Promise.resolve(this.listed.rows);
-    return this.loading ??= this.d.connect(client => this.list(client as Client)).finally(() => { this.loading = null; });
+    if (o.background && !this.loading && this.failed && cacheAge((this.d.now ?? Date.now)(), this.failed.at) < RECORDS_RETRY_MS) return Promise.reject(this.failed.error);
+    return this.loading ??= this.d.connect(client => this.list(client as Client))
+      .then(rows => { this.failed = null; return rows; }, error => { this.failed = { at: (this.d.now ?? Date.now)(), error }; throw error; })
+      .finally(() => { this.loading = null; });
   }
 
   private async list(client: Client): Promise<ReadonlyMap<string, ListedRecord>> {
