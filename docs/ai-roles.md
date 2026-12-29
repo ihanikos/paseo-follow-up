@@ -317,6 +317,8 @@ it answers itself, bigger work goes to a new workspace.
     starts on words that were about something else. It also wins over an older plain request when neither shares a word
     with the work. Which one is meant is a guess then, so its words don't go to the new agent. In another script it may take the older one
     back, so that start goes on a card.
+    When their newest message is in another script and nothing else covers the start, the refusal says that Follow-up can't read it,
+    so the start needs a press.
   - *An older one* counts only for the work it asked for: it names the issue, or it shares its words with the start's
     task and title (`workWords`: two of them, or its only one). Never with their note, which would always fit. When the
     start fits several alike, it is a dry run whose plan goes on a card.

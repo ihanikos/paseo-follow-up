@@ -25,13 +25,14 @@ import type { ChannelId } from "../shared/channel-id";
 import { NO_WAY_BACK, answerThere, noticeOrigin, noticeThreads, relayPrompt, type RelayOrigin } from "../shared/relay";
 import { channelOf, threadOf, threadsOf } from "../shared/channel";
 import {
-  EMPTY_OVERSEER, OVERSEER_LABEL, OVERSEER_TITLE, LEGACY_OVERSEER_TITLE, approvalCovers, endedLine, endedSince, rememberedPress, startKeyOf, type AskTurn, type PressCard, notesFor, startApproval, workRefs, startRefusal, branchFor, digestFile, forwardText, pressedText, forwardedSender, linearKeys,
+  EMPTY_OVERSEER, OVERSEER_LABEL, OVERSEER_TITLE, LEGACY_OVERSEER_TITLE, approvalCovers, endedLine, endedSince, otherScript, rememberedPress, startKeyOf, type AskTurn, type PressCard, notesFor, startApproval, workRefs, startRefusal, branchFor, digestFile, forwardText, pressedText, forwardedSender, linearKeys,
   overseerStateSchema, pageRows, type DigestFile, routeDecision, scoreCandidates, workspaceTitleFor, workstreams, type OverseerState, type WorkstreamRow,
 } from "../shared/overseer";
 import { overseerPrompt } from "./overseer-prompt-source";
 import { BRIEF_MAX, HANDOFF_ACTION, HANDOFF_LINE, ISSUES_MAX, alsoLine, briefLines, parseSource, titleFor } from "../shared/dispatch";
 import { askedKeys } from "./dispatch";
 import { REQUEST_USED, requestFor, useOf, type Asked, type RequestUse, type Took } from "./open-requests";
+import { ownWords } from "../shared/agent-text.mjs";
 import { HANDOFF_REFUSAL, handoffNote, type HandoffOrigin } from "../shared/handoff";
 import { isLoaded, type LoadSignals } from "../shared/agent-load";
 import { conversationGone } from "./agent-load";
@@ -855,6 +856,8 @@ export class Overseer {
     if (words?.kind === "used") return refuse(REQUEST_USED);
     if (words?.kind === "ended") return refuse(endedLine(null, words.since));
     if (words?.kind === "unclear") return refuse(words.unread ? "The developer wrote something after they asked for this that Follow-up can't read, so whether they still want it can't be told. Nothing started. Put it on a card." : "The developer asked for more than one thing, and which request this start is for can't be told. Nothing started. Put it on a card, or use their own words for the work.");
+    // It may ask for just this: never "nothing they asked for" about words nobody here can read.
+    if (!approval && otherScript(ownWords((turn.message ?? "").trim()))) return refuse("Follow-up can't read the developer's latest message, so this start needs their press. Nothing started. Put it on a card.");
     // assistant-hands-big-work-to-a-workspace: a job the developer asked for (no issue key) moves to a workspace
     // on that request alone; the Assistant doesn't ask "start a workspace?" for work it was told to do.
     if (handoff && !named.length) return refuse(HANDOFF_REFUSAL);

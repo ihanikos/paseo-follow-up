@@ -285,3 +285,20 @@ test("the newest doesn't win when an older request shares as much with the work,
     const p = await dry(f, work) as { planId: string | null; askPlanId?: string }; assert.equal(p.planId, null, what); assert.ok(p.askPlanId, what);
   }
 });
+
+test("a request in another script is refused in words that say it can't be read, and one press starts it", async t => {
+  // "Open a workspace for ACME-12", "open a workspace to fix the import tests", "start".
+  for (const [said, args] of [["תפתח סביבת עבודה ל-ACME-12", { linear_key: "ACME-12", project: "acme/app" }], ["תפתח סביבת עבודה לתיקון הבדיקות של הייבוא", { task: "Fix the import tests", project: "acme/app" }], ["תתחיל", { task: "Fix the import tests", project: "acme/app", pr: false }]] as const) {
+    const f = await heldFixture(t);
+    theirs(f, said);
+    const p = await f.plan(args as never) as { planId: string | null; askPlanId?: string; blockers: string[] };
+    assert.equal(p.planId, null, said); assert.match(p.blockers.join(" "), /Follow-up can't read the developer's latest message, so this start needs their press/, said);
+    assert.doesNotMatch(p.blockers.join(" "), /Nothing the developer asked for/, said);
+    const id = await f.card("Start it?", [{ label: "Yes", approves: [p.askPlanId!] }, { label: "Skip" }]); await f.press(id, "A"); await f.settle();
+    assert.equal(f.made.length, 1, said);
+  }
+  // One it can read, that asks for nothing, is refused as before.
+  const f = await heldFixture(t);
+  theirs(f, "what needs me?");
+  assert.match((await f.plan({ linear_key: "ACME-12", project: "acme/app" })).blockers.join(" "), /Nothing the developer asked for covers/);
+});
