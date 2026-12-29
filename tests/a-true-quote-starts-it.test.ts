@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { findQuote, lastQuestion, type Chat } from "../server/open-requests";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { z } from "zod";
 import { heldFixture, NOW } from "./support/held-plans";
 import { channelInput } from "../shared/channel";
 import { typedId } from "./support/typed";
@@ -276,6 +277,15 @@ test("what an older version remembered still counts, and words from before anyth
   await writeFile(path, JSON.stringify(kept)); await f.restart();
   await card(issue(f, "ACME-12", "start ACME-12 as soon as you can"), /was started already/);
   await card(issue(f, "ACME-14", "start ACME-14 as soon as you can"), /before Follow-up began to remember/);
+});
+
+test("a version before this one can still read what was used", async t => {
+  const f = await heldFixture(t);
+  theirs(f, "start ACME-12 as soon as you can"); theirs(f, `Could you ${QUOTE}?`);
+  await starts(f, issue(f, "ACME-12", "start ACME-12 as soon as you can")); await starts(f, work(f, QUOTE));
+  // 2.12.0-beta.8 to beta.11 read the whole file at once: one entry they refuse, and they forget every start.
+  const beta11 = z.object({ version: z.literal(1), since: z.number().nullable(), uses: z.array(z.object({ by: z.string(), id: z.string().nullable(), hash: z.string(), at: z.number(), key: z.string(), words: z.array(z.string()), open: z.literal(true).optional() })) });
+  assert.equal(beta11.parse(JSON.parse(await readFile(join(f.root, "asked-starts.json"), "utf8"))).uses.length, 2);
 });
 
 test("a chat that can't be read is said so, never that they didn't ask", async t => {

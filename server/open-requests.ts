@@ -233,7 +233,7 @@ export const ASKED_FILE = "asked-starts.json";
 const KEPT = 400;
 /** What a start stands on: the words' message and their place in it, the issue ("" without one), and the work. `id` and `hash` empty: the Assistant's own idea. */
 export type RequestUse = { id: string | null; hash: string; from: number; to: number; /** When the message was written. */ sent: number | null; key: string; task: string };
-// `words` is from before 2.12.0-beta.11: such a use took the whole message.
+// `words` is from before `from` and `to`: such a use took the whole message. Beta 8 to 11 refuse the file without it, so an empty list is still written.
 const useSchema = z.object({ by: z.string(), id: z.string().nullable(), hash: z.string(), at: z.number(), key: z.string(), words: z.array(z.string()).optional(), from: z.number().optional(), to: z.number().optional(), task: z.string().optional(), open: z.literal(true).optional() });
 type Use = z.infer<typeof useSchema>;
 const fileSchema = z.object({ version: z.literal(1), since: z.number().nullable(), uses: z.array(useSchema) });
@@ -271,7 +271,7 @@ export class AskedStarts {
     if (requests.length) await this.store.mutate(f => {
       const others = f.uses.filter(u => u.by !== by);
       if (requests.some(r => others.some(u => spent(u, r)))) throw new Error(REQUEST_USED);
-      f.uses = [...others, ...requests.map(({ sent: _sent, ...r }) => ({ by, ...r, at: this.now(), open: true as const }))].slice(-KEPT);
+      f.uses = [...others, ...requests.map(({ sent: _sent, ...r }) => ({ by, ...r, words: [], at: this.now(), open: true as const }))].slice(-KEPT);
     });
   }
   /** The starts that can still fail. */
