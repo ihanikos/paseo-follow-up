@@ -7,7 +7,7 @@ import { BRIEF_MAX, HANDOFF_LINE, briefLines } from "../shared/dispatch";
 import { briefAnswers } from "../shared/brief";
 import { retryOf } from "../shared/new-view";
 import type { State } from "../shared/model";
-import { typedId } from "./support/typed";
+import { chatRows, typedId } from "./support/typed";
 
 // Several issues in one workspace, and the Assistant's brief along with them (invariant 105): one dry run, one start,
 // every key approved, every key linked, and the brief said to be the Assistant's words. Invented data only.
@@ -28,7 +28,7 @@ async function fixture(t: { after(fn: () => unknown): void }, o: { dispatch?: bo
     },
     agents: { ref: (id: string) => ({
       refresh: async () => agents[id] ? { agent: { id, workspaceId: agents[id].workspaceId, status: "idle", archivedAt: null, title: "Assistant", activeTurn: null } } : null,
-      send: async () => undefined, timeline: { refetch: async () => ({ entries: tail.map((item, i) => ({ seqStart: i, item })) }) },
+      send: async () => undefined, timeline: { refetch: async () => ({ entries: chatRows(tail, NOW) }) },
     }) },
     projects: { list: async () => ({ entries: [{ projectId: "p", projectName: "acme-app" }] }) },
   } as unknown as OverseerPaseo;

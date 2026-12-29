@@ -1,4 +1,4 @@
-import { typedId } from "./support/typed";
+import { chatRows, typedId } from "./support/typed";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { join } from "node:path";
@@ -136,7 +136,7 @@ test("approvesNewWorkspace: an agent's message, notification, schedule or forwar
     agents: { ref: (id: string) => ({
       refresh: async () => agents[id] ? { agent: { id, workspaceId: agents[id].workspaceId, status: "idle", archivedAt: null, title: "Assistant", activeTurn: null } } : null,
       send: async () => undefined,
-      timeline: { refetch: async () => ({ entries: tail.map((item, i) => ({ seqStart: i, item })) }) },
+      timeline: { refetch: async () => ({ entries: chatRows(tail, Date.parse("2026-11-10T10:00:00.000Z")) }) },
     }) },
     projects: { list: async () => ({ entries: [{ projectId: "p", projectName: "acme-app" }] }) },
   } as unknown as OverseerPaseo;

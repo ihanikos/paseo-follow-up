@@ -68,6 +68,10 @@ async function shots({ shoot: shootAny, call, out, home }) {
     await vis(always(page)).waitFor({ timeout: 60_000 }); await page.waitForTimeout(1200);
   };
   await each("card", [always], card, ["dark", "light"]);
+  // Home's row, on which the same card stands: beside its buttons, what a press does and on what.
+  await each("row", [page => page.getByText(/^Ask Dana Lee \(dana-l\) to review example\/web#330\?/)], async (page, vp) => {
+    await openHome(page); await page.setViewportSize(vp); await page.waitForTimeout(1500);
+  }, ["dark", "light"]);
 
   await call("follow.set-pr-workflow", { edit: { workflow: "team-review", steps: { reviewers: "agent" } } });
   await each("settings-open", [page => page.getByRole("button", { name: `${ON}: reviewers` }), "Mark it ready for review", "Close or reopen it"], settings("Team review", true), ["dark", "light"]);

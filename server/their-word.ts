@@ -23,12 +23,13 @@ export type Act = {
   /** What goes along and can't be shown here, in one sentence: it is always a card. */ unseen?: string;
   /** Where the text goes, for the card. */ where?: string;
   /** Whom or what a step names: logins, labels, a branch. `also`: what else they may call it. */ names?: readonly { is: string; also?: readonly string[] }[];
+  /** Whom each pull request asks, by its key, where that isn't `names` for every one. */ each?: Readonly<Record<string, readonly string[]>>;
   /** Every one of `names` is what the developer saved for this, so "add the reviewers" is enough. */ saved?: true;
   /** The call named nobody and `names` was filled in, so no setting allows it: the developer sees who it is. */ filled?: true;
   /** Why an issue closes. */ reason?: "completed" | "not_planned" | "duplicate"; /** The issue it repeats. */ of?: number;
 };
 /** One message of theirs, with the Assistant's last message before it. `picked`: an option's words, not theirs: it can only take back. */
-export type Said = { id: string; text: string; before: string; picked?: true };
+export type Said = { id: string; text: string; before: string; /** That message, when it wasn't finished yet as they wrote this: it allows nothing, and what it names still counts against. */ unseen?: string; picked?: true; /** When they sent it, in ms; absent when that isn't known. */ at?: number };
 export type Known = {
   /** Every workspace's title, on every host. */ workspaces: readonly { key: string; title: string }[];
   /** Every pull request known here. */ prs: readonly string[];
@@ -38,6 +39,8 @@ export type Known = {
    * a sentence that is only about the work says nothing about a step.
    */
   own?: readonly string[];
+  /** The ones that left that workspace's open ones (merged, closed, taken out), and when, in ms; null when nobody knows. */
+  ended?: readonly { key: string; at: number | null }[];
 };
 export type Cover = { target: Target; /** The message that allows it. */ by: string | null; why: string; /** It named no pull request, so it is used up for every one. */ loose?: true };
 
@@ -240,7 +243,7 @@ function read(said: Said, known: Known, talk: Talk): Event[] {
   const { text, refs } = named(withoutQuotes(own, QUOTE).replace(SIGNS, " "), known);
   const events: Event[] = [], no = (unsure: boolean, about: Ref[] = []) => { events.push({ kind: "no", refs: about, unsure, said }); };
   /** `mixed`: a part that is no order, no yes and no thanks: a question over a pasted line, or a line about whose words follow. */
-  let onlyYes = true, yes = false, told = false, mixed = asksText(said.before, known) ? "The question before it asked what to write, so this may be the text." : null;
+  let onlyYes = true, yes = false, told = false, mixed = asksText(said.before || (said.unseen ?? ""), known) ? "The question before it asked what to write, so this may be the text." : null;
   // "???" or "..." alone: no word to read.
   if (text.trim() && !/[\p{L}\p{N}]/u.test(text)) no(true);
   for (const { s, end } of sentences(text)) {
@@ -317,21 +320,39 @@ function pointsAt(e: Extract<Event, { kind: "say" }>, act: Act, known: Known): b
   if (mine.length) return e.verb !== null && all(mine, e.said.before);
   let before = e.said.before;
   for (const t of act.texts ?? []) before = before.split("\n").map(l => l.replace(/^\s*>\s?/, "")).join("\n").replace(t, " ");
-  if (e.verb !== null && !before.trim() && known.own) return onlyOne(act, known, e.many);
+  if (e.verb !== null && !before.trim() && known.own) {
+    const other = named(e.said.unseen ?? "", known).refs.filter(r => r.kind === "number");
+    return onlyOne(act, known, e.many, e.said.at) && (!other.length || all(other, e.said.unseen!));
+  }
   if (!before.trim() || (e.verb === null && !offers(before, act.verb, known))) return false;
   if (act.targets.every(t => t.kind === "report")) return true;
   const kind = act.targets[0]!.kind === "workspace" ? "workspace" : "number";
   const told = named(before, known).refs.filter(r => r.kind === kind);
-  return !told.length && known.own ? onlyOne(act, known, e.verb !== null && e.many) : all(told, before);
+  return !told.length && known.own ? onlyOne(act, known, e.verb !== null && e.many, e.said.at) : all(told, before);
 }
-/** No pull request was named by anybody: it is the only open one of the agent's workspace, or all of them for "them". */
-const onlyOne = (act: Act, known: Known, many: boolean): boolean => {
+/**
+ * No pull request was named by anybody: it is the only open one of the agent's workspace, or all of them for "them". One
+ * that was still open when they wrote it can be the one they meant, so then nobody knows and it allows nothing.
+ */
+const onlyOne = (act: Act, known: Known, many: boolean, at?: number): boolean => {
+  if (known.ended?.some(p => p.at === null || at === undefined || p.at >= at)) return false;
   const own = known.own ?? [], has = (key: string) => own.some(k => k.toLowerCase() === key.toLowerCase());
   return act.targets.every(t => t.kind === "pr" && has(t.key)) && (many || own.length === 1);
 };
 const calls = (s: string) => flat(s).toLowerCase().replace(/[:]+/g, " ");
-/** Whether what they named is everything this step names. */
-const namesAll = (act: Act, names: readonly string[]): boolean => names.length ? act.names!.every(n => names.some(x => [n.is, ...n.also ?? []].some(y => calls(y) === calls(x)))) : !!act.saved;
+const AS_WRITTEN: ReadonlySet<Verb> = new Set(["label", "unlabel", "retarget"]);
+/**
+ * Whether a text writes this label or branch the way it is: a branch letter for letter, a label in any case (as GitHub
+ * has them), both with their punctuation. A sentence is read in small letters and without colons, so this looks at the
+ * text itself; one that also writes it another way doesn't say which.
+ */
+function writes(text: string, name: string, verb: Verb): boolean {
+  const near = flat(name).split(/[:\s]+/).map(p => p.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("[:\\s]+");
+  const found = [...flat(text).matchAll(new RegExp(`(?<![^\\s,;:("'\`\u201c*@])${near}(?=[\\s,;!?)"'\`\u201d*]|[.:](?:[\\s"*]|$)|$)`, "giu"))].map(m => m[0]);
+  return found.length > 0 && found.every(f => verb === "retarget" ? f === name : f.toLowerCase() === flat(name).toLowerCase());
+}
+/** Whether what they named is everything this step names. `text`: where they named it. */
+const namesAll = (act: Act, names: readonly string[], text: string): boolean => names.length ? act.names!.every(n => names.some(x => [n.is, ...n.also ?? []].some(y => calls(y) === calls(x))) && (!AS_WRITTEN.has(act.verb) || writes(text, n.is, act.verb))) : !!act.saved;
 
 const DOES: Record<Verb, string> = { merge: "merge it", "merge-when-ready": "merge it when it's ready", "fast-track": "fast-track it", approve: "approve it", unapprove: "take back your approval", review: "send this review", "request-changes": "request changes", reply: "post this reply", close: "close it", archive: "archive it", report: "file it",
   open: "open it", ready: "mark it ready for review", draft: "turn it back into a draft", "ask-review": "ask for this review", "unask-review": "take back this review request", label: "add this label", unlabel: "remove this label", assign: "assign it", unassign: "unassign it", retarget: "change its base branch", resolve: "resolve this thread" };
@@ -364,7 +385,7 @@ export function coveredBy(messages: readonly Said[], act: Act, known: Known): Co
       if (act.verb === "close" && order && (act.reason ?? "completed") !== (order.reason ?? "completed")) { why = "You haven't said to close it for this reason."; continue; }
       if (act.reason === "duplicate" && act.of !== undefined && order && order.of !== act.of) { why = "You haven't said which issue it repeats."; continue; }
       if ((e.text !== null && !(act.texts ?? []).some(t => flat(t) === e.text)) || (act.texts ?? []).some(t => ![...quoted(e.said.text), ...quoted(e.said.before)].includes(flat(t)))) { why = "You haven't seen this text."; continue; }
-      if (act.names && !namesAll(act, (order ?? offers(e.said.before, act.verb, known))?.names ?? [])) { why = `You haven't said ${act.verb === "retarget" ? "this branch" : act.verb === "label" || act.verb === "unlabel" ? "this label" : "these names"}.`; continue; }
+      if (act.names && !namesAll(act, (order ?? offers(e.said.before, act.verb, known))?.names ?? [], order ? e.said.text : e.said.before)) { why = `You haven't said ${act.verb === "retarget" ? "this branch" : act.verb === "label" || act.verb === "unlabel" ? "this label" : "these names"}.`; continue; }
       if (e.mixed) { why = e.mixed; continue; }
       by = e.said; loose = !names;
     }

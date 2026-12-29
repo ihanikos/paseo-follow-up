@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { AgentRecords, RECORDS_FRESH_MS } from "../server/agent-records";
+import { AgentRecords, ARCHIVED_FRESH_MS, RECORDS_FRESH_MS } from "../server/agent-records";
 import { chatTail, TAIL_PAGES_MAX, type TailPage } from "../server/chat-tail";
 import { chatFile } from "../server/archive-review-digest";
 import { developerTurns } from "../server/start-workspace";
@@ -38,9 +38,12 @@ function paseo(rows: Row[], features: Record<string, boolean> = { archivedAgents
       return { entries: all.slice(from, next).map(agent => ({ agent })), pageInfo: { hasMore: next < all.length, nextCursor: next < all.length ? String(next) : null } };
     },
   };
+  // The history request answers the same for these questions; Paseo 0.23 reads only the page's agents for it.
+  const history: any[] = []; const { fetchAgents } = client;
+  Object.assign(client, { fetchAgentHistory: async (o: any) => { history.push(o); assert.equal(o.includeBackground, undefined, "the history request takes it in its filter"); return fetchAgents(o); } });
   const cached = new Map<string, unknown>();
   const records = new AgentRecords({ connect: (async (work: (c: unknown) => unknown) => work(client)) as never, directory: { cached: (id: string) => cached.get(id) } as never, now: () => world.now });
-  return Object.assign(world, { records, cached });
+  return Object.assign(world, { records, cached, history });
 }
 
 for (const [version, features] of [["0.22.4 and 0.23.0", undefined], ["a Paseo without the archived list", {}]] as const) {
@@ -58,11 +61,29 @@ test("paseo-s-records-come-from-paseo: a minute's list serves everybody, and a l
   const f = paseo([row(1), row(2), ...Array.from({ length: 600 }, (_, i) => archived(1000 + i))]);
   await f.records.all(); f.calls.length = 0;
   f.now = RECORDS_FRESH_MS - 1; await f.records.all(); assert.equal(f.calls.length, 0);
-  f.now = RECORDS_FRESH_MS; f.rows = f.rows.map(r => r.id === "agent-2" ? archived(2, 5000) : r.id === "agent-1003" ? { ...r, archivedAt: null } : r);
+  f.now = ARCHIVED_FRESH_MS; f.rows = f.rows.map(r => r.id === "agent-2" ? archived(2, 5000) : r.id === "agent-1003" ? { ...r, archivedAt: null } : r);
   const all = await f.records.all();
   assert.equal(f.calls.length, 2, "one page of each");
   assert.ok(all.get("agent-2")); assert.ok(all.get("agent-1003"), "unarchived again");
   assert.equal(all.size, 602);
+});
+test("paseo-s-records-come-from-paseo: archived agents are asked for in the history request, every ten minutes, and nobody is lost between", async () => {
+  const f = paseo([row(1), row(2), row(3), ...Array.from({ length: 600 }, (_, i) => archived(1000 + i))]);
+  await f.records.all();
+  assert.equal(f.history.length, 3); assert.deepEqual(f.history[0].filter, { archivedOnly: true, includeBackground: true });
+  assert.equal(f.calls.length - f.history.length, 1, "fetch_agents never lists archived agents: it would build every one");
+  f.now = RECORDS_FRESH_MS; f.history.length = 0;
+  f.rows = [...f.rows.filter(r => r.id !== "agent-3").map(r => r.id === "agent-2" ? { ...archived(2, 5000), cwd: "/moved" } : r), archived(4, 6000)];
+  const all = await f.records.all();
+  assert.equal(f.history.length, 0, "not again a minute later");
+  assert.equal(all.get("agent-2")?.cwd, "/work/2", "an agent that left the list keeps the record it had");
+  assert.equal((await f.records.known("agent-2"))?.cwd, "/moved", "a reader of that one agent asks Paseo");
+  assert.equal(await f.records.known("agent-3"), null, "gone is gone"); assert.equal((await f.records.known("agent-4"))?.id, "agent-4", "an id nobody knows is asked for by itself");
+  assert.deepEqual(f.single, ["agent-2", "agent-3", "agent-4"]);
+  // The titles a report hides need them all, now.
+  f.rows = f.rows.map(r => r.id === "agent-4" ? { ...r, title: "Synthetic title" } as Row : r);
+  assert.deepEqual(await f.records.titles("w4"), ["Synthetic title"]); assert.equal(f.history.length, 1); assert.equal(f.history[0].page.limit, 20, "a small page: few were archived since");
+  assert.equal((await f.records.all()).has("agent-3"), false);
 });
 test("paseo-s-records-come-from-paseo: couldn't read throws, there is none is null", async () => {
   const f = paseo([row(1), archived(2)]);

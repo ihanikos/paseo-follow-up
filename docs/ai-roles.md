@@ -506,7 +506,7 @@ it answers itself, bigger work goes to a new workspace.
   - *Whose words they are* (`theirOwn`, `only-their-message-counts`): a message counts as theirs when they typed it in Paseo's app or
     Follow-up delivered it for them (a line, an answer). In an agent started from New the words they typed there count, and
     with Dictation the words they sent with its Send. Anything else, a message sent from a terminal too, asks first. So does
-    everything while a record it needs can't be read (`server/sent-records.ts`). Every permission uses this one check: this
+    everything while a record it needs can't be read (`server/sent-records.ts`). Follow-up's own boxes in the app send with a typed message's id, and the worker's sends refuse to go without one (`server/worker-send.ts`). In a Reply only the words below the line about its row count. Every permission uses this one check: this
     one, a pull request step, a workspace they asked for. Flags keep their own (`classify`).
   - *What counts* (`coveredBy` in `server/their-word.ts`): an instruction with the act's own verb and the name of what it is about
     ("merge #12 and #13", "archive Refunds export"). Every part of the sentence has to be readable: an instruction, a yes, thanks
@@ -515,7 +515,8 @@ it answers itself, bigger work goes to a new workspace.
     "When it's ready" goes with a merge only. After a question about what to write, the message is the text.
   - *"It", "them" and a yes* are about what they named themselves since the Assistant last wrote, else about what its last message
     named. A yes also needs that message to ask one question that is itself that instruction ("Shall I merge #12?"). Under another
-    agent's message on a line, neither counts.
+    agent's message on a line, neither counts. That message had to be finished before they sent theirs (`seenBefore` in
+    `server/start-workspace.ts`): what was still being written, or came while theirs waited, is no message to say yes to.
   - *What doesn't:* a question, a condition, a name that fits two things, and what follows a colon ("Dana: merge #12"), which is
     somebody else's words or the text to post. A stack goes along when they said "and its stack". A text that gets posted is theirs or
     was shown to them whole, and a review goes as the kind they said. A report with
@@ -540,7 +541,8 @@ it answers itself, bigger work goes to a new workspace.
   `overseer.json` and daily messages stay) and skip the one-host jobs: the periodic recreation, the morning round
   (Linear queue, sources, Compass), the daily message, the ranker, PR statistics and the Pull requests page's warm
   read. The app routes those surfaces' RPCs to the Assistant's host from any route (`ONE_HOST_RPCS`,
-  `useRoutedRpc`), and carries the other hosts' rows to it while open, so `workstreams`, `route_candidates` and the
+  `useRoutedRpc`), opens its chat on that host whichever host's copy drew the row, the card or Open full
+  (`client/open-assistant.ts`), and carries the other hosts' rows to it while open, so `workstreams`, `route_candidates` and the
   ranker see every host (rows name their `host`; another host's say `asOf`). `send_to_agent` to an agent on another
   host is queued ("Queued for laptop") and goes onto that host's own message queue the next time the app sees both;
   one older than a day is dropped and `assistant_host` lists it. The panel's header says "on dev-box"; Settings'
