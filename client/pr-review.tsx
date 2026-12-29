@@ -11,7 +11,6 @@ import { withAlpha, type Colors } from "./theme";
 import { HEADING_AIR, READING_GAP, RichText } from "./rich-text";
 import { isHeading } from "../shared/markdown";
 import { TextRole } from "./type-scale";
-import { Field } from "./field";
 import { FloatingSurface } from "./floating-surface";
 import { DialogFrame } from "./dialog-frame";
 import { forgetKept, readKept, useKept, writeKept } from "./kept";
@@ -32,6 +31,8 @@ import {
 } from "../shared/pr-review";
 import type { PrSubject } from "../shared/pr-subject";
 import { DictatedField } from "./dictation";
+import { useGrowHeight } from "./grow";
+import { MONO } from "./pr-code";
 import { useText } from "./i18n";
 import { newId, unadded, type ReplyDraft } from "./open-words";
 import { askLine } from "./thread-keys";
@@ -331,7 +332,7 @@ function ImageComposer({ ctx, keep, index, alt, target, docked, comment, act, on
       <Icon name="Image" size={14} color={c.foregroundMuted} />
       <Text numberOfLines={1} style={{ flex: 1, color: c.foregroundMuted, fontSize: docked ? 14 : 13 }}>{`${name} · ${where}`}</Text>
     </View>
-    <Words theme={theme} compact={docked} value={words} onChange={type} ask={comment ? undefined : "Comment on this…"} busy={busy} onEscape={cancel} />
+    <Words theme={theme} compact={docked} value={words} onChange={type} ask={comment ? undefined : "Comment on this…"} label="Your comment" busy={busy} onEscape={cancel} />
     <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
       {comment ? <Button theme={theme} compact={docked} kind="ghost" icon="Trash2" title="Delete" disabled={busy} onPress={() => void run({ op: "remove", id: comment.id }, "Not deleted")} /> : null}
       <View style={{ flex: 1 }} />
@@ -359,11 +360,11 @@ export function QuoteLink({ c, k, id, quote, image, muted }: { c: Colors; k: str
   </Pressable>;
 }
 
-const FIELD = (c: Colors, compact: boolean) => ({ minHeight: compact ? 88 : 72, borderWidth: 1, borderColor: c.border, borderRadius: 6, paddingHorizontal: 10, paddingVertical: 8, color: c.foreground, backgroundColor: c.surface0, fontSize: compact ? 15 : 13, lineHeight: compact ? 20 : 18, textAlignVertical: "top" as const });
-
-/** The field a comment on the description is written in. */
-function Words({ theme, compact, value, onChange, ask = "Your comment", label = "Your comment", busy = false, onEscape }: { theme: Theme; compact: boolean; value: string; onChange: (v: string) => void; ask?: string | undefined; label?: string; /** What is typed now would go away with what is being kept. */ busy?: boolean; onEscape: () => void }) {
-  return <DictatedField theme={theme} compact={compact} multiline autoFocus value={value} onChangeText={onChange} placeholder={[ask]} accessibilityLabel={label} editable={!busy} onKeyPress={e => { if (e.nativeEvent.key === "Escape") onEscape(); }} style={FIELD(theme.colors, compact)} />;
+/** The field a comment, an answer or a review's words are written in: `least` high, and as tall as its words. `bare`: the box around it is its border. */
+export function Words({ theme, compact, value, onChange, ask = "Your comment", label = ask, busy = false, onEscape, onBlur, code, bare, least = 0, autoFocus = true, dictate = true }: { theme: Theme; compact: boolean; value: string; onChange: (v: string) => void; ask?: string | undefined; label?: string; /** What is typed now would go away with what is being kept. */ busy?: boolean; onEscape?: () => void; onBlur?: () => void; code?: boolean; bare?: boolean; least?: number; autoFocus?: boolean; dictate?: boolean }) {
+  const c = theme.colors, pad = compact ? 14 : 10, grow = useGrowHeight(value, { min: Math.max(least, 20 + 2 * pad), max: 340, pad: 2 * pad });
+  return <DictatedField ref={grow.ref as never} onContentSizeChange={grow.onContentSizeChange} theme={theme} compact={compact} dictate={dictate} multiline editable={!busy} autoFocus={autoFocus} nativeID={code ? "follow-up-line-code" : undefined} spellCheck={!code} value={value} onChangeText={onChange} onBlur={onBlur} placeholder={[ask]} accessibilityLabel={label} onKeyPress={e => { if (e.nativeEvent.key === "Escape") onEscape?.(); }}
+    style={{ height: grow.height + 2, borderWidth: bare ? 0 : 1, borderColor: c.border, borderRadius: 6, paddingHorizontal: bare ? 0 : 10, paddingVertical: pad, color: c.foreground, backgroundColor: c.surface0, fontSize: compact ? 16 : code ? 12.5 : 14, lineHeight: 20, textAlignVertical: "top", ...(code ? { fontFamily: MONO } : {}), ...(bare && Platform.OS === "web" ? { outlineStyle: "none" } as object : {}) }} />;
 }
 
 /** The composer: the quote in a ruled block, the words, Add to review (⌘↵) and Cancel (Esc). */
@@ -380,10 +381,10 @@ function Composer({ ctx, keep, quote, files, onAdd, onCancel, trimmable = false 
   </View>;
   const body = <>
     {trimming
-      ? <Field multiline value={exact} onChangeText={setExact} accessibilityLabel="The quoted text" placeholder={["The quoted text"]} style={FIELD(c, compact)} />
+      ? <Words theme={theme} compact={compact} value={exact} onChange={setExact} ask="The quoted text" dictate={false} />
       : trimmable ? <Pressable accessibilityRole="button" accessibilityLabel="Trim the quote" onPress={() => setTrimming(true)}><QuoteBlock c={c}>{exact}</QuoteBlock></Pressable>
       : <QuoteBlock c={c}>{exact}</QuoteBlock>}
-    <Words theme={theme} compact={compact} value={words} onChange={setWords} ask="Comment on this…" busy={busy} onEscape={onCancel} />
+    <Words theme={theme} compact={compact} value={words} onChange={setWords} ask="Comment on this…" label="Your comment" busy={busy} onEscape={onCancel} />
     {files === 0 && <Text style={text(c, compact).meta}>{tr("prs.review.noFiles")}</Text>}
   </>;
   const scope = (inner: ReactNode) => <SubmitScope enabled={!!words.trim() && !busy} onSubmit={() => void go()} compact={compact} style={{ gap: 8 }}>{inner}</SubmitScope>;
@@ -523,7 +524,7 @@ export function ReviewBox({ ctx, pr, review, act, start, onClose }: { ctx: Ctx; 
       </Pressable>)}
     </View>}
     {onGithub > 0 && <Text style={t.meta}>{startedOn(pr.repo, onGithub)}</Text>}
-    <DictatedField theme={theme} compact={compact} multiline value={summary} onChangeText={setSummary} onBlur={saveSummary} placeholder={["Summary (optional)"]} accessibilityLabel="Summary" style={FIELD(c, compact)} />
+    <Words theme={theme} compact={compact} value={summary} onChange={setSummary} onBlur={saveSummary} ask="Summary (optional)" least={72} autoFocus={false} />
     <View accessibilityRole="radiogroup" style={{ gap: 4 }}>
       {REVIEW_EVENTS.map(e => { const no = e === "comment" ? null : why(e); const on = event === e;
         return <Pressable key={e} accessibilityRole="radio" aria-checked={on} disabled={!!no} onPress={() => setEvent(e)}

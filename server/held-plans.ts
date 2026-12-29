@@ -108,12 +108,14 @@ const QUESTION_MAX = 2000, REASON_MIN = 80, REASON_MAX = 300;
 /** What an option's consequence can hold (shared/questions.ts). */
 const CONSEQUENCE_MAX = 600;
 
-const what = (p: Pick<HeldPlan, "view">) => p.view.keys.length ? p.view.keys.join(", ") : `"${clipText(p.view.title, 80)}"`;
+const nameOf = (p: Pick<HeldPlan, "view">, max = 80) => p.view.keys.length ? p.view.keys.join(", ") : `"${clipText(p.view.title, max)}"`;
+const what = (p: Pick<HeldPlan, "view">) => nameOf(p);
 const several = (n: number) => n === 1 ? "1 workspace" : `${n} workspaces`;
 const quote = (text: string) => text.trim().split(/\r\n?|[\n\u2028\u2029]/).map(l => `> ${l}`.trimEnd()).join("\n");
-function startLabel(plans: readonly Pick<HeldPlan, "view">[]): string {
+/** `max`: how much of a name it says; a chat line says each whole. */
+function startLabel(plans: readonly Pick<HeldPlan, "view">[], max?: number): string {
   const projects = new Set(plans.map(p => p.view.project));
-  const list = plans.map(p => `${what(p)}${projects.size > 1 ? ` in ${p.view.project}` : ""}`).join(plans.some(p => p.view.keys.length > 1) ? "; " : ", ");
+  const list = plans.map(p => `${nameOf(p, max)}${projects.size > 1 ? ` in ${p.view.project}` : ""}`).join(plans.some(p => p.view.keys.length > 1) ? "; " : ", ");
   return `Start ${several(plans.length)}${projects.size === 1 && plans[0]!.view.project ? ` in ${plans[0]!.view.project}` : ""}: ${list}`;
 }
 /** The workspaces its issues already have, each said once. `alone`: no other start on the option, so "both" is clear. */
@@ -123,12 +125,12 @@ function takenLines(p: Pick<HeldPlan, "view" | "taken">, alone: boolean): string
     return `${all ? keys.length === 2 ? "Both" : `All ${keys.length}` : andList(keys)} already ${keys.length > 1 ? "have" : "has"} the workspace "${p.taken.find(t => t.workspaceId === id)!.title}".`;
   });
 }
-function startConsequence(plans: readonly Pick<HeldPlan, "view" | "agent" | "taken" | "input">[]): string {
+function startConsequence(plans: readonly Pick<HeldPlan, "view" | "agent" | "taken" | "input">[], max?: number): string {
   return plans.flatMap(p => {
     const own = (k: HeldPlan["view"]["own"][number]) => p.view.own.includes(k);
     // The usual name, a new branch from the usual base and the usual agent go without saying. Anything else is named.
     const how = [own("name") && `named "${p.view.title}"`, !p.view.base ? p.input.workspace === "local" ? "in the project's own folder" : "on the PR's branch" : own("base") && `on a new branch from ${p.view.base}`, own("agent") && `with ${p.agent}`].filter(Boolean).join(", ");
-    return [...(how ? [`${plans.length > 1 ? `${what(p)}: ${how}` : how[0]!.toUpperCase() + how.slice(1)}.`] : []), ...takenLines(p, plans.length === 1)];
+    return [...(how ? [`${plans.length > 1 ? `${nameOf(p, max)}: ${how}` : how[0]!.toUpperCase() + how.slice(1)}.`] : []), ...takenLines(p, plans.length === 1)];
   }).join(" ");
 }
 /** Someone's words after a colon: one line goes on it, more lines are quoted one by one, so none reads as the worker's. */
@@ -138,6 +140,8 @@ export const cardBrief = (o: { keys: readonly string[]; brief: string; task: str
   o.keys.length ? o.brief && `It is also told, in the Assistant's words:${words(o.task)}` : `It is told, in the Assistant's words:${words(o.task)}`, o.note);
 /** The developer's own words under it. */
 const withNote = (brief: string, note?: string | null) => [brief, note && `${brief ? "And" : "It is also told,"} in the developer's words:${words(note)}`].filter(Boolean).join("\n");
+/** A brief as plain text: a chat line shows `quote`'s marks as characters. An empty line ends each quote instead. */
+const unquoted = (brief: string) => brief.split("\n").map((l, i, all) => /^>( |$)/.test(l) ? l.slice(2) : l && i && /^>( |$)/.test(all[i - 1]!) ? `\n${l}` : l).join("\n");
 /** Away from its option, each text says whose it is: the option, and with several starts on it their issues. */
 const startBackground = (plans: readonly Pick<HeldPlan, "view">[], letter: string) => plans.flatMap(p => p.view.brief ? [`With ${[letter, ...(plans.length > 1 ? [what(p)] : [])].join(", ")}: ${p.view.brief}`] : []).join("\n\n");
 /**
@@ -150,22 +154,23 @@ function startOption(plans: readonly Pick<HeldPlan, "view" | "agent" | "taken" |
   return { label: startLabel(plans), ...(consequence ? { consequence } : {}), more: fits ? "" : startBackground(plans, letter) };
 }
 
+/** The most a chat line says of one option's start. Over it, the press there does nothing and says to open the card. */
+const CHAT_START_MAX = 830;
 /**
- * What a press on an option starts beside its label, for a chat line, or null for an option that starts nothing or says
- * it all. A long brief is cut there, and says that the card has the rest.
+ * decisions-a-person-can-read: one option of a card on a chat line. `label` is its line and `under` what a person must
+ * know besides: only what isn't the usual (`startConsequence`), and that the new agent is told more. `brief` is all of
+ * that, for the button that shows it, as plain text. `whole`: every name stands there; else a press there does nothing.
  */
-export function startUnder(q: { plans?: unknown[]; acts?: unknown[] }, letter: string): string | null {
-  const of = plansOf(q).filter(p => p.state === "held" && p.letter === letter);
-  if (!of.length) return actUnder(q, letter);
-  const more = of.length > 1 ? startBackground(of, letter) : of[0]!.view.brief, cut = clipText(more, 700);
-  return [startConsequence(of), cut, cut === more ? "" : "The rest is on its card in Paseo."].filter(Boolean).join("\n") || null;
-}
-/** The whole line of each option that starts work, for a message whose own words can be the Assistant's. */
-export const startLines = (q: { plans?: unknown[]; acts?: unknown[]; options: readonly { letter: string; label?: string }[]; recommend?: string | null }): string[] => q.options.flatMap(o => {
+export function onALine(q: { plans?: unknown[]; acts?: unknown[] }, o: { letter: string; label: string }): { label: string; under: string | null; brief: string | null; whole: boolean } {
   const of = plansOf(q).filter(p => p.state === "held" && p.letter === o.letter);
-  if (actIds(q, o.letter).length) return [[`${o.letter}. ${o.label}${q.recommend === o.letter ? " (Recommended)" : ""}`, actUnder(q, o.letter)].filter(Boolean).join("\n")];
-  return of.length ? [[`${o.letter}. ${startLabel(of)}${q.recommend === o.letter ? " (Recommended)" : ""}`, startUnder(q, o.letter)].filter(Boolean).join("\n")] : [];
-});
+  if (!of.length) return { label: o.label, under: actUnder(q, o.letter), brief: null, whole: true };
+  const told = of.filter(p => p.view.brief), brief = told.length ? unquoted(of.length > 1 ? startBackground(of, o.letter) : of[0]!.view.brief) : null;
+  const by = [told.some(p => p.view.brief.includes("in the Assistant's words")) && "instructions from the Assistant", told.some(p => p.view.brief.includes("in the developer's words")) && "what you wrote"].filter(Boolean).join(" and ");
+  const more = brief ? told.length === 1 && of.length > 1 ? `${nameOf(told[0]!, Infinity)} also gets ${by}.` : `${of.length > 1 ? "They also get" : "It also gets"} ${by}.` : "";
+  const label = startLabel(of, Infinity), under = [startConsequence(of, Infinity), more].filter(Boolean).join(" ");
+  return label.length + under.length <= CHAT_START_MAX ? { label, under: under || null, brief, whole: true }
+    : { label: `Start ${several(of.length)}`, under: "Not all of it fits here, so this button doesn't start it. Open its card in Paseo.", brief, whole: false };
+}
 /** What a chat's button says for an option that starts work: short, because the line with the issues is in the message. */
 export const startButton = (q: { plans?: unknown[] }, letter: string) => { const n = plansOf(q).filter(p => p.state === "held" && p.letter === letter).length; return n ? `Start ${several(n)}` : null; };
 
