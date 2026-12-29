@@ -156,12 +156,12 @@ export const detailsQuery = `query($ids: [ID!]!) {
 export const THREADS_CHUNK = 100; // the most GitHub reads by id in one request
 export const threadsByIdQuery = `query($ids: [ID!]!) {
   rateLimit { cost remaining limit resetAt }
-  nodes(ids: $ids) { ... on PullRequestReviewThread { id first: comments(first: 1) { nodes { author { login } } } comments(last: 1) { nodes { author { login } } } } }
+  nodes(ids: $ids) { ... on PullRequestReviewThread { id first: comments(first: 1) { nodes { author { login } } } comments(last: 1) { nodes { createdAt author { login } } } } }
 }`;
 
 /** The threads past a PR's first page, asked only for a PR that has more; `authors` for a read that asks for them nowhere else. */
 export const restThreadsQuery = (authors: boolean) => `query($id: ID!, $after: String!) { rateLimit { cost } node(id: $id) { ... on PullRequest {
-  reviewThreads(first: ${authors ? THREADS_PAGE : THREADS_CHUNK}, after: $after) { pageInfo { hasNextPage endCursor } nodes { id isResolved${authors ? " first: comments(first: 1) { nodes { author { login } } } comments(last: 1) { nodes { author { login } } }" : ""} } } } } }`;
+  reviewThreads(first: ${authors ? THREADS_PAGE : THREADS_CHUNK}, after: $after) { pageInfo { hasNextPage endCursor } nodes { id isResolved${authors ? " first: comments(first: 1) { nodes { author { login } } } comments(last: 1) { nodes { createdAt author { login } } }" : ""} } } } } }`;
 /** Pages read past the first at most, so a reply that never ends does: 2,000 threads (`authors` reads half a page each). */
 const REST_PAGES = 20;
 /**
@@ -373,7 +373,7 @@ export function parsePrNode(n: Node, logins: readonly string[], requested: Reado
     threads: threads.filter((t: Node) => !t.isResolved).map((t: Node, i: number) => {
       // Unread, it counts as the reviewer's own and unanswered: a change request never reads as answered on a guess.
       const by = threadUnread(t) ? asks[0]?.author?.login : t.first?.nodes?.[0]?.author?.login;
-      return { id: String(i), updatedAt: "", ...(typeof by === "string" ? { by } : {}), ...(me(by) ? { own: true } : {}), ...(me(t.comments?.nodes?.[0]?.author?.login) ? { answered: true } : {}) };
+      return { id: String(i), updatedAt: "", ...(typeof by === "string" ? { by } : {}), ...(me(by) ? { own: true } : {}), ...(me(t.comments?.nodes?.[0]?.author?.login) ? { answered: true, ...(typeof t.comments.nodes[0].createdAt === "string" ? { answeredAt: t.comments.nodes[0].createdAt } : {}) } : {}) };
     }),
   }) : null;
   // A thread nobody read (a page failed, or the PR is past REST_PAGES) may be the one still to answer.
