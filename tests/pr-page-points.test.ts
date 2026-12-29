@@ -198,9 +198,10 @@ test("a-merge-status-says-what-is-known: a read of an action's own PRs, also whi
   await fresh(inbox);
   const key = (n: number) => `${REPO}#${n}`;
   /** The page's read right after an action on 450, with GitHub's answer still out. */
-  const during = async () => { let go!: () => void; f.onPrs = () => { delete f.onPrs; return new Promise<void>(r => { go = r; }); };
+  const during = async () => { let go!: () => void, asked!: () => void; const gate = new Promise<void>(r => { go = r; }), reached = new Promise<void>(r => { asked = r; });
+    f.onPrs = async () => { delete f.onPrs; asked(); await gate; };
     inbox.reviewSent(key(450), "comment"); clock.now += 1_000; const v = await inbox.read();
-    while (!go) await new Promise(r => setTimeout(r, 1)); go(); await inbox.read({ wait: true }); return v; };
+    await reached; go(); await inbox.read({ wait: true }); return v; };
   const checked = (v: PrInboxView) => [450, 451].map(n => !githubHeld(v, key(n), clock.now) && !!v.reading && (!v.readingKeys || v.readingKeys.includes(key(n))));
   const own = await during();
   assert.deepEqual(own.readingKeys, [key(450)]); assert.deepEqual(checked(own), [true, false]);
