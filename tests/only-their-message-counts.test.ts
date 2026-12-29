@@ -157,3 +157,18 @@ test("a record that comes in later is seen at the next look", async t => {
   await f.put(SMART, { version: 1, items: [compaction(), compaction({ id: "c2" })] });
   assert.deepEqual(await f.theirs({ user: NOTE }), []);
 });
+
+test("a yes sent with Dictation is about what stood there before the recording began; without that time it allows nothing", async t => {
+  const file = "dictation/recordings/rec-1/meta.json", ASK = "Shall I merge example/app#1?", id = "8f14e45f-ceea-467f-a0e6-9d2c1f3b7a55";
+  const seen = async (more: object, asked: number) => {
+    const f = await home(t, { [file]: { id: "rec-1", state: "done", text: "yes", intent: "send", target: `agent:srv-1:${ME}`, createdAt: AT - 6_000, insertedAt: AT + 300, ...more } });
+    const read = async () => ({ start: true, entries: [{ item: { type: "assistant_message", text: ASK }, at: asked }, { item: { type: "user_message", text: "yes", messageId: id }, at: AT }].map(({ item, at }, i) => ({ seqStart: i, turnId: "t1", timestamp: iso(at), item })) });
+    const [said] = await theirMessages(read as never, ME, f.sources, { id: "t1", at: null }, AT, () => null, true), [turn] = await developerTurns(read as never, ME, f.sources, AT, 9, () => false);
+    assert.deepEqual([said!.text, turn!.message], ["yes", "yes"], "the words are theirs either way");
+    assert.equal(turn!.proposal.includes(ASK), said!.before === ASK, "every reader agrees");
+    return said!.before === ASK;
+  };
+  assert.equal(await seen({}, AT - 30_000), true, "it stood there when they began to speak");
+  assert.equal(await seen({}, AT - 3_000), false, "it came while they spoke");
+  assert.equal(await seen({ createdAt: undefined }, AT - 30_000), false, "nobody knows when they spoke");
+});

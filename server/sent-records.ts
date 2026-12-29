@@ -103,13 +103,16 @@ const SENT_WITHIN = 60_000;
  * The words the developer sent to this agent with Dictation's Send: its recording says that it was stopped with Send for
  * this very agent. Only the recorded words count, not what stood in the box before them. Dictation keeps it for a day.
  */
-export const dictated = (paseoHome: string) => async (agentId: string, text: string, at: number): Promise<string | null> => {
+export const dictated = (paseoHome: string) => async (agentId: string, text: string, at: number): Promise<string | null> => (await recorded(paseoHome, agentId, text, at))?.words ?? null;
+/** When that recording began, by this host's clock. Its record doesn't hold the press of Send, which came after this. */
+export const dictatedAfter = (paseoHome: string) => async (agentId: string, text: string, at: number): Promise<number | null> => (await recorded(paseoHome, agentId, text, at))?.began ?? null;
+async function recorded(paseoHome: string, agentId: string, text: string, at: number): Promise<{ words: string; began: number | null } | null> {
   const directory = join(paseoHome, "dictation", "recordings"), said = flat(text);
   for (const id of await readdir(directory).catch(() => [])) {
     const r = await readFile(join(directory, id, "meta.json"), "utf8").then(raw => JSON.parse(raw) as Row, () => null);
     if (r?.intent !== "send" || r.state !== "done" || typeof r.target !== "string" || !r.target.startsWith("agent:") || !r.target.endsWith(`:${agentId}`)) continue;
     const words = isText(r.text) ? r.text.trim() : "";
-    if (words && typeof r.insertedAt === "number" && Math.abs(r.insertedAt - at) <= SENT_WITHIN && (said === flat(words) || said.endsWith(` ${flat(words)}`))) return words;
+    if (words && typeof r.insertedAt === "number" && Math.abs(r.insertedAt - at) <= SENT_WITHIN && (said === flat(words) || said.endsWith(` ${flat(words)}`))) return { words, began: typeof r.createdAt === "number" ? r.createdAt : null };
   }
   return null;
-};
+}
