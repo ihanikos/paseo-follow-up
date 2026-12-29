@@ -19,7 +19,7 @@ import { MAX_IMAGES } from "../shared/images";
 import { QUESTION_REF } from "../shared/outside-run";
 import { z } from "zod";
 import { REDACTION_RULES_MAX, redactionRuleSchema } from "../shared/channel";
-import { AGENT_ROLES, agentMessagesPerHourSchema, savedRoleSchema, taskUpdateSettingsSchema, outdatedAskSettingsSchema, turnDispositionSettingsSchema } from "../shared/agent-settings";
+import { AGENT_ROLES, agentMessagesPerHourSchema, savedRoleSchema, taskUpdateSettingsSchema, parkedWakeSettingsSchema, outdatedAskSettingsSchema, turnDispositionSettingsSchema } from "../shared/agent-settings";
 import { landedSettingsSchema } from "../shared/landed-closes";
 import { ONBOARDING_ACTIONS, stepSchema } from "../shared/onboarding";
 import { setPrWorkflowInputSchema } from "../shared/workflows";
@@ -214,7 +214,7 @@ export const RPC_TOOLS: readonly RpcTool[] = [
   { name: "set_agent_setting", rpc: "follow.set-agent-setting", kind: "planned", changes: agentSettingChanges,
     // A role left on its default runs on a provider this computer has, so what a change does to one is said from the catalog.
     before: { rpc: "follow.agent-settings", input: a => a.role ? { catalog: true } : {} },
-    input: z.strictObject({ role: z.enum(AGENT_ROLES).optional(), entry: savedRoleSchema.nullable().optional(), agent_messages_per_hour: agentMessagesPerHourSchema.nullable().optional(), landed_closes: landedSettingsSchema.nullable().optional(), turn_dispositions: turnDispositionSettingsSchema.nullable().optional(), task_updates: taskUpdateSettingsSchema.nullable().optional(), outdated_asks: outdatedAskSettingsSchema.nullable().optional(), ...confirm }) },
+    input: z.strictObject({ role: z.enum(AGENT_ROLES).optional(), entry: savedRoleSchema.nullable().optional(), agent_messages_per_hour: agentMessagesPerHourSchema.nullable().optional(), landed_closes: landedSettingsSchema.nullable().optional(), turn_dispositions: turnDispositionSettingsSchema.nullable().optional(), task_updates: taskUpdateSettingsSchema.nullable().optional(), parked_wakes: parkedWakeSettingsSchema.nullable().optional(), outdated_asks: outdatedAskSettingsSchema.nullable().optional(), ...confirm }) },
   { name: "set_wait_for_jobs", rpc: "follow.set-wait", kind: "planned", before: { rpc: "follow.agent-settings", input: () => ({}) },
     input: z.strictObject({ enable_wait: z.boolean().optional(), ...confirm }) },
   // The big features' switches (shared/features.mjs, invariant 242): the same RPC Settings and the usage page call.

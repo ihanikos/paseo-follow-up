@@ -554,7 +554,7 @@ waiting one, and a waiting one says what moves it ("Check alert emails in stagin
     `linked`; an id that names an open task the caller may not write is refused with the call that works
     (`writerRefusal`: its own task's update_obligation, else a report to the agent that started it). update_obligation then goes through
     `taskCaller` and re-checks inside the write (`taskWorkspace`). Either way the call may set that one task's status,
-    evidence, recheck, afterPrs and waitsFor, never create (no id), reassign (another `workingAgentId`), waive or block (blocked
+    evidence, recheck, afterPrs, dependencyStage, trigger and waitsFor, never create (no id), reassign (another `workingAgentId`), waive or block (blocked
     puts an item in Needs you, the root agent's call; `linkedUpdate` refuses with the call that works: waiting with
     evidence, the decision sent to the agent that started it), and each write is audited on the task (`Obligation.audit`: caller, `via`, the
     status it set, time; at most 20, `auditTask`). A root agent always keeps its usual path. The session gets the
@@ -685,6 +685,30 @@ waiting one, and a waiting one says what moves it ("Check alert emails in stagin
     list until `until` (tomorrow 09:00 in the developer's zone when no time is named), then returns by itself. A
     picked option is always an answer. Agents do the same through `answer_question` (agent parity). Off: everything
     reads and routes as before, and "later" is sent as an answer.
+  - **A waiting task wakes its own agent** (`a-waiting-task-wakes-its-own-agent`; `shared/wait-wakes.ts` the rule,
+    `server/wait-wakes.ts` the queue kind `waited`, gate `parked-wakes:facts` of Parked work names its wake). When what
+    a waiting task's `afterPrs` had to reach is true (`waitFact`), the task's own agent (`workingAgentId`, else the main
+    agent) gets one message, once per task and fact, five minutes later (`WAKE_SETTLE_MS`: PRs land in groups). The
+    facts: all merged, all deployed, all out in a release (`dependencyStage: "released"`), or one closed unmerged.
+    - **Released** is the first published version, pre-releases included, whose tag contains the PR's merge commit.
+      `server/pr-releases.ts` reads it from GitHub only while a waiting task needs it (a repository at most every ten
+      minutes) and keeps it on the PR (`Pr.release`). A hotfix cut from an older version is newer than the merge without
+      having it, so the time alone never decides. A task that waits for a deploy in a repository with no deploy check
+      waits for the release there, and for the merge only when the repository publishes none. `update_obligation` says
+      at once when a task waits for releases of a repository that has none (`noReleasesNote`).
+    - **Not held by a re-check date**: agents set one in case nothing happens. One set after the fact is a new wait.
+    - **Not for old news**: nothing that was true when the task was last written (that turn's end names it,
+      `dueByAgent`), before wakes were switched on, while Auto-send was off, or more than three days ago. A trigger goes
+      either way.
+    - **One channel per agent**: the main agent's own tasks go in its Auto-send message (`mainFact`, `server/tasks.ts`);
+      every other agent's go here, and leave the main agent's message (`goesToOwner`), their `now`, `merge` and `deploy`
+      triggers too. An agent that is archived, gone or out of use hands it to the main agent, with a word about it.
+    - **Never into a running turn**, and everything that came true for one agent is one message. At most two agents start
+      per pass (`WAKES_PER_PASS`), those that waited longest first. The message is checked again when it goes.
+    - **Dry run** (`parked_wakes.dry_run`, `set_agent_setting` `parked_wakes`, on by default): the same path runs and
+      every text goes to `wait-wakes.jsonl` (`how`: `own`, `to-main`, or `auto-send` for what the main agent's own
+      message would gain). Turning it off counts from that moment.
+    A quiet task, an idle agent and a date still start nothing (invariant 1411). Guarded by `tests/wait-wakes.test.ts`.
   - **A repair goes to the PR's own agent** (`a-repair-goes-to-the-prs-agent`; `shared/owner-repairs.ts` the rule,
     `server/owner-repairs.ts` the queue kind `pr-repair`). A PR's own agent (`prAgents`) is the `workingAgentId` of the
     one open handed-off task whose agents, it or one linked to the task, registered the PR, or opened it when
@@ -805,7 +829,7 @@ waiting one, and a waiting one says what moves it ("Check alert emails in stagin
   it gives no reason. Developer lines (row "Sends 12:15", then "Sent 12:15"; the live line and Home's Waiting row "<title> · checks back 12:15")
   use the device's clock; what an agent reads is ISO. Once it went out, due by fact holds the task again.
 - **Due by fact** (`shared/task-due.ts`, invariant `due-by-fact`). Every open task knows what moves it, and none is
-  "Manual". With `afterPrs` it comes due when every PR reaches `dependencyStage` (merged, or deployed; a repository
+  "Manual". With `afterPrs` it comes due when every PR reaches `dependencyStage` (merged, deployed or released; a repository
   with no deploy target counts its merge), or when one closes unmerged. With no PRs it comes due on `recheckAt`: the
   agent's `recheck` ("YYYY-MM-DD"), else 3 days (`RECHECK_DAYS`) after its last `update_obligation`; a later `recheck`
   also holds a PR-made fact. A task blocked on a question the developer already answered or closed (`coveredBy`,

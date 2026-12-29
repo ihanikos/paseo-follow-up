@@ -13,6 +13,7 @@ import { taskSchedule } from "../shared/task-trigger";
 import { reportLine } from "./report-local";
 import { stackRoot } from "../shared/pr-actions";
 import { reachedDependency } from "../shared/task-due";
+import { goesToOwner, waitFact, waitOwner, waitsSince, wakeFact } from "../shared/wait-wakes";
 import { isWorkspaceRoot, type WorkspaceAgent } from "./workspace-agent";
 import { addedChecks, conditionId, inProgressHolds, isCapped, mergedParent, personHeld, personPart, QUEUE_TASK, queueRetrying, queueSameProblem, queueSent, sendDecision, repairable, reviewAsks, taskUpdate, threadsToFix } from "../shared/send-decision";
 import { prQueueState, queueProblem, queueStuck } from "../shared/merge-queue";
@@ -27,7 +28,9 @@ function fingerprint(value: unknown): string { return createHash("sha256").updat
  */
 export type TaskWording = { reviewFix?: (repo: string) => string | null; github?: (repo: string) => boolean;
   /** The repository's Review comments setting (shared/pr-workflow.ts REVIEW_COMMENTS). Undefined: "reply". */
-  reviewComments?: (repo: string) => ReviewComments };
+  reviewComments?: (repo: string) => ReviewComments;
+  /** Since when a waiting task's fact goes to its own agent (shared/wait-wakes.ts). Null or undefined: it doesn't (off, or its dry run). */
+  wakesSince?: () => number | null };
 /** What the main agent's messages may carry: every open task but the repairs a PR's own agent has (shared/owner-repairs.ts). */
 export function tasksFor(w: Workspace, now = Date.now(), wording: TaskWording = {}): Task[] {
   const tasks = openTasks(w, now, wording);
@@ -107,7 +110,9 @@ export function openTasks(w: Workspace, now = Date.now(), wording: TaskWording =
     const onto = (parent && stackRoot(w.prs, pr.key)?.snapshot?.base) || s.trunk;
     if (parent?.snapshot) add("restack", pr.key, s.prWorkflow === "gitlab" ? `Restack ${fullRefOf(pr.repo, pr.number)} onto ${onto} after ${fullRefOf(parent.repo, parent.number)} merged: rebase, push with --force-with-lease, and retarget with glab mr update --target-branch ${onto} if GitLab didn't` : wording.github?.(pr.repo) || s.prWorkflow === "github" ? `Restack ${fullRefOf(pr.repo, pr.number)} onto ${onto} after ${fullRefOf(parent.repo, parent.number)} merged: rebase, push with --force-with-lease, and retarget with gh pr edit --base ${onto} if GitHub didn't` : `Reconcile stack parent after ${fullRefOf(parent.repo, parent.number)} merged`, [parent.key, parent.snapshot.head]);
   }
+  const since = wording.wakesSince?.() ?? null;
   for (const o of followUpObligations(w)) {
+    if (goesToOwner(o, w, now, since)) continue;
     if (!o.enable_follow_up || !["pending", "waiting"].includes(o.status) || !communicationReady(o.communication)) continue;
     const due = taskSchedule(o, w, now);
     // closed-prs-are-settled: the message says the PR closed, so the agent never reads it as a merge or a deploy.
@@ -117,8 +122,8 @@ export function openTasks(w: Workspace, now = Date.now(), wording: TaskWording =
   // their stage joins the next message like a merge or deploy trigger's, with Auto-send, the hold, the active window and
   // the archive checks of every repair. Its fingerprint is the fact, so it goes once; a new fact (a re-check) is new.
   for (const o of followUpObligations(w)) {
-    if (tasks.some(t => t.key === `obligation:${o.id}`) || !communicationReady(o.communication)) continue;
-    const d = reachedDependency(o, w, now);
+    if (tasks.some(t => t.key === `obligation:${o.id}`) || !communicationReady(o.communication) || goesToOwner(o, w, now, since)) continue;
+    const d = mainFact(o, w, now, since);
     if (d) add("obligation", o.id, `${o.title} (${d.fact}: do it and close the task with evidence)`, [o.id, d.key]);
   }
   if ((w.prs.length || followUpObligations(w).length || w.inventory && w.inventory.syncedRevision >= w.inventory.revision) && !w.completion && !w.declaration && !w.runtimeBusy &&
@@ -127,6 +132,16 @@ export function openTasks(w: Workspace, now = Date.now(), wording: TaskWording =
       followUpObligations(w).every(o => finishedTask(o)))
     add("completion", w.id, "Verify the workspace is finished and declare Done", [w.prs.map(pr => [pr.key, pr.snapshot?.head, pr.disposition]), w.obligations.map(o => [o.id, o.revision, o.status])]);
   return tasks;
+}
+
+/**
+ * What the main agent's own waiting task waited for. Once waiting tasks wake their agent (`since`), that rule decides for
+ * PRs that ended after it: a re-check date set before doesn't hold it, a PR closed unmerged counts, and "deployed" waits
+ * for the release where there is no deploy check. A task written after its fact, and everything before, goes as it did.
+ */
+function mainFact(o: Workspace["obligations"][number], w: Workspace, now: number, since: number | null): { key: string; fact: string } | null {
+  if (since === null || o.status !== "waiting" || o.trigger && o.trigger.event !== "at" || o.workingAgentId !== w.mainAgentId && o.createdBy !== w.mainAgentId || waitOwner(o, w) !== w.mainAgentId || !waitsSince(o, w, now, since)) return reachedDependency(o, w, now);
+  return wakeFact(o, w, now, since) ?? (waitFact(o, w, now) ? reachedDependency(o, w, now) : null);
 }
 
 export function orderTasks(w: Workspace, tasks: Task[]): Task[] {

@@ -274,6 +274,7 @@ export const dispositionLine = (time, turn) => `Follow-up: the developer asked f
 export const NOTHING_NAMED_NOTE = "Saved as waiting, but nothing named wakes it: no open PR, question, trigger or waitsFor. Add waitsFor (the issue or PR link) or a trigger (a time, or merge/deploy of its PRs); otherwise Follow-up counts it as idle.";
 /** a-deploy-check-that-cant-work-says-so: said in the reply of the call that makes a task wait for a deploy. */
 export const deployNotWorkingNote = faults => `The deploy check isn't working for ${faults.map(f => `${f.repo} (${f.reason})`).join(", ")}, so this task won't come due on its deploy. Fix the check with set_pr_workflow, or wait for the merge (dependencyStage "merged") or a recheck date instead.`;
+export const noReleasesNote = repos => `${repos.join(", ")} publishes no releases on GitHub, so Follow-up can't see one there. Wait for the merge (dependencyStage "merged") or a time instead.`;
 export const deployNoCheckNote = repos => `No deploy check is set up for ${repos.join(", ")}, so a deploy trigger never fires there. Use a merge trigger or a time instead, or set one up with set_pr_workflow.`;
 export const secondAskLine = title => `This adds a second ask to "${title}": give it its own task unless it is the same work.`;
 export const nothingMovingAsk = "For each: pick it up yourself or with the agent that had it, hand it on, record what it waits for (update_obligation with waitsFor, a trigger or a recheck date), or mark it done with evidence if it is finished.";
@@ -305,6 +306,10 @@ export const taskUpdatesText = lines => [`Follow-up: ${lines.length === 1 ? "1 t
  * and a try that leaves it open passes to the main agent, so it only says why on its task.
  */
 export const ownerRepairText = ({ lines, task }) => `Follow-up: your PR needs work.\n\n${lines}\n\nFix it, push, and end your turn; there is nothing to acknowledge. What is still open then, or fails again on a rerun, goes to the main agent.${task ? ` If you can't fix it, say why on task ${task} with update_obligation.` : ""}`;
+/** What a waiting task waited for, in one line of its own agent's message (a-waiting-task-wakes-its-own-agent). */
+export const waitWakeLine = ({ id, title, fact }) => `Task ${id} "${oneLine(title, 90)}": ${fact}.`;
+/** `forMain`: the agent that had these tasks is gone. */
+export const waitWakeText = ({ lines, more = 0, forMain = false }) => `Follow-up: what ${lines.length + more > 1 ? "these tasks" : "this task"} waited for happened${forMain ? `, and the agent that had ${lines.length + more > 1 ? "them" : "it"} is gone, so it comes to you` : ""}.\n\n${lines.map(l => `- ${l}`).join("\n")}${more ? `\n- and ${more} more, which you'll hear next.` : ""}\n\nDo what was waiting for it. Then close the task with evidence, or say what it waits for next (update_obligation).`;
 /** A routed PR's watch message to the agent that asked (pr-events-go-to-the-pr-owner): who has it, so it doesn't fix it too. */
 export const routedVerdictLine = (who, failing) => `With ${who}${failing ? ", who gets the repair" : ""}; merges are yours.`;
 /** wait_for_checks' reply line for routed PRs: the coordinator hears too; the caller ends its turn as usual. */

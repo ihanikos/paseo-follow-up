@@ -24,6 +24,7 @@ import type { CheckWatches } from "./check-watches";
 import type { ScheduledTasks } from "./scheduled-tasks";
 import type { StopClock } from "./stop-clock";
 import type { TaskUpdates } from "./task-updates";
+import type { WaitWakes } from "./wait-wakes";
 import type { LandedCloses } from "./landed-closes";
 import type { OutdatedAsks } from "./outdated-asks";
 import type { MessageQueue, Resolution, Target } from "./message-queue";
@@ -517,6 +518,8 @@ export class Engine {
   stopClock: Pick<StopClock, "evaluate"> | null = null;
   /** The task is the report (server/task-updates.ts): looked at after every pass, at most once a minute. */
   taskUpdates: Pick<TaskUpdates, "evaluate"> | null = null;
+  /** A waiting task wakes its own agent (server/wait-wakes.ts): looked at after every pass, at most once a minute. */
+  waitWakes: Pick<WaitWakes, "evaluate"> | null = null;
   /** Landed work closes itself (server/landed-closes.ts): planned after every pass, at most every 5 min. */
   landedCloses: Pick<LandedCloses, "evaluate"> | null = null;
   /** Asks a fact settled (server/outdated-asks.ts): planned after every pass, at most every 5 min. */
@@ -560,6 +563,7 @@ export class Engine {
     if (this.scheduledTasks && !this.stopped) await this.scheduledTasks.evaluate(affected).catch(error => console.warn(`[follow-up] couldn't send the scheduled tasks: ${error instanceof Error ? error.message : String(error)}`));
     if (this.stopClock && !this.stopped) await this.stopClock.evaluate();
     if (this.taskUpdates && !this.stopped) await this.taskUpdates.evaluate();
+    if (this.waitWakes && !this.stopped) await this.waitWakes.evaluate();
     if (this.landedCloses && !this.stopped) await this.landedCloses.evaluate();
     if (this.outdatedAsks && !this.stopped) await this.outdatedAsks.evaluate();
     if (this.finishGit && !this.stopped) await this.finishGit.evaluate().catch(error => console.warn(`[follow-up] couldn't read git for finished workspaces: ${error instanceof Error ? error.message : String(error)}`));

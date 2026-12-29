@@ -196,6 +196,8 @@ export function planCloses(workspaces: readonly Workspace[], prior: LandedBook, 
         after(w, o, rec, agents, now, lines);
       }
       if (!closable(o)) continue;
+      // A task that waits for the release (`dependencyStage`) isn't over at the merge, with or without a source named here.
+      if (o.dependencyStage === "released" && o.afterPrs.some(k => w.prs.find(p => p.key === k)?.release?.state !== "out")) continue;
       const landings = o.afterPrs.map(k => ({ key: k, pr: w.prs.find(p => p.key === k) })).map(x => ({ ...x, l: prLanding(x.pr, settings.releaseSources, releases, now) }));
       for (const x of landings) if (x.l.state === "release") for (const s of x.l.needs) if (s.kind !== "cloud-run") needs.set(sourceKey(s), s);
       if (landings.some(x => x.l.state !== "landed")) continue;

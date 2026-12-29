@@ -327,6 +327,10 @@ next, twice. It is gone, never having sent one.
 - **What stays costs no turn.** A task's row says since when nothing moves it, and the main agent gets the list of such
   tasks at the end of a turn it was in anyway.
 
+- **A fact is something else.** A task that names the PRs it waits for says what should wake its agent. When they are
+  merged, deployed or released, that agent hears it by itself, so no lead has to remember to pass it on
+  ([workspaces.md](workspaces.md#tasks-obligations), A waiting task wakes its own agent).
+
 How the list works: [workspaces.md](workspaces.md#tasks-obligations), One list of tasks nothing moves.
 
 ## How to run agents

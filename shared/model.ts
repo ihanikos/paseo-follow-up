@@ -173,6 +173,8 @@ export const prObjectSchema = lazySchema(() => z.object({
   /** Optional checks the developer added to repairs (Add to repairs, `add_repair`; invariant 222): while one fails, the PR's checks repair names it. */
   repairChecks: z.array(z.string().min(1).max(200)).max(50).optional(),
   deploymentAnchor: z.object({ mergeCommit: z.string(), at: z.string() }).optional(),
+  /** The first published version that contains it (server/pr-releases.ts), read only while a task waits for it; `none`: the repository publishes no releases. */
+  release: z.object({ state: z.enum(["out", "waiting", "none"]), version: z.string().max(200).optional(), at: z.string().optional() }).optional(),
 }));
 /**
  * A merged PR with a complete snapshot is final: an error from a later failed read means nothing about it. 2.0.1-beta.0's
@@ -231,7 +233,7 @@ export const obligationSchema = lazySchema(() => z.object({
    */
   report: z.object({ fingerprint: z.string().max(64), file: z.string().max(4096), occurrences: z.number().int().positive(), lastAt: z.string() }).optional(),
   enable_follow_up: z.boolean().default(false), revision: z.number().int().nonnegative(),
-  dependencyStage: z.enum(["merged", "deployed"]).optional(), category: z.enum(["follow_up", "pr_lifecycle"]).optional(),
+  dependencyStage: z.enum(["merged", "deployed", "released"]).optional(), category: z.enum(["follow_up", "pr_lifecycle"]).optional(),
   previousTitles: z.array(z.string()).optional(),
   communication: communicationSchema.optional(),
   trigger: taskTriggerSchema.nullable().optional(),
