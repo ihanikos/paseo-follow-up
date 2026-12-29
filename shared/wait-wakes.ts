@@ -1,7 +1,7 @@
 import type { Obligation, Pr, Workspace } from "./model";
 import { communicationReady } from "./communication";
 import { deployState } from "./follow-up";
-import { finishedTask } from "./finished";
+import { finishedTask, taskStage } from "./finished";
 import { fullRefOf, refOf } from "./forge";
 import { reachedDependency } from "./task-due";
 import { waitWakeLine } from "./agent-text.mjs";
@@ -41,7 +41,7 @@ const refsIn = (w: Pick<Workspace, "prs">) => {
   return (prs: readonly Pr[]) => prs.map(p => ref(p.repo, p.number)).join(", ");
 };
 /** The stage a task's PRs have to reach: its trigger's, else the one it names. */
-const stageOf = (o: Pick<Obligation, "trigger" | "dependencyStage">) => o.trigger?.event === "merge" ? "merged" : o.trigger?.event === "deploy" ? "deployed" : o.dependencyStage ?? "deployed";
+const stageOf = (o: Pick<Obligation, "trigger" | "dependencyStage" | "untilReleased">) => o.trigger?.event === "merge" ? "merged" : o.trigger?.event === "deploy" ? "deployed" : taskStage(o);
 /** A trigger that isn't a time and that Follow-up follows: the task was told to go then, whatever its agent knows. */
 const ordered = (o: Obligation) => !!o.trigger && o.trigger.event !== "at" && o.enable_follow_up;
 /** The agent a task belongs to. */

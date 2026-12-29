@@ -1,5 +1,5 @@
 import type { Obligation, Workspace } from "./model";
-import { finishedTask } from "./finished";
+import { finishedTask, taskStage } from "./finished";
 
 /**
  * A deploy check that can't work says so (a-deploy-check-that-cant-work-says-so): the words every surface shares.
@@ -13,8 +13,8 @@ export const deployFailingLabel = (reason: string) => `Deploy check isn't workin
 export const missingServices = (roles: readonly string[]) => `no Cloud Run service for ${roles.slice(0, 5).join(", ")}${roles.length > 5 ? ` and ${roles.length - 5} more` : ""}`;
 
 /** The repositories an open task waits on for a deploy; a PR closed unmerged never deploys, so it isn't one. */
-export function deployWaits(o: Pick<Obligation, "status" | "afterPrs" | "dependencyStage" | "trigger">, w: Pick<Workspace, "prs">): string[] {
+export function deployWaits(o: Pick<Obligation, "status" | "afterPrs" | "dependencyStage" | "untilReleased" | "trigger">, w: Pick<Workspace, "prs">): string[] {
   const event = o.trigger?.event;
-  if (finishedTask(o) || event === "merge" || event !== "deploy" && !["deployed", undefined].includes(o.dependencyStage)) return [];
+  if (finishedTask(o) || event === "merge" || event !== "deploy" && taskStage(o) !== "deployed") return [];
   return [...new Set(o.afterPrs.flatMap(key => { const p = w.prs.find(p => p.key === key); return p && p.snapshot?.state !== "CLOSED" ? [p.repo] : []; }))];
 }

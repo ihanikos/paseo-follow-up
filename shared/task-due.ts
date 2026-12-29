@@ -1,5 +1,5 @@
 import { clipText } from "./clip-text";
-import { finishedTask } from "./finished";
+import { finishedTask, taskStage } from "./finished";
 import type { Obligation, Workspace } from "./model";
 import type { ListObligation, ListWorkspace } from "./list";
 import { deployState } from "./follow-up";
@@ -92,7 +92,7 @@ export function taskDue(o: ListObligation, w: Pick<ListWorkspace, "prs" | "quest
     return { key: `recheck:${o.recheckAt}`, fact: `re-check ${isoDay(recheck)}`, dueAt: new Date(recheck).toISOString(), due, label: due ? `Due since ${shortDay(recheck, now)}` : `Re-check ${shortDay(recheck, now)}` };
   }
   const prs = o.afterPrs.map(key => w.prs.find(p => p.key === key));
-  const stage = o.dependencyStage ?? "deployed";
+  const stage = taskStage(o);
   const waiting = { key: "", fact: "", dueAt: null, due: false, label: `After ${refs(w, o.afterPrs)} ${stage === "released" ? o.afterPrs.length === 1 ? "is released" : "are released" : `${stage === "merged" ? "merge" : "deploy"}${o.afterPrs.length === 1 ? "s" : ""}`}` };
   if (prs.some(p => !p?.snapshot?.complete)) return waiting;
   const closed = prs.find(p => p!.snapshot!.state === "CLOSED");

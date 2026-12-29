@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { tempDir, trackPersistence } from "./support/store-temp-dir";
 import { testQueue } from "./support/queue";
 import { CheckWatches, WATCH_FILE, type WatchAgent } from "../server/check-watches";
+import { ConversationGone } from "../server/delivery";
 import { tellMeWhenAnswer } from "../server/tell-me-when";
 import { approvalOf, tellLimitMs, type TellablePr } from "../shared/tell-me";
 import { dueForRead } from "../shared/poll";
@@ -106,7 +107,7 @@ test("another workspace's PR: the agent that asked is told, and that its fix is 
   const r = await rig(t, [space("own", "docs", []), space("theirs", "builder", [a])]);
   for (const who of ["docs", "assistant"]) assert.deepEqual((await r.ask(who, { about: ["https://github.com/example/app/pull/41"], events: ["merged"] })).waiting, ["example/app#41"]);
   assert.deepEqual([...new Set(r.nudged)], ["theirs"]);
-  assert.deepEqual([...r.store.awaited()], ["theirs"], "read even while nothing runs there");
+  assert.deepEqual([...r.store.awaited()], ["example/app#41"], "read even while nothing runs there");
   Object.assign(snap(a), { failedChecks: ["build"] });
   const sent = await r.pass(T0 + 2 * MIN, ["theirs"]);
   assert.deepEqual(sent.map(s => s.to).sort(), ["assistant", "docs"], "each agent that asked");
@@ -143,6 +144,39 @@ test("a message held for a busy turn is judged again right before it goes", asyn
   assert.equal((await r.store.listTells())[0]!.sending, false, "and the wait goes on");
   Object.assign(snap(a), { reviewDecision: "APPROVED", approvedBy: [{ by: "dana", commit: "b2b2b2b2" }] });
   assert.match((await r.pass(T0 + 3 * MIN))[0]!.text, /approved by dana on b2b2b2b, its current commit/);
+});
+
+test("a wait whose message was lost waits again and says it, also after a restart; at the limit too", async t => {
+  const a = pr(41), r = await rig(t, [space("own", "docs", [a])]);
+  await r.ask("docs", { about: ["41"], events: ["approved"], minutes: 60 });
+  r.agents.docs = { status: "running", archived: false, workspaceId: "own" };
+  Object.assign(snap(a), { reviewDecision: "APPROVED", approvedBy: [{ by: "dana", commit: HEAD }] });
+  assert.deepEqual(await r.pass(T0 + 2 * MIN), []);
+  assert.equal((await r.store.listTells())[0]!.sending, true); await r.store.flush();
+  // The queue starts empty: its file couldn't be read.
+  r.agents.docs = { status: "idle", archived: false, workspaceId: "own" };
+  const empty = await testQueue(await tempDir(t, "tell-lost-")), again = r.make(); again.attachQueue(empty.queue); empty.queue.start(); t.after(() => empty.queue.stop());
+  r.clock.now = T0 + 3 * MIN; await again.evaluate(); await empty.queue.idle();
+  assert.deepEqual(empty.delivered.map(d => d.text.includes("approved by dana")), [true]); assert.deepEqual(await again.listTells(), []);
+  // Taken back meanwhile: it goes on, and its limit is said.
+  await again.tell({ agentId: "docs", events: ["merged"], note: null, ms: HOUR, prs: [{ prKey: "example/app#41", workspaceId: "own", url: "" }] });
+  await again.answerTell((await again.listTells())[0]!.id);
+  Object.assign((await again.listTells())[0]!, { sending: true, tries: 1 });
+  r.clock.now += 2 * HOUR; await again.evaluate(); await empty.queue.idle();
+  assert.match(empty.delivered.at(-1)!.text, /1 hour passed, so the wait is over/); assert.deepEqual(await again.listTells(), []);
+});
+
+test("a wait whose message failed isn't tried every pass: the developer's Resend has it, its limit tries once more, then it is over", async t => {
+  const a = pr(41), r = await rig(t, [space("own", "docs", [a])]);
+  let tries = 0; const gone = await testQueue(await tempDir(t, "tell-failed-"), { deliver: async () => { tries++; throw new ConversationGone("docs", "gone"); } });
+  r.store.attachQueue(gone.queue); gone.queue.start(); t.after(() => gone.queue.stop());
+  await r.ask("docs", { about: ["41"], events: ["approved"], minutes: 60 });
+  Object.assign(snap(a), { reviewDecision: "APPROVED", approvedBy: [{ by: "dana", commit: HEAD }] });
+  const pass = async (at: number) => { r.clock.now = at; gone.timers.now = at - Date.parse("2026-11-16T09:00:00.000Z"); await r.store.evaluate(); await gone.queue.idle(); };
+  for (let i = 2; i < 6; i++) await pass(T0 + i * MIN);
+  assert.deepEqual([tries, gone.queue.list().items.map(i => i.state)], [1, ["failed"]]);
+  await pass(T0 + HOUR); await pass(T0 + HOUR + MIN); await pass(T0 + HOUR + 2 * MIN);
+  assert.equal(tries, 2); assert.deepEqual(await r.store.listTells(), []); assert.equal(r.store.awaited().size, 0);
 });
 
 test("asked again it replaces; cancel stops it, a message on its way too; an archived agent is never written to", async t => {
