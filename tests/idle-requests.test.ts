@@ -265,7 +265,8 @@ const OWNERS: Record<string, string[]> = {
   // The worker reads it in one place; OutsideRuns, SendToPaseoSetup and WorksWell call the seam index.server.ts points at it.
   listPlugins: ["index.server.ts:new PluginList", "server/outside-runs/index.ts:this.listPlugins()", "server/send-to-paseo.ts:this.deps.listPlugins(", "server/works-well.ts:this.deps.listPlugins("],
   // agent-records: archived and background agents too, shared for a minute; what an idle worker asks of it is counted above (invariant 1540)
-  fetchAgents: ["server/directory.ts", "server/agent-records.ts"],
+  // started-undo: who is in one workspace at the moment of an Undo, never idle; the shared list can miss an agent opened just before (invariant 1612).
+  fetchAgents: ["server/directory.ts", "server/agent-records.ts", "server/started-undo.ts"],
   fetchWorkspaces: ["server/directory.ts", "server/rename.ts"], // rename: the developer's Rename, an id lookup (invariant 12), never idle
   listProjects: ["server/directory.ts"],
 };
