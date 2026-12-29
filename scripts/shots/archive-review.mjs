@@ -103,11 +103,15 @@ async function shots({ shoot, call, seeded, home }) {
     await openHome(page); await page.setViewportSize(size);
     const root = panel ? page.getByTestId("plugin-sidebar-view") : page;
     if (there) await see(root.getByTestId("archive-review")).waitFor({ timeout: 60_000 });
+    // The rows above draw their buttons after their words, and push what is under them down: a press before that lands a row off.
+    await see(root.getByText("Send 2 repairs", { exact: true })).waitFor({ timeout: 60_000 });
+    let was = "";
+    if (there) await until("the review's row to stay in place", async () => { const now = JSON.stringify(await see(root.getByTestId("archive-review")).boundingBox()), same = now === was; was = now; return same; }, { tries: 40, every: 500 });
     await page.mouse.move(Math.round(size.width / 2), 6);
     return root;
   };
   /** The row, pressed: its list is under it. */
-  const open = async (page, view, size) => { const root = await look(page, view, size); await see(root.getByTestId("archive-review")).click(); await page.mouse.move(Math.round(size.width / 2), 6); return root; };
+  const open = async (page, view, size) => { const root = await look(page, view, size); const one = see(root.getByTestId("archive-review")); await one.click(); await until("the review to open", async () => await one.getAttribute("aria-expanded") === "true", { tries: 20, every: 250 }); await page.mouse.move(Math.round(size.width / 2), 6); return root; };
   const WIDE = { width: 2560 };
   const tall = s => ({ width: s.width, height: 1100 });
   const VIEWS = [["1440", tall(DESKTOP)], ["panel", tall(SIDEBAR)], ["panel-2560", tall(WIDE)], ["phone", tall(PHONE)]];
@@ -133,7 +137,7 @@ async function shots({ shoot, call, seeded, home }) {
     await each("running", () => put(waiting), async (root, page) => { await page.waitForTimeout(1500); if (await root.getByTestId("archive-review").filter({ visible: true }).count()) failures.push(`archive-review: a run at work is in Needs you (${view})`); return []; }, { how: (page, v, b) => look(page, v, b, false) });
     if (view === "panel-2560") continue;
     await each("loose", () => put(), async root => {
-      await see(root.getByText("Loose ends")).waitFor();
+      await see(root.getByText("Loose ends", { exact: true })).waitFor();
       // The loose ends' Archive buttons come after the Proven rows on screen.
       await root.getByRole("button", { name: "Archive", exact: true }).filter({ visible: true }).nth(3).click();
       await see(root.getByTestId("archive-review-loose-confirm")).waitFor(); return [see(root.getByTestId("archive-review-loose-confirm"))];
