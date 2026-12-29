@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useRoutedRpc as useRpc } from "./fleet";
+import { useJoinedRpc } from "./joined-reads";
 import { getRpc } from "../shared/contracts";
 import type { LiveStore } from "./live";
 import { useToast } from "@getpaseo/plugin/client/ui";
@@ -63,7 +64,7 @@ export function useAnswerRead(): (workspaceId: string) => Promise<Workspace | nu
 
 export function useWorkspace(live: LiveStore | undefined, workspaceId: string, options: { enabled?: boolean } = {}) {
   const enabled = (options.enabled ?? true) && !!workspaceId;
-  const read = useRpc(getRpc);
+  const read = useJoinedRpc(getRpc);
   // The list copy only says when to read again: a change listed after this read re-reads once. By list revision
   // (a-delta-feed-heals-itself, invariant 290): another plugin's row or a dismissal moves no updatedAt, and the view
   // kept drawing a row the worker had dropped. An older worker sends no revision, and updatedAt decides.
