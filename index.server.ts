@@ -3302,7 +3302,7 @@ export default function contribute(host: PluginServerContext) {
   handle(rpc.overseerAskRpc, async ({ text, images }, { paseo }) => { await requireReady(); seen(); await overseer!.ask(paseo, text, images?.map(i => ({ data: i.data, mimeType: i.mimeType }))); return overseerStatus(); });
   // An attached image's thumbnail in agent text: a Paseo attachment path only, read-only (readAttachmentImage).
   handle(rpc.answerImageRpc, async ({ id, mimeType }) => imageStore.answerImage({ id, mimeType }));
-  handle(rpc.attachmentImageRpc, async ({ src }) => readAttachmentImage(src));
+  handle(rpc.attachmentImageRpc, async ({ src }) => readAttachmentImage(src, paseoHome));
   handle(rpc.imageSupportRpc, async ({ target }) => {
     await requireReady();
     const agentOf = (id: string | null | undefined) => id ? gateway.directory.cached(id) ?? null : null;

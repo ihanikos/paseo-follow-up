@@ -5,13 +5,15 @@
 import test from "node:test";
 import { BUILT_FILES } from "../scripts/generated-files.mjs";
 import assert from "node:assert/strict";
-import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import ts from "typescript-5";
 // @ts-expect-error: a plain .mjs build script, no types
 import { buildClientEntry, CLIENT_EXTERNALS, SHIPPED_ENTRY } from "../scripts/build-client.mjs";
+// @ts-expect-error: a plain .mjs script, no types
+import { installedPaseoServer } from "../scripts/paseo-picture.mjs";
 
 const built: string = await buildClientEntry();
 const source = ts.createSourceFile(SHIPPED_ENTRY, built, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
@@ -68,14 +70,8 @@ test("the package builds the entry at pack time, ships it, and never keeps it in
 
 /** The installed Paseo's plugin compiler (the `paseo` CLI on PATH, as CI installs it before verify), or null. */
 function paseoPlugins(): string | null {
-  try {
-    // Up from the CLI's real path to the first node_modules/@getpaseo/server (nested in the CLI, or hoisted beside it).
-    for (let dir = dirname(realpathSync(execFileSync("sh", ["-c", "command -v paseo"], { encoding: "utf8" }).trim())); dir !== dirname(dir); dir = dirname(dir)) {
-      const plugins = join(dir, "node_modules/@getpaseo/server/dist/server/server/plugins");
-      if (existsSync(join(plugins, "compiler-build.js"))) return plugins;
-    }
-  } catch { /* no paseo on PATH */ }
-  return null;
+  const plugins = join(installedPaseoServer() ?? "", "plugins");
+  return existsSync(join(plugins, "compiler-build.js")) ? plugins : null;
 }
 
 test("the client externals are exactly the installed Paseo's: nothing bundled twice, nothing the host lacks", async t => {
