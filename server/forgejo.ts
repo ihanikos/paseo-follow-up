@@ -87,7 +87,8 @@ export function forgejoSnapshot(pull: ForgejoPull, askedAt: string): { snapshot:
   const failedChecks = [...new Set(checks.filter(c => FAILED.has(c.state)).map(c => c.name))];
   const cancelledChecks = [...new Set(checks.filter(c => CANCELLED.has(c.state)).map(c => c.name))];
   const overall = lower(pull.checkState);
-  const running = checks.some(c => PENDING.has(c.state)) || (!checks.length && PENDING.has(overall));
+  const runningChecks = [...new Set(checks.filter(c => PENDING.has(c.state)).map(c => c.name))];
+  const running = !!runningChecks.length || (!checks.length && PENDING.has(overall));
   if (!checks.length && FAILED.has(overall)) failedChecks.push("Forgejo Actions");
   const checksError = pull.checksError || null;
   return {
@@ -99,7 +100,7 @@ export function forgejoSnapshot(pull: ForgejoPull, askedAt: string): { snapshot:
       changesRequested: changesRequestedOf(pull.reviews ?? []), ...approvedByOf(pull.reviews ?? []),
       mergeWhenReady: "unknown",
       threads: [],
-      failedChecks, checksPending: running, checksRunning: running,
+      failedChecks, checksPending: running, checksRunning: running, ...(runningChecks.length ? { runningChecks } : {}),
       ...(cancelledChecks.length ? { cancelledChecks } : {}),
       checksHead: head || null, checksSeen: checks.length,
       // Checks Forgejo couldn't say: the status isn't complete, so no surface reads "passed" off an empty list.

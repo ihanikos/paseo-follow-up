@@ -4,7 +4,7 @@ import { fullRefOf, numberOfKey, repoOfKey } from "./forge";
 import { landing } from "./merge-queue";
 import type { Snapshot } from "./model";
 import { realPrError } from "./pr-error";
-import { WATCH_HEADER, checkWatchSchema, verdictText, watchVerdict, type CheckWatch, type VerdictKind, type WatchedPr } from "./check-watch";
+import { WATCH_HEADER, repairTellsMore, checkWatchSchema, failedOf, verdictText, watchVerdict, type CheckWatch, type VerdictKind, type WatchedPr } from "./check-watch";
 
 /**
  * tell_me_when (docs/wait-for-checks.md#tell-me-when): an agent names PRs and what should happen to them, ends its turn,
@@ -24,7 +24,7 @@ export const TELL_NOTE_MAX = 500;
 export const TELLS_PER_AGENT = 50;
 
 /** One PR of a wait: what `watchVerdict` keeps between reads, and the problems that don't end it. */
-export const tellPrSchema = lazySchema(() => checkWatchSchema.pick({ prKey: true, workspaceId: true, url: true, runningHead: true, queued: true, outAt: true }).extend({
+export const tellPrSchema = lazySchema(() => checkWatchSchema.pick({ prKey: true, workspaceId: true, url: true, runningHead: true, queued: true, outAt: true, told: true }).extend({
   /** Problems the agent already has: there when it asked (the reply said so), or carried by its repair. Dropped once a read shows them gone. */
   known: z.array(z.string().max(4000)).default([]),
 }));
@@ -42,7 +42,8 @@ export type Tell = z.infer<typeof tellSchema>;
 
 export type AnswerKind = VerdictKind | "approved" | "changes" | "waiting";
 /** One PR of a wait, now. `met`: all of its events happened. `wrong`: it ends the wait. */
-export type TellAnswer = { prKey: string; state: "met" | "wrong" | "waiting"; kind: AnswerKind; head: string | null; text: string };
+export type TellAnswer = { prKey: string; state: "met" | "wrong" | "waiting"; kind: AnswerKind; head: string | null; text: string;
+  /** The failed checks the text names. */ failed?: string[] };
 type S = NonNullable<WatchedPr["snapshot"]> & Partial<Pick<Snapshot, "stackReview" | "approvedByAnyone" | "approvedBy" | "changesRequested">>;
 export type TellablePr = Omit<WatchedPr, "snapshot"> & { snapshot: S | null };
 
@@ -70,7 +71,7 @@ const changesOf = (s: S) => s.reviewDecision === "CHANGES_REQUESTED" || !s.revie
 type Problem = { kind: AnswerKind; sig: string; text: string };
 const failedSig = (names: readonly string[]) => `failed:${[...names].sort().join(",")}`;
 /** A failed check as a wait for checks says it: the ones that aren't required too. */
-const anyFailed = (s: S) => failedSig([...s.failedChecks, ...(s.otherFailedChecks ?? [])]);
+const anyFailed = (s: S) => failedSig(failedOf(s));
 /** What stands in the way of an approval or a merge now. A failed check that isn't required doesn't, and checks finishing is `watchVerdict`'s. */
 export function problemsOf(pr: TellablePr, events: readonly TellEvent[]): Problem[] {
   const s = pr.snapshot;
@@ -81,7 +82,7 @@ export function problemsOf(pr: TellablePr, events: readonly TellEvent[]): Proble
   if (changes) add("changes", `changes requested${"by" in changes && changes.by ? ` by ${changes.by}` : ""}${changes.commit ? ` on ${short(changes.commit)}` : ""}`, `changes:${changes.at}`);
   if (events.includes("checks")) return out;
   if (s.conflict) add("conflict", said(verdictText("conflict", pr), pr.key));
-  if (s.failedChecks.length && (!s.checksHead || s.checksHead === s.head)) add("failed", said(verdictText("failed", pr, { failed: s.failedChecks, running: s.checksRunning ?? s.checksPending }), pr.key), failedSig(s.failedChecks));
+  if (s.failedChecks.length && (!s.checksHead || s.checksHead === s.head)) add("failed", said(verdictText("failed", pr, { failed: s.failedChecks, running: s.runningChecks?.length || !s.stackChecks?.length && (s.checksRunning ?? s.checksPending) ? true : undefined }), pr.key), failedSig(s.failedChecks));
   return out;
 }
 
@@ -89,7 +90,8 @@ export type TellReads = { now: number; quietSince?: number | null; unreadSince?:
   /** Who else gets the repair of a PR its queue can't merge (`watchVerdict`). */
   repairer?: () => string | null;
   /** The agent gets this problem as its repair anyway, so the wait doesn't say it too (`a-waited-for-failure-is-sent-once`). */
-  covered?: (kind: AnswerKind) => boolean };
+  covered?: (kind: AnswerKind, tells: (r: Repair) => boolean) => boolean };
+type Repair = Parameters<typeof repairTellsMore>[2];
 const FINAL = new Set<VerdictKind>(["closed", "gone", "unread", "queue-out"]);
 const NOT_YET: Record<TellEvent, string> = { checks: "its checks haven't finished", approved: "not approved yet", merged: "not merged yet" };
 
@@ -100,16 +102,16 @@ const NOT_YET: Record<TellEvent, string> = { checks: "its checks haven't finishe
  */
 export function judgePr(tell: Pick<Tell, "events" | "createdAt">, p: TellPr, pr: TellablePr | undefined, r: TellReads): { answer: TellAnswer; next: TellPr } {
   // The limit is the whole wait's (tellOver), so the PR's own watch never runs out.
-  const watch: CheckWatch = { id: "tell", agentId: "tell", workspaceId: p.workspaceId, prKey: p.prKey, url: p.url, createdAt: tell.createdAt, until: "9999-01-01T00:00:00.000Z", answering: false, runningHead: p.runningHead, ...(p.queued ? { queued: p.queued } : {}), ...(p.outAt ? { outAt: p.outAt } : {}) };
+  const watch: CheckWatch = { id: "tell", agentId: "tell", workspaceId: p.workspaceId, prKey: p.prKey, url: p.url, createdAt: tell.createdAt, until: "9999-01-01T00:00:00.000Z", answering: false, runningHead: p.runningHead, ...(p.queued ? { queued: p.queued } : {}), ...(p.outAt ? { outAt: p.outAt } : {}), ...(p.told ? { told: p.told } : {}) };
   const wants = (e: TellEvent) => tell.events.includes(e);
   // An outage says nothing about an approval or a merge: that wait goes on, and its limit is its end.
   const v = watchVerdict(watch, pr, r.now, r.quietSince ?? null, wants("checks") ? r.unreadSince ?? null : null, r.readAt ?? null, r.repairer);
-  const { runningHead, queued, outAt } = v.next;
-  const moved = runningHead !== p.runningHead || queued !== p.queued || outAt !== p.outAt;
-  let next: TellPr = moved ? { prKey: p.prKey, workspaceId: p.workspaceId, url: p.url, known: p.known, runningHead, ...(queued ? { queued } : {}), ...(outAt ? { outAt } : {}) } : p;
+  const { runningHead, queued, outAt, told } = v.next;
+  const moved = runningHead !== p.runningHead || queued !== p.queued || outAt !== p.outAt || told !== p.told;
+  let next: TellPr = moved ? { prKey: p.prKey, workspaceId: p.workspaceId, url: p.url, known: p.known, runningHead, ...(queued ? { queued } : {}), ...(outAt ? { outAt } : {}), ...(told ? { told } : {}) } : p;
   const s = pr?.snapshot ?? null;
   const head = s?.head ?? null;
-  const answer = (state: TellAnswer["state"], kind: AnswerKind, text: string) => ({ answer: { prKey: p.prKey, state, kind, head, text }, next });
+  const answer = (state: TellAnswer["state"], kind: AnswerKind, text: string) => ({ answer: { prKey: p.prKey, state, kind, head, text, ...(kind === "failed" && s ? { failed: failedOf(s) } : {}) }, next });
   const fire = v.fire;
   if (fire?.kind === "merged") return answer("met", "merged", "merged");
   if (fire && FINAL.has(fire.kind)) return answer("wrong", fire.kind, said(fire.text, p.prKey));
@@ -121,14 +123,19 @@ export function judgePr(tell: Pick<Tell, "events" | "createdAt">, p: TellPr, pr:
   // A problem that went away is news when it comes back. Failed checks are gone while a new run is on.
   const stands = (sig: string) => problems.some(x => x.sig === sig) || sig === "queue-stuck" && !!queued || wants("checks") && (sig === "conflict" ? s.conflict : sig === anyFailed(s));
   const known = p.known.filter(stands);
+  // Fewer of the failures its repair carries (one runs again, or passed since) are no news.
+  if (p.known.some(k => k.startsWith("failed:")) && failedOf(s).length && failedOf(s).every(name => told?.checks?.includes(name)) && !known.includes(anyFailed(s))) known.push(anyFailed(s));
+  // A repair already sent says a failure only when it names it, and never how the rest ended (repairTellsMore).
+  const tells = (x: Problem) => (repair: Repair) => x.kind !== "failed" || repairTellsMore({ createdAt: tell.createdAt, told }, { head, failed: failedOf(s) }, repair, p.prKey);
   for (const x of problems) {
     if (known.includes(x.sig)) continue;
-    if (!r.covered?.(x.kind)) { if (known.length !== p.known.length) next = { ...next, known }; return answer("wrong", x.kind, x.text); }
+    if (!r.covered?.(x.kind, tells(x))) { if (known.length !== p.known.length) next = { ...next, known }; return answer("wrong", x.kind, x.text); }
     known.push(x.sig);
+    if (x.kind === "failed" && wants("checks")) next = { ...next, told: { kind: "failed", head: s.head, text: "", checks: failedOf(s) } };
   }
   if (known.length !== p.known.length || known.some((k, i) => k !== p.known[i])) next = { ...next, known };
   const approval = wants("approved") ? approvalOf(s) : null;
-  const passed = fire?.kind === "passed" || fire?.kind === "queue-waits";
+  const passed = fire?.kind === "passed" || fire?.kind === "queue-waits" || fire?.kind === "stack-waits";
   const left = tell.events.filter(e => e === "checks" ? !passed : e === "approved" ? !approval : true);
   if (!left.length) return answer("met", approval ? "approved" : fire!.kind, [passed && wants("checks") ? said(fire!.text, p.prKey) : null, approval].filter(Boolean).join("; "));
   const now = problems.filter(x => known.includes(x.sig)).map(x => x.text);

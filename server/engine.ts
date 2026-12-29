@@ -147,7 +147,8 @@ export function sameSnapshot(a: object | null | undefined, b: object | null | un
   if (keys.length !== Object.keys(y).length) return false;
   for (const k of keys) {
     const u = x[k], v = y[k];
-    if (u === v || ignoreReadTimes && k === "observedAt") continue;
+    // Which checks still run is only said by a wait: one of several finishing is no change by itself.
+    if (u === v || ignoreReadTimes && (k === "observedAt" || k === "runningChecks")) continue;
     if (!u || !v || typeof u !== "object" || typeof v !== "object") return false;
     if (ignoreReadTimes && k === "deployment") { if (JSON.stringify({ ...u, observedAt: null }) !== JSON.stringify({ ...v, observedAt: null })) return false; continue; }
     if (JSON.stringify(u) !== JSON.stringify(v)) return false;

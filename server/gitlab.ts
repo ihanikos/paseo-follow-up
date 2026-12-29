@@ -251,12 +251,12 @@ export function threadsOf(discussions: Node[], observedAt: string, me?: string |
   });
 }
 /** The head pipeline's jobs as checks. Results for a pipeline on another commit count as nothing reported on the head yet. */
-export function checksOf(mr: Node, jobs: Node[]): Pick<Snapshot, "failedChecks" | "otherFailedChecks" | "cancelledChecks" | "checksPending" | "checksRunning" | "checksSeen"> & { checksHead?: string } {
+export function checksOf(mr: Node, jobs: Node[]): Pick<Snapshot, "failedChecks" | "otherFailedChecks" | "cancelledChecks" | "checksPending" | "checksRunning" | "runningChecks" | "checksSeen"> & { checksHead?: string } {
   const pipeline = mr.head_pipeline;
   if (!pipeline) return { failedChecks: [], otherFailedChecks: [], checksPending: false, checksRunning: false, checksSeen: 0 };
   const checksHead: string | undefined = typeof pipeline.sha === "string" ? pipeline.sha : undefined;
   if (checksHead && checksHead !== mr.sha) return { failedChecks: [], otherFailedChecks: [], checksPending: true, checksRunning: true, checksSeen: 0, checksHead };
-  const failedChecks: string[] = []; const otherFailedChecks: string[] = []; const cancelledChecks: string[] = [];
+  const failedChecks: string[] = []; const otherFailedChecks: string[] = []; const cancelledChecks: string[] = []; const runningChecks: string[] = [];
   let checksPending = false, checksRunning = false, checksSeen = 0;
   // A retried job lists beside its retry when GitLab sends both: only the newest of each name counts (invariant 497).
   for (const job of latestChecks<Node>(jobs)) {
@@ -265,12 +265,12 @@ export function checksOf(mr: Node, jobs: Node[]): Pick<Snapshot, "failedChecks" 
     // A canceled required job (no newer one: latestChecks) is its own final state; an allowed-to-fail one is left out.
     if (CANCELED_JOB.has(job.status)) { if (!job.allow_failure) { cancelledChecks.push(name); checksSeen++; } continue; }
     checksSeen++;
-    if (RUNNING_JOB.has(job.status)) { checksRunning = true; if (!job.allow_failure) checksPending = true; continue; }
+    if (RUNNING_JOB.has(job.status)) { checksRunning = true; runningChecks.push(name); if (!job.allow_failure) checksPending = true; continue; }
     if (FAILED_JOB.has(job.status)) (job.allow_failure ? otherFailedChecks : failedChecks).push(name);
   }
   // A pipeline that started but has no job listed yet is running, like a push before CI has created its runs.
   if (!jobs.length && RUNNING_PIPELINE.has(pipeline.status)) { checksRunning = true; checksPending = true; }
-  return { failedChecks: [...new Set(failedChecks)], otherFailedChecks: [...new Set(otherFailedChecks)], ...(cancelledChecks.length ? { cancelledChecks: [...new Set(cancelledChecks)] } : {}), checksPending, checksRunning, checksSeen, ...(checksHead ? { checksHead } : {}) };
+  return { failedChecks: [...new Set(failedChecks)], otherFailedChecks: [...new Set(otherFailedChecks)], ...(cancelledChecks.length ? { cancelledChecks: [...new Set(cancelledChecks)] } : {}), checksPending, checksRunning, ...(runningChecks.length ? { runningChecks: [...new Set(runningChecks)] } : {}), checksSeen, ...(checksHead ? { checksHead } : {}) };
 }
 /** Who is asked to review and who approved, in the Snapshot's reviewers shape (GitLab has no team reviewers). */
 export function reviewersOf(mr: Node, approvals: Node | null): Snapshot["reviewers"] {

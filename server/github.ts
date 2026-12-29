@@ -1,5 +1,5 @@
 import { isBotActor } from "../shared/bot";
-import { CHECK_COUNTS, CHECK_SOURCE, checkName, checkVerdict, latestChecks } from "../shared/latest-checks";
+import { CHECK_COUNTS, CHECK_SOURCE, checkName, checkVerdict, latestChecks, waitsForStack } from "../shared/latest-checks";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import type { Graphite } from "./graphite";
@@ -81,8 +81,8 @@ const runOf = (c: Node): { workflow: number; run: number } | null => {
   const r = c.checkSuite?.workflowRun;
   return typeof r?.databaseId === "number" && typeof r.workflow?.databaseId === "number" ? { workflow: r.workflow.databaseId, run: r.databaseId } : null;
 };
-/** `queue`: the repository's merge queue, whose own check is taken out of the PR's (invariant 1234) and read as its line. */
-export function parsePr(pr: Node, trunk: string, observedAt: string, required: string[], queue: RepoQueue | null = null): Snapshot {
+/** `queue`: the repository's merge queue, whose own check is taken out of the PR's (invariant 1234) and read as its line. `stacked`: its base is an open PR's branch. */
+export function parsePr(pr: Node, trunk: string, observedAt: string, required: string[], queue: RepoQueue | null = null, stacked = false): Snapshot {
   const threads = pr.reviewThreads;
   // The head comes from headRefOid, the checks from the PR's last listed commit: two fields GitHub updates apart. After
   // a push the commit list can still end at the old head, whose results then read as the new head's
@@ -103,6 +103,8 @@ export function parsePr(pr: Node, trunk: string, observedAt: string, required: s
   const otherFailedChecks: string[] = [];
   const cancelledChecks: string[] = [];
   const optionalCancelled: Node[] = [];
+  const runningChecks = new Set<string>();
+  const stackChecks = new Set<string>();
   let checksPending = false;
   let checksRunning = false;
   let checksSeen = 0;
@@ -117,7 +119,7 @@ export function parsePr(pr: Node, trunk: string, observedAt: string, required: s
       continue;
     }
     if (verdict !== "skipped") checksSeen++;
-    if (verdict === "running") checksRunning = true;
+    if (verdict === "running") { checksRunning = true; (stacked && waitsForStack(c) ? stackChecks : runningChecks).add(name); }
     if (!requiredSet.has(name)) {
       if (verdict === "failed") otherFailedChecks.push(name);
       continue;
@@ -157,7 +159,7 @@ export function parsePr(pr: Node, trunk: string, observedAt: string, required: s
     // Coordination's lanes and hot files: an open PR's changed paths (none kept once it merges or closes).
     ...(pr.state === "OPEN" && Array.isArray(pr.files?.nodes) ? { files: pr.files.nodes.map((f: Node) => String(f?.path ?? "")).filter((f: string) => f && f.length <= 500).slice(0, 100) } : {}),
     // Names, once each: two workflows' checks of one name can both fail, or one fail and one be cancelled.
-    failedChecks: [...new Set(failedChecks)], otherFailedChecks: [...new Set(otherFailedChecks)], ...(cancelled.length ? { cancelledChecks: cancelled } : {}), ...(missing.length && !checksRunning && !foreign ? { missingChecks: missing } : {}), checksPending, checksRunning, ...(checksHead ? { checksHead } : {}), checksSeen,
+    failedChecks: [...new Set(failedChecks)], otherFailedChecks: [...new Set(otherFailedChecks)], ...(cancelled.length ? { cancelledChecks: cancelled } : {}), ...(missing.length && !runningChecks.size && !foreign ? { missingChecks: missing } : {}), checksPending, checksRunning, ...(runningChecks.size ? { runningChecks: [...runningChecks] } : {}), ...(stackChecks.size ? { stackChecks: [...stackChecks] } : {}), ...(checksHead ? { checksHead } : {}), checksSeen,
     // Merged or closed is final whatever is missing (`an-unread-pr-never-spins`): nothing on it feeds a repair.
     complete: pr.state !== "OPEN" || !threads.pageInfo.hasNextPage && !contexts?.pageInfo.hasNextPage && pr.mergeable !== "UNKNOWN", observedAt,
     ...(typeof pr.mergeStateStatus === "string" ? { mergeStateStatus: pr.mergeStateStatus } : {}),
@@ -1033,7 +1035,7 @@ export class Github {
             // The merge queue the repository uses (invariant 829): the developer's setting, GitHub's queue, what the
             // repository itself shows, or Graphite's label. Known before the checks are, since its own check isn't one.
             const queue = resolveQueue({ setting, githubQueue: !!repository.mergeQueue?.id, labels: repository.queueLabels?.nodes ?? null, graphite: !!this.workflow && modes.get(repo) !== "github", found });
-            const snapshot = parsePr(data, trunk, askedAt, required, queue);
+            const snapshot = parsePr(data, trunk, askedAt, required, queue, stacked(data));
             snapshot.queue = queue;
             if (!data.files) { const kept = keptFiles(p.snapshot, data); if (kept) snapshot.files = kept; }
             // Whether the base is another open PR's branch: a stack may land on a base no PR owns (invariant 419).
