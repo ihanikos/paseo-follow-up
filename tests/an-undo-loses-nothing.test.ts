@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { stopAndCheck, type UndoReads } from "../server/started-undo";
+import { agentsNow, stopAndCheck, type UndoClient, type UndoReads } from "../server/started-undo";
 import { ASSISTANT_UNDO_MS, dispatchRecordSchema, undoable } from "../shared/dispatch";
 import { createdCard } from "../shared/created";
 import { recordLine } from "../shared/new-view";
@@ -47,6 +47,17 @@ test("work that isn't committed or pushed keeps the workspace, and is named", as
 test("another agent or a terminal in it keeps it", async () => {
   const said = await stopAndCheck(started, reads(checkout(), { agents: async () => [{ id: "a1" }, { id: "a2" }], terminals: async () => 2 }));
   assert.equal(said, "Its agent is stopped. The workspace stays: it has 1 other agent and 2 open terminals.");
+});
+
+test("who is in it is asked of Paseo at the Undo: an agent opened a moment ago keeps it, and half an answer isn't one", async () => {
+  const row = (id: string, more: object = {}) => ({ agent: { id, workspaceId: "w1", archivedAt: null, ...more } }), asked: unknown[] = [];
+  const paseo = (entries: object[], hasMore = false) => ({ fetchAgents: async (o: unknown) => { asked.push(o); return { entries, pageInfo: { hasMore } }; } }) as unknown as UndoClient;
+  const undo = (client: UndoClient) => stopAndCheck(started, reads(checkout(), { agents: id => agentsNow(client, id) }));
+  assert.equal(await undo(paseo([row("a1"), row("a2")])), "Its agent is stopped. The workspace stays: it has 1 other agent.");
+  assert.deepEqual((asked[0] as { filter: unknown }).filter, { workspaceId: "w1" });
+  // An older Paseo that doesn't know the filter answers with everybody's; Follow-up's own helpers and archived ones are nobody.
+  assert.equal(await undo(paseo([row("a1"), row("b1", { workspaceId: "w2" }), row("a3", { archivedAt: "2026-11-23T08:00:00.000Z" }), row("a4", { labels: { "acme.helper": "1" } })])), null);
+  assert.match((await undo(paseo([row("a1")], true)))!, /agents Follow-up couldn't list/);
 });
 
 test("what can't be read, or takes too long, counts as held", async () => {

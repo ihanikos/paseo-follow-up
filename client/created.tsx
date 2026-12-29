@@ -116,7 +116,7 @@ function CreatedCardView({ item, theme, layout, deps }: PluginTimelineItemProps<
 /** A start the Assistant made: Home's row for it, with its workspace and Undo, once its record is read. */
 function StartedCardView({ deps, ...props }: PluginTimelineItemProps<CreatedCard> & { deps: CreatedDeps }) {
   const { item, theme, layout } = props;
-  const read = useRpc(dispatchRecordsRpc), cache = useQueryClient(), key = ["follow-up", "dispatches"];
+  const read = useRpc(dispatchRecordsRpc), cache = useQueryClient(), key = ["follow-up", "created", item.data.dispatchId];
   const query = useQuery({ queryKey: key, queryFn: () => read({}), staleTime: 5_000,
     refetchInterval: q => { const r = q.state.data?.records.find(r => r.id === item.data.dispatchId); return r && (DISPATCH_PENDING.includes(r.state) || undoable(r, Date.now())) && appVisible() ? DISPATCH_PENDING.includes(r.state) ? 5_000 : CREATED_POLL_MS : false; } });
   const again = useCallback(() => void cache.invalidateQueries({ queryKey: key }), [cache]);

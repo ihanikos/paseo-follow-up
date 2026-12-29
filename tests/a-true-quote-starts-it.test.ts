@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { lastQuestion } from "../server/open-requests";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { heldFixture, NOW } from "./support/held-plans";
@@ -158,6 +159,14 @@ test("work without an issue: other words of the message start other work, the sa
   await card(work(f, "sort out the stale ones", "Stale fixtures"), /was started already/, "part of them");
   await card(work(f, "rewrite the whole billing glossary"), /was started already/, "the same task");
   await starts(f, work(f, "rewrite the whole billing glossary", "Rewrite the billing glossary"));
+});
+
+test("the last question of a long text is found in one walk over it", () => {
+  assert.equal(lastQuestion("Shall I? I read acme.ts first. Should I start ACME-12 in v2.1 of acme.ts?\nTell me."), "Should I start ACME-12 in v2.1 of acme.ts?");
+  assert.equal(lastQuestion("Nothing to ask. ?"), null);
+  const long = "word ".repeat(200_000), from = performance.now();
+  assert.equal(lastQuestion(long), null);
+  assert.ok(performance.now() - from < 2_000, "a text without a question isn't read again from every letter");
 });
 
 test("two starts at the same moment on one quote make one workspace", async t => {

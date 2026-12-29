@@ -1,6 +1,7 @@
 import { readdir } from "node:fs/promises";
 import { readFinishGit, type GitRun } from "./finish-git";
 import { andList } from "../shared/dispatch";
+import { isHelperAgent } from "../shared/helper-workspaces";
 
 /**
  * an-undo-loses-nothing: what the workspace of a start the Assistant made holds besides its agent. Asked once that agent
@@ -16,7 +17,16 @@ export type UndoReads = {
   now?(): number;
 };
 /** What the worker asks Paseo for it. */
-export type UndoClient = { cancelAgent(id: string): Promise<unknown>; listTerminals(cwd?: string, requestId?: string, o?: { workspaceId?: string }): Promise<{ terminals: readonly unknown[] }> };
+export type UndoClient = { cancelAgent(id: string): Promise<unknown>; fetchAgents(o: { filter: { workspaceId: string }; page: { limit: number } }): Promise<{ entries: readonly { agent: { id: string; workspaceId?: string | null; archivedAt?: string | null; labels?: Record<string, string> } }[]; pageInfo?: { hasMore?: boolean } }>; listTerminals(cwd?: string, requestId?: string, o?: { workspaceId?: string }): Promise<{ terminals: readonly unknown[] }> };
+/**
+ * Who is in the workspace now, asked of Paseo itself: Follow-up's own list can be minutes old, and one read once per tick
+ * misses an agent opened a moment ago. An answer that isn't whole throws, which keeps the workspace.
+ */
+export async function agentsNow(client: UndoClient, workspaceId: string): Promise<{ id: string }[]> {
+  const { entries, pageInfo } = await client.fetchAgents({ filter: { workspaceId }, page: { limit: 200 } });
+  if (pageInfo?.hasMore) throw new Error("Paseo's list isn't whole.");
+  return entries.map(e => e.agent).filter(a => a.workspaceId === workspaceId && !a.archivedAt && !isHelperAgent(a));
+}
 const count = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 export async function stopAndCheck(r: { workspaceId: string | null; agentId: string | null }, d: UndoReads): Promise<string | null> {

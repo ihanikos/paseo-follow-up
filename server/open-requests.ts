@@ -110,7 +110,15 @@ const itemOf = (row: TailRow) => (forwardNote(row.item) ?? row.item) as { type?:
 const timeOf = (row: TailRow) => Date.parse(row.timestamp ?? "") || null;
 const ASKS = /(?:needs_you|ask_question)$/;
 /** The last thing the Assistant asked in a text. */
-const lastQuestion = (text: string) => text.match(/[^.?!\n]+(?:\.(?=\S)[^.?!\n]+)*\?/g)?.at(-1)?.trim() ?? null;
+export function lastQuestion(text: string): string | null {
+  let from = 0, last: string | null = null;
+  // One walk over the sentence ends ("acme.ts" has none): a long text without a question costs no more than its length.
+  for (const { 0: end, index } of text.matchAll(/[?!\n]|\.(?!\S)/g)) {
+    if (end === "?") last = text.slice(from, index).trim() ? text.slice(from, index + 1).trim() : last;
+    from = index + 1;
+  }
+  return last;
+}
 
 /** Finds the newest message of theirs that holds these words. A page that can't be read ends it: nothing is guessed. */
 export async function findQuote(asked: string, chats: readonly Chat[], sources: Sources, now: number): Promise<Found> {

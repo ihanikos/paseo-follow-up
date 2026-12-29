@@ -183,7 +183,7 @@ import { readFailedEmpty, type PrInboxView } from "./shared/pr-inbox";
 import { TheirWord } from "./server/their-word-gate";
 import { askPrReader, OutdatedAsks } from "./server/outdated-asks";
 import { FinishGitReader, restoreMcpConfig } from "./server/finish-git";
-import { stopAndCheck, type UndoClient } from "./server/started-undo";
+import { agentsNow, stopAndCheck, type UndoClient } from "./server/started-undo";
 import { foldersOf, knowsFolder } from "./server/proven-folder";
 import { archiveFinished, type ArchiveResult } from "./server/finish-archive";
 import { archiveAllConfirm, archiveResultLine, finished, FINISHED_WORD } from "./shared/finish";
@@ -3858,7 +3858,7 @@ export default function contribute(host: PluginServerContext) {
     },
     stopAndCheck: r => stopAndCheck(r, {
       stop: id => withDaemon(client => (client as unknown as UndoClient).cancelAgent(id)),
-      agents: async id => (await gateway.directory.read()).agents.map(row => row.agent).filter(a => a.workspaceId === id && !a.archivedAt),
+      agents: id => withDaemon(client => agentsNow(client as unknown as UndoClient, id)),
       terminals: async id => (await withDaemon(client => (client as unknown as UndoClient).listTerminals(undefined, undefined, { workspaceId: id }))).terminals.length,
       cwds: id => gateway.workspaceCwds.get(id) ?? [],
     }),
