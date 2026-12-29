@@ -43,8 +43,16 @@ whose every placeholder is empty is dropped, so typed text without a key or URL 
 Built-ins, in order: Create PR, Plan as artifact, Investigate, Just open (hidden by default; the project folder), and
 Check out PR (offered only for a GitHub PR link: a GitLab merge request link is a plain link until Paseo checks out
 GitLab merge requests), then Do the work (hidden by default; the Assistant's handoff of a job that needs no PR,
-`start_workspace` with `pr: false`, invariant 1137). A built-in can be edited, hidden, moved or reset, never deleted. The saved
+`start_workspace` with `pr: false`, invariant 1137), and Send as is. A built-in can be edited, hidden, moved or reset, never deleted. The saved
 list is `null` until the developer changes something, so new built-ins reach everyone.
+
+**Send as is** (`as-is`): the agent's first message is what is in the box, character for character (`{input}`, which only
+this action has and which can't be edited), then the note's words after an empty line; no lead, title, link or line about
+other issues. For words typed in Dispatch it is the first button and Create PR the second, unless the developer put the
+actions in an order of their own (`actionsForDeveloper`; hiding, editing or adding one is no order). For an issue, a link
+or a PR it stands behind the others, and with only images on the field it isn't offered. An agent that starts words
+without naming an action still gets Create PR. The preview says "The agent gets exactly what you wrote." in place of Show
+instructions.
 
 `a-prompt-says-each-thing-once` (invariant 117): the first message never carries the same text twice. A text value
 another placeholder holds in full is said once, in the fuller one; a line left naming nothing says "the task below"; a

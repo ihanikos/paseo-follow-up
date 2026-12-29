@@ -131,11 +131,11 @@ export function newRows(sources: Pick<DispatchSources, "linear" | "routes" | "co
     const listed = parsed.kind === "linear" ? issues.find(i => i.key === parsed.key) : undefined;
     const { free, taken } = split(issues.filter(i => i !== listed));
     if (listed) return { rows: [issueRow(listed, routes, now, "From your link"), ...withFold(free, taken, foldOpen)], selected: listed.key, empty: null };
-    const pasted: NewRow = { kind: "pasted", id: "pasted", key: parsed.key ?? q, title: parsed.kind === "link" ? q : parsed.key ?? q, icon: kindIcon(parsed.kind), sourceKind: parsed.kind, raw: q };
+    const pasted: NewRow = { kind: "pasted", id: "pasted", key: parsed.key ?? q, title: parsed.kind === "link" ? q : parsed.key ?? q, icon: kindIcon(parsed.kind), sourceKind: parsed.kind, raw: query };
     return { rows: [pasted, ...withFold(free, taken, foldOpen)], selected: "pasted", empty: null };
   }
   const { free: matches, taken } = split(issues.filter(i => matchesQuery(i, q)));
-  const words: NewRow = { kind: "words", id: "words", title: parsed.title, raw: q };
+  const words: NewRow = { kind: "words", id: "words", title: parsed.title, raw: query };
   const search: NewRow = { kind: "search", id: "search", query: q };
   // Search all of Linear stays above the fold, so opening it never pushes the search down.
   const rows = withFold(matches.length ? [matches[0], words, ...matches.slice(1), search] : [words, search], taken, foldOpen);

@@ -2,9 +2,10 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import {
-  BODY_MAX_BYTES, BUILTIN_ACTIONS, LEARN_MIN, actionsFor, branchFor, builtinAction, clipBytes, effectiveActions, firstSentence, freeBranch,
-  learnedTeams, parseSource, renderAction, resolveWhere, titleFor, unknownPlaceholders, utf8Length, validateAction, type WhereInput, type WhereProject,
+  AS_IS, AS_IS_TEXT, BODY_MAX_BYTES, BUILTIN_ACTIONS, actionsForDeveloper, LEARN_MIN, actionsFor, branchFor, builtinAction, clipBytes, effectiveActions, firstSentence, freeBranch,
+  learnedTeams, parseSource, renderAction, resolveWhere, titleFor, unknownPlaceholders, utf8Length, validateAction, type DispatchAction, type WhereInput, type WhereProject,
 } from "../shared/dispatch";
+import { imageLine } from "../shared/images";
 import { githubRepoOf } from "../shared/forge";
 import { parseIssue, parseIssuePage, salvageArray, toLinearIssue } from "../shared/linear-issues";
 
@@ -26,7 +27,7 @@ test("typed text has no key or url: the built-in Create PR still reads as a sent
 
 test("the built-ins are short: the source, one line to read all of it, what to do and Follow-up's steps", () => {
   const values = { key: "ACME-12", title: "Export times out", url: "https://linear.app/acme/issue/ACME-12", repo: "acme/web", base: "main", branch: "acme-12-export", body: "LONG DESCRIPTION" };
-  for (const a of BUILTIN_ACTIONS) {
+  for (const a of BUILTIN_ACTIONS.filter(x => x.id !== AS_IS)) {
     const text = renderAction(a, values);
     assert.match(text, /ACME-12/, a.id);
     assert.match(text, /^Read ACME-12 yourself, all of it: /m, `${a.id}: the agent reads the source itself`);
@@ -59,15 +60,36 @@ test("an unknown placeholder is refused when saving, by name", () => {
 });
 
 test("every built-in is valid data and uses only known placeholders", () => {
-  for (const a of BUILTIN_ACTIONS) { assert.equal(validateAction(a).ok, true, a.id); assert.deepEqual(unknownPlaceholders(a.instructions), [], a.id); }
-  assert.deepEqual(actionsFor(BUILTIN_ACTIONS, "linear").map(a => a.id), ["pr", "plan", "investigate"]);
-  assert.deepEqual(actionsFor(BUILTIN_ACTIONS, "pr").map(a => a.id), ["checkout"]);
+  for (const a of BUILTIN_ACTIONS) { assert.equal(validateAction(a).ok, true, a.id); assert.deepEqual(unknownPlaceholders(a.instructions), a.id === AS_IS ? ["input"] : [], a.id); }
+  assert.deepEqual(actionsFor(BUILTIN_ACTIONS, "linear").map(a => a.id), ["pr", "plan", "investigate", AS_IS]);
+  assert.deepEqual(actionsFor(BUILTIN_ACTIONS, "pr").map(a => a.id), ["checkout", AS_IS]);
 });
 
 test("a saved list keeps its order, and a built-in it lacks is appended", () => {
   const saved = [builtinAction("plan"), { ...builtinAction("pr"), hidden: true }];
-  assert.deepEqual(effectiveActions(saved).map(a => a.id), ["plan", "pr", "investigate", "open", "checkout", "task"]);
-  assert.deepEqual(actionsFor(effectiveActions(saved), "text").map(a => a.id), ["plan", "investigate"]);
+  assert.deepEqual(effectiveActions(saved).map(a => a.id), ["plan", "pr", "investigate", "open", "checkout", "task", AS_IS]);
+  assert.deepEqual(actionsFor(effectiveActions(saved), "text").map(a => a.id), ["plan", "investigate", AS_IS]);
+});
+
+test("Send as is: first for typed words, behind the others for the rest, and a saved order stays as it was", () => {
+  const ids = (list: readonly DispatchAction[] | null, source: string, images?: number) => actionsForDeveloper(effectiveActions(list), parseSource(source, images), images).map(a => a.id);
+  assert.deepEqual(ids(null, "Export invoices as CSV"), [AS_IS, "pr", "plan", "investigate"]);
+  assert.deepEqual(ids(null, "ACME-142"), ["pr", "plan", "investigate", AS_IS]); assert.deepEqual(ids(null, "https://example.com/notes"), ["pr", "plan", "investigate", AS_IS]);
+  assert.deepEqual(ids(null, "https://github.com/example/app/pull/77"), ["checkout", AS_IS]);
+  assert.deepEqual(ids(null, imageLine("task", 2)), ["pr", "plan", "investigate"], "only images: nothing was written");
+  // Saved before this action was there. Hiding, editing or adding one is no order of their own; moving one is.
+  const old = BUILTIN_ACTIONS.filter(a => a.id !== AS_IS), own: DispatchAction = { ...builtinAction("pr"), id: "mine", name: "Mine", builtin: undefined };
+  assert.deepEqual(ids([...old.map(a => a.id === "plan" ? { ...a, hidden: true } : a), own], "Export invoices"), [AS_IS, "pr", "investigate", "mine"]);
+  assert.deepEqual(ids([own, ...old], "Export invoices"), ["mine", "pr", "plan", "investigate", AS_IS]);
+  assert.deepEqual(ids([old[1]!, old[0]!, ...old.slice(2)], "Export invoices"), ["plan", "pr", "investigate", AS_IS]);
+  assert.deepEqual(ids(BUILTIN_ACTIONS.map(a => a.id === AS_IS ? { ...a, hidden: true } : a), "Export invoices"), ["pr", "plan", "investigate"]);
+});
+
+test("Send as is has no text to edit, and no other action sends the box untouched", () => {
+  const { builtin: _b, ...asIs } = builtinAction(AS_IS);
+  assert.equal(validateAction({ ...asIs, workspace: "local", hidden: true }).ok, true);
+  assert.equal(validateAction({ ...asIs, instructions: "Work on {title}" }).ok, false); assert.equal(validateAction({ ...asIs, id: "mine" }).ok, false);
+  assert.equal(validateAction({ ...asIs, id: "mine", instructions: `Look: ${AS_IS_TEXT}` }).ok, false);
 });
 
 test("sources: a Linear key or URL, GitHub issue and PR links, other links and typed text", () => {

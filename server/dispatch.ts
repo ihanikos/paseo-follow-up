@@ -27,6 +27,7 @@ import { issueId } from "../shared/linear-queue";
 import { handedOver, Refused } from "../shared/errors";
 import { resolveAgentPick, type Catalog } from "../shared/agent-settings";
 import { holderOf } from "../shared/issue-workspace";
+import { AS_IS, actionsForDeveloper } from "../shared/dispatch";
 export type { DispatchPlan, ExistingWorkspace, SourceRoute } from "../shared/dispatch";
 import type { LinearList } from "./linear-issues";
 import { NO_PROJECT_ID } from "../shared/settings";
@@ -308,7 +309,8 @@ export class DispatchService {
     const source = raw ? await this.readSource(raw, { images, body: usesBody(effectiveActions(file.actions)) }) : parseSource("");
     const blockers: string[] = [];
     if (!raw) blockers.push("Give a source: a Linear key or link, a GitHub issue or PR link, or a sentence.");
-    const offered = actionsFor(effectiveActions(file.actions), source.kind);
+    // An agent that names no action gets what it always did; the words are first only for the developer who typed them.
+    const all = effectiveActions(file.actions), offered = actor.kind === "developer" ? actionsForDeveloper(all, source, images) : actionsFor(all, source.kind);
     const action = input.actionId ? effectiveActions(file.actions).find(a => a.id === input.actionId) ?? null : offered[0] ?? null;
     if (input.actionId && !action) blockers.push(`No action "${input.actionId}". dispatch_actions lists them.`);
     else if (action && !action.appliesTo.includes(source.kind === "pr" ? "pr" : "issue")) blockers.push(`${action.name} isn't offered for a ${KIND_WORD[source.kind]}.`);
@@ -336,9 +338,9 @@ export class DispatchService {
     const why = source.key ? (await this.d.compass?.().catch(() => []) ?? []).find(x => x.key === source.key!.toUpperCase())?.why ?? "" : "";
     const rendered = action ? renderAction(action, {
       title: source.title !== source.key ? source.title : "", url: source.url, key: source.key ?? "", body: source.body, words: source.kind === "text" ? source.body : "", kind: KIND_WORD[source.kind],
-      team: source.team, repo, base: base?.name ?? "", branch: branch ?? (pr ? `the PR's branch` : ""), why,
+      team: source.team, repo, base: base?.name ?? "", branch: branch ?? (pr ? `the PR's branch` : ""), why, input: input.source,
     }, input.note) : "";
-    const instructions = input.instructions ?? (rendered && [rendered, alsoLine(also, action?.id), input.context].filter(Boolean).join("\n\n"));
+    const instructions = input.instructions ?? (rendered && [rendered, ...action?.id === AS_IS ? [] : [alsoLine(also, action?.id), input.context]].filter(Boolean).join("\n\n"));
     const ask = askedKeys(source, also);
     const gate = await this.d.gate?.(actor, ask, action?.id ?? null, workOf(title, source, input.context)).catch(error => { blockers.push(errorLine(error)); return null; });
     if (gate) blockers.push(gate);
