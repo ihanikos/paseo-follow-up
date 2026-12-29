@@ -3,7 +3,7 @@ import type { PluginClientContext } from "@getpaseo/plugin/client";
 import { Platform, View, useWindowDimensions } from "react-native";
 import { Layer, layerRoot, type LayerNode } from "./layer";
 import { PrLinkTheme, type PrRoom } from "./pr-link-seam";
-import type { Theme } from "./kit";
+import { useTopInset, type Theme } from "./kit";
 import { isLight, raised } from "./theme";
 import { usePrsBeside } from "./display-store";
 import { besidePlace, dockPlace, floatPlace, COLUMN_MIN, PANEL_MIN, SHEET_BELOW, type Dock, type Float, type Span } from "../shared/pr-panel";
@@ -492,7 +492,8 @@ export function usePanelSlot(key: string | null, press: unknown, label: string, 
 }
 
 function Floating({ theme, open: o, place }: { theme: Theme; open: Open; place: Float }) {
-  return <Layer animationType="none"><PanelBox theme={theme} open={o} width={place.width} layered style={floating(theme, place)} /></Layer>;
+  const inset = useTopInset();
+  return <Layer animationType="none"><PanelBox theme={theme} open={o} width={place.width} layered style={[floating(theme, place), { top: 8 + inset }]} /></Layer>;
 }
 const floating = ({ colors: c }: Theme, at: Float) => ({ position: "absolute", top: 8, bottom: 8, left: at.left, width: at.width, overflow: "hidden", borderRadius: 10, backgroundColor: isLight(c) ? c.surface0 : c.surface1, ...raised(c),
   boxShadow: [(raised(c) as { boxShadow?: string }).boxShadow, `0px 12px 32px rgba(0, 0, 0, ${isLight(c) ? 0.14 : 0.45})`].filter(Boolean).join(", ") }) as object;

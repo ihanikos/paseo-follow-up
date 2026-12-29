@@ -13,7 +13,7 @@ import type { PrInboxView } from "../shared/pr-inbox";
 
 const { KEY, baseView, keptRecord, labelled, withReviewers, withStorage } = await import("./support/slow-prs-page");
 const { PrsPage } = await import("../client/prs");
-const { createPrsFleet, prsPageKey } = await import("../client/prs-fleet");
+const { createPrsFleet, PrsFleetRouter, prsPageKey, usePrsFleet } = await import("../client/prs-fleet");
 const { PRS_KEY } = await import("../client/prs-entry");
 
 async function twoHosts(t: TestContext) {
@@ -35,8 +35,10 @@ async function twoHosts(t: TestContext) {
   notifyManager.setScheduler(cb => cb()); t.after(() => notifyManager.setScheduler(defaultScheduler));
   const orig = console.error; console.error = () => {}; t.after(() => { console.error = orig; });
   const opened: [string, string | null | undefined][] = [];
-  const page = (lead: string | null) => createElement(QueryClientProvider, { client }, createElement(PrsPage, { theme, compact: false, params: { item: KEY },
-    deps: { copies, lead, openWorkspace: (id: string, host?: string | null) => { opened.push([id, host]); } } }));
+  // The router stands around the page, as the screen draws it (index.client.tsx's PrsHosts).
+  const Hosts = ({ lead }: { lead: string | null }) => createElement(PrsFleetRouter, { fleet: usePrsFleet(copies, lead), children: createElement(PrsPage, { theme, compact: false, params: { item: KEY },
+    deps: { openWorkspace: (id: string, host?: string | null) => { opened.push([id, host]); } } }) });
+  const page = (lead: string | null) => createElement(QueryClientProvider, { client }, createElement(Hosts, { lead }));
   const mount = async (lead: string | null) => {
     let r!: Rendered;
     await act(() => { r = create(page(lead)); });
