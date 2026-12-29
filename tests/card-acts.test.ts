@@ -7,7 +7,7 @@ import { agentActor } from "../shared/actor";
 import { isOpen, type Question } from "../shared/questions";
 import { ASSISTANT_KEY } from "../shared/model";
 import { newCards, recordAnswer, undoDismiss, dismissQuestion } from "../server/questions";
-import { startLines, startsOf, startUnder, withoutPlans } from "../server/held-plans";
+import { onALine, startsOf, withoutPlans } from "../server/held-plans";
 import { actsOf, ON_A_CARD, wholeInChat, type CardTool } from "../server/card-acts";
 import { chipActs, rowChips } from "../shared/row-chips";
 import { ChannelDecisions, type DecisionText } from "../server/telegram-decisions";
@@ -277,7 +277,7 @@ test("a card that answers a question shows its own words and the whole answer", 
   const q = await f.question(await answerCard(f, "A", "Keep it short.")), shown = withoutPlans(q);
   assert.equal(q.options[0]!.consequence, 'It asks: "Should the banner stay on the refunds page?" With the text: "The banner says: refunds take 3 days."');
   assert.equal(shown.options[0]!.sends!.text, "A. Yes\nKeep it short.");
-  assert.match(startUnder(q, "A")!, /^It asks: "Should the banner stay on the refunds page\?".*\nA\. Yes\nKeep it short\.$/, "a chat line shows both");
+  assert.match(onALine(q, q.options[0]!).under!, /^It asks: "Should the banner stay on the refunds page\?".*\nA\. Yes\nKeep it short\.$/, "a chat line shows both");
   await pressWhole(f, q.id); await f.settle();
   assert.deepEqual(f.tools.carried, [{ asked: "Should the banner stay on the refunds page?", askedText: "The banner says: refunds take 3 days." }], "and the worker's own check of both comes along");
   asks(f, `Which one? ${"The wide banner or the tall one. ".repeat(30)}`);
@@ -351,12 +351,12 @@ test("a message is only sent from where all of it was shown", async t => {
   for (const shown of [undefined, { starts }, { label: q.options[0]!.label }, { starts, whole: false }]) await assert.rejects(f.press(id, "A", undefined, undefined, [], shown), /longer than fits there\. Open its card in Paseo/);
   assert.equal(isOpen(await f.question(id)), true);
   assert.equal(wholeInChat(q, "A"), false);
-  assert.match(startUnder(q, "A")!, /…\nThe message is longer than fits here, so this button doesn't send it\. Open its card in Paseo\.$/);
+  assert.match(onALine(q, q.options[0]!).under!, /…\nThe message is longer than fits here, so this button doesn't send it\. Open its card in Paseo\.$/);
   await f.press(id, "A", undefined, undefined, [], { starts, whole: true }); await f.settle();
   assert.deepEqual(f.tools.ran.map(r => r.args.text), [long]);
   const short = await f.question(await sendCard(f, "Please fix the login page.\nIt is urgent."));
   assert.equal(wholeInChat(short, "A"), true);
-  assert.deepEqual(startLines(short), ["A. Send this to Login page (Page agent) (Recommended)\nPlease fix the login page.\nIt is urgent."]);
+  assert.deepEqual(onALine(short, short.options[0]!), { label: "Send this to Login page (Page agent)", under: "Please fix the login page.\nIt is urgent.", brief: null, whole: true });
   await assert.rejects(sendCard(f, "x".repeat(4100)), /too long for a card/);
 });
 

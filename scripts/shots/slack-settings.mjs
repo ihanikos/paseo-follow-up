@@ -1,6 +1,6 @@
 // --only slack-settings: Settings → Connections → Slack (docs/channels.md#slack), every step of its setup against a local
 // fake Slack (tests/support/fake-slack.ts, every id, name and token invented): off (the switch alone, nothing read),
-// create (the name, the button that opens Slack), pressed (Create was: the app's icon), the two boxes (one good, one wrong), checking, the one-time code, a
+// create (the name, the button that opens Slack), no name (it asks first), a name in letters Slack doesn't take, pressed (Create was: the app's icon), the two boxes (one good, one wrong), checking, the one-time code, a
 // wrong code, five of them, a code that ran out, tokens of two apps, another app's token over a working line (waiting with Change, then dropped), both boxes at once, connected (its Details, and the home-screen help before and after the first message), reconnecting, and a token revoked later. 1440 light and dark, and the phone (light too where the icon is the point).
 // Checks: no horizontal overflow; no token on the page or left in a box. Writes slack-settings.json, with the pixels of
 // what each shot is about, so scripts can draw a box around it.
@@ -99,6 +99,18 @@ async function slackSettingsShots({ shoot, call, out }) {
     if (fake.calls.length) fail("slack-settings: a Slack call while off");
     await call("follow.set-feature", { id: "slack", on: true });
     await state("create", "Create your Slack app", [id("slack-create"), id("slack-box-app"), id("slack-box-bot")]);
+    // Without a name Create asks first, in its own place; a name Slack can't take says what the app would be called.
+    await call("follow.slack-act", { action: "name", name: "" });
+    await state("no-name", "Create your Slack app", [id("slack-make")], async page => {
+      await id("slack-create")(page).click();
+      await visible(page.getByRole("button", { name: "Add a name" })).click();
+      if (await page.evaluate(() => document.activeElement?.getAttribute("aria-label")) !== "Name on the app") fail("slack-settings: Add a name didn't go back to the field");
+      await id("slack-create")(page).click();
+      await visible(page.getByRole("button", { name: "Create without a name" })).waitFor({ timeout: 10_000 });
+    });
+    await call("follow.slack-act", { action: "name", name: "\u05e0\u05d5\u05e2\u05d4" });
+    await state("other-letters", "Create your Slack app", [id("slack-name-note")]);
+    await call("follow.slack-act", { action: "name", name: "alice" });
     // Create pressed: Slack's page opens elsewhere (never loaded here), and the icon shows for the app being made.
     await state("pressed", "Create your Slack app", [id("slack-app-icon")], async page => {
       await page.context().route("https://api.slack.com/**", route => route.abort());
@@ -134,7 +146,7 @@ async function slackSettingsShots({ shoot, call, out }) {
     const { code } = (await status()).code;
     fake.push("events_api", dmEvent(code === "AAAAAA" ? "BBBBBB" : "AAAAAA", { user: "U0STRANGER9" }));
     await until(async () => (await status()).code.left === 4, "the wrong code counted");
-    await state("wrong-code", "tries left", [words("A wrong code arrived")]);
+    await state("wrong-code", "tries left", [words("A wrong code came")]);
     // Four more from the same person: the code is off for them alone, and one button makes a new one.
     for (let left = 3; left >= 0; left--) {
       fake.push("events_api", dmEvent(code === "CCCCCC" ? "DDDDDD" : "CCCCCC", { user: "U0STRANGER9" }));

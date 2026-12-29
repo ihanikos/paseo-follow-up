@@ -116,11 +116,11 @@ test("a row ready to archive leads with Archive, first in triage, and not again 
 
 test("Archive's confirm says what Paseo's archive does to this workspace", () => {
   const item = flatItems(rowMenu({ ...base, archive: facts() })).find(i => i.action === "archive")!;
-  assert.equal(item.confirm, "Archive Migration rollout?\nIts agents stop, its terminals close and it leaves your workspace list.\nPaseo deletes its worktree folder. The branch and its commits stay.\nPaseo can restore it later.");
+  assert.equal(item.confirm, "Archive Migration rollout?\nIts agents stop, its terminals close and it leaves your workspace list.\nPaseo deletes its worktree folder. The branch and its commits stay, but files that are only in that folder are gone for good.\nPaseo can restore it later, without those files.");
   assert.equal(archiveConfirm("example-app", facts({ dirty: true, diff: { additions: 12, deletions: 1 }, ahead: 2 })),
-    "Archive example-app?\nIts agents stop, its terminals close and it leaves your workspace list.\nPaseo deletes its worktree folder.\nUncommitted changes (12 added lines, 1 deleted line) are lost.\n2 unpushed commits stay on the local branch.\nPaseo can restore the workspace later, without those changes.");
+    "Archive example-app?\nIts agents stop, its terminals close and it leaves your workspace list.\nPaseo deletes its worktree folder.\nUncommitted changes (12 added lines, 1 deleted line) are lost.\n2 unpushed commits stay on the local branch.\nPaseo can restore the workspace later, without those changes and files that are only in that folder.");
   assert.match(archiveConfirm("x", facts({ dirty: null, diff: { additions: 0, deletions: 4 } })), /Uncommitted changes \(4 deleted lines\) are lost/, "unknown dirty with a diff counts as dirty, as Paseo's warning does");
-  assert.equal(archiveConfirm("x", facts({ dirty: null, diff: null })).split("\n")[2], "Paseo deletes its worktree folder, with any uncommitted changes in it. The branch and its commits stay.",
+  assert.equal(archiveConfirm("x", facts({ dirty: null, diff: null })).split("\n")[2], "Paseo deletes its worktree folder, with any uncommitted changes in it. The branch and its commits stay, but files that are only in that folder are gone for good.",
     "git status not read yet: the line never promises the worktree is clean");
   assert.match(archiveConfirm("x", facts({ running: true })), /^Archive x\?\nAn agent is working in it now\. Archiving stops it and the other agents/);
   assert.equal(flatItems(rowMenu({ ...base, archive: facts({ dirty: true, diff: { additions: 3, deletions: 0 } }) })).find(i => i.action === "archive")!.confirmLoss,

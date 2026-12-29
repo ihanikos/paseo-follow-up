@@ -9,7 +9,8 @@ import { appendFile, readFile, writeFile } from "node:fs/promises";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { act, create, createElement, theme, type Rendered, type TestNode } from "./support/render";
-import { CLOSE_AFTER_MS, lastingTerminals, TerminalRuns, type RunTerminals } from "../server/terminal-runs";
+import { lastingApi } from "../server/lasting-api";
+import { CLOSE_AFTER_MS, TerminalRuns, type RunTerminals } from "../server/terminal-runs";
 import { lostMessage, SECRET_WORD } from "../shared/terminal-run";
 import { rowChips } from "../shared/row-chips";
 import { shortFolder } from "../shared/terminal-command";
@@ -52,15 +53,15 @@ test("Run types the ask's own words and Enter once, however often and from where
 test("a run's terminal is reached over the worker's own connection, never over a request's client", async () => {
   // Paseo 0.23 ends a request's client with its answer; a run is read and its tab closed long after.
   const did: string[] = []; let made = 0;
-  const lasting = lastingTerminals(work => work(++made as never), n => ({ terminals: {
+  const lasting = lastingApi(work => work(++made as never), n => ({ terminals: {
     create: async () => ({ id: `t${n}` }), ref: (id: string) => ({ write: (d: string) => { did.push(`${n} ${id} ${d}`); return 1; }, kill: async () => { did.push(`${n} ${id} closed`); }, capture: async (o: { start: number }) => { did.push(`${n} ${id} read ${o.start}`); return { lines: ["done"] }; } }),
-  } }));
+  } })).terminals;
   const { id } = await lasting.create({ workspaceId: "ws-1", name: "deploy", command: "bash", args: [], size: { rows: 24, cols: 80 } }), tab = lasting.ref(id);
   await tab.write("y"); assert.deepEqual(await tab.capture!({ start: 0 }), { lines: ["done"] }); await tab.kill();
   assert.deepEqual(did, ["2 t1 y", "3 t1 read 0", "4 t1 closed"], "the connection is taken anew each time, also for a tab kept from before");
-  const old = lastingTerminals(work => work({} as never), () => ({}));
+  const old = lastingApi(work => work({} as never), () => ({})).terminals;
   await assert.rejects(old.ref("t1").kill(), /can't run commands from a card/, "a Paseo without terminals");
-  assert.match(await readFile(new URL("../index.server.ts", import.meta.url), "utf8"), /= lastingTerminals\(\);/);
+  assert.match(await readFile(new URL("../index.server.ts", import.meta.url), "utf8"), /terminals: \(\) => api\.terminals,/);
 });
 
 test("a failure is told at once, and Run again uses the same tab unless the developer went on in it", async t => {
@@ -166,16 +167,33 @@ test("the card: the output is shared unless switched off, Run again remembers it
   assert.match(text((await failed({ signIn: true })).root), /It asked for a sign-in, so the agent didn't get the output\./); assert.doesNotMatch(text((await failed({})).root), /asked for a sign-in/);
   // A command that names a secret starts unshared, and the developer can still share it.
   const token = await draw(t, { command: "make deploy-token" }); assert.equal(toggle(token)!.props["aria-checked"], false);
+  // What can still reach the agent stands under the switch before it goes on, and while it is on.
+  const limit = /a password in plain words or a short code reaches the agent too/; assert.match(text(token.root), limit); assert.match(text(r.root), limit); assert.doesNotMatch(text(login.root), limit);
   await act(async () => { toggle(token)!.props.onPress(); }); assert.equal(toggle(token)!.props["aria-checked"], true);
 });
 
-test("the card reads the terminal only while the command runs and it is on screen, and says when it ended", async t => {
+const drawnUntil = (what: string, done: () => boolean) => until(async () => { await act(async () => { await new Promise(f => setImmediate(f)); }); return done(); }, what, 5_000);
+test("the card reads the terminal only while the command runs and it is on screen, once more when it ended, and says how it ended", async t => {
   const r = await draw(t, { running }) as Rendered & { props(p: object): Promise<void> };
   assert.ok(subscribed.has("t1")); await act(async () => { subscribed.get("t1")!(screen()); }); assert.match(text(r.root), /Apply\? \(y\/N\)/);
-  seen.y = 5_000; await until(async () => { await act(async () => { await new Promise(f => setImmediate(f)); }); return !subscribed.size; }, "scrolled away: not read", 5_000);
-  seen.y = 100; await until(async () => { await act(async () => { await new Promise(f => setImmediate(f)); }); return subscribed.size === 1; }, "and back", 5_000);
+  seen.y = 5_000; await drawnUntil("scrolled away: not read", () => !subscribed.size);
+  seen.y = 100; await drawnUntil("and back", () => subscribed.size === 1);
   await r.props({ ran: { code: 3, ms: 900, at: new Date().toISOString() } });
-  assert.equal(subscribed.size, 0, "ended: not read"); assert.match(text(r.root), /Apply\? \(y\/N\)/, "its last picture stays"); assert.match(text(r.root), /exit code 3/); assert.ok(button(r, /^Run again$/));
+  assert.match(text(r.root), /Apply\? \(y\/N\)/, "its last picture stays"); assert.match(text(r.root), /exit code 3/); assert.ok(button(r, /^Run again$/));
+  await act(async () => { subscribed.get("t1")!(screen({ set: [[0, [{ t: "Not applied" }]]] })); }); assert.match(text(r.root), /Not applied/, "the last screen");
+  await drawnUntil("read once more, then nothing", () => !subscribed.size); assert.match(text(r.root), /Not applied/);
+});
+
+test("a command that ended while its card was off screen: the end never stands under a picture that misses it", async t => {
+  const ran = { code: 0, ms: 900, at: new Date().toISOString() }, away = async (terminal: string) => {
+    seen.y = 100; const r = await draw(t, { running: { ...running, terminal } }) as Rendered & { props(p: object): Promise<void> };
+    await act(async () => { subscribed.get(terminal)!(screen()); }); seen.y = 5_000; await drawnUntil("away", () => !subscribed.has(terminal));
+    await r.props({ ran }); assert.ok(!subscribed.has(terminal), "off screen: not read"); seen.y = 100; await drawnUntil("back on screen", () => subscribed.has(terminal)); return r;
+  };
+  t.after(() => { seen.y = 100; });
+  const r = await away("t21"); await act(async () => { subscribed.get("t21")!(screen({ set: [[0, [{ t: "All applied" }]]] })); });
+  await drawnUntil("read once", () => !subscribed.has("t21")); assert.match(text(r.root), /All applied/); assert.doesNotMatch(text(r.root), /Apply\?/);
+  const gone = await away("t22"); await drawnUntil("its terminal is gone", () => !subscribed.has("t22")); assert.doesNotMatch(text(gone.root), /Apply\?/); assert.match(text(gone.root), /Worked/);
 });
 
 test("the card says it asks, in place of Running, and Running again once it goes on", async t => {

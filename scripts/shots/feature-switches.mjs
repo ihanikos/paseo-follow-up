@@ -2,6 +2,7 @@
 import { join } from "node:path";
 import { openHomeRow } from "../ui-home.mjs";
 import { tmpdir } from "node:os";
+import { chatComposer } from "../composer.mjs";
 
 /** The screenshot script's helpers and run state (scripts/screenshots.mjs `kit`), set before the scene runs. */
 let kit;
@@ -83,7 +84,7 @@ async function featureSwitchShots({ shoot, call, seeded }) {
     await shoot(`fs-dock-off-desktop-${theme}`, DESKTOP, theme, async page => {
       await openHome(page); await page.setViewportSize(DESKTOP); await openHomeRow(page, spec.title);
       await page.getByRole("button", { name: "Open", exact: true }).filter({ visible: true }).first().click();
-      await page.getByText(spec.prompt).or(page.getByPlaceholder(/^Message the agent/)).filter({ visible: true }).first().waitFor({ timeout: 60_000 });
+      await page.getByText(spec.prompt).or(chatComposer(page)).filter({ visible: true }).first().waitFor({ timeout: 60_000 });
       await page.waitForTimeout(2000);
       if (await shown(page, "panel").count()) throw new Error("fs-dock-off: the side panel docked with Show Follow-up beside a chat off");
       if (await shown(page, "tab").count()) throw new Error("fs-dock-off: a chat open showed the tab");

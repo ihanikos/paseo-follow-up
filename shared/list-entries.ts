@@ -62,9 +62,9 @@ export const ARCHIVABLE_FOLD = "archivable";
 export type ListEntriesInput = {
   model: HomeModel; closed: Set<string>; openProjects: Set<string>; pages: Record<string, number>;
   results: OmniboxItem[] | null | undefined; hits: Map<string, SearchHit> | null; filter: HomeFilter | null; overseer: boolean; touch: boolean; afterNeeds: boolean;
-  /** A suggestion row (the sources invite) to draw last in Needs you; it counts nowhere. */
-  suggested?: boolean;
-  /** The raised slot has a row that counts nowhere (a running archive review): the slot is drawn even at zero. */
+  /** Rows to draw last in Needs you (the archive review, the sources invite). `asks`: one of them is no mere suggestion, so a list with no Needs you header ends with them. */
+  suggested?: boolean | "asks";
+  /** The raised slot has a row that counts nowhere: the slot is drawn even at zero. */
   uncounted?: boolean;
   /**
    * The Display arrangement (shared/home-arrange.ts): Pinned, then status groups, projects or one flat list. Ignored
@@ -219,6 +219,7 @@ function drawEntries({ model, closed, openProjects, pages, results, hits, filter
       if (!open && x.kind === "project") { folded(x.items); continue; }
       for (const s of x.items) out.push({ type: "row", key: s.key, s, hit: hitOf(s) });
     }
+    if (suggested === "asks" && !hits) out.push({ type: "suggested", key: "s:suggested" });
     if (hits && !out.some(e => e.type === "row")) out.push({ type: "label", key: "l:none", text: "No workspace matches." });
     else if (!out.some(e => e.type === "row")) out.push(arrange.hidden ? { type: "label", key: "l:filtered", text: "No workspace matches these filters." } : { type: "empty", key: "l:nothing" });
     return out;

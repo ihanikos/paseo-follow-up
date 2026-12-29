@@ -1,3 +1,4 @@
+import { noneThere } from "./support/keyed-paseo";
 import test, { type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync, statSync } from "node:fs";
@@ -29,8 +30,9 @@ async function dispatcher(t: TestContext) {
   const paseo: DispatchPaseo = {
     workspaces: {
       create: async o => { creates.push(o); return { id: `ws-${creates.length}`, agents: { create: async () => ({ id: `agent-${creates.length}` }) } } as never; },
-      archive: async () => undefined,
+      archive: async () => undefined, ref: noneThere.workspaces.ref,
     },
+    agents: noneThere.agents,
   };
   const deps: DispatchDeps = {
     store: testStore(DispatchStore, await tempDir(t, "workspace-names-")),
@@ -138,6 +140,7 @@ test("458: the rule", () => {
 // own with a fixed name that says what it is for.
 const FIXED: Record<string, string> = {
   "server/whole-paseo.ts:?": "passes on the options its caller named, on the worker's connection (a workspace without a project)",
+  "server/lasting-api.ts:?": "passes on the options its caller named, on the worker's connection (an-rpc-s-client-ends-with-it)",
   "server/overseer.ts:OVERSEER_TITLE": "the Assistant's own home workspace: its name is the Assistant's",
   "server/job-agent.ts:JOBS_TITLE": "Follow-up's background jobs workspace",
   "server/report-issue/session.ts:title": "Report an issue's workspace: \"Bug: …\" says it is a report about Follow-up, tracked by id",

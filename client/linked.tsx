@@ -17,7 +17,7 @@ import type { LinkedKind, LinkedView, LinkedViewItem } from "../shared/linked";
 import type { ListWorkspace as Workspace } from "../shared/list";
 import { CHIP_MAX, LINKED_EMPTY, linkedChip, linkedFilter, linkedGroups, linkedRow, linkedSpec, pasteToAdd, referencesShown, type LinkedChipModel, type RowGlyph } from "../shared/linked-display";
 import { BRAND_ICONS } from "./brand-icons";
-import { Button, CardRow, IconButton, errorText, space, text, type Theme } from "./kit";
+import { Button, CardRow, IconButton, errorText, space, text, type Theme, hovered } from "./kit";
 import { AfterDelay, Skeleton, SkeletonText, skeletonColor } from "./motion";
 import { SpecChip, SpecSheet } from "./spec";
 import type { Colors } from "./theme";
@@ -51,7 +51,6 @@ export function useLinkedIndex(searching: boolean): Record<string, { key: string
   return useQuery({ queryKey: linkedIndexKey, queryFn: () => read({}), enabled: searching, staleTime: 60_000 }).data?.workspaces;
 }
 
-const hovered = (state: unknown) => !!(state as { hovered?: boolean }).hovered;
 
 /** A brand mark, lucide File or Link, or a Linear state glyph. Hidden from screen readers: the text says it all. */
 export function LinkedGlyph({ glyph, colors: c, size }: { glyph: RowGlyph | { type: "kind"; kind: LinkedKind }; colors: Colors; size: number }) {

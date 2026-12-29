@@ -11,19 +11,19 @@ import { alertId, alertRowWords, type Alert } from "../shared/alerts";
 import { isSecretRowKey } from "../shared/secret-requests";
 import { age } from "../shared/inbox";
 import { PagedRows } from "./paged-list";
-import { Text } from "./text";
+import { Pressable, Text } from "./text";
 import { BarBtn } from "./action-row";
 import { useStartSetup } from "./source-setup";
 import { INVITE_KEY } from "../shared/source-setup";
 import { isDeployCheckRow } from "../shared/deploy-wait";
-import { DismissX, RevealScope, useDismiss } from "./dismiss";
+import { DismissX, useDismiss } from "./dismiss";
 import { runAction } from "./toast-store";
 import type { Theme } from "./kit";
-import { withAlpha } from "./theme";
 import { isStillNeeded } from "../shared/still-needed-setting";
 import { StillNeededRow, type AskDeps } from "./still-needed";
 import { ArchiveReviewCard } from "./archive-review";
-import { ItemReplyForm, ItemReplyLink, type ItemReplyOf } from "./item-reply";
+import type { ItemReplyOf } from "./item-reply";
+import { NeedsAsk } from "./needs-row";
 
 /** Under this, a row's title, line and button don't fit beside each other. */
 const NARROW_ROW = 600;
@@ -63,6 +63,7 @@ export function AlertRows({ theme, compact, stacked: stackedList = compact, aler
   const [inviteArmed, setInviteArmed] = useState(false);
   // Home's list narrows beside the sidebar view and the Assistant: one line there cuts the title to a word.
   const [width, setWidth] = useState(0);
+  const [opened, setOpened] = useState<readonly string[]>([]);
   const stacked = stackedList || (width > 0 && width < NARROW_ROW);
   if (!items.length) return null;
   return <PagedRows items={items} theme={theme} compact={compact} noun={tr("app.alertRows.items")} row={a => {
@@ -79,8 +80,14 @@ export function AlertRows({ theme, compact, stacked: stackedList = compact, aler
     const invite = a.source === "follow-up" && a.key === INVITE_KEY;
     // A secret an agent asked for (shared/secret-requests.ts): the masked field and Write, with a key glyph.
     const secret = a.source === "follow-up" && isSecretRowKey(a.key);
-    // What is missing reads whole: a cut line ends right before the names.
+    // What is missing, and why an agent wants a secret, read whole: the developer decides on it. A long one on a press, with its mark.
     const whole = secret || isDeployCheckRow(a);
+    // Closed, no row is over two workspace rows (nothing-opens-itself-in-needs-you); one that failed gives its room to why.
+    const most = words.failed ? 1 : whole && stacked === stackedList ? 3 : 2, letters = Math.max(200, (width || 300) - (stacked ? 60 : 440)) / 6.2;
+    const cut = (whole || stacked) && (words.line ?? "").split("\n").reduce((n, l) => n + Math.ceil(l.length / letters || 1), 0) > most, read = opened.includes(id);
+    const said = <Text numberOfLines={read ? undefined : most} style={{ flexShrink: 1, color: c.foregroundMuted, fontSize: compact ? 13 : 12, lineHeight: compact ? 18 : 16 }}>{words.line}</Text>;
+    const line = !words.line ? null : !cut ? said : <Pressable accessibilityRole="button" aria-expanded={read} accessibilityLabel={words.line} hitSlop={6} onPress={() => setOpened(o => read ? o.filter(x => x !== id) : [...o, id])}
+      style={{ flexDirection: "row", alignItems: "flex-end", gap: 6 }}>{said}<Icon name={read ? "ChevronUp" : "ChevronDown"} size={14} color={c.foregroundMuted} /></Pressable>;
     const run = () => void startSetup();
     // An agent's request to install or start outside code (shared/approvals.ts, invariant 310): Approve runs it, Decline
     // drops it; both are the developer's only, and the row has no Remove of its own (Decline is its Remove).
@@ -104,49 +111,24 @@ export function AlertRows({ theme, compact, stacked: stackedList = compact, aler
       ? <BarBtn c={c} compact={compact} small primary={false} disabled={false} b={{ name: tr("app.alertRows.openSettings"), icon: "Settings", key: null }} onPress={openShipping} />
       : a.agentId && openAgent ? <BarBtn c={c} compact={compact} small primary={false} disabled={false} b={{ name: tr("app.alertRows.openChat"), icon: "MessageSquare", key: null }} onPress={() => openAgent(a.agentId!)} /> : null;
     const x = approval ? null : <DismissX theme={theme} compact={compact} label={tr("app.alertRows.remove", { alert: a.title })} onArmed={invite ? setInviteArmed : undefined} onPress={() => dismiss({ alert: id }, { restore: { need: a as unknown as { key: string }, index: items.indexOf(a) } })} />;
-    const glyph = <View style={{ width: compact ? 18 : 16, alignItems: "center", paddingTop: compact ? 2 : 0 }}><Icon name={approval ? "ShieldQuestion" : invite ? "Plug" : secret ? "KeyRound" : critical ? "OctagonAlert" : "TriangleAlert"} size={compact ? 17 : 15} color={tone} /></View>;
     // Reply (everything-in-needs-you-takes-a-reply): beside the row's own button, its field under the row.
     const reply: ItemReplyOf | null = a.canReply ? { target: { alert: id }, title: a.title, repliedAt: a.repliedAt,
       secret: a.action?.field?.secret ? { id, name: a.action.field.label } : null } : null;
-    const replyLink = reply && <ItemReplyLink reply={reply} theme={theme} compact={compact} />;
     const failed = words.failed ? <Text numberOfLines={2} style={{ color: c.statusDanger, fontSize: compact ? 13 : 12, lineHeight: compact ? 18 : 16 }}>{words.failed}</Text> : null;
-    return <RevealScope key={id} accessibilityLabel={tr("app.alertRows.needsYou", { alert: words.label })}
+    return <NeedsAsk key={id} theme={theme} compact={compact} stacked={stacked} narrow={stackedList} tone={tone} title={words.title} titleLines={a.action?.field && !stackedList ? 1 : 2} when={when} x={x} button={button} reply={reply}
+      icon={approval ? "ShieldQuestion" : invite ? "Plug" : secret ? "KeyRound" : critical ? "OctagonAlert" : "TriangleAlert"} label={tr("app.alertRows.needsYou", { alert: words.label })}
       onLayout={e => { const w = Math.round(e.nativeEvent.layout.width); if (w > 0) setWidth(w); }}
-      style={{ paddingLeft: compact ? 14 : stackedList ? 12 : 16, paddingRight: stackedList && !compact ? 12 : 16, paddingVertical: compact ? 12 : stacked ? 8 : 5,
-        borderLeftWidth: 2, borderLeftColor: withAlpha(tone, 0.9), ...(compact ? { borderBottomWidth: 1, borderBottomColor: withAlpha(c.border, 0.6) } : {}) }}>
-     <View style={{ flexDirection: "row", alignItems: stacked ? "flex-start" : "center", gap: 10, minHeight: compact ? 32 : 36 }}>
-      {glyph}
-      {stacked ? <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-        <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 8 }}>
-          <Text numberOfLines={2} style={{ flex: 1, minWidth: 0, color: c.foreground, fontSize: compact ? 15 : 13, lineHeight: compact ? 20 : 18, fontWeight: "500" }}>{words.title}</Text>
-          <Text style={{ color: c.foregroundMuted, fontSize: 12, paddingTop: 2, fontVariant: ["tabular-nums"] }}>{when}</Text>
+      // A row with a field keeps room for its title before the field takes the rest.
+      wide={<View style={{ flex: 1, minWidth: a.action?.field ? 200 : 0, gap: 1 }}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 8, minWidth: 0 }}>
+          <Text numberOfLines={1} style={{ flexShrink: 0, maxWidth: reply ? "85%" : "60%", color: c.foreground, fontSize: 13, fontWeight: "500" }}>{words.title}</Text>
+          {!whole && words.line && <Text numberOfLines={1} style={{ flex: 1, minWidth: 0, color: c.foregroundMuted, fontSize: 12 }}>{words.line}</Text>}
         </View>
-        {words.line && <Text numberOfLines={whole ? undefined : 2} style={{ color: c.foregroundMuted, fontSize: compact ? 13 : 12, lineHeight: compact ? 18 : 16 }}>{words.line}</Text>}
+        {whole && line}
         {failed}
-        <View style={{ flexDirection: "row", alignItems: "center", justifyContent: button || replyLink ? "space-between" : "flex-end", gap: 8, marginTop: compact ? 6 : 4 }}>
-          <View style={{ flex: 1, minWidth: 0, flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: 12, rowGap: 6 }}>{button}{replyLink}</View>
-          {x}
-        </View>
-      </View> : <>
-        {/* A row with a field keeps room for its title before the field takes the rest. */}
-        <View style={{ flex: 1, minWidth: a.action?.field ? 200 : 0, gap: 1 }}>
-          <View style={{ flexDirection: "row", alignItems: "center", gap: 8, minWidth: 0 }}>
-            <Text numberOfLines={1} style={{ flexShrink: 0, maxWidth: replyLink ? "85%" : "60%", color: c.foreground, fontSize: 13, fontWeight: "500" }}>{words.title}</Text>
-            {!whole && words.line && <Text numberOfLines={1} style={{ flex: 1, minWidth: 0, color: c.foregroundMuted, fontSize: 12 }}>{words.line}</Text>}
-          </View>
-          {/* Why an agent wants a secret reads whole: the developer decides on it (never cut, wide or narrow). */}
-          {whole && words.line && <Text style={{ color: c.foregroundMuted, fontSize: 12, lineHeight: 16 }}>{words.line}</Text>}
-          {failed}
-        </View>
-        {replyLink}
-        {button}
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
-          <Text style={{ color: c.foregroundMuted, fontSize: 12, fontVariant: ["tabular-nums"] }}>{when}</Text>
-          {x}
-        </View>
-      </>}
-     </View>
-     {reply && <View style={{ paddingLeft: compact ? 28 : 26 }}><ItemReplyForm reply={reply} theme={theme} compact={compact} style={{ marginTop: 10, marginBottom: 4 }} /></View>}
-    </RevealScope>;
+      </View>}>
+      {line}
+      {failed}
+    </NeedsAsk>;
   }} />;
 }

@@ -100,6 +100,15 @@ Public repositories keep their names (checked on GitHub; unknown counts as priva
 name through (`allow_names`). The dry run says what was replaced. If anything still looks like a secret after
 redaction, the dry run refuses. Guarded by `tests/report-issue-redact.test.ts` and `tests/report-issue.test.ts`.
 
+When Follow-up can't read the names to hide, nothing goes out: no plan, no issue and no Open on GitHub link
+(`no-report-without-the-names-to-hide`). The agent, or the sheet ("Not sent: …"), gets one line with why, and that
+nothing was filed. The sheet stays open with the text. A plan is only made after a good read and keeps the text it
+showed. A report about a workspace stops the same way when its agents can't be listed, because their titles are among
+the names. An agent title of one or two everyday words ("Reviewer", "Fix tests", "Agent 2") isn't hidden: it names
+nothing, and hiding it would leave gaps all over the report (`namesSomething`, `server/report-issue-adapter.ts`). Any
+other title is, and the developer can let one through with `allow_names`. Guarded by
+`tests/report-needs-the-names.test.ts`.
+
 ### Diagnostics
 
 Collected only while a report is prepared, never in the background, inside a collapsed `<details>`:
@@ -249,7 +258,7 @@ The shared module has one optional hook for this, `subject: { param, read }` (`R
 | --- | --- | --- |
 | `local` | the first call's reply only, for the agent | title, goal, status, then what `workspace_status` would carry as short rows (`agentView`, fitted to `REPORT_LOCAL_ROOM` so the whole reply stays under `TOOL_BUDGET`): live PRs (repo, number, title, state, checks, conflict, review, error), tasks, questions and batches whole, finished ones the newest few with counts in `history`; live agents from the directory (never loaded), the main first, at most `PAGE.toolPage`, with closed and archived ones as counts (`agentsFinished`); recent `[follow-up]` warnings naming the workspace |
 | `section` | "This workspace" in the bug's diagnostics, redacted again | status kind, following, Auto-send, hold, repairs wait, PR counts by state and draft, checks, conflicts and reviews of open PRs, workflow, refresh errors as codes, last PR read, tasks by status, question counts, batches by state, agent count by provider and the main agent's status, Done age, warning count by code |
-| `privateTitles` | this report's redaction list | the workspace's id, title, goal, Done summary, repository, PR titles and branches, task titles and evidence, question text and background |
+| `privateTitles` | this report's redaction list | the workspace's id, title, goal, Done summary, repository, PR titles and branches, task titles and evidence, question text and background; the titles of its agents, archived and background ones too (`AgentRecords.titles`) |
 
 So a quote in a field, or a log line in the recent-errors block, is replaced as well. The section is built from
 structure only: nothing in it reads free text. A feature request or feedback carries no section (bugs only).

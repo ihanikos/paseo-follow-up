@@ -102,6 +102,26 @@ test("GitHub's answer to adding one is lost, the worker starts anew, and the rev
     assert.notEqual(await s.submit("comment", HEAD), "ok", "nothing is left to send"); assert.deepEqual(s.g.sent.map(x => x.comments.map(c => c.body)), [[...adds]]);
   }
 });
+test("Add pressed in two windows at the same moment is one comment, on a line and in a thread; a while later, elsewhere or by an agent it is another", async t => {
+  const s = await start(t), line = { path: "src/limiter.ts", side: "new" as const, line: 12, code: ["const cap = 40;"] }, on = (id: string, more: object = {}) => s.act({ op: "add", id, line, head: HEAD, body: "Why 40?", ...more } as never);
+  await Promise.all([on("w1"), on("w2")]); assert.equal((await s.all()).length, 1);
+  await Promise.all(["r1", "r2"].map(id => s.act({ op: "add", id, reply: "PRRT_kw1", body: "Yes." }))); assert.equal((await s.all()).length, 2);
+  await on("w3", { line: { ...line, line: 14 } }); await on("w4", { body: "Why 40, though?" }); await s.act({ op: "add", id: "r3", reply: "PRRT_kw2", body: "Yes." }); assert.equal((await s.all()).length, 5);
+  await s.w.r.act({ key: KEY, op: "add", line, head: HEAD, body: "Why 40?" }, agentActor("a-2", "Agent")); assert.equal((await s.all()).length, 6);
+  s.clock.ms += LANDING_MS; await on("w5"); assert.equal((await s.all()).length, 7, "wanted twice, it is there twice");
+});
+test("deleted with older words on screen than it has by now: it stays, and says so; an older page that names no words deletes as before", async t => {
+  const s = await start(t); await s.code(12, "Why 40?"); const id = await s.id("Why 40?"); await s.act({ op: "edit", id, body: "Why 40, and not 60?", was: "Why 40?" });
+  assert.match(await s.no({ op: "remove", id, was: "Why 40?" }), /changed meanwhile, so it wasn't deleted/); assert.deepEqual((await s.all()).map(c => c.body), ["Why 40, and not 60?"]);
+  assert.equal(await s.no({ op: "remove", id, was: "Why 40, and not 60?" }), "ok"); assert.deepEqual(await s.all(), []);
+  await s.code(14, "Or 50?"); assert.equal(await s.no({ op: "remove", id: await s.id("Or 50?") }), "ok");
+  // An agent confirms on the words its dry run showed.
+  await s.code(16, "Per key?"); const at = await s.id("Per key?"), plan = await s.w.r.plan({ key: KEY, op: "remove", id: at }, agentActor("a-2", "Agent")); assert.equal(plan.was, "Per key?"); assert.deepEqual(RPC_TOOLS.find(x => x.name === "pr_review")!.pin!(plan as never), { was: "Per key?" });
+});
+test("a comment was put on another line, and an edit of its words comes from a view that didn't see it: the words change, the newer line stays", async t => {
+  const s = await start(t); await s.code(12, "Why 40?"); const id = await s.id("Why 40?"); await s.act({ op: "edit", id, line: { path: "src/limiter.ts", side: "new", line: 14, code: ["const cap = 40;"] }, head: HEAD });
+  await s.act({ op: "edit", id, body: "Why 40, and not 60?", was: "Why 40?" }); const [c] = await s.all(); assert.deepEqual([c!.line!.line, c!.body], [14, "Why 40, and not 60?"]);
+});
 test("the developer wrote the same words on the same line on github.com: theirs is never taken for ours", async t => {
   const s = await start(t); s.g.pending = { id: "PRR_hub", comments: [{ id: "PRRC_hub", body: "One.", path: "src/limiter.ts", line: 12 }] }; await s.code(12, "One.");
   s.g.on = op => op === "addPullRequestReviewThread" ? "fail" : undefined; await s.submit(); s.g.on = () => undefined; await s.act({ op: "remove", id: await s.id("One.") });
@@ -239,7 +259,7 @@ test("written after a Submit that had arrived: kept, said, and only that goes wi
 });
 test("a verdict given here after a Submit that had arrived doesn't send it again", async t => {
   const s = await start(t); await s.code(12, "One."); s.g.on = op => op === "submitPullRequestReview" ? "lost" : undefined; await s.submit(); s.g.on = () => undefined;
-  assert.match(await s.no({ op: "hold", event: "comment", head: HEAD }), /arrived on the first try/); assert.deepEqual(await s.all(), []); assert.equal(s.g.sent.length, 1);
+  assert.equal((await s.act({ op: "hold", event: "comment", head: HEAD })).review.held?.state, "sent"); assert.deepEqual(await s.all(), []); assert.equal(s.g.sent.length, 1);
 });
 test("a verdict names the comments it was shown with: one added elsewhere since stops it", async t => {
   const s = await start(t); await s.code(12, "One."); const listed = [await s.id("One.")]; await s.code(13, "From another window.");
@@ -291,6 +311,14 @@ test("while a Submit waits for GitHub: the plain read answers at once, an add is
   const s = await start(t); await s.code(12, "One."); const r = s.w.r as any, real = r.d.graphql; let go!: () => void, asked = 0; const gate = new Promise<void>(done => { go = done; }); r.d.graphql = checkedApi({ graphql: async (repo: string, q: string, v: Record<string, string>) => { asked++; await gate; return real(repo, q, v); } }).graphql;
   const id = await s.id("One."), sent = s.submit(); await until(() => asked > 0, "GitHub being asked"); let said = false; const became = s.w.r.ask(KEY, { id, body: "One." }).then(v => { said = true; return v; });
   assert.equal((await s.w.r.ask(KEY)).comments.length, 1); assert.match(await s.no({ op: "add", reply: "PRRT_kw1", body: "Two." }), /already on its way/); assert.equal(said, false); go(); assert.equal(await sent, "ok"); assert.equal((await became).became, "same");
+});
+test("a-kept-summary-opens-its-box: asked by the commit it went on, the worker says a review with these words went, after a restart too, never of other words or another commit", async t => {
+  const s = await start(t), asks = async (body: string, id = HEAD) => (await s.w.r.ask(KEY, { id, body })).became;
+  assert.equal(await asks("Looks right."), undefined, "never sent");
+  await s.act({ op: "submit", head: HEAD, event: "comment", summary: "Looks right." });
+  for (const when of ["at once", "after a restart"]) {
+    assert.deepEqual([await asks("Looks right."), await asks("Looks right to me."), await asks("Looks right.", NEXT)], ["same", "other", undefined], when); await s.w.again();
+  }
 });
 // SEEDS=250 FROM=0 for more of them.
 test("random orders of writing, changing, deleting, a push, a restart and lost or failed answers: each goes once, with its newest words, on its own code or in its own thread, and nothing deleted goes", async t => {

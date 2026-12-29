@@ -1,5 +1,5 @@
 import { sendToAgent } from "../shared/send-behavior";
-import { drawnAlerts, isInvite } from "../shared/source-setup";
+import { drawnAlerts, lastAlerts } from "../shared/source-setup";
 import { useFeatureOn } from "./features";
 import { useText } from "./i18n";
 import { ActivityPage } from "./activity";
@@ -466,6 +466,7 @@ function HomeBody(props: PluginScreenProps & { deps: HomeDeps; onboarding: Onboa
   // Follow-up activity's permanent way in (client/activity.tsx): the dot is amber while something is held, red while
   // something fails, from the usage read Home already makes (no read of its own).
   const activityButton = deps.openActivity ? <ActivityButton theme={theme} compact={compact} sources={deps.sources} onPress={() => deps.openActivity!()} /> : null;
+  const last = lastAlerts(alerts);
   const list = <HomeList model={model} theme={theme} dense={compact} touch={compact} selectedKey={shownKey} onSelect={onSelect}
     keys={{ mode: "select", onOpen: openKey, onKeys: () => setKeysOpen(v => !v), scope: homeRef, claimBody: true,
       onExtra: e => { if (homeKey(e, false, !!openPrs) !== "prs" || e.repeat) return false; openPrs!(); return true; } }}
@@ -483,8 +484,9 @@ function HomeBody(props: PluginScreenProps & { deps: HomeDeps; onboarding: Onboa
     raised={<><AlertRows theme={theme} compact={compact} alerts={drawnAlerts(alerts)} titleOf={titleOf} onDismissed={deps.sources.extras.refreshQueue} openShipping={deps.openShipping} openAgent={navigation ? agentId => navigation.openAgent({ agentId }) : undefined}
       askDeps={{ ...deps.briefDeps, draw: a => <OldAsk ask={a} theme={theme} compact={compact} deps={deps.briefDeps} onDone={deps.sources.extras.refreshQueue} /> }} />
       <NobodyRows theme={theme} compact={compact} data={queue} onDismissed={deps.sources.extras.refreshQueue} /></>}
-    // The sources invite: a suggestion, last in Needs you and counted nowhere (shared/source-setup.ts countedAlerts).
-    suggested={alerts.some(isInvite) ? <AlertRows theme={theme} compact={compact} alerts={alerts.filter(isInvite)} titleOf={titleOf} onDismissed={deps.sources.extras.refreshQueue} /> : undefined}
+    // Last in Needs you: the archive review, then the sources invite (shared/source-setup.ts lastAlerts).
+    asksLast={last.some(a => a.review)}
+    suggested={last.length ? <AlertRows theme={theme} compact={compact} alerts={last} titleOf={titleOf} onDismissed={deps.sources.extras.refreshQueue} openAgent={navigation ? agentId => navigation.openAgent({ agentId }) : undefined} /> : undefined}
     afterNeeds={compact && model.needs > 0 && setupRow ? <><SetupOffer theme={theme} compact view={props.onboarding} /><FinishSetupLine theme={theme} compact /></> : undefined}
     emptyAction={dispatchOn ? <Button theme={theme} compact={compact} kind="primary" icon={NEW_ICON} title={NEW_NAME} onPress={() => openNew()} /> : undefined}
     top={<ListTop theme={theme} dense={compact} title={compact ? undefined : <ListHeader theme={theme} compact={compact} onSettings={deps.openSettings} onKeys={() => setKeysOpen(v => !v)} onStats={openStats} onPrs={openPrs} onNew={dispatchOn ? () => openNew() : undefined} newLabel={newLabel} newBadge={newBadge} activity={activityButton} />}>

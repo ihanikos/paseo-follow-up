@@ -13,8 +13,8 @@
    - **Another text replaces the question.** Asked again with a different text, the open question is superseded, never kept
      with the old draft; asked again with none, its text stays.
    - **On one decision only**: `needs_you` with two refuses it.
-   - **On Telegram and Slack** it is its own message right before the question, every character as given; if it can't go, the question says it is in
-     Paseo.
+   - **On Telegram and Slack** it is behind a button under the question, and comes on a press, alone, every character as
+     given (invariant 1357); if it can't go, the press says it is on the card.
    - **It follows its task**: a status write keeps it, a new one replaces it, and it leaves with the ask. A `needs_you` that
      folds into another card, or a task another question covers, says its text isn't on that card and which call puts it there.
    2026-12-22, the developer, on an action whose text was only in the chat: "put everything in the needs you item or a

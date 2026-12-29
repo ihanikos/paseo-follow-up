@@ -205,7 +205,9 @@ export function CommandRow({ command, workspaceId, theme, compact, ran, running 
     {risks.length > 0 && <Text style={{ color: c.statusDanger, fontSize: 13, lineHeight: 19, fontWeight: "700" }}>{risks.map(r => t(`needsYou.command.risk.${r}`)).join(" ")}</Text>}
     {canRun && !running && here && <Text style={line(c.foregroundMuted)}>{here.folder ? t("needsYou.command.where", { host: here.host, folder: here.folder }) : t("needsYou.command.whereHost", { host: here.host })}</Text>}
     {canRun && !running && here && (here.signIn ? <Text style={line(c.foregroundMuted)}>{t("needsYou.command.signIn")}</Text>
-      : <View style={{ flexDirection: "row" }}><Switch theme={theme} compact={compact} label={t("needsYou.command.share")} value={share} onChange={on => SHARE.set(key!, on)} /></View>)}
+      : <View style={{ gap: 4 }}><View style={{ flexDirection: "row" }}><Switch theme={theme} compact={compact} label={t("needsYou.command.share")} value={share} onChange={on => SHARE.set(key!, on)} /></View>
+        {/* Whether it is on or off: it is read before the switch goes on (the-agent-gets-the-output). */}
+        <Text style={line(c.foregroundMuted)}>{t("needsYou.command.shareLimit")}</Text></View>)}
     {(canOpen || running) && <View style={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap", columnGap: 10, rowGap: 6 }}>
       {canRun && !running && <Button theme={theme} compact={compact} kind={risks.length ? "risk" : "primary"} icon="Play" title={t(ran ? "needsYou.command.runAgain" : "needsYou.command.run")} accessibilityHint={t("needsYou.command.runHint")} loading={starting} disabled={starting} onPress={run} />}
       {site && <Button theme={theme} compact={compact} kind="primary" icon="ExternalLink" title={t(painted!.code ? "needsYou.command.copyAndOpen" : "needsYou.command.openSite", { site })} onPress={openSite} />}
