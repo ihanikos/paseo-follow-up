@@ -164,7 +164,7 @@ export function ReportSheet({ request, theme, layout, openAgent, onClose }: { re
         style={{ flexDirection: "row", alignItems: "center", gap: 6, alignSelf: "flex-start", minHeight: compact ? 44 : 0 }}>
         <Icon name="Plus" size={14} color={c.foregroundMuted} /><Text style={t.meta}>{tr("app.reportIssue.include", { workspace: aboutName })}</Text>
       </Pressable> : null}
-      <DictatedField theme={theme} compact={compact} value={words} onChangeText={setWords} multiline autoFocus={!compact} placeholder={placeholder} placeholderTextColor={c.foregroundMuted} accessibilityLabel={tr("app.reportIssue.describeIt")}
+      <DictatedField theme={theme} compact={compact} value={words} onChangeText={setWords} multiline autoFocus={!compact} placeholder={placeholder} accessibilityLabel={tr("app.reportIssue.describeIt")}
         style={{ flex: 1, minHeight: 72, borderWidth: 1, borderColor: c.border, borderRadius: 8, backgroundColor: c.surface0, paddingHorizontal: 12, paddingVertical: 10, color: c.foreground, fontSize: compact ? 14 : 13, lineHeight: compact ? 20 : 18, textAlignVertical: "top" }} />
       {phase.kind === "failed" ? <Text accessibilityRole="alert" numberOfLines={3} style={{ color: c.statusDanger, fontSize: 12, lineHeight: 17 }}>{tr("app.reportIssue.notSent", { error: phase.message })}</Text>
         : <View style={{ flexDirection: "row", gap: 8 }}>

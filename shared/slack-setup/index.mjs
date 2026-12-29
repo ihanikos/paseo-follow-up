@@ -1,4 +1,4 @@
-// Vendored from paseo-plugin-kit v0.5.1-beta.4.2 (slack-setup/index.mjs). Do not edit; change the kit and run `paseo-kit vendor slack-setup <dir>`.
+// Vendored from paseo-plugin-kit v0.5.1-beta.4.3 (slack-setup/index.mjs). Do not edit; change the kit and run `paseo-kit vendor slack-setup <dir>`.
 /**
  * The pure parts of setting up a Slack app: the link that creates it, a name that fits, which token was pasted, the
  * app's own pages, and Slack's error codes in plain words. No imports, nothing calls Slack, and no text here ever

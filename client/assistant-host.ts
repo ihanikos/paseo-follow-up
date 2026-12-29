@@ -48,18 +48,12 @@ export function assistantRpc(): PluginClientContext["rpc"] | null {
   const host = s.choice?.hostId;
   return host ? s.copies.find(c => c.hostId === host)?.rpc ?? null : null;
 }
+/** What this page knows of the fleet, drawn again as it changes. */
+const useShared = (): Shared => { const s = shared(), at = () => s.version; useSyncExternalStore(sub, at, at); return s; };
 /** The label of the Assistant's host while two hosts or more share Follow-up, else null (one host: no label). */
-export function useAssistantHostLabel(): string | null {
-  const s = shared();
-  useSyncExternalStore(sub, () => s.version, () => s.version);
-  return s.choice?.label ?? null;
-}
+export const useAssistantHostLabel = (): string | null => useShared().choice?.label ?? null;
 /** The Assistant's host's id while two hosts or more share Follow-up, else null. */
-export function useAssistantHostId(): string | null {
-  const s = shared();
-  useSyncExternalStore(sub, () => s.version, () => s.version);
-  return s.choice?.hostId ?? null;
-}
+export const useAssistantHostId = (): string | null => useShared().choice?.hostId ?? null;
 /** Where a line (Telegram, Slack) can be connected; `rpc` is null while that host is offline. */
 export type LineHost = { hostId: string; label: string; rpc: PluginClientContext["rpc"] | null };
 /**
@@ -67,8 +61,7 @@ export type LineHost = { hostId: string; label: string; rpc: PluginClientContext
  * there before keeps working and shows). Null with one host: the cards are as they were.
  */
 export function useLineHosts(): readonly LineHost[] | null {
-  const s = shared();
-  useSyncExternalStore(sub, () => s.version, () => s.version);
+  const s = useShared();
   if (!s.choice) return null;
   const { hostId, label } = s.choice, up = (s.live ?? s.copies).filter(c => c.online);
   return [{ hostId, label, rpc: up.find(c => c.hostId === hostId)?.rpc ?? null }, ...up.filter(c => c.hostId !== hostId)];
@@ -80,11 +73,7 @@ function noteLive(copies: readonly AssistantCopy[]): void {
   if (s.choice && (!was || onPage(was) !== onPage(copies))) bump(s);
 }
 /** The one notice after the Assistant moved because its host left (edge 21), else null. */
-export function useAssistantNotice(): string | null {
-  const s = shared();
-  useSyncExternalStore(sub, () => s.version, () => s.version);
-  return s.notice;
-}
+export const useAssistantNotice = (): string | null => useShared().notice;
 function sub(listener: () => void) { const s = shared(); s.listeners.add(listener); return () => { s.listeners.delete(listener); }; }
 
 /** The one line: the Assistant moved because its host left (edge 21), or a host's own stepped aside (fresh). */
@@ -113,10 +102,8 @@ export async function settleAssistantHost(all: readonly { serverId: string; labe
   }));
   const byHost = new Map(copies.map(c => [c.hostId, c]));
   const candidates: HostCandidate[] = all.map(h => ({ hostId: h.serverId, label: h.label.trim() || h.serverId, online: h.status === "online", hasCopy: byHost.has(h.serverId), facts: s.facts.get(h.serverId)?.facts ?? null }));
-  const choice = chooseAssistantHost(candidates);
-  const next = choice;
-  const was = s.choice;
-  if (JSON.stringify(was) !== JSON.stringify(next)) {
+  const next = chooseAssistantHost(candidates);
+  if (JSON.stringify(s.choice) !== JSON.stringify(next)) {
     s.choice = next;
     bump(s);
   }

@@ -202,10 +202,3 @@ export function questionColumns(width: number, l: QuestionLayout): QuestionColum
   context = Math.min(CONTEXT_MAX, rest - text);
   return { text: Math.round(text), form: l.formWidth, context: Math.round(context), used: Math.round(text + context + l.formWidth + 2 * COL_GAP) };
 }
-
-/**
- * The reader's content width (px) in a 2000 and a 2560 px window: the window less Paseo's 320 px sidebar, the 380 px
- * index and its divider, and the reader's 28 px padding each side. What invariant 301 and tests/wide-screens.test.ts
- * check a question at.
- */
-export const WIDE_READERS = [2000, 2560].map(win => win - 320 - PANE_PX - 1 - 56);

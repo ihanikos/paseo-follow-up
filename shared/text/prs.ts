@@ -408,7 +408,7 @@ export default texts(() => ({
       far: ["GitHub takes comments only up to 3 lines from a change.", "Toast after a press on a line further away."],
       notSent: ["Not sent until you look at it", "Under an unsent comment whose lines are gone after new commits."],
       elsewhere: ["Put it on another line", "Button under such a comment."],
-      pressOne: ["Press the line it belongs to", "After that button, until a line is pressed."],
+      pressOne: ["Choose the line it belongs to", "After that button, until a line is chosen."],
       noFile: ["On files that are no longer in this pull request", "Over unsent comments whose file left the pull request."],
       strays: ["Not sent, and no longer possible here. Copy what you still need.", "Over comments and replies the developer had typed and not added, whose file or thread left the pull request, or whose pull request was closed or merged."],
       onHost: ["Saved in the review on {{host}}, not in the one you see here.", "Toast with Follow-up on two computers or more, when both hold a review of this pull request and a comment was saved in the other one. {{host}} is that computer's name."],

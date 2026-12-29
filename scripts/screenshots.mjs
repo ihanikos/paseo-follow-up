@@ -31,12 +31,13 @@ import { execFile, execFileSync } from "node:child_process";
 import { promisify } from "node:util";
 import { openSync, existsSync, readFileSync as readFileNow } from "node:fs";
 import * as fs from "node:fs/promises";
-import { basename, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { tmpdir } from "node:os";
 import { assertNoRealNames } from "./real-names.mjs";
 import { freePort } from "./free-port.mjs";
+import { installedPaseoServer, paseoPictureMarkdown } from "./paseo-picture.mjs";
 import { createRequire } from "node:module";
 import { tsImport } from "tsx/esm/api";
 import { DaemonClient } from "@getpaseo/client/internal/daemon-client";
@@ -1579,14 +1580,18 @@ const MD_LIST_STATES = [
 /**
  * Images in agent text (`--only chat-images`, an-image-in-text-is-never-its-link): the developer's message carries an
  * attached screenshot as Paseo writes it (`![Image](file://…/paseo-attachments-…/<sha256>.png)`, a real PNG the run
- * writes where Paseo would, in the OS temp dir, and removes at the end: `writeAttachmentFixture`), and the agent's reply names a remote image and an attachment
- * Paseo already cleared, so the shots show the thumbnail and both chips. `{{ATTACH}}` and `{{GONE}}` are filled in once
+ * has Paseo save where it keeps them, and removes at the end: `writeAttachmentFixture`), and the agent's reply shows it too,
+ * a remote image and an attachment no longer on disk, so the shots show the thumbnails and both chips. `{{ATTACH}}` and `{{GONE}}` are filled in once
  * the root exists. Fictional data only.
  */
 const CHAT_IMG_STATES = [
   { key: "img-msg", project: "app", title: "Checkout button overlap", minute: 164, prompt: "APP-231: the Pay button overlaps the total on narrow screens, see the screenshot.\n\n![Image]({{ATTACH}})",
     steps: [rpc("follow.enroll", { goal: "APP-231 Pay button overlaps the total" }), bash("pnpm test checkout-layout", "pass 9"), msg([
-      "Fixed: the total now wraps above **Pay** below 380 px. Here is the design note it follows:",
+      "Fixed: the total now wraps above **Pay** below 380 px. This is the overlap I reproduced first:",
+      "",
+      "![Image]({{ATTACH}})",
+      "",
+      "Here is the design note it follows:",
       "",
       "![the checkout spacing spec](https://example.com/acme/checkout-spacing.png)",
       "",
@@ -8365,8 +8370,8 @@ const home = join(root, "home"); const plugin = join(root, "plugin"); const fixt
 const clockFile = join(root, "clock-offset");
 const attachDir = only.includes("chat-images") ? await writeAttachmentFixture() : null;
 /**
- * A real attached screenshot for `--only chat-images`, where Paseo keeps one: a `paseo-attachments-<random>` folder in
- * the OS temp dir (follow.attachment-image reads nothing else), `<sha256>.png`
+ * A real attached screenshot for `--only chat-images`, saved by the installed Paseo itself where that version keeps one
+ * (scripts/paseo-picture.mjs; follow.attachment-image reads nothing else): the run's own Paseo home, or its temp dir
  * (a small drawn PNG: a fictional checkout card whose Pay button overlaps its total), filled into CHAT_IMG_STATES.
  */
 async function writeAttachmentFixture() {
@@ -8382,14 +8387,12 @@ async function writeAttachmentFixture() {
   const chunk = (type, data) => { const len = Buffer.alloc(4); len.writeUInt32BE(data.length); const td = Buffer.concat([Buffer.from(type), data]); const c = Buffer.alloc(4); c.writeUInt32BE(crc(td)); return Buffer.concat([len, td, c]); };
   const ihdr = Buffer.alloc(13); ihdr.writeUInt32BE(W, 0); ihdr.writeUInt32BE(H, 4); ihdr[8] = 8; ihdr[9] = 6;
   const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk("IHDR", ihdr), chunk("IDAT", deflateSync(px)), chunk("IEND", Buffer.alloc(0))]);
-  const folder = await fs.mkdtemp(join(tmpdir(), "paseo-attachments-"));
-  await fs.chmod(folder, 0o700);
-  const file = join(folder, `${createHash("sha256").update(png).digest("hex")}.png`);
-  await fs.writeFile(file, png, { mode: 0o600 });
+  await fs.mkdir(home, { recursive: true });
+  const file = fileURLToPath(paseoPictureMarkdown(installedPaseoServer(), { home, temp: tmpdir(), png }).match(/\((file:[^)]+)\)/)[1]), folder = dirname(file);
   const gone = join(folder, `${createHash("sha256").update("cleared").digest("hex")}.png`);
   for (const s of CHAT_IMG_STATES) {
     s.prompt = s.prompt.replace("{{ATTACH}}", `file://${file}`);
-    for (const step of s.steps) if (step.item?.text) step.item.text = step.item.text.replace("{{GONE}}", `file://${gone}`);
+    for (const step of s.steps) if (step.item?.text) step.item.text = step.item.text.replace("{{ATTACH}}", `file://${file}`).replace("{{GONE}}", `file://${gone}`);
   }
   return folder;
 }

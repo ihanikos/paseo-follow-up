@@ -1,5 +1,5 @@
 import { sourceDirectory, type SourceDirectory } from "./source-tools";
-import { ISSUE_FIELDS, LEFT_FIELDS, LIST_FIELDS, PAGE_SIZE, QUEUE_FIELDS, openIssues, parseIssue, parseIssuePage, parseViewerId, type LinearIssue } from "../shared/linear-issues";
+import { PAGE_SIZE, openIssues, parseIssue, parseIssuePage, parseViewerId, type LinearIssue } from "../shared/linear-issues";
 
 /** How long a list read is reused, shared by every reader (concurrent-readers-share-one-request). */
 export const LIST_TTL_MS = 60_000;
@@ -11,6 +11,17 @@ export const SWEEP_CALL_TIMEOUT_MS = 20_000;
 export const PAGES_MAX = 40;
 /** Pages read per PAGE_SIZE open issues wanted, at most (closed issues in between take room). */
 export const OPEN_PAGES_PER_LIMIT = 3;
+/** Fields a list read asks for: small enough that a page of 25 stays under mcpproxy's reply cap. */
+const LIST_FIELDS = ["id", "uuid", "title", "url", "gitBranchName", "status", "statusType", "team", "updatedAt", "priority"] as const;
+/** Fields a single-issue read asks for. */
+const ISSUE_FIELDS = [...LIST_FIELDS, "description", "assignee"] as const;
+/** Fields the Morning brief's sweep asks for: New's, plus what the brief and the ranker show (due, project, milestone, who opened it and when). */
+const QUEUE_FIELDS = ["id", "uuid", "title", "url", "status", "statusType", "team", "updatedAt", "priority", "dueDate", "project", "projectMilestone", "createdAt", "createdBy", "createdById"] as const;
+/**
+ * Fields the sweep's lookup of an issue that left the queue asks for: enough to say why, and (the queue's fields plus
+ * `assigneeId`) to put it back when it never left: still the developer's, in a queue state, missed by the walk.
+ */
+const LEFT_FIELDS = [...QUEUE_FIELDS, "assignee", "assigneeId"] as const;
 
 import type { LinearList } from "../shared/linear-issues";
 import { NEW_NAME } from "../shared/new-name";

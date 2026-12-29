@@ -374,12 +374,15 @@ and at most `TURN_READ_CAP` entries, and the engine's and the inbox's handlers s
   only skipping the whole-file string saves anything. 2.0.2-beta.1 live mix: the whole-inbox stringify was 26.5 of the
   inbox's 76 MB per 5 min; a one-entry change and its write allocate 93 KB (main 181).
 - **A send lists agents at most once per tick** (`a-send-lists-agents-at-most-once-per-tick`). The engine starts each
-  tick on the gateway (`tickStarted`); a decision that needs current status (`fresh: "agents"`, before a send)
-  re-lists agents once in that tick and then reads that list, which lifecycle events keep patched. Within the tick a
-  listed "loaded" row is trusted without a `fetch_agent`, each agent's subagents are listed at most once, and the send
-  reads its recipient and the recovery-labelled agents from the list. 2026-11-13: each send listed every agent three
-  times and fetched its recipient (46 daemon requests a minute for 6 sends). Guarded by `tests/daemon-load.test.ts`
-  and `test:scale`.
+  tick on the gateway (`tickStarted`). A send reads its own workspace's agents once in that tick
+  (`DaemonDirectory.workspaceAgents`: Paseo's workspace filter, plus by id the main agent and any agent Follow-up knows
+  there that the answer lacks) and then those rows, which lifecycle events keep patched. A pull request's own agent is
+  asked by id (`agentNow`). Within the tick a "loaded" row that was answered for is trusted without a `fetch_agent`, each
+  agent's subagents are listed at most once, and the send reads its recipient and the recovery-labelled agents from the
+  answer. The agents that tasks name only feed status lines, so they come from the rows in memory. Until 2026-12-29 a send
+  re-listed every agent once a tick; Paseo 0.23 builds them all for each page of an unsorted list. 2026-11-13: each send listed every agent three
+  times and fetched its recipient (46 daemon requests a minute for 6 sends). Guarded by `tests/daemon-load.test.ts`,
+  `tests/send-reads-its-workspace.test.ts` and `test:scale`.
 
 ## Lifecycle of an agent session
 
