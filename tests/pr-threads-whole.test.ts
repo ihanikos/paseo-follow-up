@@ -23,19 +23,19 @@ const pr = (n: number, all: Thread[]) => ({
   isInMergeQueue: false, autoMergeRequest: null, commits: { nodes: [] }, reviewRequests: { nodes: [] }, latestReviews: { nodes: [] }, reviewThreads: pageOf(all), labels: { nodes: [] },
 });
 
-function page(dir: string, threads: Record<number, Thread[]>, gh: { asked: string[]; prs?: string[][]; down?: boolean; left?: number }, clock = { now: NOW }) {
+function page(dir: string, threads: Record<number, Thread[]>, gh: { asked: string[]; prs?: string[][]; details?: number; down?: boolean; left?: number }, clock = { now: NOW }) {
   const rateLimit = { cost: 1, get remaining() { return gh.left ?? 4900; }, limit: 5000, resetAt: "2026-05-06T11:00:00Z" };
   const all = () => Object.entries(threads).map(([n, t]) => pr(Number(n), t));
-  const rest = (v: Record<string, unknown>, as: (c: ReturnType<typeof pageOf>) => object) => {
+  const rest = (v: Record<string, unknown>, as: (c: ReturnType<typeof pageOf>) => object, size?: number) => {
     gh.asked.push(`${v.id} after ${v.after}`);
     if (gh.down) throw Object.assign(new Error("GitHub HTTP 502"), { status: 502 });
-    return { data: { rateLimit, node: { reviewThreads: as(pageOf(threads[Number(String(v.id).slice(3))]!, Number(v.after))) } } };
+    return { data: { rateLimit, node: { reviewThreads: as(pageOf(threads[Number(String(v.id).slice(3))]!, Number(v.after), size)) } } };
   };
   return trackPersistence(dir, new PrInbox({
     dir, now: () => clock.now, on: () => true, workspaceOf: async () => null, act: async () => ({ state: "submitted", result: "ok" }),
     repoApi: checkedApi({ graphql: async (_repo: string, query: string, v: Record<string, unknown>) => {
-      if (query === restThreadsQuery(true)) return rest(v, c => c);
-      const p = all().find(x => query === detailQuery(x.number));
+      if (query === restThreadsQuery(true)) return rest(v, c => c, 15); // half the list's page, as GitHub's
+      const p = all().find(x => query === detailQuery(x.number)); if (p) gh.details = (gh.details ?? 0) + 1;
       return { data: { repository: { pullRequest: p && { ...p, rowCommits: { nodes: [] }, body: "", bodyHTML: "" } } } };
     } }) as PrInboxDeps["repoApi"],
     api: checkedApi({ accounts: async () => ["fern-dev"], graphqlAs: async (_a: string | null, query: string, v: Record<string, unknown>) => {
@@ -102,6 +102,43 @@ test("a PR opened by its link counts them all too, and its own list still starts
   const d = await page(await tempDir(t, "prs-whole-"), { 7: many(60, true) }, { asked: [] }).detail(`${REPO}#7`);
   assert.deepEqual(d.pr!.threads, { resolved: 60, total: 60, fromOthers: false });
   assert.equal(d.threadsCursor, "30", "Show more still has the rest");
+});
+
+test("a PR with more threads than a read takes says so, and its page counts the same", async t => {
+  const inbox = page(await tempDir(t, "prs-whole-"), { 7: many(660, true) }, { asked: [] });
+  const v = await inbox.read({ wait: true });
+  assert.deepEqual(v.prs[0]!.threads, { resolved: 630, total: 660, fromOthers: false });
+  assert.match(v.error ?? "", /more review threads than Follow-up reads/);
+  const own = page(await tempDir(t, "prs-whole-"), { 7: many(660, true) }, { asked: [] });
+  assert.deepEqual((await own.detail(`${REPO}#7`)).pr!.threads, v.prs[0]!.threads);
+});
+
+test("a PR past the limit is never read more often than any other", async t => {
+  const reads = async (n: number) => {
+    const gh = { asked: [] as string[], prs: [] as string[][], details: 0 }, clock = { now: NOW };
+    const inbox = page(await tempDir(t, "prs-whole-"), { 7: many(n, true) }, gh, clock);
+    await inbox.read({ wait: true }); await inbox.detail(`${REPO}#7`);
+    inbox.reviewSent(`${REPO}#7`, "comment");
+    // The open page asks for the list and the PR every half minute.
+    for (let i = 0; i < 10; i++) { clock.now += 30_000; await inbox.read({ wait: true }); await inbox.detail(`${REPO}#7`); }
+    return { list: gh.prs.length, page: gh.details };
+  };
+  assert.deepEqual(await reads(660), await reads(20));
+});
+
+test("a failed page never puts partial counts over a PR's whole ones on its page, and the next ask reads it again", async t => {
+  for (const listed of [true, false]) {
+    const gh = { asked: [] as string[], down: false }, clock = { now: NOW }, threads = { 7: [...many(60, true), thread(false)] };
+    const inbox = page(await tempDir(t, "prs-whole-"), threads, gh, clock);
+    if (listed) await inbox.read({ wait: true }); else await inbox.detail(`${REPO}#7`);
+    gh.down = true;
+    const whole = { resolved: 60, total: 61, fromOthers: true };
+    assert.deepEqual((await inbox.detail(`${REPO}#7`, { again: true })).pr!.threads, whole, `listed: ${listed}`);
+    gh.down = false; gh.asked = []; clock.now += 61_000;
+    threads[7] = [...threads[7].slice(0, 60), { ...threads[7][60]!, isResolved: true }];
+    assert.deepEqual((await inbox.detail(`${REPO}#7`)).pr!.threads, { resolved: 61, total: 61, fromOthers: false });
+    assert.ok(gh.asked.length, "nothing else moved, and it was still read again");
+  }
 });
 
 test("a page of the rest costs a point, with or without who wrote", () => {
