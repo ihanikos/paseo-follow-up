@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { archiveAllConfirm } from "../shared/finish";
 import { REVIEW_ACTIONS, archiveReviewSettingSchema, type ReviewView } from "../shared/archive-review";
 import { SCALE } from "../shared/scale";
 import { treeForAgent } from "../shared/agent-tree";
@@ -84,6 +85,8 @@ export type RpcTool = {
   view?: (out: any, args: Record<string, any>) => unknown;
   /** What an agent never gets, taken out of every answer: the read, the dry run's `before` and the confirm's result. */
   seen?: (out: any) => unknown;
+  /** What the developer is asked for this change, from the arguments and the `before` read's answer (null: it failed): the dry run's `question`. Undefined only when there is nothing to ask. */
+  asks?: (args: Record<string, any>, before: any) => string | undefined;
   /** Every value the change makes other than it is now, for the dry run: the ones its arguments don't name too. Throws why it can't be done. */
   changes?: (change: any, before: any) => Changed[] | undefined;
   /** Its RPC does one thing once however often it runs with one input (a reply id): a failed confirm keeps its plan, so the same planId tries again. */
@@ -132,7 +135,14 @@ export const RPC_TOOLS: readonly RpcTool[] = [
       ready: (out.workspaces ?? []).filter(w => w.readyToArchive).slice(0, 200).map(w => ({ workspaceId: w.workspaceId, title: w.title, ...(w.done ? { done: true } : {}) })),
       stays: (out.workspaces ?? []).filter(w => !w.readyToArchive).slice(0, 200).map(w => ({ workspaceId: w.workspaceId, title: w.title, why: w.line })) }) },
   { name: "archive_finished", rpc: "follow.archive-finished", kind: "planned", before: { rpc: "follow.finish-status" },
-    input: z.strictObject({ workspaceIds: z.array(id).min(1).max(SCALE.workspaces).optional(), ...confirm }), toRpc: a => a.workspaceIds ? { workspaceIds: a.workspaceIds } : {} },
+    input: z.strictObject({ workspaceIds: z.array(id).min(1).max(SCALE.workspaces).optional(), ...confirm }), toRpc: a => a.workspaceIds ? { workspaceIds: a.workspaceIds } : {},
+    // archive-questions-name-what-is-lost: Archive N's own confirm, for the ready ones this call names.
+    asks: (a, before: { workspaces?: { workspaceId: string; readyToArchive: boolean }[] } | null) => {
+      // Which ones isn't known: the warning stays, without a count.
+      if (!before?.workspaces) return ["Archive the finished workspaces? Follow-up couldn't read which ones are ready.", ...archiveAllConfirm(2).split("\n").slice(1)].join("\n");
+      const n = before.workspaces.filter(w => w.readyToArchive && (!a.workspaceIds || a.workspaceIds.includes(w.workspaceId))).length;
+      return n ? archiveAllConfirm(n) : undefined;
+    } },
   // The weekly archive review (shared/archive-review.ts): read, and what an agent may do. No tool records a pick.
   { name: "archive_review", rpc: "follow.archive-review", kind: "read", input: none,
     view: (out: { review: ReviewView | null; evidence: Record<string, string[]> }) => out.review ? { ...out.review, rows: out.review.rows.map(r => ({ ...r, evidence: out.evidence[r.workspaceId] ?? [] })) } : { review: null } },

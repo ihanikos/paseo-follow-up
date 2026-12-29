@@ -1020,7 +1020,8 @@ re-checks `finished` (a declared Done goes on the agent's word), and sends Paseo
 is reported. The toast says what was archived and what stayed (`archiveResultLine`).
 
 Agents: `finish_status` (read, `follow.finish-status`) lists ready workspaces and every other one's stay line;
-`archive_finished` (planned) runs the same handler as Archive N. Tests: `tests/finish.test.ts`.
+`archive_finished` (planned) runs the same handler as Archive N, and its dry run's `question` is Archive N's own. Neither
+promises back files that were only in a deleted folder (`archive-questions-name-what-is-lost`, 1148.7). Tests: `tests/finish.test.ts`.
 
 ### The weekly archive review
 
