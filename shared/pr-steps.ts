@@ -36,9 +36,14 @@ export function stepAllowed(workflow: StepSettings | null | undefined, step: PrS
   if (step === "update") return true;
   if (step === "reply") return replyAllowed(workflow);
   const by = SWITCH[step] ?? step, set = step === "merge" || !workflow.steps || !Object.hasOwn(workflow.steps, by) ? undefined : workflow.steps[by];
-  if (set !== undefined) return set === "agent";
+  if (set) return set === "agent"; // null in a change that isn't saved yet: as Review says
   return workflow.review === "none" && NO_REVIEW.includes(step);
 }
+
+/** The switches of Settings: every settable step but replies, which Review comments holds. */
+export const STEP_SWITCHES = SETTABLE_STEPS.filter(s => s !== "reply") as Exclude<SettableStep, "reply">[];
+/** What "Always in this repository" on a step's card would set; null for a step no setting allows. */
+export const alwaysStep = (step: PrStep): SettableStep | null => { const s = SWITCH[step] ?? step; return (SETTABLE_STEPS as readonly string[]).includes(s) ? s as SettableStep : null; };
 
 /** What Settings shows for replies. "open": Review comments says reply and nobody answered yet, so agents ask and the choice is shown; "off": it says fix only or off. */
 export const replyChoice = (w: StepSettings): "agent" | "ask" | "open" | "off" =>

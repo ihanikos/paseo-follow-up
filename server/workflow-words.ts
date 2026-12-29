@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { andList } from "../shared/dispatch";
 import { PR_WORKFLOW_LABELS } from "../shared/pr-workflow";
-import { SETTABLE_STEPS, stepAllowed, STEP_CAN, type SettableStep } from "../shared/pr-steps";
+import { SETTABLE_STEPS, stepAllowed, STEP_CAN, type SettableStep, type StepSettings } from "../shared/pr-steps";
 import { repoKey } from "../shared/reviewers";
 import { workflowInput } from "./saved-parts";
 import { applyChange, findWorkflow, sameSettings, workflowById, workflowFor, type PrWorkflowConfig, type SetPrWorkflowInput, type Workflow, type WorkflowSettings } from "../shared/workflows";
@@ -25,10 +25,14 @@ const words: Record<Exclude<keyof WorkflowSettings, "steps">, (v: any) => string
 const FIELDS: readonly [Exclude<keyof WorkflowSettings, "steps">, string][] = [["review", "Review"], ["reviewComments", "Review comments"], ["mergeMethod", "Merge method"], ["ship", "Shipping tool"], ["reviewFix", "Review fixes"]];
 /** Review comments as it works: with "reply", who sends them is the step `reply`'s. */
 const commentsOf = (w: Workflow): keyof typeof comments => w.reviewComments === "reply" && !stepAllowed(w, "reply") ? "prepare" : w.reviewComments;
+/** The same for a switch of Settings, which can hold two steps. */
+export const SWITCH_CAN: typeof STEP_CAN = { ...STEP_CAN, ready: "mark ready for review and back to draft", labels: "change labels and assignees" };
+/** What a workflow lets agents do with this switch: No review brings some steps without the one beside it. */
+const switchCan = (w: StepSettings, s: Exclude<SettableStep, "reply">): string => (stepAllowed(w, s === "ready" ? "draft" : s === "labels" ? "assignees" : s) ? SWITCH_CAN : STEP_CAN)[s];
 /** What the workflow itself sets for each step (shared/pr-steps.ts): what No review brings with it is Review's, and `reply` is said under Review comments. */
 const STEPS = SETTABLE_STEPS.filter(s => s !== "reply"), stepOf = (field: string) => STEPS.find(s => field === `step ${s}`);
 const settingsOf = (w: Workflow): Record<string, unknown> => ({ ...Object.fromEntries(FIELDS.map(([f]) => [f, f === "reviewComments" ? commentsOf(w) : w[f]])), ...Object.fromEntries(STEPS.map(s => [`step ${s}`, w.steps?.[s]])) });
-const alone = (w: Workflow) => { const can = STEPS.filter(s => stepAllowed(w, s)); return can.length ? `agents may ${andList(can.map(s => STEP_CAN[s]))} by themselves` : "agents ask before any other step"; };
+const alone = (w: Workflow) => { const can = STEPS.filter(s => stepAllowed(w, s)); return can.length ? `agents may ${andList(can.map(s => switchCan(w, s)))} by themselves` : "agents ask before any other step"; };
 /** Everything a workflow holds, for a change that names it. */
 const holds = (w: Workflow) => `${w.review === "none" ? "agents merge their own pull requests without a review" : words.review(w.review)}; ${words.reviewComments(commentsOf(w))}; merge method ${words.mergeMethod(w.mergeMethod)}; shipping tool ${words.ship(w.ship)}; review fixes with ${words.reviewFix(w.reviewFix)}; ${alone(w)}`;
 const isRecord = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
@@ -82,7 +86,7 @@ export function workflowWords(change: SetPrWorkflowInput, { config, logins }: Wo
   }
 
   for (const [id, of] of steps) {
-    const [was, now, where] = JSON.parse(id) as [string | null, string | null, string], can = andList(of.map(s => STEP_CAN[s])), is = (v: string | null) => v === "agent" ? "by themselves" : v === null ? "as Review says" : "after asking";
+    const [was, now, where] = JSON.parse(id) as [string | null, string | null, string], can = andList(of.map(s => SWITCH_CAN[s])), is = (v: string | null) => v === "agent" ? "by themselves" : v === null ? "as Review says" : "after asking";
     if (now === "agent") lets.push({ label: `let agents ${can} in ${where} by themselves`, was: was === null ? "Now that isn't set, so they ask first unless Review says No review." : "Now they ask first." });
     else rest.push({ text: `Agents ${can} ${is(now)} (now ${is(was)})`, where });
   }
@@ -124,7 +128,7 @@ export function workflowShown(change: SetPrWorkflowInput, at: Workflows): string
   return said && typeof said !== "string" ? createHash("sha256").update(JSON.stringify(said.exact)).digest("hex") : null;
 }
 /** The save of Settings, of an agent's confirm and of a card's press. A press says what its card showed, and changes nothing when the save would do something else. */
-export function saveWorkflow(config: PrWorkflowConfig, { shown, ...change }: SetPrWorkflowInput & { shown?: string }, logins: readonly string[], /** It came through a tool, and names only what changes. */ parts = false): void {
+export function saveWorkflow(config: PrWorkflowConfig, { shown, answered, ...change }: SetPrWorkflowInput & { shown?: string; answered?: true }, logins: readonly string[], /** It came through a tool, and names only what changes. */ parts = false): void {
   if (shown !== undefined && workflowShown(change, { config, logins }) !== shown) throw new Error("How pull requests ship changed since the card showed it, so nothing was changed.");
-  applyChange(config, shown !== undefined ? leftOf(change, config) : parts ? workflowInput(config, change) : change, logins);
+  applyChange(config, shown !== undefined ? leftOf(change, config) : parts ? workflowInput(config, change) : change, logins, answered);
 }

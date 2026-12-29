@@ -247,7 +247,7 @@ export class PrWorkflowStore {
     }
     // A workflow's count: the known repositories on it, picked or by the rule.
     // `steps` is always there, empty when nothing is set: that is how the app knows this version keeps them.
-    const workflows = config.workflows.map(w => ({ ...w, steps: w.steps ?? {}, repos: rows.filter(r => r.workflow === w.id).length }));
+    const workflows = config.workflows.map(w => ({ ...w, steps: w.steps ?? {}, ...(w.answered ? { answered: w.answered.filter(r => config.repos[r]?.workflow === w.id) } : {}), repos: rows.filter(r => r.workflow === w.id).length }));
     const other = workflowById(config, config.rule.other);
     return { gt: { installed: machine.gtInstalled, signedIn: machine.signedIn }, workflows, rule: { ...config.rule }, logins: [...reviewRules().logins], default: other.ship, reviewFix: other.reviewFix, reviewComments: other.reviewComments, repos: rows };
   }

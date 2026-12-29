@@ -2629,14 +2629,14 @@ async function seed({ call, home }) {
   // A fixed (empty) project folder: Paseo derives the project's avatar color from it, so a random temp path would
   // recolor the sidebar on every run.
   // Two projects, so the sidebar and Quiet's folds don't read as one repo.
-  const repos = {};
+  const repos = {}, cloned = only.includes("pr-now") || wants("git-projects");
   // New (`--only new`) starts worktrees, so its projects are Git repositories on main, in folders of their own.
   for (const name of ["app", "web", ...(wants("repo-ops") ? ["ops"] : []), ...(only.includes("updates") ? ["lab", "ops", "docs"] : [])]) {
-    repos[name] = join(tmpdir(), only.includes("pr-now") ? "follow-up-shots-fixture-pr-now" : only.includes("new") ? "follow-up-shots-fixture-new" : "follow-up-shots-fixture", name); await fs.mkdir(repos[name], { recursive: true });
-    if ((only.includes("new") || only.includes("pr-now")) && !existsSync(join(repos[name], ".git"))) {
+    repos[name] = join(tmpdir(), cloned ? "follow-up-shots-fixture-pr-now" : only.includes("new") ? "follow-up-shots-fixture-new" : "follow-up-shots-fixture", name); await fs.mkdir(repos[name], { recursive: true });
+    if ((only.includes("new") || cloned) && !existsSync(join(repos[name], ".git"))) {
       const git = (...a) => exec("git", ["-C", repos[name], ...a], { timeout: 30000 });
       await git("init", "-q", "-b", "main");
-      if (only.includes("pr-now")) await git("remote", "add", "origin", `https://github.com/example/${name}.git`); await fs.writeFile(join(repos[name], "README.md"), `# example/${name}\n`);
+      if (cloned) await git("remote", "add", "origin", `https://github.com/example/${name}.git`); await fs.writeFile(join(repos[name], "README.md"), `# example/${name}\n`);
       await git("add", "."); await git("-c", "user.name=Dana", "-c", "user.email=dana@example.com", "commit", "-q", "-m", "init");
     }
     // --parity-review: "app" has its own icon (an invented mark), so Paseo 0.21's ProjectIcon shows a real one beside

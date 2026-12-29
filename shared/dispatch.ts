@@ -692,6 +692,8 @@ export type DispatchPlan = {
   existing: ExistingWorkspace | null;
   /** The other issues it starts with (DispatchInput.also). */
   also?: string[];
+  /** Their own pull request, where agents ask before they reply to its open review comments: New offers the tick that allows it (`reply`). Absent from an older host. */
+  mayReply?: true;
   /** The issues it starts with that a live workspace already has, by key. */
   taken?: { key: string; workspaceId: string; title: string }[];
   blockers: string[];

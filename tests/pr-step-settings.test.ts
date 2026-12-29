@@ -6,7 +6,7 @@ import { PrWorkflowStore } from "../server/pr-workflow";
 import { SETTABLE_STEPS, replyChoice, stepAllowed } from "../shared/pr-steps";
 import { applyChange, emptyPrWorkflowConfig, parseConfig, setPrWorkflowInputSchema, workflowFor, type PrWorkflowConfig, type SetPrWorkflowInput } from "../shared/workflows";
 import { workflowWords } from "../server/workflow-words";
-import { tempDir } from "./support/store-temp-dir";
+import { tempDir, testStore } from "./support/store-temp-dir";
 
 // a-pr-step-needs-permission, what is saved: a workflow's `steps` hold only what the developer set. Invented data only.
 
@@ -64,7 +64,7 @@ test("a word or a step this version doesn't know is kept and allows nothing; ste
 test("the file on disk gets steps only once one is set, and the app always hears that this version has them", async t => {
   const directory = await tempDir(t, "pr-step-settings-"), path = join(directory, "pr-workflow.json");
   await writeFile(path, JSON.stringify(existing()));
-  const open = () => new PrWorkflowStore(directory, { gtInstalled: async () => false, signedIn: async () => false, initialised: async () => false } as never), store = open();
+  const open = () => testStore(PrWorkflowStore, directory, { gtInstalled: async () => false, signedIn: async () => false, initialised: async () => false } as never), store = open();
   assert.deepEqual((await store.view([REPO])).workflows[0]!.steps, {});
   await store.mutate(c => applyChange(c, { repo: REPO, mergeMethod: "rebase" }, [])); await store.flush();
   assert.equal((await readFile(path, "utf8")).includes("steps"), false);
@@ -72,11 +72,19 @@ test("the file on disk gets steps only once one is set, and the app always hears
   assert.deepEqual(workflowFor(await open().read(), REPO, []).workflow.steps, { close: "agent" }, "after a restart");
 });
 
+test("No review brings labels and not assignees: that switch adds them, and taking it back leaves the labels", () => {
+  const none = after(emptyPrWorkflowConfig(), { repo: REPO, review: "none" }), id = of(none).id, can = (c: PrWorkflowConfig) => [stepAllowed(of(c), "labels"), stepAllowed(of(c), "assignees")];
+  const on = after(none, { edit: { workflow: id, steps: { labels: "agent" } } }), off = after(on, { edit: { workflow: id, steps: { labels: null } } });
+  assert.deepEqual([can(none), can(on), can(off)], [[true, false], [true, true], [true, false]]);
+  assert.equal(of(off).steps, undefined, "nothing is set again");
+  assert.deepEqual(can(after(none, { edit: { workflow: id, steps: { labels: "ask" } } })), [false, false], "asking for both stays theirs to choose");
+});
+
 test("a card says which steps, where, and what is so now", () => {
   const at = { config: existing(), logins: [] }, words = (change: SetPrWorkflowInput, config = at.config) => { const w = workflowWords(change, { ...at, config }); assert.ok(w && typeof w !== "string"); return w; };
   const more = words({ repo: REPO, steps: { reviewers: "agent", labels: "agent" } });
-  assert.equal(more.label, "Let agents ask for reviews and change labels in example/app by themselves"); assert.match(more.detail, /Now that isn't set, so they ask first/);
+  assert.equal(more.label, "Let agents ask for reviews and change labels and assignees in example/app by themselves"); assert.match(more.detail, /Now that isn't set, so they ask first/);
   const on = after(existing(), { repo: REPO, steps: { labels: "agent" } });
-  assert.match(words({ repo: REPO, steps: { labels: "ask" } }, on).label, /Agents change labels after asking \(now by themselves\)/);
+  assert.match(words({ repo: REPO, steps: { labels: "ask" } }, on).label, /Agents change labels and assignees after asking \(now by themselves\)/);
   assert.match(words({ define: { name: "Second", steps: { close: "agent" } } }).detail, /agents may close and reopen by themselves/);
 });

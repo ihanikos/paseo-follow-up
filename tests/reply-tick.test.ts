@@ -17,14 +17,14 @@ const NOW = Date.parse("2026-12-20T10:00:00.000Z"), PR = "https://github.com/exa
 const DEVELOPER: Actor = { kind: "developer" }, AGENT = { kind: "agent", agentId: "agent-9" } as Actor;
 const OPEN: OpenThread[] = [{ id: "thread-a", last: "comment-3" }, { id: "thread-b", last: "comment-8" }];
 
-async function setup(t: TestContext, threads: (key: string) => Promise<OpenThread[]> = async () => OPEN) {
+async function setup(t: TestContext, threads: (key: string) => Promise<OpenThread[]> = async () => OPEN, asksReplies?: (key: string) => Promise<boolean>) {
   const prompts: string[] = [], asked: string[] = [], store = testStore(DispatchStore, await tempDir(t, "reply-tick-"));
   const none = async () => ({ status: "ok" as const, issues: [], at: NOW, more: false });
   const service = new DispatchService({
     store, linear: { list: none, get: async () => null, search: none },
     projects: async () => [{ id: "web", name: "web", repo: "example/app", worktree: true, path: "/work/web" }],
     learned: async () => ({}), existing: async () => null, defaultBase: async () => "main", multiplicity: async () => true,
-    agent: async () => ({ config: { provider: "claude" }, label: "Claude" }), now: () => NOW, openThreads: key => { asked.push(key); return threads(key); },
+    agent: async () => ({ config: { provider: "claude" }, label: "Claude" }), now: () => NOW, asksReplies, openThreads: key => { asked.push(key); return threads(key); },
     paseo: async () => ({ workspaces: { create: async () => ({ id: `ws-${prompts.length + 1}`, agents: { create: async (a: { prompt?: unknown }) => { prompts.push(String(a.prompt)); return { id: `ag-${prompts.length}` }; } } }), archive: async () => ({ archivedAt: "now" }), ref: noneThere.workspaces.ref }, agents: noneThere.agents }) as never,
   });
   t.after(() => service.stop());
@@ -55,6 +55,14 @@ test("the threads can't be read, or none is open: the agent starts, isn't told i
     assert.equal(a.agent, "ag-1"); assert.equal(await f.service.allowedFor(a.agent), null);
     assert.equal(a.prompt.includes(REPLY_LINE), false); assert.equal(a.replyAsks, true);
   }
+});
+
+test("the form offers the tick only where agents ask before they reply, and reads no thread for it", async t => {
+  const offers = async (asks?: (key: string) => Promise<boolean>, actor: Actor = DEVELOPER, source = PR) => { const f = await setup(t, undefined, asks), plan = await f.service.preview({ source, projectId: "web" }, actor); assert.deepEqual(f.asked, []); return plan.mayReply; };
+  assert.equal(await offers(async key => key === "example/app#318"), true);
+  for (const asks of [undefined, async () => false, async () => { throw new Error("away"); }]) assert.equal(await offers(asks), undefined);
+  assert.equal(await offers(async () => true, AGENT), undefined, "an agent's dry run");
+  assert.equal(await offers(async () => true, DEVELOPER, "Tidy the login page"), undefined, "no pull request");
 });
 
 test("an agent's start, a held plan and one another host handed over never get it", async t => {

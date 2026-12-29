@@ -132,6 +132,8 @@ export type DispatchDeps = {
   afterCreate?(record: DispatchRecord, source: DispatchSource, action: DispatchAction): Promise<void>;
   /** A pull request's open review threads, read now; throws when not all of them can be, or it isn't the developer's own. */
   openThreads?(key: string): Promise<OpenThread[]>;
+  /** The developer's own pull request with open review comments, where agents ask before they reply. From what is known already. */
+  asksReplies?(key: string): Promise<boolean>;
   /** Pasted images on disk (server/image-store.ts). Absent (tests): images are refused. */
   images?: { save(uploads: ImageUpload[] | undefined): Promise<ImageRef[]>; read(refs: readonly ImageRef[]): Promise<{ data: string; mimeType: string }[]>; remove(refs: readonly ImageRef[]): Promise<void> };
   /** A record changed (Home's row, the dialog). */
@@ -395,8 +397,9 @@ export class DispatchService {
     const agent: AgentChoice = action ? await this.d.agent(withAgent(action, own?.pick)).catch(() => ({ label: `${NEW_OF} default agent`, config: {} })) : { label: "", config: {} };
     const others = await Promise.all(also.map(async key => ({ key, ws: await this.d.existing(parseSource(key)).catch(() => null) })));
     const taken = [...existing && source.key ? [{ key: source.key, ws: existing }] : [], ...others].flatMap(o => o.ws ? [{ key: o.key, workspaceId: o.ws.workspaceId, title: o.ws.title }] : []);
+    const mayReply = actor.kind === "developer" && pr && source.repo && source.number && this.d.openThreads ? await withDeadline(Promise.resolve(this.d.asksReplies?.(prKeyOf(source.repo, source.number))), 1_000, "").catch(() => false) : false;
     return {
-      ...(taken.length ? { taken } : {}), ...(gate ? { gate } : {}), ...(also.length ? { also } : {}),
+      ...(mayReply ? { mayReply: true as const } : {}), ...(taken.length ? { taken } : {}), ...(gate ? { gate } : {}), ...(also.length ? { also } : {}),
       source, action: action ? { id: action.id, name: action.name } : null,
       actions: offered.map(a => ({ id: a.id, name: a.name, icon: a.icon, description: a.description })),
       where, base, branch, title, workspace, takesWorktree, agent: agent.label,

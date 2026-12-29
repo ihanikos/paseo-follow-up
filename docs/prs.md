@@ -428,7 +428,7 @@ rerunning checks, and turning off a merge or leaving a queue, which needs a `rea
   anything else, a message sent from a terminal too, asks first (`only-their-message-counts`). A message allows a step on a pull request once, also after a restart. A register_pr
   `agentMerges` answer is no permission.
 - **The card** ("Mark acme/shop#12 ready for review?") says the step and the pull request in the worker's words, with
-  **Do it** and **Not now**. The press runs exactly that once and the agent hears how it went. A pull request that was
+  **Do it** and **Not now** (and Always, below). The press runs exactly that once and the agent hears how it went. A pull request that was
   merged, closed or changed since says so and nothing runs. Asked twice it is one card; after Not now it takes the
   developer's own words. A call that names no reviewers is always a card, with the saved or last asked people as a suggestion. No agent can answer, close or imitate it. An agent Follow-up doesn't follow gets a plain no.
 - **What is saved.** A workflow's `steps` holds only what the developer set, each step `agent` or `ask` (`ready`,
@@ -441,14 +441,24 @@ rerunning checks, and turning off a merge or leaving a queue, which needs a `rea
   newest comment, all of them or an error) and keeps them as the record's `allows`. It covers that agent, that pull request
   and those threads, one reply and one resolve each, while nobody wrote since (`DispatchService.allowedFor`). An agent's
   start, a held plan and one another host handed over never get it. When the threads can't be read the agent starts
-  without it, and the answer says so (`replyAsks`).
+  without it, and the answer says so (`replyAsks`). In New it is the switch **Reply to them too**, off whenever the form
+  opens. The preview offers it (`mayReply`) only for the developer's own pull request with open comments, where agents ask first.
+- **In Settings** (Pull requests → How they ship → one workflow) **Agents on their own** is one closed row that names
+  the steps that are on, with a switch for each inside. What No review brings is on and locked there; it brings labels but not assignees, so that switch stays free, and off takes the setting away again (`null`). **Review comments**
+  says "Not chosen yet" until somebody picks. The view always carries `steps`, so for a host without it none of this is shown
+  or written. Beside the row stands what the guard can't see, and Codex's unreviewed hook while the host says so (`codexUnguarded`).
+- **Always in this repository**, the card's third and quieter button, saves the step's switch for that repository and then
+  takes the step (`alwaysChange`). If the setting can't be saved, the step isn't taken. It is offered only where a setting
+  could have allowed the step: one repository, the developer's own pull request, saved reviewers the call named, never a merge. The repository moves to a workflow
+  with that switch, an existing one when it fits; a new one keeps the repositories it was said in (`answered`), and the next Always there changes that same one.
 - **Settings that let agents do more** (`set_pr_workflow`, `use_host_settings`) take the same press when an agent
   changes them.
 - **The agent** gets its answer at once: it ran, or which card asks. The shell (`gh`, `gt`, `glab`) doesn't pass the gate; the
   instructions say not to use it for these steps.
 
-Tests: `tests/pr-steps-gate.test.ts`, `tests/pr-steps-words.test.ts`, `tests/pr-step-settings.test.ts`, `tests/reply-tick.test.ts`,
-`tests/only-their-message-counts.test.ts`, `tests/a-card-is-sent-as-it-can-be-pressed.test.ts`; the card pressed in the real app: `npm run shots -- --only step-card`.
+Tests: `tests/pr-steps-gate.test.ts`, `tests/pr-steps-words.test.ts`, `tests/pr-step-settings.test.ts`, `tests/pr-step-switches.test.ts`,
+`tests/reply-tick.test.ts`, `tests/only-their-message-counts.test.ts`, `tests/a-card-is-sent-as-it-can-be-pressed.test.ts`; the card pressed in the
+real app: `npm run shots -- --only step-card`, "Always" there: `--only pr-steps`.
 
 ## Who merges
 

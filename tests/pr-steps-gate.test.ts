@@ -10,7 +10,12 @@ import { developerAnswer, dismissQuestion, recordAnswer, replacedBy, withdrawQue
 import { rpcBridge } from "../server/rpc-bridge";
 import { Store } from "../server/store";
 import { TheirWord, type TurnNow } from "../server/their-word-gate";
-import { agentActor } from "../shared/actor";
+import { leaving } from "../server/held-plans";
+import { ListCache } from "../server/list-cache";
+import { agentActor, DEVELOPER } from "../shared/actor";
+import { listRpc } from "../shared/contracts";
+import type { State } from "../shared/model";
+import { chipActs, rowChips } from "../shared/row-chips";
 import { BATCH_ACTIONS } from "../shared/pr-inbox";
 import { BATCH_STEP, SETTABLE_STEPS, stepAllowed } from "../shared/pr-steps";
 import { isOpen, type Question } from "../shared/questions";
@@ -28,7 +33,7 @@ async function world(t: TestContext, o: { config?: ReturnType<typeof emptyPrWork
   const dir = await tempDir(t, "pr-steps-"), store = testStore(Store, dir);
   const people = { author: "sam", requested: [] as string[], teams: [] as string[], reviewed: [] as string[], complete: true };
   await store.mutate(s => { s.workspaces = [workspace({ prs: [pr({ snapshot: snapshot({ reviewers: people }) })], ...(o.tracked === false ? { enable_tracking: false } : {}) })]; });
-  const w = { chat: [] as { user?: string; assistant?: string; id?: string }[], unread: false, settingDown: false, mine: o.mine === undefined ? true : o.mine, head: "h1", closed: false, ran: [] as string[], config: o.config ?? emptyPrWorkflowConfig(), sent: [] as string[], saved: [{ login: "dana-k", name: "Dana Kim" }] };
+  const w = { chat: [] as { user?: string; assistant?: string; id?: string }[], unread: false, settingDown: false, saveFails: false, mine: o.mine === undefined ? true : o.mine, head: "h1", closed: false, ran: [] as string[], config: o.config ?? emptyPrWorkflowConfig(), sent: [] as string[], saved: [{ login: "dana-k", name: "Dana Kim" }] };
   const say = (user: string, id = `msg_1766000000000_line${w.chat.length}`) => w.chat.push({ user, id });
   const theirWord = () => new TheirWord({
     directory: dir, applies: async c => c === o.assistant, turn: (): TurnNow => ({ id: "t1", at: null }),
@@ -49,7 +54,7 @@ async function world(t: TestContext, o: { config?: ReturnType<typeof emptyPrWork
   };
   const press = new AgentActions(deps);
   const cards = () => new CardActs({ at: "workspace", store, reachable: async () => true, asked: () => undefined, send: async id => { w.sent.push(id); }, retryMs: 5,
-    dry: (_tool, args) => stepPlan(args as StepArgs, { dry: (by, tool, given) => press.dry(by, tool, given), context, heads: async () => new Map([[KEY, w.head]]), setting: async () => ({ label: "Change it", items: [{ key: "workflow", name: "changing it", exact: "x" }] }) }),
+    dry: (_tool, args) => stepPlan(args as StepArgs, { always: async change => { if (w.saveFails) throw new Error("The disk is full"); const { answered, ...input } = change; applyChange(w.config, input, ["sam"], answered); }, dry: (by, tool, given) => press.dry(by, tool, given), context, heads: async () => new Map([[KEY, w.head]]), setting: async () => ({ label: "Change it", items: [{ key: "workflow", name: "changing it", exact: "x" }] }) }),
     world: async () => ({ state: await store.snapshot(), rows: [], now: clock, timeZone: null, workflows: null }) });
   let runner = cards();
   const gate = new StepGate({ assistant: async c => c === o.assistant, holder: async () => (await store.snapshot()).workspaces.find(x => x.enable_tracking) ?? null, store, mode: async () => "work-around", asked: () => undefined, now: () => clock, mine: async () => w.mine,
@@ -62,7 +67,7 @@ async function world(t: TestContext, o: { config?: ReturnType<typeof emptyPrWork
     return await agent.run(by, tool, { ...(tool.startsWith("pr_") ? args : {}), confirm: true, planId: dry.planId }) as { ran?: boolean; card?: string; why?: string; next?: string };
   };
   const questions = async () => (await store.snapshot()).workspaces[0]!.questions as Question[];
-  const answer = async (id: string, choice: string, runs = true) => { await store.mutateWorkspace("workspace", x => { developerAnswer(x, id, choice, undefined, "send", clock); }); if (runs) { await runner.run(id); await runner.settle(); } };
+  const answer = async (id: string, choice: string, runs = true, shown?: { starts?: string; whole?: boolean }) => { await store.mutateWorkspace("workspace", x => { developerAnswer(x, id, choice, undefined, "send", clock, DEVELOPER, shown && { shown }); }); if (runs) { await runner.run(id); await runner.settle(); } };
   return { w, say, act, questions, answer, store, bridge, restart: () => { word = theirWord(); runner = cards(); }, runner: () => runner };
 }
 const batch = (action: string, more: Record<string, unknown> = {}) => ({ action, keys: [KEY], ...more });
@@ -105,11 +110,72 @@ test("without a setting or their word nothing runs: the agent hears it at once, 
   assert.equal((await f.act("add_reviewers", { prs: [KEY], reviewers: ["dana-k", "lee"] })).card, "Q1", "asked twice is one card");
   const [q] = await f.questions();
   assert.equal(q!.title, "Ask Dana Kim (dana-k) and lee to review example/app#1?");
-  assert.deepEqual(q!.options.map(o => o.label), ["Do it", "Not now"]);
+  assert.deepEqual(q!.options.map(o => o.label), ["Do it", "Not now"], "lee isn't saved, so no setting could allow it");
   await f.answer("Q1", "A");
   assert.deepEqual([f.w.ran, f.w.sent], [["ask dana-k lee on example/app#1"], ["Q1"]], "the press runs it, and then the agent hears of it");
   f.restart(); await f.runner().open(); await f.runner().settle();
   assert.equal(f.w.ran.length, 1, "once, also after a restart");
+});
+
+test("Always in this repository does the step, and from then on agents take it alone there and nowhere else", async t => {
+  const f = await world(t), ask = () => f.act("add_reviewers", { prs: [KEY], reviewers: ["dana-k"] });
+  await ask();
+  const [q] = await f.questions(), always = q!.options[2]!;
+  assert.deepEqual([q!.options.map(o => o.label), always.always], [["Do it", "Not now", "Always in this repository"], "From now on agents ask people you saved for reviews by themselves in example/app."]);
+  assert.equal(always.consequence, "Does it now. From then on agents ask people you saved for reviews by themselves in example/app, on your own pull requests.");
+  await f.answer("Q1", "C");
+  assert.deepEqual(f.w.ran, ["ask dana-k on example/app#1"], "once");
+  const of = (repo: string) => workflowFor(f.w.config, repo, ["sam"]).workflow;
+  assert.deepEqual([of("example/app").steps, of("example/app").answered, of("example/web").steps], [{ reviewers: "agent" }, ["example/app"], undefined]);
+  await ask();
+  assert.equal(f.w.ran.length, 2, "the next one runs without a card"); assert.equal((await f.questions()).length, 1);
+  // Another step there changes the workflow the first answer made, and leaves no second one behind.
+  const made = f.w.config.workflows.length, ready = await f.act("pr_batch", batch("ready"));
+  await f.answer(ready.card!, "C");
+  assert.deepEqual([of("example/app").steps, f.w.config.workflows.length], [{ ready: "agent", reviewers: "agent" }, made]);
+});
+
+test("Always is taken as the app presses it: from the list, from the workspace's page and from a row, once each", async t => {
+  type Sent = { workspaces: { questions: Question[] }[] };
+  const from = {
+    list: async (s: State) => (listRpc.output!.parse({ ...new ListCache(x => x.workspaces).answer(s), error: null }) as unknown as Sent).workspaces[0]!.questions[0]!,
+    page: async (s: State) => leaving({ workspace: s.workspaces[0]!, error: null }).workspace.questions[0]! as Question,
+  };
+  for (const [name, read, whole] of [["the card, from the list", from.list, true], ["the card, on the workspace's page", from.page, true], ["Catch up, from the list", from.list, undefined]] as const) {
+    const f = await world(t);
+    await f.act("add_reviewers", { prs: [KEY], reviewers: ["dana-k"] });
+    const sent = await read(await f.store.snapshot()), always = sent.options[2]! as Question["options"][number] & { starts?: string };
+    assert.match(always.always!, /by themselves in example\/app\.$/, name); assert.match(always.starts!, /^do:/, name); assert.ok(!("acts" in sent), name);
+    const doIt = (sent.options[0] as { starts?: string }).starts;
+    assert.notEqual(always.starts, doIt, "each option says its own");
+    await assert.rejects(f.answer(sent.id, "C", false, { starts: doIt, whole: true }), /changed since you saw it/, "another option's press isn't this one's");
+    await f.answer(sent.id, "C", true, { starts: always.starts, ...(whole ? { whole } : {}) });
+    assert.deepEqual([f.w.ran, workflowFor(f.w.config, "example/app", ["sam"]).workflow.steps], [["ask dana-k on example/app#1"], { reviewers: "agent" }], name);
+    // A chip opens the card, which says what Always does; the row never grants it.
+    const chip = rowChips({ key: "decision", agentId: ME, workspaceId: "workspace", brief: null, questions: [sent] } as never)!.chips.find(c => c.kind === "pick" && c.letter === "C")!;
+    assert.equal(chipActs({ chip, whole: true }), false, name);
+  }
+});
+
+test("Always is offered only where a setting could allow the step", async t => {
+  const f = await world(t), labels = async (tool: AgentTool, args: Record<string, unknown>) => { const { card } = await f.act(tool, args); return (await f.questions()).find(q => q.id === card)!.options.length; };
+  assert.equal(await labels("merge", { pr: KEY }), 2, "a merge");
+  assert.equal(await labels("pr_batch", batch("add_labels", { labels: ["land-it"] })), 2, "a label that merges");
+  assert.equal(await labels("add_reviewers", { prs: [KEY] }), 2, "reviewers the agent didn't name");
+  assert.equal(await labels("pr_batch", batch("add_labels", { labels: ["docs"] })), 3);
+  f.w.mine = false;
+  assert.equal(await labels("pr_batch", batch("draft")), 2, "somebody else's pull request");
+});
+
+test("an Always that can't be saved, or whose pull request changed, does neither half", async t => {
+  const f = await world(t), before = structuredClone(f.w.config), ready = await f.act("pr_batch", batch("ready"));
+  f.w.saveFails = true;
+  await f.answer(ready.card!, "C");
+  assert.deepEqual([f.w.ran, f.w.config], [[], before]);
+  f.w.saveFails = false; f.w.closed = true;
+  const draft = (await f.questions()).find(q => q.follows === ready.card)!;
+  await f.answer(draft.id, "A");
+  assert.deepEqual([f.w.ran, f.w.config], [[], before]);
 });
 
 test("merges, ready, base branch, labels and assignees ask too", async t => {
@@ -257,6 +323,9 @@ test("a workflow that lets agents do more takes the press; one that takes away r
   assert.deepEqual(more(now, { repo: "example/app", review: "none" }), ["In example/app, agents may then merge, mark ready for review, change labels and change the base branch by themselves."]);
   assert.deepEqual(more(noReview(), { repo: "example/app", review: "team" }), []);
   assert.deepEqual(more(now, { repo: "example/app", reviewComments: "off" }), []);
+  // Taking a step's "ask" back can allow it too, where No review brings it.
+  const asks = structuredClone(noReview()); applyChange(asks, { repo: "example/app", steps: { labels: "ask" } }, ["sam"]);
+  assert.deepEqual(more(asks, { repo: "example/app", steps: { labels: null } }), ["In example/app, agents may then change labels by themselves."]);
 });
 
 test("an RPC that writes on a pull request refuses an agent that didn't come through the gate", async t => {

@@ -215,6 +215,7 @@ import { QueueNext } from "./server/queue-next";
 import { QueueReads } from "./server/queue-reads";
 import { anyNoReview, commandName, handsMergeBack, mayLabel, reviewRules } from "./shared/pr-workflow";
 import { saveWorkflow } from "./server/workflow-words";
+import { replyChoice } from "./shared/pr-steps";
 import { configReviewRules, emptyPrWorkflowConfig, mergeMethodFor, noReviewRepos, workflowFor, type SetPrWorkflowInput } from "./shared/workflows";
 import { gitProjectRepo } from "./server/daemon";
 import { gitlabHosts, glabSetupStatus } from "./server/gitlab-hosts";
@@ -3756,6 +3757,10 @@ export default function contribute(host: PluginServerContext) {
     // Compass's suggestions for New's My issues and `{why}` (compass is set before New is ever opened).
     compass: async () => compass && await gate("compass:show") ? compass.suggestions() : [],
     images: imageStore,
+    asksReplies: async key => {
+      const page = await minePr(key) === true ? await prPage() : null, row = page?.prs.find(p => prKeyOf(p.repo, p.number).toLowerCase() === key.toLowerCase());
+      return !!row && row.threads.total > row.threads.resolved && ["ask", "open"].includes(replyChoice(workflowFor(await prWorkflow.read(), row.repo, reviewRules().logins).workflow));
+    },
     openThreads: async key => {
       if (await minePr(key) !== true) throw new Error(`${key} isn't known as the developer's own`);
       const { openThreads } = await import("./server/open-threads");
@@ -4841,6 +4846,7 @@ export default function contribute(host: PluginServerContext) {
     rpc: { validate: (method, input) => agentActionDeps.rpc!.validate(method, input), call: (method, input, actor) => agentActionDeps.rpc!.call(method, input, method === "follow.answer-question" ? actor : DEVELOPER) } });
   const cardWorld = async (): Promise<CardWorld> => ({ state: await store.snapshot(), rows: (await inbox.list()).rows, now: Date.now(), timeZone: deviceZone.value, workflows: await prWorkflow.read().then(config => ({ config, logins: reviewRules().logins }), () => null) });
   const stepDry = (args: StepArgs) => stepPlan(args, {
+    always: change => rpcBridge.call("follow.set-pr-workflow", change),
     dry: (by, tool, given) => cardActions.dry(by, tool, given), context: stepContext,
     heads: async () => new Map((await store.snapshot()).workspaces.flatMap(w => w.prs.map(p => [p.key, p.snapshot?.head ?? null] as const))),
     setting: async (tool, given, reply) => {

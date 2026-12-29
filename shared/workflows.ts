@@ -37,9 +37,11 @@ const workflowSettings = {
    */
   steps: lazySchema(() => z.record(z.string(), z.string()).optional().catch(undefined)),
 };
-export const workflowSchema = lazySchema(() => z.object({ id: z.string().regex(WORKFLOW_ID), name: z.string().trim().min(1).max(40), ...workflowSettings }));
+export const workflowSchema = lazySchema(() => z.object({ id: z.string().regex(WORKFLOW_ID), name: z.string().trim().min(1).max(40), ...workflowSettings,
+  /** Made by the developer's "Always in this repository" on a card: the repositories they said it in. Settings names them; it decides nothing. */
+  answered: lazySchema(() => z.array(z.string()).optional().catch(undefined)) }));
 export type Workflow = z.infer<typeof workflowSchema>;
-export type WorkflowSettings = Omit<Workflow, "id" | "name">;
+export type WorkflowSettings = Omit<Workflow, "id" | "name" | "answered">;
 /** Which workflow new repositories get: those under the developer's GitHub logins (`own`), and every other. */
 export const workflowRuleSchema = lazySchema(() => z.object({ own: z.string(), other: z.string() }));
 export type WorkflowRule = z.infer<typeof workflowRuleSchema>;
@@ -81,7 +83,7 @@ export type V1Config = z.infer<typeof v1ConfigSchema>;
 export const TEAM_REVIEW = "team-review";
 export const AGENT_MERGES = "agent-merges";
 /** Steps in one order, and none at all when nothing is set, so two workflows compare by what they hold. */
-const stepsOf = (steps: WorkflowSettings["steps"]): Pick<WorkflowSettings, "steps"> => { const set = Object.entries(steps ?? {}).sort(([a], [b]) => a < b ? -1 : 1); return set.length ? { steps: Object.fromEntries(set) } : {}; };
+const stepsOf = (steps: WorkflowSettings["steps"]): Pick<WorkflowSettings, "steps"> => { const set = Object.entries(steps ?? {}).filter(([, v]) => v).sort(([a], [b]) => a < b ? -1 : 1); return set.length ? { steps: Object.fromEntries(set) } : {}; };
 const settingsOf = (w: WorkflowSettings): WorkflowSettings => ({ ship: w.ship, mergeMethod: w.mergeMethod ?? null, review: w.review, reviewComments: w.reviewComments, reviewFix: w.reviewFix.kind === "builtin" ? BUILTIN_REVIEW_FIX : { kind: "command", command: w.reviewFix.command }, ...stepsOf(w.steps) });
 export const sameSettings = (a: WorkflowSettings, b: WorkflowSettings): boolean => JSON.stringify(settingsOf(a)) === JSON.stringify(settingsOf(b));
 const TEAM_SETTINGS: WorkflowSettings = { ship: "auto", mergeMethod: null, review: "team", reviewComments: "reply", reviewFix: BUILTIN_REVIEW_FIX };
@@ -203,14 +205,16 @@ export const configReviewRules = (config: PrWorkflowConfig): Omit<ReviewRules, "
 
 // ---- Changes: each is one step a planned set_pr_workflow makes (agent parity with every Settings control).
 
-export type WorkflowPatch = Partial<WorkflowSettings> & { name?: string };
+/** A step that is null goes back to what Review says. */
+type StepsPatch = Readonly<Record<string, string | null | undefined>>;
+export type WorkflowPatch = Partial<Omit<WorkflowSettings, "steps">> & { name?: string; steps?: StepsPatch };
 /** A change names only the steps it changes; the others stay as they are. */
-const withSteps = (was: WorkflowSettings["steps"], patch: WorkflowSettings["steps"]) => stepsOf({ ...was, ...defined(patch ?? {}) as Record<string, string> }).steps;
+const withSteps = (was: WorkflowSettings["steps"], patch: StepsPatch = {}) => stepsOf({ ...was, ...defined(patch) as Record<string, string> }).steps;
 /** A new workflow, a copy of `from` (default: the rule's for other repositories) with the changes. Returns its id. */
 export function defineWorkflow(config: PrWorkflowConfig, input: WorkflowPatch & { from?: string }): string {
   const from = input.from ? need(config, input.from) : workflowById(config, config.rule.other);
   const { from: _f, name, ...patch } = input;
-  const s = { ...settingsOf(from), ...defined({ ...patch, steps: patch.steps && withSteps(from.steps, patch.steps) }) } as WorkflowSettings;
+  const s = { ...settingsOf(from), ...defined(patch), steps: withSteps(from.steps, patch.steps) } as WorkflowSettings;
   return add(config, name ?? `${from.name} copy`, s).id;
 }
 const defined = <T extends object>(o: T): Partial<T> => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined)) as Partial<T>;
@@ -222,7 +226,9 @@ export function editWorkflow(config: PrWorkflowConfig, ref: string, patch: Workf
     if (config.workflows.some(x => x !== w && x.name.toLowerCase() === name.toLowerCase())) throw new Error(`There is already a workflow named "${name}".`);
     w.name = name.slice(0, 40); // blind-cut-ok: a workflow name is a key, kept unique
   }
-  Object.assign(w, defined({ ...patch, name: undefined, steps: patch.steps && withSteps(w.steps, patch.steps) }));
+  Object.assign(w, defined({ ...patch, name: undefined, steps: undefined }));
+  // Taking away the last one that was set leaves none.
+  const steps = withSteps(w.steps, patch.steps); if (steps) w.steps = steps; else delete w.steps;
 }
 /**
  * Removes a workflow. Its repositories go to `moveTo`, or back to the rule; a workflow the rule names needs `moveTo`,
@@ -257,16 +263,23 @@ export function setRule(config: PrWorkflowConfig, rule: Partial<WorkflowRule>): 
  * settings or a new one named after the difference. null means the rule's value for that field. A result equal to
  * the rule's workflow goes back to the rule.
  */
-export function changeRepo(config: PrWorkflowConfig, repo: string, patch: { [K in keyof WorkflowSettings]?: WorkflowSettings[K] | null }, logins?: readonly string[]): void {
+export function changeRepo(config: PrWorkflowConfig, repo: string, patch: { [K in keyof WorkflowSettings]?: (K extends "steps" ? StepsPatch : WorkflowSettings[K]) | null }, logins?: readonly string[], /** From their "Always" on a card. */ answered = false): void {
   const now = workflowFor(config, repo, logins);
   const ruled = workflowFor({ ...config, repos: {} }, repo, logins).workflow;
   const s = { ...settingsOf(now.workflow) } as Record<string, unknown>;
-  for (const [k, v] of Object.entries(patch)) if (v !== undefined) s[k] = v === null ? (ruled as Record<string, unknown>)[k] : k === "steps" ? withSteps(now.workflow.steps, v as WorkflowSettings["steps"]) : v;
+  for (const [k, v] of Object.entries(patch)) if (v !== undefined) s[k] = v === null ? (ruled as Record<string, unknown>)[k] : k === "steps" ? withSteps(now.workflow.steps, v as StepsPatch) : v;
   const next = s as WorkflowSettings;
   const key = repoKey(repo);
   if (sameSettings(next, ruled)) { if (config.repos[key]) delete config.repos[key].workflow; normalise(config); return; }
   if (sameSettings(next, now.workflow)) return;
-  const found = config.workflows.find(w => sameSettings(w, next)) ?? add(config, workflowNameFor(next, ruled), next);
+  let found = config.workflows.find(w => sameSettings(w, next));
+  if (!found) {
+    // A second "Always" for the same repository changes the workflow the first one made, while nothing else uses it.
+    const own = answered && now.workflow.answered?.includes(key) && !Object.values(config.rule).includes(now.workflow.id) && !Object.entries(config.repos).some(([r, e]) => r !== key && e.workflow === now.workflow.id);
+    if (own) { Object.assign(now.workflow, next, { answered: [key] }); return; }
+    found = add(config, workflowNameFor(next, ruled), next);
+    if (answered) found.answered = [key];
+  } else if (answered && found.answered && !found.answered.includes(key)) found.answered.push(key);
   (config.repos[key] ??= {}).workflow = found.id;
 }
 
@@ -321,12 +334,15 @@ export const prWorkflowViewSchema = lazySchema(() => z.object({
   reviewFix: reviewFixSchema,
   reviewComments: reviewCommentsSchema.default("reply"),
   repos: z.array(repoWorkflowViewSchema),
+  /** Codex is used here and its hook isn't reviewed in /hooks yet, so nothing stops a step in its shell. Absent: it is, or nobody can tell. */
+  codexUnguarded: z.literal(true).optional(),
 }));
 export type PrWorkflowView = z.infer<typeof prWorkflowViewSchema>;
 
 const workflowRef = lazySchema(() => z.string().trim().min(1).max(40));
-const stepSetting = lazySchema(() => z.enum(["agent", "ask"]).optional());
-const stepFields = { ready: stepSetting, reviewers: stepSetting, comment: stepSetting, labels: stepSetting, retarget: stepSetting, close: stepSetting, reply: stepSetting } satisfies Record<SettableStep, unknown>;
+/** null: as Review says, as if nobody had set it. Not for replies: only the developer's first answer ends that nobody chose. */
+const stepSetting = lazySchema(() => z.enum(["agent", "ask"]).nullable().optional());
+const stepFields = { ready: stepSetting, reviewers: stepSetting, comment: stepSetting, labels: stepSetting, retarget: stepSetting, close: stepSetting, reply: lazySchema(() => z.enum(["agent", "ask"]).optional()) } satisfies Record<SettableStep, unknown>;
 const patchFields = {
   name: lazySchema(() => z.string().trim().min(1).max(40).optional()),
   ship: lazySchema(() => prWorkflowSettingSchema.optional()),
@@ -368,7 +384,7 @@ export const setPrWorkflowInputSchema = lazySchema(() => z.strictObject({
 export type SetPrWorkflowInput = z.infer<typeof setPrWorkflowInputSchema>;
 
 /** Applies one set_pr_workflow (or a Settings control) to the config. */
-export function applyChange(config: PrWorkflowConfig, input: SetPrWorkflowInput, logins?: readonly string[]): void {
+export function applyChange(config: PrWorkflowConfig, input: SetPrWorkflowInput, logins?: readonly string[], answered = false): void {
   const { repo } = input;
   const perRepo = input.setting !== undefined || input.mergeMethod !== undefined || input.review !== undefined || input.deploy !== undefined || input.workflow !== undefined || input.mergeQueue !== undefined || input.steps !== undefined;
   if (perRepo && !repo) throw new Error("Name the repository (owner/name) to change.");
@@ -384,7 +400,7 @@ export function applyChange(config: PrWorkflowConfig, input: SetPrWorkflowInput,
   }
   if (input.workflow !== undefined) assignWorkflow(config, repo, input.workflow);
   const fields = defined({ ship: input.setting, mergeMethod: input.mergeMethod, review: input.review, reviewComments: input.reviewComments, reviewFix: input.reviewFix, steps: input.steps });
-  if (Object.keys(fields).length) changeRepo(config, repo, fields, logins);
+  if (Object.keys(fields).length) changeRepo(config, repo, fields, logins, answered);
   if (input.deploy !== undefined) { const entry = config.repos[repoKey(repo)] ??= {}; if (input.deploy === null) delete entry.deploy; else entry.deploy = input.deploy; normalise(config); }
   if (input.mergeQueue !== undefined) { const entry = config.repos[repoKey(repo)] ??= {}; if (input.mergeQueue === null) delete entry.mergeQueue; else entry.mergeQueue = input.mergeQueue; normalise(config); }
 }
@@ -398,7 +414,8 @@ export function workflowLine(w: Pick<WorkflowView, "ship" | "mergeMethod" | "rev
   return [PR_WORKFLOW_LABELS[w.ship].label, method, REVIEW_MODE_LABELS[w.review].label, comments].filter(Boolean).join(" · ");
 }
 /** The same, with how many repositories are on it. */
-export const workflowSummary = (w: WorkflowView): string => `${workflowLine(w)} · ${w.repos} ${w.repos === 1 ? "repository" : "repositories"}`;
+const answeredFor = ([a, b, ...more]: readonly string[]) => a ? `From your answer for ${a}${b ? ` and ${more.length ? `${more.length + 1} more` : b}` : ""} · ` : "";
+export const workflowSummary = (w: WorkflowView): string => `${answeredFor(w.answered ?? [])}${workflowLine(w)} · ${w.repos} ${w.repos === 1 ? "repository" : "repositories"}`;
 /** A repository's line under its picker: why it's on its workflow and what it ships with. */
 export function repoWorkflowLine(row: RepoWorkflowView): string {
   const why = row.workflowFrom === "repo" ? "Picked here" : row.workflowFrom === "own" ? "Your own repo, by the rule" : "By the rule";
