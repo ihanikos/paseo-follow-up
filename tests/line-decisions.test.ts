@@ -7,7 +7,7 @@ import { ASSISTANT_KEY } from "../shared/model";
 import { slackSendInputSchema, telegramSendInputSchema } from "../shared/contracts";
 import { decisionReport } from "../shared/decision-report";
 import { ChannelDecisions, DECISIONS_FILE, type Button, type DecisionQuestion, type DecisionText } from "../server/telegram-decisions";
-import { BUTTON_MAX, buttonLabel, namesOption, parts, sideBySide } from "../server/line-decision";
+import { BUTTON_MAX, buttonLabels, namesOption, parts, recommendedIn, sendRefused, sideBySide, startsWithTitle } from "../server/line-decision";
 import { messageBlocks, SlackInbound } from "../server/slack-inbound";
 import { TelegramInbound } from "../server/telegram-inbound";
 import { slackText } from "../server/slack-text";
@@ -53,11 +53,31 @@ const labels = (s: Sent) => s.buttons.map(row => row.map(b => b.text));
 const button = (s: Sent, label: RegExp) => s.buttons.flat().find(b => label.test(b.text))!.data;
 const THREE = ["The export can go out in two formats.\nA. CSV\nB. JSON", "The March invoices didn't arrive.\nA. Now\nB. Tonight", "The old logo is still on the login page.\nA. Keep it\nB. Take it out"] as const;
 
+/** The three as they are read there: what each asks on top, in bold, and the pick in words. */
+const said = (text: DecisionText) => [`${text.asks(EXPORT.title)}\n\n${THREE[0]} (Recommended)`, `${text.asks(INVOICES.title)}\n\n${THREE[1]}`, `${text.asks(LOGO.title)}\n\n${THREE[2]}`] as const;
+
 // ---------- the words, the letters and the buttons ----------
 
-test("a button has its label while that is short, else its letter alone, and is never cut", () => {
-  assert.equal(buttonLabel({ letter: "B", label: "Tonight" }), "B. Tonight");
-  for (let n = 1; n < 60; n++) { const label = "x".repeat(n), said = buttonLabel({ letter: "A", label }); assert.ok(said === `A. ${label}` && said.length <= BUTTON_MAX || said === "A" && n > BUTTON_MAX - 3, said); }
+test("the buttons of one decision look alike: every label when all are short, else letters alone, never cut", () => {
+  const of = (...labels: string[]) => buttonLabels(labels.map((label, i) => ({ letter: "ABC"[i]!, label })));
+  assert.deepEqual(of("Now", "Tonight"), ["A. Now", "B. Tonight"]);
+  assert.deepEqual(of("Resend them now", "Wait until every address is checked"), ["A", "B"]);
+  for (let n = 1; n < 60; n++) { const label = "x".repeat(n); assert.deepEqual(of("Now", label), n > BUTTON_MAX - 3 ? ["A", "B"] : ["A. Now", `B. ${label}`]); }
+});
+
+test("the recommended option's own line says so once, inside its markup, and one named only in passing has no line", () => {
+  const at = (words: string, letter = "B") => recommendedIn(words, letter, ["A", "B"]);
+  assert.equal(at("Two ways:\nA. CSV\nB. JSON. It keeps the types.\nBoth are quick."), "Two ways:\nA. CSV\nB. JSON. It keeps the types. (Recommended)\nBoth are quick.");
+  assert.equal(at("*B.* JSON"), "*B.* JSON (Recommended)"); assert.equal(at("(B) JSON"), "(B) JSON (Recommended)");
+  assert.equal(at("<blockquote>A. CSV\n<b>B. JSON</b></blockquote>"), "<blockquote>A. CSV\n<b>B. JSON (Recommended)</b></blockquote>");
+  for (const words of ["B. JSON (Recommended)", "B. JSON, recommended by the agent"]) assert.equal(at(words), words);
+  assert.equal(at("B. JSON, not recommended for Excel"), "B. JSON, not recommended for Excel (Recommended)");
+  for (const words of ["CSV (A) or JSON (B)?", "(A) or (B)?", "A) CSV or B) JSON", "(A) CSV or (B) JSON", "Plan B is JSON"]) for (const letter of ["A", "B"]) assert.equal(at(words, letter), null, words);
+});
+
+test("the title is left out only when the words start with it", () => {
+  for (const words of ["Which export format?", "*Which export format?*\nCSV or JSON.", "which  export format: CSV or JSON"]) assert.equal(startsWithTitle(words, "Which export format?"), true, words);
+  for (const words of ["CSV or JSON? Which export format?", "Which export formats do you want?", "Which export format is a question for you.", "Which export"]) assert.equal(startsWithTitle(words, "Which export format?"), false, words);
 });
 
 test("an option counts as named only where the words clearly say its letter", () => {
@@ -82,7 +102,7 @@ test("a long text is split at line ends and all of it is there, an emoji never i
 });
 
 test("slack: the recommended option's button has the primary style, and what a button shows is in a row of its own", () => {
-  const rows = messageBlocks("x", [{ text: "A", data: "qa:t1:A" }, { text: "B", data: "qa:t1:B", primary: true }, { text: "Show the text", data: "qs:t1:t" }]).slice(1) as { elements: { style?: string }[] }[];
+  const rows = messageBlocks("x", [{ text: "A", data: "qa:t1:A" }, { text: "B", data: "qa:t1:B", primary: true }, { text: "Show the text to copy", data: "qs:t1:t" }]).slice(1) as { elements: { style?: string }[] }[];
   assert.deepEqual(rows.map(r => r.elements.map(e => e.style)), [[undefined, "primary"], [undefined]]);
 });
 
@@ -94,7 +114,26 @@ for (const [channel, text] of LINES) {
     await d.put(route, "a1", "Two ways:\nA. CSV\nThe other keeps the types.", "k2", [item("ws-b", EXPORT)]);
     assert.match(sent[1]!.text, /types\.\n\nB\. JSON \(Recommended\)$/, "only the one that is missing");
     assert.deepEqual(sent[1]!.buttons.flat().map(b => !!b.primary), [false, true]);
-    assert.deepEqual(labels(sent[1]!), [[ "A. CSV", channel === "telegram" ? "\u2605 B. JSON" : "B. JSON"]]);
+    assert.deepEqual(labels(sent[1]!), [["A. CSV", "B. JSON"]]);
+    await d.put(route, "a1", "CSV (A) or JSON (B)?", "k3", [item("ws-c", EXPORT)]);
+    assert.match(sent[2]!.text, /\(B\)\?\n\nA\. CSV\nB\. JSON \(Recommended\)$/, "named in passing: the pick still says so, in a line of its own");
+  });
+
+  test(`${channel}: a decision starts with what it asks, in bold, unless its words do, and keeps it once answered`, async t => {
+    const { d, sent, edits, item } = await line(t, channel, text), q = { ...EXPORT, title: "Send *.csv\nor <json>?" };
+    await d.put(route, "a1", "Two ways.\nA. CSV\nB. JSON", "k1", [item("ws-a", q)]);
+    const top = channel === "slack" ? "*Send \u2217.csv or &lt;json&gt;?*" : "<b>Send *.csv or &lt;json&gt;?</b>";
+    assert.equal(sent[0]!.text, `${top}\n\nTwo ways.\nA. CSV\nB. JSON (Recommended)`);
+    await d.press("c1", button(sent[0]!, /^A/)); assert.ok(edits[0]!.text.startsWith(`${top}\n\nTwo ways.`));
+    await d.put(route, "a1", "Which export format?\nA. CSV\nB. JSON", "k2", [item("ws-b", EXPORT)]);
+    assert.equal(sent[1]!.text, "Which export format?\nA. CSV\nB. JSON (Recommended)");
+  });
+
+  test(`${channel}: one label too long for a button makes all of that decision's buttons letters`, async t => {
+    const { d, sent, item } = await line(t, channel, text);
+    await d.put(route, "a1", "x", "k1", [item("ws-a", { ...INVOICES, options: [{ letter: "A", label: "Now" }, { letter: "B", label: "Once every address has been checked" }], recommend: "B", text: "Hi." })]);
+    assert.deepEqual(labels(sent[0]!), [["A", "B"], ["Show the text to copy"]]);
+    assert.match(sent[0]!.text, /\nA\. Now\nB\. Once every address has been checked \(Recommended\)$/);
   });
 
   // ---------- one decision, one message ----------
@@ -102,16 +141,16 @@ for (const [channel, text] of LINES) {
   test(`${channel}: three decisions are three messages in order, each with its own words and buttons, after one opening line`, async t => {
     const { d, sent, answers, edits, item } = await line(t, channel, text);
     const r = await d.put(route, "a1", "Three things from today.", "k1", [item("ws-a", EXPORT, THREE[0]), item("ws-b", INVOICES, THREE[1]), item("ws-c", LOGO, THREE[2])]);
-    assert.deepEqual(sent.map(s => s.text), ["Three things from today.", ...THREE]);
+    assert.deepEqual(sent.map(s => s.text), ["Three things from today.", ...said(text)]);
     assert.deepEqual(sent.map(s => [s.to, s.buttons.flat().length]), [["root", 0], ["root", 2], ["root", 2], ["root", 2]]);
-    for (const s of sent) assert.doesNotMatch(s.text, /Which export format\?|Resend the invoices|The old logo$/m, "no list of titles");
+    for (const title of [EXPORT.title, INVOICES.title, LOGO.title]) assert.equal(sent.filter(s => s.text.includes(text.asks(title))).length, 1, "each title on its own message only");
     assert.equal(r!.id, "m2");
     assert.equal(r!.messages.length, 4);
-    assert.equal(r!.messages[2], `${THREE[1]}\n\n[A. Now] [B. Tonight]`);
-    assert.match(r!.messages[1]!, channel === "slack" ? /\n\n\[A\. CSV\] \[B\. JSON \(highlighted\)\]$/ : /\n\n\[A\. CSV\] \[\u2605 B\. JSON\]$/);
+    assert.equal(r!.messages[2], `${text.read(said(text)[1])}\n\n[A. Now] [B. Tonight]`);
+    assert.match(r!.messages[1]!, channel === "slack" ? /\n\n\[A\. CSV\] \[B\. JSON \(highlighted\)\]$/ : /\n\n\[A\. CSV\] \[B\. JSON\]$/);
     await d.press("c1", button(sent[2]!, /Tonight/));
     assert.deepEqual(answers, ["ws-b/Q1/B"]);
-    assert.deepEqual(edits.map(e => [e.id, e.text.startsWith(`${THREE[1]}\n\nYou chose`), e.buttons]), [["m3", true, []]], "only its own message changes");
+    assert.deepEqual(edits.map(e => [e.id, e.text.startsWith(`${said(text)[1]}\n\nYou chose`), e.buttons]), [["m3", true, []]], "only its own message changes");
     const again = await d.put(route, "a1", "Three things from today.", "k1", [item("ws-a", EXPORT, THREE[0]), item("ws-b", INVOICES, THREE[1]), item("ws-c", LOGO, THREE[2])]);
     assert.equal(sent.length, 4); assert.equal(again!.duplicate, true);
     assert.equal((await d.put(route, "a1", THREE[2], "k1", [item("ws-c", LOGO)]))!.duplicate, true, "one of them alone under that key too"); assert.equal(sent.length, 4);
@@ -122,12 +161,12 @@ for (const [channel, text] of LINES) {
     let fails = "ws-b"; const l = await line(t, channel, text, { send: key => { if (fails && key.includes(fails)) throw new Error("no network"); } });
     const items = [l.item("ws-a", EXPORT, THREE[0]), l.item("ws-b", INVOICES, THREE[1]), l.item("ws-c", LOGO, THREE[2])];
     await assert.rejects(l.d.put(route, "a1", "Three things.", "k1", items), /^Error: Q1 in ws-a went out, with buttons that work\. The rest didn't: no network Send it again with the same key/);
-    assert.deepEqual(l.sent.map(s => s.text), ["Three things.", THREE[0]]);
+    assert.deepEqual(l.sent.map(s => s.text), ["Three things.", said(text)[0]]);
     await l.d.press("c1", button(l.sent[1]!, /CSV/));
     assert.deepEqual(l.answers, ["ws-a/Q1/A"]);
     fails = "";
     const r = await l.make().put(route, "a1", "Three things.", "k1", [{ ...items[0]!, question: { ...EXPORT, answer: { choice: "A" } } }, items[1]!, { ...items[2]!, question: { ...LOGO, closed: { reason: "gone" } } }]);
-    assert.deepEqual(l.sent.map(s => s.text), ["Three things.", THREE[0], THREE[1]], "after a restart too, and nothing twice");
+    assert.deepEqual(l.sent.map(s => s.text), ["Three things.", said(text)[0], said(text)[1]], "after a restart too, and nothing twice");
     assert.deepEqual([r!.duplicate, r!.notSent], [undefined, ["Q4 in ws-c is closed."]], "one that closed meanwhile is said, not sent");
   });
 
@@ -136,7 +175,7 @@ for (const [channel, text] of LINES) {
     (l.d as unknown as { keep: () => Promise<void> }).keep = async () => { throw new Error("gone"); };
     await assert.rejects(l.d.put(route, "a1", "", "k1", items), /gone/);
     const next = l.make(); await next.put(route, "a1", "", "k1", items);
-    assert.deepEqual(l.sent.map(s => s.text), [THREE[0], THREE[1]]);
+    assert.deepEqual(l.sent.map(s => s.text), said(text).slice(0, 2));
     for (const s of l.sent) await next.press("c1", button(s, /^A/));
     assert.deepEqual(l.answers, ["ws-a/Q1/A", "ws-b/Q1/A"]);
   });
@@ -155,7 +194,7 @@ for (const [channel, text] of LINES) {
     assert.equal(sent.length, 0); await assert.rejects(readFile(join(directory, DECISIONS_FILE)), /ENOENT/);
     const real = await d.put(route, "a1", "Two things.", "k1", items);
     assert.deepEqual(dry!.messages, real!.messages); assert.equal(dry!.id, null); assert.equal(real!.duplicate, undefined);
-    assert.ok(dry!.messages[1]!.endsWith(`[Show the text]\n\n[Show the text] shows:\nThe text to send or paste, for "Which export format?":\n${COMMAND}`), dry!.messages[1]);
+    assert.ok(dry!.messages[1]!.endsWith(`[Show the text to copy]\n\n[Show the text to copy] shows:\nThe text to copy, for "Which export format?":\n${COMMAND}`), dry!.messages[1]);
   });
 
   // ---------- the text to paste ----------
@@ -164,11 +203,11 @@ for (const [channel, text] of LINES) {
     const { d, make, sent, answers, item, f } = await line(t, channel, text);
     await d.put(route, "a1", THREE[0], "k1", [item("ws-a", { ...EXPORT, text: COMMAND })]);
     assert.equal(sent.length, 1); assert.doesNotMatch(sent[0]!.text, /Dana|In Paseo/);
-    assert.deepEqual(labels(sent[0]!).at(-1), ["Show the text"]);
+    assert.deepEqual(labels(sent[0]!).at(-1), ["Show the text to copy"]);
     const press = button(sent[0]!, /Show the text/);
     assert.equal(await d.press("c1", press), null);
     assert.equal(sent.length, 3);
-    assert.equal(text.read(sent[1]!.text), 'The text to send or paste, for "Which export format?":');
+    assert.equal(text.read(sent[1]!.text), 'The text to copy, for "Which export format?":');
     assert.equal(text.copied(sent[2]!.text), COMMAND);
     assert.deepEqual(sent.slice(1).map(s => [s.to, s.plain, s.buttons.length]), [[channel === "slack" ? "root" : "m1", false, 0], [channel === "slack" ? "root" : "m1", true, 0]]);
     assert.match(await d.press("c1", press) ?? "", /here already/); assert.match(await make().press("c1", press) ?? "", /here already/, "after a restart too");
@@ -200,7 +239,7 @@ for (const [channel, text] of LINES) {
     assert.equal(await d.press("c2", press), null); assert.equal(await d.press("c1", press.replace(/t$/, "A")), null, "nothing is told there");
     assert.equal(sent.length, 1);
     await now(q); await now({ ...q, text: "Another." });
-    assert.deepEqual(sent.map(s => s.text).filter(x => !x.includes("Which")).slice(1), ["Short.", "Another."], "a text that changed is shown anew");
+    assert.deepEqual(sent.map(s => s.text).filter(x => !x.includes("Which")), ["Short.", "Another."], "a text that changed is shown anew");
   });
 
   test(`${channel}: when a part of the text is hidden, the line over it says to copy it from the card`, async t => {
@@ -230,16 +269,24 @@ for (const [channel, text] of LINES) {
   test(`${channel}: a start is one line; what is told stands whole behind a button, and the press still starts that plan once`, async t => {
     const { f, d, sent, put, press } = await start(t, [[{ title: "Export as CSV", task: LONG }]]);
     const r = await put();
-    assert.equal(text.read(sent[0]!.text).trimEnd(), 'The export page is free.\n\nA. Start 1 workspace in acme/app: "Export as CSV" (Recommended)\nIt also gets instructions from the Assistant.\n\nB. Not now');
-    assert.deepEqual(sent[0]!.buttons.map(row => row.map(b => b.text.replace("\u2605 ", ""))), [["A. Start 1 workspace"], ["B. Not now"], ["Show what it is told"]]);
+    assert.equal(sent[0]!.text.split("\n")[0], text.asks("Start on it?"));
+    assert.equal(text.read(sent[0]!.text).split("\n").slice(2).join("\n").trimEnd(), 'The export page is free.\n\nA. Start 1 workspace in acme/app: "Export as CSV" (Recommended)\nIt also gets instructions from the Assistant.\n\nB. Not now');
+    assert.deepEqual(sent[0]!.buttons.map(row => row.map(b => b.text)), [["A. Start 1 workspace"], ["B. Not now"], ["Show its instructions"]]);
     assert.ok(r!.messages[0]!.includes("- Step 29: keep the old <totals> of page 29 & test them."), "the sender sees what stands behind it");
     assert.equal(await press(/Show/), null);
-    const told = sent.slice(2).map(s => text.copied(s.text));
-    assert.match(text.read(sent[1]!.text), /^What is told if you pick A, for "Start on it\?":$/);
-    assert.ok(told.length > 1); assert.equal(told.join("\n"), `It is told, in the Assistant's words:\n${LONG.split("\n").map(l => `> ${l}`).join("\n")}`, "never cut");
+    const told = sent.slice(1).map(s => text.copied(s.text));
+    assert.ok(told.length > 1); assert.equal(told.join("\n"), `The instructions if you pick A, for "Start on it?":\n\nIt is told, in the Assistant's words:\n${LONG}`, "whole, without quote marks");
     assert.deepEqual(f.made, [], "looking starts nothing");
     await press(/Start/); await d.press("c1", sent[0]!.buttons[0]![0]!.data); await f.settle();
     assert.equal(f.made.length, 1); assert.match((f.made as { prompt: string }[])[0]!.prompt, /Step 29/);
+  });
+
+  test(`${channel}: instructions that fit are one message, and whose words they are stays clear without quote marks`, async t => {
+    const { sent, put, press } = await start(t, [[{ title: "Totals", task: "First the totals.\n> as in March\n\nThen the colours." }]]);
+    await put(); await press(/^Show its instructions$/);
+    assert.equal(sent.length, 2);
+    const whole = text.copied(sent[1]!.text);
+    assert.ok(whole.startsWith('The instructions if you pick A, for "Start on it?":\n\nIt is told, in the Assistant\'s words:\nFirst the totals.\n> as in March\n\nThen the colours.'), whole);
   });
 
   test(`${channel}: only what isn't the usual is said under a start, and one without instructions has no button`, async t => {
@@ -248,7 +295,7 @@ for (const [channel, text] of LINES) {
     assert.equal(plain.sent[0]!.buttons.flat().some(b => /Show/.test(b.text)), false);
     const own = await start(t, [[{ linear_keys: ["ACME-12"], base: "release", title: "Footer pass" }], [{ linear_keys: ["ACME-14"], task: "Totals first." }], [{ linear_keys: ["ACME-20"], task: "Colours first." }]]); await own.put();
     assert.match(text.read(own.sent[0]!.text), /ACME-12 \(Recommended\)\nNamed "Footer pass", on a new branch from release\.\n/);
-    assert.deepEqual(own.sent[0]!.buttons.flat().map(b => b.text).filter(x => /Show/.test(x)), ["Show what B is told", "Show what C is told"]);
+    assert.deepEqual(own.sent[0]!.buttons.flat().map(b => b.text).filter(x => /Show/.test(x)), ["Show B's instructions", "Show C's instructions"]);
   });
 
   test(`${channel}: every name of several workspaces stands there whole; when they don't fit, the press says to open the card`, async t => {
@@ -285,7 +332,7 @@ for (const [channel, text] of LINES) {
     f.world.set("ws-a/Q1", { ...EXPORT, question: "Which export format?", text: COMMAND });
     await d.forward(route, "a1", "ws-a", f.world.get("ws-a/Q1")!);
     assert.equal(sent.length, 1); assert.equal(sent[0]!.text.split("Which export format?").length, 2);
-    assert.deepEqual(labels(sent[0]!).map(r => r.map(x => x.replace("\u2605 ", ""))), [["A. CSV", "B. JSON"], ["Show the text"]]);
+    assert.deepEqual(labels(sent[0]!), [["A. CSV", "B. JSON"], ["Show the text to copy"]]);
     await d.press("c1", button(sent[0]!, /Show/)); assert.equal(text.copied(sent[2]!.text), COMMAND);
     item("ws-b", INVOICES); assert.equal(await d.straight(route, "a1", "ws-b", INVOICES), "sent");
     assert.match(sent[3]!.text, /Straight from/);
@@ -342,14 +389,15 @@ test("telegram: a press on Show reaches the decision, and the text comes back as
 
 test("both tools take one decision with the text, or two or three each with its own; anything else is told how", () => {
   const at = (n: number, text?: string) => Array.from({ length: n }, (_, i) => ({ workspaceId: `ws-${i}`, questionId: "Q1", ...(text ? { text } : {}) }));
-  for (const schema of [slackSendInputSchema, telegramSendInputSchema]) {
-    const go = (x: object) => schema.safeParse({ key: "k", ...x });
-    for (const x of [{ text: "x", decisions: at(1) }, { decisions: at(2, "x") }, { text: "Two things.", decisions: at(3, "x"), dry_run: true }, { text: "x", dry_run: true }]) assert.equal(go(x).success, true, JSON.stringify(x));
-    for (const x of [{ decisions: at(1) }, { decisions: at(1, "x") }, { text: "x", decisions: at(1, "x") }, { text: "x", decisions: at(2) }, { decisions: [...at(1, "x"), ...at(1)] }, { text: "x", decisions: at(4, "x") }, { text: "x", decisions: [] }]) {
-      const r = go(x); assert.equal(r.success, false, JSON.stringify(x));
-      assert.match(r.error!.issues.map(i => i.message).join(" | "), /^One decision: text is its words, and decisions is \[\{ workspaceId, questionId \}\]; two or 3, the most at once: decisions is \[\{ workspaceId, questionId, text \}/, JSON.stringify(x));
+  for (const [tool, schema] of [["slack_send", slackSendInputSchema], ["telegram_send", telegramSendInputSchema]] as const) {
+    // As the call goes: the plain shape, then the worker's own check.
+    const go = (x: object) => { const r = schema.safeParse({ key: "k", ...x }); assert.equal(r.success, true, JSON.stringify(x)); return sendRefused(tool, r.data!); };
+    for (const x of [{ text: "x", decisions: at(1) }, { decisions: at(2, "x") }, { text: "Two things.", decisions: at(3, "x"), dry_run: true }, { text: "x", dry_run: true }]) assert.equal(go(x), null, JSON.stringify(x));
+    for (const x of [{ decisions: at(1) }, { decisions: at(1, "x") }, { text: "x", decisions: at(1, "x") }, { text: "x", decisions: at(2) }, { decisions: [...at(1, "x"), ...at(1)] }, { text: "x", decisions: at(4, "x") }, { text: "x", decisions: [] }, { text: " ", decisions: at(1), dry_run: true }]) {
+      assert.ok(go(x)?.startsWith(`${tool}: arguments One decision: text is its words, and decisions is [{ workspaceId, questionId }]; two or 3, the most at once: decisions is [{ workspaceId, questionId, text }, ...], each`), JSON.stringify(x));
     }
-    assert.equal(go({}).success, false);
+    assert.equal(go({ decisions: [...at(1, "x"), ...at(1, "x".repeat(3001))] }), `${tool}: decisions.1.text One decision's text is at most 3000 characters.`);
+    assert.match(go({}) ?? "", tool === "slack_send" ? /^slack_send: arguments Send text\.$/ : /^telegram_send: arguments Send text, images or both\.$/);
   }
 });
 
@@ -363,5 +411,6 @@ test("the notice about open decisions says how to write them: the most urgent fi
 
 test("the worker gives both lines the question as it is now, and passes a dry run on", async () => {
   const src = await readFile("index.server.ts", "utf8");
+  for (const tool of ["telegram", "slack"]) assert.match(src, new RegExp(`handle\\(rpc\\.${tool}SendRpc, async [^\\n]+\\n[^\\n]*await mustGo\\("${tool}_send"`), "a wrong call is told how before anything is read or sent, a dry run too");
   assert.equal(src.split("question: decisionNow").length, 3); assert.equal(src.split("items, { dry })").length, 3);
 });

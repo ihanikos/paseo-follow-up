@@ -77,8 +77,8 @@ export const botText = {
   /** A text a press shows, alone in its message (an-ask-carries-its-text): every character as it went in. */
   decisionCopy: (text: string) => esc(text),
   copied: untag,
-  /** The option the agent recommends, on its button: Telegram has no other way to mark one. */
-  marked: (label: string) => `\u2605 ${label}`,
+  /** What a decision asks, above its words. */
+  asks: (title: string) => `<b>${esc(title)}</b>`,
   /** The decision's message once it's settled: the question stays, the way to answer becomes who answered what. */
   decided: (decision: string, how: { by: "here" | "telegram" | "paseo" | "agent"; letter: string | null; label: string | null; words?: string | null } | "closed" | "changed" | "changed elsewhere") => {
     const head = decision.slice(0, decision.lastIndexOf("\n") + 1);

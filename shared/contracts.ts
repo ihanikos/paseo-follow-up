@@ -655,15 +655,9 @@ export const telegramTokenRpc = defineRpc({ name: "follow.telegram-token", input
  */
 /** Telegram's largest album (sendMediaGroup): one message's own pictures, never a list that grows with a workspace. */
 export const TELEGRAM_ALBUM_MAX = 10;
-/** Decisions the Assistant puts to the developer at once (docs/channels.md#decisions): each a message with its own buttons. */
-export const SENT_DECISIONS_MAX = 3;
-/** Room under the words for the options and how it ends, within Telegram's 4096 characters. */
-const SENT_DECISIONS_TEXT_MAX = 3000;
-/** The one way to send them, for every call that isn't it. */
-const HOW_DECISIONS_GO = `One decision: text is its words, and decisions is [{ workspaceId, questionId }]; two or ${SENT_DECISIONS_MAX}, the most at once: decisions is [{ workspaceId, questionId, text }, ...], each with its own words, and the text on top is an optional opening line.`;
-const sentDecisionsSchema = lazySchema(() => z.array(z.strictObject({ workspaceId: z.string().trim().min(1).max(200), questionId: z.string().trim().min(1).max(80), text: z.string().trim().max(SENT_DECISIONS_TEXT_MAX, `One decision's text is at most ${SENT_DECISIONS_TEXT_MAX} characters.`).optional() })).min(1, HOW_DECISIONS_GO));
-const decisionsGo = (i: { text?: string; decisions?: { text?: string }[] }) => !i.decisions || i.decisions.length <= SENT_DECISIONS_MAX && (i.decisions.length === 1 ? !!i.text && !i.decisions[0]!.text : i.decisions.every(d => d.text));
-/** telegram_send's input: text, images or both (invariant 1077), or text with decisions. */
+/** Decisions the Assistant puts to the developer (docs/channels.md#decisions). How many, and what goes with them: `sendRefused` (server/line-decision.ts), so the app doesn't carry it. */
+const sentDecisionsSchema = lazySchema(() => z.array(z.strictObject({ workspaceId: z.string().trim().min(1).max(200), questionId: z.string().trim().min(1).max(80), text: z.string().trim().optional() })));
+/** telegram_send's input: text, images or both (invariant 1077), or decisions. */
 export const telegramSendInputSchema = lazySchema(() => z.strictObject({
   text: z.string().trim().max(4096).optional(),
   key: z.string().trim().min(1).max(120),
@@ -671,8 +665,7 @@ export const telegramSendInputSchema = lazySchema(() => z.strictObject({
   images: z.array(z.strictObject({ path: z.string().trim().min(1).max(4096).optional(), hash: z.string().trim().min(1).max(128).optional(), caption: z.string().trim().max(4096).optional() })
     .refine(i => !!i.path !== !!i.hash, "Each image is a path or a card picture's hash, not both.")).max(TELEGRAM_ALBUM_MAX, `${TELEGRAM_ALBUM_MAX} images is the most one album takes.`).optional(),
   decisions: sentDecisionsSchema.optional(), dry_run: z.boolean().optional(),
-}).refine(i => !!i.text || !!i.images?.length || !!i.decisions, "Send text, images or both.").refine(decisionsGo, HOW_DECISIONS_GO)
-  .refine(i => !i.decisions || !i.images?.length && (i.text?.length ?? 0) <= SENT_DECISIONS_TEXT_MAX, `With decisions, send text of at most ${SENT_DECISIONS_TEXT_MAX} characters and no images: their cards' pictures go with them.`));
+}));
 /** What went out as the developer reads it, buttons included and what stands behind them (`dryRun`: would go, and nothing did), and the decisions that didn't go, with why. */
 const wentSchema = () => ({ messages: z.array(z.string()).optional(), dryRun: z.literal(true).optional(), notSent: z.array(z.string()).optional() });
 export const telegramSendRpc = defineRpc({ name: "follow.telegram-send", input: telegramSendInputSchema,
@@ -697,7 +690,7 @@ export const slackSendInputSchema = lazySchema(() => z.strictObject({
   text: z.string().trim().max(3000).optional(), key: z.string().trim().min(1).max(120),
   thread: z.string().trim().regex(/^\d+\.\d+$/, "thread is a Slack thread's id, as in 1700000000.000100.").optional(),
   decisions: sentDecisionsSchema.optional(), dry_run: z.boolean().optional(),
-}).refine(i => !!i.text || !!i.decisions, "Send text.").refine(decisionsGo, HOW_DECISIONS_GO));
+}));
 export const slackSendRpc = defineRpc({ name: "follow.slack-send", input: slackSendInputSchema,
   output: lazySchema(() => z.object({ sent: z.boolean(), ts: z.string().nullable(), duplicate: z.literal(true).optional(), filtered: z.literal(true).optional(), ...wentSchema() })) });
 export const setUpSendToPaseoRpc = defineRpc({ name: "follow.set-up-send-to-paseo", input: lazySchema(() => z.strictObject({ action: z.enum(["install", "turn-on"]) })), output: sendToPaseoViewSchema });

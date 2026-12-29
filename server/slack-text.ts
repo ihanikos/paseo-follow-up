@@ -69,8 +69,9 @@ export const slackText = {
   /** A text a press shows, as it is: it goes as plain text (`reply`'s `plain`), so its `*`, `_` and backticks stay characters. */
   decisionCopy: (text: string) => text,
   copied: (text: string) => text,
-  /** The option the agent recommends is a button in Slack's primary style, so its words stay as they are. */
-  marked: (label: string) => label,
+  /** What a decision asks, above its words. A `*` in it would end the bold, so it is one that Slack doesn't read. */
+  asks: (title: string) => `*${esc(title).replaceAll("*", "\u2217")}*`,
+  highlights: true,
   /** The decision's message once it's settled: the question stays, the way to answer becomes who answered what. */
   decided: (decision: string, how: { by: "here" | "paseo" | "agent"; letter: string | null; label: string | null; words?: string | null } | "closed" | "changed" | "changed elsewhere") => {
     const head = decision.slice(0, decision.lastIndexOf("\n") + 1);

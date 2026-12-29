@@ -2579,6 +2579,8 @@ export default function contribute(host: PluginServerContext) {
     if (action === "questions") { if (enable_questions === undefined) throw new Error("Questions needs enable_questions: true or false."); return telegram.setQuestions(enable_questions); }
     return action === "pair" ? telegram.pair() : action === "unpair" ? telegram.unpair(who) : telegram.disconnect();
   });
+  /** A send that isn't one says how, before anything else is done (server/line-decision.ts). */
+  const mustGo = async (...send: Parameters<typeof import("./server/line-decision").sendRefused>) => { const why = (await import("./server/line-decision")).sendRefused(...send); if (why) throw new Error(why); };
   /** The decisions a message puts to the developer, as they are now (buttons-under-the-assistants-message). Only the Assistant's: another agent's decision reaches the line through it. */
   const putDecisions = async (decisions: readonly { workspaceId: string; questionId: string; text?: string }[], by: ChannelAuthor) => {
     if (by.kind !== "assistant") throw new Error("Only the Assistant sends decisions here. Ask yours with ask_question: it reaches the developer, on this line too when they asked for the work there.");
@@ -2601,6 +2603,7 @@ export default function contribute(host: PluginServerContext) {
   // and no name: refused, a-line-answers-the-person-who-asked), once per key. A reply to it goes to the Assistant, with what it answers.
   handle(rpc.telegramTokenRpc, async ({ text }) => { await requireReady(); await lineGoesHere(telegram); return { paste: await telegram.paste(text), status: await telegram.status() }; });
   handle(rpc.telegramSendRpc, async ({ text, key, to, images, decisions, dry_run: dry }, context) => {
+    await mustGo("telegram_send", { text, images, decisions });
     await requireReady(); // it builds inbound, whose files are the previous worker's until this one has the lock
     const paired = await telegram.chats();
     const { chatId } = (await import("./server/telegram-people")).personFor(to, paired);
@@ -2853,7 +2856,7 @@ export default function contribute(host: PluginServerContext) {
   // slack_send (docs/channels.md#slack-conversation): in the thread of the developer's newest DM, or the one
   // `thread` names, once per key. A reply there goes to the Assistant, with what it answers.
   handle(rpc.slackSendRpc, async ({ text, key, thread, decisions, dry_run: dry }, context) => {
-    await requireReady(); const line = await slackOn(); // as telegram_send: it builds inbound
+    await requireReady(); const line = await slackOn(); await mustGo("slack_send", { text, decisions }); // as telegram_send: it builds inbound
     if (!(await line.status()).connected) throw new Error("Slack isn't connected. slack_act { action: \"connect\" } sets it up.");
     const actor = actorOf(context), inbound = await slackInbound();
     if (thread && !await inbound.knows(thread)) throw new Error(`No Slack thread ${thread} on this line. thread is the id in the message's "Slack thread" line; leave it out for the thread of their newest message.`);

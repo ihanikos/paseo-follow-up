@@ -71,7 +71,7 @@ test("on Telegram it is behind a button, never posted by itself, and nothing in 
   const d = new TelegramDecisions({ directory: await tempDir(t, "ask-text-"), cards: async () => [], bot: async () => "1", edit: async () => {}, answer: async () => {}, name: async () => "acme", now: () => clock,
     send: async (_route, text, key, _agent, buttons) => { sent.push({ text, key, buttons: buttons.flat().map(b => b.text) }); return sent.length; } });
   assert.equal(await d.forward({ chatId: 5, bot: "1" }, MAIN, "ws-1", { id: "Q1", title: "Send this?", question: "Fine to send?", options: [{ letter: "A", label: "Yes" }], text: "a < b\nc" }), true);
-  assert.deepEqual(sent.map(s => [s.key, s.buttons]), [["decision:ws-1:Q1", ["A. Yes", "Show the text"]]]); assert.doesNotMatch(sent[0].text, /a &lt; b|In Paseo/);
+  assert.deepEqual(sent.map(s => [s.key, s.buttons]), [["decision:ws-1:Q1", ["A. Yes", "Show the text to copy"]]]); assert.doesNotMatch(sent[0].text, /a &lt; b|In Paseo/);
 });
 
 const OPTIONS = [{ letter: "A", label: "Send it", consequence: "It goes out today." }, { letter: "B", label: "Hold it" }];

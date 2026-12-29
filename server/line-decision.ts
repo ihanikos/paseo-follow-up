@@ -4,7 +4,7 @@
  * lines use it.
  */
 
-/** A button's label is at most this long; a longer one is its letter alone, never cut. */
+/** A button's label is at most this long. With a longer one all of the decision's buttons are letters, never cut. */
 export const BUTTON_MAX = 24;
 
 /** Letters, marks and quotes at a line's start that aren't its words: `*A.* CSV`, `> A. CSV`, `<b>A.</b> CSV`. */
@@ -18,10 +18,34 @@ export function namesOption(words: string, letter: string): boolean {
   return new RegExp(`(^|\\n)[ \\t]*(?:(?:>|&gt;|-|\\u2022)[ \\t]*)*${letter}(?:[.:)][ \\t]+|[ \\t]+[-\\u2013\\u2014][ \\t]+)\\S`).test(text) || new RegExp(`(^|[\\s(])${letter}\\)`).test(text);
 }
 
-/** What a button says: its letter with the label when that is short, else the letter, which has its line above. */
-export function buttonLabel(o: { letter: string; label: string }): string {
-  const all = `${o.letter}. ${o.label}`;
-  return all.length <= BUTTON_MAX ? all : o.letter;
+/** Whether a line is this option's own ("B. Tonight"), and no other option stands in it. */
+function ownLine(line: string, letter: string, letters: readonly string[]): boolean {
+  const text = bare(line).replace(/^(?:&gt;|\u2022|[\s>(-])+/, "");
+  return new RegExp(`^${letter}(?:[.:)][ \\t]+|[ \\t]+[-\\u2013\\u2014][ \\t]+)\\S`).test(text)
+    && !letters.some(l => l !== letter && new RegExp(`(^|[\\s(])${l}(?:\\)|[.:](?:\\s|$))`).test(text));
+}
+/** Whether an option has a line of its own in the words. */
+export const hasLine = (words: string, letter: string, letters: readonly string[]) => words.split("\n").some(l => ownLine(l, letter, letters));
+/** The words with "(Recommended)" at the end of that option's own line, once; null when it has none. */
+export function recommendedIn(words: string, letter: string, letters: readonly string[]): string | null {
+  const lines = words.split("\n"), i = lines.findIndex(l => ownLine(l, letter, letters));
+  if (i < 0) return null;
+  // Inside what the line's own markup closes there, so `<blockquote>B. Tonight</blockquote>` stays one line.
+  if (!/(?<!not )\brecommended\b/i.test(bare(lines[i]!))) lines[i] = lines[i]!.replace(/((?:\s*<\/[a-z]+>)*)\s*$/i, " (Recommended)$1");
+  return lines.join("\n");
+}
+
+/** Whether the words begin with the title as a phrase of its own ("The old logo is still there" doesn't say "The old logo"). `words` as they are read. */
+export function startsWithTitle(words: string, title: string): boolean {
+  const flat = (t: string) => bare(t).replace(/\s+/g, " ").trim().toLowerCase(), t = flat(title).replace(/[\s?!.:]+$/, "");
+  const first = flat(words.trim().split("\n")[0]!);
+  return !t || first.startsWith(t) && /^\s*(?:[?!.:]|$)/.test(first.slice(t.length));
+}
+
+/** What a decision's buttons say: each letter with its label when all of them are short, else the letters alone, which have their lines above. */
+export function buttonLabels(options: readonly { letter: string; label: string }[]): string[] {
+  const all = options.map(o => `${o.letter}. ${o.label}`);
+  return all.every(l => l.length <= BUTTON_MAX) ? all : options.map(o => o.letter);
 }
 
 /** What one row holds on a phone, where every button of a row is as wide as the widest. */
@@ -52,11 +76,11 @@ export function parts(text: string, max: number): string[] {
 
 /** What the buttons that show something say and answer, the same on both lines. */
 export const SHOWS = {
-  showText: "Show the text",
+  showText: "Show the text to copy",
   /** `letter`: only when two options start work. */
-  showTold: (letter: string | null) => letter ? `Show what ${letter} is told` : "Show what it is told",
-  textLine: (title: string, hidden: boolean) => `The text to send or paste, for "${title}"${hidden ? ". Part of it is hidden here, so copy it from the card in Paseo" : ""}:`,
-  toldLine: (letter: string, title: string, hidden: boolean) => `What is told if you pick ${letter}, for "${title}"${hidden ? ". Part of it is hidden here, so read it on the card in Paseo" : ""}:`,
+  showTold: (letter: string | null) => letter ? `Show ${letter}'s instructions` : "Show its instructions",
+  textLine: (title: string, hidden: boolean) => `The text to copy, for "${title}"${hidden ? ". Part of it is hidden here, so copy it from the card in Paseo" : ""}:`,
+  toldLine: (letter: string, title: string, hidden: boolean) => `The instructions if you pick ${letter}, for "${title}"${hidden ? ". Part of it is hidden here, so read it on the card in Paseo" : ""}:`,
   shownAlready: "That is here already, further up.",
   showAnswered: "Already answered. It is on its card in Paseo.",
   showClosed: "That question is closed. It is on its card in Paseo.",
@@ -65,3 +89,22 @@ export const SHOWS = {
   showRefused: "That can't be shown here. Open its card in Paseo.",
   showFailed: "That couldn't be sent. Press the button again, or open the card in Paseo.",
 } as const;
+
+/** Decisions put to the developer at once: each a message with its own buttons. */
+export const SENT_DECISIONS_MAX = 3;
+/** Room under the words for the options and how it ends, within Telegram's 4096 characters. */
+const SENT_TEXT_MAX = 3_000;
+/** The one way to send them, for every call that isn't it. */
+const HOW_THEY_GO = `One decision: text is its words, and decisions is [{ workspaceId, questionId }]; two or ${SENT_DECISIONS_MAX}, the most at once: decisions is [{ workspaceId, questionId, text }, ...], each with its own words, and the text on top is an optional opening line.`;
+/**
+ * Why telegram_send or slack_send can't send this, a dry run too, in the words every refused argument has; null: it can.
+ * Checked in the worker before anything else, not in shared/contracts.ts, which the app loads.
+ */
+export function sendRefused(tool: "telegram_send" | "slack_send", i: { text?: string; images?: readonly unknown[]; decisions?: readonly { workspaceId: string; questionId: string; text?: string }[] }): string | null {
+  const { text, decisions: of } = i, images = !!i.images?.length, long = of?.findIndex(d => (d.text?.length ?? 0) > SENT_TEXT_MAX) ?? -1;
+  const why = !of ? text || images ? null : tool === "slack_send" ? "arguments Send text." : "arguments Send text, images or both."
+    : !of.length || of.length > SENT_DECISIONS_MAX || (of.length === 1 ? !text || !!of[0]!.text : of.some(d => !d.text)) ? `arguments ${HOW_THEY_GO}`
+    : long >= 0 ? `decisions.${long}.text One decision's text is at most ${SENT_TEXT_MAX} characters.`
+    : images || (text?.length ?? 0) > SENT_TEXT_MAX ? `arguments With decisions, send text of at most ${SENT_TEXT_MAX} characters and no images: their cards' pictures go with them.` : null;
+  return why && `${tool}: ${why}`;
+}

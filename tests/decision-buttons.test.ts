@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { ChannelDecisions, DECISIONS_FILE, type DecisionQuestion } from "../server/telegram-decisions";
 import { messageBlocks, SlackInbound } from "../server/slack-inbound";
 import { slackText } from "../server/slack-text";
-import { SENT_DECISIONS_MAX, slackSendInputSchema, telegramSendInputSchema } from "../shared/contracts";
+import { SENT_DECISIONS_MAX, sendRefused } from "../server/line-decision";
 import { askAlbum, type OutPicture } from "../server/telegram-pictures";
 import { tempDir } from "./support/store-temp-dir";
 
@@ -17,12 +17,12 @@ const EXPORT: DecisionQuestion = { id: "Q1", title: "Which export format?", ques
 const BILLING: DecisionQuestion = { id: "Q1", title: "Resend the invoices", question: "Now (A) or tonight (B)?", options: [{ letter: "A", label: "Now" }, { letter: "B", label: "Tonight" }] };
 test("send tools: decisions go with text only, up to three, on both lines", () => {
   const one = { workspaceId: "ws-export", questionId: "Q1" };
-  assert.equal(telegramSendInputSchema.safeParse({ text: "x", key: "k", decisions: [one] }).success, true);
-  assert.equal(telegramSendInputSchema.safeParse({ text: "x".repeat(3001), key: "k", decisions: [one] }).success, false, "room for how each ends");
-  assert.equal(telegramSendInputSchema.safeParse({ text: "x", key: "k", decisions: [one], images: [{ hash: "h" }] }).success, false);
+  assert.equal(sendRefused("telegram_send", { text: "x", decisions: [one] }), null);
+  assert.match(sendRefused("telegram_send", { text: "x".repeat(3001), decisions: [one] }) ?? "", /^telegram_send: arguments With decisions, send text of at most 3000 characters and no images/, "room for how each ends");
+  assert.match(sendRefused("telegram_send", { text: "x", decisions: [one], images: [{ hash: "h" }] }) ?? "", /no images/);
   assert.equal(SENT_DECISIONS_MAX, 3);
-  assert.equal(slackSendInputSchema.safeParse({ text: "x", key: "k", decisions: Array.from({ length: SENT_DECISIONS_MAX }, () => ({ ...one, text: "x" })) }).success, true);
-  assert.equal(slackSendInputSchema.safeParse({ text: "x", key: "k", decisions: Array.from({ length: SENT_DECISIONS_MAX + 1 }, () => ({ ...one, text: "x" })) }).success, false);
+  assert.equal(sendRefused("slack_send", { text: "x", decisions: Array.from({ length: SENT_DECISIONS_MAX }, () => ({ ...one, text: "x" })) }), null);
+  assert.match(sendRefused("slack_send", { text: "x", decisions: Array.from({ length: SENT_DECISIONS_MAX + 1 }, () => ({ ...one, text: "x" })) }) ?? "", /the most at once/);
 });
 
 test("slack: each decision's buttons start a row of their own", () => {
@@ -67,17 +67,19 @@ const inA = { chatId: DM, bot: APP, replyTo: A }, inB = { chatId: DM, bot: APP, 
 const chat = { chatId: CHAT, bot: BOT, replyTo: null };
 const exp = (q: DecisionQuestion | null = EXPORT) => ({ workspaceId: "ws-export", questionId: q?.id ?? "Q1", question: q }), bill = (q: DecisionQuestion | null = BILLING) => ({ workspaceId: "ws-billing", questionId: q?.id ?? "Q1", question: q });
 const data = (s: Sent<never> | Sent<string> | Sent<number>, i: number) => s.buttons.flat()[i]!.data;
+/** A message as it is sent: what it asks in bold, the words, and the pick's line when the words name it only in passing. */
+const asked = (words: string, q = EXPORT, b = ["*", "*"]) => `${b[0]}${q.title}${b[1]}\n\n${words}${q === EXPORT ? "\n\nA. CSV\nB. JSON (Recommended)" : ""}`, HTML = ["<b>", "</b>"];
 const BOTH = [{ id: "ws-export", questions: [EXPORT] }, { id: "ws-billing", questions: [BILLING] }];
 
 test("buttons: the Assistant's own words, with a button per option; the press is recorded and said under them", async t => {
   const { d, sent, edits, answers } = await slackLine(t);
   const r = await d.put(inA, "assistant-1", "The export can go out as CSV (A) or JSON (B).", "k1", [exp()]);
   assert.equal(r?.id, "1700000100.000001");
-  assert.deepEqual(sent.map(s => [s.replyTo, s.text, s.agentId, s.buttons.flat().map(b => b.text)]), [[A, "The export can go out as CSV (A) or JSON (B).", "assistant-1", ["A. CSV", "B. JSON"]]]);
+  assert.deepEqual(sent.map(s => [s.replyTo, s.text, s.agentId, s.buttons.flat().map(b => b.text)]), [[A, asked("The export can go out as CSV (A) or JSON (B)."), "assistant-1", ["A. CSV", "B. JSON"]]]);
   assert.deepEqual(sent[0]!.buttons.flat().map(b => "primary" in b), [false, true], "the recommended one is marked");
   assert.equal(await d.press(DM, data(sent[0]!, 1)), "Sent: B. JSON");
   assert.deepEqual(answers, ["ws-export/Q1/B"]);
-  assert.deepEqual(edits, [{ id: r!.id, text: "The export can go out as CSV (A) or JSON (B).\n\nYou chose *B. JSON*.", buttons: [] }]);
+  assert.deepEqual(edits, [{ id: r!.id, text: `${asked("The export can go out as CSV (A) or JSON (B).")}\n\nYou chose *B. JSON*.`, buttons: [] }]);
   assert.equal(await d.press(DM, data(sent[0]!, 0)), "Already answered.", "a second press records nothing");
   assert.equal(answers.length, 1);
 });
@@ -85,13 +87,13 @@ test("buttons: the Assistant's own words, with a button per option; the press is
 test("buttons: two decisions with the same id go as two messages; settling one leaves the other as it is", async t => {
   const { d, sent, edits, answers } = await telegramLine(t);
   await d.put(chat, "assistant-1", "Two things.", "k1", [{ ...exp(), text: "Format: (A) or (B)?" }, { ...bill(), text: "Invoices: (A) or (B)?" }]);
-  assert.deepEqual(sent.map(s => s.text), ["Two things.", "Format: (A) or (B)?", "Invoices: (A) or (B)?"]);
-  assert.deepEqual(sent.map(s => s.buttons.flat().map(b => b.text)), [[], ["A. CSV", "\u2605 B. JSON"], ["A. Now", "B. Tonight"]]);
+  assert.deepEqual(sent.map(s => s.text), ["Two things.", asked("Format: (A) or (B)?", EXPORT, HTML), asked("Invoices: (A) or (B)?", BILLING, HTML)]);
+  assert.deepEqual(sent.map(s => s.buttons.flat().map(b => b.text)), [[], ["A. CSV", "B. JSON"], ["A. Now", "B. Tonight"]]);
   await d.press(CHAT, data(sent[2]!, 1));
   assert.deepEqual(answers, ["ws-billing/Q1/B"]);
-  assert.deepEqual(edits, [{ id: 31003, text: "Invoices: (A) or (B)?\n\nYou chose <b>B. Tonight</b>.", buttons: [] }]);
+  assert.deepEqual(edits, [{ id: 31003, text: `${asked("Invoices: (A) or (B)?", BILLING, HTML)}\n\nYou chose <b>B. Tonight</b>.`, buttons: [] }]);
   await d.questionsChanged([{ id: "ws-export", questions: [{ ...EXPORT, closed: { reason: "not needed" } }] }, { id: "ws-billing", questions: [{ ...BILLING, answer: { choice: "B" } }] }]);
-  assert.deepEqual(edits.slice(1), [{ id: 31002, text: "Format: (A) or (B)?\n\nClosed in Paseo.", buttons: [] }]);
+  assert.deepEqual(edits.slice(1), [{ id: 31002, text: `${asked("Format: (A) or (B)?", EXPORT, HTML)}\n\nClosed in Paseo.`, buttons: [] }]);
 });
 
 test("buttons: answered or withdrawn before the press: one line under the message, and the press isn't recorded", async t => {
@@ -104,7 +106,7 @@ test("buttons: answered or withdrawn before the press: one line under the messag
   assert.equal(edits.length, 0);
   assert.equal(await d.press(DM, data(sent[0]!, 1)), null, "the line under the message says it");
   assert.equal(await d.press(DM, data(sent[1]!, 1)), null);
-  assert.deepEqual(edits.map(e => [e.text, e.buttons.length]), [["CSV (A) or JSON (B)?\n\nAnswered in Paseo: *A. CSV*.", 0], ["Now (A) or tonight (B)?\n\nClosed in Paseo.", 0]]);
+  assert.deepEqual(edits.map(e => [e.text, e.buttons.length]), [[`${asked("CSV (A) or JSON (B)?")}\n\nAnswered in Paseo: *A. CSV*.`, 0], [`${asked("Now (A) or tonight (B)?", BILLING)}\n\nClosed in Paseo.`, 0]]);
   assert.deepEqual(answers, []);
 });
 
@@ -119,7 +121,7 @@ test("buttons: an answer the Assistant recorded from their words isn't said to b
   const { d, edits } = await slackLine(t);
   await d.put(inA, "assistant-1", "CSV (A) or JSON (B)?", "k1", [exp()]);
   await d.questionsChanged([{ id: "ws-export", questions: [{ ...EXPORT, answer: { choice: "other", words: "both", by: "agent" } }] }]);
-  assert.equal(edits[0]!.text, "CSV (A) or JSON (B)?\n\nAnswered: _both_");
+  assert.equal(edits[0]!.text, `${asked("CSV (A) or JSON (B)?")}\n\nAnswered: _both_`);
 });
 
 test("buttons (Telegram): a letter counts only as a reply that is just the letter, under a message with one decision", async t => {
@@ -207,7 +209,7 @@ test("buttons: the same key sends once, also when the worker died right after th
   const one = await slackLine(t);
   const first = await one.d.put(inA, "assistant-1", "CSV (A) or JSON (B)?", "k1", [exp()]);
   await one.d.questionsChanged([{ id: "ws-export", questions: [{ ...EXPORT, answer: { choice: "A" } }] }]);
-  assert.deepEqual(await one.d.put(inA, "assistant-1", "CSV (A) or JSON (B)?", "k1", [exp({ ...EXPORT, answer: { choice: "A" } })]), { id: first!.id, messages: ["CSV (A) or JSON (B)?\n\nAnswered in Paseo: *A. CSV*."], duplicate: true }, "answered since: still a repeat, not an error");
+  assert.deepEqual(await one.d.put(inA, "assistant-1", "CSV (A) or JSON (B)?", "k1", [exp({ ...EXPORT, answer: { choice: "A" } })]), { id: first!.id, messages: [`${asked("CSV (A) or JSON (B)?")}\n\nAnswered in Paseo: *A. CSV*.`], duplicate: true }, "answered since: still a repeat, not an error");
   assert.equal(one.sent.length, 1);
   const two = await slackLine(t);
   await two.d.put(inA, "assistant-1", "CSV (A) or JSON (B)?", "k1", [exp()]);
@@ -234,13 +236,13 @@ test("buttons: the card's pictures go before the question, its text stays behind
   const q = { ...EXPORT, text: "Dear Dana, the export is ready.", links: [{ card: "c1" }] };
   const ok = await telegramLine(t, { pictures: album });
   await ok.d.put(chat, "assistant-1", "CSV (A) or JSON (B)?", "k1", [exp(q)]);
-  assert.deepEqual(ok.sent.map(s => [s.text, s.pictures, s.buttons.length]), [["CSV (A) or JSON (B)?", 1, 2]]);
+  assert.deepEqual(ok.sent.map(s => [s.text, s.pictures, s.buttons.length]), [[asked("CSV (A) or JSON (B)?", EXPORT, HTML), 1, 2]]);
   const bad = await telegramLine(t, { pictures: album, send: (_key: string, pictures: number) => { if (pictures) throw new Error("502"); } });
   await bad.d.put(chat, "assistant-1", "CSV (A) or JSON (B)?", "k1", [exp(q)]);
-  assert.deepEqual(bad.sent.map(s => s.text), ["CSV (A) or JSON (B)?"]);
+  assert.deepEqual(bad.sent.map(s => s.text), [asked("CSV (A) or JSON (B)?", EXPORT, HTML)]);
   const slack = await slackLine(t);
   await slack.d.put(inA, "assistant-1", "CSV (A) or JSON (B)?", "k1", [exp({ ...EXPORT, links: [{ card: "c1" }] })]);
-  assert.equal(slack.sent[0]!.text, "CSV (A) or JSON (B)?\n\nIn Paseo: Two layouts", "a line without pictures names the card");
+  assert.equal(slack.sent[0]!.text, `${asked("CSV (A) or JSON (B)?")}\n\nIn Paseo: Two layouts`, "a line without pictures names the card");
 });
 
 test("buttons: pictures that don't fit the one album are said: the card they're on is named under the words", async t => {
@@ -248,12 +250,12 @@ test("buttons: pictures that don't fit the one album are said: the card they're 
   const first = { ...exp({ ...EXPORT, links: [{ card: "c1" }] }), text: "(A) or (B)?" }, second = { ...bill({ ...BILLING, links: [{ card: "c2" }] }), text: "Now (A) or later (B)?" };
   const each = await telegramLine(t, { pictures: six });
   await each.d.put(chat, "assistant-1", "", "k1", [first, second]);
-  assert.deepEqual(each.sent.map(s => [s.pictures, s.text]), [[6, "(A) or (B)?"], [6, "Now (A) or later (B)?"]], "an album for each");
+  assert.deepEqual(each.sent.map(s => [s.pictures, s.text]), [[6, asked("(A) or (B)?", EXPORT, HTML)], [6, asked("Now (A) or later (B)?", BILLING, HTML)]], "an album for each");
   const alone = await telegramLine(t, { pictures: six }), both = { ...EXPORT, links: [{ card: "c1" }, { card: "c2" }] };
   await alone.d.put(chat, "assistant-1", "CSV (A) or JSON (B)?", "k1", [exp(both)]);
   await alone.d.forward(chat, "agent-1", "ws-other", both);
   assert.deepEqual(alone.sent.map(s => s.pictures), [10, 10]);
-  assert.equal(alone.sent[0]!.text, "CSV (A) or JSON (B)?\n\nIn Paseo: Three headers", "one question's own two cards");
+  assert.equal(alone.sent[0]!.text, `${asked("CSV (A) or JSON (B)?", EXPORT, HTML)}\n\nIn Paseo: Three headers`, "one question's own two cards");
   assert.match(alone.sent[1]!.text, /In Paseo: .*Three headers/, "an agent's own card on the line too");
   assert.doesNotMatch(alone.sent[1]!.text, /Two layouts/, "a card whose pictures all went isn't named");
 });

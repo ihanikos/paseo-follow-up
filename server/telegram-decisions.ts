@@ -8,7 +8,7 @@ import { linkify, type TextRun } from "../shared/links";
 import { askPrs } from "../shared/presentation";
 import { NotWhole, wholeInChat } from "./card-acts";
 import { CardChanged, onALine, startButton, startsOf, type Shown } from "./held-plans";
-import { buttonLabel, namesOption, parts, SHOWS, sideBySide } from "./line-decision";
+import { buttonLabels, hasLine, namesOption, parts, recommendedIn, SHOWS, sideBySide, startsWithTitle } from "./line-decision";
 import { botText } from "./telegram-text";
 import type { OutPicture } from "./telegram-pictures";
 
@@ -35,7 +35,7 @@ import type { OutPicture } from "./telegram-pictures";
 export type DecisionQuestion = {
   id: string; title: string; question: string; options: readonly { letter: string; label: string }[]; recommend?: string | null;
   answer?: { choice: string; words?: string; by?: string } | null; closed?: unknown;
-  /** What the developer sends or pastes (an-ask-carries-its-text): behind "Show the text". */
+  /** What the developer sends or pastes (an-ask-carries-its-text): behind a button. */
   text?: string;
   /** What it points at; a card's pictures go with it (`pictures`). */
   links?: readonly { card?: string; url?: string; label?: string }[];
@@ -57,8 +57,10 @@ export type DecisionText = {
   /** A text a press shows, alone in its message so it can be copied or forwarded as it is. `copied` reads one back. */
   decisionCopy: (text: string) => string;
   copied: (text: string) => string;
-  /** The recommended option's button, where the line has no style for it. */
-  marked: (label: string) => string;
+  /** What a decision asks, as a line of its own above its words. */
+  asks: (title: string) => string;
+  /** The line has a style for the recommended option's button. */
+  highlights?: boolean;
   /** A message as the developer reads it. */
   read: (text: string) => string;
   decided: (decision: string, how: { by: "here" | "paseo" | "agent"; letter: string | null; label: string | null; words?: string | null } | "closed" | /** The card changed and went out again, here or in another chat. */ "changed" | "changed elsewhere") => string;
@@ -353,12 +355,15 @@ export class TelegramDecisions<C extends number | string = number> {
       return { id, messages, ...(had.length === each.length && !saves ? { duplicate: true as const } : {}), ...(notSent.length ? { notSent } : {}) };
     });
   }
-  /** One decision's message: the words, a line for each option they don't name, what stays in Paseo, and its buttons. */
+  /** One decision's message: what it asks, the words, a line for each option they don't name, what stays in Paseo, and its buttons. */
   private async compose(route: DecisionRoute<C>, by: string, key: string, workspaceId: string, questionId: string, q: DecisionQuestion, words: string): Promise<{ open: Open<C>; buttons: Button[][]; pictures: readonly OutPicture[] }> {
     const album = await this.album(workspaceId, q), missing = [...await this.unsent(workspaceId, q), ...album.left], options = optionsOf(q), shows = showsOf(q);
     // a-press-runs-its-plan: what a press does is always said in the worker's words, whatever the Assistant wrote.
-    const lines = q.options.filter(o => startsOf(q as Startable, o.letter) || !namesOption(words, o.letter)).map(o => { const { label, under } = onALine(q, o); return { line: `${o.letter}. ${label}${q.recommend === o.letter ? " (Recommended)" : ""}`, under }; });
-    const text = [words, ...(lines.length ? [this.text.escaped(lines.map(l => [l.line, l.under].filter(Boolean).join("\n")).join(lines.some(l => l.under) ? "\n\n" : "\n"))] : []), ...(missing.length ? [missing.map(m => this.text.escaped(`In Paseo: ${m}`)).join("\n")] : []), ""].join("\n\n");
+    // The recommended one says so in its line. One the words name only in passing gets a line then, and the others beside it.
+    const letters = q.options.map(o => o.letter), pick = letters.find(l => l === q.recommend && !startsOf(q as Startable, l) && namesOption(words, l)), marked = pick ? recommendedIn(words, pick, letters) : words;
+    const lines = q.options.filter(o => startsOf(q as Startable, o.letter) || !namesOption(words, o.letter) || marked === null && !hasLine(words, o.letter, letters)).map(o => { const { label, under } = onALine(q, o); return { line: `${o.letter}. ${label}${q.recommend === o.letter ? " (Recommended)" : ""}`, under }; });
+    const title = q.title.replace(/\s+/g, " ").trim();
+    const text = [...(startsWithTitle(this.text.read(words), title) ? [] : [this.text.asks(title)]), marked ?? words, ...(lines.length ? [this.text.escaped(lines.map(l => [l.line, l.under].filter(Boolean).join("\n")).join(lines.some(l => l.under) ? "\n\n" : "\n"))] : []), ...(missing.length ? [missing.map(m => this.text.escaped(`In Paseo: ${m}`)).join("\n")] : []), ""].join("\n\n");
     if (this.text.read(text).length + ENDING_ROOM > (this.o.longest ?? Infinity)) throw new Error(`Nothing was sent: the message for ${questionId} in ${workspaceId} is longer than this line takes. Say it in fewer words.`);
     const token = handle(key, workspaceId, questionId);
     await this.hide(options, text.trimEnd(), q);
@@ -369,9 +374,9 @@ export class TelegramDecisions<C extends number | string = number> {
   }
   /** Its options side by side, and below them what a press shows. */
   private buttons(token: string, options: Open<C>["options"], q: DecisionQuestion): Button[][] {
-    const shows = showsOf(q), starting = shows.filter(w => w !== TEXT).length;
+    const shows = showsOf(q), starting = shows.filter(w => w !== TEXT).length, labels = buttonLabels(options.map(o => ({ letter: o.letter, label: o.start ?? o.label })));
     return [
-      ...sideBySide(options.map((o): Button => { const label = buttonLabel({ letter: o.letter, label: o.start ?? o.label }), data = `qa:${token}:${o.letter}`; return q.recommend === o.letter ? { text: this.text.marked(label), data, primary: true } : { text: label, data }; })),
+      ...sideBySide(options.map((o, i): Button => ({ text: labels[i]!, data: `qa:${token}:${o.letter}`, ...(q.recommend === o.letter ? { primary: true as const } : {}) }))),
       ...sideBySide(shows.map((w): Button => ({ text: w === TEXT ? this.text.showText : this.text.showTold(starting > 1 ? w : null), data: `qs:${token}:${w}` }))),
     ];
   }
@@ -379,25 +384,29 @@ export class TelegramDecisions<C extends number | string = number> {
   private async asRead(text: string, buttons: readonly (readonly Button[])[] = [], q: DecisionQuestion | null = null, pictures = 0): Promise<string> {
     const seen = this.o.shown ? await this.o.shown(text).catch(() => null) : text;
     if (seen === null) return "(This line's redaction holds this message back.)";
-    const rows = buttons.map(row => row.map(b => `[${b.text}${b.primary && b.text === this.text.marked(b.text) ? " (highlighted)" : ""}]`).join(" ")).join("\n");
+    const rows = buttons.map(row => row.map(b => `[${b.text}${b.primary && this.text.highlights ? " (highlighted)" : ""}]`).join(" ")).join("\n");
     const behind = [];
-    if (q) for (const b of buttons.flat()) if (b.data.startsWith("qs:")) { const it = await this.behind(q, b.data.slice(b.data.lastIndexOf(":") + 1)); if (it) behind.push(`[${b.text}] shows:\n${"refused" in it ? this.text.showRefused : [this.text.read(it.line), ...it.bodies].join("\n")}`); }
+    if (q) for (const b of buttons.flat()) if (b.data.startsWith("qs:")) { const it = await this.behind(q, b.data.slice(b.data.lastIndexOf(":") + 1)); if (it) behind.push(`[${b.text}] shows:\n${"refused" in it ? this.text.showRefused : it.messages.map(m => m.text).join("\n")}`); }
     return [pictures ? `(${pictures} ${pictures === 1 ? "picture" : "pictures"} just before it)` : "", this.text.read(seen).trimEnd(), rows, ...behind].filter(Boolean).join("\n\n");
   }
-  /** What a button shows of a card: the line over it and the text, whole, or that it can't go on this line. Null: nothing there. */
-  private async behind(q: DecisionQuestion, what: string): Promise<{ line: string; bodies: string[] } | { refused: true } | null> {
+  /**
+   * What a button shows of a card, whole, as the messages it goes in (unescaped; `plain`: every character stays as it is),
+   * or that it can't go on this line. Null: nothing there. A text to copy is alone in its message, under a line that
+   * says what it is; instructions are read, so they stand under theirs in one message.
+   */
+  private async behind(q: DecisionQuestion, what: string): Promise<{ messages: { text: string; plain: boolean }[] } | { refused: true } | null> {
     const raw = what === TEXT ? q.text : onALine(q, { letter: what, label: "" }).brief;
     if (!raw) return null;
     const copy = this.text.decisionCopy(raw), kept = await this.o.shown?.(copy).catch(() => null) ?? null, max = this.o.piece ?? PIECE;
     if (kept === null) return { refused: true };
     const seen = this.text.copied(kept), title = clipText(q.title, TITLE_MAX), hidden = kept !== copy;
-    // A text to paste stays in one piece: half of a command does something else. What an agent is told can be read on.
-    if (what === TEXT && seen.length > max) return { refused: true };
-    return { line: this.text.escaped(what === TEXT ? this.text.textLine(title, hidden) : this.text.toldLine(what, title, hidden)), bodies: parts(seen, max) };
+    if (what !== TEXT) return { messages: parts(`${this.text.toldLine(what, title, hidden)}\n\n${seen}`, max).map(text => ({ text, plain: true })) };
+    // A text to copy stays in one piece: half of a command does something else.
+    return seen.length > max ? { refused: true } : { messages: [{ text: this.text.textLine(title, hidden), plain: false }, { text: seen, plain: true }] };
   }
   /**
-   * A press on a button that shows something: one line that says what it is, then the text alone, in the decision's
-   * thread, as the card has it now. Once: what went out before a failure isn't sent again. Answers nothing.
+   * A press on a button that shows something: what stands behind it (`behind`), in the decision's thread, as the card
+   * has it now. Once: what went out before a failure isn't sent again. Answers nothing.
    */
   private show(chatId: C, token: string, what: string): Promise<string | null> {
     return this.locked(async () => {
@@ -413,13 +422,13 @@ export class TelegramDecisions<C extends number | string = number> {
       const it = await this.behind(q, what);
       if (!it) return t.showChanged;
       if ("refused" in it) return t.showRefused;
-      const id = `${what}:${createHash("sha256").update(it.bodies.join("\n")).digest("hex").slice(0, 12)}`, before = x.showed?.find(y => y.what === id);
+      const id = `${what}:${createHash("sha256").update(it.messages.map(m => m.text).join("\n")).digest("hex").slice(0, 12)}`, before = x.showed?.find(y => y.what === id);
       if (before?.done) return t.shownAlready;
       const now = before ?? { what: id, ids: [] as C[] };
       let told: string | null = null;
       try {
-        for (const [i, body] of [it.line, ...it.bodies].entries()) {
-          const sent = await this.o.send({ chatId: x.chatId, bot: x.bot, replyTo: x.thread ?? x.messageId }, i ? t.decisionCopy(body) : body, `show:${x.token}:${id}:${i}`, x.agentId, [], [], i > 0);
+        for (const [i, m] of it.messages.entries()) {
+          const sent = await this.o.send({ chatId: x.chatId, bot: x.bot, replyTo: x.thread ?? x.messageId }, m.plain ? t.decisionCopy(m.text) : t.escaped(m.text), `show:${x.token}:${id}:${i}`, x.agentId, [], [], m.plain);
           if (sent === null) { told = t.showRefused; break; }
           if (!now.ids.includes(sent)) now.ids.push(sent);
         }

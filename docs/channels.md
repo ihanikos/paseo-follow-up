@@ -411,23 +411,27 @@ Agents don't post their decisions on a line. The Assistant gets them and puts th
 **How a decision reads** (`decisions-a-person-can-read`, `server/line-decision.ts`), the same on Slack and Telegram, for the
 Assistant's messages and for those Follow-up posts by itself:
 
-- **One decision, one message**: its words, then its options, then its own buttons right under them. No list of titles.
+- **One decision, one message**: its title as one bold line (`asks`; not when the words start with it), its words, its options,
+  then its own buttons right under them. No list of titles.
 - **Each option has its letter above the buttons.** One that the words don't name by its letter gets a line "A. label"
-  (`namesOption`; in doubt the line is written).
-- **A button is short and never cut**: the letter with the label while that fits in 24 characters, else the letter alone
-  (`buttonLabel`). Short ones stand side by side. The recommended one is marked: Slack's primary style, a star on Telegram.
+  (`namesOption`; in doubt the line is written). The recommended one's line ends with "(Recommended)" (`recommendedIn`). When the
+  words name it only in passing, every option gets its line.
+- **A button is short and never cut**: the letter with the label. When one label of a decision doesn't fit in 24 characters,
+  all its buttons are letters alone (`buttonLabels`). Short ones stand side by side. Slack also gives the recommended one its
+  primary style.
 - **An option that starts work says so in one line** (`a-press-runs-its-plan`, [ai-roles.md](ai-roles.md), `onALine` in
   `server/held-plans.ts`): how many workspaces, the project and every name, whole. Under it stands only what isn't usual:
   an issue that already has a workspace, another base branch, name, agent or folder. When the new agent is told more, it says
-  "It also gets instructions from the Assistant." and a button "Show what it is told" ("Show what A is told" with two such options).
-- **A text to send or paste is behind "Show the text"**, never posted by itself (`an-ask-carries-its-text`).
-- **A press on such a button** (`qs:<token>:t` or `qs:<token>:<letter>`, `show`) posts one line that says what it is and
-  for which decision, then the text alone, in the decision's thread. It goes as plain text on Slack and escaped on
-  Telegram, without a link preview, so nothing in it mentions anyone or loses a character. Only a press that would count as an answer
+  "It also gets instructions from the Assistant." and a button "Show its instructions" ("Show A's instructions" with two such options).
+- **A text to send or paste is behind "Show the text to copy"**, never posted by itself (`an-ask-carries-its-text`).
+- **A press on such a button** (`qs:<token>:t` or `qs:<token>:<letter>`, `show`) posts it in the decision's thread, under a line
+  that says what it is and for which decision. A text to copy is alone in its own message, so a long press copies exactly that;
+  instructions are in one message with their line, without quote marks. Both go as plain text on Slack and escaped on
+  Telegram, without a link preview, so nothing in them mentions anyone or loses a character. Only a press that would count as an answer
   opens it. Once: a second press says it is there already, and when only the line went, the next press sends only the
   text. Answered, closed or changed since: it says that, and shows nothing. It answers nothing.
 - **Never cut.** A text to paste that is longer than one message isn't split, because half a command does something else:
-  the press says to open the card. What an agent is told goes on in further messages, split at line ends.
+  the press says to open the card. Instructions too long for one message go on in further ones, split at line ends.
 - **Hidden parts.** Everything passes the line's redaction. When it hid a part, the line over the text says so. When it hid a
   part of the message, or of what the new agent is told, a press on an option that does something does nothing and says to
   open the card. So does a start whose names don't fit.
@@ -494,7 +498,7 @@ One that goes to the line itself (`a-decision-asked-on-telegram-is-answered-ther
   that Telegram refuses is named in a note before the question, never dropped silently; a before image goes even when
   its after is missing. When the album can't go at all (a network failure), the question still goes, alone, under the
   same key.
-- **Its text** (`an-ask-carries-its-text`) is behind "Show the text", as [above](#decisions).
+- **Its text** (`an-ask-carries-its-text`) is behind "Show the text to copy", as [above](#decisions).
 - **Answered like the card.** A press, a reply with an option's letter, or a reply in the developer's own words (the
   card's Something else, `other` with those words) calls `Engine.answer` as the developer: recorded and sent through
   the message queue exactly as Paseo's card sends it. Only a paired person's press counts. The message keeps the

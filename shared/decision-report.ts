@@ -27,7 +27,7 @@ export type ReportedDecision = {
 
 /** How a decision is written for someone on their phone. */
 const HOW_A_DECISION_READS = "Write for someone on their phone who has forgotten the details: in a few plain sentences what there is to decide and why it matters to them, then each option on a line of its own with its letter (A. ...). No issue key or PR number without what it is about, no commands and no long quotes.";
-/** As telegram_send and slack_send take them (SENT_DECISIONS_MAX in shared/contracts.ts). */
+/** As telegram_send and slack_send take them (SENT_DECISIONS_MAX in server/line-decision.ts). */
 const SENT_MAX = 3;
 
 const oneLine = (text: string, max: number) => clipText(text.replace(/\s+/g, " ").trim(), max);
@@ -59,7 +59,7 @@ export function decisionReport({ line, items }: { line: ChannelId; items: readon
     ...(threads.length > 1
       ? ["Pass:", ...threads.map(t => { const of = items.filter(i => i.thread === t); return `${t ? `thread ${t}, ` : ""}${pass(of)}`; })]
       : [`Pass ${pass(items)}.`]),
-    "Follow-up puts the buttons under it, and the answer of the send shows what they read.",
+    "Follow-up puts the title above it and the buttons under it, and the answer of the send shows what they read.",
     "A press is recorded and reaches the agent by itself. When they answer in words, record it with answer_question: that workspaceId and questionId, and choice, their option's letter, or \"other\" with their words.",
   ].join("\n");
 }

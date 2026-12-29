@@ -8,9 +8,10 @@
    Pictures that don't fit the message's one album are never left out silently: the cards they're on are named.
    A message that went out keeps its buttons working also when saving it failed; the next try saves it.
    **A person can read it** (`decisions-a-person-can-read`, `server/line-decision.ts`). One decision is one message, three at most at once,
-   sent in order; when one fails, what went out stays answerable and the same key sends only the rest. Every option has its
-   letter and words above the buttons. A button is short, never cut, and the recommended one is marked. Nothing is posted
-   that the reader didn't ask for: a text to paste and what a new agent is told stand behind a button, come whole on a
+   sent in order; when one fails, what went out stays answerable and the same key sends only the rest. It starts with what it asks, in bold. Every option has its
+   letter and words above the buttons, and the recommended one says "(Recommended)" there. Buttons are short, never cut, and
+   letters alone when one label is too long. Nothing is posted
+   that the reader didn't ask for: a text to copy (alone in its message) and a new agent's instructions stand behind a button, come whole on a
    press of someone whose press counts, once, and act by themselves in no way. A start is one line with every name,
    and what isn't usual under it; what is hidden or doesn't fit is never started from there. The sender gets every
    message back as it is read, and `dry_run` gives it before. This holds for what Follow-up posts by itself too.

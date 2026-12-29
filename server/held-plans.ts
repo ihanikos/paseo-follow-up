@@ -140,6 +140,8 @@ export const cardBrief = (o: { keys: readonly string[]; brief: string; task: str
   o.keys.length ? o.brief && `It is also told, in the Assistant's words:${words(o.task)}` : `It is told, in the Assistant's words:${words(o.task)}`, o.note);
 /** The developer's own words under it. */
 const withNote = (brief: string, note?: string | null) => [brief, note && `${brief ? "And" : "It is also told,"} in the developer's words:${words(note)}`].filter(Boolean).join("\n");
+/** A brief as plain text: a chat line shows `quote`'s marks as characters. An empty line ends each quote instead. */
+const unquoted = (brief: string) => brief.split("\n").map((l, i, all) => /^>( |$)/.test(l) ? l.slice(2) : l && i && /^>( |$)/.test(all[i - 1]!) ? `\n${l}` : l).join("\n");
 /** Away from its option, each text says whose it is: the option, and with several starts on it their issues. */
 const startBackground = (plans: readonly Pick<HeldPlan, "view">[], letter: string) => plans.flatMap(p => p.view.brief ? [`With ${[letter, ...(plans.length > 1 ? [what(p)] : [])].join(", ")}: ${p.view.brief}`] : []).join("\n\n");
 /**
@@ -157,12 +159,12 @@ const CHAT_START_MAX = 830;
 /**
  * decisions-a-person-can-read: one option of a card on a chat line. `label` is its line and `under` what a person must
  * know besides: only what isn't the usual (`startConsequence`), and that the new agent is told more. `brief` is all of
- * that, for the button that shows it. `whole`: every name stands there; else a press there does nothing.
+ * that, for the button that shows it, as plain text. `whole`: every name stands there; else a press there does nothing.
  */
 export function onALine(q: { plans?: unknown[]; acts?: unknown[] }, o: { letter: string; label: string }): { label: string; under: string | null; brief: string | null; whole: boolean } {
   const of = plansOf(q).filter(p => p.state === "held" && p.letter === o.letter);
   if (!of.length) return { label: o.label, under: actUnder(q, o.letter), brief: null, whole: true };
-  const told = of.filter(p => p.view.brief), brief = told.length ? of.length > 1 ? startBackground(of, o.letter) : of[0]!.view.brief : null;
+  const told = of.filter(p => p.view.brief), brief = told.length ? unquoted(of.length > 1 ? startBackground(of, o.letter) : of[0]!.view.brief) : null;
   const by = [told.some(p => p.view.brief.includes("in the Assistant's words")) && "instructions from the Assistant", told.some(p => p.view.brief.includes("in the developer's words")) && "what you wrote"].filter(Boolean).join(" and ");
   const more = brief ? told.length === 1 && of.length > 1 ? `${nameOf(told[0]!, Infinity)} also gets ${by}.` : `${of.length > 1 ? "They also get" : "It also gets"} ${by}.` : "";
   const label = startLabel(of, Infinity), under = [startConsequence(of, Infinity), more].filter(Boolean).join(" ");
