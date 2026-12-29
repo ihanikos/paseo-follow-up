@@ -7,6 +7,7 @@ import { briefLines } from "../shared/dispatch";
 import type { Ledger, Sources } from "../server/inbox-classifier";
 import { Overseer, type OverseerPaseo } from "../server/overseer";
 import type { State } from "../shared/model";
+import { chatRows, typedId } from "./support/typed";
 
 // The Overseer's start gate end to end (invariant the-overseer-starts-what-the-developer-asked): the developer's
 // latest message, read from the Overseer's own timeline, decides which keys start_workspace may start.
@@ -28,7 +29,7 @@ async function fixture(t: { after(fn: () => unknown): void }) {
     agents: { ref: (id: string) => ({
       refresh: async () => agents[id] ? { agent: { id, workspaceId: agents[id].workspaceId, status: "idle", archivedAt: null, title: "Assistant", activeTurn: null } } : null,
       send: async () => undefined,
-      timeline: { refetch: async () => ({ entries: tail.map((item, i) => ({ seqStart: i, item })) }) },
+      timeline: { refetch: async () => ({ entries: chatRows(tail, NOW) }) },
     }) },
     projects: { list: async () => ({ entries: [{ projectId: "p", projectName: "acme-app" }] }) },
   } as unknown as OverseerPaseo;
@@ -42,9 +43,9 @@ async function fixture(t: { after(fn: () => unknown): void }) {
   await overseer.start(paseo);
   const ov = (await overseer.state()).agentId!;
   /** The developer typed `text` (after the Overseer said `said`, if given). */
-  const typed = (text: string, said?: string) => { tail = [...(said ? [{ type: "user_message", text: "what needs me?" }, { type: "assistant_message", text: said }] : []), { type: "user_message", text }]; };
+  const typed = (text: string, said?: string) => { tail = [...(said ? [{ type: "user_message", messageId: typedId(), text: "what needs me?" }, { type: "assistant_message", text: said }] : []), { type: "user_message", messageId: typedId(), text }]; };
   /** The Overseer put up a needs_you card, and the developer typed `text` instead of clicking. */
-  const typedAfterCard = (text: string, card: Record<string, unknown>) => { tail = [{ type: "user_message", text: "anything new?" }, { type: "tool_call", name: "mcp__follow-up__needs_you", detail: card }, { type: "assistant_message", text: "Asked you on the card." }, { type: "user_message", text }]; };
+  const typedAfterCard = (text: string, card: Record<string, unknown>) => { tail = [{ type: "user_message", messageId: typedId(), text: "anything new?" }, { type: "tool_call", name: "mcp__follow-up__needs_you", detail: card }, { type: "assistant_message", text: "Asked you on the card." }, { type: "user_message", messageId: typedId(), text }]; };
   /** The developer clicked the Overseer's card: the answer is in the ledger as theirs. */
   const clicked = (text: string) => { ledger.push({ agentId: ov, messageId: `answer-${ledger.length}`, at: new Date(NOW).toISOString(), by: "developer" }); tail = [{ type: "user_message", text, messageId: `answer-${ledger.length - 1}` }]; };
   const start = async (key: string) => await overseer.act(paseo, ov, "start_workspace", { task: `${key} fix it`, project: "acme-app", linear_key: key }) as { planId: string | null; blockers: string[] };

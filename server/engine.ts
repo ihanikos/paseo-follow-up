@@ -703,7 +703,7 @@ export class Engine {
     // before sending, retries what never left, and reads the chat before resending what may have.
     const recorded = findWorkspace(await this.store.snapshot(), workspaceId).questions.find(q => q.id === questionId)!;
     // a-press-runs-its-plan: the starts it approved run first, and the answer then says what became of them.
-    if (isDue(recorded)) void this.pressed?.(questionId);
+    if (isDue(recorded)) void this.pressed?.(workspaceId, questionId);
     // Kept for later: no answer, so nothing goes to the agent.
     else if (this.queue && (action === "send" && recorded.answer || action === "resend")) {
       const id = answerItemId(workspaceId, recorded);
@@ -797,7 +797,7 @@ export class Engine {
     await this.store.mutateWorkspace(w.id, x => { comebacks(x, agentId, startedAt); });
   }
   /** Runs the starts a press made due (server/held-plans.ts; index.server.ts sets it). */
-  pressed?: (questionId: string) => Promise<void>;
+  pressed?: (workspaceId: string, questionId: string) => Promise<void>;
   /** The recorded answer to a card whose starts have run goes to the Assistant. */
   async sendAnswer(workspaceId: string, questionId: string): Promise<void> {
     const q = holderOf(await this.store.snapshot(), workspaceId)?.questions.find(q => q.id === questionId);
