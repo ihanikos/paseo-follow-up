@@ -1370,7 +1370,8 @@ Invariant `an-ask-closes-only-on-a-fact` (1450). Follow-up closes an open ask by
 `judgeAsk` (`shared/outdated-asks.ts`) decides, always with the reason: close, move to Still needed?, or keep. It closes only on a fact that
 settles the whole ask: every PR it names merged or closed, one of them after it was asked; its task dropped as not needed; or the
 very same question answered in another workspace. "Get dana or lee to approve #12" is such an ask too, and so are words beside it
-that only say how the PRs go in ("Both need one approval", "Reply here when it's done"). In doubt it keeps: "Check production after
+that only say how the PRs go in ("Both need one approval", "Reply here when it's done") and a PR's own title, read with its state.
+A sentence with any other word may ask for more ("Paste the key here"), so the ask stays. In doubt it keeps: "Check production after
 #12 merged", a number two repositories could mean, a PR nobody read, a question whose task was marked done. Age alone moves an
 ask to Still needed?, and never one marked important or about something running.
 

@@ -344,10 +344,10 @@ test("a card closes with its reason and loses its flag; Undo brings both back, u
 
 test("the PR reader asks GitHub once per account and leaves out what it can't see", async () => {
   const queries: string[] = [];
-  const api = checkedApi({ groups: (repos: string[]) => [repos], graphql: async () => { throw new Error("one query is enough"); }, batch: async (_: string[], query: string) => { queries.push(query); return { data: { r0: { p12: { state: "MERGED", createdAt: ago(9), closedAt: ago(2) }, p13: null }, r1: null }, errors: [{ type: "NOT_FOUND" }] }; } });
+  const api = checkedApi({ groups: (repos: string[]) => [repos], graphql: async () => { throw new Error("one query is enough"); }, batch: async (_: string[], query: string) => { queries.push(query); return { data: { r0: { p12: { state: "MERGED", createdAt: ago(9), closedAt: ago(2), title: "Retry the parcel lookup" }, p13: null }, r1: null }, errors: [{ type: "NOT_FOUND" }] }; } });
   const read = await askPrReader(() => api as never)(["acme/app#12", "acme/app#13", "acme/site#4"]);
   assert.equal(queries.length, 1);
-  assert.deepEqual([...read.found], [["acme/app#12", { state: "MERGED", endedAt: ago(2), openedAt: ago(9) }]]);
+  assert.deepEqual([...read.found], [["acme/app#12", { state: "MERGED", endedAt: ago(2), openedAt: ago(9), title: "Retry the parcel lookup" }]]);
   assert.deepEqual(read.failed, []);
   assert.deepEqual((await askPrReader(() => ({ ...api, batch: async () => ({ data: {}, errors: [{ type: "RATE_LIMITED" }] }) }) as never)(["acme/app#12"])).failed, ["acme/app#12"]);
 });

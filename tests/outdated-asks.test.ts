@@ -5,7 +5,7 @@ import { judgeAsk, namedPrs, type AskFacts, type OpenAsk, type PrFact } from "..
 const DAY = 86_400_000, now = Date.parse("2026-01-20T10:00:00Z");
 const ago = (days: number) => new Date(now - days * DAY).toISOString();
 const ask = (patch: Partial<OpenAsk> = {}): OpenAsk => ({ id: "ws/Q1", kind: "question", title: "Merge #12", body: [], options: [], links: [], askedAt: ago(5), agentLoaded: true, held: null, repos: ["acme/app"], archived: false, taskDropped: false, ...patch });
-const merged = (days = 2): PrFact => ({ state: "MERGED", endedAt: ago(days), openedAt: ago(9) });
+const merged = (days = 2): PrFact => ({ state: "MERGED", endedAt: ago(days), openedAt: ago(9), title: "Retry the parcel lookup" });
 const facts = (prs: Record<string, PrFact> = { "acme/app#12": merged() }, patch: Partial<AskFacts> = {}): AskFacts => ({ now, prs: new Map(Object.entries(prs)), answered: [], quietDays: 14, ...patch });
 const verdict = (a: Partial<OpenAsk>, f = facts()) => judgeAsk(ask(a), f);
 const closes = (a: Partial<OpenAsk>, f = facts()) => { const v = verdict(a, f); assert.equal(v.verdict, "close", `${a.title}: ${v.reason}`); return v; };
@@ -51,6 +51,24 @@ test("another thing to do beside it, for whoever it is, keeps the ask", () => {
     assert.equal(stays({ title: "Get dana or lee to approve #12", body: [body] }).doubt, true, body);
 });
 
+test("whatever the words beside it ask for, in no list of theirs, keeps the ask", () => {
+  const beside = ["Paste the sandbox key here.", "Give me the token.", "Grant lee access to the repo.", "Log in to the registry.", "Your sandbox key is missing. Put it in the vault.", "Share the numbers with me.", "Install the app on the org.", "Restart the worker.",
+    "Fill in the form at the registry.", "Review the contract.", "Merge the other one too.", "Merge the other one.", "It needs another PR.", "It needs one more PR.", "It needs one from the vault.", "Approve the budget.", "Review the code.", "I can't approve it: my seat is missing.",
+    "It needs an approval from dana and access.", "Retry the parcel lookup on the new host."];
+  for (const title of ["Get dana or lee to approve #12", "Merge #12"]) for (const body of beside) assert.equal(stays({ title, body: [body] }).doubt, true, `${title} / ${body}`);
+  for (const title of ["Get dana to approve #12: paste the key here", "Get dana to approve #12. Paste the key here", "Get dana to approve #12 (grant lee access)", "Merge #12: paste the key here", "Merge #12.Paste the key here", "Merge #12 (grant lee access)", "Merge #12 (Retry the parcel lookup). Paste the key here",
+    "Merge #12 to unblock lee and grant them access"]) assert.equal(stays({ title }).doubt, true, title);
+});
+
+test("a PR's own title beside it asks for nothing, whatever its words; another text there does", () => {
+  const named = (title: string) => facts({ "acme/app#12": { ...merged(), title } });
+  for (const title of ["Merge #12 (Add a retry, then log it)", "Get dana to approve #12: Add a retry, then log it", "Review #12: add a retry, then log it"]) for (const own of ["Add a retry, then log it", "fix(parcels): Add a retry, then log it"]) closes({ title }, named(own));
+  closes({ title: "Merge #12", body: ["Add a retry, then log it. Checks are green."] }, named("Add a retry, then log it"));
+  assert.equal(stays({ title: "Merge #12 (Add a retry, then log it)" }, named("Drop the cache")).doubt, true);
+  assert.equal(stays({ title: "Merge #12 (Retry the parcel lookup)" }, facts({ "acme/app#12": { ...merged(), title: null } })).doubt, true, "its title wasn't read");
+  assert.equal(stays({ title: "Merge #12", body: ["Paste the key here."] }, named("Paste")).doubt, true, "a title is only itself, never a part of a sentence");
+});
+
 test("a PR closed without merging settles the ask like a merge, and the reason says which it was", () => {
   const ended = { ...merged(), state: "CLOSED" as const }, one = closes({ title: "Merge #12" }, facts({ "acme/app#12": ended }));
   assert.equal(one.rule, "pr-closed"); assert.equal(one.reason, "#12 closed without merging.");
@@ -61,7 +79,7 @@ test("a PR closed without merging settles the ask like a merge, and the reason s
 });
 
 test("reading a long ask takes no longer than its length", () => {
-  const long = [`Get ${"dana or ".repeat(3_000)}lee to approve #12`, `Ask ${"dana ".repeat(4_000)}`, `Get dana to approve #12 ${"and ".repeat(5_000)}`], started = performance.now();
+  const long = [`Get ${"dana or ".repeat(3_000)}lee to approve #12`, `Ask ${"dana ".repeat(4_000)}`, `Get dana to approve #12 ${"and ".repeat(5_000)}`, `Merge #12 to fix ${"the page ".repeat(4_000)}(`], started = performance.now();
   for (const title of long) { judgeAsk(ask({ title }), facts()); judgeAsk(ask({ body: [title] }), facts()); }
   assert.ok(performance.now() - started < 2_000, `${Math.round(performance.now() - started)} ms`);
 });

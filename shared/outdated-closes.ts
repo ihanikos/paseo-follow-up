@@ -19,7 +19,7 @@ export const UNDONE_KEPT_MS = 90 * 86_400_000;
 /** A PR that was open when read is read again after this; a merged or closed one never. */
 export const PR_REREAD_MS = 86_400_000;
 
-const readSchema = lazySchema(() => z.object({ state: z.enum(["OPEN", "MERGED", "CLOSED", "MISSING"]), endedAt: z.string().nullable(), openedAt: z.string().nullable(), readAt: z.number() }));
+const readSchema = lazySchema(() => z.object({ state: z.enum(["OPEN", "MERGED", "CLOSED", "MISSING"]), endedAt: z.string().nullable(), openedAt: z.string().nullable(), title: z.string().nullish(), readAt: z.number() }));
 export type PrRead = z.infer<typeof readSchema>;
 const closeSchema = lazySchema(() => z.object({
   id: z.string(), workspaceId: z.string().nullable(), agentId: z.string().nullable(), questionId: z.string().nullable(), briefId: z.string().nullable(),
@@ -127,7 +127,7 @@ export function planOutdated(asks: readonly FoundAsk[], answered: readonly Answe
   const open = new Set(asks.map(a => a.id));
   const named = new Set(asks.filter(a => !a.mirror).flatMap(a => namedPrs(a).keys));
   const prs = new Map<string, PrFact>();
-  for (const k of named) { const r = prior.prs[k]; if (trackedOpen.has(k)) prs.set(k, { state: "OPEN", endedAt: null, openedAt: null }); else if (r && r.state !== "MISSING") prs.set(k, { state: r.state, endedAt: r.endedAt, openedAt: r.openedAt }); }
+  for (const k of named) { const r = prior.prs[k]; if (trackedOpen.has(k)) prs.set(k, { state: "OPEN", endedAt: null, openedAt: null }); else if (r && r.state !== "MISSING") prs.set(k, { state: r.state, endedAt: r.endedAt, openedAt: r.openedAt, title: r.title }); }
   // One that is open again was brought back, wherever its Undo was pressed.
   const back = prior.closes.filter(c => open.has(c.id));
   // Kept whether or not this pass sees the ask: a short list, or a workspace unfollowed for a while, must not close it again.

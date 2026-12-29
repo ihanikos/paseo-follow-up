@@ -87,11 +87,20 @@ test("the Assistant's action card follows the same rule", () => {
   assert.deepEqual([act(w, "Both switches.").dismissed, act(w, "Both switches.", { replaces: ["Q3"] }).createdIds], [["Q3"], ["Q4"]]);
 });
 
-test("the new card keeps what needs_you has no field for: its task, its PR and until when it is put off", () => {
+test("the Assistant's action card keeps its text to send when it is asked again without one; \"\" takes it off", () => {
+  const act = (w: W, context: string, more: object = {}, previous: { createdIds?: string[] } | null = null) => needsYouQuestions(w, MAIN, { kind: "action", ask: "Send Dana the note", context, ...more }, "work-around", clock, previous, null, { actionCard: true });
+  const text = (w: W, id: string) => w.questions.find(q => q.id === id)!.text, w = fresh(), first = act(w, "It is ready.", { text: "Hi Dana" });
+  const second = act(w, "It is ready since noon.", {}, first); assert.deepEqual([second.createdIds, text(w, "Q2")], [["Q2"], "Hi Dana"], "twice in one turn");
+  act(w, "It is ready since ten.", { replaces: ["Q2"] }); assert.deepEqual([open(w), text(w, "Q3")], [["Q3"], "Hi Dana"]);
+  act(w, "It is ready since ten.", { text: "Hello Dana" }); assert.deepEqual([open(w), text(w, "Q4")], [["Q4"], "Hello Dana"]);
+  act(w, "It is ready since nine.", { replaces: ["Q4"], text: "" }); assert.deepEqual([open(w), text(w, "Q5") ?? null], [["Q5"], null]);
+});
+
+test("the new card keeps what needs_you has no field for: its task, its PR, why it is big and until when it is put off", () => {
   const w = workspace({ mainAgentId: MAIN, questions: [] }), task = "T1", pr = w.prs[0]!.key, later = { until: new Date(clock + 60_000).toISOString(), at: new Date(clock).toISOString(), by: null };
-  call(w, OLD); Object.assign(w.questions[0]!, { taskId: task, prKey: pr, later });
+  call(w, OLD); Object.assign(w.questions[0]!, { taskId: task, prKey: pr, later, big: "It publishes the page" });
   call(w, NEW, { replaces: ["Q1"] });
-  assert.deepEqual(open(w), ["Q2"]); const { taskId, prKey, later: put } = w.questions[1]!; assert.deepEqual({ taskId, prKey, put }, { taskId: task, prKey: pr, put: later });
+  assert.deepEqual(open(w), ["Q2"]); const { taskId, prKey, later: put, big } = w.questions[1]!; assert.deepEqual({ taskId, prKey, put, big }, { taskId: task, prKey: pr, put: later, big: "It publishes the page" });
 });
 
 test("a dismissed one named beside an open one that reads the same makes no second card", () => {

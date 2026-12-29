@@ -6,7 +6,7 @@ import { compareQuestions, normWords } from "./questions";
  * it closes nothing. An ask closes only on a fact that settles all of it. When in doubt it stays, since a lost ask costs
  * more than an old row, so words are read by what they may be, never by what they mustn't hold.
  */
-export type PrFact = { state: "OPEN" | "MERGED" | "CLOSED"; /** The forge's own time, never Follow-up's. */ endedAt: string | null; openedAt: string | null };
+export type PrFact = { state: "OPEN" | "MERGED" | "CLOSED"; /** The forge's own time, never Follow-up's. */ endedAt: string | null; openedAt: string | null; /** Its title there: an ask that quotes it asks for nothing more. */ title?: string | null };
 export type OpenAsk = {
   /** `<workspaceId>/<question id>` or the brief's, for the row that says why. */
   id: string;
@@ -82,8 +82,10 @@ const PRS = `(?:${FILL}\\s+)*${TOKEN}(?:\\s*(?:,\\s*and|,|and|&|\\+)\\s*(?:${FIL
 const VERBS = `${VERB}(?:\\s*(?:,\\s*(?:and|then)|,|and|then|&)\\s*${VERB})*`;
 const THEM = "(?:it|them|this|(?:the|this|these) (?:prs?|mrs?|pull requests?|stack))";
 const DONE = "(?:approved|merged|reviewed|landed)";
-/** What may follow: when, a purpose, a title after ":" or in parentheses, a remark. `MORE` then refuses any second thing in it. */
-const TAIL = "(?:\\s+(?:now|today|please|on github))?(?:\\s+to (?:fix|unblock) [^;:.()\\n]+)?(?:\\s*(?:[:;.]\\s*[^\\n]+|\\([^()\\n]+\\)))?\\s*[.!?]*$";
+/** A word of the purpose; "and" may join a second thing to it. */
+const WHY = "(?!(?:and\\b|&))[^;:.,()\\s]+";
+/** What may follow: when, a purpose, a title after ":" or in parentheses, a remark. `asksMore` then refuses any second thing in it. */
+const TAIL = `(?:\\s+(?:now|today|please|on github))?(?:\\s+to (?:fix|unblock) ${WHY}(?:\\s+${WHY})*)?(?:\\s*(?:[:;.]\\s*[^\\n]+|\\([^()\\n]+\\)))?\\s*[.!?]*$`;
 /** What a second thing to do begins or joins with. */
 const TODO = "then|after|afterwards|once|before|until|unless|when|while|also|plus|next|or|if|whether|which|what|please|needs?|should|must|want|deploy|release|publish|ship|run|rerun|rotate|tell|ask|say|send|reply|decide|pick|choose|confirm|verify|check|test|try|watch|make sure|let me|update|create|add|remove|delete|revert|enable|disable|turn|set|move|close|open|start|stop|write|read";
 /** People, or a role: "dana", "dana, lee or rin", "one of dana or lee", "a code owner". */
@@ -97,6 +99,8 @@ const FROM_THEM = [
 ].map(x => new RegExp(x, "iu"));
 /** An ask's first line is short; a longer one is no shape of these. */
 const LINE_MAX = 600;
+/** "#12 is green;", before what it asks. */
+const GREEN = new RegExp(`^${PRS}\\s+(?:is|are)\\s+(?:green|ready|approved)\\s*[:;,.]\\s*`, "i");
 /**
  * The whole ask is to merge, approve or review PRs: "Merge #12", "Get #12 approved, then merge it", "#12 is green;
  * approve and merge", "Get dana or lee to approve #12" (read as "approve #12"). What isn't one of these shapes may ask for more.
@@ -104,40 +108,58 @@ const LINE_MAX = 600;
 const ONLY_PRS = [
   `^(?:please\\s+|(?:can|could|would) you\\s+(?:please\\s+)?)?${VERBS}\\s+(?:${PRS}|${THEM})${TAIL}`,
   `^(?:please\\s+)?get\\s+${PRS}\\s+${DONE}(?:\\s*(?:,\\s*(?:and|then)|,|and|then|&)\\s*(?:${DONE}|${VERBS}\\s+${THEM}))*${TAIL}`,
-  `^${PRS}\\s+(?:is|are)\\s+(?:green|ready|approved)\\s*[:;,.]\\s*(?:please\\s+)?${VERBS}(?:\\s+${THEM})?${TAIL}`,
+  `${GREEN.source}(?:please\\s+)?${VERBS}(?:\\s+${THEM})?${TAIL}`,
 ].map(x => new RegExp(x, "i"));
 /** Any of these beside it may be a second thing to do, or one that waits for the merge. */
 const MORE = new RegExp(`\\?|\\b(?:${TODO})\\b`, "i");
 /** Answers a merge settles, whichever was meant. */
 const SETTLED_OPTION = /^(?:yes|no|(?:merge|approve|review)(?:d)?(?: it| them| now)?|not (?:yet|now)|wait|hold|later|skip|done)$/i;
 
-/** Words that only say how these PRs get approved and merged, and in what order. A sentence of nothing else asks for no second thing. */
-const ABOUT_THEM = new Set(`${TOKEN} pr prs mr mrs it its it's they they're them this that these those both each all one two three first second third last other either the a an is are be been was were isn't aren't
-  need needs needed require requires still only just more another approval approvals approve approves approved approving review reviews reviewed reviewer reviewers code owner owners merge merges merged merging land lands landed
-  can can't cannot could to from of on for by with and or so in goes go top stack stacked order before after until once when then green ready checks`.split(/\s+/));
-/** "from dana or lee": whose approval, as the ask itself names them. */
-const FROM = new RegExp(`\\bfrom\\s+${WHO}(?=\\s*$)`, "iu");
+/**
+ * Words that only say how these PRs get approved and merged, and in what order. Everything beside the ask must be made of
+ * these alone: what a sentence with any other word asks for isn't known ("Paste the key here", "Review the contract").
+ */
+const ABOUT_THEM = new Set(`${TOKEN} pr prs mr mrs it its it's they they're them this that these those both each all one two three first second third the either a an is are be been was were isn't aren't
+  need needs needed require requires still only just more another approval approvals approve approves approved approving review reviews reviewed reviewer reviewers people merge merges merged merging land lands landed
+  can can't cannot could to from of on for by with and or so in goes top stacked before after until once when then now green ready checks ci rebased head`.split(/\s+/));
+/** One more PR than the ask names: "it needs another PR", "merge the other one too". */
+const ONE_MORE = /\b(?:an?|another|more|new|one|two|three|first|second|third)\s+(?:prs?|mrs?|ones?)\b|\b(?:another|more|needs? (?:one|two|three))$/i;
+/** "an approval from dana or lee". */
+const FROM = /\b(?:approvals?|reviews?)\s+from\s+(.+)$/i;
 /** "Reply here when it's done", with nothing to bring along: over with the PRs. */
 const REPORT = /^(?:please\s+)?(?:reply|say so|tell me|let me know|ping me)(?:\s+here)?(?:\s+(?:when|once)\s+(?:you(?:'ve| have)|it(?:'s| is| has)|they(?:'re| are| have)|both(?: are| have)?|that(?:'s| is))\s+(?:been\s+)?(?:done|asked|approved|merged|reviewed|landed|in))?$/i;
-/** Whether something beside the ask may be a second thing to do, sentence by sentence. */
-function asksMore(text: string, repos: readonly string[]): boolean {
-  return readRefs(text, repos).text.replace(/\u2019/g, "'").split(/[!;:\n]+|\.(?=\s|$)/).some(raw => {
-    const line = raw.replace(/\s+/g, " ").trim();
-    if (!MORE.test(line) || REPORT.test(line)) return false;
-    return line.length > LINE_MAX || line.replace(FROM, "").toLowerCase().split(/[\s,()]+/).some(w => w && !ABOUT_THEM.has(w));
-  });
+const wordsIn = (x: string) => x.toLowerCase().split(/[\s,()]+/).filter(Boolean);
+/** Whether something beside the ask may be a second thing to do, sentence by sentence. `asked`: the words of whom it asks. */
+const asksMore = (text: string, asked: ReadonlySet<string>) => text.replace(/\u2019/g, "'").split(/[!;:\n]+|\.(?=\s|$)/).some(raw => {
+  const line = raw.replace(/\s+/g, " ").trim();
+  if (!line || REPORT.test(line)) return false;
+  if (line.length > LINE_MAX || ONE_MORE.test(line)) return true;
+  const from = FROM.exec(line)?.[1], whose = !!from && wordsIn(from).every(w => asked.has(w) || w === "or" || w === "and");
+  return wordsIn((whose ? line.slice(0, -from!.length) : line).replace(/\bcode owners?\b/gi, "reviewer")).some(w => !ABOUT_THEM.has(w));
+});
+/** A text without the PRs' own titles, where one stands by itself: in parentheses, after a colon, as its own sentence. */
+function withoutTitles(text: string, titles: readonly string[]): string {
+  let out = text;
+  for (const t of titles) {
+    const own = normWords(t), bare = own.replace(/^[a-z]+(?:\([^()]*\))?!?:\s*/i, "");
+    for (const x of [own, bare]) if (x) out = out.replace(new RegExp(`(^|[(:;.\\n]\\s*)${x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?=\\s*(?:$|[).;\\n]))`, "gi"), "$1");
+  }
+  return out;
 }
 
-/** Whether the ask is nothing but "merge, approve or review these PRs". */
-function onlyAboutPrs(a: OpenAsk): boolean {
-  const whole = readRefs(a.title, a.repos).text.replace(/\s+/g, " ").trim(); if (whole.length > LINE_MAX) return false;
+/** Whether the ask is nothing but "merge, approve or review these PRs", whose own titles are `titles`. */
+function onlyAboutPrs(a: OpenAsk, titles: readonly string[]): boolean {
+  const plain = (text: string) => withoutTitles(readRefs(text, a.repos).text, titles);
+  const whole = plain(a.title).replace(/\(\s*\)|[:;]\s*$/g, "").replace(/\s+/g, " ").trim(); if (whole.length > LINE_MAX) return false;
+  const asked = new Set(FROM_THEM.flatMap(x => wordsIn(x.exec(whole)?.[0] ?? "")));
   const title = FROM_THEM.reduce((t, x, i) => t.replace(x, i ? "approve " : ""), whole);
   // "then" between its own verbs, a closing "?" and a "please" are part of the shape.
   const said = title.replace(/\?+$/, "").replace(/\bplease\b/gi, "").replace(new RegExp(`\\bthen(?=\\s+${VERB}\\b)`, "gi"), "");
-  const [line = "", ...rest] = said.split(/[:;.](?=\s)/);
-  if (!ONLY_PRS.some(shape => shape.test(title)) || MORE.test(line) || rest.some(r => asksMore(r, []))) return false;
+  // What stands behind the shape, after a stop or in parentheses, is read like the words beside it.
+  const [, line = "", rest = ""] = /^([^:;.(]*)(.*)$/.exec(said.replace(GREEN, "")) ?? [];
+  if (!ONLY_PRS.some(shape => shape.test(title)) || MORE.test(line) || asksMore(rest.replace(/[()]/g, "\n"), asked)) return false;
   if (a.links.length !== linkedPrs(a.links).length) return false;
-  return !a.body.some(b => normWords(b) !== normWords(a.title) && asksMore(b, a.repos)) && a.options.every(o => SETTLED_OPTION.test(normWords(o)));
+  return !a.body.some(b => normWords(b) !== normWords(a.title) && asksMore(plain(b).replace(/[()]/g, "\n"), asked)) && a.options.every(o => SETTLED_OPTION.test(normWords(o)));
 }
 
 function judgePrs(a: OpenAsk, f: AskFacts): AskVerdict | null {
@@ -153,7 +175,7 @@ function judgePrs(a: OpenAsk, f: AskFacts): AskVerdict | null {
   const over = [landed.length ? `${refs(landed)} merged` : "", closed.length ? `${refs(closed)} closed without merging` : ""].filter(Boolean).join(" and ");
   const asked = Date.parse(a.askedAt), time = (t: string | null) => Date.parse(t ?? "");
   if (read.some(p => time(p.fact!.openedAt) > asked)) return keep("pr-doubt", `${refs(read)} was opened after the ask, so the number may mean something else.`, true);
-  if (!onlyAboutPrs(a)) return keep("pr-doubt", `${over}, but it may ask for more than that.`, true);
+  if (!onlyAboutPrs(a, read.flatMap(p => p.fact!.title ?? []))) return keep("pr-doubt", `${over}, but it may ask for more than that.`, true);
   // An ask made after that knew about it.
   if (!read.every(p => Number.isFinite(time(p.fact!.endedAt))) || !read.some(p => time(p.fact!.endedAt) > asked)) return keep("pr-doubt", `${refs(read)} wasn't over after the ask, as far as its times say.`, true);
   return { verdict: "close", rule: closed.length ? "pr-closed" : "pr-merged", reason: `${over}.`, doubt: false };

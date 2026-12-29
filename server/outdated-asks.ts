@@ -175,7 +175,7 @@ export class OutdatedAsks {
 /** The PR reader: one GraphQL query per gh account, for every PR asked about at once. An account that fails holds back only its own PRs. */
 /** `issues`: the numbers may be issues too, which only GitHub has beside its pull requests. */
 export function askPrReader(api: () => Pick<GithubApi, "graphql" | "groups" | "batch">, issues = false): AskPrReader {
-  const field = (n: number) => issues ? `p${n}:issueOrPullRequest(number:${n}){... on Issue{state createdAt closedAt} ... on PullRequest{state createdAt closedAt}}` : `p${n}:pullRequest(number:${n}){state createdAt closedAt}`;
+  const field = (n: number) => issues ? `p${n}:issueOrPullRequest(number:${n}){... on Issue{state createdAt closedAt} ... on PullRequest{state createdAt closedAt title}}` : `p${n}:pullRequest(number:${n}){state createdAt closedAt title}`;
   return async keys => {
     const found = new Map<string, Found>(), failed: string[] = [];
     const prs = keys.flatMap(k => { const p = parsePrKey(k); return p ? [{ repo: p.repo, number: p.number }] : []; });
@@ -184,7 +184,7 @@ export function askPrReader(api: () => Pick<GithubApi, "graphql" | "groups" | "b
       const query = `query{${group.map((repo, r) => { const [owner, name] = repo.split("/"); return `r${r}:repository(owner:${JSON.stringify(owner)},name:${JSON.stringify(name)}){${prs.filter(p => p.repo === repo).map(p => field(p.number)).join(" ")}}`; }).join(" ")}}`;
       const body = await withGithub({ path: "linked", priority: "background" }, () => github.batch?.(group, query) ?? github.graphql(group[0]!, query, {}));
       if (!body.data || (body.errors as { type?: string }[] | undefined)?.some(e => /^RATE_LIMIT/.test(e.type ?? ""))) throw new Error("GitHub gave no answer");
-      group.forEach((repo, r) => { for (const p of prs) if (p.repo === repo) { const d = body.data[`r${r}`]?.[`p${p.number}`]; if (d?.state) found.set(prKeyOf(repo, p.number).toLowerCase(), { state: d.state, endedAt: d.closedAt ?? null, openedAt: d.createdAt ?? null }); } });
+      group.forEach((repo, r) => { for (const p of prs) if (p.repo === repo) { const d = body.data[`r${r}`]?.[`p${p.number}`]; if (d?.state) found.set(prKeyOf(repo, p.number).toLowerCase(), { state: d.state, endedAt: d.closedAt ?? null, openedAt: d.createdAt ?? null, ...(d.title ? { title: d.title } : {}) }); } });
     } catch (error) {
       console.warn(`[follow-up] couldn't read the pull requests open asks name in ${group.length} ${group.length === 1 ? "repository" : "repositories"}: ${messageOf(error)}`);
       failed.push(...prs.filter(p => group.includes(p.repo)).map(p => prKeyOf(p.repo, p.number).toLowerCase()));

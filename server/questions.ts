@@ -164,7 +164,7 @@ export function askQuestion(w: Workspace, agentId: string, input: AskInput, mode
   const background = input.background?.trim() || (corrected && !input.plans?.length && ownWords(corrected)) || null;
   const question: Question = {
     id: nextQuestionId(w.questions), title: questionTitle(input.title), question: input.question.trim(), options, recommend,
-    big: input.big?.trim() || corrected?.big || null, background, links,
+    big: input.big?.trim() || (corrected ?? renewed)?.big || null, background, links,
     prKey: input.pr ? resolvePr(w, input.pr) : (corrected ?? renewed)?.prKey ?? null, taskId, taskRevision: null,
     askedBy: agentId, askedAt: new Date(now).toISOString(), mode, answer: null, closed: null, via: corrected?.via ?? opts.via ?? "ask", ...(text ? { text } : {}), ...(input.plans?.length ? { plans: input.plans } : {}), ...(input.acts?.length ? { acts: input.acts } : {}),
     // The developer put it off: a corrected text or fact doesn't bring it back early.
@@ -628,12 +628,14 @@ export function needsYouQuestions(w: Workspace, agentId: string, call: { kind?: 
     const same = w.questions.find(q => q.need === "action" && q.title === title && (isOpen(q) || isDismissed(q)));
     // Asked again without its context: the open card's stays, as everything a repeat leaves out does.
     const question = call.context?.trim() || (same && isOpen(same) ? same.question : ask);
+    // Its text to send too, as a decision's (an-ask-carries-its-text): only "" takes it off.
+    const text = checkedText(call.text) ?? same?.text;
     const left = !!same && isOpen(same) && question !== same.question, again = !!same && (renews.named.includes(same.id) && (isDismissed(same) || left) || renews.made.includes(same.id) && left);
     if (same && isDismissed(same) && !again) dismissed.push(same.id);
     else if (same && !again && !textChanged(same, call.text)) { questionIds.push(same.id); decisions.push(decisionOf(same)); if (left) merged.push({ how: "open", question: title, id: same.id, title: same.title, left: ["text"] }); }
     else {
       const q: Question = { id: nextQuestionId(w.questions), title, question, options: [{ ...TASK_DONE }], recommend: null, big: null, background: null, links: same ? withLinks(same.links, linked.links) : linked.links, prKey: null,
-        taskId: null, taskRevision: null, askedBy: agentId, askedAt: new Date(now).toISOString(), mode, answer: null, closed: null, via: "needs_you", need: "action", ...(call.text ? { text: call.text } : {}) };
+        taskId: null, taskRevision: null, askedBy: agentId, askedAt: new Date(now).toISOString(), mode, answer: null, closed: null, via: "needs_you", need: "action", ...(text ? { text } : {}) };
       w.questions.push(q);
       // Asked again with another text: the new card takes the open one's place, as a decision's does.
       if (same) { closeAsk(same, { at: now, reason: `Superseded by ${q.id}.`, by: agentId }); if (same.later) q.later = same.later; }
