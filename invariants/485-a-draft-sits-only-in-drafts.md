@@ -24,7 +24,8 @@
    preview, the row and the merge icon never call a PR "Blocked" for a merge state nobody has: UNKNOWN, none or one
    Follow-up doesn't know reads "Merge status unknown" (`mergeUnknown`), and "Checking merge status" with a spinner
    only in the pane's head while a read that brings that row is out (never another host's, nor GitHub's while its limit
-   holds that row, `githubHeld`, nor over a held press's line). BEHIND names the base ("Behind main"). On the
+   holds that row, `githubHeld`, nor another PR's own reread (invariant 1533), which names its rows in `readingKeys`,
+   nor over a held press's line). BEHIND names the base ("Behind main"). On the
    developer's own open PR in Waiting on others, the row, the narrow row and the head all say it (`behindOnly`), before
    running checks, a reviewer nobody requires and who may merge, unless a check failed or a review is required. Outside
    this rule, the row and the head may use different words on purpose, for example those in `ON_PURPOSE`
@@ -38,4 +39,5 @@
    to say. A GitLab block with no words of its own says "A GitLab merge check", never unknown. Only the words differ:
    `mergeable` stays "blocked", so what may merge doesn't move, and no request is added. A gray "Blocked" beside a
    workspace's Merge had vanished on a refresh of the same head (ihanikos/paseo-follow-up#5). Guarded by
-   `tests/pr-merge-status.test.ts`, `tests/prs-held-press.test.ts` and `tests/prs-last-known.test.ts`.
+   `tests/pr-merge-status.test.ts`, `tests/prs-held-press.test.ts`, `tests/prs-last-known.test.ts` and
+   `tests/pr-page-points.test.ts`.

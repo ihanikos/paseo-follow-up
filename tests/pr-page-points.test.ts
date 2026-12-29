@@ -8,7 +8,8 @@ import { checkedApi } from "./support/checked-graphql";
 import { graphqlCost } from "./support/graphql-cost";
 import { httpApi } from "../server/github-api";
 import { GithubUsage, withGithub } from "../server/github-usage";
-import { olderView } from "../shared/pr-inbox";
+import { githubHeld, olderView, type PrInboxView } from "../shared/pr-inbox";
+import { mergeInboxViews } from "../shared/prs-fleet";
 import { PrInbox, detailsQuery, threadsByIdQuery, THREADS_CHUNK, type PrInboxDeps } from "../server/pr-inbox";
 
 const START = Date.parse("2026-05-06T10:00:00Z"), MIN = 60_000;
@@ -189,6 +190,30 @@ test("a verdict sent while the whole list is on its way is read after it, never 
   inbox.reviewSent(`${REPO}#420`, "comment");
   go(); assert.equal((await whole).prs.find(p => p.number === 420)!.draft, false, "asked before the press");
   assert.equal((await minute(inbox, clock, 1_000)).row(420).draft, true);
+});
+
+test("a-merge-status-says-what-is-known: a read of an action's own PRs, also while GitHub's limit holds the list, names the rows it brings", async t => {
+  const f = fake(ME, plain([450, 451]));
+  const clock = { now: START }, inbox = page(await tempDir(t, "prs-points-"), github([f]), clock);
+  await fresh(inbox);
+  const key = (n: number) => `${REPO}#${n}`;
+  /** The page's read right after an action on 450, with GitHub's answer still out. */
+  const during = async () => { let go!: () => void; f.onPrs = () => { delete f.onPrs; return new Promise<void>(r => { go = r; }); };
+    inbox.reviewSent(key(450), "comment"); clock.now += 1_000; const v = await inbox.read();
+    while (!go) await new Promise(r => setTimeout(r, 1)); go(); await inbox.read({ wait: true }); return v; };
+  const checked = (v: PrInboxView) => [450, 451].map(n => !githubHeld(v, key(n), clock.now) && !!v.reading && (!v.readingKeys || v.readingKeys.includes(key(n))));
+  const own = await during();
+  assert.deepEqual(own.readingKeys, [key(450)]); assert.deepEqual(checked(own), [true, false]);
+  // Under a tenth left the list waits for the reset; the PR acted on is read all the same, also seen over two hosts.
+  f.remaining = 300; assert.ok((await minute(inbox, clock)).v.waitUntil);
+  const held = await during();
+  assert.ok(held.waitUntil); assert.deepEqual(checked(held), [true, false]);
+  const idle = { ...held, prs: [], reading: false, readingKeys: undefined, waitUntil: null };
+  assert.deepEqual(checked(mergeInboxViews([{ hostId: "a", view: held }, { hostId: "b", view: idle }], "a").view), [true, false]);
+  // The whole list's own read brings every row.
+  f.remaining = 4900; clock.now += 61 * MIN;
+  const whole = await inbox.read(); assert.equal(whole.reading, true); assert.equal(whole.readingKeys, undefined);
+  await inbox.read({ wait: true });
 });
 
 test("when a PR can't be read on its own, the whole list is read instead", async t => {
