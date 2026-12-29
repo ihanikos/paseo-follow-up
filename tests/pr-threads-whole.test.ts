@@ -10,10 +10,13 @@ import { PrInbox, detailQuery, restThreadsQuery, rowNode, threadsByIdQuery, whol
 const NOW = Date.parse("2026-05-06T10:00:00Z");
 const REPO = "birch-co/web";
 let made = 0;
-const thread = (isResolved: boolean, by = "oskar-rev") => ({ id: `T${made++}`, isResolved, first: { nodes: [{ author: { login: by } }] }, comments: { nodes: [{ author: { login: by } }] } });
+const wrote = (login: string) => ({ author: { login } });
+const thread = (isResolved: boolean, by = "oskar-rev", reply?: string) => ({ id: `T${made++}`, isResolved, first: { nodes: [wrote(by)] }, comments: { nodes: [wrote(by), ...reply ? [wrote(reply)] : []] } });
 type Thread = ReturnType<typeof thread>;
 /** As the list reads them: who wrote comes by the thread's id (invariant 1516). */
 const bare = (c: ReturnType<typeof pageOf>) => ({ ...c, nodes: c.nodes.map(t => ({ id: t.id, isResolved: t.isResolved })) });
+/** As a request that asks for the first and the last comment gets them. */
+const ends = (t: Thread) => ({ ...t, comments: { nodes: t.comments.nodes.slice(-1) } });
 /** GitHub's paging, in pages of 30 to keep the numbers small. */
 const pageOf = (all: Thread[], after = 0, size = 30) => ({ totalCount: all.length, pageInfo: { hasNextPage: after + size < all.length, endCursor: String(Math.min(after + size, all.length)) }, nodes: all.slice(after, after + size) });
 const pr = (n: number, all: Thread[]) => ({
@@ -23,9 +26,9 @@ const pr = (n: number, all: Thread[]) => ({
   isInMergeQueue: false, autoMergeRequest: null, commits: { nodes: [] }, reviewRequests: { nodes: [] }, latestReviews: { nodes: [] }, reviewThreads: pageOf(all), labels: { nodes: [] },
 });
 
-function page(dir: string, threads: Record<number, Thread[]>, gh: { asked: string[]; prs?: string[][]; details?: number; down?: boolean; left?: number }, clock = { now: NOW }) {
+function page(dir: string, threads: Record<number, Thread[]>, gh: { asked: string[]; prs?: string[][]; details?: number; down?: boolean; left?: number; /** Every PR's other fields. */ pr?: object }, clock = { now: NOW }) {
   const rateLimit = { cost: 1, get remaining() { return gh.left ?? 4900; }, limit: 5000, resetAt: "2026-05-06T11:00:00Z" };
-  const all = () => Object.entries(threads).map(([n, t]) => pr(Number(n), t));
+  const all = () => Object.entries(threads).map(([n, t]) => ({ ...pr(Number(n), t), ...gh.pr }));
   const rest = (v: Record<string, unknown>, as: (c: ReturnType<typeof pageOf>) => object, size?: number) => {
     gh.asked.push(`${v.id} after ${v.after}`);
     if (gh.down) throw Object.assign(new Error("GitHub HTTP 502"), { status: 502 });
@@ -34,13 +37,13 @@ function page(dir: string, threads: Record<number, Thread[]>, gh: { asked: strin
   return trackPersistence(dir, new PrInbox({
     dir, now: () => clock.now, on: () => true, workspaceOf: async () => null, act: async () => ({ state: "submitted", result: "ok" }),
     repoApi: checkedApi({ graphql: async (_repo: string, query: string, v: Record<string, unknown>) => {
-      if (query === restThreadsQuery(true)) return rest(v, c => c, 15); // half the list's page, as GitHub's
+      if (query === restThreadsQuery(true)) return rest(v, c => ({ ...c, nodes: c.nodes.map(ends) }), 15); // half the list's page, as GitHub's
       const p = all().find(x => query === detailQuery(x.number)); if (p) gh.details = (gh.details ?? 0) + 1;
       return { data: { repository: { pullRequest: p && { ...p, rowCommits: { nodes: [] }, body: "", bodyHTML: "" } } } };
     } }) as PrInboxDeps["repoApi"],
     api: checkedApi({ accounts: async () => ["fern-dev"], graphqlAs: async (_a: string | null, query: string, v: Record<string, unknown>) => {
       if (query === restThreadsQuery(false)) return rest(v, bare);
-      if (query === threadsByIdQuery) return { data: { rateLimit, nodes: Object.values(threads).flat().filter(x => (v.ids as string[]).includes(x.id)) } };
+      if (query === threadsByIdQuery) return { data: { rateLimit, nodes: Object.values(threads).flat().filter(x => (v.ids as string[]).includes(x.id)).map(ends) } };
       if (/\bnodes\(ids:/.test(query)) gh.prs?.push(v.ids as string[]);
       if (/\bnodes\(ids:/.test(query)) return { data: { rateLimit, nodes: all().filter(p => (v.ids as string[]).includes(p.id)).map(p => ({ ...p, reviewThreads: bare(p.reviewThreads) })) } };
       return { data: { viewer: { login: "fern-dev" }, rateLimit, open: { nodes: all().map(p => ({ id: p.id, number: p.number, repository: p.repository })) }, merged: { nodes: [] }, requested: { nodes: [] } } };
@@ -138,6 +141,34 @@ test("a failed page never puts partial counts over a PR's whole ones on its page
     threads[7] = [...threads[7].slice(0, 60), { ...threads[7][60]!, isResolved: true }];
     assert.deepEqual((await inbox.detail(`${REPO}#7`)).pr!.threads, { resolved: 61, total: 61, fromOthers: false });
     assert.ok(gh.asked.length, "nothing else moved, and it was still read again");
+  }
+});
+
+/** Oskar's change request on `commit`, sent at `hour`. */
+const asked = (hour: number, commit: string, more: object = {}) => ({ reviewDecision: "CHANGES_REQUESTED",
+  latestReviews: { nodes: [{ state: "CHANGES_REQUESTED", submittedAt: `2026-05-06T0${hour}:00:00Z`, commit: { oid: commit }, author: { __typename: "User", login: "oskar-rev" } }] }, ...more });
+const again = { reviewRequests: { nodes: [{ requestedReviewer: { __typename: "User", login: "oskar-rev" } }] } };
+
+test("a failed page keeps an earlier answer only for the change request it answered", async t => {
+  const replied = () => [...many(60, true), thread(false, "oskar-rev", "fern-dev")];
+  for (const listed of [true, false]) for (const [answer, before, all] of [["replied", asked(6, "abc1234"), replied()], ["pushed", asked(6, "old5678"), many(61, true)]] as const) {
+    const gh: { asked: string[]; down?: boolean; pr?: object } = { asked: [], pr: before }, says = `${answer}, listed: ${listed}`;
+    const inbox = page(await tempDir(t, "prs-whole-"), { 7: all }, gh);
+    const row = async () => (await inbox.detail(`${REPO}#7`, { again: true })).pr!.answered;
+    if (listed) assert.equal((await inbox.read({ wait: true })).prs[0]!.answered, answer, says); else assert.equal(await row(), answer, says);
+    gh.down = true;
+    assert.equal(await row(), answer, says);
+    gh.pr = asked(7, "abc1234"); // Oskar asks again, on the head
+    assert.equal(await row(), undefined, says);
+  }
+});
+
+test("a push or a re-request answers a change request on its page, whatever threads weren't read; replies there don't", async t => {
+  for (const [n, down] of [[60, true], [660, false]] as const) {
+    const answer = async (pr: object, first = thread(true)) => (await page(await tempDir(t, "prs-whole-"), { 7: [first, ...many(n, true)] }, { asked: [], down, pr }).detail(`${REPO}#7`)).pr!.answered;
+    assert.equal(await answer(asked(6, "old5678")), "pushed");
+    assert.equal(await answer(asked(6, "abc1234", again)), "re-requested");
+    assert.equal(await answer(asked(6, "abc1234"), thread(false, "oskar-rev", "fern-dev")), undefined);
   }
 });
 
