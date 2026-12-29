@@ -46,13 +46,13 @@ build on Dispatch's dialog and actions; every source the proxy can reach and Ask
   - **One server fails:** the others refresh, and its issues stay as they were last read whole (or, before that, as the last cut-off read gave them), never as "left". The
     sweep says it is partial and names the server; Settings → Connections shows each server's own read. A server that stops
     being listed is one of three things (`sources[s].host`: what last served a read of it, `SourceDirectory.configured`):
-    - *off*: its switch in Settings → Sources, and nothing else, says so;
+    - *off*: its switch in Settings → Connections, and nothing else, says so;
     - *removed*: what served it says so. That is mcpproxy, whose own list answers without it (or has it disabled), or the
-      MCP endpoint taken out of Settings (unless mcpproxy has it);
+      MCP endpoint or the MCP Proxy link taken out of Settings (unless mcpproxy has the endpoint's server);
     - *no telling*: everything else. An endpoint that is down or names only what answers, a missing command, another host
       serving in its place, and `claude mcp list`, which drops every claude.ai connector when it is offline or signed out.
       It is treated as failed, for at most `QUEUE.logDays` days on which a sweep ran and no host named it (`silent`; a day nobody asked, asleep or off, doesn't count, and a host that names it starts the count again), and it
-      keeps its row in Settings → Sources, so it can be turned off, also when no host can be asked at all: the sweep then goes by the servers it knew and their switches, so one turned off leaves and every one off is off, not failed; the count goes on then too. Once every server has left, the next one starts afresh, with nothing called new.
+      keeps its row in Settings → Connections, so it can be turned off, also when no host can be asked at all: the sweep then goes by the servers it knew and their switches, so one turned off leaves and every one off is off, not failed; the count goes on then too. Once every server has left, the next one starts afresh, with nothing called new.
 
     Turned off or removed, its issues go without a line each, and so do their changes and raises (one on an
     issue another server lists stays, also when that one can't be read just now: the snapshot keeps who else lists it, `also`), in the first sweep that knows it is gone, also when the others fail or are cut off; with every server off, the queue is empty
@@ -64,7 +64,7 @@ build on Dispatch's dialog and actions; every source the proxy can reach and Ask
     restarts. A change logged before servers were kept names only its organization: it goes with the server a sweep has read that
     organization's issues from (`logAfter`, for a read as for a sweep). A server off since before its first sweep was never
     read, so no snapshot says which organization is its: such a change can't be told from one of a server that is only
-    missing now, and stays until the log drops it (`QUEUE.logDays`). One turned off in Sources is out of every reader's
+    missing now, and stays until the log drops it (`QUEUE.logDays`). One turned off in Connections is out of every reader's
     queue at once, before that sweep (`LinearQueue.shown`), and turned on again before it, it is back as it was. A server's first whole read is where its changes start, so its issues aren't
     all "new", and until then an issue its cut-off pages stop showing isn't "left".
   - **Renamed:** the developer's user id on a server says which account it is. A server that is gone and one that is
@@ -74,7 +74,7 @@ build on Dispatch's dialog and actions; every source the proxy can reach and Ask
     counts as down, not removed, so a failed first read loses nothing (for at most `QUEUE.logDays`, or until the new one's
     first issues are another organization's). Only a server first tried when the old one was no longer listed (`away`)
     is a new name: one that never could be read beside it keeps nothing.
-  - **Retry** in Settings → Sources starts a new sweep, after any that is running, and shows that server's own result
+  - **Retry** in Settings → Connections starts a new sweep, after any that is running, and shows that server's own result
     (`LinearQueue.retry`).
   - **Finding them:** a discovery older than `MISS_REDISCOVER_MS` is asked again before a sweep (not on the agent
     reader, whose morning check does it), so a server that connected later is read.

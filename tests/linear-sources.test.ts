@@ -2886,3 +2886,33 @@ test("every-linear-server-feeds-the-queue: a link that waits for Linear moves wi
   // An older host's bundle has none.
   assert.equal(await to.store.mutate(f => importLinks(f, "ws-1", { ...bundle, links: { items: [], excluded: [] } })), 0);
 });
+
+test("every-linear-server-feeds-the-queue: an issue of a tracker on its own address starts from its link, as that issue", async () => {
+  const at = "https://tracker.example/acme/issue/ENG-42", other = "https://tracker.example/acme/wiki/ENG-42";
+  const asked: (string | null | undefined)[] = [];
+  const dispatch = dispatchOn({ linear: issuesOnly([], { keyOf: async (url: string) => url === at ? "ENG-42" : null, get: async (_: string, url?: string | null) => { asked.push(url); return { ...toLinearIssue(raw({ key: "ENG-42", org: "acme" }), true)!, url: at }; } }) });
+  const s = await dispatch.readSource(at), page = await dispatch.readSource(other);
+  assert.deepEqual([s.kind, s.key, s.url, s.read, page.kind, asked], ["linear", "ENG-42", at, true, "link", [at]]);
+  assert.deepEqual([dispatchWords.linkRef(s), dispatchWords.linkRef({ ...s, url: link("acme-b") }), dispatchWords.linkRef(page)], ["ENG-42", link("acme-b"), other], "its workspace holds the issue, not a web page");
+});
+
+test("every-linear-server-feeds-the-queue: a repository's numbered issue names no organization, so its link and its key are one issue", () => {
+  assert.deepEqual(["https://github.com/example/app/issues/42", "https://gitlab.acme.dev/platform/app/-/issues/7?x=1", "https://tracker.example/acme/issue/42-ENG"].map(issueOrg), [null, null, "tracker.example:acme"]);
+});
+
+test("every-linear-server-feeds-the-queue: a PR's issue is the organization's that Linear's own comment links", () => {
+  const f = emptyLinkedFile();
+  upsertItem(f.workspaces["ws-2"] = { items: [], excluded: [], candidates: [] }, { key: "ENG-42", kind: "linear", url: link("acme-a"), title: "Theirs", origin: "manual", byLink: true }, TUE);
+  const closing = [{ kind: "linear" as const, key: "ENG-42", title: "Ours", url: link("acme-b"), status: null, tone: null }];
+  assert.deepEqual(prIssueLinks({ file: f, workspace: null, branch: "eng-42-x", closing }).map(i => [i.title, i.url]), [["Ours", link("acme-b")]]);
+});
+
+test("every-linear-server-feeds-the-queue: a server read through MCP Proxy keeps its issues until the link is taken out", async () => {
+  const d = new SourceDirectory(async (_c, args) => { assert.equal(args[0], "upstream"); return JSON.stringify([{ name: "linear-a", enabled: true, connected: true }]); });
+  let endpoint: object | null = { url: "http://127.0.0.1:1/mcp" };
+  d.useLinked({ endpoint: async () => endpoint } as never);
+  const names = ["linear-a", "MCP Proxy linear"], kept = () => d.configured(names, () => "mcpproxy");
+  assert.deepEqual(await kept(), names, "mcpproxy's own list says nothing about it");
+  endpoint = null;
+  assert.deepEqual(await kept(), ["linear-a"]);
+});

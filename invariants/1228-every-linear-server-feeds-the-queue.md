@@ -12,10 +12,10 @@
    its issues never read as left, the sweep says it is partial and names it, its row in Settings shows its own
    failure, the snapshot stays marked partial until a whole sweep, and opening the brief reads again once that
    server's own last whole read is old, or a server turned on since has none, at most once in `QUEUE.retryMs` while it can't be read whole (with no snapshot yet, every open tries). Three things are told
-   apart. *Off* is its switch in Sources, nothing else. *Removed* is said by what served it: mcpproxy's own list answers
+   apart. *Off* is its switch in Connections, nothing else. *Removed* is said by what served it: mcpproxy's own list answers
    without it, or the MCP endpoint was taken out of Settings. Everything else is *no telling* (a missing command, an
    endpoint that is down, another host serving in its place, `claude mcp list`, which drops every connector when offline
-   or signed out): the issues stay, for at most `QUEUE.logDays` days with a sweep (a pause doesn't count), and the server keeps a row in Sources to turn it off. A server turned
+   or signed out): the issues stay, for at most `QUEUE.logDays` days with a sweep (a pause doesn't count), and the server keeps a row in Connections to turn it off. A server turned
    off or removed takes its issues along without a line each, and their changes and raises, whatever the other
    servers' reads came to, so turned on
    again it brings back no old raise (every one off: an empty queue, never the old snapshot, and AI priority says off; a snapshot from before servers were

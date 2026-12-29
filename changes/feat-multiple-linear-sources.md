@@ -1,1 +1,1 @@
-- The Morning brief and AI priority now include your issues from every Linear server you have connected, not only the first. If one can't be read, its issues stay and the others still refresh. Turn one off and its issues and changes leave.
+- Issues that share a key in two Linear organizations now stay apart: Start, Dispatch, linked items and Compass use the right one. A Linear server you turn off takes its issues and changes out of the brief at once.
