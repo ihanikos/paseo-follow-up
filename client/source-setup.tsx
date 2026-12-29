@@ -20,14 +20,14 @@ import { dateText } from "../shared/kept-intl";
 
 const stateKey = ["follow-up", "source-setup-state"];
 
-// Opening the Overseer panel from anywhere (Settings, New, Home's invite): index.client.tsx registers how.
-let openPanel: () => void = () => undefined;
-export function registerOpenOverseer(open: () => void): () => void { openPanel = open; return () => { if (openPanel === open) openPanel = () => undefined; }; }
-export const openOverseerPanel = () => openPanel();
-// The Assistant's real chat with today's panel beside it (docs/assistant-cards.md, Part 2); false where Paseo can't.
-let openChat: () => boolean = () => false;
-export function registerOpenAssistantChat(open: () => boolean): () => void { openChat = open; return () => { if (openChat === open) openChat = () => false; }; }
-export const openAssistantChat = () => openChat();
+// Opening the Assistant from anywhere (client/open-assistant.ts): index.client.tsx registers how.
+type OpenAssistant = { open(): void; chat(): boolean };
+let assistant: OpenAssistant | null = null;
+export function registerOpenAssistant(a: OpenAssistant): () => void { assistant = a; return () => { if (assistant === a) assistant = null; }; }
+/** Settings, New, Home's invite: its chat, else its panel. */
+export const openOverseerPanel = () => assistant?.open();
+/** The Assistant's real chat with today's panel beside it (docs/assistant-cards.md, Part 2); false where Paseo can't. */
+export const openAssistantChat = () => !!assistant?.chat();
 // Setup's state moved (a start, Build today's message): every reader reads it again. No query client needed
 // by the writers, so a surface outside one (New's dialog in its tests) can start setup too.
 const moved = new Set<() => void>();
