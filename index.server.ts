@@ -207,7 +207,7 @@ import { BriefTimeline } from "./server/brief-timeline";
 import { DailyMessages, DailyMessageStore, DayTimeline, type MessageGround } from "./server/daily-message";
 import { ASK_CANDIDATES_MAX, DAY_CARD_KIND, DAY_CARD_VERSION, askReplySchema, chatLabel, daySignal, liveDay, sourceErrorLine, withNeeds } from "./shared/daily-message";
 import { sinceBlock } from "./shared/brief-since";
-import { current as currentSweep, keyOfRef, queueIssues, startOf, zoned } from "./shared/linear-queue";
+import { keyOfRef, zoned } from "./shared/linear-queue";
 import { daemonDirectory, guardPath } from "./server/inbox-directory";
 import { compactionOnly, fileSources, type Sources } from "./server/inbox-classifier";
 import { readInTurn, tookUp } from "./server/turn-answer";
@@ -249,7 +249,7 @@ import { RenameService, RenameStore, renameDaemon } from "./server/rename";
 import { DispatchService, DispatchStore, handedInput, type ActionChange, paseoAway, type DispatchPaseo, type DispatchProject } from "./server/dispatch";
 import { LinearIssues } from "./server/linear-issues";
 import { LinearQueue, LinearQueueStore } from "./server/linear-queue";
-import { HANDOFF_ACTION, learnedTeams, teamOrgs } from "./shared/dispatch";
+import { HANDOFF_ACTION, learnedTeams, linkRef, teamOrgs } from "./shared/dispatch";
 import { Handoffs } from "./server/handoffs";
 import { agentLink, workspaceLink } from "./shared/handoff";
 import type { ChannelId } from "./shared/channel-id";
@@ -3227,7 +3227,7 @@ export default function contribute(host: PluginServerContext) {
     reviewComments: repo => prWorkflow.reviewComments(repo),
     // The pane's Linked reads linked.json as it is (invariant 376): no Linear read of its own.
     linkedFile: () => linkedStore.read(),
-    linearQueue: async () => linearQueue ? queueIssues(currentSweep(await linearQueue.read())) : [],
+    linearQueue: async () => await linearQueue?.snapshotIssues() ?? [],
     listable: () => { githubSetup().current().catch(() => undefined); return githubSetup().off() === null; },
     // Invariant 347: the GitLab hosts the developer works on are those of the repositories Follow-up follows (tracked
     // PRs and workspaces). The reader loads on the first list (invariant 335), so a GitHub-only host never loads it.
@@ -4002,7 +4002,8 @@ export default function contribute(host: PluginServerContext) {
       return openThreads(key, (repo, query, variables) => withGithub({ path: "pr-details" }, () => githubApi().graphql(repo, query, variables)));
     },
     // An issue started from the queue is read on the server that listed it (its link says which); a typed key as before.
-    linear: { list: o => linearIssues.list(o), search: q => linearIssues.search(q), get: async (key, url) => linearIssues.get(key, url ? await linearQueue?.serverOf(key, url) : null), reads: async (key, url) => !!await linearQueue?.serverOf(key, url) },
+    linear: { list: o => linearIssues.list(o), search: q => linearIssues.search(q), get: async (key, url) => linearIssues.get(key, url ? await linearQueue?.serverOf(key, url) : null), reads: async (key, url) => !!await linearQueue?.serverOf(key, url),
+      keyOf: async url => (await linearQueue?.snapshotIssues())?.find(i => i.url === url)?.key ?? null },
     github: async (kind, repo, number) => {
       const j = await withGithub({ path: "linked" }, () => githubApi().rest(repo, `repos/${repo}/${kind === "pr" ? "pulls" : "issues"}/${number}`)) as { title?: unknown; body?: unknown; state?: unknown; merged_at?: unknown } | null;
       if (!j || typeof j.title !== "string") return null;
@@ -4084,7 +4085,7 @@ export default function contribute(host: PluginServerContext) {
     afterCreate: async (record, source) => {
       if (!record.workspaceId) return;
       // Its link, so the workspace holds that organization's issue and no other one's with the same key.
-      const ref = source.kind === "linear" && source.key ? startOf({ key: source.key, url: source.url }) : source.url;
+      const ref = linkRef(source);
       if (ref) await linked.link(record.workspaceId, ref, { origin: "manual", by: record.by, title: source.title || null }).catch(() => undefined);
       for (const key of record.also ?? []) await linked.link(record.workspaceId, key, { origin: "manual", by: record.by, title: null }).catch(() => undefined);
       // any-agent-starts-a-workspace: followed whatever the project's default (the developer asked for this one), with the

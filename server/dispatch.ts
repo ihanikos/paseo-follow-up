@@ -29,6 +29,7 @@ import { assistantStart, handedOver, Refused } from "../shared/errors";
 import { resolveAgentPick, type Catalog } from "../shared/agent-settings";
 import { holderOf } from "../shared/issue-workspace";
 import { AS_IS, actionsForDeveloper, savedActions } from "../shared/dispatch";
+import { teamOf } from "../shared/linked";
 export type { DispatchPlan, ExistingWorkspace, SourceRoute } from "../shared/dispatch";
 import type { LinearList } from "./linear-issues";
 import { NO_PROJECT_ID } from "../shared/settings";
@@ -95,7 +96,7 @@ export type DispatchDeps = {
    */
   featureGate?: (id: "dispatch:run") => Promise<boolean>;
   store: DispatchStore;
-  linear: { list(o?: { limit?: number; fresh?: boolean }): Promise<LinearList>; /** `url`: the link it was started from; the server whose queue lists that issue reads it. */ get(key: string, url?: string | null): Promise<LinearIssue | null>; /** Whether a server here lists the link's organization, so `get` asks it. Absent: every link. */ reads?(key: string, url: string): Promise<boolean>; search(query: string): Promise<LinearList> };
+  linear: { list(o?: { limit?: number; fresh?: boolean }): Promise<LinearList>; /** `url`: the link it was started from; the server whose queue lists that issue reads it. */ get(key: string, url?: string | null): Promise<LinearIssue | null>; /** Whether a server here lists the link's organization, so `get` asks it. Absent: every link. */ reads?(key: string, url: string): Promise<boolean>; /** The key of the queue's issue with exactly this link, or null. */ keyOf?(url: string): Promise<string | null>; search(query: string): Promise<LinearList> };
   /** A GitHub issue or PR, read in process (server/github-api.ts); null when it can't be read. */
   github?: (kind: "issue" | "pr", repo: string, number: number) => Promise<GithubItem | null>;
   projects(): Promise<DispatchProject[]>;
@@ -356,7 +357,10 @@ export class DispatchService {
 
   /** The source as read: a Linear issue from the open list's cache or one get_issue, a GitHub item in process. */
   async readSource(raw: string, o: { body?: boolean; images?: number } = {}): Promise<DispatchSource> {
-    const source = parseSource(raw, o.images);
+    const typed = parseSource(raw, o.images);
+    // A tracker on its own address: only the queue says that its link is an issue.
+    const listedKey = typed.kind === "link" && typed.url ? await this.d.linear.keyOf?.(raw.trim()).catch(() => null) : null;
+    const source: DispatchSource = listedKey ? { ...typed, kind: "linear", key: listedKey, title: listedKey, url: raw.trim(), team: teamOf(listedKey) } : typed;
     if (source.kind === "linear" && source.key) {
       // A link names its organization; another one's issue with the same key isn't it. A typed key takes the first.
       const same = (i: LinearIssue) => mayBeSame(i, { key: source.key!, url: source.url });

@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { matchRecipe, type ReadTool } from "../shared/brief-sources";
-import { NoSourceError, SourceDirectory } from "../server/source-tools";
+import { NoSourceError, SourceDirectory, SourceOffError } from "../server/source-tools";
 import { LinearIssues } from "../server/linear-issues";
 import { LinearQueue, LinearQueueStore } from "../server/linear-queue";
 import { defaultWorkdays } from "../shared/linear-queue";
@@ -58,6 +58,7 @@ test("connected with tools Follow-up doesn't know: New and the sweep say that, n
   assert.deepEqual([list.status, list.status === "ok" ? null : list.error], ["error", UNKNOWN]);
   const queue = new LinearQueue({ store: testStore(LinearQueueStore, await tempDir(t, "renamed-tools-")), linear, clock: async () => ({ timeZone: "UTC", workdays: defaultWorkdays("UTC") }), now: () => now });
   assert.equal((await queue.sweep("morning")).error, UNKNOWN);
+  await assert.rejects(queue.forRanker(), (e: Error) => !(e instanceof SourceOffError) && e.message === UNKNOWN, "AI priority says so too, never that Linear is off");
 });
 test("a server swept before whose tools were renamed says so, whatever it is called", async t => {
   const h = host({ tracker: OLD });
