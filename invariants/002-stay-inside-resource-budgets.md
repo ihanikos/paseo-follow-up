@@ -2,7 +2,7 @@
    - One worker process, and no process per agent or per job.
    - No polling while the app is hidden.
    - Background work (scans, auto-sends, AI jobs) waits while the governor reports the VM constrained
-     (Paseo's cgroup working set ≥ 75 %, or pressure). A read the developer starts is not background work (invariant 106).
+     (Paseo's cgroup working set ≥ 75 %, file cache not counted: invariant 1583; or pressure). A read the developer starts is not background work (invariant 106).
      A reminder that is due goes at constrained to an agent already loaded, one at a time, never at critical (invariant 121).
    - Extras stop at critical (≥ 85 %).
    - `test:scale` budgets (the gate in `verify`), on the realistic seed (`--realistic`: 140 workspaces, ~280 agents,

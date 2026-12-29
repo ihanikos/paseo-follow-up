@@ -100,8 +100,9 @@ loaded for an hour.
 
 `server/governor.ts` (`Governor`) and `shared/resources.ts`:
 
-- **Samples.** It reads Paseo's cgroup working set (`memory.current` minus `inactive_file` and `slab_reclaimable`)
-  against `memory.high`, plus PSI memory and CPU pressure.
+- **Samples.** It reads Paseo's cgroup working set against `memory.high`, plus PSI memory and CPU pressure. The working
+  set is what the kernel can't drop: `memory.current` minus `active_file`, `inactive_file` and `slab_reclaimable`.
+  `shmem` stays in. File cache that is really in use shows as memory pressure once the kernel has to drop it.
 - **Levels** (`governorLevel`):
   - `constrained`: memory ≥ 75 %, or pressure (memory ≥ 10, CPU ≥ 60). Background work waits: engine ticks,
     auto-sends, AI jobs, the Assistant digest. A due reminder goes to a loaded agent, one at a time (invariant 121). A read the developer starts still goes (invariant 106): a workspace's
