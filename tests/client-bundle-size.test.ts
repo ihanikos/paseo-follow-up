@@ -476,12 +476,13 @@ test("what nothing in the client reads leaves it, with what only it read; what d
     function onlyForTheWorkerToo(text: string): string { return onlyForTheWorkerToo("acme-again " + text); }
     const made: string[] = [], register = (name: string) => { made.push(name); return name; };
     const first = register("acme-called"), second = ["acme-mapped"].map(name => register(name)), third = ["acme-pushed"].map(name => made.push(name)), fourth = ["acme-block"].map(name => { made.push(name); return name; }), fifth = ["acme-named"].map(register);
+    const sixth = [undefined].map((v = register("acme-default")) => v), seventh = [{}].map(({ v = register("acme-taken-apart") }: { v?: string }) => v), eighth = { [register("acme-method")]() {} };
     const used = new Set("acme-kept acme-too".split(" "));
     globalThis.acmeRead = () => ({ made, kept: [...used] });`;
   const text: string = await buildClientEntry({ stdin: { contents, resolveDir: root, loader: "ts" } });
   for (const gone of ["acme-start", "acme-stop", "acme-label", "acme-again"]) assert.ok(!text.includes(gone), `${gone} is only the worker's`);
   await import(`data:text/javascript;base64,${Buffer.from(text).toString("base64")}`);
-  const g = globalThis as unknown as { acmeRead?: () => unknown }; try { assert.deepEqual(g.acmeRead!(), { made: ["acme-called", "acme-mapped", "acme-pushed", "acme-block", "acme-named"], kept: ["acme-kept", "acme-too"] }); } finally { delete g.acmeRead; }
+  const g = globalThis as unknown as { acmeRead?: () => unknown }; try { assert.deepEqual(g.acmeRead!(), { made: ["acme-called", "acme-mapped", "acme-pushed", "acme-block", "acme-named", "acme-default", "acme-taken-apart", "acme-method"], kept: ["acme-kept", "acme-too"] }); } finally { delete g.acmeRead; }
 });
 
 test("stripping a table's notes leaves its English unchanged and only cuts notes", { timeout: 60_000 }, async () => {

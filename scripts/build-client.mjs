@@ -278,6 +278,8 @@ const MAKERS = { new: new Set(["Set", "Map", "RegExp"]), object: new Set(["freez
 /**
  * Whether making this value does nothing else, so it can go when nobody reads it. Asked of the shipped code, where every
  * object is ours or a built-in. Anything not named here (a call of a function of ours, an assignment) counts as doing something.
+ * That leaves out what it can't see, so don't count on one of these in a constant nobody reads: a getter, a generator or iterator
+ * others still read (spread, or given to `new Set`), an object of ours with its own `slice`, `valueOf` or `toString`, `Object.freeze` of a table others use.
  */
 function onlyMakes(t, n) {
   const all = nodes => nodes.every(x => x && onlyMakes(t, x));
@@ -285,12 +287,12 @@ function onlyMakes(t, n) {
   if (t.isTemplateLiteral(n)) return all(n.expressions);
   if (t.isTaggedTemplateExpression(n)) return t.matchesPattern(n.tag, "String.raw") && all(n.quasi.expressions);
   if (t.isArrayExpression(n)) return all(n.elements);
-  if (t.isObjectExpression(n)) return n.properties.every(p => t.isSpreadElement(p) ? onlyMakes(t, p.argument) : t.isObjectMethod(p) || (!p.computed || onlyMakes(t, p.key)) && onlyMakes(t, p.value));
+  if (t.isObjectExpression(n)) return n.properties.every(p => t.isSpreadElement(p) ? onlyMakes(t, p.argument) : (!p.computed || onlyMakes(t, p.key)) && (t.isObjectMethod(p) || onlyMakes(t, p.value)));
   if (t.isSpreadElement(n) || t.isUnaryExpression(n) && n.operator !== "delete") return onlyMakes(t, n.argument);
   if (t.isBinaryExpression(n) || t.isLogicalExpression(n)) return all([n.left, n.right]);
   if (t.isConditionalExpression(n)) return all([n.test, n.consequent, n.alternate]);
   // What a list is made with runs while it is made.
-  const given = args => args.every(a => t.isArrowFunctionExpression(a) ? !a.async && onlyMakes(t, a.body) && !t.isBlockStatement(a.body) : t.isFunction(a) ? false : onlyMakes(t, a));
+  const given = args => args.every(a => t.isArrowFunctionExpression(a) ? !a.async && a.params.every(p => t.isIdentifier(p)) && onlyMakes(t, a.body) && !t.isBlockStatement(a.body) : t.isFunction(a) ? false : onlyMakes(t, a));
   if (t.isNewExpression(n)) return t.isIdentifier(n.callee) && MAKERS.new.has(n.callee.name) && given(n.arguments);
   if (t.isMemberExpression(n)) return onlyMakes(t, n.object) && (!n.computed || onlyMakes(t, n.property));
   if (!t.isCallExpression(n) || !t.isMemberExpression(n.callee) || n.callee.computed) return false;
