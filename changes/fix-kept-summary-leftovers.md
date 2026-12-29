@@ -1,0 +1,1 @@
+- When your browser's storage is full, typing over a review's Summary from the PR's page no longer loses it if the app closes, and what you change in another window meanwhile still shows.
