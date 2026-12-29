@@ -36,11 +36,37 @@ test("asks that look outdated and aren't stay, marked doubtful", () => {
   assert.equal(stays({ title: "Merge #12", links: ["https://docs.example.com/plan"] }).doubt, true, "the other link may ask something");
 });
 
-test("a PR closed without merging never closes its ask: another may have replaced it", () => {
-  assert.equal(stays({ title: "Merge #12" }, facts({ "acme/app#12": { ...merged(), state: "CLOSED" } })).doubt, true);
+test("an ask to get people to approve closes too, also with words beside it about nothing but that", () => {
+  const two = facts({ "acme/app#12": merged(), "acme/app#14": merged(1) });
+  for (const title of ["Get dana or lee to approve #12 and #14", "Ask dana to review #12", "Please get dana, lee or rin to approve #12", "Get one of dana or lee to approve and merge #12", "Remind @dana to approve #12", "Get an approval from dana or lee on #12",
+    "Ask dana for a review of #12", "Get a second approval on #12", "Get dana or lee to approve #12: it needs one approval", "Ask a code owner to approve #12"]) closes({ title }, two);
+  for (const body of ["Each one needs an approval from dana or lee.", "Both need one approval. #14 goes in after #12.", "Checks are green. Reply here when it's done.", "They can't merge before that. Tell me once they're merged.", "#14 is on top of #12, so merge #12 first."])
+    closes({ kind: "action", title: "Get dana or lee to approve #12 and #14", body: [body] }, two);
 });
 
-test("every PR it names must have merged, one of them after it asked", () => {
+test("another thing to do beside it, for whoever it is, keeps the ask", () => {
+  for (const title of ["Get dana to approve #12 and rotate the sandbox key", "Get dana or lee to deploy #12", "Ask dana whether #12 fixed the lookup", "Ask dana to approve #12, then deploy it", "Tell dana to stop, #12 merged", "Ask dana for the numbers from #12", "Get dana to approve the budget in #12", "Ask dana or publish #12"])
+    assert.equal(stays({ title }).doubt, true, title);
+  for (const body of ["Reply here with the deploy time.", "Then ask lee for the sandbox key.", "Tell me once it's merged and which flag you want.", "It needs a new token after that.", "After #12 merges, run the backfill.", "It needs an approval and a new name.", "Reply when it's done, or pick another reviewer for the rest."])
+    assert.equal(stays({ title: "Get dana or lee to approve #12", body: [body] }).doubt, true, body);
+});
+
+test("a PR closed without merging settles the ask like a merge, and the reason says which it was", () => {
+  const ended = { ...merged(), state: "CLOSED" as const }, one = closes({ title: "Merge #12" }, facts({ "acme/app#12": ended }));
+  assert.equal(one.rule, "pr-closed"); assert.equal(one.reason, "#12 closed without merging.");
+  assert.equal(closes({ title: "Merge #12 and #13" }, facts({ "acme/app#12": merged(), "acme/app#13": ended })).reason, "#12 merged and #13 closed without merging.");
+  assert.match(stays({ title: "Merge #12 and #13" }, facts({ "acme/app#12": ended, "acme/app#13": { state: "OPEN", endedAt: null, openedAt: null } })).reason, /#13 is open/);
+  assert.equal(stays({ title: "Merge #12" }, facts({ "acme/app#12": { ...ended, endedAt: ago(8) } })).doubt, true, "it had closed before the ask");
+  const more = stays({ title: "Merge #12, then deploy it" }, facts({ "acme/app#12": ended })); assert.equal(more.doubt, true); assert.match(more.reason, /#12 closed without merging, but it may ask for more/);
+});
+
+test("reading a long ask takes no longer than its length", () => {
+  const long = [`Get ${"dana or ".repeat(3_000)}lee to approve #12`, `Ask ${"dana ".repeat(4_000)}`, `Get dana to approve #12 ${"and ".repeat(5_000)}`], started = performance.now();
+  for (const title of long) { judgeAsk(ask({ title }), facts()); judgeAsk(ask({ body: [title] }), facts()); }
+  assert.ok(performance.now() - started < 2_000, `${Math.round(performance.now() - started)} ms`);
+});
+
+test("every PR it names must be over, one of them since it asked", () => {
   const two = { title: "Merge #12 and #13" };
   closes(two, facts({ "acme/app#12": merged(8), "acme/app#13": merged() }));
   assert.match(stays(two, facts({ "acme/app#12": merged(), "acme/app#13": { state: "OPEN", endedAt: null, openedAt: null } })).reason, /#13 is open/);

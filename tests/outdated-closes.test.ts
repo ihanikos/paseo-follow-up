@@ -73,6 +73,13 @@ test("a dry run only logs what it would close, once", async t => {
   assert.equal(isOpen(w.questions[1]!), true);
 });
 
+test("an-ask-can-be-taken-back: why an ask is in doubt is known after a pass, for the agent that says it is done", async t => {
+  const f = await worker(t, { workspaces: [ws([])], cards: [card("Merge #12, then deploy it"), card("Pick a name", { id: "brief:t2" })] });
+  assert.equal(f.asks.doubtOf("card:main-agent/brief:t1"), null, "nothing read yet");
+  await f.asks.pass();
+  assert.equal(f.asks.doubtOf("card:main-agent/brief:t1"), "#12 merged, but it may ask for more than that."); assert.equal(f.asks.doubtOf("card:main-agent/brief:t2"), null);
+});
+
 test("a close says why, is listed for a week, and its Undo brings the ask back for good", async t => {
   const w = ws([ask("Q1", "Merge #12")]);
   const f = await worker(t, { workspaces: [w] });

@@ -134,7 +134,7 @@ export function toolRow(tool: FollowTool, status: "running" | "completed" | "fai
     case "note_question": return { ...base, state: "done", line: "Added to Your questions", more: [str(input.question), "The answer is kept when this turn ends."].filter(Boolean).join("\n\n") };
     case "context_reply": return { ...base, state: "done", line: "Answered your question", more: str(input.text) || more };
     case "record_answer": return { ...base, state: "done", line: `${str(input.id)} · answer recorded: ${firstLine(str(input.choice))}`, more: str(input.words) || more };
-    case "withdraw_question": return { ...base, state: "done", line: `${str(input.id)} · withdrawn: ${firstLine(str(input.reason))}`, more };
+    case "withdraw_question": return { ...base, state: "done", line: `${input.id === "card" ? "Its ask" : str(input.id)} · withdrawn: ${firstLine(str(input.reason))}`, more };
     case "set_spec": {
       const kept = result?.applied === false;
       return { ...base, state: "done", line: kept ? "Spec link kept · the developer chose it" : `Spec link: ${firstLine(str(input.title)) || specHost(str(input.url))}`, more: str(result?.message) || more };

@@ -8,7 +8,7 @@ import { conversationFull, refusesNothing } from "./shared/full-words";
 import { quotaResetsAt, quotaStop } from "./shared/quota-stop";
 import { readSharedJson } from "./server/shared-file";
 import { machineCostOf, ownWindow, usageStats, type MeterWindow, type UsagePeriod, type UsageStats } from "./shared/usage-stats";
-import { FOLDED_CONTEXT_NOTE, foldedLinksNote } from "./shared/one-ask";
+import { FOLDED_CONTEXT_NOTE, foldedLinksNote, standingCardNote } from "./shared/one-ask";
 import { picturesAsCards, type AskLink } from "./server/ask-pictures";
 import { labelQueue, needsCheck, NO_QUEUE, prQueueState, requeue, resolveQueue, statusOnly, type RepoQueue } from "./shared/merge-queue";
 import { mergeUsageStats, seenParts, type UsageHostInput, type UsageSeen } from "./shared/usage-fleet";
@@ -2111,6 +2111,8 @@ export default function contribute(host: PluginServerContext) {
   });
   handle(rpc.withdrawQuestionRpc, async ({ agentId, id, reason }, { paseo }) => {
     await requireReady();
+    // As with record_answer: "card" is the caller's own open card, in any workspace.
+    if (id === "card") return { workspaceId: (await trackedMain(agentId))?.id ?? null, brief: await inbox.withdrawCard(agentId, reason) };
     return onOwnAsks(agentId, paseo, w => ({ workspaceId: w.id, question: withdrawQuestion(w, agentId, id, reason, Date.now()) }));
   });
   // Cards (server/cards.ts): what an agent shows the developer in the workspace view. Main agents and contributors.
@@ -5354,6 +5356,8 @@ export default function contribute(host: PluginServerContext) {
     await writeFileAtomic(needsYouPath(agentId), JSON.stringify(record));
     // The caller is running, so its Needs-you row is live: an archived (gone) row would hide the brief this turn makes.
     if (!restated && call.kind !== "done") { await inbox.reopen(agentId).catch(() => false); feeds.inbox(); }
+    // an-ask-can-be-taken-back: a finish never closes an older ask (F7), so the reply names it and how to close it.
+    const standing = call.kind === "done" && !restated ? await inbox.standingCard(agentId) : null;
     const due = tracked && !assistant ? await agentHooks.dueFor(tracked, agentId, Date.now(), listOf(tracked) === null) : undefined;
     const noteOf = (said: (string | null)[]) => { const note = said.filter(Boolean).join(" "); return note ? { note } : {}; };
     return { ok: true as const, briefId: `brief:${turn?.turnId ?? record.at}`, ...(due ? { due } : {}),
@@ -5362,6 +5366,7 @@ export default function contribute(host: PluginServerContext) {
         // A decision that made no card of its own is always said, whatever else the reply says.
         dismissed.length ? `The developer dismissed ${dismissed.join(", ")}: ${dismissed.length === 1 ? "it no longer matters, so it was" : "they no longer matter, so they were"} left off the card. Don't raise ${dismissed.length === 1 ? "it" : "them"} again.` : null,
         mergedNote,
+        standing ? standingCardNote(standing.ask, outdatedAsks.doubtOf(`card:${agentId}/${standing.id}`)) : null,
         folded ? FOLDED_CONTEXT_NOTE : null, foldedLinks, ...pictureNotes, openNote,
       ]) };
   });

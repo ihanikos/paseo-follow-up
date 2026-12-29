@@ -888,6 +888,27 @@ test("invariant 432: a developer message after a turn that stated nothing notes 
   await assert.rejects(s.inbox.recordReply("main"), /no open card/, "and record_answer agrees there is no card");
   await s.done();
 });
+test("an-ask-can-be-taken-back: after a done the older ask stands, and withdraw_question \"card\" closes it with the reason", async () => {
+  const ask = { ask: "Get dana or lee to approve #12 and #14", kind: "action" as const };
+  const s = await service([agent({ id: "main" })], { calls: { main: { at: Date.parse(at(1)), turnId: "t1", call: ask } } });
+  await s.inbox.turnStarted(main, "t1"); await s.inbox.turnEnded(main, { kind: "completed" }, "t1");
+  const before = await s.entry();
+  // The next turn says nothing is needed.
+  const later = await service([agent({ id: "main" })], { calls: { main: { at: Date.parse(at(1)), turnId: "t2", call: doneCall } } });
+  await later.inbox.store.mutate(st => { st.entries.main = before; });
+  await later.inbox.turnEnded(main, { kind: "completed" }, "t2");
+  assert.equal((await later.inbox.standingCard("main"))?.id, before.brief!.id, "the finish didn't close it, so the reply can name it");
+  assert.equal((await later.inbox.withdrawCard("main", "Both are  merged.")).state, "superseded");
+  const e = await later.entry();
+  assert.equal(e.brief?.outcome, "The agent took this back · Both are merged"); assert.equal(e.needs, null); assert.notEqual(e.brief?.answeredBy, "developer", "never the developer's answer");
+  assert.equal(await later.inbox.standingCard("main"), null);
+  await assert.rejects(later.inbox.withdrawCard("main", "Again."), /no open card to withdraw/);
+  // A card about stored questions closes through them.
+  await later.inbox.store.mutate(st => { st.entries.main = { ...before, brief: { ...before.brief!, questionIds: ["Q4"] } }; });
+  assert.equal(await later.inbox.standingCard("main"), null, "its questions are named on their own");
+  await assert.rejects(later.inbox.withdrawCard("main", "Settled."), /asks Q4: call withdraw_question with that question's id/);
+  await s.done(); await later.done();
+});
 test("invariant 432: record_answer \"card\" takes exactly the cards a developer message notes", async () => {
   for (const [call, takes] of [[{ ask: "Rotate the staging API key", kind: "action" as const }, true], [{ ask: "Nothing needed: the export runs nightly now", kind: "done" as const }, false]] as const) {
     const replied: [string, string[]][] = [];

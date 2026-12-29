@@ -35,6 +35,8 @@ export class OutdatedAsks {
   /** When each PR that couldn't be read was last tried. */
   private readonly unread = new Map<string, number>();
   private warned = "";
+  /** Asks something they name is over for, and why that doesn't settle them: the last pass's. */
+  private doubts: ReadonlyMap<string, string> = new Map();
   /** Passes and Undo take turns: both write the book. */
   private tail: Promise<unknown> = Promise.resolve();
   private queued = false;
@@ -90,6 +92,7 @@ export class OutdatedAsks {
         for (const k of due) if (!this.unread.has(k)) prs[k] = { ...(found.get(k) ?? { state: "MISSING", endedAt: null, openedAt: null }), readAt: now };
       }
       const plan = planOutdated(asks, answeredAsks(state.workspaces), { ...book, prs }, trackedOpen, { now, quietDays: quiet.days, dryRun, quietTasks: quiet.tasks, hidden: quiet.hidden, cards: found.cards });
+      this.doubts = plan.doubts;
       const refused = new Set<string>();
       for (const c of plan.closes) {
         // Listed before it closes, so no ask ever goes without its Undo.
@@ -102,6 +105,8 @@ export class OutdatedAsks {
       if (plan.closes.length > refused.size || plan.marks.length) this.deps.changed?.();
     });
   }
+
+  doubtOf(id: string): string | null { return this.doubts.get(id) ?? null; }
 
   /** What Follow-up closed in the last week, newest first. */
   async closed(now = this.now()): Promise<AskClose[]> {
