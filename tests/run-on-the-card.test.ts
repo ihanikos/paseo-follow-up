@@ -53,9 +53,9 @@ test("Run types the ask's own words and Enter once, however often and from where
 test("a run's terminal is reached over the worker's own connection, never over a request's client", async () => {
   // Paseo 0.23 ends a request's client with its answer; a run is read and its tab closed long after.
   const did: string[] = []; let made = 0;
-  const lasting = lastingApi(work => work(++made as never), n => ({ terminals: {
+  const lasting = lastingApi(work => work({ n: ++made } as never), client => { const { n } = client as unknown as { n: number }; return { terminals: {
     create: async () => ({ id: `t${n}` }), ref: (id: string) => ({ write: (d: string) => { did.push(`${n} ${id} ${d}`); return 1; }, kill: async () => { did.push(`${n} ${id} closed`); }, capture: async (o: { start: number }) => { did.push(`${n} ${id} read ${o.start}`); return { lines: ["done"] }; } }),
-  } })).terminals;
+  } }; }).terminals;
   const { id } = await lasting.create({ workspaceId: "ws-1", name: "deploy", command: "bash", args: [], size: { rows: 24, cols: 80 } }), tab = lasting.ref(id);
   await tab.write("y"); assert.deepEqual(await tab.capture!({ start: 0 }), { lines: ["done"] }); await tab.kill();
   assert.deepEqual(did, ["2 t1 y", "3 t1 read 0", "4 t1 closed"], "the connection is taken anew each time, also for a tab kept from before");
@@ -185,7 +185,7 @@ test("the card reads the terminal only while the command runs and it is on scree
 });
 
 test("a command that ended while its card was off screen: the end never stands under a picture that misses it", async t => {
-  const ran = { code: 0, ms: 900, at: new Date().toISOString() }, away = async (terminal: string) => {
+  const ran = { code: 1, ms: 900, at: new Date().toISOString() }, away = async (terminal: string) => {
     seen.y = 100; const r = await draw(t, { running: { ...running, terminal } }) as Rendered & { props(p: object): Promise<void> };
     await act(async () => { subscribed.get(terminal)!(screen()); }); seen.y = 5_000; await drawnUntil("away", () => !subscribed.has(terminal));
     await r.props({ ran }); assert.ok(!subscribed.has(terminal), "off screen: not read"); seen.y = 100; await drawnUntil("back on screen", () => subscribed.has(terminal)); return r;
@@ -193,7 +193,7 @@ test("a command that ended while its card was off screen: the end never stands u
   t.after(() => { seen.y = 100; });
   const r = await away("t21"); await act(async () => { subscribed.get("t21")!(screen({ set: [[0, [{ t: "All applied" }]]] })); });
   await drawnUntil("read once", () => !subscribed.has("t21")); assert.match(text(r.root), /All applied/); assert.doesNotMatch(text(r.root), /Apply\?/);
-  const gone = await away("t22"); await drawnUntil("its terminal is gone", () => !subscribed.has("t22")); assert.doesNotMatch(text(gone.root), /Apply\?/); assert.match(text(gone.root), /Worked/);
+  const gone = await away("t22"); await drawnUntil("its terminal is gone", () => !subscribed.has("t22")); assert.doesNotMatch(text(gone.root), /Apply\?/); assert.match(text(gone.root), /exit code 1/);
 });
 
 test("after a sign-in ended the card shows how it ended and nothing the terminal showed from its address on", async t => {
