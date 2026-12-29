@@ -9,7 +9,7 @@ import { RPC_TOOLS } from "../server/agent-parity";
 import { developerAnswer, dismissQuestion, recordAnswer, replacedBy, withdrawQuestion } from "../server/questions";
 import { rpcBridge } from "../server/rpc-bridge";
 import { Store } from "../server/store";
-import type { Act } from "../server/their-word";
+import { coveredBy, type Act } from "../server/their-word";
 import { TheirWord, type TurnNow } from "../server/their-word-gate";
 import { agentActor } from "../shared/actor";
 import { BATCH_ACTIONS } from "../shared/pr-inbox";
@@ -419,4 +419,30 @@ test("a long list of people or labels never pushes the pull request out of the c
     assert.equal(q.title, title);
     for (const name of many) assert.ok(q.background!.includes(name), `${action}: ${name} is on the card`);
   }
+});
+
+test("a name that fits two of the people they saved names neither of them", async () => {
+  type Person = { login: string; name: string | null };
+  const allows = async (said: string, lists: Record<string, Person[]>, reviewers: string[], before = "") => {
+    const at: StepContext = { call: async (_m, i: any) => ({ runs: i.keys.map((key: string) => ({ key, reviewers })) }), workspace: async id => ({ title: id, url: null }), mergeLabels: async () => null, saved: repo => lists[repo] ?? [], into: async () => "main" };
+    const { act } = await stepAct("pr_batch", { action: "add_reviewers", keys: [KEY], reviewers }, at) as { act: Act };
+    return coveredBy([{ id: "m1", text: said, before }], act, { workspaces: [], prs: [KEY], own: [KEY] }).every(c => c.by);
+  };
+  const app = (...people: Person[]) => ({ "example/app": people }), kim = { login: "dana-k", name: "Dana Kim" }, lee = { login: "dana-l", name: "Dana Lee" }, add = (who: string) => `Add ${who} as a reviewer to example/app#1`;
+  assert.equal(await allows(add("Dana"), app(kim), ["dana-k"]), true, "one Dana");
+  for (const asked of [["dana-k"], ["dana-l"], ["dana-k", "dana-l"]]) assert.equal(await allows(add("Dana"), app(kim, lee), asked), false, `two Danas, ${asked}`);
+  assert.equal(await allows("yes", app(kim, lee), ["dana-k"], "Shall I add Dana as a reviewer to example/app#1?"), false, "nor in a question they said yes to");
+  assert.equal(await allows(add("dana-k"), app(kim, lee), ["dana-k"]), true, "a login is one person");
+  assert.equal(await allows(add("Dana Kim"), app(kim, lee), ["dana-k"]), true, "so is a whole name");
+  for (const [who, a, b] of [["Dana", "Dana", "d\u00e1na"], ["Dana", "Dana", "Dana Lee"], ["Dana", "DANA", "Dana"], ["Dana Lee", "Dana Lee", "Dana Lee Park"]] as const)
+    for (const asked of ["p-1", "p-2"]) assert.equal(await allows(add(who), app({ login: "p-1", name: a }, { login: "p-2", name: b }), [asked]), false, `${who}: ${a} or ${b}, ${asked}`);
+  assert.equal(await allows(add("dana"), app({ login: "dana", name: null }, lee), ["dana"]), false, "a login that is another one's first name");
+  assert.equal(await allows(add("Dana"), app(kim, { login: "DANA-K", name: "Dana Kim" }), ["dana-k"]), true, "the same person twice is one");
+});
+
+test("a card for one branch is another step than the same name in other letters", async () => {
+  const on = async (branch: string) => stepSaid((await stepAct("pr_batch", { action: "retarget", keys: [KEY] }, { call: async (_m, i: any) => ({ runs: i.keys.map((key: string) => ({ key })) }), workspace: async id => ({ title: id, url: null }), mergeLabels: async () => null, saved: () => [], into: async () => branch }) as { act: Act }).act, new Map()).items[0]!;
+  assert.notEqual((await on("Release")).exact, (await on("release")).exact);
+  assert.equal((await on("Release")).exact, (await on("Release")).exact);
+  assert.match((await on("Release")).name, /to Release$/);
 });
