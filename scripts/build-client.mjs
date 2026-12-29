@@ -68,6 +68,30 @@ function readExternalsOnce({ types: t }) {
   };
 }
 
+/**
+ * Short names stay short in Paseo's compile (`short-names-stay-short`, invariant 1568). Its esbuild keeps our names, but gives a local another one when the
+ * same name also stands at the bundle's top level: one top-level `e` turned nearly every `e` into `e212`. esbuild's own
+ * minifier never makes such a pair; two came after it: a `let` in a block at a module's top level, which block-scoping
+ * hoists there as a `var`, and a function expression's own name (`forwardRef(function Text() {})`), which esbuild counts
+ * as top-level too. So a top-level name that a scope inside also has gets one of its own, and a function
+ * expression's name nothing reads goes. Runs after block-scoping, on the scopes it left.
+ */
+export function keepShortNames() {
+  return {
+    visitor: {
+      Program: { exit(path) {
+        path.scope.crawl();
+        const inner = new Set();
+        path.traverse({
+          FunctionExpression(fn) { const { id } = fn.node; if (id && !fn.scope.getOwnBinding(id.name)?.referenced) { fn.node.id = null; fn.scope.removeOwnBinding(id.name); } },
+          Scope(at) { for (const name of Object.keys(at.scope.bindings)) inner.add(name); },
+        });
+        for (const name of Object.keys(path.scope.bindings)) if (inner.has(name)) path.scope.rename(name);
+      } },
+    },
+  };
+}
+
 /** An area's text file (`shared/text/<area>.ts`), whose leaves are `[English, note]`; define.ts is the helper, not an area. */
 export const TEXT_AREA_FILE = /[\\/]shared[\\/]text[\\/][^\\/]+\.ts$/;
 
@@ -268,7 +292,7 @@ export async function buildClientEntry({ stdin } = {}) {
   });
   const lowered = await babel.transformAsync(bundled.outputFiles[0].text, {
     babelrc: false, configFile: false, sourceType: "module", compact: false, comments: false,
-    plugins: [shortenTextKeys(ids), readExternalsOnce, ["@babel/plugin-transform-block-scoping", { tdz: false, throwIfClosureRequired: false }]],
+    plugins: [shortenTextKeys(ids), readExternalsOnce, ["@babel/plugin-transform-block-scoping", { tdz: false, throwIfClosureRequired: false }], keepShortNames],
   });
   if (!lowered?.code) throw new Error("scripts/build-client.mjs: Babel produced no output");
   return `// @ts-nocheck\n// Generated at pack time by scripts/build-client.mjs from index.client.tsx (invariant 299). Edit the source.\n${lowered.code}\n`;
