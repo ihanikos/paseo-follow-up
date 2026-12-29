@@ -150,8 +150,8 @@ for (const [channel, text] of LINES) {
       assert.equal(await l.line.forward(last!.route, "a1", ASSISTANT_KEY, await f.question(id), true), true);
       assert.equal(l.sent[1]!.to, l.route.replyTo);
       await l.seen();
-      assert.equal(l.edits.length, 1, "one end for the old message");
-      assert.match(l.edits[0]!.words, saw ? /Closed in Paseo\.$/ : /sent again as it is now\.$/);
+      assert.equal(l.edits.length, saw ? 2 : 1, "one end for the old message, and a line that saw the card close corrects it");
+      assert.match(l.edits.at(-1)!.words, /sent again as it is now\.$/); if (saw) assert.match(l.edits[0]!.words, /Closed in Paseo\.$/);
       await l.press(0); await f.settle();
       assert.equal(f.made.length, 0);
       await Promise.all([l.press(1), l.press(1)]); await f.settle();

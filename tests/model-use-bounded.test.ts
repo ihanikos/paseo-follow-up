@@ -100,6 +100,7 @@ test("every place that starts a model call is recorded or names why it isn't", a
     "server/overseer.ts": "the Assistant's turns are agent-turn rows (turnCause)",
     "server/daemon.ts": "the recovery agent's turns are agent-turn rows (turnCause)",
     "server/dispatch.ts": "Dispatch starts the developer's own work agent, on their click: their work, not Follow-up's",
+    "server/lasting-api.ts": "Paseo's API over the worker's own connection: it passes on what server/dispatch.ts and server/overseer.ts start, listed here",
     "server/whole-paseo.ts": "Dispatch's agent in a workspace without a project, on the worker's connection: the developer's work, not Follow-up's",
     "server/report-send.ts": "a report handed to a new agent on the developer's click: their work, not Follow-up's",
   };

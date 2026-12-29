@@ -2,6 +2,7 @@ import type { Daemon } from "./daemon";
 import { cacheAge } from "../shared/cache-age";
 import { BACKSTOP_REFRESH_MS } from "./directory";
 import { isAgentNote } from "../shared/message-sender";
+import { questionAt } from "../shared/your-questions";
 
 /**
  * A turn's timeline is read once (a-turn-s-timeline-is-read-once). Run T, 2026-11-13 (a copy of a live install, 20
@@ -218,4 +219,52 @@ export class TurnTimeline {
     }
     return entries.sort((a, b) => a.seqStart - b.seqStart);
   }
+}
+
+/**
+ * One finished turn, read once more by its id (a-line-message-is-kept-until-answered): for a turn end whose own read failed.
+ * From the tail back to the turn's start, at most LOOK_PAGES pages; it moves no cursor, so the shared reads stay as they
+ * are. Rows Paseo gave no turn count when they stand among this turn's. Empty: the chat doesn't show the turn.
+ */
+export async function readTurn(client: Daemon, id: string, turnId: string): Promise<unknown[]> {
+  let entries: Entry[] = [], cursor: Cursor | null = null;
+  for (let pageIndex = 0; pageIndex < LOOK_PAGES; pageIndex++) {
+    const page = await client.fetchAgentTimeline(id, { direction: cursor ? "before" : "tail", ...(cursor ? { cursor } : {}), limit: AFTER_PAGE, projection: "canonical", timeout: 10_000 });
+    if (page.error) throw new Error(page.error);
+    entries = [...[...page.entries].sort((a, b) => a.seqStart - b.seqStart), ...entries];
+    const first = entries.findIndex(e => e.turnId === turnId);
+    if (first >= 0 && entries.slice(0, first).some(e => e.turnId) || !page.hasOlder || !page.startCursor) break;
+    cursor = page.startCursor;
+  }
+  const first = entries.findIndex(e => e.turnId === turnId), last = entries.findLastIndex(e => e.turnId === turnId);
+  return first < 0 ? [] : entries.slice(first, last + 1).filter(e => !e.turnId || e.turnId === turnId).map(e => e.item);
+}
+
+/** A look back at a chat for questions an agent owes: what they are, when the first left, and the turn that ended (null: none runs). */
+export type LookBack = { ids: readonly string[]; since: number; turnId: string | null };
+/** The chat up to that turn's end, and which questions aren't in it at all: only known when the look reached back to when they left. */
+export type LookedBack = { items: unknown[]; missing: string[] };
+const LOOK_PAGES = 10;
+/** A message can't be in the chat before it left; this much earlier covers a clock that is a little off. */
+const LOOK_SLACK_MS = 60_000;
+/**
+ * a-turn-answers-only-what-it-had: the chat from the tail back to these questions' messages, whichever turn they came in,
+ * for a turn end whose own items don't show them (it couldn't be read, the message came in the compaction before it, or
+ * the turn is longer than TURN_READ_CAP). At most LOOK_PAGES pages, and none older than `since`. Rows of a turn that
+ * began meanwhile are left out: its work is no answer yet. A turn with no rows of its own did nothing, so nothing counts.
+ */
+export async function lookBack(client: Daemon, id: string, o: LookBack): Promise<LookedBack> {
+  let entries: Entry[] = [], cursor: Cursor | null = null, missing = [...o.ids], reached = false;
+  for (let pageIndex = 0; pageIndex < LOOK_PAGES && missing.length; pageIndex++) {
+    const page = await client.fetchAgentTimeline(id, { direction: cursor ? "before" : "tail", ...(cursor ? { cursor } : {}), limit: AFTER_PAGE, projection: "canonical", timeout: 10_000 });
+    if (page.error) throw new Error(page.error);
+    const read: Entry[] = [...page.entries].sort((a, b) => a.seqStart - b.seqStart), items = read.map(e => e.item);
+    entries = [...read, ...entries];
+    missing = missing.filter(q => questionAt(items, q) < 0);
+    reached = !page.hasOlder || read.some(e => !!e.timestamp && Date.parse(e.timestamp) < o.since - LOOK_SLACK_MS);
+    if (reached || !page.startCursor) break;
+    cursor = page.startCursor;
+  }
+  if (o.turnId && entries.some(e => e.turnId)) entries = entries.slice(0, entries.findLastIndex(e => e.turnId === o.turnId) + 1);
+  return { items: entries.map(e => e.item), missing: reached ? missing : [] };
 }

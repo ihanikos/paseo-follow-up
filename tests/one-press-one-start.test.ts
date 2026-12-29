@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { DispatchService, DispatchStore, type DispatchDeps } from "../server/dispatch";
 import { RECORDS_MAX } from "../shared/dispatch";
 import { tempDir, testStore } from "./support/store-temp-dir";
+import { noneThere } from "./support/keyed-paseo";
 
 // a-press-runs-its-plan, the start itself: an id starts once whatever asks for it, and it sends the words it was given.
 // Invented data only.
@@ -17,7 +18,7 @@ async function setup(t: { after(fn: () => unknown): void }, more: Partial<Dispat
     projects: async () => [{ id: "p", name: "acme-app", repo: "acme/app", worktree: true, path: "/work/app" }], learned: async () => ({}), existing: async () => null, defaultBase: async () => "main",
     agent: async () => ({ config: { provider: "claude" }, label: "Claude" }), multiplicity: async () => true, now: () => NOW,
     ...more,
-    paseo: async () => up ? { workspaces: { create: async () => ({ id: `w${made.length + 1}`, agents: { create: async (a: { prompt: string }) => { made.push(a.prompt); return { id: "a" }; } } }), archive: async () => undefined } } : null,
+    paseo: async () => up ? { agents: noneThere.agents, workspaces: { ref: noneThere.workspaces.ref, create: async () => ({ id: `w${made.length + 1}`, agents: { create: async (a: { prompt: string }) => { made.push(a.prompt); return { id: "a" }; } } }), archive: async () => undefined } } : null,
   } as unknown as DispatchDeps;
   const service = new DispatchService(deps);
   t.after(() => service.stop());

@@ -971,19 +971,13 @@ export function reviewersBesideWords(p: InboxPr): InboxPr["reviewers"] {
   const named = namedState(p);
   return p.reviewers.filter(r => r.state !== named);
 }
-/**
- * A reviewer's state word in the pane's Reviewers block, written in full ("Changes requested"), or null when the
- * review decision already says it with who (`reviewWords`): the person stays listed, their state is said once.
- */
-export function reviewerStateWord(r: InboxPr["reviewers"][number], p: InboxPr): string | null {
-  if (r.state === namedState(p)) return null;
-  return r.state === "approved" ? "Approved" : r.state === "changes" ? "Changes requested" : r.state === "commented" ? "Commented" : "Requested";
-}
+/** A reviewer's state word in the pane's Reviewers block, written in full; everyone has one, also whom Status names. */
+export const reviewerStateWord = (r: InboxPr["reviewers"][number]) => r.state === "approved" ? "Approved" : r.state === "changes" ? "Changes requested" : r.state === "commented" ? "Commented" : "Requested";
 export const threadsTone = (p: InboxPr): Tone => p.threads.total > p.threads.resolved && p.threads.fromOthers ? "warning" : "muted";
-/** "2 open - 1 resolved": threads said the way the pane's Conversation says them (row label, pr_inbox). */
-export const threadsWords = (p: InboxPr) => { const open = p.threads.total - p.threads.resolved; return [open ? `${open} open` : "", p.threads.resolved ? `${p.threads.resolved} resolved` : ""].filter(Boolean).join(" · "); };
-/** The row's thread count: the open ones ("2 open"), as the pane's jump line counts them; "3 resolved" once none is open. */
-export const threadsShort = (p: InboxPr) => { const open = p.threads.total - p.threads.resolved; return open ? `${open} open` : `${p.threads.resolved} resolved`; };
+/** A PR's comment threads in words, the same on every row, head and in Conversation: "3 of 4 comments resolved". */
+export const threadsWords = ({ threads: t }: Pick<InboxPr, "threads">) => `${t.resolved} of ${t.total} ${t.total === 1 ? "comment" : "comments"} resolved`;
+/** And as it is drawn: resolved of all, "3/4". */
+export const threadsShort = ({ threads: t }: Pick<InboxPr, "threads">) => `${t.resolved}/${t.total}`;
 
 /** The row's words for a screen reader. */
 export function rowLabel(r: Row, now: number): string {
@@ -1461,12 +1455,9 @@ export function threadRefusal(t: ReviewThread, action: ThreadAction): string | n
   if (action === "resolve") return t.resolved || t.canResolve ? null : "Only someone with write access can resolve this thread.";
   return !t.resolved || t.canUnresolve ? null : "Only someone with write access can unresolve this thread.";
 }
-/** "2 open - 5 resolved", the Conversation block's count. */
+/** The Conversation block's count: every thread of the PR, as its row counts them, also those that stand elsewhere on the page. */
 export function conversationCount(threads: readonly ReviewThread[], total: number, reviews = 0): string {
-  const open = threads.filter(t => !t.resolved).length;
-  const resolved = threads.length - open;
-  const parts = [reviews ? `${reviews} ${reviews === 1 ? "review" : "reviews"}` : "", open ? `${open} open` : "", resolved ? `${resolved} resolved` : "", total > threads.length ? `${total - threads.length} more` : ""].filter(Boolean);
-  return parts.join(" · ") || "No comments";
+  return [reviews ? `${reviews} ${reviews === 1 ? "review" : "reviews"}` : "", total ? threadsWords({ threads: { resolved: threads.filter(t => t.resolved).length, total, fromOthers: false } }) : ""].filter(Boolean).join(" · ") || "No comments";
 }
 
 /** Comments an agent reads per open thread, and the longest comment it reads whole (every-tool-reply-is-bounded). */
@@ -1604,9 +1595,8 @@ export type FoldedFact = { id: "checks" | "reviewers" | "linked" | "assignees" |
 export function foldedFacts(p: InboxPr, d: (Pick<PrDetail, "linked"> & Partial<Pick<PrDetail, "assignees">>) | undefined, me: readonly string[] = [], edit = false): FoldedFact[] {
   const out: FoldedFact[] = [];
   if (p.checks.state !== "none") out.push({ id: "checks", label: "Checks", text: checksWords(p.checks) });
-  // The decision's reviewers by name alone (Status says their state, `reviewWords`), the rest with theirs.
-  const first = (r: InboxPr["reviewers"][number]) => reviewerName(r, me).split(" ")[0];
-  const who = p.reviewers.map(r => reviewerStateWord(r, p) === null ? first(r) : `${first(r)} ${reviewerWord(r.state)}`);
+  // "Dana requested" would say Dana asked: who is still awaited is their name alone.
+  const who = p.reviewers.map(r => reviewerName(r, me).split(" ")[0] + (r.state === "waiting" ? "" : ` ${reviewerWord(r.state)}`));
   out.push({ id: "reviewers", label: "Reviewers", text: who.join(" · ") || "Nobody asked yet" });
   const linked = d?.linked ?? [];
   const lead = linked[0];

@@ -2,6 +2,7 @@
 // when it is opened again, gone from this device once they went, and never sent by themselves or twice. Invented data only.
 import test, { type TestContext } from "node:test";
 import assert from "node:assert/strict";
+import { storageChanged } from "./support/other-window";
 import { act, create, createElement, theme, type Rendered } from "./support/render";
 import { testQueryClient } from "./support/query-client";
 import { QueryClientProvider } from "@tanstack/react-query";
@@ -23,7 +24,7 @@ async function device(t: TestContext, m: Real = real()) {
     m, has, wall, fill: (yes: boolean) => { full = yes; }, get page() { return page; },
     /** The words on disk, whichever key they are under. */ kept: () => [...has.values()].join("\n"),
     /** The app opened. `act`: what the worker does with what is sent; `ask`: what it says. */
-    open: async (o: { act?: (a: Act) => unknown; ask?: (k: string) => unknown; prs?: Parameters<typeof open>[1] extends { prs?: infer P } | undefined ? P : never } = {}) => {
+    open: async (o: { act?: (a: Act) => unknown; ask?: (k: string, of?: { id: string; body: string }) => unknown; wideApp?: boolean; prs?: Parameters<typeof open>[1] extends { prs?: infer P } | undefined ? P : never } = {}) => {
       const load = (await import(`../client/review-session?load=${++loads}`) as typeof import("../client/review-session")).ReviewSessionScreen;
       for (const x of toasts.toastsNow()) toasts.dismissToast(x.id);
       t.mock.method(Date, "now", () => wall.now); page = await open(t, { act: a => m.act(a), ask: k => m.v(k), ...o, load }); return page;
@@ -33,6 +34,8 @@ async function device(t: TestContext, m: Real = real()) {
       const left = new Map(has); host.rpc.reply = () => new Promise(() => undefined); await page.leave(); t.mock.timers.reset(); t.mock.restoreAll();
       forgetKept(); has.clear(); for (const [k, v] of left) has.set(k, v);
     },
+    /** Another window of the browser writes; the browser tells this one. */
+    elsewhere: (key: string, v: unknown) => act(async () => { has.set(`follow-up:written:${key}`, JSON.stringify(v)); storageChanged(`follow-up:written:${key}`); }),
     pass: async (ms: number) => { wall.now += ms; await page.pass(ms); },
   };
   return d;
@@ -107,6 +110,13 @@ test("words another page left are changed here while the storage is full: what i
   d.fill(true); await s.type(`${WORDS} Always.`); assert.ok(d.has.get(left)?.includes(WORDS), "the only copy on disk"); await s.type(`${WORDS} Always so.`); assert.ok(d.has.has(left));
   d.fill(false); await s.type(`${WORDS} Always.`); assert.ok(d.kept().includes(`${WORDS} Always.`)); assert.equal(d.has.has(left), false, "written: the older one goes");
 });
+test("typed on another window's words while the storage is full, then that window sends or changes its own: what was typed here stays", async t => {
+  for (const theirs of [null, "Something else."]) {
+    const d = await device(t), left = `follow-up:written:pr-review:words:old:${A}`, put = (text: string) => d.has.set(left, JSON.stringify({ text, base: "", at: d.wall.now })); put(WORDS); const s = await d.open({ act: never }); await s.press("Comment"); assert.equal(s.field(), WORDS);
+    d.fill(true); await s.type(`${WORDS} Always.`); d.wall.now += 60_000; if (theirs) put(theirs); else d.has.delete(left); await d.pass(3000); assert.equal(s.field(), `${WORDS} Always.`);
+    d.fill(false); await s.type(`${WORDS} Always so.`); assert.ok(d.kept().includes("Always so.")); assert.equal(d.has.has(left), !!theirs, "what is that window's own now is left alone"); await d.close();
+  }
+});
 test("another window went on with an old verdict while this one asked about it: its newer words are the ones shown, and nothing here is maybe sent", async t => {
   const d = await device(t); let s = await d.open({ act: a => a.op === "hold" ? never() : d.m.act(a) }); await box(s, WORDS); await s.press("Comment"); await d.close(); d.wall.now += 25 * HOUR;
   let go!: () => void; const wait = new Promise<void>(done => { go = done; }), [src] = [...d.has.keys()].filter(k => k.endsWith(A)); assert.ok(src);
@@ -126,9 +136,9 @@ test("a reply put away with Esc, the app closed: opened again its button says th
   const thread = { id: "T1", path: "src/a.ts", line: 3, side: "new", resolved: false, outdated: false, canReply: true, canResolve: true, canUnresolve: true, more: 0, comments: [{ id: "c1", author: "rin-q", body: "Why twice?", at: NOW, url: "" }] };
   const show = () => act(async () => { r = create(createElement(QueryClientProvider, { client: testQueryClient() }, createElement(Conversation as never, { ctx: { theme, compact: false, now: NOW, openLink() {} }, s: { key: A, repo: "example/app", number: 41, url: "", headSha: "sha41", updatedAt: 1 }, detail: { files: [], threads: [thread], comments: [], reviews: [], links: {} }, queryKey: ["x"] }))); });
   const field = () => r.root.findAll(n => n.type === "TextInput")[0], press = (title: string) => act(async () => { r.root.findAll(n => n.type === "Pressable" && n.findAll(x => x.type === "Text").some(x => x.children.includes(title)))[0]!.props.onPress({ stopPropagation() {} }); });
-  await show(); await press("Reply"); await act(async () => { field()!.props.onChangeText(said); }); await act(async () => { field()!.props.onKeyPress({ nativeEvent: { key: "Escape" } }); }); assert.equal(field(), undefined);
+  await show(); await press("Reply"); await act(async () => { field()!.props.onChangeText(said); }); await act(async () => { field()!.props.onKeyPress({ nativeEvent: { key: "Escape" } }); }); assert.ok(!field());
   const left = new Map(d.has); act(() => r.unmount()); forgetKept(); assert.equal(d.has.size, 0); for (const [k, v] of left) d.has.set(k, v);
-  await show(); t.after(() => act(() => r.unmount())); assert.equal(field(), undefined); await press("Reply · draft"); assert.equal(field()!.props.value, said);
+  await show(); t.after(() => act(() => r.unmount())); assert.ok(!field()); await press("Reply · draft"); assert.equal(field()!.props.value, said);
 });
 test("taken over from before, saved with no answer and closed again: a review since may have taken the words, so they are maybe sent", async t => {
   const d = await device(t); let s = await d.open(); await box(s, WORDS); await d.close();
@@ -192,4 +202,107 @@ test("closed right after a verdict, opened and Undo pressed, closed before anybo
   const d = await device(t); let s = await d.open(); await box(s, WORDS); await s.press("Comment"); assert.equal(d.m.has[A]!.state, "held"); await d.close();
   d.wall.now += 1500; s = await d.open({ act: a => a.op === "undo" ? never() : d.m.act(a) }); await d.pass(500); await s.press("Undo"); await d.close();
   d.wall.now += 1500; s = await d.open(); await d.pass(2000); assert.equal(d.m.has[A], undefined, "taken back"); assert.equal(d.m.log.filter(x => x.startsWith("undo")).length, 1); assert.ok(d.m.sum[A] === WORDS || d.kept().includes(WORDS));
+});
+
+// ---------- a Summary typed on the PR's own page (`a-kept-summary-opens-its-box`) ----------
+
+const PAGE = `pr-review:${A}:summary`;
+/** Typed in the review box of the PR's own page, which writes it down like this at each letter; then the system ends the app. */
+const leftOnPage = async (d: Awaited<ReturnType<typeof device>>, words: string, seen = [""]) => { await d.open(); writeKept(PAGE, { words, seen }, null); await d.close(); };
+for (const wideApp of [false, true]) {
+  const where = wideApp ? "on a computer" : "on a phone";
+  test(`a-kept-summary-opens-its-box: written on the PR's page, the app killed; the session opened ${where} shows it by itself, and it goes with Approve`, async t => {
+    const d = await device(t); await leftOnPage(d, WORDS); const before = JSON.stringify([...d.has]);
+    const s = await d.open({ wideApp }); await d.pass(2000);
+    assert.equal(s.field(), WORDS, "seen without a press"); assert.equal(s.writes.length, 0, "nothing sent or saved by showing it");
+    assert.equal(d.has.get(`follow-up:written:${PAGE}`), JSON.stringify({ words: WORDS, seen: [""] })); assert.ok(JSON.stringify([...d.has]).startsWith(before.slice(0, -1)), "what was kept is as it was");
+    if (!wideApp) await s.press("Close");
+    await s.press("Approve"); if (!holds(s.writes).length) await s.press("Approve");
+    assert.deepEqual(holds(s.writes).map(a => [a.event, a.summary]), [["approve", WORDS]]); d.m.send(A); await d.pass(10_000);
+    assert.equal(d.kept().includes(WORDS), false, "gone from the device once it went");
+  });
+}
+test("closed without a change it stays as it was, doesn't open again by itself on this visit, and is there on the next", async t => {
+  const d = await device(t); await leftOnPage(d, WORDS); const s = await d.open(); await d.pass(1000); assert.equal(s.field(), WORDS);
+  await s.press("Close"); await d.pass(5000); assert.equal(s.field(), undefined); assert.equal(s.writes.length, 0); assert.ok(d.has.has(`follow-up:written:${PAGE}`));
+  await s.press("Skip"); assert.equal(s.field(), undefined, "another PR has none"); await s.press("Back"); await d.pass(1000); assert.equal(s.field(), WORDS);
+});
+test("typed on there, the words are the session's own: once on screen, once with the worker, none left behind", async t => {
+  const d = await device(t); await leftOnPage(d, WORDS); const s = await d.open(); await d.pass(1000); await s.type(`${WORDS} Add a cap.`); assert.equal(s.field(), `${WORDS} Add a cap.`);
+  await d.pass(2000); assert.equal(d.m.sum[A], `${WORDS} Add a cap.`); assert.equal(s.field(), `${WORDS} Add a cap.`); assert.equal(d.kept().includes(WORDS), false);
+});
+test("a verdict given with it that never arrives keeps the words", async t => {
+  const d = await device(t); await leftOnPage(d, WORDS); let s = await d.open({ act: a => a.op === "hold" ? never() : d.m.act(a) }); await d.pass(1000); await s.press("Comment"); assert.equal(holds(s.writes).length, 1); await d.close();
+  assert.ok(d.kept().includes(WORDS)); d.wall.now += 60_000; s = await d.open(); await d.pass(1000); assert.match(s.texts(), /Not sent/); await s.press("Comment"); assert.equal(s.field(), WORDS);
+});
+test("an empty Summary, or one the worker has, opens nothing", async t => {
+  for (const [words, sum] of [["", ""], ["  \n", ""], ["", WORDS], [WORDS, WORDS]] as const) {
+    const d = await device(t); d.m.sum[A] = sum; await leftOnPage(d, words); const s = await d.open(); await d.pass(2000); assert.equal(s.field(), undefined, JSON.stringify([words, sum])); assert.equal(s.writes.length, 0); await d.close();
+  }
+});
+test("one that was sent, its answer lost, opens nothing; one that never arrived opens, also when nobody can say", async t => {
+  for (const [became, opens] of [["same", false], ["other", true], [undefined, true], ["lost", true]] as const) {
+    const d = await device(t); await leftOnPage(d, WORDS, ["", WORDS]); const of: unknown[] = [];
+    const s = await d.open({ ask: (k, x) => { if (!x) return d.m.v(k); of.push(x); if (became === "lost") throw new Error("The connection was lost."); return { ...d.m.v(k), ...(became ? { became } : {}) }; } }); await d.pass(2000);
+    assert.deepEqual(of, [{ id: "sha41", body: WORDS }]); assert.equal(s.field(), opens ? WORDS : undefined, `${became}`); assert.equal(s.writes.length, 0); await d.close();
+  }
+});
+test("typed over the Summary the worker has it takes its place; with others written since, both show", async t => {
+  for (const [there, shown] of [["The retry loop", WORDS], ["Written elsewhere.", `Written elsewhere.\n\n${WORDS}`]] as const) {
+    const d = await device(t); d.m.sum[A] = there; await leftOnPage(d, WORDS, ["The retry loop"]); const s = await d.open(); await d.pass(1000); assert.equal(s.field(), shown);
+    await s.press("Comment"); assert.deepEqual(holds(s.writes).map(a => a.summary), [shown]); await d.close();
+  }
+});
+test("the worker has the same words, its answer lost: changed, emptied or replaced in the session, exactly what was typed shows and goes", async t => {
+  for (const typed of [WORDS.slice(0, -1), "", "Something else."]) {
+    const d = await device(t); d.m.sum[A] = WORDS; await leftOnPage(d, WORDS); let s = await d.open(); await d.pass(1000); await s.press("Comment"); assert.equal(s.field(), WORDS);
+    await s.type(typed); assert.equal(s.field(), typed); await d.pass(2000); assert.equal(s.field(), typed); assert.equal(d.m.sum[A], typed); await d.close();
+    s = await d.open(); await d.pass(2000); assert.equal(s.field(), undefined, "nothing opens again"); await s.press("Approve"); if (!holds(s.writes).length) await s.press("Approve");
+    assert.deepEqual(holds(s.writes).map(a => [a.event, a.summary]), [["approve", typed]]); await d.close();
+  }
+});
+test("the worker has the same words: a verdict given with them leaves no copy on the device", async t => {
+  const d = await device(t); d.m.sum[A] = WORDS; await leftOnPage(d, WORDS); const s = await d.open(); await d.pass(1000); await s.press("Approve"); if (!holds(s.writes).length) await s.press("Approve");
+  assert.deepEqual(holds(s.writes).map(a => a.summary), [WORDS]); d.m.send(A); await d.pass(10_000); assert.equal(d.kept().includes(WORDS), false);
+});
+test("typed before what waits on the PR was read: the page's words are not lost, and both show once it is", async t => {
+  const d = await device(t); await leftOnPage(d, WORDS); let read: () => void = () => undefined; const later = new Promise<void>(done => { read = done; });
+  const s = await d.open({ ask: k => later.then(() => d.m.v(k)) }); await d.pass(500); await s.press("Comment"); assert.equal(s.field(), "", "not read yet"); await s.type("Typed early."); assert.equal(s.field(), "Typed early.");
+  assert.ok(d.has.get(`follow-up:written:${PAGE}`)?.includes(WORDS), "still kept"); read(); await d.pass(2000); assert.equal(s.field(), `Typed early.\n\n${WORDS}`); assert.ok(d.kept().includes(WORDS));
+});
+test("open with nobody typing: nothing is written", async t => {
+  const d = await device(t); await leftOnPage(d, WORDS); const s = await d.open(); await d.pass(500); const n = JSON.stringify([...d.has]); let sets = 0;
+  const real = (globalThis as unknown as { localStorage: Disk }).localStorage, set = real.setItem; real.setItem = (k, v) => { sets++; set(k, v); }; await d.pass(10_000); await d.pass(10_000);
+  assert.equal(sets, 0); assert.equal(JSON.stringify([...d.has]), n); assert.equal(s.field(), WORDS);
+});
+test("the storage is full: typed over or sent, the page's copy stays until the new words are on disk, and shows once meanwhile", async t => {
+  const d = await device(t); await leftOnPage(d, WORDS); let s = await d.open(); await d.pass(1000); d.fill(true);
+  await s.type("The retry loop needs a cap."); assert.equal(s.field(), "The retry loop needs a cap.", "only what was typed"); assert.ok(d.has.has(`follow-up:written:${PAGE}`), "the only copy on disk");
+  await s.type("The retry loop needs a limit."); assert.equal(s.field(), "The retry loop needs a limit."); d.fill(false); await s.type("The retry loop needs an end."); assert.equal(s.field(), "The retry loop needs an end.");
+  assert.equal(d.has.has(`follow-up:written:${PAGE}`), false, "written: the older one goes"); assert.ok(d.kept().includes("needs an end.")); await d.close();
+  const e = await device(t); await leftOnPage(e, WORDS); s = await e.open({ act: a => a.op === "hold" ? never() : e.m.act(a) }); await e.pass(1000); e.fill(true); await s.press("Comment"); assert.equal(holds(s.writes).length, 1); await e.close();
+  assert.ok(e.kept().includes(WORDS), "closed with no answer: still on disk"); s = await e.open(); await e.pass(1000); assert.equal(s.field(), WORDS);
+});
+test("the storage is full, and the words typed over the page's reach the worker: its copy goes, and never comes back", async t => {
+  const d = await device(t); await leftOnPage(d, WORDS); let s = await d.open(); await d.pass(1000); d.fill(true); await s.type("Needs a cap."); await d.pass(2000);
+  assert.equal(d.m.sum[A], "Needs a cap."); assert.equal(s.field(), "Needs a cap."); assert.equal(d.kept().includes(WORDS), false); await d.close();
+  s = await d.open(); await d.pass(2000); assert.equal(s.field(), undefined); await s.press("Comment"); assert.equal(s.field(), "Needs a cap.");
+});
+test("another window changes the page's words while the storage is full here: what it wrote is shown too, and not cleared", async t => {
+  const d = await device(t); await leftOnPage(d, WORDS); const s = await d.open(); await d.pass(1000); d.fill(true); await s.type("Needs a cap.");
+  await d.elsewhere(PAGE, { words: "Written in the other window.", seen: [""] }); assert.equal(s.field(), "Needs a cap.\n\nWritten in the other window."); await d.pass(3000);
+  assert.ok(d.kept().includes("Written in the other window.")); assert.equal(s.field(), "Needs a cap.\n\nWritten in the other window.");
+});
+test("another window changes the page's words while the worker is asked about the old ones: the new ones are asked about, and open", async t => {
+  for (const first of ["before", "after"]) {
+    const d = await device(t); await leftOnPage(d, WORDS, ["", WORDS]); const answers: (() => void)[] = [], of: string[] = [], other = `${WORDS} Add a cap.`;
+    const s = await d.open({ ask: (k, x) => { if (!x) return d.m.v(k); of.push(x.body); return new Promise(done => answers.push(() => done({ ...d.m.v(k), became: x.body === WORDS ? "same" : "other" }))); } }); await d.pass(1000); assert.deepEqual(of, [WORDS]);
+    await d.elsewhere(PAGE, { words: other, seen: ["", WORDS, other] }); assert.deepEqual(of, [WORDS, other]);
+    if (first === "before") answers[0]!(); answers[1]!(); await d.pass(100); if (first === "after") answers[0]!(); await d.pass(1000);
+    assert.equal(s.field(), other, first); assert.equal(s.writes.length, 0); await d.close();
+  }
+});
+test("words another window goes on typing open the box once: closed, it stays closed", async t => {
+  const d = await device(t); await leftOnPage(d, WORDS); const s = await d.open(); await d.pass(1000); await s.press("Close");
+  await d.elsewhere(PAGE, { words: `${WORDS} Add`, seen: [""] }); await d.pass(1000); assert.equal(s.field(), undefined); await s.press("Comment"); assert.equal(s.field(), `${WORDS} Add`);
 });

@@ -606,7 +606,7 @@ the cold start's spawns and compares).
 - **Interrupted sends.** A reload mid-send marks the action `uncertain`.
 - **An earlier action still unconfirmed** is re-checked against a fresh read before a new plan (`prepare`): one the
   read shows queued or merged settles and the click goes through; one still in doubt refuses with which and since when
-  ("GitHub hasn't confirmed the merge sent 2m ago…", `prs.queue.pending`), as `pending` / `uncertain`, so the row shows
+  ("GitHub hasn't confirmed the merge sent 2m ago…", `server/pr-actions.ts`), as `pending` / `uncertain`, so the row shows
   Check, never a Retry that could only fail the same way.
 
 ### Merge queues
@@ -848,7 +848,7 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
   face (up to five, every name whole, then "+N"; when three don't fit, the row draws its faces alone: `namedReviewers`, `facesWidth`), and a Repository column when the page mixes repositories (the second line then leaves the repository out);
   and it keeps the action's column even when no row shows its action at rest, so a hovered row's button covers nothing. Its free room is shared so no single hole opens in a row (`shareRoom`): the title up to about 110 letters, then most of it to Reviewers and the same to each other column. These widths come from the list's width alone, so a filter or a refresh moves no column. The columns are Reviewers, Status, Changes (as wide as its longest count, `changesWidth`, so it stays on one line) and Updated, then the action; a stack's place (1/3) and the review threads ("2 open", `threadsShort`, counted as the pane's Conversation counts them; "3 resolved" once none is open) are sparse, so they ride on the row's meta line after its word, as on a phone. The second line names the author only on someone else's PR (`rowSubLine`: the developer's own PRs leave their name out, so the repository stays readable), and a narrow row (pane open, phone) keeps a short repository name before the number when the page mixes repositories ("web#318", `compactRef`). On a phone a title takes up to two lines. The Status column's three glyphs are checks, review and
   mergeable, each with its words (`statusGlyphs`) as its hover tip and in the row's accessibility label; the pane's
-  Status block says the same words (`paneFacts`), less what the pane's head says and the checks its Checks block (or folded Checks line) says. A review decision is said once, with who (`reviewWords`: "Changes requested by Dana", "Approved by Dana and Rin", "Review required from Kai", or how many approvals it still lacks when the forge says: "1 approval needed: you or Dana", `approvalsLeft`; the developer is "you", never their own name: "Needs your review", "Approved by you", the same in `pr_inbox`'s status), never again as a merge "Blocked" or on the reviewers line, which lists only the rest (`reviewersBesideWords`): the pane's Reviewers block and folded line keep the decision's own reviewers by name with no state word (`reviewerStateWord`), and every other state in full ("Changes requested"). A dot marks a PR updated since the developer last opened it
+  Status block says the same words (`paneFacts`), less what the pane's head says and the checks its Checks block (or folded Checks line) says. A review decision is said once, with who (`reviewWords`: "Changes requested by Dana", "Approved by Dana and Rin", "Review required from Kai", or how many approvals it still lacks when the forge says: "1 approval needed: you or Dana", `approvalsLeft`; the developer is "you", never their own name: "Needs your review", "Approved by you", the same in `pr_inbox`'s status), never again as a merge "Blocked" or on the reviewers line, which lists only the rest (`reviewersBesideWords`). The pane's Reviewers block and folded line still give every reviewer their state in full (`reviewerStateWord`: "Approved", "Changes requested"), also whom Status names: beside the others' words, one without looks unfinished. Who is still awaited is a name alone on the folded line ("Rin approved · Dana"): "Dana requested" would say Dana asked. A dot marks a PR updated since the developer last opened it
   (`pr-seen.json`, `follow.pr-seen`).
 - **Actions** (invariant 327): a row's primary (Approve, Merge, Add reviewers, Auto-merge, Ready for review; Open opens
   it on GitHub), shown at rest on every size the same way (Approve, Merge, Add reviewers and Send fix; the others on
@@ -1153,7 +1153,16 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
   what it is about and why it sits there ("**On the PR description, not on this file.** GitHub has no resolvable
   general comments, so it sits on the first changed file."), then the quote under **From the description:**, the words,
   and a hidden marker (`<!-- follow-up:description v1 -->`, `threadBody`; an image thread keeps the image and its box
-  marker). The writes, from one read of the PR (its id, state, head, first 100 changed files and the developer's pending
+  marker). A box on a PNG shows drawn in, in red: right before the first write `server/box-picture.ts` draws it into the
+  description's PNG (`drawBoxOnPng`) and uploads that to the PR's repository as GitHub's own CLI does (no documented
+  route: `POST uploads.github.com/user-attachments/assets`), at most 8 seconds for the whole review; its alt says
+  where the box is, for whoever reads the text, and the words follow it directly. An image anyone can open is drawn on,
+  read without the reviewer's access. In a private repository so is an attachment whose uploader first put it into this
+  description (`uploaderPutItIn`): the account id in the address GitHub signs for it is the uploader's, and the
+  description's versions (`userContentEdits`, at most 50) say who put it in. Any other goes in words, and so does any
+  doubt: GitHub signs an attachment of any private repository the reviewer can read, whichever repository's PR names it,
+  and doesn't say which it belongs to, so a copy could show it to people who can't read that repository. Without the picture the
+  comment has the original image and the box in words (`a-box-goes-in-the-picture`). The writes, from one read of the PR (its id, state, head, first 100 changed files and the developer's pending
   review): a pending review (`addPullRequestReview` with no verdict, `commit_id` pinned to the head the developer saw),
   or the pending review the developer started on github.com (GitHub keeps one per person per PR, so its comments go
   along); one thread per comment; then `submitPullRequestReview` with the summary (and the pending review's own words
@@ -1174,7 +1183,7 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
   underlined (the CSS Custom Highlight API; other quotes stay a soft highlight, found by their context, `placeOf`),
   pulses its block once and rings an image (its box drawn), and keeps it marked until another lands or the same quote
   is pressed again (`landOn`). On a phone (no DOM to mark) the Pull requests pane scrolls the comment's block under its held line, both measured in the window (`RevealContext`, `scrollToView`, the same measure as the section jumps), and the card wears the accent outline; the labelled quote stays the fallback where no pane scroller is given (the workspace PR sheet, a link preview). A quote no longer in the description says so in a toast. Deleting a Pending comment (the card's trash) shows a toast whose **Undo** puts it back with its quote and context or its image and box, and its words, in its place (`restoreAct`). Esc in the composer closes it and keeps the words as a draft for that quote: selecting the same text again brings them back (`composeKey`, per PR and quote); Cancel clears them. Agents: `pr_review` (planned;
-  its plan shows the exact review body, each thread's file and body (`threads`) and any refusal; an agent's quote must be in the description as written; refused where Review comments is Fix only or Off,
+  its plan shows the exact review body, each thread's file and body (`threads`), that a box may go as a picture of its own (`pictures`; nothing is uploaded before the confirm) and any refusal; an agent's quote must be in the description as written; refused where Review comments is Fix only or Off,
   like `pr_reply`), and `pr_detail` returns `review`. Image files in Files come later (the design's part 3).
 - **Comments on lines of code and answers in threads go with the review** (invariant 1465.6, `a-comment-on-code-goes-with-the-review`;
   GitHub only). They are two more kinds of unsent comment (`line`, `reply`), added, changed, moved and deleted by the same
@@ -1239,7 +1248,10 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
   the box says **Not saved yet** meanwhile. What was typed and
   what was sent but not confirmed is in one kept store that a view only reads (invariant 1465.3, `client/review-words.ts`). It is on the device too, so closing
   the app loses none of it (invariant 1465.7, `words-survive-closing`; on a phone `client/kept-device.ts`): opened again the words are in the box, a verdict nobody
-  answered is asked about and never sent again by itself, and one too old for the worker to remember reads **Maybe sent already** with a link to the PR. A read that began before a save is dropped, and while a
+  answered is asked about and never sent again by itself, and one too old for the worker to remember reads **Maybe sent already** with a link to the PR. A Summary typed on the PR's own page that nobody has yet
+  opens the session's box by itself, once a visit, as Comment and without taking the keyboard (`a-kept-summary-opens-its-box`, invariant 1465.7): the words are seen
+  and go with whichever verdict is given. Showing it writes nothing; typing or a verdict takes it over. Its copy on the device goes once the new words are written there, so with a full storage it stays, and only the new ones show. Changed in another window while the worker is asked about it, it is asked about again. Over words of its own the session shows both, one under the other. One a
+  press sent without an answer is asked about first, and stays closed only when the worker knows a review with exactly those words went on this commit. A read that began before a save is dropped, and while a
   review is held or on its way nothing is saved, only asked about. A verdict given here is in that store from before it is sent until the worker says what became of it, so every view
   asks about it and none saves its words; one the worker doesn't know is taken back by its id, and the PR is free again
   and says it wasn't sent. All of it goes only to the computer the review is on, also when a later read of the list missed that one; not connected, it
@@ -1265,6 +1277,34 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
   still on the last one). GitHub only, until GitLab's files show here. Leaving and coming back continues while the app is
   open, for 12 hours. Agents: the session is a way through the page, not a state; its queue is `pr_inbox`, a PR `pr_detail`,
   and every verdict, Undo and the words `pr_review`.
+- **Unsent review words: what is known and accepted** (2.12.0; the rules are invariants 1465.3, 1465.6 and 1465.7). These cases are rare
+  and were looked at before the release. They aren't new bugs. Only one of them loses words; it says so below.
+
+  Words can be shown or sent twice when:
+  - two windows on one computer have the same reply box, or the box on the same line, open and both press Add. They share one
+    draft. Within 12 seconds it stays one comment; later it is two;
+  - the device's storage is full and the app is closed while Approve is on its way. The comment is back when the app opens
+    and can go a second time;
+  - the storage is full, and a comment is edited in one window and sent from another. The old words can go a second time;
+  - you type on after words that were saved before, or edit a comment while its old words are being sent and then type on. The
+    first words can stand twice, or all of it becomes a new comment. You see that in the box before it goes;
+  - Add gets no answer, the page is closed, you type more after the same words, and then the Add arrives after all;
+  - you have two windows open and one of them already asked whether to send the words again. The other sends them without asking;
+  - Follow-up was restarted on the host. After that only exactly the same words are known as sent, not a part of them, and a
+    verdict that was undone or replaced before the restart is forgotten.
+
+  Two more cases:
+  - Typing on while an edit is being saved can answer that the comment was changed meanwhile. No words are lost.
+  - The storage is full, the page said so, and the app is closed: what was typed after that is gone. This is the one real loss.
+
+  Two things that look odd and are meant:
+  - Deleting a comment that was changed somewhere else meanwhile is refused ("That comment was changed meanwhile, so it wasn't
+    deleted."). The comment stays, with its new words.
+  - Two windows of one browser share an open box on the code. When one of them shows a commit where those lines can't be found, the
+    box isn't drawn there and stays open in the other. Its words are kept under the line they were typed on.
+
+  The tests don't cover: Submit on the PR's own page with its answer lost and then a restart, more than 500 comments a day, words on
+  their way to a phone's own storage, and comments on the description.
 - **Reviews on a GitLab merge request** (invariants 409, 410, 411; `server/gitlab-review.ts`, loaded on demand like the
   rest of GitLab, invariant 335): the same comments, box, review box and `pr_review`. The pane's one read is the MR, its
   approvals (`user_has_approved`), the developer's draft notes, and GitLab's version and user
@@ -1273,7 +1313,7 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
   | Step | glab |
   | --- | --- |
   | Each comment, in description order | `glab api --method POST …/merge_requests/<iid>/draft_notes --input <json>` with `note` only (no position); the JSON body keeps glab from reading `:branch` or `@file` in the words |
-  | A box on a GitLab upload | read the image (`GET projects/<id>/uploads/<secret>/<file>`, image bytes only, at most 5 MB). A PNG up to 4K (3840 × 2160 pixels): draw the box into its pixels (`drawBoxOnPng`, `server/png-box.ts`, Node's zlib only, async), `POST projects/<id>/uploads --form file=@<name>-box.png`, and the note embeds the new upload, then "**In the box drawn above (area):**", the words and the marker (`gitlabNote`). Any other type, or a PNG past 4K: no upload; the note embeds the original, then "**In the image above (area):**", the words and the marker |
+  | A box on a GitLab upload | read the image (`GET projects/<id>/uploads/<secret>/<file>`, image bytes only, at most 5 MB). A PNG up to 4K (3840 × 2160 pixels): draw the box into its pixels (`drawBoxOnPng`, `server/png-box.ts`, Node's zlib only, async, the same red line as on GitHub), `POST projects/<id>/uploads --form file=@<name>-box.png`, and the note embeds the new upload with the area in its alt ("Orders (red box: top right, …)"), then the words and the marker (`gitlabNote`). Any other type, or a PNG past 4K: no upload; the note embeds the original, then "**In the image above (area):**", the words and the marker |
   | Publish | `POST …/draft_notes/bulk_publish` with `note` (the summary), `reviewer_state` (`reviewed` for Comment, `requested_changes`; none for Approve) and, on GitLab 19.7 and later, `ids` with only ours |
   | Approve | then `POST …/approve -f sha=<head>`, unless the developer already approved |
 
@@ -1386,10 +1426,10 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
   `aria-expanded`); without one nothing happens. Paseo remembers a closed sidebar across restarts, so the note that
   Follow-up closed it is kept on the device too, and the next start opens it unless it lands on this page. Wide web and
   desktop only: on a phone the sidebar is a drawer, and the page has no Display button.
-- <a id="back-from-the-page"></a>**Back** (`client/prs-leave.tsx`, `shared/prs-leave.ts`, `shared/workspace-segment.ts`, invariant prs-back-leaves-the-page), at the left of the
+- <a id="back-from-the-page"></a>**Close** (`client/prs-leave.tsx`, `shared/prs-leave.ts`, `shared/workspace-segment.ts`, invariant prs-back-leaves-the-page), at the left of the
   header while Paseo's sidebar is closed, by Follow-up or by the person, on wide web and desktop. One press leaves the page for the
   newest place in the app's history that isn't this page, however much was opened inside it, and the sidebar opens again as on any
-  leaving. It says where: "Back to" and the workspace's name or Home, else "Back". Opened directly, or when that workspace was
+  leaving. Its tooltip says where: "Close and go back to" and the workspace's name or Home. Opened directly, or when that workspace was
   archived or is gone, it goes to Follow-up's Home. The history comes from the browser's Navigation API; a browser without it goes
   Home too. Paseo's own close button takes one step back, which can stay on the page. Esc isn't a key for it: the page's own menus,
   search, selection, pane and Stats use it.
@@ -1506,7 +1546,19 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
 - **Ids first, then the PRs** (invariant 400): each account's read is an ids-only search, then the PRs' fields by id in
   chunks of 20 (`nodes(ids:)`, in parallel, each retried once), so no request runs into GitHub's 10 s timeout. A chunk
   that fails keeps its PRs' rows from the last read and the error line says so; under the reserve no chunk is read and
-  the rows stay until GitHub's reset. About a point per PR (63 for 59 PRs; the one search cost 138).
+  the rows stay until GitHub's reset. A chunk costs 2 points.
+- **What a refresh costs** (invariant 1516, `a-refresh-pays-for-open-threads-only`): GitHub charges for the nodes a
+  query may return, not for those it does. Who began and last wrote in each thread, asked inside every PR, was 20 of
+  the 22 points a chunk of 20 PRs cost. The PRs' read now takes only each thread's id and whether it is resolved, and the
+  authors of the unresolved ones come by thread id (`threadsByIdQuery`, a hundred at a time, 2 points), under the same
+  `pr-page` path. A PR with more than 50 threads has the rest read by its id, a hundred a point (`wholeThreads`). Threads
+  GitHub doesn't give keep their last known authors, else the row keeps whose turn it said
+  (`keepTurn`), and the error line says the list is partly from the last read.
+  `tests/pr-page-points.test.ts` prices an hour of reviewing from the queries' own text (`tests/support/graphql-cost.ts`).
+- **After an action, and with few points left** (invariant 1533): the next ask reads the PRs acted on and their stacks
+  by id (`rereadTouched`), and the list keeps its own minute. A merge, a queue, a label or another base still reads the
+  whole list. Under a fifth of the account's limit the badge's and the worker's reads stop; under a tenth the open page's
+  list does too, and only the PRs acted on and those opened in the last ten minutes (at most three) are read, every minute.
 - **One review-requested search** (invariant 373): the ranker, the daily message and Settings → Connections' Retry read
   the page's search (`PrInbox.reviewRequests`), never one of their own: its copy while under 10 minutes old
   (`BADGE_MS`), else that same search once, joined with one in flight; Retry reads fresh. With the feature off, that

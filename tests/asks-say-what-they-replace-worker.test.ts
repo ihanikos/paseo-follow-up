@@ -7,6 +7,7 @@ import { seed } from "./support/seed";
 import { FIXTURE } from "./support/sample-input";
 import { OVERSEER_LABEL } from "../shared/overseer";
 import { until } from "./support/until";
+import { serveWorkerPaseo } from "./support/worker-paseo";
 
 /**
  * asks-say-what-they-replace on the real worker (contribute() from index.server.ts): the Assistant closes its own asks
@@ -24,6 +25,7 @@ test("the Assistant records, withdraws and replaces its own asks, and hears what
     [FIXTURE.agentId]: { workspaceId: FIXTURE.workspaceId, labels: {} }, stranger: { workspaceId: "wks-fern", labels: {} },
   };
   const paseo = { agents: { ref: (id: string) => ({ refresh: async () => agents[id] ? { agent: { id, parentAgentId: null, provider: "pi", status: "idle", ...agents[id] } } : null }) } };
+  t.after(serveWorkerPaseo(paseo));
   const call = (name: string, input: unknown) => { const h = handlers.get(name) as Registered; assert.ok(h, name); return h.input.parseAsync(input).then(i => h.run(i, { paseo })) as Promise<any>; };
   const me = { agentId: "moss-assistant" };
   const decide = (question: string, more: object = {}) => call("follow.needs-you", { ...me, kind: "decision", ask: question, decisions: [{ question, options: [{ label: "Yes" }, { label: "Leave it" }], recommend: 0 }], ...more });

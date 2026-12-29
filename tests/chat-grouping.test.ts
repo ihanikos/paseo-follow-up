@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { TOOL_PRESENTATION, MOMENT_TOOLS, followTimelineItem, createMomentLedger, type TimelineToolCall } from "../shared/chat";
+import { MOMENT_TOOLS, TOOL_PRESENTATION, followTimelineItem, createMomentLedger, type TimelineToolCall } from "../shared/chat";
 import { followChatItem } from "../shared/moments";
 import { WAIT_TOOLS } from "../server/wait";
 

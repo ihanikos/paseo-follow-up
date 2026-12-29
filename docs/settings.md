@@ -59,7 +59,8 @@
   screen on a desktop, 0.16 to 0.5, absent until first dragged (read as 0.28). It saves the same way as Home's right
   pane; `set_display` sets it with `{ values: { catch_up_rail_fraction: 0.3 } }`.
 - **The Pull requests pane width** is the Display field `prs_pane_fraction`: the open PR's pane's share of the page,
-  0.3 to 0.75, absent until first dragged (then the pane follows the window, `prPaneFraction`). **The workspace view's
+  0.3 to 0.75, absent until first dragged (then the pane follows the window, `prPaneFraction`). **A review session's** is
+  `review_pane_fraction`, 0.4 to 0.95 (absent: the list is 288 px). **The workspace view's
   list width** is `view_index_fraction`, 0.15 to 0.5 (absent: `indexDefaultFraction`; before 2.10 it was kept per
   device, and that share still seeds it). Both save the same way as Home's right pane.
 - **Every divider is saved** (`every-divider-is-saved`): each draggable divider is a `DisplaySplit`
@@ -85,7 +86,8 @@
   `{ values: { prs_files_view: "tree" } }` ([prs](prs.md#the-pull-requests-page)).
 - **Choices kept on Follow-up's pages** are the Display field `view_choices` (invariant 500, `shared/view-choices.ts`,
   `client/view-choice.ts`): the Pull requests page's repository (`prs_repo`) and its List / Stats tab (`prs_view`), whether it hides
-  Paseo's own sidebar (`prs_sidebar`: `hidden`, the default, or `shown`), Files' All view (`prs_files`), in one column (`prs_diff`) and over the whole page (`prs_files_width`), PR
+  Paseo's own sidebar (`prs_sidebar`: `hidden`, the default, or `shown`), Files' All view (`prs_files`), in one column (`prs_diff`) and over the whole page (`prs_files_width`), the archive review left open in Needs you
+  (`archive_review_open`, that review's id), PR
   stats' period (`stats_period`) and sort (`stats_sort`), and Follow-up activity's period (`usage_period`). Each is
   absent until the developer picks one, saved on the host so a reload, an update or another device opens the page the
   way it was left. A link's own params (a repository, a period, a sort) apply to that visit only and never write here,

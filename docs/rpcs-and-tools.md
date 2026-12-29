@@ -161,7 +161,7 @@ the developer's; it never clears a Needs-you flag and never passes the Assistant
 | `snooze_workspace` | `follow.control` (`snooze`) | planned; Later and Bring back now on a workspace-only Needs-you row |
 | `make_main_agent` | `follow.control` (`mainAgentId`) | planned; claim rules in `checkMainClaim` |
 | `track` | `follow.activate` (`engine.activate`): follow a workspace again after an opt-out | write |
-| `refresh` | `follow.refresh` | write (cheap) |
+| `refresh` | `follow.refresh` | write (cheap); while background work is held, a refresh of everything answers `ok: false` and `waits`, with why |
 | `run_recovery` | `follow.recover` | planned |
 | `workspace_about` | `follow.workspace-about` | read (writes a Summary when none is cached) |
 | `features`, `set_feature` | `follow.features`, `follow.set-feature` (the big features' one switch each: [settings.md](settings.md#feature-switches)) | read / planned |
@@ -173,7 +173,7 @@ the developer's; it never clears a Needs-you flag and never passes the Assistant
 | `follow_settings`, `set_follow_settings` | `follow.follow-settings`, `follow.set-follow-settings` | read / planned; `archive_review`: the weekly archive review's `{ day: "Mon", hour: 9 }`, null for Off; `review_blocked`: why no review can run on the provider it would use, or null |
 | `set_report_destination` | `follow.set-report-destination` (its dry run's `before` is `follow.report-destination`) | planned: Settings → General → Help, where Follow-up's reports go (GitHub issues, or a followed workspace on this host; [report-issue.md](report-issue.md#reports-to-a-workspace)) |
 | `finish_status` | `follow.finish-status` | read: which followed workspaces are finished and ready to archive (`finished`, Home's model), and every other one's stay line ([workspaces.md](workspaces.md#finished-workspaces)) |
-| `archive_finished` | `follow.archive-finished` (its dry run's `before` is `follow.finish-status`) | planned: Archive N on Home's Ready to archive; git re-read, `.mcp.json` restored, Paseo's archive never forced, no agent messaged |
+| `archive_finished` | `follow.archive-finished` (its dry run's `before` is `follow.finish-status`) | planned: Archive N on Home's Ready to archive; git re-read, `.mcp.json` restored, Paseo's archive never forced, no agent messaged. The dry run's `question` is Archive N's own, for the workspaces it names (`archiveAllConfirm`) |
 | `project_settings`, `set_project_tracking` | `follow.project-settings`, `follow.set-project-tracking` | read / planned |
 | `pr_workflow`, `set_pr_workflow` | `follow.pr-workflow`, `follow.set-pr-workflow` | read / planned: the [workflows](prs.md#workflows) (each with its repository count), the rule for new repositories (`own`: under the developer's GitHub logins; `other`), each repository's workflow and why (`workflowFrom`), and `canMerge` (false: only its maintainers can merge, [who merges](prs.md#who-merges)); set_pr_workflow defines, edits, renames, deletes and assigns workflows and sets the rule; each repository row carries its merge queue (`queue`, and the override `queueSetting`), and `mergeQueue` sets or clears (null) the override ([merge queues](prs.md#merge-queues), invariant 829; `{kind: "label", label, check?, needsYou?, fast?, every?}` for a queue that takes a [label](prs.md#label-queues), `{kind: "other", check}` to show its status alone) |
 | `pr_stats` | `follow.pr-stats` | read: one repository's PR statistics for a period (people, team numbers, PRs waiting for a first review now with their urls), a person's drill-down with `person`, and `fresh: true` for one sync first ([pr-stats.md](pr-stats.md)) |
@@ -368,6 +368,7 @@ These have no tool because only another component calls them:
 | RPC | Caller |
 | --- | --- |
 | `follow.agent-act`, `follow.overseer-act` | The tool dispatchers above. |
+| `follow.plugin-call` | Follow-up's own worker, never the app or an agent: a chat row (`timeline.append`) that is due outside a handler waits in the worker, which calls this RPC, and its handler adds the row (`server/plugin-call.ts`, `an-rpc-s-client-ends-with-it`). Carries nothing. |
 | `follow.activate` | The `track` tool runs the same `engine.activate`; integration scripts call the RPC to track one workspace explicitly. |
 | `follow.refine-tasks` | Integration scripts: replace a workspace's task list. |
 | `follow.source-setup-start` | Set up (Home's invite, New's Linear line, onboarding's Sources row, the message's footer): starts the Assistant if needed (the click is the consent), records that setup started and asks it to set up the developer's sources. Agents: `overseer_ask` with that ask. |

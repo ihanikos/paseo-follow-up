@@ -4,7 +4,7 @@ import { Icon, ScrollView } from "@getpaseo/plugin/client/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { HostAway, usePrHost, usePrRpc } from "./prs-fleet";
 import { Pressable, Text } from "./text";
-import { bottomInset, Button, errorText, focusRing, IconButton, SubmitScope, text, type Theme } from "./kit";
+import { bottomInset, Button, errorText, focusRing, IconButton, SubmitScope, text, type Theme, hovered, focused } from "./kit";
 import { floating, isLight, withAlpha, type Colors } from "./theme";
 import { BADGE_KEY, PRS_KEY } from "./prs-entry";
 import { DictatedField } from "./dictation";
@@ -13,26 +13,27 @@ import { newOneShot } from "./one-shot";
 import { useText } from "./i18n";
 import { forgetKept, readKept, useKept, writeKept } from "./kept";
 import { keyIsMine, mayTakeFocus } from "./list-keys";
-import { Disc, Newest, OutOfSight } from "./pr-detail";
+import { Disc, Newest, OutOfSight, Threads } from "./pr-detail";
 import { railLine } from "./prs-stacks";
 import { PrSites } from "./pr-sites";
 import { KeysSheet } from "./catch-up";
 import { whenWordsCame } from "./kept-device";
-import { adopt, allMine, goOn, keep, readMine, stillThere, tooOld, typedHere, type Mine } from "./review-words";
+import { adopt, allMine, alsoTold, goOn, keep, readMine, stillThere, tooOld, typedHere, type From, type Mine } from "./review-words";
 import { commentKey } from "../shared/prs-keys";
-import { homeOf, landOn, reviewKey, useReview } from "./pr-review";
+import { homeOf, landOn, reviewKey, summaryKey, useReview, type KeptSummary } from "./pr-review";
 import { patchAllKey, WaitCount } from "./pr-files-all";
 import { openBox, unadded } from "./open-words";
-import { askLine } from "./thread-keys";
+import { askLine, FIRST_OPEN } from "./thread-keys";
 import { RichText } from "./rich-text";
 import { STABLE_GUTTER } from "./scroll-gutter";
 import { pushToast } from "./toast-store";
 import { useFirstWidth } from "./first-width";
+import { DisplaySplit } from "./display-split";
 import { prChangedSinceRpc, prDetailRpc, prPatchRpc, prReviewActRpc, prReviewRpc } from "../shared/contracts";
 import { fileTree } from "../shared/file-tree";
 import { parsePrKey, prSites, prUrl, refOf } from "../shared/forge";
 import { UNDO_MS } from "../shared/pr-undo";
-import { ago, checksUrl, checksWords, PATCHES_PER_READ, prKey, reviewWords, SORTS, stackLabel, type InboxPr, type PrDetail, type Row, type SortKey, type Stack } from "../shared/pr-inbox";
+import { ago, checksUrl, checksWords, PATCHES_PER_READ, prKey, reviewWords, SORTS, stackLabel, threadsWords, type InboxPr, type PrDetail, type Row, type SortKey, type Stack } from "../shared/pr-inbox";
 import { placeOfNote, splitSuggestion } from "../shared/line-notes";
 import { commentWhere, going, NEW_COMMITS, oldCode, reviewRefusal, type ReviewView } from "../shared/pr-review";
 import { again, ASK_MS, askIn, back, decide, doneCount, forward, go, heard, joined, leftWhy, locked, nextTodo, queueOrder, SESSION_KEYS, sessionPress, settled, showsFirst, startReview, synced, todo, undoing, undone, type Mark, type ReviewSession, type Verdict } from "../shared/review-session";
@@ -83,8 +84,6 @@ const LookIcon = ({ c, look, size = 13 }: { c: Colors; look: Look; size?: number
 type Tr = ReturnType<typeof useText>;
 /** Who opened a PR, as the list draws them (invariant 393). */
 const Author = ({ theme, p, size = 18 }: { theme: Theme; p: InboxPr; size?: number }) => <Disc theme={theme} name={p.author.name} login={p.author.login} repo={p.repo} size={size} />;
-const hovered = (s: unknown) => !!(s as { hovered?: boolean }).hovered;
-const focused = (s: unknown) => (s as { focused?: boolean }).focused;
 
 /** A review Undo can still take back, until `until` by the gesture clock. `id`: the worker's name for it, this page's own. */
 type Hold = { id: string; verdict: Verdict; until: number };
@@ -102,11 +101,14 @@ export function ReviewSessionScreen({ theme, compact, now, rows, stacks, all, pr
   const left = (k: string) => { const p = prs.find(p => prKey(p) === k), left = leftWhy(p, logins);
     return { left: p?.state === "OPEN" ? left : null, why: left === "approved" ? reviewWords({ ...p!, decision: left }, logins) : tr(`prs.session.left.${left ?? "gone"}`) }; };
   const [s, setS] = useState<ReviewSession>(() => kept && Date.now() - kept.savedAt < KEEP_MS && nextTodo(kept, null) ? synced(kept, live, left, stacks) : (forgetKept(HEADS), forgetKept(ROWS), startReview(live)));
-  const [box, setBox] = useState<Verdict | null>(null);
+  const [box, setBox] = useState<Verdict | null>(null), /** It opened by itself: the keyboard stays where it was. */ [alone, setAlone] = useState(false);
   const drafts = useSyncExternalStore(readMine, allMine, allMine);
   const [unsaved, setUnsaved] = useState<readonly string[]>([]);
   const [width, setWidth] = useState(0);
   const paneRef = useFirstWidth(width, setWidth);
+  // The PR beside a divider being dragged is laid out by the browser alone; its columns are chosen anew once the drag rests.
+  const resting = useRef<ReturnType<typeof setTimeout>>(undefined), rest = (w: number) => { clearTimeout(resting.current); if (width) resting.current = setTimeout(() => setWidth(w), 150); else setWidth(w); };
+  useEffect(() => () => clearTimeout(resting.current), []);
   const [list, setList] = useState(false);
   const [keys, setKeys] = useState(false);
   const holds = useRef(new Map<string, Hold>());
@@ -145,7 +147,7 @@ export function ReviewSessionScreen({ theme, compact, now, rows, stacks, all, pr
   /** What the page has of the review its words belong to: another computer's says nothing about them. */
   const theirs = (key: string) => { const v = client.getQueryData<ReviewView>(reviewKey(key)), at = allMine()[key]?.host; return v?.host && at && v.host !== at ? undefined : v; };
   /** Kept with its computer: the one whose answer the words were written on. Only those typed before any answer have none yet. */
-  const hosted = (key: string, m: Mine) => { const host = allMine()[key]?.host ?? client.getQueryData<ReviewView>(reviewKey(key))?.host ?? calls.current.owner(key); keep(key, { ...m, ...(host ? { host } : {}) }); };
+  const hosted = (key: string, m: Mine, took?: From) => { const host = allMine()[key]?.host ?? client.getQueryData<ReviewView>(reviewKey(key))?.host ?? calls.current.owner(key); keep(key, { ...m, ...(host ? { host } : {}) }, took); };
   // What the worker holds. `turns`: only the answer to the last thing done to a PR counts.
   const turns = useRef(new Map<string, number>()), asks = useRef(new Map<string, { timer: ReturnType<typeof setTimeout>; tries: number }>());
   /** A save is under way. */
@@ -208,12 +210,14 @@ export function ReviewSessionScreen({ theme, compact, now, rows, stacks, all, pr
     const text = [m.text, m.base, ...m.told ?? []].includes(v.summary) ? m.text : [v.summary, m.text].filter(Boolean).join("\n\n");
     hosted(key, { text, ...(m.maybe ? { maybe: true } : {}) });
   };
+  /** Others were written elsewhere since: both are kept, one under the other. */
+  const also = (key: string, v: ReviewView) => { const { text, way } = allMine()[key] ?? {}; if (text) { keep(key, { ...(way ? { way } : {}), text, blind: true }); join(key, v); } else keep(key, way ? { way } : {}); };
   /** Nobody can tell any more whether a review went out. Its words are in its box again, and only the developer sends them. */
   const unsure = (key: string, verdict: Verdict, words: string) => {
     hosted(key, words ? { text: words, maybe: true } : { text: known(key), base: known(key), maybe: true });
     sign(x => settled(x, key, { kind: "maybe", verdict, ...(words ? { words } : {}) })); if (atNow.current === key && words && !gone.current) setBox(verdict);
   };
-  const tell = (key: string, text: string) => { const m = goOn(allMine()[key]); hosted(key, { ...m, told: [...new Set([...m.told ?? [m.base ?? known(key)], text])] }); };
+  const tell = (key: string, text: string) => { const m = goOn(allMine()[key]); hosted(key, { ...m, told: alsoTold(m.told ?? [m.base ?? known(key)], text) }); };
   // Back in a session: whatever was on its way when it was left has an answer by now, or is asked about again.
   me.current = () => {
     adopt();
@@ -277,8 +281,12 @@ export function ReviewSessionScreen({ theme, compact, now, rows, stacks, all, pr
     read();
     return () => { on = false; clearTimeout(timer); };
   }, [at, unread, !review, box === null, pressed]); // eslint-disable-line react-hooks/exhaustive-deps
-  const words = at ? typedHere(drafts[at]) ?? review?.summary ?? "" : "";
-  const setWords = (v: string) => { if (!at) return; take(); const { back: _, maybe: __, ...m } = goOn(allMine()[at]), next: Mine = { ...m, text: v, ...(!review ? m.text === undefined ? { blind: true } : {} : m.base === undefined && !m.blind ? { base: review.summary } : {}) }; if (review) hosted(at, next); else keep(at, next); };
+  const saved = review?.summary ?? "", typedOn = at ? typedHere(drafts[at]) : undefined, had = typedOn ?? saved;
+  // A Summary typed on the PR's own page and never sent is only drawn here, over what it was typed over or under what isn't its own; typing or a verdict takes it over, also when its words are in the box already (`a-kept-summary-opens-its-box`).
+  const [page] = useKept<KeptSummary | null>(at && summaryKey(at), null), [went, setWent] = useState<KeptSummary | null>(null);
+  const pages = page && review?.key === at && !drafts[at]?.over?.some(f => f.words === page.words) ? page : null, took = pages ? { key: summaryKey(at!), words: pages.words } : undefined, onPage = pages && pages !== went && !had.includes(pages.words.trim()) ? pages : null;
+  const words = !onPage ? had : typedOn === undefined && onPage.seen.includes(saved) || onPage.words.includes(had.trim()) ? onPage.words : `${had}\n\n${onPage.words}`;
+  const setWords = (v: string) => { if (!at) return; take(); const { back: _, maybe: __, ...m } = goOn(allMine()[at]), next: Mine = { ...m, text: v, ...(!review ? m.text === undefined ? { blind: true } : {} : m.base === undefined && !m.blind ? { base: review.summary } : {}) }; if (review) hosted(at, next, took); else keep(at, next); };
   useEffect(() => { if (at && review?.key === at && !away) join(at, review); }, [at, review]); // eslint-disable-line react-hooks/exhaustive-deps
   // Skipping one that maybe went out settles nothing: come back to, it still says so.
   const own = at ? s.marks[at] : undefined, unsaid = at ? drafts[at] : undefined;
@@ -308,19 +316,19 @@ export function ReviewSessionScreen({ theme, compact, now, rows, stacks, all, pr
     // A write makes every read that began before its answer an old one. What the worker has is read before the first.
     const head = seen.current.get(key)?.pr.headSha; if (there) { turn(key); tell(key, text); } const mine = still(key);
     saving.current.add(key);
-    void (!there ? ask({ key }).then(v => { if (mine()) put(key, v); }) : write({ key, op: "summary", summary: text, ...(head ? { head } : {}) })).then(
+    void (!there ? ask({ key }).then(v => { if (mine()) put(key, v); }) : write({ key, op: "summary", summary: text, seen: allMine()[key]!.told, ...(head ? { head } : {}) })).then(
       out => { saving.current.delete(key); const h = out?.review.held;
         // Overtaken by a verdict given here that went with these words: the worker has them as unsent again. Only what was typed since is.
-        if (out && !mine() && h?.state === "sent" && h.id !== there?.held?.id && given.has(h.id)) { put(key, out.review); keep(key, { text: "", ...allMine()[key] }); active?.current(); return; }
-        if (out && mine()) { turn(key); put(key, out.review); forget(key, text, true); failed(false); } save(key); },
+        if (out && !mine() && h?.state === "sent" && h.id !== there?.held?.id && given.has(h.id)) { put(key, out.review); keep(key, { text: "", ...allMine()[key], base: text }); active?.current(); return; }
+        if (out && mine()) { turn(key); put(key, out.review); if (out.unseen) also(key, out.review); else forget(key, text, true); failed(false); } save(key); },
       () => { saving.current.delete(key); if (!mine()) { save(key); return; } failed(true); later(key, askIn(tries), tries + 1, () => save(key, tries + 1)); });
   };
   const typed = at ? drafts[at]?.text : undefined;
   useEffect(() => { if (!box || typed === undefined) return; const x = setTimeout(() => save(at), SAVE_MS); return () => clearTimeout(x); }, [typed, at, box === null]); // eslint-disable-line react-hooks/exhaustive-deps
   const saves = useRef(save); saves.current = save;
   useEffect(() => () => saves.current(), []);
-  const move = (f: (x: ReviewSession) => ReviewSession, sent = false) => { take(); if (!sent) save(); moved.current = gestureNow(); setBox(null); setList(false); setS(f); };
-  const closeBox = () => { take(); save(); setBox(null); };
+  const move = (f: (x: ReviewSession) => ReviewSession, sent = false) => { take(); if (!sent) save(); moved.current = gestureNow(); setBox(null); setAlone(false); setList(false); setS(f); };
+  const closeBox = () => { take(); save(); setBox(null); setAlone(false); };
   useEffect(() => { if ((older || way) && box) closeBox(); }, [older, way]); // eslint-disable-line react-hooks/exhaustive-deps
   /** Comments whose lines are gone wait for a look: the worker sends nothing before that. */
   const old = row && review?.key === at ? oldCode(review.comments, head) : null;
@@ -334,6 +342,13 @@ export function ReviewSessionScreen({ theme, compact, now, rows, stacks, all, pr
     : pushed ? [tr("prs.session.newCommits"), ...since?.files ? [tr("prs.session.changedSince", { count: since.files })] : []].join("\n") : null;
   /** The developer's comments on a PR that no verdict took along yet. */
   const waits = (k: string) => { const m = s.marks[k]; return m && lookOf(m) in SAY ? 0 : client.getQueryData<ReviewView>(reviewKey(k))?.comments.length ?? all.get(k)?.reviewing ?? 0; };
+  const opened = useRef<string | null>(null);
+  // It opens the box by itself, once a visit. One a press sent already, without an answer, may have gone out: the worker is asked first.
+  useEffect(() => {
+    if (!onPage || off) { opened.current = null; return; } if (opened.current === at) return; let on = true; const open = () => { if (on) { opened.current = at; setAlone(true); setBox(b => b ?? "comment"); } };
+    if (onPage.seen.includes(onPage.words)) void ask({ key: at!, of: { id: head, body: onPage.words } }).then(v => { if (v.became !== "same") open(); else if (on) setWent(onPage); }, open); else open();
+    return () => { on = false; };
+  }, [at, onPage, !off]); // eslint-disable-line react-hooks/exhaustive-deps
   const why = (v: Verdict) => row ? reviewRefusal({ key: row.key, event: v, mine: row.mine, open: row.pr.state === "OPEN", pinned: "", head: "", comments: review?.comments.length ?? 0, onGithub: review?.onGithub ?? 0, summary: words }) ?? old : "";
   const submit = (verdict: Verdict) => {
     take();
@@ -343,9 +358,9 @@ export function ReviewSessionScreen({ theme, compact, now, rows, stacks, all, pr
     if (unadded(at, review.comments, tr)) { if (box) closeBox(); return; }
     if (stands(verdict)) { pushToast("info", tr("prs.session.already")); return; }
     const key = at, summary = words.trim(), id = newOneShot(); given.add(id); turn(key); const mine = still(key);
-    tell(key, summary); keep(key, { ...allMine()[key], way: { id, verdict, words: summary, at: gestureNow() } }); hold(key, { id, verdict, until: gestureNow() + UNDO_MS });
+    if (took) setWords(words); tell(key, summary); keep(key, { ...allMine()[key], way: { id, verdict, words: summary, at: gestureNow() } }); hold(key, { id, verdict, until: gestureNow() + UNDO_MS });
     move(x => decide(x, verdict, summary, id), true);
-    send(key, { key, head, op: "hold", hold: id, event: verdict, summary, listed: review.comments.map(x => x.id) }).then(out => { if (mine()) { learn(key, out.review); save(key); } },
+    send(key, { key, head, op: "hold", hold: id, event: verdict, summary, seen: allMine()[key]!.told, listed: review.comments.map(x => x.id) }).then(out => { if (mine()) { learn(key, out.review); save(key); } },
       // The worker said no, or its answer was lost on the way: then it may hold the review all the same.
       () => { if (mine()) void follow(key); });
   };
@@ -388,7 +403,7 @@ export function ReviewSessionScreen({ theme, compact, now, rows, stacks, all, pr
         if (all!.back && tooOld(all!)) { unsure(key, m.verdict, all!.text ?? m.words); save(key); return; }
         // Its words are the newest unless the worker has others by now, written on the PR's own page or elsewhere.
         const has = allMine()[key];
-        if (v.summary && !has?.told?.includes(v.summary)) forget(key, m.words); else if (m.words && has?.text === undefined) keep(key, { ...has, text: m.words });
+        if (v.summary && !has?.told?.includes(v.summary)) also(key, v); else if (m.words && has?.text === undefined) keep(key, { ...has, text: m.words });
         sign(x => m.undo && m.why === undefined ? undone(x, key) : settled(x, key, { kind: "failed", verdict: m.verdict, ...words, why: m.why ?? tr("prs.session.lost") }));
         // Another window's verdict waits there: that one is left alone, and shown.
         if (going(v)) learn(key, v); else if (!gone.current && m.undo && m.words && atNow.current === key) setBox(m.verdict);
@@ -418,9 +433,9 @@ export function ReviewSessionScreen({ theme, compact, now, rows, stacks, all, pr
     hosted(key, { ...allMine()[key], way: { id: h.id, verdict: h.verdict, words: said, at: gestureNow(), undo: true } });
     move(x => undoing(x, key, { id: h.id, verdict: h.verdict, ...(said ? { words: said } : {}) })); atNow.current = key; void follow(key);
   };
-  // One held, going or come back that this session doesn't know of: finished before the app was closed, or by an agent.
+  // One held, going or come back that this session doesn't know of: finished before the app was closed, or by an agent. Also on a PR that left the list and still takes a verdict.
   useEffect(() => {
-    const h = review?.held; if (!at || !h || h.state === "sent" || s.marks[at] || drafts[at]?.way || review.key !== at) return;
+    const h = review?.held, m = at && s.marks[at]; if (!at || !h || h.state === "sent" || m && !(m.kind === "gone" && m.left) || drafts[at]?.way || review.key !== at) return;
     turn(at); learn(at, review);
   }, [at, review, s.marks]); // eslint-disable-line react-hooks/exhaustive-deps
   const skipped = s.order.filter(k => s.marks[k]?.kind === "skipped");
@@ -499,7 +514,7 @@ export function ReviewSessionScreen({ theme, compact, now, rows, stacks, all, pr
     style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0, ...(r === row ? {} : { visibility: "hidden" }) } as object}><OutOfSight.Provider value={r.key !== lit}><Newest.Provider value={nowOf(r)}>{paneOf(r, w)}</Newest.Provider></OutOfSight.Provider></View>);
   const total = s.order.length, done = doneCount(s);
   const place = at ? s.order.indexOf(at) + 1 : total;
-  const queue = <Queue theme={theme} compact={compact} s={s} rows={seen.current} stacks={stacks} now={now} sort={sort} onSort={v => { onSort(v); setS(x => ({ ...x, order: joined(x.order.filter(k => x.marks[k]), queueOrder([...seen.current.values()].filter(r => x.order.includes(r.key) && !x.marks[r.key]), v, stacks).map(r => r.key), stacks) })); }}
+  const queue = <Queue theme={theme} compact={compact} s={s} all={all} rows={seen.current} stacks={stacks} now={now} sort={sort} onSort={v => { onSort(v); setS(x => ({ ...x, order: joined(x.order.filter(k => x.marks[k]), queueOrder([...seen.current.values()].filter(r => x.order.includes(r.key) && !x.marks[r.key]), v, stacks).map(r => r.key), stacks) })); }}
     onGo={k => move(x => go(x, k))} held={held} onUndo={undo} waits={waits} />;
   const pill = held.length > 0 && <UndoPill key={held[held.length - 1]} theme={theme} compact={compact} hold={holds.current.get(held[held.length - 1]!)!} refText={refText(seen.current.get(held[held.length - 1]!))} onUndo={() => undo()} />;
   const verdicts = (dock: boolean) => off ? <View style={{ alignItems: "center", gap: 10, ...(dock ? { flex: 1 } : { flexDirection: "row", maxWidth: 480 }) }}>
@@ -514,8 +529,8 @@ export function ReviewSessionScreen({ theme, compact, now, rows, stacks, all, pr
     <IconButton theme={theme} compact={compact} icon="ArrowLeft" label={tr(compact ? "prs.session.prevTouch" : "prs.session.prev")} disabled={place <= 1 && !!at} onPress={() => move(back)} />
     {at && <Button theme={theme} compact={compact} kind="ghost" title={tr(mark && !todo(mark) ? "prs.session.next" : "prs.session.skip")} icon="ArrowRight" keyHint={compact ? undefined : "J"} onPress={() => move(forward)} />}
   </View>;
-  const words_ = box && row && !older && <Words theme={theme} compact={compact} verdict={box} value={words} onChange={setWords} comments={review ? review.comments : null} unread={comments === null} onGithub={review?.onGithub ? tr("prs.session.onGithub", { count: review.onGithub }) : null} old={old} onJump={cm => { const to = placeOfNote(cm); closeBox(); if (to) askLine(row.key, to); else landOn({ key: row.key, id: cm.id }); }} unsaved={unsaved.includes(row.key)} missed={missed === row.key} why={off ?? (review ? why(box) : missed === row.key ? null : tr("prs.session.notRead"))} onSend={() => press(box)} onClose={closeBox} />;
-  const meta = row && <Meta theme={theme} compact={compact} row={row} now={now} brief={mark?.kind === "failed" || mark?.kind === "maybe"} openLink={openLink} />;
+  const words_ = box && row && !older && <Words theme={theme} compact={compact} verdict={box} quiet={alone} value={words} onChange={setWords} comments={review ? review.comments : null} unread={comments === null} onGithub={review?.onGithub ? tr("prs.session.onGithub", { count: review.onGithub }) : null} old={old} onJump={cm => { const to = placeOfNote(cm); closeBox(); if (to) askLine(row.key, to); else landOn({ key: row.key, id: cm.id }); }} unsaved={unsaved.includes(row.key)} missed={missed === row.key} why={off ?? (review ? why(box) : missed === row.key ? null : tr("prs.session.notRead"))} onSend={() => press(box)} onClose={closeBox} />;
+  const meta = row && <Meta theme={theme} compact={compact} row={row} count={newer?.pr ?? row.pr} now={now} brief={mark?.kind === "failed" || mark?.kind === "maybe"} openLink={openLink} />;
   const checks = row && <Checks c={c} compact={compact} p={nowOf(row).pr} openLink={openLink} />;
   const status = row && <Status c={c} mark={locked(mark) && mark!.kind !== "sending" ? undefined : mark} onLook={() => openLink(row.pr.url)} />;
   const end = !at && <End theme={theme} compact={compact} s={s} rows={seen.current} onGo={k => move(x => go(x, k))} onAgain={() => move(again)} onExit={onExit} openLink={openLink} waits={waits} away={Object.entries(drafts).flatMap(([k, m]) => m.maybe && !seen.current.has(k) ? [[k, m.text!] as const] : [])} />;
@@ -539,7 +554,7 @@ export function ReviewSessionScreen({ theme, compact, now, rows, stacks, all, pr
     </>}
   </View>;
   return <View ref={root} testID="follow-up-review-session" style={{ flex: 1, flexDirection: "row", backgroundColor: c.surface0 }}>
-    <View style={{ width: QUEUE_W, borderRightWidth: 1, borderRightColor: c.border }}>
+    <DisplaySplit theme={theme} field="review_pane_fraction" testID="follow-up-review-split" label={tr("home.catchUp.resizeTheQueue")} defaultFraction={w => w ? 1 - QUEUE_W / w : 0.8} minSide={560} minMain={220} main={<View style={{ flex: 1 }}>
       <View style={{ height: BAR_H, flexDirection: "row", alignItems: "center", gap: 8, paddingLeft: 10, paddingRight: 12 }}>
         <IconButton theme={theme} icon="ChevronLeft" label={tr("prs.session.backToListEsc")} onPress={onExit} />
         <Text accessibilityRole="header" style={[t.title, { flex: 1 }]}>{tr("prs.session.title")}</Text>
@@ -548,8 +563,7 @@ export function ReviewSessionScreen({ theme, compact, now, rows, stacks, all, pr
       </View>
       <Progress c={c} s={s} />
       {queue}
-    </View>
-    <View ref={paneRef} style={{ flex: 1, minWidth: 0 }} onLayout={(e: LayoutChangeEvent) => setWidth(e.nativeEvent.layout.width)}>
+    </View>} side={<View ref={paneRef} style={{ flex: 1, minWidth: 0 }} onLayout={(e: LayoutChangeEvent) => rest(e.nativeEvent.layout.width)}>
       <View style={{ height: BAR_H, flexDirection: "row", alignItems: "center", gap: 16, paddingHorizontal: 20, borderBottomWidth: 1, borderBottomColor: c.border, zIndex: 5 }}>
         <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
           {row && <><View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}><Text accessibilityRole="header" numberOfLines={1} style={[t.title, { flexShrink: 1, fontSize: 15, lineHeight: 20 }]}>{row.pr.title}</Text>{mine}{checks}</View>
@@ -561,7 +575,7 @@ export function ReviewSessionScreen({ theme, compact, now, rows, stacks, all, pr
         {words_}
       </View>
       <View style={{ flex: 1, minHeight: 0 }}>{row ? width > 0 && panes(width) : end}{pill}</View>
-    </View>
+    </View>} />
     {keys && <KeysSheet theme={theme} label={tr("prs.session.keys.title")} keyWidth={84} onClose={() => setKeys(false)} sections={[{ title: tr("prs.session.title"), keys: SESSION_KEYS.map(([key, what]) => ({ key, what: tr(what) })) }]} />}
   </View>;
 }
@@ -573,11 +587,11 @@ const scrollerOf = (root: Dom): Dom | null => root.querySelector('[data-testid="
 const refText = (r: Row | undefined) => r ? refOf(r.pr.repo, r.pr.number) : "";
 
 /** Who opened it, its number and facts, and the way to its page. `brief`: a notice stands beside it, so the facts give way. */
-function Meta({ theme, compact, row, now, brief, openLink }: { theme: Theme; compact: boolean; row: Row; now: number; brief: boolean; openLink: (url: string) => void }) {
+function Meta({ theme, compact, row, count, now, brief, openLink }: { theme: Theme; compact: boolean; row: Row; /** The list's own copy, for its comments: a Resolve shows at once. */ count: InboxPr; now: number; brief: boolean; openLink: (url: string) => void }) {
   const p = row.pr, c = theme.colors, sites = prSites(p), small = { color: c.foregroundMuted, fontSize: 12, lineHeight: 16 }; const tr = useText();
-  return <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flexShrink: brief ? 0 : 1, minWidth: 0 }}><Author theme={theme} p={p} size={16} />{!brief && <Text numberOfLines={1} style={{ ...small, flexShrink: 99 }}>{`${p.author.name} ·`}</Text>}<Text numberOfLines={1} style={{ ...small, flexShrink: 1, marginLeft: brief ? 0 : -3 }}>
+  return <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flexShrink: brief ? 0 : 1, minWidth: 0 }}><Author theme={theme} p={p} size={16} />{!brief && <Text numberOfLines={1} style={{ ...small, flexShrink: 99999 }}>{`${p.author.name} ·`}</Text>}<Text numberOfLines={1} style={{ ...small, flexShrink: 1, marginLeft: brief ? 0 : -3 }}>
     <Text accessibilityRole="link" onPress={() => openLink(sites[0]!.url)}>{refText(row)}</Text>{!brief && <>{` · ${tr("prs.session.files", { count: p.files })} · `}<Size c={c} row={row} />{` · ${ago(now - p.pushedAt)}`}</>}
-  </Text><PrSites theme={theme} compact={compact} sites={sites} openLink={openLink} inline /></View>;
+  </Text>{!brief && <Threads c={c} p={count} compact={compact} onPress={() => askLine(row.key, FIRST_OPEN)} />}<PrSites theme={theme} compact={compact} sites={sites} openLink={openLink} inline /></View>;
 }
 /** Checks that failed or still run, beside the title: a verdict is allowed all the same, but never without seeing them. */
 function Checks({ c, compact, p, openLink }: { c: Colors; compact: boolean; p: InboxPr; openLink: (url: string) => void }) {
@@ -607,7 +621,7 @@ function Progress({ c, s }: { c: Colors; s: ReviewSession }) {
   return <View style={{ height: 2, backgroundColor: c.border }}><View style={{ height: 2, width: `${part * 1e2}%`, backgroundColor: c.accent }} /></View>;
 }
 
-function Queue({ theme, compact, s, rows, stacks, now, sort, onSort, onGo, held, onUndo, waits }: { theme: Theme; compact: boolean; s: ReviewSession; rows: Map<string, Row>; stacks: Map<string, Stack>; now: number; sort: SortKey; onSort: (v: SortKey) => void; onGo: (k: string) => void; held: string[]; onUndo: (k: string) => void; waits: (k: string) => number }) {
+function Queue({ theme, compact, s, all, rows, stacks, now, sort, onSort, onGo, held, onUndo, waits }: { theme: Theme; compact: boolean; s: ReviewSession; all: Map<string, Row>; rows: Map<string, Row>; stacks: Map<string, Stack>; now: number; sort: SortKey; onSort: (v: SortKey) => void; onGo: (k: string) => void; held: string[]; onUndo: (k: string) => void; waits: (k: string) => number }) {
   const c = theme.colors; const tr = useText();
   const keys = Object.keys(SORTS) as SortKey[], small = { color: c.foregroundMuted, fontSize: 11.5, lineHeight: 16 }, pad = compact ? 10 : 7;
   const stackOf = (k: string | undefined) => { const st = k ? stacks.get(k) : undefined; return st && s.order.filter(x => stacks.get(x)?.id === st.id).length > 1 ? st : undefined; };
@@ -618,13 +632,13 @@ function Queue({ theme, compact, s, rows, stacks, now, sort, onSort, onGo, held,
     </Pressable>
     {s.order.map((k, i) => {
       const r = rows.get(k); if (!r) return null;
-      const m = s.marks[k], on = s.at === k, st = stackOf(k);
+      const m = s.marks[k], on = s.at === k, st = stackOf(k), n = (all.get(k) ?? r).pr;
       const first = !!st && stackOf(s.order[i - 1])?.id !== st.id, last = !!st && stackOf(s.order[i + 1])?.id !== st.id;
       return <View key={k}>
         {first && <View style={{ flexDirection: "row", alignItems: "center", gap: 6, paddingLeft: 16, paddingRight: 12, paddingTop: 10, paddingBottom: 2 }}>
           <Icon name="Layers" size={11} color={c.foregroundMuted} /><Text numberOfLines={1} style={{ flex: 1, color: c.foregroundMuted, fontSize: 11.5, fontWeight: "600" }}>{stackLabel(st.prs)}</Text>
         </View>}
-        <Pressable accessibilityRole="button" accessibilityLabel={`${r.pr.title}${m ? `, ${markWords(m, tr)}` : ""}`} aria-current={on ? "true" : undefined} onPress={() => onGo(k)}
+        <Pressable accessibilityRole="button" accessibilityLabel={`${r.pr.title}${m ? `, ${markWords(m, tr)}` : ""}${n.threads.total ? `, ${threadsWords(n)}` : ""}`} aria-current={on ? "true" : undefined} onPress={() => onGo(k)}
           style={x => ({ ...focusRing(focused(x), c, true), flexDirection: "row", gap: 9, marginHorizontal: 8, paddingHorizontal: 8, paddingVertical: pad, borderRadius: 7, marginBottom: last ? 8 : 0,
             backgroundColor: on ? withAlpha(c.foreground, isLight(c) ? 0.08 : 0.12) : hovered(x) ? withAlpha(c.foreground, 0.05) : "transparent" })}>
           <View style={{ width: 14, alignItems: "center", paddingTop: 2 }}>
@@ -636,7 +650,7 @@ function Queue({ theme, compact, s, rows, stacks, now, sort, onSort, onGo, held,
             <Text numberOfLines={2} style={{ color: m && !on ? c.foregroundMuted : c.foreground, fontSize: compact ? 15 : 13, lineHeight: compact ? 20 : 17 }}>{r.pr.title}</Text>
             <View style={{ flexDirection: "row", alignItems: "center", gap: 5 }}><Author theme={theme} p={r.pr} size={16} /><Text numberOfLines={1} style={{ ...small, flexShrink: 1 }}>{r.pr.author.name.split(" ")[0]}{" · "}{!m && <><Size c={c} row={r} />{` · ${ago(now - r.pr.pushedAt)}`}</>}</Text>
               {m && <><Text numberOfLines={1} style={{ ...small, marginLeft: -2, flexShrink: 1, color: m.kind === "failed" ? c.statusDanger : c.foregroundMuted }}>{markWords(m, tr)}</Text>
-              {held.includes(k) && <Pressable style={{ marginLeft: 5 }} accessibilityRole="button" accessibilityLabel={tr("prs.session.undoOf", { ref: refText(r) })} hitSlop={compact ? 14 : 6} onPress={e => { e.stopPropagation(); onUndo(k); }}><Text style={{ ...small, color: c.foreground, fontWeight: "600", textDecorationLine: "underline" }}>{tr("prs.session.undo")}</Text></Pressable>}</>}</View>
+              {held.includes(k) && <Pressable style={{ marginLeft: 5 }} accessibilityRole="button" accessibilityLabel={tr("prs.session.undoOf", { ref: refText(r) })} hitSlop={compact ? 14 : 6} onPress={e => { e.stopPropagation(); onUndo(k); }}><Text style={{ ...small, color: c.foreground, fontWeight: "600", textDecorationLine: "underline" }}>{tr("prs.session.undo")}</Text></Pressable>}</>}<Threads c={c} p={n} /></View>
           </View>
           {waits(k) > 0 && <View style={{ paddingTop: 1 }}><WaitCount c={c} n={waits(k)} /></View>}
         </Pressable>
@@ -661,11 +675,11 @@ function UndoPill({ theme, compact, hold, refText: ref_, onUndo }: { theme: Them
 }
 
 /** The words that go with the verdict, under its buttons and beside the code: the diff still scrolls while it is open. */
-function Words({ theme, compact, verdict, value, onChange, comments, unread, onGithub, old, onJump, unsaved, missed, why, onSend, onClose }: { theme: Theme; compact: boolean; verdict: Verdict; value: string; onChange: (v: string) => void; /** What goes along; null: not known yet. */ comments: ReviewView["comments"] | null; /** What waits on GitHub isn't known yet. */ unread: boolean; onGithub: string | null; /** Why nothing can be sent yet. */ old: string | null; onJump: (cm: ReviewView["comments"][number]) => void; unsaved: boolean; /** Reading what waits there failed. */ missed: boolean; why: string | null; onSend: () => void; onClose: () => void }) {
+function Words({ theme, compact, verdict, quiet, value, onChange, comments, unread, onGithub, old, onJump, unsaved, missed, why, onSend, onClose }: { theme: Theme; compact: boolean; verdict: Verdict; quiet: boolean; value: string; onChange: (v: string) => void; /** What goes along; null: not known yet. */ comments: ReviewView["comments"] | null; /** What waits on GitHub isn't known yet. */ unread: boolean; onGithub: string | null; /** Why nothing can be sent yet. */ old: string | null; onJump: (cm: ReviewView["comments"][number]) => void; unsaved: boolean; /** Reading what waits there failed. */ missed: boolean; why: string | null; onSend: () => void; onClose: () => void }) {
   const c = theme.colors; const tr = useText(); const ask = tr(SAY[verdict][1]);
   return <SubmitScope enabled={!why} onSubmit={onSend} compact={compact} style={{ gap: 10, padding: compact ? 16 : 12, backgroundColor: c.surface0, borderColor: c.border,
     ...(compact ? { borderTopWidth: 1 } : { position: "absolute", top: BAR_H - 6, right: 20, width: 440, borderRadius: 10, zIndex: 20, ...floating(c) } as const) }}>
-    <DictatedField theme={theme} compact={compact} multiline autoFocus value={value} onChangeText={onChange} placeholder={[ask]} accessibilityLabel={ask}
+    <DictatedField theme={theme} compact={compact} multiline autoFocus={!quiet} value={value} onChangeText={onChange} placeholder={[ask]} accessibilityLabel={ask}
       style={{ minHeight: 96, borderWidth: 1, borderColor: c.border, borderRadius: 6, paddingHorizontal: 10, paddingVertical: 8, color: c.foreground, backgroundColor: c.surface0, fontSize: compact ? 16 : 14, lineHeight: 20, textAlignVertical: "top" }} />
     {!!comments?.length && <View testID="follow-up-review-together" style={{ gap: 2 }}>
       <Text style={{ color: c.foreground, fontSize: 12.5, fontWeight: "600", paddingBottom: 2 }}>{tr("prs.lines.together")}</Text>

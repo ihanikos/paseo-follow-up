@@ -56,6 +56,8 @@ const names = (r: Rendered) => [...new Set(r.root.findAll(n => typeof n.type ===
 const button = (r: Rendered, name: string) => { const b = r.root.findAll(n => typeof n.props.onPress === "function" && n.props.accessibilityLabel === name)[0]; assert.ok(b, `${name} in ${names(r).join(", ")}`); return b; };
 const click = (r: Rendered, name: string) => act(async () => { button(r, name).props.onPress(); });
 const HIDE = "Hide: 2 tasks: still needed?";
+/** The row itself: a press opens it and closes it again. */
+const ROW = "2 tasks: still needed? · No change for 14+ days.";
 async function page(t: { after(f: () => unknown): void }, o: { compact?: boolean; stacked?: boolean } = {}) {
   dropRemoval(ALERTS, ID); rpcCalls.length = 0;
   let r!: Rendered; let read = 0;
@@ -66,19 +68,22 @@ async function page(t: { after(f: () => unknown): void }, o: { compact?: boolean
 
 for (const o of [{}, { stacked: true }, { compact: true }]) test(`the x opens the two choices under the row, and closes them again (${JSON.stringify(o)})`, async t => {
   const { r } = await page(t, o);
-  assert.deepEqual(names(r), ["Show the 2 tasks", HIDE]);
+  assert.deepEqual(names(r), [ROW, HIDE]);
   await click(r, HIDE);
-  assert.deepEqual(names(r), ["Show the 2 tasks", HIDE, "Hide for 2 weeks", "Don't ask again"]);
+  assert.deepEqual(names(r), [ROW, HIDE, "Hide for 2 weeks", "Don't ask again"]);
   assert.equal(button(r, HIDE).props.accessibilityState.expanded, true);
   await click(r, HIDE);
-  assert.deepEqual(names(r), ["Show the 2 tasks", HIDE]);
+  assert.deepEqual(names(r), [ROW, HIDE]);
   assert.deepEqual(rpcCalls, [], "nothing is saved by looking");
 });
 
-test("the open row's fold button says Close, so Hide means one thing", async t => {
+test("the whole row opens and closes the tasks, so Hide means one thing", async t => {
   const { r } = await page(t);
-  await click(r, "Show the 2 tasks");
-  assert.ok(names(r).includes("Close the tasks")); assert.deepEqual(names(r).filter(n => /hide/i.test(n)), [HIDE]);
+  assert.equal(button(r, ROW).props["aria-expanded"], false); assert.ok(!names(r).includes("Keep: Task a"));
+  await click(r, ROW);
+  assert.equal(button(r, ROW).props["aria-expanded"], true); assert.ok(JSON.stringify(r.toJSON()).includes("Task a")); assert.deepEqual(names(r).filter(n => /hide/i.test(n)), [HIDE]);
+  await click(r, ROW);
+  assert.equal(button(r, ROW).props["aria-expanded"], false); assert.ok(!JSON.stringify(r.toJSON()).includes("Task a"));
 });
 
 for (const [name, hide, says] of [["Hide for 2 weeks", "2w", "Hidden for 2 weeks. The tasks stay open."], ["Don't ask again", "never", "Won't ask again. Turn it back on in Settings → Agents."]] as const) {

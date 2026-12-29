@@ -118,8 +118,8 @@ no model session starts to recover a name. Tests: `tests/local-titles.test.ts`, 
 `server/transcript-titles.ts` maintains one local receipt index for artifacts still unnamed after the cheap index.
 A background tick runs only with untitled artifacts, is gated by the resource governor, and reads in 1 MB chunks, yielding between chunks. The usual cap is 2 MB; while unnamed artifacts and unread
 bytes remain, the initial backlog uses at most 4 MB per 30-second tick. An ordered live-shaped replay still put
-p90 beyond two hours at 2 MB, so the backlog boost is bounded and verified by the scale check. Scope is every Claude agent whose local agent record belongs to a tracked workspace, including
-historical sessions. Agent metadata is listed once per scope change or five minutes; only the resulting session
+p90 beyond two hours at 2 MB, so the backlog boost is bounded and verified by the scale check. Scope is every Claude agent Paseo lists in a tracked workspace, including
+historical sessions. Paseo's agents are listed (`server/agent-records.ts`) once per scope change or five minutes; only the resulting session
 files are opened. Transcripts from workspaces with unnamed links go first, newest mtime first, then the
 remaining tracked transcripts, newest first. Every file still reads front to back. No timeline read or agent wake is possible through this service.
 
@@ -130,7 +130,7 @@ negative result until it changes, so a missing title never causes another per-UR
 along the way contribute their best title using the same resolver; an index hit fills any tracked workspace's link.
 When every artifact is named, no transcript discovery, stat or read occurs. If untitled artifacts remain but all
 in-scope files are caught up, the index parks with no filesystem work. A changed unnamed-link set, a changed
-tracked scope, or the 30-minute recheck wakes it; that slow recheck rediscovers agent records and checks appends.
+tracked scope, or the 30-minute recheck wakes it; that slow recheck lists the agents again and checks appends.
 Five-minute rediscovery is used only during active backfill. Transcript lines are prefiltered for the bytes
 `rtifact` before UTF-8 decoding and JSON parsing. Oversized individual
 lines are skipped rather than retained without bound. Raw transcript prose is never persisted in this index.

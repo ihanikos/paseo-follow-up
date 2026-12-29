@@ -15,7 +15,7 @@ import { useFeatureOn } from "./features";
 import { Pressable, Text } from "./text";
 import { RepoMenu, type RepoChoice } from "./repo-menu";
 import type { StatsRepoLink } from "./pr-stats";
-import { Button, errorText, IconButton, Segmented, SubmitScope, bottomInset, text, focusRing, rowDomId, useNow, type Theme } from "./kit";
+import { Button, errorText, IconButton, Segmented, SubmitScope, bottomInset, text, focusRing, rowDomId, useNow, type Theme, hovered, focused } from "./kit";
 import { focusRow, useListKeys } from "./list-keys";
 import { KeysSheet } from "./catch-up";
 import { keyLabel } from "../shared/catch-up";
@@ -60,9 +60,9 @@ import type { Workstream } from "../shared/home";
 import { useKept } from "./kept";
 import { useViewChoice } from "./view-choice";
 import { PrSites } from "./pr-sites";
-import { GroupToggle, RailMark, StackCaption, StackPlace } from "./prs-stacks";
+import { GroupToggle, RailMark, railLine, StackCaption, StackPlace } from "./prs-stacks";
 import { GROUP_STACK, connectStacks, railLinks, stackCounts, stackElsewhere } from "../shared/pr-stacks";
-import { ANCHOR_GAP, ANCHOR_H, AnchorLine, Disc, Facts, PrHeadline, GLYPH_ICON, MONO, PrDetailBody, PaneRerun, scrollToView, SmallButton, toneInk, warnInk, useDescription, type FactsCtx, type Anchor, type DetailAnchors, type Measured } from "./pr-detail";
+import { ANCHOR_GAP, ANCHOR_H, AnchorLine, Disc, Facts, PrHeadline, Threads, openInCode, GLYPH_ICON, MONO, PrDetailBody, PaneRerun, scrollToView, SmallButton, toneInk, warnInk, useDescription, type FactsCtx, type Anchor, type DetailAnchors, type Measured } from "./pr-detail";
 import { subjectOfInbox, type PrSubject } from "../shared/pr-subject";
 import { fallbackShown, FALLBACK_MS, keyCopyLinks, PR_FROM_LINK, prLinkOf, type PrLinkTarget } from "../shared/pr-link";
 import { canGoBack, goBack, issues } from "./pr-link";
@@ -70,7 +70,7 @@ import type { Description } from "./pr-detail";
 import { useFilesView } from "./pr-detail";
 import { ReviewButton, RevealContext, reviewKey, useQuoting } from "./pr-review";
 import { openBox } from "./open-words";
-import { askLine } from "./thread-keys";
+import { askDone, askLine, FIRST_OPEN, useAsked } from "./thread-keys";
 import { AfterDelay, Skeleton, Spinner, skeletonColor } from "./motion";
 import { DescriptionSkeleton, ListSkeleton, PaneHeadSkeleton, PhoneListSkeleton } from "./prs-skeleton";
 import { startEvent, type ReviewEvent, type ReviewView } from "../shared/pr-review";
@@ -79,10 +79,10 @@ export { CodeText } from "./pr-detail";
 import {
   BATCH_ACTIONS, queueMoving, tagsPr, ago, age, batchOf, forgeActs, buildInbox, inboxInputOf, drawnSections, searchInbox, sectionAsks, countLine, mergeState, narrowWord, isUndoAction, outcomeButton, outcomeOver, outcomeWord, pageColumns, pageOffered, prKey, readFailedEmpty, PREVIEW, railItems, railPill, refusedLine,
   editLink,
-  rowLabel, CUSTOM_MAX, SORTS, statusGlyphs, threadsTone, threadsWords, type Action, type BatchKind, type Column, type Glyph, type Inbox, type InboxPr,
+  rowLabel, CUSTOM_MAX, SORTS, statusGlyphs, type Action, type BatchKind, type Column, type Glyph, type Inbox, type InboxPr,
   type Outcome, type PageNoun, type PrDetail, type PrInboxView, type PrSections, type Row, type Section, type SectionPref, type Tone,
   offerOf, refuseWhy, stackLabel,
-  compactRef, rowSubLine, threadsShort, wideLayout, shareRoom, previews, facesWidth, namedReviewers, peopleFirst, COLUMNS, changesWidth, reviewerName, linkedRow,
+  compactRef, rowSubLine, wideLayout, shareRoom, previews, facesWidth, namedReviewers, peopleFirst, COLUMNS, changesWidth, reviewerName, linkedRow,
 } from "../shared/pr-inbox";
 import { STABLE_GUTTER } from "./scroll-gutter";
 import { ReviewSessionScreen } from "./review-session";
@@ -135,8 +135,6 @@ export const QUEUED_POLL_MS = 15_000;
 export const prsRefetchMs = (v: PrInboxView | undefined, now = Date.now()) => v?.reading || Object.values(v?.outcomes ?? {}).some(o => o.state === "running") ? READING_MS
   : queueMoving(v?.prs ?? [], now) ? QUEUED_POLL_MS : POLL_MS;
 
-const hovered = (s: unknown) => !!(s as { hovered?: boolean }).hovered;
-const focused = (s: unknown) => (s as { focused?: boolean }).focused;
 
 /** The page's outcome words: every action a batch runs, Undo's runs included, reads on its row while it runs and after (a-click-draws-in-its-frame). */
 /** How long a queued batch waits for an outcome that is missing from a same-boot read: past the server's 10-minute keep. */
@@ -1372,7 +1370,7 @@ function WideRow({ ctx, row, first, grid, section, rail, }: { ctx: RowCtx; row: 
           {draft && <DraftMark muted={c.foregroundMuted} lineHeight={16} />}
           {!!word.text && <MetaPart theme={theme} lead={draft}>{o?.phase === "running" && <View style={{ marginRight: 4 }}><Spinner color={toneInk(c, word.tone)} size={11} /></View>}<WordText ctx={ctx} row={row} word={word} style={{ flexShrink: word.url ? 1 : 0, color: toneInk(c, word.tone), fontSize: 12, lineHeight: 16, fontWeight: o && !failed ? "600" : "400" }} /></MetaPart>}
           {row.stack && <MetaPart theme={theme} lead={draft || !!word.text}><StackPlace theme={theme} row={row} stack={inbox.stacks.get(row.key)?.prs} elsewhere={elsewhereOf(ctx, row, section)} /></MetaPart>}
-          {p.threads.total > 0 && <MetaPart theme={theme} lead={draft || !!word.text || !!row.stack} label={threadsWords(p)}><Icon name="MessageSquare" size={12} color={toneInk(c, threadsTone(p))} /><Text style={{ color: toneInk(c, threadsTone(p)), fontSize: 12, lineHeight: 16, fontVariant: ["tabular-nums"] }}>{threadsShort(p)}</Text></MetaPart>}
+          {p.threads.total > 0 && <MetaPart theme={theme} lead={draft || !!word.text || !!row.stack} ><Threads c={c} p={p} /></MetaPart>}
           {(draft || !!word.text || !!row.stack || p.threads.total > 0) && <MetaDot theme={theme} />}
           <Text numberOfLines={1} style={{ flexShrink: 1, minWidth: 0, color: c.foregroundMuted, fontSize: 12, lineHeight: 16 }}>{rowSubLine(row, inbox.oneRepo || grid.repo, inbox.matchedBy?.get(row.key))}</Text>
         </View>
@@ -1404,7 +1402,7 @@ function MetaLine({ ctx, row, section }: { ctx: RowCtx; row: Row; section: strin
     <Text style={[num, { color: c.foregroundMuted }]}>{compactRef(p, ctx.inbox.oneRepo)}</Text>,
     !!ctx.inbox.matchedBy?.get(row.key) && <Text numberOfLines={1} style={{ maxWidth: compact ? 190 : 180, color: c.foregroundMuted, fontSize: fs, lineHeight: lh }}>{ctx.inbox.matchedBy.get(row.key)}</Text>,
     !!word.text && (o || narrowWord(row, false)) && <>{o?.phase === "running" && <Spinner color={toneInk(c, word.tone)} size={ic} />}<WordText ctx={ctx} row={row} word={word} style={{ maxWidth: compact ? 240 : 190, color: toneInk(c, word.tone), fontSize: fs, lineHeight: lh, fontWeight: o ? "600" : "400" }} /></>,
-    p.threads.total > 0 && <><Icon name="MessageSquare" size={ic} color={toneInk(c, threadsTone(p))} /><Text style={[num, { color: toneInk(c, threadsTone(p)) }]}>{threadsShort(p)}</Text></>,
+    p.threads.total > 0 && <Threads c={c} p={p} fontSize={fs} lineHeight={lh} />,
     <View style={{ flexDirection: "row", marginHorizontal: -4 }}>{statusGlyphs(p, row.me).filter(g => !g.unknown).map(g => <GlyphIcon key={g.what} theme={theme} g={g} p={p} me={row.me} touch={compact} size={ic} />)}</View>,
     // After the icons: the rail beside the row already shows the stack, and the approval must not be what is dropped.
     row.stack && <StackPlace theme={theme} row={row} stack={ctx.inbox.stacks.get(row.key)?.prs} elsewhere={elsewhereOf(ctx, row, section)} size={ic} fontSize={fs} lineHeight={lh} />,
@@ -1648,6 +1646,12 @@ function PrPane({ ctx, row, width, phone = false, onSwitch, onClose, read, back,
     clearTimeout(settle.current); settle.current = setTimeout(() => { if (!ended.current) spy(false); }, 950);
     scrollToView(root, target, scrollY.current, anchorH.current + ANCHOR_GAP);
   };
+  // The count's press, here or in a session's head: the first thread that isn't resolved, in the code where it stands there, else in Conversation.
+  const asked = useAsked(row.key), read_ = description.detail;
+  useEffect(() => {
+    if (asked?.id !== FIRST_OPEN || !read_) return; askDone();
+    const code = openInCode(read_, !!session); if (code) askLine(row.key, code); else jump("conversation");
+  }, [asked, read_]); // eslint-disable-line react-hooks/exhaustive-deps
   // A landed comment on a phone (no DOM): its block scrolls under the held line, a little lower than a section jump.
   const reveal = (v: View) => { if (scroll.current) scrollToView(scroll.current, v as never, scrollY.current, anchorH.current + ANCHOR_GAP + 16); };
   // Esc closes the pane through the page's keys (invariant 370), so it closes the pane first, then the selection.
@@ -1657,6 +1661,7 @@ function PrPane({ ctx, row, width, phone = false, onSwitch, onClose, read, back,
       <Icon name={prGlyph(p)} size={13} color={c.foregroundMuted} />
       <Text style={[t.meta, { flexShrink: 1 }]}>{`${p.repo} ${refOf(p.repo, p.number)}`}</Text>
       {isOpenDraft(p) && <DraftMark muted={c.foregroundMuted} fontSize={t.meta.fontSize} />}
+      <Threads c={c} p={p} compact={compact} onPress={() => askLine(row.key, FIRST_OPEN)} />
       <View style={{ flex: 1 }} />
       <PrSites theme={theme} compact={compact} sites={prSites(p)} openLink={ctx.openLink} />
       <PaneCopyLink theme={theme} compact={compact} links={copyLinks(p)} prKey={row.key} pulse={copyPulse} />
@@ -1838,9 +1843,9 @@ function StackRail({ ctx, row, prs, compact, onSwitch }: { ctx: RowCtx; row: Row
         accessibilityLabel={tr(item.expanded ? "prs.stack.hideMergedLabel" : "prs.stack.mergedLabel", { count: item.count })} onPress={() => setShowMerged(v => !v)}
         style={state => ({ ...focusRing(focused(state), c, true), flexDirection: "row", alignItems: "stretch", gap: 8, marginHorizontal: 6, paddingHorizontal: 6, minHeight: compact ? 44 : 30, borderRadius: 6, backgroundColor: hovered(state) ? c.surface1 : "transparent" })}>
         <View style={{ width: 14, alignItems: "center" }}>
-          <View style={{ width: 2, flex: 1, backgroundColor: i === 0 ? "transparent" : c.border }} />
+          <View style={{ flex: 1, ...(i > 0 && railLine(c)) }} />
           <Icon name="Layers" size={12} color={toneInk(c, "merged")} />
-          <View style={{ width: 2, flex: 1, backgroundColor: c.border }} />
+          <View style={{ flex: 1, ...railLine(c) }} />
         </View>
         <View style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 4 }}>
           <Text numberOfLines={1} style={{ color: c.foregroundMuted, fontSize: compact ? 14 : 13 }}>{tr(item.expanded ? "prs.stack.hideMerged" : "prs.stack.merged", { count: item.count })}</Text>
@@ -1857,16 +1862,16 @@ function StackRail({ ctx, row, prs, compact, onSwitch }: { ctx: RowCtx; row: Row
       return <Pressable key={key} accessibilityRole="button" aria-selected={cur} disabled={!inList} accessibilityLabel={`${refOf(p.repo, p.number)} ${p.title}, ${pill.text}`} onPress={() => onSwitch(key)}
         style={state => ({ ...focusRing(focused(state), c, true), flexDirection: "row", alignItems: "stretch", gap: 8, marginHorizontal: 6, paddingHorizontal: 6, minHeight: compact ? 44 : 30, borderRadius: 6, backgroundColor: cur ? c.surface2 : hovered(state) && inList ? c.surface1 : "transparent" })}>
         <View style={{ width: 14, alignItems: "center" }}>
-          <View style={{ width: 2, flex: 1, backgroundColor: i === 0 ? "transparent" : c.border }} />
+          <View style={{ flex: 1, ...(i > 0 && railLine(c)) }} />
           <View style={{ width: 10, height: 10, borderRadius: 5, borderWidth: 2, borderColor: ink, backgroundColor: m ? ink : c.surface0 }} />
-          <View style={{ width: 2, flex: 1, backgroundColor: c.border }} />
+          <View style={{ flex: 1, ...railLine(c) }} />
         </View>
         <View style={stacked ? { flex: 1, minWidth: 0, alignItems: "flex-start", gap: 3, paddingVertical: 6 } : { flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 8 }}>
           <Text numberOfLines={stacked ? 2 : 1} style={{ ...(stacked ? { alignSelf: "stretch" } : { flex: 1 }), minWidth: 0, color: m ? c.foregroundMuted : c.foreground, fontSize: compact ? 14 : 13, lineHeight: compact ? 19 : 18, fontWeight: cur ? "600" : "400" }}>
             <Text style={{ color: c.foregroundMuted, fontVariant: ["tabular-nums"] }}>{`${refOf(p.repo, p.number)} `}</Text>{p.title}
           </Text>
           <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-            {p.threads.total > 0 && !compact && <Text accessibilityLabel={threadsWords(p)} style={{ color: toneInk(c, threadsTone(p)), fontSize: 12, fontVariant: ["tabular-nums"] }}>{threadsShort(p)}</Text>}
+            {!compact && <Threads c={c} p={p} />}
             <View style={{ paddingHorizontal: 7, paddingVertical: 1, borderRadius: 9, backgroundColor: withAlpha(pill.tone === "muted" ? c.foregroundMuted : ink, isLight(c) ? 0.12 : 0.18) }}>
               <Text numberOfLines={1} style={{ color: ink, fontSize: 11, lineHeight: 16, fontWeight: "600" }}>{pill.text}</Text>
             </View>

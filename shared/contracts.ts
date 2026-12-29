@@ -173,7 +173,7 @@ export const acknowledgeRpc = defineRpc({ name: "follow.acknowledge", input: laz
 export const controlRpc = defineRpc({ name: "follow.control", input: lazySchema(() => z.object({ workspaceId: idSchema, /** Add to repairs (invariant 222): a failing optional check joins the PR's checks repair. */ repairCheck: z.strictObject({ prKey: idSchema, check: z.string().trim().min(1).max(200) }).optional(), enable_auto_sends: z.boolean().optional(), clearHold: z.boolean().optional(), retryBatchId: idSchema.optional(), /** Retry one capped task (Q49): its key. */ retryTask: z.string().max(400).optional(), /** Auto per task: a task key and whether Follow-up sends it. */ taskAuto: z.object({ key: z.string().max(400), auto: z.boolean() }).optional(), /** The developer's "Make main agent": one of the workspace's other root agents. */ mainAgentId: idSchema.optional(),
   /** Later on a workspace-only Needs-you row; null is Bring back now. */ snooze: z.object({ until: z.string().trim().min(1).max(200) }).nullable().optional(),
   /** Mark important / Not important (invariant 319): its Needs-you rows lead Needs you, after blocking asks. */ important: z.boolean().optional() })), output: workspaceSchema });
-export const refreshRpc = defineRpc({ name: "follow.refresh", input: lazySchema(() => z.object({ workspaceId: idSchema.optional() })), output: lazySchema(() => z.object({ ok: z.boolean() })) });
+export const refreshRpc = defineRpc({ name: "follow.refresh", input: lazySchema(() => z.object({ workspaceId: idSchema.optional() })), output: lazySchema(() => z.object({ ok: z.boolean(), waits: z.string().optional() })) });
 
 export const activateRpc = defineRpc({ name: "follow.activate", input: lazySchema(() => z.object({ workspaceId: idSchema })), output: workspaceSchema });
 export const sendRpc = defineRpc({ name: "follow.send", input: lazySchema(() => z.object({ workspaceId: idSchema, batchId: idSchema })), output: workspaceSchema });
@@ -744,7 +744,7 @@ export const prThreadRpc = defineRpc({ name: "follow.pr-thread", input: lazySche
 // A review written on the description (invariants 384, 385): the PR's unsent comments and summary (`follow.pr-review`,
 // no GitHub read), one change to them (`follow.pr-review-act`: add, edit, remove, summary, discard, submit) and its dry
 // run (`follow.pr-review-plan`, pr_review's before: the exact body GitHub gets and any refusal).
-export const prReviewRpc = defineRpc({ name: "follow.pr-review", input: lazySchema(() => z.object({ key: prKeyInput, /** What became of this comment of the review, and whether its last words were these. */ of: z.object({ id: z.string().min(1).max(64), body: z.string().max(REPLY_MAX) }).optional() })), output: reviewViewSchema });
+export const prReviewRpc = defineRpc({ name: "follow.pr-review", input: lazySchema(() => z.object({ key: prKeyInput, /** What became of this comment of the review, and whether its last words were these. With a commit as `id`: whether a review with these words went on it. */ of: z.object({ id: z.string().min(1).max(64), body: z.string().max(REPLY_MAX) }).optional() })), output: reviewViewSchema });
 export const prReviewPlanRpc = defineRpc({ name: "follow.pr-review-plan", input: reviewActSchema, output: reviewPlanSchema });
 export const prReviewActRpc = defineRpc({ name: "follow.pr-review-act", input: reviewActSchema, output: reviewResultSchema });
 /** Faces (invariant 393): each person's forge picture as a data: URL, or null to keep the initials. */
@@ -1078,7 +1078,8 @@ export const archiveReviewRpc = defineRpc({ name: "follow.archive-review", input
   output: lazySchema(() => z.object({ setting: archiveReviewSettingSchema.nullable(), review: archiveReviewViewSchema.nullable(), evidence: z.record(z.string(), z.array(z.string())) })) });
 // The card's own click, and the only call that records a pick. index.server.ts serves it to the app alone, never through
 // the handlers agent tools and the bridge run (`review-archives-only-picks`). It answers once the picks are saved.
-export const archiveReviewPickRpc = defineRpc({ name: "follow.archive-review-pick", input: lazySchema(() => z.strictObject({ review: z.string().min(1).max(100), workspaceIds: z.array(idSchema).min(1).max(SCALE.workspaces) })),
+export const archiveReviewPickRpc = defineRpc({ name: "follow.archive-review-pick", input: lazySchema(() => z.strictObject({ review: z.string().min(1).max(100), workspaceIds: z.array(idSchema).min(1).max(SCALE.workspaces),
+  /** One loose end, after its row asked "Archive anyway?". Without it the worker refuses one. */ anyway: z.literal(true).optional() })),
   output: lazySchema(() => z.object({ ok: z.literal(true) })) });
 // Everything else the card does, and `archive_review_act`: `archive` only tries again what the developer already picked.
 export const archiveReviewActRpc = defineRpc({ name: "follow.archive-review-act", input: lazySchema(() => z.strictObject({ action: z.enum(REVIEW_ACTIONS), workspaceIds: z.array(idSchema).max(SCALE.workspaces).optional() })),

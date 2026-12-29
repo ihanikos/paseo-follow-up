@@ -35,6 +35,8 @@ export const VIEW_CHOICES = {
   stats_sort: (v: unknown): v is string => isSortKey(v),
   /** Follow-up activity's (and its usage's) period. Absent: window. */
   usage_period: (v: unknown): v is string => typeof v === "string" && (USAGE_PERIODS as readonly string[]).includes(v),
+  /** The weekly archive review left open, by its id (client/archive-review.tsx), so the next week's starts closed. Absent: closed. */
+  archive_review_open: (v: unknown): v is string => typeof v === "string" && !!v && v.length <= 200,
   /** The agents tree's one-time offer to stand in for Paseo's subagents pill (client/agent-tree.tsx). Absent: not answered. */
   agents_pill_offer: (v: unknown): v is "dismissed" => v === "dismissed",
 } as const;

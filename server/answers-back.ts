@@ -10,7 +10,8 @@ import { RELAY_FILE, type RelayRequest } from "./relay-return";
  * answers-come-back-to-the-assistant (docs/channels.md#answers-come-back): what the Assistant asked an agent for the
  * developer comes back to the Assistant as a message, wherever they asked (Slack, Telegram, its chat in Paseo), and the
  * Assistant tells them. One when the request settles (the answer, or why there is none), and one when an agent has had
- * it for ten minutes. A withdrawn request says nothing.
+ * it for ten minutes, which says so when its turn was stopped or failed; one stopped after that is told once more, ten
+ * minutes after it stopped. A withdrawn request says nothing.
  *
  * Only a request seen while it was asking is told: `answers.json` keeps the ids, so an old answer is never told again.
  * Without a request through the Assistant nothing is read, written or timed.
@@ -18,7 +19,8 @@ import { RELAY_FILE, type RelayRequest } from "./relay-return";
 
 export type AnswerRequest = Omit<RelayRequest, "origin"> & { ask: string; via?: string; origin?: RelayOrigin | null };
 
-type Asked = { id: string; at: number; told: number | null; slow: number | null };
+/** `ended`: its agent's last turn was cut short, and whether that was told (an-agent-that-stopped-says-so). */
+type Asked = { id: string; at: number; told: number | null; slow: number | null; ended?: { how: "stopped" | "failed"; at: number; told: boolean } | null };
 type State = { version: 1; asked: Asked[] };
 
 export const ANSWERS_FILE = "answers.json";
@@ -37,6 +39,8 @@ export type AnswersBackOptions = {
   tell(text: string, key: string, requestId: string): Promise<void>;
   /** The workspace's name as Home shows it. */
   name(workspaceId: string | null): Promise<string>;
+  /** Whether the agent is in a turn now. */
+  working?(agentId: string): boolean;
   now?: () => number;
   log?: (line: string) => void;
 };
@@ -68,6 +72,17 @@ export class AnswersBack {
     return this.running;
   }
 
+  /** A turn of an agent ended: what it owes waits for nothing while that turn was cut short and no other runs. */
+  async turnEnded(agentId: string, how: "finished" | "stopped" | "failed", at: number): Promise<void> {
+    await this.running;
+    const owed = this.latest.filter(r => mine(r) && r.state === "asking" && r.askedOf === agentId && !!r.deliveredAt && Date.parse(r.deliveredAt) <= at);
+    if (!owed.length || this.stopped) return;
+    const s = await this.read();
+    let dirty = false;
+    for (const a of s.asked) if (owed.some(r => r.id === a.id) && a.told === null && !a.ended?.told && (how !== "finished" || a.ended)) { a.ended = how === "finished" ? null : { how, at, told: false }; dirty = true; }
+    if (dirty) { await this.save(s); await this.changed(this.latest); }
+  }
+
   private async sweep(requests: readonly AnswerRequest[]): Promise<void> {
     const s = await this.read();
     const now = this.now();
@@ -80,10 +95,16 @@ export class AnswersBack {
       if (!a || a.told !== null) continue;
       const event = settled(r);
       if (event === "asking") {
-        if (a.slow !== null || !r.deliveredAt) continue;
-        const at = Date.parse(r.deliveredAt) + ANSWER_SLOW_MS;
+        if (!r.deliveredAt) continue;
+        const cut = a.ended && !a.ended.told ? a.ended : null;
+        if (a.slow !== null && !cut) continue;
+        const at = (a.slow === null ? Date.parse(r.deliveredAt) : cut!.at) + ANSWER_SLOW_MS;
         if (at > now) { due = Math.min(due, at); continue; }
-        if (await this.tell(r, { kind: "slow", minutes: Math.round((now - Date.parse(r.deliveredAt)) / 60_000) }, `answer-slow:${r.id}`)) a.slow = now; else { failed = true; continue; }
+        const ended = cut && !(r.askedOf && this.o.working?.(r.askedOf)) ? cut : null;
+        if (a.slow !== null && !ended) { a.ended = null; await this.save(s); continue; } // it works again: its next end says how that went
+        if (!await this.tell(r, { kind: "slow", minutes: Math.round((now - Date.parse(r.deliveredAt)) / 60_000), ...(ended ? { ended: ended.how } : {}) }, `answer-${a.slow === null ? "slow" : "stopped"}:${r.id}`)) { failed = true; continue; }
+        a.slow ??= now;
+        if (ended) ended.told = true;
       } else {
         if (event && !await this.tell(r, event, `answer:${r.id}`)) { failed = true; continue; }
         a.told = now;

@@ -20,23 +20,23 @@ export const allMine = () => JSON.stringify(readKept("review-session-words", {})
 export const toasts = await import("../../client/toast-store");
 
 export const A = "example/app#41", B = "example/app#42";
-export type Act = { key: string; op: string; event?: HeldView["event"]; summary?: string; head?: string; hold?: string; listed?: string[] };
+export type Act = { key: string; op: string; event?: HeldView["event"]; summary?: string; seen?: string[]; head?: string; hold?: string; listed?: string[] };
 export const view = (key: string, o: Partial<ReviewView> = {}): ReviewView => ({ key, summary: "", head: "", comments: [], onGithub: 0, undoById: true, ...o });
 export const held = (o: Partial<HeldView> = {}): HeldView => ({ id: "h1", state: "held", event: "approve", head: "sha41", at: NOW, left: 8000, ...o });
 export const comment = { id: "c1", body: "Is this still true?", found: true, at: NOW, quote: { exact: "a line", before: "", after: "" } } as unknown as ReviewView["comments"][number];
 /** A promise the test ends itself. */
 export const later = <T,>() => { let ok!: (v: T) => void, no!: (e: Error) => void; const p = new Promise<T>((a, b) => { ok = a; no = b; }); return { p, ok, no }; };
 
-export async function open(t: TestContext, o: { /** The PR under the bar, once the page has this width; absent: nothing. */ wide?: number; pane?: Parameters<typeof ReviewSessionScreen>[0]["pane"]; /** The same app, the session opened again. */ again?: boolean; /** The app started again: its own copy of the screen, and nothing in memory. */ load?: typeof ReviewSessionScreen; /** A second view beside this one, in the same app. */ beside?: { client: ReturnType<typeof testQueryClient>; clock: { now: number } }; prs?: InboxPr[]; act?: (a: Act) => unknown; ask?: (key: string) => unknown; detail?: () => unknown;
+export async function open(t: TestContext, o: { /** A computer's width; absent: a phone's. */ wideApp?: boolean; /** The PR under the bar, once the page has this width; absent: nothing. */ wide?: number; pane?: Parameters<typeof ReviewSessionScreen>[0]["pane"]; /** The same app, the session opened again. */ again?: boolean; /** The app started again: its own copy of the screen, and nothing in memory. */ load?: typeof ReviewSessionScreen; /** A second view beside this one, in the same app. */ beside?: { client: ReturnType<typeof testQueryClient>; clock: { now: number } }; prs?: InboxPr[]; act?: (a: Act) => unknown; ask?: (key: string, of?: { id: string; body: string }) => unknown; detail?: () => unknown;
   /** Over several computers: the page's router, as it is now. */ route?: () => { fleet: ReturnType<typeof createPrsFleet>; alone: string | undefined } } = {}) {
   if (!o.again && !o.beside) { if (!o.load) forgetKept(); t.mock.timers.enable({ apis: ["setTimeout"] }); }
   const clock = o.beside?.clock ?? { now: o.again ? 900_000 : 10_000 }; if (o.again) t.mock.restoreAll(); if (!o.beside) t.mock.method(performance, "now", () => clock.now);
   const writes: Act[] = [], asked: string[] = [], seen: string[] = [], details: string[] = [], opened: string[] = [], links: string[] = [], seenAt: [string, number][] = []; let reads = 0;
-  const since: [string, string][] = [], worker: { act: (a: Act) => unknown; ask: (key: string) => unknown; /** How many files a push changed; none: a computer that can't say. */ since?: () => unknown } = { act: o.act ?? (a => ({ review: view(a.key, a.op === "hold" ? { held: held({ id: a.hold, event: a.event }) } : {}) })), ask: o.ask ?? (key => view(key)) };
+  const since: [string, string][] = [], worker: { act: (a: Act) => unknown; ask: (key: string, of?: { id: string; body: string }) => unknown; /** How many files a push changed; none: a computer that can't say. */ since?: () => unknown } = { act: o.act ?? (a => ({ review: view(a.key, a.op === "hold" ? { held: held({ id: a.hold, event: a.event }) } : {}) })), ask: o.ask ?? (key => view(key)) };
   host.rpc.reply = (name, input) => {
     if (name === "follow.pr-review-act") { writes.push(input); return worker.act(input); }
     if (name === "follow.pr-detail") { details.push(input.key); o.detail?.(); return { files: [], images: {}, links: {} }; }
-    if (name === "follow.pr-review") { asked.push(input.key); return worker.ask(input.key); }
+    if (name === "follow.pr-review") { asked.push(input.key); return worker.ask(input.key, input.of); }
     if (name === "follow.pr-changed-since" && worker.since) { since.push([input.was, input.now]); return Promise.resolve(worker.since()).then(files => ({ files })); }
     throw new Error("not in this test");
   };
@@ -48,7 +48,7 @@ export async function open(t: TestContext, o: { /** The PR under the bar, once t
   const tree = (prs: InboxPr[]) => {
     const inbox = buildInbox({ now: NOW, logins: ["kai-dev"], prs });
     const rows = inbox.sections.find(s => s.id === "review")!.rows;
-    return createElement(QueryClientProvider, { client }, createElement(PrsFleetRouter as never, o.route?.() ?? { fleet: null }, createElement(o.load ?? ReviewSessionScreen, { theme, compact: true, now: NOW, rows, stacks: inbox.stacks, all: inbox.rows, prs, logins: ["kai-dev"], onSeen: (k: string, at: number) => { seen.push(k); seenAt.push([k, at]); }, sort: "updated", onSort() {}, openLink(url: string) { links.push(url); }, onOpen(k: string) { opened.push(k); }, onExit() {}, pane: o.pane ?? (() => null) })));
+    return createElement(QueryClientProvider, { client }, createElement(PrsFleetRouter as never, o.route?.() ?? { fleet: null }, createElement(o.load ?? ReviewSessionScreen, { theme, compact: !o.wideApp, now: NOW, rows, stacks: inbox.stacks, all: inbox.rows, prs, logins: ["kai-dev"], onSeen: (k: string, at: number) => { seen.push(k); seenAt.push([k, at]); }, sort: "updated", onSort() {}, openLink(url: string) { links.push(url); }, onOpen(k: string) { opened.push(k); }, onExit() {}, pane: o.pane ?? (() => null) })));
   };
   const prs = o.prs ?? [pr({ number: 41, ...asks, updatedAt: NOW - 1e6 }), pr({ number: 42, ...asks, updatedAt: NOW - 2e6 })];
   /** `first`, drawn; then everything it set going, until it rests. */
@@ -97,6 +97,9 @@ export function real() {
   const v = (key: string) => view(key, { summary: sum[key] ?? "", ...(has[key] ? { held: has[key] } : {}) });
   const act = (a: Act) => {
     const w = has[a.key]; log.push([a.op, a.event, a.head, a.summary].filter(x => x !== undefined).join(" "));
+    const there = sum[a.key]?.trim() ?? "", unseen = !!a.seen && !a.summary!.includes(there) && !a.seen.some(x => x.trim() === there);
+    if (unseen && a.op === "summary") return { review: v(a.key), unseen };
+    if (unseen && a.op === "hold" && !taken.has(a.hold!)) throw new Error("Something was written in this review since you looked. Read it, then send.");
     if (a.op === "hold" && !taken.has(a.hold!)) { if (w?.state === "sending") throw new Error("on its way"); sum[a.key] = a.summary ?? ""; has[a.key] = held({ id: a.hold, event: a.event, head: a.head }); }
     if (a.op === "summary") { if (w?.state === "held" || w?.state === "sending") throw new Error("about to go"); sum[a.key] = a.summary ?? ""; }
     if (a.op !== "undo") return { review: v(a.key) };

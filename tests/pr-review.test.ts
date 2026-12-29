@@ -282,7 +282,7 @@ test("Follow-up reads its own review back: boxes on images, quotes, the rest as 
   ], IMG_BODY);
   assert.deepEqual(reviewSections(body), [
     { kind: "text", markdown: "Ship it." },
-    { kind: "box", image: 1, src: SHOT, alt: "Delivery log with retries", box: TOP_RIGHT, words: "**In the image above, top right, about a third of the width:** Next retry time too." },
+    { kind: "box", image: 1, src: SHOT, at: SHOT, alt: "Delivery log with retries", box: TOP_RIGHT, words: "Next retry time too." },
     { kind: "quote", quote: "Logs each try in the delivery log.", words: "Which log?" },
   ]);
   assert.deepEqual(reviewSections("LGTM"), [{ kind: "text", markdown: "LGTM" }], "someone else's review is plain Markdown");
@@ -374,6 +374,8 @@ test("the pane's read carries sent reviews with words, oldest first, in the same
   assert.deepEqual(got.map(r => [r.id, r.state, r.author]), [["R0", "changes_requested", "rin-q"], ["R2", "approved", "kai-dev"]], "a bare approval and a pending review aren't drawn");
   assert.equal(got[1]!.name, "Kai Doe");
   assert.equal(conversationCount([], 0, 2), "2 reviews");
+  assert.equal(conversationCount([{ resolved: true }, { resolved: false }] as never, 4, 1), "1 review · 1 of 4 comments resolved");
+  assert.equal(conversationCount([], 0), "No comments");
 });
 
 test("B draws a box only in the viewer and never while typing; the keys sheet lists it where it works", () => {

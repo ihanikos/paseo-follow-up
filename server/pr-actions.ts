@@ -50,7 +50,7 @@ export function mergeRoute(s: Pr["snapshot"]): "label" | "forge" | "graphite" {
 const via = (prs: Pr[]) => { const direct = prs.find(p => forgeMerges(p.snapshot) || labelQueue(prQueue(p.snapshot))); return direct ? forgeName(direct.snapshot) : "Graphite"; };
 const onGitlab = (repo: string) => forgeOf(repo) === "gitlab";
 /** Auto-merge can't work where only the queue's app may push to main: joining the queue is what waits there. */
-const autoMergeRefused = (s: Pr["snapshot"]): string | null => blockedByDesign(prQueue(s)) ? english("prs.queue.noAutoMerge") : null;
+const autoMergeRefused = (s: Pr["snapshot"]): string | null => blockedByDesign(prQueue(s)) ? "This repository merges through a queue, so auto-merge does nothing here" : null;
 const AUTO_MERGE_OFF = "Auto-merge is off in this repository's settings. Turn on Allow auto-merge in the repository's GitHub settings to use When ready.";
 function wire(prs: Pr[]) { return prs.map(p => ({ number: p.number, head: p.snapshot!.head, trunk: p.snapshot!.trunk })); }
 
@@ -162,7 +162,7 @@ export class PrActions {
       const settled = await this.check(workspaceId, a.id).catch(() => null);
       if (settled && settled.state !== "uncertain") continue;
       pending = true;
-      blockers.push(english("prs.queue.pending", { site: via(prs), verb: a.kind === "merge" ? "merge" : a.kind === "request_reviewers" ? "review request" : "merge when ready change", ago: ago(this.now() - Date.parse(a.createdAt)) }));
+      blockers.push(`${via(prs)} hasn't confirmed the ${a.kind === "merge" ? "merge" : a.kind === "request_reviewers" ? "review request" : "merge when ready change"} sent ${ago(this.now() - Date.parse(a.createdAt))} ago. Check the PR: Follow-up settles it once a read shows it queued or merged.`);
       break;
     }
     if (kind === "merge" && w.prActions.some(a => a.kind === "merge" && a.state === "submitted" && prs.some(p => a.heads[p.key] === p.snapshot?.head) && this.now() - Date.parse(a.createdAt) < 30_000)) blockers.push(`A merge was just submitted for this revision. Wait for ${via(prs)}'s result.`);
@@ -419,7 +419,7 @@ export class PrActions {
           if (!gh.retarget) throw new Error("Retargeting isn't available here.");
           if (!s.baseMerged) throw new Error(`${refOf(target.repo, target.number)}'s base ${s.base} isn't a merged PR's branch, so there is nothing to retarget.`);
           await gh.retarget(target, s.baseMerged.into);
-          return { state: "submitted" as const, result: english("prs.baseMerged.done", { pr: refOf(target.repo, target.number), branch: s.baseMerged.into }), from: s.base };
+          return { state: "submitted" as const, result: `Retargeted ${refOf(target.repo, target.number)} to ${s.baseMerged.into}`, from: s.base };
         }
         case "unretarget": {
           // Retarget's Undo (invariant 372): back to the branch it left, named by the page's write record.
@@ -445,7 +445,7 @@ export class PrActions {
           if (!inQueue(prQueueState(target, this.now()))) throw new Error(`${refOf(target.repo, target.number)} isn't in the merge queue.`);
           // In a label queue only the top PR has the label: taking it off there takes the ones under it out too.
           const above = labelQueue(queue) ? target.snapshot!.queueAbove : undefined;
-          if (above) throw new Error(english("prs.queue.removeAbove", { pr: refOf(target.repo, target.number), top: refOf(target.repo, above) }));
+          if (above) throw new Error(`${refOf(target.repo, target.number)} is in the queue with ${refOf(target.repo, above)}. Remove ${refOf(target.repo, above)} instead: it takes both out`);
           if (joinsByLabel(queue)) {
             if (!gh.queueLabel) throw new Error("Removing from the merge queue isn't available here.");
             // Its fast-track goes first: if that fails the PR is still in the queue, so Remove can finish the job. Left
@@ -465,7 +465,7 @@ export class PrActions {
           if (labelQueue(queue)) {
             if (!queue.fast) throw new Error("This repository's merge queue has no fast-track set.");
             if (!gh.queueLabel) throw new Error("Fast-track isn't available here.");
-            const blockers = inQueue(prQueueState(target, this.now())) ? s.queueAbove ? [english("prs.queue.fastAbove", { pr: refOf(target.repo, target.number), top: refOf(target.repo, s.queueAbove) })] : [] : this.joinRefusals(prs);
+            const blockers = inQueue(prQueueState(target, this.now())) ? s.queueAbove ? [`${refOf(target.repo, target.number)} is in the queue with ${refOf(target.repo, s.queueAbove)}. Fast-track ${refOf(target.repo, s.queueAbove)} instead: it takes both to the front`] : [] : this.joinRefusals(prs);
             if (blockers.length) throw new Error(blockers[0]);
             return this.labelEnqueue(prs, joinLabels(queue, true), by);
           }
