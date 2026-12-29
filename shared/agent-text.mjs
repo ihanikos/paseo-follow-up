@@ -10,7 +10,7 @@ import { featureToolsOff } from "./features.mjs";
 // Tool names that read unambiguously in prose: the underscore names a session can list (server/mcp.mjs ROLE_TOOLS and
 // the Overseer's; a test checks it). Action names stay bare: they run through run_action, never as follow_<name>.
 export const TOOL_NAMES = ["workspace_status", "workspace_now", "sync_workspace", "enroll_workspace", "register_pr", "exclude_stack", "update_obligation", "acknowledge_batch", "ask_question", "record_answer", "withdraw_question", "show_card", "link_item", "unlink_item", "needs_you", "declare_done", "agent_digest", "route_candidates", "send_to_agent", "start_workspace", "make_main_agent", "note_question", "context_reply", "wait_for_checks", "find_action", "run_action"];
-const atToolPattern = new RegExp(`(?<![\\w])(${TOOL_NAMES.join("|")})(?![\\w])`, "g");
+const atToolPattern = /* @__PURE__ */ (() => new RegExp(`(?<![\\w])(${TOOL_NAMES.join("|")})(?![\\w])`, "g"))();
 /** Names Follow-up's tools the way the agent has them: follow_<name> for native tools, the bare name on the bridge. */
 export function named(text, isNative) { return isNative ? text.replace(atToolPattern, "follow_$1") : text; }
 
@@ -41,7 +41,7 @@ export const restartToolsLine = names => `Your role in this workspace changed af
  * outside any tracked workspace has needs_you but no tasks: shared/turn-checks.mjs nudgeTasks).
  */
 export const nudgeTaskClause = " (each other one its own task: update_obligation status=blocked need=action)";
-export const nudgeReason = `Before you stop, call needs_you once with what the developer has to do next: a decision with options (or questions=["Q18"] for one that is already an open question), one action only they can take${nudgeTaskClause}, or kind=done ("Nothing needed" plus what you finished), which means nothing for the developer and won't flag you. Then stop; don't repeat your reply.`;
+export const nudgeReason = /* @__PURE__ */ (() => `Before you stop, call needs_you once with what the developer has to do next: a decision with options (or questions=["Q18"] for one that is already an open question), one action only they can take${nudgeTaskClause}, or kind=done ("Nothing needed" plus what you finished), which means nothing for the developer and won't flag you. Then stop; don't repeat your reply.`)();
 /** The nudge for a session with or without update_obligation (invariant 921). */
 export const nudgeReasonFor = (tasks = true) => tasks ? nudgeReason : nudgeReason.replace(nudgeTaskClause, "");
 /**

@@ -62,6 +62,7 @@ for (const [kind, cut] of [["workspace", "workspace.create.request"], ["agent", 
     await s.dispatch({ source: "Rename the export button", projectId: "web" });
     const record = async () => (await s.records())[0]!;
     await until(async () => (await record()).step === "Waiting for Paseo", "it waits for Paseo instead of hanging", 10_000);
+    await s.settle(); // the record says so while the attempt still runs, and a retry then is ignored
     assert.equal((await record()).leftBehind, null);
     clock.now += RETRY_MS.at(-1)! + 1; await s.retryDue(); await s.settle();
     const r = await record();

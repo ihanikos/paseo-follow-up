@@ -2,6 +2,7 @@
 // when it is opened again, gone from this device once they went, and never sent by themselves or twice. Invented data only.
 import test, { type TestContext } from "node:test";
 import assert from "node:assert/strict";
+import { storageChanged } from "./support/other-window";
 import { act, create, createElement, theme, type Rendered } from "./support/render";
 import { testQueryClient } from "./support/query-client";
 import { QueryClientProvider } from "@tanstack/react-query";
@@ -33,6 +34,8 @@ async function device(t: TestContext, m: Real = real()) {
       const left = new Map(has); host.rpc.reply = () => new Promise(() => undefined); await page.leave(); t.mock.timers.reset(); t.mock.restoreAll();
       forgetKept(); has.clear(); for (const [k, v] of left) has.set(k, v);
     },
+    /** Another window of the browser writes; the browser tells this one. */
+    elsewhere: (key: string, v: unknown) => act(async () => { has.set(`follow-up:written:${key}`, JSON.stringify(v)); storageChanged(`follow-up:written:${key}`); }),
     pass: async (ms: number) => { wall.now += ms; await page.pass(ms); },
   };
   return d;
@@ -271,4 +274,35 @@ test("open with nobody typing: nothing is written", async t => {
   const d = await device(t); await leftOnPage(d, WORDS); const s = await d.open(); await d.pass(500); const n = JSON.stringify([...d.has]); let sets = 0;
   const real = (globalThis as unknown as { localStorage: Disk }).localStorage, set = real.setItem; real.setItem = (k, v) => { sets++; set(k, v); }; await d.pass(10_000); await d.pass(10_000);
   assert.equal(sets, 0); assert.equal(JSON.stringify([...d.has]), n); assert.equal(s.field(), WORDS);
+});
+test("the storage is full: typed over or sent, the page's copy stays until the new words are on disk, and shows once meanwhile", async t => {
+  const d = await device(t); await leftOnPage(d, WORDS); let s = await d.open(); await d.pass(1000); d.fill(true);
+  await s.type("The retry loop needs a cap."); assert.equal(s.field(), "The retry loop needs a cap.", "only what was typed"); assert.ok(d.has.has(`follow-up:written:${PAGE}`), "the only copy on disk");
+  await s.type("The retry loop needs a limit."); assert.equal(s.field(), "The retry loop needs a limit."); d.fill(false); await s.type("The retry loop needs an end."); assert.equal(s.field(), "The retry loop needs an end.");
+  assert.equal(d.has.has(`follow-up:written:${PAGE}`), false, "written: the older one goes"); assert.ok(d.kept().includes("needs an end.")); await d.close();
+  const e = await device(t); await leftOnPage(e, WORDS); s = await e.open({ act: a => a.op === "hold" ? never() : e.m.act(a) }); await e.pass(1000); e.fill(true); await s.press("Comment"); assert.equal(holds(s.writes).length, 1); await e.close();
+  assert.ok(e.kept().includes(WORDS), "closed with no answer: still on disk"); s = await e.open(); await e.pass(1000); assert.equal(s.field(), WORDS);
+});
+test("the storage is full, and the words typed over the page's reach the worker: its copy goes, and never comes back", async t => {
+  const d = await device(t); await leftOnPage(d, WORDS); let s = await d.open(); await d.pass(1000); d.fill(true); await s.type("Needs a cap."); await d.pass(2000);
+  assert.equal(d.m.sum[A], "Needs a cap."); assert.equal(s.field(), "Needs a cap."); assert.equal(d.kept().includes(WORDS), false); await d.close();
+  s = await d.open(); await d.pass(2000); assert.equal(s.field(), undefined); await s.press("Comment"); assert.equal(s.field(), "Needs a cap.");
+});
+test("another window changes the page's words while the storage is full here: what it wrote is shown too, and not cleared", async t => {
+  const d = await device(t); await leftOnPage(d, WORDS); const s = await d.open(); await d.pass(1000); d.fill(true); await s.type("Needs a cap.");
+  await d.elsewhere(PAGE, { words: "Written in the other window.", seen: [""] }); assert.equal(s.field(), "Needs a cap.\n\nWritten in the other window."); await d.pass(3000);
+  assert.ok(d.kept().includes("Written in the other window.")); assert.equal(s.field(), "Needs a cap.\n\nWritten in the other window.");
+});
+test("another window changes the page's words while the worker is asked about the old ones: the new ones are asked about, and open", async t => {
+  for (const first of ["before", "after"]) {
+    const d = await device(t); await leftOnPage(d, WORDS, ["", WORDS]); const answers: (() => void)[] = [], of: string[] = [], other = `${WORDS} Add a cap.`;
+    const s = await d.open({ ask: (k, x) => { if (!x) return d.m.v(k); of.push(x.body); return new Promise(done => answers.push(() => done({ ...d.m.v(k), became: x.body === WORDS ? "same" : "other" }))); } }); await d.pass(1000); assert.deepEqual(of, [WORDS]);
+    await d.elsewhere(PAGE, { words: other, seen: ["", WORDS, other] }); assert.deepEqual(of, [WORDS, other]);
+    if (first === "before") answers[0]!(); answers[1]!(); await d.pass(100); if (first === "after") answers[0]!(); await d.pass(1000);
+    assert.equal(s.field(), other, first); assert.equal(s.writes.length, 0); await d.close();
+  }
+});
+test("words another window goes on typing open the box once: closed, it stays closed", async t => {
+  const d = await device(t); await leftOnPage(d, WORDS); const s = await d.open(); await d.pass(1000); await s.press("Close");
+  await d.elsewhere(PAGE, { words: `${WORDS} Add`, seen: [""] }); await d.pass(1000); assert.equal(s.field(), undefined); await s.press("Comment"); assert.equal(s.field(), `${WORDS} Add`);
 });

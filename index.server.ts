@@ -183,6 +183,7 @@ import { readFailedEmpty, type PrInboxView } from "./shared/pr-inbox";
 import { TheirWord } from "./server/their-word-gate";
 import { askPrReader, OutdatedAsks } from "./server/outdated-asks";
 import { FinishGitReader, restoreMcpConfig } from "./server/finish-git";
+import { foldersOf, knowsFolder } from "./server/proven-folder";
 import { archiveFinished, type ArchiveResult } from "./server/finish-archive";
 import { archiveAllConfirm, archiveResultLine, finished, FINISHED_WORD } from "./shared/finish";
 import { closable, closedLines } from "./shared/landed-closes";
@@ -263,6 +264,7 @@ import { githubOffChecksAnswer, waitForChecksAnswer } from "./server/wait-for-ch
 import { ArchiveReview } from "./server/archive-review";
 import { chatFile } from "./server/archive-review-digest";
 import { REVIEW_KEY, REVIEW_SOURCE, isArchiveReview, reviewTitle } from "./shared/archive-review";
+import { keepsFolder } from "./shared/archive-verdicts";
 import { jobAgentRunner, type JobPaseo } from "./server/job-agent";
 import { AiJobs } from "./server/ai-jobs";
 import { USAGE_FILE, readUsage } from "./server/usage-record";
@@ -331,6 +333,8 @@ import { findPr, forgeOf, gitlabParts, mergedKey, prOfUrl, repoOfKey, prKeyOf, r
 import { ALREADY_MERGED, alreadyMergedText } from "./shared/merge-click";
 
 /** Why the queue lets a message go whose agent was archived meanwhile. */
+/** A Refresh of everything while background work is held (invariant 106): the first pass after the hold reads it all. */
+const REFRESH_WAITS = "Not refreshed yet: this computer is busy, so Follow-up waits with reading every workspace, and does it by itself once that ends. With a workspaceId, that workspace's PRs are read now.";
 const AGENT_ARCHIVED = "The agent was archived, so the message wasn't sent.";
 /** Agent calls that only the main agent makes: one of these from a successor means the handover is in use. */
 const MAIN_WORK = new Set(["follow.sync", "follow.register-pr", "follow.obligation", "follow.done", "follow.acknowledge", "follow.exclude-stack", "follow.ask-question", "follow.record-answer", "follow.withdraw-question", "follow.needs-you"]);
@@ -2311,7 +2315,10 @@ export default function contribute(host: PluginServerContext) {
     const recheck = githubSetup().off() ? githubSetup().check().then(() => undefined, () => undefined) : Promise.resolve();
     // Its read stamps go out when the tick lands, not a feed window later: the open view reads no workspace again for them.
     void recheck.then(() => engine.tick({ workspaceId })).then(() => feeds.readsNow(), () => undefined);
-    return { ok: true };
+    // A held pass still reads one followed workspace's PRs (Engine.run), and nothing else: an agent hears that it waits.
+    const one = !!workspaceId && (await store.snapshot()).workspaces.some(w => w.id === workspaceId && w.enable_tracking && !w.archived);
+    const answer: { ok: boolean; waits?: string } = engine.paused() && !one ? { ok: false, waits: REFRESH_WAITS } : { ok: true };
+    return answer;
   });
   // GitHub's sign-in in Settings (docs/prs.md#signing-in-from-settings): nothing runs before a person presses Sign in.
   let signInMade: GithubSignIn | null = null;
@@ -4897,6 +4904,8 @@ export default function contribute(host: PluginServerContext) {
     const role = !own || own.same ? await agentSettings.role("overseer").catch(() => null) : own;
     return { provider: role?.provider?.split("/")[0] ?? "claude", model: role?.model || null, thinking: role?.thinking ?? null };
   };
+  /** Folders a press proved while no pass had found them (server/proven-folder.ts): the review's alone. */
+  const pressFolders = new Map<string, string[]>(), reviewFolders = (id: string) => foldersOf(id, gateway.workspaceCwds, pressFolders);
   const archiveReview: ArchiveReview = new ArchiveReview({
     directory,
     setting: async () => (await store.snapshot()).archive_review ?? null,
@@ -4906,9 +4915,11 @@ export default function contribute(host: PluginServerContext) {
     agents: async (id, fresh) => (await gateway.directory.read(fresh ? { fresh: "agents" } : undefined)).agents.map(r => r.agent).filter(a => a.workspaceId === id),
     // Metadata only, never a load. Paseo also answers to the start of an id and to a title.
     agent: id => withDaemon(async client => { const a = (await client.fetchAgent(id))?.agent; return a?.id === id ? a : null; }),
-    cwds: id => gateway.workspaceCwds.get(id) ?? [],
-    readGit: w => finishGit.read(w),
-    restoreMcp: id => restoreMcpConfig(gateway.workspaceCwds.get(id) ?? []),
+    cwds: reviewFolders,
+    knowsFolder: id => knowsFolder(id, gateway.workspaceCwds, pressFolders, () => gateway.directory.read({ fresh: "agents" })),
+    folderStays: async id => keepsFolder((await gateway.directory.read()).workspaces.find(w => w.id === id)),
+    readGit: w => finishGit.read(w, reviewFolders(w.id)),
+    restoreMcp: id => restoreMcpConfig(reviewFolders(id)),
     refreshPrs: w => engine.readPrsNow(w),
     locate: chatFile(agentRecords.known),
     archive: async id => {
@@ -4938,10 +4949,10 @@ export default function contribute(host: PluginServerContext) {
     return { text: [r.again.length ? `Trying ${r.again.length} the developer picked again.` : "", r.suggested.length ? `${r.suggested.length} marked suggested; nothing archived. Only the developer's click on the card picks a workspace.` : "", r.refused.length ? `${r.refused.length} can't be archived from the review.` : ""].filter(Boolean).join(" ") };
   });
   // Served to the app only: never in `handlers`, so no agent tool, run_action, bridge call or approval can reach it.
-  server.handle(rpc.archiveReviewPickRpc, (async ({ review, workspaceIds }: { review: string; workspaceIds: string[] }, context: PluginHandlerContext) => {
+  server.handle(rpc.archiveReviewPickRpc, (async ({ review, workspaceIds, anyway }: { review: string; workspaceIds: string[]; anyway?: true }, context: PluginHandlerContext) => {
     await reviewOn();
     if (actorOf(context).kind === "agent") throw new Error("Only the developer's click on the card picks a workspace.");
-    await archiveReview.pick(review, workspaceIds);
+    await archiveReview.pick(review, workspaceIds, anyway);
     return { ok: true as const };
   }) as never);
   const reviewTimer = setInterval(() => { if (!stopped && !loadError) void archiveReview.tick().catch(() => undefined); }, 60_000);

@@ -455,7 +455,7 @@ export class SlackChannel {
     if (input.user !== undefined && !MEMBER_ID.test(input.user)) throw new Error(memberHelp);
     let auth;
     try { auth = await this.api(bot).authTest(); } catch (error) { throw new Error(`Slack didn't accept the bot token: ${redactAll(errorText(error), [app, bot])}`); }
-    if (!TEAM_ID.test(auth.team_id) || !auth.bot_id) throw new Error("That isn't a bot token (xoxb-). Copy the Bot User OAuth Token from the app's OAuth & Permissions page.");
+    if (!TEAM_ID.test(auth.team_id) || !auth.bot_id) throw new Error("That isn't a bot token (xoxb-). Copy the Bot User OAuth Token from the app's Install App page.");
     try { await this.api(app).connectionsOpen(); } catch (error) { throw new Error(`Slack didn't accept the app-level token: ${redactAll(errorText(error), [app, bot])}. Make one under Basic Information, App-Level Tokens, with the connections:write scope.`); }
     await this.locked(async () => {
       if (since !== this.disconnects) throw new Error(DISCONNECTED);

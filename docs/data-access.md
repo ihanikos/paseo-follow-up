@@ -42,7 +42,9 @@ is made only of an image anyone can already open or, in a private repository, of
 it put into this description themselves. To tell, Follow-up reads the description's earlier versions and who wrote each.
 Of any other image, or when it can't be told, nothing is uploaded and the box goes in words: GitHub also shows the reviewer
 attachments of other private repositories, which this one's readers may not be allowed to see. GitHub has no way to delete an attachment, so if the
-review then fails, the file stays there with nothing linking to it, and sending again uses the same one.
+review then fails, the file stays there with nothing linking to it. Sending again uses the same one for up to
+an hour. Its address is in the worker's memory only, at most 200 of them; it isn't deleted after the hour, only no longer used.
+Then, or after Follow-up restarted, sending again uploads the picture once more.
 
 GitLab merge requests go through the GitLab CLI, `glab`, signed in on the daemon host (`glab auth login`, or
 `GITLAB_TOKEN` with `GITLAB_HOST` in the daemon's environment); Follow-up keeps no GitLab token of its own. A project

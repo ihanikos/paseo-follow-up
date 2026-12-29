@@ -257,7 +257,8 @@ instead. It sends Paseo's own archive request (`archive_workspace_request`, what
 what Paseo's archive does: every agent in the workspace is archived (a running one stops), its terminals close, it
 leaves the list (and shows under Archived in search), and for a worktree Paseo created Paseo runs the teardown and
 deletes the folder with `git worktree remove --force`, so uncommitted changes there are lost; the branch and its
-commits stay and Paseo can restore it. The confirm step says so for this workspace (`archiveConfirm`), from what
+commits stay and Paseo can restore it, without the files that were only in that folder (`archive-questions-name-what-is-lost`,
+1148.7). The confirm step says so for this workspace (`archiveConfirm`), from what
 Paseo's workspace list already streams (`ArchiveFacts`: kind, `isPaseoOwnedWorktree`, `isDirty`, `diffStat`,
 `aheadOfOrigin`, a running status), never a new git read. Paseo's list streams `isDirty` only once something read the
 worktree's status, so while it's unknown (and no diff) the line says uncommitted changes, if any, are lost; it says

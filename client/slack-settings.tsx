@@ -349,7 +349,7 @@ function TokenBoxes({ kit, s, broken }: { kit: Kit; s: SlackStatus; broken: bool
     const paste = answer && "ok" in answer ? answer : null;
     const wrong = answer && "failed" in answer ? { problem: tr("slack.setup.failed", { why: answer.failed }), fix: null } : paste && !paste.ok ? paste : state === "refused" ? s.tokens.why : null;
     const again = !!values[id] && (!!answer && ("failed" in answer || answer.retry));
-    const label = tr(`slack.setup.${id}`), url = id === "app" ? s.tokens.pages.appLevelTokens : s.tokens.pages.oauth;
+    const label = tr(`slack.setup.${id}`), url = id === "app" ? s.tokens.pages.appLevelTokens : s.tokens.pages.install;
     return <View key={id} style={{ gap: 6 }} testID={`slack-box-${id}`}>
       <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
         <Text style={[t.body, { color: c.foreground }]}>{label}</Text>

@@ -8,6 +8,7 @@
  * - The storage was full, the page said so and the app was closed: words that were never kept anywhere are gone.
  * - Words that a window already showed as waiting or sent, and that are pressed there again, go twice.
  * - A changed comment and what it was changed from can both stay, on purpose: the first words may go twice when both texts, unlike each other, were on the screen as the verdict was pressed.
+ * - A window that still shows a Summary another one sent since: pressed there with another verdict or more words, it goes again.
  *
  * NOT covered, so a green run says nothing of these:
  * - A direct Submit with words only whose answer is lost and then a worker that restarts: it may go twice, since the try is only in memory.
@@ -177,14 +178,17 @@ const end = async (w: World, steps: Step[]): Promise<Run> => {
   for (const x of w.wins) await w.do(["close", x.n]).catch(() => undefined); await w.stop(); return { steps, bad, log: w.log, sent: w.sent() };
 };
 export async function replay(t: TestContext, steps: Step[], tell = false): Promise<Run> { const w = await world(t); w.tell = tell; try { for (const s of steps) await w.do(s); } catch (e) { return broke(w, steps, e); } return end(w, steps); }
-async function random(t: TestContext, seed: number): Promise<Run> {
-  const rnd = mulberry(seed * 2654435761), kind = KINDS[seed % KINDS.length]!, tastes = new Map<string, number>(), long = 8 + Math.floor(rnd() * 40), w = await world(t), steps: Step[] = [];
+/** Between a step in one window and one in another; by then the browser has told that one what was written. */
+const MOMENT: Step = ["pass", 300];
+async function random(t: TestContext, seed: number, first: Step[] = [], only?: Kind): Promise<Run> {
+  const rnd = mulberry(seed * 2654435761), kind = only ?? KINDS[seed % KINDS.length]!, tastes = new Map<string, number>(), long = 8 + Math.floor(rnd() * 40), w = await world(t), steps: Step[] = [];
   // Some runs keep to what people do next, others hardly.
   const close = [0.5, 1, 1.7][Math.floor(rnd() * 3)]!;
   // Every run likes some steps more and leaves others out, so that rare ones meet.
   const taste = (name: string) => { if (name === "habits") return close; const k = name.replace(/\d+/g, ""); if (!tastes.has(k)) tastes.set(k, [0.2, 1, 1, 4][Math.floor(rnd() * 4)]!); return tastes.get(k)!; };
-  const kept = narrowed(mulberry(seed * 40503 + 7));
-  for (let i = 0; i < long; i++) { let s = next(w, kind, rnd, taste, steps.at(-1)); for (let k = 0; k < 60 && !kept(s); k++) s = next(w, kind, rnd, taste, steps.at(-1)); try { if (await w.do(s)) steps.push(s); } catch (e) { return broke(w, [...steps, s], e); } }
+  const kept = only ? (s: Step) => /^(open|close|type)$/.test(String(s[0])) || s[0] === "press" && PLACES[0]!.test(`press ${s[2]}`) : narrowed(mulberry(seed * 40503 + 7));
+  for (const s of first) if (await w.do(s)) steps.push(s);
+  for (let i = 0; i < long; i++) { let s = next(w, kind, rnd, taste, steps.at(-1)); for (let k = 0; k < 60 && !kept(s); k++) s = next(w, kind, rnd, taste, steps.at(-1)); try { if (await w.do(s)) { steps.push(s); if (only) { await w.do(MOMENT); steps.push(MOMENT); } } } catch (e) { return broke(w, [...steps, s], e); } }
   // What a worker wrote is only known to be good once another one has read it.
   if (kind.faults && rnd() < 0.4) { const s: Step = ["restart", "stop"]; if (await w.do(s)) steps.push(s); }
   if (steps.some((s, i) => s[0] === "press" && /^(Save|Add reply)$/.test(String(s[2])) && steps.slice(Math.max(0, i - 3), i).some(x => x[0] === "net" && x[2] === "slow") && /press,\d,Edit.*;type/.test(steps.slice(i + 1, i + 7).join(";")))) over++;
@@ -211,6 +215,37 @@ test("random orders: every word typed is on screen, on disk or on GitHub, exactl
   if (process.env.SEEDS) console.log(`more typed over words whose Save is on its way: ${over} of ${runs} runs`);
   if (process.env.SEEDS) console.log(`words let go twice, by limit: ${JSON.stringify(Object.fromEntries(passed))} in ${runs} runs`);
   assert.equal(fails.length, 0, `\n${fails.join("\n\n")}`);
+});
+
+/** Two windows of one computer with the session open in both, and nothing but reviews: a verdict of one waits its 8 seconds while the other writes and presses, there and on the PR's own page. */
+const BOTH: Step[] = [["open", 1, "session"], ["open", 0, "session"]], WAITS: Step[] = [...BOTH, ["press", 0, "Comment", 0], ["type", 0, 0, "add"], ["press", 0, "Comment", -1], ["open", 0, "page"], ["press", 0, "More ways to review", 0], ["press", 0, "Comment…", -1]], REVIEWS: Kind = { windows: [0, 1], faults: false, pushes: false };
+test("random orders of two windows with the session open in both, one verdict waiting: no Summary is lost", async t => {
+  // Twice is not judged here: a page that was open before still offers a Summary that went since, and the developer presses it (known, see above).
+  const lost = (b: string) => !b.startsWith("twice");
+  // Seeds 17 and 25 each find one of the two ways a Summary was lost here.
+  const n = Number(process.env.BOTH ?? 9), from = Number(process.env.FROM ?? 17), fails: string[] = [];
+  for (let seed = from; seed < from + n && fails.length < MANY; seed++) {
+    const run = await random(t, seed, WAITS, REVIEWS); if (!run.bad.some(lost)) continue;
+    const s = process.env.LONG ? run : await shorter(t, run); fails.push(`seed ${seed}: ${s.bad.join("; ")}\n  steps: ${JSON.stringify(s.steps)}`); if (MANY > 1) console.log(`ZZ ${fails.at(-1)}`);
+  }
+  assert.equal(fails.length, 0, `\n${fails.join("\n\n")}`);
+});
+
+// A Summary typed on the PR's own page while another window's verdict waits its 8 seconds is in the browser only: the worker
+// refuses to save it, and the verdict given with it too. The press takes the page's copy, so the words stay the session's own.
+for (const verdict of ["Comment", "Approve"] as const) test(`a Summary of the PR's own page, sent from another window with ${verdict} while a first verdict waits: it is kept, and goes once`, async t => {
+  for (const typed of [[["type", 0, 0, "clear"], ["type", 0, 0, "add"]], [["type", 0, 0, "add"]], []] as Step[][]) {
+    // Then nothing more; the other window presses too, with the same words in its box; or it is taken back.
+    for (const then of [[], [["press", 0, "Submit", -1]], [["press", 1, "Undo", -1]], [["pass", 300], ["press", 1, "Undo", -1]]] as Step[][]) {
+      const run = await replay(t, [...WAITS, ...typed, ["pass", 300], ["press", 1, verdict, -1], ...then]); assert.deepEqual(run.bad, [], JSON.stringify([typed, then]));
+    }
+  }
+});
+
+// After a no the PR shows the other window's review on its way, with an Undo of its own. The words this window typed are none of its.
+test("a verdict is refused as another window's waits; an Undo that comes too late for that one never takes these words with it", async t => {
+  const run = await replay(t, [...BOTH, ["press", 0, "Comment", 0], ["type", 0, 0, "add"], ["press", 0, "Comment", -1], ["press", 1, "Comment", 0], ["pass", 6500], ["type", 1, 0, "new"], ["press", 1, "Comment", -1], ["pass", 300], ["press", 1, "Undo #4417", 0]]);
+  assert.deepEqual(run.bad, []);
 });
 
 // The storage takes no more just as words that an earlier load of this page left are changed here, and the net is gone, so the
