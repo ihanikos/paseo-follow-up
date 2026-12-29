@@ -39,7 +39,7 @@ async function fixture(t: { after(fn: () => unknown): void }) {
   };
   const state = { version: 1, workspaces: [] } as unknown as State;
   const overseer = new Overseer({ directory: dir, store: { snapshot: async () => state }, inbox, priorities: { read: async () => [] }, enabled: async () => true, provider: "demo/claude", now: () => NOW,
-    tight: async () => false, workspaces: async () => [], sources: { ...sources(ledger), typed: async (_: string, text: string) => spoken && text === spoken ? spoken : null, partly: async (_: string, text: string) => !!spoken && text !== spoken && text.endsWith(spoken) } } as never);
+    tight: async () => false, workspaces: async () => [], sources: { ...sources(ledger), typed: async (_: string, text: string) => spoken && text === spoken ? spoken : null } } as never);
   await overseer.start(paseo);
   const ov = (await overseer.state()).agentId!;
   /** The developer typed `text` (after the Overseer said `said`, if given). */

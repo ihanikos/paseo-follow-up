@@ -505,9 +505,10 @@ it answers itself, bigger work goes to a new workspace.
     Something else counts, about what the card asked.
   - *Whose words they are* (`theirOwn`, `only-their-message-counts`): a message counts as theirs when they typed it in Paseo's app or
     Follow-up delivered it for them (a line, an answer). In an agent started from New the words they typed there count, and
-    with Dictation the words they sent with its Send, when those are the whole message: one that holds more allows nothing and answers
-    nothing (`partlyTheirs`), still takes back what they asked for before it, and nothing older is read as a request for a workspace. Anything else, a message sent from a terminal too, asks first. So does
-    everything while a record it needs can't be read (`server/sent-records.ts`). Follow-up's own boxes in the app send with a typed message's id, and the worker's sends refuse to go without one (`server/worker-send.ts`). In a Reply only the words below the line about its row count. Every permission uses this one check: this
+    with Dictation the words they sent with its Send, when those are the whole message. Anything else, a message sent from a terminal too, asks first. It allows
+    nothing and answers nothing, but taking back needs no proof of who wrote it (`maybeTheirs`): a no in it still takes back what they
+    asked for before, and no older request for a workspace stands behind it. Only a message that a program is known to have sent says nothing at all.
+    Everything asks first while a record it needs can't be read (`server/sent-records.ts`). Follow-up's own boxes in the app send with a typed message's id, and the worker's sends refuse to go without one (`server/worker-send.ts`). In a Reply only the words below the line about its row count. Every permission uses this one check: this
     one, a pull request step, a workspace they asked for. Flags keep their own (`classify`).
   - *What counts* (`coveredBy` in `server/their-word.ts`): an instruction with the act's own verb and the name of what it is about
     ("merge #12 and #13", "archive Refunds export"). Every part of the sentence has to be readable: an instruction, a yes, thanks

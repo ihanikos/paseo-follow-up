@@ -13,7 +13,7 @@ import type { DispatchInput, DispatchPlan } from "./dispatch";
 import type { ChatTail, TailRow } from "./chat-tail";
 import { ledgerSender, type Sources } from "./inbox-classifier";
 import { ENVELOPE_SEPARATOR } from "../shared/queue";
-import { isTheirs } from "./sent-records";
+import { isTheirs, programSent } from "./sent-records";
 
 /**
  * start_workspace for any followed main agent (any-agent-starts-a-workspace, docs/dispatch.md): the developer asks an
@@ -59,12 +59,13 @@ export async function theirOwn(item: PromptItem, at: number, agentId: string, so
 }
 
 /**
- * All the words of a message that isn't theirs as a whole (`theirOwn`), but ends with what they sent with Dictation; null
- * for any other. It allows nothing and answers nothing. A no in it still takes back what they asked for before.
+ * The words of a message that reads like theirs, but that nobody can say they wrote (`theirOwn` is null for it); null when
+ * a program is known to have sent it. Allowing needs that proof and taking back doesn't: it allows nothing and answers
+ * nothing, and a no in it takes back what they asked for before.
  */
-export async function partlyTheirs(item: PromptItem, at: number, agentId: string, sources: Sources): Promise<string | null> {
-  const sender = messageSender(item.text);
-  return sender.kind === "developer" && await sources.partly?.(agentId, item.text, at).catch(() => false) ? ownWords(replyWords(sender.text)) || null : null;
+export async function maybeTheirs(item: PromptItem, agentId: string, sources: Sources): Promise<string | null> {
+  const sender = messageSender(item.text), message = { text: item.text, messageId: item.messageId ?? null, clientMessageId: item.clientMessageId ?? null };
+  return sender.kind === "developer" && !await programSent(message, agentId, sources) ? ownWords(replyWords(sender.text)) || null : null;
 }
 
 /** What is still on its way to their screen when they press Send. */
@@ -94,7 +95,7 @@ export async function seenBefore(entries: readonly TailRow[], prompt: number, ag
 
 /** The developer's last messages in an agent's chat, newest first, each with what the agent said before it. */
 export async function developerTurns(read: (limit: number) => Promise<ChatTail>, agentId: string, sources: Sources, now: number, max = DEVELOPER_TURNS, enough: (turns: AskTurn[]) => boolean = turns => !!startAsk(turns), /** A proposal holds the agent's own tool calls too: what it put on a card. */ cards = false): Promise<AskTurn[]> {
-  let turns: AskTurn[] = [], partly = false;
+  let turns: AskTurn[] = [], stopped = false;
   for (const limit of TAILS) {
     const tail = await read(limit).catch(() => null);
     // Unreadable: what a shorter read found stands, and nothing more is taken for theirs.
@@ -122,7 +123,7 @@ export async function developerTurns(read: (limit: number) => Promise<ChatTail>,
       // A message they forwarded isn't their words (invariant 1282): it asks for nothing and is never quoted as theirs.
       const at = Date.parse(entries[i]!.timestamp ?? "") || now, own = await theirOwn(item as PromptItem, at, agentId, sources);
       // It may change or take back anything before it, so nothing older is read as asked for.
-      if (!own && await partlyTheirs(item as PromptItem, at, agentId, sources)) { partly = true; break; }
+      if (!own && await maybeTheirs(item as PromptItem, agentId, sources)) { stopped = true; break; }
       if (!own) { if (!turns.length) followed = true; if (open?.proposal || sender.kind === "developer") open = null; continue; }
       // How a line marks a voice note, not a word of theirs.
       open = { message: own.replace(/^\[voice \d+:\d\d\] /gm, ""), proposal: "", id: item.messageId ?? item.clientMessageId ?? null, at: Date.parse(entries[i]!.timestamp ?? "") || null, ...(followed && !turns.length ? { followed: true as const } : {}) };
@@ -131,7 +132,7 @@ export async function developerTurns(read: (limit: number) => Promise<ChatTail>,
       // A Reply answers the row it quotes, never what the agent said last.
       if (replyWords(item.text) !== item.text) open = null;
     }
-    if (partly || turns.length >= max || (turns.length && enough(turns)) || tail.start) break;
+    if (stopped || turns.length >= max || (turns.length && enough(turns)) || tail.start) break;
   }
   return turns;
 }

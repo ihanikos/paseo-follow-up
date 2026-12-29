@@ -27,10 +27,13 @@ async function home(t: TestContext, files: Record<string, unknown> = {}, ledger:
   const tail = (chat: Line[]) => async () => ({ start: true, entries: chat.map((l, i) => ({ seqStart: i, turnId: "t1", ...chatRow(l.user !== undefined ? { type: "user_message", text: l.user, messageId: l.id ?? `msg_1766000000000_line${i}` } : { type: "assistant_message", text: l.assistant }, l.at ?? AT) })) }) as never;
   /** What each reader of a permission takes for theirs: the gate, the Assistant's gate, and the start of a workspace. */
   const theirs = async (...chat: Line[]) => {
-    const own = (await theirMessages(tail(chat), ME, sources, { id: "t1", at: null }, AT, () => null, true)).map(m => m.text);
-    const turn = (await theirMessages(tail(chat), ME, sources, { id: "t1", at: null }, AT)).map(m => m.text);
+    const all = await theirMessages(tail(chat), ME, sources, { id: "t1", at: null }, AT, () => null, true), own = all.filter(m => !m.maybe).map(m => m.text);
+    const turn = (await theirMessages(tail(chat), ME, sources, { id: "t1", at: null }, AT)).filter(m => !m.maybe).map(m => m.text);
+    // One that may be theirs allows nothing, whatever it says, and no older request for a workspace stands behind it.
+    const maybe = all.filter(m => m.maybe), since = all.slice(all.findLastIndex(m => m.maybe) + 1).map(m => m.text);
+    for (const verb of ["merge", "ready", "ask-review"] as const) assert.equal(coveredBy(maybe, { verb, targets: [{ kind: "pr", key: "example/app#1", name: "example/app#1" }] }, { workspaces: [], prs: ["example/app#1"] })[0]!.by, null);
     const starts = (await developerTurns(tail(chat), ME, sources, AT, 9, () => false)).map(m => m.message).reverse();
-    assert.deepEqual([turn, starts], [own.slice(own.length - turn.length), own], "every reader of a permission agrees; one reads only since the last answer");
+    assert.deepEqual([turn, starts], [own.slice(own.length - turn.length), since], "every reader of a permission agrees; one reads only since the last answer");
     return own;
   };
   return { put, sources, theirs };
@@ -178,8 +181,9 @@ test("a yes sent with Dictation is about what stood there before the recording b
 
 test("a message that holds more than the words they dictated allows nothing, and still takes back what came before it", async t => {
   const UUID = "8f14e45f-ceea-467f-a0e6-9d2c1f3b7a55", KEY = "example/app#12", known = { workspaces: [], prs: [KEY, "example/app#14"] }, ASK = `Shall I merge ${KEY}?`;
-  const run = async (box: string, words: string, before: { text: string; user?: true }[], start = false) => {
-    const f = await home(t, { "dictation/recordings/rec-1/meta.json": { id: "rec-1", state: "done", text: words, intent: "send", target: `agent:srv-1:${ME}`, createdAt: AT - 6_000, insertedAt: AT + 300 } });
+  // Dictation deletes its record after a day; the chat stays.
+  const run = async (box: string, words: string, before: { text: string; user?: true }[], start = false, kept = true) => {
+    const f = await home(t, !kept ? {} : { "dictation/recordings/rec-1/meta.json": { id: "rec-1", state: "done", text: words, intent: "send", target: `agent:srv-1:${ME}`, createdAt: AT - 6_000, insertedAt: AT + 300 } });
     const rows = [...before.map((b, i) => ({ item: b.user ? { type: "user_message", text: b.text, messageId: `msg_${AT - 60_000 + i * 10_000}_a${i}` } : { type: "assistant_message", text: b.text }, at: AT - 60_000 + i * 10_000 })), { item: { type: "user_message", text: box + words, messageId: UUID }, at: AT }];
     const read = async () => ({ start: true, entries: rows.map(({ item, at }, i) => ({ seqStart: i, turnId: "t1", timestamp: iso(at), item })) });
     if (start) return !!startAsk(await developerTurns(read as never, ME, f.sources, AT));
@@ -192,14 +196,31 @@ test("a message that holds more than the words they dictated allows nothing, and
   assert.equal(await run("Please don't ", `merge ${KEY}`, []), false);
   assert.equal(await run("Not that one, only #14: ", "yes", [{ text: ASK }]), false);
   assert.equal(await run("Thanks. ", `merge ${KEY}`, []), false, "more than those words asks first, whatever it says");
-  for (const [box, words] of [["no, ", "don't"], ["Please don't ", `merge ${KEY}`], ["Not that one, only #14: ", "yes"], ["I changed my mind, ", `leave ${KEY} open`]] as const) assert.equal(await run(box, words, asked), false, `${box}${words}: the older one is taken back`);
+  for (const [box, words] of [["no, ", "don't"], ["Please don't ", `merge ${KEY}`], ["", `don't merge ${KEY}`], ["(", "don't merge it)"], ["Not that one, only #14: ", "yes"], ["I changed my mind, ", `leave ${KEY} open`]] as const) for (const kept of [true, false]) assert.equal(await run(box, words, asked, false, kept), false, `${box}${words}: the older one is taken back`);
   assert.equal(await run("Thanks. ", "Looks good", asked), true, "nothing in it is about that one");
-  const act = { verb: "merge", targets: [{ kind: "pr", key: KEY, name: KEY }] } as const, later = (partly: boolean) => coveredBy([{ id: "m1", text: `Mark ${KEY} ready for review`, before: "", ...(partly ? { partly } : {}) }, { id: "m2", text: "Merge it", before: "" }], act as never, known)[0]!.by;
+  const act = { verb: "merge", targets: [{ kind: "pr", key: KEY, name: KEY }] } as const, later = (maybe: boolean) => coveredBy([{ id: "m1", text: `Mark ${KEY} ready for review`, before: "", ...(maybe ? { maybe } : {}) }, { id: "m2", text: "Merge it", before: "" }], act as never, known)[0]!.by;
   assert.deepEqual([later(false), later(true)], ["m2", null], "what it named isn't the \"it\" of a later message");
   const start = [{ text: "Start a new workspace for the refunds export", user: true as const }];
   assert.equal(await run("", "thanks", start, true), true);
-  assert.equal(await run("Not yet, ", "thanks", start, true), false, "nor does an older request for a workspace stand");
+  for (const kept of [true, false]) assert.equal(await run("Not yet, ", "thanks", start, true, kept), false, "nor does an older request for a workspace stand");
+  assert.equal(await run("", `merge ${KEY}`, [], false, false), false, "without a record it allows nothing");
   assert.equal(await run("Please don't ", "start a new workspace for the refunds export", [], true), false);
+});
+
+test("what a program is known to have sent takes nothing back; one nobody can place does, until they ask again", async t => {
+  const KEY = "example/app#12", UUID = "8f14e45f-ceea-467f-a0e6-9d2c1f3b7a55", NO = `Don't merge ${KEY} before the plan is read again`, asks = { user: `Merge ${KEY}` }, work = { user: "Start a new workspace for the refunds export" };
+  const run = async (files: Record<string, unknown>, ledger: Ledger, chat: { user: string; id?: string }[]) => {
+    const f = await home(t, files, async () => ledger), read = async () => ({ start: true, entries: chat.map((l, i) => ({ seqStart: i, turnId: "t1", timestamp: iso(AT - 60_000 + i * 1_000), item: { type: "user_message", text: l.user, messageId: l.id ?? `msg_${AT - 60_000 + i * 1_000}_a` } })) }) as never;
+    return [coveredBy(await theirMessages(read, ME, f.sources, { id: "t1", at: null }, AT), { verb: "merge", targets: [{ kind: "pr", key: KEY, name: KEY }] }, { workspaces: [], prs: [KEY] })[0]!.by !== null, !!startAsk(await developerTurns(read, ME, f.sources, AT))];
+  };
+  const schedule = { "schedules/a.json": { prompt: NO, target: { type: "agent", agentId: ME }, runs: [] } }, said = { user: NO, id: UUID };
+  for (const [name, files, ledger] of [["Smart Session", smart(compaction({ continuationMessage: NO })), []], ["a schedule", schedule, []], ["Follow-up's list", {}, [{ agentId: ME, messageId: UUID, at: iso(AT) }]]] as const) {
+    assert.equal((await run(files, [...ledger], [asks, said]))[0], true, name);
+    assert.equal((await run(files, [...ledger], [work, said]))[1], true, name);
+  }
+  assert.deepEqual([(await run({}, [], [asks, said]))[0], (await run({}, [], [work, said]))[1]], [false, false], "nobody can place it");
+  assert.equal((await run({ [SMART]: "{ broken" }, [], [asks, said]))[0], false, "a record that can't be read");
+  assert.equal((await run({}, [], [asks, said, asks]))[0], true, "asked for again");
 });
 
 test("of two recordings with the same words, a message has the time of its own, whichever the folder lists first", async t => {
