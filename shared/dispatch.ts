@@ -28,6 +28,9 @@ export const UNDO_WINDOW_MS = 10 * 60_000;
 export const BODY_MAX_BYTES = 4096;
 /** An action's instructions template. */
 export const INSTRUCTIONS_MAX = 8192;
+/** What a person can type in New: the work and the note. */
+export const TYPED_PARTS = ["words", "note"] as const;
+export const TYPED_PARTS_MAX = TYPED_PARTS.length;
 /** Dispatch records kept (the newest; the rest are dropped). */
 export const RECORDS_MAX = 50;
 /** Actions New keeps (built-ins included): a list the developer writes by hand. */
@@ -245,6 +248,8 @@ export function repeatedValues(used: readonly string[], value: (name: string) =>
   }
   return out;
 }
+/** What stands before the note in the first message. */
+export const NOTE_LEAD = "Note from the developer: ";
 /**
  * The agent's first message: the action's template with each placeholder filled (`{body}` clipped to BODY_MAX_BYTES),
  * plus the developer's note. An empty placeholder renders as nothing; a line whose every placeholder is empty is
@@ -296,7 +301,7 @@ export function renderAction(action: Pick<DispatchAction, "instructions">, value
   }
   let text = lines.join("\n").replace(/\n{3,}/g, "\n\n").trim();
   const n = note?.trim();
-  if (n) text += `\n\nNote from the developer: ${n}`;
+  if (n) text += `\n\n${NOTE_LEAD}${n}`;
   return text;
 }
 /** A short stable hash of the rendered instructions: an agent's confirm refuses a plan whose text changed since. */
@@ -610,6 +615,11 @@ export const dispatchRecordSchema = lazySchema(() => z.object({
   /** The dispatch's own agent pick (the Agent chip), kept so a queued retry starts the same agent. */
   agent: actionAgentSchema.nullable().default(null),
   promptHash: z.string().max(16),
+  /**
+   * Which parts of the first message the developer typed in New ([from, to] in it), `length` its own length; no words.
+   * Absent: nobody typed any (an agent's dispatch, words that were filled in, an issue's text), so it allows nothing.
+   */
+  typed: z.object({ length: z.number().int().nonnegative(), parts: z.array(z.tuple([z.number().int().nonnegative(), z.number().int().nonnegative()])).max(TYPED_PARTS_MAX) }).optional(),
   /** The agent's first message, kept only until it is sent (a queued dispatch resends it after a restart). */
   prompt: z.string().max(INSTRUCTIONS_MAX + BODY_MAX_BYTES * 2 + 4096).nullable(),
   /** Pasted images (server/image-store.ts refs), kept with the prompt until the agent is created or the dispatch fails. */

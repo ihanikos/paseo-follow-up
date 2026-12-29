@@ -641,7 +641,9 @@ export function NewDialog({ request, theme, layout, navigation, onClose, openSet
       const shownGuess = planNow?.where.how === "words" && !overrides.projectId && planNow.where.projectId ? { projectId: planNow.where.projectId } : {};
       // The toast reads and undoes on the host the dispatch went to, whatever the dialog shows after it closes.
       const sentVia = viaRef.current; const sentHost = target && target !== fleet?.lead ? target.hostId : null;
-      const out = await send({ source, actionId, ...shownGuess, ...imageNames, ...overrides, note: overrides.note || undefined, ...(images ? { images } : {}) }) as { dispatchId: string; record: DispatchRecord };
+      // Words this window filled in (a row's Send to an agent, a link) aren't theirs until they change them. Another host's copy may be too old to take the field.
+      const typed = sentVia ? [] : [...row?.kind === "words" && !row.images && query !== (request.source ?? "") ? ["words" as const] : [], ...overrides.note && overrides.note !== request.note ? ["note" as const] : []];
+      const out = await send({ ...(typed.length ? { typed } : {}), source, actionId, ...shownGuess, ...imageNames, ...overrides, note: overrides.note || undefined, ...(images ? { images } : {}) }) as { dispatchId: string; record: DispatchRecord };
       // dispatch-is-quick: accepted is enough. The sheet closes now and a toast follows the dispatch to the end.
       img.clear(); setQuery(request.source ?? "");
       followDispatch(out.record, {
@@ -816,10 +818,10 @@ export function NewHost({ theme, layout, navigation, openSettings, fleet = null 
   if (!request) return anchor;
   const c = theme.colors;
   const dialog = <NewDialog key={request.token} request={request} theme={theme} layout={layout} navigation={navigation} fleet={fleet} onClose={closeNew} openSettings={openSettings && (() => { closeNew(); openSettings(); })} />;
-  if (layout.compact) return <>{anchor}<View role="dialog" aria-modal aria-label={NEW_NAME} style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0, zIndex: 50, backgroundColor: c.surface0 }}>{dialog}</View></>;
+  if (layout.compact) return <>{anchor}<View role="dialog" aria-modal aria-label={NEW_NAME} style={{ ...FILL, zIndex: 50, backgroundColor: c.surface0 }}>{dialog}</View></>;
   const width = Math.min(1060, win.width - 64), height = Math.min(796, win.height - inset - 64);
   return <>{anchor}<FullWindow onClose={closeNew}><View role="dialog" aria-modal aria-label={NEW_NAME} style={{ ...FILL, paddingTop: inset, alignItems: "center", justifyContent: "center" }}>
-    <Pressable accessible={false} focusable={false} importantForAccessibility="no" onPress={closeNew} style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0, backgroundColor: "rgba(0,0,0,0.42)" }} />
+    <Pressable accessible={false} focusable={false} importantForAccessibility="no" onPress={closeNew} style={{ ...FILL, backgroundColor: "rgba(0,0,0,0.42)" }} />
     <View style={{ width, height, borderRadius: 12, overflow: "hidden", backgroundColor: c.surface0, borderWidth: 1, borderColor: c.border, boxShadow: "0px 24px 64px rgba(0,0,0,0.28)" } as ViewStyle}>{dialog}</View>
   </View></FullWindow></>;
 }

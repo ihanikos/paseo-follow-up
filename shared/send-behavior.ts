@@ -57,6 +57,8 @@ export type SendHandle = {
 /**
  * Every message Follow-up sends through an agent handle (its reply boxes, the Assistant). Reads the agent now, and its
  * newest rows only while a turn runs, so it never wakes one. A read that fails waits behind the turn, never replaces it.
+ * Without a `messageId` it is one typed in the app, and gets the id Paseo's own box gives (only-their-message-counts): the
+ * worker sends through server/worker-send.ts, which refuses one without an id.
  */
 export async function sendToAgent(handle: SendHandle, text: string, options: Record<string, unknown> = {}): Promise<void> {
   // Unknown (a read that failed) counts as running: the message waits rather than replace a turn.
@@ -69,7 +71,7 @@ export async function sendToAgent(handle: SendHandle, text: string, options: Rec
       behavior = sendBehavior({ status: agent.status, turnId: turnIdOf(agent.activeTurn) }, page.entries as TurnEntry[], text);
     }
   } catch { /* queue */ }
-  await sendWith(behavior, running, activeTurnBehavior => handle.send(text, { ...options, activeTurnBehavior } as never));
+  await sendWith(behavior, running, activeTurnBehavior => handle.send(text, { messageId: `msg_${Date.now()}_${Math.random() * 1e9 | 0}`, ...options, activeTurnBehavior } as never));
 }
 /** What stays in a box once `sent` went: the words typed after it. Words changed since stay whole, never cut. */
 export const unsentWords = (now: string, sent: string) => now.startsWith(sent) ? now.slice(sent.length).trimStart() : now;

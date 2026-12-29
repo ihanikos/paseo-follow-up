@@ -1,4 +1,4 @@
-import { sendToAgent } from "../shared/send-behavior";
+import { sendToAgent } from "./worker-send";
 import { clipText } from "../shared/clip-text";
 import { picksOwnMode, withoutFacts, type HelperLaunch } from "../shared/launch-mode";
 import { workspaceName } from "../shared/workspace-name";
@@ -20,7 +20,8 @@ import type { Brief } from "../shared/brief";
 import { flagHeadline } from "../shared/headline";
 import { rowFlagHeadline, tailSteps, HOME_GROUPS, type PaseoWorkspaceLite, type TailStep } from "../shared/home";
 import { isOpen as questionOpen } from "../shared/questions";
-import { classify, latestPrompt, ledgerSender, type Sources } from "./inbox-classifier";
+import { latestPrompt, ledgerSender, type Sources } from "./inbox-classifier";
+import { isTheirs } from "./sent-records";
 import type { ChannelId } from "../shared/channel-id";
 import { NO_WAY_BACK, answerThere, noticeOrigin, noticeThreads, relayPrompt, type RelayOrigin } from "../shared/relay";
 import { channelOf, threadOf, threadsOf } from "../shared/channel";
@@ -40,7 +41,7 @@ import { transcriptTail } from "./transcript";
 import { modelName, resolveAgentPick, type AgentPick, type Catalog } from "../shared/agent-settings";
 import { refOf } from "../shared/forge";
 import { linearKey } from "../shared/linked";
-import { developerTurns } from "./start-workspace";
+import { developerTurns, replyWords, seenBefore } from "./start-workspace";
 import { chatTail, type TailPage } from "./chat-tail";
 import { recordOf } from "./agent-records";
 import { cardBrief, unrecorded, usedUp, type FrozenPlan, type AskedStart, type HeldPlans, type UsedPress } from "./held-plans";
@@ -349,11 +350,14 @@ export class Overseer {
    * The developer's words from the omnibox: start the Overseer if this is the first use (asking is the click), bring
    * it back if it was archived, then send the text unchanged. Sending may load the Overseer; that's the ask.
    */
-  async ask(paseo: OverseerPaseo, text: string, images?: { data: string; mimeType: string }[]): Promise<OverseerState> {
+  /** `theirs`: the developer typed it in Follow-up's own box, so it is noted as their message (only-their-message-counts). An agent's overseer_ask comes the same way and never is. */
+  async ask(paseo: OverseerPaseo, text: string, images?: { data: string; mimeType: string }[], theirs = false): Promise<OverseerState> {
     const ask = text.trim();
     if (!ask) throw new Error("Type what you want the Assistant to do.");
     const s = await this.begin(paseo);
-    await sendToAgent(paseo.agents.ref(s.agentId!), ask, images?.length ? { images } : {});
+    const messageId = randomUUID();
+    if (theirs) await this.d.inbox.noteDelivery(s.agentId!, messageId, "developer");
+    await sendToAgent(paseo.agents.ref(s.agentId!), ask, { messageId, ...(images?.length ? { images } : {}) });
     return s;
   }
 
@@ -776,7 +780,7 @@ export class Overseer {
    * The developer's latest message to the Overseer, or null when the newest prompt is anyone else's (another agent,
    * a child's notification, a schedule, Follow-up's own send). A "Follow-up answer" counts only when the delivery
    * ledger shows the developer clicked it; another agent answering the Overseer's card never approves.
-   * The Overseer is mid-turn when it calls a tool, so it is loaded; the transcript covers the rare other case.
+   * The Overseer is mid-turn when it calls a tool, so it is loaded; one that isn't has nothing here, so it asks.
    * `proposal`: what the Overseer said since their previous one, its reply text and its tool calls (a needs_you card),
    * which a bare "yes" approves.
    */
@@ -785,23 +789,24 @@ export class Overseer {
     const agent = (await paseo.agents.ref(agentId).refresh().catch(() => null))?.agent ?? null;
     if (agent && isLoaded(agent)) {
       const page = await this.chatTail(paseo, agentId, 40).catch(() => null);
-      const items = page ? [...page.entries].sort((a, b) => a.seqStart - b.seqStart).map(e => e.item) : [];
+      const rows = page ? [...page.entries].sort((a, b) => a.seqStart - b.seqStart) : [], items = rows.map(e => e.item);
       const prompt = page ? latestPrompt(items) : null;
       if (!prompt?.message || typeof prompt.sender === "string") return { message: null, proposal: "" };
-      const proposal = proposalBefore(items, prompt.message.text);
-      const sources = this.d.sources ?? NO_SOURCES;
+      const sources = this.d.sources ?? NO_SOURCES, asked = items.findLastIndex(i => (i as { type?: string; text?: unknown } | null)?.type === "user_message" && (i as { text?: unknown }).text === prompt.message!.text);
+      const seen = await seenBefore(rows, asked, agentId, sources), from = items.slice(0, asked).findLastIndex(i => (i as { type?: string } | null)?.type === "user_message") + 1;
+      // With a reply still being written, nothing before it is a proposal; a card not yet there isn't one either.
+      const shown = rows.map((_, i) => i < from || i >= asked || seen(i)), cut = items.some((it, i) => !shown[i] && (it as { type?: string } | null)?.type === "assistant_message");
+      const proposal = cut ? "" : proposalBefore(items.filter((_, i) => shown[i]), prompt.message.text);
+      const when = page!.entries.findLast(e => (e.item as { text?: unknown }).text === prompt.message!.text)?.timestamp, said = await sources.typed?.(agentId, prompt.message.text, Date.parse(when ?? "") || this.now()).catch(() => null);
+      if (said) return { message: said, proposal };
+      if (!await isTheirs(prompt.message, agentId, sources)) return { message: null, proposal: "" };
       if (prompt.sender.kind === "follow-up" && prompt.sender.what === "answer") return { message: await ledgerSender(prompt.message, agentId, this.now(), sources) === "tom" ? prompt.message.text : null, proposal };
       if (prompt.sender.kind !== "developer") return { message: null, proposal };
-      return { message: await classify(prompt.message, agentId, this.now(), sources) === "tom" ? prompt.sender.text : null, proposal };
+      const words = replyWords(prompt.sender.text);
+      return { message: words, proposal: words === prompt.sender.text ? proposal : "" };
     }
-    // Transcript steps say "you" only for the developer's own message (shared/message-sender.ts).
-    const read = await this.steps(paseo, agentId, 20, agent).catch(() => null);
-    const steps = read?.steps ?? [];
-    const at = steps.map(x => x.kind === "you" || x.kind === "message").lastIndexOf(true);
-    if (at < 0 || steps[at].kind !== "you") return { message: null, proposal: "" };
-    const before = steps.slice(0, at);
-    const since = before.map(x => x.kind === "you" || x.kind === "message").lastIndexOf(true);
-    return { message: steps[at].text, proposal: before.slice(since + 1).filter(x => x.kind === "agent").map(x => x.text).join("\n") };
+    // Not loaded: its transcript has no message ids, so nobody can tell whose message it was (only-their-message-counts).
+    return { message: null, proposal: "" };
   }
 
   private async teams(): Promise<string[]> { return await this.d.linearTeams?.().catch(() => []) ?? []; }

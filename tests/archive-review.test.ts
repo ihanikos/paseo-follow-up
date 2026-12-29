@@ -6,7 +6,7 @@ import { chmod, mkdir, readFile, readdir, realpath, symlink, unlink, writeFile }
 import { join } from "node:path";
 import { REVIEW_MAX, isArchiveReview, lastSlot, pickRefusal, reviewAsks, reviewDue, weekOf, type ArchiveReviewSetting, type ReviewView, type Verdict } from "../shared/archive-review";
 import { changedSince, keepsFolder, readVerdict } from "../shared/archive-verdicts";
-import { ArchiveReview, REVIEW_END_MS, REVIEW_JOB, REVIEW_SHARE, type ArchiveReviewDeps } from "../server/archive-review";
+import { ArchiveReview, REREAD_MS, REVIEW_END_MS, REVIEW_JOB, REVIEW_SHARE, type ArchiveReviewDeps } from "../server/archive-review";
 import { AiJobs, parseStrictReply, type JobSpec, type RunInput, type RunOutput } from "../server/ai-jobs";
 import { listIgnored, maskMcp, readChat, streamLines, writeDigest } from "../server/archive-review-digest";
 import { Engine } from "../server/engine";
@@ -252,7 +252,7 @@ test("a pick on a workspace Follow-up no longer follows stays, and only an archi
 
 test("review-rereads-before-archive: new work, git, agents, PRs, tasks and failed reads keep the workspace, with why", async t => {
   const ids = ["chat", "dirty", "commit", "busy", "prs", "fail", "slow", "task", "done", "new-agent", "fine"];
-  const w = await world(t, ids, { rereadMs: 400 });
+  const w = await world(t, ids);
   const v = await w.run(Object.fromEntries(ids.map(id => [id, "proven" as const])));
   await writeFile(w.chat("agent-chat"), `${await readFile(w.chat("agent-chat"), "utf8")}${line("user", "One more thing")}\n`);
   await writeFile(join(w.cwd("dirty"), "new.txt"), "x");
@@ -265,7 +265,12 @@ test("review-rereads-before-archive: new work, git, agents, PRs, tasks and faile
   find("done").completion = { summary: "Done", declaredAt: "2026-01-01T00:00:00Z" } as never; find("done").runtimeBusy = true;
   w.prsAnswer = async x => {
     if (x.id === "fail") throw new Error("acme/app#4 didn't answer");
-    if (x.id === "slow") return new Promise(() => {});
+    // Only this row runs out of time, on a clock of its own: its limit starts as this returns and passes right after, so
+    // the git the other rows really read has the usual limit however busy the machine is. Its answer comes just too late.
+    if (x.id === "slow") {
+      t.mock.timers.enable({ apis: ["setTimeout"] });
+      return new Promise(answer => queueMicrotask(() => { t.mock.timers.tick(REREAD_MS); t.mock.timers.reset(); answer(x); }));
+    }
     return x.id === "prs" ? { ...x, prs: [pr({ key: "acme/app#9", number: 9 })] } : x;
   };
   await w.review.pick(v.id, ids); await w.review.idle();
