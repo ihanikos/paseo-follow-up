@@ -76,7 +76,7 @@ export async function seenBefore(entries: readonly TailRow[], prompt: number, ag
   const noted = pressed.length ? [] : (await sources.ledger().catch(() => null))?.filter(l => l.agentId === agentId && !!l.messageId && ids.includes(l.messageId)).map(l => Date.parse(l.at));
   if (!noted) return () => false;
   const known = [...pressed, ...noted].filter(Number.isFinite);
-  if (!known.length) { const began = typeof item?.text === "string" ? await sources.notBefore?.(agentId, item.text, arrived).catch(() => null) : null; if (typeof began !== "number") return () => false; known.push(began); }
+  if (!known.length) { const began = typeof item?.text === "string" ? await sources.notBefore?.(agentId, item.text, arrived).catch(() => null) : null; if (typeof began !== "number" || began > arrived) return () => false; known.push(began); }
   const sent = Math.min(arrived, ...known), idOf = (e: TailRow) => { const i = e.item as { type?: string; messageId?: string } | null; return i?.type === "assistant_message" ? i.messageId : undefined; };
   const after = new Set(entries.slice(prompt + 1).map(idOf).filter(Boolean));
   // A row's time is its last part's. The same message going on after theirs wasn't finished either.

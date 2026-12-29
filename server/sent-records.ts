@@ -106,13 +106,17 @@ const SENT_WITHIN = 60_000;
 export const dictated = (paseoHome: string) => async (agentId: string, text: string, at: number): Promise<string | null> => (await recorded(paseoHome, agentId, text, at))?.words ?? null;
 /** When that recording began, by this host's clock. Its record doesn't hold the press of Send, which came after this. */
 export const dictatedAfter = (paseoHome: string) => async (agentId: string, text: string, at: number): Promise<number | null> => (await recorded(paseoHome, agentId, text, at))?.began ?? null;
+/** The same words can be recorded twice: never one that began after the message came, and of the rest the one sent nearest to it. */
 async function recorded(paseoHome: string, agentId: string, text: string, at: number): Promise<{ words: string; began: number | null } | null> {
   const directory = join(paseoHome, "dictation", "recordings"), said = flat(text);
+  let best: { words: string; began: number | null; off: number } | null = null;
   for (const id of await readdir(directory).catch(() => [])) {
     const r = await readFile(join(directory, id, "meta.json"), "utf8").then(raw => JSON.parse(raw) as Row, () => null);
     if (r?.intent !== "send" || r.state !== "done" || typeof r.target !== "string" || !r.target.startsWith("agent:") || !r.target.endsWith(`:${agentId}`)) continue;
     const words = isText(r.text) ? r.text.trim() : "";
-    if (words && typeof r.insertedAt === "number" && Math.abs(r.insertedAt - at) <= SENT_WITHIN && (said === flat(words) || said.endsWith(` ${flat(words)}`))) return { words, began: typeof r.createdAt === "number" ? r.createdAt : null };
+    if (!words || typeof r.insertedAt !== "number" || said !== flat(words) && !said.endsWith(` ${flat(words)}`)) continue;
+    const off = Math.abs(r.insertedAt - at), began = typeof r.createdAt === "number" ? r.createdAt : null;
+    if (off <= SENT_WITHIN && !(began !== null && began > at) && (!best || off < best.off)) best = { words, began, off };
   }
-  return null;
+  return best;
 }

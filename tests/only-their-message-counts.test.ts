@@ -4,7 +4,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { classify, fileSources, type Ledger } from "../server/inbox-classifier";
 import { keptLedger } from "../server/inbox";
-import { developerTurns } from "../server/start-workspace";
+import { developerTurns, seenBefore } from "../server/start-workspace";
 import { theirMessages } from "../server/their-word-gate";
 import { messageSender } from "../shared/message-sender";
 import { tempDir } from "./support/store-temp-dir";
@@ -171,4 +171,18 @@ test("a yes sent with Dictation is about what stood there before the recording b
   assert.equal(await seen({}, AT - 30_000), true, "it stood there when they began to speak");
   assert.equal(await seen({}, AT - 3_000), false, "it came while they spoke");
   assert.equal(await seen({ createdAt: undefined }, AT - 30_000), false, "nobody knows when they spoke");
+});
+
+test("of two recordings with the same words, a message has the time of its own, whichever the folder lists first", async t => {
+  const rec = (id: string, began: number) => [`dictation/recordings/${id}/meta.json`, { id, state: "done", text: "yes", intent: "send", target: `agent:srv-1:${ME}`, createdAt: began, insertedAt: began + 6_300 }] as const;
+  const early = AT - 6_000, late = AT + 20_000, began: (number | null)[] = [];
+  for (const [first, second] of [[early, late], [late, early]] as const) {
+    const f = await home(t, Object.fromEntries([rec("rec-1", first), rec("rec-2", second)]));
+    began.push(await f.sources.notBefore!(ME, "yes", AT), await f.sources.notBefore!(ME, "yes", AT + 26_000));
+  }
+  assert.deepEqual(began, [early, late, early, late]);
+  const alone = await home(t, Object.fromEntries([rec("rec-1", late)]));
+  assert.equal(await alone.sources.notBefore!(ME, "yes", AT), null, "one that began after the message came is not its own");
+  const rows = [{ item: { type: "assistant_message", text: "Shall I?" }, timestamp: iso(AT - 3_000) }, { item: { type: "user_message", text: "yes", messageId: "8f14e45f-ceea-467f-a0e6-9d2c1f3b7a55" }, timestamp: iso(AT) }].map((e, seqStart) => ({ ...e, seqStart, turnId: "t1" }));
+  assert.equal((await seenBefore(rows as never, 1, ME, { ledger: async () => [], notBefore: async () => late }))(0), false, "a start later than the message is no known time");
 });
