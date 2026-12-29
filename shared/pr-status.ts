@@ -3,7 +3,7 @@ import { deployed } from "./follow-up";
 import { recordedSettled } from "./finished";
 import { refOf, fullRefOf } from "./forge";
 import { inQueue, prQueue, prQueueState, queueWords, statusOnly } from "./merge-queue";
-import { waitingOnWords, waitsOnReviewer } from "./pr-ownership";
+import { onlyOlderReplies, threadsToFix, waitingOnWords, waitsOnReviewer } from "./pr-ownership";
 
 /**
  * What a PR's checks are doing, the one reading every surface uses (checks-say-what-they-are-doing): failed (a required
@@ -38,7 +38,8 @@ export function prPresentation(pr: Pr): { label: string; tone: "merged" | "appro
   // The developer answered every thread and the change request: it waits on the reviewer (invariant 383).
   const reviewer = !s.failedChecks?.length && !s.draft ? waitsOnReviewer(s) : null;
   if (reviewer !== null) return { label: waitingOnWords(reviewer), tone: "neutral" };
-  if (s.threads?.length) return { label: `${s.threads?.length} review thread${s.threads?.length === 1 ? "" : "s"}`, tone: "warning" };
+  // Its open threads were all answered before the change request that stands now: the request is what is left, not they.
+  if (s.threads?.length && (threadsToFix(s).length || !onlyOlderReplies(s))) return { label: `${s.threads?.length} review thread${s.threads?.length === 1 ? "" : "s"}`, tone: "warning" };
   if (s.failedChecks?.length) return { label: "Checks failed", tone: "warning" };
   if (s.otherFailedChecks?.length) return { label: s.otherFailedChecks.length === 1 ? "Optional check failed" : "Optional checks failed", tone: "warning" };
   if (s.draft) return { label: "Draft", tone: "neutral" };

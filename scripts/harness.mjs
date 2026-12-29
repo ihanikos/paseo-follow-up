@@ -1,7 +1,7 @@
 // Machine-wide harness slots and daemon cleanup for every script that starts a Paseo daemon or a browser.
 //
 // The VM is shared by many agents, so at most HARNESS_SLOTS (default 2) heavy runs go at once, and none starts while
-// Paseo's working set is above 75% of its memory cap. A slot is a flock on /tmp/paseo-harness-slots/slotN, the same
+// Paseo's working set is above 75% of its memory cap or Paseo is under memory pressure. A slot is a flock on /tmp/paseo-harness-slots/slotN, the same
 // files the harness-slot shell wrapper uses, so the wrapper and these scripts share slots. Like the wrapper, a held
 // slot exports HARNESS_SLOT_HELD; a script that already has it (under the wrapper, started by a script holding one, or
 // shooting against another agent's held daemon with HARNESS_SLOT_HELD=1) runs at once, so nested runs never queue
@@ -65,18 +65,23 @@ function tryLock(path) {
   });
 }
 
+/** Memory pressure (PSI some avg60, percent of time stalled) at which no new run starts: the governor's MEMORY_PRESSURE_CONSTRAINED. */
+export const HARNESS_MEMORY_PRESSURE = 10;
 /**
- * Paseo's working set (memory.current minus inactive_file and slab_reclaimable) over 75% of its cap (memory.high, else
- * memory.max): a new harness daemon would push it toward the OOM line, so waiting is right. Unreadable means no gate.
+ * Paseo's working set over 75% of its cap (memory.high, else memory.max), or sustained memory pressure: a new harness
+ * daemon would push it toward the OOM line, so waiting is right. The working set is the governor's (server/governor.ts):
+ * memory.current minus active_file, inactive_file and slab_reclaimable, which the kernel can drop. Dropping cache that
+ * is really in use shows as pressure, so the two rules go together. Unreadable means no gate.
  */
 export function memoryBusy(cgroup = process.env.HARNESS_PASEO_CGROUP || "/sys/fs/cgroup/system.slice/paseo.service") {
   const read = name => { try { return readFileSync(join(cgroup, name), "utf8"); } catch { return null; } };
   const bytes = text => { const n = Number(text?.trim()); return Number.isFinite(n) && n > 0 ? n : null; };
+  if (Number(/^some .*?avg60=([\d.]+)/m.exec(read("memory.pressure") ?? "")?.[1] ?? 0) >= HARNESS_MEMORY_PRESSURE) return true;
   const current = bytes(read("memory.current")); const cap = bytes(read("memory.high")) ?? bytes(read("memory.max"));
   if (!current || !cap) return false;
   const stat = read("memory.stat") ?? "";
   const field = name => Number(new RegExp(`^${name} (\\d+)$`, "m").exec(stat)?.[1] ?? 0);
-  return current - field("inactive_file") - field("slab_reclaimable") > cap * 0.75;
+  return current - field("active_file") - field("inactive_file") - field("slab_reclaimable") > cap * 0.75;
 }
 
 const triple = text => /(\d+)\.(\d+)\.(\d+)/.exec(text ?? "")?.slice(1).map(Number) ?? null;

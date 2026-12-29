@@ -1,0 +1,1 @@
+- A pull request whose comments GitHub returned only in part no longer reads as answered in the list.

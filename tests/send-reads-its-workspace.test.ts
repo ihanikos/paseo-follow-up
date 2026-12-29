@@ -7,7 +7,7 @@ import { clock, workspace } from "./fixtures";
 import { tempDir } from "./support/store-temp-dir";
 
 /**
- * a-send-lists-agents-at-most-once-per-tick and a-part-read-never-replaces-the-whole-list. A send is decided on its own
+ * a-send-lists-agents-at-most-once-per-tick, a-part-read-never-replaces-the-whole-list, an-archive-outlives-a-read. A send is decided on its own
  * workspace's agents, asked with Paseo's workspace filter, and on its main agent; the rest of the rows stay as they were.
  */
 const HELPER = { "synthetic.helper": "1" };
@@ -113,6 +113,57 @@ test("an agent that closes, or whose turn starts, while its workspace is read ke
   const f = await fixture(t, three()), read = f.hold("agents of w1"), runtime = f.gateway.observe(f.w, true); await read.made;
   f.directory.turnStarted(hook("main"), "t9"); f.directory.turnEnded(hook("main"), { kind: "completed" }); read.open();
   assert.equal((await runtime).busy, false);
+});
+
+test("an-archive-outlives-a-read: an agent archived while a read runs stays archived when the answer lands", async t => {
+  const hook = (id: string) => ({ id, workspaceId: "w1", provider: "claude", cwd: "/", title: null });
+  const reads: Record<string, (f: Awaited<ReturnType<typeof fixture>>) => Promise<unknown>> = {
+    "all agents": f => f.directory.read({ fresh: "agents", force: true }),
+    "agents of w1": f => f.gateway.observe(f.w, true),
+    side: f => f.directory.agentNow("side"),
+  };
+  // Paseo archives a loaded agent and unloads it, and a turn it cut off ends: the archive holds in any order of these.
+  const events: Record<string, (d: Awaited<ReturnType<typeof fixture>>["directory"]) => void> = {
+    archived: d => d.agentArchived("side", iso(clock)),
+    "archived, closed": d => { d.agentArchived("side", iso(clock)); d.agentClosed("side"); },
+    "closed, archived": d => { d.agentClosed("side"); d.agentArchived("side", iso(clock)); },
+    "started, archived, ended": d => { d.turnStarted(hook("side"), "t9"); d.agentArchived("side", iso(clock)); d.turnEnded(hook("side"), { kind: "canceled" }); },
+  };
+  for (const [kind, read] of Object.entries(reads)) for (const [name, happen] of Object.entries(events)) {
+    const f = await fixture(t, three()); f.change("side", { status: "running" });
+    const held = f.hold(kind), landed = read(f); await held.made;
+    happen(f.directory); held.open(); await landed;
+    assert.equal(f.row("side")?.archivedAt, iso(clock), `${kind}: ${name}`);
+    if (name.includes("closed")) assert.equal(f.row("side")!.status, "closed", `${kind}: ${name}`);
+  }
+  // The workspace's own decisions: an archived agent holds no send, and an archived main agent gets none.
+  const f = await fixture(t, three()); f.change("side", { status: "running" });
+  let held = f.hold("agents of w1"), runtime = f.gateway.observe(f.w, true); await held.made;
+  f.directory.agentArchived("side", iso(clock)); held.open();
+  assert.equal((await runtime).backgroundBusy, false);
+  f.gateway.tickStarted(); held = f.hold("agents of w1"); runtime = f.gateway.observe(f.w, true); await held.made;
+  f.directory.agentArchived("main", iso(clock)); held.open();
+  assert.match((await runtime).reason ?? "", /./);
+  assert.ok((await f.directory.workspaceAgents("w1", "main")).absent.has("main"));
+  // A turn unarchives it with no event of its own: an answer from before that doesn't archive it again, also once the turn ended.
+  const g = await fixture(t, three()); g.change("side", { archivedAt: iso(clock) });
+  const old = g.hold("side"), one = g.directory.agentNow("side"); await old.made;
+  g.directory.turnStarted(hook("side"), "t9"); g.directory.turnEnded(hook("side"), { kind: "completed" }); old.open(); await one;
+  assert.equal(g.row("side")!.archivedAt ?? null, null);
+});
+
+test("an-archive-outlives-a-read: an older answer brings no agent back that a newer whole list no longer has", async t => {
+  for (const kind of ["agents of w1", "side"]) {
+    const f = await fixture(t, three());
+    const held = f.hold(kind), landed = kind === "side" ? f.directory.agentNow("side") : f.gateway.observe(f.w, true); await held.made;
+    f.change("side", { archivedAt: iso(clock) }); await f.directory.read({ fresh: "agents", force: true });
+    assert.equal(f.row("side"), undefined);
+    held.open(); await landed;
+    assert.equal(f.row("side"), undefined, kind);
+  }
+  // An answer asked for after that list does bring a new one.
+  const f = await fixture(t, three()); f.agents.push(agent("new", "w2"));
+  await f.directory.agentNow("new"); assert.equal(f.row("new")!.status, "idle");
 });
 
 test("the main agent is asked by its id when its workspace doesn't have it", async t => {
