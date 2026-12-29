@@ -25,9 +25,9 @@ async function setup(t: TestContext) {
     paseo: async () => ({ workspaces: { create: async () => ({ id: `ws-${prompts.length + 1}`, agents: { create: async a => { prompts.push(String(a.prompt)); return { id: `ag-${prompts.length}` }; } } }), archive: async () => undefined, ref: noneThere.workspaces.ref }, agents: noneThere.agents }),
   });
   t.after(() => service.stop());
-  const sources = { ledger: async () => [], defer: async () => false, session: async () => false, schedule: async () => false, typed: (id: string, text: string) => service.typedFor(id, text) };
+  const sources = { ledger: async () => [], defer: async () => false, session: async () => false, schedule: async () => false, typed: (id: string, text: string, at: number) => service.typedFor(id, text, at) };
   /** What counts as theirs in an agent's message. */
-  const own = (agentId: string, text: string) => theirOwn({ type: "user_message", text, messageId: "8f14e45f-ceea-467f-a0e6-9d2c1f3b7a55" }, NOW, agentId, sources);
+  const own = (agentId: string, text: string, at = NOW) => theirOwn({ type: "user_message", text, messageId: "8f14e45f-ceea-467f-a0e6-9d2c1f3b7a55" }, at, agentId, sources);
   const start = async (input: DispatchInput, actor = DEVELOPER) => { await service.dispatch({ projectId: "web", ...input }, actor); await service.settle(); return { id: `ag-${prompts.length}`, prompt: prompts.at(-1)! }; };
   return { service, store, own, start };
 }
@@ -38,7 +38,7 @@ test("the words and the note they typed in New are theirs, without the template 
   assert.equal(await f.own(a.id, a.prompt), `${WORDS}\n\n${NOTE}`);
   assert.equal(await f.own(a.id, `${a.prompt}\n\nOne image was left off.`), `${WORDS}\n\n${NOTE}`, "what is added after it isn't theirs");
   const again = new DispatchService({ ...(f.service as unknown as { d: ConstructorParameters<typeof DispatchService>[0] }).d }); t.after(() => again.stop());
-  assert.equal(await again.typedFor(a.id, a.prompt), `${WORDS}\n\n${NOTE}`, "after a restart too");
+  assert.equal(await again.typedFor(a.id, a.prompt, NOW), `${WORDS}\n\n${NOTE}`, "after a restart too");
 });
 
 test("only what was typed: words a row filled in, a link's issue text and an app that doesn't say aren't", async t => {
@@ -68,6 +68,7 @@ test("the same words in another agent's chat, or in a later message, aren't thei
   const f = await setup(t), a = await f.start({ source: WORDS, typed: ["words"] });
   assert.equal(await f.own("ag-other", a.prompt), null);
   assert.equal(await f.own(a.id, WORDS), null, "the bare words, later");
+  assert.deepEqual([await f.own(a.id, a.prompt, NOW + 5_000), await f.own(a.id, a.prompt, NOW + 86_400_000)], [WORDS, null], "the whole text again, a day later");
   assert.equal(await f.own(a.id, a.prompt.replace("login", "logout")), null, "a changed first message");
 });
 

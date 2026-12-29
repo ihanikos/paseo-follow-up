@@ -404,19 +404,19 @@ allows each are one table, `shared/pr-steps.ts`:
 | Step | On its own when |
 |---|---|
 | Mark ready | the workflow says so, or No review |
-| Back to draft | the workflow lets it mark ready |
+| Back to draft | the workflow lets it mark ready (No review alone doesn't) |
 | Ask for a review, take one back | the workflow says so, and the call names saved reviewers |
 | Comment | the workflow says so |
 | Labels | the workflow says so, or No review |
-| Assignees | the workflow lets it change labels |
+| Assignees | the workflow lets it change labels (No review alone doesn't) |
 | Change the base branch | the workflow says so, or No review |
 | Close and reopen | the workflow says so |
 | Merge, merge when ready, queue, fast-track, a label that merges | No review only |
 | Push to its branch, bring it up to date, title and description | always |
-| Reply to and resolve review threads | Review comments says Reply |
+| Reply to and resolve review threads | Review comments says Reply, on any pull request in the repository |
 | Review, approve | never by a setting |
 
-A setting covers only pull requests of the developer's own accounts, never somebody else's. Free: opening a draft,
+Every other setting covers only pull requests of the developer's own accounts, never somebody else's. Free: opening a draft,
 rerunning checks, and turning off a merge or leaving a queue, which needs a `reason` the developer sees.
 
 - **One gate.** `StepGate` (`server/pr-steps-gate.ts`) runs in the worker right before the act, for every tool in

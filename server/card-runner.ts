@@ -88,6 +88,8 @@ export class CardActs {
   /** After a start: what was pressed before it goes on. */
   async open(): Promise<void> { for (const q of await this.questions()) if (isActing(q)) void this.run(q.id); }
   stop() { this.stopped = true; for (const t of this.timers.values()) clearTimeout(t); this.timers.clear(); }
+  /** Nothing pressed is running, waits to be tried again or has an end that isn't written yet. */
+  get idle() { return !this.running.size && !this.timers.size && !this.ends.size; }
   /** Tests: every run in flight. */
   async settle(): Promise<void> { while (this.running.size) await Promise.all(this.running.values()); }
 
@@ -225,6 +227,20 @@ export class CardActs {
     const at = new Date(this.now()).toISOString();
     await this.d.store.mutateWorkspace(ASSISTANT_KEY, w => { for (const q of w.questions) if (isOpen(q) && actsOf(q).some(same)) { q.acts = actsOf(q).map(a => same(a) ? { ...a, state: "spent" as const, outcome: "it was sent in chat." } : a); closeAsk(q, { at, reason: "Sent in chat.", by: w.mainAgentId }); } });
   }
+}
+
+/** One worker per workspace for its agents' cards, so each workspace's presses go one after another. */
+export class CardWorkers {
+  private workers = new Map<string, CardActs>();
+  constructor(private make: (workspaceId: string) => CardActs) {}
+  of(workspaceId: string): CardActs {
+    let mine = this.workers.get(workspaceId);
+    if (!mine) this.workers.set(workspaceId, mine = this.make(workspaceId));
+    return mine;
+  }
+  /** Drops those of workspaces that are archived or gone. One that still runs something stays until it is over. */
+  forget(live: ReadonlySet<string>) { for (const [id, worker] of this.workers) if (!live.has(id) && worker.idle) { worker.stop(); this.workers.delete(id); } }
+  stop() { for (const worker of this.workers.values()) worker.stop(); }
 }
 
 /** The arguments of the dry run itself: a confirm's belong to that call. */

@@ -15,7 +15,7 @@ import {
   ACTIONS_MAX, DISPATCH_PENDING, HANDOFF_ACTION, NOTE_LEAD, alsoLine, KIND_WORD, LIST_SHOWN, RECORDS_MAX, UNDO_WINDOW_MS, actionsFor, baseReason, branchFor, dispatchFileSchema, dispatchRecordSchema,
   effectiveActions, emptyDispatchFile, linearSource, parseSource, recentRecords, renderAction, resolveWhere, retryDelay, textHash, titleFor,
   undoable, usesBody, validateAction, builtinAction,
-  type ActionAgent, type DispatchPlan, type ExistingWorkspace, type SourceRoute, type DispatchAction, type DispatchFile, type DispatchRecord, type DispatchSource, type WhereProject,
+  type ActionAgent, type DispatchPlan, type ExistingWorkspace, type SourceRoute, type DispatchAction, type DispatchFile, type DispatchRecord, type DispatchSource, type WhereProject, type TYPED_PARTS,
 } from "../shared/dispatch";
 import type { AskedStart } from "./held-plans";
 import { withDeadline } from "./delivery";
@@ -168,7 +168,7 @@ export type DispatchInput = {
   instructions?: string;
   start?: DispatchRecord["start"];
   /** What the person typed in New themselves (the app says so; never from a tool's input): the only words of a dispatch that are theirs for a permission. */
-  typed?: readonly ("words" | "note")[];
+  typed?: readonly (typeof TYPED_PARTS)[number][];
 };
 
 /** Where the words a person typed stand in the first message. Only their own press in New has any: not an agent's dispatch, a held plan or one another host handed over. */
@@ -282,11 +282,12 @@ export class DispatchService {
   records(): Promise<DispatchRecord[]> { return this.d.store.read().then(f => recentRecords(f.records, RECORDS_MAX).map(r => this.view(r))); }
   /**
    * The words the developer typed in New for this agent, when `text` is the first message that start gave it (what Paseo
-   * adds after it is not theirs); null for any other message. The record keeps places and a hash, never the words.
+   * adds after it is not theirs); null for any other message, and
+   * for one that comes after the start's Undo has ended. The record keeps places and a hash, never the words.
    */
-  async typedFor(agentId: string, text: string): Promise<string | null> {
+  async typedFor(agentId: string, text: string, at: number): Promise<string | null> {
     const r = (Object.values((await this.d.store.read()).records) as StoredRecord[]).find(x => (x.agentId ?? x.made?.agentId) === agentId);
-    if (!r || r.by !== "developer" || !r.typed || textHash(text.slice(0, r.typed.length)) !== r.promptHash) return null;
+    if (!r || r.by !== "developer" || !r.typed || r.undoUntil && at > Date.parse(r.undoUntil) || textHash(text.slice(0, r.typed.length)) !== r.promptHash) return null;
     return r.typed.parts.map(([from, to]) => text.slice(from, to)).join("\n\n") || null;
   }
 

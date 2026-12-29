@@ -505,7 +505,6 @@ export class AgentActions {
     if (steps && LOOSENS.includes(tool)) return steps.loosen(caller, { tool, args: call }, () => steps.more(tool, args), () => work());
     if (steps && isStep(tool)) {
       const built = await stepAct(tool, args, this.stepContext(agentActor(caller, null)));
-      if (!built) return work();
       if ("stop" in built) return { ran: false, why: built.stop };
       if (!built.act) return work(built.input);
       if (!gate || !HELD_VERBS.has(built.act.verb) || !await gate.applies(caller)) return steps.run(caller, built.act, { tool, args: call }, saw => work(built.input, saw));

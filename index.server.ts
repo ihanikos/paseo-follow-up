@@ -47,7 +47,7 @@ import { pluginCall, pluginCallRpc } from "./server/plugin-call";
 import { isRecovery, withRuntimePrelude, invokeSelf, PLUGIN_ID } from "./shared/legacy";
 import { displayPreferences, followUpRowMigration, rankerEnabled, trustBypassEnabled } from "./shared/display";
 import { closeAsk, deferredNow, DEFAULT_QUESTION_MODE, QUESTION_DEDUPE_MIGRATION, anyAnsweredInChat, dropUnsentAnswers, collapseDuplicateQuestions, questionPreferences, isOpen as questionOpen, type Question, type QuestionMode } from "./shared/questions";
-import { cardDecisions, CardActs } from "./server/card-runner";
+import { cardDecisions, CardActs, CardWorkers } from "./server/card-runner";
 import { isStepCard, ON_A_CARD, type CardWorld } from "./server/card-acts";
 import { AskedStarts } from "./server/open-requests";
 import { HeldPlans, arrival, withoutPlans } from "./server/held-plans";
@@ -925,7 +925,7 @@ export default function contribute(host: PluginServerContext) {
   let polledAt = 0;
   // Who sent a message (server/inbox-classifier.ts): the inbox and the Overseer's new-workspace gate read one ledger.
   const fromFiles = fileSources(paseoHome, async () => (await inbox.store.snapshot()).ledger);
-  const senderSources: Sources = { ...fromFiles, typed: async (agentId, text, at) => await dispatcher.typedFor(agentId, text) ?? await fromFiles.typed!(agentId, text, at) };
+  const senderSources: Sources = { ...fromFiles, typed: async (agentId, text, at) => await dispatcher.typedFor(agentId, text, at) ?? await fromFiles.typed!(agentId, text, at) };
   // The main agent's load (docs/coordination.md section 3): fed by the inbox's turn-start classification, read on demand.
   const turnLoad = new TurnLoad();
   const inbox: Inbox = new Inbox(directory, {
@@ -3857,9 +3857,10 @@ export default function contribute(host: PluginServerContext) {
   });
   let cardActs: CardActs | null = null;
   // a-pr-step-needs-permission: the cards of a workspace's agents, each workspace's pressed one after another.
-  let stepCards: ((workspaceId: string) => CardActs) | null = null;
+  let stepCards: CardWorkers | null = null;
+  const tidyStepCards = async () => stepCards?.forget(new Set((await store.snapshot()).workspaces.flatMap(w => w.archived ? [] : [w.id])));
   // An option starts work or does something else, so one of the two has nothing to do.
-  engine.pressed = async (workspaceId, id) => { await (workspaceId === ASSISTANT_KEY ? Promise.all([heldPlans.run(id), cardActs?.run(id)]) : stepCards?.(workspaceId).run(id)); };
+  engine.pressed = async (workspaceId, id) => { await (workspaceId === ASSISTANT_KEY ? Promise.all([heldPlans.run(id), cardActs?.run(id)]) : stepCards?.of(workspaceId).run(id)); };
   overseer!.held = heldPlans;
   fleet.onEnd = (item, end) => heldPlans.landed(item, end);
   void ready.then(async () => {
@@ -3867,7 +3868,7 @@ export default function contribute(host: PluginServerContext) {
     await heldPlans.open(() => dispatcher.start());
     const cut = (error: unknown) => console.warn(`[follow-up] pressed cards can't go on: ${error instanceof Error ? error.message : String(error)}`);
     await cardActs?.open().catch(cut);
-    for (const w of (await store.snapshot()).workspaces) if (!w.archived && w.questions.some(isStepCard)) await stepCards?.(w.id).open().catch(cut);
+    for (const w of (await store.snapshot()).workspaces) if (!w.archived && w.questions.some(isStepCard)) await stepCards?.of(w.id).open().catch(cut);
     // Pasted images no queue item or waiting dispatch references (a crash between saving and queueing) are removed.
     const removed = await imageStore.sweep(async () => {
       // The chat lines' files first, the queue after: a batch that moves meanwhile is in one or the other.
@@ -4804,7 +4805,7 @@ export default function contribute(host: PluginServerContext) {
       return row ? mineOf(row, page.logins) : null;
     },
     word: (caller, act, work, as) => theirWord.run(caller, act, work, as),
-    freeze: (workspaceId, args) => (workspaceId === ASSISTANT_KEY ? cardActs! : stepCards!(workspaceId)).freeze(randomUUID(), "pr_step", args),
+    freeze: (workspaceId, args) => (workspaceId === ASSISTANT_KEY ? cardActs! : stepCards!.of(workspaceId)).freeze(randomUUID(), "pr_step", args),
     asked: (caller, workspaceId, question) => { void decisionsOpened(caller, workspaceId, [question]).catch(() => undefined); feeds.home(); },
   });
   agentActionDeps.prSteps = {
@@ -4841,15 +4842,10 @@ export default function contribute(host: PluginServerContext) {
       return typeof said === "string" ? said : { ...said, detail: [more, said.detail].filter(Boolean).join(" ") };
     },
   });
-  const stepWorkers = new Map<string, CardActs>();
-  stepCards = workspaceId => {
-    let mine = stepWorkers.get(workspaceId);
-    if (!mine) stepWorkers.set(workspaceId, mine = new CardActs({
-      at: workspaceId, store, reachable: () => dispatcher.reachable(), dry: (_tool, args) => stepDry(args as StepArgs), world: cardWorld,
-      send: questionId => engine.sendAnswer(workspaceId, questionId), asked: () => feeds.home(), log: line => console.warn(`[follow-up] ${line}`),
-    }));
-    return mine;
-  };
+  stepCards = new CardWorkers(workspaceId => new CardActs({
+    at: workspaceId, store, reachable: () => dispatcher.reachable(), dry: (_tool, args) => stepDry(args as StepArgs), world: cardWorld,
+    send: questionId => engine.sendAnswer(workspaceId, questionId), asked: () => feeds.home(), log: line => console.warn(`[follow-up] ${line}`),
+  }));
   cardActs = new CardActs({
     store, reachable: () => dispatcher.reachable(),
     dry: async (tool, args, carries) => {
@@ -5273,7 +5269,7 @@ export default function contribute(host: PluginServerContext) {
     if (stopped) return;
     await tidySecrets();
     if (stopped) return;
-    secretTimer = setInterval(() => void tidySecrets(), 10 * 60_000); secretTimer.unref?.();
+    secretTimer = setInterval(() => { void tidySecrets(); void tidyStepCards().catch(() => undefined); }, 10 * 60_000); secretTimer.unref?.();
   }).catch(() => undefined);
   // A worker's first home value can come before Paseo's plugin list shows it: push the version once it is known.
   void ready.then(() => selfInstall()).then(() => homeFeed.changed(), () => undefined);
@@ -5815,7 +5811,7 @@ export default function contribute(host: PluginServerContext) {
       // context_reply takes the agent's last message after it as its answer; a turn that didn't have it, or can't be read, leaves it open.
       await contextRequests.turnEnded(event.agent.id, items, thisEnd).catch(() => undefined);
     }),
-    server.on("workspace.archived", async event => { await ready; if (!loadError && !stopped) void tidySecrets(event.workspace.id); if (!loadError && !stopped) await store.mutate(state => { const w = state.workspaces.find(w => w.id === event.workspace.id); if (w) w.archived = true; }); }),
+    server.on("workspace.archived", async event => { await ready; if (!loadError && !stopped) void tidySecrets(event.workspace.id); if (!loadError && !stopped) await store.mutate(state => { const w = state.workspaces.find(w => w.id === event.workspace.id); if (w) w.archived = true; }); if (!loadError && !stopped) await tidyStepCards().catch(() => undefined); }),
   ];
   // a-new-worker-starts-once-the-old-one-exits, the old side: when Paseo's process goes away without stopping this one
   // (2026-11-16: the daemon worker exited at its own 10 s force-exit, before it stopped any plugin, and its tree kill
@@ -5831,7 +5827,7 @@ export default function contribute(host: PluginServerContext) {
     gateway.directory.onAgentsChanged = () => {};
     gateway.directory.onWorkspacesRead = () => {}; workspaceStates.stop();
     clearInterval(reviewTimer); archiveReview.stop();
-    stopped = true; cardActs?.stop(); for (const c of stepWorkers.values()) c.stop(); void prReviewsMade?.then(r => r.held.stop(), () => undefined); signInMade?.stop(); wait.close(); updater.stop(); pluginMove.stop(); governor.stop(); if (timer) clearTimeout(timer); if (aboutTimer) clearTimeout(aboutTimer); if (linkedTimer) clearTimeout(linkedTimer); if (titleTimer) clearTimeout(titleTimer); if (reportTimer) clearTimeout(reportTimer); aiJobs.stop(); inboundKept?.stop(); relayKept?.stop(); answersKept?.stop(); bundleKept?.stop(); owedKept?.stop(); void telegram.stop(); void slackKept?.stop(); slackInboundKept?.stop(); slackRelayKept?.stop(); slackVoicePool?.close(); voicePoolKept?.close(); dispatcher.stop(); heldPlans.stop(); ranker = null; if (inboxTimer) clearTimeout(inboxTimer); inbox.stop(); fullConversations.stop(); queue.stop(); rpcTiming.stop(); if (hookTimer) clearInterval(hookTimer); clearInterval(ghCommandsTimer); if (dueTimer) clearInterval(dueTimer); if (prsWarmTimer) clearTimeout(prsWarmTimer); memoryWatch?.stop(); displayOff?.(); usageWatch?.close(); removers.forEach(remove => remove());
+    stopped = true; cardActs?.stop(); stepCards?.stop(); void prReviewsMade?.then(r => r.held.stop(), () => undefined); signInMade?.stop(); wait.close(); updater.stop(); pluginMove.stop(); governor.stop(); if (timer) clearTimeout(timer); if (aboutTimer) clearTimeout(aboutTimer); if (linkedTimer) clearTimeout(linkedTimer); if (titleTimer) clearTimeout(titleTimer); if (reportTimer) clearTimeout(reportTimer); aiJobs.stop(); inboundKept?.stop(); relayKept?.stop(); answersKept?.stop(); bundleKept?.stop(); owedKept?.stop(); void telegram.stop(); void slackKept?.stop(); slackInboundKept?.stop(); slackRelayKept?.stop(); slackVoicePool?.close(); voicePoolKept?.close(); dispatcher.stop(); heldPlans.stop(); ranker = null; if (inboxTimer) clearTimeout(inboxTimer); inbox.stop(); fullConversations.stop(); queue.stop(); rpcTiming.stop(); if (hookTimer) clearInterval(hookTimer); clearInterval(ghCommandsTimer); if (dueTimer) clearInterval(dueTimer); if (prsWarmTimer) clearTimeout(prsWarmTimer); memoryWatch?.stop(); displayOff?.(); usageWatch?.close(); removers.forEach(remove => remove());
     // One deadline for every wait (worker-stop-never-waits-on-a-stuck-pass, server/teardown.ts): start-up and the work
     // in flight may be stuck on a daemon or CLI that never answers. Work that ends inside the deadline is saved; what
     // outlives it can't write, because the store closes before the lock is released. Nothing is awaited before

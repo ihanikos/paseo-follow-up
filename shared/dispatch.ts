@@ -28,6 +28,9 @@ export const UNDO_WINDOW_MS = 10 * 60_000;
 export const BODY_MAX_BYTES = 4096;
 /** An action's instructions template. */
 export const INSTRUCTIONS_MAX = 8192;
+/** What a person can type in New: the work and the note. */
+export const TYPED_PARTS = ["words", "note"] as const;
+export const TYPED_PARTS_MAX = TYPED_PARTS.length;
 /** Dispatch records kept (the newest; the rest are dropped). */
 export const RECORDS_MAX = 50;
 /** Actions New keeps (built-ins included): a list the developer writes by hand. */
@@ -598,7 +601,7 @@ export const dispatchRecordSchema = lazySchema(() => z.object({
    * Which parts of the first message the developer typed in New ([from, to] in it), `length` its own length; no words.
    * Absent: nobody typed any (an agent's dispatch, words that were filled in, an issue's text), so it allows nothing.
    */
-  typed: z.object({ length: z.number().int().nonnegative(), parts: z.array(z.tuple([z.number().int().nonnegative(), z.number().int().nonnegative()])).max(2) }).optional(),
+  typed: z.object({ length: z.number().int().nonnegative(), parts: z.array(z.tuple([z.number().int().nonnegative(), z.number().int().nonnegative()])).max(TYPED_PARTS_MAX) }).optional(),
   /** The agent's first message, kept only until it is sent (a queued dispatch resends it after a restart). */
   prompt: z.string().max(INSTRUCTIONS_MAX + BODY_MAX_BYTES * 2 + 4096).nullable(),
   /** Pasted images (server/image-store.ts refs), kept with the prompt until the agent is created or the dispatch fails. */

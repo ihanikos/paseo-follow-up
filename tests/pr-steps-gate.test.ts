@@ -1,10 +1,10 @@
 import test, { type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { AGENT_TOOLS, AgentActions, READ_ONLY_TOOLS, type AgentActionDeps, type AgentTool } from "../server/agent-actions";
-import { CardActs } from "../server/card-runner";
+import { CardActs, CardWorkers } from "../server/card-runner";
 import { isStepCard } from "../server/card-acts";
 import { FREE, HELD } from "../server/held-acts";
-import { LOOSENS, moreAllowed, PR_WRITES, StepGate, stepPlan, TOOL_STEP, type StepArgs, type StepContext } from "../server/pr-steps-gate";
+import { LOOSENS, moreAllowed, PR_WRITES, stepAct, StepGate, stepPlan, TOOL_STEP, type StepArgs, type StepContext } from "../server/pr-steps-gate";
 import { RPC_TOOLS } from "../server/agent-parity";
 import { developerAnswer, dismissQuestion, recordAnswer, replacedBy, withdrawQuestion } from "../server/questions";
 import { rpcBridge } from "../server/rpc-bridge";
@@ -16,6 +16,7 @@ import { BATCH_STEP, SETTABLE_STEPS, stepAllowed } from "../shared/pr-steps";
 import { isOpen, type Question } from "../shared/questions";
 import { applyChange, emptyPrWorkflowConfig, prWorkflowConfigSchema, workflowFor } from "../shared/workflows";
 import { clock, pr, snapshot, workspace } from "./fixtures";
+import { until } from "./support/until";
 import { tempDir, testStore } from "./support/store-temp-dir";
 import { z } from "zod";
 
@@ -217,6 +218,26 @@ test("a restart in the middle of a press never runs it twice, and says so", asyn
   assert.match((await f.questions()).at(-1)!.title, /Nobody knows whether this was done/);
 });
 
+test("a workspace's card worker goes when the workspace is archived or gone, and never while a press runs", async t => {
+  const f = await world(t); await f.act("pr_batch", batch("ready"));
+  await f.answer("Q1", "A", false);
+  const held: { back?: (ok: boolean) => void } = {};
+  const made: string[] = [], workers = new CardWorkers(id => { made.push(id); return new CardActs({ at: id, store: f.store, reachable: () => new Promise<boolean>(yes => { held.back = yes; }), asked: () => undefined, send: async () => undefined, retryMs: 60_000,
+    dry: async () => { throw new Error("It was archived"); }, world: async () => ({ state: await f.store.snapshot(), rows: [], now: clock, timeZone: null, workflows: null }) }); });
+  const busy = workers.of("workspace"), idle = workers.of("other"), pressed = busy.run("Q1");
+  workers.forget(new Set(["workspace", "other"]));
+  assert.equal(workers.of("other"), idle, "a live workspace keeps its own");
+  await until(() => !!held.back, "the press");
+  workers.forget(new Set());
+  assert.equal(workers.of("workspace"), busy, "its press still runs");
+  held.back!(true); await pressed;
+  assert.equal(busy.idle, true);
+  workers.forget(new Set());
+  assert.notEqual(workers.of("workspace"), busy);
+  assert.deepEqual(made, ["workspace", "other", "workspace"]);
+  workers.stop();
+});
+
 test("a workspace Follow-up doesn't follow has no card: a clear no", async t => {
   const f = await world(t, { tracked: false });
   const out = await f.act("pr_batch", batch("ready"));
@@ -253,6 +274,21 @@ test("every tool that writes on a pull request is in the table", () => {
   assert.deepEqual(named.filter(x => !TOOL_STEP[x]), []);
   assert.deepEqual(Object.keys(TOOL_STEP).filter(x => !(AGENT_TOOLS as readonly string[]).includes(x) || !(x in HELD || (FREE as readonly string[]).includes(x))), []);
   assert.deepEqual(Object.keys(BATCH_STEP).sort(), [...BATCH_ACTIONS].sort());
+});
+
+test("a step the gate has no act for never runs: a new pr_batch action, and a new tool", async () => {
+  const called: string[] = [], at: StepContext = { call: async (m, i: any) => { called.push(m); return { runs: i.keys.map((key: string) => ({ key })) }; }, workspace: async id => ({ title: id, url: null }), mergeLabels: async () => ({ merge: [], fast: [] }), saved: () => [], into: async () => null };
+  const steps = BATCH_STEP as Record<string, unknown>, tools = TOOL_STEP as Record<string, unknown>;
+  assert.match((await stepAct("pr_batch", batch("lock"), at) as { stop: string }).stop, /pr_batch lock, so nothing ran/, "not in the table at all");
+  try {
+    steps.lock = "merge"; tools.link_item = "ready";
+    assert.match((await stepAct("pr_batch", batch("lock"), at) as { stop: string }).stop, /nothing ran/, "in the table, and the gate has no act for it");
+    assert.match((await stepAct("link_item" as AgentTool, {}, at) as { stop: string }).stop, /link_item, so nothing ran/);
+  } finally { delete steps.lock; delete tools.link_item; }
+  assert.deepEqual(called, []);
+  for (const action of BATCH_ACTIONS) { const built = await stepAct("pr_batch", batch(action, { reviewers: ["dana-k"] }), at) as { stop?: string; act?: unknown }; assert.deepEqual([built.stop, !!built.act], [undefined, typeof BATCH_STEP[action] === "string"], action); }
+  const none = { ...at, call: async () => ({ runs: [] }) };
+  for (const action of ["merge", "approve", "ready"]) assert.equal((await stepAct("pr_batch", batch(action), none) as { act: unknown }).act, null, "nothing left to do is no unknown step");
 });
 
 test("the table's answers: nothing set is no, and a value nobody knows is no", () => {

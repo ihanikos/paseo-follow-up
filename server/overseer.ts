@@ -777,7 +777,7 @@ export class Overseer {
    * The developer's latest message to the Overseer, or null when the newest prompt is anyone else's (another agent,
    * a child's notification, a schedule, Follow-up's own send). A "Follow-up answer" counts only when the delivery
    * ledger shows the developer clicked it; another agent answering the Overseer's card never approves.
-   * The Overseer is mid-turn when it calls a tool, so it is loaded; the transcript covers the rare other case.
+   * The Overseer is mid-turn when it calls a tool, so it is loaded; one that isn't has nothing here, so it asks.
    * `proposal`: what the Overseer said since their previous one, its reply text and its tool calls (a needs_you card),
    * which a bare "yes" approves.
    */
@@ -798,15 +798,8 @@ export class Overseer {
       if (prompt.sender.kind !== "developer") return { message: null, proposal };
       return { message: prompt.sender.text, proposal };
     }
-    // Transcript steps say "you" only for the developer's own message (shared/message-sender.ts).
-    const read = await this.steps(paseo, agentId, 20, agent).catch(() => null);
-    const steps = read?.steps ?? [];
-    const at = steps.map(x => x.kind === "you" || x.kind === "message").lastIndexOf(true);
-    if (at < 0 || steps[at].kind !== "you") return { message: null, proposal: "" };
-    const before = steps.slice(0, at);
-    const since = before.map(x => x.kind === "you" || x.kind === "message").lastIndexOf(true);
-    if (!await isTheirs({ text: steps[at].text }, agentId, this.d.sources ?? NO_SOURCES)) return { message: null, proposal: "" };
-    return { message: steps[at].text, proposal: before.slice(since + 1).filter(x => x.kind === "agent").map(x => x.text).join("\n") };
+    // Not loaded: its transcript has no message ids, so nobody can tell whose message it was (only-their-message-counts).
+    return { message: null, proposal: "" };
   }
 
   private async teams(): Promise<string[]> { return await this.d.linearTeams?.().catch(() => []) ?? []; }

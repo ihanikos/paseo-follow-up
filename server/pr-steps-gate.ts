@@ -4,13 +4,13 @@ import { andList } from "../shared/dispatch";
 import { parsePrKey, prKeyUrl } from "../shared/forge";
 import type { Workspace } from "../shared/model";
 import type { BatchKind } from "../shared/pr-inbox";
-import { stepAllowed, type PrStep, type StepSettings } from "../shared/pr-steps";
+import { BATCH_STEP, stepAllowed, type PrStep, type StepSettings } from "../shared/pr-steps";
 import { isOpen, nextQuestionId, QUESTION_ASK_TITLE_MAX, questionTitle, type Question, type QuestionMode } from "../shared/questions";
 import { workflowById, workflowFor, type PrWorkflowConfig } from "../shared/workflows";
 import { repoKey } from "../shared/reviewers";
 import type { AgentTool } from "./agent-actions";
 import { actsOf, isStepCard, type FrozenAct, type Said } from "./card-acts";
-import { HELD, type ActContext } from "./held-acts";
+import { BATCH_VERB, HELD, type ActContext } from "./held-acts";
 import type { Act, Cover, Target, Verb } from "./their-word";
 
 /**
@@ -53,8 +53,10 @@ export type StepContext = ActContext & {
 };
 type Built = { act: Act | null; input?: unknown } | { stop: string };
 
-/** What a call does on pull requests, read right before it runs. Null: nothing that needs a permission. */
-export async function stepAct(tool: AgentTool, args: any, at: StepContext): Promise<Built | null> {
+/** The table says it is a step, and nothing here says which act: it never runs unasked. */
+const unknown = (what: string): Built => ({ stop: `Follow-up doesn't know yet how to ask for ${what}, so nothing ran.` });
+/** What a call does on pull requests, read right before it runs. `act` null: nothing that needs a permission, or nothing left to do. */
+export async function stepAct(tool: AgentTool, args: any, at: StepContext): Promise<Built> {
   const held = HELD[tool] ? await HELD[tool]!(args, at) : null;
   if (held && ("stop" in held || held.act)) return held;
   if (tool === "add_reviewers") {
@@ -62,9 +64,10 @@ export async function stepAct(tool: AgentTool, args: any, at: StepContext): Prom
     return { act: { ...named("ask-review", rows.map(r => r.pr), [...new Set(rows.flatMap(r => r.reviewers))], at), ...(rows.some(r => r.source === "defaults") ? { filled: true as const } : {}) } };
   }
   if (tool === "pr_resolve") return { act: { verb: "resolve", targets: [prTarget(args.key)] } };
-  if (tool !== "pr_batch") return held;
-  const verb = BATCH_ACT[args.action as BatchKind];
-  if (!verb) return held;
+  if (tool !== "pr_batch") return held ?? unknown(tool);
+  const action = args.action as BatchKind, verb = BATCH_ACT[action];
+  // Free by the table, or a merge or an approval whose plan has nothing left.
+  if (!verb) return held && (BATCH_VERB[action] || typeof BATCH_STEP[action] === "object") ? held : unknown(`pr_batch ${action}`);
   const plan = await at.call("follow.pr-batch-plan", args) as { runs: { key: string; reviewers?: string[]; }[] }, keys = [...new Set(plan.runs.map(r => r.key))];
   if (!keys.length) return { act: null };
   const input = { ...args, only: keys };
@@ -240,7 +243,7 @@ export async function stepPlan({ by, tool, args }: StepArgs, d: { dry(by: string
   const input = tool === "add_reviewers" ? { rows: reply.rows.filter((r: any) => !r.blockers.length) }
     : tool === "merge" || tool === "enable_merge_when_ready" ? { prs: (reply.scope === "target" ? reply.prs.slice(-1) : reply.prs).map((p: any) => p.key), top: reply.target } : reply.change;
   const built = await stepAct(tool, input, d.context);
-  if (!built || "stop" in built) return no(built?.stop ?? reasons(reply));
+  if ("stop" in built) return no(built.stop);
   if (!built.act) return no(reasons(reply));
   const act = built.act, heads = new Map<string, string | null>([...await d.heads(), ...(reply.before?.runs ?? []).map((r: any): [string, string | null] => [r.key, r.head ?? null])]), said = stepSaid(act, heads);
   if (act.verb === "ask-review" && act.filled) said.detail = [said.detail, `The agent named nobody. A suggestion: ${act.saved ? "the reviewers you saved." : "who was asked last there."}`].filter(Boolean).join(" ");
