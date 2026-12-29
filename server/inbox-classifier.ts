@@ -1,13 +1,14 @@
 import { readFile, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { earlierCompactWords } from "../shared/full-conversation";
+import { dictated, sentReader, type Sent } from "./sent-records";
 import { forwardNote, isAgentNote, isDelivered, messageSender, workItems, type MessageSender } from "../shared/message-sender";
 
 /**
  * Who sent the message that started a turn (design §2.4). Paseo's hooks carry no origin yet, so
  * this checks known senders in order and falls back to the developer. Every reader is read-only and
  * fails open: an unknown or unreadable format means "the developer wrote it", which clears a flag
- * rather than leaving noise.
+ * rather than leaving noise. A permission can't fail open: it asks `isTheirs` (server/sent-records.ts) as well.
  */
 export type Sender = "agent" | "follow-up" | "defer" | "session" | "schedule" | "system" | "tom" | "unknown";
 export type Message = { text: string; messageId?: string | null; clientMessageId?: string | null };
@@ -18,6 +19,10 @@ export type Sources = {
   defer: (agentId: string, at: number) => Promise<boolean>;
   session: (agentId: string, at: number) => Promise<boolean>;
   schedule: (agentId: string, at: number) => Promise<boolean>;
+  /** What is recorded as sent to this agent, for a permission (server/sent-records.ts). Throws when a record can't be read. */
+  sent?: (agentId: string) => Promise<Sent>;
+  /** The words the developer typed in New (server/dispatch.ts typedFor) or sent with Dictation. */
+  typed?: (agentId: string, text: string, at: number) => Promise<string | null>;
 };
 export const WINDOW_MS = 10_000;
 
@@ -33,6 +38,7 @@ export async function classify(message: Message | null, agentId: string, at: num
   const text = message ? messageSender(message.text) : null;
   if (text?.kind === "agent") return "agent";
   if (text?.kind === "system" && text.source === "paseo") return "system";
+  if (text?.kind === "system" && text.source === "session") return "session";
   const safe = async (check: () => Promise<boolean>) => { try { return await check(); } catch { return false; } };
   const own = await ledgerSender(message, agentId, at, sources);
   if (own) return own;
@@ -102,7 +108,7 @@ export function compactionOnly(items: readonly unknown[]): boolean {
 export function fileSources(paseoHome: string, ledger: () => Promise<Ledger>): Sources {
   const data = (...p: string[]) => join(paseoHome, "plugin-data", ...p);
   return {
-    ledger,
+    ledger, sent: sentReader(paseoHome), typed: dictated(paseoHome),
     async defer(agentId, at) {
       const queue = await json(data("defer", "queue.json"));
       if (queue?.version !== 1 || !Array.isArray(queue.items)) return false;

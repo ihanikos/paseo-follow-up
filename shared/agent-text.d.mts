@@ -28,6 +28,7 @@ export const FIX_ONLY_LINE: string;
 export const FIX_ONLY_LINE_GITLAB: string;
 export function batchParagraph(workflow: Workflow): string;
 export const NO_REVIEW_MERGE: string;
+export const STEPS_ASK: string;
 export function mergeLine(workflow: Workflow): string;
 export function elsewhereLine(workflow: Workflow): string;
 export const checksLine: string;

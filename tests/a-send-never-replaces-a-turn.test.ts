@@ -11,6 +11,7 @@ import { PaseoGateway, type Agent, type Daemon, type withDaemon } from "../serve
 import { SessionGuard } from "../server/session-guard";
 import { DeliveryDeferred } from "../server/delivery";
 import { clock } from "./fixtures";
+import { APP_MESSAGE_ID } from "../server/sent-records";
 import { tempDir } from "./support/store-temp-dir";
 
 const TOO_OLD = "Update the Paseo host to queue a message behind a running turn without an agent sender.";
@@ -41,7 +42,8 @@ function handle(agent: { status: string; activeTurn?: unknown } | Error, entries
 test("a reply box: queued to an idle or closed agent without a timeline read, steered into a live turn", async () => {
   for (const status of ["idle", "closed"]) {
     const f = handle({ status }, []); await sendToAgent(f.h, "hello", { images: [1] });
-    assert.deepEqual(f.sent, [{ text: "hello", images: [1], activeTurnBehavior: "queue" }]); assert.equal(f.reads(), 0, "never wakes it");
+    const [{ messageId, ...sent }] = f.sent as [Record<string, unknown>];
+    assert.deepEqual([f.sent.length, sent], [1, { text: "hello", images: [1], activeTurnBehavior: "queue" }]); assert.match(String(messageId), APP_MESSAGE_ID, "as typed in the app"); assert.equal(f.reads(), 0, "never wakes it");
   }
   const live = handle({ status: "running", activeTurn: { turnId: "t2" } }, [prompt("t2")]); await sendToAgent(live.h, "hello");
   assert.equal(live.sent[0]!.activeTurnBehavior, "steer");
