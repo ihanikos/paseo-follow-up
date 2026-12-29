@@ -25,8 +25,10 @@ export type ReportedDecision = {
   hasText: boolean;
 };
 
-/** As telegram_send and slack_send take them (SENT_DECISIONS_MAX in shared/contracts.ts). */
-const SENT_MAX = 5;
+/** How a decision is written for someone on their phone. */
+const HOW_A_DECISION_READS = "Write for someone on their phone who has forgotten the details: in a few plain sentences what there is to decide and why it matters to them, then each option on a line of its own with its letter (A. ...). No issue key or PR number without what it is about, no commands and no long quotes.";
+/** As telegram_send and slack_send take them (SENT_DECISIONS_MAX in server/line-decision.ts). */
+const SENT_MAX = 3;
 
 const oneLine = (text: string, max: number) => clipText(text.replace(/\s+/g, " ").trim(), max);
 
@@ -37,7 +39,9 @@ const oneLine = (text: string, max: number) => clipText(text.replace(/\s+/g, " "
 export function decisionReport({ line, items }: { line: ChannelId; items: readonly ReportedDecision[] }): string {
   const threads = [...new Set(items.map(i => i.thread))], one = threads.length === 1 ? threads[0]! : null;
   const origin = { channel: line, ...(one ? { thread: one } : {}) };
-  const many = items.length > 1, buttons = (of: readonly ReportedDecision[]) => `decisions: ${JSON.stringify(of.map(i => ({ workspaceId: i.workspaceId, questionId: i.id })))}`;
+  const many = items.length > 1;
+  /** As the tools take them: one with the message's own text, several each with its own. */
+  const pass = (of: readonly ReportedDecision[]) => `decisions: ${JSON.stringify(of.map(i => ({ workspaceId: i.workspaceId, questionId: i.id, ...(of.length > 1 ? { text: "its words" } : {}) })))}`;
   return [
     noticeHead("decision", origin),
     ...items.flatMap(i => [threadLine(i.id, i.thread), ...[
@@ -46,15 +50,16 @@ export function decisionReport({ line, items }: { line: ChannelId; items: readon
       ...i.options.map(o => `${o.letter}. ${oneLine(o.label, 200)}${o.consequence?.trim() ? `: ${oneLine(o.consequence, 600)}` : ""}${o.letter === i.recommend ? " (Recommended)" : ""}`),
       ...i.links.map(l => `${oneLine(l.label, 200)}: ${l.url}`),
       ...i.cards.map(c => `Card ${c.id}: ${oneLine(c.title, 200)}`),
-      ...(i.hasText ? ["It comes with a text to send or paste, which goes just before your message by itself."] : []),
+      ...(i.hasText ? ["It comes with a text to send or paste, which a button under your message shows them."] : []),
       ...(i.link ? [`In Paseo: ${i.link}`] : []),
     ].map(l => THREAD_MARK + l)]),
     "",
-    `Put ${many ? "these" : "this"} to the developer in your own words, ${answerThere(origin)}${!one && threads.some(Boolean) ? ", each in its own thread" : ""}: what there is to decide, what it means for what they asked, and the options with their letters. Don't decide for them.`,
+    `Put ${many ? "these" : "this"} to the developer in your own words, ${answerThere(origin)}${!one && threads.some(Boolean) ? ", each in its own thread" : ""}. Don't decide for them. ${HOW_A_DECISION_READS}`,
+    ...(many ? [`Each decision is a message of its own, with its buttons under it. Send the most urgent first, one to ${SENT_MAX} at a time, and the rest once they answered those.`] : []),
     ...(threads.length > 1
-      ? ["Pass each message its decisions, and Follow-up puts a button per option under it:", ...threads.map(t => `${t ? `thread ${t}, ` : ""}${buttons(items.filter(i => i.thread === t))}`)]
-      : [`Pass ${buttons(items)}, and Follow-up puts a button per option under your message.`]),
-    ...(items.length > SENT_MAX ? [`One message takes ${SENT_MAX} at most.`] : []),
+      ? ["Pass:", ...threads.map(t => { const of = items.filter(i => i.thread === t); return `${t ? `thread ${t}, ` : ""}${pass(of)}`; })]
+      : [`Pass ${pass(items)}.`]),
+    "Follow-up puts the title above it and the buttons under it, and the answer of the send shows what they read.",
     "A press is recorded and reaches the agent by itself. When they answer in words, record it with answer_question: that workspaceId and questionId, and choice, their option's letter, or \"other\" with their words.",
   ].join("\n");
 }

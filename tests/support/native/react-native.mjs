@@ -42,6 +42,7 @@ export const Text = host("Text", { text: true });
 export const TextInput = host("TextInput", { text: true });
 export const Pressable = host("Pressable");
 export const ScrollView = host("ScrollView");
+export const PixelRatio = { get: () => 2 };
 // React Native's static Image.getSize(uri, success, failure): the stand-in has no decoder, so it reports a fixed size.
 export const Image = Object.assign(host("Image"), { getSize: (_uri, ok) => { setTimeout(() => ok?.(1200, 800), 0); }, prefetch: async () => true });
 export const ActivityIndicator = host("ActivityIndicator");
