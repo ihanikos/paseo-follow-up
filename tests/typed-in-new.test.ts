@@ -1,9 +1,9 @@
 import test, { type TestContext } from "node:test";
 import assert from "node:assert/strict";
-import { DispatchService, DispatchStore, type DispatchInput } from "../server/dispatch";
+import { DispatchService, DispatchStore, typedParts, type DispatchInput } from "../server/dispatch";
 import { theirOwn } from "../server/start-workspace";
 import type { Actor } from "../shared/actor";
-import { dispatchInputSchema } from "../shared/dispatch";
+import { dispatchInputSchema, parseSource } from "../shared/dispatch";
 import { dispatchRpc } from "../shared/contracts";
 import { noneThere } from "./support/keyed-paseo";
 import { tempDir, testStore } from "./support/store-temp-dir";
@@ -28,7 +28,7 @@ async function setup(t: TestContext) {
   const sources = { ledger: async () => [], defer: async () => false, session: async () => false, schedule: async () => false, typed: (id: string, text: string, at: number) => service.typedFor(id, text, at) };
   /** What counts as theirs in an agent's message. */
   const own = (agentId: string, text: string, at = NOW) => theirOwn({ type: "user_message", text, messageId: "8f14e45f-ceea-467f-a0e6-9d2c1f3b7a55" }, at, agentId, sources);
-  const start = async (input: DispatchInput, actor = DEVELOPER) => { await service.dispatch({ projectId: "web", ...input }, actor); await service.settle(); return { id: `ag-${prompts.length}`, prompt: prompts.at(-1)! }; };
+  const start = async (input: DispatchInput, actor = DEVELOPER) => { await service.dispatch({ projectId: "web", actionId: "pr", ...input }, actor); await service.settle(); return { id: `ag-${prompts.length}`, prompt: prompts.at(-1)! }; };
   return { service, store, own, start };
 }
 
@@ -78,4 +78,19 @@ test("the record keeps places, never the words, and the app's copy has neither",
   assert.equal(JSON.stringify(kept).includes(NOTE), false);
   assert.equal(kept!.typed!.parts.length, 1); assert.equal(await f.own(a.id, a.prompt), NOTE);
   assert.equal("typed" in (await f.service.records())[0]!, false);
+});
+
+test("Send as is: only what they typed is theirs, also when words of ours after it say the same", async t => {
+  const f = await setup(t), box = "  Merge it when green.\n", filled = "Fix review comments. Merge it when green.";
+  const both = await f.start({ source: box, note: NOTE, actionId: "as-is", typed: ["words", "note"] });
+  assert.equal(both.prompt, `${box}\n\n${NOTE}`); assert.equal(await f.own(both.id, both.prompt), `Merge it when green.\n\n${NOTE}`);
+  const ours = await f.start({ source: box, note: filled, actionId: "as-is", typed: ["words"] });
+  assert.equal(ours.prompt, `${box}\n\n${filled}`); assert.equal(await f.own(ours.id, ours.prompt), "Merge it when green.", "the note was filled in for them");
+  const [, kept] = Object.values((await f.store.read()).records);
+  assert.deepEqual(kept!.typed!.parts, [[2, 22]], "their words, not the same ones in ours");
+  const link = await f.start({ source: "https://example.com/menu/7", actionId: "as-is", typed: ["words"] });
+  assert.equal(await f.own(link.id, link.prompt), null, "a link alone holds no words of theirs");
+  const agent = await f.start({ source: box, actionId: "as-is", typed: ["words"] }, AGENT); assert.equal(await f.own(agent.id, agent.prompt), null);
+  // Words that aren't in the message as they were typed: no place in it is theirs.
+  assert.equal(typedParts({ source: box, typed: ["words"] }, DEVELOPER, parseSource(box), "Merge it now", true), undefined);
 });
