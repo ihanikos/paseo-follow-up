@@ -133,6 +133,7 @@ async function mount(el: unknown): Promise<Root> {
 // The phone's sheet: the kit's Modal titled "Set up Follow-up", open.
 const dialogs = (r: Root) => r.root.findAll(n => typeof n.props.title === "string" && (n.props.title as string).startsWith("Set up Follow-up") && n.props.open === true && typeof n.props.onOpenChange === "function").length;
 const phone = true;
+(await import("../client/joined-reads")).setAppStarted(true);
 
 test("phone: a popup put away never flashes while the host's answer is on its way", async () => {
   // One mark on the phone used to stand in for the host's Close, and the popup waited for the phone's own document.

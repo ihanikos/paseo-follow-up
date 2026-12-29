@@ -5,6 +5,7 @@ import { Image, Platform, View, useWindowDimensions, type ScrollView as NativeSc
 import { Pressable, Text } from "./text";
 import { AutoSheet, Layer, SheetProbe, useHostOverlayClear, useRefused } from "./layer";
 import { useRoutedRpc as useRpc } from "./fleet";
+import { useJoinedRpc } from "./joined-reads";
 import { Icon, ScrollView } from "@getpaseo/plugin/client/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { releaseNotesRpc, whatsNewSeenRpc } from "../shared/contracts";
@@ -40,7 +41,7 @@ export function useReleaseNotes(enabled = true) {
  * for 24 versions, 2026-12-24). An older worker answers with the words too.
  */
 export function useNotesStart() {
-  const read = useRpc(releaseNotesRpc);
+  const read = useJoinedRpc(releaseNotesRpc, "painted");
   useInstalledVersion();
   const start = useQuery({ queryKey: notesStartKey, queryFn: () => read({ start: true }), staleTime: Infinity, retry: 1 });
   const whole = useReleaseNotes(false);
