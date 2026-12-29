@@ -73,8 +73,14 @@ const copy = <T>(v: T): T => structuredClone(v);
 type Tracked = { target: Obj | unknown[]; copied: Set<string>; deleted: Set<string> };
 /** One collection item behind its views: the saved (frozen) item until a real write, then a private copy of it. */
 type Item = { saved: object; clone: object | null; map: Map<object, object> | null; onCopy: () => void; views: WeakMap<object, object> };
-/** Every view of a saved node (the item itself or anything inside it): which item, and which saved node. */
-const views = new WeakMap<object, { item: Item; node: object }>();
+/** What a view stands for: which item, and which saved node (the item itself or anything inside it). */
+type Standing = { item: Item; node: object };
+/**
+ * A view answers this key itself (reading-a-draft-leaves-nothing-behind). No table lists the views: one WeakMap over
+ * all of them kept its largest size for good, 16 or 32 MB on a large install for a few thousand entries.
+ */
+const STANDS_FOR = Symbol("stands for");
+const standing = (v: unknown): Standing | undefined => isObject(v) ? (v as { [STANDS_FOR]?: Standing })[STANDS_FOR] : undefined;
 
 /** Pairs each saved node with its copy, so a view handed out before the copy keeps pointing at the same object. */
 function pair(a: unknown, b: unknown, map: Map<object, object>): void {
@@ -94,7 +100,7 @@ function own(item: Item): void {
 export function peek<T>(v: T): T { return resolve(v) as T; }
 /** The plain value a view stands for: its item's copy of the node once copied, else the saved node itself. */
 const resolve = (v: unknown): unknown => {
-  const view = isObject(v) ? views.get(v) : undefined;
+  const view = standing(v);
   if (!view) return v;
   return view.item.map?.get(view.node) ?? view.node;
 };
@@ -102,7 +108,7 @@ const resolve = (v: unknown): unknown => {
 function plain(v: unknown, into?: Item): unknown {
   // Saved values are deep-frozen and never hold a view: nothing to do (and no walk through an untouched workspace).
   if (!isObject(v) || Object.isFrozen(v)) return v;
-  const view = isObject(v) ? views.get(v) : undefined;
+  const view = standing(v);
   if (view) {
     // The item's own copy of that node when it's being stored back into the same (copied) item; else a fresh copy,
     // since a saved node is frozen and another item's copy is that item's.
@@ -134,8 +140,10 @@ function view(item: Item, node: object): object {
   const known = item.views.get(node);
   if (known) return known;
   const live = () => (item.map?.get(node) ?? node) as Obj;
-  const proxy = new Proxy(Array.isArray(node) ? [] : {}, {
-    get(_, k) {
+  const self: Standing = { item, node };
+  const proxy: object = new Proxy(Array.isArray(node) ? [] : {}, {
+    get(_, k, receiver) {
+      if (k === STANDS_FOR) return receiver === proxy ? self : undefined; // not for an object that inherits from the view
       const n = live(); const v = Reflect.get(n, k);
       if (item.clone || !isObject(v) || typeof k !== "string" || !Object.hasOwn(n, k)) return v;
       return view(item, v);
@@ -160,12 +168,11 @@ function view(item: Item, node: object): object {
     },
   });
   item.views.set(node, proxy);
-  views.set(proxy, { item, node });
   return proxy;
 }
 /** A collection item as stored: a view resolves to its item's saved object or copy; a new value is made plain. */
 const item = (v: unknown): unknown => {
-  const known = isObject(v) ? views.get(v) : undefined;
+  const known = standing(v);
   if (!known) return plain(v);
   const out = resolve(v);
   // Code may have pushed a view into the item's copy directly (copies hand out plain arrays): make those plain too.
@@ -177,11 +184,10 @@ function scrub(v: unknown, into: Item): void {
   if (!isObject(v) || Object.isFrozen(v)) return;
   for (const k of Object.keys(v)) {
     const x = (v as Obj)[k];
-    if (isObject(x) && views.has(x)) (v as Obj)[k] = plain(x, into); else scrub(x, into);
+    if (standing(x)) (v as Obj)[k] = plain(x, into); else scrub(x, into);
   }
 }
 const lazyItem = (saved: Obj, onCopy: () => void): object => view({ saved, clone: null, map: null, onCopy, views: new WeakMap() }, saved);
-const lazies = { has: (v: object) => views.has(v) };
 
 export function copyOnAccess<T extends object>(saved: T, collections: Readonly<Record<string, Collection>> = {}): { draft: T; finish(): Finished<T> } {
   const proxies = new WeakMap<object, Tracked>();
@@ -192,7 +198,7 @@ export function copyOnAccess<T extends object>(saved: T, collections: Readonly<R
       get(t, k, receiver) {
         if (typeof k !== "string" || !Object.hasOwn(t, k) || copied.has(k) || (Array.isArray(t) && k === "length")) return Reflect.get(t, k, receiver);
         const v = (t as Obj)[k];
-        if (isObject(v) && !lazies.has(v)) (t as Obj)[k] = lazyItem(v as Obj, () => copied.add(k));
+        if (isObject(v) && !standing(v)) (t as Obj)[k] = lazyItem(v as Obj, () => copied.add(k));
         return (t as Obj)[k];
       },
       set(t, k, v) { if (typeof k === "string") copied.add(k); return Reflect.set(t, k, item(v)); },

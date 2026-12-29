@@ -43,6 +43,8 @@ test("a-narrow-stack-rail-stacks: below the width a rail's pill goes under the t
   assert.match(prs, /const RAIL_STACK_BELOW = \d+;/);
   assert.match(rail, /const stacked = compact \|\| \(w > 0 && w < RAIL_STACK_BELOW\)/);
   assert.match(rail, /numberOfLines=\{stacked \? 2 : 1\}/);
+  assert.equal(rail.match(/railLine\(c\)/g)?.length, 4, "its line is the list's own, above and below each PR and the merged fold");
+  assert.doesNotMatch(rail, /width: 2, flex: 1/, "never a line of its own color");
   const paged = await src("client/paged-list.tsx");
   assert.match(paged, /focusRing\(enabled && /, "a disabled pager arrow draws no ring");
 });

@@ -191,7 +191,6 @@ export const TOOL_PRESENTATION: Record<string, "routine" | "moment"> = {
   // as do record_answer, withdraw_question and context_reply for a drawn question (foldsIntoMoment).
   declare_done: "moment", ask_question: "moment", note_question: "moment", show_card: "moment",
 };
-export const MOMENT_TOOLS = Object.keys(TOOL_PRESENTATION).filter(t => TOOL_PRESENTATION[t] === "moment") as FollowTool[];
 
 /** The fields of Paseo's tool_call timeline item that the transform reads. */
 export type TimelineToolCall = { type: "tool_call"; callId: string; name: string; status: "running" | "completed" | "failed" | "canceled"; error: unknown; detail: unknown; /** Paseo 0.20.3+ (shared/tool-name.ts). */ mcp?: unknown };

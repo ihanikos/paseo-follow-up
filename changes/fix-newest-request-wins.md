@@ -1,0 +1,1 @@
+- The Assistant no longer starts work on an earlier press after you wrote something in Hebrew or another script it can't check: it asks again. An old request of yours no longer blocks a new one that is worded differently.

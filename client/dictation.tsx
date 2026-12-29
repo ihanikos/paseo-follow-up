@@ -399,7 +399,7 @@ export const DictatedField = forwardRef<FieldRef, FieldProps & { theme: Theme; c
   const caret = useCaret();
   const latest = useRef(props); latest.current = props;
   const { wrap, own } = splitPlace(props.style);
-  const field = (pad: FieldPad, _open = false, style: unknown = own) => <Field {...props} ref={ref} style={[style as FieldProps["style"], pad]}
+  const field = (pad: FieldPad, _open = false, style: unknown = own) => <Field placeholderTextColor={theme.colors.foregroundMuted} {...props} ref={ref} style={[style as FieldProps["style"], pad]}
     onSelectionChange={e => { caret.onSelectionChange(e); props.onSelectionChange?.(e); }} />;
   if (!dictate) return field(null, false, props.style);
   return <DictationField theme={theme} compact={compact} field={field} disabled={props.editable === false} wrap={wrap} barInset={sideInset(own)}

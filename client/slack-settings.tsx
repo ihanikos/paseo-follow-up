@@ -7,6 +7,7 @@ import { useLineHosts, type LineHost } from "./assistant-host";
 import { ScrollView } from "./keyboard";
 import { Text } from "./text";
 import { Field } from "./field";
+import type { FieldRef } from "./field";
 import { FoldButton, openFold, useFold } from "./fold";
 import { Button, SubmitScope, errorText, text, type Theme } from "./kit";
 import { FeatureSwitch, useFeature } from "./features";
@@ -255,13 +256,18 @@ function AppIcon({ kit, pages }: { kit: Kit; pages: SlackStatus["tokens"]["pages
   </View>;
 }
 
-/** Step 1: the name (saved as it's typed), the button that opens Slack with all of it filled in, the manifest folded. */
+/** Step 1: the name (saved as it's typed), the button that opens Slack with all of it filled in (without a name it asks first, in its own place), the manifest folded. */
 function CreateApp({ kit, setup, act }: { kit: Kit; setup: NonNullable<SlackStatus["setup"]>; act: (input: { action: "name"; name: string }) => Promise<SlackStatus> }) {
   const { theme, compact, t, tr } = kit; const c = theme.colors;
   const cache = useQueryClient(), KEY = lineKey(SLACK, kit.host);
   const manifest = useFold("slack-manifest", false);
   // What was typed, or null for the kept (or suggested) name. Create and Copy wait until the answer holds that name.
   const [typed, setTyped] = useState<string | null>(null);
+  const [asking, setAsking] = useState(false), field = useRef<FieldRef>(null), ask = asking && setup.ask;
+  const create = () => {
+    setAsking(!ask && !!setup.ask);
+    if (ask || !setup.ask) { openLinkQuietly(setup.link); openFold(APP_ASKED); }
+  };
   const naming = useMutation({
     mutationFn: (name: string) => act({ action: "name", name }),
     onSuccess: next => cache.setQueryData(KEY, next),
@@ -276,11 +282,17 @@ function CreateApp({ kit, setup, act }: { kit: Kit; setup: NonNullable<SlackStat
       <Text style={t.meta}>{tr("slack.setup.name")}</Text>
       <View style={{ flexDirection: "row", alignItems: "center", gap: 6, maxWidth: compact ? undefined : 360 }}>
         <Text style={[t.body, { color: c.foregroundMuted }]}>{tr("slack.setup.product")}</Text>
-        <Field accessibilityLabel={tr("slack.setup.name")} value={typed ?? setup.name} onChangeText={setTyped} onBlur={saveName} onSubmitEditing={saveName} maxLength={80} placeholder={tr("slack.setup.namePlaceholder")} placeholderTextColor={c.foregroundMuted} autoCorrect={false} style={fieldStyle(kit)} />
+        <Field ref={field} accessibilityLabel={tr("slack.setup.name")} value={typed ?? setup.name} onChangeText={setTyped} onBlur={saveName} onSubmitEditing={saveName} maxLength={80} placeholder={tr("slack.setup.namePlaceholder")} placeholderTextColor={c.foregroundMuted} autoCorrect={false} style={fieldStyle(kit)} />
+        <Text style={[t.body, { color: c.foregroundMuted }]}>)</Text>
       </View>
+      {setup.note && <Text style={t.meta} testID="slack-name-note">{setup.note}</Text>}
     </View>
-    <View style={{ flexDirection: "row" }}>
-      <Button theme={theme} compact={compact} kind="primary" icon="ExternalLink" title={tr("slack.setup.create")} disabled={!named} onPress={() => { openLinkQuietly(setup.link); openFold(APP_ASKED); }} testID="slack-create" />
+    <View style={{ gap: 10 }} testID="slack-make">
+      {ask && <View style={{ gap: 2 }}><Text style={t.label}>{ask.title}</Text><Text style={t.meta}>{ask.why}</Text></View>}
+      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+        {ask && <Button theme={theme} compact={compact} kind="primary" title={ask.back} onPress={() => { setAsking(false); field.current?.focus(); }} />}
+        <Button theme={theme} compact={compact} kind={ask ? "secondary" : "primary"} icon="ExternalLink" title={ask ? ask.create : tr("slack.setup.create")} disabled={!named} onPress={create} testID="slack-create" />
+      </View>
     </View>
     <FoldButton open={manifest.open} onToggle={manifest.toggle} label={tr("slack.setup.manifest")} theme={theme} chevron="lead" style={() => ({ flexDirection: "row", alignItems: "center", gap: 6, minHeight: compact ? 44 : 24, alignSelf: "flex-start" })}>
       <Text style={t.meta}>{tr("slack.setup.manifest")}</Text>
@@ -337,7 +349,7 @@ function TokenBoxes({ kit, s, broken }: { kit: Kit; s: SlackStatus; broken: bool
     const paste = answer && "ok" in answer ? answer : null;
     const wrong = answer && "failed" in answer ? { problem: tr("slack.setup.failed", { why: answer.failed }), fix: null } : paste && !paste.ok ? paste : state === "refused" ? s.tokens.why : null;
     const again = !!values[id] && (!!answer && ("failed" in answer || answer.retry));
-    const label = tr(`slack.setup.${id}`), url = id === "app" ? s.tokens.pages.appLevelTokens : s.tokens.pages.oauth;
+    const label = tr(`slack.setup.${id}`), url = id === "app" ? s.tokens.pages.appLevelTokens : s.tokens.pages.install;
     return <View key={id} style={{ gap: 6 }} testID={`slack-box-${id}`}>
       <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
         <Text style={[t.body, { color: c.foreground }]}>{label}</Text>
@@ -355,7 +367,7 @@ function TokenBoxes({ kit, s, broken }: { kit: Kit; s: SlackStatus; broken: bool
       <View accessibilityLiveRegion="polite">
         {checking === id ? <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}><Spinner color={c.foregroundMuted} size={12} label={tr("slack.setup.checking")} /><Text style={t.meta}>{tr("slack.setup.checking")}</Text></View>
           : wrong ? <Text style={[t.meta, { color: readable(c.statusDanger, c) }]}>{wrong.problem}{wrong.fix ? ` ${wrong.fix}` : ""}</Text>
-            : paste?.moved && s.tokens[other] !== "empty" ? <Text style={t.meta}>{tr(id === "app" ? "slack.setup.movedToBot" : "slack.setup.movedToApp")}</Text>
+            : paste?.moved && s.tokens[other] !== "empty" ? <Text style={t.meta}>{tr("slack.setup.moved", { token: tr(`slack.setup.${other}`) })}</Text>
               : state === "kept" ? <Text style={t.meta}>{tr("slack.setup.kept")}</Text> : null}
       </View>
     </View>;

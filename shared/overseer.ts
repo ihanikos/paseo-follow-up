@@ -109,7 +109,7 @@ const startKeys = (texts: readonly (string | null | undefined)[], teams?: Teams)
 /** A start's key as approvals hold it: a GitHub ref in lower case, a Linear key in upper case. */
 export const startKeyOf = (key: string) => /[/#]/.test(key) ? key.toLowerCase() : key.toUpperCase();
 /** Whether an approved key names this start's key: the same key, or a bare `#N` for that number. */
-const sameStart = (approved: string, key: string) => approved === key || (approved.startsWith("#") && key.endsWith(approved) && /[/]/.test(key));
+export const sameStart = (approved: string, key: string) => approved === key || (approved.startsWith("#") && key.endsWith(approved) && /[/]/.test(key));
 
 /** `text` without the Linear keys the matcher finds in it. */
 const withoutKeys = (text: string, teams?: Teams) => {
@@ -268,7 +268,7 @@ export function digestFile(agentId: string, rows: WorkstreamRow[], now: number, 
 
 // ---------- routing ----------
 
-const STOP = new Set("the a an and or to of in on for with on at by from is are be it this that these those please can could would should you your my me we our all any some just now then them its pr prs agent agents workspace workspaces tell ask say send let make do get go look looks good".split(" "));
+const STOP = /* @__PURE__ */ (() => new Set("the a an and or to of in on for with on at by from is are be it this that these those please can could would should you your my me we our all any some just now then them its pr prs agent agents workspace workspaces tell ask say send let make do get go look looks good".split(" ")))();
 const words = (text: string | null | undefined) => (text ?? "").toLowerCase().split(/[^a-z0-9]+/).filter(w => w.length >= 3 && !STOP.has(w));
 
 export type Candidate = { workspaceId: string; agentId: string | null; title: string; score: number; reasons: string[] };
@@ -361,8 +361,8 @@ export function answerLine(text: string): string | null {
 
 // ---------- the Overseer's start gate (the-overseer-starts-what-the-developer-asked) ----------
 //
-// start_workspace, and New's dispatch when the Overseer calls it, start a workspace only for work the developer's
-// latest message asked for or approved. Deterministic: real grammar over clauses (imperatives, polite requests,
+// start_workspace, and New's dispatch when the Overseer calls it, start a workspace only for work the developer
+// asked for or approved (which message: server/open-requests.ts). Deterministic: real grammar over clauses (imperatives, polite requests,
 // plurals, wh-questions, negation), never one regex over the whole message.
 
 /**
@@ -372,7 +372,7 @@ export function answerLine(text: string): string | null {
  */
 export type StartApproval = { keys: string[] | null; declined: string[]; via: "request" | "yes" | "card"; /** Issues of a card's question whose pick names other work ("New workspace for the docs cleanup"): neither approved nor refused. */ other?: string[] };
 
-const VERB = String.raw`start|create|open|spin|kick|launch|begin|fire|set|make|dispatch|work|pick`;
+const VERB = /* @__PURE__ */ (() => String.raw`start|create|open|spin|kick|launch|begin|fire|set|make|dispatch|work|pick`)();
 /** Verbs that start work on their own ("start ACME-12", "spin these up"); open/set/make need a workspace word. */
 const STRONG = new Set(["start", "create", "spin", "kick", "launch", "begin", "fire", "dispatch", "work", "pick"]);
 const PARTICLE: Record<string, RegExp> = { spin: /\bup\b/, kick: /\boff\b/, fire: /\bup\b/, set: /\bup\b/, work: /\bon\b/, pick: /\bup\b/ };
@@ -388,7 +388,7 @@ const YES = /^(?:yes|yeah|yep|yup|ya|y|sure|ok(?:ay)?|k|go(?: ahead| for it)?|do
 
 /** Clauses: sentences, lines, and "but"/";" breaks, lower-cased unless `keepCase` (keys are read in their own case). */
 // A sentence ends at punctuation before a space or the end, so a link's dots never split it (invariant 417).
-const clauses = (text: string, keepCase = false) => (keepCase ? text : text.toLowerCase()).split(/[.!?;]+(?=\s|$)|\n+|,?\s+but\s+|,\s+(?=not\b)/i).map(c => c.trim()).filter(Boolean);
+export const clauses = (text: string, keepCase = false) => (keepCase ? text : text.toLowerCase()).split(/[.!?;]+(?=\s|$)|\n+|,?\s+but\s+|,\s+(?=not\b)/i).map(c => c.trim()).filter(Boolean);
 
 // ---------- a plain request for a new workspace (any-agent-starts-a-workspace) ----------
 //
@@ -396,18 +396,18 @@ const clauses = (text: string, keepCase = false) => (keepCase ? text : text.toLo
 // costs a workspace and an agent while a dry run costs one call. So only two forms start at once: a start verb whose
 // object is the workspace, and work sent to "a separate / dedicated / top-level workspace" or "its own workspace".
 
-const NEW_WORD = String.raw`(?:(?:brand[- ])?new|separate|dedicated|top[- ]level|standalone|fresh|own|different|another|isolated|independent|clean|empty|extra|second)`;
-const PLACE_WORD = String.raw`(?:separate|dedicated|top[- ]level)`;
+const NEW_WORD = /* @__PURE__ */ (() => String.raw`(?:(?:brand[- ])?new|separate|dedicated|top[- ]level|standalone|fresh|own|different|another|isolated|independent|clean|empty|extra|second)`)();
+const PLACE_WORD = /* @__PURE__ */ (() => String.raw`(?:separate|dedicated|top[- ]level)`)();
 /** What may follow the workspace, so a "workspace button", "workspace dialog" or "workspace test" is never one. */
-const AFTER = String.raw`(?=\s*(?:$|[,:)]|[-\u2013\u2014]\s)|\s+(?:for|to|and|so|now|please|asap|today|instead|without (?:a|any) project)\b`;
-const OBJECT_AFTER = AFTER + String.raw`|\s+(?:that|which|where|with|about|on|in|called|named)\b)`;
+const AFTER = /* @__PURE__ */ (() => String.raw`(?=\s*(?:$|[,:)]|[-\u2013\u2014]\s)|\s+(?:for|to|and|so|now|please|asap|today|instead|without (?:a|any) project)\b`)();
+const OBJECT_AFTER = /* @__PURE__ */ (() => AFTER + String.raw`|\s+(?:that|which|where|with|about|on|in|called|named)\b)`)();
 const PLACE_AFTER = AFTER + ")";
 /** "spin up a separate top-level workspace ...", "create workspaces for these", "give this its own workspace". */
-const STARTS_WORKSPACE = new RegExp(String.raw`^(?:(?:start|create|open|spin|set|fire)(?: up)?|kick off|launch|begin|make|get me|give (?:me|it|this|that|these|those|them|each)) (?:me |us )?(?:(?:(?:an?|one|two|three|some|\d+|its|their) (?:${NEW_WORD},? ){0,4}|(?:${NEW_WORD},? ){1,4})workspaces?${OBJECT_AFTER}|workspaces(?= for\b))`);
+const STARTS_WORKSPACE = /* @__PURE__ */ (() => new RegExp(String.raw`^(?:(?:start|create|open|spin|set|fire)(?: up)?|kick off|launch|begin|make|get me|give (?:me|it|this|that|these|those|them|each)) (?:me |us )?(?:(?:(?:an?|one|two|three|some|\d+|its|their) (?:${NEW_WORD},? ){0,4}|(?:${NEW_WORD},? ){1,4})workspaces?${OBJECT_AFTER}|workspaces(?= for\b))`))();
 /** The work, then its place: "look into the export in a separate workspace". */
-const PLACE = String.raw`(?:(?:an? )?(?:${NEW_WORD},? ){0,3}?${PLACE_WORD}(?:,? ${NEW_WORD}){0,3} workspaces?|its own(?: ${NEW_WORD}){0,3} workspace)${PLACE_AFTER}`;
-const WORK_IN_PLACE = new RegExp(String.raw`^((?:do|look|fix|investigate|run|handle|build|try|write|review|refactor|compare|research|explore|draft|work|implement|debug|prototype|continue|tackle|dig|finish|update|upgrade|migrate|design|plan|start|move|hand|take|put|split|prepare|analy[sz]e|measure|profile|rewrite|port|redo|solve|address|pick)\b.*?) in ${PLACE}`);
-const WORK_TO_PLACE = new RegExp(String.raw`^((?:move|hand|take|send|split|put|pull|break|spin|pass|give|push|delegate)\b.*?) (?:in)?to ${PLACE}`);
+const PLACE = /* @__PURE__ */ (() => String.raw`(?:(?:an? )?(?:${NEW_WORD},? ){0,3}?${PLACE_WORD}(?:,? ${NEW_WORD}){0,3} workspaces?|its own(?: ${NEW_WORD}){0,3} workspace)${PLACE_AFTER}`)();
+const WORK_IN_PLACE = /* @__PURE__ */ (() => new RegExp(String.raw`^((?:do|look|fix|investigate|run|handle|build|try|write|review|refactor|compare|research|explore|draft|work|implement|debug|prototype|continue|tackle|dig|finish|update|upgrade|migrate|design|plan|start|move|hand|take|put|split|prepare|analy[sz]e|measure|profile|rewrite|port|redo|solve|address|pick)\b.*?) in ${PLACE}`))();
+const WORK_TO_PLACE = /* @__PURE__ */ (() => new RegExp(String.raw`^((?:move|hand|take|send|split|put|pull|break|spin|pass|give|push|delegate)\b.*?) (?:in)?to ${PLACE}`))();
 /** A clause about where something shows or how it behaves, and work that says it isn't to be done. */
 const ABOUT = /\b(?:whether|why|how|what|that|when|where|which|who|if|is|are|was|were)\b|\b(?:ends? up|lands?|happens?|appears?|shows?|opens?|runs|lives|goes)$/;
 /** "do that", "look into that", "hand that off": "that" is the whole object, so it opens no clause. */
@@ -424,7 +424,7 @@ function asksForNewWorkspace(c: string): boolean {
   return !!work && (DOES_THAT.test(work) || !ABOUT.test(work)) && !NEGATION.test(work);
 }
 /** A message that plainly asks for a new workspace. A list's items are often steps to reproduce, so they never do. */
-const plainlyAsks = (message: string) => message.toLowerCase().replace(/^\s*(?:\d+[.)]|[-*\u2022])\s.*$/gm, "").split(PLAIN_CLAUSE).some(c => asksForNewWorkspace(c.trim().replace(OPENER, "").trim()));
+export const plainlyAsks = (message: string) => message.toLowerCase().replace(/^\s*(?:\d+[.)]|[-*\u2022])\s.*$/gm, "").split(PLAIN_CLAUSE).some(c => asksForNewWorkspace(c.trim().replace(OPENER, "").trim()));
 
 /** "... but not yet", "not now", "don't start it yet": a clause of its own that takes back the request before it. */
 const NOT_YET = /^(?:(?:just|actually|maybe|please|and|ok(?:ay)?|oh|well|no|wait|hmm+)\b[\s,]*)*(?:not (?:just |quite |right )?(?:yet|now|today|away|at the moment)(?:[\s,]+(?:please|though|thanks))?$|never ?mind|hold (?:off|on)\b|scratch that|cancel (?:it|that|this)\b|wait(?:$|[\s,]+(?:until|till|for (?:me|my|us)\b))|(?:don'?t|do not) (?:start|open|create|launch|begin|do|spin|kick|run)(?: (?:it|that|this|one|them|anything))?(?: (?:up|off))?(?: (?:yet|now|until|till|before)\b|$))/;
@@ -460,12 +460,12 @@ function requests(clause: string): boolean {
 }
 
 /** One of the developer's messages, newest first, and what the agent said between it and the one before. */
-export type AskTurn = { message: string; proposal: string };
+export type AskTurn = { message: string; proposal: string; /** Paseo's id for it, and when it was written; null when the chat doesn't say. */ id?: string | null; at?: number | null; /** Their newest, and somebody else wrote after it. */ followed?: true };
 const SAYS_WORKSPACE = /\bworkspaces?\b/;
 /** The agent's own offer to start one, as the last thing it asked: "Should I start a new workspace for this?" */
 const OFFER = /^(?:.*[,:]\s+)?(?:(?:should|shall|can|may) i|(?:do you )?want me to|would you like me to|ok(?:ay)? (?:to|if i))\s+(.+)$/;
 const DOES_THIS_THERE = /^(?:start|do|move|handle|run|look into|work on|take|put) (?:this|that|it|these|those|them)\b.{0,20} (?:in|into|to) (?:a |its own )?(?:new|separate|own|another|fresh|dedicated)\b.{0,20}\bworkspace\b/;
-function offersWorkspace(proposal: string): boolean {
+export function offersWorkspace(proposal: string): boolean {
   const asked = proposal.toLowerCase().match(/[^.?!\n]+\?/g)?.at(-1)?.slice(0, -1).trim();
   if (!asked) return false;
   const c = OFFER.exec(asked)?.[1] ?? asked;
@@ -499,7 +499,7 @@ export function startAsk(turns: readonly AskTurn[], teams?: Teams): { index: num
 const negatedKeys = (parts: string[], teams?: Teams) => parts.filter(c => NEGATION.test(c.toLowerCase())).flatMap(c => startKeys([c], teams));
 
 /** "Should ACME-12 get its own workspace?", "Put the docs cleanup in a workspace?": one that isn't there yet. */
-const GETS_ONE = new RegExp(String.raw`\b(?:get|have) (?:(?:an?|its|their) )?(?:${NEW_WORD},? ){1,4}workspaces?${PLACE_AFTER}|^(?:put|move|do|take|hand|fix|handle|start|work on)\b.* (?:in|into|to) (?:an?|its own) (?:${NEW_WORD},? ){0,4}workspace(?: of its own)?$|^(?:do you want|give\b.*) (?:an?|its own) (?:${NEW_WORD},? ){0,4}workspaces?${PLACE_AFTER}`);
+const GETS_ONE = /* @__PURE__ */ (() => new RegExp(String.raw`\b(?:get|have) (?:(?:an?|its|their) )?(?:${NEW_WORD},? ){1,4}workspaces?${PLACE_AFTER}|^(?:put|move|do|take|hand|fix|handle|start|work on)\b.* (?:in|into|to) (?:an?|its own) (?:${NEW_WORD},? ){0,4}workspace(?: of its own)?$|^(?:do you want|give\b.*) (?:an?|its own) (?:${NEW_WORD},? ){0,4}workspaces?${PLACE_AFTER}`))();
 /** Whether a card's question asks for a start, not about a workspace that is there ("Archive the old workspace?", "Should the new one use the small fixture?"). */
 const asksStart = (question: string, teams?: Teams) => {
   const issue = startKeys([question], teams).length > 0;
@@ -524,7 +524,7 @@ type AnsweredDecision = { id: string; question: string; choice: string | null; l
  * of its own, so it reads as the tail of the part before it, and an answer it quotes is never the developer's.
  * Null: not a readable answer. `plans`: with the presses that ran or approved their own start (`plan`).
  */
-function answeredDecisions(text: string, plans = false): AnsweredDecision[] | null {
+export function answeredDecisions(text: string, plans = false): AnsweredDecision[] | null {
   const parts = envelopeParts(text);
   if (!parts[0]?.trim().startsWith(ANSWER_PREFIX)) return null;
   const decisions: AnsweredDecision[] = [];
@@ -563,7 +563,7 @@ const POINTS_AT_ALL = /\b(?:both|all|them|these|those|each)\b/i;
  * `asks`: the question in full, from the Assistant's own card. There a pick that names no issue, on a question about
  * several, doesn't say which, so it starts none (a-press-is-remembered).
  */
-function decisionStart(d: AnsweredDecision, teams?: Teams, asks?: string): string[] | null {
+export function decisionStart(d: AnsweredDecision, teams?: Teams, asks?: string): string[] | null {
   const words = otherWords(d);
   // "Something else" reads like a chat message about that decision.
   const own = words ? startApproval(words, d.question, teams) : null;
@@ -636,6 +636,19 @@ export function asksForWork(message: string | null | undefined): boolean {
   });
 }
 
+/** Letters alone tell a language apart: links, code, issues, digits and emoji have none that count. */
+const NO_LANGUAGE = /\x60{3}[\s\S]*?(?:\x60{3}|$)|\x60[^\x60\n]*\x60|<?\bhttps?:\/\/\S+/g;
+/**
+ * Whether a message is written in another script (Hebrew, Cyrillic): most of its letters aren't Latin, or it begins that
+ * way with English terms in it. The grammar here reads English, so nobody can tell whether it takes a request or a press back.
+ * One in another language with Latin letters isn't seen.
+ */
+export function otherScript(message: string): boolean {
+  const said = message.replace(NO_LANGUAGE, " "), plain = linearKeyMatches(said).reduce((text, m) => text.slice(0, m.at) + " ".repeat(m.length) + text.slice(m.at + m.length), said);
+  const letters = plain.match(/\p{L}/gu) ?? [], other = letters.filter(l => !/\p{Script=Latin}/u.test(l)).length;
+  return other > 0 && (other * 2 > letters.length || !/\p{Script=Latin}/u.test(letters[0]!));
+}
+
 /** Plain refusals that name no issue, at the start of any clause (a-press-is-remembered). Kept to these: anything vaguer names the issue, or it isn't one. */
 const PLAIN_NO = /^(?:(?:ok(?:ay)?|actually|hmm+|oh|and|please|thanks|sorry)\b[\s,]*)*(?:on second thoughts?,? (?:no\b|not\b|let'?s not\b)|let'?s not\b|park (?:it|this|that)\b|(?:i(?:'?ve| have)? )?changed my mind\b|i'?ll do (?:it|this|that) myself\b|skip (?:it|this|that)(?:$|,| for now\b| please\b))/;
 /** What a plain no can come after, in its own clause: "thanks, no". */
@@ -673,10 +686,27 @@ function noteEnds(note: string, k: string | null, picked: readonly string[], tea
   if (parts.some(c => PLAIN_NO.test(c) || NOT_YET.test(c)) || NOTE_NO.test(parts[0] ?? "")) return true;
   if (startKeys([text], teams).map(startKeyOf).some(x => ![...picked.map(startKeyOf), ...k ? [k] : []].some(p => sameStart(x, p) || sameStart(p, x)))) return true;
   if (!k || !names(text, k, teams)) return false;
-  return picked.length > 1 || clauses(text, true).some(c => NO_TO_IT.test(c.split(/\s+/).map(w => {
-    const keys = [...startKeys([w], teams), ...linearKeysIn([w], { teams, anyCase: true })].map(startKeyOf);
-    return keys.some(x => sameStart(x, k)) ? `\u0001${/,$/.test(w) ? "," : ""}` : keys.length ? `\u0002${/,$/.test(w) ? "," : ""}` : w.toLowerCase();
-  }).join(" ")));
+  return picked.length > 1 || noToIt(text, k, teams);
+}
+/** Whether some clause says no to this issue: "not ACME-12", "ACME-12 can wait". */
+const noToIt = (text: string, k: string, teams?: Teams) => clauses(text, true).some(c => NO_TO_IT.test(c.split(/\s+/).map(w => {
+  const keys = [...startKeys([w], teams), ...linearKeysIn([w], { teams, anyCase: true })].map(startKeyOf);
+  return keys.some(x => sameStart(x, k)) ? `\u0001${/,$/.test(w) ? "," : ""}` : keys.length ? `\u0002${/,$/.test(w) ? "," : ""}` : w.toLowerCase();
+}).join(" ")));
+/**
+ * Whether what they typed later ends a request of theirs (a-request-counts-until-it-is-done): a plain no, "not yet" or
+ * "never mind" in any clause, or a no to this issue. A clause about other issues alone says nothing about it, and
+ * neither does naming the issue, or asking for something else.
+ */
+export function endsRequest(typed: string, key: string | null, teams?: Teams): boolean {
+  const message = typed.replace(/\u2019/g, "'"), k = key ? startKeyOf(key) : null;
+  const others = (text: string) => { const keys = typedKeys(text, teams).map(startKeyOf); return keys.length > 0 && !(k && keys.some(x => sameStart(x, k))); };
+  if (putOff(message) && !others(message)) return true;
+  if (k && noToIt(message, k, teams)) return true;
+  return clauses(message, true).some(text => {
+    const c = text.toLowerCase(), said = c.replace(BEFORE_NO, "");
+    return PLAIN_NO.test(c) || TAKES_BACK.test(said) && (/^(?:no|nope|nah|never ?mind)\b/.test(said) || !others(text));
+  });
 }
 
 /** One of the Assistant's cards as the worker's record has it, for reading the developer's answers in the chat. */
@@ -693,14 +723,14 @@ export type PressCard = {
   used: readonly string[] | null;
 };
 /** What says a press doesn't stand: the note on it, words the developer typed later, or another card that offered the same start. */
-type Since = { wrote: string } | { added: string } | { picked: string; on: string } | { dismissed: string };
+export type Since = { wrote: string; /** In another script, so nobody can tell whether it is a no. */ unread?: true } | { added: string } | { picked: string; on: string } | { dismissed: string };
 export type Remembered = { kind: "press"; id: string; message: string; /** Which of `turns` it is. */ turn: number; once: boolean } | { kind: "ended"; id: string; since: Since } | { kind: "used" | "old" | /** It named several issues, and the pick doesn't say which. */ "unclear"; id: string };
 
-const holds = (keys: readonly string[], k: string | null) => k ? keys.some(x => sameStart(startKeyOf(x), k)) : !keys.length;
+export const holds = (keys: readonly string[], k: string | null) => k ? keys.some(x => sameStart(startKeyOf(x), k)) : !keys.length;
 /** Whether some option of a card starts this (`k` null: work without an issue). */
-const offers = (c: PressCard, k: string | null, teams?: Teams) => c.plans.some(p => holds(p.keys, k)) || c.options.some(o => { const keys = optionKeys(o.label, c.asks, teams); return !!keys && holds(keys, k); });
+export const offers = (c: PressCard, k: string | null, teams?: Teams) => c.plans.some(p => holds(p.keys, k)) || c.options.some(o => { const keys = optionKeys(o.label, c.asks, teams); return !!keys && holds(keys, k); });
 /** What a pick on another card says against this start, or null: a card that offered it, with something else picked, or words of their own. */
-function saysNo(d: AnsweredDecision, k: string | null, card: PressCard | null, teams?: Teams): Since | null {
+export function saysNo(d: AnsweredDecision, k: string | null, card: PressCard | null, teams?: Teams): Since | null {
   const own = otherWords(d), typed = own ?? d.words;
   if (typed && (own ? takesBack(own, k, teams) : !!k && names(typed.replace(/\u2019/g, "'"), k, teams))) return { wrote: typed };
   // What they picked starts it, or starts something that may be it.
@@ -708,6 +738,10 @@ function saysNo(d: AnsweredDecision, k: string | null, card: PressCard | null, t
   if ([decisionStart(d, teams, card?.asks), own ? null : optionKeys(d.label, card?.asks ?? d.question, teams)].some(keys => keys && holds(keys, k))) return null;
   return (card ? offers(card, k, teams) : !!k && startKeys([d.question], teams).some(x => sameStart(x, k))) ? { picked: own ?? d.label ?? "Skip", on: d.id } : null;
 }
+/** What a later answer on another card says against a press: a no, or a note nobody can read here. */
+const laterNo = (d: AnsweredDecision, k: string | null, card: PressCard | null, teams?: Teams): Since | null => saysNo(d, k, card, teams) ?? (d.words && otherScript(d.words) ? { wrote: d.words, unread: true } : null);
+/** The same for a later message of theirs in chat. */
+const laterWords = (message: string, key: string | null, teams?: Teams): Since | null => takesBack(message, key, teams) ? { wrote: message } : otherScript(message) ? { wrote: message, unread: true } : null;
 /** The same from the record, for what the chat doesn't show: a later card that they dismissed, or whose answer is still on its way. */
 function noSince(id: string, k: string | null, cards: readonly PressCard[], teams?: Teams): Since | null {
   const num = (c: string) => Number(c.replace(/\D/g, "")), press = cards.find(c => c.id === id), at = press?.answer?.at;
@@ -718,24 +752,25 @@ function noSince(id: string, k: string | null, cards: readonly PressCard[], team
     if (c.dismissedAt !== null && later(c, c.dismissedAt) && offers(c, k, teams)) return { dismissed: c.id };
     const a = c.answer;
     if (!a || !later(c, a.at)) continue;
-    const no = saysNo({ id: c.id, question: c.title, choice: a.choice, label: c.options.find(o => o.letter === a.choice)?.label ?? null, words: a.words, ...(c.plans.some(p => p.letter === a.choice) ? { plan: true as const } : {}) }, k, c, teams);
+    const no = laterNo({ id: c.id, question: c.title, choice: a.choice, label: c.options.find(o => o.letter === a.choice)?.label ?? null, words: a.words, ...(c.plans.some(p => p.letter === a.choice) ? { plan: true as const } : {}) }, k, c, teams);
     if (no) return no;
   }
   return null;
 }
 /** Why a press no longer counts, quoting what ended it, and what to do. */
-export function endedLine(id: string, since: Since): string {
+export function endedLine(/** Null: their request in chat. */ id: string | null, since: Since): string {
   const quote = (text: string) => `"${clipText(text.replace(/\s+/g, " ").trim(), 80)}"`;
-  if ("added" in since) return `The developer's answer to ${id} doesn't count for this start, because they added ${quote(since.added)} to it. Nothing started. If they want it, put it on a card.`;
-  const did = "wrote" in since ? `they wrote ${quote(since.wrote)} after it` : "picked" in since ? `they picked ${quote(since.picked)} on ${since.on}, which offered the same start` : `they dismissed ${since.dismissed}, which offered the same start`;
-  return `The developer's answer to ${id} doesn't count any more, because ${did}. Nothing started. If they still want it, put it on a card.`;
+  const what = id ? `answer to ${id}` : "request";
+  if ("added" in since) return `The developer's ${what} doesn't count for this start, because they added ${quote(since.added)} to it. Nothing started. If they want it, put it on a card.`;
+  const did = "wrote" in since ? `they wrote ${quote(since.wrote)} after it${since.unread ? ", and Follow-up can't read that" : ""}` : "picked" in since ? `they picked ${quote(since.picked)} on ${since.on}, which offered the same start` : `they dismissed ${since.dismissed}, which offered the same start`;
+  return `The developer's ${what} doesn't count any more, because ${did}. Nothing started. If they still want it, put it on a card.`;
 }
 /**
  * What the developer's own pick of this start on a card is worth now (`key`; null: work without an issue), though they
  * said something else since (a-press-is-remembered), or null without one. `turns` are their messages, newest first. It
  * counts until it is used, or until a refusal, words about its issue, or another card that offered the same start with
- * something else picked or dismissed: when it isn't clear that it stands, it doesn't. A pick that names no issue counts
- * only while it is their newest message, and for one start (`once`). A note on it that asks for another issue's start
+ * something else picked or dismissed, or later words in another script (`otherScript`): when it isn't clear that it
+ * stands, it doesn't. A pick that names no issue counts only while it is their newest message, and for one start (`once`). A note on it that asks for another issue's start
  * ("start ACME-14 instead") is a press for that one. `message`: the answer, for the note to the new agent.
  */
 export function rememberedPress(turns: readonly AskTurn[], key: string | null, cards: readonly PressCard[], teams?: Teams): Remembered | null {
@@ -744,7 +779,7 @@ export function rememberedPress(turns: readonly AskTurn[], key: string | null, c
   for (const [i, t] of turns.entries()) {
     const message = ownWords(t.message.trim());
     const answers = answeredDecisions(message, true);
-    if (!answers) { if (!since && takesBack(message, key, teams)) since = { wrote: message }; continue; }
+    if (!answers) { since ??= laterWords(message, key, teams); continue; }
     // A later press that ran its own plan for this issue replaces the older one.
     if (k && answers.some(d => d.plan && (startKeys([d.question, d.label], teams).some(x => sameStart(x, k)) || card(d.id)?.plans.some(p => p.letter === d.choice && holds(p.keys, k))))) return null;
     const press = answers.find(d => {
@@ -753,7 +788,7 @@ export function rememberedPress(turns: readonly AskTurn[], key: string | null, c
       return !!keys && ((keys.length ? !!k && holds(keys, k) : i === 0 && !(k && forOther(otherWords(d) ?? d.label, teams))) || (!!k && !!d.words && !otherWords(d) && noteStarts(d.words, k, teams)));
     });
     // A no in the same message wins, on either side of it.
-    for (const d of answers) if (d !== press) since ??= saysNo(d, k, card(d.id), teams);
+    for (const d of answers) if (d !== press) since ??= (press ? saysNo : laterNo)(d, k, card(d.id), teams);
     if (!press) continue;
     const c = card(press.id), picked = decisionStart(press, teams, c?.asks) ?? [], once = !picked.length;
     if (!c?.answer || c.plans.length) return null;
@@ -774,9 +809,10 @@ export function endedSince(turns: readonly AskTurn[], questionId: string, key: s
   for (const t of turns) {
     const message = ownWords(t.message.trim());
     const answers = answeredDecisions(message, true);
-    if (!answers) { if (takesBack(message, key, teams)) return { wrote: message }; continue; }
-    for (const d of answers) { const no = d.id !== questionId && saysNo(d, k, cards.find(c => c.id === d.id) ?? null, teams); if (no) return no; }
-    if (answers.some(d => d.id === questionId)) return noSince(questionId, k, cards, teams);
+    if (!answers) { const no = laterWords(message, key, teams); if (no) return no; continue; }
+    const here = answers.some(d => d.id === questionId);
+    for (const d of answers) { const no = d.id !== questionId && (here ? saysNo : laterNo)(d, k, cards.find(c => c.id === d.id) ?? null, teams); if (no) return no; }
+    if (here) return noSince(questionId, k, cards, teams);
   }
   return "lost";
 }
@@ -808,9 +844,14 @@ export function developerNote(message: string | null | undefined, key: string | 
  * approves it, once, in the order they were written. An issue that stands on an earlier press takes that press's note,
  * and what they said last goes along only when it asks for that issue by name, or for work that no press approves.
  */
-export function notesFor(keys: readonly (string | null)[], turn: { message: string | null; proposal: string }, turns: readonly AskTurn[], cards: readonly PressCard[], teams?: Teams): string | null {
+export function notesFor(keys: readonly (string | null)[], turn: { message: string | null; proposal: string }, turns: readonly AskTurn[], cards: readonly PressCard[], teams?: Teams, /** Their message that asks for it (server/open-requests.ts), when it isn't just the newest. */ asked?: (k: string | null) => { /** Null: nobody can tell that its words are about this work. */ message: string | null; turn: number; named: boolean } | null): string | null {
   const now = startApproval(turn.message, turn.proposal, teams);
   const from = keys.map(k => {
+    if (asked) {
+      const press = rememberedPress(turns, k, cards, teams), a = asked(k);
+      if (press?.kind === "press" && !(a?.named && a.turn < press.turn)) return { k, message: press.message, turn: press.turn, press: true, covers: true };
+      if (a || now?.via !== "card") return { k, message: a?.message ?? null, turn: a?.turn ?? -1, press: false, covers: true };
+    }
     const press = rememberedPress(turns, k, cards, teams), covers = !!now && approvalCovers(now, k);
     const byName = covers && !!k && !!now.keys?.some(x => sameStart(x, startKeyOf(k)));
     return press?.kind === "press" && !byName ? { k, message: press.message, turn: press.turn, press: true, covers } : { k, message: turn.message, turn: -1, press: false, covers };
@@ -836,7 +877,7 @@ export function startRefusal(a: StartApproval | null, key: string | null): strin
   const what = key ? `a workspace for ${key}` : "this workspace";
   const ask = `"Start ${what}?"`;
   const counts = "The developer's go-ahead counts in any form: their request in chat (\"start ACME-12\", \"create workspaces for these\"), \"yes\" to your proposal, or New workspace on your card.";
-  if (!a) return `The developer's latest message doesn't ask for ${what}. ${counts} If they haven't asked, ask once in plain words, ${ask}, and wait for the answer.`;
+  if (!a) return `Nothing the developer asked for covers ${what}. ${counts} If they haven't asked, ask once in plain words, ${ask}, and wait for the answer.`;
   const k = key ? startKeyOf(key) : null;
   if (k && a.declined.some(d => sameStart(d, k))) return `The developer said no to ${k} (Skip or "not ${k}"). Don't start it; ask once, ${ask}, only if something changed.`;
   if (k && a.other?.some(d => sameStart(d, k))) return `The developer's pick names other work than ${k}, so it doesn't start ${k}. If they want it, put ${k} on a card.`;

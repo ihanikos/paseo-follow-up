@@ -9,15 +9,13 @@ import { Icon } from "@getpaseo/plugin/client/ui";
 import { Pressable, Text } from "./text";
 import { useText } from "./i18n";
 import { hoverTitle } from "./hover-title";
-import { focusRing, type Theme } from "./kit";
+import { focusRing, type Theme, hovered, focused } from "./kit";
 import { isLight, withAlpha } from "./theme";
 import { toneInk } from "./pr-detail";
 import { copyStack } from "./row-actions";
 import { stackLabel, type InboxPr, type Row } from "../shared/pr-inbox";
 import { elsewhereCue, elsewhereWords, stackTip } from "../shared/pr-stacks";
 
-const hovered = (s: unknown) => !!(s as { hovered?: boolean }).hovered;
-const focused = (s: unknown) => (s as { focused?: boolean }).focused;
 type Where = { name: string; refs: readonly string[] };
 
 /** The hover label on a View (invariant 1009: Follow-up draws it, never a native title), one ref per tip. */

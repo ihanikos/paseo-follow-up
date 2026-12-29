@@ -7,6 +7,7 @@ import { seed } from "./support/seed";
 import { FIXTURE } from "./support/sample-input";
 import { OVERSEER_LABEL } from "../shared/overseer";
 import { rm } from "./support/store-temp-dir";
+import { serveWorkerPaseo } from "./support/worker-paseo";
 
 /**
  * Invariant (an-agent-on-any-provider-gets-follow-up): a developer whose agents all run on a provider other than
@@ -52,6 +53,7 @@ test("an-agent-on-any-provider-gets-follow-up: the worker with only OpenCode: to
       waitForReady: async () => ({ entries: [] }),
     },
   };
+  t.after(serveWorkerPaseo(paseo));
   const run = (name: string, input: unknown) => { const h = handlers.get(name) as Registered; return h.input.parseAsync(input).then(i => h.run(i, { paseo })); };
 
   // Helpers: none was picked, Claude isn't here, so each runs on OpenCode, sized to the job, AI priority included.

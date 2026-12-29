@@ -2,7 +2,6 @@
 export type Size = { raw: number; gzip: number };
 export type Reason = { name: string; raw?: number; gzip?: number; reason?: string; error?: string };
 export const GROWTH_ALLOWANCE: Size;
-export const CAP_HEADROOM: Size;
 export const REASONS_DIR: string;
 export const CAP_FILE: string;
 export function parseCap(text: string): Size | null;
@@ -13,7 +12,7 @@ export function compiledClient(root: string): Promise<string>;
 export function compiledClientAt(root: string, commit: string): Promise<string>;
 export function baseSizeAt(root: string, commit: string): Promise<{ size: Size; broken?: undefined } | { broken: string; size?: undefined }>;
 export function clientBuildError(dir: string): Promise<string | null>;
-export function growthBase(o: { env?: Record<string, string | undefined>; root: string }): { base: string | null; tip?: string; from: string; error?: string } | null;
+export function growthBase(o: { env?: Record<string, string | undefined>; root: string }): { base: string | null; tip?: string; from: string; error?: string; local?: boolean } | null;
 export type TrainMember = { name: string; head: string };
 export type MemberGrowth = { name: string; growth: Size; reasons: Reason[]; count?: number };
 export type UnsizedMember = { name: string; why: string };
@@ -21,7 +20,8 @@ export function trainMembers(root: string, base: string, tip: string): TrainMemb
 export function trainGrowth(root: string, base: string, baseSize: Size, members: TrainMember[], sizeAt?: (commit: string) => Promise<{ size: Size; broken?: undefined } | { broken: string; size?: undefined }>): Promise<{ members: MemberGrowth[]; unsized: UnsizedMember[] }>;
 export function parseReason(name: string, text: string): { raw: number; gzip: number; reason: string; error?: undefined } | { error: string; raw?: undefined; gzip?: undefined; reason?: undefined };
 export function addedReasons(root: string, base: string, head?: string): Reason[];
-export function judgeClientSize(o: { head: Size; base?: Size | null; baseBroken?: string | null; cap: Size; baseCap?: Size | null; allowance?: Size; reasons?: Reason[]; train?: MemberGrowth[] | null; unsized?: UnsizedMember[] }): { ok: boolean; lines: string[]; growth?: Size; overGrowth?: boolean };
-export function trainAllowed(o?: { env?: Record<string, string | undefined>; readEvent?: (path: string) => any }): { ok: boolean; why?: string };
-export function judgeMaybeTrain(o: { root: string; env?: Record<string, string | undefined>; readEvent?: (path: string) => any; found: { base: string | null; tip?: string } | null; head: Size; base: Size | null; baseBroken?: string | null; cap: Size; baseCap?: Size | null; reasons?: Reason[]; sizeAt?: (commit: string) => Promise<{ size: Size; broken?: undefined } | { broken: string; size?: undefined }> }): Promise<{ ok: boolean; lines: string[]; growth?: Size; overGrowth?: boolean; note: string[] }>;
+export function judgeClientSize(o: { head: Size; base?: Size | null; baseBroken?: string | null; cap: Size; baseCap?: Size | null; allowance?: Size; reasons?: Reason[]; train?: MemberGrowth[] | null; unsized?: UnsizedMember[]; total?: boolean }): { ok: boolean; lines: string[]; growth?: Size; overGrowth?: boolean };
+export function trainAllowed(o?: { env?: Record<string, string | undefined>; local?: boolean; readEvent?: (path: string) => any }): { ok: boolean; why?: string };
+export function judgeMaybeTrain(o: { root: string; env?: Record<string, string | undefined>; readEvent?: (path: string) => any; found: { base: string | null; tip?: string; local?: boolean } | null; head: Size; base: Size | null; baseBroken?: string | null; cap: Size; baseCap?: Size | null; reasons?: Reason[]; sizeAt?: (commit: string) => Promise<{ size: Size; broken?: undefined } | { broken: string; size?: undefined }> }): Promise<{ ok: boolean; lines: string[]; growth?: Size; overGrowth?: boolean; note: string[] }>;
+export function judgePlannedTrain(o: { root: string; base: string; members: TrainMember[]; cap: Size; sizeAt?: (commit: string) => Promise<{ size: Size; broken?: undefined } | { broken: string; size?: undefined }> }): Promise<{ ok: boolean; unknown?: boolean; lines: string[] }>;
 export function assertNotMissingGenerated(broken: string): void;

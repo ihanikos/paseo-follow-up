@@ -107,6 +107,14 @@ export function agentAuthFailure(text, provider = "claude") {
   return line ? new Error(`the harness ${provider} login was refused (${line.trim().slice(0, 160)}): sign it in again with ${LOGIN_SCRIPT[provider] ?? "its login script"}`) : null;
 }
 
+/** Every item of an agent's chat, oldest first. Paseo 0.23 has no getTimeline: its walkTimelineBack gives rows, the newest first. */
+async function readTimeline(manager, agentId) {
+  if (typeof manager.getTimeline === "function") return (await manager.getTimeline(agentId)) ?? [];
+  if (typeof manager.walkTimelineBack !== "function") throw new Error("this Paseo's AgentManager has neither getTimeline nor walkTimelineBack: teach scripts/harness-agents.mjs how it reads a chat");
+  const items = [];
+  for await (const row of manager.walkTimelineBack(agentId, { batchSize: 200 })) items.push(row.item);
+  return items.reverse();
+}
 /**
  * An agent timeline that reads on any Paseo (`timeline-reads-await`). Paseo 0.19 made AgentManager.getTimeline async:
  * synchronous readers got a Promise, `.slice`/`.some` threw inside every wait, and each check timed out though the
@@ -118,7 +126,7 @@ export function agentAuthFailure(text, provider = "claude") {
 export function timelineReader(agentManager, { guard = () => {} } = {}) {
   const last = new Map();
   const items = agentId => last.get(agentId) ?? [];
-  const refresh = async agentId => { guard(); last.set(agentId, (await agentManager().getTimeline(agentId)) ?? []); return items(agentId); };
+  const refresh = async agentId => { guard(); last.set(agentId, await readTimeline(agentManager(), agentId)); return items(agentId); };
   return { items, refresh };
 }
 

@@ -1,6 +1,6 @@
 import { setImmediate as yieldChunk } from "node:timers/promises";
 import { constants } from "node:fs";
-import { open, readdir, readFile, stat } from "node:fs/promises";
+import { open, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
 import type { Workspace } from "../shared/model";
@@ -8,7 +8,8 @@ import type { LinkedItem } from "../shared/linked";
 import { rememberTitle, titleKey, type TitleIndex } from "../shared/local-titles";
 import { receiptTitles } from "./local-titles";
 import { JsonFileStore } from "./json-file-store";
-import { transcriptFile, type AgentRecordLite, type TranscriptRoots } from "./transcript";
+import type { ListedRecord } from "./agent-records";
+import { transcriptFile, type TranscriptRoots } from "./transcript";
 import { cacheAge } from "../shared/cache-age";
 
 /** Ordered replay still puts p90 beyond two hours; boost only while an unnamed backlog has unread bytes. */
@@ -22,23 +23,15 @@ export class TranscriptTitleStore extends JsonFileStore<z.infer<typeof cacheSche
   constructor(directory: string) { super({ path: join(directory, "title-index.json"), schema: cacheSchema, empty: () => ({ files: {}, titles: {} }), collections: { files: { kind: "record", item: cursorSchema }, titles: { kind: "record", item: titleSchema } } }); }
 }
 
-/** One pass over local agent metadata, then resolve only agents whose workspace is tracked. Never list transcripts. */
-export async function trackedTitleTranscripts(paseoHome: string, workspaces: readonly Workspace[], roots?: TranscriptRoots, priorityWorkspaces: ReadonlySet<string> = new Set()): Promise<string[]> {
+/**
+ * The transcripts of the tracked workspaces' Claude agents, from one list of Paseo's agents (server/agent-records.ts,
+ * `AgentRecords.all`; a list that fails throws, and the pass is tried again). Never lists transcripts.
+ */
+export async function trackedTitleTranscripts(agents: ReadonlyMap<string, ListedRecord>, workspaces: readonly Workspace[], roots?: TranscriptRoots, priorityWorkspaces: ReadonlySet<string> = new Set()): Promise<string[]> {
   const tracked = new Set(workspaces.filter(w => w.enable_tracking).map(w => w.id));
   const knownIds = new Set(workspaces.filter(w => w.enable_tracking).flatMap(w => [w.mainAgentId, ...(w.contributorAgentIds ?? [])]));
-  const records: { record: AgentRecordLite; priority: boolean }[] = [];
-  const root = join(paseoHome, "agents");
-  for (const dir of await readdir(root, { withFileTypes: true }).catch(() => [])) {
-    if (!dir.isDirectory()) continue;
-    for (const name of await readdir(join(root, dir.name)).catch(() => [])) {
-      if (!name.endsWith(".json")) continue;
-      try {
-        const record = JSON.parse(await readFile(join(root, dir.name, name), "utf8"));
-        if (record.provider !== "claude" || !(tracked.has(record.workspaceId) || !record.workspaceId && knownIds.has(record.id))) continue;
-        records.push({ priority: priorityWorkspaces.has(record.workspaceId), record: { id: record.id, provider: record.provider, cwd: record.cwd ?? "", persistence: record.persistence ? { sessionId: record.persistence.sessionId, nativeHandle: record.persistence.nativeHandle } : null } });
-      } catch { /* unreadable metadata contributes no file */ }
-    }
-  }
+  const records = [...agents.values()].filter(r => r.provider === "claude" && (r.workspaceId ? tracked.has(r.workspaceId) : knownIds.has(r.id)))
+    .map(record => ({ record, priority: !!record.workspaceId && priorityWorkspaces.has(record.workspaceId) }));
   const paths = new Map<string, { priority: boolean; mtime: number }>();
   for (const { record, priority } of records) {
     const path = await transcriptFile(record, roots);
@@ -69,7 +62,7 @@ const unnamedKey = (workspaces: readonly Workspace[], items: Readonly<Record<str
   workspaces.flatMap(w => (items[w.id]?.items ?? []).filter(i => i.kind === "artifact" && !i.title && !known?.has(titleKey(i.url ?? i.key))).map(i => [w.id, i.key])).sort(),
 ]);
 
-/** One shared, append-only receipt index. No per-URL scans, timeline reads or daemon dependencies. */
+/** One shared, append-only receipt index. No per-URL scans or timeline reads; Paseo is asked only for `paths`. */
 export class TranscriptTitleLookup {
   private running = false;
   private paths: string[] = [];
