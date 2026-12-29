@@ -61,6 +61,8 @@ export type SendHandle = {
  * worker sends through server/worker-send.ts, which refuses one without an id.
  */
 export async function sendToAgent(handle: SendHandle, text: string, options: Record<string, unknown> = {}): Promise<void> {
+  // Its time is when they pressed Send, so before anything is read.
+  const messageId = `msg_${Date.now()}_${Math.random() * 1e9 | 0}`;
   // Unknown (a read that failed) counts as running: the message waits rather than replace a turn.
   let running = true, behavior: SendBehavior = "queue";
   try {
@@ -71,7 +73,7 @@ export async function sendToAgent(handle: SendHandle, text: string, options: Rec
       behavior = sendBehavior({ status: agent.status, turnId: turnIdOf(agent.activeTurn) }, page.entries as TurnEntry[], text);
     }
   } catch { /* queue */ }
-  await sendWith(behavior, running, activeTurnBehavior => handle.send(text, { messageId: `msg_${Date.now()}_${Math.random() * 1e9 | 0}`, ...options, activeTurnBehavior } as never));
+  await sendWith(behavior, running, activeTurnBehavior => handle.send(text, { messageId, ...options, activeTurnBehavior } as never));
 }
 /** What stays in a box once `sent` went: the words typed after it. Words changed since stay whole, never cut. */
 export const unsentWords = (now: string, sent: string) => now.startsWith(sent) ? now.slice(sent.length).trimStart() : now;
