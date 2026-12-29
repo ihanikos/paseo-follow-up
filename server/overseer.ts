@@ -11,7 +11,7 @@ import { randomUUID } from "node:crypto";
 import { resolveDispatchHost } from "../shared/dispatch-host";
 import type { FleetRecord, OutboxItem } from "../shared/assistant-host";
 import { z } from "zod";
-import { agentActor, DEVELOPER, type Actor } from "../shared/actor";
+import { agentActor, DEVELOPER, ledgerBy, type Actor } from "../shared/actor";
 import type { InboxRow } from "../shared/inbox";
 import { assistantAsks, type State } from "../shared/model";
 import { assistantAlerts } from "../shared/attention";
@@ -109,7 +109,7 @@ export type OverseerDeps = {
    */
   handoffs?: { started(input: { dispatchId?: string; workspaceId?: string; agentId?: string; title: string; origin: HandoffOrigin }): Promise<void> };
   store: { snapshot(): Promise<State> };
-  inbox: { list(): Promise<{ rows: InboxRow[] }>; brief(agentId: string): Promise<Brief | null>; noteDelivery(agentId: string, messageId: string | null, by?: "developer", written?: string): Promise<void> };
+  inbox: { list(): Promise<{ rows: InboxRow[] }>; brief(agentId: string): Promise<Brief | null>; noteDelivery(agentId: string, messageId: string | null, by?: "developer" | `agent:${string}`, written?: string): Promise<void> };
   priorities: { read(): Promise<Priority[]> };
   /** Who sent a message (the inbox's ledger and other plugins' files): the new-workspace gate reads the same sources as Needs-you. */
   sources?: Sources;
@@ -350,13 +350,13 @@ export class Overseer {
    * The developer's words from the omnibox: start the Overseer if this is the first use (asking is the click), bring
    * it back if it was archived, then send the text unchanged. Sending may load the Overseer; that's the ask.
    */
-  /** `theirs`: the developer typed it in Follow-up's own box, so it is noted as their message (only-their-message-counts). An agent's overseer_ask comes the same way and never is. */
-  async ask(paseo: OverseerPaseo, text: string, images?: { data: string; mimeType: string }[], theirs = false): Promise<OverseerState> {
+  /** `by`: who wrote it, always noted (only-their-message-counts): the developer in Follow-up's own box, an agent with overseer_ask. Without one it is Follow-up's own text. */
+  async ask(paseo: OverseerPaseo, text: string, images?: { data: string; mimeType: string }[], by?: ReturnType<typeof ledgerBy>): Promise<OverseerState> {
     const ask = text.trim();
     if (!ask) throw new Error("Type what you want the Assistant to do.");
     // When they sent it: starting the Assistant can take a while.
     const written = new Date(this.now()).toISOString(), s = await this.begin(paseo), messageId = randomUUID();
-    if (theirs) await this.d.inbox.noteDelivery(s.agentId!, messageId, "developer", written);
+    await this.d.inbox.noteDelivery(s.agentId!, messageId, by, written);
     await sendToAgent(paseo.agents.ref(s.agentId!), ask, { messageId, ...(images?.length ? { images } : {}) });
     return s;
   }

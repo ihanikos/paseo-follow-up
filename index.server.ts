@@ -34,7 +34,7 @@ import { pluginCaller } from "./server/call-plugin/index";
 import { EngineLink, engineSocketPath, relayDictation } from "./server/dictation-engine";
 import { ALERT_TTL, parseAlertId } from "./shared/alerts";
 import { WriteHealth } from "./server/write-behind";
-import { actorBy, actorOf, DEVELOPER, type Actor } from "./shared/actor";
+import { actorBy, actorOf, ledgerBy, DEVELOPER, type Actor } from "./shared/actor";
 import { TICK_MS } from "./shared/poll";
 import { PluginMove } from "./server/plugin-move";
 import { recordDrop } from "./server/client-drops";
@@ -3326,7 +3326,7 @@ export default function contribute(host: PluginServerContext) {
   handle(rpc.overseerStatusRpc, async () => { await requireReady(); return overseerStatus(); });
   handle(rpc.overseerStartRpc, async (_input, { paseo }) => { await requireReady(); seen(); await overseer!.start(paseo); return overseerStatus(); });
   // The Overseer's ask goes straight to it (Overseer.ask, not the queue): its images are sent from memory, never stored.
-  handle(rpc.overseerAskRpc, async ({ text, images }, context) => { await requireReady(); seen(); await overseer!.ask(context.paseo, text, images?.map(i => ({ data: i.data, mimeType: i.mimeType })), actorOf(context).kind === "developer"); return overseerStatus(); });
+  handle(rpc.overseerAskRpc, async ({ text, images }, context) => { await requireReady(); seen(); await overseer!.ask(context.paseo, text, images?.map(i => ({ data: i.data, mimeType: i.mimeType })), ledgerBy(actorOf(context))); return overseerStatus(); });
   // An attached image's thumbnail in agent text: a Paseo attachment path only, read-only (readAttachmentImage).
   handle(rpc.answerImageRpc, async ({ id, mimeType }) => imageStore.answerImage({ id, mimeType }));
   handle(rpc.attachmentImageRpc, async ({ src }) => readAttachmentImage(src, paseoHome));

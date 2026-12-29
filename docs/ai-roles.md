@@ -507,7 +507,7 @@ it answers itself, bigger work goes to a new workspace.
     Follow-up delivered it for them (a line, an answer). In an agent started from New the words they typed there count, for its first message alone, and
     with Dictation the words they sent with its Send, when those are the whole message. Anything else, a message sent from a terminal too, asks first. It allows
     nothing and answers nothing, but taking back needs no proof of who wrote it (`maybeTheirs`): a no in it still takes back what they
-    asked for before, and no older request for a workspace stands behind it. Only a message that a program is known to have sent says nothing at all.
+    asked for before, and no older request for a workspace stands behind it. Only a message that a program is known to have sent says nothing at all. What an agent (`overseer_ask`) or Follow-up itself tells the Assistant is noted with its sender for that.
     Everything asks first while a record it needs can't be read (`server/sent-records.ts`). Follow-up's own boxes in the app send with a typed message's id, and the worker's sends refuse to go without one (`server/worker-send.ts`). In a Reply only the words below the line about its row count. Every permission uses this one check: this
     one, a pull request step, a workspace they asked for. Flags keep their own (`classify`).
     A message Smart Session sends again after a full conversation (`smart-session-resend-<uuid>-<first id>`) is judged by its first id

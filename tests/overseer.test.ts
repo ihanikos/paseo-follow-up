@@ -293,6 +293,17 @@ test("a start they asked for in a message Smart Session sent again: only when no
   }
 });
 
+test("what an agent or Follow-up itself says to the Assistant leaves the developer's request standing", async t => {
+  for (const by of ["agent:a2", undefined] as const) {
+    const f = await overseerFixture(t, [], {}), original = f.paseo.agents.ref, tail: unknown[] = [{ type: "user_message", messageId: typedId(), text: "Start a new workspace for ACME-7000" }];
+    f.paseo.agents.ref = (id: string) => { const h = original(id); if (id === f.ov) h.timeline.refetch = async () => ({ entries: chatRows(tail, NOW) }); return h; };
+    await f.overseer.ask(f.paseo, "Don't start a workspace for ACME-7001, it is done", undefined, by);
+    tail.push({ type: "user_message", messageId: f.sent.at(-1)!.messageId, text: f.sent.at(-1)!.text });
+    const plan = await f.overseer.act(f.paseo, f.ov, "start_workspace", { task: "ACME-7000 fix the CSV export" }) as { planId: string | null; blockers: string[] };
+    assert.ok(plan.planId, `${by ?? "Follow-up"}: ${plan.blockers}`);
+  }
+});
+
 test("start_workspace runs as New's Create PR once New's dispatch is wired (an alias of dispatch)", async t => {
   const f = await overseerFixture(t, [], {});
   const calls: { op: string; input: Record<string, unknown>; actor: unknown }[] = [];
@@ -510,7 +521,7 @@ test("asking from the omnibox starts the Assistant on first use and sends the de
   assert.equal(f.created.filter(c => c.kind === "agent").length, 1, "created once");
   assert.deepEqual(f.sent, [{ agentId: s.agentId, text: "the PRs look good, assign reviewers on all", messageId: f.sent[0]!.messageId }], "no \"via the Assistant\" prefix: these are the developer's own words to it");
   assert.ok(!f.ledger.some(l => l.by === "developer"), "nobody said that the developer typed it: an agent's overseer_ask");
-  await f.overseer.ask(f.paseo, "and rebase #45", undefined, true);
+  await f.overseer.ask(f.paseo, "and rebase #45", undefined, "developer");
   assert.deepEqual(f.ledger.filter(l => l.by === "developer").map(l => [l.agentId, l.messageId]), [[s.agentId, f.sent.at(-1)!.messageId]], "typed on Home: noted as theirs, under the id it went with");
   assert.ok(f.sent.at(-1)!.messageId);
   assert.equal(f.created.filter(c => c.kind === "agent").length, 1, "a second ask reuses it");
@@ -929,8 +940,9 @@ test("what they send the Assistant is noted with the time they sent it, also whe
   const overseer = new Overseer({ directory: dir, store: { snapshot: async () => ({ version: 1, workspaces: [] }) }, inbox: { async list() { return { rows: [] }; }, async brief() { return null; }, async noteDelivery(_a: string, id: string | null, by?: string, written?: string) { noted.push([typeof id, by, written]); } },
     sources: sources([]), priorities: { read: async () => [] }, enabled: async () => true, provider: "demo/claude-opus-5-5", now: () => w.now, workspaces: async () => { w.now += 3_000; return []; } } as never);
   const begin = overseer.start.bind(overseer); overseer.start = async p => { w.now += 3_000; return begin(p); };
-  await overseer.ask(f.paseo, "yes", undefined, true);
+  await overseer.ask(f.paseo, "yes", undefined, "developer");
   assert.ok(w.now > NOW, "starting it took a while");
   assert.deepEqual(noted, [["string", "developer", new Date(NOW).toISOString()]]);
-  await overseer.ask(f.paseo, "yes"); assert.equal(noted.length, 1, "an agent's is never noted as theirs");
+  await overseer.ask(f.paseo, "yes", undefined, "agent:a2"); await overseer.ask(f.paseo, "Set up my sources.");
+  assert.deepEqual(noted.slice(1).map(n => n[1]), ["agent:a2", undefined], "an agent's is noted as its own, and Follow-up's as nobody's: never as theirs");
 });

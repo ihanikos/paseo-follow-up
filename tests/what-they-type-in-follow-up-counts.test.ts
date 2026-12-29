@@ -96,5 +96,5 @@ test("every box in the app sends that way, and only what was typed in it, never 
   const direct = readdirSync("client", { recursive: true, encoding: "utf8" }).filter(f => /\.tsx?$/.test(f) && /agents\.ref\([^)]*\)\.send\(|\bhandle!?\.send\(/.test(readFileSync(join("client", f), "utf8")));
   assert.deepEqual(direct, [], "send through sendToAgent (shared/send-behavior.ts)");
   const index = readFileSync("index.server.ts", "utf8"), ask = index.slice(index.indexOf("handle(rpc.overseerAskRpc"));
-  assert.match(ask.slice(0, ask.indexOf("\n")), /actorOf\(context\)\.kind === "developer"/, "an agent's overseer_ask comes the same way");
+  assert.match(ask.slice(0, ask.indexOf("\n")), /ledgerBy\(actorOf\(context\)\)/, "an agent's overseer_ask comes the same way, and is noted as that agent's");
 });
