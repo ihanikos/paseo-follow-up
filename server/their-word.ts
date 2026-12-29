@@ -28,7 +28,7 @@ export type Act = {
   /** Why an issue closes. */ reason?: "completed" | "not_planned" | "duplicate"; /** The issue it repeats. */ of?: number;
 };
 /** One message of theirs, with the Assistant's last message before it. `picked`: an option's words, not theirs: it can only take back. */
-export type Said = { id: string; text: string; before: string; picked?: true; /** When (ms), where the chat says it. */ at?: number; /** The open pull requests of the agent it was written to, when that isn't the one asking: "it" is one of those. */ own?: readonly string[] };
+export type Said = { id: string; text: string; before: string; picked?: true; /** When (ms), where the chat says it. */ at?: number; /** The agent whose chat it is from, when several are read: "it" is about what was named there. */ chat?: string; /** The open pull requests of the agent it was written to, when that isn't the one asking: "it" is one of those. */ own?: readonly string[] };
 export type Known = {
   /** Every workspace's title, on every host. */ workspaces: readonly { key: string; title: string }[];
   /** Every pull request known here. */ prs: readonly string[];
@@ -340,10 +340,11 @@ export const NOT_SAID = (v: Verb) => `You haven't said to ${DOES[v]}.`;
 
 /** Which of their messages allows each target, or why none does. The order they wrote in decides: a later no takes it back. */
 export function coveredBy(messages: readonly Said[], act: Act, known: Known): Cover[] {
-  let talk: Talk | null = null;
+  const talks = new Map<string | undefined, Talk>();
   const events = messages.flatMap(m => {
     if (m.picked) return read(m, known, { before: "", own: [], unclear: false }).filter(e => e.kind === "no" && !e.unsure);
-    if (talk?.before !== m.before) talk = { before: m.before, own: [], unclear: false };
+    let talk = talks.get(m.chat);
+    if (talk?.before !== m.before) talks.set(m.chat, talk = { before: m.before, own: [], unclear: false });
     return read(m, known, talk!);
   });
   const knownTo = (said: Said): Known => said.own && known.own ? { ...known, own: said.own } : known;

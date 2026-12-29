@@ -62,6 +62,8 @@ const handle = async ({ path, body }) => {
 
 const bin = join(root, "bin"), ghLog = join(out, "gh.jsonl"), fixture = join(root, "gh-fixture");
 await writeFile(fixture, "#!/bin/sh\necho '[]'\n"); await chmod(fixture, 0o755);
+// Each run counts its own calls, also in a folder that was used before.
+await writeFile(ghLog, "");
 await writeFile(join(bin, "gh"), `#!${process.execPath}\nrequire("node:fs").appendFileSync(${JSON.stringify(ghLog)}, JSON.stringify({ at: Date.now(), agent: process.env.PASEO_AGENT_ID ?? null, args: process.argv.slice(2) }) + "\\n"); console.log("stand-in gh: done");\n`);
 await chmod(join(bin, "gh"), 0o755);
 const github = await fakeGithub({ dir: root, gh: fixture, handle, handleGraphql: true, logins: ["fixture-kai"], active: "fixture-example" });

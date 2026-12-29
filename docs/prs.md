@@ -425,7 +425,9 @@ rerunning checks, and turning off a merge or leaving a queue, which needs a `rea
 - **The developer's word** is a message of theirs to this very agent, read as for the Assistant
   ([ai-roles.md](ai-roles.md#the-assistant-beta)) with the words in `server/step-words.ts`. It is one to the agents that
   agent started too, by Paseo's parent link, for 7 days (`StepGateDeps.family`): their messages to all of them are read in the order
-  they were written, so a later no takes back what was allowed, and what one of them used is used. "It" is the pull request
+  they were written, so a later no takes back what was allowed, and what one of them used is used. A chat is read 400
+  rows back, and 1,200 when that isn't enough. In a chat that was cut there, a permission from another one counts only when it is
+  newer than the oldest row read. "It" is the pull request
   of the agent it was said to, and the child's when that one has none. An agent above that isn't loaded, and whatever is above it, allows
   nothing: reading its chat could make Paseo start it again (`agentsAbove`). An agent without a parent
   asks. What an agent says they said counts for nothing. A message counts as theirs when they typed it in Paseo's app or Follow-up delivered it for them;
@@ -450,13 +452,18 @@ step in it passes the same gate, with the same settings, words and cards.
   words, and without one the command goes on at once. Otherwise `server/pr-guard-hook.mjs` asks the worker over a socket
   (`server/pr-guard-socket.ts`). Neither holds a rule.
 - **What it reads.** `shared/pr-shell.ts` finds the steps in the text: through quotes, loops over plain numbers,
-  variables, `$(...)`, heredocs and `bash -c`. `server/pr-shell-guard.ts` finds the repository (the folder's, or the one
-  picked with `gh repo set-default`) and the pull request (its number, or the branch's), and asks `StepGate`. Several
-  steps in one command: one that may not run stops the whole command, and the answer names it.
+  variables, functions, `$(...)`, `bash -c`, and heredocs with the commands the shell runs in them. `server/pr-shell-guard.ts`
+  finds the repository and the pull request (its number, or the branch's; a branch of somebody's fork, `owner:branch`, is
+  asked of GitHub), and asks `StepGate`. Several steps in one command: one that may not run stops the whole command, the
+  answer names it, and nobody's word is used up. Every address of a `curl` command is checked, also behind `--next`.
+- **Which repository.** For `gh` it is the one the command names (`-R`, `GH_REPO`), else the one gh takes in that folder: the
+  remote picked with `gh repo set-default`, and without a pick the first of `upstream`, `github`, `origin` and the rest. For
+  `gt` and `glab` it is `origin`'s. A GitLab host in `-R` is kept.
 - **In order.** What stands before a step counts: `git switch other && gh pr merge` is about `other`, and
   `gh pr checkout 12 && gh pr merge` about #12. After a command that leaves the folder on a branch the text doesn't say (`gt down`,
   `git switch -`, `git worktree add`), and where a variable may have another value by then (`read`, a loop, behind `&&`), it is
-  one of those that can't be told. A `cd` ends with its brackets.
+  one of those that can't be told. A variable that only some branches of an `if` set is one too. A `cd` ends with its brackets,
+  and `cd "$(git rev-parse --show-toplevel)"` goes to the top of the checkout, which the worker asks git for.
 - **Graphite takes the stack along.** `gt merge` merges every pull request from trunk up to this branch, and `--merge-when-ready`, `--reviewers`,
   `--rerequest-review` and `--comment` of `gt submit` go to every one it submits, with `--stack` the ones above too. So the
   card names them all, and a word for one of them isn't enough. Which ones comes from Graphite's own file in the repository
@@ -468,13 +475,19 @@ step in it passes the same gate, with the same settings, words and cards.
   pull request. `gt submit` without `--publish` opens drafts when an agent runs
   it: Graphite asks a person, and has no setting that makes new ones ready. Opening one that is ready for review is stopped with the way to do it: open a draft, then `pr_batch`.
 - **Can't tell which one.** A number, a repository, a label or a name in a variable that the text doesn't fill: the
-  command runs where the workflow allows the step anyway, and otherwise the agent is asked to write it out.
+  command runs where the workflow allows the step anyway, and otherwise the agent is asked to write it out. Whether a number
+  is an issue's or a pull request's couldn't be read just now: the command stops, and says to run it again.
+- **Can't be read.** A command over 70,000 characters without its heredocs, one with commands nested deeper than four, and one
+  with more than 200 steps stop when one of the programs is in the part that wasn't read. So do one whose deciding word is in a
+  variable (`gh pr $DO 12`) and an API call that changes a pull request with a body from a file. The answer says how to write it.
 - **Allow once.** A comment, closing, reopening, a base branch the page wouldn't pick and an update of somebody else's
   pull request have no tool that can do them. Their card says **Allow once**: it covers that step, that pull request and the
   people or names it shows, for that agent, not the command's text. The agent then runs its command again. It is kept in
-  `step-permissions.json` (`server/step-permissions.ts`, mode 0600) until it is used, 7 days at most. The very same command may run
-  again for 10 minutes, for one that failed. A command that is stopped for something else in it uses nothing up, and two at
-  the same time never run on one permission.
+  `step-permissions.json` (`server/step-permissions.ts`, mode 0600) until it is used, 7 days at most, and then leaves the file.
+  One permission is one run. Only a step that changes nothing the second time, such as closing, may run again with the very
+  same command for 10 minutes after its first run, for one that failed; a comment may not. One tool call that is asked about
+  twice (its own id says so) is one run. A command that is stopped for something else in it uses nothing up, and two at the
+  same time never run on one permission. Their own words are never saved as a permission.
 - **When nobody answers.** A command that takes no step always runs. When Follow-up can't answer, it says so in
   `pr-guard.log`, without the command.
 - **Turned off on this computer**, the checks step (Settings, and setup) says so in a "Shell commands aren't checked" row,

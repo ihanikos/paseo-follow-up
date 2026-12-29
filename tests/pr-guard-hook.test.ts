@@ -97,8 +97,8 @@ test("once it is known to take a step, no answer stops it; before that, no answe
   assert.equal(late.allow, false); assert.match(late.reason, /Try again in a minute/);
   assert.equal((await ask(path, call("gh pr ready 1"))).allow, false, "a check that breaks off");
   const { createServer } = await import("node:net");
-  const deaf = createServer(() => undefined), at = join(f.root, "deaf.sock");
-  await new Promise<void>(done => deaf.listen(at, done)); t.after(() => { deaf.close(); });
+  const deaf = createServer(socket => { socket.resume(); }), at = join(f.root, "deaf.sock");
+  await new Promise<void>(done => deaf.listen(at, done)); t.after(() => new Promise<void>(done => deaf.close(() => done())));
   assert.deepEqual(await ask(at, call("gh pr merge 1"), { firstMs: 60 }), { allow: true, unasked: "it didn't answer in time" });
 });
 
@@ -122,14 +122,15 @@ test("a data folder with a long path still gets a socket", async t => {
 
 test("the command and its folder, however a provider names them", () => {
   assert.deepEqual(callOf({ cwd: "/w", tool_input: { command: "gh pr view" } }), { command: "gh pr view", cwd: "/w" });
-  assert.deepEqual(callOf({ cwd: "/w", tool_input: { command: ["bash", "-lc", "gh pr view"], workdir: "app" } }), { command: "gh pr view", cwd: "/w/app" });
+  assert.deepEqual(callOf({ cwd: "/w", tool_input: { command: ["bash", "-lc", "gh pr view"], workdir: "app" } }), { command: "bash -lc 'gh pr view'", cwd: "/w/app" });
+  assert.deepEqual(callOf({ cwd: "/w", tool_use_id: "call-1", tool_input: { command: ["gh", "pr", "comment", "1", "-b", "it's; fine"] } }, { GH_REPO: "example/app" }), { command: "gh pr comment 1 -b 'it'\\''s; fine'", cwd: "/w", id: "call-1", repo: "example/app" });
   assert.equal(callOf({ cwd: "/w", tool_input: { file_path: "gh" } }), null);
 });
 
 test("the filter's words are the parser's", async () => {
   const sh = await readFile("server/pr-guard.sh", "utf8"), { SHELL_WORDS } = await import("../shared/pr-shell");
   for (const w of ["gh", "gt", "glab", "hub"]) { assert.match(w, SHELL_WORDS); assert.match(sh, new RegExp(`[(|]${w}[|)]`)); }
-  assert.ok(sh.includes("api\\.github\\.com"));
+  assert.ok(sh.includes(String(SHELL_WORDS).split("|").at(-1)!.replace(/\/$/, "")), "api.github.com, in any case");
 });
 
 test("another daemon's guard entry stays, and ours is there once", () => {

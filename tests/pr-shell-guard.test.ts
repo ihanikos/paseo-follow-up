@@ -1,6 +1,8 @@
 import test, { type TestContext } from "node:test";
 import assert from "node:assert/strict";
+import { until } from "./support/until";
 import { execFileSync } from "node:child_process";
+import { existsSync, realpathSync } from "node:fs";
 import { readFile, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -38,10 +40,10 @@ async function world(t: TestContext, o: { config?: Config; steps?: Steps; mine?:
   const context: StepContext = { call: async (_m, i: any) => ({ runs: i.keys.map((k: string) => ({ key: k })) }), workspace: async id => ({ title: id, url: null }), mergeLabels: async () => ({ merge: ["land-it"], fast: [] }), saved: () => [{ login: "dana-k", name: "Dana Kim" }], into: async () => "main" };
   const facts = new ShellFacts({ known: async () => w.prs, origin: async f => f.startsWith(CWD) ? REPO : null, now: () => w.now,
     rest: async (_repo, path) => { w.reads.push(path); if (w.down) throw new Error("HTTP 502"); const n = Number(/issues\/(\d+)$/.exec(path)?.[1]); return n ? w.issues.includes(n) ? { state: "open" } : { state: "open", draft: true, pull_request: {} } : []; },
-    git: o.git ?? (async (_f, args) => args[0] === "symbolic-ref" ? w.branch : null) });
+    git: o.git ?? (async (f, args) => args[0] === "symbolic-ref" ? w.branch : args[0] === "rev-parse" && args[1] === "--show-toplevel" && f.startsWith(CWD) ? `${CWD}\n` : null) });
   const workflow = async (repo: string) => ({ ...workflowFor(w.config, repo, ["sam"]).workflow, ...(w.steps ? { steps: w.steps } : {}) }), mine = async (k: string) => o.mine ? o.mine(k) : true;
   const gate: StepGate = new StepGate({ assistant: async () => false, holder: async () => (await store.snapshot()).workspaces.find(x => x.enable_tracking) ?? null, store, mode: async () => "work-around", asked: () => undefined, now: () => w.now, mine, workflow, word: (c, act, work, as) => word.run(c, act, work, as), freeze: (_w, args) => cards.freeze(crypto.randomUUID(), "pr_step", args) });
-  const made = () => new PrShellGuard({ facts, gate, workflow, mine, context, permissions: new StepPermissions(dir, () => w.now), log: l => w.logs.push(l) });
+  const made = () => new PrShellGuard({ facts, gate, workflow, mine, context, permissions: new StepPermissions(dir, () => w.now), log: l => w.logs.push(l), now: () => w.now });
   let guard = made();
   const cards: CardActs = new CardActs({ at: "workspace", store, reachable: async () => true, asked: () => undefined, send: async id => { w.sent.push(id); }, retryMs: 5,
     dry: async (_tool, a) => {
@@ -51,10 +53,10 @@ async function world(t: TestContext, o: { config?: Config; steps?: Steps; mine?:
       return { reply: { said: stepSaid(built.act, new Map()) }, run: async () => { w.pressed.push(JSON.stringify(args.args)); return { results: (args.args.keys as string[]).map(k => ({ key: k, state: "submitted" })) }; } };
     },
     world: async () => ({ state: await store.snapshot(), rows: [], now: clock, timeZone: null, workflows: null }) });
-  const run = async (command: string, agent = ME, cwd = CWD) => { const a = await guard.check({ agent, command, cwd }); return a.allow ? null : a.reason; };
+  const run = async (command: string, agent = ME, cwd = CWD, more: { id?: string; repo?: string } = {}) => { const a = await guard.check({ agent, command, cwd, ...more }); return a.allow ? null : a.reason; };
   const questions = async () => (await store.snapshot()).workspaces[0]!.questions as Question[];
   const press = async (id: string, choice = "A") => { await store.mutateWorkspace("workspace", x => { developerAnswer(x, id, choice, undefined, "send", clock); }); await cards.run(id); await cards.settle(); };
-  return { dir, w, add, run, questions, press, say: (text: string) => { w.chat.push({ text, id: `msg_1766000000000_line${w.chat.length}` }); }, restart: () => { guard = made(); }, outcome: async (id: string) => ((await questions()).find(q => q.id === id)!.acts as { outcome?: string }[])[0]!.outcome };
+  return { dir, w, facts, add, run, questions, press, say: (text: string) => { w.chat.push({ text, id: `msg_1766000000000_line${w.chat.length}` }); }, restart: () => { guard = made(); }, outcome: async (id: string) => ((await questions()).find(q => q.id === id)!.acts as { outcome?: string }[])[0]!.outcome };
 }
 
 test("what is no step on a pull request always runs, whatever is down", async t => {
@@ -91,14 +93,72 @@ test("No review: its own pull requests go through, somebody else's never", async
   for (const c of ["gh pr merge 2", "gh pr comment 1 -b hi", "gh pr edit 1 --add-reviewer dana-k", "gh pr edit 2 -t 'New title'", "gh pr review 1 --approve"]) assert.ok(await f.run(c), c);
 });
 
-test("their own word allows it once, and a failed command may run again just as it was", async t => {
+test("their own word allows it once, and one call asked about twice is one", async t => {
   const f = await world(t);
   f.say("Mark #1 ready");
-  assert.equal(await f.run("gh pr ready 1"), null);
-  assert.equal(await f.run("gh pr ready 1"), null, "the same command, a moment later");
-  assert.ok(await f.run("gh pr ready 1 && echo done"), "another command is another time");
-  f.w.now += 11 * 60_000;
+  assert.equal(await f.run("gh pr ready 1", ME, CWD, { id: "call-1" }), null);
+  assert.equal(await f.run("gh pr ready 1", ME, CWD, { id: "call-1" }), null, "the same call");
+  assert.ok(await f.run("gh pr ready 1", ME, CWD, { id: "call-2" }), "another call is another time");
+  assert.ok(await f.run("gh pr ready 1 && echo done", ME, CWD, { id: "call-1" }), "and so is another command");
+});
+
+test("Allow once: a step that changes nothing the second time may run again for ten minutes from its first run; a comment runs once", async t => {
+  const f = await world(t);
+  await f.run("gh pr close 1"); await f.press("Q1");
+  assert.equal(await f.run("gh pr close 1"), null);
+  f.w.now += 6 * 60_000;
+  assert.equal(await f.run("gh pr close 1"), null, "it may have failed");
+  assert.ok(await f.run("gh pr close 1 && echo done"));
+  f.w.now += 6 * 60_000;
+  assert.ok(await f.run("gh pr close 1"), "ten minutes from the first run, not from the last one");
+  await f.run("gh pr comment 1 -b x"); await f.press((await f.questions()).at(-1)!.id);
+  assert.equal(await f.run("gh pr comment 1 -b x", ME, CWD, { id: "call-1" }), null);
+  assert.equal(await f.run("gh pr comment 1 -b x", ME, CWD, { id: "call-1" }), null, "one call, asked about twice");
+  assert.ok(await f.run("gh pr comment 1 -b x", ME, CWD, { id: "call-2" }));
+  assert.ok(await f.run("gh pr comment 1 -b x"));
+});
+
+test("a later Stop takes back a word that was read for a stopped command", async t => {
+  const f = await world(t);
+  f.say("Mark #1 ready");
+  assert.ok(await f.run("gh pr ready 1 && gh pr merge 1"));
+  f.say("Stop");
   assert.ok(await f.run("gh pr ready 1"));
+  assert.equal(existsSync(join(f.dir, PERMISSIONS_FILE)), false, "a word is never saved as a permission");
+});
+
+test("each step of a stopped command has its card, and an Allow once in it is given back", async t => {
+  const f = await world(t);
+  f.add(2);
+  await f.run("gh pr close 1"); await f.press("Q1");
+  const why = (await f.run("gh pr merge 1 && gh pr close 1 && gh pr reopen 2"))!;
+  assert.match(why, /Merge example\/app#1/); assert.match(why, /Reopen example\/app#2/); assert.doesNotMatch(why, /Close/);
+  assert.equal((await f.questions()).length, 3);
+  assert.equal(await f.run("gh pr close 1"), null);
+});
+
+test("what couldn't be read says how to write it", async t => {
+  const f = await world(t);
+  assert.match((await f.run(`gh pr merge 1; echo ${"x".repeat(80_000)}`))!, /too long to read here.*Split it: run the gh, gt, glab or hub part by itself\./);
+  assert.match((await f.run("gh pr $DO 1"))!, /in a variable\. Write it out, and run it again\./);
+  assert.equal(await f.run(`echo ${"x".repeat(80_000)}`), null);
+  assert.deepEqual(await f.questions(), []);
+});
+
+test("the top of the repository is asked of git, and the way goes on from there", async t => {
+  const f = await world(t), seen: string[] = [], origin = f.facts.origin.bind(f.facts), sub = `${CWD}/web/src`;
+  f.facts.repo = f.facts.origin = async folder => { seen.push(folder); return origin(folder); };
+  assert.match((await f.run('cd "$(git rev-parse --show-toplevel)" && gh pr merge 1', ME, sub))!, /^Merge example\/app#1: /m);
+  await f.run('cd "$(git rev-parse --show-toplevel)"; cd ../other; gh pr merge 1', ME, sub);
+  await f.run('ROOT=$(git rev-parse --show-toplevel); cd /tmp; cd "$ROOT/docs" && gh pr merge 1', ME, sub);
+  assert.deepEqual(seen, [CWD, "/work/other", `${CWD}/docs`]);
+  assert.match((await f.run('cd "$(git rev-parse --show-toplevel)" && gh pr merge 1', ME, "/elsewhere"))!, /plain number and the repository/, "git can't say");
+});
+
+test("GH_REPO of the agent's shell is where gh works", async t => {
+  const f = await world(t);
+  assert.match((await f.run("gh pr merge 1", ME, "/elsewhere", { repo: REPO }))!, /^Merge example\/app#1: /m);
+  assert.match((await f.run("gh pr merge 1", ME, CWD, { repo: "example/other" }))!, /^Merge example\/other#1: /m);
 });
 
 test("a stopped step stops the whole command, names itself, and doesn't use their word up", async t => {
@@ -272,14 +332,14 @@ test("several pull requests in one command are one card", async t => {
   assert.equal((await f.questions()).length, 1);
 });
 
-test("a number that is an issue's is free; when nobody can tell, it runs and the log says so", async t => {
+test("a number that is an issue's is free; when nobody can tell just now, it says so", async t => {
   const f = await world(t);
   f.w.issues = [40];
   assert.equal(await f.run("gh api repos/example/app/issues/40/comments -f body=hi"), null);
   assert.ok(await f.run("gh api repos/example/app/issues/41/comments -f body=hi"), "that one is a pull request");
   f.w.down = true;
-  assert.equal(await f.run("gh issue close 42"), null);
-  assert.equal(f.w.logs.length, 1); assert.doesNotMatch(f.w.logs[0]!, /42/);
+  assert.match((await f.run("gh issue close 42"))!, /couldn't read whether #42 is a pull request just now\. Run it again\./);
+  assert.deepEqual([f.w.logs, await f.questions()].map(x => x.length), [0, 1]);
 });
 
 test("reviews: never by a setting; their word covers a plain approval, not a text they haven't seen", async t => {
@@ -291,7 +351,7 @@ test("reviews: never by a setting; their word covers a plain approval, not a tex
 });
 
 test("replies and threads follow Review comments alone", async t => {
-  const f = await world(t, { config: config({ reviewComments: "reply" }) }), reply = "gh api repos/example/app/pulls/1/comments/9/replies -f body=Done";
+  const f = await world(t, { config: config({ reviewComments: "reply" }), mine: () => false }), reply = "gh api repos/example/app/pulls/1/comments/9/replies -f body=Done";
   assert.equal(await f.run(reply), null);
   f.w.config = config({ reviewComments: "fix" });
   assert.match((await f.run(reply))!, /PR workflow doesn't let agents do that here/);
@@ -317,7 +377,45 @@ test("the repository gh picked for a fork is the one a command is about", async 
   const dir = await tempDir(t, "pr-shell-repo-"), git = (...a: string[]) => execFileSync("git", ["-C", dir, ...a]);
   git("init", "-q", "-b", "topic"); git("remote", "add", "origin", "https://github.com/me/app.git"); git("remote", "add", "upstream", "https://github.com/example/app.git");
   const facts = new ShellFacts({ known: async () => [], origin: async () => "me/app", rest: async () => [] });
-  assert.deepEqual([await facts.repo(dir), await facts.branch(dir)], ["me/app", "topic"]);
-  git("config", "remote.upstream.gh-resolved", "example/app");
+  assert.deepEqual([await facts.repo(dir), await facts.origin(dir), await facts.branch(dir)], ["example/app", "me/app", "topic"], "without a mark it takes upstream first");
+  git("config", "remote.origin.gh-resolved", "base");
+  assert.equal(await facts.repo(dir), "me/app");
+  git("config", "remote.origin.gh-resolved", "example/parent");
+  assert.equal(await facts.repo(dir), "example/parent");
+  git("config", "--unset", "remote.origin.gh-resolved"); git("config", "remote.upstream.gh-resolved", "base");
   assert.equal(await facts.repo(dir), "example/app");
+  git("config", "url.https://github.com/.insteadOf", "hub:"); git("remote", "set-url", "upstream", "hub:example/short");
+  assert.equal(await facts.repo(dir), "example/short");
+  assert.equal(await facts.top(join(dir, ".git", "..")), realpathSync(dir));
+  git("remote", "remove", "upstream"); git("remote", "remove", "origin");
+  assert.equal(await facts.repo(dir), "me/app", "another forge");
+});
+
+test("a branch of somebody's fork is asked of GitHub, never taken for the known one", async () => {
+  const known: PrFact[] = [{ key: key(1), open: true, draft: true, headBranch: "topic" }], asked: string[] = [];
+  const facts = new ShellFacts({ known: async () => known, origin: async () => REPO, rest: async (_r, path) => { asked.push(path); return path.includes("head=other%3Atopic") ? [{ number: 7, state: "open" }] : []; } });
+  assert.equal((await facts.ofBranch(REPO, "topic"))!.key, key(1));
+  assert.equal((await facts.ofBranch(REPO, "other:topic"))!.key, key(7));
+  known.push({ ...known[0]!, key: key(3) });
+  assert.equal((await facts.ofBranch(REPO, "topic"))!.key, key(3), "the newest of two");
+  assert.equal(await facts.ofBranch(REPO, "third:topic"), null);
+  assert.equal(asked.length, 2);
+});
+
+test("what is over leaves the permissions file by itself", async t => {
+  const dir = await tempDir(t, "step-permissions-"), act = { verb: "close" as const, targets: [{ kind: "pr" as const, key: key(1), name: key(1) }] };
+  let now = clock;
+  const one = new StepPermissions(dir, () => now);
+  await one.give(ME, act); one.stop();
+  now += 7 * 86_400_000 + 1;
+  const rows = async () => (JSON.parse(await readFile(join(dir, PERMISSIONS_FILE), "utf8")) as { once: unknown[] }).once.length;
+  assert.equal(await rows(), 1);
+  const next = new StepPermissions(dir, () => now); t.after(() => next.stop());
+  await next.start();
+  assert.equal(await rows(), 0, "at the start");
+  await next.give(ME, act);
+  now += 7 * 86_400_000 - 1_000;
+  await next.start(); assert.equal(await rows(), 1);
+  now += 1_001;
+  await until(async () => await rows() === 0);
 });

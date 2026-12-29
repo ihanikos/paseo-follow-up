@@ -327,7 +327,7 @@ export type ToolsInput = {
 export const setupChecks = (checks: readonly Check[]): Check[] => checks.filter(c => c.id !== "tools" || c.state === "fail");
 
 export function toolsCheck({ config, nativeAgents, hookError, codexHooksOff = [], guardOff = null }: ToolsInput): Check[] {
-  const own = [...(codexHooksOff.length ? [codexHooksRow] : []), ...(guardOff ? [guardOffRow(guardOff)] : [])];
+  const own = [...(codexHooksOff.length ? [codexHooksRow(codexHooksOff)] : []), ...(guardOff ? [guardOffRow(guardOff)] : [])];
   const label = "Agent tools";
   const mcpOff = config?.daemon?.mcp?.enabled === false || config?.daemon?.mcp?.injectIntoAgents === false;
   const blocked = Object.keys(config?.agents?.providers ?? {}).filter(id => { const p = config?.agents?.providers?.[id]?.paseoTools; return p?.enabled === false || !!p?.disabledTools?.some(n => n.startsWith("follow_")); });
@@ -352,7 +352,10 @@ const hooksRow = (_error: string): Check => ({ id: "hooks", label: "Agent instru
  * Codex runs a hook only after the developer reviews it in its /hooks (a-hook-codex-doesnt-run-falls-back). Until then
  * Codex agents get the turn-end reminders as a message after the turn instead of inside it: said once here, plainly.
  */
-const codexHooksRow: Check = { id: "codex-hooks", label: "Codex hooks", state: "warn", detail: "Codex skips Follow-up's hooks until you approve them. Until then, Codex agents get Follow-up's end-of-turn reminders as a message after each turn, and their shell commands aren't checked for steps on a pull request.", fix: fix("In Codex, type /hooks and approve Follow-up's hooks (the ones that name agent-hook.mjs). Then choose Check again.") };
+const codexHooksRow = (off: readonly string[]): Check => {
+  const until = [off.includes("stop") ? "Codex agents get Follow-up's end-of-turn reminders as a message after each turn" : null, off.includes("preToolUse") ? "their shell commands aren't checked for steps on a pull request" : null].filter(Boolean).join(", and ");
+  return { id: "codex-hooks", label: "Codex hooks", state: "warn", detail: `Codex skips Follow-up's hooks until you approve them.${until ? ` Until then, ${until.replace(/^their/, "Codex agents'")}.` : ""}`, fix: fix("In Codex, type /hooks and approve Follow-up's hooks (the ones that name agent-hook.mjs). Then choose Check again.") };
+};
 
 const guardOffRow = (command: string): Check => ({ id: "shell-guard", label: "Shell commands aren't checked", state: "warn", detail: "The check before an agent's gh, gt, glab and hub commands is turned off on this computer.", fix: fix("To turn it on again, run this on the computer running Paseo. Then choose Check again.", command) });
 

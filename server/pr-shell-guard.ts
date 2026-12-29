@@ -3,12 +3,13 @@ import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
+import { cacheAge } from "../shared/cache-age";
 import { clipText } from "../shared/clip-text";
 import { andList } from "../shared/dispatch";
-import { forgeOf, gitlabParts, isRepo, parsePrKey, prKeyOf, sameRepo } from "../shared/forge";
+import { forgeOf, githubRepoOf, gitlabParts, isRepo, parsePrKey, prKeyOf, refOf, sameRepo } from "../shared/forge";
 import type { BatchKind } from "../shared/pr-inbox";
 import { stepAllowed, type StepSettings } from "../shared/pr-steps";
-import { shellSteps, type ShellStep, type ShellVerb } from "../shared/pr-shell";
+import { repoOf, shellSteps, TOP, type Because, type ShellStep, type ShellVerb } from "../shared/pr-shell";
 import type { Said } from "./card-acts";
 import { labelVerb } from "./held-acts";
 import { named, prTarget, SHELL_STEP, stepOf, stepWords, type StepArgs, type StepContext, type StepGate } from "./pr-steps-gate";
@@ -20,7 +21,7 @@ import type { Act, Verb } from "./their-word";
  * here. shared/pr-shell.ts reads the steps from the text, this finds which pull requests they are about, and the one gate
  * (server/pr-steps-gate.ts) says yes or makes the card. A command that takes no step runs, whatever else goes wrong.
  */
-export type ShellCall = { agent: string; command: string; cwd: string };
+export type ShellCall = { agent: string; command: string; cwd: string; /** The provider's own id of this tool call. */ id?: string; /** GH_REPO of the agent's shell: where gh works when the command doesn't say. */ repo?: string };
 export type ShellAnswer = { allow: true } | { allow: false; reason: string };
 /** What is known of a pull request. */
 export type PrFact = { key: string; open: boolean; draft: boolean | null; headBranch: string };
@@ -61,12 +62,28 @@ export class ShellFacts {
     if (this.seen.size > FACTS_MAX) this.seen.delete(this.seen.keys().next().value!);
     return row.value as Promise<T | null | undefined>;
   }
-  /** The repository `gh` works on in a folder: the one picked with `gh repo set-default` (a fork's parent), else origin. */
+  /** The repository of a checkout's origin: where gt and glab work. */
+  origin(folder: string): Promise<string | null> { return this.d.origin(folder); }
+  /**
+   * The repository gh works on in a folder, by its own order of the remotes: upstream, github, origin, and then the rest. The
+   * one it marked goes first ("base": that remote's own, else the one it names, a fork's parent); without a mark, the first.
+   */
   async repo(folder: string): Promise<string | null> {
-    const picked = (await this.git(folder, ["config", "--get-regexp", "^remote\\..*\\.gh-resolved$"]))?.trim().split("\n")[0]?.split(" ")[1];
-    if (picked && picked !== "base" && isRepo(picked)) return picked;
+    const remotes = new Map<string, { url?: string; picked?: string }>();
+    for (const line of (await this.git(folder, ["config", "--get-regexp", "^remote\\..*\\.(url|gh-resolved)$"]))?.split("\n") ?? []) {
+      const m = /^remote\.(.+)\.(url|gh-resolved) (.+)$/.exec(line);
+      if (m) remotes.set(m[1]!, { ...remotes.get(m[1]!), [m[2] === "url" ? "url" : "picked"]: m[3]!.trim() });
+    }
+    const place = (name: string) => { const at = ["upstream", "github", "origin"].indexOf(name.toLowerCase()); return at < 0 ? 3 : at; };
+    const all = [...remotes].sort(([a], [b]) => place(a) - place(b) || (a < b ? -1 : 1));
+    // An address can be a short form of the person's own git config.
+    const repoAt = async (name: string, url: string | undefined) => url ? githubRepoOf(url) ?? githubRepoOf(await this.git(folder, ["remote", "get-url", name]) ?? "") : null;
+    for (const [name, { url, picked }] of all) if (picked) { const is = picked === "base" ? await repoAt(name, url) : picked; if (is && isRepo(is)) return is; }
+    for (const [name, { url }] of all) { const is = await repoAt(name, url); if (is) return is; }
     return this.d.origin(folder);
   }
+  /** The top of the checkout a folder is in. */
+  async top(folder: string): Promise<string | null> { return (await this.git(folder, ["rev-parse", "--show-toplevel"]))?.trim() || null; }
   async branch(folder: string): Promise<string | null> { return (await this.git(folder, ["symbolic-ref", "--short", "-q", "HEAD"]))?.trim() || null; }
   /**
    * Graphite's stack around a branch: the ones under it down to trunk, and with `up` the ones on it. null: it can't be told
@@ -114,8 +131,11 @@ export class ShellFacts {
   }
   async ofBranch(repo: string, given: string): Promise<PrFact | null | undefined> {
     const [, owner, branch] = /^(?:([^:]+):)?(.+)$/.exec(given)!;
-    const known = (await this.d.known()).filter(p => p.headBranch === branch && sameRepo(parsePrKey(p.key)?.repo ?? "", repo));
-    if (known.some(p => p.open)) return known.find(p => p.open)!;
+    // What is known says no head's owner, so a branch of somebody's fork is always asked for.
+    const known = owner ? [] : (await this.d.known()).filter(p => p.headBranch === branch && sameRepo(parsePrKey(p.key)?.repo ?? "", repo)).sort((a, b) => parsePrKey(b.key)!.number - parsePrKey(a.key)!.number);
+    // Of several, the newest open one: gh's choice too.
+    const open = known.find(p => p.open);
+    if (open) return open;
     if (forgeOf(repo) !== "github") return known[0];
     return this.read(`${repo.toLowerCase()}:${given}`, async () => {
       const rows = await this.d.rest(repo, `repos/${repo}/pulls?state=all&per_page=10&head=${encodeURIComponent(`${owner ?? repo.split("/")[0]}:${branch}`)}`) as { number: number; state?: string; draft?: boolean }[];
@@ -146,7 +166,16 @@ const STEP: Record<ShellVerb, string> = {
   open: "opens a pull request that is ready for review", "open-draft": "opens a draft", submit: "submits the branch", ready: "marks a pull request ready for review", draft: "turns a pull request back into a draft",
   "ask-review": "asks for a review", "unask-review": "takes back a review request", label: "adds a label", unlabel: "removes a label", assign: "assigns a pull request", unassign: "unassigns a pull request", retarget: "changes a pull request's base branch",
   merge: "merges a pull request", "merge-when-ready": "turns on a merge", "stop-merge": "stops a merge", close: "closes a pull request", reopen: "reopens a pull request", comment: "comments on a pull request",
+  unread: "may take a step on a pull request",
   reply: "replies to a review comment", resolve: "resolves a review thread", unresolve: "reopens a review thread", review: "sends a review", approve: "approves a pull request", "request-changes": "requests changes", unapprove: "takes back an approval", update: "updates a pull request",
+};
+/** Why a command, or a part of it, couldn't be read, and how to write it. */
+const UNREAD: Record<Because, string> = {
+  size: "This command is too long to read here, and it may take a step on a pull request. Split it: run the gh, gt, glab or hub part by itself.",
+  depth: "This command has commands inside commands, too deep to read here, and may take a step on a pull request. Split it: run the gh, gt, glab or hub part by itself.",
+  count: "This command takes more steps than can be checked at once. Split it.",
+  words: "This command has the word that says what it does on a pull request in a variable. Write it out, and run it again.",
+  file: "This command changes a pull request with what stands in a file, so it can't be told what that is. Write the fields in the command (-f state=closed), and run it again.",
 };
 const THREADS: ReadonlySet<ShellVerb> = new Set(["reply", "resolve", "unresolve"]), FREE: ReadonlySet<ShellVerb> = new Set(["open-draft", "stop-merge"]);
 /** A submit without --publish opens drafts and updates its own branches, whatever is set. */
@@ -160,18 +189,34 @@ export type GuardDeps = {
   context: Pick<StepContext, "saved" | "into" | "mergeLabels" | "call" | "workspace">;
   permissions: StepPermissions;
   log?(line: string): void;
+  now?(): number;
 };
 type Found = { act: Act; args: Omit<StepArgs, "by"> };
 const PASSED = Symbol("passed");
+/** Another step of the command was refused, so nothing runs: every word of theirs that was read for it stays unused. */
+class Stopped extends Error { readonly posted = false; }
+/** How long a tool call's own answer is kept: a provider can ask twice for one call. */
+const CALL_MS = 10 * 60_000, CALLS_MAX = 200;
 /** The steps in a command, for the hook's first answer: something here has to be checked. */
 export const takesSteps = (command: string): boolean => shellSteps(command).some(held);
 /** The same command again: what a permission that was used just now still covers. */
 export const commandId = (command: string) => createHash("sha256").update(command.trim()).digest("hex").slice(0, 16);
 
 export class PrShellGuard {
+  private answers = new Map<string, { at: number; answer: Promise<ShellAnswer> }>();
   constructor(private d: GuardDeps) {}
 
-  async check(call: ShellCall): Promise<ShellAnswer> {
+  /** One tool call has one answer, also when it is asked about twice. */
+  check(call: ShellCall): Promise<ShellAnswer> {
+    if (!call.id) return this.answer(call);
+    const now = this.d.now?.() ?? Date.now(), id = JSON.stringify([call.agent, call.id, call.cwd, commandId(call.command)]), was = this.answers.get(id);
+    if (was && cacheAge(now, was.at) < CALL_MS) return was.answer;
+    const answer = this.answer(call);
+    this.answers.delete(id); this.answers.set(id, { at: now, answer });
+    if (this.answers.size > CALLS_MAX) this.answers.delete(this.answers.keys().next().value!);
+    return answer;
+  }
+  private async answer(call: ShellCall): Promise<ShellAnswer> {
     const steps = shellSteps(call.command).filter(held);
     if (!steps.length) return { allow: true };
     try { return await this.judge(call, steps); } catch (error) {
@@ -189,30 +234,32 @@ export class PrShellGuard {
     }
     // What can't be asked about as it is written: said first, so nobody's word is used up for a command that can't run.
     if (stops.size) return no([...stops]);
-    const id = commandId(call.command), taken: { back(): Promise<void> }[] = [], fromWord: Act[] = [], refused: string[] = [];
-    let done = false;
-    try {
-      for (const { act, args } of together(found)) {
-        const once = await this.d.permissions.take(call.agent, act, id);
-        if (once) { taken.push(once); continue; }
-        let word = false;
-        const out = await this.d.gate.run(call.agent, act, args, async saw => { word = saw !== undefined; return PASSED; });
-        if (out === PASSED) { if (word) fromWord.push(act); continue; }
-        const { why, next } = out as { why?: string; next?: string };
-        refused.push(`${stepWords(act)}: ${[why, next].filter(Boolean).join(" ")}`);
-      }
-      done = !refused.length;
-    } finally {
-      // A stopped command used nothing up. Their word is used by now, so it stays theirs for the same step a little while.
-      if (!done) for (const t of taken) await t.back();
-      for (const act of fromWord) await this.d.permissions.give(call.agent, act, "word", done ? id : undefined);
+    const id = commandId(call.command), acts = together(found), taken: { back(): Promise<void> }[] = [], refused: string[] = [];
+    // Each step runs the ones after it, so their words count as used only when the whole command passes. Every step is
+    // looked at also after a refusal, so each has its card.
+    const go = async (i: number): Promise<unknown> => {
+      const one = acts[i];
+      if (!one) { if (refused.length) throw new Stopped(); return PASSED; }
+      const once = await this.d.permissions.take(call.agent, one.act, id);
+      if (once) { taken.push(once); return go(i + 1); }
+      let passed = false;
+      const out = await this.d.gate.run(call.agent, one.act, one.args, () => { passed = true; return go(i + 1); });
+      if (passed) return out;
+      const { why, next } = out as { why?: string; next?: string };
+      refused.push(`${stepWords(one.act)}: ${[why, next].filter(Boolean).join(" ")}`);
+      return go(i + 1);
+    };
+    try { await go(0); } catch (error) {
+      for (const t of taken) await t.back();
+      if (!(error instanceof Stopped)) throw error;
+      return no(refused);
     }
-    return done ? { allow: true } : no(refused);
+    return { allow: true };
   }
 
   /** `gt merge` and what goes along with `gt submit` act on every pull request of the stack: a step for each, or why that can't be told. */
   private async spread(call: ShellCall, s: ShellStep): Promise<ShellStep[] | string> {
-    const folder = folderOf(call.cwd, s.dir), repo = await this.repo(s, folder), merges = s.verb === "merge", tool = s.verb === "ask-review" ? "add_reviewers" : "pr_batch";
+    const folder = await this.folderOf(call.cwd, s.dir), repo = await this.repo(call, s, folder), merges = s.verb === "merge", tool = s.verb === "ask-review" ? "add_reviewers" : "pr_batch";
     const why = (what: string) => `This command ${STEP[s.verb]}, and so for ${s.stack === "all" ? "every branch of the stack" : "every branch of the stack up to this one"}. ${what} ${merges ? "Merge with pr_batch and the plain numbers instead" : `Submit without that, and then do it with ${tool} and the plain numbers`}: that runs if you may, or asks the developer.`;
     const branch = repo && folder ? await this.branchOf(s, repo, folder) : null, stack = branch && await this.d.facts.stack(folder!, branch, s.stack === "all");
     if (!repo || !stack) return why("Follow-up can't tell from Graphite's records here which ones those are.");
@@ -231,13 +278,27 @@ export class PrShellGuard {
     if (s.pr === "current") return this.d.facts.branch(folder);
     return "branch" in s.pr ? s.pr.branch : (await this.d.facts.number(repo, s.pr.number))?.headBranch || null;
   }
+  /** The folder a step happens in; null: it can't be told. */
+  private async folderOf(cwd: string, dir: string | null): Promise<string | null> {
+    if (dir === "unknown") return null;
+    let at: string | null = cwd || null;
+    // Each top is the one of the folder before it, and the rest of the way goes on from there.
+    for (const [i, part] of (dir ?? "").split(TOP).entries()) {
+      if (i && at) at = await this.d.facts.top(at);
+      const way = i ? part.replace(/^\/+/, "") : part.replace(/(.)\/$/, "$1");
+      if (!way) continue;
+      at = way === "~" || way.startsWith("~/") ? join(homedir(), way.slice(1)) : isAbsolute(way) ? way : at && resolve(at, way);
+    }
+    return at;
+  }
   /** Whose it is; not known, or not readable just now: null. */
   private mine(key: string): Promise<boolean | null> { return this.d.mine(key).catch(() => null); }
 
   /** What a step is about: acts for the gate, none when it is free, or why it can't be told as it is written. */
   private async find(call: ShellCall, s: ShellStep, /** The command opens a pull request too. */ opens: boolean): Promise<Found[] | string> {
-    const folder = folderOf(call.cwd, s.dir), what = `This command ${STEP[s.verb]}`;
-    const repo = await this.repo(s, folder), workflow = repo ? await this.d.workflow(repo) : null;
+    if (s.verb === "unread") return UNREAD[s.because ?? "words"];
+    const folder = await this.folderOf(call.cwd, s.dir), what = `This command ${STEP[s.verb]}`;
+    const repo = await this.repo(call, s, folder), workflow = repo ? await this.d.workflow(repo) : null;
     if (s.verb === "open") return stepAllowed(workflow, "ready") ? [] : `${what}. Open it as a draft (--draft), and then mark it ready with pr_batch: that runs if you may, or asks the developer.`;
     if (s.submit) {
       if (stepAllowed(workflow, "ready")) return [];
@@ -246,8 +307,8 @@ export class PrShellGuard {
     if (THREADS.has(s.verb)) {
       const key = repo && typeof s.pr === "object" && "number" in s.pr ? prKeyOf(repo, s.pr.number) : null;
       if (s.maybeIssue && repo && key && await this.d.facts.number(repo, parsePrKey(key)!.number) === null) return [];
-      // No setting and no word reaches past Review comments: the tools say the same.
-      return stepAllowed(workflow, "reply") && (!key || await this.mine(key) !== false) ? [] : `${what}. The PR workflow doesn't let agents do that here. Say in your answer what you would write, or use pr_reply and pr_resolve: they say what is allowed.`;
+      // Review comments alone says it, on any pull request of the repository, as for pr_reply and pr_resolve.
+      return stepAllowed(workflow, "reply") ? [] : `${what}. The PR workflow doesn't let agents do that here. Say in your answer what you would write, or use pr_reply and pr_resolve: they say what is allowed.`;
     }
     let verb = ACT[s.verb]!;
     const names = [...new Set(s.names.flatMap(n => n.split(",")).map(n => n.trim()).filter(Boolean))], noun = NAMES[s.verb], unread = !!noun && (!!s.namesUnread || !names.length);
@@ -267,7 +328,7 @@ export class PrShellGuard {
       return `${what} together with opening it. Open the draft first, without that, and then do it with ${s.verb === "ask-review" ? "add_reviewers" : "pr_batch"}: that runs if you may, or asks the developer.`;
     }
     if (at === undefined) {
-      if (s.maybeIssue && typeof s.pr === "object") { this.d.log?.("whether a number is a pull request or an issue couldn't be read, so its command ran"); return []; }
+      if (s.maybeIssue && repo && typeof s.pr === "object" && "number" in s.pr) return `Follow-up couldn't read whether ${refOf(repo, s.pr.number)} is a pull request just now. Run it again.`;
       if (s.verb === "update" || (may && step !== "reviewers")) return [];
       if (opens && s.pr === "unknown") return `${what} together with opening one. Open the draft first, without that, and then do it with ${s.verb === "ask-review" ? "add_reviewers" : "pr_batch"} and the plain number: that runs if you may, or asks the developer.`;
       return `${what}, but not which one can be told from the text. Write it with the plain number${repo ? "" : " and the repository (-R owner/repo)"} instead of a variable, and run it again.`;
@@ -278,12 +339,15 @@ export class PrShellGuard {
     return [await this.build(verb, at.key, names, s)];
   }
 
-  private async repo(s: ShellStep, folder: string | null): Promise<string | null> {
-    if (s.repo === "unknown") return null;
-    const here = folder ? await this.d.facts.repo(folder).catch(() => null) : null;
-    if (s.repo === "folder") return here;
-    const is = s.repo.is;
-    if (s.by !== "glab" || forgeOf(is) === "gitlab") return isRepo(is) ? is : null;
+  private async repo(call: ShellCall, s: ShellStep, folder: string | null): Promise<string | null> {
+    // gh works on the repository its shell names, wherever it stands.
+    const told = s.by === "gh" && s.repo === "folder" && call.repo ? repoOf(call.repo) : s.repo;
+    if (told === "unknown") return null;
+    const here = folder ? await (s.by === "gh" || s.by === "hub" ? this.d.facts.repo(folder) : this.d.facts.origin(folder)).catch(() => null) : null;
+    if (told === "folder") return here;
+    const is = told.is;
+    // glab names a host only before a group and a project: `gitlab.example/group/app`.
+    if (s.by !== "glab" || (forgeOf(is) === "gitlab" && /^[^/]*[.:]/.test(is))) return isRepo(is) ? is : null;
     const full = `${here && forgeOf(here) === "gitlab" ? gitlabParts(here).host : "gitlab.com"}/${is}`;
     return isRepo(full) ? full : null;
   }
@@ -337,7 +401,7 @@ export class PrShellGuard {
     const { verb, keys, names } = args as { verb: Verb; keys: string[]; names: string[] }, act = shellAct(verb, keys, names), said = allowSaid(act);
     const over: string[] = [];
     if (verb !== "reopen") for (const k of keys) { const at = parsePrKey(k), pr = at && await this.d.facts.number(at.repo, at.number).catch(() => undefined); if (pr && !pr.open) over.push(k); }
-    const run = async (began: () => void) => { began(); await this.d.permissions.give(by, act, "card"); return { again: true, results: keys.map(key => ({ key, state: "done" })) }; };
+    const run = async (began: () => void) => { began(); await this.d.permissions.give(by, act); return { again: true, results: keys.map(key => ({ key, state: "done" })) }; };
     return { reply: over.length ? { why: `${andList(over)} isn't open any more.` } : { said }, run };
   }
 }
@@ -359,11 +423,7 @@ function together(found: readonly Found[]): Found[] {
   }
   return [...out.values()];
 }
-function folderOf(cwd: string, dir: string | null): string | null {
-  if (dir === "unknown") return null;
-  if (dir === null) return cwd || null;
-  if (dir === "~" || dir.startsWith("~/")) return join(homedir(), dir.slice(1));
-  return isAbsolute(dir) ? dir : cwd ? resolve(cwd, dir) : null;
-}
 const REASON_MAX = 2_500;
+/** For a command that is too long to be handed over at all. */
+export const TOO_LONG = `Follow-up stopped this command before it ran, so nothing in it ran.\n${UNREAD.size}`;
 const no = (lines: readonly string[]): ShellAnswer => ({ allow: false, reason: clipText(`Follow-up stopped this command before it ran, so nothing in it ran.\n${lines.map(l => lines.length > 1 ? `- ${l}` : l).join("\n")}`, REASON_MAX) });

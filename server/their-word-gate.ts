@@ -156,7 +156,12 @@ export class TheirWord {
     try {
       const questions = (await this.d.store.snapshot()).assistant?.questions ?? [];
       const asked = (id: string) => { const q = questions.find(q => q.id === id); return q ? [q.title, q.question, q.text].filter(Boolean).join("\n") : null; };
-      const known = await this.d.known(), judge = async (all: boolean | number) => { const { said, cut } = await this.messages(caller, asked, all, as?.family ?? []); return { cut, covers: coveredBy(said, act, as?.own ? { ...known, own: as.own } : known) }; };
+      const known = await this.d.known(), judge = async (all: boolean | number) => {
+        const { said, cut } = await this.messages(caller, asked, all, as?.family ?? []), covers = coveredBy(said, act, as?.own ? { ...known, own: as.own } : known);
+        // A later no can stand in the rows of another chat that weren't read, unless their word is newer than all of those.
+        const sure = (id: string) => said.filter(m => m.id === id).every(m => [...cut].every(([chat, from]) => chat === (m.chat ?? caller) || (m.at !== undefined && m.at > from)));
+        return { cut: cut.size > 0, covers: as?.own ? covers.map(c => c.by && !sure(c.by) ? { ...c, by: null, why: "Follow-up couldn't read the whole chat to see whether you took it back." } : c) : covers };
+      };
       const near = await judge(!!as?.own);
       covers = as?.own && near.cut && near.covers.some(c => !c.by) ? (await judge(FAR)).covers : near.covers;
     } catch (error) {
@@ -181,13 +186,13 @@ export class TheirWord {
     return out;
   }
 
-  /** Theirs to this agent, and with `family` to the agents above it, in the order they wrote them: a later no takes back what an earlier one allowed. `cut`: rows before these weren't read. */
-  private async messages(caller: string, asked: (id: string) => string | null, all: boolean | number, family: readonly Above[]): Promise<{ said: Said[]; cut: boolean }> {
-    let cut = false;
-    const of = (agent: string) => theirMessages(async limit => { const tail = await this.d.read(agent, limit); cut ||= !tail.start; return tail; }, agent, this.d.sources, this.d.turn(agent), this.now(), asked, all);
+  /** Theirs to this agent, and with `family` to the agents above it, in the order they wrote them: a later no takes back what an earlier one allowed. `cut`: the chats with rows before these that weren't read, and when the oldest one that was is from. */
+  private async messages(caller: string, asked: (id: string) => string | null, all: boolean | number, family: readonly Above[]): Promise<{ said: Said[]; cut: ReadonlyMap<string, number> }> {
+    const cut = new Map<string, number>();
+    const of = (agent: string) => theirMessages(async limit => { const tail = await this.d.read(agent, limit); const from = Date.parse(tail.entries[0]?.timestamp ?? ""); if (tail.start) cut.delete(agent); else cut.set(agent, Number.isFinite(from) ? from : Infinity); return tail; }, agent, this.d.sources, this.d.turn(agent), this.now(), asked, all);
     const own = await of(caller), since = this.now() - PASSED_ON_MS;
     // Without its own id a message can't be used up for both of them, and without a time it has no place in the order.
-    const above = (await Promise.all(family.map(async f => (await of(f.agent)).map(m => f.own.length ? { ...m, own: f.own } : m)))).flat().filter(m => !m.id.startsWith("seq-") && m.at !== undefined && m.at >= since);
+    const above = (await Promise.all(family.map(async f => (await of(f.agent)).map((m): Said => ({ ...m, chat: f.agent, ...(f.own.length ? { own: f.own } : {}) }))))).flat().filter(m => !m.id.startsWith("seq-") && m.at !== undefined && m.at >= since);
     return { cut, said: above.length ? [...above, ...own].map((m, i) => ({ m, i })).sort((a, b) => (a.m.at ?? this.now()) - (b.m.at ?? this.now()) || a.i - b.i).map(x => x.m) : own };
   }
   private turnOf<T>(work: () => Promise<T>): Promise<T> { const next = this.tail.then(work); this.tail = next.catch(() => undefined); return next; }

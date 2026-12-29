@@ -7,6 +7,6 @@
 here=${0%/*}
 [ -e "$here/pr-guard.off" ] && exit 0
 call=$(cat) || exit 0
-printf '%s' "$call" | LC_ALL=C grep -Eq '(^|[^A-Za-z0-9_]|\\[nrt])(gh|gt|glab|hub)([^A-Za-z0-9_]|$)|api\.github\.com' || exit 0
+printf '%s' "$call" | LC_ALL=C grep -Eq '(^|[^A-Za-z0-9_]|\\[nrt])(gh|gt|glab|hub)([^A-Za-z0-9_]|$)|[aA][pP][iI]\.[gG][iI][tT][hH][uU][bB]\.[cC][oO][mM]' || exit 0
 printf '%s' "$call" | node "$here/pr-guard-hook.mjs"
 exit 0

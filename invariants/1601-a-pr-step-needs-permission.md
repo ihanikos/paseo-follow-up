@@ -7,7 +7,8 @@
    restart. A message to an agent is one to the agents it started, by Paseo's parent link; one above that isn't loaded is
    never read and allows nothing (`agentsAbove`). An agent's shell commands (gh, gt, glab, GitHub's API) pass the same gate right
    before they run (`PrShellGuard`): every pull request the command would touch, a stack's too, and one the text doesn't say is
-   asked for by number. A command that takes no step always runs, whatever is broken. A register_pr `agentMerges` answer is no permission. The card is the worker's:
+   asked for by number. A command that takes no step always runs, whatever is broken; one that may take a step where its text
+   can't be read stops and says how to write it. A register_pr `agentMerges` answer is no permission. The card is the worker's:
    it names the step and the pull request, a press runs only that, once, asked twice is one card, and one that was
    merged, closed or changed since runs nothing and says so. After Not now it isn't asked again by itself. A setting
    that would let agents do more takes the same press when an agent changes it. Stopping a merge is free and says why.

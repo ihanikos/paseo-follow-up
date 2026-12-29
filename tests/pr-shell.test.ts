@@ -112,3 +112,118 @@ test("a-pr-step-needs-permission: brackets in brackets take time with the length
     assert.ok(ms < 3_000, `${command.slice(0, 20)} took ${Math.round(ms)} ms of processor time`);
   }
 });
+const more: [string, string[]][] = [
+  // Heredocs: where the shell sees one, and what it runs of a body.
+  ["echo '<<EOF'\ngh pr merge 12\nEOF", ["merge 12 folder"]],
+  ["echo \"<<EOF\"\ngh pr merge 12\nEOF", ["merge 12 folder"]],
+  ["echo \\<<EOF\ngh pr merge 12\nEOF", ["merge 12 folder"]],
+  ["echo a # <<EOF\ngh pr merge 12\nEOF", ["merge 12 folder"]],
+  ["echo $((1<<EOF))\ngh pr merge 12\nEOF", ["merge 12 folder"]],
+  ["cat <<EOF\n$(gh pr merge 12)\nEOF", ["merge 12 folder"]],
+  ["cat <<EOF\nit's `gh pr merge 12`\nEOF", ["merge 12 folder"]],
+  ["cat <<'EOF'\n$(gh pr merge 12)\nEOF", []],
+  ["cat <<\\EOF\n$(gh pr merge 12)\nEOF", []],
+  ["cat <<EOF\n\\$(gh pr merge 12)\nEOF", []],
+  ["cat <<EOF\ngh pr merge 12\nEOF", []],
+  ["cat <<EOF\n$(cat <<A\n$(gh pr merge 12)\nA\n)\nEOF", ["merge 12 folder"]],
+  ["cat <<EOF\nEOF; x\nit's\nEOF\ngh pr merge 12", ["merge 12 folder"]],
+  ["cat <<'A B'\nit's\nA B\ngh pr merge 12", ["merge 12 folder"]],
+  ["cat <<EOF \\\n| wc\ngh pr merge 13\nEOF\ngh pr merge 12", ["merge 12 folder"]],
+  ["x=\"$(cat <<EOF\ngh pr merge 13\nEOF)\"; gh pr merge 12", ["merge 12 folder"]],
+  ["gh pr comment 12 -b \"$(cat <<EOF\nIt's $(git log -1)\nEOF\n)\"", ["comment 12 folder"]],
+  ["gh pr merge 3<<EOF\nx\nEOF", ["merge current folder"]],
+  // Commands inside other words.
+  ["echo \"${X:-$(gh pr merge 12)}\"", ["merge 12 folder"]],
+  ["echo ${X:-`gh pr merge 12`}", ["merge 12 folder"]],
+  ["echo $(case $y in a) gh pr merge 12;; esac)", ["merge 12 folder"]],
+  ["echo \"$(echo ')'; gh pr merge 12)\"", ["merge 12 folder"]],
+  ["echo \"$(echo x # it's\ngh pr merge 12)\"", ["merge 12 folder"]],
+  ["echo $'it\\'s'; gh pr merge 12", ["merge 12 folder"]],
+  ["echo `echo \\`gh pr merge 12\\``", ["merge 12 folder"]],
+  // Options in a variable.
+  ["R='-R acme/app'; gh pr merge 12 $R", ["merge 12 acme/app"]],
+  ["F='--add-label x'; gh pr edit 12 $F", ["label 12 folder x"]],
+  ["F='--add-label x'; gh pr edit 12 -t \"$F\"", ["update 12 folder"]],
+  ["GH='gh -R acme/app'; $GH pr merge 12", ["merge 12 acme/app"]],
+  ["g() { GH_TOKEN=x gh \"$@\"; }; g pr merge 12", ["merge 12 folder"]],
+  ["g() { gh \"$@\"; }; g pr view 12", []],
+  // Every address of a curl command.
+  ["curl -X PUT https://api.github.com/repos/acme/app/pulls/12/merge https://api.github.com/repos/acme/app/pulls/13/merge", ["merge 12 acme/app", "merge 13 acme/app"]],
+  ["curl -X PUT --url https://api.github.com/repos/acme/app/pulls/12/merge --url https://api.github.com/repos/acme/app/pulls/13/merge", ["merge 12 acme/app", "merge 13 acme/app"]],
+  ["curl https://example.com --next -X PUT api.github.com/repos/acme/app/pulls/12/merge", ["merge 12 acme/app"]],
+  ["curl -X PUT https://api.github.com/repos/acme/app/pulls/12/merge -: https://api.github.com/repos/acme/app/pulls/13/merge", ["merge 12 acme/app"]],
+  ["curl -X PUT 'HTTPS://API.github.com/repos/acme/app/pulls/{12,13}/merge'", ["merge 12 acme/app", "merge 13 acme/app"]],
+  ["curl -X PUT 'https://api.github.com/repos/acme/app/pulls/[12-13]/merge'", ["merge unknown acme/app"]],
+  // GitLab keeps its host, and gh on another host is a repository nobody here knows.
+  ["glab mr merge 5 -R https://gitlab.corp.example/team/app", ["merge 5 gitlab.corp.example/team/app"]],
+  ["glab mr merge 5 -R gitlab.corp.example/team/app", ["merge 5 gitlab.corp.example/team/app"]],
+  ["glab mr merge 5 -R git@gitlab.corp.example:team/app.git", ["merge 5 gitlab.corp.example/team/app"]],
+  ["glab mr merge 5 -R team/sub/app", ["merge 5 team/sub/app"]],
+  ["glab mr merge https://code.example/team/app/-/merge_requests/5", ["merge 5 code.example/team/app"]],
+  ["gh pr merge 5 -R github.com/acme/app", ["merge 5 acme/app"]],
+  ["gh pr merge 5 -R git.example/acme/app", ["merge 5 unknown"]],
+  ["gh api --hostname git.example -X PUT repos/acme/app/pulls/5/merge", ["merge 5 unknown"]],
+  // The repository a command is told by its environment.
+  ["export GH_REPO=acme/app; gh pr merge 5", ["merge 5 acme/app"]],
+  // A variable that only some branches set.
+  ["if x; then N=12; fi; gh pr merge $N", ["merge unknown folder"]],
+  ["if x; then N=12; else N=12; fi; gh pr merge $N", ["merge 12 folder"]],
+  ["if x; then N=12; else N=13; fi; gh pr merge $N", ["merge unknown folder"]],
+  ["if x; then N=12; else exit 1; fi; gh pr merge $N", ["merge unknown folder"]],
+  ["[ -n \"$A\" ] && N=12\ngh pr merge $N", ["merge unknown folder"]],
+  ["cd app && N=12\ngh pr merge $N", ["merge 12 folder"]],
+  ["cd app && N=12 && [ -n \"$A\" ] && M=13; gh pr merge $N; gh pr close $M", ["merge 12 folder", "close unknown folder"]],
+  ["gh api -X PATCH repos/acme/app/pulls/comments/$1 -f body=x", ["comment unknown acme/app"]],
+  // Several states in one call.
+  ["gh api -X PATCH repos/acme/app/pulls/12 -f state=open -f state=closed", ["close 12 acme/app", "reopen 12 acme/app"]],
+];
+for (const [command, want] of more) test(`a-pr-step-needs-permission: also reads ${command.slice(0, 90).replace(/\n/g, " ")}`, () => assert.deepEqual(shellSteps(command).map(brief), want));
+
+test("a-pr-step-needs-permission: whether a new pull request is a draft is read from its own input", () => {
+  const verbs = (c: string) => shellSteps(c).map(s => s.verb), q = (input: string) => `gh api graphql -f query='mutation{createPullRequest(input:{${input}}){pullRequest{number}}}'`;
+  assert.deepEqual(verbs(q('title:"x",draft:true')), ["open-draft"]);
+  for (const input of ['title:"draft: true",draft:false', 'title:"draft: true"', 'title:"a \\" draft: true"', 'body:"""draft: true"""', 'title:"x" # draft: true\n', "title:\"x\",draft:$d"]) assert.deepEqual(verbs(q(input)), ["open"], input);
+  assert.deepEqual(verbs("gh api graphql -f query='mutation{a:createPullRequest(input:{draft:true}){x} b:createPullRequest(input:{draft:false}){x}}'"), ["open"]);
+  const json = (query: string) => `curl https://api.github.com/graphql -d '${JSON.stringify({ query })}'`;
+  assert.deepEqual(verbs(json('mutation{createPullRequest(input:{title:"draft: true",draft:false}){x}}')), ["open"]);
+  assert.deepEqual(verbs(json('mutation{createPullRequest(input:{title:"x",draft:true}){x}}')), ["open-draft"]);
+  assert.deepEqual(verbs("gh api graphql -f query='mutation{updatePullRequest(input:{pullRequestId:\"x\",state:CLOSED,baseRefName:\"main\"}){x}}'"), ["retarget", "close"]);
+});
+test("a-pr-step-needs-permission: a command that can't be read to its end says so when it may hold a step, and only then", () => {
+  const because = (c: string) => shellSteps(c).filter(s => s.verb === "unread").map(s => s.because), filler = `echo ${"x".repeat(80_000)}`, nest = (inner: string, n: number) => { let c = inner; for (let i = 0; i < n; i++) c = `echo $(${c})`; return c; };
+  assert.deepEqual(because(`gh pr merge 12; ${filler}`), ["size"]);
+  assert.deepEqual(because(`gh pr view 12 <<'E'\n${"y ".repeat(210_000)}\nE`), ["size"]);
+  assert.deepEqual(because(filler), []);
+  assert.deepEqual(because(`cat > notes.md <<'E'\n${"gh pr merge 12\n".repeat(9_000)}E`), [], "a long text beside a short command");
+  assert.deepEqual(because(nest("gh pr merge 12", 6)), ["depth"]);
+  assert.deepEqual(because(nest("date", 6)), []);
+  assert.deepEqual(because(Array.from({ length: 230 }, (_, i) => `gh pr ready ${i}`).join("\n")), ["count"]);
+  for (const c of ["gh pr $DO 12", "gh $WHAT merge 12", "gh pr edit 12 $FLAGS", "gh pr create -d $FLAGS", "gh api -X $M repos/acme/app/pulls/12/merge", "gh api -X PUT \"repos/acme/app/pulls/12/$W\"", "glab mr $DO 5"]) assert.deepEqual(because(c), ["words"], c);
+  for (const c of ["gh api -X PATCH repos/acme/app/pulls/12 --input body.json", "gh api repos/acme/app/pulls --input body.json", "curl -X PATCH https://api.github.com/repos/acme/app/pulls/12 -d @body.json"]) assert.deepEqual(because(c), ["file"], c);
+  assert.deepEqual(because("gh api -X PATCH repos/acme/app/pulls/12 -F body=@body.md"), []);
+  for (const c of ["gh run $DO 5", "gh pr view $N", "gh api \"$URL\"", "gh pr edit $N -t x", "gh pr create -d -t \"$T\" -b \"$B\"", "gh api -X POST repos/acme/app/git/$W"]) assert.deepEqual(because(c), [], c);
+});
+test("a-pr-step-needs-permission: the top of the repository is a folder of its own", () => {
+  const dirs = (c: string) => shellSteps(c).map(s => s.dir), top = "\u0006";
+  assert.deepEqual(dirs('cd "$(git rev-parse --show-toplevel)" && gh pr merge 12'), [top]);
+  assert.deepEqual(dirs('cd "$(git rev-parse --show-toplevel)"; cd ../other; gh pr merge'), [`${top}/../other`]);
+  assert.deepEqual(dirs('cd "$(git rev-parse --show-toplevel)/web" && gh pr merge'), [`${top}/web`]);
+  assert.deepEqual(dirs('ROOT=$(git rev-parse --show-toplevel); cd /tmp; cd "$ROOT" && gh pr merge'), [top]);
+  assert.deepEqual(dirs('cd /w/app/web; ROOT=$(git rev-parse --show-toplevel); cd /tmp; cd "$ROOT/x" && gh pr merge'), [`/w/app/web/${top}/x`]);
+  assert.deepEqual(shellSteps('git switch topic && cd "$(git rev-parse --show-toplevel)" && gh pr merge').map(brief), ["merge topic folder"]);
+});
+test("a-pr-step-needs-permission: heredocs take time with the length of the text, not its square", () => {
+  const n = 60_000, rows: [string, string[]][] = [
+    ["echo '<<A' \"<<B\"\n".repeat(n / 16) + "gh pr merge 1", ["merge 1 folder"]],
+    ["cat <<A\n$(date)\nA\n".repeat(n / 18) + "gh pr merge 1", ["merge 1 folder"]],
+    ["cat <<A\n" + "$(date) ".repeat(n / 8) + "\nA\ngh pr merge 1", ["merge 1 folder"]],
+    ["cat <<A\n" + "$(".repeat(n / 2) + "\nA\ngh pr merge 1", ["merge 1 folder"]],
+    ["cat <<A\n".repeat(n / 8) + "gh pr merge 1", ["merge 1 folder"]],
+    ["echo ${X:-$(date)} ".repeat(n / 19) + "; gh pr merge 1", ["merge 1 folder"]],
+  ];
+  for (const [command, want] of rows) {
+    const started = process.cpuUsage(), got = shellSteps(command).filter(s => s.verb !== "unread").map(brief), used = process.cpuUsage(started), ms = (used.user + used.system) / 1e3;
+    assert.deepEqual(got, want, command.slice(0, 20));
+    assert.ok(ms < 3_000, `${command.slice(0, 20)} took ${Math.round(ms)} ms of processor time`);
+  }
+});

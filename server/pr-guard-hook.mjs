@@ -14,13 +14,17 @@ const FIRST_MS = 3_000, ANSWER_MS = 25_000, LOG_MAX = 200_000;
 const directory = dirname(fileURLToPath(import.meta.url));
 const TRY_AGAIN = "Follow-up stopped this command before it ran: it takes a step on a pull request, and whether it may couldn't be checked just now. Try again in a minute.";
 
-/** The command and its folder, however this provider names them; null for what is no shell call. */
-export function callOf(event) {
+/** One word of a command as a shell would need it written. */
+const quoted = word => /^[\w@%+=:,./-]+$/.test(word) ? word : `'${word.replaceAll("'", `'\\''`)}'`;
+/** The command and its folder, however this provider names them, the call's own id and GH_REPO; null for what is no shell call. */
+export function callOf(event, env = process.env) {
   const input = event?.tool_input ?? {}, given = input.command ?? input.cmd;
-  const command = Array.isArray(given) ? given.filter(x => typeof x === "string").at(-1) : given;
+  // A list of words is one command, also when the first is a shell with its text behind -c.
+  const command = Array.isArray(given) ? given.filter(x => typeof x === "string").map(quoted).join(" ") : given;
   if (typeof command !== "string" || !command) return null;
   const cwd = [input.workdir, input.cwd, event.cwd].find(x => typeof x === "string" && x) ?? process.cwd();
-  return { command, cwd: resolve(typeof event.cwd === "string" ? event.cwd : process.cwd(), cwd) };
+  const id = event.tool_use_id ?? event.call_id;
+  return { command, cwd: resolve(typeof event.cwd === "string" ? event.cwd : process.cwd(), cwd), ...(typeof id === "string" && id ? { id } : {}), ...(env.GH_REPO ? { repo: env.GH_REPO } : {}) };
 }
 /** {allow}, or why nobody answered. */
 export function ask(socketPath, call, { firstMs = FIRST_MS, answerMs = ANSWER_MS } = {}) {

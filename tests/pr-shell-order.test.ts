@@ -38,9 +38,9 @@ const reads: [string, string[]][] = [
   ["bash -c 'cd /a'; gh pr merge", ["merge current"]],
   ["cd /b; gt merge --cwd /a", ["merge current in /a"]],
   // The same repository, in other words.
-  ["cd \"$(git rev-parse --show-toplevel)\"; gh pr merge", ["merge current"]],
-  ["R=$(git rev-parse --show-toplevel); cd sub && ls; cd $R && gh pr merge", ["merge current"]],
-  ["cd /a; R=$(git rev-parse --show-toplevel 2>/dev/null); cd /b; cd \"$R\"; gh pr merge", ["merge current in /a"]],
+  ["cd \"$(git rev-parse --show-toplevel)\"; gh pr merge", ["merge current in \u0006"]],
+  ["R=$(git rev-parse --show-toplevel); cd sub && ls; cd $R && gh pr merge", ["merge current in \u0006"]],
+  ["cd /a; R=$(git rev-parse --show-toplevel 2>/dev/null); cd /b; cd \"$R\"; gh pr merge", ["merge current in /a/\u0006"]],
   ["cd $HOME/x && gh pr merge", ["merge current in ~/x"]],
   ["D=$PWD; cd /a; cd $D; gh pr merge", ["merge current"]],
   // A number that was asked for before the branch changed.

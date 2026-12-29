@@ -106,3 +106,32 @@ test("\"it\" is the pull request of the agent it was said to", async t => {
   h.say("lead", "Merge it");
   assert.equal(await h.may("child", "merge"), true, "the parent has none, so it is the child's");
 });
+
+test("a permission counts when it is newer than every row that wasn't read, in each chat that was cut", async t => {
+  const work = (n: number, from: number): Line[] => Array.from({ length: n }, (_, i) => ({ tool: true, at: from + i }));
+  const f = await world(t);
+  f.say("lead", "Mark #1 ready", clock - 90 * SEC);
+  f.say("child", "Don't mark #1 ready", clock - 80 * SEC); f.chats.child!.push(...work(900, clock - 70 * SEC));
+  assert.equal(await f.may("child"), false, "the later no is found further back");
+  const g = await world(t);
+  g.say("lead", "Mark #1 ready", clock - 90 * SEC);
+  g.say("child", "Don't mark #1 ready", clock - 80 * SEC); g.chats.child!.push(...work(1_500, clock - 70 * SEC));
+  assert.equal(await g.may("child"), false, "and one that can't be read may be there");
+  const h = await world(t);
+  h.chats.child = work(1_500, clock - 70 * SEC);
+  h.say("lead", "Mark #1 ready", clock - 2 * SEC);
+  assert.equal(await h.may("child"), true, "a word newer than all that wasn't read");
+  assert.ok(!h.limits.includes(1_200), "and no longer read for it");
+  const own = await world(t);
+  own.chats.lead = work(1_500, clock - 70 * SEC); own.chats.lead.push({ user: "Mark #1 ready", at: clock - SEC, id: "msg_1766000000000_own" });
+  assert.equal(await own.may("lead"), true, "in one chat, nothing later is missing");
+});
+
+test("which one \"it\" is, is kept for each chat", async t => {
+  const f = await world(t), other = "example/app#2";
+  f.elsewhere.lead = [other];
+  f.say("lead", "Close #2", clock - 3 * SEC);
+  f.say("child", "Merge it", clock - 2 * SEC);
+  assert.equal(await f.may("child", "merge", other), false, "the parent's was named in another chat");
+  assert.equal(await f.may("child", "merge"), true);
+});

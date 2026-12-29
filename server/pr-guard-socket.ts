@@ -4,14 +4,14 @@ import { createServer, type Server, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { writeFileAtomic } from "./atomic-write";
-import type { ShellAnswer, ShellCall } from "./pr-shell-guard";
+import { TOO_LONG, type ShellAnswer, type ShellCall } from "./pr-shell-guard";
 
 /**
  * Where the agents' hook asks before a shell command runs (server/pr-guard-hook.mjs). One line in: the call. Out: `step`
  * at once when the command takes one, so the hook knows to wait, and then the answer. Only this OS user can reach it.
  */
 const CALL_MAX = 2_000_000, PATH_MAX = 96;
-const isCall = (x: unknown): x is ShellCall => { const c = x as ShellCall | null; return !!c && typeof c.agent === "string" && typeof c.command === "string" && typeof c.cwd === "string"; };
+const isCall = (x: unknown): x is ShellCall => { const c = x as ShellCall | null; return !!c && typeof c.agent === "string" && typeof c.command === "string" && typeof c.cwd === "string" && (c.id === undefined || typeof c.id === "string") && (c.repo === undefined || typeof c.repo === "string"); };
 
 export class PrGuardSocket {
   private server: Server | null = null;
@@ -49,9 +49,14 @@ export class PrGuardSocket {
     socket.on("error", () => undefined);
     const say = (line: object) => { if (!socket.destroyed) socket.write(JSON.stringify(line) + "\n"); };
     socket.on("data", (chunk: string) => {
-      raw += chunk;
       if (asked) return;
-      if (raw.length > CALL_MAX) return void socket.destroy();
+      raw += chunk;
+      if (raw.length > CALL_MAX) {
+        // The hook asks only about a command with one of the programs in it.
+        asked = true; raw = "";
+        say({ step: true }); say({ allow: false, reason: TOO_LONG }); socket.end();
+        return;
+      }
       const end = raw.indexOf("\n");
       if (end < 0) return;
       asked = true;
