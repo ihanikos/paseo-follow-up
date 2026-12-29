@@ -476,7 +476,7 @@ else if (process.argv[2] === "api" && process.argv.some(a => /\\/issues\\/\\d+(\
   const [, n, what, one] = /\\/issues\\/(\\d+)(?:\\/(labels|assignees)(?:\\/(.+))?)?$/.exec(process.argv.find(a => /\\/issues\\/\\d+/.test(a)));
   const now = JSON.parse(require("fs").readFileSync(${JSON.stringify(file)}, "utf8")); const p = now[n] ?? {};
   const names = one ? [decodeURIComponent(one)] : process.argv.filter(a => /^(labels|assignees)\\[\\]=/.test(a)).map(a => a.slice(a.indexOf("=") + 1));
-  if (what) { const rest = (p[what] ?? []).filter(x => !names.includes(x)); p[what] = process.argv.includes("DELETE") ? rest : [...rest, ...names.filter(x => x !== "out-sider")]; require("fs").writeFileSync(${JSON.stringify(file)}, JSON.stringify(now)); }
+  if (what) { const rest = (p[what] ?? []).filter(x => !names.includes(x)); p[what] = process.argv.includes("DELETE") ? rest : [...rest, ...names.filter(x => x !== "out-sider")]; p.writes = (p.writes ?? 0) + 1; require("fs").writeFileSync(${JSON.stringify(file)}, JSON.stringify(now)); }
   setTimeout(() => { console.log(process.argv.includes("--jq") ? JSON.stringify(p.assignees ?? []) : "[]"); process.exit(0); }, what ? 700 : 90);
 }
 // merged-fold: production is behind every merge the deploy check asks about.

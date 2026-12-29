@@ -436,7 +436,7 @@ rerunning checks, and turning off a merge or leaving a queue, which needs a `rea
 - **The agent** gets its answer at once: it ran, or which card asks. The shell (`gh`, `gt`, `glab`) doesn't pass the gate; the
   instructions say not to use it for these steps.
 
-Tests: `tests/pr-steps-gate.test.ts`, `tests/pr-steps-words.test.ts`, `tests/only-their-message-counts.test.ts`.
+Tests: `tests/pr-steps-gate.test.ts`, `tests/pr-steps-words.test.ts`, `tests/only-their-message-counts.test.ts`, `tests/a-card-is-sent-as-it-can-be-pressed.test.ts`; the card pressed in the real app: `npm run shots -- --only step-card`.
 
 ## Who merges
 

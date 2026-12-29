@@ -1,0 +1,60 @@
+// --only step-card: an agent's step on a pull request that nothing lets it take, pressed in the real app (a-card-is-sent-as-it-can-be-pressed).
+// The gate refuses the call and makes the card in the agent's workspace. One is pressed on the workspace's own page, one in Home's
+// list; each assigns its person on the fake GitHub once. All data invented.
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { cardOption, openQuestion } from "../ui-question-card.mjs";
+import { openHomeRow } from "../ui-home.mjs";
+
+let kit;
+const N = 2201, KEY = `example/app#${N}`, TITLE = "Audit log in batches", PROMPT = "Write the audit log in batches.";
+const PEOPLE = { "rin-q": "Rin Quill", "dana-l": "Dana Lee", "kai-dev": "Kai Doe" };
+
+export default {
+  names: ["step-card"],
+  review: true,
+  traits: ["prs-api"],
+  init: k => { kit = k; },
+  pulls: () => ({ [N]: { title: "Write the audit log in batches", head: `7d1e${N}a`, state: "OPEN", author: "kai-dev", labels: ["billing"], assignees: [], checks: [] } }),
+  states: () => [{ key: "step-card", title: TITLE, minute: 202, prompt: PROMPT, steps: [{ rpc: "follow.enroll", input: { goal: "Audit log in batches" } }, { item: { type: "assistant_message", text: "The batches are in." } }] }],
+  run: ctx => shots(ctx),
+};
+
+async function shots({ shoot, call, home, seeded }) {
+  const { DESKTOP, PRS_FIXTURE, log, openChat, openHome, until } = kit;
+  const ws = seeded.workspaces.find(w => w.key === "step-card"), visible = l => l.filter({ visible: true }).first();
+  const kept = () => JSON.parse(readFileSync(join(home, "gh-fixture.json"), "utf8"))[N];
+  PRS_FIXTURE.assigned = n => n === N ? (kept().assignees ?? []).map(login => ({ login, name: PEOPLE[login] })) : null;
+  PRS_FIXTURE.rest = path => /\/collaborators\?/.test(path) ? Object.keys(PEOPLE).map(login => ({ login, type: "User" })) : null;
+  await call("follow.pr-inbox", { fresh: true, wait: true });
+  /** What the worker kept of the press: nothing until it is over. */
+  const outcome = id => { try { return JSON.parse(readFileSync(join(home, "plugin-data", "follow-up", "state.json"), "utf8")).workspaces.find(w => w.id === ws.workspaceId).questions.find(q => q.id === id).acts.map(a => a.outcome ?? "").join(""); } catch { return ""; } };
+  const refused = async who => {
+    const act = more => call("follow.agent-act", { agentId: ws.agentId, tool: "pr_batch", args: { action: "add_assignees", keys: [KEY], assignees: [who], ...more } });
+    const dry = await act({}), said = await act({ confirm: true, planId: dry.planId });
+    if (said.ran !== false || !said.card || kept().assignees.includes(who)) throw new Error(`step-card: no card, or it ran: ${JSON.stringify({ dry, said })}`);
+    return said.card;
+  };
+  const press = async (page, id, who, writes) => {
+    await openQuestion(page, id, page.getByRole("radio", { name: /^A\. Do it/ }));
+    await cardOption(page, "A", "Do it").click();
+    await visible(page.getByRole("button", { name: /^Do it/ })).click();
+    await until(`${id} ran`, async () => !!outcome(id), { tries: 240, every: 250 });
+    const now = kept();
+    if (!now.assignees.includes(who) || now.writes !== writes) throw new Error(`step-card: ${now.writes} writes, not ${writes}: ${JSON.stringify(now.assignees)}`);
+    log(`step-card: ${id} ran once, ${who} is assigned: ${outcome(id)}`);
+    await page.waitForTimeout(1500);
+  };
+  const init = () => { try { localStorage.setItem("@paseo:plugin-execution-approval-bypass", "true"); } catch { /* none */ } };
+  const first = await refused("rin-q");
+  await shoot("step-card-workspace", DESKTOP, "light", async page => {
+    await openChat(page, TITLE, PROMPT);
+    await page.getByRole("button", { name: "Follow-up", exact: true }).filter({ visible: true }).last().click(); await page.waitForTimeout(2500);
+    await press(page, first, "rin-q", 1);
+  }, { noWide: true, init });
+  const second = await refused("dana-l");
+  await shoot("step-card-home", DESKTOP, "light", async page => {
+    await openHome(page); await openHomeRow(page, TITLE); await page.waitForTimeout(1500);
+    await press(page, second, "dana-l", 2);
+  }, { noWide: true, init });
+}

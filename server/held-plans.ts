@@ -99,6 +99,26 @@ export const withoutPlans = <Q extends Partial<Pick<Question, "plans" | "acts" |
   return { ...rest, ...(q.options ? { options: q.options.map(o => { const starts = startsOf(q, o.letter), sends = sendsOf(q, o.letter); return starts ? { ...o, starts, ...(sends ? { sends } : {}) } : o; }) } : {}) } as Q;
 };
 
+/**
+ * a-card-is-sent-as-it-can-be-pressed: whatever leaves the worker (an RPC's answer to the app or to an agent, a feed's push), with
+ * every question in it as `withoutPlans` makes it. The same object when it holds none, so an ordinary answer is never copied.
+ */
+export function leaving<T>(value: T): T {
+  if (value === null || typeof value !== "object") return value;
+  if (Array.isArray(value)) {
+    let out: unknown[] | null = null;
+    for (let i = 0; i < value.length; i++) { const v = leaving(value[i]); if (v !== value[i]) (out ??= value.slice())[i] = v; }
+    return (out ?? value) as T;
+  }
+  const proto = Object.getPrototypeOf(value);
+  if (proto !== Object.prototype && proto !== null) return value;
+  const from = value as Record<string, unknown>;
+  if (Array.isArray(from.options) && ("acts" in from || "plans" in from)) return withoutPlans(from as Partial<Question>) as T;
+  let out: Record<string, unknown> | null = null;
+  for (const key of Object.keys(from)) { const v = leaving(from[key]); if (v !== from[key]) (out ??= { ...from })[key] = v; }
+  return (out ?? value) as T;
+}
+
 // ---------- the card's words ----------
 
 /** What a question's background can hold (shared/questions.ts). */
