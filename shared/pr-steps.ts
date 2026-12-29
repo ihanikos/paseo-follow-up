@@ -40,6 +40,13 @@ export function stepAllowed(workflow: StepSettings | null | undefined, step: PrS
   return workflow.review === "none" && NO_REVIEW.includes(step);
 }
 
+/** What Settings shows for replies. "open": Review comments says reply and nobody answered yet, so agents ask and the choice is shown; "off": it says fix only or off. */
+export const replyChoice = (w: StepSettings): "agent" | "ask" | "open" | "off" =>
+  (w.reviewComments ?? "reply") !== "reply" ? "off" : !w.steps || !Object.hasOwn(w.steps, "reply") ? "open" : w.steps.reply === "agent" ? "agent" : "ask";
+
+/** Each step as what an agent does. */
+export const STEP_CAN: Readonly<Record<Exclude<PrStep, "review" | "update">, string>> = { merge: "merge", ready: "mark ready for review", draft: "turn back into a draft", reviewers: "ask for reviews", comment: "comment", labels: "change labels", assignees: "change assignees", retarget: "change the base branch", close: "close and reopen", reply: "reply to and resolve review comments" };
+
 /** Why something a tool does on a pull request is no step. */
 export type NoStep = { free: string };
 /** Each action of the Pull requests page. A label that merges in its repository is `merge` (server/pr-steps-gate.ts). */

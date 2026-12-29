@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { andList } from "../shared/dispatch";
 import { PR_WORKFLOW_LABELS } from "../shared/pr-workflow";
+import { SETTABLE_STEPS, stepAllowed, STEP_CAN, type SettableStep } from "../shared/pr-steps";
 import { repoKey } from "../shared/reviewers";
 import { workflowInput } from "./saved-parts";
 import { applyChange, findWorkflow, sameSettings, workflowById, workflowFor, type PrWorkflowConfig, type SetPrWorkflowInput, type Workflow, type WorkflowSettings } from "../shared/workflows";
@@ -13,18 +14,23 @@ import { applyChange, findWorkflow, sameSettings, workflowById, workflowFor, typ
 export type Workflows = { config: PrWorkflowConfig; logins: readonly string[] };
 type Place = { name: string; was: Record<string, unknown>; now: Record<string, unknown> };
 
-const comments = { reply: "agents reply and close review threads on GitHub by themselves", fix: "agents only push the fix, and people write the comments", off: "agents are sent no review comments" } as const;
-const words: Record<keyof WorkflowSettings, (v: any) => string> = {
+const comments = { reply: "agents reply and close review threads on GitHub by themselves", prepare: "agents prepare their replies, and you send them", fix: "agents only push the fix, and people write the comments", off: "agents are sent no review comments" } as const;
+const words: Record<Exclude<keyof WorkflowSettings, "steps">, (v: any) => string> = {
   review: v => v === "none" ? "agents merge their own pull requests" : "a person reviews and merges",
   reviewComments: (v: keyof typeof comments) => comments[v],
   mergeMethod: v => v ?? "the repository's own",
   ship: (v: keyof typeof PR_WORKFLOW_LABELS) => PR_WORKFLOW_LABELS[v].label,
   reviewFix: v => v.kind === "command" ? v.command : "Follow-up's own steps",
 };
-const FIELDS: readonly [keyof WorkflowSettings, string][] = [["review", "Review"], ["reviewComments", "Review comments"], ["mergeMethod", "Merge method"], ["ship", "Shipping tool"], ["reviewFix", "Review fixes"]];
-const settingsOf = (w: Workflow) => Object.fromEntries(FIELDS.map(([f]) => [f, w[f]]));
+const FIELDS: readonly [Exclude<keyof WorkflowSettings, "steps">, string][] = [["review", "Review"], ["reviewComments", "Review comments"], ["mergeMethod", "Merge method"], ["ship", "Shipping tool"], ["reviewFix", "Review fixes"]];
+/** Review comments as it works: with "reply", who sends them is the step `reply`'s. */
+const commentsOf = (w: Workflow): keyof typeof comments => w.reviewComments === "reply" && !stepAllowed(w, "reply") ? "prepare" : w.reviewComments;
+/** What the workflow itself sets for each step (shared/pr-steps.ts): what No review brings with it is Review's, and `reply` is said under Review comments. */
+const STEPS = SETTABLE_STEPS.filter(s => s !== "reply"), stepOf = (field: string) => STEPS.find(s => field === `step ${s}`);
+const settingsOf = (w: Workflow): Record<string, unknown> => ({ ...Object.fromEntries(FIELDS.map(([f]) => [f, f === "reviewComments" ? commentsOf(w) : w[f]])), ...Object.fromEntries(STEPS.map(s => [`step ${s}`, w.steps?.[s]])) });
+const alone = (w: Workflow) => { const can = STEPS.filter(s => stepAllowed(w, s)); return can.length ? `agents may ${andList(can.map(s => STEP_CAN[s]))} by themselves` : "agents ask before any other step"; };
 /** Everything a workflow holds, for a change that names it. */
-const holds = (w: Workflow) => `${w.review === "none" ? "agents merge their own pull requests without a review" : words.review(w.review)}; ${words.reviewComments(w.reviewComments)}; merge method ${words.mergeMethod(w.mergeMethod)}; shipping tool ${words.ship(w.ship)}; review fixes with ${words.reviewFix(w.reviewFix)}`;
+const holds = (w: Workflow) => `${w.review === "none" ? "agents merge their own pull requests without a review" : words.review(w.review)}; ${words.reviewComments(commentsOf(w))}; merge method ${words.mergeMethod(w.mergeMethod)}; shipping tool ${words.ship(w.ship)}; review fixes with ${words.reviewFix(w.reviewFix)}; ${alone(w)}`;
 const isRecord = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
 const plain = (v: unknown): string => v === undefined || v === null ? "not set" : typeof v === "string" ? v : JSON.stringify(v);
 /** Each value of a merge queue or a deploy check that changes, one that goes away too. */
@@ -64,13 +70,21 @@ export function workflowWords(change: SetPrWorkflowInput, { config, logins }: Wo
     if (JSON.stringify(p.was[field]) === JSON.stringify(p.now[field])) continue;
     groups.set(id, { field, was: p.was[field], now: p.now[field], where: [...groups.get(id)?.where ?? [], p.name] });
   }
+  const steps = new Map<string, SettableStep[]>();
   const lets: { label: string; was: string }[] = [], rest: { text: string; where: string }[] = [];
   for (const g of groups.values()) {
     const where = andList(g.where);
     if (g.field === "review" && g.now === "none") lets.unshift({ label: `let agents merge their own pull requests in ${where} without a review`, was: "Now a person reviews and merges them." });
-    else if (g.field === "reviewComments" && g.now === "reply") lets.push({ label: `let agents reply and close review threads on GitHub in ${where} by themselves`, was: g.was === "off" ? "Now they are sent no review comments." : "Now they only push the fix, and people write the comments." });
+    else if (g.field === "reviewComments" && g.now === "reply") lets.push({ label: `let agents reply and close review threads on GitHub in ${where} by themselves`, was: g.was === "off" ? "Now they are sent no review comments." : g.was === "prepare" ? "Now they prepare the replies and you send them." : "Now they only push the fix, and people write the comments." });
     else if (g.field === "deploy" || g.field === "mergeQueue") for (const text of parts(g.was, g.now, g.field === "deploy" ? "Deploy check" : "Merge queue")) rest.push({ text, where });
-    else { const f = g.field as keyof WorkflowSettings; rest.push({ text: `${FIELDS.find(([k]) => k === f)![1]}: ${words[f](g.now)} (now ${words[f](g.was)})`, where }); }
+    else if (stepOf(g.field)) { const id = JSON.stringify([g.was ?? null, g.now ?? null, where]); steps.set(id, [...steps.get(id) ?? [], stepOf(g.field)!]); }
+    else { const f = g.field as keyof typeof words; rest.push({ text: `${FIELDS.find(([k]) => k === f)![1]}: ${words[f](g.now)} (now ${words[f](g.was)})`, where }); }
+  }
+
+  for (const [id, of] of steps) {
+    const [was, now, where] = JSON.parse(id) as [string | null, string | null, string], can = andList(of.map(s => STEP_CAN[s])), is = (v: string | null) => v === "agent" ? "by themselves" : v === null ? "as Review says" : "after asking";
+    if (now === "agent") lets.push({ label: `let agents ${can} in ${where} by themselves`, was: was === null ? "Now that isn't set, so they ask first unless Review says No review." : "Now they ask first." });
+    else rest.push({ text: `Agents ${can} ${is(now)} (now ${is(was)})`, where });
   }
 
   // The workflows it names: what each holds, and what goes away.

@@ -8,6 +8,7 @@ import {
   type MergeMethod, type PrWorkflowSetting, type ReviewComments, type ReviewFix, type ReviewRules,
 } from "./pr-workflow";
 import { lazySchema } from "./lazy-schema";
+import type { SettableStep } from "./pr-steps";
 
 /**
  * Workflows: how a repository ships its PRs, as one named bundle (`pr-workflow.json` version 2). A workflow holds every
@@ -30,6 +31,11 @@ const workflowSettings = {
   review: lazySchema(() => reviewModeSchema.default("team")),
   reviewComments: lazySchema(() => reviewCommentsSchema.default("reply")),
   reviewFix: lazySchema(() => reviewFixSchema.default(BUILTIN_REVIEW_FIX)),
+  /**
+   * What agents may do on the developer's own pull requests without asking (shared/pr-steps.ts): only the steps the
+   * developer set, each "agent" or "ask". Any other word or id, a newer version's too, is kept and allows nothing.
+   */
+  steps: lazySchema(() => z.record(z.string(), z.string()).optional().catch(undefined)),
 };
 export const workflowSchema = lazySchema(() => z.object({ id: z.string().regex(WORKFLOW_ID), name: z.string().trim().min(1).max(40), ...workflowSettings }));
 export type Workflow = z.infer<typeof workflowSchema>;
@@ -74,7 +80,9 @@ export type V1Config = z.infer<typeof v1ConfigSchema>;
 
 export const TEAM_REVIEW = "team-review";
 export const AGENT_MERGES = "agent-merges";
-const settingsOf = (w: WorkflowSettings): WorkflowSettings => ({ ship: w.ship, mergeMethod: w.mergeMethod ?? null, review: w.review, reviewComments: w.reviewComments, reviewFix: w.reviewFix.kind === "builtin" ? BUILTIN_REVIEW_FIX : { kind: "command", command: w.reviewFix.command } });
+/** Steps in one order, and none at all when nothing is set, so two workflows compare by what they hold. */
+const stepsOf = (steps: WorkflowSettings["steps"]): Pick<WorkflowSettings, "steps"> => { const set = Object.entries(steps ?? {}).sort(([a], [b]) => a < b ? -1 : 1); return set.length ? { steps: Object.fromEntries(set) } : {}; };
+const settingsOf = (w: WorkflowSettings): WorkflowSettings => ({ ship: w.ship, mergeMethod: w.mergeMethod ?? null, review: w.review, reviewComments: w.reviewComments, reviewFix: w.reviewFix.kind === "builtin" ? BUILTIN_REVIEW_FIX : { kind: "command", command: w.reviewFix.command }, ...stepsOf(w.steps) });
 export const sameSettings = (a: WorkflowSettings, b: WorkflowSettings): boolean => JSON.stringify(settingsOf(a)) === JSON.stringify(settingsOf(b));
 const TEAM_SETTINGS: WorkflowSettings = { ship: "auto", mergeMethod: null, review: "team", reviewComments: "reply", reviewFix: BUILTIN_REVIEW_FIX };
 
@@ -95,6 +103,7 @@ export function workflowNameFor(s: WorkflowSettings, base: WorkflowSettings): st
     s.review !== base.review ? REVIEW_MODE_LABELS[s.review].label : "",
     s.reviewComments !== base.reviewComments ? (s.reviewComments === "off" ? "Review comments off" : REVIEW_COMMENTS_LABELS[s.reviewComments].label) : "",
     JSON.stringify(s.reviewFix) !== JSON.stringify(base.reviewFix) ? (commandName(s.reviewFix) ?? "Built-in steps") : "",
+    JSON.stringify(stepsOf(s.steps)) !== JSON.stringify(stepsOf(base.steps)) ? (Object.values(s.steps ?? {}).includes("agent") ? "Agents do more" : "Agents ask first") : "",
   ].filter(Boolean);
   return (parts.join(" · ") || "Workflow").slice(0, 40);
 }
@@ -195,11 +204,13 @@ export const configReviewRules = (config: PrWorkflowConfig): Omit<ReviewRules, "
 // ---- Changes: each is one step a planned set_pr_workflow makes (agent parity with every Settings control).
 
 export type WorkflowPatch = Partial<WorkflowSettings> & { name?: string };
+/** A change names only the steps it changes; the others stay as they are. */
+const withSteps = (was: WorkflowSettings["steps"], patch: WorkflowSettings["steps"]) => stepsOf({ ...was, ...defined(patch ?? {}) as Record<string, string> }).steps;
 /** A new workflow, a copy of `from` (default: the rule's for other repositories) with the changes. Returns its id. */
 export function defineWorkflow(config: PrWorkflowConfig, input: WorkflowPatch & { from?: string }): string {
   const from = input.from ? need(config, input.from) : workflowById(config, config.rule.other);
   const { from: _f, name, ...patch } = input;
-  const s = { ...settingsOf(from), ...defined(patch) } as WorkflowSettings;
+  const s = { ...settingsOf(from), ...defined({ ...patch, steps: patch.steps && withSteps(from.steps, patch.steps) }) } as WorkflowSettings;
   return add(config, name ?? `${from.name} copy`, s).id;
 }
 const defined = <T extends object>(o: T): Partial<T> => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined)) as Partial<T>;
@@ -211,7 +222,7 @@ export function editWorkflow(config: PrWorkflowConfig, ref: string, patch: Workf
     if (config.workflows.some(x => x !== w && x.name.toLowerCase() === name.toLowerCase())) throw new Error(`There is already a workflow named "${name}".`);
     w.name = name.slice(0, 40); // blind-cut-ok: a workflow name is a key, kept unique
   }
-  Object.assign(w, defined({ ...patch, name: undefined }));
+  Object.assign(w, defined({ ...patch, name: undefined, steps: patch.steps && withSteps(w.steps, patch.steps) }));
 }
 /**
  * Removes a workflow. Its repositories go to `moveTo`, or back to the rule; a workflow the rule names needs `moveTo`,
@@ -250,7 +261,7 @@ export function changeRepo(config: PrWorkflowConfig, repo: string, patch: { [K i
   const now = workflowFor(config, repo, logins);
   const ruled = workflowFor({ ...config, repos: {} }, repo, logins).workflow;
   const s = { ...settingsOf(now.workflow) } as Record<string, unknown>;
-  for (const [k, v] of Object.entries(patch)) if (v !== undefined) s[k] = v === null ? (ruled as Record<string, unknown>)[k] : v;
+  for (const [k, v] of Object.entries(patch)) if (v !== undefined) s[k] = v === null ? (ruled as Record<string, unknown>)[k] : k === "steps" ? withSteps(now.workflow.steps, v as WorkflowSettings["steps"]) : v;
   const next = s as WorkflowSettings;
   const key = repoKey(repo);
   if (sameSettings(next, ruled)) { if (config.repos[key]) delete config.repos[key].workflow; normalise(config); return; }
@@ -314,6 +325,8 @@ export const prWorkflowViewSchema = lazySchema(() => z.object({
 export type PrWorkflowView = z.infer<typeof prWorkflowViewSchema>;
 
 const workflowRef = lazySchema(() => z.string().trim().min(1).max(40));
+const stepSetting = lazySchema(() => z.enum(["agent", "ask"]).optional());
+const stepFields = { ready: stepSetting, reviewers: stepSetting, comment: stepSetting, labels: stepSetting, retarget: stepSetting, close: stepSetting, reply: stepSetting } satisfies Record<SettableStep, unknown>;
 const patchFields = {
   name: lazySchema(() => z.string().trim().min(1).max(40).optional()),
   ship: lazySchema(() => prWorkflowSettingSchema.optional()),
@@ -322,6 +335,8 @@ const patchFields = {
   review: lazySchema(() => reviewModeSchema.optional()),
   reviewComments: lazySchema(() => reviewCommentsSchema.optional()),
   reviewFix: lazySchema(() => reviewFixSchema.optional()),
+  /** Only the steps to change; the rest stay. */
+  steps: lazySchema(() => z.strictObject(stepFields).optional()),
 };
 export const setPrWorkflowInputSchema = lazySchema(() => z.strictObject({
   /** A repository to change: with `workflow` its pick (null: back to the rule); with a field, a move to a workflow with that change. */
@@ -342,6 +357,7 @@ export const setPrWorkflowInputSchema = lazySchema(() => z.strictObject({
   reviewFix: reviewFixSchema.nullable().optional(),
   reviewComments: reviewCommentsSchema.nullable().optional(),
   review: reviewModeSchema.nullable().optional(),
+  steps: z.strictObject(stepFields).nullable().optional(),
   /** Without repo: the shipping tool of the rule's workflow for other repositories (setup's default). */
   default: prWorkflowSettingSchema.optional(),
   /** The repository's deploy check; null removes it. */
@@ -354,7 +370,7 @@ export type SetPrWorkflowInput = z.infer<typeof setPrWorkflowInputSchema>;
 /** Applies one set_pr_workflow (or a Settings control) to the config. */
 export function applyChange(config: PrWorkflowConfig, input: SetPrWorkflowInput, logins?: readonly string[]): void {
   const { repo } = input;
-  const perRepo = input.setting !== undefined || input.mergeMethod !== undefined || input.review !== undefined || input.deploy !== undefined || input.workflow !== undefined || input.mergeQueue !== undefined;
+  const perRepo = input.setting !== undefined || input.mergeMethod !== undefined || input.review !== undefined || input.deploy !== undefined || input.workflow !== undefined || input.mergeQueue !== undefined || input.steps !== undefined;
   if (perRepo && !repo) throw new Error("Name the repository (owner/name) to change.");
   if (input.define) defineWorkflow(config, input.define);
   if (input.edit) { const { workflow, ...patch } = input.edit; editWorkflow(config, workflow, patch); }
@@ -367,7 +383,7 @@ export function applyChange(config: PrWorkflowConfig, input: SetPrWorkflowInput,
     return;
   }
   if (input.workflow !== undefined) assignWorkflow(config, repo, input.workflow);
-  const fields = defined({ ship: input.setting, mergeMethod: input.mergeMethod, review: input.review, reviewComments: input.reviewComments, reviewFix: input.reviewFix });
+  const fields = defined({ ship: input.setting, mergeMethod: input.mergeMethod, review: input.review, reviewComments: input.reviewComments, reviewFix: input.reviewFix, steps: input.steps });
   if (Object.keys(fields).length) changeRepo(config, repo, fields, logins);
   if (input.deploy !== undefined) { const entry = config.repos[repoKey(repo)] ??= {}; if (input.deploy === null) delete entry.deploy; else entry.deploy = input.deploy; normalise(config); }
   if (input.mergeQueue !== undefined) { const entry = config.repos[repoKey(repo)] ??= {}; if (input.mergeQueue === null) delete entry.mergeQueue; else entry.mergeQueue = input.mergeQueue; normalise(config); }

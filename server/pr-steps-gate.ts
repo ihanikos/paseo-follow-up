@@ -4,7 +4,7 @@ import { andList } from "../shared/dispatch";
 import { parsePrKey, prKeyUrl } from "../shared/forge";
 import type { Workspace } from "../shared/model";
 import type { BatchKind } from "../shared/pr-inbox";
-import { BATCH_STEP, stepAllowed, type PrStep, type StepSettings } from "../shared/pr-steps";
+import { BATCH_STEP, stepAllowed, STEP_CAN as CAN, type PrStep, type StepSettings } from "../shared/pr-steps";
 import { isOpen, nextQuestionId, QUESTION_ASK_TITLE_MAX, questionTitle, type Question, type QuestionMode } from "../shared/questions";
 import { workflowById, workflowFor, type PrWorkflowConfig } from "../shared/workflows";
 import { repoKey } from "../shared/reviewers";
@@ -214,7 +214,6 @@ export type PrSteps = Pick<StepGate, "run" | "loosen"> & Pick<StepContext, "save
   /** What a change of the settings lets agents do that they can't now, one line each. */ more(tool: AgentTool, args: unknown): Promise<readonly string[]>;
 };
 
-const CAN: Readonly<Record<Exclude<PrStep, "review" | "update">, string>> = { merge: "merge", ready: "mark ready for review", draft: "turn back into a draft", reviewers: "ask for reviews", comment: "comment", labels: "change labels", assignees: "change assignees", retarget: "change the base branch", close: "close and reopen", reply: "reply to and resolve review comments" };
 /** What agents could do after a change of the workflows and can't now: per known repository, and for the ones nobody picked. */
 export function moreAllowed(before: PrWorkflowConfig, after: PrWorkflowConfig, repos: Iterable<string>, logins: readonly string[]): string[] {
   const places: [string, StepSettings, StepSettings][] = [

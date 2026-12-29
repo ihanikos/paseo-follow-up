@@ -3756,6 +3756,11 @@ export default function contribute(host: PluginServerContext) {
     // Compass's suggestions for New's My issues and `{why}` (compass is set before New is ever opened).
     compass: async () => compass && await gate("compass:show") ? compass.suggestions() : [],
     images: imageStore,
+    openThreads: async key => {
+      if (await minePr(key) !== true) throw new Error(`${key} isn't known as the developer's own`);
+      const { openThreads } = await import("./server/open-threads");
+      return openThreads(key, (repo, query, variables) => withGithub({ path: "pr-details" }, () => githubApi().graphql(repo, query, variables)));
+    },
     // An issue started from the queue is read on the server that listed it (its link says which); a typed key as before.
     linear: { list: o => linearIssues.list(o), search: q => linearIssues.search(q), get: async (key, url) => linearIssues.get(key, url ? await linearQueue?.serverOf(key, url) : null) },
     github: async (kind, repo, number) => {
@@ -4790,6 +4795,14 @@ export default function contribute(host: PluginServerContext) {
     into: async key => (await prPage()).prs.find(p => prKeyOf(p.repo, p.number).toLowerCase() === key.toLowerCase())?.baseMerged?.into ?? null,
   };
   const prPage = () => rpcBridge.call("follow.pr-inbox", {}) as Promise<PrInboxView>;
+  /** Whether the developer opened it, from any of their accounts; null: not known. */
+  const minePr = async (key: string): Promise<boolean | null> => {
+    const at = (await store.snapshot()).workspaces.flatMap(w => w.prs).find(p => p.key.toLowerCase() === key.toLowerCase())?.snapshot, author = at?.reviewers?.author;
+    if (at?.mine !== undefined) return at.mine;
+    if (author) return reviewRules().logins.some(l => l.toLowerCase() === author.toLowerCase());
+    const page = await prPage(), row = page.prs.find(p => prKeyOf(p.repo, p.number).toLowerCase() === key.toLowerCase());
+    return row ? mineOf(row, page.logins) : null;
+  };
   const stepGate = new StepGate({
     assistant: caller => theirWord.applies(caller), store, mode: questionMode,
     holder: async caller => {
@@ -4798,13 +4811,7 @@ export default function contribute(host: PluginServerContext) {
       return (await store.snapshot()).workspaces.find(w => w.id === id && w.enable_tracking && !w.archived) ?? null;
     },
     workflow: async repo => workflowFor(await prWorkflow.read(), repo, reviewRules().logins).workflow,
-    mine: async key => {
-      const at = (await store.snapshot()).workspaces.flatMap(w => w.prs).find(p => p.key.toLowerCase() === key.toLowerCase())?.snapshot, author = at?.reviewers?.author;
-      if (at?.mine !== undefined) return at.mine;
-      if (author) return reviewRules().logins.some(l => l.toLowerCase() === author.toLowerCase());
-      const page = await prPage(), row = page.prs.find(p => prKeyOf(p.repo, p.number).toLowerCase() === key.toLowerCase());
-      return row ? mineOf(row, page.logins) : null;
-    },
+    mine: minePr,
     word: (caller, act, work, as) => theirWord.run(caller, act, work, as),
     freeze: (workspaceId, args) => (workspaceId === ASSISTANT_KEY ? cardActs! : stepCards!.of(workspaceId)).freeze(randomUUID(), "pr_step", args),
     asked: (caller, workspaceId, question) => { void decisionsOpened(caller, workspaceId, [question]).catch(() => undefined); feeds.home(); },
