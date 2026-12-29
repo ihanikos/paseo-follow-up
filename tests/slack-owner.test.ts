@@ -36,7 +36,8 @@ test("one owner: without the Slack plugin nothing changes: the same calls, and n
   await until(() => r.got.length === 1 && r.fake.acks().length === 1, "handled and acked");
   assert.deepEqual(r.fake.calls.map(c => c.method), ["auth.test", "apps.connections.open", "apps.connections.open"], "check both tokens, then connect");
   assert.equal(existsSync(r.record), false, "no record is written");
-  assert.deepEqual((await readdir(join(r.dir, "slack"))).sort(), ["app-token", "bot-token", "inbox.json", "line.json"]);
+  // A save on its way has a temporary file for a moment.
+  await until(async () => (await readdir(join(r.dir, "slack"))).sort().join() === "app-token,bot-token,inbox.json,line.json", "only the line's own files");
   assert.equal("held" in (await r.line.status()).transport, false, "the status says nothing new");
 });
 
@@ -47,8 +48,10 @@ test("one owner: the Slack plugin's app is never connected to here, also after a
   r.line.start(); await r.held();
   r.line.socket.wake(); await r.held();
   assert.equal(r.opens(), before, "Slack was never asked for a connection");
-  const s = await r.line.status();
-  assert.equal(s.connected, false); assert.equal(s.transport.state, "off");
+  // The wake-up looks at the record again before it says off.
+  await until(async () => (await r.line.status()).transport.state === "off", "the status says off");
+  assert.equal((await r.line.status()).connected, false);
+  assert.equal(r.opens(), before, "nor after it looked again");
 });
 
 test("one owner: a move nobody confirmed ends by itself, and the line connects again", async t => {
