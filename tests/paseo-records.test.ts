@@ -158,7 +158,7 @@ test("a-short-page-is-not-the-start: the developer's ask is found past a long tu
 });
 test("a-short-page-is-not-the-start: every message of a long turn is the developer's, on capped pages too", async () => {
   const now = Date.now();
-  const items = [{ type: "assistant_message", text: "Done." }, { type: "user_message", text: "Merge the small one", messageId: typedId() }, ...work(250), { type: "user_message", text: "and close the other", messageId: typedId() }];
+  const items = [{ type: "assistant_message", text: "Done." }, { type: "user_message", text: "Merge the small one", messageId: `msg_${now}_a1` }, ...work(250), { type: "user_message", text: "and close the other", messageId: `msg_${now}_a2` }];
   for (const cap of [2000, 200, 35]) {
     const c = chat(items, cap, { timestamp: new Date(now).toISOString() });
     const said = await theirMessages(limit => chatTail(c.refetch, limit), "a1", sources, { id: null, at: now - 1000 }, now);

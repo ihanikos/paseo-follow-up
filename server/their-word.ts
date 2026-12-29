@@ -375,6 +375,8 @@ export function coveredBy(messages: readonly Said[], act: Act, known: Known): Co
   });
   const one = (target: Target): Cover => {
     let by: Said | null = null, why = NOT_SAID(act.verb), loose = false;
+    // Only whom this one asks, when each asks its own.
+    const here = act.each?.[target.key]?.map(l => l.toLowerCase()), its = here ? { ...act, names: act.names?.filter(n => here.includes(n.is.toLowerCase())) } : act;
     if (act.unseen) return { target, by, why: act.unseen };
     for (const e of events) {
       if (e.kind === "no") {
@@ -392,7 +394,7 @@ export function coveredBy(messages: readonly Said[], act: Act, known: Known): Co
       if (act.verb === "close" && order && (act.reason ?? "completed") !== (order.reason ?? "completed")) { why = "You haven't said to close it for this reason."; continue; }
       if (act.reason === "duplicate" && act.of !== undefined && order && order.of !== act.of) { why = "You haven't said which issue it repeats."; continue; }
       if ((e.text !== null && !(act.texts ?? []).some(t => flat(t) === e.text)) || (act.texts ?? []).some(t => ![...quoted(e.said.text), ...quoted(e.said.before)].includes(flat(t)))) { why = "You haven't seen this text."; continue; }
-      if (act.names && !namesAll(act, (order ?? offers(e.said.before, act.verb, known))?.names ?? [], order ? e.said.text : e.said.before)) { why = `You haven't said ${act.verb === "retarget" ? "this branch" : act.verb === "label" || act.verb === "unlabel" ? "this label" : "these names"}.`; continue; }
+      if (its.names && !namesAll(its, (order ?? offers(e.said.before, act.verb, known))?.names ?? [], order ? e.said.text : e.said.before)) { why = `You haven't said ${act.verb === "retarget" ? "this branch" : act.verb === "label" || act.verb === "unlabel" ? "this label" : "these names"}.`; continue; }
       if (e.mixed) { why = e.mixed; continue; }
       by = e.said; loose = !names;
     }
