@@ -535,8 +535,11 @@ export class AgentActions {
     // its confirm would meet (a refusal reads as no before).
     const readBefore = () => this.d.rpc!.call(t.before!.rpc, t.before!.input ? t.before!.input(given) : {}, actor).then(seen);
     // A card says what is so now, so it gets all of it.
+    let read: unknown = null;
+    const before = t.before ? await readBefore().then(out => { read = out; return reader?.view && !carries ? reader.view(out, {}) : out; }).catch(() => null) : undefined;
+    // On its own: a question that can't be made takes no `before` away, and says so (archive-questions-name-what-is-lost).
     let asks: string | undefined;
-    const before = t.before ? await readBefore().then(out => { asks = t.asks?.(given, out); return reader?.view && !carries ? reader.view(out, {}) : out; }).catch(() => null) : undefined;
+    try { asks = t.asks?.(given, read); } catch { asks = "Follow-up couldn't work out what this change loses. Tell the developer that before they say yes."; }
     // Invariant 310: code from outside Follow-up (an install, an update, a plugin started) runs only on the developer's
     // Approve. The confirm files the request in Needs you and runs nothing; the dry run says so up front.
     const outside = outsideCode(t.rpc, checked);
