@@ -186,7 +186,7 @@ import { TheirWord } from "./server/their-word-gate";
 import { BY_AGENT } from "./shared/activity";
 import { moreAllowed, StepGate, stepPlan, type StepArgs, type StepContext } from "./server/pr-steps-gate";
 import { askPrReader, OutdatedAsks } from "./server/outdated-asks";
-import { FinishGitReader, restoreMcpConfig } from "./server/finish-git";
+import { FinishGitReader, restoreMcpConfig, writeFinishGit } from "./server/finish-git";
 import { foldersOf, knowsFolder } from "./server/proven-folder";
 import { archiveFinished, type ArchiveResult } from "./server/finish-archive";
 import { archiveAllConfirm, archiveResultLine, finished, FINISHED_WORD } from "./shared/finish";
@@ -685,7 +685,6 @@ export default function contribute(host: PluginServerContext) {
           made.push(c);
           changed(w);
         }
-        return state;
       });
       return made;
     },
@@ -695,7 +694,7 @@ export default function contribute(host: PluginServerContext) {
   const finishGit = new FinishGitReader({
     snapshot: () => store.snapshot(),
     cwds: id => gateway.workspaceCwds.get(id) ?? [],
-    write: async (id, git) => { await store.mutate(state => { const w = state.workspaces.find(x => x.id === id); if (w) w.finishGit = git; return state; }); },
+    write: writeFinishGit(store),
   });
   engine.finishGit = finishGit;
   engine.stopClock = stopClock;
