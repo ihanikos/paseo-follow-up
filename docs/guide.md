@@ -161,7 +161,7 @@ Tap a PR (on desktop, its segment in the stack bar too) for its checks, reviewer
 sheet says what it's waiting for. Follow-up never merges on its own, and Merge checks the stack again first.
 
 A PR link opens the PR on the Pull requests page. To read it beside what you were doing instead, turn on **Open pull
-requests beside the view** in Settings → Chats & display. Then any PR link, such as the About link on a question, opens
+requests beside the view** in Settings → Display. Then any PR link, such as the About link on a question, opens
 its description, review conversation, checks and files next to the view. Close it, press Esc or go Back, and you're where
 you were, with your typed reply still there. Open full page takes it to Pull requests, and Cmd/Ctrl-click opens the browser.
 
