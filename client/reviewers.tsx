@@ -4,6 +4,7 @@ import { View } from "react-native";
 import { AfterDelay, Skeleton, skeletonColor } from "./motion";
 import { Pressable, Text } from "./text";
 import { useRoutedRpc as useRpc } from "./fleet";
+import { useJoinedRpc } from "./joined-reads";
 import { useText } from "./i18n";
 import { Icon, SettingsAction, SettingsCard, useToast } from "@getpaseo/plugin/client/ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -24,7 +25,7 @@ export const reviewerSettingsKey = ["follow-up", "reviewer-settings"];
 
 /** The saved reviewer lists. Loading them also updates what Needs you and the briefs read. */
 export function useReviewerSettings() {
-  const read = useRpc(reviewerSettingsRpc);
+  const read = useJoinedRpc(reviewerSettingsRpc);
   const cache = useQueryClient();
   const query = useQuery({ queryKey: reviewerSettingsKey, queryFn: () => read({}), staleTime: 60_000 });
   // A No review change (here, Settings or the Needs-you link) re-renders every surface that computed Needs you.

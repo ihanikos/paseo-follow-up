@@ -22,7 +22,7 @@ function daemon(agents: Agent[], workspaces: { id: string; name: string; project
   const requests: Record<string, number> = {}; const reads: string[] = [];
   const hit = (type: string) => { requests[type] = (requests[type] ?? 0) + 1; };
   const client = {
-    fetchAgents: async () => { hit("fetch_agents"); return { entries: agents.map(a => ({ agent: structuredClone(a) })), pageInfo: { hasMore: false, nextCursor: null } }; },
+    fetchAgents: async (o?: { filter?: { workspaceId?: string } }) => { const only = o?.filter?.workspaceId; hit(only ? "fetch_workspace_agents" : "fetch_agents"); return { entries: agents.filter(a => !only || a.workspaceId === only).map(a => ({ agent: structuredClone(a) })), pageInfo: { hasMore: false, nextCursor: null } }; },
     fetchWorkspaces: async () => { hit("fetch_workspaces"); return { entries: workspaces, pageInfo: { hasMore: false, nextCursor: null } }; },
     listProjects: async () => { hit("project.list"); return { projects: [{ projectId: "project", projectKey: "remote:github.com/example/app", projectKind: "git", projectDisplayName: "app", projectRootPath: "/fixture" }] }; },
     fetchAgent: async (id: string) => { hit("fetch_agent"); const a = agents.find(a => a.id === id); return a ? { agent: structuredClone(a) } : null; },
@@ -127,10 +127,11 @@ test("a queued repair costs no subagent listing per tick, Auto on or off (Q96 = 
   assert.equal((f.d.requests.provider_subagents ?? 0) - before, 0, "with Auto on, the send decision doesn't list subagents either");
 });
 
-test("a-send-lists-agents-at-most-once-per-tick: auto-sends to five awake agents list agents once and fetch no agent one by one", async t => {
+test("a-send-lists-agents-at-most-once-per-tick: auto-sends in five workspaces read each one's own agents once, never the whole list, and fetch no agent one by one", async t => {
   // 2026-11-13 (#139 fair-seed test:scale): 6 sends ran 46 daemon requests a minute. Each send listed every agent three
   // times (the dispatch's fresh observe, the send's own fresh observe, the recovery-label exclusion) and fetched its
   // recipient, and each fresh observe listed subagents again after the tick just had.
+  // 2026-12-29: Paseo 0.23 builds every agent for each page of a whole list, so a send reads its workspace's agents alone.
   const f = await fixture(t);
   await tick(f);
   const awake = f.state.workspaces.slice(0, 5);
@@ -148,13 +149,14 @@ test("a-send-lists-agents-at-most-once-per-tick: auto-sends to five awake agents
     await f.gateway.send(w, w.batches[0], "Follow-up batch");
   }
   assert.equal(spent("send_message"), 5);
-  assert.ok(spent("fetch_agents") <= 1, `agent lists in one sending tick: ${spent("fetch_agents")}`);
-  assert.equal((f.d.requests.fetch_agent ?? 0) - ticked, 0, "no fetch_agent per send: the tick's list (patched by events) has the recipient");
+  assert.equal(spent("fetch_agents"), 0, "no send lists every agent");
+  assert.equal(spent("fetch_workspace_agents"), 5, "each workspace's agents once, for its dispatch and its send");
+  assert.equal((f.d.requests.fetch_agent ?? 0) - ticked, 0, "no fetch_agent per send: the workspace's agents (patched by events) have the recipient");
   assert.ok(spent("provider_subagents") <= awake.length, `subagent lists: ${spent("provider_subagents")}, at most one per agent per tick`);
-  // The next tick lists again: a send never decides on a list older than its tick.
+  // The next tick asks again: a send never decides on an answer older than its tick.
   f.advance(15_000); f.gateway.tickStarted();
   await f.gateway.observe(awake[0], true);
-  assert.equal(spent("fetch_agents"), 2);
+  assert.equal(spent("fetch_workspace_agents"), 6); assert.equal(spent("fetch_agents"), 0);
 });
 
 test("Home and the panel read the shared directory: inbox reads cost no daemon request", async t => {
@@ -188,12 +190,12 @@ test("a cached 'loaded' snapshot is confirmed before any read that would wake th
   assert.equal(f.d.requests.provider_subagents ?? 0, 0);
 });
 
-test("a fresh observation before a send re-reads agents, never the workspace list", async t => {
+test("a fresh observation before a send re-reads its workspace's agents, never a whole list", async t => {
   const f = await fixture(t);
   await tick(f);
   f.agents[2].status = "running";
   assert.equal((await f.gateway.observe(f.state.workspaces[2], true)).busy, true);
-  assert.equal(f.d.requests.fetch_agents, 2); assert.equal(f.d.requests.fetch_workspaces, 1);
+  assert.equal(f.d.requests.fetch_agents, 1); assert.equal(f.d.requests.fetch_workspace_agents, 1); assert.equal(f.d.requests.fetch_workspaces, 1);
 });
 
 test("single-workspace discovery (Track, session start) uses the directory and re-reads only for an unknown workspace", async t => {
@@ -210,6 +212,22 @@ test("concurrent readers share one in-flight read", async () => {
   const directory = new DaemonDirectory(d.connect);
   await Promise.all(Array.from({ length: 10 }, () => directory.read()));
   assert.equal(d.requests.fetch_workspaces, 1);
+});
+
+test("a-whole-list-is-asked-for-by-date: every page has a date sort, Paseo's largest size and no filter key, and the rows keep the order of their last update", async () => {
+  // Paseo 0.23 builds only a page's agents for a date sort with no `filter`. An empty filter, or one that says what is
+  // the default anyway, builds every agent for every page again.
+  const asked: Record<string, unknown>[] = [], MANY = 2 * 200 + 7;
+  const rows = Array.from({ length: MANY }, (_, i) => ({ agent: { ...agent(`a${i}`, "w"), updatedAt: iso(clock - (i * 5 % MANY) * 1e3) } }));
+  const client = {
+    fetchAgents: async (o: { page: { limit: number; cursor?: string } }) => { asked.push(o); const from = Number(o.page.cursor ?? 0), to = from + o.page.limit; return { entries: rows.slice(from, to), pageInfo: { hasMore: to < rows.length, nextCursor: to < rows.length ? String(to) : null } }; },
+    fetchWorkspaces: async () => ({ entries: [], pageInfo: { hasMore: false, nextCursor: null } }), listProjects: async () => ({ projects: [] }),
+  } as unknown as Daemon;
+  const { agents } = await new DaemonDirectory((async work => work(client)) as typeof withDaemon).read();
+  assert.equal(asked.length, 3, "two full pages and a bit");
+  for (const o of asked) { assert.deepEqual(o.sort, [{ key: "created_at", direction: "desc" }]); assert.equal("filter" in o, false, "not even an empty one"); }
+  const updated = agents.map(r => (r.agent as Agent & { updatedAt: string }).updatedAt);
+  assert.deepEqual(updated, [...updated].sort().reverse()); assert.equal(new Set(agents.map(r => r.agent.id)).size, MANY);
 });
 
 test("the inbox list answers 'unchanged' in a few bytes when the client already holds it", async () => {
