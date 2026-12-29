@@ -46,8 +46,8 @@ export function useLineNotes({ ctx, s, review, act, files, threads: talks = null
   const [open, setBox] = useKept<Box | null>(`pr-review:${s.key}:line-box`, null);
   /** A comment whose lines are gone, waiting for the press that says where it belongs now. */
   const [placing, setPlacing] = useState<string | null>(null);
-  /** Lines held on a phone, with a button under them to write there. A push takes them away. */
-  const [held, setHeld] = useState<{ line: CodeLine; head?: string | undefined } | null>(null), asks = compact && held?.head === s.headSha ? held.line : null;
+  /** Lines held on a phone, with a button under them to write there. A push takes them away, and another base a deleted line: its number was counted in the old one. */
+  const [held, setHeld] = useState<{ line: CodeLine; head?: string | undefined } | null>(null), asks = compact && held?.head === s.headSha && (held.line.side === "new" || held.line.base === s.base) ? held.line : null;
   /** Where lines of another commit are on this one, by a comment's id or the lines themselves; null: nobody can tell. Words not added yet are only drawn there: they stay kept as they were typed, so two windows on two commits never move them back and forth. */
   const [found, setFound] = useState<Record<string, CodeLine | null>>({});
   /** Boxes whose words are being saved, by what they are kept under: one closed and opened again meanwhile can't be typed in either. */
@@ -185,8 +185,10 @@ function Above({ onPress }: { onPress: () => void }) {
   const inset = useTopInset(), tr = useText();
   return <Pressable accessibilityRole="button" accessibilityLabel={tr("common.close")} onPress={onPress} style={{ flex: 1, minHeight: inset + 72 }}></Pressable>;
 }
+/** What words about its lines say: one, or from where to where. */
+const span = (l: Pick<CodeLine, "line" | "from">) => ({ from: l.from ?? l.line, to: l.line, line: l.line });
 /** "Lines 8–10", or one. */
-const LinesOf = ({ c, l }: { c: Colors; l: Pick<CodeLine, "line" | "from"> }) => { const tr = useText(); return <Text style={{ flexShrink: 0, color: c.foreground, fontSize: 13, fontWeight: "600" }}>{l.from && l.from < l.line ? tr("prs.files.onLines", { from: l.from, to: l.line }) : tr("prs.files.onLine", { line: l.line })}</Text>; };
+const LinesOf = ({ c, l }: { c: Colors; l: Pick<CodeLine, "line" | "from"> }) => { const tr = useText(); return <Text style={{ flexShrink: 0, color: c.foreground, fontSize: 13, fontWeight: "600" }}>{tr(l.from && l.from < l.line ? "prs.files.onLines" : "prs.files.onLine", span(l))}</Text>; };
 /** A few lines of code, without the indent they share. `add`, `del`: as they would be, and as they are. */
 function Code({ c, lines, kind }: { c: Colors; lines: readonly string[]; kind?: "add" | "del" }) {
   const tone = kind === "add" ? c.statusSuccess : kind === "del" ? c.statusDanger : c.foregroundMuted;
@@ -216,7 +218,7 @@ function NoteCard({ ctx, k, n, act, lost, placing, onPlace, onEdit }: { ctx: Det
   const { theme, compact } = ctx, c = theme.colors, tr = useText(), { words, code } = splitSuggestion(n.body), l = n.line;
   const keys = useThreadKeys(NOTE + n.id, "", c.accent, { reply: onEdit, flip: null });
   return <View {...keys} nativeID={`follow-up-line-${NOTE}${n.id}`} style={{ ...waiting(c), overflow: "hidden" }}>
-    {lost && <><Text style={{ paddingHorizontal: 12, paddingVertical: 6, color: c.foregroundMuted, fontSize: 12.5 }}>{l.from ? tr("prs.files.wasLines", { from: l.from, to: l.line }) : tr("prs.files.wasLine", { line: l.line })}</Text>{l.code.length > 0 && <Code c={c} lines={l.code} />}</>}
+    {lost && <><Text style={{ paddingHorizontal: 12, paddingVertical: 6, color: c.foregroundMuted, fontSize: 12.5 }}>{tr(l.from ? "prs.files.wasLines" : "prs.files.wasLine", span(l))}</Text>{l.code.length > 0 && <Code c={c} lines={l.code} />}</>}
     <View style={{ padding: 12, gap: 8 }}>
       {!lost && l.from ? <LinesOf c={c} l={l} /> : null}
       {!!n.byName && <Text style={text(c, compact).meta}>{n.byName}</Text>}

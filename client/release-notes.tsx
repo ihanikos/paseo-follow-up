@@ -21,6 +21,7 @@ import { ImageViewer, ImageViewerContext, refocus, useImageViewer, type ViewedIm
 import { STABLE_GUTTER } from "./scroll-gutter";
 import { hoverTitle } from "./hover-title";
 import { useText } from "./i18n";
+import { FILL } from "./full-window";
 import { dateText } from "../shared/kept-intl";
 
 /**
@@ -276,7 +277,7 @@ function NotesDialog({ title, open, onDismiss, theme, width, releases, openUrl, 
   const headerButton = (state: { hovered?: boolean }) => ({ padding: 8, borderRadius: 8, backgroundColor: state.hovered ? c.surface1 : "transparent" });
   return <Layer visible={open} animationType={reduced ? "none" : "fade"} onRequestClose={onDismiss}>
     <View style={{ flex: 1, alignItems: "center", justifyContent: "center", padding: 24, paddingTop: 24 + inset, backgroundColor: "rgba(0,0,0,0.55)" }}>
-      <Pressable accessible={false} focusable={false} importantForAccessibility="no" onPress={onDismiss} style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0 }} />
+      <Pressable accessible={false} focusable={false} importantForAccessibility="no" onPress={onDismiss} style={FILL} />
       <View role="dialog" aria-modal aria-label={title} style={{ width, maxHeight: `${NOTES_MAX_HEIGHT * 100}%`, flexShrink: 1, minHeight: 0, overflow: "hidden", backgroundColor: c.surface0, borderRadius: 12, borderWidth: 1, borderColor: c.surface2 }}>
         <View style={{ flexDirection: "row", alignItems: "center", gap: 10, paddingLeft: DIALOG_INSET, paddingRight: DIALOG_INSET - 8, paddingVertical: 14, borderBottomWidth: 1, borderBottomColor: c.surface2 }}>
           <Icon name="Gift" size={16} color={c.foregroundMuted} />

@@ -63,6 +63,7 @@ import { questionsByWorkspace } from "../shared/your-questions";
 import { Field } from "./field";
 import { CardBoundary } from "./card-boundary";
 import { STABLE_GUTTER } from "./scroll-gutter";
+import { FILL } from "./full-window";
 
 export { MorePanel, MoveResult, ContextAnswer };
 
@@ -387,7 +388,7 @@ export function CatchUp({ theme, compact, deps, navigation, onExit }: { theme: T
   const peekWhat = dragDir === "back" ? tr("home.catchUp.back") : tr("home.catchUp.skip", { kind: card ? skipNoun(card, tr) : tr("home.catchUp.card") });
   const peekCard = cardOf(peekKey);
   const peek = compact && dragDir && <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" pointerEvents="none"
-    style={{ position: "absolute", top: 0, bottom: 0, left: 0, right: 0, backgroundColor: c.surface1, justifyContent: "center", alignItems: dragDir === "skip" ? "flex-end" : "flex-start", paddingHorizontal: 20 }}>
+    style={{ ...FILL, backgroundColor: c.surface1, justifyContent: "center", alignItems: dragDir === "skip" ? "flex-end" : "flex-start", paddingHorizontal: 20 }}>
     <View style={{ maxWidth: "42%", gap: 4, alignItems: dragDir === "skip" ? "flex-end" : "flex-start" }}>
       <Icon name={dragDir === "back" ? "ChevronLeft" : "ArrowRight"} size={18} color={c.foregroundMuted} />
       <Text style={[t.small, { fontWeight: "600" }]}>{peekWhat}</Text>
