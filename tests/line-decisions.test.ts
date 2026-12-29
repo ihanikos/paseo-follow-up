@@ -4,7 +4,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { DEVELOPER } from "../shared/actor";
 import { ASSISTANT_KEY } from "../shared/model";
-import { slackSendInputSchema, telegramSendInputSchema } from "../shared/contracts";
+import { slackSendInputSchema, slackSendRpc, telegramSendInputSchema, telegramSendRpc } from "../shared/contracts";
 import { decisionReport } from "../shared/decision-report";
 import { ChannelDecisions, DECISIONS_FILE, type Button, type DecisionQuestion, type DecisionText } from "../server/telegram-decisions";
 import { BUTTON_MAX, buttonLabels, namesOption, parts, recommendedIn, SENT_TEXT_MAX, sendRefused, sideBySide, startsWithTitle } from "../server/line-decision";
@@ -171,6 +171,11 @@ for (const [channel, text] of LINES) {
     assert.deepEqual(l.sent.map(s => s.text), ["Three things.", said(text)[0], said(text)[1]], "after a restart too, and nothing twice");
     assert.deepEqual([r!.duplicate, r!.notSent], [undefined, ["Q4 in ws-c is closed."]], "one that closed meanwhile is said, not sent");
     assert.deepEqual([r!.before, r!.messages], [["Q1 in ws-a"], [`${text.read(said(text)[1])}\n\n[A. Now] [B. Tonight]`]], "what went before is named, and only what goes now is shown");
+  });
+
+  test(`${channel}: the contract names everything a send answers`, () => {
+    const went = { sent: true, ...(channel === "slack" ? { ts: null } : { messageId: null }), messages: ["Three things."], before: ["Q1 in ws-a"], notSent: ["Q4 in ws-c is closed."] };
+    assert.deepEqual((channel === "slack" ? slackSendRpc : telegramSendRpc).output.parse(went), went);
   });
 
   test(`${channel}: Paseo dies between two sends, before the first was saved: the next try sends each once`, async t => {
