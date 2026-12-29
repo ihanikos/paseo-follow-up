@@ -118,6 +118,8 @@ export type ArchiveReviewDeps = {
   /** One agent by its exact id, asked of Paseo now, archived ones too. Null: Paseo has none. Throws when it can't say. */
   agent: (agentId: string) => Promise<Pick<Agent, "archivedAt"> | null>;
   cwds: (workspaceId: string) => readonly string[];
+  /** Whether `cwds` has its folder, after proving it now when no pass of the worker's found one yet (server/proven-folder.ts). */
+  knowsFolder: (workspaceId: string) => Promise<boolean>;
   readGit: (w: Workspace) => Promise<FinishGit>;
   restoreMcp: (workspaceId: string) => Promise<boolean>;
   /** Reads the workspace's PRs from their host now and returns it with them; throws when one didn't answer. */
@@ -146,6 +148,9 @@ function within<T>(ms: number, what: string, work: Promise<T>): Promise<T> {
 }
 /** Ends a stopped worker's archive; never shown, since its row is left to the next worker. */
 const STOPPED = "Follow-up stopped";
+/** A pick on a workspace whose folder nobody can prove: git wasn't asked, so its row never says that git failed (`review-rereads-before-archive`). */
+const NOT_LOOKED = "Follow-up hasn't looked at this workspace yet, because this computer is busy. Try again later";
+const NO_FOLDER = "Follow-up doesn't know this workspace's folder, so nothing was checked";
 /** Work in a workspace, from Paseo's own list: a turn, a prompt that waits, or work it waits on (`waiting-is-working`). */
 export const atWork = (agents: readonly Agent[]): boolean => agents.some(a => !a.archivedAt && (isLive(a) || a.pendingPermissions?.length > 0));
 
@@ -513,6 +518,10 @@ export class ArchiveReview {
     // An edit an earlier try couldn't put back goes first, so it is compared, and never replaced by a later one.
     const kept = await this.putBack(id);
     if (kept) return settle("stayed", kept);
+    try {
+      if (!await within(ms, "Finding its folder", this.d.knowsFolder(id))) return await settle("stayed", this.d.background?.() === false ? NOT_LOOKED : NO_FOLDER);
+    } catch (e) { return settle("stayed", `Couldn't check it again: ${errorText(e)}`); }
+    if (gone()) return;
     const live = w;
     /** The workspace as the store has it now, with the PRs just read; null once it isn't followed. */
     const latest = async (): Promise<Workspace | null> => {

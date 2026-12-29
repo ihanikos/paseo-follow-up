@@ -183,6 +183,7 @@ import { readFailedEmpty, type PrInboxView } from "./shared/pr-inbox";
 import { TheirWord } from "./server/their-word-gate";
 import { askPrReader, OutdatedAsks } from "./server/outdated-asks";
 import { FinishGitReader, restoreMcpConfig } from "./server/finish-git";
+import { knowsFolder } from "./server/proven-folder";
 import { archiveFinished, type ArchiveResult } from "./server/finish-archive";
 import { archiveAllConfirm, archiveResultLine, finished, FINISHED_WORD } from "./shared/finish";
 import { closable, closedLines } from "./shared/landed-closes";
@@ -331,6 +332,8 @@ import { findPr, forgeOf, gitlabParts, mergedKey, prOfUrl, repoOfKey, prKeyOf, r
 import { ALREADY_MERGED, alreadyMergedText } from "./shared/merge-click";
 
 /** Why the queue lets a message go whose agent was archived meanwhile. */
+/** A Refresh of everything while background work is held (invariant 106): the first pass after the hold reads it all. */
+const REFRESH_WAITS = "Not refreshed yet: this computer is busy, so Follow-up waits with reading every workspace, and does it by itself once that ends. With a workspaceId, that workspace's PRs are read now.";
 const AGENT_ARCHIVED = "The agent was archived, so the message wasn't sent.";
 /** Agent calls that only the main agent makes: one of these from a successor means the handover is in use. */
 const MAIN_WORK = new Set(["follow.sync", "follow.register-pr", "follow.obligation", "follow.done", "follow.acknowledge", "follow.exclude-stack", "follow.ask-question", "follow.record-answer", "follow.withdraw-question", "follow.needs-you"]);
@@ -2311,7 +2314,10 @@ export default function contribute(host: PluginServerContext) {
     const recheck = githubSetup().off() ? githubSetup().check().then(() => undefined, () => undefined) : Promise.resolve();
     // Its read stamps go out when the tick lands, not a feed window later: the open view reads no workspace again for them.
     void recheck.then(() => engine.tick({ workspaceId })).then(() => feeds.readsNow(), () => undefined);
-    return { ok: true };
+    // A held pass still reads one followed workspace's PRs (Engine.run), and nothing else: an agent hears that it waits.
+    const one = !!workspaceId && (await store.snapshot()).workspaces.some(w => w.id === workspaceId && w.enable_tracking && !w.archived);
+    const answer: { ok: boolean; waits?: string } = engine.paused() && !one ? { ok: false, waits: REFRESH_WAITS } : { ok: true };
+    return answer;
   });
   // GitHub's sign-in in Settings (docs/prs.md#signing-in-from-settings): nothing runs before a person presses Sign in.
   let signInMade: GithubSignIn | null = null;
@@ -4907,6 +4913,7 @@ export default function contribute(host: PluginServerContext) {
     // Metadata only, never a load. Paseo also answers to the start of an id and to a title.
     agent: id => withDaemon(async client => { const a = (await client.fetchAgent(id))?.agent; return a?.id === id ? a : null; }),
     cwds: id => gateway.workspaceCwds.get(id) ?? [],
+    knowsFolder: id => knowsFolder(id, gateway.workspaceCwds, () => gateway.directory.read({ fresh: "agents" })),
     readGit: w => finishGit.read(w),
     restoreMcp: id => restoreMcpConfig(gateway.workspaceCwds.get(id) ?? []),
     refreshPrs: w => engine.readPrsNow(w),

@@ -160,7 +160,7 @@ the developer's; it never clears a Needs-you flag and never passes the Assistant
 | `snooze_workspace` | `follow.control` (`snooze`) | planned; Later and Bring back now on a workspace-only Needs-you row |
 | `make_main_agent` | `follow.control` (`mainAgentId`) | planned; claim rules in `checkMainClaim` |
 | `track` | `follow.activate` (`engine.activate`): follow a workspace again after an opt-out | write |
-| `refresh` | `follow.refresh` | write (cheap) |
+| `refresh` | `follow.refresh` | write (cheap); while background work is held, a refresh of everything answers `ok: false` and `waits`, with why |
 | `run_recovery` | `follow.recover` | planned |
 | `workspace_about` | `follow.workspace-about` | read (writes a Summary when none is cached) |
 | `features`, `set_feature` | `follow.features`, `follow.set-feature` (the big features' one switch each: [settings.md](settings.md#feature-switches)) | read / planned |
