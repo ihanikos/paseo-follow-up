@@ -7,10 +7,11 @@ import { readFile, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { CardActs } from "../server/card-runner";
-import { PrShellGuard, ShellFacts, type FactDeps, type PrFact } from "../server/pr-shell-guard";
+import { allowSaid, PrShellGuard, shellAct, ShellFacts, type FactDeps, type PrFact } from "../server/pr-shell-guard";
 import { SHELL_STEP, stepAct, StepGate, stepSaid, type StepArgs, type StepContext } from "../server/pr-steps-gate";
 import { developerAnswer } from "../server/questions";
 import { PERMISSIONS_FILE, StepPermissions } from "../server/step-permissions";
+import type { Verb } from "../server/their-word";
 import { Store } from "../server/store";
 import { TheirWord } from "../server/their-word-gate";
 import { type Question } from "../shared/questions";
@@ -116,6 +117,46 @@ test("Allow once: a step that changes nothing the second time may run again for 
   assert.equal(await f.run("gh pr comment 1 -b x", ME, CWD, { id: "call-1" }), null, "one call, asked about twice");
   assert.ok(await f.run("gh pr comment 1 -b x", ME, CWD, { id: "call-2" }));
   assert.ok(await f.run("gh pr comment 1 -b x"));
+});
+
+test("Allow once: steps in one command that undo each other are one run, in either order", async t => {
+  for (const c of ["gh pr close 1 && gh pr reopen 1", "gh pr reopen 1; gh pr close 1", "gh pr close 1\ngh pr reopen 1", "gh pr edit 1 --base release && gh pr edit 1 --base next", "gh pr edit 1 --add-assignee @me; gh pr edit 1 --remove-assignee @me"]) {
+    const f = await world(t);
+    assert.ok(await f.run(c), c);
+    for (const q of await f.questions()) await f.press(q.id);
+    assert.equal(await f.run(c), null, c);
+    assert.ok(await f.run(c), `once: ${c}`);
+  }
+  const f = await world(t);
+  f.add(2);
+  const both = "gh pr close 1 && gh pr close 2";
+  await f.run(both);
+  for (const q of await f.questions()) await f.press(q.id);
+  assert.equal(await f.run(both), null);
+  assert.equal(await f.run(both), null, "closing twice changes nothing");
+});
+
+test("Allow once: running it again ends with the permission's 7 days", async t => {
+  const f = await world(t);
+  await f.run("gh pr close 1"); await f.press("Q1");
+  f.w.now += 7 * 86_400_000 - 60_000;
+  assert.equal(await f.run("gh pr close 1"), null);
+  f.w.now += 2 * 60_000;
+  assert.ok(await f.run("gh pr close 1"));
+});
+
+test("a base branch counts letter for letter, a login doesn't", async t => {
+  const f = await world(t);
+  f.add(2);
+  await f.run("gh pr edit 1 --base release"); await f.press("Q1");
+  assert.ok(await f.run("gh pr edit 1 --base Release"), "another branch");
+  assert.equal(await f.run("gh pr edit 1 --base release"), null);
+  const was = (await f.questions()).length;
+  await f.run("gh pr edit 1 --base next && gh pr edit 2 --base Next");
+  assert.equal((await f.questions()).length, was + 2, "a card for each branch");
+  const exact = (verb: Verb, name: string) => (allowSaid(shellAct(verb, [key(1)], [name])).items as { exact: string }[])[0]!.exact;
+  assert.notEqual(exact("retarget", "release"), exact("retarget", "Release"));
+  assert.equal(exact("assign", "dana-k"), exact("assign", "Dana-K"));
 });
 
 test("Always in this repository on a command's card saves the setting, and the command may run", async t => {

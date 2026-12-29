@@ -13,7 +13,7 @@ import { repoOf, shellSteps, TOP, type Because, type ShellStep, type ShellVerb }
 import type { Said } from "./card-acts";
 import { labelVerb } from "./held-acts";
 import { alwaysChange, alwaysWords, named, prTarget, SHELL_STEP, stepOf, stepWords, type StepArgs, type StepContext, type StepGate } from "./pr-steps-gate";
-import type { StepPermissions } from "./step-permissions";
+import { namesOf, type StepPermissions } from "./step-permissions";
 import type { Act, Verb } from "./their-word";
 
 /**
@@ -241,7 +241,7 @@ export class PrShellGuard {
     const go = async (i: number): Promise<unknown> => {
       const one = acts[i];
       if (!one) { if (refused.length) throw new Stopped(); return PASSED; }
-      const once = await this.d.permissions.take(call.agent, one.act, id);
+      const once = await this.d.permissions.take(call.agent, one.act, id, !undone(one.act.verb, steps));
       if (once) { taken.push(once); return go(i + 1); }
       let passed = false;
       const out = await this.d.gate.run(call.agent, one.act, one.args, () => { passed = true; return go(i + 1); });
@@ -413,14 +413,20 @@ export const shellAct = (verb: Verb, keys: readonly string[], names: readonly st
 export function allowSaid(act: Act): Said {
   const words = stepWords(act), whole = stepWords(act, true), names = words === whole ? "" : `${andList((act.names ?? []).map(n => n.is))}.`, text = act.verb === "comment" ? "The agent writes the text itself, and it isn't shown here." : "";
   return { label: words, detail: [act.targets.length > 1 ? `${act.targets.map(t => t.name).join(", ")}.` : "", names, text].filter(Boolean).join(" "),
-    items: act.targets.map(t => ({ key: t.key, name: stepWords({ ...act, targets: [t] }, true).replace(/^./, c => c.toLowerCase()), exact: JSON.stringify([act.verb, (act.names ?? []).map(n => n.is.toLowerCase()).sort()]) })) };
+    items: act.targets.map(t => ({ key: t.key, name: stepWords({ ...act, targets: [t] }, true).replace(/^./, c => c.toLowerCase()), exact: JSON.stringify([act.verb, namesOf(act)]) })) };
 }
 
+const UNDOES: Partial<Record<Verb, ShellVerb>> = { close: "reopen", reopen: "close", ready: "draft", draft: "ready", label: "unlabel", unlabel: "label", assign: "unassign", unassign: "assign" };
+/** Another step of the same command undoes this one, before or after it: then each run of the command changes something. */
+function undone(verb: Verb, steps: readonly ShellStep[]): boolean {
+  if (verb === "retarget") return new Set(steps.filter(s => s.verb === "retarget").flatMap(s => s.names)).size > 1;
+  return !!UNDOES[verb] && steps.some(s => s.verb === UNDOES[verb]);
+}
 /** One step with the same names on several pull requests is one act, so one card. */
 function together(found: readonly Found[]): Found[] {
   const out = new Map<string, Found>();
   for (const f of found) {
-    const { keys, ...rest } = f.args.args as { keys: string[] }, id = JSON.stringify([f.act.verb, f.act.names?.map(n => n.is.toLowerCase()).sort(), f.act.unseen, !!f.act.saved, f.args.tool, rest]), was = out.get(id);
+    const { keys, ...rest } = f.args.args as { keys: string[] }, id = JSON.stringify([f.act.verb, namesOf(f.act), f.act.unseen, !!f.act.saved, f.args.tool, rest]), was = out.get(id);
     if (!was) out.set(id, { act: { ...f.act, targets: [...f.act.targets] }, args: { ...f.args, args: { ...rest, keys: [...keys] } } });
     else if (!was.act.targets.some(t => t.key.toLowerCase() === f.act.targets[0]!.key.toLowerCase())) { was.act = { ...was.act, targets: [...was.act.targets, ...f.act.targets] }; (was.args.args.keys as string[]).push(...keys); }
   }

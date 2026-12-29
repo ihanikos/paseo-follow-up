@@ -17,7 +17,8 @@ const AGAIN: ReadonlySet<Verb> = new Set<Verb>(["merge", "merge-when-ready", "re
 const MAX = 500;
 
 type Once = { agent: string; verb: Verb; key: string; names: string[]; at: string; used?: { at: string; command: string } };
-const namesOf = (act: Act) => (act.names ?? []).map(n => n.is.toLowerCase()).sort();
+/** A login or a label is the same in any case; a branch counts letter for letter. */
+export const namesOf = (act: Act) => (act.names ?? []).map(n => act.verb === "retarget" ? n.is : n.is.toLowerCase()).sort();
 const isOnce = (x: unknown): x is Once => { const o = x as Once | null; return !!o && typeof o.agent === "string" && typeof o.verb === "string" && typeof o.key === "string" && Array.isArray(o.names) && Number.isFinite(Date.parse(o.at)); };
 
 export class StepPermissions {
@@ -56,7 +57,7 @@ export class StepPermissions {
     this.rows = kept;
     this.arm();
   }
-  private ends(r: Once): number { return r.used ? Date.parse(r.used.at) + (AGAIN.has(r.verb) ? AGAIN_MS : 0) : Date.parse(r.at) + KEPT_MS; }
+  private ends(r: Once): number { const end = Date.parse(r.at) + KEPT_MS; return r.used ? Math.min(end, Date.parse(r.used.at) + (AGAIN.has(r.verb) ? AGAIN_MS : 0)) : end; }
   private holds(r: Once): boolean { return this.now() < this.ends(r); }
   private find(rows: readonly Once[], agent: string, act: Act, command: string | null): Once[] {
     const names = JSON.stringify(namesOf(act));
@@ -65,11 +66,12 @@ export class StepPermissions {
 
   /**
    * Uses up what allows this step for this command, or null when something in it isn't allowed. Looking and using are one
-   * turn, so two commands never run on one permission. `back` undoes it, for a command that is stopped after all.
+   * turn, so two commands never run on one permission. `back` undoes it, for a command that is stopped after all. Without
+   * `again` it is one run, also for a step that changes nothing the second time.
    */
-  take(agent: string, act: Act, command: string): Promise<{ back(): Promise<void> } | null> {
+  take(agent: string, act: Act, command: string, again = true): Promise<{ back(): Promise<void> } | null> {
     return this.turn(async () => {
-      const rows = await this.load(), mine: readonly (Once | undefined)[] = act.targets.length ? this.find(rows, agent, act, command) : [undefined];
+      const rows = await this.load(), mine: readonly (Once | undefined)[] = act.targets.length ? this.find(rows, agent, act, again ? command : null) : [undefined];
       if (!mine.every(Boolean)) return null;
       const at = new Date(this.now()).toISOString(), was = new Map(rows.filter(r => mine.includes(r)).map(r => [r.used ? r : { ...r, used: { at, command } } as Once, r]));
       await this.save([...rows.filter(r => !mine.includes(r)), ...was.keys()]);
