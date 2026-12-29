@@ -53,7 +53,7 @@ for (const [channel, text] of LINES) {
   test(`${channel}: under the Assistant's words, a start that came back since isn't started by the old message`, async t => {
     const f = await heldFixture(t), l = lineOf(f, channel, text), { id, back } = await halfStarted(f);
     await l.line.put(l.route, "a1", "ACME-14 is left. Start it?", "k1", [{ workspaceId: ASSISTANT_KEY, questionId: id, question: await f.question(id) }]);
-    assert.equal(l.sent[0]!.buttons[0]!.text, "A. Start 1 workspace");
+    assert.equal(l.sent[0]!.buttons[0]!.text.replace("\u2605 ", ""), "A. Start 1 workspace");
     await back(); await l.seen();
     assert.match(await l.press(0) ?? "", STALE); await f.settle();
     assert.deepEqual([f.made.length, (await f.question(id)).answer], [0, null], "nothing started, and the card is still open");

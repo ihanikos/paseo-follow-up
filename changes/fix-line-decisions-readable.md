@@ -1,0 +1,1 @@
+- Decisions on Slack and Telegram are easy to read on a phone: one message each, with short buttons right under it. A text to paste, or what a new agent is told, shows when you ask for it.

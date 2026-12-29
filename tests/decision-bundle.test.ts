@@ -134,7 +134,7 @@ test("notice: a decision carries all the Assistant needs to put it to them, and 
   assert.match(text, new RegExp(`^Follow-up notice: open decisions for the developer, asked on Slack in thread ${A}:\n`));
   for (const words of ["[thread] Acme export (workspace ws-export, agent agent-export): Which format?", "[thread] CSV is smaller.", "[thread] A. CSV\n", "[thread] B. JSON: Twice the size. (Recommended)", "[thread] acme/export#12: https://github.com/acme/export/pull/12", "[thread] In Paseo: https://app.paseo.sh/h/srv-demo/workspace/ws-export", "[thread] Card c-1: Both formats"]) assert.ok(text.includes(words), words);
   assert.match(text, /answer_question/);
-  assert.ok(text.includes('Pass decisions: [{"workspaceId":"ws-export","questionId":"Q12"}], and Follow-up puts a button per option'));
+  assert.ok(text.includes('Pass decisions: [{"workspaceId":"ws-export","questionId":"Q12"}].\nFollow-up puts the buttons under it'));
   assert.match(text, new RegExp(`slack_send and thread "${A}"`));
   assert.match(text, /Don't decide for them/);
   assert.equal(messageSender(text).kind, "follow-up");

@@ -2,12 +2,14 @@ import type { TextRun } from "../shared/links";
 import { clipText } from "../shared/clip-text";
 import type { StraightAnswer } from "../shared/straight";
 import { partsList, straightWords } from "./line-notes";
+import { SHOWS } from "./line-decision";
 /**
  * What the Slack app says in the developer's DM. Only the worker sends these, so they live here, beside the line, and
  * never in `shared/text/` (every area there ships in the client bundle), as Telegram's do (server/telegram-text.ts).
  * Slack mrkdwn: the developer's and an agent's words go as text (`&`, `<`, `>` escaped), never as markup.
  */
 const esc = (t: string) => t.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+const unescaped = (t: string) => t.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
 /** A named link; a bare address links itself. */
 const link = (url: string, text: string) => url === text ? esc(url) : `<${esc(url)}|${esc(text).replace(/\|/g, "/")}>`;
 /** An option as the decision shows it; the agent's pick says Recommended, as the card does. */
@@ -62,11 +64,13 @@ export const slackText = {
   straightAnswer: (a: StraightAnswer) => [straight(a.name), `You asked: ${esc(clipText(a.ask, 200))}`, "", a.kind === "answered" ? esc(straightWords(a.text)) : a.kind === "unread" ? `*${esc(a.name)}* answered only in its own chat in Paseo.` : `*${esc(a.name)}* couldn't be asked${a.text ? `: ${esc(a.text)}` : "."}`].join("\n"),
   /** A decision an agent opened: its question and lettered options, and how to answer from here. */
   decision: (name: string, q: { title: string; question: string; options: readonly { letter: string; label: string; under?: string | null }[]; recommend?: string | null; /** Linked cards it can't send: named, to open in Paseo. */ cards?: readonly string[]; /** The question with its links (an-ask-shows-its-links), and the pages it links without naming them. */ asked?: readonly TextRun[]; links?: readonly { url: string; label: string }[]; /** Sent again: a letter in the thread may be for the older message, so only a press counts. */ again?: boolean }) =>
-    [`*${esc(name)}* needs a decision: *${esc(q.title)}*`, "", q.asked ? q.asked.map(r => r.url && r.url !== r.text ? link(r.url, r.text) : esc(r.text)).join("") : esc(q.question), ...(q.links?.length ? ["", ...q.links.map(l => link(l.url, l.label))] : []), ...(q.cards?.length ? ["", ...q.cards.map(c => `In Paseo: *${esc(c)}*`)] : []), ...(q.options.length ? ["", ...q.options.flatMap(o => [esc(optionLine(o, q.recommend)), ...(o.under ? [esc(o.under)] : [])])] : []), "",
+    [`*${esc(name)}* needs a decision: *${esc(q.title)}*`, ...(q.question ? ["", q.asked ? q.asked.map(r => r.url && r.url !== r.text ? link(r.url, r.text) : esc(r.text)).join("") : esc(q.question)] : []), ...(q.links?.length ? ["", ...q.links.map(l => link(l.url, l.label))] : []), ...(q.cards?.length ? ["", ...q.cards.map(c => `In Paseo: *${esc(c)}*`)] : []), ...(q.options.length ? ["", ...q.options.flatMap(o => [esc(optionLine(o, q.recommend)), ...(o.under ? [esc(o.under)] : [])])] : []), "",
       q.options.length ? q.again ? "Press an option." : "Press an option, or reply in this thread with its letter or your own answer." : "Reply in this thread with your answer."].join("\n"),
-  /** A decision's text to send, as it is: it goes as plain text (`reply`'s `plain`), so its `*`, `_` and backticks stay characters. */
+  /** A text a press shows, as it is: it goes as plain text (`reply`'s `plain`), so its `*`, `_` and backticks stay characters. */
   decisionCopy: (text: string) => text,
-  decisionButton: (o: { letter: string; label: string }, recommend?: string | null) => optionLine(o, recommend).slice(0, 75),
+  copied: (text: string) => text,
+  /** The option the agent recommends is a button in Slack's primary style, so its words stay as they are. */
+  marked: (label: string) => label,
   /** The decision's message once it's settled: the question stays, the way to answer becomes who answered what. */
   decided: (decision: string, how: { by: "here" | "paseo" | "agent"; letter: string | null; label: string | null; words?: string | null } | "closed" | "changed" | "changed elsewhere") => {
     const head = decision.slice(0, decision.lastIndexOf("\n") + 1);
@@ -85,6 +89,7 @@ export const slackText = {
   decisionFailed: "That didn't go through, so nothing was sent. Try again, or answer it in Paseo.",
   /** a-press-runs-its-plan: the card starts something its message didn't say. */
   decisionNotWhole: "Nothing was done: not all of it is shown here. Open its card in Paseo to read it and press.",
+  ...SHOWS,
   decisionStale: "That card has changed since, so nothing was done. It was sent again as it is now.",
   decisionStaleUnsent: "That card has changed since, so nothing was done. It couldn't be sent again: open it in Paseo.",
   decisionStaleElsewhere: "That card has changed since, so nothing was done. Open it in Paseo.",
@@ -93,5 +98,7 @@ export const slackText = {
   decisionNoSuchOption: (letters: readonly string[]) => `That isn't one of its options (${letters.join(", ")}). Reply with one of them, or with your own answer.`,
   quote,
   escaped: esc,
-  unescaped: (t: string) => t.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&"),
+  unescaped,
+  /** A message as it is read, for the agent that sent it. */
+  read: unescaped,
 } as const;

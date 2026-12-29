@@ -66,16 +66,12 @@ test("a blocked task's card carries it, keeps it across status writes, and follo
   assert.throws(() => updateObligation(w, { title: "Plain", status: "waiting", text: NOTE, caller: MAIN }), /text goes with/);
 });
 
-test("on Telegram it is its own message before the question; when it can't go, the question says where it is", async t => {
-  for (const fails of [false, true]) {
-    const directory = await tempDir(t, "ask-text-"); await mkdir(directory, { recursive: true });
-    const sent: { text: string; key: string; buttons: number }[] = [];
-    const d = new TelegramDecisions({ directory, cards: async () => [], bot: async () => "1", edit: async () => {}, answer: async () => {}, name: async () => "acme", now: () => clock,
-      send: async (_route, text, key, _agent, buttons) => { if (fails && key.endsWith(":text")) throw new Error("offline"); sent.push({ text, key, buttons: buttons.length }); return sent.length; } });
-    assert.equal(await d.forward({ chatId: 5, bot: "1" }, MAIN, "ws-1", { id: "Q1", title: "Send this?", question: "Fine to send?", options: [{ letter: "A", label: "Yes" }], text: "a < b\nc" }), true);
-    if (fails) { assert.equal(sent.length, 1); assert.match(sent[0].text, /In Paseo: <b>The text to send<\/b>/); }
-    else { assert.deepEqual(sent.map(s => [s.key, s.buttons]), [["decision:ws-1:Q1:text", 0], ["decision:ws-1:Q1", 1]]); assert.equal(sent[0].text, "a &lt; b\nc"); assert.doesNotMatch(sent[1].text, /In Paseo/); }
-  }
+test("on Telegram it is behind a button, never posted by itself, and nothing in the message repeats it", async t => {
+  const sent: { text: string; key: string; buttons: string[] }[] = [];
+  const d = new TelegramDecisions({ directory: await tempDir(t, "ask-text-"), cards: async () => [], bot: async () => "1", edit: async () => {}, answer: async () => {}, name: async () => "acme", now: () => clock,
+    send: async (_route, text, key, _agent, buttons) => { sent.push({ text, key, buttons: buttons.flat().map(b => b.text) }); return sent.length; } });
+  assert.equal(await d.forward({ chatId: 5, bot: "1" }, MAIN, "ws-1", { id: "Q1", title: "Send this?", question: "Fine to send?", options: [{ letter: "A", label: "Yes" }], text: "a < b\nc" }), true);
+  assert.deepEqual(sent.map(s => [s.key, s.buttons]), [["decision:ws-1:Q1", ["A. Yes", "Show the text"]]]); assert.doesNotMatch(sent[0].text, /a &lt; b|In Paseo/);
 });
 
 const OPTIONS = [{ letter: "A", label: "Send it", consequence: "It goes out today." }, { letter: "B", label: "Hold it" }];
@@ -144,14 +140,16 @@ test("on Slack it goes as plain text, so its marks are copied as they are", asyn
   const inbound = new SlackInbound({ directory, app: async () => "app1", withApi: async fn => fn(api as never), deliver: async () => {}, quietMs: 60_000, firstMs: 60_000 });
   t.after(() => inbound.stop());
   await inbound.message({ channel: "slack", key: "ev:1", dm: "D0ACMEDM01", ts: "1700000000.000100", threadTs: null, user: "U0ACMEDEV1", text: "hello", at: Date.now() });
-  const d = new ChannelDecisions<string>({ directory, channel: "slack", text: slackText, cards: async () => [], bot: async () => "app1", edit: async () => {}, answer: async () => {}, name: async () => "acme", now: () => clock,
+  const d = new ChannelDecisions<string>({ directory, channel: "slack", text: slackText, cards: async () => [], bot: async () => "app1", edit: async () => {}, answer: async () => {}, name: async () => "acme", now: () => clock, shown: async words => words, question: async () => q,
     send: async (route, text, key, agentId, buttons, _pictures, plain) => (await inbound.reply(text, key, { kind: "agent", agentId, label: "acme" }, route.replyTo ?? null, buttons.flat(), plain)).ts });
   const text = "*Menu* is _final_: run `print` :tada:\n  a < b & c";
-  assert.equal(await d.forward({ chatId: "D0ACMEDM01", bot: "app1" }, MAIN, "ws-1", { id: "Q1", title: "Send this?", question: "Fine to send?", options: [{ letter: "A", label: "Yes" }], text }), true);
-  assert.deepEqual(posts[0].blocks, [{ type: "section", text: { type: "plain_text", text, emoji: false } }]);
-  assert.match(posts[0].text, /a &lt; b &amp; c/);
+  const q = { id: "Q1", title: "Send this?", question: "Fine to send?", options: [{ letter: "A", label: "Yes" }], text };
+  assert.equal(await d.forward({ chatId: "D0ACMEDM01", bot: "app1" }, MAIN, "ws-1", q), true);
+  await d.press("D0ACMEDM01", (posts[0].blocks!.at(-1) as { elements: { value: string }[] }).elements[0].value);
+  assert.deepEqual(posts[2].blocks, [{ type: "section", text: { type: "plain_text", text, emoji: false } }]);
+  assert.match(posts[2].text, /a &lt; b &amp; c/);
   // The notification's line too: Slack reads that one as mrkdwn unless told not to.
-  assert.deepEqual(posts.map(p => p.mrkdwn), [false, undefined]);
+  assert.deepEqual(posts.map(p => p.mrkdwn), [undefined, undefined, false]);
   assert.equal((posts[1].blocks as { text: { type: string } }[])[0].text.type, "mrkdwn");
   // The worker's own line passes it on.
   assert.match(await readFile("index.server.ts", "utf8"), /buttons\.flat\(\), plain\)/);

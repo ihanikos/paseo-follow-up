@@ -24,18 +24,18 @@ for (const [channel, text] of LINES) {
     const id = await f.card("Two small issues are free", [{ label: "Tidy up", approves: [dry.askPlanId!] }, { label: "Skip" }]);
     return { f, line, sent, id, route: { chatId: "c1", bot: "bot" } };
   };
-  const says = (words: string) => {
+  const says = (words: string, buttons: { text: string }[]) => {
+    assert.equal(buttons.at(-1)!.text, "Show what it is told", "the brief is behind a button");
     assert.equal(words.match(/A\. Start 1 workspace in acme\/app: ACME-12, ACME-14/g)?.length, 1, "what A starts, said once");
-    assert.match(words, /A\. Start 1 workspace in acme\/app: ACME-12, ACME-14 \(Recommended\)\nIt is also told, in the Assistant's words: Footer/, "right under the option it is about");
-    assert.doesNotMatch(words, /[Nn]amed|on a new branch|with Claude|The new agent/, "the usual name, branch and agent go without saying");
+    assert.match(words, /A\. Start 1 workspace in acme\/app: ACME-12, ACME-14 \(Recommended\)\nIt also gets instructions from the Assistant\./, "right under the option it is about");
+    assert.doesNotMatch(words, /[Nn]amed|on a new branch|with Claude|The new agent|Footer/, "the usual name, branch and agent go without saying");
     assert.doesNotMatch(words, /not the developer's words|is background/, "the heading is for the new agent, not for the developer");
-    assert.match(words, /Footer &lt;first&gt;\./, "the brief too, as text");
   };
 
   test(`${channel}: a card that goes there says what a press starts, and a press starts it once`, async t => {
     const { f, line, sent, id, route } = await setup(t);
     assert.equal(await line.forward(route, "a1", ASSISTANT_KEY, await f.question(id)), true);
-    says(sent[0]!.text);
+    says(sent[0]!.text, sent[0]!.buttons);
     const told = await Promise.all([line.press("c1", sent[0]!.buttons[0]!.data), line.press("c1", sent[0]!.buttons[0]!.data), f.press(id).then(() => null, () => null)]);
     await f.settle();
     assert.equal(f.made.length, 1, JSON.stringify(told));
@@ -48,7 +48,7 @@ for (const [channel, text] of LINES) {
     await line.forward(route, "a1", ASSISTANT_KEY, q);
     await line.put(route, "a1", "Two things.", "put-1", [{ workspaceId: "w-other", questionId: "Q9", question: { ...q, id: "Q9" } }]);
     for (const { text, buttons } of sent) {
-      assert.deepEqual(buttons.map(b => b.text), ["A. Start 1 workspace", "B. Skip"]);
+      assert.deepEqual(buttons.map(b => b.text.replace("\u2605 ", "")), ["A. Start 1 workspace", "B. Skip", "Show what it is told"]);
       assert.match(text, /A\. Start 1 workspace in acme\/app: ACME-12, ACME-14 \(Recommended\)/);
     }
     await line.press("c1", sent[0]!.buttons[0]!.data); await f.settle();
@@ -58,7 +58,7 @@ for (const [channel, text] of LINES) {
   test(`${channel}: under the Assistant's own message too, whatever its words say`, async t => {
     const { f, line, sent, id, route } = await setup(t);
     await line.put(route, "a1", "Nothing starts if you press A.", "put-1", [{ workspaceId: ASSISTANT_KEY, questionId: id, question: await f.question(id) }]);
-    says(sent[0]!.text);
+    says(sent[0]!.text, sent[0]!.buttons);
     await line.press("c1", sent[0]!.buttons[1]!.data); await f.settle();
     assert.deepEqual(f.made, [], "Skip");
   });

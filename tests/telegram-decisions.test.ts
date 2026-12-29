@@ -38,7 +38,7 @@ test("decisions: one message per question with a button per option, threaded to 
   assert.equal(sent.length, 1);
   assert.equal(sent[0].text, DECISION);
   assert.equal(sent[0].agentId, "agent-uploads");
-  assert.deepEqual(sent[0].buttons, [[{ text: "A. Retry twice", data: "qa:tok1:A" }], [{ text: "B. Fail fast (Recommended)", data: "qa:tok1:B" }]], "the agent's pick says Recommended, as on the card");
+  assert.deepEqual(sent[0].buttons, [[{ text: "A. Retry twice", data: "qa:tok1:A" }, { text: "\u2605 B. Fail fast", data: "qa:tok1:B", primary: true }]], "the agent's pick is marked");
 });
 
 test("decisions: a press answers it as the card does, once; the message keeps the question and says what was chosen", async t => {

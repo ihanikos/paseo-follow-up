@@ -408,9 +408,31 @@ Agents don't post their decisions on a line. The Assistant gets them and puts th
   question isn't tried again on the line, and stays in Needs you.
 - **Off is zero work.** Without a decision for a line the module is never loaded.
 
-A decision whose options start work (`a-press-runs-its-plan`, [ai-roles.md](ai-roles.md)) says what each one starts, in the
-worker's words (`startUnder`), on the lines below that option, or below the Assistant's own message (`startLines`). Its button is short
-("A. Start 1 workspace", `startButton`), because the whole line with the issues is in the message. A press here is the same
+**How a decision reads** (`decisions-a-person-can-read`, `server/line-decision.ts`), the same on Slack and Telegram, for the
+Assistant's messages and for those Follow-up posts by itself:
+
+- **One decision, one message**: its words, then its options, then its own buttons right under them. No list of titles.
+- **Each option has its letter above the buttons.** One that the words don't name by its letter gets a line "A. label"
+  (`namesOption`; in doubt the line is written).
+- **A button is short and never cut**: the letter with the label while that fits in 24 characters, else the letter alone
+  (`buttonLabel`). Short ones stand side by side. The recommended one is marked: Slack's primary style, a star on Telegram.
+- **An option that starts work says so in one line** (`a-press-runs-its-plan`, [ai-roles.md](ai-roles.md), `onALine` in
+  `server/held-plans.ts`): how many workspaces, the project and every name, whole. Under it stands only what isn't usual:
+  an issue that already has a workspace, another base branch, name, agent or folder. When the new agent is told more, it says
+  "It also gets instructions from the Assistant." and a button "Show what it is told" ("Show what A is told" with two such options).
+- **A text to send or paste is behind "Show the text"**, never posted by itself (`an-ask-carries-its-text`).
+- **A press on such a button** (`qs:<token>:t` or `qs:<token>:<letter>`, `show`) posts one line that says what it is and
+  for which decision, then the text alone, in the decision's thread. It goes as plain text on Slack and escaped on
+  Telegram, without a link preview, so nothing in it mentions anyone or loses a character. Only a press that would count as an answer
+  opens it. Once: a second press says it is there already, and when only the line went, the next press sends only the
+  text. Answered, closed or changed since: it says that, and shows nothing. It answers nothing.
+- **Never cut.** A text to paste that is longer than one message isn't split, because half a command does something else:
+  the press says to open the card. What an agent is told goes on in further messages, split at line ends.
+- **Hidden parts.** Everything passes the line's redaction. When it hid a part, the line over the text says so. When it hid a
+  part of the message, or of what the new agent is told, a press on an option that does something does nothing and says to
+  open the card. So does a start whose names don't fit.
+
+An option that starts work has a short button ("A. Start 1 workspace", `startButton`). A press here is the same
 press as the app's. One that couldn't be recorded says so, and never "Already answered".
 
 - **It starts at most what its message showed.** Each entry of `decisions.json` keeps, per option, which plans the
@@ -431,30 +453,34 @@ press as the app's. One that couldn't be recorded says so, and never "Already an
 The Assistant's message with its buttons (`buttons-under-the-assistants-message`, `ChannelDecisions.put` in
 `server/telegram-decisions.ts`), the same on Slack and Telegram:
 
-- **Sent.** `slack_send` and `telegram_send` take `decisions: [{ workspaceId, questionId }]` (up to 5, by workspace too,
-  as two workspaces can both have a Q1). The words are the Assistant's; a button per option goes under them. Only the
+- **Sent.** `slack_send` and `telegram_send` take `decisions` (up to 3, by workspace too, as two workspaces can both have
+  a Q1). One: `[{ workspaceId, questionId }]`, and `text` is its words. Two or three: each brings its own `text`, and the
+  one on top is an optional opening line. Anything else is refused with one sentence that shows how. Only the
   Assistant passes them: another agent is told to use `ask_question`. One that isn't open any more, or that went
   [straight](#straight) and is still open there, sends nothing, and the error names it.
-- **Several in one message** are listed under the words by number and title, and their buttons carry the number
-  ("2B. Tonight"), each decision's in rows of their own.
+- **Several go one after the other**, in order, in the same thread, each kept in `decisions.json` as soon as it is out
+  under a key of its own. When one fails, or Paseo stops in between, what went out stays answerable, the error says
+  which that is, and the same call again sends only the rest. One that closed meanwhile is then left out and named (`notSent`).
+- **The sender sees what went out.** The answer's `messages` are the messages as the developer reads them, after redaction,
+  with their buttons and what stands behind them. `dry_run: true` gives the same and sends nothing, for any message.
 - **A press** records the developer's answer as the card does and starts no Assistant turn. The message then says "You
-  chose B. JSON." under the words; with several, on that decision's line, and the others keep their buttons. The same
+  chose B. JSON." under the words. The same
   decision put in two messages is settled in both.
-- **Answered or withdrawn first.** The message says so in one line and loses that decision's buttons; a press after it
+- **Answered or withdrawn first.** The message says so in one line and loses its buttons; a press after it
   isn't recorded. When the message couldn't be rewritten then, the press does it. An answer the Assistant recorded from
   the developer's words reads "Answered: ...", one given in Paseo "Answered in Paseo: ...".
-- **A letter** counts only when it can mean one thing: a reply that is just an option's letter, to a message with one
-  decision. In a Slack thread, where a reply names no message, that message is also the last one sent there and its
-  decision the only one open there. Everything else, a bare letter in the chat included, goes to the Assistant.
-- **With it.** A question's text to copy goes just before as its own message, and its card's pictures too (Telegram);
-  what can't go is named under the words ("In Paseo: Two layouts"), and so is each
+- **A letter** counts only when it can mean one thing: a reply that is just an option's letter, to its
+  message. In a Slack thread, where a reply names no message, that message (or what a press showed of it) is also the last
+  one sent there and its decision the only one open there. Everything else, a bare letter in the chat included, goes to the Assistant.
+- **With it.** Its card's pictures go just before (Telegram); what can't go is named under the words ("In Paseo: Two layouts"), and so is each
   card with pictures that didn't fit the message's one album of ten. So `images` and `decisions` don't go together.
 - **Once per key**, across a crash right after the send: the buttons' handles come from the key.
-- **Sent before this.** An entry of `decisions.json` without the message's key (`put`) works as below.
+- **Sent before this.** An entry of `decisions.json` without the message's key (`put`) works as below. Until
+  2.12.0-beta.9 one message could ask several: those entries share a key, and the message keeps its numbered list and buttons.
 
 One that goes to the line itself (`a-decision-asked-on-telegram-is-answered-there`, `server/telegram-decisions.ts`):
 
-- **One message, a button per option.** The title, the question and the lettered options, the agent's pick marked
+- **One message, a button per option.** The title, the question (once, when it only says the title again) and the lettered options, the agent's pick marked
   "(Recommended)" as on the card, through `TelegramInbound.reply` (the filter, once per key
   `decision:<workspace>:<question>`, quoting the developer's message when it answers a request); every button label
   passes the filter too. A button carries a short handle (`qa:<token>:<letter>`), never ids.
@@ -468,10 +494,7 @@ One that goes to the line itself (`a-decision-asked-on-telegram-is-answered-ther
   that Telegram refuses is named in a note before the question, never dropped silently; a before image goes even when
   its after is missing. When the album can't go at all (a network failure), the question still goes, alone, under the
   same key.
-- **Its text first** (`an-ask-carries-its-text`). A question with a `text` to send or paste gets that text as its own
-  message just before it (key `decision:<workspace>:<question>:text`), on Slack too, there as
-  plain text (`plain_text`), so `*`, `_` and backticks in it are copied as they are, and its notification isn't read as markup (`mrkdwn: false`). If that fails, the question still
-  goes and says the text is in Paseo.
+- **Its text** (`an-ask-carries-its-text`) is behind "Show the text", as [above](#decisions).
 - **Answered like the card.** A press, a reply with an option's letter, or a reply in the developer's own words (the
   card's Something else, `other` with those words) calls `Engine.answer` as the developer: recorded and sent through
   the message queue exactly as Paseo's card sends it. Only a paired person's press counts. The message keeps the
