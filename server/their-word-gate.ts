@@ -9,9 +9,9 @@ import { bareRef } from "../shared/forge";
 import { THREAD_MARK } from "../shared/agent-text.mjs";
 import { TEXT_MAX } from "../shared/ask-text";
 import { writeFileAtomic } from "./atomic-write";
-import { agentDid, type Sources } from "./inbox-classifier";
+import { agentDid, idsOf, type Sources } from "./inbox-classifier";
 import type { ChatTail, TailRow } from "./chat-tail";
-import { maybeTheirs, replyWords, seenBefore, theirOwn, type PromptItem } from "./start-workspace";
+import { judgedAt, maybeTheirs, replyWords, saidInNew, seenBefore, sentAt, shownBefore, theirOwn, type PromptItem } from "./start-workspace";
 import { coveredBy, type Act, type Cover, type Known, type Said, type Target, type Verb } from "./their-word";
 
 /**
@@ -45,10 +45,10 @@ export type WordAs = { own: readonly string[] | null; /** Known.ended */ ended?:
  * still unanswered when it began. Not knowing when the turn began, only the chat's newest prompt can count.
  */
 export async function theirMessages(read: (limit: number) => Promise<ChatTail>, agentId: string, sources: Sources, turn: TurnNow, now: number, questionOf: (id: string) => string | null = () => null, /** Not only this turn's: what an agent was asked for holds until it is done. */ all: boolean | number = false): Promise<Said[]> {
-  let entries: Entry[] = [], from = 0;
+  let entries: Entry[] = [], from = 0, start = false;
   for (const limit of typeof all === "number" ? [all] : all ? TAILS.slice(-1) : TAILS) {
     const tail = await read(limit);
-    entries = tail.entries;
+    entries = tail.entries; start = tail.start;
     if (all) break;
     const earlier = (e: Entry) => turn!.id && e.turnId ? e.turnId !== turn!.id : turn!.at === null || !(Date.parse(e.timestamp ?? "") >= turn!.at);
     from = turn && (turn.id || turn.at !== null) ? entries.findLastIndex(e => agentDid(e.item) && earlier(e)) + 1 : entries.findLastIndex(e => isPrompt(e.item));
@@ -57,20 +57,27 @@ export async function theirMessages(read: (limit: number) => Promise<ChatTail>, 
   // A prompt of this turn can stand before the last line of the answer before it. The id is this turn's only while the
   // chat's newest entry has it: a turn that began without one leaves the last turn's here.
   const running = turn?.id && entries.at(-1)?.turnId === turn.id ? turn.id : null;
-  const out: Said[] = [];
+  const out: Said[] = [], again = new Set<number>();
+  // One Smart Session sent again speaks from its first row, with what stood before it there.
+  // When nobody can tell the order of their words any more it allows nothing, and a no in it still counts.
+  const speaks = async (i: number): Promise<boolean | "maybe"> => { if (again.has(i)) return true; if (all && shownBefore(entries, i)) return false; const at = await judgedAt({ entries, start }, i, agentId, sources); return at === null ? "maybe" : at === i; };
+  if (!all) for (const [i, e] of entries.entries()) if (isPrompt(e.item) && (i >= from || running && e.turnId === running)) { const at = await judgedAt({ entries, start }, i, agentId, sources); if (at !== null && at !== i) again.add(at); }
   let said = "", talking = false, lines: number[] = [];
   for (const [i, e] of entries.entries()) {
     const item = e.item as { type?: string; text?: unknown; messageId?: string; clientMessageId?: string } | null;
     if (item?.type === "assistant_message" && typeof item.text === "string") { said = talking ? `${said}\n${item.text}` : item.text; lines = talking ? [...lines, i] : [i]; talking = true; continue; }
     talking = false;
-    if (!isPrompt(item) || (i < from && !(running && e.turnId === running))) continue;
-    const at = Date.parse(e.timestamp ?? "") || undefined;
+    // A bare /compact is for the program, and says nothing about what they asked for.
+    if (!isPrompt(item) || COMPACT.test(String(item!.text)) || i < from && !(running && e.turnId === running) && !again.has(i)) continue;
+    const how = await speaks(i);
+    if (!how) continue;
+    const arrived = Date.parse(e.timestamp ?? "") || undefined, at = await sentAt(entries, i, agentId, sources) ?? arrived;
     // Past what `claim` remembers, or nobody knows how old: it may have been used already.
-    if (all && at === undefined || at !== undefined && now - at >= USED_KEPT_MS) continue;
-    const own = await theirOwn(item as PromptItem, at ?? now, agentId, sources), text = own ?? await maybeTheirs(item as PromptItem, agentId, sources), when = at === undefined ? {} : { at };
+    if (arrived === undefined || at === undefined || now - at >= USED_KEPT_MS) continue;
+    const own = how === "maybe" ? null : await theirOwn(item as PromptItem, arrived, agentId, sources, saidInNew({ entries, start }, i, agentId, sources)), text = own ?? await maybeTheirs(item as PromptItem, agentId, sources), when = { at };
     if (!text) continue;
     const raw = (item as { text: string }).text, reply = replyWords(raw) !== raw;
-    const id = item!.messageId ?? item!.clientMessageId ?? `seq-${e.seqStart}`, answers = own ? answersOf(own) : null;
+    const id = idsOf(item!)[0] ?? `seq-${e.seqStart}`, answers = own ? answersOf(own) : null;
     if (!answers) {
       const about = reply || aboutAnother(raw) ? "" : said, seen = !about || lines.every(await seenBefore(entries, i, agentId, sources));
       out.push({ id, text: text.replace(/^\[voice \d+:\d\d\] /gm, ""), before: seen ? about : "", ...(seen ? {} : { unseen: about }), ...(own ? {} : { maybe: true as const }), ...when });
@@ -83,6 +90,7 @@ export async function theirMessages(read: (limit: number) => Promise<ChatTail>, 
 }
 /** On a line, under another agent's message or quoting an older one: "yes" and "it" are about that, not the Assistant's last message. */
 const aboutAnother = (raw: string): boolean => raw.split("\n").some(l => l.startsWith(THREAD_MARK) && /^A reply to: |\(agent [^)]*\) sent the developer this/.test(l.slice(THREAD_MARK.length)));
+const COMPACT = /^\s*\/compact\s*$/;
 const isPrompt = (item: unknown): boolean => {
   const i = item as { type?: string; text?: unknown } | null;
   if (i?.type !== "user_message" || typeof i.text !== "string") return false;
@@ -280,11 +288,12 @@ const kindOf = (verb: string): "pr" | "issue" | "workspace" | "report" => verb =
 function wordCard(act: Act, covers: readonly Cover[], at: { id: string; askedBy: string; at: string; mode: QuestionMode }): Question {
   const n = act.targets.length, names = act.targets.map(t => t.name), text = cut(textOf(act));
   const list = names.slice(0, 5).join(", ") + (n > 5 ? ` and ${n - 5} more` : "");
-  const more = n > 5 ? `All of them: ${names.join(", ")}` : null;
+  const more = n > 5 ? `All of them: ${names.join(", ")}` : null, title = questionTitle(clipText(actTitle(act), QUESTION_ASK_TITLE_MAX));
+  const said = [n > 1 ? `${list}.` : null, whyLine(act, covers), act.where ? `It goes to ${act.where}.` : null, `Open ${n === 1 ? "it" : "each"} to do it.`].filter(Boolean).join(" ");
   return {
-    id: at.id, title: questionTitle(clipText(actTitle(act), QUESTION_ASK_TITLE_MAX)),
-    question: clipText([n > 1 ? `${list}.` : null, whyLine(act, covers), act.where ? `It goes to ${act.where}.` : null, `Open ${n === 1 ? "it" : "each"} to do it.`].filter(Boolean).join(" "), 1900),
-    options: [{ ...TASK_DONE }], recommend: null, big: null, background: more ? clipText(more, 3900) : null,
+    // What every row and message shows beside Done is what it is about; why it asks stands under it (`background`).
+    id: at.id, title, question: title,
+    options: [{ ...TASK_DONE }], recommend: null, big: null, background: clipText([said, more].filter(Boolean).join("\n\n"), 3900),
     links: act.targets.flatMap(t => t.url ? [{ url: t.url, label: clipText(`Open ${t.name}`, 200) }] : []).slice(0, CARDS_LINKS_MAX),
     prKey: null, taskId: null, taskRevision: null, askedBy: at.askedBy, askedAt: at.at, mode: at.mode, answer: null, closed: null, via: "needs_you", need: "action",
     ...(text ? { text } : {}), awaits: awaitsOf(act),

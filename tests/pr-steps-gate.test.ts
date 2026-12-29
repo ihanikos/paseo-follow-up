@@ -4,7 +4,7 @@ import { AGENT_TOOLS, AgentActions, READ_ONLY_TOOLS, type AgentActionDeps, type 
 import { CardActs, CardWorkers } from "../server/card-runner";
 import { isStepCard } from "../server/card-acts";
 import { FREE, HELD } from "../server/held-acts";
-import { LOOSENS, moreAllowed, PR_WRITES, stepAct, StepGate, stepPlan, stepSaid, TOOL_STEP, type StepArgs, type StepContext } from "../server/pr-steps-gate";
+import { LOOSENS, moreAllowed, noteStopped, PR_WRITES, stepAct, StepGate, stepPlan, stepSaid, TOOL_STEP, type StepArgs, type StepContext } from "../server/pr-steps-gate";
 import { RPC_TOOLS } from "../server/agent-parity";
 import { developerAnswer, dismissQuestion, recordAnswer, replacedBy, withdrawQuestion } from "../server/questions";
 import { rpcBridge } from "../server/rpc-bridge";
@@ -22,7 +22,8 @@ import { isOpen, underTitle, type Question } from "../shared/questions";
 import { needsYou } from "../shared/attention";
 import { deckCards } from "../shared/catch-up";
 import { rowLine, workspaceHeadline } from "../shared/headline";
-import { assistantAsks, type State, type Workspace } from "../shared/model";
+import { ASSISTANT_KEY, assistantAsks, assistantRecord, type State, type Workspace } from "../shared/model";
+import { activity, BY_AGENT } from "../shared/activity";
 import { ChannelDecisions } from "../server/telegram-decisions";
 import { applyChange, emptyPrWorkflowConfig, prWorkflowConfigSchema, workflowFor } from "../shared/workflows";
 import { clock, pr, snapshot, workspace } from "./fixtures";
@@ -60,7 +61,7 @@ async function world(t: TestContext, o: { config?: ReturnType<typeof emptyPrWork
     engine: { sendPending: async () => { throw Error("unused"); }, activate: async () => { throw Error("unused"); } }, inbox: { list: async () => ({ enabled: true, rows: [] }), act: async () => ({ results: [] }), noteAction: async () => undefined },
   };
   const press = new AgentActions(deps);
-  const cards = () => new CardActs({ at: "workspace", store, reachable: async () => true, asked: () => undefined, send: async id => { w.sent.push(id); }, retryMs: 5,
+  const cards = (at: string | undefined = "workspace") => new CardActs({ ...(at === ASSISTANT_KEY ? {} : { at }), store, reachable: async () => true, asked: () => undefined, send: async id => { w.sent.push(id); }, retryMs: 5,
     dry: (_tool, args) => stepPlan(args as StepArgs, { always: async change => { if (w.saveFails) throw new Error("The disk is full"); const { answered, ...input } = change; applyChange(w.config, input, ["sam"], answered); }, dry: (by, tool, given) => press.dry(by, tool, given), context, heads: async () => new Map([[KEY, w.head]]), setting: async () => ({ label: "Change it", items: [{ key: "workflow", name: "changing it", exact: "x" }] }) }),
     world: async () => ({ state: await store.snapshot(), rows: [], now: clock, timeZone: null, workflows: null }) });
   let runner = cards();
@@ -75,7 +76,7 @@ async function world(t: TestContext, o: { config?: ReturnType<typeof emptyPrWork
   };
   const questions = async () => (await store.snapshot()).workspaces[0]!.questions as Question[];
   const answer = async (id: string, choice: string, runs = true, shown?: { starts?: string; whole?: boolean }) => { await store.mutateWorkspace("workspace", x => { developerAnswer(x, id, choice, undefined, "send", clock, DEVELOPER, shown && { shown }); }); if (runs) { await runner.run(id); await runner.settle(); } };
-  return { w, say, act, questions, answer, store, bridge, restart: () => { word = theirWord(); runner = cards(); }, runner: () => runner };
+  return { w, say, act, questions, answer, store, bridge, restart: () => { word = theirWord(); runner = cards(); }, runner: () => runner, cards };
 }
 const batch = (action: string, more: Record<string, unknown> = {}) => ({ action, keys: [KEY], ...more });
 const noReview = () => { const c = emptyPrWorkflowConfig(); applyChange(c, { repo: "example/app", review: "none" }, ["sam"]); return c; };
@@ -511,9 +512,62 @@ test("a name that fits two of the people they saved names neither of them", asyn
   assert.equal(await allows(add("Dana"), app(kim, { login: "DANA-K", name: "Dana Kim" }), ["dana-k"]), true, "the same person twice is one");
 });
 
+test("assignees are named by the same rule as reviewers, and the saved people are nobody's assignees by themselves", async () => {
+  const kim = { login: "dana-k", name: "Dana Kim" }, lee = { login: "dana-l", name: "Dana Lee" }, dana = { login: "dana", name: null };
+  const allows = async (action: "add_assignees" | "remove_assignees", said: string, saved: { login: string; name: string | null }[], who: string) => {
+    const at: StepContext = { call: async (_m, i: any) => ({ runs: i.keys.map((key: string) => ({ key })) }), workspace: async id => ({ title: id, url: null }), mergeLabels: async () => null, saved: () => saved, into: async () => "main" };
+    const { act } = await stepAct("pr_batch", { action, keys: [KEY], reviewers: [who] }, at) as { act: Act };
+    return coveredBy([{ id: "m1", text: said, before: "" }], act, { workspaces: [], prs: [KEY], own: [KEY] }).every(c => c.by);
+  };
+  for (const [action, to] of [["add_assignees", (n: string) => `Assign ${n} to example/app#1`], ["remove_assignees", (n: string) => `Unassign ${n} from example/app#1`]] as const) {
+    assert.equal(await allows(action, to("Dana"), [kim], "dana-k"), true, `${action}: one Dana`);
+    assert.equal(await allows(action, to("Dana"), [kim, lee], "dana-k"), false, `${action}: two of them`);
+    assert.equal(await allows(action, to("dana"), [dana, lee], "dana"), false, `${action}: a login that is another one's first name`);
+    assert.equal(await allows(action, to("dana-l"), [kim, lee], "dana-l"), true, `${action}: a login`);
+    assert.equal(await allows(action, to("somebody"), [kim], "dana-k"), false, `${action}: nobody named`);
+  }
+});
+
 test("a card for one branch is another step than the same name in other letters", async () => {
   const on = async (branch: string) => stepSaid((await stepAct("pr_batch", { action: "retarget", keys: [KEY] }, { call: async (_m, i: any) => ({ runs: i.keys.map((key: string) => ({ key })) }), workspace: async id => ({ title: id, url: null }), mergeLabels: async () => null, saved: () => [], into: async () => branch }) as { act: Act }).act, new Map()).items[0]!;
   assert.notEqual((await on("Release")).exact, (await on("release")).exact);
   assert.equal((await on("Release")).exact, (await on("Release")).exact);
   assert.match((await on("Release")).name, /to Release$/);
+});
+
+test("the undo of a base branch change names the branch it goes back to, and another one is another step", async () => {
+  const on = async (back: string | null) => stepSaid((await stepAct("pr_batch", { action: "unretarget", keys: [KEY] }, { call: async (_m, i: any) => ({ runs: i.keys.map((key: string) => ({ key })) }), workspace: async id => ({ title: id, url: null }), mergeLabels: async () => null, saved: () => [], into: async () => "main", back: async () => back }) as { act: Act }).act, new Map());
+  const one = await on("feat-a"), other = await on("feat-b");
+  assert.equal(one.label, "Change the base branch of example/app#1 to feat-a");
+  assert.notEqual(one.items[0]!.exact, other.items[0]!.exact);
+  assert.equal((await on(null)).label, "Change the base branch of example/app#1");
+});
+
+test("a sentence for each pull request names only its own people", async () => {
+  const lists: Record<string, { login: string; name: string }[]> = { "example/app": [{ login: "dana-k", name: "Dana Kim" }], "example/web": [{ login: "sam-r", name: "Sam Roe" }] };
+  const { act } = await stepAct("pr_batch", { action: "add_reviewers", keys: ["example/app#1", "example/web#2"] }, { call: async (_m, i: any) => ({ runs: i.keys.map((key: string) => ({ key, reviewers: lists[key.split("#")[0]!]!.map(p => p.login) })) }), workspace: async id => ({ title: id, url: null }), mergeLabels: async () => null, saved: repo => lists[repo] ?? [], into: async () => null }) as { act: Act };
+  const by = (text: string) => coveredBy([{ id: "m1", text, before: "" }], act, { workspaces: [], prs: ["example/app#1", "example/web#2"] }).map(c => !!c.by);
+  assert.deepEqual(by("Add Dana as a reviewer to example/app#1. Add Sam as a reviewer to example/web#2."), [true, true]);
+  assert.deepEqual(by("Add Sam as a reviewer to example/app#1. Add Dana as a reviewer to example/web#2."), [false, false]);
+});
+
+test("a step the Assistant asked for that can't be done any more leaves only the news on its card too", async t => {
+  const f = await world(t), ready = await f.act("pr_batch", batch("ready"));
+  const q = (await f.questions()).find(q => q.id === ready.card)!, runner = f.cards(ASSISTANT_KEY);
+  await f.store.ensureAssistant("assistant-1", () => assistantRecord("assistant-1", clock));
+  await f.store.mutateWorkspace(ASSISTANT_KEY, w => { w.questions.push({ ...structuredClone(q), askedBy: "assistant-1" }); developerAnswer(w, q.id, "A", undefined, "send", clock); });
+  f.w.closed = true; await runner.run(q.id); await runner.settle();
+  const news = (await f.store.snapshot()).assistant!.questions.find(x => x.follows === q.id)!;
+  assert.deepEqual([news.options.map(o => o.label), f.w.ran], [["OK"], []]);
+});
+
+test("a stop with a reason never takes over the record of one that failed; its words read as the agent's", () => {
+  const w = workspace({ prs: [pr()] }), key = w.prs[0]!.key, at = new Date(clock - 5_000).toISOString(), why = `${BY_AGENT}the base moved.`;
+  w.prActions.push({ id: "a1", kind: "disable_mwr", prs: [key], heads: {}, createdAt: at, state: "failed", result: "GitHub said no." } as never);
+  noteStopped(w, [key], why, clock, "a2");
+  assert.deepEqual(w.prActions.map(a => [a.id, a.state, a.result]), [["a1", "failed", "GitHub said no."], ["a2", "submitted", why]]);
+  noteStopped(w, [key], `${BY_AGENT}Dana asked.`, clock, "a3");
+  assert.deepEqual(w.prActions.map(a => a.id), ["a1", "a2"], "a stop just made gets its words");
+  const rows = activity(w).filter(r => r.key.startsWith("action:"));
+  assert.deepEqual(rows.map(r => [r.key, r.detailBy ?? null]).sort(), [["action:a1", null], ["action:a2", "agent"]]);
 });

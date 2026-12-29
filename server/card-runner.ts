@@ -202,7 +202,7 @@ export class CardActs {
     const made = await this.d.store.mutateWorkspace(this.at, w => {
       const q = w.questions.find(q => q.id === id);
       if (!q?.answer || !isActing(q)) return null;
-      const at = new Date(this.now()).toISOString(), lost = over.some(o => o.end.lost.length), next = again.length ? retryCard(w, q, over, again.flatMap(x => x.fresh ? [x.fresh] : []), again.every(x => x.fresh), lost, at, this.d.at !== undefined) : null;
+      const at = new Date(this.now()).toISOString(), lost = over.some(o => o.end.lost.length), next = again.length ? retryCard(w, q, over, again.flatMap(x => x.fresh ? [x.fresh] : []), again.every(x => x.fresh), lost, at, over.some(o => o.a.tool === "pr_step")) : null;
       if (next) w.questions.push(next);
       const card = next ? ` The developer has a new card about it, ${next.id}.` : "";
       q.acts = actsOf(q).map(a => {
@@ -261,10 +261,10 @@ function retryCard(w: Workspace, of: Question, over: readonly { a: CardAct; end:
   const why = what.length === 1 && !done.length ? [lost ? `${cause} ${LOOK}` : over.flatMap(o => o.end.left)[0]!.why] : over.flatMap(o => whys(o.a, o.end)).map(t => t.replace("Look before anything else.", LOOK));
   const plan = { label: "Plan it again", consequence: "The Assistant makes a new plan and shows it to you." };
   const head = questionTitle(clipText(title, QUESTION_ASK_TITLE_MAX)), said = clipText([...done, ...why].join("\n"), 1900);
-  // A step's card says beside its buttons what it is about, and why under it (stepCard, server/pr-steps-gate.ts).
+  // Beside its buttons a card says what they are about, and why under it (stepCard, server/pr-steps-gate.ts).
   if (step && !again) return { ...base(w, of, at), title: head, question: head, background: said, options: [{ letter: "A", label: "OK" }], recommend: null };
   return {
-    ...base(w, of, at), title: head, ...(step ? { question: head, background: said } : { question: `${said}\nWhat now?` }),
+    ...base(w, of, at), title: head, question: head, background: said,
     options: [{ letter: "A", ...(again ? { ...again, ...(lost ? { label: clipText(`Again: ${again.label}`, 200) } : {}) } : plan) }, { letter: "B", label: "Leave it" }], recommend: lost ? "B" : "A", ...(again ? { acts: fresh.map((a): CardAct => ({ ...a, letter: "A", state: "held" })) } : {}),
   };
 }

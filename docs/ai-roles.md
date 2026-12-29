@@ -504,12 +504,16 @@ it answers itself, bigger work goes to a new workspace.
     picked on a card isn't either, but one that says no takes back what they said before it; what they type under
     Something else counts, about what the card asked.
   - *Whose words they are* (`theirOwn`, `only-their-message-counts`): a message counts as theirs when they typed it in Paseo's app or
-    Follow-up delivered it for them (a line, an answer). In an agent started from New the words they typed there count, and
+    Follow-up delivered it for them (a line, an answer). In an agent started from New the words they typed there count, for its first message alone, and
     with Dictation the words they sent with its Send, when those are the whole message. Anything else, a message sent from a terminal too, asks first. It allows
     nothing and answers nothing, but taking back needs no proof of who wrote it (`maybeTheirs`): a no in it still takes back what they
-    asked for before, and no older request for a workspace stands behind it. Only a message that a program is known to have sent says nothing at all.
+    asked for before, and no older request for a workspace stands behind it. Only a message that a program is known to have sent says nothing at all. What an agent (`overseer_ask`) or Follow-up itself tells the Assistant is noted with its sender for that.
     Everything asks first while a record it needs can't be read (`server/sent-records.ts`). Follow-up's own boxes in the app send with a typed message's id, and the worker's sends refuse to go without one (`server/worker-send.ts`). In a Reply only the words below the line about its row count. Every permission uses this one check: this
     one, a pull request step, a workspace they asked for. Flags keep their own (`classify`).
+    A message Smart Session sends again after a full conversation (`smart-session-resend-<uuid>-<first id>`) is judged by its first id
+    (`idsOf`) and the time in it, at its first row when the chat still shows that (`judgedAt`). When something that
+    may be theirs came in between, sent again or not, or the chat wasn't read back to when they first sent it, it allows nothing, so the
+    order of their words is never in doubt. What was used before isn't used again. A message without a time allows nothing.
   - *What counts* (`coveredBy` in `server/their-word.ts`): an instruction with the act's own verb and the name of what it is about
     ("merge #12 and #13", "archive Refunds export"). Every part of the sentence has to be readable: an instruction, a yes, thanks
     or "looks good". One other part ("ask Dana and merge #12") and the whole sentence allows nothing. A message that also says or asks
@@ -531,7 +535,7 @@ it answers itself, bigger work goes to a new workspace.
     call, before anything runs. What the answer says didn't go gets it back, and so does a report that wasn't filed; what others may have seen all the same doesn't. A
     batch runs only for the pull requests that were checked.
   - *Otherwise a card:* nothing runs, also for the ones in a batch they did ask for, and Needs you gets one card with what the
-    act is, which ones aren't covered and why, the text to post, and a link that opens each. The same call again, or a part of it, finds that card. It closes
+    act is (beside its Done), which ones aren't covered and why (under it), the text to post, and a link that opens each. The same call again, or a part of it, finds that card. It closes
     by itself when everything on it is merged, closed or archived, or once exactly that went on their word (`Question.awaits`). A chat
     that can't be read, or words that can't be saved as used, end the same way.
 - **Overrides.** `FOLLOW_UP_OVERSEER_PROVIDER` overrides the model, for isolated test daemons only.

@@ -144,7 +144,7 @@ export function toOutcome(key: string, o: PrInboxView["outcomes"][string]): Outc
   const action = OUTCOME_ACTION[o.action];
   if (!action) return null;
   if (o.state === "running") return { action, phase: "running" };
-  if (o.state === "submitted") return { action, phase: "done", ...(o.queued ? { queued: true } : {}), ...(o.requested ? { requested: true } : {}) };
+  if (o.state === "submitted") return { action, phase: "done", ...(o.queued ? { queued: true } : {}), ...(o.requested ? { requested: true } : {}), ...(o.why ? { why: o.why } : {}) };
   return { action, phase: "failed", reason: o.result || (o.state === "uncertain" ? `${changeNoun([parsePrKey(key)?.repo ?? ""]).site} didn't confirm it` : undefined), ...(o.state === "uncertain" ? { unconfirmed: true } : {}) };
 }
 
@@ -1375,6 +1375,7 @@ function WideRow({ ctx, row, first, grid, section, rail, }: { ctx: RowCtx; row: 
           <Text numberOfLines={1} style={{ flexShrink: 1, minWidth: 0, color: c.foregroundMuted, fontSize: 12, lineHeight: 16 }}>{rowSubLine(row, inbox.oneRepo || grid.repo, inbox.matchedBy?.get(row.key))}</Text>
         </View>
         {!!row.next && <NextLine theme={theme} compact={false} text={row.next} />}
+        {!!o?.why && <NextLine theme={theme} compact={false} text={o.why} />}
         {failed && <FailLine ctx={ctx} row={row} />}
       </View>
       {grid.repo && <Text numberOfLines={1} style={{ width: grid.widths.repo, color: c.foregroundMuted, fontSize: 12 }}>{p.repo}</Text>}
@@ -1435,6 +1436,7 @@ function NarrowRow({ ctx, row, first, section, rail }: { ctx: RowCtx; row: Row; 
         <Text numberOfLines={compact ? 2 : 1} style={{ color: merged ? c.foregroundMuted : c.foreground, fontSize: compact ? 15 : 13, lineHeight: compact ? 20 : 18, fontWeight: row.unread ? "600" : "500" }}>{p.title}</Text>
         <MetaLine ctx={ctx} row={row} section={section} />
         {!!row.next && <NextLine theme={theme} compact={compact} text={row.next} />}
+        {!!ctx.outcomes[row.key]?.why && <NextLine theme={theme} compact={compact} text={ctx.outcomes[row.key]!.why!} />}
         {ctx.outcomes[row.key]?.phase === "failed" && <FailLine ctx={ctx} row={row} />}
         {/* A phone's button goes under the text: beside it, it took the width the approval and the status need. */}
         {under && <View style={{ flexDirection: "row", marginTop: 4 }}><ActionCell ctx={ctx} row={row} show /></View>}

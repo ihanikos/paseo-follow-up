@@ -27,7 +27,7 @@ type Config = ReturnType<typeof emptyPrWorkflowConfig>;
 const config = (change: Record<string, unknown> = {}): Config => { const c = emptyPrWorkflowConfig(); applyChange(c, { repo: REPO, ...change } as never, ["sam"]); return c; };
 type Steps = Record<string, "agent" | "ask">;
 
-async function world(t: TestContext, o: { config?: Config; steps?: Steps; mine?: (key: string) => boolean | null; followed?: boolean; git?: FactDeps["git"] } = {}) {
+async function world(t: TestContext, o: { people?: { login: string; name: string }[]; config?: Config; steps?: Steps; mine?: (key: string) => boolean | null; followed?: boolean; git?: FactDeps["git"] } = {}) {
   const dir = await tempDir(t, "pr-shell-guard-"), store = testStore(Store, dir);
   await store.mutate(s => { s.workspaces = [workspace({ prs: [pr()], ...(o.followed === false ? { enable_tracking: false } : {}) })]; });
   const w = { now: clock, chat: [] as { text: string; id: string }[], config: o.config ?? config(), steps: o.steps, prs: [] as PrFact[], reads: [] as string[], branch: "login" as string | null, down: false, issues: [] as number[], pressed: [] as string[], sent: [] as string[], logs: [] as string[], saved: [] as unknown[] };
@@ -38,7 +38,7 @@ async function world(t: TestContext, o: { config?: Config; steps?: Steps; mine?:
     read: async (_id, limit) => ({ entries: w.chat.map((l, i) => ({ seqStart: i, timestamp: new Date(clock - 60_000 + i).toISOString(), turnId: "t1", item: { type: "user_message", text: l.text, messageId: l.id } })).slice(-limit), start: true }) as never,
     known: async () => ({ workspaces: [], prs: w.prs.map(p => p.key) }), holder: async () => { throw new Error("unused"); }, store, mode: async () => "work-around", over: async () => new Map(), now: () => w.now,
   });
-  const context: StepContext = { call: async (_m, i: any) => ({ runs: i.keys.map((k: string) => ({ key: k })) }), workspace: async id => ({ title: id, url: null }), mergeLabels: async () => ({ merge: ["land-it"], fast: [] }), saved: () => [{ login: "dana-k", name: "Dana Kim" }], into: async () => "main" };
+  const context: StepContext = { call: async (_m, i: any) => ({ runs: i.keys.map((k: string) => ({ key: k })) }), workspace: async id => ({ title: id, url: null }), mergeLabels: async () => ({ merge: ["land-it"], fast: [] }), saved: () => o.people ?? [{ login: "dana-k", name: "Dana Kim" }], into: async () => "main" };
   const facts = new ShellFacts({ known: async () => w.prs, origin: async f => f.startsWith(CWD) ? REPO : null, now: () => w.now,
     rest: async (_repo, path) => { w.reads.push(path); if (w.down) throw new Error("HTTP 502"); const n = Number(/issues\/(\d+)$/.exec(path)?.[1]); return n ? w.issues.includes(n) ? { state: "open" } : { state: "open", draft: true, pull_request: {} } : []; },
     git: o.git ?? (async (f, args) => args[0] === "symbolic-ref" ? w.branch : args[0] === "rev-parse" && args[1] === "--show-toplevel" && f.startsWith(CWD) ? `${CWD}\n` : null) });
@@ -117,6 +117,24 @@ test("Allow once: a step that changes nothing the second time may run again for 
   assert.equal(await f.run("gh pr comment 1 -b x", ME, CWD, { id: "call-1" }), null, "one call, asked about twice");
   assert.ok(await f.run("gh pr comment 1 -b x", ME, CWD, { id: "call-2" }));
   assert.ok(await f.run("gh pr comment 1 -b x"));
+});
+
+test("a name counts when it fits one person: with two saved Danas, Dana gets a card", async t => {
+  const kim = { login: "dana-k", name: "Dana Kim" }, lee = { login: "dana-l", name: "Dana Lee" };
+  for (const [people, runs] of [[[kim], true], [[kim, lee], false]] as const) {
+    const f = await world(t, { people: [...people] });
+    f.say("Ask Dana to review #1");
+    assert.equal(await f.run("gh pr edit 1 --add-reviewer dana-k") === null, runs, `${people.length} saved`);
+    assert.deepEqual((await f.questions()).map(q => q.title), runs ? [] : ["Ask Dana Kim (dana-k) to review example/app#1?"]);
+  }
+});
+
+test("the people saved for reviews are nobody's assignees by themselves", async t => {
+  const f = await world(t);
+  f.say("Assign somebody to example/app#1");
+  assert.ok(await f.run("gh pr edit 1 --add-assignee dana-k"));
+  f.say("Assign Dana to example/app#1");
+  assert.equal(await f.run("gh pr edit 1 --add-assignee dana-k"), null);
 });
 
 test("Allow once: steps in one command that undo each other are one run, in either order", async t => {

@@ -12,7 +12,7 @@ import { ourLine, type ImageRef, type ImageUpload } from "../shared/images";
 import type { Actor } from "../shared/actor";
 import { actorBy } from "../shared/actor";
 import {
-  ACTIONS_MAX, DISPATCH_PENDING, HANDOFF_ACTION, NOTE_LEAD, alsoLine, KIND_WORD, LIST_SHOWN, RECORDS_MAX, REPLY_LINE, UNDO_WINDOW_MS, actionsFor, baseReason, branchFor, dispatchFileSchema, dispatchRecordSchema,
+  ACTIONS_MAX, DISPATCH_PENDING, HANDOFF_ACTION, NOTE_LEAD, alsoLine, asRendered, KIND_WORD, LIST_SHOWN, RECORDS_MAX, REPLY_LINE, UNDO_WINDOW_MS, actionsFor, baseReason, branchFor, dispatchFileSchema, dispatchRecordSchema,
   effectiveActions, emptyDispatchFile, linearSource, parseSource, recentRecords, renderAction, resolveWhere, retryDelay, textHash, titleFor,
   undoable, usesBody, validateAction, builtinAction,
   type ActionAgent, type DispatchPlan, type ExistingWorkspace, type SourceRoute, type DispatchAction, type DispatchFile, type DispatchRecord, type DispatchSource, type OpenThread, type WhereProject, type TYPED_PARTS,
@@ -185,7 +185,7 @@ const pressedInNew = (input: DispatchInput, actor: Actor): boolean => actor.kind
 /** Where the words a person typed stand in the first message. Only their own press in New has any: not an agent's dispatch, a held plan or one another host handed over. */
 export function typedParts(input: DispatchInput, actor: Actor, source: Pick<DispatchSource, "kind" | "body">, instructions: string, asIs = false): DispatchRecord["typed"] {
   if (!pressedInNew(input, actor) || !input.typed?.length) return undefined;
-  const words = source.kind === "text" && input.typed.includes("words") && !ourLine(source.body, input.images) ? source.body.trim() : "", note = input.typed.includes("note") ? input.note?.trim() ?? "" : "";
+  const words = source.kind === "text" && input.typed.includes("words") && !ourLine(source.body, input.images) ? asIs ? source.body.trim() : asRendered(source.body) : "", note = input.typed.includes("note") ? input.note?.trim() ?? "" : "";
   const place = (text: string, after = "", from: "indexOf" | "lastIndexOf" = "lastIndexOf"): [number, number][] => { const at = text ? instructions[from](after + text) : -1; return at < 0 ? [] : [[at + after.length, at + after.length + text.length]]; };
   // Send as is starts with their words and has no lead before the note; the same words in a note we filled in are ours.
   const parts = [...place(words, "", asIs ? "indexOf" : "lastIndexOf"), ...place(note, asIs ? "\n\n" : NOTE_LEAD)];

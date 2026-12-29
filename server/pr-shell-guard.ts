@@ -384,6 +384,8 @@ export class PrShellGuard {
     const step = stepOf({ verb, targets: [prTarget(key)] }), tool = TOOL[verb];
     const people = step === "reviewers" || step === "assignees";
     const act: Act = people ? { ...named(verb, [{ key, logins: names }], this.d.context) } : { verb, targets: [prTarget(key)], ...(names.length ? { names: names.map(is => ({ is })) } : {}) };
+    // The people saved for a repository are its reviewers: nobody's assignees by themselves.
+    if (step === "assignees") delete act.saved;
     if (step === "review" && (s.text || verb === "review")) act.unseen = "The command posts a text the developer hasn't seen.";
     let args: Omit<StepArgs, "by"> = { tool: SHELL_STEP, args: { verb, keys: [key], names: [...names] } };
     if (verb === "retarget") {
