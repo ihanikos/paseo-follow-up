@@ -639,7 +639,9 @@ export function NewDialog({ request, theme, layout, navigation, onClose, openSet
       const shownGuess = planNow?.where.how === "words" && !overrides.projectId && planNow.where.projectId ? { projectId: planNow.where.projectId } : {};
       // The toast reads and undoes on the host the dispatch went to, whatever the dialog shows after it closes.
       const sentVia = viaRef.current; const sentHost = target && target !== fleet?.lead ? target.hostId : null;
-      const out = await send({ source, actionId, ...shownGuess, ...imageNames, ...overrides, note: overrides.note || undefined, ...(images ? { images } : {}) }) as { dispatchId: string; record: DispatchRecord };
+      // Words this window filled in (a row's Send to an agent, a link) aren't theirs until they change them. Another host's copy may be too old to take the field.
+      const typed = sentVia ? [] : [...row?.kind === "words" && !row.images && query !== (request.source ?? "") ? ["words" as const] : [], ...overrides.note && overrides.note !== request.note ? ["note" as const] : []];
+      const out = await send({ ...(typed.length ? { typed } : {}), source, actionId, ...shownGuess, ...imageNames, ...overrides, note: overrides.note || undefined, ...(images ? { images } : {}) }) as { dispatchId: string; record: DispatchRecord };
       // dispatch-is-quick: accepted is enough. The sheet closes now and a toast follows the dispatch to the end.
       img.clear(); setQuery(request.source ?? "");
       followDispatch(out.record, {

@@ -198,7 +198,7 @@ test("the bridge offers action tools to Paseo-launched root agents only, honestl
   const hint = (n: string) => found.actions.find(x => x.name === n)!;
   assert.equal(hint("merge").destructive, true); assert.equal(hint("list_prs").readOnly, true);
   assert.equal(hint("add_reviewers").readOnly, undefined); assert.equal(hint("add_reviewers").destructive, undefined);
-  assert.match(String(hint("add_reviewers").description), /Only when the developer asked/);
+  assert.match(String(hint("add_reviewers").description), /Runs when the PR workflow allows it or the developer asked you/);
   assert.match(on[0].result.instructions, /assign reviewers on all/);
   assert.deepEqual(JSON.parse((await readFile(calls, "utf8")).trim()), { method: "follow.agent-act", input: { tool: "list_prs", args: { needs_reviewers: true }, agentId: "orchestrator" } });
   for (const env of [{}, { FOLLOW_UP_ROOT: "1", FOLLOW_UP_RECOVERY: "1" }] as Record<string, string>[]) assert.deepEqual((await ask(env))[1].result.tools, [], "no tools for a subagent, an outside session or recovery");

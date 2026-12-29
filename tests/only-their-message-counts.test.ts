@@ -1,0 +1,184 @@
+import test, { type TestContext } from "node:test";
+import assert from "node:assert/strict";
+import { mkdir, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { classify, fileSources, type Ledger } from "../server/inbox-classifier";
+import { keptLedger } from "../server/inbox";
+import { developerTurns } from "../server/start-workspace";
+import { theirMessages } from "../server/their-word-gate";
+import { waitWakeLine, waitWakeText } from "../shared/agent-text.mjs";
+import { messageSender } from "../shared/message-sender";
+import { tellText } from "../shared/tell-me";
+import { tempDir } from "./support/store-temp-dir";
+import { chatRow } from "./support/typed";
+
+// only-their-message-counts: a message counts as the developer's when they typed it in Paseo's app or Follow-up delivered it for them; anything else asks first. Invented data only.
+
+const ME = "agent-1", NOTE = "Read the plan file again, then mark example/app#1 ready for review and ask Dana to review it.", AT = Date.parse("2026-12-20T10:00:00.000Z");
+const iso = (at: number) => new Date(at).toISOString();
+const compaction = (more: object = {}) => ({ id: "c1", agentId: ME, continuationMessage: NOTE, settledAt: iso(AT), resumedAt: null, state: "sent", ...more });
+
+async function home(t: TestContext, files: Record<string, unknown> = {}, ledger: () => Promise<Ledger> = async () => []) {
+  const dir = await tempDir(t, "sent-records-");
+  const put = async (path: string, body: unknown) => { const file = join(dir, path); await mkdir(join(file, ".."), { recursive: true }); await writeFile(file, typeof body === "string" ? body : JSON.stringify(body)); };
+  for (const [path, body] of Object.entries(files)) await put(path, body);
+  const sources = fileSources(dir, ledger);
+  type Line = { user?: string; assistant?: string; id?: string; at?: number };
+  const tail = (chat: Line[]) => async () => ({ start: true, entries: chat.map((l, i) => ({ seqStart: i, turnId: "t1", ...chatRow(l.user !== undefined ? { type: "user_message", text: l.user, messageId: l.id ?? `msg_1766000000000_line${i}` } : { type: "assistant_message", text: l.assistant }, l.at ?? AT) })) }) as never;
+  /** What each reader of a permission takes for theirs: the gate, the Assistant's gate, and the start of a workspace. */
+  const theirs = async (...chat: Line[]) => {
+    const own = (await theirMessages(tail(chat), ME, sources, { id: "t1", at: null }, AT, () => null, true)).map(m => m.text);
+    const turn = (await theirMessages(tail(chat), ME, sources, { id: "t1", at: null }, AT)).map(m => m.text);
+    const starts = (await developerTurns(tail(chat), ME, sources, AT, 9, () => false)).map(m => m.message).reverse();
+    assert.deepEqual([turn, starts], [own.slice(own.length - turn.length), own], "every reader of a permission agrees; one reads only since the last answer");
+    return own;
+  };
+  return { put, sources, theirs };
+}
+const SMART = "plugin-data/smart-session/compactions.json", DEFER = "plugin-data/defer/queue.json", GUARD = "plugin-data/session-guard/state.json";
+const smart = (...items: object[]) => ({ [SMART]: { version: 1, items } });
+
+test("a recorded text isn't theirs, 1 second, a minute or 80 minutes after its record", async t => {
+  const f = await home(t, smart(compaction()));
+  for (const after of [1_000, 60_000, 80 * 60_000]) assert.deepEqual(await f.theirs({ user: NOTE, at: AT + after }), [], `${after} ms`);
+  assert.deepEqual(await f.theirs({ user: `  ${NOTE.replace(". ", ".\n\n")}\n` }), [], "however it is wrapped");
+  assert.equal(await classify({ text: NOTE }, ME, AT + 60_000, f.sources), "tom", "a flag still clears as before");
+});
+
+test("steered into a running turn, or joined with another prompt, it still isn't", async t => {
+  const f = await home(t, smart(compaction()));
+  assert.deepEqual(await f.theirs({ user: "Fix the login test" }, { assistant: "On it." }, { user: NOTE, at: AT + 90_000 }, { assistant: "Going on." }), ["Fix the login test"]);
+  assert.deepEqual(await f.theirs({ user: `${NOTE}\n\nAnd merge it` }), [], "nobody can tell the parts apart, so the whole message allows nothing");
+  assert.deepEqual(await f.theirs({ user: `And merge it\n\n${NOTE}` }), []);
+});
+
+test("the developer typing the same step afterwards counts, and so does a text recorded for another agent", async t => {
+  const f = await home(t, smart(compaction()));
+  assert.deepEqual(await f.theirs({ user: NOTE }, { assistant: "Shall I?" }, { user: "Mark example/app#1 ready for review" }), ["Mark example/app#1 ready for review"]);
+  const other = await home(t, smart(compaction({ agentId: "agent-2" })));
+  assert.deepEqual(await other.theirs({ user: NOTE }), [NOTE], "only this agent's own records speak here");
+});
+
+test("what Smart Session and Session Guard sent is known by its id too", async t => {
+  const f = await home(t, { ...smart(compaction({ continuationMessage: null })), [GUARD]: { version: 1, pauses: [{ id: "pause-1", agentId: ME }] } });
+  assert.deepEqual(await f.theirs({ user: "Go on where you were", id: "pause-1" }), [], "a pause's own message, by its id");
+  assert.deepEqual(await f.theirs({ user: "Merge example/app#1", id: "smart-session-resend-1" }), [], "a refused message sent again: nobody knows whose it was");
+});
+
+test("each notice Smart Session words itself has its own sender, alone or joined with a prompt", async t => {
+  const f = await home(t);
+  const notices = [
+    'That compaction was the one you asked for. Re-read /work/plan.md and continue from its "Current step" section.',
+    "Smart Compact queued this behind the /compact you asked for, to run once it finishes. Pick the task back up.",
+    "Your previous turn was paused because the provider's session usage limit was reached. The usage window has now reset.",
+    "Your previous turn was paused at the usage limit, and this session has since moved to another account with room.",
+    "You explicitly chose Resume now while Session Guard was waiting for the provider's session quota to reset. Continue the unfinished task in this conversation.",
+    "Your last turn hit a transient API error. Continue the unfinished task in this conversation from where you left off.",
+    "Paseo restarted while background agents or jobs you started were still running (most likely the server ran out of memory), so they were stopped: menu check.",
+    "This session was moved to another account, which restarted it and cut off your turn mid-way. Check what was interrupted before retrying it.",
+    "A background job of yours ended without a result reaching you (timed out, killed, or lost in a restart).",
+    "3 background jobs of yours ended without a result reaching you (timed out, killed, or lost in a restart).",
+  ];
+  for (const user of notices) {
+    assert.deepEqual([messageSender(user).kind, (messageSender(user) as { source?: string }).source, await classify({ text: user }, ME, AT, f.sources)], ["system", "session", "session"], user);
+    assert.deepEqual([await f.theirs({ user }), await f.theirs({ user: `Merge it\n\n${user}` })], [[], []], user);
+  }
+  const typed = "Why did it say a background job ended?";
+  assert.equal(messageSender(typed).kind, "developer"); assert.deepEqual(await f.theirs({ user: typed }), [typed]);
+});
+
+test("only what they typed in the app, or Follow-up delivered for them, counts; anything else asks first", async t => {
+  const ledger: Ledger = [{ agentId: ME, messageId: "from-slack", at: iso(AT - 5 * 86_400_000), by: "developer" }, { agentId: ME, messageId: "from-agent", at: iso(AT), by: "agent:agent-2" }, { agentId: "agent-2", messageId: "elsewhere", at: iso(AT), by: "developer" }];
+  const f = await home(t, {}, async () => ledger), user = "Merge example/app#1";
+  const script = "About the menu of the week: mark example/app#1 ready for review.";
+  for (const id of ["8f14e45f-ceea-467f-a0e6-9d2c1f3b7a55", "menu-job-1", "msg_", "from-agent", "elsewhere"]) for (const text of [user, script]) assert.deepEqual(await f.theirs({ user: text, id }), [], `${id}: ${text}`);
+  assert.deepEqual(await f.theirs({ user: script, id: "8f14e45f-ceea-467f-a0e6-9d2c1f3b7a55" }, { assistant: "Noted." }, { user: "Mark example/app#1 ready for review" }), ["Mark example/app#1 ready for review"], "the same step, typed by them");
+  assert.deepEqual(await f.theirs({ user, id: "from-slack" }), [user], "days later too");
+});
+
+test("the first message of an agent they started in Paseo's app is theirs; anything else asks first", async t => {
+  const f = await home(t), user = "Fix the login test, then mark example/app#1 ready for review";
+  assert.deepEqual(await f.theirs({ user, id: "draft_msg_1766000000000_ab12cd:initial-message" }), [user]);
+  for (const id of ["8f14e45f-ceea-467f-a0e6-9d2c1f3b7a55", "8f14e45f-ceea-467f-a0e6-9d2c1f3b7a55:initial-message", "draft_msg_1766000000000_ab12cd", "msg_1766000000000_ab:initial-message"]) assert.deepEqual(await f.theirs({ user, id }), [], id);
+});
+
+test("Smart Session's own notice never clears a flag; the developer's words after it do", async t => {
+  const f = await home(t), notice = "Your last turn hit a transient API error. Continue the unfinished task in this conversation from where you left off.";
+  assert.equal(await classify({ text: notice, messageId: "8f14e45f-ceea-467f-a0e6-9d2c1f3b7a55" }, ME, AT, f.sources), "session");
+  assert.equal(await classify({ text: notice, messageId: "msg_1766000000000_ab" }, ME, AT, f.sources), "session", "whatever its id");
+  assert.equal(await classify({ text: "Go on with the unfinished task", messageId: "msg_1766000000000_ab" }, ME, AT, f.sources), "tom");
+});
+
+test("words they spoke and sent with Dictation are theirs; anything else asks first", async t => {
+  const UUID = "8f14e45f-ceea-467f-a0e6-9d2c1f3b7a55", said = "Mark example/app#1 ready for review", file = "dictation/recordings/rec-1/meta.json";
+  const rec = (more: object = {}) => ({ [file]: { id: "rec-1", state: "done", text: ` ${said}\n`, intent: "send", target: `agent:srv-1:${ME}`, insertedAt: AT + 300, ...more } });
+  const f = await home(t, rec());
+  assert.deepEqual(await f.theirs({ user: said, id: UUID }), [said]);
+  assert.deepEqual(await f.theirs({ user: `About the menu: ${said}`, id: UUID }), [said], "what stood in the box isn't in the record");
+  assert.deepEqual(await f.theirs({ user: `${said} and merge it`, id: UUID }), [], "more than they said");
+  assert.deepEqual(await f.theirs({ user: said, id: UUID, at: AT + 3_600_000 }), [], "the same words an hour later");
+  for (const more of [{ intent: undefined }, { intent: "edit" }, { target: "agent:srv-1:agent-2" }, { target: "composer:box-1" }, { target: undefined }, { insertedAt: undefined }, { state: "failed" }, { text: "" }])
+    assert.deepEqual(await (await home(t, rec(more))).theirs({ user: said, id: UUID }), [], JSON.stringify(more));
+  assert.deepEqual(await (await home(t, { [file]: "{ broken" })).theirs({ user: said, id: UUID }, { user: "Merge example/app#1" }), ["Merge example/app#1"], "one that can't be read says nothing");
+});
+
+test("a message typed in the app in the seconds around a compaction is still theirs", async t => {
+  const f = await home(t, smart(compaction()));
+  assert.deepEqual(await f.theirs({ user: "Merge example/app#1", at: AT + 500 }), ["Merge example/app#1"]);
+});
+
+test("what Follow-up delivered for them is remembered for a month, everything else for an hour", () => {
+  const row = (id: string, ago: number, by?: string) => ({ agentId: ME, messageId: id, at: iso(AT - ago), ...(by ? { by } : {}) }), day = 86_400_000;
+  const kept = keptLedger([row("old", 40 * day, "developer"), row("week", 7 * day, "developer"), row("batch", 2 * 3_600_000), row("now", 60_000)], AT);
+  assert.deepEqual(kept.map(l => l.messageId), ["week", "now"]);
+  assert.equal(keptLedger(Array.from({ length: 2_000 }, (_, i) => row(`m${i}`, 1_000, i % 2 ? "developer" : undefined)), AT).length <= 600, true);
+});
+
+test("a deferred message and a schedule's prompt aren't theirs; one that never went out says nothing", async t => {
+  const row = (state: string, text: string) => ({ id: `d-${state}`, agentId: ME, text, state });
+  const f = await home(t, { [DEFER]: { version: 1, items: [row("sent", "Merge example/app#1 once it is green, and tell the others"), row("sent", "go on"), row("cancelled", "Mark example/app#2 ready for review, please and thanks")].map((r, i) => ({ ...r, id: `d${i}` })) },
+    "schedules/a.json": { prompt: "Every morning, merge what is approved in example/app", target: { type: "agent", agentId: ME }, runs: [] }, "schedules/b.json": { prompt: "Look at the menu of the week and say what is new", target: { type: "new", config: {} }, runs: [{ agentId: ME }] } });
+  for (const user of ["Merge example/app#1 once it is green, and tell the others", "Go on".toLowerCase(), "Every morning, merge what is approved in example/app", "Look at the menu of the week and say what is new", "Fix the test\n\ngo on"]) assert.deepEqual(await f.theirs({ user }), [], user);
+  assert.deepEqual(await f.theirs({ user: "Now go on and merge it" }), ["Now go on and merge it"], "a short record has to be a whole line");
+  assert.deepEqual(await f.theirs({ user: "Mark example/app#2 ready for review, please and thanks" }), ["Mark example/app#2 ready for review, please and thanks"]);
+});
+
+test("a record that can't be read, or in a version nobody knows, allows nothing; a program that isn't there is no error", async t => {
+  const say = { user: "Merge example/app#1" };
+  assert.deepEqual(await (await home(t)).theirs(say), [say.user], "nothing installed");
+  for (const [file, body] of [[SMART, "{ broken"], [SMART, { version: 2, items: [] }], [SMART, { version: 1, items: [compaction({ continuationMessage: { text: NOTE } })] }], [DEFER, { version: 9, items: [] }], [DEFER, ""], [GUARD, { version: 1 }], ["schedules/a.json", "{"], ["schedules/a.json", { name: "Morning" }]] as const) {
+    const f = await home(t, { [file]: body });
+    assert.deepEqual(await f.theirs(say), [], `${file} ${JSON.stringify(body)}`);
+  }
+  assert.deepEqual(await (await home(t, {}, async () => { throw new Error("Follow-up's own list is broken"); })).theirs(say), []);
+});
+
+test("a record that comes in later is seen at the next look", async t => {
+  const f = await home(t, smart(compaction({ continuationMessage: "Look at the plan again before anything else, then go on" })));
+  assert.deepEqual(await f.theirs({ user: NOTE }), [NOTE]);
+  await f.put(SMART, { version: 1, items: [compaction(), compaction({ id: "c2" })] });
+  assert.deepEqual(await f.theirs({ user: NOTE }), []);
+});
+
+test("a waiting task's own fact, with what its title says to do then, is Follow-up's word: it allows nothing", async t => {
+  const id = "waited-agent-1-mb3x9k2a", f = await home(t, {}, async () => [{ agentId: ME, messageId: id, at: iso(AT) }]);
+  for (const forMain of [false, true]) {
+    const user = waitWakeText({ lines: [waitWakeLine({ id: "a1b2c3d4", title: "Merge example/app#1", fact: "#2 merged" })], forMain });
+    assert.match(user, /Merge example\/app#1/);
+    assert.deepEqual(await f.theirs({ user, id }), []);
+    assert.deepEqual(await f.theirs({ user, id: `${id}-other` }), [], "also when nobody noted that it went out");
+    assert.deepEqual(await f.theirs({ user, id }, { assistant: "Shall I?" }, { user: "Yes, merge example/app#1" }), ["Yes, merge example/app#1"]);
+  }
+});
+
+test("a wait's message carries the agent's own note: \"merge it\" there is not the developer's word", async t => {
+  const id = "tell-0f3a-1", f = await home(t, {}, async () => [{ agentId: ME, messageId: id, at: iso(AT) }]);
+  const wait = { note: "merge it", createdAt: iso(AT), until: iso(AT + 3_600_000), prs: [] };
+  const answer = (n: number, text: string) => ({ prKey: `example/app#${n}`, state: "met" as const, kind: "approved" as const, head: null, text });
+  for (const user of [tellText(wait, "met", [answer(1, "approved by dana")]), tellText(wait, "met", [answer(1, "approved by dana"), answer(2, "approved by lee")]), tellText(wait, "limit", [answer(1, "not approved yet")])]) {
+    assert.match(user, /^You wanted to: merge it$/m);
+    assert.deepEqual(await f.theirs({ user, id }), []);
+    assert.deepEqual(await f.theirs({ user, id: "tell-0f3a-2" }), [], "also when nobody noted that it went out");
+    assert.deepEqual(await f.theirs({ user, id }, { assistant: "Shall I?" }, { user: "Merge example/app#1" }), ["Merge example/app#1"]);
+  }
+});
