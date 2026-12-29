@@ -230,7 +230,7 @@ test("set_question_mode hides the Still needed? row and shows it again, planned 
   assert.equal(await until(), null); assert.equal(doc.values.still_needed_after, "14d");
 });
 
-test("set_question_mode turns the Assistant's own ideas back to asking, and never on: that is the developer's press alone (invariant 1601)", async () => {
+test("set_question_mode turns the Assistant's own ideas back to asking, and never on: that is the developer's press alone (invariant 1612)", async () => {
   let values: Record<string, unknown> = { mode: "stop" };
   const f = rpcFixture({ questions: { read: async () => ({ revision: "q1", values }), write: async (_: string, next: Record<string, unknown>) => { values = next; return { status: "saved" }; } } } as Partial<AgentActionDeps>);
   assert.equal((await f.agent.run("a", "question_settings", {}) as { own_ideas: string }).own_ideas, "ask");

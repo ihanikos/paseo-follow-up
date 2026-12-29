@@ -306,7 +306,7 @@ it answers itself, bigger work goes to a new workspace.
   queued for another host isn't reported back. If the Assistant starts a subagent anyway (Claude Code's Agent, Paseo's
   `create_agent`, `paseo run`), the hook's PostToolUse adds one plain line pointing at `start_workspace` pr=false, at
   most once in 10 minutes (`assistantSubagentNudge`); nothing is blocked.
-- <a id="a-true-quote-starts-it"></a>**A true quote starts it** (invariant 1601, `a-true-quote-starts-it`, `server/open-requests.ts`).
+- <a id="a-true-quote-starts-it"></a>**A true quote starts it** (invariant 1612, `a-true-quote-starts-it`, `server/open-requests.ts`).
   The Assistant passes the developer's own words for a start as `asked` (`start_workspace`, `dispatch`), and Follow-up checks only that they
   stand in a message the developer wrote to it. What they mean, and whether they were taken back, is the Assistant's to read.
   - *What a quote is:* four words in a row or more of one message, or a whole message. Case, spaces, quote marks and a chat

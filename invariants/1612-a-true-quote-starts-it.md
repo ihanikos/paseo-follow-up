@@ -1,4 +1,4 @@
-1601. **A true quote starts it** (`a-true-quote-starts-it`, `findQuote` and `AskedStarts` in `server/open-requests.ts`). The
+1612. **A true quote starts it** (`a-true-quote-starts-it`, `findQuote` and `AskedStarts` in `server/open-requests.ts`). The
    Assistant starts what the developer asked for: it passes their own words as `asked`, and Follow-up checks one thing, that
    those words stand in a message the developer wrote to it (Paseo, Slack, Telegram, a voice note), any time and whatever
    came after. Where words stand, never what they mean: whether they asked, and whether they took it back, is the
