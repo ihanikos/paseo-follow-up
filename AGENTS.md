@@ -203,7 +203,7 @@ the extra scripts, and how to start an isolated preview daemon (`npm run preview
 
 - Before starting one, check the host's Paseo working set: `memory.current` minus `inactive_file` from
   `/sys/fs/cgroup/system.slice/paseo.service/` must be under 75 % of the service's memory limit. This is a coarse
-  manual check. The governor's own measure, which also subtracts `slab_reclaimable`, is in
+  manual check. The governor's own measure, which also subtracts `active_file` and `slab_reclaimable`, is in
   [docs/resources.md](docs/resources.md).
 - Run one harness daemon at a time, and stop it when you're done.
 - Synthetic data only. Never point a check at `~/.paseo`, the live daemon or a live plugin install.
