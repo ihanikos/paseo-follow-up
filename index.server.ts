@@ -48,9 +48,10 @@ import { pluginCall, pluginCallRpc } from "./server/plugin-call";
 import { isRecovery, withRuntimePrelude, invokeSelf, PLUGIN_ID } from "./shared/legacy";
 import { displayPreferences, followUpRowMigration, rankerEnabled, trustBypassEnabled } from "./shared/display";
 import { closeAsk, deferredNow, DEFAULT_QUESTION_MODE, QUESTION_DEDUPE_MIGRATION, anyAnsweredInChat, dropUnsentAnswers, collapseDuplicateQuestions, questionPreferences, isOpen as questionOpen, type Question, type QuestionMode } from "./shared/questions";
-import { cardDecisions, CardActs } from "./server/card-runner";
+import { cardDecisions, CardActs, CardWorkers } from "./server/card-runner";
+import { isStepCard, ON_A_CARD, type CardWorld } from "./server/card-acts";
 import { AskedStarts } from "./server/open-requests";
-import { HeldPlans, arrival, withoutPlans } from "./server/held-plans";
+import { HeldPlans, arrival, leaving, withoutPlans } from "./server/held-plans";
 import { askQuestion, coverNote, mergedDecisionsNote, stillOpenNote, needsYouLinks, needsYouQuestions, recordAnswer, settleAsks, syncTaskQuestions, turnQuestionsRecord, undoDismiss, withdrawQuestion } from "./server/questions";
 import { dismissItem, dismissedNeeds, undoDismissItem } from "./server/dismiss";
 import { developerSetSpec } from "./server/spec";
@@ -129,7 +130,7 @@ import { ASSISTANT_FLEET_CONTRACT, assistantHereLine } from "./shared/assistant-
 import { pendingRepair, repairOf } from "./server/pr-send-fix";
 import { sendItems } from "./shared/send-words";
 import { ReviewerConfigStore, ReviewerSuggestions, lastAskedFromHistory } from "./server/reviewer-config";
-import { lastAsked, mergeAsked, repoKey } from "./shared/reviewers";
+import { askedFor, lastAsked, mergeAsked, repoKey } from "./shared/reviewers";
 import { Graphite } from "./server/graphite";
 import { BrowserBridge } from "./server/browser-bridge";
 import { PrActions } from "./server/pr-actions";
@@ -183,8 +184,10 @@ import { RepliedOpen, stillOpenAfterReply } from "./server/replied-open";
 import { turnIdOf, ourSendCanceled } from "./shared/status";
 import { answerStillNeeded, reopenTask, updateObligation, waiveTask } from "./server/obligations";
 import { LandedCloses, releaseReader } from "./server/landed-closes";
-import { readFailedEmpty, type PrInboxView } from "./shared/pr-inbox";
+import { mineOf, readFailedEmpty, type PrInboxView } from "./shared/pr-inbox";
 import { TheirWord } from "./server/their-word-gate";
+import { BY_AGENT } from "./shared/activity";
+import { moreAllowed, StepGate, stepPlan, type StepArgs, type StepContext } from "./server/pr-steps-gate";
 import { askPrReader, OutdatedAsks } from "./server/outdated-asks";
 import { FinishGitReader, restoreMcpConfig } from "./server/finish-git";
 import { foldersOf, knowsFolder } from "./server/proven-folder";
@@ -198,7 +201,7 @@ import { ASK_CANDIDATES_MAX, DAY_CARD_KIND, DAY_CARD_VERSION, askReplySchema, ch
 import { sinceBlock } from "./shared/brief-since";
 import { current as currentSweep, queueIssues, zoned } from "./shared/linear-queue";
 import { daemonDirectory, guardPath } from "./server/inbox-directory";
-import { compactionOnly, fileSources } from "./server/inbox-classifier";
+import { compactionOnly, fileSources, type Sources } from "./server/inbox-classifier";
 import { daemonReopenGap, onBeforeSend, onDaemonConnect, onDaemonReconnect, openConnection, REOPEN_GAP_MS, sharedConnect, type OpeningAgent } from "./server/daemon";
 import { MissedOpens } from "./server/missed-opens";
 import { MessageQueue, undeliveredEntry } from "./server/message-queue";
@@ -216,7 +219,7 @@ import { QueueNext } from "./server/queue-next";
 import { QueueReads } from "./server/queue-reads";
 import { anyNoReview, commandName, handsMergeBack, mayLabel, reviewRules } from "./shared/pr-workflow";
 import { saveWorkflow } from "./server/workflow-words";
-import { configReviewRules, emptyPrWorkflowConfig, mergeMethodFor, noReviewRepos } from "./shared/workflows";
+import { configReviewRules, emptyPrWorkflowConfig, mergeMethodFor, noReviewRepos, workflowFor, type SetPrWorkflowInput } from "./shared/workflows";
 import { gitProjectRepo } from "./server/daemon";
 import { gitlabHosts, glabSetupStatus } from "./server/gitlab-hosts";
 import { batchArchive, pruneUnsent } from "./server/batch-archive";
@@ -405,7 +408,8 @@ export default function contribute(host: PluginServerContext) {
     }) as typeof handler : handler;
     // A schema error inside a handler (an internal cap, a stored record that no longer fits) reaches the caller as one
     // plain sentence, its issues logged; never as the validator's JSON (invariant pr-scale-lists-batch-not-throw).
-    const plain = async (input: unknown, context: RpcContext) => { try { return await (run as (i: unknown, c: RpcContext) => unknown)(input, context); } catch (error) { throw plainError(error); } };
+    // The app and an agent get a card without what it holds (a-card-is-sent-as-it-can-be-pressed).
+    const plain = async (input: unknown, context: RpcContext) => { try { return leaving(await (run as (i: unknown, c: RpcContext) => unknown)(input, context)); } catch (error) { throw plainError(error); } };
     // Invariant 439: a client RPC is the developer's click, one with an agentId (the stdio bridge) an agent's tool;
     // GitHub's budget serves clicks first, then agents, then Follow-up's own background reads.
     // a-developer-write-never-waits-on-a-tick, an-agent-write-never-waits-on-a-tick: neither's store writes are held
@@ -948,7 +952,8 @@ export default function contribute(host: PluginServerContext) {
   let appOpen: () => boolean = () => false;
   let polledAt = 0;
   // Who sent a message (server/inbox-classifier.ts): the inbox and the Overseer's new-workspace gate read one ledger.
-  const senderSources = fileSources(paseoHome, async () => (await inbox.store.snapshot()).ledger);
+  const fromFiles = fileSources(paseoHome, async () => (await inbox.store.snapshot()).ledger);
+  const senderSources: Sources = { ...fromFiles, typed: async (agentId, text, at) => await dispatcher.typedFor(agentId, text, at) ?? await fromFiles.typed!(agentId, text, at) };
   // The main agent's load (docs/coordination.md section 3): fed by the inbox's turn-start classification, read on demand.
   const turnLoad = new TurnLoad();
   const inbox: Inbox = new Inbox(directory, {
@@ -1041,7 +1046,7 @@ export default function contribute(host: PluginServerContext) {
       catch { return null; }
     },
   });
-  onBeforeSend((agentId, messageId, by) => inbox.noteDelivery(agentId, messageId, by === "developer" || by?.startsWith("agent:") ? by as "developer" | `agent:${string}` : undefined));
+  onBeforeSend((agentId, messageId, by) => inbox.noteDelivery(agentId, messageId, by === "developer" || by?.startsWith("agent:") ? by as "developer" | `agent:${string}` : undefined, by === "developer" ? queue.writtenAt(messageId) : undefined));
   // a-message-is-saved-before-sent-and-arrives-once: every message to an agent goes through one queue (queue.json).
   // Pasted images (every-agent-field-takes-images): files under images/, refs on the queue item and the dispatch record.
   const imageStore = new ImageStore(directory);
@@ -2449,26 +2454,26 @@ export default function contribute(host: PluginServerContext) {
    * keeps the batch in inbound.json (docs/channels.md#inbound, issue #998). Its images ride it under invariant 97; an
    * agent known not to take them gets the words, and the line tells the developer (invariant 1282).
    */
-  const deliverLine = async (target: ChannelTarget, text: string, key: string, images: ImageRef[]): Promise<{ noImages: string } | void> => {
-    if (target.kind === "agent") return handLine(target.agentId, text, key, images);
+  const deliverLine = async (target: ChannelTarget, text: string, key: string, images: ImageRef[], at?: number): Promise<{ noImages: string } | void> => {
+    if (target.kind === "agent") return handLine(target.agentId, text, key, images, false, at);
     const line = key.startsWith("slack:") ? "slack" as const : "telegram" as const, [{ chatOfKey }, { threadsOf }] = await Promise.all([import("./server/line-owed"), import("./shared/channel")]);
     // Kept first: whatever happens to the hand-over or the turn, it's answered or said (a-line-message-is-kept-until-answered).
     await (await lineOwed()).took({ key, line, chat: chatOfKey(key), thread: line === "slack" ? threadsOf(text).at(-1) ?? null : null, text, images });
-    return handToAssistant(text, key, images);
+    return handToAssistant(text, key, images, false, at);
   };
   /** One message to the Assistant, started first when it isn't running. A `notice` is Follow-up's, never the developer's words. */
-  const handToAssistant = async (text: string, key: string, images: ImageRef[], notice = false): Promise<{ noImages: string } | void> => {
+  const handToAssistant = async (text: string, key: string, images: ImageRef[], notice = false, at?: number): Promise<{ noImages: string } | void> => {
     if (!overseer) throw new Error("The Assistant isn't ready yet.");
     // A line's message can be the first thing after a start, before any event brought Paseo's API: the worker's own connection has it too.
     const agentId = (await overseer.begin(api)).agentId!;
-    return notice ? noticeToAssistant(agentId, text, key) : handLine(agentId, text, key, images, true);
+    return notice ? noticeToAssistant(agentId, text, key) : handLine(agentId, text, key, images, true, at);
   };
-  const handLine = async (agentId: string, text: string, key: string, images: ImageRef[], assistant = false): Promise<{ noImages: string } | void> => {
+  const handLine = async (agentId: string, text: string, key: string, images: ImageRef[], assistant = false, /** When they wrote it. */ at?: number): Promise<{ noImages: string } | void> => {
     const agent = !images.length ? null : await gateway.directory.find(agentId).catch(() => null)
       ?? (assistant ? { provider: (await overseer!.agentInfo()).configured.provider } : null);
     const { batchFor } = await import("./server/line-images");
     const batch = batchFor(agent, text, images);
-    await queue.enqueueOnce(key, messageItem(agentId, batch.text, key, "developer", batch.images));
+    await queue.enqueueOnce(key, { ...messageItem(agentId, batch.text, key, "developer", batch.images), ...(at ? { createdAt: new Date(at).toISOString() } : {}) });
     if (batch.noImages) return { noImages: batch.noImages };
   };
   // Built on first use (telegram-stays-off-start-up): a paired bot's first update, or saved inbound work at start. With
@@ -2713,7 +2718,7 @@ export default function contribute(host: PluginServerContext) {
         const pool = slackVoicePool ??= new voice.DecoderPool();
         return transcribeClip(line.download(clip, CLIP_MAX_BYTES, signal), { pool, engine: abortableEngine(voice.engineTranscriber(engineLink, "follow-up-slack", { signal }), signal), ffmpeg: await slackFfmpeg(), directory: join(directory, "slack") });
       },
-      deliver: (text, key, images) => deliverLine({ kind: "assistant" }, text, key, images),
+      deliver: (text, key, images, at) => deliverLine({ kind: "assistant" }, text, key, images, at),
       decide: {
         press: async (dm, value) => slackDecisionsMade ? (await slackDecisions()).press(dm, value) : null,
         claims: async (dm, threadTs, text) => !!slackDecisionsMade && (await slackDecisions()).claims(dm, threadTs, text),
@@ -3354,7 +3359,7 @@ export default function contribute(host: PluginServerContext) {
   handle(rpc.overseerStatusRpc, async () => { await requireReady(); return overseerStatus(); });
   handle(rpc.overseerStartRpc, async (_input, { paseo }) => { await requireReady(); seen(); await overseer!.start(paseo); return overseerStatus(); });
   // The Overseer's ask goes straight to it (Overseer.ask, not the queue): its images are sent from memory, never stored.
-  handle(rpc.overseerAskRpc, async ({ text, images }, { paseo }) => { await requireReady(); seen(); await overseer!.ask(paseo, text, images?.map(i => ({ data: i.data, mimeType: i.mimeType }))); return overseerStatus(); });
+  handle(rpc.overseerAskRpc, async ({ text, images }, context) => { await requireReady(); seen(); await overseer!.ask(context.paseo, text, images?.map(i => ({ data: i.data, mimeType: i.mimeType })), actorOf(context).kind === "developer"); return overseerStatus(); });
   // An attached image's thumbnail in agent text: a Paseo attachment path only, read-only (readAttachmentImage).
   handle(rpc.answerImageRpc, async ({ id, mimeType }) => imageStore.answerImage({ id, mimeType }));
   handle(rpc.attachmentImageRpc, async ({ src }) => readAttachmentImage(src, paseoHome));
@@ -3917,14 +3922,19 @@ export default function contribute(host: PluginServerContext) {
     log: line => console.warn(`[follow-up] ${line}`),
   });
   let cardActs: CardActs | null = null;
+  // a-pr-step-needs-permission: the cards of a workspace's agents, each workspace's pressed one after another.
+  let stepCards: CardWorkers | null = null;
+  const tidyStepCards = async () => stepCards?.forget(new Set((await store.snapshot()).workspaces.flatMap(w => w.archived ? [] : [w.id])));
   // An option starts work or does something else, so one of the two has nothing to do.
-  engine.pressed = async id => { await Promise.all([heldPlans.run(id), cardActs?.run(id)]); };
+  engine.pressed = async (workspaceId, id) => { await (workspaceId === ASSISTANT_KEY ? Promise.all([heldPlans.run(id), cardActs?.run(id)]) : stepCards?.of(workspaceId).run(id)); };
   overseer!.held = heldPlans;
   fleet.onEnd = (item, end) => heldPlans.landed(item, end);
   void ready.then(async () => {
     if (stopped || loadError) return;
     await heldPlans.open(() => dispatcher.start());
-    await cardActs?.open().catch(error => console.warn(`[follow-up] pressed cards can't go on: ${error instanceof Error ? error.message : String(error)}`));
+    const cut = (error: unknown) => console.warn(`[follow-up] pressed cards can't go on: ${error instanceof Error ? error.message : String(error)}`);
+    await cardActs?.open().catch(cut);
+    for (const w of (await store.snapshot()).workspaces) if (!w.archived && w.questions.some(isStepCard)) await stepCards?.of(w.id).open().catch(cut);
     // Pasted images no queue item or waiting dispatch references (a crash between saving and queueing) are removed.
     const removed = await imageStore.sweep(async () => {
       // The chat lines' files first, the queue after: a batch that moves meanwhile is in one or the other.
@@ -4839,20 +4849,80 @@ export default function contribute(host: PluginServerContext) {
     },
     // The directory's agent list (metadata only): a claim never loads or refreshes the main agent.
     agentInfo: async agentId => { const row = gateway.directory.cached(agentId) ?? (await gateway.directory.read()).agents.find(r => r.agent.id === agentId)?.agent; return row ? { status: row.status, activeTurn: row.activeTurn, pendingPermissions: row.pendingPermissions, archivedAt: row.archivedAt } : null; } };
+  // a-pr-step-needs-permission: the one gate of every agent's step on a pull request (server/pr-steps-gate.ts).
+  const savedReviewers = (repo: string) => { const now = askedFor(repo, null); return now.source === "repo" || now.source === "default" ? now.reviewers : []; };
+  const stepContext: StepContext = {
+    call: (method, input) => rpcBridge.call(method, input), workspace: id => agentActionDeps.theirWord!.workspace(id), mergeLabels: repo => agentActionDeps.theirWord!.mergeLabels(repo), saved: savedReviewers,
+    into: async key => (await prPage()).prs.find(p => prKeyOf(p.repo, p.number).toLowerCase() === key.toLowerCase())?.baseMerged?.into ?? null,
+  };
+  const prPage = () => rpcBridge.call("follow.pr-inbox", {}) as Promise<PrInboxView>;
+  const stepGate = new StepGate({
+    assistant: caller => theirWord.applies(caller), store, mode: questionMode,
+    holder: async caller => {
+      if (await theirWord.applies(caller)) return await assistantHolder(await wordAgent(caller), currentAssistant, store) ?? null;
+      const id = (await wordAgent(caller) as { workspaceId?: string | null }).workspaceId;
+      return (await store.snapshot()).workspaces.find(w => w.id === id && w.enable_tracking && !w.archived) ?? null;
+    },
+    workflow: async repo => workflowFor(await prWorkflow.read(), repo, reviewRules().logins).workflow,
+    mine: async key => {
+      const at = (await store.snapshot()).workspaces.flatMap(w => w.prs).find(p => p.key.toLowerCase() === key.toLowerCase())?.snapshot, author = at?.reviewers?.author;
+      if (at?.mine !== undefined) return at.mine;
+      if (author) return reviewRules().logins.some(l => l.toLowerCase() === author.toLowerCase());
+      const page = await prPage(), row = page.prs.find(p => prKeyOf(p.repo, p.number).toLowerCase() === key.toLowerCase());
+      return row ? mineOf(row, page.logins) : null;
+    },
+    word: (caller, act, work, as) => theirWord.run(caller, act, work, as),
+    freeze: (workspaceId, args) => (workspaceId === ASSISTANT_KEY ? cardActs! : stepCards!.of(workspaceId)).freeze(randomUUID(), "pr_step", args),
+    asked: (caller, workspaceId, question) => { void decisionsOpened(caller, workspaceId, [question]).catch(() => undefined); feeds.home(); },
+  });
+  agentActionDeps.prSteps = {
+    run: (...a) => stepGate.run(...a), loosen: (...a) => stepGate.loosen(...a), saved: stepContext.saved, into: stepContext.into,
+    more: async (tool, args) => {
+      if (tool === "use_host_settings") return ["Agents may then do on pull requests what that host's settings allow."];
+      const now = await prWorkflow.read(), next = structuredClone(now);
+      saveWorkflow(next, args as SetPrWorkflowInput, reviewRules().logins, true);
+      return moreAllowed(now, next, knownRepos(await store.snapshot()), reviewRules().logins);
+    },
+  };
+  agentActionDeps.stoppedMerge = async (keys, reason) => {
+    const why = `${BY_AGENT}${reason}`, at = new Date().toISOString(), is = (a: string) => keys.some(k => k.toLowerCase() === a.toLowerCase());
+    for (const w of (await store.snapshot()).workspaces.filter(w => !w.archived && w.prs.some(p => is(p.key)))) await store.mutateWorkspace(w.id, w => {
+      const last = w.prActions.findLast(a => a.kind === "disable_mwr" && a.prs.some(is) && Date.now() - Date.parse(a.createdAt) < 60_000);
+      if (last) last.result = why;
+      else { const prs = w.prs.filter(p => is(p.key)); w.prActions.push({ id: randomUUID(), kind: "disable_mwr", prs: prs.map(p => p.key), heads: Object.fromEntries(prs.map(p => [p.key, p.snapshot?.head ?? ""])), createdAt: at, state: "submitted", result: why }); }
+    });
+    const page = await prInbox(); for (const k of keys) page.noteStop(k, why);
+  };
   const agentActions = new AgentActions(agentActionDeps);
   // a-press-runs-any-plan: a pressed card runs the same dry run as the Assistant's tool, as the developer's own click. Only
   // a message says who wrote it, so an answer it sends goes as the Assistant's.
-  const cardActions = new AgentActions({ ...agentActionDeps, theirWord: undefined, approvals: undefined, inbox: { list: () => inbox.list(), act: input => inbox.act(input), noteAction: async () => undefined },
+  const cardActions = new AgentActions({ ...agentActionDeps, theirWord: undefined, prSteps: undefined, approvals: undefined, inbox: { list: () => inbox.list(), act: input => inbox.act(input), noteAction: async () => undefined },
     rpc: { validate: (method, input) => agentActionDeps.rpc!.validate(method, input), call: (method, input, actor) => agentActionDeps.rpc!.call(method, input, method === "follow.answer-question" ? actor : DEVELOPER) } });
+  const cardWorld = async (): Promise<CardWorld> => ({ state: await store.snapshot(), rows: (await inbox.list()).rows, now: Date.now(), timeZone: deviceZone.value, workflows: await prWorkflow.read().then(config => ({ config, logins: reviewRules().logins }), () => null) });
+  const stepDry = (args: StepArgs) => stepPlan(args, {
+    dry: (by, tool, given) => cardActions.dry(by, tool, given), context: stepContext,
+    heads: async () => new Map((await store.snapshot()).workspaces.flatMap(w => w.prs.map(p => [p.key, p.snapshot?.head ?? null] as const))),
+    setting: async (tool, given, reply) => {
+      const more = (await agentActionDeps.prSteps!.more(tool, reply.change)).join(" ");
+      if (tool === "use_host_settings") return { label: `Use ${String(given.host)}'s settings on every host`, detail: more, items: [{ key: "settings", name: `using ${String(given.host)}'s settings on every host`, exact: JSON.stringify(given.host) }] };
+      const said = ON_A_CARD.set_pr_workflow!.say(reply, given, await cardWorld());
+      return typeof said === "string" ? said : { ...said, detail: [more, said.detail].filter(Boolean).join(" ") };
+    },
+  });
+  stepCards = new CardWorkers(workspaceId => new CardActs({
+    at: workspaceId, store, reachable: () => dispatcher.reachable(), dry: (_tool, args) => stepDry(args as StepArgs), world: cardWorld,
+    send: questionId => engine.sendAnswer(workspaceId, questionId), asked: () => feeds.home(), log: line => console.warn(`[follow-up] ${line}`),
+  }));
   cardActs = new CardActs({
     store, reachable: () => dispatcher.reachable(),
     dry: async (tool, args, carries) => {
+      if (tool === "pr_step") return stepDry(args as StepArgs);
       const assistant = (await overseer!.state()).agentId;
       if (!assistant) throw new Error("The Assistant isn't there now.");
       const paseo = api;
       return tool === "send_to_agent" ? { reply: await overseer!.sendPlan(paseo, args as never), run: began => overseer!.sendPressed(paseo, args as never, began) } : cardActions.dry(assistant, tool, args, carries);
     },
-    world: async () => ({ state: await store.snapshot(), rows: (await inbox.list()).rows, now: Date.now(), timeZone: deviceZone.value, workflows: await prWorkflow.read().then(config => ({ config, logins: reviewRules().logins }), () => null) }),
+    world: cardWorld,
     send: questionId => engine.sendAnswer(ASSISTANT_KEY, questionId),
     asked: questions => { void overseer?.state().then(s => s.agentId ? decisionsOpened(s.agentId, ASSISTANT_KEY, questions) : undefined).catch(() => undefined); },
     log: line => console.warn(`[follow-up] ${line}`),
@@ -5269,7 +5339,7 @@ export default function contribute(host: PluginServerContext) {
     if (stopped) return;
     await tidySecrets();
     if (stopped) return;
-    secretTimer = setInterval(() => void tidySecrets(), 10 * 60_000); secretTimer.unref?.();
+    secretTimer = setInterval(() => { void tidySecrets(); void tidyStepCards().catch(() => undefined); }, 10 * 60_000); secretTimer.unref?.();
   }).catch(() => undefined);
   // A worker's first home value can come before Paseo's plugin list shows it: push the version once it is known.
   void ready.then(() => selfInstall()).then(() => homeFeed.changed(), () => undefined);
@@ -5285,7 +5355,7 @@ export default function contribute(host: PluginServerContext) {
   // before 0.21, which ignore the return value.
   const serve = <I extends ZodType, E extends ZodType>(contract: PluginSubscriptionContract<I, E>, run: (input: zOutput<I>, push: (event: unknown) => Promise<void>) => Cleanup) => {
     const handler = subscription(run);
-    try { server.handle(contract, (input, context) => handler(input, { push: context.push as (event: unknown) => Promise<void>, signal: context.signal })); } catch { /* A 0.15 host: no subscriptions. */ }
+    try { server.handle(contract, (input, context) => handler(input, { push: event => (context.push as (event: unknown) => Promise<void>)(leaving(event)), signal: context.signal })); } catch { /* A 0.15 host: no subscriptions. */ }
   };
   serve(rpc.workspacesFeed, (input, push) => workspacesFeed.serve(input.since, push, { patch: input.patch, maps: input.maps }));
   serve(rpc.inboxFeed, (_input, push) => inboxFeed.serve(push));
@@ -5819,7 +5889,7 @@ export default function contribute(host: PluginServerContext) {
       // context_reply takes the agent's last message after it as its answer; a turn that didn't have it, or can't be read, leaves it open.
       await contextRequests.turnEnded(event.agent.id, items, thisEnd).catch(() => undefined);
     }),
-    server.on("workspace.archived", async event => { await ready; if (!loadError && !stopped) void tidySecrets(event.workspace.id); if (!loadError && !stopped) await store.mutate(state => { const w = state.workspaces.find(w => w.id === event.workspace.id); if (w) w.archived = true; }); }),
+    server.on("workspace.archived", async event => { await ready; if (!loadError && !stopped) void tidySecrets(event.workspace.id); if (!loadError && !stopped) await store.mutate(state => { const w = state.workspaces.find(w => w.id === event.workspace.id); if (w) w.archived = true; }); if (!loadError && !stopped) await tidyStepCards().catch(() => undefined); }),
   ];
   // a-new-worker-starts-once-the-old-one-exits, the old side: when Paseo's process goes away without stopping this one
   // (2026-11-16: the daemon worker exited at its own 10 s force-exit, before it stopped any plugin, and its tree kill
@@ -5835,7 +5905,7 @@ export default function contribute(host: PluginServerContext) {
     gateway.directory.onAgentsChanged = () => {};
     gateway.directory.onWorkspacesRead = () => {}; workspaceStates.stop();
     clearInterval(reviewTimer); archiveReview.stop();
-    stopped = true; cardActs?.stop(); void prReviewsMade?.then(r => r.held.stop(), () => undefined); signInMade?.stop(); wait.close(); updater.stop(); pluginMove.stop(); governor.stop(); if (timer) clearTimeout(timer); if (aboutTimer) clearTimeout(aboutTimer); if (linkedTimer) clearTimeout(linkedTimer); if (titleTimer) clearTimeout(titleTimer); if (reportTimer) clearTimeout(reportTimer); aiJobs.stop(); inboundKept?.stop(); relayKept?.stop(); answersKept?.stop(); bundleKept?.stop(); owedKept?.stop(); void telegram.stop(); void slackKept?.stop(); slackInboundKept?.stop(); slackRelayKept?.stop(); slackVoicePool?.close(); voicePoolKept?.close(); dispatcher.stop(); heldPlans.stop(); ranker = null; if (inboxTimer) clearTimeout(inboxTimer); inbox.stop(); fullConversations.stop(); queue.stop(); rpcTiming.stop(); if (hookTimer) clearInterval(hookTimer); clearInterval(ghCommandsTimer); if (dueTimer) clearInterval(dueTimer); if (prsWarmTimer) clearTimeout(prsWarmTimer); memoryWatch?.stop(); displayOff?.(); usageWatch?.close(); removers.forEach(remove => remove());
+    stopped = true; cardActs?.stop(); stepCards?.stop(); void prReviewsMade?.then(r => r.held.stop(), () => undefined); signInMade?.stop(); wait.close(); updater.stop(); pluginMove.stop(); governor.stop(); if (timer) clearTimeout(timer); if (aboutTimer) clearTimeout(aboutTimer); if (linkedTimer) clearTimeout(linkedTimer); if (titleTimer) clearTimeout(titleTimer); if (reportTimer) clearTimeout(reportTimer); aiJobs.stop(); inboundKept?.stop(); relayKept?.stop(); answersKept?.stop(); bundleKept?.stop(); owedKept?.stop(); void telegram.stop(); void slackKept?.stop(); slackInboundKept?.stop(); slackRelayKept?.stop(); slackVoicePool?.close(); voicePoolKept?.close(); dispatcher.stop(); heldPlans.stop(); ranker = null; if (inboxTimer) clearTimeout(inboxTimer); inbox.stop(); fullConversations.stop(); queue.stop(); rpcTiming.stop(); if (hookTimer) clearInterval(hookTimer); clearInterval(ghCommandsTimer); if (dueTimer) clearInterval(dueTimer); if (prsWarmTimer) clearTimeout(prsWarmTimer); memoryWatch?.stop(); displayOff?.(); usageWatch?.close(); removers.forEach(remove => remove());
     // One deadline for every wait (worker-stop-never-waits-on-a-stuck-pass, server/teardown.ts): start-up and the work
     // in flight may be stuck on a daemon or CLI that never answers. Work that ends inside the deadline is saved; what
     // outlives it can't write, because the store closes before the lock is released. Nothing is awaited before
