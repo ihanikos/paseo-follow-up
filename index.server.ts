@@ -609,7 +609,7 @@ export default function contribute(host: PluginServerContext) {
     unreadSince: key => github.unreadSince(key),
     readAt: key => github.askedAt(key),
     agent: async id => {
-      const a = gateway.directory.cached(id) ?? (await gateway.directory.read({ fresh: "agents" })).agents.find(r => r.agent.id === id)?.agent;
+      const a = await gateway.directory.find(id);
       return a ? { status: a.status, archived: !!a.archivedAt, workspaceId: a.workspaceId ?? null } : null;
     },
     ended: watch => engine.waitEnded(watch),
@@ -623,7 +623,7 @@ export default function contribute(host: PluginServerContext) {
     agent: async id => {
       // A held pass never lists Paseo's agents: one the directory doesn't have is unknown until the hold ends.
       if (!gateway.directory.cached(id) && governor.level() !== "ok") throw new Error("not read while the machine is busy");
-      const a = gateway.directory.cached(id) ?? (await gateway.directory.read({ fresh: "agents" })).agents.find(r => r.agent.id === id)?.agent;
+      const a = await gateway.directory.find(id);
       return a ? { status: a.status, archived: !!a.archivedAt, workspaceId: a.workspaceId ?? null, parentAgentId: a.parentAgentId ?? a.labels?.["paseo.parent-agent-id"] ?? null } : null;
     },
     toOwner: () => gate("parked-wakes:owner"),
@@ -647,7 +647,7 @@ export default function contribute(host: PluginServerContext) {
     snapshot: () => store.snapshot(),
     mode: async () => { updatesOn = await gate("task-updates:say"); return updateMode(); },
     agent: async id => {
-      const a = gateway.directory.cached(id) ?? (await gateway.directory.read({ fresh: "agents" })).agents.find(r => r.agent.id === id)?.agent;
+      const a = await gateway.directory.find(id);
       return a ? { status: a.status, archived: !!a.archivedAt } : null;
     },
     clear: (id, heard) => store.mutateWorkspace(id, w => { if (heard) clearHeard(w, heard); else for (const o of w.obligations) delete o.unheard; }),
@@ -1797,7 +1797,7 @@ export default function contribute(host: PluginServerContext) {
   const agentCommands = new AgentCommands({
     store: new CommandsStore(directory),
     loaded: async id => {
-      const a = gateway.directory.cached(id) ?? (await gateway.directory.read({ fresh: "agents" })).agents.find(r => r.agent.id === id)?.agent;
+      const a = await gateway.directory.find(id);
       if (!a || a.archivedAt) return false;
       return withDaemon(async client => !!await gateway.directory.confirmLoaded(client, a));
     },
@@ -2016,7 +2016,7 @@ export default function contribute(host: PluginServerContext) {
     // parked-names-its-wake: a waiting task that names nothing that wakes it gets one note in the reply.
     const parkedNote = await gate("parked-wakes:note");
     // A named worker must be an agent Paseo knows (directory metadata; nothing is loaded).
-    if (!link && workingAgentId && workingAgentId !== agentId && !(gateway.directory.cached(workingAgentId) ?? (await gateway.directory.read({ fresh: "agents" })).agents.find(r => r.agent.id === workingAgentId)?.agent)) throw new Error("workingAgentId isn't an agent Paseo knows. Pass the id of the agent doing the task, or leave it out to record yourself.");
+    if (!link && workingAgentId && workingAgentId !== agentId && !await gateway.directory.find(workingAgentId)) throw new Error("workingAgentId isn't an agent Paseo knows. Pass the id of the agent doing the task, or leave it out to record yourself.");
     // an-ask-carries-what-it-points-at: a task's ask carries links as a question does, a linked picture as a picture card.
     const canShow = await cardsOn();
     if (!link) await requireCards(workspaceId, input.links);
@@ -2429,8 +2429,7 @@ export default function contribute(host: PluginServerContext) {
     return notice ? noticeToAssistant(agentId, text, key) : handLine(agentId, text, key, images, true);
   };
   const handLine = async (agentId: string, text: string, key: string, images: ImageRef[], assistant = false): Promise<{ noImages: string } | void> => {
-    const agent = !images.length ? null : gateway.directory.cached(agentId)
-      ?? (await gateway.directory.read({ fresh: "agents" }).catch(() => null))?.agents.find(r => r.agent.id === agentId)?.agent
+    const agent = !images.length ? null : await gateway.directory.find(agentId).catch(() => null)
       ?? (assistant ? { provider: (await overseer!.agentInfo()).configured.provider } : null);
     const { batchFor } = await import("./server/line-images");
     const batch = batchFor(agent, text, images);
@@ -4913,11 +4912,14 @@ export default function contribute(host: PluginServerContext) {
     timeZone: async () => (await briefClock()).timeZone,
     candidates: async () => (await finishModel()).rows.filter(r => r.finished).map(r => ({ w: r.w, title: r.title })),
     workspace: async id => (await store.snapshot()).workspaces.find(w => w.id === id) ?? null,
-    agents: async (id, fresh) => (await gateway.directory.read(fresh ? { fresh: "agents" } : undefined)).agents.map(r => r.agent).filter(a => a.workspaceId === id),
+    agents: async (id, fresh) => {
+      const { rows, absent } = fresh ? await gateway.directory.workspaceAgents(id) : { rows: await gateway.directory.read(), absent: null };
+      return rows.agents.map(r => r.agent).filter(a => a.workspaceId === id && !absent?.has(a.id));
+    },
     // Metadata only, never a load. Paseo also answers to the start of an id and to a title.
     agent: id => withDaemon(async client => { const a = (await client.fetchAgent(id))?.agent; return a?.id === id ? a : null; }),
     cwds: reviewFolders,
-    knowsFolder: id => knowsFolder(id, gateway.workspaceCwds, pressFolders, () => gateway.directory.read({ fresh: "agents" })),
+    knowsFolder: id => knowsFolder(id, gateway.workspaceCwds, pressFolders, async () => { const { rows, absent } = await gateway.directory.workspaceAgents(id); return { ...rows, agents: rows.agents.filter(r => !absent.has(r.agent.id)) }; }),
     folderStays: async id => keepsFolder((await gateway.directory.read()).workspaces.find(w => w.id === id)),
     readGit: w => finishGit.read(w, reviewFolders(w.id)),
     restoreMcp: id => restoreMcpConfig(reviewFolders(id)),
