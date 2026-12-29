@@ -62,8 +62,9 @@ export function registerSidebarSection(section: SidebarSection): () => void {
   return () => { if (reg.sections.delete(key)) bumpSections(reg); };
 }
 
-/** What `hostId`'s copy gave the merged list, or undefined once it left. By host: Settings knows the same copies by other keys. */
-export const copyOf = (hostId: string) => { const { sections, on } = sectionRegistry(); return (on ? sections.get(on.get(hostId) ?? "") : [...sections.values()].find(s => s.knownHost() === hostId))?.fleet; };
+/** What `hostId`'s copy gave the merged list, or undefined once it left. By host: Settings knows the same copies by other
+    keys, and a copy that registered again (an update, a reload) has a new key the list may not have placed yet. */
+export const copyOf = (hostId: string) => { const { sections, on } = sectionRegistry(); return (sections.get(on?.get(hostId) ?? "") ?? [...sections.values()].find(s => s.knownHost() === hostId))?.fleet; };
 
 export function useSections(): ReadonlyMap<string, SidebarSection> {
   const reg = sectionRegistry();

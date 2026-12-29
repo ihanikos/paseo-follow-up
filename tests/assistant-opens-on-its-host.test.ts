@@ -130,6 +130,19 @@ test("its copy left while Settings still lists that host: the panel, never the o
   assert.deepEqual(pressed(opened, lap), [["srv-lap", "overseer"]]);
 });
 
+// A plugin update or reload registers that copy again under a new key; with no merged list drawn, nothing places it.
+test("its copy registered again while no merged list is drawn: its chat; gone for good: the panel", async () => {
+  const opened: Opened[] = [], dev = hostCopy("srv-dev", "dev-box", opened, { runs: true }), lap = hostCopy("srv-lap", "laptop", opened, { runs: false });
+  const close = await page([dev, lap]).sidebar(); await close();
+  dev.off();
+  assert.deepEqual(pressed(opened, lap), [["srv-lap", "overseer"]], "away");
+  const again = hostCopy("srv-dev", "dev-box", opened, { runs: true });
+  assert.notEqual(registry().sections.get((dev.copy as { key: string }).key), registry().sections.get((again.copy as { key: string }).key));
+  for (const from of [lap, again]) assert.deepEqual(pressed(opened, from), [["srv-dev", "agt_dev-box"]], `back, pressed on ${from.label}`);
+  again.off();
+  assert.deepEqual(pressed(opened, lap), [["srv-lap", "overseer"]], "gone for good");
+});
+
 // The page reloaded with the Assistant's host off: only the other host's copy is there, and no choice was made on that page.
 test("the real worker: told another host has the Assistant, its status names none, and asking or starting it names that host", { timeout: 60_000 }, async t => {
   const host = await hangingHost(); t.after(() => host.close());
