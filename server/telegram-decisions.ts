@@ -37,7 +37,7 @@ export type DecisionQuestion = {
   links?: readonly { card?: string; url?: string; label?: string }[];
   /** The starts its options run (a-press-runs-its-plan): said in the message. */
   plans?: unknown[];
-  /** Not on a line, but for why a card came back when that stands there (`cameBack`). */
+  /** Not on a line, but for why it asks when the question only says its title again, and why a card came back (`cameBack`). */
   background?: string | null;
 };
 
@@ -196,7 +196,7 @@ export class TelegramDecisions<C extends number | string = number> {
     // an-ask-shows-its-links: what the words name is a link in them; every other page the question links stands under it.
     const known = askPrs(this.o.prs ? await this.o.prs(workspaceId).catch(() => []) : [], q.links ?? []);
     // a-card-that-came-back says why above its question, and the question only when it says more than the title.
-    const back = cameBack(q), said = back ? underTitle(q.question, q.title) : q.question;
+    const back = cameBack(q), under = underTitle(q.question, q.title), said = back ? under : under || q.background || q.question;
     const question = back && !said.startsWith(back) ? [back, said].filter(Boolean).join("\n") : said;
     const links = questionText(question, q.links ?? [], false, known.changes).below.flatMap(l => l.url ? [{ url: l.url, label: l.label?.trim() || l.url }] : []);
     const name = await this.o.name(workspaceId);

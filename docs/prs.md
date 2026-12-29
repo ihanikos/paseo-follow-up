@@ -425,12 +425,13 @@ rerunning checks, and turning off a merge or leaving a queue, which needs a `rea
 - **The developer's word** is a message of theirs to this very agent, read as for the Assistant
   ([ai-roles.md](ai-roles.md#the-assistant-beta)) with the words in `server/step-words.ts`. A subagent has none, and neither does what
   an agent says they said. A message counts as theirs when they typed it in Paseo's app or Follow-up delivered it for them;
-  anything else, a message sent from a terminal too, asks first (`only-their-message-counts`). A message allows a step on a pull request once, also after a restart. A register_pr
+  anything else, a message sent from a terminal too, asks first (`only-their-message-counts`). That holds for every box Follow-up draws too (`tests/what-they-type-in-follow-up-counts.test.ts`). A message allows a step on a pull request once, also after a restart, and one older than 30 days allows nothing.
+  "It", with no pull request named, counts only when it can be just one: a second one open now, or one that was still open when they wrote it, is a card. A branch counts exactly as they wrote it, a label in any case but with its punctuation. A register_pr
   `agentMerges` answer is no permission.
 - **The card** ("Mark acme/shop#12 ready for review?") says the step and the pull request in the worker's words, with
   **Do it** and **Not now**. The press runs exactly that once and the agent hears how it went. A pull request that was
-  merged, closed or changed since says so and nothing runs. Asked twice it is one card; after Not now it takes the
-  developer's own words. A call that names no reviewers is always a card, with the saved or last asked people as a suggestion. No agent can answer, close or imitate it. An agent Follow-up doesn't follow gets a plain no.
+  merged or closed since says so and nothing runs. A new commit ends a card that merges; any other step still runs, since agents often push while a card waits. On several pull requests the card names each one's own people. Asked twice it is one card; after Not now it takes the
+  developer's own words. A call that names no reviewers never runs by the setting alone: without their own word for it, it is a card with the saved or last asked people as a suggestion. No agent can answer, close or imitate it. An agent Follow-up doesn't follow gets a plain no.
 - **Settings that let agents do more** (`set_pr_workflow`, `use_host_settings`) take the same press when an agent
   changes them.
 - **The agent** gets its answer at once: it ran, or which card asks. The shell (`gh`, `gt`, `glab`) doesn't pass the gate; the

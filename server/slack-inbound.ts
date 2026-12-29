@@ -43,7 +43,7 @@ export type SlackInboundOptions = {
   /** `member`: who a send is for, checked by the line under its own lock right before the request goes. */
   withApi: <T>(fn: (api: SlackApi) => Promise<T>, member?: string | null) => Promise<T | null>;
   /** One batch to the Assistant, idempotent by `key`, with its images. `noImages`: who can't take them, so the words went alone. */
-  deliver: (text: string, key: string, images: ImageRef[]) => Promise<{ noImages: string } | void>;
+  deliver: (text: string, key: string, images: ImageRef[], /** When the first of it was written. */ at: number) => Promise<{ noImages: string } | void>;
   /** Where fetched images are kept, and one's bytes from Slack; absent, an image is named as not delivered. */
   images?: Pick<LineImagesOptions, "store" | "load" | "ms">;
   /** The hook every outgoing text passes through (the tokens always cut out). Null drops it. */
@@ -573,7 +573,7 @@ export class SlackInbound {
       const images = batch.items.flatMap(i => inOrder(i.images));
       if (!(await this.read()).delivered.includes(batch.key)) {
         try {
-          const done = await this.o.deliver(channelInput({ channel: "slack", name: "", items: batch.items.map(i => ({ kind: i.kind ?? "text", text: i.text, at: i.at, ...(i.seconds !== undefined ? { seconds: i.seconds } : {}), ...imageNames(i), ...(i.undelivered ? { undelivered: i.undelivered } : {}), ...(i.thread ? { thread: i.thread } : {}) })) }), batch.key, images.map(({ forward: _, ...ref }) => ref));
+          const done = await this.o.deliver(channelInput({ channel: "slack", name: "", items: batch.items.map(i => ({ kind: i.kind ?? "text", text: i.text, at: i.at, ...(i.seconds !== undefined ? { seconds: i.seconds } : {}), ...imageNames(i), ...(i.undelivered ? { undelivered: i.undelivered } : {}), ...(i.thread ? { thread: i.thread } : {}) })) }), batch.key, images.map(({ forward: _, ...ref }) => ref), Math.min(...batch.items.map(i => i.at)));
           noImages = done?.noImages ?? null;
         } catch (error) {
           this.o.log?.(`slack: delivering a batch failed: ${String((error as Error)?.message ?? error)}`);

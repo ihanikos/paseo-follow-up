@@ -11,7 +11,7 @@ import { TEXT_MAX } from "../shared/ask-text";
 import { writeFileAtomic } from "./atomic-write";
 import { agentDid, type Sources } from "./inbox-classifier";
 import type { ChatTail, TailRow } from "./chat-tail";
-import { theirOwn, type PromptItem } from "./start-workspace";
+import { replyWords, seenBefore, theirOwn, type PromptItem } from "./start-workspace";
 import { coveredBy, type Act, type Cover, type Known, type Said, type Target, type Verb } from "./their-word";
 
 /**
@@ -20,7 +20,7 @@ import { coveredBy, type Act, type Cover, type Known, type Said, type Target, ty
  * for uses their words up and runs. Any other becomes a card in Needs you with the thing to press, and nothing runs.
  */
 export const WORDS_FILE = "assistant-word.json";
-/** Words older than this can't count any more: only this turn's do. */
+/** A used message is remembered this long, and an older message allows nothing, so what was used never counts again. */
 const USED_KEPT_MS = 30 * 86_400_000;
 const PASS_GAP_MS = 5 * 60_000;
 /** A small read of the chat first, and a longer one when the turn began before it. */
@@ -32,7 +32,7 @@ type Entry = TailRow;
 export type TurnNow = { id: string | null; at: number | null } | null;
 type Used = { message: string; verb: Verb; target: string; at: string; /** It named no pull request: used up for all of them. */ loose?: true };
 /** An agent that isn't the Assistant (a-pr-step-needs-permission): `own` is its workspace's open pull requests, and its words count until it is done. */
-export type WordAs = { own: readonly string[] | null; refuse(covers: readonly Cover[]): Promise<unknown> };
+export type WordAs = { own: readonly string[] | null; /** Known.ended */ ended?: Known["ended"]; refuse(covers: readonly Cover[]): Promise<unknown> };
 
 /**
  * The developer's messages since the Assistant's last finished answer, oldest first: every one of this turn, and the ones
@@ -52,18 +52,26 @@ export async function theirMessages(read: (limit: number) => Promise<ChatTail>, 
   // chat's newest entry has it: a turn that began without one leaves the last turn's here.
   const running = turn?.id && entries.at(-1)?.turnId === turn.id ? turn.id : null;
   const out: Said[] = [];
-  let said = "", talking = false;
+  let said = "", talking = false, lines: number[] = [];
   for (const [i, e] of entries.entries()) {
     const item = e.item as { type?: string; text?: unknown; messageId?: string; clientMessageId?: string } | null;
-    if (item?.type === "assistant_message" && typeof item.text === "string") { said = talking ? `${said}\n${item.text}` : item.text; talking = true; continue; }
+    if (item?.type === "assistant_message" && typeof item.text === "string") { said = talking ? `${said}\n${item.text}` : item.text; lines = talking ? [...lines, i] : [i]; talking = true; continue; }
     talking = false;
     if (!isPrompt(item) || (i < from && !(running && e.turnId === running))) continue;
-    const text = await theirOwn(item as PromptItem, Date.parse(e.timestamp ?? "") || now, agentId, sources);
+    const at = Date.parse(e.timestamp ?? "") || undefined;
+    // Past what `claim` remembers, or nobody knows how old: it may have been used already.
+    if (all && at === undefined || at !== undefined && now - at >= USED_KEPT_MS) continue;
+    const text = await theirOwn(item as PromptItem, at ?? now, agentId, sources), when = at === undefined ? {} : { at };
     if (!text) continue;
+    const raw = (item as { text: string }).text, reply = replyWords(raw) !== raw;
     const id = item!.messageId ?? item!.clientMessageId ?? `seq-${e.seqStart}`, answers = answersOf(text);
-    if (!answers) { out.push({ id, text: text.replace(/^\[voice \d+:\d\d\] /gm, ""), before: aboutAnother((item as { text: string }).text) ? "" : said }); continue; }
+    if (!answers) {
+      const about = reply || aboutAnother(raw) ? "" : said, seen = !about || lines.every(await seenBefore(entries, i, agentId, sources));
+      out.push({ id, text: text.replace(/^\[voice \d+:\d\d\] /gm, ""), before: seen ? about : "", ...(seen ? {} : { unseen: about }), ...when });
+      continue;
+    }
     // A pick isn't their words, so it allows nothing; one that says no still takes back what they said before it.
-    for (const a of answers) out.push(a.typed ? { id: `${id}:${a.id}`, text: a.typed, before: questionOf(a.id) ?? a.question } : { id: `${id}:${a.id}`, text: a.picked, before: "", picked: true });
+    for (const a of answers) out.push(a.typed ? { id: `${id}:${a.id}`, text: a.typed, before: questionOf(a.id) ?? a.question, ...when } : { id: `${id}:${a.id}`, text: a.picked, before: "", picked: true, ...when });
   }
   return out;
 }
@@ -151,7 +159,7 @@ export class TheirWord {
       const questions = (await this.d.store.snapshot()).assistant?.questions ?? [];
       const asked = (id: string) => { const q = questions.find(q => q.id === id); return q ? [q.title, q.question, q.text].filter(Boolean).join("\n") : null; };
       const [messages, known] = await Promise.all([theirMessages(limit => this.d.read(caller, limit), caller, this.d.sources, this.d.turn(caller), this.now(), asked, !!as?.own), this.d.known()]);
-      covers = coveredBy(messages, act, as?.own ? { ...known, own: as.own } : known);
+      covers = coveredBy(messages, act, as?.own ? { ...known, own: as.own, ended: as.ended ?? [] } : known);
     } catch (error) {
       console.warn(`[follow-up] couldn't read what the developer said before ${act.verb}: ${messageOf(error)}`);
       return refuse(act.targets.map(target => ({ target, by: null, why: "Follow-up couldn't read the chat just now to see whether you said so." })));

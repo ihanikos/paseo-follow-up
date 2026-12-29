@@ -915,8 +915,8 @@ export class Inbox {
   }
 
   /** Written before Follow-up sends, so the classifier recognises its own messages. */
-  async noteDelivery(agentId: string, messageId: string | null, by?: "developer" | `agent:${string}`): Promise<void> {
-    const at = this.iso();
+  async noteDelivery(agentId: string, messageId: string | null, by?: "developer" | `agent:${string}`, /** When they wrote it, for one that waited. */ written?: string): Promise<void> {
+    const at = written ?? this.iso();
     // One entry per message: a resend (or the send after the click noted it) keeps the first, which says who sent it.
     if (messageId && (await this.store.snapshot()).ledger.some(l => l.agentId === agentId && l.messageId === messageId)) return;
     await this.store.mutate(state => { state.ledger = keptLedger([...state.ledger, { agentId, messageId, at, ...(by ? { by } : {}) }], this.now()); });

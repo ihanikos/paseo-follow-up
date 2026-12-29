@@ -1019,7 +1019,7 @@ export default function contribute(host: PluginServerContext) {
       catch { return null; }
     },
   });
-  onBeforeSend((agentId, messageId, by) => inbox.noteDelivery(agentId, messageId, by === "developer" || by?.startsWith("agent:") ? by as "developer" | `agent:${string}` : undefined));
+  onBeforeSend((agentId, messageId, by) => inbox.noteDelivery(agentId, messageId, by === "developer" || by?.startsWith("agent:") ? by as "developer" | `agent:${string}` : undefined, by === "developer" ? queue.writtenAt(messageId) : undefined));
   // a-message-is-saved-before-sent-and-arrives-once: every message to an agent goes through one queue (queue.json).
   // Pasted images (every-agent-field-takes-images): files under images/, refs on the queue item and the dispatch record.
   const imageStore = new ImageStore(directory);
@@ -2419,27 +2419,27 @@ export default function contribute(host: PluginServerContext) {
    * keeps the batch in inbound.json (docs/channels.md#inbound, issue #998). Its images ride it under invariant 97; an
    * agent known not to take them gets the words, and the line tells the developer (invariant 1282).
    */
-  const deliverLine = async (target: ChannelTarget, text: string, key: string, images: ImageRef[]): Promise<{ noImages: string } | void> => {
-    if (target.kind === "agent") return handLine(target.agentId, text, key, images);
+  const deliverLine = async (target: ChannelTarget, text: string, key: string, images: ImageRef[], at?: number): Promise<{ noImages: string } | void> => {
+    if (target.kind === "agent") return handLine(target.agentId, text, key, images, false, at);
     const line = key.startsWith("slack:") ? "slack" as const : "telegram" as const, [{ chatOfKey }, { threadsOf }] = await Promise.all([import("./server/line-owed"), import("./shared/channel")]);
     // Kept first: whatever happens to the hand-over or the turn, it's answered or said (a-line-message-is-kept-until-answered).
     await (await lineOwed()).took({ key, line, chat: chatOfKey(key), thread: line === "slack" ? threadsOf(text).at(-1) ?? null : null, text, images });
-    return handToAssistant(text, key, images);
+    return handToAssistant(text, key, images, false, at);
   };
   /** One message to the Assistant, started first when it isn't running. A `notice` is Follow-up's, never the developer's words. */
-  const handToAssistant = async (text: string, key: string, images: ImageRef[], notice = false): Promise<{ noImages: string } | void> => {
+  const handToAssistant = async (text: string, key: string, images: ImageRef[], notice = false, at?: number): Promise<{ noImages: string } | void> => {
     if (!overseer) throw new Error("The Assistant isn't ready yet.");
     // A line's message can be the first thing after a start, before any event brought Paseo's API: the worker's own connection has it too.
     const agentId = (await overseer.begin(api)).agentId!;
-    return notice ? noticeToAssistant(agentId, text, key) : handLine(agentId, text, key, images, true);
+    return notice ? noticeToAssistant(agentId, text, key) : handLine(agentId, text, key, images, true, at);
   };
-  const handLine = async (agentId: string, text: string, key: string, images: ImageRef[], assistant = false): Promise<{ noImages: string } | void> => {
+  const handLine = async (agentId: string, text: string, key: string, images: ImageRef[], assistant = false, /** When they wrote it. */ at?: number): Promise<{ noImages: string } | void> => {
     const agent = !images.length ? null : gateway.directory.cached(agentId)
       ?? (await gateway.directory.read({ fresh: "agents" }).catch(() => null))?.agents.find(r => r.agent.id === agentId)?.agent
       ?? (assistant ? { provider: (await overseer!.agentInfo()).configured.provider } : null);
     const { batchFor } = await import("./server/line-images");
     const batch = batchFor(agent, text, images);
-    await queue.enqueueOnce(key, messageItem(agentId, batch.text, key, "developer", batch.images));
+    await queue.enqueueOnce(key, { ...messageItem(agentId, batch.text, key, "developer", batch.images), ...(at ? { createdAt: new Date(at).toISOString() } : {}) });
     if (batch.noImages) return { noImages: batch.noImages };
   };
   // Built on first use (telegram-stays-off-start-up): a paired bot's first update, or saved inbound work at start. With
@@ -2666,7 +2666,7 @@ export default function contribute(host: PluginServerContext) {
         const pool = slackVoicePool ??= new voice.DecoderPool();
         return transcribeClip(line.download(clip, CLIP_MAX_BYTES, signal), { pool, engine: abortableEngine(voice.engineTranscriber(engineLink, "follow-up-slack", { signal }), signal), ffmpeg: await slackFfmpeg(), directory: join(directory, "slack") });
       },
-      deliver: (text, key, images) => deliverLine({ kind: "assistant" }, text, key, images),
+      deliver: (text, key, images, at) => deliverLine({ kind: "assistant" }, text, key, images, at),
       decide: {
         press: async (dm, value) => slackDecisionsMade ? (await slackDecisions()).press(dm, value) : null,
         claims: async (dm, threadTs, text) => !!slackDecisionsMade && (await slackDecisions()).claims(dm, threadTs, text),
@@ -3304,7 +3304,7 @@ export default function contribute(host: PluginServerContext) {
   handle(rpc.overseerStatusRpc, async () => { await requireReady(); return overseerStatus(); });
   handle(rpc.overseerStartRpc, async (_input, { paseo }) => { await requireReady(); seen(); await overseer!.start(paseo); return overseerStatus(); });
   // The Overseer's ask goes straight to it (Overseer.ask, not the queue): its images are sent from memory, never stored.
-  handle(rpc.overseerAskRpc, async ({ text, images }, { paseo }) => { await requireReady(); seen(); await overseer!.ask(paseo, text, images?.map(i => ({ data: i.data, mimeType: i.mimeType }))); return overseerStatus(); });
+  handle(rpc.overseerAskRpc, async ({ text, images }, context) => { await requireReady(); seen(); await overseer!.ask(context.paseo, text, images?.map(i => ({ data: i.data, mimeType: i.mimeType })), actorOf(context).kind === "developer"); return overseerStatus(); });
   // An attached image's thumbnail in agent text: a Paseo attachment path only, read-only (readAttachmentImage).
   handle(rpc.answerImageRpc, async ({ id, mimeType }) => imageStore.answerImage({ id, mimeType }));
   handle(rpc.attachmentImageRpc, async ({ src }) => readAttachmentImage(src));

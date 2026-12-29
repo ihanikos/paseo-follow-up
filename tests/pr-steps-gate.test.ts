@@ -4,16 +4,22 @@ import { AGENT_TOOLS, AgentActions, READ_ONLY_TOOLS, type AgentActionDeps, type 
 import { CardActs, CardWorkers } from "../server/card-runner";
 import { isStepCard } from "../server/card-acts";
 import { FREE, HELD } from "../server/held-acts";
-import { LOOSENS, moreAllowed, PR_WRITES, stepAct, StepGate, stepPlan, TOOL_STEP, type StepArgs, type StepContext } from "../server/pr-steps-gate";
+import { LOOSENS, moreAllowed, PR_WRITES, stepAct, StepGate, stepPlan, stepSaid, TOOL_STEP, type StepArgs, type StepContext } from "../server/pr-steps-gate";
 import { RPC_TOOLS } from "../server/agent-parity";
 import { developerAnswer, dismissQuestion, recordAnswer, replacedBy, withdrawQuestion } from "../server/questions";
 import { rpcBridge } from "../server/rpc-bridge";
 import { Store } from "../server/store";
+import type { Act } from "../server/their-word";
 import { TheirWord, type TurnNow } from "../server/their-word-gate";
 import { agentActor } from "../shared/actor";
 import { BATCH_ACTIONS } from "../shared/pr-inbox";
 import { BATCH_STEP, SETTABLE_STEPS, stepAllowed } from "../shared/pr-steps";
-import { isOpen, type Question } from "../shared/questions";
+import { isOpen, underTitle, type Question } from "../shared/questions";
+import { needsYou } from "../shared/attention";
+import { deckCards } from "../shared/catch-up";
+import { rowLine, workspaceHeadline } from "../shared/headline";
+import { assistantAsks, type Workspace } from "../shared/model";
+import { ChannelDecisions } from "../server/telegram-decisions";
 import { applyChange, emptyPrWorkflowConfig, prWorkflowConfigSchema, workflowFor } from "../shared/workflows";
 import { clock, pr, snapshot, workspace } from "./fixtures";
 import { until } from "./support/until";
@@ -23,16 +29,18 @@ import { z } from "zod";
 // a-pr-step-needs-permission: an agent's step on a pull request runs on the PR workflow, on the developer's own word, or on their press, and else nothing runs. Invented data only.
 
 const KEY = "example/app#1", ME = "main-agent";
+/** Each line of the chat two seconds after the one before it. */
+const rowAt = (i: number) => clock - 60_000 + i * 2_000;
 
 async function world(t: TestContext, o: { config?: ReturnType<typeof emptyPrWorkflowConfig>; mine?: boolean | null; tracked?: boolean; assistant?: string } = {}) {
   const dir = await tempDir(t, "pr-steps-"), store = testStore(Store, dir);
   const people = { author: "sam", requested: [] as string[], teams: [] as string[], reviewed: [] as string[], complete: true };
   await store.mutate(s => { s.workspaces = [workspace({ prs: [pr({ snapshot: snapshot({ reviewers: people }) })], ...(o.tracked === false ? { enable_tracking: false } : {}) })]; });
-  const w = { chat: [] as { user?: string; assistant?: string; id?: string }[], unread: false, settingDown: false, mine: o.mine === undefined ? true : o.mine, head: "h1", closed: false, ran: [] as string[], config: o.config ?? emptyPrWorkflowConfig(), sent: [] as string[], saved: [{ login: "dana-k", name: "Dana Kim" }] };
-  const say = (user: string, id = `msg_1766000000000_line${w.chat.length}`) => w.chat.push({ user, id });
+  const w = { chat: [] as { user?: string; assistant?: string; id?: string }[], unread: false, settingDown: false, mine: o.mine === undefined ? true : o.mine, head: "h1", closed: false, ran: [] as string[], stopped: [] as string[], refuses: false, config: o.config ?? emptyPrWorkflowConfig(), sent: [] as string[], saved: [{ login: "dana-k", name: "Dana Kim" }] };
+  const say = (user: string, id = `msg_${rowAt(w.chat.length)}_line${w.chat.length}`) => w.chat.push({ user, id });
   const theirWord = () => new TheirWord({
     directory: dir, applies: async c => c === o.assistant, turn: (): TurnNow => ({ id: "t1", at: null }),
-    read: async (_id, limit) => { if (w.unread) throw new Error("Timeout"); return { entries: w.chat.map((l, i) => ({ seqStart: i, timestamp: new Date(clock - 60_000 + i).toISOString(), turnId: "t1", item: l.user !== undefined ? { type: "user_message", text: l.user, messageId: l.id } : { type: "assistant_message", text: l.assistant } })).slice(-limit), start: true } as never; },
+    read: async (_id, limit) => { if (w.unread) throw new Error("Timeout"); return { entries: w.chat.map((l, i) => ({ seqStart: i, timestamp: new Date(rowAt(i)).toISOString(), turnId: "t1", item: l.user !== undefined ? { type: "user_message", text: l.user, messageId: l.id } : { type: "assistant_message", text: l.assistant } })).slice(-limit), start: true } as never; },
     sources: { ledger: async () => [], defer: async () => false, session: async () => false, schedule: async () => false }, known: async () => ({ workspaces: [], prs: [KEY] }),
     holder: async () => { throw new Error("unused"); }, store, mode: async () => "work-around", over: async () => new Map(), now: () => clock,
   });
@@ -40,11 +48,11 @@ async function world(t: TestContext, o: { config?: ReturnType<typeof emptyPrWork
   // The forge: what a batch would do and what it did.
   const plan = (i: { action: string; keys: string[]; reviewers?: string[] }) => ({ action: i.action, first: [], runs: w.closed ? [] : i.keys.map(key => ({ key, head: w.head, ...(i.reviewers ? { reviewers: i.reviewers } : {}) })), refused: w.closed ? i.keys.map(key => ({ key, why: "it was closed" })) : [] });
   const any = z.any(), does = (what: string) => ({ input: any, run: (i: any) => { w.ran.push([what, i.action, ...(i.reviewers ?? [])].join(" ")); return { results: (i.keys ?? [i.key]).map((key: string) => ({ key, state: "submitted", result: "Done." })), refused: [] }; } });
-  const bridge = rpcBridge(new Map<string, any>([["follow.pr-batch-plan", { input: any, run: plan }], ["follow.pr-batch", does("batch")], ["follow.pr-thread", does("thread")], ["follow.pr-thread-plan", { input: any, run: () => ({ where: "src/app.ts, line 4" }) }], ["follow.pr-review-act", does("review")], ["follow.pr-review-plan", { input: any, run: (i: any) => ({ refused: null, event: i.event, body: "Nice.", threads: [] }) }]]), () => ({}));
+  const bridge = rpcBridge(new Map<string, any>([["follow.pr-batch-plan", { input: any, run: plan }], ["follow.pr-batch", does("batch")], ["follow.set-pr-workflow", { input: any, run: () => ({}) }], ["follow.settings-use-host", { input: any, run: () => ({}) }], ["follow.pr-thread", does("thread")], ["follow.pr-thread-plan", { input: any, run: () => ({ where: "src/app.ts, line 4" }) }], ["follow.pr-review-act", does("review")], ["follow.pr-review-plan", { input: any, run: (i: any) => ({ refused: null, event: i.event, body: "Nice.", threads: [] }) }]]), () => ({}));
   const context: StepContext = { call: (m, i) => bridge.call(m, i), workspace: async id => ({ title: id, url: null }), mergeLabels: async () => ({ merge: ["land-it"], fast: [] }), saved: () => w.saved, into: async () => "main" };
   const deps: AgentActionDeps = {
-    store, rpc: bridge, now: () => clock, reviewersFor: () => w.saved,
-    prActions: { prepare: async (wid, key, kind) => ({ id: "p1", workspaceId: wid, target: key, kind, expiresAt: new Date(clock + 60_000).toISOString(), blockers: w.closed ? ["It was closed."] : [], prs: [{ key, title: null, blockers: [] }] }) as never, confirm: async (_id, scope) => { w.ran.push(`merge ${scope}`); return { state: "submitted", result: "Merge submitted" }; }, requestReviewers: async (_w, key, logins, defaults) => { w.ran.push(`ask ${[...(logins ?? defaults ?? [])].join(" ")} on ${key}`); return { state: "submitted", result: "Asked." }; } },
+    store, rpc: bridge, stoppedMerge: async (keys, why) => { w.stopped.push(`${keys.join(",")} ${why}`); }, now: () => clock, reviewersFor: () => w.saved,
+    prActions: { prepare: async (wid, key, kind) => ({ id: "p1", workspaceId: wid, target: key, kind, expiresAt: new Date(clock + 60_000).toISOString(), blockers: w.closed ? ["It was closed."] : [], prs: [{ key, title: null, blockers: [] }] }) as never, confirm: async (_id, scope) => { w.ran.push(`merge ${scope}`); return { state: "submitted", result: "Merge submitted" }; }, requestReviewers: async (_w, key, logins, defaults) => { if (w.refuses) throw new Error("GitHub said no"); w.ran.push(`ask ${[...(logins ?? defaults ?? [])].join(" ")} on ${key}`); return { state: "submitted", result: "Asked." }; } },
     engine: { sendPending: async () => { throw Error("unused"); }, activate: async () => { throw Error("unused"); } }, inbox: { list: async () => ({ enabled: true, rows: [] }), act: async () => ({ results: [] }), noteAction: async () => undefined },
   };
   const press = new AgentActions(deps);
@@ -59,7 +67,7 @@ async function world(t: TestContext, o: { config?: ReturnType<typeof emptyPrWork
   const act = async (tool: AgentTool, args: Record<string, unknown>, by = ME) => {
     const dry = await agent.run(by, tool, args) as { planId: string };
     assert.ok(dry.planId, JSON.stringify(dry));
-    return await agent.run(by, tool, { ...(tool.startsWith("pr_") ? args : {}), confirm: true, planId: dry.planId }) as { ran?: boolean; card?: string; why?: string; next?: string };
+    return await agent.run(by, tool, { ...(tool.startsWith("pr_") || tool === "use_host_settings" ? args : {}), confirm: true, planId: dry.planId }) as { ran?: boolean; card?: string; why?: string; next?: string };
   };
   const questions = async () => (await store.snapshot()).workspaces[0]!.questions as Question[];
   const answer = async (id: string, choice: string, runs = true) => { await store.mutateWorkspace("workspace", x => { developerAnswer(x, id, choice, undefined, "send", clock); }); if (runs) { await runner.run(id); await runner.settle(); } };
@@ -128,7 +136,7 @@ test("a call that names no reviewers is a card with a suggestion, whatever the s
   for (const [tool, args] of [["add_reviewers", { prs: [KEY] }]] as [AgentTool, Record<string, unknown>][]) assert.equal((await f.act(tool, args)).ran, false, tool);
   const [q] = await f.questions();
   assert.equal(q!.title, "Ask Dana Kim (dana-k) to review example/app#1?");
-  assert.match(q!.question, /The agent named nobody\. A suggestion: the reviewers you saved\./);
+  assert.match(q!.background!, /The agent named nobody\. A suggestion: the reviewers you saved\./);
   assert.deepEqual(f.w.ran, []);
   await f.act("add_reviewers", { prs: [KEY], reviewers: ["dana-k"] });
   assert.deepEqual(f.w.ran, ["ask dana-k on example/app#1"]);
@@ -177,12 +185,12 @@ test("a pull request that changed, or was closed, since the card: it says so and
   await f.answer(merge.card!, "A");
   assert.deepEqual(f.w.ran, []);
   const again = (await f.questions()).find(q => q.follows === merge.card)!;
-  assert.match(again.question, /The pull request changed since this card, so nothing was done\./);
+  assert.match(again.background!, /The pull request changed since this card, so nothing was done\./);
   assert.ok(isStepCard(again), "with the same again, for what it is now");
   f.w.closed = true;
   await f.answer(ready.card!, "A");
   const news = (await f.questions()).find(q => q.follows === ready.card)!;
-  assert.match(news.question, /it was closed/);
+  assert.match(news.background!, /it was closed/);
   assert.deepEqual([news.options.map(o => o.label), isStepCard(news), f.w.ran], [["OK"], false, []]);
 });
 
@@ -303,4 +311,112 @@ test("the table's answers: nothing set is no, and a value nobody knows is no", (
   assert.equal(stepAllowed({ review: "none", steps: { ready: "sometimes" } }, "ready"), false);
   assert.equal(stepAllowed({ review: "team", steps: { merge: "agent", review: "agent" } }, "merge"), false);
   assert.equal(stepAllowed({ review: "none", steps: { review: "agent" } }, "review"), false);
+});
+
+test("each pull request's own reviewers stand on its card, and swapping two lists is another step", async () => {
+  const people: Record<string, { login: string; name: string }[]> = { "example/app": [{ login: "dana-k", name: "Dana Kim" }], "example/web": [{ login: "sam-r", name: "Sam Roe" }] };
+  const at = (lists: typeof people): StepContext => ({ call: async (_m, i: any) => ({ runs: i.keys.map((key: string) => ({ key, reviewers: lists[key.split("#")[0]!]!.map(p => p.login) })) }), workspace: async id => ({ title: id, url: null }), mergeLabels: async () => null, saved: repo => lists[repo] ?? [], into: async () => null });
+  const keys = ["example/app#1", "example/web#2"], saidOf = async (lists: typeof people, tool: AgentTool, args: unknown) => stepSaid((await stepAct(tool, args, at(lists)) as { act: Act }).act, new Map());
+  const swapped = { "example/app": people["example/web"]!, "example/web": people["example/app"]! };
+  for (const [tool, args, other] of [["pr_batch", { action: "add_reviewers", keys }, null], ["add_reviewers", { rows: [{ pr: keys[0], reviewers: ["dana-k"], source: "defaults" }, { pr: keys[1], reviewers: ["sam-r"], source: "defaults" }] }, { rows: [{ pr: keys[0], reviewers: ["sam-r"], source: "defaults" }, { pr: keys[1], reviewers: ["dana-k"], source: "defaults" }] }]] as [AgentTool, unknown, unknown][]) {
+    const card = await saidOf(people, tool, args), later = await saidOf(swapped, tool, other ?? args);
+    assert.equal(card.label, "Ask 2 people to review 2 pull requests");
+    assert.equal(card.detail, "Dana Kim (dana-k): example/app#1. Sam Roe (sam-r): example/web#2.");
+    assert.deepEqual(card.items.map(i => i.name), ["ask Dana Kim (dana-k) to review example/app#1", "ask Sam Roe (sam-r) to review example/web#2"]);
+    for (const [i, item] of card.items.entries()) assert.notEqual(item.exact, later.items[i]!.exact, tool);
+  }
+  const same = await saidOf({ "example/app": people["example/app"]!, "example/web": people["example/app"]! }, "pr_batch", { action: "add_reviewers", keys });
+  assert.deepEqual([same.label, same.detail], ["Ask Dana Kim (dana-k) to review 2 pull requests", "example/app#1, example/web#2."]);
+});
+
+test("a big batch from a card says what became of each pull request", async t => {
+  const f = await world(t), keys = Array.from({ length: 28 }, (_, i) => `example/app#${i + 1}`);
+  const { card, why } = await f.act("pr_batch", { action: "ready", keys }); assert.ok(card, why);
+  await f.answer(card!, "A");
+  assert.deepEqual(f.w.ran, ["batch ready"]);
+  assert.deepEqual((await f.questions()).map(q => q.title).filter(x => /Nobody knows/.test(x)), []);
+  assert.match(String((await f.questions())[0]!.acts?.map(a => (a as { outcome?: string }).outcome)), /^done: /);
+});
+
+test("a request for reviewers that failed gives their words back, so trying again needs no new one", async t => {
+  const f = await world(t); f.say("Add Dana as a reviewer"); f.w.refuses = true;
+  await f.act("add_reviewers", { prs: [KEY], reviewers: ["dana-k"] });
+  assert.deepEqual(f.w.ran, []);
+  f.w.refuses = false;
+  await f.act("add_reviewers", { prs: [KEY], reviewers: ["dana-k"] });
+  assert.deepEqual(f.w.ran, ["ask dana-k on example/app#1"]);
+  assert.equal((await f.act("add_reviewers", { prs: [KEY], reviewers: ["dana-k"] })).ran, false, "it went, so they are used");
+});
+
+test("a reason is noted as a stopped merge only when a merge was stopped", async t => {
+  const f = await world(t, { config: noReview() });
+  await f.act("pr_batch", batch("ready", { reason: "It is done." }));
+  assert.deepEqual(f.w.stopped, []);
+  for (const a of ["auto_merge_off", "dequeue"]) await f.act("pr_batch", batch(a, { reason: "The base moved." }));
+  assert.deepEqual(f.w.stopped, [`${KEY} The base moved.`, `${KEY} The base moved.`]);
+});
+
+test("a push since: a card that merges runs nothing, any other step still runs", async t => {
+  const f = await world(t), ready = await f.act("pr_batch", batch("ready"));
+  f.w.head = "h2";
+  await f.answer(ready.card!, "A");
+  assert.deepEqual(f.w.ran, ["batch ready"]);
+});
+
+test("\"it\" after the workspace's other pull request closed, or was taken out, is a card", async t => {
+  const other = (more: object) => pr({ key: "example/app#2", number: 2, snapshot: snapshot({ state: "MERGED", ...more } as never) });
+  const run = async (change: (w: any) => void) => { const f = await world(t); await f.store.mutate(s => { change(s.workspaces[0]); }); f.say("mark it ready"); return (await f.act("pr_batch", batch("ready"))).ran !== false; };
+  const at = (ms: number) => new Date(clock - 60_000 + ms).toISOString();
+  assert.ok(await run(() => undefined));
+  assert.ok(await run(w => w.prs.push(other({ closedAt: at(-5_000) }))), "closed before they wrote");
+  assert.ok(!await run(w => w.prs.push(other({ closedAt: at(5_000) }))));
+  assert.ok(!await run(w => w.prs.push(other({ closedAt: null, mergedAt: null }))), "nobody knows when");
+  assert.ok(!await run(w => w.excludedStacks.push({ name: "x", reason: "Wrong one", excludedAt: at(5_000), prs: [other({ state: "OPEN" })], obligations: [] })));
+  assert.ok(await run(w => w.excludedStacks.push({ name: "x", reason: "Wrong one", excludedAt: at(-5_000), prs: [other({ state: "OPEN" })], obligations: [] })));
+});
+
+/** What every place that shows a card's buttons says beside them, for a card alone in its workspace. */
+async function places(t: TestContext, w: Workspace, q: Question): Promise<Record<string, string>> {
+  const alone = { ...w, questions: [q] } as Workspace, items = needsYou(alone, clock), row = workspaceHeadline(items)!, sent: string[] = [];
+  const s = { key: `ws:${w.id}`, agentId: null, workspaceId: w.id, title: w.id, line: "" }, dealt = deckCards({ model: { groups: [{ id: "needs", items: [s] }] }, rows: [], items: () => items } as never).find(c => c.questionId === q.id);
+  const channel = new ChannelDecisions({ directory: await tempDir(t, "places-"), cards: async () => [], bot: async () => "4242", send: async (_r, text) => { sent.push(text); return 1; }, edit: async () => undefined, answer: async () => undefined, name: async () => "acme app", token: () => "tok" });
+  assert.equal(await channel.forward({ chatId: 5150, bot: "4242" }, ME, w.id, q as never), true);
+  const asked = assistantAsks({ assistant: alone }, clock)[0]!;
+  return { "Home and the sidebar": rowLine(row, { label: row.label, chip: "#1" }), "Catch up": dealt ? q.title : "", "Telegram and Slack": sent.join("\n").replace(/<[^>]+>/g, ""), "the Assistant's list": `${asked.title}\n${asked.question}`, "several at once": workspaceHeadline(needsYou({ ...w, questions: [q, { ...q, id: "Q99" }] } as Workspace, clock))!.line };
+}
+
+test("every place that shows a step card's buttons says what the press does, and on what: every step, one pull request or several, and the card after it", async t => {
+  const NAMED: Record<string, object> = { reviewers: { reviewers: ["dana-k"] }, labels: { labels: ["docs"] }, assignees: { assignees: ["lee"] } }, seen: string[] = [];
+  const calls: [AgentTool, Record<string, unknown>, boolean?][] = [];
+  for (const [action, step] of Object.entries(BATCH_STEP)) if (typeof step === "string" && step !== "review") for (const keys of [[KEY], [KEY, "example/app#2"]]) calls.push(["pr_batch", { action, keys, ...NAMED[action.split("_").at(-1)!] }]);
+  for (const [tool, step] of Object.entries(TOOL_STEP) as [AgentTool, unknown][]) if (typeof step === "string" && !["batch", "review", "reply"].includes(step)) calls.push([tool, step === "reviewers" ? { prs: [KEY], reviewers: ["dana-k"] } : { pr: KEY }]);
+  for (const tool of LOOSENS) calls.push([tool, tool === "set_pr_workflow" ? { repo: "example/app", review: "none" } : { host: "laptop" }, true]);
+  for (const [tool, args, setting] of calls) {
+    const what = `${tool} ${JSON.stringify(args)}`, f = await world(t);
+    await f.store.mutate(s => { s.workspaces[0]!.prs.push(pr({ key: "example/app#2", number: 2, snapshot: snapshot({ title: "Another change" }) })); });
+    const out = await f.act(tool, args), w = async () => (await f.store.snapshot()).workspaces[0]!, q = (await f.questions()).find(x => x.id === out.card)!;
+    assert.ok(q, `${what}: ${out.why}`);
+    if (!setting) assert.ok(q.title.includes((args.keys as string[] | undefined)?.length === 2 ? "2 pull requests" : KEY), `${what}: ${q.title}`);
+    for (const [place, says] of Object.entries(await places(t, await w(), q))) assert.ok(says.includes(q.title), `${what}, ${place}: ${says}`);
+    assert.equal(underTitle(q.question, q.title), "", `${what}: the opened card says it once`);
+    assert.match(q.background!, /An agent would like to do this\./);
+    if ((args.keys as string[] | undefined)?.length === 2) assert.match(q.background!, /example\/app#1.*example\/app#2/);
+    seen.push(q.title);
+    if (setting) continue;
+    f.w.closed = f.w.refuses = true;
+    await f.answer(q.id, "A");
+    const after = (await f.questions()).find(x => x.follows === q.id)!;
+    assert.ok(after, `${what}: a card after it`);
+    for (const [place, says] of Object.entries(await places(t, await w(), after))) assert.ok(says.includes(after.title), `${what}, after, ${place}: ${says}`);
+  }
+  assert.ok(seen.length > 20, seen.join("\n"));
+});
+
+test("a long list of people or labels never pushes the pull request out of the card's title", async t => {
+  const many = Array.from({ length: 9 }, (_, i) => `a-rather-long-name-${i}`);
+  for (const [action, more, title] of [["add_reviewers", { reviewers: many }, `Ask 9 people to review ${KEY}?`], ["remove_reviewers", { reviewers: many }, `Take back the review request to 9 people on ${KEY}?`], ["add_labels", { labels: many }, `Add 9 labels to ${KEY}?`], ["remove_labels", { labels: many }, `Remove 9 labels from ${KEY}?`], ["add_assignees", { assignees: many }, `Assign ${KEY} to 9 people?`]] as const) {
+    const f = await world(t), out = await f.act("pr_batch", batch(action, more)), q = (await f.questions()).find(x => x.id === out.card)!;
+    assert.equal(q.title, title);
+    for (const name of many) assert.ok(q.background!.includes(name), `${action}: ${name} is on the card`);
+  }
 });

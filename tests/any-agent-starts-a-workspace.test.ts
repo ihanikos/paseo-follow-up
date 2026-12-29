@@ -18,7 +18,7 @@ import { attachableTools, availableTools } from "../server/native-tools";
 import { NO_PROJECT_ID } from "../shared/settings";
 import { shipped } from "./support/shipped";
 import { hookEnv } from "./support/hook-env";
-import { typedId } from "./support/typed";
+import { chatRows, typedId } from "./support/typed";
 
 // Invariant any-agent-starts-a-workspace: the developer asks the agent they are talking to for a new workspace, and one
 // call starts it with their own words. Every name, word and number here is invented.
@@ -72,7 +72,7 @@ test("developerTurns: only what the developer wrote, newest first, past a long t
     { type: "user_message", messageId: typedId(), text: "the small one" },
   ];
   const limits: number[] = [];
-  const read = (list: unknown[]) => async (limit: number) => { limits.push(limit); return { entries: list.map((item, i) => ({ seqStart: i, item })).slice(-limit), start: list.length <= limit }; };
+  const read = (list: unknown[]) => async (limit: number) => { limits.push(limit); return { entries: chatRows(list, NOW).slice(-limit), start: list.length <= limit }; };
   const turns = await developerTurns(read(items), "a1", sources, NOW);
   assert.deepEqual(turns.map(t => t.message), ["the small one", ASK], "the other agent's message is not the developer's");
   assert.match(turns[0]!.proposal, /Which fixture/);

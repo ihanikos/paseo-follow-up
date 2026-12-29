@@ -61,11 +61,11 @@ export function useStartSetup(open: () => void = openOverseerPanel): { start: ()
   return { start, starting };
 }
 
-type SetupCtx = { theme: Theme; send: (words: string) => Promise<void> };
+type SetupCtx = { theme: Theme };
 const Ctx = createContext<SetupCtx | null>(null);
 /** The Overseer panel: what a setup card's buttons do (tell the Overseer what happened, so it carries on). */
-export function SetupProvider({ theme, send, children }: SetupCtx & { children: ReactNode }) {
-  return <Ctx.Provider value={{ theme, send }}>{children}</Ctx.Provider>;
+export function SetupProvider({ theme, children }: SetupCtx & { children: ReactNode }) {
+  return <Ctx.Provider value={{ theme }}>{children}</Ctx.Provider>;
 }
 
 const mono = "ui-monospace, Menlo, monospace";

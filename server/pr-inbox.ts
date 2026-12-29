@@ -551,7 +551,7 @@ export class PrInbox {
    */
   private asks = 0;
   private outcomeAsks = new Map<string, number>();
-  /** An agent took a merge back and says why (a-pr-step-needs-permission): its row shows it. */
+  /** An agent took a merge back and says why (a-pr-step-needs-permission): kept with its outcome. */
   noteStop(key: string, why: string): void { const o = this.outcomes.get(key); if (o) this.setOutcome(key, { ...o, result: why }); }
   private setOutcome(key: string, o: Outcome) { this.outcomes.set(key, o); this.outcomeAsks.set(key, this.asks); }
   /** Whether these rows come from a search asked after the row's outcome was written. */

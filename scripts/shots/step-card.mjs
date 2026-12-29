@@ -1,6 +1,6 @@
 // --only step-card: an agent's step on a pull request that nothing lets it take, pressed in the real app (a-card-is-sent-as-it-can-be-pressed).
 // The gate refuses the call and makes the card in the agent's workspace. One is pressed on the workspace's own page, one in Home's
-// list; each assigns its person on the fake GitHub once. All data invented.
+// list; each assigns its person on the fake GitHub once. Home's row says what the press does, at 2560 and on a phone. All data invented.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { cardOption, openQuestion } from "../ui-question-card.mjs";
@@ -21,7 +21,7 @@ export default {
 };
 
 async function shots({ shoot, call, home, seeded }) {
-  const { DESKTOP, PRS_FIXTURE, log, openChat, openHome, until } = kit;
+  const { DESKTOP, PHONE, PRS_FIXTURE, log, openChat, openHome, until } = kit;
   const ws = seeded.workspaces.find(w => w.key === "step-card"), visible = l => l.filter({ visible: true }).first();
   const kept = () => JSON.parse(readFileSync(join(home, "gh-fixture.json"), "utf8"))[N];
   PRS_FIXTURE.assigned = n => n === N ? (kept().assignees ?? []).map(login => ({ login, name: PEOPLE[login] })) : null;
@@ -47,6 +47,11 @@ async function shots({ shoot, call, home, seeded }) {
   };
   const init = () => { try { localStorage.setItem("@paseo:plugin-execution-approval-bypass", "true"); } catch { /* none */ } };
   const first = await refused("rin-q");
+  // The row beside the buttons says what the press does, also where a narrow one cuts its end.
+  for (const [size, viewport] of [["2560", { width: 2560, height: 1440 }], ["phone", PHONE]]) await shoot(`step-card-row-${size}`, viewport, "light", async page => {
+    await page.setViewportSize(viewport); await openHome(page); const says = visible(page.getByText(`Assign ${KEY} to rin-q?`)); await says.waitFor({ timeout: 30_000 }); await page.waitForTimeout(1500);
+    log(`step-card: row ${size}: ${JSON.stringify(await says.boundingBox())}`);
+  }, { noWide: true, init });
   await shoot("step-card-workspace", DESKTOP, "light", async page => {
     await openChat(page, TITLE, PROMPT);
     await page.getByRole("button", { name: "Follow-up", exact: true }).filter({ visible: true }).last().click(); await page.waitForTimeout(2500);

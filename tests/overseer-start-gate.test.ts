@@ -7,7 +7,7 @@ import { briefLines } from "../shared/dispatch";
 import type { Ledger, Sources } from "../server/inbox-classifier";
 import { Overseer, type OverseerPaseo } from "../server/overseer";
 import type { State } from "../shared/model";
-import { typedId } from "./support/typed";
+import { chatRows, typedId } from "./support/typed";
 
 // The Overseer's start gate end to end (invariant the-overseer-starts-what-the-developer-asked): the developer's
 // latest message, read from the Overseer's own timeline, decides which keys start_workspace may start.
@@ -29,7 +29,7 @@ async function fixture(t: { after(fn: () => unknown): void }) {
     agents: { ref: (id: string) => ({
       refresh: async () => agents[id] ? { agent: { id, workspaceId: agents[id].workspaceId, status: "idle", archivedAt: null, title: "Assistant", activeTurn: null } } : null,
       send: async () => undefined,
-      timeline: { refetch: async () => ({ entries: tail.map((item, i) => ({ seqStart: i, item })) }) },
+      timeline: { refetch: async () => ({ entries: chatRows(tail, NOW) }) },
     }) },
     projects: { list: async () => ({ entries: [{ projectId: "p", projectName: "acme-app" }] }) },
   } as unknown as OverseerPaseo;

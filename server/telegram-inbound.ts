@@ -52,7 +52,7 @@ export type InboundOptions = {
   /** A voice note's file to text (download + `server/telegram-voice.ts`). Throws `UnreadableVoice` for a bad file. */
   transcribe: (fileId: string) => Promise<VoiceResult>;
   /** One batch to its target, idempotent by `key`. */
-  deliver: (target: DeliverTarget, text: string, key: string, images: ImageRef[]) => Promise<{ noImages: string } | void>;
+  deliver: (target: DeliverTarget, text: string, key: string, images: ImageRef[], /** When the first of it was written. */ at: number) => Promise<{ noImages: string } | void>;
   /** Where fetched images are kept; absent, an image is named as not delivered. `deliver` answers `noImages`, who can't take them, when the words went alone. */
   images?: Pick<LineImagesOptions, "store" | "ms">;
   /** Where `/to` can send: live workspaces' main agents, best match first. */
@@ -731,7 +731,7 @@ export class TelegramInbound {
       const images = batch.items.flatMap(i => inOrder(i.images));
       if (!(await this.read()).delivered.includes(batch.key)) {
         try {
-          const done = await this.o.deliver(batch.target, channelInput({ channel: "telegram", name: batch.name, items: batch.items.map(channelItem), to: batch.target.kind }), batch.key, images.map(({ forward: _, ...ref }) => ref));
+          const done = await this.o.deliver(batch.target, channelInput({ channel: "telegram", name: batch.name, items: batch.items.map(channelItem), to: batch.target.kind }), batch.key, images.map(({ forward: _, ...ref }) => ref), Math.min(...batch.items.map(i => i.at)));
           noImages = done?.noImages ?? null;
         } catch (error) {
           this.o.log?.(`telegram: delivering ${batch.key} failed: ${String((error as Error)?.message ?? error)}`);

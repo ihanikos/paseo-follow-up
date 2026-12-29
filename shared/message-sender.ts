@@ -44,8 +44,8 @@ export type MessageSender =
 export const SESSION_NOTICES: readonly RegExp[] = [
   /That compaction was the one you asked for\. /, /Smart Compact queued this behind the \/compact you asked for/,
   /Your previous turn was paused (?:because the provider's session usage limit was reached|at the usage limit, and this session has since moved)/,
-  /You explicitly chose Resume now while Session Guard was waiting/, /Your last turn hit a transient API error\. Continue the unfinished task/,
-  /Paseo restarted while background agents or jobs you started were still running/, /This session was moved to another account, which restarted it and /,
+  /You explicitly chose Resume now while Session Guard/, /Your last turn hit a transient API error\. Continue the unfinished task/,
+  /Paseo restarted while background agents or jobs you started were still running/, /This session was moved to another account, which/,
   /(?:A background job|\d+ background jobs) of yours ended without a result reaching you/,
 ];
 

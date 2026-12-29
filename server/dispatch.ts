@@ -20,7 +20,8 @@ import {
 import type { AskedStart } from "./held-plans";
 import { withDeadline } from "./delivery";
 import { neverSent } from "./lasting-api";
-import { sendToAgent, TurnBusy, type SendHandle } from "../shared/send-behavior";
+import { TurnBusy, type SendHandle } from "../shared/send-behavior";
+import { sendToAgent } from "./worker-send";
 import { lazySchema } from "../shared/lazy-schema";
 import type { LinearIssue } from "../shared/linear-issues";
 import { issueId } from "../shared/linear-queue";
