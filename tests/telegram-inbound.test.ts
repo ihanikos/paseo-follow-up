@@ -708,7 +708,7 @@ test("inbound: a decision sent here is answered by a button or a typed letter, a
   assert.equal(card.chat.id, DANA);
   const options = card.options as { parse_mode: string; reply_markup: { inline_keyboard: { text: string; callback_data: string }[][] } };
   assert.equal(options.parse_mode, "HTML");
-  assert.deepEqual(options.reply_markup.inline_keyboard, [[{ text: "A. Retry twice", callback_data: "qa:t1:A" }], [{ text: "B. Fail fast", callback_data: "qa:t1:B" }]]);
+  assert.deepEqual(options.reply_markup.inline_keyboard, [[{ text: "A. Retry twice", callback_data: "qa:t1:A" }, { text: "B. Fail fast", callback_data: "qa:t1:B" }]]);
 
   // Someone not paired can't answer it; the developer's press does, once.
   fake.push({ callback_query: { id: "c1", from: { id: 6666, is_bot: false, first_name: "Mallory" }, message: card, data: "qa:t1:A" } });
