@@ -9,6 +9,7 @@
    something to update while they were waiting on that reviewer.
    2026-12-28: replies written before a second change request on the same commit counted as its answer, so a PR whose
    reviewer asked again (with only a body, say) read as waiting on them. A reply counts from when it was written, never
-   when it was edited (`answeredAt`); a time the forge doesn't give counts as after the request. A review repair sent since
+   when it was edited (`answeredAt`), and every read of a thread asks for that time, a page past the first too; a time the
+   forge doesn't give counts as after the request. A review repair sent since
    that request is never sent again for it (`sentForThisRequest`).
-   Guarded by `tests/pr-ownership.test.ts`, `tests/answered-change-request.test.ts`, `tests/pr-page-points.test.ts` and `INVARIANTS`.
+   Guarded by `tests/pr-ownership.test.ts`, `tests/answered-change-request.test.ts`, `tests/pr-page-points.test.ts`, `tests/pr-threads-whole.test.ts` and `INVARIANTS`.
