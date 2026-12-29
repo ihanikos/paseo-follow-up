@@ -90,6 +90,14 @@ export function checkVerdict(c: CheckLike & { status?: string | null; conclusion
   return "passed";
 }
 
+/**
+ * Graphite's own check on a PR stacked on another: in progress until the PRs below it merge, with no run behind it. Its
+ * title is the proof; the caller knows whether an open PR is below. 2026-12-29, public repositories: this name and title
+ * on 29 of 29 PRs above an open one, finished on 9 of 9 PRs on the default branch.
+ */
+export const waitsForStack = (c: CheckLike & { title?: string | null }): boolean =>
+  c.name === "Graphite / mergeability_check" && !c.checkSuite?.workflowRun && /\bdownstack\b/i.test(c.title ?? "");
+
 /** Check counts by state in a rollup's query: the whole connection's, whatever page of nodes comes back. */
 export const CHECK_COUNTS = "checkRunCountsByState{state count} statusContextCountsByState{state count}";
 /**

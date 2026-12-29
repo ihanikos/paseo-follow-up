@@ -121,11 +121,12 @@ export async function waitForChecksAnswer(input: Input, deps: Deps): Promise<Ans
   const done: Answer["done"] = [];
   const waiting: string[] = [];
   const queued: string[] = [];
+  const failing: string[] = [];
   for (const watch of watches) {
     const { fire, next } = await deps.watches.check(watch).catch(() => ({ fire: null, next: watch }));
     await deps.watches.answered(watch.id, !!fire);
     if (fire) done.push({ pr: watch.prKey, result: fire.kind, text: routedVerdictText(fire.text, fire.kind, routes[watch.prKey] ?? (fire.kind === "queue-stuck" ? null : repairAgentOf(seen, watch.prKey)) ?? undefined, input.agentId) });
-    else { waiting.push(watch.prKey); if (next?.queued) queued.push(watch.prKey); }
+    else { waiting.push(watch.prKey); if (next?.queued) queued.push(watch.prKey); if (next?.told?.kind === "failed") failing.push(`You already know ${next.told.checks?.join(", ")} failed on this commit of ${watch.prKey}: the message comes when another check fails or the rest finish.`); }
   }
   // A result this agent already had is answered at once, and its PR waits too, for what comes next (invariant 876.4).
   const repeats: Awaited<ReturnType<CheckWatches["replied"]>> = await deps.watches.replied?.(input.agentId, w.id, done, waiting) ?? new Map();
@@ -136,6 +137,7 @@ export async function waitForChecksAnswer(input: Input, deps: Deps): Promise<Ans
     handedLine,
     !unheard.length && waiting.length ? "End your turn now, and don't poll GitHub meanwhile." : null,
     unheard.length ? `Waiting on ${unheard.join(", ")}. End your turn now: Follow-up sends you one message when the checks on the current head finish (or it merges, closes or conflicts), from the reads it already makes. Don't poll GitHub meanwhile.` : null,
+    ...failing,
     queued.length ? `In the merge queue: ${queued.join(", ")}. For ${queued.length === 1 ? "it" : "those"} the message comes when it merges, leaves the queue, needs a fix or only waits for an approval.` : null,
     notFollowed.length ? `Not followed by Follow-up: ${notFollowed.join(", ")}.${reasons.length ? " " + reasons.join(" ") : ""} ${unseenAdvice(await deps.hostVersion())}` : null,
   ].filter(Boolean);

@@ -52,10 +52,11 @@ export const WATCH_RETRY_MS = 10 * 60_000;
 export const WATCHES_PER_AGENT = SCALE.perWorkspace;
 
 /**
- * a-result-is-told-once-and-a-merge-always (invariant 876.4): a green result an agent heard, for one head. While that
- * head stands and its checks don't run again, a new wait on the PR doesn't say it again.
+ * a-result-is-told-once-and-a-merge-always (invariant 876.4): a result an agent heard, for one head. While that head
+ * stands and its checks don't run again, a new wait on the PR doesn't say a green one again. A failure (`checks`: what
+ * failed) isn't said again while the rest runs (invariant 876.5).
  */
-const heardSchema = lazySchema(() => z.object({ kind: z.enum(["passed", "queue-waits"]), head: z.string().max(200), text: z.string().max(2000) }));
+const heardSchema = lazySchema(() => z.object({ kind: z.enum(["passed", "queue-waits", "stack-waits", "failed"]), head: z.string().max(200), text: z.string().max(2000), checks: z.array(z.string()).optional() }));
 export type HeardResult = z.infer<typeof heardSchema>;
 /** How long, and how many, heard results are kept. */
 export const HEARD_KEEP = { ms: 3 * 24 * 60 * 60_000, max: 300 } as const;
@@ -78,8 +79,14 @@ export const checkWatchSchema = lazySchema(() => z.object({
   outAt: z.string().optional(),
   /** The green result this agent already heard when the wait began: the wait is for what comes after it. */
   heard: heardSchema.optional(),
+  /** The same for the kinds 2.12.0 added (`heardKey`): an older version refuses the whole file for a kind it doesn't know in `heard`. */
+  told: heardSchema.optional(),
 }));
 export type CheckWatch = z.infer<typeof checkWatchSchema>;
+/** What the agent had heard when the wait began, and where a wait keeps it. */
+export const heardBy = (w: Pick<CheckWatch, "heard" | "told">): HeardResult | undefined => w.told ?? w.heard;
+export const heardKey = (r: HeardResult): "heard" | "told" => r.kind === "passed" || r.kind === "queue-waits" ? "heard" : "told";
+export const forgetHeard = (w: CheckWatch): CheckWatch => { const { heard: _, told: __, ...rest } = w; return rest; };
 const toldSchema = lazySchema(() => z.object({ agentId: z.string(), prKey: z.string(), at: z.string(), result: heardSchema }));
 export type ToldResult = z.infer<typeof toldSchema>;
 export const checkWatchFileSchema = lazySchema(() => z.object({ version: z.literal(1), watches: z.array(checkWatchSchema).default([]), told: z.array(toldSchema).catch([]).default([]) }));
@@ -88,31 +95,43 @@ export type WatchedPr = {
   key: string; repo: string; number: number; error: string | null;
   snapshot: {
     url: string; state: "OPEN" | "MERGED" | "CLOSED"; head: string; conflict: boolean; complete: boolean; observedAt: string;
-    failedChecks: string[]; otherFailedChecks?: string[]; cancelledChecks?: string[]; missingChecks?: string[]; checksPending: boolean; checksRunning?: boolean; checksHead?: string | null; checksSeen?: number; queueMovedAt?: string;
+    failedChecks: string[]; otherFailedChecks?: string[]; cancelledChecks?: string[]; missingChecks?: string[]; checksPending: boolean; checksRunning?: boolean; runningChecks?: string[]; stackChecks?: string[]; checksHead?: string | null; checksSeen?: number; queueMovedAt?: string;
   } & Partial<Pick<Snapshot, "queue" | "labels" | "queueCheck" | "queueAbove" | "queueNext" | "queueEvents" | "reviewDecision">> | null;
 };
-export type VerdictKind = "passed" | "failed" | "cancelled" | "unreported" | "merged" | "closed" | "conflict" | "unread" | "expired" | "gone" | "queue-waits" | "queue-out" | "queue-stuck";
+export type VerdictKind = "passed" | "failed" | "cancelled" | "unreported" | "merged" | "closed" | "conflict" | "unread" | "expired" | "gone" | "stack-waits" | "queue-waits" | "queue-out" | "queue-stuck";
 export type Verdict = { kind: VerdictKind; prKey: string; head: string | null; failed: string[]; text: string; /** The wait ends and nothing is said: its limit passed with no news since the result the agent already had. */ quiet?: true };
 
 const short = (sha: string | null | undefined) => sha ? sha.slice(0, 7) : "unknown";
 const checksUrl = (pr: WatchedPr) => pr.snapshot?.url ? `${pr.snapshot.url.replace(/\/$/, "")}/checks` : null;
 export const WATCH_HEADER = "Follow-up checks";
 
+type Checks = Pick<NonNullable<WatchedPr["snapshot"]>, "checksRunning" | "checksPending" | "runningChecks" | "stackChecks" | "missingChecks" | "failedChecks" | "otherFailedChecks">;
+/** Only checks that wait for the PR below are left (invariant 876.5): for a wait, everything that runs has finished. */
+const onlyStackLeft = (s: Checks) => !!s.stackChecks?.length && !s.runningChecks?.length;
+const stillRuns = (s: Checks) => (s.checksRunning ?? s.checksPending) && !onlyStackLeft(s);
+/** Every failed check, required or not. */
+export const failedOf = (s: Pick<Checks, "failedChecks" | "otherFailedChecks">): string[] => [...s.failedChecks, ...(s.otherFailedChecks ?? [])];
+const NAMED = 5;
+const named = (names: readonly string[]) => names.length > NAMED + 1 ? `${names.slice(0, NAMED).join(", ")} and ${names.length - NAMED} more` : names.join(", ");
+/** "all checks passed on X", or what is true while the stack's own check waits. */
+const passedOn = (head: string, stack?: readonly string[]) => stack?.length ? `every other check passed on ${head}. ${stack.join(", ")} wait${stack.length === 1 ? "s" : ""} until the PR below it merges` : `all checks passed on ${head}`;
+
 /** The queue's own words, for a sentence that names the queue: `, which says "Testing in batch 12"`. */
 export const queueSays = (s: QueueState | null): string => s?.state === "queued" && s.line ? `, which says "${s.line}"${s.next ? ` and "${s.next}"` : ""}` : "";
 /** The message (or the tool's immediate answer) for a verdict: one header line, then what happened and what to do. */
-export function verdictText(kind: VerdictKind, pr: WatchedPr, extra: { failed?: string[]; cancelled?: string[]; missing?: string; seen?: number; running?: boolean; none?: boolean; queue?: string; repairer?: string | null } = {}): string {
+export function verdictText(kind: VerdictKind, pr: WatchedPr, extra: { failed?: string[]; cancelled?: string[]; missing?: string; seen?: number; running?: readonly string[] | true; /** The agent knew of these failures while the rest ran. */ rest?: boolean; stack?: string[]; none?: boolean; queue?: string; repairer?: string | null } = {}): string {
   const name = fullRefOf(pr.repo, pr.number);
   const head = short(pr.snapshot?.head);
   const link = checksUrl(pr);
   switch (kind) {
     case "passed": if (extra.none) return `${WATCH_HEADER} ${name}: no checks ran on ${head} in ${WATCH_NO_CHECKS_MS / 60_000} minutes, so there is nothing to wait for.`;
-      return `${WATCH_HEADER} ${name}: all checks passed on ${head}.`;
+      return `${WATCH_HEADER} ${name}: ${passedOn(head)}.`;
+    case "stack-waits": return `${WATCH_HEADER} ${name}: ${passedOn(head, extra.stack)}, so there is nothing else to wait for.`;
     case "unreported": return `${WATCH_HEADER} ${name}: ${extra.seen ? `${extra.seen} check${extra.seen === 1 ? "" : "s"} passed on ${head}` : `no check has reported on ${head}`}. ${extra.missing} and nothing is running, so GitHub still blocks the merge.${link ? ` Details: ${link}` : ""}`;
     case "failed": {
       const failed = extra.failed ?? [];
       const cancelled = extra.cancelled?.length ? ` Cancelled: ${extra.cancelled.join(", ")}.` : "";
-      return `${WATCH_HEADER} ${name}: ${failed.length} check${failed.length === 1 ? "" : "s"} failed on ${head}: ${failed.join(", ")}.${cancelled}${extra.running ? " Others are still running." : ""}${link ? ` Details: ${link}` : ""}`;
+      return `${WATCH_HEADER} ${name}: ${failed.length} check${failed.length === 1 ? "" : "s"} failed on ${head}: ${failed.join(", ")}.${cancelled}${extra.running === true ? " Others are still running." : extra.running?.length ? ` Still running: ${named(extra.running)}. Wait again to hear how the rest ends.` : extra.rest ? " The others have finished." : ""}${link ? ` Details: ${link}` : ""}`;
     }
     case "cancelled": {
       const cancelled = extra.cancelled ?? [];
@@ -123,8 +142,8 @@ export function verdictText(kind: VerdictKind, pr: WatchedPr, extra: { failed?: 
     case "closed": return `${WATCH_HEADER} ${name}: closed without merging.`;
     case "conflict": return `${WATCH_HEADER} ${name}: it has a merge conflict with its base on ${head}; checks may not run until it's resolved.`;
     case "unread": return `${WATCH_HEADER} ${name}: Follow-up hasn't been able to read this PR's full status for ${WATCH_UNREAD_MS / 60_000} minutes, so it stopped waiting and can't say whether the checks finished. Look once yourself (${forgeOf(pr.repo) === "gitlab" ? "a single glab mr view" : "a single gh pr checks"}), never in a loop.${link ? ` Details: ${link}` : ""}`;
-    case "expired": return `${WATCH_HEADER} ${name}: stopped waiting after the time limit; ${extra.queue ? `it is still in the merge queue${extra.queue}` : pr.snapshot?.complete && (pr.snapshot.checksRunning ?? pr.snapshot.checksPending) ? `the last read showed checks still running on ${head}` : "no read gave a final result yet"}. Call wait_for_checks again if you still need the result.`;
-    case "queue-waits": return `${WATCH_HEADER} ${name}: all checks passed on ${head}. It is in the merge queue${extra.queue ?? ""} and still needs an approval, then it merges by itself.`;
+    case "expired": return `${WATCH_HEADER} ${name}: stopped waiting after the time limit; ${extra.queue ? `it is still in the merge queue${extra.queue}` : pr.snapshot?.complete && (pr.snapshot.checksRunning ?? pr.snapshot.checksPending) ? `the last read showed ${named(pr.snapshot.runningChecks ?? pr.snapshot.stackChecks ?? []) || "checks"} still running on ${head}${failedOf(pr.snapshot).length ? `, with ${named(failedOf(pr.snapshot))} failed` : ""}` : "no read gave a final result yet"}. Call wait_for_checks again if you still need the result.`;
+    case "queue-waits": return `${WATCH_HEADER} ${name}: ${passedOn(head, extra.stack)}. It is in the merge queue${extra.queue ?? ""} and still needs an approval, then it merges by itself.`;
     case "queue-out": return `${WATCH_HEADER} ${name}: it left the merge queue without merging${extra.queue ?? ""}. Its label is off; only add it again if the developer asks.${link ? ` Details: ${link}` : ""}`;
     case "queue-stuck": return `${WATCH_HEADER} ${name}: the merge queue can't merge it${extra.queue ?? ""}. ${extra.repairer ? `${extra.repairer} gets this repair, so don't start on it, and leave its labels alone.` : "Fix what it says and push; it tries again by itself, so leave its labels alone."}${link ? ` Details: ${link}` : ""}`;
     case "gone": return `${WATCH_HEADER} ${name}: Follow-up no longer follows this PR, so it stopped waiting.`;
@@ -133,8 +152,8 @@ export function verdictText(kind: VerdictKind, pr: WatchedPr, extra: { failed?: 
 
 /** The result the agent already heard still stands on the stored head: no newer run was seen and nothing failed. */
 export function stillHeard(watch: CheckWatch, pr: WatchedPr | undefined): boolean {
-  const s = pr?.snapshot;
-  return !!watch.heard && !!s?.complete && s.state === "OPEN" && s.head === watch.heard.head && watch.runningHead !== s.head && !(s.checksRunning ?? s.checksPending) && !s.failedChecks.length && !s.conflict;
+  const s = pr?.snapshot, had = heardBy(watch);
+  return !!had && had.kind !== "failed" && !!s?.complete && s.state === "OPEN" && s.head === had.head && watch.runningHead !== s.head && !stillRuns(s) && !s.failedChecks.length && !s.conflict;
 }
 /** What the reply says for it: the result, and what the wait goes on for. */
 export const heardText = (result: HeardResult, ms: number): string => `${result.text} You already had this result and nothing has changed since. Follow-up sends you one message in the next ${ms >= 60 * 60_000 && ms % (60 * 60_000) === 0 ? `${ms / (60 * 60_000)} h` : `${Math.round(ms / 60_000)} min`} if it merges, closes or conflicts, or when checks on a new commit or a new run finish.`;
@@ -152,7 +171,10 @@ export const heardText = (result: HeardResult, ms: number): string => `${result.
  * - in a queue joined by a label (invariant 1239.2, `a-wait-in-the-queue-ends-with-the-queue`), checks passing isn't the
  *   end: the wait goes on until it merges, leaves the queue, the queue can't merge it, or only an approval is missing.
  * - check results read for a commit other than the head (`checksHead`): nothing yet, keep waiting.
- * - a required check failed: at once (the agent has to fix it whatever else runs); other failures once nothing runs.
+ * - a check failed, required or not: at once, naming what still runs. A failure the agent already heard of on this head
+ *   (`told`) isn't said again while the rest runs, only with a new one, after a rerun, or once everything has finished.
+ * - only checks that wait for the PR below are left (`stackChecks`, invariant 876.5): everything that runs has finished,
+ *   by the rules below, and a pass is "stack-waits", never "passed".
  * - a required check cancelled with no newer run, no failure and nothing running: "cancelled", once the head has been
  *   quiet WATCH_CANCELLED_SETTLE_MS (a newer run lists its own jobs within seconds of cancelling the older one).
  * - a required check that hasn't reported, nothing running: never "passed" (passed-needs-every-required-check). The gap
@@ -196,27 +218,37 @@ export function watchVerdict(watch: CheckWatch, pr: WatchedPr | undefined, now: 
     if (now - Date.parse(watch.outAt) < WATCH_OUT_MS) return keep();
     return end("queue-out", pr, { queue: s.queueCheck ? `. Its last line: "${s.queueCheck.title}"` : "" });
   }
-  const heard = (kind: HeardResult["kind"]) => watch.heard?.kind === kind && watch.heard.head === s.head && watch.runningHead !== s.head;
-  const passed = (extra: Parameters<typeof verdictText>[2] = {}) => heard(inside ? "queue-waits" : "passed") ? keep() : !inside ? end("passed", pr, extra) : s.reviewDecision === "REVIEW_REQUIRED" ? end("queue-waits", pr, { queue: queueSays(queue) }) : keep();
+  const heard = (...kinds: HeardResult["kind"][]) => { const had = heardBy(watch); return !!had && kinds.includes(had.kind) && had.head === s.head && watch.runningHead !== s.head; };
+  const stack = onlyStackLeft(s) ? s.stackChecks : undefined;
+  const passed = (extra: Parameters<typeof verdictText>[2] = {}) => heard(...(inside ? ["queue-waits"] as const : stack ? ["passed", "stack-waits"] as const : ["passed"] as const)) ? keep()
+    : !inside ? end(stack ? "stack-waits" : "passed", pr, stack ? { stack } : extra) : s.reviewDecision === "REVIEW_REQUIRED" ? end("queue-waits", pr, { queue: queueSays(queue), stack }) : keep();
   // checks-belong-to-the-current-head: results read for another commit say nothing about this head; keep waiting.
   if (s.checksHead && s.checksHead !== s.head) return keep();
-  const running = s.checksRunning ?? s.checksPending;
+  const running = stillRuns(s);
   const cancelled = s.cancelledChecks ?? [];
-  if (s.failedChecks.length) return end("failed", pr, { failed: [...s.failedChecks, ...(s.otherFailedChecks ?? [])], cancelled, running });
-  if (running) return watch.runningHead === s.head ? keep() : keep({ ...watch, runningHead: s.head });
+  const failed = failedOf(s);
+  const known = watch.told?.kind === "failed" && watch.told.head === s.head ? watch.told.checks ?? [] : [];
+  if (failed.length && (!running || failed.some(name => !known.includes(name)))) return end("failed", pr, { failed, cancelled, ...(running ? { running: s.runningChecks ?? true } : { rest: known.length > 0 }) });
+  if (running) {
+    // One of them runs again: when it fails again, that is news.
+    const still = known.filter(name => failed.includes(name));
+    if (still.length < known.length) watch = still.length ? { ...watch, told: { ...watch.told!, checks: still } } : forgetHeard(watch);
+    return watch.runningHead === s.head ? keep(watch) : keep({ ...watch, runningHead: s.head });
+  }
+  // Required checks that still owe a result: the stack's own waiting check isn't one of them.
+  const owed = stack ? !!s.missingChecks?.length : s.checksPending;
   // The heard result stopped being true on this head: when it passes again, that is news.
-  if (watch.heard?.head === s.head && (s.checksPending || cancelled.length)) { const { heard: _, ...rest } = watch; watch = rest; }
-  const others = s.otherFailedChecks ?? [];
-  if (others.length) return end("failed", pr, { failed: others, cancelled });
+  if (heardBy(watch)?.head === s.head && (owed || cancelled.length)) watch = forgetHeard(watch);
   // A cancelled required check with nothing newer is a final answer, once a newer run had time to list its jobs.
   const names = s.missingChecks ?? [];
-  const missing = s.checksPending ? names.length ? `Required check${names.length === 1 ? "" : "s"} ${names.join(", ")} ${names.length === 1 ? "hasn't" : "haven't"} reported` : "A required check hasn't reported" : undefined;
+  const missing = owed ? names.length ? `Required check${names.length === 1 ? "" : "s"} ${names.join(", ")} ${names.length === 1 ? "hasn't" : "haven't"} reported` : "A required check hasn't reported" : undefined;
   const quiet = (ms: number) => quietSince !== null && now - quietSince >= ms && read - quietSince >= ms - WATCH_READ_SLACK_MS;
   if (cancelled.length) return quiet(WATCH_CANCELLED_SETTLE_MS) ? end("cancelled", pr, { cancelled, failed: cancelled, missing }) : keep();
   // passed-needs-every-required-check: nothing runs, yet a required one is missing. Its job may be about to be listed.
-  if (s.checksPending) return quiet(s.checksSeen === 0 ? WATCH_NO_CHECKS_MS : watch.runningHead === s.head ? WATCH_SETTLE_MS : WATCH_CANCELLED_SETTLE_MS) ? end("unreported", pr, { missing, seen: s.checksSeen }) : keep();
+  const seen = s.checksSeen === undefined ? undefined : s.checksSeen - (stack?.length ?? 0);
+  if (owed) return quiet(seen === 0 ? WATCH_NO_CHECKS_MS : watch.runningHead === s.head ? WATCH_SETTLE_MS : WATCH_CANCELLED_SETTLE_MS) ? end("unreported", pr, { missing, seen }) : keep();
   // No check on this head yet (just pushed, CI not started): never "passed" on an empty head until the long quiet.
-  if (s.checksSeen === 0) return quiet(WATCH_NO_CHECKS_MS) ? passed({ none: true }) : keep();
+  if (seen === 0) return quiet(WATCH_NO_CHECKS_MS) ? passed({ none: true }) : keep();
   return watch.runningHead === s.head || quiet(WATCH_SETTLE_MS) ? passed() : keep();
 }
 /**
