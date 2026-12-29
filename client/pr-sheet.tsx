@@ -1,7 +1,6 @@
 import { checksState } from "../shared/pr-status";
 import { prGlyph } from "../shared/pr-glyph";
 import { LinkWorkspaceProvider, openLinkQuietly } from "./open-link";
-import { PrLinksProvider } from "./rich-text";
 import { View, useWindowDimensions } from "react-native";
 import { Text } from "./text";
 import { useText } from "./i18n";
@@ -10,7 +9,7 @@ import type { Pr, Workspace } from "../shared/model";
 import { useRoutedRpc as useRpc } from "./fleet";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { browserStatusRpc, controlRpc } from "../shared/contracts";
-import { compactPrStatus, graphitePrUrl, prLink, prLinksByNumber, staleHint } from "../shared/presentation";
+import { compactPrStatus, graphitePrUrl, prLink, staleHint } from "../shared/presentation";
 import { viaGraphite } from "../shared/pr-actions";
 import { changeNoun, forgeOf, refOf } from "../shared/forge";
 import { ago, stackOrder } from "../shared/attention";
@@ -35,7 +34,6 @@ import { openPrPage } from "./pr-link";
 import { BRAND_ICONS } from "./brand-icons";
 import { DetailFacts, Disc, PrDetailBody, useDescription } from "./pr-detail";
 import { sheetReviewers, type PrDetail as PrDetailRead } from "../shared/pr-inbox";
-import { linkablePrs } from "../shared/lite-list";
 import { sheetEdit, sheetReads, subjectOfWorkspacePr } from "../shared/pr-subject";
 
 function Fact({ icon, color, children, theme }: { icon: string; color?: string; children: React.ReactNode; theme: Theme }) {
@@ -231,10 +229,10 @@ function WorkspacePr({ workspaceId, pr: of, intent, live, title, sheet, onClose 
   useDetailGate(gone, true, onClose, tr("prs.beside.cant", { ref: refOf(of.repo, of.number) }));
   if (!theme) return null;
   const view = { workspace, pr, title, intent, theme, browserReady: browser.data?.ready ?? false, onClose };
-  // The panel is drawn outside the brief, whose links open in its workspace and whose "#43" is a PR it tracks.
-  return <LinkWorkspaceProvider workspaceId={workspaceId}><PrLinksProvider prs={workspace ? prLinksByNumber(linkablePrs(workspace)) : undefined}>
+  // The panel is drawn outside the brief, whose links open in its workspace.
+  return <LinkWorkspaceProvider workspaceId={workspaceId}>
     {sheet ? <SheetDialog {...view} open compact onLeave={onClose} /> : <BesideView {...view} of={of} />}
-  </PrLinksProvider></LinkWorkspaceProvider>;
+  </LinkWorkspaceProvider>;
 }
 
 /** The open sheet's body: mounted only while the sheet shows a PR, so its read happens only then (invariant 328). */
