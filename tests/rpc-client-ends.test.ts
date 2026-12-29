@@ -9,6 +9,7 @@ import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 import ts from "typescript-5";
+import { refreshRpc } from "../shared/contracts";
 import { OVERSEER_LABEL } from "../shared/overseer";
 import type { Question } from "../shared/questions";
 import { Governor } from "../server/governor";
@@ -161,6 +162,8 @@ test("work that outlives its RPC keeps a client that lasts", { timeout: 240_000 
     const refresh = (args: Args) => call("follow.agent-act", { agentId: "main-busy", tool: "refresh", args });
     const waits = await refresh({});
     assert.equal(waits.ok, false); assert.match(waits.waits, /this computer is busy/);
+    // A direct caller reads it through the contract; a host from before it answers without it.
+    assert.deepEqual([refreshRpc.output.parse(waits), refreshRpc.output.parse({ ok: true })], [waits, { ok: true }]);
     assert.equal((await refresh({ workspaceId: "w-busy" })).ok, true, "one workspace's PRs are read at once");
     held = false;
     assert.deepEqual(await refresh({}), { ok: true });

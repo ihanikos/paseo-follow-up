@@ -13,7 +13,7 @@ import { Engine } from "../server/engine";
 import { Github } from "../server/github";
 import { REVIEW_GUIDE } from "../server/archive-review-guide";
 import { readFinishGit, restoreMcpConfig } from "../server/finish-git";
-import { knowsFolder } from "../server/proven-folder";
+import { foldersOf, knowsFolder } from "../server/proven-folder";
 import { rpcBridge } from "../server/rpc-bridge";
 import { AGENT_TOOLS } from "../server/agent-actions";
 import { PARITY, RPC_TOOLS } from "../server/agent-parity";
@@ -277,19 +277,19 @@ test("review-rereads-before-archive: new work, git, agents, PRs, tasks and faile
 
 /** A review whose worker started anew while the machine is busy: no pass of it has found a folder yet. */
 async function heldWorld(t: TestContext, ids: readonly string[]) {
-  const known = new Map<string, string[]>(), directories = new Map<string, string>(), at = { held: true, fails: false };
+  const known = new Map<string, string[]>(), proven = new Map<string, string[]>(), read = (id: string) => foldersOf(id, known, proven), directories = new Map<string, string>(), at = { held: true, fails: false };
   const w: World = await world(t, ids, {
-    cwds: id => known.get(id) ?? [], readGit: x => readFinishGit(known.get(x.id) ?? [], [], w.now), restoreMcp: id => restoreMcpConfig(known.get(id) ?? []), background: () => !at.held,
-    knowsFolder: id => knowsFolder(id, known, async () => { if (at.fails) throw new Error("Paseo didn't answer"); return { agents: [...w.agents.values()].flat().map(agent => ({ agent })), workspaces: [...directories].map(([id, workspaceDirectory]) => ({ id, workspaceDirectory })) }; }),
+    cwds: read, readGit: x => readFinishGit(read(x.id), [], w.now), restoreMcp: id => restoreMcpConfig(read(id)), background: () => !at.held,
+    knowsFolder: id => knowsFolder(id, known, proven, async () => { if (at.fails) throw new Error("Paseo didn't answer"); return { agents: [...w.agents.values()].flat().map(agent => ({ agent })), workspaces: [...directories].map(([id, workspaceDirectory]) => ({ id, workspaceDirectory })) }; }),
   });
   for (const id of ids) { known.set(id, [w.cwd(id)]); directories.set(id, w.cwd(id)); w.agents.set(id, [agent(`agent-${id}`, id, { cwd: w.cwd(id) })]); }
   const v = await w.run({}); known.clear();
-  return { w, v, known, directories, at, press: async (...picked: string[]) => { await w.review.pick(v.id, picked); await w.review.idle(); } };
+  return { w, v, known, proven, directories, at, press: async (...picked: string[]) => { await w.review.pick(v.id, picked); await w.review.idle(); } };
 }
 const NOT_LOOKED = "Follow-up hasn't looked at this workspace yet, because this computer is busy. Try again later";
 
 test("review-rereads-before-archive, during a hold: the press archives, on the folder Paseo and the workspace's agents agree on, with every check", async t => {
-  const { w, press, known } = await heldWorld(t, ["plain", "deep", "dirty", "commit", "busy", "git"]);
+  const { w, press, known, proven } = await heldWorld(t, ["plain", "deep", "dirty", "commit", "busy", "git"]);
   await mkdir(join(w.cwd("deep"), "src")); w.agents.get("deep")![0]!.cwd = join(w.cwd("deep"), "src");
   await writeFile(join(w.cwd("dirty"), "new.txt"), "x");
   await writeFile(join(w.cwd("commit"), "a.txt"), "y"); git(w.cwd("commit"), "commit", "-qam", "More");
@@ -298,17 +298,18 @@ test("review-rereads-before-archive, during a hold: the press archives, on the f
   await press("plain", "deep", "dirty", "commit", "busy", "git");
   assert.deepEqual(w.archived, ["plain", "deep"]);
   assert.deepEqual(await Promise.all(["dirty", "commit", "busy", "git"].map(id => state(w, id))), [["stayed", "1 changed file"], ["stayed", "1 commit not on the remote"], ["stayed", "An agent is at work"], ["stayed", "Couldn't read git status"]]);
-  assert.deepEqual(known.get("deep"), [await realpath(w.cwd("deep"))], "the checkout, not the agent's subfolder");
+  assert.deepEqual(proven.get("deep"), [await realpath(w.cwd("deep"))], "the checkout, not the agent's subfolder");
+  assert.equal(known.size, 0, "kept apart from what a pass finds: Archive N reads that without asking again");
 });
 
 test("review-rereads-before-archive, during a hold: a folder nobody can prove archives nothing and says so, until a pass finds it", async t => {
-  const ids = ["two", "other", "none", "gone", "unknown"], { w, press, known, directories, at } = await heldWorld(t, ids);
+  const ids = ["two", "other", "none", "gone", "unknown"], { w, press, known, proven, directories, at } = await heldWorld(t, ids);
   const elsewhere = w.cwd("elsewhere"); await mkdir(elsewhere, { recursive: true }); git(elsewhere, "init", "-q", "-b", "main");
   // One of its agents in another checkout; its only agent in another checkout; no agent; a folder that isn't there; none from Paseo.
   w.agents.get("two")!.push(agent("second", "two", { cwd: elsewhere })); w.agents.get("other")![0]!.cwd = elsewhere;
   w.agents.set("none", []); w.agents.get("gone")![0]!.cwd = join(w.dir, "nowhere"); directories.delete("unknown");
   await press(...ids);
-  assert.deepEqual(w.archived, []); assert.equal(known.size, 0);
+  assert.deepEqual(w.archived, []); assert.equal(proven.size, 0);
   for (const id of ids) assert.deepEqual(await state(w, id), ["stayed", NOT_LOOKED], id);
   // The hold ends and the pass finds the folders: Try again archives, and what it compares is still what the verdict saw.
   at.held = false; for (const id of ids) known.set(id, [w.cwd(id)]);
@@ -317,6 +318,23 @@ test("review-rereads-before-archive, during a hold: a folder nobody can prove ar
   // Not busy, and still no folder: never git's words when git wasn't asked.
   known.clear(); await press("none"); assert.deepEqual(await state(w, "none"), ["stayed", "Follow-up doesn't know this workspace's folder, so nothing was checked"]);
   at.fails = true; await press("other"); assert.deepEqual(await state(w, "other"), ["stayed", "Couldn't check it again: Paseo didn't answer"]);
+});
+
+test("review-rereads-before-archive, during a hold: a folder proven at one press is proven again at the next", async t => {
+  const { w, press, known, proven } = await heldWorld(t, ["joined", "reviewed"]);
+  const elsewhere = w.cwd("elsewhere"); await mkdir(elsewhere, { recursive: true }); git(elsewhere, "init", "-q", "-b", "main");
+  for (const id of ["joined", "reviewed"]) w.refuse.set(id, "Paseo refused");
+  await press("joined", "reviewed"); assert.deepEqual([w.archived, proven.size], [[], 2], "both proven, and neither archived");
+  w.refuse.clear();
+  for (const id of ["joined", "reviewed"]) w.agents.get(id)!.push(agent(`second-${id}`, id, { cwd: elsewhere }));
+  await press("joined"); assert.deepEqual([w.archived, await state(w, "joined")], [[], ["stayed", NOT_LOOKED]]);
+  // A new review saw the second agent too, so nothing changed since: only its folder says no.
+  const again = await w.run({}); await w.review.pick(again.id, ["reviewed"]); await w.review.idle();
+  assert.deepEqual(w.archived, []); assert.deepEqual(await state(w, "reviewed"), ["stayed", NOT_LOOKED]);
+  assert.equal(proven.size, 0, "a proof that no longer holds is dropped");
+  // What a pass found is no press's proof: it stays, whatever the agents' folders are.
+  const pass = [w.cwd("joined"), elsewhere]; known.set("joined", pass);
+  assert.equal(await knowsFolder("joined", known, proven, async () => { throw new Error("not asked"); }), true); assert.equal(foldersOf("joined", known, proven), pass);
 });
 
 test("review-rereads-before-archive: a change while the reviewer was reading counts as a change", async t => {

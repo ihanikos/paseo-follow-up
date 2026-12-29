@@ -78,11 +78,11 @@ const SAME_ROW: Record<string, true> = { FinishSetupLine: true };
 const measure = async (el: unknown, width: number) => {
   let r!: ReturnType<typeof create>; const kept = console.error; console.error = noop;
   try { await act(async () => { r = create(createElement(QueryClientProvider, { client: testQueryClient() }, el)); }); } finally { console.error = kept; }
-  // The width a real screen reports, so a row that goes narrow by itself does.
-  await act(async () => { for (const n of r.root.findAll(n => typeof n.type === "string" && typeof n.props.onLayout === "function")) n.props.onLayout({ nativeEvent: { layout: { width, height: 0, x: 0, y: 0 } } }); });
-  const height = rowHeight(r.toJSON(), width);
-  await act(async () => { r.unmount(); });
-  return Math.round(height);
+  try {
+    // The width a real screen reports, so a row that goes narrow by itself does.
+    await act(async () => { for (const n of r.root.findAll(n => typeof n.type === "string" && typeof n.props.onLayout === "function")) n.props.onLayout({ nativeEvent: { layout: { width, height: 0, x: 0, y: 0 } } }); });
+    return Math.round(rowHeight(r.toJSON(), width));
+  } finally { await act(async () => { r.unmount(); }); }
 };
 const list = (p: Place, n: number) => {
   const now = clock, tracked = Array.from({ length: n }, (_, i) => workspace({ id: `w${i}`, title: say(60), questions: [{ id: `Q${i}`, title: say(60), question: say(90), options: [{ letter: "A", label: "An hour" }, { letter: "B", label: "A day" }], askedBy: "main-1", at, via: "ask" }] as never, prs: [pr({ key: `example/app#${i + 1}`, number: i + 1, snapshot: snapshot({ title: "Retry the import" }) })] }));

@@ -86,6 +86,12 @@ test("a-loose-end-says-what-is-lost: a workspace whose folder stays says so, and
     "Its agents stop, its terminals close and it leaves your workspace list.", "Its folder stays, and Paseo can restore it later."]);
 });
 
+test("a-loose-end-says-what-is-lost: after Paseo refused, the row says why and the question still says what is open", async t => {
+  const r = await page(t, view({ rows: [row("loose", "loose_ends", { state: "stayed", note: "Paseo refused: the folder is busy" })] }));
+  await press(r, "Archive review · 1 has loose ends"); await press(r, "Archive");
+  assert.ok(said(r).includes("Paseo refused: the folder is busy")); assert.ok(said(r).includes("Line loose. Archive anyway?")); assert.ok(!said(r).includes("busy. Archive anyway?"));
+});
+
 test("review-archives-only-picks: a loose end says what is open and asks before it goes", async t => {
   const r = await page(t, view(), { stacked: true });
   await press(r, CLOSED);

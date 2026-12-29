@@ -20,12 +20,19 @@ export async function provenFolder(directory: string | null | undefined, cwds: r
 }
 
 type Rows = { agents: readonly { agent: { workspaceId?: string | null; cwd: string } }[]; workspaces: readonly { id: string; workspaceDirectory?: string }[] };
-/** Whether the worker knows this workspace's folder: its pass found it, or it is proven now and kept in `known` until a pass writes it. */
-export async function knowsFolder(id: string, known: Map<string, string[]>, rows: () => Promise<Rows>, git?: GitRun): Promise<boolean> {
-  if (known.get(id)?.length) return true;
+/**
+ * Whether a press knows this workspace's folder: the worker's pass found it (`found`), or this press proves it now. Its
+ * proof goes in `proven`, which only the archive review reads, and is made anew at each press: an agent from another
+ * checkout may have joined since. Never in `found`: Archive N would archive on it without asking again.
+ */
+export async function knowsFolder(id: string, found: ReadonlyMap<string, string[]>, proven: Map<string, string[]>, rows: () => Promise<Rows>, git?: GitRun): Promise<boolean> {
+  proven.delete(id);
+  if (found.get(id)?.length) return true;
   const { agents, workspaces } = await rows();
   const folder = await provenFolder(workspaces.find(w => w.id === id)?.workspaceDirectory, agents.filter(a => a.agent.workspaceId === id).map(a => a.agent.cwd), git);
-  // A pass may have come meanwhile: what it found stays.
-  if (folder && !known.get(id)?.length) known.set(id, [folder]);
-  return !!known.get(id)?.length;
+  if (folder) proven.set(id, [folder]);
+  // A pass may have come meanwhile.
+  return !!folder || !!found.get(id)?.length;
 }
+/** The folders to read: what the pass found, else what the press proved. */
+export const foldersOf = (id: string, found: ReadonlyMap<string, string[]>, proven: ReadonlyMap<string, string[]>): readonly string[] => found.get(id)?.length ? found.get(id)! : proven.get(id) ?? [];

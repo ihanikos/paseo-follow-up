@@ -1086,7 +1086,7 @@ A restart cuts it short: the stopping worker checks after each read, and again r
 still the one running; if not, it archives nothing and writes nothing on the row, and the next worker says so there.
 The folder it reads comes from the worker's first pass. When that hasn't run, because the worker started while background
 work is held, the pick proves the folder itself (`server/proven-folder.ts`): the checkout Paseo has for the workspace,
-when every one of its agents sits in that same one, in a subfolder or not. When they disagree, or there is no agent,
+when every one of its agents sits in that same one, in a subfolder or not. Each press proves it again, and only the review reads that proof. When they disagree, or there is no agent,
 nothing is archived and the row says that Follow-up hasn't looked at the workspace yet.
 
 Keep, and a loose end, hold until that workspace changes. Open rows come back with the next review.

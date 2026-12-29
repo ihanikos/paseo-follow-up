@@ -183,7 +183,7 @@ import { readFailedEmpty, type PrInboxView } from "./shared/pr-inbox";
 import { TheirWord } from "./server/their-word-gate";
 import { askPrReader, OutdatedAsks } from "./server/outdated-asks";
 import { FinishGitReader, restoreMcpConfig } from "./server/finish-git";
-import { knowsFolder } from "./server/proven-folder";
+import { foldersOf, knowsFolder } from "./server/proven-folder";
 import { archiveFinished, type ArchiveResult } from "./server/finish-archive";
 import { archiveAllConfirm, archiveResultLine, finished, FINISHED_WORD } from "./shared/finish";
 import { closable, closedLines } from "./shared/landed-closes";
@@ -4904,6 +4904,8 @@ export default function contribute(host: PluginServerContext) {
     const role = !own || own.same ? await agentSettings.role("overseer").catch(() => null) : own;
     return { provider: role?.provider?.split("/")[0] ?? "claude", model: role?.model || null, thinking: role?.thinking ?? null };
   };
+  /** Folders a press proved while no pass had found them (server/proven-folder.ts): the review's alone. */
+  const pressFolders = new Map<string, string[]>(), reviewFolders = (id: string) => foldersOf(id, gateway.workspaceCwds, pressFolders);
   const archiveReview: ArchiveReview = new ArchiveReview({
     directory,
     setting: async () => (await store.snapshot()).archive_review ?? null,
@@ -4913,11 +4915,11 @@ export default function contribute(host: PluginServerContext) {
     agents: async (id, fresh) => (await gateway.directory.read(fresh ? { fresh: "agents" } : undefined)).agents.map(r => r.agent).filter(a => a.workspaceId === id),
     // Metadata only, never a load. Paseo also answers to the start of an id and to a title.
     agent: id => withDaemon(async client => { const a = (await client.fetchAgent(id))?.agent; return a?.id === id ? a : null; }),
-    cwds: id => gateway.workspaceCwds.get(id) ?? [],
-    knowsFolder: id => knowsFolder(id, gateway.workspaceCwds, () => gateway.directory.read({ fresh: "agents" })),
+    cwds: reviewFolders,
+    knowsFolder: id => knowsFolder(id, gateway.workspaceCwds, pressFolders, () => gateway.directory.read({ fresh: "agents" })),
     folderStays: async id => keepsFolder((await gateway.directory.read()).workspaces.find(w => w.id === id)),
-    readGit: w => finishGit.read(w),
-    restoreMcp: id => restoreMcpConfig(gateway.workspaceCwds.get(id) ?? []),
+    readGit: w => finishGit.read(w, reviewFolders(w.id)),
+    restoreMcp: id => restoreMcpConfig(reviewFolders(id)),
     refreshPrs: w => engine.readPrsNow(w),
     locate: chatFile(agentRecords.known),
     archive: async id => {
