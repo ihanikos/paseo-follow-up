@@ -2341,8 +2341,8 @@ export default function contribute(host: PluginServerContext) {
     return { start: questions.length || briefs.length ? await terminalRuns.prepare(input) : null };
   });
   // Run on the card (run-on-the-card): a person's press. It runs only what an open ask shows, word for word.
-  handle(rpc.commandRunRpc, async ({ run, ...input }, { paseo }) => {
-    await requireReady(); seen(paseo);
+  handle(rpc.commandRunRpc, async ({ run, ...input }) => {
+    await requireReady(); seen();
     const cwd = gateway.workspaceFolders.get(input.workspaceId) ?? gateway.workspaceCwds.get(input.workspaceId)?.[0] ?? null;
     const home = homedir(), folder = cwd && (cwd === home || cwd.startsWith(`${home}/`)) ? `~${cwd.slice(home.length)}` : cwd;
     let terminal: string | null = null;
