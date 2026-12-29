@@ -32,7 +32,7 @@ async function world(t: TestContext) {
   let gate = make();
   return {
     parents, limits, reads, closed, elsewhere, chats, restart: () => { gate = make(); },
-    say: (agent: string, user: string, at = clock - 60_000, id = `msg_1766000000000_line${n++}`) => { (chats[agent] ??= []).push({ user, at, id }); },
+    say: (agent: string, user: string, at = clock - 60_000, id = `msg_${at}_line${n++}`) => { (chats[agent] ??= []).push({ user, at, id }); },
     may: async (agent: string, verb: Verb = "ready", key = KEY) => await gate.run(agent, { verb, targets: [{ kind: "pr", key, name: key }] }, { tool: "pr_batch", args: { action: "ready", keys: [key] } }, async () => "ran") === "ran",
   };
 }

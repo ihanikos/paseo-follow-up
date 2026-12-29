@@ -455,13 +455,14 @@ export class DispatchService {
     if (input.images?.length && !this.d.images) throw new Refused("This host can't keep pasted images.");
     const images = input.images?.length ? await this.d.images!.save(input.images) : [];
     const refused = async (error: unknown) => { await this.d.images?.remove(images); throw error; };
-    const allows = await this.allowsOf(input, actor, plan.source), text = allows ? `${plan.instructions}\n\n${REPLY_LINE}` : plan.instructions;
+    // Send as is adds nothing: there the switch only allows the replies.
+    const allows = await this.allowsOf(input, actor, plan.source), text = allows && action.id !== AS_IS ? `${plan.instructions}\n\n${REPLY_LINE}` : plan.instructions;
     // Built before the claim: one that can't be recorded claims nothing.
     const record = await Promise.resolve().then((): DispatchRecord => dispatchRecordSchema.parse({
       id, at: this.iso(), by: actorBy(actor), source: { kind: plan.source.kind, key: plan.source.key, title: clipText(plan.source.title, 500), url: plan.source.url }, ...(plan.also ? { also: plan.also } : {}),
       actionId: action.id, actionName: action.name, projectId: plan.where.projectId!, projectName: plan.where.projectName!, workspace: plan.workspace,
       base: plan.base?.name ?? null, branch: plan.branch, prNumber: plan.source.kind === "pr" ? plan.source.number : null, title: plan.title, nameFrom: paseoNamesFrom({ kind: plan.source.kind, words: plan.source.body, typedTitle: input.title, images: images.length }), agentLabel: plan.agent, agent: input.agent ? plan.agentPick.own ?? input.agent : null,
-      promptHash: textHash(text), prompt: text, images, ...(ourLine(plan.source.body, images) ? { imagesOnly: true } : {}), typed: typedParts(input, actor, plan.source, text, plan.action?.id === AS_IS), allows, state: "queued", step: "Waiting to start", workspaceId: null, agentId: null, error: null, leftBehind: null,
+      promptHash: textHash(text), prompt: text, images, ...(ourLine(plan.source.body, images) ? { imagesOnly: true } : {}), typed: typedParts(input, actor, plan.source, text, action.id === AS_IS), allows, state: "queued", step: "Waiting to start", workspaceId: null, agentId: null, error: null, leftBehind: null,
       attempts: 0, nextTryAt: null, undoUntil: null, ...(input.start ? { start: input.start } : {}),
     })).catch(refused);
     const giveBack = await this.d.claim?.(actor, { id, keys: [...plan.source.kind === "linear" && plan.source.key ? [plan.source.key] : [], ...plan.also ?? []], projectId: plan.where.projectId, branch: plan.branch, title: plan.title, ask: askedKeys(plan.source, plan.also ?? []), handoff: action.id === HANDOFF_ACTION, work: workOf(plan.title, plan.source, input.context) }).catch(refused);

@@ -68,9 +68,12 @@ async function shots({ shoot: shootAny, call, out, home }) {
     await vis(always(page)).waitFor({ timeout: 60_000 }); await page.waitForTimeout(1200);
   };
   await each("card", [always], card, ["dark", "light"]);
+  const rowSays = page => page.getByText("Ask Dana Lee (dana-l) to review example/web#330?");
   // Home's row, on which the same card stands: beside its buttons, what a press does and on what.
-  await each("row", [page => page.getByText(/^Ask Dana Lee \(dana-l\) to review example\/web#330\?/)], async (page, vp) => {
+  await each("row", [rowSays], async (page, vp) => {
     await openHome(page); await page.setViewportSize(vp); await page.waitForTimeout(1500);
+    // In the middle of a phone, so its buttons are in the picture too.
+    await vis(rowSays(page)).evaluate(el => el.scrollIntoView({ block: "center" }));
   }, ["dark", "light"]);
 
   await call("follow.set-pr-workflow", { edit: { workflow: "team-review", steps: { reviewers: "agent" } } });
@@ -105,14 +108,16 @@ async function shots({ shoot: shootAny, call, out, home }) {
   const reviewers = n => JSON.parse(readFileSync(join(home, "gh-fixture.json"), "utf8"))[n].reviewers;
   const isOpenCard = x => !x.answer && !x.closed;
   const press = async (name, vp, repo, n, id, open) => {
+    let drawn = false;
     await shootAny(`pr-steps-${name}`, vp, "dark", async page => {
-      await open(page, vp);
+      drawn = true; await open(page, vp);
       await vis(page.getByTestId("follow-up-ask-send")).click();
       await vis(page.getByText(`From now on agents ask people you saved for reviews by themselves in ${repo}.`)).waitFor({ timeout: 30_000 });
       await page.waitForTimeout(250); await shootAny.now(`pr-steps-${name}-says-so`, page, "dark"); // the toast closes before a settled frame
       await until(`${repo}#${n} is asked for a review`, async () => reviewers(n).includes("dana-l"), { tries: 120, every: 250 });
       await page.waitForTimeout(1500);
     }, { noWide: true, init });
+    if (!drawn) return; // left out by --shot
     const q = (await asksFor()).find(x => x.id === id);
     if (q?.answer?.choice !== "C") throw new Error(`${name}: ${id} isn't answered: ${JSON.stringify(q?.answer)}`);
     if ((await asksFor()).some(x => isOpenCard(x))) throw new Error(`${name}: a card says it didn't happen: ${JSON.stringify((await asksFor()).filter(isOpenCard).map(x => [x.title, x.question]))}`);

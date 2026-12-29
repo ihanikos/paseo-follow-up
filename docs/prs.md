@@ -449,7 +449,7 @@ rerunning checks, and turning off a merge or leaving a queue, which needs a `rea
   newest comment, all of them or an error) and keeps them as the record's `allows`. It covers that agent, that pull request
   and those threads, one reply and one resolve each, while nobody wrote since (`DispatchService.allowedFor`). An agent's
   start, a held plan and one another host handed over never get it. When the threads can't be read the agent starts
-  without it, and the answer says so (`replyAsks`). In New it is the switch **Reply to them too**, off whenever the form
+  without it, and the answer says so (`replyAsks`). The first message says it may reply, except with Send as is, which adds nothing. In New it is the switch **Reply to them too**, off whenever the form
   opens. The preview offers it (`mayReply`) only for the developer's own pull request with open comments, where agents ask first.
 - **In Settings** (Pull requests → How they ship → one workflow) **Agents on their own** is one closed row that names
   the steps that are on, with a switch for each inside. What No review brings is on and locked there; it brings labels but not assignees, so that switch stays free, and off takes the setting away again (`null`). **Review comments**
