@@ -98,7 +98,9 @@ export const snapshotSchema = lazySchema(() => z.object({
   mergeWhenReady: z.enum(["on", "off", "unknown"]).default("unknown"),
   threads: z.array(z.object({ id: z.string(), updatedAt: z.string(),
     /** Who started the thread (login), `own`: the developer did, `answered`: its newest comment is the developer's (invariant 382). */
-    by: z.string().optional(), own: z.boolean().optional(), answered: z.boolean().optional() })),
+    by: z.string().optional(), own: z.boolean().optional(), answered: z.boolean().optional(),
+    /** When that newest comment was written (never when it was edited), where the forge says and it is the developer's (invariant 383). */
+    answeredAt: z.string().optional() })),
   failedChecks: z.array(z.string()), otherFailedChecks: z.array(z.string()).optional(), checksPending: z.boolean(),
   /**
    * Required checks whose newest run was cancelled, with no newer run of them (invariant 855): a timeout-minutes limit or

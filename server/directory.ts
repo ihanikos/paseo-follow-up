@@ -63,6 +63,15 @@ const placeOf = (a: Agent) => JSON.stringify([a.workspaceId, a.parentAgentId ?? 
 /** One workspace's agents as Paseo answered: the ones it has there, and the ones our rows have there and Paseo doesn't (archived, or gone). */
 type Part = { tick: number; there: Set<string>; absent: Set<string> };
 const markClosed = (agent: Agent): void => { agent.status = "closed"; delete agent.activeTurn; };
+/** What events said about an agent while a read ran, newest word each. `archivedAt`: null once a turn unarchived it. */
+type Since = { closed?: boolean; turn?: { id: string | null }; archivedAt?: string | null };
+/** Puts that onto an answer, which may predate it. */
+const settleSince = (agent: Agent, since: Since | undefined): void => {
+  if (since?.turn) { agent.status = "running"; agent.activeTurn = since.turn; }
+  else if (since?.closed) markClosed(agent);
+  else settleStopped(agent);
+  if (since?.archivedAt !== undefined) agent.archivedAt = since.archivedAt;
+};
 
 export class DaemonDirectory {
   /** Discovery metadata changed; passive consumers can retry work for agents now loaded. */
@@ -134,10 +143,11 @@ export class DaemonDirectory {
   private parts = new Map<string, Part>();
   private loadingParts = new Map<string, Promise<Part>>();
   /**
-   * Reads of agents in flight, each with what happened to an agent since it started (it closed, or a turn started): the
-   * answer may predate that, so it is put onto the answer again.
+   * Reads of agents in flight, each with what happened to an agent since it started (it closed, was archived, or a turn
+   * started): the answer may predate that, so it is put onto the answer again (an-archive-outlives-a-read).
    */
-  private during = new Set<Map<string, (agent: Agent) => void>>();
+  private during = new Set<Map<string, Since>>();
+  private sinceReads(id: string, change: (since: Since) => Since): void { for (const during of this.during) during.set(id, change(during.get(id) ?? {})); }
   private subagents = new Map<string, { tick: number; running: boolean }>();
   /**
    * An older list never takes an agent off (an-older-list-never-drops-a-contributor): the agents a session open made
@@ -186,13 +196,13 @@ export class DaemonDirectory {
   }
 
   /**
-   * One read of agents, from its request to its rows landing here. An agent that closed in between stays closed, and one
-   * whose turn started stays running, whatever the answer says: `settle` marks it, called on the answer's agents just
-   * before they land.
+   * One read of agents, from its request to its rows landing here. An agent that closed or was archived in between stays
+   * so, and one whose turn started stays running, whatever the answer says: `settle` marks it, called on the answer's
+   * agents just before they land.
    */
   private async reading<T>(work: (settle: (agents: readonly { agent: Agent }[]) => void) => Promise<T>): Promise<T> {
-    const during = new Map<string, (agent: Agent) => void>(); this.during.add(during);
-    try { return await work(agents => { for (const { agent } of agents) (during.get(agent.id) ?? settleStopped)(agent); }); }
+    const during = new Map<string, Since>(); this.during.add(during);
+    try { return await work(agents => { for (const { agent } of agents) settleSince(agent, during.get(agent.id)); }); }
     finally { this.during.delete(during); }
   }
   /**
@@ -223,11 +233,12 @@ export class DaemonDirectory {
   /**
    * One agent's row from a workspace or single read asked for as number `ask`. The other rows stay as they are. The row's
    * object is kept and filled anew, as events do, so an index of these rows (`agentIndex`) stays right; an agent that is
-   * new here or changed its workspace, parent or label makes a new array, and so a new index.
+   * new here or changed its workspace, parent or label makes a new array, and so a new index. An answer older than the
+   * whole list changes nothing, and adds no agent that list no longer had (archived since: an-archive-outlives-a-read).
    */
   private put(agent: Agent, ask: number): Agent {
     const rows = this.rows, now = this.cached(agent.id);
-    if (!rows || now && ask < Math.max(this.agentList.ask, this.asked.get(agent.id) ?? 0)) return now ?? agent;
+    if (!rows || ask < Math.max(this.agentList.ask, this.asked.get(agent.id) ?? 0)) return now ?? agent;
     this.asked.set(agent.id, ask);
     if (now && placeOf(now) === placeOf(agent)) {
       for (const key of Object.keys(now)) if (!(key in agent)) delete (now as Record<string, unknown>)[key];
@@ -348,7 +359,7 @@ export class DaemonDirectory {
         const listed = await this.list("fetch_agents_request", cursor => client.fetchAgents({ filter: { workspaceId }, sort: BY_CREATION, page: { limit: AGENT_PAGE, ...(cursor ? { cursor } : {}) } }));
         const { agents } = withoutHelpers({ agents: listed }, this.onAgentsSeen);
         settle(agents);
-        for (const { agent } of agents) { this.put(agent, ask); this.seen.set(agent.id, { tick: part.tick, at }); part.there.add(agent.id); }
+        for (const { agent } of agents) { this.put(agent, ask); this.seen.set(agent.id, { tick: part.tick, at }); (agent.archivedAt ? part.absent : part.there).add(agent.id); }
         this.onAgentsChanged();
       });
       for (const { agent } of [...this.rows!.agents]) if (agent.workspaceId === workspaceId && !agent.archivedAt && !part.there.has(agent.id)) await this.askInto(client, agent.id, part);
@@ -524,12 +535,12 @@ export class DaemonDirectory {
     // A turn runs only on an agent Paseo unarchived (a prompt unarchives it, with no event of its own).
     this.archived.delete(agent.id);
     // Newer than whatever a read in flight answers, and than a close before it (loaded again since).
-    for (const during of this.during) during.set(agent.id, a => { a.status = "running"; a.activeTurn = { id: turnId }; a.archivedAt = null; });
+    this.sinceReads(agent.id, () => ({ turn: { id: turnId }, archivedAt: null }));
     this.patch(agent.id, a => { a.status = "running"; a.activeTurn = { id: turnId }; a.archivedAt = null; if (agent.title) a.title = agent.title; });
     this.dirty = true;
   }
   turnEnded(agent: HookAgent, outcome: { kind: string; error?: { message?: unknown } | null }): void {
-    for (const during of this.during) if (during.get(agent.id) !== markClosed) during.delete(agent.id); // the answer says how it ended
+    this.sinceReads(agent.id, since => ({ ...since, turn: undefined })); // the answer says how it ended
     // A failed turn may leave the agent in error; until the re-read says so, keep it busy rather than guess idle.
     this.patch(agent.id, a => { if (outcome.kind !== "failed" || endsOnStoppedPrompt(outcome)) a.status = "idle"; a.activeTurn = null; if (agent.title) a.title = agent.title; });
     this.dirty = true;
@@ -540,9 +551,13 @@ export class DaemonDirectory {
   permissionResolved(agentId: string, requestId: string): void {
     this.patch(agentId, a => { a.pendingPermissions = a.pendingPermissions.filter(p => (p as { id?: string })?.id !== requestId); });
   }
-  agentArchived(agentId: string, at: string): void { this.joins.delete(agentId); this.patch(agentId, a => { a.archivedAt = at; this.remember(a); }); }
+  agentArchived(agentId: string, at: string): void {
+    this.joins.delete(agentId);
+    this.sinceReads(agentId, since => ({ ...since, archivedAt: at }));
+    this.patch(agentId, a => { a.archivedAt = at; this.remember(a); });
+  }
   agentClosed(agentId: string): void {
-    for (const during of this.during) during.set(agentId, markClosed);
+    this.sinceReads(agentId, since => ({ ...since, turn: undefined, closed: true }));
     this.patch(agentId, markClosed);
   }
   /** A new agent: its full snapshot (labels, parent) comes from one fetch_agent, so discovery can place it. */

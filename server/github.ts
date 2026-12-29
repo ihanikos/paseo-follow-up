@@ -73,7 +73,7 @@ function threadOf(t: Node, observedAt: string): Snapshot["threads"][number] {
     id: t.id, updatedAt: last?.updatedAt ?? observedAt,
     ...(typeof first?.author?.login === "string" ? { by: first.author.login } : {}),
     ...(first?.viewerDidAuthor === true ? { own: true } : {}),
-    ...(last?.viewerDidAuthor === true ? { answered: true } : {}),
+    ...(last?.viewerDidAuthor === true ? { answered: true, ...(typeof last.createdAt === "string" ? { answeredAt: last.createdAt } : {}) } : {}),
   };
 }
 /** The workflow run a check belongs to; null for a status, another app's check, or a read without it. */
@@ -230,7 +230,7 @@ export function queueFactsOf(pr: Node): Pick<Snapshot, "queueEntry" | "labels" |
 /** Ruleset rules for a ref (GraphQL `Ref.rules`), the same set REST `rules/branches/<branch>` returns, and the approvals asked for (server/pr-approvals.ts). */
 const RULES = "rules(first:100){pageInfo{hasNextPage} nodes{type repositoryRuleset{enforcement} parameters{...on RequiredStatusChecksParameters{requiredStatusChecks{context}} ...on PullRequestParameters{requiredApprovingReviewCount requireCodeOwnerReview}}}} refUpdateRule{requiredApprovingReviewCount requiresCodeOwnerReviews}";
 /** One review thread and one check as every page of a full read asks for them. */
-const THREAD_NODE = "id isResolved first:comments(first:1){nodes{author{login} viewerDidAuthor}} comments(last:1){nodes{updatedAt viewerDidAuthor}}";
+const THREAD_NODE = "id isResolved first:comments(first:1){nodes{author{login} viewerDidAuthor}} comments(last:1){nodes{createdAt updatedAt viewerDidAuthor}}";
 const CHECK_NODE = `...on CheckRun{name status conclusion title detailsUrl databaseId startedAt ${CHECK_SOURCE}} ...on StatusContext{context state description targetUrl}`;
 const fields = `number title url state updatedAt viewerDidAuthor headRefOid headRefName baseRefName isDraft mergeable mergeStateStatus reviewDecision mergedAt closedAt mergeCommit{oid} isInMergeQueue autoMergeRequest{enabledAt}
 author{login}
