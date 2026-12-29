@@ -2,7 +2,7 @@
    `prs_group` view choice, invariant 1003) never changes which section a PR sits in or any section's count: every
    section holds exactly the PRs and counts of the flat list. Inside a section, a stack's PRs form one contiguous block,
    head first and its base (next to merge) last, and the block sits where its best PR sorts under the section's own
-   sort (Updated: its newest; Waiting longest: the one waiting longest in Needs your review (invariant 1567), its oldest elsewhere; Title: its first title; Changes: its largest), ties broken by
+   sort (Updated: its newest; Waiting longest: the one waiting longest in Needs your review (invariant 1587), its oldest elsewhere; Title: its first title; Changes: its largest), ties broken by
    that PR's key, never by the order the read came in (`connectStacks`, `sortRows(…, blocks)`). No stack card is drawn.
    A block of two or more opens with one quiet line (the stack's name, where its other PRs sit when the stack is split
    over sections, Copy stack); a split stack's place tip names the other sections' PRs (`stackElsewhere`). Every

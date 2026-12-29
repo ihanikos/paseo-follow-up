@@ -1,4 +1,4 @@
-1567. **A review's wait has one start** (`a-review-s-wait-has-one-start`). How long a PR waits for the developer's review
+1587. **A review's wait has one start** (`a-review-s-wait-has-one-start`). How long a PR waits for the developer's review
    counts from the newest review request to them or to the team the row names; where GitHub tells of none, from when it
    opened or last left draft. Once they reviewed it, it waits again from whichever came first after that: a new request
    or the author's next push. A push alone never starts the wait again (`waitingSince`, server/pr-inbox.ts). Rows of Needs
