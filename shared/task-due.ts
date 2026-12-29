@@ -93,13 +93,17 @@ export function taskDue(o: ListObligation, w: Pick<ListWorkspace, "prs" | "quest
   }
   const prs = o.afterPrs.map(key => w.prs.find(p => p.key === key));
   const stage = o.dependencyStage ?? "deployed";
-  const waiting = { key: "", fact: "", dueAt: null, due: false, label: `After ${refs(w, o.afterPrs)} ${stage === "merged" ? "merge" : "deploy"}${o.afterPrs.length === 1 ? "s" : ""}` };
+  const waiting = { key: "", fact: "", dueAt: null, due: false, label: `After ${refs(w, o.afterPrs)} ${stage === "released" ? o.afterPrs.length === 1 ? "is released" : "are released" : `${stage === "merged" ? "merge" : "deploy"}${o.afterPrs.length === 1 ? "s" : ""}`}` };
   if (prs.some(p => !p?.snapshot?.complete)) return waiting;
   const closed = prs.find(p => p!.snapshot!.state === "CLOSED");
   if (closed) return at(null, `closed:${o.afterPrs.join(",")}`, `${refOf(closed.repo, closed.number)} closed unmerged`);
   if (prs.some(p => p!.snapshot!.state !== "MERGED")) return waiting;
   const merged = Math.max(...prs.map(p => time(p!.snapshot!.mergedAt) ?? 0));
   if (stage === "merged") return at(merged || null, `merged:${o.afterPrs.join(",")}`, `${refs(w, o.afterPrs)} merged`);
+  if (stage === "released") {
+    const out = prs.map(p => p!.release?.state === "out" ? time(p!.release.at) : null);
+    return out.some(t => t === null) ? waiting : at(Math.max(...out as number[]), `released:${o.afterPrs.join(",")}`, `${refs(w, o.afterPrs)} released`);
+  }
   const states = prs.map(p => deployState(p!, now));
   if (states.some(s => s === "not-deployed" || s === "unconfirmed")) {
     // The check itself can't be read: "After #1 deploys" would look like a slow deploy for good.
@@ -119,10 +123,10 @@ export function taskDue(o: ListObligation, w: Pick<ListWorkspace, "prs" | "quest
  * turn for the turn-end reminder to ride on. Null otherwise: a task someone else recorded, a task with a trigger (the
  * trigger already sends it), a PR closed unmerged, a later re-check that holds it.
  */
-export function reachedDependency(o: ListObligation & { createdBy?: string }, w: Pick<ListWorkspace, "prs" | "questions" | "mainAgentId">, now: number): TaskDue | null {
+export function reachedDependency(o: ListObligation & { createdBy?: string }, w: Pick<ListWorkspace, "prs" | "questions" | "mainAgentId">, now: number): Pick<TaskDue, "key" | "fact"> | null {
   if (o.status !== "waiting" || !o.afterPrs.length || o.trigger || !o.createdBy || o.createdBy !== w.mainAgentId) return null;
   const d = taskDue(o, w, now);
-  return d?.due && /^(merged|deployed):/.test(d.key) ? d : null;
+  return d?.due && /^(merged|deployed|released):/.test(d.key) ? d : null;
 }
 
 /** Due, and the agent was told twice about this very fact with no change to the task since. */

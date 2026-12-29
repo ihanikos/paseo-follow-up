@@ -238,7 +238,7 @@ export async function treeFingerprint(cwd, io) {
  * tool names. A run file that didn't exist at the turn's start reads as RUN_ABSENT (runStat), so the turn that starts
  * the run counts too; facts that couldn't be read (a stat error other than absence, git unavailable) never do.
  */
-export const RUN_ABSENT = Object.freeze({ size: -1, mtimeMs: -1 });
+export const RUN_ABSENT = /* @__PURE__ */ Object.freeze({ size: -1, mtimeMs: -1 });
 /**
  * The tree print's git budget. A timeout or a git error is a fact unknown (tree null), so the turn is judged as it would
  * be without a run (the usual reminder), never as bookkeeping. Run with GIT_OPTIONAL_LOCKS=0: it never takes the index lock

@@ -139,8 +139,8 @@ test("a phone opens the Assistant's panel for a secret that waits alone, as for 
   assert.equal(status.asks.length, 0);
   assert.equal(assistantOpen(status).length, 1);
   // The phone's branch and the row's words read the same helper, never the questions alone.
-  const client = readFileSync(new URL("../index.client.tsx", import.meta.url), "utf8");
-  assert.match(client, /\} else if \(assistantOpen\(status\)\.length\) \{[\s\S]{0,250}openAssistantPanel\(workspaceId\)/);
+  const client = readFileSync(new URL("../client/open-assistant.ts", import.meta.url), "utf8");
+  assert.match(client, /\} else if \(assistantOpen\(status\)\.length\) \{[\s\S]{0,250}panel\(workspaceId, client\)/);
   assert.ok(!/status\.asks/.test(client));
 });
 

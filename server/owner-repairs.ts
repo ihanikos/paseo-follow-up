@@ -1,6 +1,6 @@
-import type { State, Task, Workspace } from "../shared/model";
+import type { OwnerRepair, State, Workspace } from "../shared/model";
 import type { QueueItem } from "../shared/queue";
-import { ownerRepairMessage, prAgents, type RepairAgent } from "../shared/owner-repairs";
+import { ownerMoved, ownerRepairMessage, type RepairAgent } from "../shared/owner-repairs";
 import { conditionId, personHeld } from "../shared/send-decision";
 import type { MessageQueue, Resolution } from "./message-queue";
 import { messageText, openTasks, type TaskWording } from "./tasks";
@@ -51,7 +51,7 @@ export class OwnerRepairs {
   }
 
   private async workspace(id: string): Promise<Workspace | undefined> { return (await this.deps.snapshot()).workspaces.find(w => w.id === id); }
-  private text(w: Workspace, r: { agentId: string; tasks: Task[] }): string { return ownerRepairMessage(w, r, messageText(w, { tasks: r.tasks })); }
+  private text(w: Workspace, r: Pick<OwnerRepair, "agentId" | "tasks" | "from">): string { return ownerRepairMessage(w, r, messageText(w, { tasks: r.tasks })); }
 
   /** The chat shows it never arrived: it goes again as it would the first time, never into the agent's running turn. */
   private async again(item: QueueItem): Promise<string | null> {
@@ -67,11 +67,10 @@ export class OwnerRepairs {
   private async moved(item: QueueItem): Promise<string | null> {
     const w = await this.workspace(item.ref.workspaceId!), r = w?.ownerRepairs?.find(r => r.id === item.ref.repairId);
     if (!w || !r) return "The repair is gone.";
-    if (r.state === "returned" || r.state === "done") return "The main agent has it now.";
+    if (r.state === "returned" || r.state === "done") return "Another agent has it now.";
     if (!w.enable_tracking || w.archived || w.hold || !w.enable_auto_sends || this.deps.held()) return "Auto-send is off or paused here.";
     if (r.tasks.some(t => w.manualTasks?.includes(t.key) || personHeld(w, t))) return "The developer keeps it now.";
-    const owners = prAgents(w);
-    if (r.tasks.some(t => owners.get(t.target) !== r.agentId)) return "The PR has another agent now.";
+    if (ownerMoved(w, r)) return "The PR has another agent now.";
     const open = new Set(openTasks(w, this.deps.now(), this.deps.wording()).map(conditionId));
     return r.tasks.every(t => open.has(conditionId(t))) ? null : "GitHub shows something else now.";
   }
@@ -100,11 +99,11 @@ export class OwnerRepairs {
       const r = w.ownerRepairs?.find(r => r.id === item.ref.repairId);
       if (!r || !["queued", "sending"].includes(r.state)) return;
       if (item.state === "sent") { r.state = "sent"; r.sentAt = r.activityAt = at; return; }
-      // Its agent can't take it: the main agent's from now on. Anything else that changed is planned anew.
-      if (item.state === "failed" || item.reason === UNAVAILABLE) { r.state = "returned"; r.settledAt = at; }
+      // It couldn't be sent: the main agent's from now on. Anything else that changed is planned anew, an agent that is gone too.
+      if (item.state === "failed") { r.state = "returned"; r.settledAt = at; }
       else w.ownerRepairs = w.ownerRepairs!.filter(x => x !== r);
     });
   }
 }
 const WAITS = "waits for the agent's turn to end";
-const UNAVAILABLE = "The PR's agent isn't available, so the main agent gets it.";
+const UNAVAILABLE = "The PR's agent isn't available, so another one gets it.";

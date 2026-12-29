@@ -4,16 +4,15 @@ import { Icon } from "@getpaseo/plugin/client/ui";
 import { useQueryClient } from "@tanstack/react-query";
 import { usePrRpc } from "./prs-fleet";
 import { Pressable, Text } from "./text";
-import { bottomInset, Button, errorText, focusRing, IconButton, isMac, submitHint, SubmitScope, text, useTopInset } from "./kit";
+import { bottomInset, Button, errorText, focusRing, IconButton, isMac, submitHint, SubmitScope, text, useTopInset, WholeOrNone } from "./kit";
 import { withAlpha, type Colors } from "./theme";
 import { KeyboardRoom, ScrollView } from "./keyboard";
 import { Layer } from "./layer";
 import { STABLE_GUTTER } from "./scroll-gutter";
-import { DictatedField } from "./dictation";
 import { useText } from "./i18n";
 import { readKept, useKept, writeKept } from "./kept";
 import { MONO, type DetailCtx } from "./pr-code";
-import { undoable, useBecame, useWords, type useReview } from "./pr-review";
+import { undoable, useBecame, useWords, Words, type useReview } from "./pr-review";
 import { RichText } from "./rich-text";
 import { askDone, askLine, useAsked, useThreadKeys } from "./thread-keys";
 import { bodyOf, draftKey, editing, editKey, EMPTY, leftReplies, newId, pageHas, putAway, STRAYS, strays, typedIn, type Box, type Draft, type Mine, type ReplyDraft, type Stray } from "./open-words";
@@ -47,6 +46,8 @@ export function useLineNotes({ ctx, s, review, act, files, threads: talks = null
   const [open, setBox] = useKept<Box | null>(`pr-review:${s.key}:line-box`, null);
   /** A comment whose lines are gone, waiting for the press that says where it belongs now. */
   const [placing, setPlacing] = useState<string | null>(null);
+  /** Lines held on a phone, with a button under them to write there. A push takes them away, and another base a deleted line: its number was counted in the old one. */
+  const [held, setHeld] = useState<{ line: CodeLine; head?: string | undefined } | null>(null), asks = compact && held?.head === s.headSha && (held.line.side === "new" || held.line.base === s.base) ? held.line : null;
   /** Where lines of another commit are on this one, by a comment's id or the lines themselves; null: nobody can tell. Words not added yet are only drawn there: they stay kept as they were typed, so two windows on two commits never move them back and forth. */
   const [found, setFound] = useState<Record<string, CodeLine | null>>({});
   /** Boxes whose words are being saved, by what they are kept under: one closed and opened again meanwhile can't be typed in either. */
@@ -85,12 +86,14 @@ export function useLineNotes({ ctx, s, review, act, files, threads: talks = null
       })().catch(() => { asked.current.delete(once); setTimeout(() => { if (alive.current) setAgain(n => n + 1); }, 5000); });
     }
   }, [on, notes, box, s.headSha, files, again]); // eslint-disable-line react-hooks/exhaustive-deps
+  /** Where a new comment is written, or on a phone offered. */
+  const at = asks ?? (box && !box.id && !compact ? box.line : null);
   const threads = useMemo(() => [
     // The comment being changed isn't in the review: its box stays until it is known why.
     ...on && box && waits && !compact ? [asThread(NOTE + box.id, here(box.line), "\n\n\n\n", Infinity)] : [],
     ...notes.filter(n => inFiles(n.line)).map(n => asThread(NOTE + n.id, n.line, n.body, n.at, n.line.head !== s.headSha && lost(n.id))),
-    ...on && box && !box.id && !compact ? [asThread(BOX, here(box.line), "\n\n\n\n", Infinity, lost(JSON.stringify(box.line)))] : [],
-  ], [notes, box, found, files, compact, s.headSha]); // eslint-disable-line react-hooks/exhaustive-deps
+    ...on && at ? [asThread(BOX, here(at), "", Infinity, lost(JSON.stringify(at)))] : [],
+  ], [notes, box, asks, found, files, compact, s.headSha]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const tell = (e: unknown) => pushToast("error", tr("prs.lines.failed", { error: errorText(e) }));
   const linesOf = (path: string): PatchLine[] => { const p = client.getQueryData<PrPatch>(patchAllKey(s, path)); return p?.patch ? patchLines(p.patch, p.open ? Infinity : ALL_PATCH_LINES) : []; };
@@ -125,23 +128,24 @@ export function useLineNotes({ ctx, s, review, act, files, threads: talks = null
   }, [on, notes]); // eslint-disable-line react-hooks/exhaustive-deps
   const writing = useRef<LineWriting>(null as never);
   writing.current = {
-    on: box && here(lineOf(box)), far: () => pushToast("info", tr("prs.lines.far")),
+    on: asks ?? (box && here(lineOf(box))),
     close: () => { if (placing) { setPlacing(null); return true; } if (!box) return false; setBox(null); return true; },
-    open: (p, move) => {
+    open: (p, how) => {
+      if (!p) return pushToast("info", tr("prs.lines.far"));
       const n = notes.find(x => x.id === placing);
       if (n) { setPlacing(null); const { head, ...line } = onDiff(p); void act({ op: "edit", id: n.id, line, head }).catch(tell); return; }
-      const line = onDiff(p);
-      if (move === "new" || !typedIn(s.key, box)) {
-        // Other words may wait on the same last line: lines chosen for a comment get a box on exactly them, beside theirs. A press on one line brings back what ends there.
+      const line = onDiff(p); if (compact && !how) return setHeld({ line, head: s.headSha }); setHeld(null);
+      if (how === "new" || !typedIn(s.key, box)) {
+        // Other words may wait on the same last line: lines chosen for a comment get a box on exactly them, beside theirs. The plus of one line brings back what ends there.
         let own: Box = { line }; for (let n = 1; typedIn(s.key, own); n++) own = { line, n };
-        const left = putAway(s.key, null).filter(x => !x.box.id && typedIn(s.key, x.box) && draftKey(s.key, { line: here(x.box.line) }) === draftKey(s.key, { line }) && (here(x.box.line).from === line.from || move !== "new" && !line.from));
+        const left = putAway(s.key, null).filter(x => !x.box.id && typedIn(s.key, x.box) && draftKey(s.key, { line: here(x.box.line) }) === draftKey(s.key, { line }) && (here(x.box.line).from === line.from || how !== "new" && !line.from));
         // Of two that came to this line, the one written on this commit first.
         setBox((left.find(x => x.box.line.head === line.head) ?? left[0])?.box ?? own);
       }
-      else if (move && !saving[draftKey(s.key, box!)]) carry(box!, { ...box!, line, own: true }); // words wait in a box: a stray press on the code doesn't move it
+      else if (!saving[draftKey(s.key, box!)]) carry(box!, { ...box!, line, own: true });
     },
   };
-  const [press] = useState<LineWriting>(() => ({ get on() { return writing.current.on; }, far: () => writing.current.far(), close: () => writing.current.close(), open: (p, m) => writing.current.open(p, m) }));
+  const [press] = useState<LineWriting>(() => ({ get on() { return writing.current.on; }, close: () => writing.current.close(), open: (p, how) => writing.current.open(p, how) }));
   const boxed = (at: Box) => { const b = { ...at, line: lineOf(at) }, key = draftKey(s.key, b), l = here(b.line); return <LineBox key={key} ctx={ctx} k={s.key} box={b} l={l} busy={!!saving[key]} setBusy={is => setSaving(all => ({ ...all, [key]: is }))} act={act} host={review?.host} note={notes.find(n => n.id === b.id)} onGone={() => setBox(bring(b, { line: b.line }))} lost={lost(b.id && !b.own ? b.id : JSON.stringify(b.line)) && b.line.head !== s.headSha}
     onClose={() => setBox(now => now && draftKey(s.key, now) !== key ? now : null)}
     grow={by => { const p = growLines(l, linesOf(l.path), by); return p && (() => carry(b, { ...b, own: true, line: onDiff(p) })); }} />; };
@@ -151,6 +155,7 @@ export function useLineNotes({ ctx, s, review, act, files, threads: talks = null
     /** Null: this PR takes no comments on lines here. */ press: on ? press : null, threads,
     /** Draws one of `threads`. */ draw: (t: ReviewThread): ReactNode => {
       const id = t.id === BOX ? undefined : t.id.slice(NOTE.length);
+      if (asks && !id) return <Foot ctx={ctx} left={<LinesOf c={ctx.theme.colors} l={asks} />} title={tr("prs.session.verdict.comment")} off={false} busy={false} onCancel={() => setHeld(null)} onGo={() => press.open(asks, "write")} />;
       if (box && !compact && box.id === id) return <View nativeID={`follow-up-line-${t.id}`}>{boxed(box)}</View>;
       const n = notes.find(x => x.id === id); return n ? card(n) : null;
     },
@@ -180,8 +185,10 @@ function Above({ onPress }: { onPress: () => void }) {
   const inset = useTopInset(), tr = useText();
   return <Pressable accessibilityRole="button" accessibilityLabel={tr("common.close")} onPress={onPress} style={{ flex: 1, minHeight: inset + 72 }}></Pressable>;
 }
+/** What words about its lines say: one, or from where to where. */
+const span = (l: Pick<CodeLine, "line" | "from">) => ({ from: l.from ?? l.line, to: l.line, line: l.line });
 /** "Lines 8–10", or one. */
-const LinesOf = ({ c, l, size = 12.5 }: { c: Colors; l: Pick<CodeLine, "line" | "from">; size?: number }) => { const tr = useText(); return <Text style={{ flexShrink: 0, color: c.foreground, fontSize: size, fontWeight: "600" }}>{l.from && l.from < l.line ? tr("prs.files.onLines", { from: l.from, to: l.line }) : tr("prs.files.onLine", { line: l.line })}</Text>; };
+const LinesOf = ({ c, l }: { c: Colors; l: Pick<CodeLine, "line" | "from"> }) => { const tr = useText(); return <Text style={{ flexShrink: 0, color: c.foreground, fontSize: 13, fontWeight: "600" }}>{tr(l.from && l.from < l.line ? "prs.files.onLines" : "prs.files.onLine", span(l))}</Text>; };
 /** A few lines of code, without the indent they share. `add`, `del`: as they would be, and as they are. */
 function Code({ c, lines, kind }: { c: Colors; lines: readonly string[]; kind?: "add" | "del" }) {
   const tone = kind === "add" ? c.statusSuccess : kind === "del" ? c.statusDanger : c.foregroundMuted;
@@ -211,7 +218,7 @@ function NoteCard({ ctx, k, n, act, lost, placing, onPlace, onEdit }: { ctx: Det
   const { theme, compact } = ctx, c = theme.colors, tr = useText(), { words, code } = splitSuggestion(n.body), l = n.line;
   const keys = useThreadKeys(NOTE + n.id, "", c.accent, { reply: onEdit, flip: null });
   return <View {...keys} nativeID={`follow-up-line-${NOTE}${n.id}`} style={{ ...waiting(c), overflow: "hidden" }}>
-    {lost && <><Text style={{ paddingHorizontal: 12, paddingVertical: 6, color: c.foregroundMuted, fontSize: 12.5 }}>{l.from ? tr("prs.files.wasLines", { from: l.from, to: l.line }) : tr("prs.files.wasLine", { line: l.line })}</Text>{l.code.length > 0 && <Code c={c} lines={l.code} />}</>}
+    {lost && <><Text style={{ paddingHorizontal: 12, paddingVertical: 6, color: c.foregroundMuted, fontSize: 12.5 }}>{tr(l.from ? "prs.files.wasLines" : "prs.files.wasLine", span(l))}</Text>{l.code.length > 0 && <Code c={c} lines={l.code} />}</>}
     <View style={{ padding: 12, gap: 8 }}>
       {!lost && l.from ? <LinesOf c={c} l={l} /> : null}
       {!!n.byName && <Text style={text(c, compact).meta}>{n.byName}</Text>}
@@ -256,22 +263,17 @@ export function WaitingReply({ ctx, k, n, act, host, redraw }: { ctx: DetailCtx;
   };
   if (!n.body && !kept) return null;
   if (open || !n.body) return <SubmitScope enabled={!!words.trim() && !busy} onSubmit={save} compact={compact} style={{ gap: 8 }}>
-    <LineField ctx={ctx} value={words} busy={busy} onChange={type} placeholder={tr("prs.session.ask.comment")} onEscape={() => setOpen(false)} />
+    <Words theme={theme} compact={compact} value={words} busy={busy} onChange={type} ask={tr("prs.session.ask.comment")} onEscape={() => setOpen(false)} />
     <Foot ctx={ctx} title={tr(left ? "prs.lines.addReply" : "prs.lines.save")} off={!words.trim()} busy={busy} onCancel={done} onGo={save} />
   </SubmitScope>;
   return <View style={{ ...waiting(c), padding: 10, gap: 6 }}><RichText reading={c} style={text(c, compact).reading}>{n.body}</RichText>
     <Waits c={c}><TextButton c={c} title={tr("prs.lines.edit")} onPress={() => setOpen(true)} /><TextButton c={c} title={tr("prs.lines.delete")} onPress={() => drop(k, act, n, tr)} /></Waits></View>;
 }
 
-function LineField({ ctx: { theme, compact }, value, onChange, placeholder, onEscape, code, busy, autoFocus = true }: { ctx: DetailCtx; /** What is typed now would go away with what is being kept. */ busy: boolean; autoFocus?: boolean; value: string; onChange: (v: string) => void; placeholder: string; onEscape: () => void; code?: boolean }) {
-  const c = theme.colors;
-  return <DictatedField theme={theme} compact={compact} multiline editable={!busy} autoFocus={autoFocus} nativeID={code ? "follow-up-line-code" : undefined} spellCheck={!code} value={value} onChangeText={onChange} placeholder={[placeholder]} accessibilityLabel={placeholder} onKeyPress={e => { if (e.nativeEvent.key === "Escape") onEscape(); }}
-    style={{ minHeight: 72, ...(code ? { height: 20 + 20 * Math.min(16, Math.max(2, value.split("\n").length)) } : {}), borderWidth: 1, borderColor: c.border, borderRadius: 6, paddingHorizontal: 10, paddingVertical: 8, color: c.foreground, backgroundColor: c.surface0, fontSize: compact ? 16 : code ? 12.5 : 14, lineHeight: 20, textAlignVertical: "top", ...(code ? { fontFamily: MONO } : {}) }} />;
-}
 /** The buttons under words that will wait for the review. */
-export function Foot({ ctx: { theme, compact }, title, off, busy, onCancel, onGo }: { ctx: DetailCtx; title: string; off: boolean; busy: boolean; onCancel: () => void; onGo: () => void }) {
+export function Foot({ ctx: { theme, compact }, title, off, busy, onCancel, onGo, left }: { ctx: DetailCtx; left?: ReactNode; title: string; off: boolean; busy: boolean; onCancel: () => void; onGo: () => void }) {
   const tr = useText();
-  return <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}><Text style={{ flex: 1, color: theme.colors.foregroundMuted, fontSize: 12.5 }}>{tr("prs.lines.goesOut")}</Text>
+  return <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>{left}<WholeOrNone grow={1}><Text style={{ color: theme.colors.foregroundMuted, fontSize: 12.5 }}>{tr("prs.lines.goesOut")}</Text></WholeOrNone>
     <Button theme={theme} compact={compact} kind="ghost" title={tr("prs.lines.cancel")} disabled={busy} onPress={onCancel} />
     <Button theme={theme} compact={compact} kind="primary" title={title} shortcut loading={busy} disabled={off || busy} onPress={onGo} /></View>;
 }
@@ -312,22 +314,24 @@ function LineBox({ ctx, k, box, l, busy, setBusy, act, host, note, onGone, lost,
     const up = setTimeout(look, 320); web.visualViewport?.addEventListener("resize", look); return () => { clearTimeout(up); web.visualViewport?.removeEventListener("resize", look); };
   }, [compact, l.line]);
   const can = compact && !busy, less = can ? grow(-1) : null, more = can ? grow(1) : null;
+  const suggest = may && <Button theme={theme} compact={compact} kind="ghost" icon={compact ? undefined : "PenLine"} title={tr(d.code === null ? "prs.lines.suggest" : "prs.lines.justComment")} keyHint={submitHint().replace("↵", "G")} onPress={flip} />;
   const body = <View ref={at} collapsable={false} style={{ gap: 8, scrollMarginTop: 130, scrollMarginBottom: 72 } as object}>
-    <View style={{ flexDirection: "row", alignItems: "center", gap: compact ? 0 : 6 }}>
-      <LinesOf c={c} l={l} size={compact ? 14 : 12.5} />
-      {compact && <><IconButton theme={theme} compact icon="Minus" label={tr("prs.lines.less")} disabled={!less} onPress={() => less?.()} /><IconButton theme={theme} compact icon="Plus" label={tr("prs.lines.more")} disabled={!more} onPress={() => more?.()} /></>}
+    {/* One line needs no name: the box stands right under it. */}
+    {compact ? <View style={{ flexDirection: "row", alignItems: "center" }}>
+      <LinesOf c={c} l={l} />
+      <IconButton theme={theme} compact icon="Minus" label={tr("prs.lines.less")} disabled={!less} onPress={() => less?.()} /><IconButton theme={theme} compact icon="Plus" label={tr("prs.lines.more")} disabled={!more} onPress={() => more?.()} />
       <View style={{ flex: 1 }} />
-      {may && <Button theme={theme} compact={compact} kind="ghost" icon={compact ? undefined : "PenLine"} title={tr(d.code === null ? "prs.lines.suggest" : "prs.lines.justComment")} keyHint={submitHint().replace("↵", "G")} onPress={flip} />}
-    </View>
+      {suggest}
+    </View> : l.from ? <LinesOf c={c} l={l} /> : null}
     {lost && <Text style={{ color: c.statusWarning, fontSize: 12.5 }}>{tr("prs.files.codeGone")}</Text>}
     {(lost || compact && covered && d.code === null) && l.code.length > 0 && <View style={{ borderRadius: 6, overflow: "hidden" }}><Code c={c} lines={l.code} /></View>}
-    {d.code !== null && <View style={{ gap: 8 }}><Text style={{ color: c.foregroundMuted, fontSize: 12.5 }}>{tr("prs.lines.shouldBe")}</Text><LineField ctx={ctx} busy={busy} code value={d.code} onChange={code => setD({ code })} placeholder={tr("prs.lines.nothing")} onEscape={onClose} /></View>}
-    <LineField key={d.code === null ? "a" : "b"} autoFocus={d.code === null} ctx={ctx} busy={busy} value={d.words} onChange={words => setD({ words })} placeholder={tr(d.code === null ? "prs.session.ask.comment" : "prs.lines.why")} onEscape={onClose} />
+    {d.code !== null && <View style={{ gap: 8 }}><Text style={{ color: c.foregroundMuted, fontSize: 12.5 }}>{tr("prs.lines.shouldBe")}</Text><Words theme={theme} compact={compact} busy={busy} code value={d.code} onChange={code => setD({ code })} ask={tr("prs.lines.nothing")} onEscape={onClose} /></View>}
+    <Words key={d.code === null ? "a" : "b"} bare autoFocus={d.code === null} theme={theme} compact={compact} busy={busy} value={d.words} onChange={words => setD({ words })} ask={tr(d.code === null ? "prs.session.ask.comment" : "prs.lines.why")} onEscape={onClose} />
   </View>;
-  const foot = <Foot ctx={ctx} title={tr(box.id ? "prs.lines.save" : "prs.lines.add")} off={off} busy={busy} onCancel={cancel} onGo={go} />;
-  const scope = (inner: ReactNode) => <SubmitScope enabled={!off && !busy} onSubmit={go} compact={compact} style={{ gap: 8, ...(compact ? { flexShrink: 1, minHeight: 0 } : {}) }}>{inner}</SubmitScope>;
-  if (compact) return <View testID="follow-up-line-box" style={{ flexShrink: 1, minHeight: 0, paddingHorizontal: 16, paddingTop: 8, borderTopWidth: 1, borderTopColor: c.border, backgroundColor: c.surface0, ...bottomInset(true) }}>{scope(<><ScrollView style={[STABLE_GUTTER, { maxHeight: 360, flexShrink: 1 }]} contentContainerStyle={{ padding: 5 }} keyboardShouldPersistTaps="handled">{body}</ScrollView>{foot}</>)}</View>;
-  return <View testID="follow-up-line-box" style={{ padding: 12, borderWidth: 1, borderColor: c.accent, borderRadius: 8, backgroundColor: c.surface0 }}>{scope(<>{body}{foot}</>)}</View>;
+  const foot = <Foot ctx={ctx} title={tr(box.id ? "prs.lines.save" : "prs.lines.add")} off={off} busy={busy} onCancel={cancel} onGo={go} left={!compact && <View style={{ marginLeft: -12 }}>{suggest}</View>} />;
+  const scope = (inner: ReactNode) => <SubmitScope enabled={!off && !busy} onSubmit={go} compact={compact} style={{ gap: 8, ...(compact && { flexShrink: 1 }) }}>{inner}</SubmitScope>;
+  if (compact) return <View testID="follow-up-line-box" style={{ flexShrink: 1, paddingHorizontal: 16, paddingTop: 8, borderTopWidth: 1, borderTopColor: c.border, backgroundColor: c.surface0, ...bottomInset(true) }}>{scope(<><ScrollView style={[STABLE_GUTTER, { maxHeight: 360, flexShrink: 1 }]} contentContainerStyle={{ padding: 5 }} keyboardShouldPersistTaps="handled">{body}</ScrollView>{foot}</>)}</View>;
+  return <View testID="follow-up-line-box" style={{ paddingHorizontal: 12, paddingVertical: 8, borderWidth: 1, borderColor: withAlpha(c.foreground, 0.2), borderRadius: 8, backgroundColor: c.surface0 }}>{scope(<>{body}{foot}</>)}</View>;
 }
 
 /** What the developer wrote on this PR's code before: which got an answer, and whether its lines are still the same. */

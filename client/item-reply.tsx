@@ -165,7 +165,7 @@ function OpenForm({ reply, theme, compact, style }: { reply: ItemReplyOf; theme:
   return <SubmitScope message compact={compact} enabled={ready} onSubmit={() => void press()} style={{ gap: 8, width: "100%", ...style }}>
     <View {...PRIMARY_FORM} style={{ gap: 8 }}>
       <ImageField model={img} theme={theme} compact={compact}>
-        <DictatedField theme={theme} compact={compact} accessibilityLabel={tr("needsYou.itemReply.yourReplyTo", { title: reply.title })} placeholder={tr(reply.deny ? "needsYou.itemReply.sayWhatToDoInstead" : "needsYou.itemReply.yourReply")} placeholderTextColor={c.foregroundMuted}
+        <DictatedField theme={theme} compact={compact} accessibilityLabel={tr("needsYou.itemReply.yourReplyTo", { title: reply.title })} placeholder={tr(reply.deny ? "needsYou.itemReply.sayWhatToDoInstead" : "needsYou.itemReply.yourReply")}
           autoFocus multiline maxLength={REPLY_MAX} value={words} editable={!busy} onChangeText={(v: string) => setDraft({ words: v })}
           style={{ minHeight: compact ? 66 : 58, paddingHorizontal: 10, paddingVertical: 8, borderRadius: 8, borderWidth: 1, borderColor: words.trim() || img.images.length ? c.border : withAlpha(c.accent, 0.7), color: c.foreground, backgroundColor: c.surface0, fontSize: 14, lineHeight: 20, textAlignVertical: "top" }} />
       </ImageField>

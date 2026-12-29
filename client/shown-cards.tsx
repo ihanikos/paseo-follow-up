@@ -61,7 +61,7 @@ export function ShownCard({ card, workspace: w, theme, compact, now, place = "vi
   const open = place === "large" || fold.open;
   const root = useRef<View>(null);
   useCardWidth(root, setWidth);
-  useEffect(() => registerCard(w.id, card.id, { node: root.current, open: () => openCardLarge(w.id, card.id) }), [w.id, card.id]);
+  useEffect(() => registerCard(w.id, card.id, { node: root.current }), [w.id, card.id]);
   // Changed rows: a thin blue edge until the card has been open on screen for 3 s (no animation).
   const [seen, setSeen] = useState<string | null>(null);
   useEffect(() => { if (!open || seen === card.updatedAt) return; const id = setTimeout(() => setSeen(card.updatedAt), CARD_VIEW.changedSeenMs); return () => clearTimeout(id); }, [open, card.updatedAt, seen]);

@@ -166,6 +166,8 @@ export const prObjectSchema = lazySchema(() => z.object({
   stack: textSchema, parent: idSchema.nullable(), disposition: z.string().nullable(),
   snapshot: snapshotSchema.nullable(), error: z.string().nullable(),
   registeredAgentId: idSchema.optional(),
+  /** The agent whose command opened it (server/pr-openers.ts), whoever registered it: its repairs go there. */
+  openedBy: idSchema.optional(),
   discoveredFromSubmission: z.boolean().optional(),
   /** The agent merges this PR itself (register_pr agentMerges): Follow-up never asks the developer to review or merge it. */
   agentMerges: z.boolean().optional(),
@@ -175,6 +177,8 @@ export const prObjectSchema = lazySchema(() => z.object({
   /** Optional checks the developer added to repairs (Add to repairs, `add_repair`; invariant 222): while one fails, the PR's checks repair names it. */
   repairChecks: z.array(z.string().min(1).max(200)).max(50).optional(),
   deploymentAnchor: z.object({ mergeCommit: z.string(), at: z.string() }).optional(),
+  /** The first published version that contains it (server/pr-releases.ts), read only while a task waits for it; `none`: the repository publishes no releases. */
+  release: z.object({ state: z.enum(["out", "waiting", "none"]), version: z.string().max(200).optional(), at: z.string().optional() }).optional(),
 }));
 /**
  * A merged PR with a complete snapshot is final: an error from a later failed read means nothing about it. 2.0.1-beta.0's
@@ -233,7 +237,7 @@ export const obligationSchema = lazySchema(() => z.object({
    */
   report: z.object({ fingerprint: z.string().max(64), file: z.string().max(4096), occurrences: z.number().int().positive(), lastAt: z.string() }).optional(),
   enable_follow_up: z.boolean().default(false), revision: z.number().int().nonnegative(),
-  dependencyStage: z.enum(["merged", "deployed"]).optional(), category: z.enum(["follow_up", "pr_lifecycle"]).optional(),
+  dependencyStage: z.enum(["merged", "deployed", "released"]).optional(), category: z.enum(["follow_up", "pr_lifecycle"]).optional(),
   previousTitles: z.array(z.string()).optional(),
   communication: communicationSchema.optional(),
   trigger: taskTriggerSchema.nullable().optional(),
@@ -312,7 +316,7 @@ export const obligationSchema = lazySchema(() => z.object({
    * hears it: when, by whom (null: Follow-up closed it), and since when an unheard update leaves something to do.
    */
   unheard: z.object({ at: z.string(), by: idSchema.nullable(), wakeAt: z.string().optional() }).optional(),
-  /** PRs this task's agents opened themselves (server/submissions.ts noteOpened), whoever registered them. */
+  /** PRs this task's agents opened, from before a PR kept its own opener (Pr.openedBy). Only read. */
   opened: z.array(z.string()).optional(),
   /** every-developer-turn-has-a-disposition: the developer turns (4 hex characters) this task records, oldest first, at most 10. */
   turns: z.array(z.string().max(8)).max(10).optional(),
@@ -392,13 +396,23 @@ export const batchSchema = lazySchema(() => z.object({
 }));
 /**
  * a-repair-goes-to-the-prs-agent (shared/owner-repairs.ts): repairs the PR's own agent has instead of the main agent.
- * queued (goes once that agent is free), sending (on the queue), sent, then done (GitHub shows them fixed) or returned
- * (still open after its try, or never sent: the main agent's from then on).
+ * queued (waits for that agent's turn to end), sending (on the queue), sent, then done (GitHub shows them fixed) or
+ * returned (nothing moved for an hour, or it can't be sent: its lead's next, else the main agent's).
  */
 export const ownerRepairSchema = lazySchema(() => z.object({
   id: idSchema, agentId: idSchema, title: z.string().nullable(), tasks: z.array(taskSchema),
   state: z.enum(["queued", "sending", "sent", "done", "returned"]),
   createdAt: z.string(), sentAt: z.string().nullable(), activityAt: z.string().nullable(), settledAt: z.string().nullable(),
+  /** The PR's opener, when `agentId` stands in for it (it is archived or gone). */
+  opener: idSchema.optional(),
+  /** Its turn ended and GitHub still shows one of them: it keeps them, but holds none of Auto-send's turns any more. */
+  triedAt: z.string().optional(),
+  /** What the PRs looked like (`print`), and when that last changed: a push or any other change is movement. */
+  print: z.string().optional(), changedAt: z.string().optional(),
+  /** Returned: the agent above it, which hears next. */
+  lead: idSchema.optional(),
+  /** `agentId` hears because this agent had it since then and it is still open. */
+  from: z.object({ agentId: idSchema, title: z.string().nullable(), since: z.string() }).optional(),
 }));
 export type OwnerRepair = z.infer<typeof ownerRepairSchema>;
 /**

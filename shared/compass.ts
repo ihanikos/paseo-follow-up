@@ -261,7 +261,7 @@ export type ApplyContext = {
   workspaceExists?: (id: string) => boolean;
 };
 
-const issueRef = new RegExp(`^(?:[A-Z][A-Z0-9]*-\\d+|${GITHUB_REF_IN_TEXT.source})$`);
+const issueRef = /* @__PURE__ */ (() => new RegExp(`^(?:[A-Z][A-Z0-9]*-\\d+|${GITHUB_REF_IN_TEXT.source})$`))();
 
 /** The settings after a change, or why it's refused. Nothing a change carries can add a tool, a destination or a cap. */
 export function applyCompassChange(s: CompassSettings, c: CompassChange, ctx: ApplyContext): { ok: true; settings: CompassSettings; touched: string | null } | { ok: false; error: string } {

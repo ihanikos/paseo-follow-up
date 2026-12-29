@@ -6,12 +6,12 @@ import { sendItems } from "./send-words";
  * status surface that says the same of the main agent's message: the summary, the live line, Home's Sending group, the
  * PR rows and the stack bar. A leaf, so shared/model.ts can read it.
  */
-type Repairs = { readonly ownerRepairs?: readonly Pick<OwnerRepair, "id" | "agentId" | "title" | "tasks" | "state" | "createdAt" | "sentAt" | "activityAt">[] };
+type Repairs = { readonly ownerRepairs?: readonly Pick<OwnerRepair, "id" | "agentId" | "title" | "tasks" | "state" | "createdAt" | "sentAt" | "activityAt" | "triedAt">[] };
 /** Out with its agent. Until then it is queued, also while its message is on the queue and waits for the agent. */
 export const ownerSent = (r: Pick<OwnerRepair, "state">) => r.state === "sent";
 export const openOwnerRepair = (r: Pick<OwnerRepair, "state">) => r.state === "queued" || r.state === "sending" || r.state === "sent";
 /** What happens next, said on the Messages card and on Home's row. */
-export const OWNER_SENT = "what stays open goes to the main agent";
+export const OWNER_SENT = "passes on after an hour without change";
 export const OWNER_FREE = "goes when it is free";
 export const ownerName = (r: { title: string | null }) => r.title?.trim() || "the PR's own agent";
 /** The open repair of one PR, or undefined. */
@@ -30,6 +30,6 @@ export function ownerLine(w: Repairs): OwnerLine | null {
   const agents = new Map(rs.map(r => [r.agentId, ownerName(r)]));
   const to = agents.size === 1 ? [...agents.values()][0]! : `${agents.size} agents`;
   const tasks = rs.flatMap(r => r.tasks), what = sendItems(tasks), first = rs[0]!;
-  const line = out.length ? `${to[0]!.toUpperCase()}${to.slice(1)} ${agents.size === 1 ? "is" : "are"} working on ${what}` : `${what} queued for ${to}`;
+  const line = out.length ? `${to[0]!.toUpperCase()}${to.slice(1)} ${out.every(r => r.triedAt) ? agents.size === 1 ? "has" : "have" : agents.size === 1 ? "is working on" : "are working on"} ${what}` : `${what} queued for ${to}`;
   return { phase: out.length ? "sent" : "queued", id: first.id, count: tasks.length, what, to, line, since: out.length ? first.activityAt ?? first.sentAt : first.createdAt, sentAt: first.sentAt };
 }

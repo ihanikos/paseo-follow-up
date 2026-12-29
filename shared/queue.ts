@@ -14,7 +14,7 @@ import { dateText } from "./kept-intl";
  * blind: the agent's chat is read for it first.
  */
 /** `wake` is only read: an older version's file may hold one, and an unknown kind would drop the whole file. */
-export const QUEUE_KINDS = ["answer", "brief", "repair", "recovery", "message", "checks", "scheduled", "wake", "updates", "pr-repair"] as const;
+export const QUEUE_KINDS = ["answer", "brief", "repair", "recovery", "message", "checks", "scheduled", "wake", "updates", "pr-repair", "waited"] as const;
 export type QueueKind = typeof QUEUE_KINDS[number];
 
 /**

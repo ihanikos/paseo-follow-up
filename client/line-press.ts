@@ -5,21 +5,20 @@ import { commentable, pickLines, sideOf, type Picked, type Spot } from "../share
 import type { PatchLine } from "../shared/pr-inbox";
 
 /**
- * Choosing lines of code to comment on, in the files' diffs (invariant 1465.6). A press on a line, or a drag over line
- * numbers for several; a drag over the code selects its text (`client/code-selection.tsx` offers a comment on it). In a review session ↑ and ↓ walk the lines, Shift
- * takes several and Enter writes there. On a phone a long press. Every line says which it is (`data-ln`, its side and
+ * Choosing lines of code to comment on, in the files' diffs (invariant 1465.6). The plus beside a line, or a drag from it
+ * for several (Shift: from the last one); the code itself is for reading, and text selected in it offers a comment (`client/code-selection.tsx`). In a review session
+ * ↑ and ↓ walk the lines, Shift takes several and Enter writes there. On a phone a long press. Every line says which it is (`data-ln`, its side and
  * place in the patch), and what is chosen is painted on the page itself: no line is drawn again for it.
  */
 export type LineWriting = {
-  /** Opens the box there. Where words wait in one: `true` brings them along, "new" puts them away and writes another. */ open: (p: Picked, move?: boolean | "new") => void;
-  /** Lines GitHub takes no comment on were pressed. */ far: () => void;
+  /** Opens the box there; on a phone, held lines offer it first and "write" opens it. Words waiting in one come along, or with "new" are put away for another. Null: GitHub takes no comment on the lines, which it says. */ open: (p: Picked | null, how?: "write" | "new") => void;
   /** Esc: whether there was a box to close. */ close: () => boolean; /** The open box's lines. */ on: Picked | null;
 };
 type Rect = { top: number; bottom: number };
 type El = { closest(q: string): El | null; getAttribute(n: string): string | null; setAttribute(n: string, v: string): void; removeAttribute(n: string): void; getBoundingClientRect(): Rect; querySelectorAll(q: string): Iterable<El>; blur(): void; textContent: string | null };
-type Ev = { target: El | null; clientX: number; clientY: number; button: number; detail: number; key: string; metaKey: boolean; ctrlKey: boolean; altKey: boolean; shiftKey: boolean; preventDefault(): void; stopImmediatePropagation(): void };
+type Ev = { target: El | null; clientX: number; clientY: number; button: number; key: string; metaKey: boolean; ctrlKey: boolean; altKey: boolean; shiftKey: boolean; preventDefault(): void; stopImmediatePropagation(): void };
 type Hear = (type: string, f: (e: Ev) => void, o?: boolean) => void;
-type Page = { document: { body: unknown; activeElement: El | null; head: { appendChild(n: unknown): void }; createElement(t: "style"): El & { id: string }; getElementById(id: string): El | null; elementFromPoint(x: number, y: number): El | null }; getSelection(): { isCollapsed: boolean } | null; addEventListener: Hear; removeEventListener: Hear };
+type Page = { document: { body: unknown; activeElement: El | null; head: { appendChild(n: unknown): void }; createElement(t: "style"): El & { id: string }; getElementById(id: string): El | null; elementFromPoint(x: number, y: number): El | null }; getSelection(): { removeAllRanges(): void } | null; addEventListener: Hear; removeEventListener: Hear };
 const page = globalThis as unknown as Page;
 const WEB = Platform.OS === "web";
 /** How long a finger stays down, and how far it may move meanwhile. */
@@ -31,13 +30,18 @@ export const atOf = (e: El | null | undefined): At | null => {
   const [side, i] = el.getAttribute("data-ln")!.split(" "); return { path, side: side as At["side"], i: Number(i) };
 };
 
+/** In the same column of the same file. */
+const beside = (a: At | null | undefined, b: At) => a?.path === b.path && a.side === b.side;
+
 export function useLinePress(root: { current: unknown }, on: LineWriting | null, o: { /** A file's patch as drawn. */ lines: (path: string) => readonly PatchLine[] | undefined; /** The part of the screen code is read in. */ screen: () => Rect;
-  scroll: (by: number) => void; /** ↑ and ↓ are this page's to walk with. */ walks: boolean; compact: boolean; accent: string; tint: string }): { /** `away`: the reader went to another place. */ clear: (away?: boolean) => void } {
+  scroll: (by: number) => void; /** ↑ and ↓ are this page's to walk with. */ walks: boolean; compact: boolean; accent: string; /** On the accent. */ ink: string; tint: string }): { /** `away`: the reader went to another place. */ clear: (away?: boolean) => void } {
   const now = useRef({ on, o }); now.current = { on, o };
   /** Chosen and not written on yet: from where, to where. */
   const cur = useRef<{ from: At; to: At; p: Picked } | null>(null);
   /** Where the last box opened: the arrows go on from there. */
   const seat = useRef<At | null>(null);
+  /** The last line whose plus was pressed. */
+  const first = useRef<At | null>(null);
   const pick = (a: At, b: At): Picked | null => { const lines = now.current.o.lines(a.path); return lines ? pickLines(a.path, lines, a.side === "both" ? sideOf(lines, a.i, b.i) : a.side, a.i, b.i) : null; };
   const paint = () => {
     const el = root.current as El | null; if (!WEB || !el) return;
@@ -49,38 +53,36 @@ export function useLinePress(root: { current: unknown }, on: LineWriting | null,
     }
   };
   const set = (from: At, to = from) => { const p = pick(from, to); if (p) { seat.current = to; cur.current = { from, to, p }; paint(); } return p; };
-  const clear = (away = false) => { if (away) seat.current = null; if (cur.current) { cur.current = null; paint(); } };
+  const clear = (away = false) => { if (away) seat.current = first.current = null; if (cur.current) { cur.current = null; paint(); } };
   useLayoutEffect(paint);
-  const { accent, tint } = o;
+  const { accent, ink, tint } = o;
   useEffect(() => {
     if (!WEB || !on) return;
     let st = page.document.getElementById("follow-up-lines"); if (!st) { const s = page.document.createElement("style"); s.id = "follow-up-lines"; page.document.head.appendChild(s); st = s; }
     // Paseo's page sets a font on every field.
-    st.textContent = `#follow-up-line-code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace!important}[data-ln][data-on]{box-shadow:inset 3px 0 ${accent};background-image:linear-gradient(${tint},${tint})!important}[data-write] [data-no]{cursor:pointer;position:relative}`
-      + `@media(hover:hover){[data-write] [data-ln]:hover>[data-no]::before{content:"+";position:absolute;right:3px;width:16px;text-align:center;border-radius:4px;background:${accent};color:#fff}}@media(hover:none){[data-write] [data-ln]{user-select:none;-webkit-touch-callout:none}}`;
-  }, [!on, accent, tint]);
+    st.textContent = `#follow-up-line-code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace!important}[data-ln][data-on]{box-shadow:inset 3px 0 ${accent};background-image:linear-gradient(${tint},${tint})!important}[data-write] [data-ln]{cursor:text}[data-write] [data-no]{cursor:pointer;position:relative}`
+      + `@media(hover:hover){[data-write] [data-ln]:hover>[data-no]::before{content:"";position:absolute;right:3px;top:calc(.5lh - 8px);width:16px;height:16px;border-radius:4px;background:linear-gradient(${ink} 0 0) center/10px 2px no-repeat,linear-gradient(${ink} 0 0) center/2px 10px no-repeat,${accent}}}@media(hover:none){[data-write] [data-ln]{user-select:none;-webkit-touch-callout:none}}`;
+  }, [!on, accent, ink, tint]);
   useEffect(() => {
     const el = root.current as (El & Page) | null; if (!WEB || !on || !el) return;
     let drag: At | null = null, held: ReturnType<typeof setTimeout> | undefined, start = { x: 0, y: 0 };
-    const near = (e: Ev, px: number) => Math.hypot(e.clientX - start.x, e.clientY - start.y) <= px;
-    const go = (p: Picked | null, move?: boolean) => { cur.current = null; paint(); if (p) now.current.on?.open(p, move); else now.current.on?.far(); };
+    const go = (p: Picked | null) => { cur.current = null; paint(); page.getSelection()?.removeAllRanges(); now.current.on?.open(p); };
     const down = (e: Ev) => {
       const at = atOf(e.target); start = { x: e.clientX, y: e.clientY }; if (!at || e.button) return;
       if (now.current.o.compact) { held = setTimeout(() => go(pick(at, at)), HOLD_MS); return; }
-      if (e.target!.closest("[data-no]")) { e.preventDefault(); drag = at; set(at); }
+      if (e.target!.closest("[data-no]")) {
+        const was = cur.current?.from ?? first.current; e.preventDefault(); cur.current = null;
+        first.current = drag = e.shiftKey && beside(was, at) ? was! : at; set(drag, at);
+      }
     };
     const move = (e: Ev) => {
-      if (!near(e, HOLD_PX)) clearTimeout(held);
+      if (Math.hypot(e.clientX - start.x, e.clientY - start.y) > HOLD_PX) clearTimeout(held);
       const to = drag && atOf(page.document.elementFromPoint(e.clientX, e.clientY));
-      if (to && to.path === drag!.path && (to.side === drag!.side) && to.i !== cur.current?.to.i) set(drag!, to);
+      if (to && beside(drag, to) && to.i !== cur.current?.to.i) set(drag!, to);
     };
-    const up = (e: Ev) => {
+    const up = () => {
       clearTimeout(held);
-      if (drag) { const p = cur.current?.p ?? null; drag = null; go(p, true); return; }
-      const at = atOf(e.target); if (!at || e.button || now.current.o.compact || !near(e, 4)) return;
-      // Text was selected by a drag or a double press: that is reading, not writing.
-      if (e.detail > 1 || page.getSelection()?.isCollapsed === false) return;
-      const p = pick(at, at); if (p) seat.current = at; go(p);
+      if (drag) { drag = null; go(cur.current?.p ?? null); }
     };
     const stop = () => { clearTimeout(held); if (drag) { drag = null; clear(); } };
     el.addEventListener("pointerdown", down); page.addEventListener("pointermove", move); page.addEventListener("pointerup", up); page.addEventListener("pointercancel", stop);
@@ -121,7 +123,7 @@ export function useLinePress(root: { current: unknown }, on: LineWriting | null,
       const t = e.target, tag = t as unknown as { tagName?: string; isContentEditable?: boolean } | null, front = (root.current as El | null)?.closest('[data-testid="follow-up-prs-page"]') ?? root.current;
       if (!root.current || (root.current as El).closest('[aria-hidden="true"]') || e.metaKey || e.ctrlKey || e.altKey || tag?.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(tag?.tagName ?? "") || !keyIsMine(t as never, front as never, page.document as never, true)) return;
       const done = e.key === "Escape" ? cur.current ? (clear(), true) : !!now.current.on?.close()
-        : e.key === "Enter" ? !!cur.current && !t?.closest('[role="button"],[id^="follow-up-line-"]') && (now.current.on?.open(cur.current.p, true), clear(), true)
+        : e.key === "Enter" ? !!cur.current && !t?.closest('[role="button"],[id^="follow-up-line-"]') && (now.current.on?.open(cur.current.p), clear(), true)
         : (e.key === "ArrowDown" || e.key === "ArrowUp") && now.current.o.walks && walk(e);
       if (done) { e.preventDefault(); e.stopImmediatePropagation(); }
     };
