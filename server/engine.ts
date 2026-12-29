@@ -337,7 +337,7 @@ export class Engine {
     // A PR an agent's answer waits for (a-person-wait-ends-with-its-pr) is read beside the workspace's own, and kept the same way.
     const waitsFor = new Map(current.workspaces.filter(w => w.enable_tracking && !w.archived && !w.dormant).map(w => [w.id, parkedOutside(w)] as const));
     const outside = new Map([...waitsFor.values()].flat().map(p => [p.key, p] as const));
-    if (!o.affected) { const all = current.workspaces; this.github.keepTracked?.(() => new Set([...all.flatMap(w => w.enable_tracking && !w.archived ? w.prs.map(p => p.key) : []), ...(this.checkWatches?.watched().keys() ?? []), ...outside.keys()])); }
+    if (!o.affected) { const all = current.workspaces; this.github.keepTracked?.(() => new Set([...all.flatMap(w => w.enable_tracking && !w.archived ? w.prs.map(p => p.key) : []), ...(this.checkWatches?.watched().keys() ?? []), ...(this.checkWatches?.outsideKeys?.() ?? []), ...outside.keys()])); }
     const active = current.workspaces.filter(w => w.enable_tracking && !w.archived && !w.dormant);
     // A workspace's last pass goes with it. One that comes back has a new state object, so its first pass is a full one anyway.
     if (!o.affected) { const ids = new Set(active.map(w => w.id)); for (const id of this.observedPass.keys()) if (!ids.has(id)) this.observedPass.delete(id); this.statusCheck.keep?.(ids); }
@@ -510,7 +510,7 @@ export class Engine {
    * Wait for checks (server/check-watches.ts): agents waiting on a PR's checks hear from the reads this pass just made,
    * never from a read of their own (waiting-for-checks-adds-no-github-read). A nudge's pass judges only its workspaces.
    */
-  checkWatches: Pick<CheckWatches, "watched" | "evaluate"> | null = null;
+  checkWatches: (Pick<CheckWatches, "watched" | "evaluate"> & Partial<Pick<CheckWatches, "outsideKeys">>) | null = null;
   /** Scheduled tasks (server/scheduled-tasks.ts): a task's time trigger fires from the pass its due time started. */
   scheduledTasks: Pick<ScheduledTasks, "evaluate"> | null = null;
   /** Since when nothing moves each task (server/stop-clock.ts): read after every pass, at most once a minute. */

@@ -127,7 +127,7 @@ export function pollsGithub(tool, input) {
   return GH_QUERY.test(text) && LOOP.test(text);
 }
 /**
- * What a polling command looks for (PollAsk, shared/agent-text.mjs): a PR that isn't there yet, a deploy, an approval, a
+ * What a polling command looks for (PollAsk, shared/agent-text.d.mts): a PR that isn't there yet, a deploy, an approval, a
  * merge, else checks; and the PRs it names outright. A shell variable names none.
  */
 export function pollFor(input) {
@@ -139,8 +139,14 @@ export function pollFor(input) {
   for (const m of text.matchAll(/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)/g)) onGithub(m[1], m[2]);
   for (const m of text.matchAll(/\brepos\/([\w.-]+\/[\w.-]+)\/pulls\/(\d+)/g)) onGithub(m[1], m[2]);
   for (const m of text.matchAll(/\bgh\s+pr\s+(?:view|checks)\s+(\d+)\b([^\n;|&]*)/g)) onGithub(/(?:-R|--repo)[\s=]+([\w.-]+\/[\w.-]+)/.exec(m[2])?.[1], m[1]);
-  if (/\/deployments\b|\bgh\s+run\s+(?:list|watch|view)\b[^\n;|&]*deploy/i.test(text)) return { events: [], about, later: "deploy" };
-  if (/\bgh\s+pr\s+list\b[^\n;|&]*(?:--head|-H)\b|\/pulls\?[^\s"']*head=/.test(text)) return { events: [], about: [], later: "appears" };
+  if (/\/deployments\b|\bgh\s+run\s+(?:list|watch|view)\b[^\n;|&]*deploy/i.test(text)) return { events: ["live"], about };
+  // A PR that isn't there yet: its branch and repository, each only when the command says it outright.
+  const list = /\bgh\s+pr\s+list\b[^\n;|&]*?(?:--head|-H)[\s=]+["']?([^\s"';|&]*)/.exec(text), pulls = /\brepos\/([\w.-]+\/[\w.-]+)?[^\s"']*\/pulls\?[^\s"']*?head=(?:[\w.-]+:)?([^\s"'&]*)/.exec(text);
+  if (list || pulls) {
+    const named = v => v && !v.includes("$") ? v : null;
+    const repo = pulls ? pulls[1] : /(?:-R|--repo)[\s=]+([\w.-]+\/[\w.-]+)/.exec(/\bgh\s+pr\s+list\b[^\n;|&]*/.exec(text)[0])?.[1];
+    return { events: [], about: [`${named(repo) ?? "<owner/repo>"}:${named(list ? list[1] : pulls[2]) ?? "<branch>"}`] };
+  }
   const events = [];
   if (/\bgh\s+pr\s+checks\b|\bgh\s+run\b|check-runs|check-suites|statusCheckRollup|\/status(?:es)?\b/.test(text)) events.push("checks");
   if (/reviewDecision|latestReviews|\bAPPROVED\b|\/reviews\b/.test(text)) events.push("approved");
@@ -367,7 +373,7 @@ async function main() {
         const said = (await json(saidPath).catch(() => null))?.at;
         if (typeof said === "number" && Date.now() - said < 10 * 60_000) return;
         await save(saidPath, { at: Date.now() }).catch(() => undefined);
-        process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: "PostToolUse", additionalContext: named(pollNudge(pollFor(event.tool_input), { tasks: false }), native) } }) + "\n");
+        process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: "PostToolUse", additionalContext: named(pollNudge(pollFor(event.tool_input)), native) } }) + "\n");
         return;
       }
       if (!startsSubagent(event.tool_name, event.tool_input) || !/^[\w-]+$/.test(agentId)) return;
@@ -539,7 +545,7 @@ async function main() {
     const turnId = turn?.startedAt || 0;
     const pollsLab = (workspace || env("ROOT") === "1") && turn?.pollNudged !== turnId && pollsGitlab(event.tool_name, event.tool_input);
     const polling = pollsLab || (workspace || env("ROOT") === "1") && turn?.pollNudged !== turnId && pollsGithub(event.tool_name, event.tool_input);
-    const nudge = polling ? pollNudge(pollsLab ? undefined : pollFor(event.tool_input), { lab: pollsLab, tasks: !!workspace && !contributor }) : "";
+    const nudge = polling ? pollNudge(pollsLab ? undefined : pollFor(event.tool_input), { lab: pollsLab }) : "";
     const tool = String(event.tool_name ?? "");
     const args = JSON.stringify(event.tool_input ?? {});
     const trackedTool = isFollowTool(tool) || isBridgeCall(args, join(directory, "mcp.mjs"));

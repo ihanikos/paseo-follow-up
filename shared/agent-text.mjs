@@ -187,20 +187,13 @@ export const elsewhereLine = workflow => (workflow?.elsewhere ?? []).map(e => `I
 export const checksLine = "To wait for CI after pushing, call tell_me_when and end your turn; don't poll GitHub (gh pr checks --watch, gh run watch, sleep loops).";
 /**
  * The nudge for a loop that polls a forge (an-agent-is-told-the-call-it-needs): it names the exact call for what the loop
- * looks for, with the PRs the command names. `ask`: pollFor's answer (server/agent-hook.mjs). A deploy and a PR that isn't there yet
- * have no wait of their own yet: a task's trigger brings them back, for an agent that has tasks.
+ * looks for, with the PRs or the branch the command names. `ask`: pollFor's answer (server/agent-hook.mjs).
  */
-export const pollNudge = (ask = { events: [], about: [] }, { lab = false, tasks = true } = {}) => {
+export const pollNudge = (ask = { events: [], about: [] }, { lab = false } = {}) => {
   const about = ask.about.length ? { about: ask.about } : ask.events.some(e => e !== "checks") ? { about: ["<the PR>"] } : {};
   const lead = lab ? "That command polls GitLab. Stop it" : "That command polls GitHub, which spends the developer's shared GitHub budget. Stop it";
-  const once = `Looking once is fine (${lab ? "a single glab ci status" : "a single gh pr checks"}).`;
-  if (ask.later) {
-    const what = ask.later === "deploy" ? "Wait for the deploy" : "Look for the PR";
-    const task = ask.later === "deploy" && ask.about.length ? { title: what, status: "waiting", afterPrs: ask.about, trigger: { event: "deploy" } } : { title: what, status: "waiting", trigger: { event: "at", inMinutes: 20 } };
-    return tasks ? `${lead}, call update_obligation(${JSON.stringify(task)}) and end your turn: Follow-up sends you the task ${task.afterPrs ? "when it is live" : "then, and you look once"}. ${once}` : `${lead} and end your turn; look once later. ${once}`;
-  }
   const events = ask.events.length && String(ask.events) !== "checks" ? { events: ask.events } : {};
-  return `${lead}, call tell_me_when(${JSON.stringify({ ...about, ...events })}) and end your turn: Follow-up messages you once when it happened, at once when something goes wrong${about.about ? "" : " (no about: every open PR of this workspace)"}. ${once}`;
+  return `${lead}, call tell_me_when(${JSON.stringify({ ...about, ...events })}) and end your turn: Follow-up messages you once when it happened, at once when something goes wrong${about.about ? "" : " (no about: every open PR of this workspace)"}. Looking once is fine (${lab ? "a single glab ci status" : "a single gh pr checks"}).`;
 };
 /** checksLine for a GitLab workspace (mode "gitlab"): its pipelines, glab's commands. */
 export const checksLineGitlab = "To wait for CI after pushing, call tell_me_when and end your turn; don't poll GitLab (glab ci status --live, glab ci view, sleep loops).";

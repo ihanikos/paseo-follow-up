@@ -1,0 +1,1 @@
+- Agents can also wait for a merged PR to go live, for a PR that no workspace follows, and for a branch's first PR. If Follow-up can't see a repository's deploys, it says so right away.

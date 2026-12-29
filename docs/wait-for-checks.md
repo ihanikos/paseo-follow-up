@@ -15,7 +15,8 @@ for, ends its turn, and gets **one message** (`a-wait-ends-with-one-message-and-
 
 - `about`: PRs by URL, `owner/repo#N` or number; none means every open PR of the caller's workspace. A PR counts wherever
   Follow-up follows it, in another workspace too: that workspace is read even while nothing runs there (`CheckWatches.awaited`).
-- `events`: `checks` (the default), `approved`, `merged`. All of them, on all the PRs.
+  One no workspace follows counts too, and `owner/repo:branch` stands for that branch's first PR ([below](#outside)).
+- `events`: `checks` (the default), `approved`, `merged`, `live`. All of them, on all the PRs.
 - The message comes when all of it happened, at once when something goes wrong, or at the limit: `minutes`, else 3 h for checks
   and 24 h for the rest, at most 7 days. It names each PR's state, and `note` (what the agent wanted to do then) comes back with it.
 - What is already so is answered in the reply, and nothing is watched.
@@ -33,8 +34,23 @@ About a PR of a workspace that isn't the agent's, the message says the fix is th
 rule asks for a review, one approval with no request for changes against it. The message says who approved and whether that was its
 current commit, from `Snapshot.approvedBy`, which the full read already carried (GitLab doesn't say the commit).
 
-**It reads nothing of its own.** A wait for checks makes its PR due at the running-checks cadence, as before. A wait only for an
-approval or a merge makes it due once, after it was asked, then the PR keeps its own cadence for as long as the wait lasts
+**Live** (`a-wait-for-live-says-when-it-cant-see`) is the merge running in production, as the repository's deploy check sees it
+(`deployState`). A merge meets every other event, but not this one. When nobody can see it (no deploy check is set up, or it can't be
+read), the reply says "I can't see whether it is live, because …" and nothing is watched for that PR. A check that stops working
+during the wait ends it with the same words after 10 minutes in a row (`TELL_BLIND_MS`). A deploy that failed isn't known as such: the
+limit says "merged, not live yet".
+
+<a id="outside"></a>
+**What no workspace follows** (`a-wait-follows-nothing`, `server/tell-outside.ts`). Somebody else's PR is read for the wait alone, at
+most every 2 minutes (`OUTSIDE_LOOK_MS`), through `Github.observe` with its probes, budget and reserve. It is kept in memory while the
+wait lasts and read again after a restart; nothing is registered and no workspace changes. (A wait for `checks` still registers the
+caller's own new PR first.) A PR that doesn't exist is said in the reply. A branch costs its part of one small query per account, as
+often. An open PR of it ends the wait, and so does one opened after the question, even when it has landed since; an older landed one
+is named in the reply and never taken. A fork's branch of the same name counts only when the reading account opened that PR. `events`
+don't apply to a branch, and its limit is 24 h. Branches are GitHub's only.
+
+**For PRs a workspace follows it reads nothing of its own.** A wait for checks makes its PR due at the running-checks cadence, as before. A wait only for an
+approval, a merge or a deploy makes it due once, after it was asked, then the PR keeps its own cadence for as long as the wait lasts
 (`CheckWatches.watched`). Such a wait doesn't keep a task's reminders or closes quiet either (`forChecks`). When reads fail for a
 while, it goes on: an outage says nothing about an approval.
 
@@ -47,7 +63,7 @@ again right before it goes: an approval taken back or a head that moved while th
 (`hook-state/native-<agent>.json` without `names`), where its model still knows that name. Its RPC, `follow.wait-for-checks`, answers
 as described next, with one message per PR.
 
-**Not covered yet:** a deploy, a PR Follow-up doesn't follow, a branch's first PR, an answer in a chat.
+**Not covered yet:** a PR on a forge Follow-up doesn't read, an answer in a chat.
 
 ## The old tool, and how checks are judged
 
@@ -204,8 +220,8 @@ read of pipelines, jobs or merge requests inside a loop; the nudge names glab's 
 **It names the exact call** (`an-agent-is-told-the-call-it-needs`). `pollFor` reads what the loop looks for and which PRs the
 command names, and `pollNudge` (`shared/agent-text.mjs`) writes the call: `tell_me_when({"about":["example/app#41"],
 "events":["approved"]})` for a loop on `reviewDecision`, `merged` for one on `mergedAt`, `checks` otherwise. A shell variable names no
-PR, so the call says `<the PR>`. A loop for a deploy or for a PR that isn't there yet gets `update_obligation` with a trigger, until
-`tell_me_when` covers those; an agent without tasks is told to look once later. The Assistant gets the nudge too, at most once in 10
+PR, so the call says `<the PR>`. A loop for a deploy gets `live`, and one for a PR that isn't there yet its branch, `example/app:fix/login`
+(`<owner/repo>:<branch>` for what the command keeps in a variable). The Assistant gets the nudge too, at most once in 10
 minutes.
 
 **The polling nudge never blocks** (`the-polling-nudge-never-blocks`): it is context, never a `block`, and comes at
@@ -221,7 +237,7 @@ system prompt instead, it still names GitHub's commands.
 
 - `shared/check-watch.ts`: the watch record, `watchVerdict`, `coveredByRepair`, `parsePrRef`, the message text.
 - `server/check-watches.ts`: `CheckWatches` (the store, `evaluate`, the `checks` queue channel).
-- `shared/tell-me.ts`: tell_me_when's wait, `judgePr`, `approvalOf`, `problemsOf`, the message text; `server/tell-me-when.ts`: its answer.
+- `shared/tell-me.ts`: tell_me_when's wait, `judgePr`, `approvalOf`, `problemsOf`, the message text; `server/tell-me-when.ts`: its answer; `server/tell-outside.ts`: the reads for what no workspace follows.
 - `server/wait-for-checks.ts`: the old tool's answer (`waitForChecksAnswer`), `hostWatches`, `unseenAdvice`.
 - `server/agent-hook.mjs`: `pollsGithub`, `pollsGitlab`, `pollFor`; `shared/agent-text.mjs`: `pollNudge`, `checksLine`, `checksLineFor`.
-- Tests: `tests/tell-me-when.test.ts`, `tests/wait-for-checks.test.ts`, `tests/merges-told-once.test.ts`, `tests/unread-prs.test.ts`; the live check `scripts/check-wait-for-checks.mjs`.
+- Tests: `tests/tell-me-when.test.ts`, `tests/tell-me-live.test.ts`, `tests/wait-for-checks.test.ts`, `tests/merges-told-once.test.ts`, `tests/unread-prs.test.ts`; the live check `scripts/check-wait-for-checks.mjs`.

@@ -11,7 +11,10 @@ import { queueRepairer } from "./tasks";
 import { writeFileAtomic } from "./atomic-write";
 import { rollupReceipt, type RollupReceipt } from "../shared/turn-checks.mjs";
 import { WATCHES_PER_AGENT, HEARD_KEEP, checkWatchFileSchema, coveredByRepair, stillHeard, watchVerdict, type CheckWatch, type HeardResult, type ToldResult, type Verdict } from "../shared/check-watch";
-import { TELLS_PER_AGENT, endSign, judgePr, problemsOf, tellOver, tellSchema, tellText, type AnswerKind, type Tell, type TellAnswer, type TellEnd, type TellEvent } from "../shared/tell-me";
+import type { OutsideReads } from "./tell-outside";
+import { deployState } from "../shared/follow-up";
+import { parseBranchRef } from "../shared/forge";
+import { TELLS_PER_AGENT, endSign, judgeBranch, judgePr, oldBranchPr, problemsOf, tellOver, tellSchema, tellText, type AnswerKind, type Tell, type TellAnswer, type TellEnd, type TellEvent } from "../shared/tell-me";
 import { routedVerdictLine } from "../shared/agent-text.mjs";
 import { z } from "zod";
 
@@ -56,6 +59,8 @@ export class CheckWatches {
     agent: (agentId: string) => Promise<WatchAgent>;
     /** A wait is over, whether or not a message says so: what an in-progress answer waited for (Engine.waitEnded). */
     ended?: (watch: Pick<CheckWatch, "agentId" | "workspaceId" | "prKey">) => Promise<void>;
+    /** PRs and branches a wait names and no workspace follows: read for the wait alone (a-wait-follows-nothing). */
+    outside?: Pick<OutsideReads, "pr" | "branch" | "look" | "read">;
     now?: () => number;
   }) {
     this.persist = new WriteBehind({ path: join(directory, WATCH_FILE), encode: v => JSON.stringify(v) });
@@ -98,10 +103,12 @@ export class CheckWatches {
   }
   /** Every open wait for checks, by PR, tell_me_when's too: what keeps a task's reminders and closes quiet. A wait of days for a person's approval isn't one. */
   async forChecks(): Promise<Pick<CheckWatch, "agentId" | "prKey" | "until">[]> {
-    return [...await this.load(), ...this.tells.filter(t => t.events.includes("checks")).flatMap(t => t.prs.map(p => ({ agentId: t.agentId, prKey: p.prKey, until: t.until })))];
+    return [...await this.load(), ...this.tells.filter(t => t.events.includes("checks")).flatMap(t => t.prs.filter(p => !parseBranchRef(p.prKey)).map(p => ({ agentId: t.agentId, prKey: p.prKey, until: t.until })))];
   }
   /** The workspaces a wait needs read, another agent's own resting one too. */
-  awaited(): ReadonlySet<string> { return new Set(this.tells.flatMap(t => t.prs.map(p => p.workspaceId))); }
+  awaited(): ReadonlySet<string> { return new Set(this.tells.flatMap(t => t.prs.flatMap(p => p.workspaceId || []))); }
+  /** PRs waited for that no workspace follows: github.ts keeps what it remembers of them as long as the wait lasts. */
+  outsideKeys(): string[] { return this.tells.flatMap(t => t.prs.flatMap(p => p.workspaceId || parseBranchRef(p.prKey) ? [] : p.prKey)); }
   async listTells(agentId?: string): Promise<Tell[]> {
     await this.load();
     return agentId ? this.tells.filter(t => t.agentId === agentId) : this.tells;
@@ -114,7 +121,7 @@ export class CheckWatches {
     const out = new Map<string, number>();
     const add = (key: string, from: string) => { const at = Date.parse(from); out.set(key, Math.min(out.get(key) ?? at, at)); };
     for (const w of this.value ?? []) add(w.prKey, w.createdAt);
-    for (const t of this.tells) for (const p of t.prs) if (t.events.includes("checks") || (this.deps.readAt?.(p.prKey) ?? 0) < Date.parse(t.createdAt)) add(p.prKey, t.createdAt);
+    for (const t of this.tells) for (const p of t.prs) if (!parseBranchRef(p.prKey) && (t.events.includes("checks") || (this.deps.readAt?.(p.prKey) ?? 0) < Date.parse(t.createdAt))) add(p.prKey, t.createdAt);
     return out;
   }
   /** One watch per agent and PR: asking again restarts its clock and keeps what it learned. */
@@ -189,9 +196,11 @@ export class CheckWatches {
     const live = state.workspaces.filter(w => w.enable_tracking && !w.archived);
     const holds = (w: Workspace, key: string) => w.prs.some(p => p.key === key);
     const judged = tell.prs.map(p => {
+      if (parseBranchRef(p.prKey)) { const b = this.deps.outside?.branch(p.prKey); return judgeBranch(tell, p, b?.prs ?? null, !!b?.unread); }
       const w = live.find(x => x.id === p.workspaceId && holds(x, p.prKey)) ?? live.find(x => holds(x, p.prKey));
       const at = w && w.id !== p.workspaceId ? { ...p, workspaceId: w.id } : p;
-      return judgePr(tell, at, w?.prs.find(x => x.key === p.prKey), { now, quietSince: this.deps.quietSince?.(p.prKey), unreadSince: this.deps.unreadSince?.(p.prKey), readAt: this.deps.readAt?.(p.prKey),
+      const pr = w ? w.prs.find(x => x.key === p.prKey) : p.workspaceId ? undefined : this.deps.outside?.pr(p.prKey);
+      return judgePr(tell, at, pr, { now, live: pr && deployState(pr, now), quietSince: this.deps.quietSince?.(p.prKey), unreadSince: this.deps.unreadSince?.(p.prKey), readAt: this.deps.readAt?.(p.prKey),
         repairer: w && (() => queueRepairer(state.workspaces, w, p.prKey, tell.agentId, now)), covered: kind => !!w && this.repaired(w, tell, p.prKey, kind) });
     });
     const answers = judged.map(j => j.answer);
@@ -231,10 +240,22 @@ export class CheckWatches {
       for (const x of there) standing.push(`${p.prKey}: ${x.text}`);
       return there.length ? { ...p, known: there.map(x => x.sig) } : p;
     }) };
+    for (const p of tell.prs) { const old = parseBranchRef(p.prKey) && oldBranchPr(tell, p.prKey, this.deps.outside?.branch(p.prKey).prs ?? null); if (old) standing.push(old); }
     const { answers, next, end } = this.judge(asked, state);
     this.saveTells(this.tells.flatMap(t => t.id !== id ? [t] : end ? [] : [{ ...next, answering: false }]));
     if (end) for (const p of tell.prs) await this.heardMerge(tell, state, answers.find(a => a.prKey === p.prKey));
     return { end, text: end ? tellText(tell, end, answers, this.who(tell, state)) : "", answers, standing };
+  }
+  /** Reads what a new wait names and no workspace follows. Later looks come with the engine's passes. */
+  async readOutside(id: string): Promise<void> {
+    const keys = this.tells.find(t => t.id === id)?.prs.filter(p => !p.workspaceId && !parseBranchRef(p.prKey)).map(p => p.prKey) ?? [];
+    if (keys.length) await this.deps.outside?.read(keys, this.watched());
+  }
+  /** The branches among these whose repository can't be read: nothing is watched there. */
+  async readBranches(keys: string[]): Promise<string[]> {
+    const outside = this.deps.outside; if (!outside) return keys;
+    await outside.read(keys, new Map());
+    return keys.filter(k => { const b = outside.branch(k); return b.unread && !b.prs; });
   }
   /** A main agent that heard of its own workspace's merge here doesn't hear it again in its roll-up. */
   private async heardMerge(tell: Tell, state: State, a: TellAnswer | undefined): Promise<void> {
@@ -244,6 +265,7 @@ export class CheckWatches {
   }
   /** After a pass: each wait whose PRs it read (or whose limit passed). One that is over becomes one message, and stays until that arrived. */
   private async evaluateTells(ids?: ReadonlySet<string>): Promise<void> {
+    if (!ids) await this.deps.outside?.look(this.tells, this.watched()).catch(error => console.warn(`[follow-up] couldn't read what a wait names outside the workspaces: ${error instanceof Error ? error.message : String(error)}`));
     if (!this.tells.length) return;
     const state = await this.deps.snapshot();
     for (const tell of this.tells) {
@@ -257,7 +279,7 @@ export class CheckWatches {
       if (!this.queue) continue;
       const sent: Tell = { ...next, sending: true, tries: tell.tries + 1 };
       this.saveTells(this.tells.map(t => t === tell ? sent : t));
-      this.queue.enqueue({ id: `checks:${tell.agentId}:${tell.id}:${sent.tries}`, kind: "checks", key: agent?.workspaceId ?? tell.prs[0]!.workspaceId, ref: { agentId: tell.agentId, prKey: answers[0]!.prKey, tell: tell.id, tries: String(sent.tries), sign: endSign(end, answers) },
+      this.queue.enqueue({ id: `checks:${tell.agentId}:${tell.id}:${sent.tries}`, kind: "checks", key: agent?.workspaceId ?? (tell.prs[0]!.workspaceId || tell.agentId), ref: { agentId: tell.agentId, prKey: answers[0]!.prKey, tell: tell.id, tries: String(sent.tries), sign: endSign(end, answers) },
         messageId: `tell-${tell.id}-${sent.tries}`, text: tellText(sent, end, answers, this.who(sent, state)), priority: "now", state: "queued" });
     }
   }
@@ -280,7 +302,7 @@ export class CheckWatches {
     this.saveTells(this.tells.filter(t => t !== tell));
     for (const p of tell.prs) {
       if (sent) await this.heardMerge(tell, state, answers.find(a => a.prKey === p.prKey));
-      if (tell.events.includes("checks")) await this.deps.ended?.({ agentId: tell.agentId, workspaceId: p.workspaceId, prKey: p.prKey });
+      if (p.workspaceId && tell.events.includes("checks")) await this.deps.ended?.({ agentId: tell.agentId, workspaceId: p.workspaceId, prKey: p.prKey });
     }
   }
   /** A held verdict went stale: the agent keeps waiting on the PR until the original limit, unless it already waits again. */

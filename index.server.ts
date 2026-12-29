@@ -262,6 +262,7 @@ import { CheckWatches } from "./server/check-watches";
 import { ScheduledTasks } from "./server/scheduled-tasks";
 import { githubOffChecksAnswer, waitForChecksAnswer } from "./server/wait-for-checks";
 import { tellMeWhenAnswer } from "./server/tell-me-when";
+import { OutsideReads } from "./server/tell-outside";
 import { ArchiveReview } from "./server/archive-review";
 import { chatFile } from "./server/archive-review-digest";
 import { REVIEW_KEY, REVIEW_SOURCE, isArchiveReview, reviewTitle } from "./shared/archive-review";
@@ -614,6 +615,7 @@ export default function contribute(host: PluginServerContext) {
       return a ? { status: a.status, archived: !!a.archivedAt, workspaceId: a.workspaceId ?? null } : null;
     },
     ended: watch => engine.waitEnded(watch),
+    outside: new OutsideReads({ observe: (prs, o) => github.observe(prs, o), api: githubApi(), off: () => github.off(), resting: owner => github.resting(owner), spent: (owner, rate) => github.noteBudget(owner, rate) }),
   });
   engine.checkWatches = checkWatches;
   gateway.awaited = () => checkWatches.awaited();
@@ -3492,6 +3494,8 @@ export default function contribute(host: PluginServerContext) {
     await requireReady();
     return tellMeWhenAnswer(input, {
       state: () => store.snapshot(), watches: checkWatches, nudge: id => engine.nudge(id), hostVersion, githubOff: () => github.off(),
+      exists: (repo, number) => github.prExists(repo, number), onForgejo: repo => github.onForgejo(repo),
+      cantSee: async repo => github.deployChecked(repo) ? deployments.problem(repo) : "no deploy check is set up for its repository",
       register: (repo, number) => handlers.get(rpc.registerPrRpc.name)!.run({ agentId: input.agentId, repo, number, stack: prKeyOf(repo, number) }, { paseo }) as Promise<unknown>,
     });
   });

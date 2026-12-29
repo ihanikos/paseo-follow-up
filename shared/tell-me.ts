@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { lazySchema } from "./lazy-schema";
-import { fullRefOf, numberOfKey, repoOfKey } from "./forge";
+import { fullRefOf, numberOfKey, parseBranchRef, repoOfKey } from "./forge";
+import type { DeployState } from "./follow-up";
 import { landing } from "./merge-queue";
 import type { Snapshot } from "./model";
 import { realPrError } from "./pr-error";
@@ -12,7 +13,7 @@ import { WATCH_HEADER, checkWatchSchema, verdictText, watchVerdict, type CheckWa
  * back with it (`a-wait-ends-with-one-message-and-its-note`). Pure: server/check-watches.ts keeps the waits and sends.
  * Everything is judged from the reads Follow-up already makes; "checks" is `watchVerdict`'s own answer.
  */
-export const TELL_EVENTS = ["checks", "approved", "merged"] as const;
+export const TELL_EVENTS = ["checks", "approved", "merged", "live"] as const;
 export type TellEvent = typeof TELL_EVENTS[number];
 const HOUR = 60 * 60_000;
 /** The limit when the agent names none: a run is over in hours, a person may answer tomorrow. */
@@ -20,13 +21,22 @@ export const tellLimitMs = (events: readonly TellEvent[]): number => events.ever
 /** The longest limit, in minutes. */
 export const TELL_MAX_MINUTES = 7 * 24 * 60;
 export const TELL_NOTE_MAX = 500;
+/** Its deploy can't be seen for this long: the wait ends and says so (`a-wait-for-live-says-when-it-cant-see`). */
+export const TELL_BLIND_MS = 10 * 60_000;
 /** At most this many waits per agent: this only stops a runaway loop. */
 export const TELLS_PER_AGENT = 50;
+
+/** A PR a branch has or had. */
+export type BranchPr = { number: number; url: string; state: "OPEN" | "MERGED" | "CLOSED"; createdAt: string };
 
 /** One PR of a wait: what `watchVerdict` keeps between reads, and the problems that don't end it. */
 export const tellPrSchema = lazySchema(() => checkWatchSchema.pick({ prKey: true, workspaceId: true, url: true, runningHead: true, queued: true, outAt: true }).extend({
   /** Problems the agent already has: there when it asked (the reply said so), or carried by its repair. Dropped once a read shows them gone. */
   known: z.array(z.string().max(4000)).default([]),
+  /** Empty: no workspace follows it, so the wait has it read itself (server/tell-outside.ts). A branch is always so. */
+  workspaceId: z.string().max(200),
+  /** Merged, and since when its deploy check can't be read. */
+  blindAt: z.string().optional(),
 }));
 export type TellPr = z.infer<typeof tellPrSchema>;
 export const tellSchema = lazySchema(() => z.object({
@@ -40,14 +50,14 @@ export const tellSchema = lazySchema(() => z.object({
 }));
 export type Tell = z.infer<typeof tellSchema>;
 
-export type AnswerKind = VerdictKind | "approved" | "changes" | "waiting";
+export type AnswerKind = VerdictKind | "approved" | "changes" | "live" | "blind" | "opened" | "waiting";
 /** One PR of a wait, now. `met`: all of its events happened. `wrong`: it ends the wait. */
 export type TellAnswer = { prKey: string; state: "met" | "wrong" | "waiting"; kind: AnswerKind; head: string | null; text: string };
-type S = NonNullable<WatchedPr["snapshot"]> & Partial<Pick<Snapshot, "stackReview" | "approvedByAnyone" | "approvedBy" | "changesRequested">>;
+type S = NonNullable<WatchedPr["snapshot"]> & Partial<Pick<Snapshot, "stackReview" | "approvedByAnyone" | "approvedBy" | "changesRequested" | "deployment">>;
 export type TellablePr = Omit<WatchedPr, "snapshot"> & { snapshot: S | null };
 
 const short = (sha: string | null | undefined) => (sha ?? "").slice(0, 7);
-const nameOf = (prKey: string) => fullRefOf(repoOfKey(prKey), Number(numberOfKey(prKey)) || 0);
+const nameOf = (prKey: string) => parseBranchRef(prKey) ? prKey : fullRefOf(repoOfKey(prKey), Number(numberOfKey(prKey)) || 0);
 /** `verdictText` without its header: the wait's message names the PR itself. */
 const said = (text: string, prKey: string) => text.replace(`${WATCH_HEADER} ${nameOf(prKey)}: `, "").replace(/\.$/, "");
 export const andList = (items: readonly string[]): string => items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`;
@@ -88,13 +98,19 @@ export function problemsOf(pr: TellablePr, events: readonly TellEvent[]): Proble
 export type TellReads = { now: number; quietSince?: number | null; unreadSince?: number | null; readAt?: number | null;
   /** Who else gets the repair of a PR its queue can't merge (`watchVerdict`). */
   repairer?: () => string | null;
+  /** Where its merge stands in production (`deployState`). */
+  live?: DeployState;
   /** The agent gets this problem as its repair anyway, so the wait doesn't say it too (`a-waited-for-failure-is-sent-once`). */
   covered?: (kind: AnswerKind) => boolean };
 const FINAL = new Set<VerdictKind>(["closed", "gone", "unread", "queue-out"]);
-const NOT_YET: Record<TellEvent, string> = { checks: "its checks haven't finished", approved: "not approved yet", merged: "not merged yet" };
+const NOT_YET: Record<TellEvent, string> = { checks: "its checks haven't finished", approved: "not approved yet", merged: "not merged yet", live: "not merged yet, so not live" };
+const notYet = (left: readonly TellEvent[]) => left.filter(e => e !== "live" || !left.includes("merged")).map(e => NOT_YET[e]);
+/** Why nobody can say whether a merged PR is live, or null. */
+const blindTo = (s: S): string | null => { const d = s.deployment; return !d ? null : d.notSetUp ? "no deploy check is set up for its repository" : d.failing ?? (d.state === "unknown" ? "the deploy check can't compare it with what runs in production" : null); };
+export const cantSeeLive = (why: string): string => `I can't see whether it is live, because ${why}`;
 
 /**
- * One PR of a wait against Follow-up's last read of it. A merge meets every event. Closed, unread, gone, out of its
+ * One PR of a wait against Follow-up's last read of it. A merge meets every event but `live`, which its deploy meets. Closed, unread, gone, out of its
  * queue or stuck in it end the wait whatever was asked; failed checks, a conflict and requested changes do unless the
  * agent already has them (`known`) or gets them as its repair (`covered`): then the wait goes on for what comes after.
  */
@@ -106,14 +122,21 @@ export function judgePr(tell: Pick<Tell, "events" | "createdAt">, p: TellPr, pr:
   const v = watchVerdict(watch, pr, r.now, r.quietSince ?? null, wants("checks") ? r.unreadSince ?? null : null, r.readAt ?? null, r.repairer);
   const { runningHead, queued, outAt } = v.next;
   const moved = runningHead !== p.runningHead || queued !== p.queued || outAt !== p.outAt;
-  let next: TellPr = moved ? { prKey: p.prKey, workspaceId: p.workspaceId, url: p.url, known: p.known, runningHead, ...(queued ? { queued } : {}), ...(outAt ? { outAt } : {}) } : p;
+  let next: TellPr = moved ? { prKey: p.prKey, workspaceId: p.workspaceId, url: p.url, known: p.known, runningHead, ...(queued ? { queued } : {}), ...(outAt ? { outAt } : {}), ...(p.blindAt ? { blindAt: p.blindAt } : {}) } : p;
   const s = pr?.snapshot ?? null;
   const head = s?.head ?? null;
   const answer = (state: TellAnswer["state"], kind: AnswerKind, text: string) => ({ answer: { prKey: p.prKey, state, kind, head, text }, next });
   const fire = v.fire;
-  if (fire?.kind === "merged") return answer("met", "merged", "merged");
+  if (fire?.kind === "merged") {
+    if (!wants("live")) return answer("met", "merged", "merged");
+    if (r.live === "deployed") return answer("met", "live", "merged and live");
+    const why = blindTo(s!);
+    if (!why) { if (next.blindAt) { const { blindAt: _, ...rest } = next; next = rest; } return answer("waiting", "waiting", "merged, not live yet"); }
+    if (!next.blindAt) next = { ...next, blindAt: new Date(r.now).toISOString() };
+    return r.now - Date.parse(next.blindAt!) >= TELL_BLIND_MS ? answer("wrong", "blind", `merged. ${cantSeeLive(why)}`) : answer("waiting", "waiting", `merged. ${cantSeeLive(why)}`);
+  }
   if (fire && FINAL.has(fire.kind)) return answer("wrong", fire.kind, said(fire.text, p.prKey));
-  const missing = () => answer("waiting", "waiting", [...tell.events.map(e => NOT_YET[e]), ...(r.unreadSince ? ["Follow-up can't read it at the moment"] : [])].join(", "));
+  const missing = () => answer("waiting", "waiting", [...notYet(tell.events), ...(r.unreadSince ? ["Follow-up can't read it at the moment"] : [])].join(", "));
   const fresh = !!pr && !!s && s.complete && !realPrError(pr.error) && Math.max(Date.parse(s.observedAt), r.readAt ?? 0) >= Date.parse(tell.createdAt);
   if (!pr || !s || !fresh || landing(s, r.now)) return missing();
   const problems = problemsOf(pr, tell.events);
@@ -132,7 +155,24 @@ export function judgePr(tell: Pick<Tell, "events" | "createdAt">, p: TellPr, pr:
   const left = tell.events.filter(e => e === "checks" ? !passed : e === "approved" ? !approval : true);
   if (!left.length) return answer("met", approval ? "approved" : fire!.kind, [passed && wants("checks") ? said(fire!.text, p.prKey) : null, approval].filter(Boolean).join("; "));
   const now = problems.filter(x => known.includes(x.sig)).map(x => x.text);
-  return answer("waiting", "waiting", [...(approval ? [approval] : []), ...left.map(e => NOT_YET[e]), ...now].join(", "));
+  return answer("waiting", "waiting", [...(approval ? [approval] : []), ...notYet(left), ...now].join(", "));
+}
+
+/**
+ * A branch of a wait: its first PR. One that is open counts whenever it was made, a landed or closed one only when it
+ * came after the question: an older one is what the branch was used for before. `prs`: null until a read worked.
+ */
+export function judgeBranch(tell: Pick<Tell, "createdAt">, p: TellPr, prs: readonly BranchPr[] | null, unread: boolean): { answer: TellAnswer; next: TellPr } {
+  const answer = (state: TellAnswer["state"], kind: AnswerKind, text: string, head: string | null = null) => ({ answer: { prKey: p.prKey, state, kind, head, text }, next: p });
+  const repo = parseBranchRef(p.prKey)?.repo ?? "";
+  const hit = prs?.find(x => x.state === "OPEN") ?? prs?.find(x => Date.parse(x.createdAt) >= Date.parse(tell.createdAt));
+  if (hit) return answer("met", "opened", `its PR is ${fullRefOf(repo, hit.number)}${hit.state === "OPEN" ? "" : `, ${hit.state.toLowerCase()} already`} (${hit.url})`, String(hit.number));
+  return answer("waiting", "waiting", `no PR yet${unread ? ", and Follow-up can't read it at the moment" : ""}`);
+}
+/** The PR a branch had before the question, for the reply: it is never taken for the new one. */
+export function oldBranchPr(tell: Pick<Tell, "createdAt">, prKey: string, prs: readonly BranchPr[] | null): string | null {
+  const old = prs?.find(x => x.state !== "OPEN" && Date.parse(x.createdAt) < Date.parse(tell.createdAt));
+  return old ? `${fullRefOf(parseBranchRef(prKey)?.repo ?? "", old.number)} from ${prKey} is ${old.state.toLowerCase()}, so a new one is waited for` : null;
 }
 
 /** Whether the wait is over, and how. Null: it goes on. */

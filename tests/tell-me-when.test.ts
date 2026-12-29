@@ -32,7 +32,7 @@ async function rig(t: Parameters<typeof tempDir>[0], workspaces: ReturnType<type
   const directory = await tempDir(t, "tell-");
   const clock = { now: T0 }; const state = { workspaces };
   const agents: Record<string, WatchAgent> = {};
-  const make = () => trackPersistence(directory, new CheckWatches(directory, { snapshot: async () => state as never, agent: async id => agents[id] ?? o.agent?.(id) ?? { status: "idle", archived: false, workspaceId: "own" }, quietSince: () => T0 - HOUR, readAt: o.readAt, now: () => clock.now }));
+  const make = () => trackPersistence(directory, new CheckWatches(directory, { snapshot: async () => state as never, agent: async id => agents[id] ?? o.agent?.(id) ?? { status: "idle", archived: false, workspaceId: "own" }, quietSince: () => T0 - HOUR, readAt: o.readAt, outside: { pr: key => ({ ...pr(Number(key.split("#")[1])), key, snapshot: null }) as never, branch: () => ({ prs: null, unread: false }), look: async () => {}, read: async () => {} }, now: () => clock.now }));
   const store = make();
   const q = await testQueue(directory); store.attachQueue(q.queue); q.queue.start();
   (t as { after(f: () => void): void }).after(() => q.queue.stop());
@@ -176,14 +176,15 @@ test("a wait of days adds no GitHub read: the PR is due once, then keeps its own
   assert.equal((await r.store.forChecks()).length, 1);
 });
 
-test("a PR nobody follows is said at once, and only a wait for checks registers one", async t => {
+test("only a wait for checks registers a PR nobody follows; on a forge nobody reads it is said at once", async t => {
   const r = await rig(t, [space("own", "docs", [])]);
   const registered: number[] = [];
-  const ask = (events?: ("checks" | "merged")[]) => tellMeWhenAnswer({ agentId: "docs", about: ["example/lib#7"], events }, { state: async () => r.state as never, watches: r.store, nudge: async () => {}, hostVersion: async () => "0.21.5", register: async (_, n) => { registered.push(n); } });
-  const reply = await ask(["merged"]);
-  assert.match(reply.text, /^Follow-up doesn't follow example\/lib#7, so nothing is watched there\. Paseo can watch it instead: call subscribe_change_request/);
-  assert.deepEqual([registered, reply.notFollowed], [[], ["example/lib#7"]]);
-  await ask(); assert.deepEqual(registered, [7]);
+  const ask = (about: string, events?: ("checks" | "merged")[]) => tellMeWhenAnswer({ agentId: "docs", about: [about], events }, { state: async () => r.state as never, watches: r.store, nudge: async () => {}, hostVersion: async () => "0.21.5", register: async (_, n) => { registered.push(n); } });
+  assert.deepEqual([(await ask("example/lib#7", ["merged"])).waiting, registered], [["example/lib#7"], []]);
+  const elsewhere = await ask("https://git.example.com/example/lib/pull/7", ["merged"]);
+  assert.match(elsewhere.text, /^Follow-up can't watch https:\S+, so nothing is watched there\. Paseo can watch it instead: call subscribe_change_request/);
+  assert.deepEqual(elsewhere.notFollowed, ["https://git.example.com/example/lib/pull/7"]);
+  await ask("example/lib#7"); assert.deepEqual(registered, [7]);
   assert.match((await r.ask("assistant", {})).text, /^Say what about/);
 });
 
@@ -244,8 +245,11 @@ const LOOPS: [string, RegExp][] = [
   ['while true; do gh pr view $PR --json mergedAt; sleep 30; done', /"about":\["<the PR>"\],"events":\["merged"\]/],
   ["while true; do gh pr checks 12; sleep 30; done", /tell_me_when\(\{"about":\["12"\]\}\)/],
   ["gh run watch 9", /tell_me_when\(\{\}\).*no about: every open PR/],
-  ["until gh api repos/example/app/deployments --jq '.[0].id' | grep -q .; do sleep 30; done", /update_obligation\(\{"title":"Wait for the deploy".*"inMinutes":20/],
-  ["until gh pr list -R example/app --head fix/login --json number | grep -q number; do sleep 30; done", /update_obligation\(\{"title":"Look for the PR"/],
+  ["until gh api repos/example/app/deployments --jq '.[0].id' | grep -q .; do sleep 30; done", /tell_me_when\(\{"about":\["<the PR>"\],"events":\["live"\]\}\)/],
+  ["while true; do gh pr view 41 -R example/app --json mergeCommit; gh api repos/example/app/deployments; sleep 30; done", /"about":\["example\/app#41"\],"events":\["live"\]/],
+  ["until gh pr list -R example/app --head fix/login --json number | grep -q number; do sleep 30; done", /tell_me_when\(\{"about":\["example\/app:fix\/login"\]\}\)/],
+  ["until gh api 'repos/example/app/pulls?state=open&head=example:fix/login' --jq '.[0].number' | grep -q .; do sleep 30; done", /tell_me_when\(\{"about":\["example\/app:fix\/login"\]\}\)/],
+  ['while [ -z "$(gh pr list --head "$BRANCH" --json url)" ]; do sleep 30; done', /tell_me_when\(\{"about":\["<owner\/repo>:<branch>"\]\}\)/],
 ];
 test("a polling loop is told the exact call for what it looks for", () => {
   for (const [command, call] of LOOPS) {
@@ -253,5 +257,4 @@ test("a polling loop is told the exact call for what it looks for", () => {
     assert.match(pollNudge(hook.pollFor({ command })), call, command);
   }
   for (const command of ["gh pr list --head fix/login", "gh pr list && npm test", "gh api repos/example/app/deployments"]) assert.equal(hook.pollsGithub("Bash", { command }), false, `one look: ${command}`);
-  assert.doesNotMatch(pollNudge(hook.pollFor({ command: LOOPS[6]![0] }), { tasks: false }), /update_obligation/, "an agent without tasks isn't sent to them");
 });

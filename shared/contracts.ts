@@ -584,11 +584,11 @@ const waitAnswerSchema = lazySchema(() => z.object({ text: z.string(), waiting: 
 export const waitForChecksRpc = defineRpc({ name: "follow.wait-for-checks", input: lazySchema(() => z.strictObject({ agentId: z.string().min(1).max(200), prs: z.array(z.string().trim().min(1).max(2000)).max(SCALE.perWorkspace).optional(), minutes: z.number().int().min(1).max(720).optional(), cancel: z.boolean().optional() })),
   output: waitAnswerSchema });
 /**
- * tell_me_when (docs/wait-for-checks.md#tell-me-when): PRs, in any followed workspace, and what should happen to them.
+ * tell_me_when (docs/wait-for-checks.md#tell-me-when): PRs, or `owner/repo:branch` for its first one, and what should happen.
  * One message comes when all of it happened, at once when something goes wrong, or after `minutes`, with `note`.
  * follow.wait-for-checks above is its old name, with a message per PR.
  */
-export const tellMeWhenRpc = defineRpc({ name: "follow.tell-me-when", input: lazySchema(() => z.strictObject({ agentId: z.string().min(1).max(200), about: z.array(z.string().trim().min(1).max(2000)).max(SCALE.perWorkspace).optional(), events: z.array(z.enum(["checks", "approved", "merged"])).max(3).optional(),
+export const tellMeWhenRpc = defineRpc({ name: "follow.tell-me-when", input: lazySchema(() => z.strictObject({ agentId: z.string().min(1).max(200), about: z.array(z.string().trim().min(1).max(2000)).max(SCALE.perWorkspace).optional(), events: z.array(z.enum(["checks", "approved", "merged", "live"])).max(4).optional(),
   minutes: z.number().int().min(1).max(7 * 24 * 60).optional(), note: z.string().trim().max(500).optional(), cancel: z.boolean().optional() })), output: waitAnswerSchema });
 /** note_question: the developer's question typed in this agent's chat, recorded by that agent (docs/needs-you.md#your-questions). */
 export const noteQuestionRpc = defineRpc({ name: "follow.note-question", input: lazySchema(() => z.strictObject({ agentId: z.string().min(1).max(200), question: z.string().trim().min(1).max(2000),

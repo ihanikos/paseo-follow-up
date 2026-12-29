@@ -491,7 +491,8 @@ agent's new wait read at once, and a rate limit isn't a failed read. Guarded by 
 
 **Waited-for PRs.** A PR an agent waits on for its checks (`tell_me_when`) is due once after its wait began, then at the
 running-checks cadence even when it looks settled, inside the reserve; the agent hears from these reads, never from one
-of its own. A wait only for its approval or merge makes it due once and changes nothing after that ([wait-for-checks.md](wait-for-checks.md)).
+of its own. A wait only for its approval, merge or deploy makes it due once and changes nothing after that; one no workspace follows is
+read for the wait alone, at most every 2 minutes ([wait-for-checks.md](wait-for-checks.md)).
 
 **Long-running checks.** Checks still running 10 minutes after a PR's last change (or since Follow-up first saw it)
 are read every 2 minutes instead of 30 s (invariant `long-running-checks-read-every-2-min`; 2026-11-12, 25 stacked
