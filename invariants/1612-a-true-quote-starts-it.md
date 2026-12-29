@@ -3,7 +3,7 @@
    those words stand in a message the developer wrote to it (Paseo, Slack, Telegram, a voice note), whatever
    came after, as far back as it reads (4,000 rows or 14 days: `docs/ai-roles.md`); further back is a card that says so. Where words stand, never what they mean: whether they asked, and whether they took it back, is the
    Assistant's to read, and the reply gives back the whole message with its time. A quote is four words in a row or more, or a
-   whole message; one shorter than that counts for the issue it names, or as the answer to the question right before it.
+   whole message; one shorter than that counts for the issue it names, or as the answer to the question right before it (a reply to another message answers that one).
    Never theirs: a forwarded or pasted part, a quoted line, an agent's message, a notice, a task's text, the Assistant's
    own words. A chat that can't be read is a card with that reason, never "you didn't ask". Words are used up by message
    and place (`asked-starts.json`), before the start is recorded, so a retry, a restart or a second call never makes a second workspace; the same

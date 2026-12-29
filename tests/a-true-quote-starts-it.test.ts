@@ -158,6 +158,21 @@ test("the words on a card aren't theirs, what they typed on it is", async t => {
   assert.deepEqual((await work(f, "tidy up the billing glossary first", "Tidy the billing glossary")).blockers, []);
 });
 
+test("a yes that replies to an older message or to an agent's is about that, not the Assistant's newest question", async t => {
+  const about = { "an older message": { words: "The billing docs are done. Publish them?", posts: [] }, "an agent's message": { words: "", posts: [{ agentId: "agent-9", label: "Billing", text: "Shall I publish the docs?" }] } };
+  for (const channel of ["slack", "telegram"] as const) for (const [what, thread] of Object.entries(about)) {
+    const f = await heldFixture(t);
+    say(f, HOUR, replied("Nobody owns ACME-12 yet. Should I start a workspace for it?"));
+    say(f, HOUR / 2, { type: "user_message", text: line(channel, [{ kind: "text", text: "yes", thread }]), messageId: `${channel}:9` });
+    await card(issue(f, "ACME-12", "yes"), /counts only as the answer to a question/, `${channel}, ${what}`);
+  }
+  // Without a reply it answers the question.
+  const f = await heldFixture(t);
+  say(f, HOUR, replied("Nobody owns ACME-12 yet. Should I start a workspace for it?"));
+  say(f, HOUR / 2, { type: "user_message", text: slack("yes"), messageId: "slack:9" });
+  await starts(f, issue(f, "ACME-12", "yes"));
+});
+
 test("a short whole message counts only as the answer to a question right before it, for what was asked", async t => {
   const ask = "Nobody owns ACME-12 yet. Should I start a workspace for it?";
   const yes = await heldFixture(t);

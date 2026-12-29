@@ -312,7 +312,7 @@ it answers itself, bigger work goes to a new workspace.
   - *What a quote is:* four words in a row or more of one message, or a whole message. Case, spaces, quote marks and a chat
     line's own marks (`*bold*`, `&amp;`) don't matter (`wordsIn`); in scripts without spaces three signs are one word. A shorter whole message
     counts for the issue it names, or as the answer to the question in the Assistant's message right before it (`shortFor`), when that
-    question was there in full before they pressed Send (`seenBefore`). A Reply answers the row it quotes, so there it isn't one.
+    question was there in full before they pressed Send (`seenBefore`). A Reply answers the row it quotes, and one on Slack or Telegram the message it is about (`aboutAnother`), so there it isn't one.
   - *Whose words:* `theirOwn` says who wrote the message (`only-their-message-counts`), so a program's message without a
     mark, the Assistant's own continue note too, never counts. Of one sent with Dictation only the recorded words do. In it, a forwarded or pasted part,
     a quoted line and the words on a card aren't theirs, and neither is something in quote marks that the Assistant had said, however far back; what they typed on a card is.

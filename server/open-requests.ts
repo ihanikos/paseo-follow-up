@@ -5,6 +5,7 @@ import type { ChatTail, TailRow } from "./chat-tail";
 import type { Sources } from "./inbox-classifier";
 import { isSent, type Sent } from "./sent-records";
 import { replyWords, seenBefore, theirOwn, type PromptItem } from "./start-workspace";
+import { aboutAnother } from "./their-word-gate";
 import { textHash } from "../shared/dispatch";
 import { ownWords } from "../shared/agent-text.mjs";
 import { forwardNote, isDelivered, messageSender } from "../shared/message-sender";
@@ -135,8 +136,8 @@ export async function findQuote(asked: string, chats: readonly Chat[], sources: 
     /** What the Assistant said right before a row, up to the message before it. `whole`: that was reached. */
     const before = async (i: number): Promise<{ said: string; whole: boolean }> => {
       const answer = (rows[i]!.item as { text?: unknown } | null)?.text;
-      // A Reply answers the row it quotes, never what the Assistant said last.
-      if (typeof answer === "string" && replyWords(answer) !== answer) return { said: "", whole: true };
+      // A Reply answers the row it quotes, and one on a line the message it is about, never what the Assistant said last.
+      if (typeof answer === "string" && (replyWords(answer) !== answer || aboutAnother(answer))) return { said: "", whole: true };
       const seen = await seenBefore(rows, i, chat.agentId, sources);
       let said = "";
       for (let j = i - 1; j >= 0; j--) {
