@@ -5,9 +5,11 @@ import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { QueryClientProvider } from "@tanstack/react-query";
+import { AgentRecords } from "../server/agent-records";
+import type { Daemon } from "../server/daemon";
 import { Store } from "../server/store";
 import { LogRing } from "../server/report-issue/diagnostics";
-import { followUpReporter, type FollowUpReportDeps } from "../server/report-issue-adapter";
+import { followUpReporter, reportAgents, type FollowUpReportDeps } from "../server/report-issue-adapter";
 import type { State } from "../shared/model";
 import { pr, snapshot, workspace } from "./fixtures";
 import { testQueryClient } from "./support/query-client";
@@ -53,6 +55,44 @@ test("no-report-without-the-names-to-hide: with the state read, both go on, with
   const link = new URL((await r.manualLink("bug", "Send does nothing on acme/invoices")).url).searchParams;
   assert.equal(dry.stage, "dry_run");
   for (const text of [dry.title, dry.body, link.get("title")!, link.get("body")!]) assert.doesNotMatch(text, /acme|invoices/i);
+});
+
+const about = (what: string) => ({ kind: "bug", workspace_id: "w-1", fields: { ...bug.fields, title: "Send does nothing", what_happened: what } });
+const listed = (id: string, title: string | null, more: object = {}) => ({ id, title, provider: "claude", cwd: "/work", workspaceId: "w-1", status: "idle", ...more });
+/** Paseo's own lists, as 0.22 and later give them: live agents, and archived ones apart. */
+function paseoLists(live: object[], archived: object[]) {
+  const fetchAgents = async (o: { filter?: { archivedOnly?: boolean } }) => ({ entries: (o.filter?.archivedOnly ? archived : live).map(agent => ({ agent })), pageInfo: { hasMore: false, nextCursor: null } });
+  const client = { fetchAgents, getLastServerInfoMessage: () => ({ features: { archivedAgentsFilter: true, backgroundWorkspaces: true } }) } as unknown as Daemon;
+  return new AgentRecords({ connect: (async (work: (c: Daemon) => unknown) => work(client)) as never, directory: { cached: () => undefined } as never });
+}
+
+test("no-report-without-the-names-to-hide: a report about a workspace hides its agents' titles, archived ones too, and no other workspace's", async () => {
+  const records = paseoLists([listed("a-1", "Globex ledger import"), listed("a-2", "Initech"), listed("a-3", null), listed("a-4", "Harbor lights", { workspaceId: "w-2" })], [listed("a-5", "Umbrella payout check", { archivedAt: "2026-01-02T00:00:00Z" })]);
+  const r = reporting(async () => known, { agents: async () => [{ id: "a-1", title: "Globex ledger renamed", provider: "claude", status: "idle" }], agentTitles: records.titles });
+  const dry = await r.reporter.run("agent-1", about("Globex ledger import, globex ledger renamed, Initech and Umbrella payout check stopped. Harbor lights went on.")) as { stage: string; body: string };
+  assert.equal(dry.stage, "dry_run");
+  assert.doesNotMatch(dry.body, /globex|initech|umbrella/i);
+  assert.match(dry.body, /Harbor lights went on/, "another workspace's agent isn't part of this report");
+});
+
+test("no-report-without-the-names-to-hide: an agent title of one or two everyday words leaves the report readable", async () => {
+  const everyday = ["Reviewer", "Review", "Fix tests", "Main agent", "Agent 2", "CI checks"];
+  const r = reporting(async () => known, { agents: async () => [], agentTitles: async () => [...everyday, "Globex review", "Fix Initech"] });
+  const text = "The reviewer reviewed it twice. The main agent had to fix tests, agent 2 waited for CI checks. Globex review and fix Initech went on.";
+  const dry = await r.reporter.run("agent-1", about(text)) as { body: string };
+  assert.match(dry.body, /The reviewer reviewed it twice\. The main agent had to fix tests, agent 2 waited for CI checks\. PR-\d and PR-\d went on\./);
+});
+
+test("no-report-without-the-names-to-hide: agents that can't be read stop a report about their workspace, and only that one", async () => {
+  const down = async () => { throw new Error("can't connect to Paseo"); };
+  for (const more of [{ agents: (id: string) => reportAgents({ read: down }, id), agentTitles: async () => [] }, { agents: async () => [], agentTitles: down }]) {
+    const r = reporting(async () => known, more);
+    for (const call of [about("Send did nothing."), { kind: "bug", workspace_id: "w-1" }]) {
+      await assert.rejects(r.reporter.run("agent-1", call), /couldn't read workspace_id=w-1, so nothing was filed: its agents couldn't be listed \(can't connect to Paseo\)/);
+    }
+    assert.deepEqual(r.asked, [], "GitHub isn't asked anything");
+    assert.equal((await r.reporter.run("agent-1", bug) as { stage: string }).stage, "dry_run");
+  }
 });
 
 test("no-report-without-the-names-to-hide: Open on GitHub says why in the sheet, which stays open with the text", async t => {

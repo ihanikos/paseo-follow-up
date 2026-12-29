@@ -84,7 +84,7 @@ import { activityPage, agentView, boundHistory } from "./shared/history";
 import * as rpc from "./shared/contracts";
 import { agentOpenWork, agentOpenWorkRpc, turnsGoOut } from "./shared/agent-open-work";
 import { LogRing } from "./server/report-issue/diagnostics";
-import { followUpReporter } from "./server/report-issue-adapter";
+import { followUpReporter, reportAgents } from "./server/report-issue-adapter";
 import { reportDestinationView, reportTarget } from "./server/report-local";
 import { githubApi, hasKeyring, setAddedAccounts } from "./server/github-api";
 import { githubSetup } from "./server/github-setup";
@@ -4723,9 +4723,10 @@ export default function contribute(host: PluginServerContext) {
     github: githubApi(), updates: () => updatesView(), call: (method, input) => rpcBridge.call(method, input ?? {}), snapshot: () => store.snapshot(),
     resources: () => governor.current(), serverInfo: () => withDaemon(async client => (client as ServerInfoClient).getLastServerInfoMessage?.() as never), logs: logRing,
     toolTransport: () => toolTransport, startedAt,
-    // A report about one workspace: its agents from the directory (metadata only, wakes nothing); archived ones count, never rows.
-    agents: async workspaceId => ((await gateway.directory.read().catch(() => null))?.agents ?? []).map(r => r.agent).filter(a => a.workspaceId === workspaceId && !a.background)
-      .map(a => ({ id: a.id, title: a.title ?? null, provider: a.provider, status: a.status, archived: !!a.archivedAt, lastActivityAt: a.lastUserMessageAt ?? a.createdAt })),
+    // A report about one workspace: its agents from the directory (metadata only, wakes nothing); archived ones count, never
+    // rows. The titles it hides are of all of them, archived ones too. A failed read of either stops the report.
+    agentTitles: agentRecords.titles,
+    agents: workspaceId => reportAgents(gateway.directory, workspaceId),
   });
   // request_secrets (an action, server/secret-requests.ts): the main agent and contributors may ask, and a contributor's
   // row names it. Read access, so an ask never moves work or reopens anything.
