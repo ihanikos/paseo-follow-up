@@ -12,7 +12,7 @@ import { useHoverWithin, useMediaQuery } from "./hover-within";
 import { isLight, type Colors } from "./theme";
 import { TextRole, useCompact, useRoleScale } from "./type-scale";
 import { notice } from "./toast-store";
-import { readsAs } from "../shared/text-direction";
+import { linesIn, readsAs } from "../shared/text-direction";
 
 /** Lines a long text shows before Show more. Copy always takes all of it. */
 const LINES = 12;
@@ -75,7 +75,7 @@ export function CopyBlock({ text, colors: c, style, head, children }: { text: st
 /** A paragraph's own direction (a-paragraph-reads-by-its-letters); nothing for a text without Hebrew or Arabic. */
 export const lay = (text?: string | null): TextStyle | null => { const writingDirection = readsAs(text ?? ""); return writingDirection && { writingDirection }; };
 /** A plain text with Hebrew or Arabic in it, each line in its own direction; any other text as it is. */
-const byLine = (text: string): ReactNode => readsAs(text) ? text.match(/.*\n|.+$/g)!.map((line, i) => <Text key={i} style={[Platform.OS === "web" && { display: "block" } as unknown as TextStyle, lay(line)]}>{line}</Text>) : text;
+const byLine = (text: string): ReactNode => readsAs(text) ? linesIn(text).map((line, i) => <Text key={i} style={[Platform.OS === "web" && { display: "block" } as unknown as TextStyle, lay(line)]}>{line}</Text>) : text;
 
 export function CopyText({ text, theme, compact, unfolded = false }: { text: string; theme: Theme; compact: boolean; /** A message a press sends: all of it, before the press. */ unfolded?: boolean }) {
   const t = useText();
