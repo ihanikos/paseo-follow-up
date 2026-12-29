@@ -822,7 +822,7 @@ test("a relay that ends with an answer only in chat still settles its request wi
   await f.requests.delivered(out.requestId, new Date(NOW).toISOString());
   const items = [{ type: "user_message", messageId: typedId(), text: f.sent.at(-1)!.text }, { type: "assistant_message", text: "Two review threads, then it's done." }];
   assert.equal(capturedAnswer(items, out.requestId), "Two review threads, then it's done.");
-  await f.requests.turnEnded("a1", items);
+  await f.requests.turnEnded("a1", items, { startedAt: NOW });
   const r = (await f.requests.get(out.requestId))!;
   assert.deepEqual([r.state, r.answer, r.origin?.channel], ["chat", "Two review threads, then it's done.", "telegram"]);
   await f.requests.flush();
