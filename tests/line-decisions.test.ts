@@ -7,7 +7,7 @@ import { ASSISTANT_KEY } from "../shared/model";
 import { slackSendInputSchema, telegramSendInputSchema } from "../shared/contracts";
 import { decisionReport } from "../shared/decision-report";
 import { ChannelDecisions, DECISIONS_FILE, type Button, type DecisionQuestion, type DecisionText } from "../server/telegram-decisions";
-import { BUTTON_MAX, buttonLabels, namesOption, parts, recommendedIn, sendRefused, sideBySide, startsWithTitle } from "../server/line-decision";
+import { BUTTON_MAX, buttonLabels, namesOption, parts, recommendedIn, SENT_TEXT_MAX, sendRefused, sideBySide, startsWithTitle } from "../server/line-decision";
 import { messageBlocks, SlackInbound } from "../server/slack-inbound";
 import { TelegramInbound } from "../server/telegram-inbound";
 import { slackText } from "../server/slack-text";
@@ -396,7 +396,7 @@ test("both tools take one decision with the text, or two or three each with its 
     for (const x of [{ decisions: at(1) }, { decisions: at(1, "x") }, { text: "x", decisions: at(1, "x") }, { text: "x", decisions: at(2) }, { decisions: [...at(1, "x"), ...at(1)] }, { text: "x", decisions: at(4, "x") }, { text: "x", decisions: [] }, { text: " ", decisions: at(1), dry_run: true }]) {
       assert.ok(go(x)?.startsWith(`${tool}: arguments One decision: text is its words, and decisions is [{ workspaceId, questionId }]; two or 3, the most at once: decisions is [{ workspaceId, questionId, text }, ...], each`), JSON.stringify(x));
     }
-    assert.equal(go({ decisions: [...at(1, "x"), ...at(1, "x".repeat(3001))] }), `${tool}: decisions.1.text One decision's text is at most 3000 characters.`);
+    assert.equal(go({ decisions: [...at(1, "x"), ...at(1, "x".repeat(SENT_TEXT_MAX + 1))] }), `${tool}: decisions.1.text One decision's text is at most ${SENT_TEXT_MAX} characters.`);
     assert.match(go({}) ?? "", tool === "slack_send" ? /^slack_send: arguments Send text\.$/ : /^telegram_send: arguments Send text, images or both\.$/);
   }
 });

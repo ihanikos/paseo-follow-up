@@ -93,7 +93,7 @@ export const SHOWS = {
 /** Decisions put to the developer at once: each a message with its own buttons. */
 export const SENT_DECISIONS_MAX = 3;
 /** Room under the words for the options and how it ends, within Telegram's 4096 characters. */
-const SENT_TEXT_MAX = 3_000;
+export const SENT_TEXT_MAX = 3_000;
 /** The one way to send them, for every call that isn't it. */
 const HOW_THEY_GO = `One decision: text is its words, and decisions is [{ workspaceId, questionId }]; two or ${SENT_DECISIONS_MAX}, the most at once: decisions is [{ workspaceId, questionId, text }, ...], each with its own words, and the text on top is an optional opening line.`;
 /**

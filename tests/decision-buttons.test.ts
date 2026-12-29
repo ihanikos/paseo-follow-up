@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { ChannelDecisions, DECISIONS_FILE, type DecisionQuestion } from "../server/telegram-decisions";
 import { messageBlocks, SlackInbound } from "../server/slack-inbound";
 import { slackText } from "../server/slack-text";
-import { SENT_DECISIONS_MAX, sendRefused } from "../server/line-decision";
+import { SENT_DECISIONS_MAX, SENT_TEXT_MAX, sendRefused } from "../server/line-decision";
 import { askAlbum, type OutPicture } from "../server/telegram-pictures";
 import { tempDir } from "./support/store-temp-dir";
 
@@ -18,7 +18,7 @@ const BILLING: DecisionQuestion = { id: "Q1", title: "Resend the invoices", ques
 test("send tools: decisions go with text only, up to three, on both lines", () => {
   const one = { workspaceId: "ws-export", questionId: "Q1" };
   assert.equal(sendRefused("telegram_send", { text: "x", decisions: [one] }), null);
-  assert.match(sendRefused("telegram_send", { text: "x".repeat(3001), decisions: [one] }) ?? "", /^telegram_send: arguments With decisions, send text of at most 3000 characters and no images/, "room for how each ends");
+  assert.match(sendRefused("telegram_send", { text: "x".repeat(SENT_TEXT_MAX + 1), decisions: [one] }) ?? "", new RegExp(`^telegram_send: arguments With decisions, send text of at most ${SENT_TEXT_MAX} characters and no images`), "room for how each ends");
   assert.match(sendRefused("telegram_send", { text: "x", decisions: [one], images: [{ hash: "h" }] }) ?? "", /no images/);
   assert.equal(SENT_DECISIONS_MAX, 3);
   assert.equal(sendRefused("slack_send", { text: "x", decisions: Array.from({ length: SENT_DECISIONS_MAX }, () => ({ ...one, text: "x" })) }), null);
