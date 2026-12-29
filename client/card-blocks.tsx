@@ -22,7 +22,7 @@ import {
   CARD_VIEW, barFractions, baseName, factWidth, bytesLabel, cardMode, cellState, cellText, cellWidth, codeLines, diffTone, fileKind, fitInto, legendItems,
   linePoints, shortNumber, shownAddress, singleBox, tableLayout, textClips, thumbBox, wordCount, type FileKind,
 } from "../shared/card-view";
-import { readVideo, useMediaData } from "./card-data";
+import { readVideo, useMediaData, useNear, widthFor } from "./card-data";
 import { MediaViewer, type Viewed } from "./card-viewer";
 import { BeforeAfter } from "./before-after";
 
@@ -140,15 +140,17 @@ export function MediaGap({ name, why, ctx, box }: { name: string; why: string; c
 function Thumb({ src, box, ctx, label, onPress, fitTo = "box" }: { src: MediaSource; box: { width: number; height: number }; ctx: BlockCtx; label: string; onPress?: () => void; fitTo?: "box" | "natural" }) {
   const c = ctx.theme.colors;
   const hash = hashOf(src);
-  const m = useMediaData(ctx.workspaceId, hash);
+  const at = useRef<View>(null);
+  const near = useNear(at);
+  const m = useMediaData(ctx.workspaceId, hash, { width: widthFor(box.width), enabled: near });
   if (!hash) return <MediaGap name={nameOf(src)} why={(src as { missing?: string }).missing ?? "Missing"} ctx={ctx} box={box} />;
   if (m.error) return <MediaGap name={nameOf(src)} why="Couldn't load" ctx={ctx} box={box} />;
   const drawn = m.size ? fitInto(m.size, box) : box;
   const frame: ViewStyle = { width: box.width, height: fitTo === "natural" && m.size ? drawn.height : box.height, borderRadius: 6, overflow: "hidden", backgroundColor: c.surface2, alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: c.border };
   const img = m.uri ? <Image source={{ uri: m.uri }} accessibilityIgnoresInvertColors resizeMode="contain" style={{ width: drawn.width, height: drawn.height }} /> : <Spinner color={c.foregroundMuted} size={12} label={`Loading ${label}`} />;
   const inside = img;
-  if (!onPress) return <View accessibilityRole="image" accessibilityLabel={label} style={frame}>{inside}</View>;
-  return <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityHint="Opens it larger" onPress={onPress}
+  if (!onPress) return <View ref={at} accessibilityRole="image" accessibilityLabel={label} style={frame}>{inside}</View>;
+  return <Pressable ref={at} accessibilityRole="button" accessibilityLabel={label} accessibilityHint="Opens it larger" onPress={onPress}
     style={s => [frame, { opacity: s.pressed ? 0.85 : 1 }, (s as { hovered?: boolean }).hovered ? { borderColor: withAlpha(c.foreground, 0.3) } : null]}>{inside}</Pressable>;
 }
 
@@ -196,9 +198,11 @@ export function MediaBlock({ block, ctx }: { block: Extract<Block, { type: "medi
 
 function SingleImage({ item, ctx, onOpen }: { item: MediaItem; ctx: BlockCtx; onOpen: () => void }) {
   const { inner } = cardMode(ctx.width, ctx.compact);
-  const m = useMediaData(ctx.workspaceId, hashOf(item.src));
+  const at = useRef<View>(null);
+  const near = useNear(at);
+  const m = useMediaData(ctx.workspaceId, hashOf(item.src), { width: widthFor(inner), enabled: near });
   const box = singleBox(m.size ?? { width: 0, height: 0 }, inner);
-  return <View>
+  return <View ref={at}>
     <Thumb src={item.src} box={{ width: inner, height: box.height }} ctx={ctx} label={item.label ?? nameOf(item.src)} onPress={onOpen} />
     <Caption ctx={ctx} label={item.label} caption={item.caption} lines={2} />
   </View>;
@@ -614,10 +618,12 @@ export function firstImage(blocks: readonly Block[]): MediaSource | null {
 }
 /** A small thumbnail (the question row's), or nothing. */
 export function MiniThumb({ src, workspaceId, theme, size }: { src: MediaSource; workspaceId: string; theme: Theme; size: { width: number; height: number } }) {
-  const m = useMediaData(workspaceId, hashOf(src));
+  const at = useRef<View>(null);
+  const near = useNear(at);
+  const m = useMediaData(workspaceId, hashOf(src), { width: widthFor(size.width), enabled: near });
   const c = theme.colors;
   const drawn = m.size ? fitInto(m.size, size) : size;
-  return <View style={{ width: size.width, height: size.height, borderRadius: 5, overflow: "hidden", backgroundColor: c.surface2, alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: c.border }}>
+  return <View ref={at} style={{ width: size.width, height: size.height, borderRadius: 5, overflow: "hidden", backgroundColor: c.surface2, alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: c.border }}>
     {m.uri ? <Image source={{ uri: m.uri }} resizeMode="contain" accessibilityIgnoresInvertColors style={{ width: drawn.width, height: drawn.height }} /> : null}
   </View>;
 }

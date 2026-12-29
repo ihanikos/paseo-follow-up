@@ -3,7 +3,7 @@
  * description's PNG again with the box on it, on GitLab and on GitHub, so the forge serves a plain image. Node's zlib only (async,
  * off the event loop), no dependency, at most 4K: read the PNG (every colour type and bit depth, Adam7 too), draw the
  * box in red, write it back as 8-bit RGBA. Anything it can't read safely is null, and the comment keeps the original
- * image and the box in words. Loaded only with server/gitlab-review.ts (invariant 335) or server/box-picture.ts.
+ * image and the box in words. Loaded only with server/gitlab-review.ts (invariant 335), server/box-picture.ts or server/small-png.ts.
  */
 import { promisify } from "node:util";
 import { deflate as deflateCb, inflate as inflateCb } from "node:zlib";
@@ -34,7 +34,7 @@ function crc32(b: Uint8Array): number { let c = 0xffffffff; for (let i = 0; i < 
 
 /** Lets everything else in the worker run once this much of its time is used: a 4K picture is a second of plain loops. */
 const TURN_MS = 8;
-const pacer = () => { let since = performance.now(); return () => performance.now() - since < TURN_MS ? null : new Promise<void>(resolve => setImmediate(() => { since = performance.now(); resolve(); })); };
+export const pacer = () => { let since = performance.now(); return () => performance.now() - since < TURN_MS ? null : new Promise<void>(resolve => setImmediate(() => { since = performance.now(); resolve(); })); };
 
 type Header = { width: number; height: number; depth: number; type: number; interlace: boolean };
 type Decoded = { width: number; height: number; rgba: Buffer };

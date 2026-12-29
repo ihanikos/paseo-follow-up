@@ -2169,7 +2169,7 @@ export default function contribute(host: PluginServerContext) {
       removed: list.removed.map(r => ({ id: r.id, title: r.title, removedAt: r.removedAt })),
     };
   });
-  handle(rpc.cardMediaRpc, async ({ workspaceId, hash }) => { await requireReady(); return cards.media(findWorkspace(await store.snapshot(), workspaceId).id, hash); });
+  handle(rpc.cardMediaRpc, async ({ workspaceId, hash, width }) => { await requireReady(); return cards.media(findWorkspace(await store.snapshot(), workspaceId).id, hash, width); });
   // The eye and Copy of a given secret (invariant 1020): the value read now for this one client, never kept or logged.
   handle(rpc.secretRevealRpc, async ({ workspaceId, card, block }) => { await requireReady(); return cards.revealSecret(findWorkspace(await store.snapshot(), workspaceId).id, card, block); });
   handle(rpc.cardActRpc, async ({ workspaceId, id, action }, context) => {

@@ -362,7 +362,7 @@ export const showRpc = defineRpc({ name: "follow.show", input: lazySchema(() => 
   /** The id alone: the card as show_card takes it (shared/cards.ts cardAsInput). */
   card: z.object({ id: z.string(), title: z.string(), blocks: z.array(z.record(z.string(), z.unknown())) }).optional() })) });
 export const cardsRpc = defineRpc({ name: "follow.cards", input: lazySchema(() => z.strictObject({ workspaceId: idSchema })), output: lazySchema(() => z.object({ cards: z.array(cardOut), removed: z.array(z.object({ id: z.string(), title: z.string(), removedAt: z.string() })) })) });
-export const cardMediaRpc = defineRpc({ name: "follow.card-media", input: lazySchema(() => z.strictObject({ workspaceId: idSchema, hash: z.string().regex(/^[a-f0-9]{64}$/) })), output: lazySchema(() => z.object({ mime: z.string(), data: z.string(), bytes: z.number() })) });
+export const cardMediaRpc = defineRpc({ name: "follow.card-media", input: lazySchema(() => z.strictObject({ workspaceId: idSchema, hash: z.string().regex(/^[a-f0-9]{64}$/), /** A smaller version for a thumbnail (smallWidth in shared/card-view.ts); none: the full picture. */ width: z.union([z.literal(480), z.literal(960)]).optional() })), output: lazySchema(() => z.object({ mime: z.string(), data: z.string(), bytes: z.number(), size: z.object({ width: z.number(), height: z.number() }).optional() })) });
 /**
  * A given secret's value for the one client that pressed the eye or Copy (docs/cards.md#a-secret, invariant 1020):
  * read from the store on the agent's host at that moment, never kept. No agent tool reaches it (PARITY exempt).

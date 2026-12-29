@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
-import { lstat, mkdir, open, readdir, realpath, rm, stat, writeFile } from "node:fs/promises";
+import { lstat, mkdir, open, readdir, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
-import { sniffImageType } from "../shared/images";
+import { pngSize, sniffImageType } from "../shared/images";
 import {
   CARD_LIMITS, MEDIA_EXTENSIONS, cardAsInput, cardsFileSchema, changedRows, capRefusal, emptyCardsFile, isVideo, recommendColumn, recommendRow, showInputSchema, workspaceCardsSchema,
   type Block, type BlockInput, type Card, type CardsFile, type MediaRef, type MediaSource, type MediaType, type ShowInput, type WorkspaceCards,
@@ -89,13 +89,37 @@ export class Cards {
 
   async list(workspaceId: string): Promise<WorkspaceCards> { return (await this.store.read()).workspaces[workspaceId] ?? empty(); }
 
-  /** A copied file, read for the client (only a hash some card references). */
-  async media(workspaceId: string, hash: string): Promise<{ mime: MediaType; data: string; bytes: number }> {
+  /**
+   * A copied file, read for the client (only a hash some card references). `width`: a smaller version for a thumbnail,
+   * made once and kept beside the copy; the full picture when a smaller one wins nothing. `size` is the picture's own.
+   */
+  async media(workspaceId: string, hash: string, width?: number): Promise<{ mime: MediaType; data: string; bytes: number; size?: { width: number; height: number } }> {
     const ref = (await this.list(workspaceId)).cards.flatMap(cardMedia).find(r => r.hash === hash);
     if (!ref) throw new Error("That image isn't on any card here any more.");
-    const handle = await open(join(this.mediaDir, `${ref.hash}.${MEDIA_EXTENSIONS[ref.mime]}`), "r").catch(() => null);
-    if (!handle) throw new Error("That image's copy is gone; ask the agent to show the card again.");
-    try { const bytes = await handle.readFile(); return { mime: ref.mime, data: bytes.toString("base64"), bytes: bytes.length }; } finally { await handle.close(); }
+    const file = await readFile(join(this.mediaDir, `${ref.hash}.${MEDIA_EXTENSIONS[ref.mime]}`)).catch(() => null);
+    if (!file) throw new Error("That image's copy is gone; ask the agent to show the card again.");
+    const size = ref.mime === "image/png" ? pngSize(file) : null;
+    const bytes = width && size ? await this.smaller(ref.hash, file, width) ?? file : file;
+    return { mime: ref.mime, data: bytes.toString("base64"), bytes: bytes.length, ...(size ? { size } : {}) };
+  }
+
+  private making = new Map<string, Promise<Buffer | null>>();
+  private turn: Promise<unknown> = Promise.resolve();
+  /** The smaller version: from its file, or made now, one picture at a time. An empty file says there is none to win. */
+  private async smaller(hash: string, file: Buffer, width: number): Promise<Buffer | null> {
+    const path = join(this.mediaDir, `${hash}.w${width}.png`);
+    const saved = await readFile(path).catch(() => null);
+    if (saved) return saved.length ? saved : null;
+    const busy = this.making.get(path);
+    if (busy) return busy;
+    const made = this.turn.then(async () => {
+      const small = await (await import("./small-png")).smallPng(file, width);
+      const part = `${path}.${process.pid}`;
+      await writeFile(part, small ?? "", { mode: 0o600 }).then(() => rename(part, path)).catch(() => undefined);
+      return small;
+    }).catch(() => null);
+    this.turn = made; this.making.set(path, made);
+    try { return await made; } finally { this.making.delete(path); }
   }
 
   /**
@@ -313,7 +337,7 @@ export class Cards {
     let names: string[];
     try { names = await readdir(this.mediaDir); } catch { return 0; }
     let removed = 0;
-    for (const name of names) if (!keep.has(name.replace(/\.[^.]+$/, ""))) await rm(join(this.mediaDir, name), { force: true }).then(() => { removed++; }, () => undefined);
+    for (const name of names) if (!keep.has(name.split(".")[0])) await rm(join(this.mediaDir, name), { force: true }).then(() => { removed++; }, () => undefined);
     return removed;
   }
 
