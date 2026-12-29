@@ -2,6 +2,7 @@
 // what GitHub refuses, and the bar that says what isn't sent. Invented data only (acme/app #4417).
 import test, { type TestContext } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { act, create, createElement, theme, type Rendered, type TestNode } from "./support/render";
 import { testQueryClient } from "./support/query-client";
 import { tempDir, trackPersistence } from "./support/store-temp-dir";
@@ -91,6 +92,10 @@ test("on a phone the bar is short, and a computer that can't send one by itself 
 test("the key: Shift with the submit key, only where a box has that second way", () => {
   const key = (o: object) => ({ key: "Enter", metaKey: false, ctrlKey: true, altKey: false, shiftKey: true, repeat: false, isComposing: false, ...o }) as never, field = { tag: "TEXTAREA" } as never;
   assert.deepEqual([submitKey(key({}), field, false, true), submitKey(key({}), field, false), submitKey(key({ ctrlKey: false }), field, false, true), submitKey(key({ shiftKey: false }), field, false)], [true, false, false, true]);
+});
+test("every box with a Send now button hears its key", () => {
+  const boxes = ["line-notes", "pr-detail", "pr-review"].map(f => { const code = readFileSync(new URL(`../client/${f}.tsx`, import.meta.url), "utf8"), with_ = (tag: string) => code.split("\n").filter(l => l.includes(`<${tag} `) && l.slice(l.indexOf(`<${tag} `)).includes("onNow=")).length; return [f, with_("Foot"), with_("SubmitScope")] as const; });
+  for (const [f, buttons, keys] of boxes) { assert.ok(buttons, `${f} has such a box`); assert.equal(keys, buttons, f); }
 });
 test("a comment sent from this page is never listed as written last time, and doesn't push the code down", async t => {
   forgetKept(); const thread = (id: string, at: number) => ({ id, path: FILE, line: 2, resolved: false, outdated: false, more: 0, comments: [{ id: `${id}-1`, author: "kai-dev", body: `Words of ${id}`, at, url: "" }] });
