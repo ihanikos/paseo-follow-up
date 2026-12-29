@@ -644,7 +644,7 @@ there and back (invariant 1424, `slack-app-moves-whole`); without that plugin no
 - **Reading back** (`server/slack-read-back.ts`): after each connect with a record there, the DM and the newest 20 threads
   are read from the last handled message, at most a day. A message that has the app's answer, the one-time code and what
   the plugin still passes on stay out. Where to read from is saved before anything new is handled, so a restart goes on.
-- **What the card says** (`moved` in `slack_status`): moving, connected through the plugin, somebody else gets the
+- **What the card says** (`moved` in `slack_status`): moving, connected through the plugin, another agent gets the
   messages, the plugin isn't connected, isn't running, or didn't answer. A plugin that couldn't be asked is never called
   gone. When it is gone or doesn't use the app, **Connect here again** (`slack_act` `connect` without files) takes the app
   back with the kept tokens; while it uses the app, that and pasting the tokens again are refused with why.

@@ -1,7 +1,7 @@
 // --only slack-settings: Settings → Connections → Slack (docs/channels.md#slack), every step of its setup against a local
 // fake Slack (tests/support/fake-slack.ts, every id, name and token invented): off (the switch alone, nothing read),
 // create (the name, the button that opens Slack), no name (it asks first), a name in letters Slack doesn't take, pressed (Create was: the app's icon), the two boxes (one good, one wrong), checking, the one-time code, a
-// wrong code, five of them, a code that ran out, tokens of two apps, another app's token over a working line (waiting with Change, then dropped), both boxes at once, connected (its Details, and the home-screen help before and after the first message), the app moved to the Slack plugin (moving, there, somebody else gets the messages, not connected, not running, removed on the way back, no answer) and connected here again, reconnecting, and a token revoked later. 1440 light and dark, and the phone (light too where the icon is the point).
+// wrong code, five of them, a code that ran out, tokens of two apps, another app's token over a working line (waiting with Change, then dropped), both boxes at once, connected (its Details, and the home-screen help before and after the first message), the app moved to the Slack plugin (moving, there, another agent gets the messages, not connected, not running, removed on the way back, no answer) and connected here again, reconnecting, and a token revoked later. 1440 light and dark, and the phone (light too where the icon is the point).
 // Checks: no horizontal overflow; no token on the page or left in a box. Writes slack-settings.json, with the pixels of
 // what each shot is about, so scripts can draw a box around it.
 import * as fs from "node:fs/promises";

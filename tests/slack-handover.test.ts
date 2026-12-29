@@ -173,12 +173,12 @@ test("slack moved: a message for another app, another person, or before any move
   assert.equal(r.heard("stranger") + r.heard("another app"), 0);
 });
 
-test("slack moved: a thread that began here comes here also after somebody else was chosen for new messages, for a new person too", async t => {
+test("slack moved: a thread that began here comes here also after another agent was chosen for new messages, for a new person too", async t => {
   const r = await rig(t); r.answers["slack.status"] = () => HERE; await r.move();
   const first = passed("a question"); await r.handover.passedOn(first); await until(() => r.heard("a question") === 1, "delivered");
   const other = { ...HERE, chat: "acme-notes" }; r.answers["slack.status"] = () => other;
   await r.handover.passedOn(passed("a reply to it", { thread: first.ts })); await until(() => r.heard("a reply to it") === 1, "the reply too");
-  // Written while Follow-up was chosen, passed on only after somebody else was.
+  // Written while Follow-up was chosen, passed on only after another agent was.
   r.answers["slack.status"] = () => ({ ...other, person: { user: "U0STRANGER9", team: FAKE_TEAM.id } });
   await r.handover.passedOn(passed("the first of theirs", { person: { id: `${FAKE_TEAM.id}-U0STRANGER9`, user: "U0STRANGER9", team: FAKE_TEAM.id } }));
   assert.equal((await r.line.developer())!.user, "U0STRANGER9");

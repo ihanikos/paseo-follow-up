@@ -72,7 +72,7 @@ export default texts(() => ({
       line: {
         moving: ["Moving to Paseo for Slack", "The Slack line's status for the moment its app moves to the plugin Paseo for Slack."],
         on: ["Connected through Paseo for Slack", "The Slack line's status once the plugin Paseo for Slack has the app and passes the messages on."],
-        other: ["Your messages go to somebody else", "The Slack line's status when the plugin Paseo for Slack has the app and gives the messages to another plugin or agent."],
+        other: ["Your messages go to another agent", "The Slack line's status when the plugin Paseo for Slack has the app and gives the messages to another agent on this computer, or to another plugin's chat, never to another person."],
         off: ["Paseo for Slack isn't connected", "The Slack line's status when the plugin that has the app isn't connected to Slack."],
         gone: ["Paseo for Slack isn't running", "The Slack line's status when the plugin that has the app was removed or turned off."],
         unknown: ["Paseo for Slack didn't answer", "The Slack line's status when the plugin that has the app couldn't be asked."],
@@ -80,7 +80,7 @@ export default texts(() => ({
       hint: {
         moving: ["This takes a moment. If it doesn't work, your app comes back here by itself.", "On the Slack card while its app moves to the plugin Paseo for Slack."],
         on: ["The plugin Paseo for Slack has your Slack app now. What you write there still comes to the Assistant. Its settings have the tokens and the way back.", "On the Slack card once the app moved."],
-        other: ["The plugin Paseo for Slack has your Slack app now. In its settings, choose Follow-up's Assistant under Your messages go to.", "On the Slack card when somebody else gets the messages. Follow-up's Assistant and Your messages go to are that page's words."],
+        other: ["The plugin Paseo for Slack has your Slack app now. In its settings, choose Follow-up's Assistant under Your messages go to.", "On the Slack card when another agent gets the messages. Follow-up's Assistant and Your messages go to are that page's words."],
         off: ["The plugin Paseo for Slack has your Slack app and isn't connected to Slack. Connect it again in its settings, or connect here.", "On the Slack card when the plugin that has the app isn't connected."],
         gone: ["The plugin Paseo for Slack has your Slack app, so nothing arrives while it is off. Turn it on again, or connect here.", "On the Slack card when the plugin that has the app isn't running."],
         unknown: ["The plugin Paseo for Slack has your Slack app now. Follow-up asks it again in a moment.", "On the Slack card when the plugin that has the app couldn't be asked."],
