@@ -170,17 +170,17 @@ const inLink = (link: string) => { const u = new URL(link); assert.equal(u.origi
 test("slack create link: whatever the name holds, the manifest parses back exactly, within Slack's limits", () => {
   const long = "Wilhelmina ".repeat(20);
   for (const [owner, app, bot = app] of [
-    ["alice", "Follow-up · alice"], ["", "Follow-up"], [null, "Follow-up"], ["  \n ", "Follow-up"], [" alice \n smith ", "Follow-up · alice smith"],
-    [`"Al" & O'Neil #1 + <b> 50% (x) \\ /?=`, `Follow-up · "Al" & O'Neil #1 + <b>`, `Follow-up · "Al" & O'Neil #1 + <b> 50% (x) \\ /?=`],
-    ["נועה", "Follow-up · נועה"], ["Žofie 山田", "Follow-up · Žofie 山田"], ["al\ud83dice", "Follow-up · alice"],
-    [long, "Follow-up · Wilhelmina Wilhelmina W", `Follow-up · ${"Wilhelmina ".repeat(6)}Wi`],
-    ["🦊".repeat(60), `Follow-up · ${"🦊".repeat(11)}`, `Follow-up · ${"🦊".repeat(34)}`],
+    ["alice", "Follow-up (alice)"], ["", "Follow-up"], [null, "Follow-up"], ["  \n ", "Follow-up"], [" alice \n smith ", "Follow-up (alice smith)"],
+    [`"Al" & O'Neil #1 + <b> 50% (x) \\ /?=`, "Follow-up (Al ONeil 1 b 50 x)"], ["al · ice", "Follow-up (al ice)"],
+    ["נועה", "Follow-up"], ["Žofie 山田", "Follow-up (Zofie)"], ["al\ud83dice", "Follow-up (alice)"], ["🦊".repeat(60), "Follow-up"],
+    [long, "Follow-up (Wilhelmina Wilhelmina W)", `Follow-up (${"Wilhelmina ".repeat(6)}Wi)`],
   ] as [string | null, string, string?][]) {
     const m = inLink(slackCreateLink(owner));
     assert.deepEqual(m, JSON.parse(slackManifest(owner)), "the link and the manifest to paste are the same app");
     assert.deepEqual([m.display_information.name, m.features.bot_user.display_name], [app, bot], String(owner));
     assert.deepEqual(slackAppNames(owner), { app, bot });
     assert.ok(app.length <= SLACK_LIMITS.appName && bot.length <= SLACK_LIMITS.botDisplayName, `${app.length}, ${bot.length}`);
+    assert.match(bot, /^[A-Za-z0-9 ._()-]+$/, "Slack refuses the manifest for a name it can't make a username of (\u00b7, 2026-12-28)");
     assert.doesNotMatch(slackCreateLink(owner), /[\s"'()<>#+]/, "safe to paste into Markdown");
   }
 });
@@ -194,7 +194,12 @@ test("slack setup: the name is suggested, kept once set (empty too), and survive
   const line = open();
   const first = (await line.status()).setup!; await line.status();
   assert.deepEqual([first.name, asked], ["alice", 1], "suggested, and asked for once");
-  assert.equal(inLink(first.link).display_information.name, "Follow-up · alice");
+  assert.equal(inLink(first.link).display_information.name, "Follow-up (alice)");
+  assert.deepEqual([first.note, first.ask], [null, null], "nothing to say about a name Slack takes");
+  const hebrew = (await line.setName("נועה")).setup!;
+  assert.match(hebrew.note!, /called just Follow-up/); assert.match(hebrew.ask!.why, /"Follow-up" look the same/);
+  const none = (await line.setName("")).setup!;
+  assert.equal(none.note, null); assert.ok(none.ask, "no name: asked before the app is made");
   const set = (await line.setName(" bob ")).setup!;
   assert.deepEqual([set.name, set.link, set.manifest], ["bob", slackCreateLink("bob"), slackManifest("bob")]);
   const s = await line.connect({ app_token_file: r.appFile, bot_token_file: r.botFile });

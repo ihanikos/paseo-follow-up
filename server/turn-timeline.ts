@@ -221,6 +221,25 @@ export class TurnTimeline {
   }
 }
 
+/**
+ * One finished turn, read once more by its id (a-line-message-is-kept-until-answered): for a turn end whose own read failed.
+ * From the tail back to the turn's start, at most LOOK_PAGES pages; it moves no cursor, so the shared reads stay as they
+ * are. Rows Paseo gave no turn count when they stand among this turn's. Empty: the chat doesn't show the turn.
+ */
+export async function readTurn(client: Daemon, id: string, turnId: string): Promise<unknown[]> {
+  let entries: Entry[] = [], cursor: Cursor | null = null;
+  for (let pageIndex = 0; pageIndex < LOOK_PAGES; pageIndex++) {
+    const page = await client.fetchAgentTimeline(id, { direction: cursor ? "before" : "tail", ...(cursor ? { cursor } : {}), limit: AFTER_PAGE, projection: "canonical", timeout: 10_000 });
+    if (page.error) throw new Error(page.error);
+    entries = [...[...page.entries].sort((a, b) => a.seqStart - b.seqStart), ...entries];
+    const first = entries.findIndex(e => e.turnId === turnId);
+    if (first >= 0 && entries.slice(0, first).some(e => e.turnId) || !page.hasOlder || !page.startCursor) break;
+    cursor = page.startCursor;
+  }
+  const first = entries.findIndex(e => e.turnId === turnId), last = entries.findLastIndex(e => e.turnId === turnId);
+  return first < 0 ? [] : entries.slice(first, last + 1).filter(e => !e.turnId || e.turnId === turnId).map(e => e.item);
+}
+
 /** A look back at a chat for questions an agent owes: what they are, when the first left, and the turn that ended (null: none runs). */
 export type LookBack = { ids: readonly string[]; since: number; turnId: string | null };
 /** The chat up to that turn's end, and which questions aren't in it at all: only known when the look reached back to when they left. */

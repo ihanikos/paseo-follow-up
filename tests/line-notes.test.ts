@@ -80,6 +80,10 @@ test("a line is told by worded lines above and below it that are still there: on
   assert.equal(to("const top = 1;", "if (!a) {", "done();", "last();"), null, "gone"); assert.equal(to("const top = 1;", "if (!a) {", "  return 0;", "done();", "last();"), null, "changed");
   const braces = ["old();", "}", "mine();", "}", "gone();"]; assert.equal(lineNow(braces, ["x();", "}", "mine();", "}", "y();"], 3, 1), null, "only braces around it are left");
 });
+test("lines deleted at the very top of a file: a comment further down is still on its line", () => {
+  const cap = ["function cap() {", "return 40;", "done();"];
+  for (const top of [["import x;"], ["import x;", "const y = 1;"], ["import x;", "", "const y = 1;"]]) { assert.equal(lineNow([...top, ...cap], cap, top.length + 2, 1), 2, `${top.length} deleted`); assert.equal(lineNow(cap, [...top, ...cap], 2, 1), top.length + 2, "and put back"); }
+});
 test("a-place-that-repeats-is-no-proof: one function's guard is taken out, and another has had the same one all along", () => {
   const pay = (...l: string[]) => fn("pay", ...l), refund = fn("refund", ...guard, "  charge(card);", "  giveBack(card);"), rest = fn("other", "  a();", "  b();", "  c();");
   const was = file(...pay(...guard, "  charge(card);", "  log(card);"), ...rest, ...refund);

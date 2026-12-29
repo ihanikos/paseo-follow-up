@@ -1,1 +1,1 @@
-- What you wrote in a review survives closing the app, on the phone too. If nobody knows whether a review went out, it says so and never sends it twice.
+- What you wrote in a review survives closing the app, on the phone too. If nobody knows whether a review went out, it says so and doesn't send it again by itself.

@@ -1,0 +1,1 @@
+- A message you send the Assistant on Slack or Telegram no longer gets lost when it arrives while the Assistant compacts its conversation and Follow-up can't read that turn.

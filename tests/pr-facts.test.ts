@@ -182,7 +182,7 @@ test("the folded lines: Checks · Reviewers · Linked · Assignees, each left ou
   assert.deepEqual(foldedFacts(bare, undefined).map(f => [f.id, f.text]), [["reviewers", "Nobody asked yet"]]);
   // The developer is "You", never their own name (docs/prs.md), asked or after their review; a team is never "You".
   const asked = pr({ number: 13, reviewers: [{ login: "kai-dev", name: "Kai Doe", state: "waiting" }, { login: "rin-q", name: "Rin Quill", state: "approved" }] });
-  assert.equal(foldedFacts(asked, undefined, ["kai-dev"]).find(f => f.id === "reviewers")!.text, "You · Rin approved", "the decision's own reviewers by name alone: Status says Needs your review");
+  assert.equal(foldedFacts(asked, undefined, ["kai-dev"]).find(f => f.id === "reviewers")!.text, "You · Rin approved", "who is still awaited is a name alone");
   assert.equal(reviewerName({ login: "kai-dev", name: "Kai Doe" }, ["Kai-Dev"]), "You");
   assert.equal(reviewerName({ login: "kai-dev", name: "Kai Doe", team: true }, ["kai-dev"]), "Kai Doe");
 });

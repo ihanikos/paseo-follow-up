@@ -5,11 +5,9 @@ import { Icon } from "@getpaseo/plugin/client/ui";
 import { Pressable, Text } from "./text";
 import { FloatingSurface } from "./floating-surface";
 import { MenuItemContent, menuItemRow } from "./menu-item";
-import { focusRing, text, type Theme } from "./kit";
+import { focusRing, text, type Theme, hovered, focused } from "./kit";
 import { PickSearch, usePickList, type PickRow } from "./pick-list";
 
-const hovered = (s: unknown) => !!(s as { hovered?: boolean }).hovered;
-const focused = (s: unknown) => !!(s as { focused?: boolean }).focused;
 type Focusable = { focus?(): void } | null;
 type KeyEvent = { key: string; shiftKey?: boolean; preventDefault(): void; stopPropagation(): void };
 const doc = () => (globalThis as { document?: { activeElement?: unknown; addEventListener(t: string, f: (e: KeyEvent) => void, c?: boolean): void; removeEventListener(t: string, f: (e: KeyEvent) => void, c?: boolean): void } }).document;

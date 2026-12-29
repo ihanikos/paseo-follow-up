@@ -3,7 +3,7 @@ import { lazySchema } from "./lazy-schema";
 
 /**
  * 1.3.0-beta.4: the VM's memory and CPU, as the resource governor sees them. Null means unreadable. memoryBytes is
- * Paseo's cgroup working set (memory.current minus inactive_file and slab_reclaimable), not raw memory.current.
+ * Paseo's cgroup working set (memory.current minus active_file, inactive_file and slab_reclaimable), not raw memory.current.
  */
 export const resourceLevels = ["ok", "constrained", "critical"] as const;
 export type ResourceLevel = typeof resourceLevels[number];

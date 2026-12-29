@@ -16,13 +16,15 @@ export function statField(text: string | null, field: string): number | null {
   return m ? Number(m[1]) : null;
 }
 /**
- * The working set: memory.current minus reclaimable cache (inactive_file and slab_reclaimable), the kubelet's
- * measure. A disk scan can charge tens of GB of page cache to the cgroup without any real pressure, so
- * memory.current alone reads as over the limit when nothing is wrong. Falls back to memory.current without memory.stat.
+ * The working set: memory.current minus what the kernel can drop (active_file, inactive_file and slab_reclaimable).
+ * Builds, tests and disk scans leave tens of GB of file cache in the cgroup without any real pressure, and a file read
+ * twice counts as active, so the kubelet's measure (which keeps active_file) reads as over the limit when nothing is
+ * wrong. shmem stays in: the kernel lists it with anon, never under the *_file fields. Dropping cache that is really in
+ * use shows as memory pressure, which governorLevel judges on its own. Falls back to memory.current without memory.stat.
  */
 export function workingSet(current: number | null, stat: string | null): number | null {
   if (current === null) return null;
-  const reclaimable = (statField(stat, "inactive_file") ?? 0) + (statField(stat, "slab_reclaimable") ?? 0);
+  const reclaimable = ["active_file", "inactive_file", "slab_reclaimable"].reduce((sum, field) => sum + (statField(stat, field) ?? 0), 0);
   return Math.max(0, current - reclaimable);
 }
 const mb = (bytes: number) => Math.round(bytes / 1048576 * 10) / 10;

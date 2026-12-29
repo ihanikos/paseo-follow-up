@@ -1,9 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
-import { BESIDE_MIN, CONTEXT_MAX, MEASURE_PX, PANE_PX, READER_TEXT_MAX, WIDE_FORM_MAX, WIDE_FORM_MIN, WIDE_MIN, WIDE_READERS, questionColumns, questionLayout } from "../shared/question-layout";
+import { BESIDE_MIN, CONTEXT_MAX, MEASURE_PX, PANE_PX, READER_TEXT_MAX, WIDE_FORM_MAX, WIDE_FORM_MIN, WIDE_MIN, questionColumns, questionLayout } from "../shared/question-layout";
 import { indexDefaultFraction } from "../shared/view-r";
-import { INVARIANTS } from "../shared/status-invariants";
+import { INVARIANTS, WIDE_READERS } from "../shared/status-invariants";
 import { workspace } from "./fixtures";
 
 // Wide screens use their width (AGENTS.md invariant 301, wide-screens-use-their-width): on a large monitor the spare
