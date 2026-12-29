@@ -1,0 +1,1 @@
+- An agent you archive no longer comes back as a live one for a moment while Follow-up is reading the list of agents.
