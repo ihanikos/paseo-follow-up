@@ -2506,10 +2506,10 @@ export default function contribute(host: PluginServerContext) {
   let decisionsMade: Promise<import("./server/telegram-decisions").TelegramDecisions> | null = null;
   const telegramDecisions = (): Promise<import("./server/telegram-decisions").TelegramDecisions> => decisionsMade ??= import("./server/telegram-decisions").then(({ TelegramDecisions }) => new TelegramDecisions({
     directory: join(directory, "telegram"), log: telegramLog,
-    bot: () => telegram.botId(), shown: text => telegram.outgoing(text, "html"), question: decisionNow, longest: 4096, piece: 4096, // Telegram's most in one message
+    bot: () => telegram.botId(), shown: (text, plain) => telegram.outgoing(text, plain ? "plain" : "html"), question: decisionNow, longest: 4096, piece: 4096, // Telegram's most in one message
     send: async (route, text, key, agentId, buttons, pictures) => {
       const r = await (await telegramInbound()).reply(route.chatId, text, key, await lineAuthor(agentId), route.replyTo ?? null, buttons, pictures); // a decision goes only to a chat someone is paired in
-      return r.sent ? r.messageId : null;
+      return r.sent && r.messageId !== null ? { id: r.messageId, pictures: r.pictures ?? 0, notes: r.notes ?? [], before: !!r.duplicate } : null;
     },
     edit: async (chatId, messageId, text, buttons) => (await telegramInbound()).edit(chatId, messageId, text, buttons), // a sent decision: someone is paired
     // Exactly as the card's send: the developer's answer, through the message queue to the agent that asked.
@@ -2593,18 +2593,13 @@ export default function contribute(host: PluginServerContext) {
     return Promise.all(decisions.map(async d => ({ ...d, question: await decisionNow(d.workspaceId, d.questionId) })));
   };
   /** The Assistant spoke on a line once anything went out, also when the rest of it failed. */
-  const spokeIfSent = async <P extends { id: unknown }>(put: Promise<P | null>, dry: boolean | undefined, spoke: () => void): Promise<P | null> => {
+  const spokeIfSent = async <P extends { sent: boolean }>(put: Promise<P | null>, dry: boolean | undefined, spoke: () => void): Promise<P | null> => {
     const r = await put.catch(async error => { if (error instanceof (await import("./server/telegram-decisions")).PartlySent) spoke(); throw error; });
-    if (r && r.id !== null && !dry) spoke();
+    if (r?.sent) spoke();
     return r;
   };
-  /** What a send answers about its decisions: every message as the developer reads it. */
-  const wentOut = (put: import("./server/telegram-decisions").Put<unknown>, dry: boolean | undefined) => ({ sent: !dry && put.id !== null, messages: put.messages, ...(dry ? { dryRun: true as const } : {}), ...(put.duplicate ? { duplicate: put.duplicate } : {}), ...(put.notSent ? { notSent: put.notSent } : {}) });
-  /** What a message without decisions says once this line's redaction is done with it, its captions after its words; null: held back. */
-  const telegramReads = async (texts: readonly (string | undefined)[], pictures: number): Promise<string[] | null> => {
-    const { untag } = await import("./server/telegram-html"), seen = await Promise.all(texts.flatMap(t => t?.trim() ? [telegram.outgoing(t, "html")] : []));
-    return seen.includes(null) ? null : [...seen.map(t => untag(t!)), ...(pictures ? [`(${pictures} ${pictures === 1 ? "picture" : "pictures"})`] : [])];
-  };
+  /** What a send answers about its decisions: every message that goes with it, as the developer reads it; one that went out before is only named. */
+  const wentOut = (put: import("./server/telegram-decisions").Put<unknown>, dry: boolean | undefined) => ({ sent: put.sent, ...(put.messages.length ? { messages: put.messages } : {}), ...(dry ? { dryRun: true as const } : {}), ...(put.duplicate ? { duplicate: put.duplicate } : {}), ...(put.before ? { before: put.before } : {}), ...(put.notSent ? { notSent: put.notSent } : {}) });
   // telegram_send (docs/channels.md#outbound): to a paired person (by name, else the only one; several
   // and no name: refused, a-line-answers-the-person-who-asked), once per key. A reply to it goes to the Assistant, with what it answers.
   handle(rpc.telegramTokenRpc, async ({ text }) => { await requireReady(); await lineGoesHere(telegram); return { paste: await telegram.paste(text), status: await telegram.status() }; });
@@ -2630,9 +2625,12 @@ export default function contribute(host: PluginServerContext) {
       const { loadPictures } = await import("./server/telegram-pictures");
       pictures = await loadPictures(images, { root, cardFile: hash => cards.pictureFile(hash) });
     }
-    const messages = await telegramReads([text, ...pictures.map(p => p.caption)], pictures.length);
+    const { asReadThere } = await import("./server/telegram-pictures"), read = (went?: Parameters<typeof asReadThere>[3]) => asReadThere((t, mode) => telegram.outgoing(t, mode), text, pictures, went);
+    const messages = dry ? await read() : null;
     if (dry) return messages ? { sent: false, messageId: null, dryRun: true as const, messages } : { sent: false, messageId: null, dryRun: true as const, filtered: true as const };
-    const result = { ...await inbound.reply(chatId, text ?? "", `${actorBy(actor)}:${key}`, by, null, [], pictures), ...(messages ? { messages } : {}) };
+    const went = await inbound.reply(chatId, text ?? "", `${actorBy(actor)}:${key}`, by, null, [], pictures);
+    // What really went. The same key again sent nothing now, so there is nothing to show (`duplicate` says so).
+    const seen = went.sent && !went.duplicate ? await read(went) : null, result = { ...went, ...(seen ? { messages: seen } : {}) };
     if (result.sent && actor.kind === "agent" && by.kind === "assistant") void owedKept?.spoke("telegram", String(chatId), null);
     return result; // its notes name every picture that didn't go (unreadable or refused), as the developer read them
   });
@@ -2709,7 +2707,7 @@ export default function contribute(host: PluginServerContext) {
     threadOf: (route, ts) => route.replyTo ?? ts,
     send: async (route, text, key, agentId, buttons, _pictures, plain) => {
       const r = await (await slackInbound()).reply(text, key, await lineAuthor(agentId), route.replyTo ?? null, buttons.flat(), plain);
-      return r.sent ? r.ts : null;
+      return r.sent && r.ts !== null ? { id: r.ts, before: !!r.duplicate } : null;
     },
     edit: async (dm, ts, text, buttons) => (await slackInbound()).edit(dm, ts, text, buttons?.flat()),
     newest: async root => (await slackInbound()).newest(root),
@@ -2875,7 +2873,7 @@ export default function contribute(host: PluginServerContext) {
     }
     const messages = [(await import("./server/slack-text")).slackText.read(await line.outgoing(text!))];
     if (dry) return { sent: false, ts: null, dryRun: true as const, messages };
-    const result = { ...await inbound.reply(text!, `${actorBy(actor)}:${key}`, by, thread), messages };
+    const went = await inbound.reply(text!, `${actorBy(actor)}:${key}`, by, thread), result = { ...went, ...(went.sent && !went.duplicate ? { messages } : {}) };
     if (result.sent && actor.kind === "agent" && by.kind === "assistant") void owedKept?.spoke("slack", await inbound.dm(), thread ?? null);
     return result;
   });

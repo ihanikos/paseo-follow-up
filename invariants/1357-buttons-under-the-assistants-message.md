@@ -14,7 +14,7 @@
    that the reader didn't ask for: a text to copy (alone in its message) and a new agent's instructions stand behind a button, come whole on a
    press of someone whose press counts, once, and act by themselves in no way. A start is one line with every name,
    and what isn't usual under it; what is hidden or doesn't fit is never started from there. The sender gets every
-   message back as it is read, and `dry_run` gives it before. This holds for what Follow-up posts by itself too.
+   message that went back as it was read, `dry_run` gives it before, and what went out earlier is only named. This holds for what Follow-up posts by itself too.
    2026-12-29, the developer, about a message with several decisions: "I don't get anything, is this a follow-up bug?"
    2026-12-24, the developer: "think of it like this - I'm phoning my personal assistant". `ChannelDecisions.put` in
    `server/telegram-decisions.ts`. Guarded by `tests/line-decisions.test.ts` and `tests/decision-buttons.test.ts` (two threads and two agents, both with a

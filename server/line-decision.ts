@@ -11,12 +11,16 @@ export const BUTTON_MAX = 24;
 const bare = (words: string) => words.replace(/<\/?[a-z][^<>]*>/gi, "").replace(/[*_~`]/g, "");
 /**
  * Whether the words say what a letter stands for: a line that starts with it ("A. CSV", "A - CSV"), or "(A)" or "A)"
- * anywhere. In doubt no: then Follow-up writes the line, and one line too many is better than a button without a meaning.
+ * with words beside it. In doubt no: then Follow-up writes the line, and one line too many is better than a button without a meaning.
  */
 export function namesOption(words: string, letter: string): boolean {
   const text = bare(words);
-  return new RegExp(`(^|\\n)[ \\t]*(?:(?:>|&gt;|-|\\u2022)[ \\t]*)*${letter}(?:[.:)][ \\t]+|[ \\t]+[-\\u2013\\u2014][ \\t]+)\\S`).test(text) || new RegExp(`(^|[\\s(])${letter}\\)`).test(text);
+  return new RegExp(`(^|\\n)[ \\t]*(?:(?:>|&gt;|-|\\u2022)[ \\t]*)*${letter}(?:[.:)][ \\t]+|[ \\t]+[-\\u2013\\u2014][ \\t]+)(?!\\(?[A-Z]\\))\\S`).test(text)
+    || text.split("\n").some(line => [...line.matchAll(new RegExp(`(^|[\\s(])${letter}\\)`, "g"))].some(m =>
+      says(line.slice(m.index + m[0].length).split(MARKER)[0]!) || m[1] === "(" && says(line.slice(0, m.index).split(MARKER).at(-1)!)));
 }
+/** Any option's "(A)" or "A)", and whether there are words. */
+const MARKER = /(?:^|[\s(])[A-Z]\)/, says = (t: string) => /[\p{L}\p{N}]/u.test(t);
 
 /** Whether a line is this option's own ("B. Tonight"), and no other option stands in it. */
 function ownLine(line: string, letter: string, letters: readonly string[]): boolean {
@@ -26,6 +30,12 @@ function ownLine(line: string, letter: string, letters: readonly string[]): bool
 }
 /** Whether an option has a line of its own in the words. */
 export const hasLine = (words: string, letter: string, letters: readonly string[]) => words.split("\n").some(l => ownLine(l, letter, letters));
+/** The words with an empty line between what explains and the first option's line. */
+export function optionsApart(words: string, letters: readonly string[]): string {
+  const lines = words.split("\n"), i = lines.findIndex(l => letters.some(letter => ownLine(l, letter, letters)));
+  if (i > 0 && lines[i - 1]!.trim()) lines.splice(i, 0, "");
+  return lines.join("\n");
+}
 /** The words with "(Recommended)" at the end of that option's own line, once; null when it has none. */
 export function recommendedIn(words: string, letter: string, letters: readonly string[]): string | null {
   const lines = words.split("\n"), i = lines.findIndex(l => ownLine(l, letter, letters));

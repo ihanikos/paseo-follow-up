@@ -173,7 +173,8 @@ async function buttons(name, asked) {
   for (const [i, a] of agents.entries()) assert.match(sent[i].text, new RegExp(`^(?:\\*|<b>)Which ${a.what} on ${name}\\?(?:\\*|</b>)\\n\\n[^]*B\\. Change it \\(Recommended\\)$`), `${name}: what it asks on top, the pick in words`);
   assert.deepEqual(sent.map(m => m.buttons.length), [3, 2], `${name}: each its own buttons, and one that shows the text`);
   // Slack has no note that goes away by itself, so there the second press is answered in the thread.
-  assert.equal(shown.filter(m => m.text.includes("acme export --check")).length, 1, `${name}: the text, once`);
+  assert.match(shown[0].text, new RegExp(`^The text to copy, for "Which ${agents[0].what} on ${name}\\?":$`), `${name}: what it is, alone`);
+  assert.equal(shown[1].text, PASTE, `${name}: the text whole, alone in its message`);
   assert.deepEqual(shown.slice(2).map(m => m.text), name === "slack" ? ["That is here already, further up."] : [], `${name}: one line above the text, and the second press is told`);
   assert.ok(r.last.every(m => !m.buttons.length), `${name}: no buttons left`);
   assert.deepEqual(r.woke, [], `${name}: neither wakes the Assistant`);

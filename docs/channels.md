@@ -466,7 +466,10 @@ The Assistant's message with its buttons (`buttons-under-the-assistants-message`
   under a key of its own. When one fails, or Paseo stops in between, what went out stays answerable, the error says
   which that is, and the same call again sends only the rest. One that closed meanwhile is then left out and named (`notSent`).
 - **The sender sees what went out.** The answer's `messages` are the messages as the developer reads them, after redaction,
-  with their buttons and what stands behind them. `dry_run: true` gives the same and sends nothing, for any message.
+  with their buttons and what stands behind them: the pictures that really went, and the note about one that didn't.
+  The same key again answers `duplicate` without them, and after a send that broke off `before` names what was out
+  already. `sent` is true as soon as anything went, the opening line too. `dry_run: true` gives the messages and sends
+  nothing, for any message.
 - **A press** records the developer's answer as the card does and starts no Assistant turn. The message then says "You
   chose B. JSON." under the words. The same
   decision put in two messages is settled in both.
