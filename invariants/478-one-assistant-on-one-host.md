@@ -21,8 +21,8 @@
    host has the Assistant refuses a new line, and one it already has stays. A press on the Assistant (its pinned
    row, today's card, Set up, Open full) opens the chat of that host's copy through its client
    (`a-press-on-the-assistant-goes-to-its-host`, `client/open-assistant.ts`), whichever copy drew it: a worker told
-   another host has it names none, and an older one still names the one it had before, archived. That host's copy
-   off the page, the panel opens without a chat, and the merged sources name no Assistant. No Move (Q287 = A).
+   another host has it names none, and an older one still names the one it had before, archived. The copy is found by
+   its host, never by a registry's key: Settings lists the same copies under its own. That host's copy off the page, the panel opens without a chat, and the merged sources name no Assistant. No Move (Q287 = A).
    2026-12-14, the developer: a teammate with Follow-up on a laptop and a VM had an Assistant, a brief, Compass
    reads and PR statistics on each. Guarded by `tests/one-assistant-on-one-host.test.ts`,
    `tests/assistant-opens-on-its-host.test.ts`, `tests/line-on-the-assistants-host.test.ts`,

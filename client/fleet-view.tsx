@@ -47,7 +47,9 @@ export type SidebarSection = {
   version?: string;
   View?: ComponentType<SidebarViewProps>;
 };
-type SectionRegistry = { sections: Map<string, SidebarSection>; listeners: Set<() => void>; version: number; next: number };
+type SectionRegistry = { sections: Map<string, SidebarSection>;
+  /** Which copy the merged list last placed on each host. Absent until this version's list was drawn. */
+  on?: ReadonlyMap<string, string>; listeners: Set<() => void>; version: number; next: number };
 const sectionRegistry = (): SectionRegistry =>
   ((globalThis as { __followUpSidebarSections?: SectionRegistry }).__followUpSidebarSections ??= { sections: new Map(), listeners: new Set(), version: 0, next: 0 });
 const bumpSections = (reg: SectionRegistry) => { reg.version++; for (const l of [...reg.listeners]) l(); };
@@ -60,8 +62,8 @@ export function registerSidebarSection(section: SidebarSection): () => void {
   return () => { if (reg.sections.delete(key)) bumpSections(reg); };
 }
 
-/** What the copy registered under `key` gave the merged list, or undefined once it left. */
-export const copyOf = (key: string | undefined) => sectionRegistry().sections.get(key ?? "")?.fleet;
+/** What `hostId`'s copy gave the merged list, or undefined once it left. By host: Settings knows the same copies by other keys. */
+export const copyOf = (hostId: string) => { const { sections, on } = sectionRegistry(); return (on ? sections.get(on.get(hostId) ?? "") : [...sections.values()].find(s => s.knownHost() === hostId))?.fleet; };
 
 export function useSections(): ReadonlyMap<string, SidebarSection> {
   const reg = sectionRegistry();
@@ -185,8 +187,11 @@ export function FleetCore({ hosts, own, openView: ownView, dockSide: ownDock, ch
     });
   for (const h of hosts) if (h.status === "online") lastOnline.set(h.serverId, Date.now());
   // a-restart-with-two-hosts-draws-every-host: each placed copy learns its host, so it keeps its records under it.
-  const placedKey = placed.filter(p => p.section && p.host.status === "online").map(p => `${p.section}=${p.host.serverId}`).join("|");
-  useEffect(() => { for (const p of placed) if (p.section && p.host.status === "online") sections.get(p.section)?.noteHost?.(p.host.serverId); }, [placedKey]);
+  const placedKey = placed.map(p => `${p.section}=${p.host.serverId}:${p.host.status}`).join("|");
+  useEffect(() => {
+    sectionRegistry().on = new Map(placed.flatMap(p => p.section ? [[p.host.serverId, p.section]] : []));
+    for (const p of placed) if (p.section && p.host.status === "online") sections.get(p.section)?.noteHost?.(p.host.serverId);
+  }, [placedKey]);
   const copies: FleetCopy[] = [];
   const older: SidebarHost[] = [];
   const plainHosts: string[] = [];

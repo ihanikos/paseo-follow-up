@@ -506,29 +506,45 @@ try {
     const opened = async () => { await settle(7000); const url = decodeURIComponent(page.url());
       const text = await page.locator("body").innerText().catch(() => "");
       return { right: url.includes(stays.serverId) && (url.includes(runs.workspaceId) || url.includes(runs.agentId)), openedOld: url.includes(old.workspaceId) || url.includes(old.agentId), onHost: Object.values(hosts).find(h => url.includes(h.serverId))?.name ?? null, archivedNote: /archived/i.test(text) }; };
+    const pressRow = () => page.getByTestId("plugin-sidebar-view").first().getByText("Assistant", { exact: true }).filter({ visible: true }).first().click({ timeout: 15_000 });
+    const panelOn = async h => { await page.goto(`${ORIGIN}/h/${h.serverId}/plugin/follow-up/surface/follow-up?param.view=overseer&param.n=${Date.now()}`); await closeSheets(); await settle(6000); };
+    const openFull = () => page.getByRole("button", { name: /^Open full/ }).filter({ visible: true }).first().click({ timeout: 15_000 });
+    // Inside the app, never a page load: what Settings told the page has to still be there when the press comes.
+    const inApp = async path => { await page.evaluate(p => { history.pushState(null, "", p); dispatchEvent(new PopStateEvent("popstate")); }, path); await settle(6000); };
     for (const h of [other, stays]) {
       await step(`17b-row-on-${h.name}`, `The Assistant's row in the sidebar view, on host ${h.name}'s route`, async () => {
         await goHome(h.serverId); await openDrawer();
-        await page.getByTestId("plugin-sidebar-view").first().getByText("Assistant", { exact: true }).filter({ visible: true }).first().click({ timeout: 15_000 });
-        return opened();
+        await pressRow(); return opened();
       });
       await step(`17c-open-full-on-${h.name}`, `Open full in the Assistant's panel, on host ${h.name}'s route`, async () => {
-        await page.goto(`${ORIGIN}/h/${h.serverId}/plugin/follow-up/surface/follow-up?param.view=overseer&param.n=${Date.now()}`); await closeSheets(); await settle(6000);
-        await page.getByRole("button", { name: /^Open full/ }).filter({ visible: true }).first().click({ timeout: 15_000 });
-        return opened();
+        await panelOn(h); await openFull(); return opened();
       });
     }
-    // Its host stopped: whatever still shows on the other host's route, no press opens that one's old chat.
-    await stopDaemon(stays);
+    // Settings publishes the same hosts its own way: opened and left again, a press still goes to the same chat.
+    const settingsAndBack = async () => {
+      await page.evaluate(() => { globalThis.__samePage = true; }); await inApp(settingsUrl(other.serverId, "agents"));
+      const inSettings = await hostBar(); await page.goBack(); await settle(6000);
+      return { ...inSettings, samePage: await page.evaluate(() => globalThis.__samePage === true) };
+    };
+    await step("17e-row-after-settings", `Settings opened and left on host ${other.name}'s route, then the Assistant's row`, async () => {
+      await goHome(other.serverId); await openDrawer(); const was = await settingsAndBack(); await openDrawer(); await pressRow(); return { ...was, ...(await opened()) };
+    });
+    await step("17f-open-full-after-settings", `The Assistant's panel on host ${other.name}'s route, Settings opened and left, then Open full`, async () => {
+      await panelOn(other); const was = await settingsAndBack(); await openFull(); return { ...was, ...(await opened()) };
+    });
+    // Its host stopped: whatever still shows on the other host's route, no press opens that one's old chat. That route
+    // is opened first: once stopped, the host may be the one that served the page.
+    await goHome(other.serverId); await openDrawer(); await stopDaemon(stays);
     await step("17d-its-host-stopped", `Host ${stays.name} stopped, on host ${other.name}'s route: the row if it shows, then the panel's Open full if it shows`, async () => {
-      if (other.name === "a") await page.goto(homeUrl(ORIGIN, other.serverId)); await settle(8000);
+      await settle(8000);
       const row = page.getByTestId("plugin-sidebar-view").first().getByText("Assistant", { exact: true }).filter({ visible: true }).first();
       const rowShown = await row.isVisible().catch(() => false); let afterRow = null;
       if (rowShown) { await row.click({ timeout: 5000 }); afterRow = await opened(); }
       const full = page.getByRole("button", { name: /^Open full/ }).filter({ visible: true }).first();
       const fullShown = await full.isVisible().catch(() => false);
       if (fullShown) await full.click({ timeout: 5000 });
-      return { rowShown, afterRow, fullShown, ...(await opened()) };
+      const checked = [rowShown && "the row", fullShown && "Open full"].filter(Boolean).join(" and ");
+      return { rowShown, afterRow, fullShown, checked: checked || `only that nothing on host ${other.name}'s route offers the Assistant`, ...(await opened()) };
     });
   };
   const assistantSteps = async () => {

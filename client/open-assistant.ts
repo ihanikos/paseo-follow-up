@@ -2,7 +2,7 @@ import { Dimensions } from "react-native";
 import type { PluginClientContext } from "@getpaseo/plugin/client";
 import { assistantOpen } from "../shared/overseer";
 import type { HeaderLayout } from "../shared/header-press";
-import { assistantChoice, assistantCopy } from "./assistant-host";
+import { assistantChoice } from "./assistant-host";
 import { copyOf } from "./fleet-view";
 import type { HomeSources } from "./home-data";
 import { newOneShot } from "./one-shot";
@@ -34,7 +34,7 @@ export function createOpenAssistant(own: { client: PluginClientContext; sources:
   // (opened first, the side pane took focus and the chat landed in it). A phone keeps the chat alone, the panel one tap
   // away on the header's Follow-up button.
   const chat = (): boolean => {
-    const at: Copy | undefined = assistantChoice() ? copyOf(assistantCopy()?.key) : own, client = at?.client, status = at?.sources.extras.overseer();
+    const host = assistantChoice()?.hostId, at: Copy | undefined = host ? copyOf(host) : own, client = at?.client, status = at?.sources.extras.overseer();
     const workspaceId = status?.workspaceId;
     if (!client || !status?.agentId || !workspaceId || !can(workspaceId, client)) return false;
     client.openScreen({ screenId, params: { next: newOneShot(), open: status.agentId } });

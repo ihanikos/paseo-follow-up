@@ -11,8 +11,14 @@ import { FLEET_CONTRACT } from "../shared/sidebar-hosts";
 import { ASSISTANT_FLEET_CONTRACT } from "../shared/assistant-host";
 
 register("./support/native/hooks.mjs", import.meta.url);
+const { createElement: ce } = await import("react");
+const { QueryClientProvider } = await import("@tanstack/react-query");
+const { testQueryClient } = await import("./support/query-client");
+const { act, create, theme } = await import("./support/render");
+const stand = await import("./support/native/plugin-client.mjs" as string) as { refHost: { set(v: { hosts: unknown[]; workspaces: unknown[]; titles: Record<string, string> }): void } };
+const { SettingsHostBar, registerSettingsCopy } = await import("../client/settings-host");
 const { createOpenAssistant } = await import("../client/open-assistant");
-const { registerSidebarSection } = await import("../client/fleet-view");
+const { registerSidebarSection, WithFleet } = await import("../client/fleet-view");
 const { createFleetSources } = await import("../client/fleet");
 const { resetAssistantHost, settleAssistantHost } = await import("../client/assistant-host");
 
@@ -22,10 +28,11 @@ const phone = Dimensions.get;
 
 type Opened = { host: string; params: Record<string, string> };
 const undo: (() => void)[] = [];
-afterEach(() => { undo.splice(0).forEach(f => f()); resetAssistantHost(); Dimensions.get = phone; });
+afterEach(() => { undo.splice(0).forEach(f => f()); resetAssistantHost(); Dimensions.get = phone; delete registry().on; stand.refHost.set({ hosts: [], workspaces: [], titles: {} }); });
+const registry = () => (globalThis as unknown as { __followUpSidebarSections: { sections: Map<string, unknown>; on?: unknown } }).__followUpSidebarSections;
 
 /** One host's copy: its worker names an Assistant (kept after it was archived), its client opens screens on its host. */
-function hostCopy(host: string, label: string, opened: Opened[], o: { runs: boolean; client?: boolean }) {
+function hostCopy(host: string, label: string, opened: Opened[], o: { runs: boolean; client?: boolean; known?: null }) {
   const status = { enabled: true, agentId: `agt_${label}`, workspaceId: `wks_${label}`, error: null };
   const store = { subscribe: () => () => undefined, version: () => 0, all: () => [], get: () => undefined, rows: () => [], archived: () => [], overseer: () => null };
   const sources = { paseo: store, live: store, inbox: store, extras: { ...store, overseer: () => status } };
@@ -38,11 +45,11 @@ function hostCopy(host: string, label: string, opened: Opened[], o: { runs: bool
   const rpc = async (c: { name: string }) => c.name === "follow.fleet-facts"
     ? { contract: ASSISTANT_FLEET_CONTRACT, assistant: o.runs ? { agentId: status.agentId, workspaceId: status.workspaceId, startedAt: "2026-12-01T00:00:00Z" } : null, sourcesSetUp: false, tracked: 1, fleet: null, retired: null }
     : { runsHere: o.runs, retired: false };
-  const off = registerSidebarSection({ workspaceIds: () => [], subscribe: () => () => undefined, knownHost: () => host, Body: () => null, contract: FLEET_CONTRACT,
+  const off = registerSidebarSection({ workspaceIds: () => [`wks_${label}`], subscribe: () => () => undefined, knownHost: () => o.known === null ? null : host, Body: () => null, contract: FLEET_CONTRACT,
     fleet: { sources, rpc, paseo: {}, openView() {}, dockSide() {}, ...(o.client === false ? {} : { client }) } } as never);
   undo.push(off);
-  const key = [...(globalThis as unknown as { __followUpSidebarSections: { sections: Map<string, unknown> } }).__followUpSidebarSections.sections.keys()].at(-1)!;
-  return { host, label, beside, copy: { key, contract: FLEET_CONTRACT, hostId: host, label, online: true, sources, rpc, paseo: {}, openView() {}, dockSide() {} } as never as Parameters<typeof createFleetSources>[0],
+  const key = [...registry().sections.keys()].at(-1)!;
+  return { host, label, beside, sources, rpc, off, copy: { key, contract: FLEET_CONTRACT, hostId: host, label, online: true, sources, rpc, paseo: {}, openView() {}, dockSide() {} } as never as Parameters<typeof createFleetSources>[0],
     press: createOpenAssistant({ client, sources } as never, "follow-up", "follow-up-assistant") };
 }
 const hosts = [{ serverId: "srv-dev", label: "dev-box", status: "online" }, { serverId: "srv-lap", label: "laptop", status: "online" }];
@@ -83,6 +90,44 @@ test("an older copy there without its client: the panel", async () => {
 test("one host, or none chosen yet: its own Assistant, as before", () => {
   const opened: Opened[] = [], lap = hostCopy("srv-lap", "laptop", opened, { runs: true });
   lap.press.open(); assert.deepEqual(opened.map(chat), [{ host: "srv-lap", open: "agt_laptop" }]);
+});
+
+/** The page as Paseo draws it: the merged list, and Settings, each publishing the fleet its own way with its own keys. */
+function page(copies: ReturnType<typeof hostCopy>[]) {
+  stand.refHost.set({ hosts, workspaces: copies.map(c => ({ kind: "workspace", hostId: c.host, id: `wks_${c.label}`, key: `${c.host}/wks_${c.label}` })), titles: {} });
+  const settle = () => act(async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); });
+  const draw = async (el: unknown) => { let r!: { unmount(): void }; await act(() => { r = create(el as never) as never; }); await settle();
+    let on = true; const close = () => act(() => { if (on) { on = false; r.unmount(); } }); undo.push(() => void close()); return close; };
+  const [lap] = copies.slice(-1);
+  return {
+    sidebar: () => draw(ce(WithFleet, { own: lap!.sources as never, openView() {}, dockSide() {}, children: () => null })),
+    settings: () => {
+      const own = copies.map(c => { const s = registerSettingsCopy({ workspaceIds: () => [`wks_${c.label}`], subscribe: () => () => undefined, knownHost: () => null, open() {}, rpc: c.rpc as never }); undo.push(s.remove); return s.key; });
+      return draw(ce(QueryClientProvider, { client: testQueryClient() }, ce(SettingsHostBar, { own: own.at(-1)!, host: { id: lap!.host, label: lap!.label }, category: "agents", theme, compact: false } as never)));
+    },
+  };
+}
+const pressed = (opened: Opened[], from: ReturnType<typeof hostCopy>) => { opened.length = 0; from.press.open(); return opened.map(o => [o.host, o.params.open ?? o.params.view]); };
+
+// Settings publishes the same hosts under its own registry's keys; the press once looked the Assistant's copy up by key.
+for (const order of [["sidebar", "settings"], ["settings", "sidebar"], ["settings"]] as const) for (const known of [undefined, null]) {
+  if (order.length === 1 && known === null) continue; // Nothing placed that section yet: no merged list was drawn.
+  test(`Settings open or closed, a press still opens the Assistant's chat: ${order.join(", then ")}${known === null ? ", its copy placed by the list alone" : ""}`, async () => {
+    const opened: Opened[] = [], dev = hostCopy("srv-dev", "dev-box", opened, { runs: true, known }), lap = hostCopy("srv-lap", "laptop", opened, { runs: false, known });
+    const on = page([dev, lap]), close: (() => unknown)[] = [];
+    const right = (when: string) => { for (const from of [lap, dev]) assert.deepEqual(pressed(opened, from), [["srv-dev", "agt_dev-box"]], `${when}, pressed on ${from.label}`); };
+    for (const what of order) { close.push(await on[what]()); if (known !== null || close.length > 1 || what === "sidebar") right(`${what} drawn`); }
+    await close.at(-1)!(); right("the last one closed");
+  });
+}
+
+test("its copy left while Settings still lists that host: the panel, never the old chat", async () => {
+  const opened: Opened[] = [], dev = hostCopy("srv-dev", "dev-box", opened, { runs: true, known: null }), lap = hostCopy("srv-lap", "laptop", opened, { runs: false, known: null });
+  const on = page([dev, lap]);
+  await on.sidebar(); await on.settings();
+  assert.deepEqual(pressed(opened, lap), [["srv-dev", "agt_dev-box"]]);
+  await act(() => { dev.off(); });
+  assert.deepEqual(pressed(opened, lap), [["srv-lap", "overseer"]]);
 });
 
 // The page reloaded with the Assistant's host off: only the other host's copy is there, and no choice was made on that page.

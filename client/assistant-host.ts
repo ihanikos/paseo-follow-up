@@ -48,8 +48,6 @@ export function assistantRpc(): PluginClientContext["rpc"] | null {
   const host = s.choice?.hostId;
   return host ? s.copies.find(c => c.hostId === host)?.rpc ?? null : null;
 }
-/** The Assistant's host's copy on this page now, or undefined: that host is off, or has no Follow-up here any more. */
-export const assistantCopy = (): AssistantCopy | undefined => { const s = shared(); return (s.live ?? s.copies).find(c => c.hostId === s.choice?.hostId); };
 /** What this page knows of the fleet, drawn again as it changes. */
 const useShared = (): Shared => { const s = shared(), at = () => s.version; useSyncExternalStore(sub, at, at); return s; };
 /** The label of the Assistant's host while two hosts or more share Follow-up, else null (one host: no label). */
