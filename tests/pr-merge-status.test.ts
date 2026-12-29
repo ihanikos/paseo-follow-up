@@ -123,6 +123,15 @@ test("row, narrow row, head, icon and hover agree in every merge state, but wher
   assert.deepEqual(ON_PURPOSE.filter(d => !used.has(d.why)).map(d => d.why), [], "every listed difference is real");
 });
 
+test("a stacked PR whose needed review isn't known waits on the PR below it, whatever GitHub says of its merge", () => {
+  for (const mergeStateStatus of ["UNKNOWN", "BLOCKED", "BEHIND"]) {
+    const s = said({ ...read({ mergeStateStatus, baseRefName: "feat-a" }), decision: "unknown", basePr: 3 });
+    assert.equal(s.word, "Waits on #3", mergeStateStatus); assert.equal(s.head.text, "Waits on #3 below it");
+    assert.equal(mergeState(s.row, NOW, true).text, s.head.text, "never being checked");
+    assert.equal(s.glyph, { UNKNOWN: "Merge status unknown", BLOCKED: "Blocked, GitHub gives no reason", BEHIND: "Behind feat-a" }[mergeStateStatus]);
+  }
+});
+
 test("the merge icon's hover says a merged base, as the icon does", () => {
   for (const mergeStateStatus of ["UNKNOWN", "CLEAN", "BEHIND", "BLOCKED"]) {
     const s = said({ ...read({ mergeStateStatus, baseRefName: "feat-a" }), baseMerged: { number: 3, into: "main" } });
