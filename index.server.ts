@@ -3304,7 +3304,9 @@ export default function contribute(host: PluginServerContext) {
       return { started, current, next: `${started ? "Re-ranking started" : "A ranking is already running"}; it takes about a minute and Home updates by itself. Tell the developer that in one line, with the current top two or three if they asked what to work on.` };
     } });
   const overseerStatus = async () => {
-    const [s, info] = await Promise.all([overseer!.state(), overseer!.agentInfo()]);
+    const [kept, info] = await Promise.all([overseer!.state(), overseer!.agentInfo(), fleet.load()]);
+    // Another host has the Assistant (invariant 478): the one kept here was archived, so nothing opens it or asks it.
+    const s = oneHost() ? kept : { ...kept, agentId: null, workspaceId: null, startedAt: null, error: null };
     // Labels from the last catalog Settings read (never fetched here: this is polled), so both surfaces say the same.
     const catalog = providerCatalog.peek();
     const runningModel = info.running?.model.replace(/^[^/]+\//, "") ?? "";
