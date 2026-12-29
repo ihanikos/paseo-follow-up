@@ -21,7 +21,7 @@ import { workflowShown, workflowWords, type Workflows } from "./workflow-words";
  * starting work: send a message to an agent, help with pull requests, tidy the list, change a setting. The worker plans
  * it, says it in its own words, and `exact` is what is compared again right before it runs.
  */
-export type CardTool = AgentTool | "send_to_agent";
+export type CardTool = AgentTool | "send_to_agent" | "pr_step";
 
 /** One thing an act does. A set that goes partly keeps only the ones that didn't. */
 const itemSchema = lazySchema(() => z.object({ key: z.string(), /** As a sentence names it. */ name: z.string(), /** What would be done, never a fact that moves by itself. */ exact: z.string() }));
@@ -48,6 +48,10 @@ export type FrozenAct = Omit<CardAct, "letter" | "state" | "outcome">;
 
 /** One that can't be read is left out, so it never runs. */
 export const actsOf = (q: Pick<Question, "acts">): CardAct[] => (q.acts ?? []).flatMap(a => { const r = cardActSchema.safeParse(a); return r.success ? [r.data] : []; });
+
+/** a-pr-step-needs-permission: a card the worker made for an agent's step (server/pr-steps-gate.ts). No agent answers, closes, replaces or makes one. */
+export const isStepCard = (q: Pick<Question, "acts">): boolean => !!q.acts?.some(a => (a as { tool?: unknown } | null)?.tool === "pr_step");
+export const ONLY_THEIR_PRESS = (id: string) => `${id} is Follow-up's own card for a step on a pull request: only the developer's press counts on it, and it closes by itself when the pull request does. Leave it.`;
 
 /** What the words are made from besides the dry run's reply. */
 export type CardWorld = { state: State; rows: readonly InboxRow[]; now: number; timeZone: string | null; /** null: they can't be read now. */ workflows: Workflows | null };
@@ -223,6 +227,8 @@ const compassCard = (card: OnCard): OnCard => ({ ...card, touches: key => { cons
 const message = (key: string, to: string, text: string, label = `Send this to ${clipText(to, 90)}`): Said => ({ label, sends: { to, text }, items: [{ key, name: `sending the message to ${to}`, exact: json([key, text]) }] });
 /** Every tool a card's option can run, with the worker's words for it. A new tool goes here or in `OFF_CARD`. */
 export const ON_A_CARD: Partial<Record<CardTool, OnCard>> = {
+  // An agent's step on a pull request, only ever put there by the worker: its dry run already says it (server/pr-steps-gate.ts).
+  pr_step: { readBack: false, ended: prEnds, touches: () => null, changed: "The pull request changed since this card, so nothing was done.", say: reply => reply.why ? String(reply.why) : reply.said as Said },
   // Hand work to an agent, forward an answer.
   send_to_agent: { readBack: false, tells: result => result.answersBack === false ? NO_WAY_BACK : null, say: reply => message(String(reply.agentId), `${reply.to}${reply.host ? ` on ${reply.host}` : ""}`, String(reply.text)) },
   // The question's own words stand beside the answer, so the press says yes to what it asks and not to its title. One that
