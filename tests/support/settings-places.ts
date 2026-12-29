@@ -24,6 +24,7 @@ export const FIELD_PLACE: Record<string, string | string[] | { none: string }> =
   "display.enable_inbox_pr_closed": "display.home-and-the-sidebar-list.finished-workspaces-go-to-the-bottom",
   "display.open_workspace_on": "display.opening.a-workspace-opens",
   "display.enable_dock_beside_chat": "display.opening.show-follow-up-beside-a-chat",
+  "display.enable_pr_beside": "display.opening.open-pull-requests-beside-the-view",
   "display.home_active": "display.home-and-the-sidebar-list.home-shows-workspaces-active",
   "display.sidebar_active": "display.home-and-the-sidebar-list.the-sidebar-shows-workspaces-active",
   "display.enable_workspace_view_beta": "display.new-still-changing.new-workspace-overview",
