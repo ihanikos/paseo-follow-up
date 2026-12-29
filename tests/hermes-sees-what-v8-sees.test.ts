@@ -8,10 +8,10 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { dirname, join } from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import ts from "typescript-5";
 // @ts-expect-error: a plain .mjs build script, no types
-import { buildClientEntry, CLIENT_EXTERNALS, SHIPPED_ENTRY } from "../scripts/build-client.mjs";
+import { buildClientEntry, CLIENT_EXTERNALS, NEWER_PASEO_EXTERNALS, SHIPPED_ENTRY } from "../scripts/build-client.mjs";
 
 const built: string = await buildClientEntry();
 const source = ts.createSourceFile(SHIPPED_ENTRY, built, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
@@ -40,9 +40,13 @@ test("a closure made in a loop keeps its own iteration's value once lowered", as
   assert.equal(scope.result, "0:k0,1:k1,2:k2");
 });
 
-test("the shipped client entry imports only what Paseo's runtime injects", () => {
+/** Every module a built entry imports. */
+const importsOf = (text: string) => ts.createSourceFile(SHIPPED_ENTRY, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS)
+  .statements.filter(ts.isImportDeclaration).map(d => (d.moduleSpecifier as ts.StringLiteral).text);
+
+test("the shipped client entry imports only what every supported Paseo's runtime injects", () => {
   const allowed = (spec: string) => CLIENT_EXTERNALS.includes(spec);
-  const specs = source.statements.filter(ts.isImportDeclaration).map(d => (d.moduleSpecifier as ts.StringLiteral).text);
+  const specs = importsOf(built);
   assert.ok(specs.includes("react"), "the bundle keeps react external");
   assert.deepEqual(specs.filter(s => !allowed(s)), [], "every other module is bundled in");
 });
@@ -78,7 +82,18 @@ function paseoPlugins(): string | null {
   return null;
 }
 
-test("the client externals are exactly the installed Paseo's: nothing bundled twice, nothing the host lacks", async t => {
+/**
+ * How our externals and a Paseo's client list differ, one line each. A name of ours the host lacks, and a name of
+ * Paseo's we don't know, both fail; a name only a newer Paseo has is allowed by name (NEWER_PASEO_EXTERNALS).
+ */
+function externalsDiffer(paseo: string[], ours: string[] = CLIENT_EXTERNALS, newer: string[] = NEWER_PASEO_EXTERNALS): string[] {
+  return [
+    ...ours.filter(x => !paseo.includes(x)).map(x => `Paseo doesn't supply ${x}`),
+    ...paseo.filter(x => !ours.includes(x) && !newer.includes(x)).map(x => `Paseo also supplies ${x}`),
+  ];
+}
+
+test("the client externals are the installed Paseo's, but for names only a newer one has: nothing bundled twice, nothing the host lacks", async t => {
   const dir = paseoPlugins();
   if (!dir) { if (process.env.CI) assert.fail("no Paseo CLI on PATH: CI installs one before verify"); t.skip("no Paseo CLI on PATH"); return; }
   const compiler = readFileSync(join(dir, "compiler-build.js"), "utf8");
@@ -87,5 +102,21 @@ test("the client externals are exactly the installed Paseo's: nothing bundled tw
   const { PLUGIN_SDK_SPECIFIERS } = await import(pathToFileURL(join(dir, "plugin-sdk-specifiers.js")).href) as { PLUGIN_SDK_SPECIFIERS: string[] };
   const items = block![1].split(",").map(x => x.trim()).filter(Boolean);
   const paseo = items.flatMap(x => x === "...PLUGIN_SDK_SPECIFIERS" ? PLUGIN_SDK_SPECIFIERS : /^"[^"]+"$/.test(x) ? [x.slice(1, -1)] : assert.fail(`Paseo's client externals hold ${x}: update this reader and CLIENT_EXTERNALS`));
-  assert.deepEqual([...CLIENT_EXTERNALS].sort(), [...new Set(paseo)].sort(), "CLIENT_EXTERNALS (scripts/build-client.mjs) must equal Paseo's client list");
+  assert.deepEqual(externalsDiffer([...new Set(paseo)]), [], "CLIENT_EXTERNALS (scripts/build-client.mjs) must equal Paseo's client list; a name only a newer Paseo has goes in NEWER_PASEO_EXTERNALS");
+});
+
+test("an older and a newer Paseo both match; an unknown name, and one the host lacks, still fail", () => {
+  const older: string[] = [...CLIENT_EXTERNALS], newer = [...older, ...NEWER_PASEO_EXTERNALS];
+  assert.deepEqual(externalsDiffer(older), []);
+  assert.deepEqual(externalsDiffer(newer), []);
+  assert.deepEqual(externalsDiffer([...newer, "@getpaseo/plugin/brand-new"]), ["Paseo also supplies @getpaseo/plugin/brand-new"]);
+  assert.deepEqual(externalsDiffer(newer.filter(x => x !== "react")), ["Paseo doesn't supply react"]);
+  assert.deepEqual(NEWER_PASEO_EXTERNALS.filter((x: string) => CLIENT_EXTERNALS.includes(x)), [], "a name is on one list");
+});
+
+test("a client that imports a name only a newer Paseo has fails: the import stays in the entry, where the check above finds it", async () => {
+  for (const name of NEWER_PASEO_EXTERNALS as string[]) {
+    const text: string = await buildClientEntry({ stdin: { contents: `import * as newer from ${JSON.stringify(name)};\nconsole.log(newer);\n`, resolveDir: fileURLToPath(new URL("..", import.meta.url)), loader: "ts" } });
+    assert.deepEqual(importsOf(text).filter(s => !CLIENT_EXTERNALS.includes(s)), [name]);
+  }
 });

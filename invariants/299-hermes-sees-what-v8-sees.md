@@ -20,6 +20,7 @@
    `shared/composer-text.ts`): every read of its text goes through `composerText` (`""` when missing), and a composer
    whose text isn't a string counts as no composer (Put in chat falls back to Copy, the reply box keeps its own words;
    `tests/composer-text.test.ts`, which also fails on a bare `.prompt` read in the client). Guarded by `tests/hermes-sees-what-v8-sees.test.ts` (the built
-   entry has no `let` or `const`, imports only Paseo's externals, and is built at pack time; `CLIENT_EXTERNALS` equals the list the installed Paseo's compiler reads, `compileTarget` in its `compiler-build.js`, so a change there fails CI) and
+   entry has no `let` or `const`, imports only Paseo's externals, and is built at pack time; `CLIENT_EXTERNALS` equals the list the installed Paseo's compiler reads, `compileTarget` in its `compiler-build.js`, so a change there fails CI;
+   a name only a newer Paseo has is allowed by name, `NEWER_PASEO_EXTERNALS`, and a client that imports it fails: 2026-12-29, 0.23.0 added `@getpaseo/plugin/server/authentication`) and
    `tests/catch-up-phone.test.ts` (the whole Catch up deck under the native stand-in; a card that throws is one line
    with Skip, reported, and the deck goes on; the inbox's rows keep one identity while it is off).
