@@ -63,6 +63,8 @@ export const reviewRowSchema = lazySchema(() => z.object({
   state: z.enum(ROW_STATES), note: z.string().nullable(), suggested: z.boolean().optional(),
   /** The workspace's main agent: what Open opens. */
   agentId: z.string().nullable(),
+  /** Archiving leaves its folder in place. Absent: Paseo deletes it, or the worker can't tell. */
+  folderStays: z.boolean().optional(),
 }));
 /** The row's title, with the review's date: "You replied" is kept by title, so the next review starts without it. */
 export const reviewTitle = (view: { at: string }) => `Archive review of ${view.at.slice(0, 10)}`;
@@ -84,20 +86,24 @@ export const isArchiveReview = (a: { source: string; key: string }) => a.source 
 export const REVIEW_ACTIONS = ["archive", "keep", "close", "open", "start"] as const;
 /** Whether the row still waits for the developer: a stayed row does too (its reason is on it). */
 export const rowOpen = (r: Pick<ReviewRow, "state">) => r.state === "open" || r.state === "stayed";
-/** Whether the card asks something: a run at work, or one with every row settled, counts in no Needs-you number. */
+/** Whether the review asks something: a run at work, or one with every row settled, counts in no Needs-you number. */
 export const reviewAsks = (v: ReviewView) => v.state === "failed" || (v.state === "done" && v.rows.some(rowOpen));
+/** Whether it is in Needs you at all: while it reads there is nothing to do yet, and once every row is settled nothing is left; a pick on its way stays in view. */
+export const reviewShows = (v: ReviewView) => reviewAsks(v) || v.rows.some(r => r.state === "archiving");
+/** The rows that still wait, by verdict: what the closed row says. */
+export const reviewCounts = (rows: readonly ReviewRow[]) => Object.fromEntries(VERDICTS.map(v => [v, rows.filter(r => r.verdict === v && rowOpen(r)).length])) as Record<Verdict, number>;
 
 /**
  * Whether a click may archive these rows (`review-archives-only-picks`): Proven rows together, one Can't prove row
- * alone, never a Loose ends row. Null is yes; otherwise why not.
+ * alone, and one Loose ends row alone, only when the developer was asked again (`anyway`). Null is yes; otherwise why not.
  */
-export function pickRefusal(rows: readonly { workspaceId: string; title: string; verdict: Verdict; state: ReviewRow["state"] }[], ids: readonly string[]): string | null {
+export function pickRefusal(rows: readonly { workspaceId: string; title: string; verdict: Verdict; state: ReviewRow["state"] }[], ids: readonly string[], anyway = false): string | null {
   if (!ids.length) return "Pick at least one workspace.";
   for (const id of ids) {
     const row = rows.find(r => r.workspaceId === id);
     if (!row) return "That workspace isn't in this review any more.";
-    if (row.verdict === "loose_ends") return `${row.title} has loose ends, so the review can't archive it.`;
-    if (row.verdict === "cant_prove" && ids.length > 1) return "A workspace the review couldn't prove is archived on its own, one at a time.";
+    if (row.verdict === "loose_ends" && !anyway) return `${row.title} has loose ends, so its row asks once more before it is archived.`;
+    if (row.verdict !== "proven" && ids.length > 1) return "A workspace the review couldn't prove is archived on its own, one at a time.";
   }
   return null;
 }

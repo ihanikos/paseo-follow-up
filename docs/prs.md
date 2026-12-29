@@ -1250,7 +1250,7 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
   the app loses none of it (invariant 1465.7, `words-survive-closing`; on a phone `client/kept-device.ts`): opened again the words are in the box, a verdict nobody
   answered is asked about and never sent again by itself, and one too old for the worker to remember reads **Maybe sent already** with a link to the PR. A Summary typed on the PR's own page that nobody has yet
   opens the session's box by itself, once a visit, as Comment and without taking the keyboard (`a-kept-summary-opens-its-box`, invariant 1465.7): the words are seen
-  and go with whichever verdict is given. Showing it writes nothing; typing or a verdict takes it over. Over words of its own the session shows both, one under the other. One a
+  and go with whichever verdict is given. Showing it writes nothing; typing or a verdict takes it over. Its copy on the device goes once the new words are written there, so with a full storage it stays, and only the new ones show. Changed in another window while the worker is asked about it, it is asked about again. Over words of its own the session shows both, one under the other. One a
   press sent without an answer is asked about first, and stays closed only when the worker knows a review with exactly those words went on this commit. A read that began before a save is dropped, and while a
   review is held or on its way nothing is saved, only asked about. A verdict given here is in that store from before it is sent until the worker says what became of it, so every view
   asks about it and none saves its words; one the worker doesn't know is taken back by its id, and the PR is free again

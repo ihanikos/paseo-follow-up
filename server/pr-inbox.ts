@@ -580,7 +580,7 @@ export class PrInbox {
   private bodies = new Map<string, string>();
   /** The pane's images: what each paired address stands for, and the bytes read (invariant 443). */
   private images = new PrImages();
-  private details = new Map<string, { head: string; updatedAt: number; at: number; value: PrDetail; branch: string; base: string; closing: PrIssueLink[]; pending: PendingReview | null; /** GitHub's id for it, and when its Viewed marks were last read. */ id: string; viewedAt: number; /** Some of its threads weren't read: its row's counts are an earlier read's. */ unread: boolean }>();
+  private details = new Map<string, { head: string; updatedAt: number; at: number; value: PrDetail; branch: string; base: string; closing: PrIssueLink[]; pending: PendingReview | null; /** GitHub's id for it, and when its Viewed marks were last read. */ id: string; viewedAt: number; /** Some of its threads weren't read: its row's counts are an earlier read's. */ unread: boolean; /** When its change request was sent (`asksAt`). */ asks: number }>();
   /** Counts the Viewed marks sent, so a read that began before one never undoes it. */
   private marked = 0;
   /** Patches read when a file opens, by REST page, kept for the head they were read at (invariant 331). */
@@ -1599,11 +1599,16 @@ export class PrInbox {
     // Its tracked workspace too, as the list's rows have (a local lookup): the pane's Open workspace and the workspace's
     // waiting line draw from the first frame instead of arriving with the list and moving the pane (invariant 807).
     if (row) await this.owner(row);
+    const asks = asksAt(pr);
     // Threads not read: the row before says how many and whose turn, and a change request never reads as answered by them.
     if (row && (unread || rest?.stopped)) {
-      const was = unread ? this.cache?.prs.find(p => prKey(p) === key) ?? kept?.value.pr : undefined;
+      const inList = unread ? this.cache?.prs.find(p => prKey(p) === key) : undefined, was = inList ?? (unread ? kept?.value.pr : undefined);
       if (was) row.threads = was.threads;
-      if (was?.answered && was.headSha === row.headSha && was.decision === row.decision) row.answered = was.answered; else delete row.answered;
+      // "pushed" and "re-requested" need no thread: this read says them, or they aren't so. "replied" stays the row's
+      // before, for the change request it answered (as `keepTurn`), never for a newer one.
+      if (row.answered !== "pushed" && row.answered !== "re-requested") {
+        if (was?.answered === "replied" && was.headSha === row.headSha && was.decision === row.decision && (inList ? this.listAsks(key, asks) : kept?.asks === asks)) row.answered = "replied"; else delete row.answered;
+      }
     }
     const value: PrDetail = { key, body: String(pr.body ?? ""), images, ...threads, reviews, ...filesOf(pr.files), ...facts, linked: await this.linkedOf(key, branch, closing),
       ...(typeof pr.viewerDidAuthor === "boolean" ? { mine: pr.viewerDidAuthor } : {}), ...(baseOf(pr) ? { base: baseOf(pr) } : {}),
@@ -1614,9 +1619,14 @@ export class PrInbox {
     // the list's read of the same PR, landing after, reuses this one instead of asking GitHub again (invariant 807).
     // The reply's own update time when it draws no row, so which of the two reads lands first never moves the kept read
     // (invariant 443: a list landing after the pane's first read re-read a signed read inside its 300 s, 12-19).
-    this.details.set(key, { head: String(pr.headRefOid ?? ""), updatedAt: known?.updatedAt ?? row?.updatedAt ?? ms(pr.updatedAt), at: this.now(), value, branch, base: pr.baseRefName && pr.baseRefName === pr.repository?.defaultBranchRef?.name && pr.rebased?.filteredCount === 0 ? String(pr.baseRefName) : "", closing, pending: pendingOf(pr), id: String(pr.id ?? ""), viewedAt: marked === this.marked ? this.now() : 0, unread });
+    this.details.set(key, { head: String(pr.headRefOid ?? ""), updatedAt: known?.updatedAt ?? row?.updatedAt ?? ms(pr.updatedAt), at: this.now(), value, branch, base: pr.baseRefName && pr.baseRefName === pr.repository?.defaultBranchRef?.name && pr.rebased?.filteredCount === 0 ? String(pr.baseRefName) : "", closing, pending: pendingOf(pr), id: String(pr.id ?? ""), viewedAt: marked === this.marked ? this.now() : 0, unread, asks });
     if (this.details.size > 50) this.details.delete(this.details.keys().next().value!);
     return this.queuedDetail(value);
+  }
+  /** Whether the list's own read of a PR had the change request sent at `asks`, and no other. */
+  private listAsks(key: string, asks: number): boolean {
+    const read = [...this.lastReplies.values()].flatMap(r => [...r?.data?.open?.nodes ?? [], ...r?.data?.merged?.nodes ?? []]).filter(n => keyOf(n) === key);
+    return read.length > 0 && read.every(n => asksAt(n) === asks);
   }
   /** GitHub numbers issues and PRs together, so a "#12" someone pointed at may be an issue: read only once it is no PR. */
   private async issueOf(ref: { repo: string; number: number; vars: Record<string, string> }): Promise<{ title: string; body: string; issue: string } | null> {
