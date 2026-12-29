@@ -492,6 +492,11 @@ instructions say the same whatever the setting (invariant `answers-wait-on-one-c
 - **No repair, and not finished** (invariant `a-prepared-answer-is-no-repair`): a thread whose answer waits or was turned
   down is no repair for the agent until somebody writes in it (`held`, `shared/pr-ownership.ts`). The pull request still
   counts it as open, and its row says "its answers wait for you".
+- **The Assistant** needs the developer's word for its very text, whatever the setting
+  ([ai-roles.md](ai-roles.md#the-assistant-beta)). Without it, its answer waits on the same card when the pull request is the
+  developer's own; on anybody else's the card only opens it.
+- **Answered another way meanwhile**, on their word or by the setting: the kept answer goes, also one nobody knows the fate
+  of, and the card with it.
 - **GitLab**: Follow-up has no tool that replies on a merge request, so there is no card. The agent leaves the discussions
   alone and puts its answers in its last message, unless the developer picked that agents reply.
 

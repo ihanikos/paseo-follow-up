@@ -514,6 +514,7 @@ export class AgentActions {
     const held = await build(args, { call: (method, i) => this.d.rpc!.call(method, i, actor), workspace: id => gate.workspace(id), mergeLabels: repo => gate.mergeLabels(repo) });
     if ("stop" in held) return { ran: false, why: held.stop };
     const { act, input } = held;
+    if (act?.verb === "reply" && steps) return steps.held(caller, act, call, saw => work(input, saw));
     return act ? gate.run(caller, act, saw => work(input, saw)) : work(input);
   }
 

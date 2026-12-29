@@ -72,7 +72,7 @@ async function world(t: TestContext, o: { config?: ReturnType<typeof emptyPrWork
   const gate = new StepGate({ assistant: async c => c === o.assistant, holder: async () => (await store.snapshot()).workspaces.find(x => x.enable_tracking) ?? null, store, mode: async () => "work-around", asked: () => undefined, now: () => clock, mine: async () => w.mine,
     workflow: async repo => { if (w.settingDown) throw new Error("Can't read"); return workflowFor(w.config, repo, ["sam"]).workflow; }, word: (c, act, work, as) => word.run(c, act, work, as), answers, freeze: (_w, args) => runner.freeze(crypto.randomUUID(), "pr_step", args) });
   const agent = new AgentActions({ ...deps, theirWord: { applies: async c => c === o.assistant, run: (c, a, work) => word.run(c, a, work), workspace: context.workspace, mergeLabels: context.mergeLabels },
-    prSteps: { run: (...a) => gate.run(...a), loosen: (...a) => gate.loosen(...a), saved: context.saved, into: context.into, more: async () => ["In example/app, agents may then merge by themselves."] } });
+    prSteps: { run: (...a) => gate.run(...a), loosen: (...a) => gate.loosen(...a), held: (...a) => gate.held(...a), saved: context.saved, into: context.into, more: async () => ["In example/app, agents may then merge by themselves."] } });
   const act = async (tool: AgentTool, args: Record<string, unknown>, by = ME) => {
     const dry = await agent.run(by, tool, args) as { planId: string };
     assert.ok(dry.planId, JSON.stringify(dry));

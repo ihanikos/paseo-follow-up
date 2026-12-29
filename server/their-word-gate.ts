@@ -153,7 +153,7 @@ export class TheirWord {
    * `saw`: the run's own answer, when what it returns is a shorter one.
    */
   async run(caller: string, act: Act, work: (saw: (answer: unknown) => void) => Promise<unknown>, as?: WordAs): Promise<unknown> {
-    const refuse = (covers: readonly Cover[]) => as ? as.refuse(covers) : this.refuse(caller, act, covers);
+    const refuse = async (covers: readonly Cover[]) => await as?.refuse(covers) ?? this.refuse(caller, act, covers);
     let covers: Cover[];
     try {
       const questions = (await this.d.store.snapshot()).assistant?.questions ?? [];

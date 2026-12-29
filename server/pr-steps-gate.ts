@@ -151,7 +151,7 @@ export type StepGateDeps = {
   /** The workspace that holds this agent's cards; null when Follow-up doesn't follow it. */ holder(caller: string): Promise<Workspace | null>;
   /** The saved workflow of a repository. */ workflow(repo: string): Promise<StepSettings | null>;
   /** Answers on review comments that wait for the developer's press (server/pr-answers.ts). */
-  answers: Pick<PrAnswers, "prepare" | "use" | "sent" | "newest">;
+  answers: Pick<PrAnswers, "prepare" | "use" | "sent" | "done" | "newest">;
   /** What the developer allowed this agent for single threads of a pull request when they started it: `id` is that permission's own. */
   allows?(caller: string, key: string): Promise<Allowed | null>;
   /** Whether the developer opened it, from any of their accounts; null: not known. */ mine(key: string): Promise<boolean | null>;
@@ -222,14 +222,8 @@ export class StepGate {
     // Fix only and Off leave comments to people: the tool's own handler says so (server/pr-inbox.ts).
     const flow = repo ? await this.d.workflow(repo).catch(() => null) : null;
     if (flow?.reviewComments && flow.reviewComments !== "reply") return work();
-    if (await this.allowed(act, "reply").catch(() => false)) return work();
-    // Which comment it became is kept, so that resolving the thread afterwards isn't taken for somebody else's comment.
-    const noting = (by: string) => async (saw?: (answer: unknown) => void) => {
-      let sent: string | undefined;
-      const out = await work(answer => { saw?.(answer); sent = (answer as { thread?: { comments?: { id: string }[] } } | null)?.thread?.comments?.at(-1)?.id; });
-      if (!resolve && sent) await this.d.answers.sent(by, thread, sent).catch(() => undefined);
-      return out;
-    };
+    if (await this.allowed(act, "reply").catch(() => false)) return this.noting("setting", act, thread, work)();
+    const noting = (by: string) => this.noting(by, act, thread, work);
     const reopens = resolve && call.args.resolved === false;
     const given = reopens ? null : await this.d.allows?.(caller, key).catch(() => null), on = given?.threads.find(t => t.id === thread);
     if (given && on && await this.d.answers.use(given.id, key, thread, what, on.last).catch(() => false)) return noting(given.id)();
@@ -246,6 +240,34 @@ export class StepGate {
     if (reopens) return said(act, prepare);
     // "Answer the comments" is also about resolving what was answered.
     return said({ ...act, part: thread, since }, () => resolve ? said({ ...act, verb: "reply", part: `${thread} resolve`, since }, prepare) : prepare());
+  }
+
+  /**
+   * The Assistant's reply: on the developer's word for this very text, as before; else on the card with every answer when
+   * the pull request is the developer's own. Null from `prepares`: the card that only opens it (server/their-word-gate.ts).
+   */
+  held(caller: string, act: Act, args: Record<string, unknown>, work: (saw?: (answer: unknown) => void) => Promise<unknown>): Promise<unknown> {
+    const key = act.targets[0]!.key, thread = String(args.thread ?? "");
+    const prepares = async () => {
+      if (await this.d.mine(key).catch(() => null) !== true) return null;
+      const holder = await this.d.holder(caller).catch(() => null);
+      return holder ? this.d.answers.prepare(caller, holder.id, { key, thread, body: String(args.body ?? "") }) : null;
+    };
+    return this.d.word(caller, act, this.noting("word", act, thread, work), { own: null, refuse: prepares });
+  }
+
+  /**
+   * Which comment a reply became is kept, so that resolving the thread afterwards isn't taken for somebody else's comment;
+   * and an answer still kept for that thread goes.
+   */
+  private noting(by: string, act: Act, thread: string, work: (saw?: (answer: unknown) => void) => Promise<unknown>) {
+    return async (saw?: (answer: unknown) => void) => {
+      let sent: string | undefined;
+      const out = await work(answer => { saw?.(answer); sent = (answer as { thread?: { comments?: { id: string }[] } } | null)?.thread?.comments?.at(-1)?.id; });
+      if (act.verb === "reply" && sent) await this.d.answers.sent(by, thread, sent).catch(() => undefined);
+      await this.d.answers.done(act.targets[0]!.key, thread).catch(() => undefined);
+      return out;
+    };
   }
 
   /** A change of the settings that would let agents do more: always the developer's press. `more`: what they could do then. */
@@ -291,7 +313,7 @@ function stepCard(w: Workspace, act: FrozenAct, caller: string, mode: QuestionMo
 }
 
 /** What `AgentActions` needs of the gate (index.server.ts puts it together). */
-export type PrSteps = Pick<StepGate, "run" | "loosen"> & Pick<StepContext, "saved" | "into"> & {
+export type PrSteps = Pick<StepGate, "run" | "loosen" | "held"> & Pick<StepContext, "saved" | "into"> & {
   /** What a change of the settings lets agents do that they can't now, one line each. */ more(tool: AgentTool, args: unknown): Promise<readonly string[]>;
 };
 

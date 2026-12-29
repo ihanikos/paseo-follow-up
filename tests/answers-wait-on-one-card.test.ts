@@ -14,6 +14,7 @@ import { developerAnswer, dismissQuestion } from "../server/questions";
 import { rpcBridge } from "../server/rpc-bridge";
 import { Store } from "../server/store";
 import { TheirWord } from "../server/their-word-gate";
+import { ASSISTANT_KEY, holderOf } from "../shared/model";
 import { DEVELOPER } from "../shared/actor";
 import { prWait } from "../shared/overview-waits";
 import { reviewAsks, threadsToCount, threadsToFix, waitsOnReviewer } from "../shared/pr-ownership";
@@ -29,7 +30,7 @@ const KEY = "example/app#1", ME = "main-agent";
 type Comment = { id: string; author: string; body: string; at: number };
 type Thread = { resolved: boolean; comments: Comment[]; gone?: boolean; long?: boolean };
 
-async function world(t: TestContext, o: { threads?: number; config?: ReturnType<typeof emptyPrWorkflowConfig>; mine?: boolean } = {}) {
+async function world(t: TestContext, o: { threads?: number; config?: ReturnType<typeof emptyPrWorkflowConfig>; mine?: boolean; assistant?: boolean } = {}) {
   const dir = await tempDir(t, "pr-answers-"), store = testStore(Store, dir);
   const w = {
     now: clock, open: true, down: false, lose: null as null | "posted" | "not", /** What the lost answer said, and which of the two it was. */ error: "socket hang up", on: null as null | "reply" | "resolve", refuse: null as string | null, mine: o.mine ?? true, chat: [] as { user: string; id: string; at: number }[], sent: [] as string[], heard: [] as string[], asked: [] as string[], reads: 0, /** Reads of the threads that still work. */ downAfter: null as number | null,
@@ -37,7 +38,7 @@ async function world(t: TestContext, o: { threads?: number; config?: ReturnType<
     config: o.config ?? emptyPrWorkflowConfig(), allows: null as null | { id: string; threads: { id: string; last: string }[] },
   };
   const threadsNow = () => [...w.threads].filter(([, x]) => !x.resolved && !x.gone).map(([id, x]) => ({ id, updatedAt: new Date(x.comments.at(-1)!.at).toISOString(), by: x.comments[0]!.author }));
-  await store.mutate(s => { s.workspaces = [workspace({ prs: [pr({ snapshot: snapshot({ mine: true, threads: threadsNow() }) })] })]; });
+  await store.mutate(s => { s.workspaces = [workspace({ prs: [pr({ snapshot: snapshot({ mine: true, threads: threadsNow() }) })] })]; if (o.assistant) s.assistant = workspace({ id: ASSISTANT_KEY, prs: [] }); });
   const observe = () => store.mutateWorkspace("workspace", x => { recordSnapshot(x.prs[0]!, snapshot({ mine: true, observedAt: new Date(w.now).toISOString(), state: w.open ? "OPEN" : "CLOSED", threads: threadsNow() }), w.now); });
   let ids = 0;
   const act = async (thread: string, what: "reply" | "resolve", body?: string) => {
@@ -58,25 +59,26 @@ async function world(t: TestContext, o: { threads?: number; config?: ReturnType<
     read: async (_k, id) => { if (!w.threads.has(id)) throw new Error("That thread isn't on #1 any more."); return { where: `src/part${id.slice(1)}.ts:${id.slice(1)}`, last: w.threads.get(id)!.long ? null : seen.get(id)! }; }, tails,
     reply: (_k, id, body) => act(id, "reply", body), resolve: (_k, id) => act(id, "resolve") });
   let answers = make();
-  const runners = () => new CardActs({ at: "workspace", store, reachable: async () => true, asked: () => undefined, send: async id => { w.heard.push(id); }, retryMs: 5, dry: (_tool, args) => answers.plan(args as never), world: async () => ({ state: await store.snapshot(), rows: [], now: w.now, timeZone: null, workflows: null }) });
+  const runners = () => new CardActs({ at: o.assistant ? ASSISTANT_KEY : "workspace", store, reachable: async () => true, asked: () => undefined, send: async id => { w.heard.push(id); }, retryMs: 5, dry: (_tool, args) => answers.plan(args as never), world: async () => ({ state: await store.snapshot(), rows: [], now: w.now, timeZone: null, workflows: null }) });
   let runner = runners();
-  const words = () => new TheirWord({ directory: dir, applies: async () => false, turn: () => ({ id: "t1", at: null }), sources: { ledger: async () => [], defer: async () => false, session: async () => false, schedule: async () => false }, known: async () => ({ workspaces: [], prs: [KEY] }), holder: async () => { throw new Error("unused"); }, store, mode: async () => "work-around", over: async () => new Map(), now: () => w.now,
+  const words = () => new TheirWord({ directory: dir, applies: async () => !!o.assistant, turn: () => ({ id: "t1", at: null }), sources: { ledger: async () => [], defer: async () => false, session: async () => false, schedule: async () => false }, known: async () => ({ workspaces: [], prs: [KEY] }), holder: async () => { if (!o.assistant) throw new Error("unused"); return (await store.snapshot()).assistant!; }, store, mode: async () => "work-around", over: async () => new Map(), now: () => w.now,
     read: async () => ({ entries: w.chat.map((l, i) => ({ seqStart: i, timestamp: new Date(l.at).toISOString(), turnId: "t1", item: { type: "user_message", text: l.user, messageId: l.id } })), start: true }) as never });
   let word = words();
   const any = z.any(), bridge = rpcBridge(new Map<string, any>([["follow.pr-thread-plan", { input: any, run: (i: any) => ({ where: `on ${i.thread}`, action: i.action }) }], ["follow.pr-thread", { input: any, run: (i: any) => act(i.thread, i.action, i.body) }]]), () => ({}));
-  const gate = new StepGate({ assistant: async () => false, holder: async () => (await store.snapshot()).workspaces.find(x => x.enable_tracking) ?? null, workflow: async repo => workflowFor(w.config, repo, ["sam"]).workflow, mine: async () => w.mine, answers: { prepare: (...a) => answers.prepare(...a), use: (...a) => answers.use(...a), sent: (...a) => answers.sent(...a), newest: (...a) => answers.newest(...a) }, allows: async () => w.allows,
+  const gate = new StepGate({ assistant: async () => !!o.assistant, holder: async () => o.assistant ? (await store.snapshot()).assistant! : (await store.snapshot()).workspaces.find(x => x.enable_tracking) ?? null, workflow: async repo => workflowFor(w.config, repo, ["sam"]).workflow, mine: async () => w.mine, answers: { prepare: (...a) => answers.prepare(...a), use: (...a) => answers.use(...a), sent: (...a) => answers.sent(...a), done: (...a) => answers.done(...a), newest: (...a) => answers.newest(...a) }, allows: async () => w.allows,
     word: (c, a, work, as) => word.run(c, a, work, as), freeze: async () => { throw new Error("unused"); }, store, mode: async () => "work-around", asked: () => undefined, now: () => w.now });
   const context: Pick<StepContext, "saved" | "into"> = { saved: () => [], into: async () => null };
   const agent = new AgentActions({ store, rpc: bridge, now: () => w.now, prActions: {} as never, engine: {} as never, inbox: { list: async () => ({ enabled: true, rows: [] }), act: async () => ({ results: [] }), noteAction: async () => undefined },
-    prSteps: { run: gate.run.bind(gate), loosen: gate.loosen.bind(gate), ...context, more: async () => [] } } as unknown as AgentActionDeps);
+    ...(o.assistant ? { theirWord: { applies: async () => true, run: (...a: Parameters<TheirWord["run"]>) => word.run(...a), workspace: async (id: string) => ({ title: id, url: null }), mergeLabels: async () => null } } : {}),
+    prSteps: { run: gate.run.bind(gate), loosen: gate.loosen.bind(gate), held: gate.held.bind(gate), ...context, more: async () => [] } } as unknown as AgentActionDeps);
   const tool = async (name: AgentTool, args: Record<string, unknown>, by = ME) => { const dry = await agent.run(by, name, args) as { planId: string }; assert.ok(dry.planId, JSON.stringify(dry)); return await agent.run(by, name, { ...args, confirm: true, planId: dry.planId }) as { ran?: boolean; prepared?: boolean; why?: string; next?: string; newest?: string }; };
   const reply = (id: string, body = `Renamed ${id}.`) => tool("pr_reply", { key: KEY, thread: id, body }), resolve = (id: string, resolved = true) => tool("pr_resolve", { key: KEY, thread: id, resolved });
-  const questions = async () => (await store.snapshot()).workspaces[0]!.questions as Question[], open = async () => (await questions()).filter(isOpen);
+  const at = o.assistant ? ASSISTANT_KEY : "workspace", questions = async () => holderOf(await store.snapshot(), at)!.questions as Question[], open = async () => (await questions()).filter(isOpen);
   const card = async () => { const all = await open(); assert.equal(all.length, 1, `one card, not ${all.map(q => q.title).join(" / ")}`); return all[0]!; };
   const press = async (id: string, choice = "A", more?: string) => {
-    const due = await store.mutateWorkspace("workspace", x => { developerAnswer(x, id, choice, more, "send", w.now, DEVELOPER, { shown: { starts: startsOf(x.questions.find(q => q.id === id)!, choice), whole: true } }); return actsOf(x.questions.find(q => q.id === id)!).some(a => a.state === "due"); });
+    const due = await store.mutateWorkspace(at, x => { developerAnswer(x, id, choice, more, "send", w.now, DEVELOPER, { shown: { starts: startsOf(x.questions.find(q => q.id === id)!, choice), whole: true } }); return actsOf(x.questions.find(q => q.id === id)!).some(a => a.state === "due"); });
     if (due) { await runner.run(id); await runner.settle(); }
-    await answers.answered("workspace");
+    await answers.answered(at);
   };
   t.after(() => answers.stop());
   return { w, dir, store, reply, resolve, questions, open, card, press, observe, seen, end: () => answers.turnEnded(ME), answers: () => answers, runner: () => runner,
@@ -210,6 +212,8 @@ test("an answer nobody knows the fate of never blocks its thread: two minutes la
   const k = await lost(t); k.writes("T1");
   assert.match((await k.reply("T1", "That too.")).why!, /Somebody wrote in this thread since you read it/);
   k.seen.set("T1", k.w.threads.get("T1")!.comments.at(-1)!.id); assert.equal((await k.reply("T1", "That too.")).prepared, true);
+  // Answered another way: that one goes too.
+  const m = await lost(t); await m.answers().done(KEY, "T1"); assert.doesNotMatch(await m.file(), /Renamed T1/);
 });
 
 test("\"Not sent\" only when GitHub refused it and it isn't there: a timeout, or something that went wrong, isn't known", async t => {
@@ -419,4 +423,30 @@ test("a file that can't be read is never an empty one", async t => {
   const g = new PrAnswers({ directory: f.dir, store: f.store, read: async () => ({ where: "a", last: "c2" }), tails: async () => ({ open: true, threads: new Map() }), reply: async () => { throw new Error("unused"); }, resolve: async () => undefined, mode: async () => "work-around", asked: () => undefined });
   await assert.rejects(g.open()); await assert.rejects(g.use("start-1", KEY, "T1", "reply", "c1"));
   assert.equal(await f.file(), "{");
+});
+
+test("answered another way meanwhile: its answer goes from the card, and the card with it when it was the only one", async t => {
+  const f = await world(t);
+  await f.reply("T1"); await f.reply("T2"); await f.end(); const both = await f.card();
+  f.w.now += 1000; f.says("answer the comments"); f.w.now += 1000;
+  await f.reply("T1", "Sent on your word.");
+  const one = await f.card();
+  assert.notEqual(one.id, both.id); assert.ok(!text(one).includes("T1") && text(one).includes("Renamed T2."));
+  await f.reply("T2", "This one too.");
+  assert.deepEqual([await f.open(), f.w.sent], [[], ["T1: Sent on your word.", "T2: This one too."]]);
+  assert.equal((await f.questions()).at(-1)!.closed?.reason, "Answered already.");
+});
+
+test("the Assistant's own reply waits on the same card; on somebody else's pull request its card only opens it", async t => {
+  const f = await world(t, { assistant: true });
+  assert.equal((await f.reply("T1")).prepared, true); await f.reply("T2");
+  assert.deepEqual([await f.open(), f.w.sent], [[], []]);
+  await f.end(); const q = await f.card();
+  assert.equal(q.title, "2 answers are ready on example/app#1");
+  await f.press(q.id);
+  assert.deepEqual([f.w.sent, await f.open()], [["T1: Renamed T1.", "T2: Renamed T2."], []]);
+  const g = await world(t, { assistant: true, mine: false });
+  assert.equal((await g.reply("T1")).prepared, undefined);
+  const only = await g.card();
+  assert.ok(only.awaits && !isStepCard(only)); assert.deepEqual(g.w.sent, []);
 });

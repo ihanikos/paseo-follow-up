@@ -188,6 +188,22 @@ export class PrAnswers {
       if (u) u.comment = comment; else f.used.push({ by, thread, act: "reply", at: this.iso(), comment });
     }));
   }
+  /** It was answered or resolved another way: what was kept for that thread goes, and an open card is made again without it. */
+  async done(key: string, thread: string): Promise<void> {
+    const held = (await this.load()).groups.filter(g => same(g.key, key) && g.answers.some(a => a.thread === thread && a.state !== "sending"));
+    for (const { workspaceId } of held) {
+      const left = await this.turn(async () => {
+        const cards = (w: Workspace | undefined) => (w?.questions ?? []).filter(q => isOpen(q) && cardOf(q) && same(cardOf(q)!.key, key));
+        await this.change(f => { const g = PrAnswers.of(f, workspaceId, key, this.iso()); g.answers = g.answers.filter(a => a.thread !== thread || a.state === "sending"); });
+        const asked = cards(holderOf(await this.d.store.snapshot(), workspaceId)).length > 0, g = await this.group(workspaceId, key);
+        const more = !!g && (g.answers.some(a => a.state === "waiting") || !!g.told.length);
+        if (asked && !more) await this.d.store.mutateWorkspace(workspaceId, w => { for (const q of cards(w)) closeAsk(q, { at: this.iso(), reason: "Answered already.", by: null }); });
+        await this.settle(workspaceId); await this.hold();
+        return asked && more;
+      });
+      if (left) await this.ask(workspaceId, key);
+    }
+  }
   /** When the newest comment of a thread was written that isn't an agent's own reply; null when the thread is gone. */
   async newest(key: string, thread: string): Promise<number | null> {
     const own = new Set((await this.load()).used.flatMap(u => u.thread === thread && u.comment ? [u.comment] : []));

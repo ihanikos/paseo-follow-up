@@ -4857,7 +4857,7 @@ export default function contribute(host: PluginServerContext) {
     asked: (caller, workspaceId, question) => { void decisionsOpened(caller, workspaceId, [question]).catch(() => undefined); feeds.home(); },
   });
   agentActionDeps.prSteps = {
-    run: (...a) => stepGate.run(...a), loosen: (...a) => stepGate.loosen(...a), saved: stepContext.saved, into: stepContext.into,
+    run: (...a) => stepGate.run(...a), loosen: (...a) => stepGate.loosen(...a), held: (...a) => stepGate.held(...a), saved: stepContext.saved, into: stepContext.into,
     more: async (tool, args) => {
       if (tool === "use_host_settings") return ["Agents may then do on pull requests what that host's settings allow."];
       const now = await prWorkflow.read(), next = structuredClone(now);
