@@ -10,7 +10,9 @@
    gate's own key, and never unrelated words since (`notesFor`). A
    plain refusal in any clause, typed words that name the issue without asking for its start, or another card that offered the same
    start and got another pick or was dismissed ends it, and a plan they approved with a note ends the same way; the
-   refusal quotes what ended it. An answer about a detail ends nothing. What was started on a press is kept on its
+   refusal quotes what ended it. An answer about a detail ends nothing. Later words of theirs in
+   another script can't be read here, so they leave the press unclear, and the start goes on a card (2026-12-28: a press followed by "no, leave it" in
+   Hebrew still started the work; "when it isn't clear that it still stands, it doesn't count"). What was started on a press is kept on its
    question, so it starts an issue once. A start that has no record here (on another host) and was cut off by a restart
    counts as made: the Assistant hears that nobody knows, and looks before it asks again. A pick that named no issue
    stands for one start, only while it is their newest message. Guarded by `tests/one-press-remembered.test.ts`,
