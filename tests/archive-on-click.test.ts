@@ -17,6 +17,7 @@ const ALLOWED: Record<string, string> = {
   "client/row-actions.ts": "The row menu's Archive pick, which RowMenu runs only from its confirm step.",
   "index.server.ts": "follow.archive-finished: Archive N's confirm on Home's Ready to archive header, or archive_finished's confirmed plan (the developer's ask). Only rows Home shows ready to archive, git re-read first, never forced (archive-never-forces, server/finish-archive.ts). And the weekly archive review's picks: only rows the developer clicked on its card, re-read right before, never forced (review-archives-only-picks, server/archive-review.ts).",
   "server/dispatch.ts": "Archives only a workspace New created: rolled back when its agent can't start (a-failed-dispatch-leaves-nothing-behind), or the developer's Undo within 10 minutes.",
+  "server/lasting-api.ts": "Paseo's API over the worker's own connection (an-rpc-s-client-ends-with-it): it only passes on an archive one of the callers listed here asked for, and decides none itself.",
   "server/overseer.ts": "The Overseer's own workspace, which it created: archived when the app chose another host's Assistant (one-assistant-on-one-host, invariant 478, `stepAside`); its overseer.json and daily messages stay. Never a developer's workspace.",
   "server/report-issue/session.ts": "Report an issue's own workspace (vendored from paseo-plugin-kit, wired by server/report-send.ts): rolled back when its agent can't start or it can't be followed, and archived once its one report is filed, cancelled or failed (a-report-runs-in-its-own-workspace).",
 };

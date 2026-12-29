@@ -1,5 +1,5 @@
 import type { Dirent } from "node:fs";
-import { open, readFile, readdir, realpath, stat } from "node:fs/promises";
+import { open, readdir, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { userStep, type TailStep } from "../shared/home";
@@ -10,8 +10,9 @@ import { foldTurn, type Turn, type TurnItem } from "../shared/turn";
  * An unloaded agent's Chat section, read from its provider's transcript on disk. Read-only and never
  * through the daemon: reading a timeline loads the agent for an hour (see shared/agent-load.ts).
  *
- * The record is Paseo's per-agent JSON under `$PASEO_HOME/agents/<cwd dir>/<agentId>.json`. The mapping
- * from record to file follows paseo-transcript-search:
+ * The record (provider, folder, session id) is asked of Paseo by the caller (server/agent-records.ts), so a reader here
+ * knows "no such agent" (a null record) from "Paseo couldn't be read" (the caller's error). The mapping from record to
+ * file follows paseo-transcript-search:
  * - Claude Code: `<config>/projects/<encoded cwd>/<sessionId>.jsonl`, falling back to that file name in any project.
  * - Codex: `<codex home>/sessions/YYYY/MM/DD/rollout-<time>-<threadId>.jsonl` (or `archived_sessions/`).
  * - Anything else whose native handle is an absolute path to a file.
@@ -25,23 +26,6 @@ export type AgentRecordLite = { id: string; provider: string; cwd: string; persi
 
 const list = async (path: string): Promise<Dirent[]> => { try { return await readdir(path, { withFileTypes: true }); } catch { return []; } };
 const isFile = async (path: string) => { try { return (await stat(path)).isFile(); } catch { return false; } };
-
-/** The agent's stored record (provider, cwd, session id). Credentials in `persistence.metadata` are never kept. */
-export async function agentRecord(paseoHome: string, agentId: string): Promise<AgentRecordLite | null> {
-  if (!/^[\w-]+$/.test(agentId)) return null;
-  const root = join(paseoHome, "agents");
-  for (const d of await list(root)) {
-    if (!d.isDirectory()) continue;
-    try {
-      const raw = JSON.parse(await readFile(join(root, d.name, `${agentId}.json`), "utf8"));
-      if (raw?.id !== agentId || typeof raw.provider !== "string") continue;
-      const p = raw.persistence && typeof raw.persistence === "object" ? raw.persistence : null;
-      return { id: agentId, provider: raw.provider, cwd: typeof raw.cwd === "string" ? raw.cwd : "", persistence: p ? { sessionId: str(p.sessionId), nativeHandle: str(p.nativeHandle) } : null };
-    } catch { /* not in this directory */ }
-  }
-  return null;
-}
-const str = (v: unknown) => typeof v === "string" && v ? v : null;
 
 /** Claude's project directory name for a cwd (ported from the daemon's project-dir.ts). */
 export function encodeProjectDir(input: string): string {
@@ -146,9 +130,8 @@ export function transcriptSteps(lines: string[]): TailStep[] {
 }
 
 /** The agent's last `n` steps from disk, or null when there is no readable transcript. */
-export async function transcriptTail(paseoHome: string, agentId: string, n: number, roots?: TranscriptRoots): Promise<TailStep[] | null> {
+export async function transcriptTail(record: AgentRecordLite | null, n: number, roots?: TranscriptRoots): Promise<TailStep[] | null> {
   try {
-    const record = await agentRecord(paseoHome, agentId);
     const file = record && await transcriptFile(record, roots);
     if (!file) return null;
     return transcriptSteps(await tailLines(file)).slice(-n);
@@ -263,14 +246,13 @@ export function parseLine(line: string): TranscriptItem[] {
 
 
 /** Whether `readTranscript` has a file to read for this agent. */
-export async function hasTranscript(paseoHome: string, agentId: string, roots?: TranscriptRoots): Promise<boolean> {
-  try { const record = await agentRecord(paseoHome, agentId); return !!record && !!await transcriptFile(record, roots); } catch { return false; }
+export async function hasTranscript(record: AgentRecordLite | null, roots?: TranscriptRoots): Promise<boolean> {
+  try { return !!record && !!await transcriptFile(record, roots); } catch { return false; }
 }
 
 /** The first developer messages and the last `limit` items of an agent's transcript, or null when there is none. */
-export async function readTranscript(paseoHome: string, agentId: string, limit: number, roots?: TranscriptRoots): Promise<{ first: TranscriptItem[]; tail: TranscriptItem[] } | null> {
+export async function readTranscript(record: AgentRecordLite | null, limit: number, roots?: TranscriptRoots): Promise<{ first: TranscriptItem[]; tail: TranscriptItem[] } | null> {
   try {
-    const record = await agentRecord(paseoHome, agentId);
     const path = record && await transcriptFile(record, roots);
     if (!path) return null;
     const { head, tail } = await headAndTail(path);
@@ -339,9 +321,8 @@ export function transcriptTurnItems(lines: string[]): { items: TurnItem[]; at: s
 }
 
 /** An unloaded agent's last turn from its transcript on disk, or null when there is no readable transcript. */
-export async function transcriptTurn(paseoHome: string, agentId: string, roots?: TranscriptRoots, turns?: number): Promise<{ turn: Turn; at: string | null } | null> {
+export async function transcriptTurn(record: AgentRecordLite | null, roots?: TranscriptRoots, turns?: number): Promise<{ turn: Turn; at: string | null } | null> {
   try {
-    const record = await agentRecord(paseoHome, agentId);
     const file = record && await transcriptFile(record, roots);
     if (!file) return null;
     // Older turns (the Chat section reading back) read further back: a bigger tail per turn, still bounded.

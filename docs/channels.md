@@ -334,6 +334,11 @@ itself, without AI (`a-line-message-is-kept-until-answered`, `server/line-owed.t
   finished the turn that had it, or was stopped after it sent something in that conversation (on Slack: in that thread).
   A turn that failed after a first "on it" didn't finish: the message stays, and the plain line says so.
   An agent's answer on its way to the Assistant for a line is kept the same way.
+- **A turn that couldn't be read.** A finished turn may have only compacted, which answers nothing, and its read can fail.
+  If the Assistant wrote in that conversation meanwhile, the message is answered and never goes again. Otherwise the turn
+  is read again every 30 seconds until two minutes after its end (`readTurn`, `server/turn-timeline.ts`), also after a
+  restart. Work in it answers the message. Still unreadable: the message goes again, at once the first time and then after
+  15, 30 and 60 minutes, with the line that asks to write nothing if it was answered. Nothing is said on the line.
 - **Sent again.** A turn that failed or was stopped before that leaves the message owed. The same words go again, still
   as the developer's, with one `[thread] ` line under the header that says so and asks not to repeat what was done or written, and to write nothing if it had answered in full. When:
   a minute after the usage limit resets, else after 5, 15, 30 and then every 60 minutes, and at once when the Assistant
@@ -527,7 +532,7 @@ The developer chose (Q315, 2026-12-16): the Assistant's words go to Telegram eve
 - **Agent parity.** `telegram_status` shows the setting. `telegram_act` action `redaction` (planned, audited) turns
   it on or off and replaces the rules; it's the only control (Settings doesn't show the rules). Changes go one at a
   time (`changeSettings`), so two at once both land.
-- **What it is, in plain words.** The status carries `privacy` (`settings.telegram.cloud`): Telegram bot chats are
+- **What it is, in plain words.** The status carries `privacy` (`CLOUD_CHATS`): Telegram bot chats are
   cloud chats, not end-to-end encrypted, and only the bot token is always cut out. The README says the same.
 
 ### Tests
@@ -624,13 +629,17 @@ A wrong code is never answered; the card shows how many tries its sender has lef
 ### The app
 
 Each teammate makes their own app: Slack may hand a Socket Mode message to any of an app's open connections, so two
-people on one app would lose messages to each other. The app's name therefore carries its owner's, "Follow-up · alice",
+people on one app would lose messages to each other. The app's name therefore carries its owner's, "Follow-up (alice)",
 so several Follow-ups in one workspace can be told apart.
 
 The first setup step asks for that name. It is prefilled with the first word of the host's global git `user.name`
 (`gitFirstName`, read only while the setup steps show), saved as it is typed (`slack_act` `name` for agents) and kept in
-`slack/line.json`; empty means plain "Follow-up". `slackAppNames` cuts the names to Slack's limits (35 characters for the
-app, 80 for the bot), never through an emoji or an accented letter. **Create your Slack app** opens `slackCreateLink`:
+`slack/line.json`; empty means plain "Follow-up". `slackAppNames` keeps what Slack takes of it (letters a to z, digits, space, dot, dash,
+underscore: Slack makes a username out of the bot's name and refuses the whole manifest when it can't, as it did for
+"Follow-up · alice") and cuts it to Slack's limits (35 characters for the app, 80 for the bot), never the closing
+bracket. When that isn't what was typed, a line under the field says what the app will be called (`setup.note`).
+**Create your Slack app** asks first when there is no name (`setup.ask`: why one helps, back to the name, or create
+without it), in the page and only while there is no app yet. It opens `slackCreateLink`:
 Slack's own create page with the manifest filled in (`api.slack.com/apps?new_app=1&manifest_json=…`). An app that
 already exists is renamed in Slack (App Home → display name). The link, the token reading and the words for Slack's
 errors are the plugin kit's `slack-setup` module (`shared/slack-setup/`), the same as in Send to Paseo.

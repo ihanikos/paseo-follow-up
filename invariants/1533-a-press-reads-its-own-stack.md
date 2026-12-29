@@ -10,6 +10,10 @@
    those acted on are read all the same, so a review goes on with new commits and checks. A background read that was held
    never makes the list look new, and a whole read an action asked for stays owed until one goes (`Cache.owed`). One held by
    Follow-up's own counter before it was sent holds background reads only, too; GitHub's own refusal holds every read.
+   With several accounts the list waits for all of them when one runs low, and the estimate of what a read will cost starts
+   that wait before the reserve itself is reached: 3 points per 20 PRs and 2 per hundred open threads earlier.
+   While GitHub waits, a GitLab host is still asked, also one that failed: once a minute with the page open, else once in
+   ten minutes, however many ask.
    A row whose threads' authors came from the last read counts as that read's, and an answer asked for before a reread
    never comes out as the newer one.
    Measured on a simulated hour (140 PRs with one open thread each on each of two accounts, an ask every 30 seconds, an

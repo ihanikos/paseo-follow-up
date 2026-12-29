@@ -45,8 +45,8 @@ test("one new card is told once: on the line as it is made, and in the chat at t
   };
   class DaemonClient { constructor() { return new Proxy(daemon, { get: (of, key) => key === "then" || typeof key === "symbol" ? undefined : key in of ? of[key] : () => Promise.reject(new Error(`no ${key} here`)) }) as never; } }
   const g = globalThis as { require?: NodeJS.Require }, load = g.require!;
-  g.require = Object.assign((name: string) => name === "@getpaseo/client/internal/daemon-client" ? { DaemonClient } : load(name), load); t.after(() => { g.require = load; });
-  // A handler's Paseo: it lists no project, so the start on the card can't be made any more.
+  g.require = Object.assign((name: string) => name === "@getpaseo/client/internal/daemon-client" ? { DaemonClient } : name === "@getpaseo/client" ? { createPaseoApi: () => paseo } : load(name), load); t.after(() => { g.require = load; });
+  // Paseo's API, the worker's own as a handler's: it lists no project, so the start on the card can't be made any more.
   const paseo = { workspaces: { ref: () => ({ refresh: async () => null }) }, projects: { list: async () => ({ entries: [] }) },
     agents: { ref: () => ({ refresh: async () => ({ agent }), send: async (text: string) => { sent.push(text); }, timeline: { refetch: async () => ({ entries: [...chat] }) } }) } };
 

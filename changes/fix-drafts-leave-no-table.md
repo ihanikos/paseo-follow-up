@@ -1,0 +1,1 @@
+- Follow-up uses less memory when it follows many workspaces.

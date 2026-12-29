@@ -55,6 +55,8 @@ export type PrReviewsDeps = {
   reviewComments?: (repo: string) => ReviewCommentsMode;
   /** After a review is sent: the pane's kept read and the list read again. */
   sent?: (key: string, event: ReviewEvent) => void;
+  /** Puts the box of an image comment on a picture of its own, right before the review goes (server/box-picture.ts). Never fails; without it the box goes in words. */
+  pictures?: <C extends Pick<ReviewDraft["comments"][number], "image">>(key: string, comments: readonly C[], again: boolean) => Promise<C[]>;
   /** GitLab merge requests (invariant 410): the reader and writer, loaded on the first GitLab review. */
   gitlab?: () => Promise<GitlabReviewer>;
 };
@@ -199,6 +201,8 @@ export class PrReviews {
     if (!of) return this.view(key);
     await this.turns.get(key)?.catch(() => undefined);
     const v = await this.view(key), was = v.comments.some(c => c.id === of.id) ? null : await this.held.goneWords(key, of.id);
+    // A Summary is asked about by the commit it went on.
+    for (const e of REVIEW_EVENTS) if (await this.held.isGone(this.wentWith(key, of.id, e, of.body))) return { ...v, became: "same" };
     return was === null ? v : { ...v, became: was === wordsHash(of.body) ? "same" : "other" };
   }
   /**
@@ -283,9 +287,11 @@ export class PrReviews {
       const comments = this.found(pr, now?.comments ?? []);
       const theirs = this.theirs(pr, { ...now, comments });
       const threads = lab ? [] : outThreads(comments, pr.body, pr.files).filter(({ c }) => !pr.pending || c.sent !== pr.pending.id).map(({ t }) => ({ ...t }));
+      const boxes = lab || !this.d.pictures ? 0 : comments.filter(c => c.image?.box && !(c.sent && c.sent === pr.pending?.id)).length;
       return { ...base, event, head: pinned, onGithub: theirs,
         body: lab ? gitlabPlanBody(parsePrKey(a.key)!.repo, summary, comments, pr.body, event, theirs) : reviewBody(summary, inBody(comments, pr), pr.body, pr.pending?.body),
         ...(threads.length ? { threads } : {}),
+        ...(boxes ? { pictures: `${boxes === 1 ? "1 box may go as a copy of its image" : `${boxes} boxes may go as copies of their images`} with the box drawn in red, uploaded to the PR's repository on Submit. Such a comment has that picture for the image, and no "In the image above" before the words. Only a PNG that may be copied; any other goes as shown here.` } : {}),
         refused: blocked ?? local ?? (went ? ARRIVED : null) ?? reviewRefusal({ key: a.key, event, mine: pr.mine, open: pr.open, pinned, head: pr.head, comments: comments.length, onGithub: theirs, summary, exact: a.op === "hold" || onCode(comments), startedOn: this.oursAlone(pr, { ...now, comments }) ? undefined : pr.pending?.commit, half: comments.some(c => c.sent && c.sent === pr.pending?.id) }) ?? oldCode(comments, pinned) };
     }
     const was = a.op === "edit" || a.op === "remove" ? d?.comments.find(c => c.id === a.id)?.body : undefined;
@@ -641,6 +647,11 @@ export class PrReviews {
       const took: ReviewEvent = out.warning && event === "approve" ? "comment" : event;
       this.d.sent?.(a.key, took); await this.sentWords(a.key, pinned || pr.head, summary, took);
       return { review: await this.view(a.key), sent: { event: took, comments: out.published, url: out.url, ...(out.warning ? { warning: out.warning } : {}) } };
+    }
+    // Only for comments still to go. A review that may be there already gets no new picture: nothing is waited for between that read and the write.
+    if (this.d.pictures && draft.comments.some(c => c.image?.box)) {
+      const ready = draft.comments.filter(c => c.image?.box && !(c.sent && c.sent === pr.pending?.id)), drawn = await this.d.pictures(a.key, ready, !!again);
+      draft = { ...draft, comments: draft.comments.map(c => drawn[ready.indexOf(c)] ?? c) };
     }
     // Invariant 1122: with changed files, every comment is its own resolvable thread; without, those on the description are quotes in the body.
     const threads = outThreads(draft.comments, pr.body, pr.files), threaded = threads.length > 0;

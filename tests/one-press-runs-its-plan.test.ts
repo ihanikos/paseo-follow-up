@@ -7,6 +7,7 @@ import { ASSISTANT_KEY } from "../shared/model";
 import { dismissQuestion, recordAnswer, settleArchivedAsks, undoDismiss, withdrawQuestion } from "../server/questions";
 import { arrival, plansOf, withoutPlans } from "../server/held-plans";
 import { heldFixture, NOW } from "./support/held-plans";
+import type { DispatchStore } from "../server/dispatch";
 
 // a-press-runs-its-plan: one press on the Assistant's card is the approval. The worker holds the plan, says what it does
 // and starts it once; nothing but the developer's own press, or their go-ahead in chat, starts anything. Invented data only.
@@ -75,7 +76,7 @@ test("another agent's answer, a recorded one and a quoted one start nothing", as
   await f.settle();
   assert.equal((await f.question(b.id)).plans, undefined);
   f.typed(`For reference, what I got:\n${answerMessage(await f.question(b.id), "A")}`);
-  await assert.rejects(f.confirm(b.planId), /doesn't ask for/);
+  await assert.rejects(f.confirm(b.planId), /Nothing the developer asked for covers/);
   assert.deepEqual(f.made, []);
 });
 
@@ -136,12 +137,26 @@ test("killed after the press, before anything started: it starts after the resta
   assert.equal(f.told().length, 1);
 });
 
-test("killed with the start recorded and no workspace: never told as started; a card says it didn't, with a new plan", async t => {
+// a-lost-answer-is-not-a-failure: the start has its key, so asking again can't make a second workspace.
+test("killed while Paseo was asked for the workspace: it starts after the restart, once, and is told once", async t => {
+  const f = await heldFixture(t);
+  const { id } = await asked(f);
+  const cut = new Promise<void>(reached => { f.world.creating = () => { reached(); return new Promise(() => {}); }; });
+  await f.press(id); await cut;
+  f.world.creating = null;
+  await f.restart(); await f.settle();
+  assert.equal(f.made.length, 1); assert.equal(f.told().length, 1); assert.match(f.told()[0]!, /started ACME-12/);
+  await f.restart(); await f.settle();
+  assert.equal(f.made.length, 1); assert.equal(f.told().length, 1); assert.deepEqual(f.asked, [], "no card about it");
+});
+
+test("killed with a start recorded before starts had a key: never told as started; a card says it didn't, with a new plan", async t => {
   const f = await heldFixture(t);
   const { id, planId } = await asked(f);
   const cut = new Promise<void>(reached => { f.world.creating = () => { reached(); return new Promise(() => {}); }; });
   await f.press(id); await cut;
   f.world.creating = null;
+  await (f.parts.dispatch as unknown as { d: { store: DispatchStore } }).d.store.mutate(file => { for (const [key, r] of Object.entries(file.records)) { const { made: _made, ...old } = r as typeof r & { made?: unknown }; file.records[key] = old; } });
   await f.restart(); await f.settle();
   assert.deepEqual(f.made, []);
   assert.match(f.told().at(-1)!, /What this press did: ACME-12 didn't start: Follow-up restarted while this was starting\. .*new card about it, Q2\./);
@@ -376,7 +391,7 @@ test("one plan goes on one card and one option; an unknown or old id goes on non
 test("the go-ahead in chat starts the card's plan and closes the card; without one it is refused as today", async t => {
   const f = await heldFixture(t);
   const { id, planId } = await asked(f);
-  await assert.rejects(f.confirm(planId), /doesn't ask for|approve/);
+  await assert.rejects(f.confirm(planId), /Nothing the developer asked for covers|approve/);
   assert.equal((await f.question(id)).closed, null);
   f.typed("yes, start a workspace for ACME-12");
   await f.confirm(planId); await f.settle();
@@ -452,6 +467,25 @@ test("a press on its way: another plan for the same work is refused", async t =>
   await f.press(id); await f.held.settled();
   f.world.up = true;
   await assert.rejects(f.confirm(other.planId!), /starting already/);
+  await f.settle();
+  assert.equal(f.made.length, 1);
+});
+
+test("a press that tries again while another plan for its work is confirmed still starts", async t => {
+  const f = await heldFixture(t);
+  const { id } = await askedWork(f);
+  f.typed("yes, start a new workspace for it");
+  const other = await f.plan({ task: "Give the export a refunds column, and test it.", title: "Refunds column", project: "acme/app" });
+  f.world.up = false;
+  await f.press(id); await f.held.settled();
+  // The press comes round again in the middle of the other one's claim, not before it.
+  const held = f.parts.held, arrivals = held.arrivals.bind(held), { inChat, timers } = held as unknown as { inChat: Map<string, unknown>; timers: Map<string, NodeJS.Timeout> };
+  clearTimeout(timers.get(id));
+  f.world.up = true;
+  held.arrivals = async () => { if (inChat.size) await held.run(id); return arrivals(); };
+  await assert.rejects(f.confirm(other.planId!), /starting already/);
+  held.arrivals = arrivals;
+  void held.run(id);
   await f.settle();
   assert.equal(f.made.length, 1);
 });
