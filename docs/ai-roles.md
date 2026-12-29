@@ -541,7 +541,8 @@ it answers itself, bigger work goes to a new workspace.
   `overseer.json` and daily messages stay) and skip the one-host jobs: the periodic recreation, the morning round
   (Linear queue, sources, Compass), the daily message, the ranker, PR statistics and the Pull requests page's warm
   read. The app routes those surfaces' RPCs to the Assistant's host from any route (`ONE_HOST_RPCS`,
-  `useRoutedRpc`), and carries the other hosts' rows to it while open, so `workstreams`, `route_candidates` and the
+  `useRoutedRpc`), opens its chat on that host whichever host's copy drew the row, the card or Open full
+  (`client/open-assistant.ts`), and carries the other hosts' rows to it while open, so `workstreams`, `route_candidates` and the
   ranker see every host (rows name their `host`; another host's say `asOf`). `send_to_agent` to an agent on another
   host is queued ("Queued for laptop") and goes onto that host's own message queue the next time the app sees both;
   one older than a day is dropped and `assistant_host` lists it. The panel's header says "on dev-box"; Settings'

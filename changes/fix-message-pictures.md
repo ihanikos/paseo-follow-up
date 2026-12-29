@@ -1,0 +1,1 @@
+- Pictures in agents' messages show again. With recent Paseo versions, Follow-up showed only an "Image" label in their place.

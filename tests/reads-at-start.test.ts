@@ -82,7 +82,7 @@ test("start reads the notes' versions only, and an unread What's new still opens
   } finally { await close(); }
   forget(); serve(view({ previous: "4.1.0" }));
   const seen = await mount(createElement(WhatsNewGate, { surface: "home", theme, compact: true }));
-  try { await turn(); await turn(); assert.deepEqual([reads(true), reads(false)], [1, 0], "nothing new: no words read"); assert.deepEqual(words(seen.r), []); } finally { await seen.close(); }
+  try { await until(async () => { await turn(); return reads(true) > 0; }, "the start read, after the first paint"); await turn(); assert.deepEqual([reads(true), reads(false)], [1, 0], "nothing new: no words read"); assert.deepEqual(words(seen.r), []); } finally { await seen.close(); }
 });
 
 test("release notes opened by hand draw on the press, then their words, or why there are none", async () => {
@@ -120,8 +120,8 @@ test("the Pull requests badge reads once for its row and its count, and the row 
   let Row: unknown;
   const stop = contributePrsRow({ rpc: async () => { asked++; return answer; }, addSidebarHeaderItem: (item: { Component: unknown }) => { Row = item.Component; return () => undefined; } } as never, () => undefined);
   try {
-    publishDisplay({ sidebar_rows: "four" } as never); await settle();
-    assert.ok(Row, "the row is offered");
+    publishDisplay({ sidebar_rows: "four" } as never);
+    await until(async () => { await settle(); return !!Row; }, "the row is offered");
     const { r, close } = await mount(createElement(Row, { openScreen: () => undefined, theme, layout: { compact: false } }));
     try {
       await until(async () => { await turn(); return words(r).includes("1"); }, "the count");
