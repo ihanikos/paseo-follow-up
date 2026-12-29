@@ -63,6 +63,8 @@ export const reviewRowSchema = lazySchema(() => z.object({
   state: z.enum(ROW_STATES), note: z.string().nullable(), suggested: z.boolean().optional(),
   /** The workspace's main agent: what Open opens. */
   agentId: z.string().nullable(),
+  /** Archiving leaves its folder in place. Absent: Paseo deletes it, or the worker can't tell. */
+  folderStays: z.boolean().optional(),
 }));
 /** The row's title, with the review's date: "You replied" is kept by title, so the next review starts without it. */
 export const reviewTitle = (view: { at: string }) => `Archive review of ${view.at.slice(0, 10)}`;

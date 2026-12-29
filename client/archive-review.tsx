@@ -90,7 +90,8 @@ export function ArchiveReviewCard({ theme, compact, stacked: narrow, view, reply
         </View>}
       </View>
       {stacked && why}
-      {waits && asking === r.workspaceId && <ArchiveConfirm testID="archive-review-loose" theme={theme} big={compact} count={1} question={`${said.replace(/\.$/, "")}. ${tr("app.archiveReview.anyway")}`} title={tr("app.archiveReview.archive")} style={{ marginTop: 6 }} onGo={() => archive([r], true)} onCancel={() => setAsking(null)} />}
+      {waits && asking === r.workspaceId && <ArchiveConfirm testID="archive-review-loose" theme={theme} big={compact} count={1} question={`${said.replace(/\.$/, "")}. ${tr("app.archiveReview.anyway")}`}
+        lines={[tr("needsYou.rowMenu.itsAgentsStopItsTerminalsCloseAndIt"), ...(r.folderStays ? [tr("needsYou.rowMenu.itsFolderStaysAndPaseoCanRestore")] : [tr("app.archiveReview.deletes"), tr("app.archiveReview.without")])]} title={tr("app.archiveReview.archive")} style={{ marginTop: 6 }} onGo={() => archive([r], true)} onCancel={() => setAsking(null)} />}
     </View>;
   };
 

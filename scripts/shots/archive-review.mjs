@@ -114,13 +114,16 @@ async function shots({ shoot, call, seeded, home }) {
   const open = async (page, view, size) => { const root = await look(page, view, size); const one = see(root.getByTestId("archive-review")); await one.click(); await until("the review to open", async () => await one.getAttribute("aria-expanded") === "true", { tries: 20, every: 250 }); await page.mouse.move(Math.round(size.width / 2), 6); return root; };
   const WIDE = { width: 2560 };
   const tall = s => ({ width: s.width, height: 1100 });
+  // The seeded workspaces are plain folders, which an archive leaves in place. A finished workspace is nearly always a
+  // worktree: the app gets the rows without `folderStays`, as the worker sends them for one.
+  const asWorktrees = ws => { const server = ws.connectToServer(); ws.onMessage(m => server.send(m)); server.onMessage(m => ws.send(typeof m === "string" ? m.replace(/,(\\*)"folderStays\1":true/g, "") : m)); };
   const VIEWS = [["1440", tall(DESKTOP)], ["panel", tall(SIDEBAR)], ["panel-2560", tall(WIDE)], ["phone", tall(PHONE)]];
   for (const [view, size] of VIEWS) for (const theme of ["light", "dark"]) {
     // The whole list on a phone takes more than one screen: its shot is as tall as its three groups.
-    const each = (state, setup, drive, { box = size, how = open } = {}) => shoot(`archive-review-${state}-${view}-${theme}`, box, theme, async page => {
+    const each = (state, setup, drive, { box = size, how = open, ws } = {}) => shoot(`archive-review-${state}-${view}-${theme}`, box, theme, async page => {
       const root = await how(page, view, box);
       await mark(page, `${state}-${view}-${theme}`, box, await drive(root, page));
-    }, { noWide: true, setup });
+    }, { noWide: true, setup, ws });
     const one = root => see(root.getByTestId("archive-review"));
     await each("closed", () => put(), async root => { if (await root.getByText("Proven safe").filter({ visible: true }).count()) failures.push(`archive-review: open by itself (${view})`); return [one(root)]; }, { how: look });
     await each("open", () => put(), async root => { await see(root.getByText("Can't prove")).waitFor(); return [one(root), see(root.getByTestId("archive-review-archive")), ...["Archive", "Keep"].map(name => see(root.getByRole("button", { name, exact: true })))]; }, { box: { ...size, height: view === "phone" ? 1700 : 1300 } });
@@ -141,7 +144,7 @@ async function shots({ shoot, call, seeded, home }) {
       // The loose ends' Archive buttons come after the Proven rows on screen.
       await root.getByRole("button", { name: "Archive", exact: true }).filter({ visible: true }).nth(3).click();
       await see(root.getByTestId("archive-review-loose-confirm")).waitFor(); return [see(root.getByTestId("archive-review-loose-confirm"))];
-    }, { box: { ...size, height: view === "phone" ? 1700 : 1300 } });
+    }, { box: { ...size, height: view === "phone" ? 1700 : 1300 }, ws: asWorktrees });
     await each("reply", () => put(), async (root, page) => {
       await see(root.getByRole("button", { name: /^Reply about Archive review/ })).click();
       await see(page.getByLabel(/^Your reply about/)).fill("Keep Ledger search until Friday, Dana still reads it.");

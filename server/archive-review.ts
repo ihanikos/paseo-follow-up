@@ -9,7 +9,7 @@ import { GUARDED_PHRASE } from "../shared/provider-support";
 import { MODEL_CEILING, type UsageTrigger } from "../shared/usage-record";
 import { finished, type FinishGit } from "../shared/finish";
 import type { Workspace } from "../shared/model";
-import { REVIEW_MAX, VERDICTS, localStamp, pickRefusal, reviewDue, reviewWhen, type ArchiveReviewSetting, type ReviewRow, type ReviewView } from "../shared/archive-review";
+import { REVIEW_MAX, VERDICTS, localStamp, pickRefusal, reviewDue, reviewWhen, rowOpen, type ArchiveReviewSetting, type ReviewRow, type ReviewView } from "../shared/archive-review";
 import { changedSince, readVerdict, seenSchema, unread, withUnchecked, type Judged, type Seen } from "../shared/archive-verdicts";
 import { heldLine } from "../shared/held";
 import type { AiJobs, JobResult } from "./ai-jobs";
@@ -118,6 +118,8 @@ export type ArchiveReviewDeps = {
   /** One agent by its exact id, asked of Paseo now, archived ones too. Null: Paseo has none. Throws when it can't say. */
   agent: (agentId: string) => Promise<Pick<Agent, "archivedAt"> | null>;
   cwds: (workspaceId: string) => readonly string[];
+  /** Whether Paseo's archive leaves the workspace's folder in place; false when that isn't known. */
+  folderStays: (workspaceId: string) => Promise<boolean>;
   readGit: (w: Workspace) => Promise<FinishGit>;
   restoreMcp: (workspaceId: string) => Promise<boolean>;
   /** Reads the workspace's PRs from their host now and returns it with them; throws when one didn't answer. */
@@ -443,7 +445,9 @@ export class ArchiveReview {
       const state = this.rowState(r);
       // Archived or unfollowed some other way: nothing left to decide. One the developer picked still says why it stayed.
       if (state.state === "open" && !w?.enable_tracking || w?.archived && (state.state === "open" || state.state === "stayed")) continue;
-      shown.push({ workspaceId: r.workspaceId, title: r.title, verdict: r.verdict, line: r.line, agentId: w?.mainAgentId ?? null, ...state, ...(r.suggested && state.state === "open" ? { suggested: true } : {}) });
+      shown.push({ workspaceId: r.workspaceId, title: r.title, verdict: r.verdict, line: r.line, agentId: w?.mainAgentId ?? null, ...state, ...(r.suggested && state.state === "open" ? { suggested: true } : {}),
+        // Only a loose end's question says it (a-loose-end-says-what-is-lost).
+        ...(r.verdict === "loose_ends" && rowOpen(state) && await this.d.folderStays(r.workspaceId).catch(() => false) ? { folderStays: true } : {}) });
     }
     if (run.state === "done" && !shown.length) return null;
     return { id: run.id, state: run.state, when: reviewWhen(s), at: run.endedAt ?? run.startedAt, count: run.state === "done" ? shown.length : run.total, read: run.read + run.failed, later: run.later, reason: run.held === "usage" && run.account ? heldLine(run.account, this.now(), await this.d.timeZone()) : run.held ? HELD_LINE[run.held] : run.reason, rows: shown };

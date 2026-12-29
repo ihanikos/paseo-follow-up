@@ -263,6 +263,7 @@ import { githubOffChecksAnswer, waitForChecksAnswer } from "./server/wait-for-ch
 import { ArchiveReview } from "./server/archive-review";
 import { chatFile } from "./server/archive-review-digest";
 import { REVIEW_KEY, REVIEW_SOURCE, isArchiveReview, reviewTitle } from "./shared/archive-review";
+import { keepsFolder } from "./shared/archive-verdicts";
 import { jobAgentRunner, type JobPaseo } from "./server/job-agent";
 import { AiJobs } from "./server/ai-jobs";
 import { USAGE_FILE, readUsage } from "./server/usage-record";
@@ -4907,6 +4908,7 @@ export default function contribute(host: PluginServerContext) {
     // Metadata only, never a load. Paseo also answers to the start of an id and to a title.
     agent: id => withDaemon(async client => { const a = (await client.fetchAgent(id))?.agent; return a?.id === id ? a : null; }),
     cwds: id => gateway.workspaceCwds.get(id) ?? [],
+    folderStays: async id => keepsFolder((await gateway.directory.read()).workspaces.find(w => w.id === id)),
     readGit: w => finishGit.read(w),
     restoreMcp: id => restoreMcpConfig(gateway.workspaceCwds.get(id) ?? []),
     refreshPrs: w => engine.readPrsNow(w),

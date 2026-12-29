@@ -374,6 +374,8 @@ export default texts(() => ({
       again: ["Try again", "Button on the archive review row after a failed run; reads the workspaces again."],
       started: ["Reading again. The row comes back when it's done.", "Toast after Try again on the archive review row."],
       anyway: ["Archive anyway?", "Asked on a loose end's row of the archive review, after what is still open in it."],
+      deletes: ["Paseo deletes its worktree folder. The branch and its commits stay, but files that are only in that folder are gone for good.", "Under Archive anyway? on a loose end's row: what archiving that one workspace deletes."],
+      without: ["Paseo can restore it later, without those files.", "Last line under Archive anyway?, after the line about the files that are gone for good."],
       hide: ["Remove the archive review", "Name of the x on the archive review row. Its open workspaces come back with the next review."],
       dismissed: ["Dismissed. The next review comes {{when}}.", "Toast after the x on the archive review row, with Undo. {{when}} is a day and hour: \"Mon 09:00\"."],
       later: ["{{count}} more wait for the next review", "Footer of the archive review card: workspaces this run didn't get to."],

@@ -1409,6 +1409,7 @@ the fold.
 
 - **Archive N proven** opens a confirm with every one of those in view, and archives exactly them.
 - A workspace's own **Archive** archives that one. On a **loose end** it first says what is still open and asks "Archive anyway?".
+  The question says that files only in the worktree's folder are gone for good (`a-loose-end-says-what-is-lost`, 1539.3).
 - **Keep** takes a workspace off the review until it changes. The **x** takes the row away; the toast says when the next review
   comes and has Undo. What was still open comes back with that review.
 - While a run is at work nothing is in Needs you. One that failed is the same row, "Didn't finish", with **Try again**; why is inside.

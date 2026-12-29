@@ -66,6 +66,26 @@ test("review-archives-only-picks: Archive and Keep on every workspace; a press s
   assert.deepEqual(opened, ["agent-dark"], "its title opens its chat");
 });
 
+const asked = async (t: { after(f: () => unknown): void }, over: Partial<ReviewRow> = {}) => {
+  const r = await page(t, view({ rows: [row("loose", "loose_ends", over)] }));
+  await press(r, "Archive review · 1 has loose ends"); await press(r, "Archive");
+  const box = r.root.findAll((n: TestNode) => typeof n.type === "string" && n.props.testID === "archive-review-loose-confirm")[0]!;
+  return box.findAll((n: TestNode) => typeof n.type === "string" && n.children.length > 0 && n.children.every((x: unknown) => typeof x === "string")).map((n: TestNode) => n.children.join(""));
+};
+test("a-loose-end-says-what-is-lost: the question for one workspace names the files that go, and never promises them back", async t => {
+  const words = await asked(t);
+  assert.deepEqual(words.slice(0, 4), ["Line loose. Archive anyway?",
+    "Its agents stop, its terminals close and it leaves your workspace list.",
+    "Paseo deletes its worktree folder. The branch and its commits stay, but files that are only in that folder are gone for good.",
+    "Paseo can restore it later, without those files."]);
+  assert.doesNotMatch(words.join("\n"), /\b(their|them|they)\b/i, "one workspace");
+  for (const line of words) if (/restore/.test(line)) assert.match(line, /without those files/, "never a promise to restore everything");
+});
+test("a-loose-end-says-what-is-lost: a workspace whose folder stays says so, and names no loss", async t => {
+  assert.deepEqual((await asked(t, { folderStays: true })).slice(0, 3), ["Line loose. Archive anyway?",
+    "Its agents stop, its terminals close and it leaves your workspace list.", "Its folder stays, and Paseo can restore it later."]);
+});
+
 test("review-archives-only-picks: a loose end says what is open and asks before it goes", async t => {
   const r = await page(t, view(), { stacked: true });
   await press(r, CLOSED);

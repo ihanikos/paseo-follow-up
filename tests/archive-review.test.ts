@@ -5,7 +5,7 @@ import { existsSync } from "node:fs";
 import { chmod, mkdir, readFile, readdir, symlink, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { REVIEW_MAX, isArchiveReview, lastSlot, pickRefusal, reviewAsks, reviewDue, weekOf, type ArchiveReviewSetting, type ReviewView, type Verdict } from "../shared/archive-review";
-import { changedSince, readVerdict } from "../shared/archive-verdicts";
+import { changedSince, keepsFolder, readVerdict } from "../shared/archive-verdicts";
 import { ArchiveReview, REVIEW_END_MS, REVIEW_JOB, REVIEW_SHARE, type ArchiveReviewDeps } from "../server/archive-review";
 import { AiJobs, parseStrictReply, type JobSpec, type RunInput, type RunOutput } from "../server/ai-jobs";
 import { listIgnored, maskMcp, readChat, streamLines, writeDigest } from "../server/archive-review-digest";
@@ -76,7 +76,7 @@ async function world(t: TestContext, ids: readonly string[], deps: Partial<Archi
     directory: dir, setting: async () => w.setting, timeZone: async () => "UTC", now: () => w.now, onChange: () => {},
     jobs: w.ai = new AiJobs({ runner, logPath: join(dir, "usage.jsonl"), now: () => w.now }), reviewer: async () => ({ provider: w.provider, label: "Acme" }), model: async () => ({ model: "opus", thinking: "high" }),
     candidates: async () => w.list.filter(x => !x.archived).map(x => ({ w: x, title: x.title })),
-    workspace: async id => w.list.find(x => x.id === id) ?? null, agents: async id => w.agents.get(id) ?? [], agent: async id => { const a = w.unlisted.get(id); if (a instanceof Error) throw a; return a ?? null; }, cwds: id => [w.cwd(id)],
+    workspace: async id => w.list.find(x => x.id === id) ?? null, agents: async id => w.agents.get(id) ?? [], agent: async id => { const a = w.unlisted.get(id); if (a instanceof Error) throw a; return a ?? null; }, cwds: id => [w.cwd(id)], folderStays: async () => false,
     readGit: x => readFinishGit([w.cwd(x.id)], [], w.now), restoreMcp: id => restoreMcpConfig([w.cwd(id)]), refreshPrs: x => w.prsAnswer(x),
     locate: async id => existsSync(w.chat(id)) ? w.chat(id) : null,
     archive: async id => { const no = w.refuse.get(id); if (no) return { archivedAt: null, error: no }; w.archived.push(id); w.list.find(x => x.id === id)!.archived = true; return { archivedAt: new Date(w.now).toISOString() }; },
@@ -920,6 +920,24 @@ test("review-stays-on-its-card: the daily message, the Assistant's count and eve
     assert.doesNotMatch(await readFile(join(root, dir, f), "utf8"), /archive.review/i, `${dir}/${f}`);
   }
   for (const f of ["archive-review.ts", "archive-review-digest.ts", "archive-review-guide.ts"]) assert.doesNotMatch(await readFile(join(root, "server", f), "utf8"), /from "\.\/(telegram|slack|channel|relay|questions|inbox|message-queue)/, f);
+});
+
+test("a-loose-end-says-what-is-lost: only an open loose end says its folder stays, and only when Paseo is known to leave it", async t => {
+  const asked: string[] = [], w = await world(t, ["a", "b", "c", "d"], { folderStays: async id => { asked.push(id); if (id === "d") throw new Error("Paseo didn't answer"); return id !== "c"; } });
+  const says = { a: "proven", b: "loose_ends", c: "loose_ends", d: "loose_ends" } as const;
+  const stays = (v: ReviewView) => Object.fromEntries(v.rows.map(r => [r.workspaceId, r.folderStays]));
+  assert.deepEqual(stays(await w.run(says)), { a: undefined, b: true, c: undefined, d: undefined });
+  assert.ok(!asked.includes("a"), "a Proven row's question is another one");
+  await w.review.keep(["b"]);
+  assert.equal(stays((await w.review.view())!).b, undefined, "kept: nothing asks");
+});
+
+test("a-loose-end-says-what-is-lost: a folder stays only when Paseo says what the workspace is and doesn't own its worktree", () => {
+  assert.equal(keepsFolder({ workspaceKind: "directory" }), true);
+  assert.equal(keepsFolder({ workspaceKind: "local_checkout", gitRuntime: null }), true);
+  assert.equal(keepsFolder({ workspaceKind: "worktree", gitRuntime: { isPaseoOwnedWorktree: false } }), true);
+  assert.equal(keepsFolder({ workspaceKind: "worktree", gitRuntime: { isPaseoOwnedWorktree: true } }), false);
+  for (const unknown of [undefined, {}, { gitRuntime: { isPaseoOwnedWorktree: false } }, { workspaceKind: "worktree" }, { workspaceKind: "worktree", gitRuntime: null }]) assert.equal(keepsFolder(unknown), false);
 });
 
 test("review-comes-last: a run at work or a settled review is not in Needs you; the others are drawn after every ask", () => {

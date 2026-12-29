@@ -39,8 +39,8 @@ export function ArchiveAllHeader({ head, rows, theme, touch, dense, onArchiveAll
 }
 
 /** The confirm before several workspaces are archived in one press: Archive N's, and the weekly archive review's. */
-export function ArchiveConfirm({ testID, theme, big, count, title, question: asks, busy, style, onGo, onCancel }: {
-  testID: string; theme: Theme; /** Touch-sized buttons. */ big: boolean; count: number; title: string; /** Its own question, over what archiving does. */ question?: string; busy?: boolean; style?: ViewStyle; onGo: () => void; onCancel: () => void;
+export function ArchiveConfirm({ testID, theme, big, count, title, question: asks, lines: says, busy, style, onGo, onCancel }: {
+  testID: string; theme: Theme; /** Touch-sized buttons. */ big: boolean; count: number; title: string; /** Its own question, over what archiving does. */ question?: string; /** What it does, said for this one, in place of the words for several. */ lines?: readonly string[]; busy?: boolean; style?: ViewStyle; onGo: () => void; onCancel: () => void;
 }) {
   const tr = useText();
   const c = theme.colors;
@@ -49,7 +49,7 @@ export function ArchiveConfirm({ testID, theme, big, count, title, question: ask
   const [question, ...lines] = archiveAllConfirm(count).split("\n");
   return <View testID={`${testID}-confirm`} style={{ marginBottom: 8, borderRadius: 8, borderWidth: 1, borderColor: c.border, backgroundColor: c.surface1, ...style }}><SubmitScope enabled={!busy} onSubmit={onGo} style={{ padding: 12, gap: 6 }}>
     <Text style={{ color: c.foreground, fontSize: 13, lineHeight: 18, fontWeight: "600" }}>{asks ?? question}</Text>
-    {lines.map(line => <Text key={line} style={{ color: c.foregroundMuted, fontSize: 12, lineHeight: 17 }}>{line}</Text>)}
+    {(says ?? lines).map(line => <Text key={line} style={{ color: c.foregroundMuted, fontSize: 12, lineHeight: 17 }}>{line}</Text>)}
     <View style={{ flexDirection: "row", gap: 8, marginTop: 6, flexWrap: "wrap" }}>
       <Button testID={`${testID}-go`} theme={theme} kind="primary" shortcut compact={big} icon="Archive" loading={busy} disabled={busy} title={title} onPress={onGo} />
       <Button nativeID={`${testID}-cancel`} theme={theme} compact={big} disabled={busy} title={tr("home.homeList.cancel")} onPress={onCancel} />
