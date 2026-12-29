@@ -19,4 +19,5 @@
    had and reads again a minute later at the earliest; at the limit it doesn't, nor does the list: such a PR is never read
    more often than another. An answer to a change request that needs no thread (a push, a re-request) stays on the PR's own page
    either way; "replied" stays only from the row before, for that same change request.
+   In the list, "replied" needs every thread, read now or by the last read.
    Guarded by `tests/pr-search-split.test.ts` and `tests/pr-threads-whole.test.ts`.
