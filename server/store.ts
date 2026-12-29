@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { ASSISTANT_KEY, stateSchema, workspaceSchema, type State, type Workspace } from "../shared/model";
 import { sameJson, deepFreeze, copyOnAccess, detach } from "./cow";
-import { retryBackoff, SURFACE_AFTER, type WriteHealth } from "./write-behind";
+import { awaitLock, lockHeld, retryBackoff, SURFACE_AFTER, unlocked, type WriteHealth } from "./write-behind";
 export { sameJson, deepFreeze } from "./cow";
 
 /**
@@ -81,7 +81,6 @@ export function processStart(pid: number): number | null {
 }
 const existsProc = () => { try { readFileSync("/proc/self/cmdline"); return true; } catch { return false; } };
 const stopping = () => new Error("Follow-up is stopping; nothing was saved.");
-const unlocked = () => new Error("Follow-up is waiting for its previous worker to exit; nothing was saved.");
 
 /**
  * a-developer-write-never-waits-on-a-tick: the developer's own requests (client RPCs, `asked` in index.server.ts) run
@@ -197,7 +196,7 @@ export class Store {
   }
   private glanced: { print: string | null; state: Promise<State> } | null = null;
   /** This store will be locked: until then nothing read is kept and nothing is written (`unowned`). */
-  awaitLock(): void { this.unowned = true; }
+  awaitLock(): void { this.unowned = true; awaitLock(this.directory); }
   /** A private, mutable copy of the saved state (the old per-call read). */
   async read(): Promise<State> { return structuredClone(await this.load()); }
   async mutate<T>(work: (state: State) => T | Promise<T>): Promise<T> {
@@ -491,6 +490,8 @@ export class Store {
         if (await readFile(path, "utf8").catch(() => null) === prior) await unlink(path);
       } finally { await recovery.close(); await unlink(`${path}.recovery`); }
     }
+    await lockHeld(this.directory); // the files beside state.json are read anew too
+    if (this.closing) { this.releaseLock(); throw stopping(); }
     this.state = this.saved = this.written = this.glanced = null;
     this.era++; this.unowned = false;
     return async () => this.releaseLock();

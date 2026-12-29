@@ -1,5 +1,6 @@
 import { cacheAge } from "../shared/cache-age";
 import { readFile } from "node:fs/promises";
+import { untilLock, type BeforeLock } from "./write-behind";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
@@ -39,21 +40,22 @@ export class FleetStore {
   private writing: Promise<void> = Promise.resolve();
   /** Told of each item that left the outbox, once the file says so: what it does then can't meet the same item again. */
   onEnd: ((item: OutboxItem, end: OutboxEnd) => Promise<void>) | null = null;
-  constructor(private d: { directory: string; now?: () => number }) {}
+  private lock: BeforeLock;
+  constructor(private d: { directory: string; now?: () => number }) { this.lock = untilLock(d.directory, () => { this.loaded = null; return this.load(); }); }
   private now() { return this.d.now?.() ?? Date.now(); }
   private get path() { return join(this.d.directory, "fleet.json"); }
   private get rowsPath() { return join(this.d.directory, "fleet-rows.json"); }
 
   load(): Promise<void> {
-    return this.loaded ??= (async () => {
+    return this.loaded ??= this.lock.reading((async () => {
       try { this.file = fileSchema.parse(JSON.parse(await readFile(this.path, "utf8"))); } catch { this.file = EMPTY; }
       try { this.rows = rowsSchema.parse(JSON.parse(await readFile(this.rowsPath, "utf8"))).hosts as HostRows[]; } catch { this.rows = []; }
-    })();
+    })());
   }
   /** The last write of fleet.json failed, so the file is behind. */
   private behind = false;
-  private save() { const value = this.file; this.writing = this.writing.then(() => atomic(this.path, value)).then(() => { this.behind = false; }, error => { this.behind = true; console.warn(`[follow-up] fleet.json: ${String((error as Error)?.message ?? error)}`); }); }
-  private saveRows() { const value = { version: 1 as const, hosts: this.rows }; this.writing = this.writing.then(() => atomic(this.rowsPath, value)).catch(() => undefined); }
+  private save() { this.lock.check(); const value = this.file; this.writing = this.writing.then(() => atomic(this.path, value)).then(() => { this.behind = false; }, error => { this.behind = true; console.warn(`[follow-up] fleet.json: ${String((error as Error)?.message ?? error)}`); }); }
+  private saveRows() { this.lock.check(); const value = { version: 1 as const, hosts: this.rows }; this.writing = this.writing.then(() => atomic(this.rowsPath, value)).catch(() => undefined); }
   /** Refused or a day old, and fleet.json doesn't say yet that they left. Memory only: after a restart the file still queues them, and they end again. */
   private owed: { item: OutboxItem; end: OutboxEnd }[] = [];
   private async ended(items: readonly OutboxItem[], end: (item: OutboxItem) => OutboxEnd): Promise<void> {

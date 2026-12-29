@@ -1,4 +1,3 @@
-import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
 import { cacheAge } from "../shared/cache-age";
@@ -181,12 +180,12 @@ export class LabelQueues {
   onChanged: (repo: string) => void = () => undefined;
   /** Reads made, for tests. */
   reads = 0;
-  constructor(private directory: string, private api: Pick<GithubApi, "graphql">, private now: () => number = Date.now) {
+  constructor(directory: string, private api: Pick<GithubApi, "graphql">, private now: () => number = Date.now) {
     this.backoff = new ReadBackoff(now);
-    this.persist = new WriteBehind({ path: join(directory, "label-queues.json"), encode: v => JSON.stringify(v) });
+    this.persist = new WriteBehind({ path: join(directory, "label-queues.json"), encode: v => JSON.stringify(v), forget: () => { this.repos.clear(); this.loaded = null; return this.load(); } });
   }
   load(): Promise<void> {
-    return this.loaded ??= readFile(join(this.directory, "label-queues.json"), "utf8").then(text => {
+    return this.loaded ??= this.persist.read().then(text => {
       for (const [key, d] of Object.entries(fileSchema.parse(JSON.parse(text)).repos)) if (!this.repos.has(key)) this.repos.set(key, d);
     }).catch(() => undefined);
   }

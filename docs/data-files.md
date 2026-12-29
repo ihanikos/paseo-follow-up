@@ -4,7 +4,10 @@ Everything lives in `$PASEO_HOME/plugin-data/follow-up/`.
 
 - Files are owner-only (0600, folders 0700).
 - Writes are atomic: a temp file, then rename.
-- Only the worker writes, except where noted.
+- Only the worker writes, except where noted. A new worker takes no change and keeps nothing it read until the previous
+  one is gone ([architecture.md](architecture.md), Nothing from before the lock is kept).
+- A change is saved right after the reply (`queue.json` within a second, `inbox.json` within two). A worker that is killed in between loses that
+  change; the file keeps the value before it, whole.
 - An unreadable file means defaults, never "off".
 - New features get their own file rather than changing `state.json`'s shape.
 

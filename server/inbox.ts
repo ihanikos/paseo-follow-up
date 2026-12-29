@@ -81,7 +81,7 @@ export class InboxStore {
   /** `writeMs` 0 writes each real change through at once (tools, tests); the worker passes INBOX_WRITE_MS. */
   constructor(readonly directory: string, private now: () => number = Date.now, private writeMs = 0) {
     this.persist = new WriteBehind({
-      path: this.path, delayMs: writeMs, encode: inboxJsonParts,
+      path: this.path, delayMs: writeMs, encode: inboxJsonParts, forget: () => { this.saved = this.unsaved = null; },
       onWritten: state => { this.written = { at: this.now() }; this.saved = state; if (this.unsaved === state) this.unsaved = null; this.writes++; },
     });
   }
@@ -96,7 +96,7 @@ export class InboxStore {
     if (this.unsaved) return this.unsaved;
     if (this.saved) return this.saved;
     let state: InboxState;
-    try { state = inboxStateSchema.parse(JSON.parse(await readFile(this.path, "utf8"))); }
+    try { state = inboxStateSchema.parse(JSON.parse(await this.persist.read())); }
     catch (error) {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") return emptyInbox();
       throw new Error("The Needs-you inbox could not be read. Restore inbox.json or remove it to start fresh.");

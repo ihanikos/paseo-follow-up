@@ -139,7 +139,7 @@ test("the hook stays silent for a listed background agent: no context, no Stop-h
     child.stdin.end(JSON.stringify({ session_id: "s1", ...event }));
   });
   const agents = new BackgroundAgents();
-  const save = backgroundAgentsFile(directory, () => agents.ids);
+  const save = backgroundAgentsFile(directory, agents);
   await agents.check("helper", async () => ({ background: true })); await save();
   await fire("helper", { hook_event_name: "UserPromptSubmit", prompt: "classify this" });
   await fire("helper", { hook_event_name: "PostToolUse", tool_name: "Edit", tool_input: { file_path: "labels.txt" } });
