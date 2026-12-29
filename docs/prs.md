@@ -185,7 +185,7 @@ repository's MR with nobody asked shows Add reviewers. Reviewer suggestions stay
 GitLab usernames and says "Suggestions aren't on GitLab yet."
 
 Agents in a GitLab workspace get PR-workflow mode `gitlab` (`AgentMode`, `PrWorkflowStore.agentMode`; agent-facing
-only, never a Settings choice): `glab mr create --fill --yes`, `glab mr update --ready` / `--target-branch`, the merge
+only, never a Settings choice): `glab mr create --draft --fill --yes`, the merge
 request's unresolved discussions through `glab api`, and a checks line and polling nudge in glab's words
 (`checksLineFor`, `pollsGitlab`). `register_pr` takes the merge request's `url` in place of `repo` and `number`, and
 submissions count `glab mr create`'s URL line as ownership evidence (`server/submissions.ts`). Still GitHub-only, each
@@ -387,13 +387,57 @@ the client doesn't wait: its inbox store hands every surface rows through `witho
 read the daemon's brief through `liveBrief` (`shared/brief.ts`, which `briefAsks` builds on, so the done-brief rule and this one compose in one place; both keyed by `agentMergesKey`), so the ask leaves the pill, the
 inbox row, Home and the panel count the moment the repository flips, and comes back on Undo. The agent's instructions
 follow the mode: `scopes.json` carries `workflow.noReview`, true only when every repository the workspace touches is
-No review, and the hook and the tools say "merge your own PR once CI is
-green" instead of "Merging and archiving remain the developer's actions."
+No review, and the hook and the tools say "mark your own PR ready and merge it once CI is
+green" instead of who takes these steps otherwise (`STEPS_ASK` in `shared/agent-text.mjs`).
 
 Set it on the workflow, by picking a workflow for the repository, from the Needs-you reviewers or merge row ("Let the
 agent merge in <repo>", with Undo: `useSetReviewMode`, `client/review-mode.tsx`), or with `set_pr_workflow` (a dry run
 first, then `confirm`). Undo puts back the workflow the repository had picked, or the rule. Invariant
 `a-no-review-repo-never-asks-for-review-or-merge`, `tests/review-mode.test.ts`, `tests/workflows.test.ts`.
+
+## Agents ask first
+
+An agent takes a step on a pull request only when the repository's PR workflow lets it, when the developer asked that
+agent for that step, or when they press the card that asks (invariant `a-pr-step-needs-permission`). The steps and what
+allows each are one table, `shared/pr-steps.ts`:
+
+| Step | On its own when |
+|---|---|
+| Mark ready | the workflow says so, or No review |
+| Back to draft | the workflow lets it mark ready (No review alone doesn't) |
+| Ask for a review, take one back | the workflow says so, and the call names saved reviewers |
+| Comment | the workflow says so |
+| Labels | the workflow says so, or No review |
+| Assignees | the workflow lets it change labels (No review alone doesn't) |
+| Change the base branch | the workflow says so, or No review |
+| Close and reopen | the workflow says so |
+| Merge, merge when ready, queue, fast-track, a label that merges | No review only |
+| Push to its branch, bring it up to date, title and description | always |
+| Reply to and resolve review threads | Review comments says Reply, on any pull request in the repository |
+| Review, approve | never by a setting |
+
+Every other setting covers only pull requests of the developer's own accounts, never somebody else's. Free: opening a draft,
+rerunning checks, and turning off a merge or leaving a queue, which needs a `reason` the developer sees.
+
+- **One gate.** `StepGate` (`server/pr-steps-gate.ts`) runs in the worker right before the act, for every tool in
+  `TOOL_STEP`. `rpc-bridge.ts` refuses an agent's call of a `PR_WRITES` RPC that didn't come through it. What can't be
+  read (the workflow, the chat, whose pull request it is) counts as no.
+- **The developer's word** is a message of theirs to this very agent, read as for the Assistant
+  ([ai-roles.md](ai-roles.md#the-assistant-beta)) with the words in `server/step-words.ts`. A subagent has none, and neither does what
+  an agent says they said. A message counts as theirs when they typed it in Paseo's app or Follow-up delivered it for them;
+  anything else, a message sent from a terminal too, asks first (`only-their-message-counts`). That holds for every box Follow-up draws too (`tests/what-they-type-in-follow-up-counts.test.ts`). A message allows a step on a pull request once, also after a restart, and one older than 30 days allows nothing.
+  "It", with no pull request named, counts only when it can be just one: a second one open now, or one that was still open when they wrote it, is a card. A branch counts exactly as they wrote it, a label in any case but with its punctuation. A register_pr
+  `agentMerges` answer is no permission.
+- **The card** ("Mark acme/shop#12 ready for review?") says the step and the pull request in the worker's words, with
+  **Do it** and **Not now**. The press runs exactly that once and the agent hears how it went. A pull request that was
+  merged or closed since says so and nothing runs. A new commit ends a card that merges; any other step still runs, since agents often push while a card waits. On several pull requests the card names each one's own people. Asked twice it is one card; after Not now it takes the
+  developer's own words. A call that names no reviewers never runs by the setting alone: without their own word for it, it is a card with the saved or last asked people as a suggestion. No agent can answer, close or imitate it. An agent Follow-up doesn't follow gets a plain no.
+- **Settings that let agents do more** (`set_pr_workflow`, `use_host_settings`) take the same press when an agent
+  changes them.
+- **The agent** gets its answer at once: it ran, or which card asks. The shell (`gh`, `gt`, `glab`) doesn't pass the gate; the
+  instructions say not to use it for these steps.
+
+Tests: `tests/pr-steps-gate.test.ts`, `tests/pr-steps-words.test.ts`, `tests/only-their-message-counts.test.ts`, `tests/a-card-is-sent-as-it-can-be-pressed.test.ts`; the card pressed in the real app: `npm run shots -- --only step-card`.
 
 ## Who merges
 
@@ -750,7 +794,8 @@ Agents call `rerun_checks` (tracked PRs) or `pr_batch` `rerun_checks` (the page)
   it beside Send only while exactly one open PR in the workspace has failing checks (`onlyFailingPr`). Any other card
   that names no PR (an agent's action, decision or review ask, a permission, an error) never gets it: it is about
   something else (`cardChecksPr`, `shared/rerun-checks.ts`, status invariant `a-checks-action-names-its-own-pr`;
-  2026-12-17, a card asking to renew a login showed Rerun failed checks).
+  2026-12-17, a card asking to renew a login showed Rerun failed checks). The status check asks it for open PRs and PRs
+  not read yet, never for merged or closed ones.
 - **Not offered:** a closed PR, one whose checks pass, a head Follow-up hasn't read, a repository the developer can't
   write to (the page knows from its read).
 - **Add to repairs on the page:** the pane lists a tracked PR's failing optional checks (not required to merge) with

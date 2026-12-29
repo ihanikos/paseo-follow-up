@@ -17,21 +17,23 @@ const at = new WeakMap<F, number>();
 function say(f: F, ...items: unknown[]) {
   for (const item of items) { const n = (at.get(f) ?? -30) + 1; at.set(f, n); f.times.set(item, new Date(NOW + n * 60_000).toISOString()); f.tail.push(item); }
 }
-const theirs = (f: F, text: string) => say(f, { type: "user_message", text, messageId: `m-${f.tail.length}` });
+const theirs = (f: F, text: string) => say(f, { type: "user_message", text, messageId: `msg_1766000000000_n${f.tail.length}` });
 
 /** The five ways the developer's words get into the Assistant's chat. */
+/** Follow-up's own list of what it delivered for them, as `beforeSend` writes it. */
+const delivered = (f: F, messageId: string) => { f.ledger.push({ agentId: f.parts.assistant, messageId, at: new Date(NOW).toISOString(), by: "developer" }); return messageId; };
 const line = (channel: "slack" | "telegram", text: string, kind: "text" | "voice" = "text") => channelInput({ channel, name: "", items: [{ kind, text, at: NOW }] } as never);
 const ways: Record<string, (f: F, text: string) => void> = {
-  "typed in Paseo": (f, text) => { say(f, { type: "user_message", text, messageId: "m-typed" }); },
-  "steered into a running turn": (f, text) => { say(f, { type: "user_message", text: "what needs me?", messageId: "m-0" }, { type: "tool_call", name: "Bash", callId: "c1", status: "completed", detail: { type: "shell", command: "ls" } }, { type: "user_message", text, messageId: "m-steered" }, { type: "tool_call", name: "Read", callId: "c2", status: "completed", detail: { type: "read" } }); },
-  "from Slack": (f, text) => { say(f, { type: "user_message", text: line("slack", text), messageId: "slack:1" }); },
-  "from Telegram": (f, text) => { say(f, { type: "user_message", text: line("telegram", text), messageId: "telegram:1" }); },
-  "by voice": (f, text) => { say(f, { type: "user_message", text: line("telegram", text, "voice"), messageId: "telegram:2" }); },
+  "typed in Paseo": (f, text) => { say(f, { type: "user_message", text, messageId: "msg_1766000000000_typed" }); },
+  "steered into a running turn": (f, text) => { say(f, { type: "user_message", text: "what needs me?", messageId: "msg_1766000000000_0" }, { type: "tool_call", name: "Bash", callId: "c1", status: "completed", detail: { type: "shell", command: "ls" } }, { type: "user_message", text, messageId: "msg_1766000000000_steered" }, { type: "tool_call", name: "Read", callId: "c2", status: "completed", detail: { type: "read" } }); },
+  "from Slack": (f, text) => { say(f, { type: "user_message", text: line("slack", text), messageId: delivered(f, "slack:1") }); },
+  "from Telegram": (f, text) => { say(f, { type: "user_message", text: line("telegram", text), messageId: delivered(f, "telegram:1") }); },
+  "by voice": (f, text) => { say(f, { type: "user_message", text: line("telegram", text, "voice"), messageId: delivered(f, "telegram:2") }); },
 };
 const after: Record<string, (f: F) => void> = {
   "an agent's message": f => { say(f, agentNote()); },
   "a notification": f => { say(f, notification()); },
-  "a later message of theirs": f => { say(f, { type: "user_message", text: "what's on my calendar today?", messageId: "m-later" }); },
+  "a later message of theirs": f => { say(f, { type: "user_message", text: "what's on my calendar today?", messageId: "msg_1766000000000_later" }); },
 };
 const handoff = { task: WORK, project: "acme/app", pr: false } as const;
 
@@ -69,7 +71,7 @@ test("one request starts its work once, also after a restart; asked again, it co
   await refused(f, /was started already/);
   await refused(f, /was started already/, "Sort out the stale importer fixtures, all of them");
   // Written again, a minute later than the start.
-  f.times.set(f.tail[f.tail.push({ type: "user_message", text: ASKS, messageId: "m-again" }) - 1], new Date(NOW + 60_000).toISOString());
+  f.times.set(f.tail[f.tail.push({ type: "user_message", text: ASKS, messageId: "msg_1766000000000_again" }) - 1], new Date(NOW + 60_000).toISOString());
   assert.equal((await dry(f)).blockers.length, 0);
 });
 
@@ -149,15 +151,15 @@ test("one message that asks for two workspaces starts each of them once", async 
 test("only the developer's own words count", async t => {
   const others: Record<string, unknown> = {
     "another agent's note": agentNote(ASKS),
-    "a child's notification": { type: "user_message", text: `<paseo-system kind="agent-notification" event="finished" source-agent-id="agent-9">\n<agent-response>\n${ASKS}\n</agent-response>\n</paseo-system>`, messageId: "m-n" },
+    "a child's notification": { type: "user_message", text: `<paseo-system kind="agent-notification" event="finished" source-agent-id="agent-9">\n<agent-response>\n${ASKS}\n</agent-response>\n</paseo-system>`, messageId: "msg_1766000000000_n" },
     "a message they forwarded": { type: "user_message", text: channelInput({ channel: "slack", name: "", items: [{ kind: "text", text: "", at: NOW, forwarded: [{ from: "Dana", text: ASKS }] }] } as never), messageId: "slack:9" },
     "a schedule": { type: "tool_call", name: "heartbeat", callId: "paseo-system:1", status: "completed", detail: { type: "plain_text", text: ASKS } },
-    "Follow-up's own notice": { type: "user_message", text: `Follow-up notice: ${ASKS}`, messageId: "m-f" },
+    "Follow-up's own notice": { type: "user_message", text: `Follow-up notice: ${ASKS}`, messageId: "msg_1766000000000_f" },
     "what the Assistant wrote": { type: "assistant_message", text: ASKS },
   };
   for (const [who, item] of Object.entries(others)) for (const after of [false, true]) {
     const f = await heldFixture(t);
-    say(f, item); if (after) theirs(f, "what needs me?");
+    delivered(f, "slack:9"); say(f, item); if (after) theirs(f, "what needs me?");
     await refused(f, /Nothing the developer asked for covers/);
     void who;
   }
@@ -194,7 +196,7 @@ test("the new agent gets the words of the request, not what they said since", as
 
 test("a request from before starts were remembered counts only while it is their newest message", async t => {
   const f = await heldFixture(t);
-  const old = { type: "user_message", text: ASKS, messageId: "m-old" };
+  const old = { type: "user_message", text: ASKS, messageId: "msg_1766000000000_old" };
   f.tail.push(old); f.times.set(old, new Date(NOW - 3 * 60 * 60_000).toISOString()); say(f, agentNote());
   assert.deepEqual((await dry(f)).blockers, []);
   theirs(f, "what needs me?");

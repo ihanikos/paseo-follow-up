@@ -317,7 +317,9 @@ and at most `TURN_READ_CAP` entries, and the engine's and the inbox's handlers s
   (`FOLLOW_UP_STORE_FULL_VALIDATION`). The directory's agents are indexed once per snapshot (`agentIndex`), and
   `InboxStore.snapshot` is shared and deep-frozen; a quiet `Inbox.tick` records lastSeen without copying the inbox
   (`touchLastSeen`). 2026-11-12, live 2.0.1-beta.2: a cold-start tick copied the 1.7 MB state ~150 times, and the
-  worker sat at ~450 MB RSS (85 MB live heap). Guarded by `tests/tick-copies.test.ts`, the agent-index test in
+  worker sat at ~450 MB RSS (85 MB live heap). Whether a moved read time counts is asked once per workspace, never per
+  PR (`sameReads`), and a `store.mutate` never returns its draft: the return value is copied for the caller
+  (`tests/quiet-worker-work.test.ts`). Guarded by `tests/tick-copies.test.ts`, the agent-index test in
   `tests/never-wake.test.ts`, the quiet-tick test in `tests/inbox.test.ts` and `test:scale`.
 - **A nudge costs its workspace** (`a-nudge-costs-its-workspace`). `Engine.nudge` (a turn end, an action, a tool that
   registered a PR) runs a tick scoped to the nudged workspaces: their PRs are read, only they are observed, and their

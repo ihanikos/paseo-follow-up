@@ -368,7 +368,7 @@ test("419: the restack after a stack merge names the branch the stack landed on,
     const b = pr({ key: "example/app#2", number: 2, parent: a.key, snapshot: ghSnapshot({ state: "MERGED", headBranch: "feat-b", base: "feat-a", baseIsPr: false }) });
     const c = pr({ key: "example/app#3", number: 3, parent: b.key, snapshot: ghSnapshot({ headBranch: "feat-c", base: "feat-b", head: "c1" }) });
     const restack = tasksFor(workspace({ prs: [a, b, c] }), Date.now(), { reviewFix: () => null }).find(t => t.kind === "restack");
-    assert.match(restack!.title, new RegExp(`^Restack example/app#3 onto ${landing} after example/app#2 merged.*gh pr edit --base ${landing} `), restack!.title);
+    assert.match(restack!.title, new RegExp(`^Restack example/app#3 onto ${landing} after example/app#2 merged.*, and use pr_batch retarget if GitHub didn't retarget it$`), restack!.title);
   }
 });
 
@@ -527,10 +527,10 @@ test("agent and hook text in GitHub mode contain no Graphite, gt or /fix-pr", ()
   w.prs[0].snapshot!.threads = [];
   const open = workspace({ prs: [pr({ snapshot: ghSnapshot({ threads: [{ id: "t", updatedAt: "x" }] }) })] });
   for (const t of [...tasksFor(w, Date.now(), { reviewFix: () => null }), ...tasksFor(open, Date.now(), { reviewFix: () => null })]) assert.doesNotMatch(t.title, GRAPHITE_WORDS, t.title);
-  assert.match(tasksFor(w, Date.now(), { reviewFix: () => null }).find(t => t.kind === "restack")!.title, /gh pr edit --base main/);
+  assert.match(tasksFor(w, Date.now(), { reviewFix: () => null }).find(t => t.kind === "restack")!.title, /pr_batch retarget/);
 });
 
-test("Graphite-mode agent text is unchanged from main (snapshot)", () => {
+test("Graphite-mode agent text is the kept one, word for word (snapshot)", () => {
   const rest = main.hookBatch.slice(hook.batchParagraph(undefined).length);
   for (const wf of [undefined, null, { mode: "graphite", reviewFix: "/fix-pr" }]) {
     assert.equal(hook.batchParagraph(wf) + rest, main.hookBatch);

@@ -441,12 +441,12 @@ export function mapStoreAdapter<T extends Record<string, any>>(store: SettingSto
  * bases (project → branch) are per project, keyed by repository. A rule or base for a repository this host has no
  * project for is left out here (it stays on the host that has one).
  */
-export function dispatchAdapter(store: { read(): Promise<{ actions: unknown; noTeam: string; rules: Record<string, string>; bases: Record<string, string> }>; mutate(fn: (f: { actions: unknown; noTeam: string; rules: Record<string, string>; bases: Record<string, string> }) => void): Promise<unknown> }, projects: ProjectRepos): SyncAdapter {
+export function dispatchAdapter(store: { read(): Promise<{ actions: unknown; asIs?: unknown; noTeam: string; rules: Record<string, string>; bases: Record<string, string> }>; mutate(fn: (f: { actions: unknown; asIs?: unknown; noTeam: string; rules: Record<string, string>; bases: Record<string, string> }) => void): Promise<unknown> }, projects: ProjectRepos): SyncAdapter {
   return {
-    store: "dispatch", families: ["actions", "noTeam", "rules", "bases"].map(f => fieldKey("dispatch", f)),
+    store: "dispatch", families: ["actions", "asIs", "noTeam", "rules", "bases"].map(f => fieldKey("dispatch", f)),
     async read(last = {}) {
       const f = await store.read(); const repoOf = projects()?.repoOf;
-      const out: Record<string, unknown> = { [fieldKey("dispatch", "actions")]: f.actions ?? undefined, [fieldKey("dispatch", "noTeam")]: f.noTeam === "last" ? undefined : f.noTeam };
+      const out: Record<string, unknown> = { [fieldKey("dispatch", "actions")]: f.actions ?? undefined, [fieldKey("dispatch", "asIs")]: f.asIs, [fieldKey("dispatch", "noTeam")]: f.noTeam === "last" ? undefined : f.noTeam };
       if (!repoOf) return { ...out, [`!${fieldKey("dispatch", "rules")}`]: true, [`!${fieldKey("dispatch", "bases")}`]: true };
       const repo = (pid: string) => repoOf.get(pid) ?? last[pid] ?? null; const rules: StoredEntries = {};
       for (const [team, project] of Object.entries(f.rules)) {
@@ -461,6 +461,7 @@ export function dispatchAdapter(store: { read(): Promise<{ actions: unknown; noT
         for (const [k, v] of Object.entries(values)) {
           const p = parseKey(k)!;
           if (p.field === "actions") f.actions = v ?? null;
+          else if (p.field === "asIs") f.asIs = v ?? undefined;
           else if (p.field === "noTeam") f.noTeam = (v as string | null) ?? "last";
           else if (p.field === "rules" && p.part) {
             const rules = { ...f.rules };
