@@ -753,7 +753,7 @@ export function NoteRow({ theme, compact, agentId, workspaceId, cardKey, sendNot
     finally { going.current = false; setSending(false); }
   };
   return <ImageField model={img} theme={theme} compact={compact}><View {...PRIMARY_FORM} style={{ flexDirection: "row", alignItems: "flex-end", gap: 8 }}>
-    <DictatedField theme={theme} compact={compact} accessibilityLabel={tr("home.noteRow.tellTheAgentSomething")} placeholder={tr("home.noteRow.tellTheAgentSomething")} placeholderTextColor={c.foregroundMuted} value={words} onChangeText={setWords} multiline
+    <DictatedField theme={theme} compact={compact} accessibilityLabel={tr("home.noteRow.tellTheAgentSomething")} placeholder={tr("home.noteRow.tellTheAgentSomething")} value={words} onChangeText={setWords} multiline
       style={{ flex: 1, minHeight: compact ? 44 : 36, paddingHorizontal: 10, paddingVertical: 8, borderRadius: 6, borderWidth: 1, borderColor: c.border, color: c.foreground, backgroundColor: c.surface0 }} />
     <IconButton theme={theme} compact={compact} icon="Send" label={tr("home.noteRow.sendToTheAgent")} disabled={!sendable(words, img) || sending} spinning={sending} onPress={() => void send()} />
   </View>{error ? <Text style={{ color: c.statusDanger, fontSize: 13, marginTop: 6 }}>{error}</Text> : null}</ImageField>;
