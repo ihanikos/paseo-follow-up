@@ -201,10 +201,10 @@ Run these before every PR: `npm run verify`, `npm run test:install` and `npm pac
 the extra scripts, and how to start an isolated preview daemon (`npm run preview`) are in
 [docs/testing.md](docs/testing.md). Rules for harness daemons (any isolated daemon a script starts):
 
-- Before starting one, check the host's Paseo working set: `memory.current` minus `inactive_file` from
-  `/sys/fs/cgroup/system.slice/paseo.service/` must be under 75 % of the service's memory limit. This is a coarse
-  manual check. The governor's own measure, which also subtracts `active_file` and `slab_reclaimable`, is in
-  [docs/resources.md](docs/resources.md).
+- Before starting one, check Paseo's memory in `/sys/fs/cgroup/system.slice/paseo.service/`: `memory.current` minus
+  `active_file`, `inactive_file` and `slab_reclaimable` (from `memory.stat`) must be under 75 % of `memory.high`, and
+  `some avg60` in `memory.pressure` under 10. The harness slot and the governor count it the same way
+  ([docs/resources.md](docs/resources.md)).
 - Run one harness daemon at a time, and stop it when you're done.
 - Synthetic data only. Never point a check at `~/.paseo`, the live daemon or a live plugin install.
 - Run large scans inside a memory-capped scope (`systemd-run --user --scope -p MemoryMax=4G …`) so page cache isn't
