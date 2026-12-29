@@ -268,7 +268,7 @@ export function digestFile(agentId: string, rows: WorkstreamRow[], now: number, 
 
 // ---------- routing ----------
 
-const STOP = new Set("the a an and or to of in on for with on at by from is are be it this that these those please can could would should you your my me we our all any some just now then them its pr prs agent agents workspace workspaces tell ask say send let make do get go look looks good".split(" "));
+const STOP = /* @__PURE__ */ (() => new Set("the a an and or to of in on for with on at by from is are be it this that these those please can could would should you your my me we our all any some just now then them its pr prs agent agents workspace workspaces tell ask say send let make do get go look looks good".split(" ")))();
 const words = (text: string | null | undefined) => (text ?? "").toLowerCase().split(/[^a-z0-9]+/).filter(w => w.length >= 3 && !STOP.has(w));
 
 export type Candidate = { workspaceId: string; agentId: string | null; title: string; score: number; reasons: string[] };
@@ -372,7 +372,7 @@ export function answerLine(text: string): string | null {
  */
 export type StartApproval = { keys: string[] | null; declined: string[]; via: "request" | "yes" | "card"; /** Issues of a card's question whose pick names other work ("New workspace for the docs cleanup"): neither approved nor refused. */ other?: string[] };
 
-const VERB = String.raw`start|create|open|spin|kick|launch|begin|fire|set|make|dispatch|work|pick`;
+const VERB = /* @__PURE__ */ (() => String.raw`start|create|open|spin|kick|launch|begin|fire|set|make|dispatch|work|pick`)();
 /** Verbs that start work on their own ("start ACME-12", "spin these up"); open/set/make need a workspace word. */
 const STRONG = new Set(["start", "create", "spin", "kick", "launch", "begin", "fire", "dispatch", "work", "pick"]);
 const PARTICLE: Record<string, RegExp> = { spin: /\bup\b/, kick: /\boff\b/, fire: /\bup\b/, set: /\bup\b/, work: /\bon\b/, pick: /\bup\b/ };
@@ -396,18 +396,18 @@ export const clauses = (text: string, keepCase = false) => (keepCase ? text : te
 // costs a workspace and an agent while a dry run costs one call. So only two forms start at once: a start verb whose
 // object is the workspace, and work sent to "a separate / dedicated / top-level workspace" or "its own workspace".
 
-const NEW_WORD = String.raw`(?:(?:brand[- ])?new|separate|dedicated|top[- ]level|standalone|fresh|own|different|another|isolated|independent|clean|empty|extra|second)`;
-const PLACE_WORD = String.raw`(?:separate|dedicated|top[- ]level)`;
+const NEW_WORD = /* @__PURE__ */ (() => String.raw`(?:(?:brand[- ])?new|separate|dedicated|top[- ]level|standalone|fresh|own|different|another|isolated|independent|clean|empty|extra|second)`)();
+const PLACE_WORD = /* @__PURE__ */ (() => String.raw`(?:separate|dedicated|top[- ]level)`)();
 /** What may follow the workspace, so a "workspace button", "workspace dialog" or "workspace test" is never one. */
-const AFTER = String.raw`(?=\s*(?:$|[,:)]|[-\u2013\u2014]\s)|\s+(?:for|to|and|so|now|please|asap|today|instead|without (?:a|any) project)\b`;
-const OBJECT_AFTER = AFTER + String.raw`|\s+(?:that|which|where|with|about|on|in|called|named)\b)`;
+const AFTER = /* @__PURE__ */ (() => String.raw`(?=\s*(?:$|[,:)]|[-\u2013\u2014]\s)|\s+(?:for|to|and|so|now|please|asap|today|instead|without (?:a|any) project)\b`)();
+const OBJECT_AFTER = /* @__PURE__ */ (() => AFTER + String.raw`|\s+(?:that|which|where|with|about|on|in|called|named)\b)`)();
 const PLACE_AFTER = AFTER + ")";
 /** "spin up a separate top-level workspace ...", "create workspaces for these", "give this its own workspace". */
-const STARTS_WORKSPACE = new RegExp(String.raw`^(?:(?:start|create|open|spin|set|fire)(?: up)?|kick off|launch|begin|make|get me|give (?:me|it|this|that|these|those|them|each)) (?:me |us )?(?:(?:(?:an?|one|two|three|some|\d+|its|their) (?:${NEW_WORD},? ){0,4}|(?:${NEW_WORD},? ){1,4})workspaces?${OBJECT_AFTER}|workspaces(?= for\b))`);
+const STARTS_WORKSPACE = /* @__PURE__ */ (() => new RegExp(String.raw`^(?:(?:start|create|open|spin|set|fire)(?: up)?|kick off|launch|begin|make|get me|give (?:me|it|this|that|these|those|them|each)) (?:me |us )?(?:(?:(?:an?|one|two|three|some|\d+|its|their) (?:${NEW_WORD},? ){0,4}|(?:${NEW_WORD},? ){1,4})workspaces?${OBJECT_AFTER}|workspaces(?= for\b))`))();
 /** The work, then its place: "look into the export in a separate workspace". */
-const PLACE = String.raw`(?:(?:an? )?(?:${NEW_WORD},? ){0,3}?${PLACE_WORD}(?:,? ${NEW_WORD}){0,3} workspaces?|its own(?: ${NEW_WORD}){0,3} workspace)${PLACE_AFTER}`;
-const WORK_IN_PLACE = new RegExp(String.raw`^((?:do|look|fix|investigate|run|handle|build|try|write|review|refactor|compare|research|explore|draft|work|implement|debug|prototype|continue|tackle|dig|finish|update|upgrade|migrate|design|plan|start|move|hand|take|put|split|prepare|analy[sz]e|measure|profile|rewrite|port|redo|solve|address|pick)\b.*?) in ${PLACE}`);
-const WORK_TO_PLACE = new RegExp(String.raw`^((?:move|hand|take|send|split|put|pull|break|spin|pass|give|push|delegate)\b.*?) (?:in)?to ${PLACE}`);
+const PLACE = /* @__PURE__ */ (() => String.raw`(?:(?:an? )?(?:${NEW_WORD},? ){0,3}?${PLACE_WORD}(?:,? ${NEW_WORD}){0,3} workspaces?|its own(?: ${NEW_WORD}){0,3} workspace)${PLACE_AFTER}`)();
+const WORK_IN_PLACE = /* @__PURE__ */ (() => new RegExp(String.raw`^((?:do|look|fix|investigate|run|handle|build|try|write|review|refactor|compare|research|explore|draft|work|implement|debug|prototype|continue|tackle|dig|finish|update|upgrade|migrate|design|plan|start|move|hand|take|put|split|prepare|analy[sz]e|measure|profile|rewrite|port|redo|solve|address|pick)\b.*?) in ${PLACE}`))();
+const WORK_TO_PLACE = /* @__PURE__ */ (() => new RegExp(String.raw`^((?:move|hand|take|send|split|put|pull|break|spin|pass|give|push|delegate)\b.*?) (?:in)?to ${PLACE}`))();
 /** A clause about where something shows or how it behaves, and work that says it isn't to be done. */
 const ABOUT = /\b(?:whether|why|how|what|that|when|where|which|who|if|is|are|was|were)\b|\b(?:ends? up|lands?|happens?|appears?|shows?|opens?|runs|lives|goes)$/;
 /** "do that", "look into that", "hand that off": "that" is the whole object, so it opens no clause. */
@@ -499,7 +499,7 @@ export function startAsk(turns: readonly AskTurn[], teams?: Teams): { index: num
 const negatedKeys = (parts: string[], teams?: Teams) => parts.filter(c => NEGATION.test(c.toLowerCase())).flatMap(c => startKeys([c], teams));
 
 /** "Should ACME-12 get its own workspace?", "Put the docs cleanup in a workspace?": one that isn't there yet. */
-const GETS_ONE = new RegExp(String.raw`\b(?:get|have) (?:(?:an?|its|their) )?(?:${NEW_WORD},? ){1,4}workspaces?${PLACE_AFTER}|^(?:put|move|do|take|hand|fix|handle|start|work on)\b.* (?:in|into|to) (?:an?|its own) (?:${NEW_WORD},? ){0,4}workspace(?: of its own)?$|^(?:do you want|give\b.*) (?:an?|its own) (?:${NEW_WORD},? ){0,4}workspaces?${PLACE_AFTER}`);
+const GETS_ONE = /* @__PURE__ */ (() => new RegExp(String.raw`\b(?:get|have) (?:(?:an?|its|their) )?(?:${NEW_WORD},? ){1,4}workspaces?${PLACE_AFTER}|^(?:put|move|do|take|hand|fix|handle|start|work on)\b.* (?:in|into|to) (?:an?|its own) (?:${NEW_WORD},? ){0,4}workspace(?: of its own)?$|^(?:do you want|give\b.*) (?:an?|its own) (?:${NEW_WORD},? ){0,4}workspaces?${PLACE_AFTER}`))();
 /** Whether a card's question asks for a start, not about a workspace that is there ("Archive the old workspace?", "Should the new one use the small fixture?"). */
 const asksStart = (question: string, teams?: Teams) => {
   const issue = startKeys([question], teams).length > 0;

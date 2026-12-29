@@ -264,6 +264,7 @@ import { githubOffChecksAnswer, waitForChecksAnswer } from "./server/wait-for-ch
 import { ArchiveReview } from "./server/archive-review";
 import { chatFile } from "./server/archive-review-digest";
 import { REVIEW_KEY, REVIEW_SOURCE, isArchiveReview, reviewTitle } from "./shared/archive-review";
+import { keepsFolder } from "./shared/archive-verdicts";
 import { jobAgentRunner, type JobPaseo } from "./server/job-agent";
 import { AiJobs } from "./server/ai-jobs";
 import { USAGE_FILE, readUsage } from "./server/usage-record";
@@ -4914,6 +4915,7 @@ export default function contribute(host: PluginServerContext) {
     agent: id => withDaemon(async client => { const a = (await client.fetchAgent(id))?.agent; return a?.id === id ? a : null; }),
     cwds: id => gateway.workspaceCwds.get(id) ?? [],
     knowsFolder: id => knowsFolder(id, gateway.workspaceCwds, () => gateway.directory.read({ fresh: "agents" })),
+    folderStays: async id => keepsFolder((await gateway.directory.read()).workspaces.find(w => w.id === id)),
     readGit: w => finishGit.read(w),
     restoreMcp: id => restoreMcpConfig(gateway.workspaceCwds.get(id) ?? []),
     refreshPrs: w => engine.readPrsNow(w),
@@ -4945,10 +4947,10 @@ export default function contribute(host: PluginServerContext) {
     return { text: [r.again.length ? `Trying ${r.again.length} the developer picked again.` : "", r.suggested.length ? `${r.suggested.length} marked suggested; nothing archived. Only the developer's click on the card picks a workspace.` : "", r.refused.length ? `${r.refused.length} can't be archived from the review.` : ""].filter(Boolean).join(" ") };
   });
   // Served to the app only: never in `handlers`, so no agent tool, run_action, bridge call or approval can reach it.
-  server.handle(rpc.archiveReviewPickRpc, (async ({ review, workspaceIds }: { review: string; workspaceIds: string[] }, context: PluginHandlerContext) => {
+  server.handle(rpc.archiveReviewPickRpc, (async ({ review, workspaceIds, anyway }: { review: string; workspaceIds: string[]; anyway?: true }, context: PluginHandlerContext) => {
     await reviewOn();
     if (actorOf(context).kind === "agent") throw new Error("Only the developer's click on the card picks a workspace.");
-    await archiveReview.pick(review, workspaceIds);
+    await archiveReview.pick(review, workspaceIds, anyway);
     return { ok: true as const };
   }) as never);
   const reviewTimer = setInterval(() => { if (!stopped && !loadError) void archiveReview.tick().catch(() => undefined); }, 60_000);

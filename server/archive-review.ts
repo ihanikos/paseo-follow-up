@@ -9,7 +9,7 @@ import { GUARDED_PHRASE } from "../shared/provider-support";
 import { MODEL_CEILING, type UsageTrigger } from "../shared/usage-record";
 import { finished, type FinishGit } from "../shared/finish";
 import type { Workspace } from "../shared/model";
-import { REVIEW_MAX, VERDICTS, localStamp, pickRefusal, reviewDue, reviewWhen, type ArchiveReviewSetting, type ReviewRow, type ReviewView } from "../shared/archive-review";
+import { REVIEW_MAX, VERDICTS, localStamp, pickRefusal, reviewDue, reviewWhen, rowOpen, type ArchiveReviewSetting, type ReviewRow, type ReviewView } from "../shared/archive-review";
 import { changedSince, readVerdict, seenSchema, unread, withUnchecked, type Judged, type Seen } from "../shared/archive-verdicts";
 import { heldLine } from "../shared/held";
 import type { AiJobs, JobResult } from "./ai-jobs";
@@ -55,7 +55,7 @@ const rowSchema = lazySchema(() => z.object({
   /** The `.mcp.json` edit the verdict saw. */
   mcp: z.string().nullable(),
   /** The developer's click on the card, and nothing else (`pick`). */
-  pick: z.object({ at: z.string() }).nullable(),
+  pick: z.object({ at: z.string(), /** A loose end's: the row asked once more. */ anyway: z.boolean().optional() }).nullable(),
   outcome: z.object({ kind: z.enum(["archived", "stayed"]), line: z.string().nullable(), at: z.string() }).nullable(),
   /** An agent asked for it; it waits for the developer's click like any other row. */
   suggested: z.object({ at: z.string(), by: z.string() }).nullable(),
@@ -120,6 +120,8 @@ export type ArchiveReviewDeps = {
   cwds: (workspaceId: string) => readonly string[];
   /** Whether `cwds` has its folder, after proving it now when no pass of the worker's found one yet (server/proven-folder.ts). */
   knowsFolder: (workspaceId: string) => Promise<boolean>;
+  /** Whether Paseo's archive leaves the workspace's folder in place; false when that isn't known. */
+  folderStays: (workspaceId: string) => Promise<boolean>;
   readGit: (w: Workspace) => Promise<FinishGit>;
   restoreMcp: (workspaceId: string) => Promise<boolean>;
   /** Reads the workspace's PRs from their host now and returns it with them; throws when one didn't answer. */
@@ -448,7 +450,9 @@ export class ArchiveReview {
       const state = this.rowState(r);
       // Archived or unfollowed some other way: nothing left to decide. One the developer picked still says why it stayed.
       if (state.state === "open" && !w?.enable_tracking || w?.archived && (state.state === "open" || state.state === "stayed")) continue;
-      shown.push({ workspaceId: r.workspaceId, title: r.title, verdict: r.verdict, line: r.line, agentId: w?.mainAgentId ?? null, ...state, ...(r.suggested && state.state === "open" ? { suggested: true } : {}) });
+      shown.push({ workspaceId: r.workspaceId, title: r.title, verdict: r.verdict, line: r.line, agentId: w?.mainAgentId ?? null, ...state, ...(r.suggested && state.state === "open" ? { suggested: true } : {}),
+        // Only a loose end's question says it (a-loose-end-says-what-is-lost).
+        ...(r.verdict === "loose_ends" && rowOpen(state) && await this.d.folderStays(r.workspaceId).catch(() => false) ? { folderStays: true } : {}) });
     }
     if (run.state === "done" && !shown.length) return null;
     return { id: run.id, state: run.state, when: reviewWhen(s), at: run.endedAt ?? run.startedAt, count: run.state === "done" ? shown.length : run.total, read: run.read + run.failed, later: run.later, reason: run.held === "usage" && run.account ? heldLine(run.account, this.now(), await this.d.timeZone()) : run.held ? HELD_LINE[run.held] : run.reason, rows: shown };
@@ -460,16 +464,16 @@ export class ArchiveReview {
    * The card's click. The only place a pick is recorded, reached only by follow.archive-review-pick, which no agent tool,
    * bridge or in-worker route can call (index.server.ts, `review-archives-only-picks`).
    */
-  async pick(reviewId: string, ids: readonly string[]): Promise<void> {
+  async pick(reviewId: string, ids: readonly string[], anyway = false): Promise<void> {
     const v = await this.view();
     if (!v || v.id !== reviewId || v.state !== "done") throw new Error("This review is over. Look at the card again.");
-    const refused = pickRefusal(v.rows, ids);
+    const refused = pickRefusal(v.rows, ids, anyway);
     if (refused) throw new Error(refused);
     const at = this.iso();
     const open = new Set(v.rows.filter(r => r.state === "open" || r.state === "stayed").map(r => r.workspaceId));
     const picked = ids.filter(id => open.has(id));
     for (const id of picked) this.busy.add(id);
-    await this.store.mutate(f => { for (const r of f.rows) if (picked.includes(r.workspaceId)) { r.pick = { at }; r.outcome = null; } });
+    await this.store.mutate(f => { for (const r of f.rows) if (picked.includes(r.workspaceId)) { r.pick = { at, ...(anyway ? { anyway } : {}) }; r.outcome = null; } });
     this.enqueue(picked);
   }
   /**
@@ -483,7 +487,7 @@ export class ArchiveReview {
     await this.store.mutate(f => {
       for (const id of new Set(ids)) {
         const r = f.rows.find(x => x.workspaceId === id), shown = v.rows.find(x => x.workspaceId === id);
-        if (!r || !shown || shown.state === "archived" || shown.state === "archiving" || r.verdict === "loose_ends") out.refused.push(id);
+        if (!r || !shown || shown.state === "archived" || shown.state === "archiving" || (r.verdict === "loose_ends" && !r.pick?.anyway)) out.refused.push(id);
         else if (r.pick) { r.outcome = null; this.busy.add(id); out.again.push(id); }
         else { r.suggested = { at: this.iso(), by }; out.suggested.push(id); }
       }
@@ -504,7 +508,7 @@ export class ArchiveReview {
     const gone = () => this.stopped;
     if (gone()) return;
     const row = (await this.store.read()).rows.find(r => r.workspaceId === id);
-    if (!row?.pick || row.outcome || row.verdict === "loose_ends") return;
+    if (!row?.pick || row.outcome || (row.verdict === "loose_ends" && !row.pick.anyway)) return;
     const ms = this.d.rereadMs ?? REREAD_MS;
     const settle = async (kind: "archived" | "stayed", line: string | null) => gone() ? undefined : this.patch(id, r => { r.outcome = { kind, line, at: this.iso() }; });
     let w: Workspace | null;

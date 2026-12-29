@@ -1,5 +1,5 @@
 import { useText } from "./i18n";
-import { drawnAlerts, isInvite } from "../shared/source-setup";
+import { drawnAlerts, lastAlerts } from "../shared/source-setup";
 import * as sdk from "@getpaseo/plugin/client";
 import type { PluginClientContext, PluginHostProps } from "@getpaseo/plugin/client";
 import { Component, useCallback, useEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore, type ComponentType, type ReactNode } from "react";
@@ -182,6 +182,9 @@ export function inboxSidebarView(own: HomeSources, openOverseer: () => void, own
     // Read opens the question card as a sheet here: the sidebar is too narrow for a peek beside the row, and a row's own click opens its chat.
     const peekQuestion = useMemo(() => livePeekQuestion(sources.live, sources.extras.overseer), [sources]);
     if (!sources.inbox.enabled()) return <View style={{ padding: 12 }}><Text style={{ color: c.foregroundMuted, fontSize: 12 }}>{tr("app.sidebarView.theNeedsYouInboxIsOffTurn")}</Text></View>;
+    const last = lastAlerts(alerts);
+    // The archive review's agents are background ones, so Paseo's agent list leaves them out: their ref is made here.
+    const openAgent = (id: string) => { const ref = agentRef.get(id) ?? (hostId ? { kind: "agent", key: JSON.stringify([hostId, id]), hostId, id } : null); if (ref) view.navigation.openAgent(ref); };
     return <FrameGuard onBelow={touch ? setBelow : undefined}>
       <PeekHost where="panel" theme={view.theme} compact lines={false} questions={shown.kept ? null : peekQuestion}>
       <HomeList model={model} onChip={shown.kept ? undefined : onChip} results={filter.results} activeResult={filter.active} onResult={item => onSelect(item.key)} overseerInResults overseerActive={filter.overseerActive}
@@ -196,13 +199,13 @@ export function inboxSidebarView(own: HomeSources, openOverseer: () => void, own
         selectedBg={sidebarSelected(c)}
         uncounted={drawnAlerts(alerts).length > 0}
         raised={<AlertRows theme={view.theme} compact={touch} stacked alerts={drawnAlerts(alerts)} titleOf={id => sources.paseo.all().find(w => w.id === id)?.name ?? null} onDismissed={sources.extras.refreshQueue} openShipping={openShipping}
-          // The archive review's agent is a background one, so Paseo's agent list leaves it out: its ref is made here.
-          openAgent={id => { const ref = agentRef.get(id) ?? (hostId ? { kind: "agent", key: JSON.stringify([hostId, id]), hostId, id } : null); if (ref) view.navigation.openAgent(ref); }}
+          openAgent={openAgent}
           // Too narrow for a whole ask: its line opens the workspace's view, which shows it.
           askDeps={{ workspace: id => sources.live.get(id), live: sources.live, row: id => sources.inbox.rows().find(r => r.agentId === id) ?? null,
             open: a => { const ref = a.agentId ? agentRef.get(a.agentId) : null; if (a.workspaceId) openView(a.workspaceId); else if (ref) view.navigation.openAgent(ref); } }} />}
-        // The sources invite: last in Needs you, counted nowhere.
-        suggested={alerts.some(isInvite) ? <AlertRows theme={view.theme} compact={touch} stacked alerts={alerts.filter(isInvite)} titleOf={() => null} onDismissed={sources.extras.refreshQueue} /> : undefined}
+        // Last in Needs you: the archive review, then the sources invite.
+        asksLast={last.some(a => a.review)}
+        suggested={last.length ? <AlertRows theme={view.theme} compact={touch} stacked alerts={last} titleOf={() => null} onDismissed={sources.extras.refreshQueue} openAgent={openAgent} /> : undefined}
         // Phones (2.7.0): a thin bar; the filter's and badges' 44 targets give it its rhythm, and the badges' box tucks into
         // the bottom padding, so the first workspace sits right under them.
         // One control row: the filter takes the width, the sort is an icon. A layout hint may sit below. zIndex keeps the

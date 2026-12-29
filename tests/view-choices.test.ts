@@ -94,7 +94,7 @@ test("every view choice on the Pull requests, PR stats and activity pages is a s
   const local = /use(?:State|Kept)<\s*(?:Period|SortKey|UsagePeriod|"list" \| "stats")\s*>|useKept<string \| null>\("prs:repo"/;
   for (const f of ["client/prs.tsx", "client/pr-stats.tsx", "client/usage-stats.tsx", "client/activity.tsx", "index.client.tsx"]) assert.doesNotMatch(read(f), local, `${f}: a view choice held locally resets on reload`);
   const uses = (f: string) => [...read(f).matchAll(/useViewChoice<[^>]*>\("(\w+)"/g)].map(m => m[1]);
-  const all = new Set(["client/prs.tsx", "client/pr-stats.tsx", "client/usage-stats.tsx", "client/activity.tsx", "index.client.tsx", "client/agent-tree.tsx", "client/pr-detail.tsx"].flatMap(uses));
+  const all = new Set(["client/prs.tsx", "client/pr-stats.tsx", "client/usage-stats.tsx", "client/activity.tsx", "index.client.tsx", "client/agent-tree.tsx", "client/pr-detail.tsx", "client/archive-review.tsx"].flatMap(uses));
   // All sits over the list or tree kept in prs_files_view, so one hook saves both.
   if (/const patch = filesViewPatch\(v\)[^]*?writeDisplay\(client, patch\)/.test(read("client/pr-detail.tsx"))) all.add("prs_files");
   assert.deepEqual([...all].sort(), [...VIEW_CHOICE_KEYS].sort(), "every saved choice has a control, and every control a saved choice");

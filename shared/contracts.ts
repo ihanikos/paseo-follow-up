@@ -1069,7 +1069,8 @@ export const archiveReviewRpc = defineRpc({ name: "follow.archive-review", input
   output: lazySchema(() => z.object({ setting: archiveReviewSettingSchema.nullable(), review: archiveReviewViewSchema.nullable(), evidence: z.record(z.string(), z.array(z.string())) })) });
 // The card's own click, and the only call that records a pick. index.server.ts serves it to the app alone, never through
 // the handlers agent tools and the bridge run (`review-archives-only-picks`). It answers once the picks are saved.
-export const archiveReviewPickRpc = defineRpc({ name: "follow.archive-review-pick", input: lazySchema(() => z.strictObject({ review: z.string().min(1).max(100), workspaceIds: z.array(idSchema).min(1).max(SCALE.workspaces) })),
+export const archiveReviewPickRpc = defineRpc({ name: "follow.archive-review-pick", input: lazySchema(() => z.strictObject({ review: z.string().min(1).max(100), workspaceIds: z.array(idSchema).min(1).max(SCALE.workspaces),
+  /** One loose end, after its row asked "Archive anyway?". Without it the worker refuses one. */ anyway: z.literal(true).optional() })),
   output: lazySchema(() => z.object({ ok: z.literal(true) })) });
 // Everything else the card does, and `archive_review_act`: `archive` only tries again what the developer already picked.
 export const archiveReviewActRpc = defineRpc({ name: "follow.archive-review-act", input: lazySchema(() => z.strictObject({ action: z.enum(REVIEW_ACTIONS), workspaceIds: z.array(idSchema).max(SCALE.workspaces).optional() })),
