@@ -689,7 +689,7 @@ waiting one, and a waiting one says what moves it ("Check alert emails in stagin
     `server/wait-wakes.ts` the queue kind `waited`, gate `parked-wakes:facts` of Parked work names its wake). When what
     a waiting task's `afterPrs` had to reach is true (`waitFact`), the task's own agent (`workingAgentId`, else the main
     agent) gets one message, once per task and fact, five minutes later (`WAKE_SETTLE_MS`: PRs land in groups). The
-    facts: all merged, all deployed, all out in a release (`dependencyStage: "released"`), or one closed unmerged. A PR
+    facts: all merged, all deployed, all out in a release (`dependencyStage: "released"`, saved as `untilReleased`, so an older version reads the task as waiting for the deploy), or one closed unmerged. A PR
     is named with its repository (`example/web#7`) where the workspace has PRs in more than one.
     - **Released** is the first published version, pre-releases included, whose tag contains the PR's merge commit.
       `server/pr-releases.ts` reads it from GitHub only while a waiting task needs it (a repository at most every ten

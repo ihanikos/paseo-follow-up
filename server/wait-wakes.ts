@@ -35,6 +35,7 @@ export class WaitWakes {
   private book: Book = { version: 1, mode: "off", since: null, said: {} };
   private saved = "";
   private loading: Promise<void> | null = null;
+  private reading: Promise<void> | null = null;
   readonly logPath: string;
   private readonly bookPath: string;
   constructor(directory: string, private deps: {
@@ -56,11 +57,13 @@ export class WaitWakes {
   /** Reads the book, and starts a new `since` when the mode changed. Before the first pass, so no fact goes both ways. */
   load(): Promise<void> {
     return this.loading ??= (async () => {
-      const b = await readFile(this.bookPath, "utf8").then(t => JSON.parse(t) as Partial<Book>).catch(() => null);
+      // A read that fails with anything but "not there" is tried again: taken as empty, the next save would go over what was said.
+      const text = await readFile(this.bookPath, "utf8").catch(e => { if ((e as NodeJS.ErrnoException).code === "ENOENT") return ""; throw e; });
+      let b: Partial<Book> | null = null; try { b = JSON.parse(text) as Partial<Book>; } catch { /* a new book */ }
       if (b?.version === 1 && b.said && typeof b.said === "object") this.book = { version: 1, mode: b.mode ?? "off", since: b.since ?? null, said: b.said };
       this.saved = JSON.stringify(this.book);
       await this.setMode();
-    })();
+    })().catch(error => { this.loading = null; throw error; });
   }
   /** The mode in use, taken over from the settings (a change counts from now on). */
   async setMode(): Promise<WakeMode> {
@@ -78,12 +81,18 @@ export class WaitWakes {
     return this.running;
   }
 
+  /** Beside the pass, one read at a time: a slow GitHub holds nothing up, and what it says counts from the next pass on. */
+  private readReleases(): void {
+    this.reading ??= (async () => this.deps.releases(await this.deps.snapshot()))()
+      .catch(error => console.warn(`[follow-up] couldn't read which release a PR is in: ${error instanceof Error ? error.message : String(error)}`)).finally(() => { this.reading = null; });
+  }
+
   /** One pass now (tests, and evaluate). */
   async pass(): Promise<void> {
     await this.load();
     const mode = await this.setMode();
     if (mode === "off" || !this.book.since) return;
-    await this.deps.releases(await this.deps.snapshot());
+    this.readReleases();
     if (this.deps.held()) return;
     const now = this.now(), { workspaces } = await this.deps.snapshot();
     const plan = planWakes(workspaces, this.hidden(), now, Date.parse(this.book.since));

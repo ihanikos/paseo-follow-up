@@ -78,7 +78,9 @@ export class PrReleases {
       if (r.at < mergedAt || this.without.has(key)) continue;
       if (asked.left-- <= 0) return null;
       // From the version to the commit: "behind" is a commit the version has, and that answer carries no changed files.
-      const c = await this.deps.rest(p.repo, `repos/${p.repo}/compare/${encodeURIComponent(r.version)}...${encodeURIComponent(commit)}?per_page=1`) as { status?: string } | null;
+      // 404: the tag or the commit is gone, an answer about this pair alone. Anything else is the repository's, and quiets it.
+      const c = await this.deps.rest(p.repo, `repos/${p.repo}/compare/${encodeURIComponent(r.version)}...${encodeURIComponent(commit)}?per_page=1`)
+        .catch((error: { status?: number } | null) => { if (error?.status === 404) return null; throw error; }) as { status?: string } | null;
       if (c?.status === "behind" || c?.status === "identical") return { state: "out", version: r.version, at: new Date(r.at).toISOString() };
       this.without.add(key);
     }
