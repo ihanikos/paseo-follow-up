@@ -9,8 +9,10 @@ import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 import ts from "typescript-5";
+import { refreshRpc } from "../shared/contracts";
 import { OVERSEER_LABEL } from "../shared/overseer";
 import type { Question } from "../shared/questions";
+import { Governor } from "../server/governor";
 import { workspace } from "./fixtures";
 import { fakeTelegram } from "./support/fake-telegram";
 import { fakeServer, hangingHost, HUNG_TOOLS, type Registered } from "./support/hanging-host";
@@ -56,7 +58,7 @@ test("work that outlives its RPC keeps a client that lasts", { timeout: 240_000 
   // ---- Paseo: one state behind every connection, the worker's own and each RPC's. ----
   const page = { hasMore: false, nextCursor: null }, calls: { who: "worker" | "rpc"; name: string; args: any[] }[] = [], late: string[] = [];
   const chats = new Map<string, Args[]>([[me, []], ["main-busy", [{ type: "user_message", text: "Build the refunds page", messageId: "b0" }]]]);
-  const workspaces = new Map<string, Args>([[home, { name: "Assistant", workspaceDirectory: busy }], ["w-done", { name: "Rounding fix, renamed", workspaceDirectory: done }], ["w-busy", { name: "Refunds page", workspaceDirectory: busy }]].map(([id, w]) => [id as string, { id, projectId: "p", archivedAt: null, ...w as object }]));
+  const workspaces = new Map<string, Args>([[home, { name: "Assistant", workspaceDirectory: busy }], ["w-done", { name: "Rounding fix, renamed", workspaceDirectory: done }], ["w-busy", { name: "Refunds page, renamed", workspaceDirectory: busy }]].map(([id, w]) => [id as string, { id, projectId: "p", archivedAt: null, ...w as object }]));
   let hold: Promise<void> | null = null;
   const idOf = (x: unknown) => typeof x === "string" ? x : (x as { agentId: string }).agentId;
   const daemon: Record<string, (...a: any[]) => unknown> = {
@@ -84,6 +86,8 @@ test("work that outlives its RPC keeps a client that lasts", { timeout: 240_000 
   const g = globalThis as { require?: NodeJS.Require }, load = g.require!;
   g.require = Object.assign((name: string) => name === "@getpaseo/client/internal/daemon-client" ? { DaemonClient } : load(name), load); t.after(() => { g.require = load; });
 
+  // The machine is busy from the worker's start, so nothing below waits for a pass of its own.
+  let held = true; t.mock.method(Governor.prototype, "allowsBackground", () => !held);
   const { default: contribute } = await import("../index.server");
   const { server, handlers } = fakeServer();
   const stop = contribute(server as never) as unknown as () => Promise<void>;
@@ -147,13 +151,23 @@ test("work that outlives its RPC keeps a client that lasts", { timeout: 240_000 
   });
 
   await t.test("the archive review archives what was picked", async () => {
-    // The review reads the folder the worker's pass found. A busy machine holds that pass back; one asked for runs at once,
-    // and it is over when the workspace has Paseo's name for it.
-    await call("follow.refresh", {});
-    await until(async () => (await call("follow.get", { workspaceId: "w-done" })).workspace.title === "Rounding fix, renamed", "the worker has looked at it", 30_000);
+    // No pass has run (`review-rereads-before-archive`): the workspace still has the name it was saved with.
+    assert.equal((await call("follow.get", { workspaceId: "w-done" })).workspace.title, "Rounding fix");
     await call("follow.archive-review-pick", { review: "r-1", workspaceIds: ["w-done"] });
     await until(async () => (await call("follow.archive-review", {})).review?.rows[0]?.state !== "archiving", "the pick is settled", 15_000);
     assert.ok(workspaces.get("w-done")!.archivedAt, JSON.stringify((await call("follow.archive-review", {})).review));
+  });
+
+  await t.test("an agent's Refresh of everything says that it waits and why; once the machine is calm it runs", async () => {
+    const refresh = (args: Args) => call("follow.agent-act", { agentId: "main-busy", tool: "refresh", args });
+    const waits = await refresh({});
+    assert.equal(waits.ok, false); assert.match(waits.waits, /this computer is busy/);
+    // A direct caller reads it through the contract; a host from before it answers without it.
+    assert.deepEqual([refreshRpc.output.parse(waits), refreshRpc.output.parse({ ok: true })], [waits, { ok: true }]);
+    assert.equal((await refresh({ workspaceId: "w-busy" })).ok, true, "one workspace's PRs are read at once");
+    held = false;
+    assert.deepEqual(await refresh({}), { ok: true });
+    await until(async () => (await call("follow.get", { workspaceId: "w-busy" })).workspace.title === "Refunds page, renamed", "the worker has looked at it", 30_000);
   });
 
   await t.test("a Summary reads its agent's chat after the reply", async () => {

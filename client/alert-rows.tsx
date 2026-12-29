@@ -84,7 +84,7 @@ export function AlertRows({ theme, compact, stacked: stackedList = compact, aler
     const whole = secret || isDeployCheckRow(a);
     // Closed, no row is over two workspace rows (nothing-opens-itself-in-needs-you); one that failed gives its room to why.
     const most = words.failed ? 1 : whole && stacked === stackedList ? 3 : 2, letters = Math.max(200, (width || 300) - (stacked ? 60 : 440)) / 6.2;
-    const cut = (whole || stacked) && (words.line?.length ?? 0) > most * letters, read = opened.includes(id);
+    const cut = (whole || stacked) && (words.line ?? "").split("\n").reduce((n, l) => n + Math.ceil(l.length / letters || 1), 0) > most, read = opened.includes(id);
     const said = <Text numberOfLines={read ? undefined : most} style={{ flexShrink: 1, color: c.foregroundMuted, fontSize: compact ? 13 : 12, lineHeight: compact ? 18 : 16 }}>{words.line}</Text>;
     const line = !words.line ? null : !cut ? said : <Pressable accessibilityRole="button" aria-expanded={read} accessibilityLabel={words.line} hitSlop={6} onPress={() => setOpened(o => read ? o.filter(x => x !== id) : [...o, id])}
       style={{ flexDirection: "row", alignItems: "flex-end", gap: 6 }}>{said}<Icon name={read ? "ChevronUp" : "ChevronDown"} size={14} color={c.foregroundMuted} /></Pressable>;
