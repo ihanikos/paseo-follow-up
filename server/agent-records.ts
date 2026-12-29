@@ -9,7 +9,7 @@ import { cacheAge } from "../shared/cache-age";
  * here is metadata only, so none loads or wakes an agent. Null means Paseo has no such agent; a read that fails throws,
  * so "couldn't read" is never taken for "there is none".
  */
-export type ListedRecord = AgentRecordLite & { workspaceId: string | null };
+export type ListedRecord = AgentRecordLite & { workspaceId: string | null; title?: string };
 /** How long one list answers everybody. */
 export const RECORDS_FRESH_MS = 60_000;
 /** After a list that failed, a pass nobody waits for asks again only this much later. A person's or a send's read asks at once. */
@@ -20,9 +20,9 @@ const PAGES_MAX = 100;
 
 const str = (v: unknown) => typeof v === "string" && v ? v : null;
 /** What Follow-up keeps of an agent. The rest of `persistence` (its launch settings) is never kept. */
-export function recordOf(agent: Pick<Agent, "id" | "provider" | "cwd" | "persistence" | "workspaceId">): ListedRecord {
-  const p = agent.persistence;
-  return { id: agent.id, provider: agent.provider, cwd: agent.cwd ?? "", workspaceId: agent.workspaceId ?? null, persistence: p ? { sessionId: str(p.sessionId), nativeHandle: str(p.nativeHandle) } : null };
+export function recordOf(agent: Pick<Agent, "id" | "provider" | "cwd" | "persistence" | "workspaceId"> & { title?: string | null }): ListedRecord {
+  const p = agent.persistence, title = agent.title?.trim();
+  return { id: agent.id, provider: agent.provider, cwd: agent.cwd ?? "", workspaceId: agent.workspaceId ?? null, persistence: p ? { sessionId: str(p.sessionId), nativeHandle: str(p.nativeHandle) } : null, ...(title ? { title } : {}) };
 }
 /** One agent, asked by its exact id: Paseo also answers to the start of an id and to a title. */
 export async function fetchRecord(client: Daemon, agentId: string): Promise<ListedRecord | null> {
@@ -67,6 +67,9 @@ export class AgentRecords {
       .then(rows => { this.failed = null; return rows; }, error => { this.failed = { at: (this.d.now ?? Date.now)(), error }; throw error; })
       .finally(() => { this.loading = null; });
   }
+
+  /** The titles of a workspace's agents, archived and background ones too: the names a report about it hides. */
+  titles = async (workspaceId: string): Promise<string[]> => [...(await this.all()).values()].flatMap(a => a.workspaceId === workspaceId && a.title ? [a.title] : []);
 
   private async list(client: Client): Promise<ReadonlyMap<string, ListedRecord>> {
     const features = client.getLastServerInfoMessage?.()?.features ?? {}, apart = features.archivedAgentsFilter === true;
