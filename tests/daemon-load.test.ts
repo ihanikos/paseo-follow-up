@@ -212,6 +212,22 @@ test("concurrent readers share one in-flight read", async () => {
   assert.equal(d.requests.fetch_workspaces, 1);
 });
 
+test("a-whole-list-is-asked-for-by-date: every page has a date sort, Paseo's largest size and no filter key, and the rows keep the order of their last update", async () => {
+  // Paseo 0.23 builds only a page's agents for a date sort with no `filter`. An empty filter, or one that says what is
+  // the default anyway, builds every agent for every page again.
+  const asked: Record<string, unknown>[] = [], MANY = 2 * 200 + 7;
+  const rows = Array.from({ length: MANY }, (_, i) => ({ agent: { ...agent(`a${i}`, "w"), updatedAt: iso(clock - (i * 5 % MANY) * 1e3) } }));
+  const client = {
+    fetchAgents: async (o: { page: { limit: number; cursor?: string } }) => { asked.push(o); const from = Number(o.page.cursor ?? 0), to = from + o.page.limit; return { entries: rows.slice(from, to), pageInfo: { hasMore: to < rows.length, nextCursor: to < rows.length ? String(to) : null } }; },
+    fetchWorkspaces: async () => ({ entries: [], pageInfo: { hasMore: false, nextCursor: null } }), listProjects: async () => ({ projects: [] }),
+  } as unknown as Daemon;
+  const { agents } = await new DaemonDirectory((async work => work(client)) as typeof withDaemon).read();
+  assert.equal(asked.length, 3, "two full pages and a bit");
+  for (const o of asked) { assert.deepEqual(o.sort, [{ key: "created_at", direction: "desc" }]); assert.equal("filter" in o, false, "not even an empty one"); }
+  const updated = agents.map(r => (r.agent as Agent & { updatedAt: string }).updatedAt);
+  assert.deepEqual(updated, [...updated].sort().reverse()); assert.equal(new Set(agents.map(r => r.agent.id)).size, MANY);
+});
+
 test("the inbox list answers 'unchanged' in a few bytes when the client already holds it", async () => {
   const { inboxAnswer } = await import("../server/etag");
   const answer = { enabled: true, rows: Array.from({ length: 120 }, (_, i) => ({ agentId: `a${i}`, title: `Agent ${i}` })), unsorted: null, firstRun: false, batchUndo: null, signOffs: 0, error: null, overseer: null };

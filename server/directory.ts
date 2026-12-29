@@ -17,7 +17,13 @@ export const BACKSTOP_REFRESH_MS = 600_000;
 /** Archived agents the directory remembers across re-reads (Paseo's list leaves them out), least recently used first out. */
 export const ARCHIVED_MEMO_MAX = 500;
 /** Agents per page of Paseo's agent list. */
-const AGENT_PAGE = 100;
+/** Paseo's largest page. */
+const AGENT_PAGE = 200;
+/** By creation, so an agent that moves up during a list is never skipped between two of its pages. */
+const BY_CREATION = [{ key: "created_at", direction: "desc" }];
+/** The order Paseo gives a list nobody sorted, for whoever takes the first agent of some kind. Stable where it isn't said. */
+const updatedOf = (agent: Agent) => (agent as Agent & { updatedAt?: string | null }).updatedAt ?? "";
+const latestFirst = (a: { agent: Agent }, b: { agent: Agent }) => { const x = updatedOf(a.agent), y = updatedOf(b.agent); return x === y ? 0 : x < y ? 1 : -1; };
 /** At most this many ids looked up by one call (the created-items RPC caps its input at 40 too). */
 export const LOOKUP_MAX = 40;
 
@@ -165,10 +171,15 @@ export class DaemonDirectory {
     try { return await work(agents => { for (const { agent } of agents) if (closed.has(agent.id)) markClosed(agent); else settleStopped(agent); }); }
     finally { this.closedDuring.delete(closed); }
   }
-  /** Every page of Paseo's agent list, with where it stands among the others. */
+  /**
+   * Every page of Paseo's agent list, with where it stands among the others. A date sort and no `filter` key at all, not
+   * even an empty one: only so does Paseo 0.23 build a page's agents alone, not every agent for every page
+   * (a-whole-list-is-asked-for-by-date).
+   */
   private async listed(client: Daemon) {
     const list = { order: ++this.lists, tick: this.tick, at: this.now(), size: 0 };
-    const agents = await this.list("fetch_agents_request", cursor => client.fetchAgents({ page: { limit: AGENT_PAGE, ...(cursor ? { cursor } : {}) } }));
+    const agents = await this.list("fetch_agents_request", cursor => client.fetchAgents({ sort: BY_CREATION, page: { limit: AGENT_PAGE, ...(cursor ? { cursor } : {}) } }));
+    agents.sort(latestFirst);
     list.size = agents.length;
     return { agents, list };
   }
