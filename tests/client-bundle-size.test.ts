@@ -13,7 +13,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { build } from "esbuild";
 // @ts-expect-error: a plain .mjs build script, no types
-import { buildClientEntry, bundleClient, CLIENT_EXTERNALS, stripTranslatorNotes, textKeyIds, shortenTextKeys } from "../scripts/build-client.mjs";
+import { buildClientEntry, bundleClient, CLIENT_EXTERNALS, keepShortNames, stripTranslatorNotes, textKeyIds, shortenTextKeys } from "../scripts/build-client.mjs";
 import { paseoCompile, sizeOf, growthBase, baseSizeAt, assertNotMissingGenerated, addedReasons, judgeClientSize, parseReason, parseCap, capAt, trainMembers, trainGrowth, trainAllowed, judgeMaybeTrain, GROWTH_ALLOWANCE, CAP_HEADROOM } from "../scripts/client-size.mjs";
 import * as babel from "@babel/core";
 import { english, englishText, flatKeys, textNotes } from "../shared/i18n";
@@ -389,6 +389,35 @@ test("the shipped entry reads each external once, into one namespace, and import
   for (const [line, what] of imports) assert.match(what!, /^\* as [\w$]+$/, `a named import survives (Paseo's compile would spell its module name at every use): ${line}`);
   const from = imports.map(m => m[2]);
   assert.equal(new Set(from).size, from.length, "one import per external");
+});
+
+// The compile keeps names, so a local whose name also stands at the top level is written `e2`, `e22`, ... instead of `e`.
+test("no short name in the shipped entry stands both at the top level and in a scope inside (invariant 1568)", async () => {
+  const clashes: string[] = [];
+  babel.transformSync(shipped, { babelrc: false, configFile: false, sourceType: "module", code: false, compact: false, plugins: [{ visitor: { Program(path: any) {
+    const inner = new Set<string>();
+    path.traverse({
+      Scope(at: any) { for (const name of Object.keys(at.scope.bindings)) inner.add(name); },
+      FunctionExpression(fn: any) { const name = fn.node.id?.name; if (name && !fn.scope.getOwnBinding(name)?.referenced) clashes.push(`function ${name}`); },
+    });
+    for (const name of Object.keys(path.scope.bindings)) if (inner.has(name)) clashes.push(name);
+  } } }] });
+  assert.deepEqual(clashes, [], "Paseo's compile renames these everywhere: scripts/build-client.mjs (keepShortNames) missed them");
+});
+
+test("Paseo's compile keeps a parameter's short name past the two clashes that lengthened it (invariant 1568)", async () => {
+  const param = "export const add = (e) => e + 1;\n";
+  const clash = {
+    "a block at the top level": "if (globalThis.fern) { var e = setTimeout(() => {}, 1); e.unref(); }\n",
+    "a function expression's name": "export const drawn = globalThis.moss(function e(t) { return t; });\n",
+  };
+  const compiledAs = async (code: string) => /(\w+)\s*=>\s*\1\s*\+\s*1/.exec(await paseoCompile(code, root, CLIENT_EXTERNALS))?.[1];
+  assert.equal(await compiledAs(param), "e");
+  for (const [what, code] of Object.entries(clash)) {
+    assert.notEqual(await compiledAs(code + param), "e", `${what}: Paseo's compile no longer renames, so keepShortNames may go`);
+    const kept = babel.transformSync(code + param, { babelrc: false, configFile: false, sourceType: "module", plugins: [keepShortNames] })!.code!;
+    assert.equal(await compiledAs(kept), "e", what);
+  }
 });
 
 test("the shipped entry's own names are minified", () => {
