@@ -21,5 +21,5 @@ export function CodeSelection({ root, on, lines, theme, clear }: { root: { curre
     const got = selectedLines(over.map(spot), first && spot(first).side, !!over[over.length - 1]?.contains(to), lines);
     return got && { p: got.lines, end: Array.from(part(over[got.last]!).getClientRects()).pop()! };
   });
-  return at && <CommentHere theme={theme} x={at.x} y={at.y} onPress={() => { clear(); if (at.p) on.open(at.p, "new"); else on.far(); }} />;
+  return at && <CommentHere theme={theme} x={at.x} y={at.y} onPress={() => { clear(); on.open(at.p, "new"); }} />;
 }

@@ -23,7 +23,7 @@ import { optionWords } from "./option-label";
 import { isStale } from "./errors";
 
 export type RowChip =
-  | { kind: "pick"; letter: string; label: string; recommended: boolean; /** What picking it means: the hover card of a cut chip reads it under the label. */ consequence?: string | null; /** Which starts it names (a-press-runs-its-plan), sent with the press. */ starts?: string; /** Its card says more about that start than the label does. */ more?: true }
+  | { kind: "pick"; letter: string; label: string; recommended: boolean; /** What picking it means: the hover card of a cut chip reads it under the label. */ consequence?: string | null; /** Which starts it names (a-press-runs-its-plan), sent with the press. */ starts?: string; /** Its card says more about that start than the label does. */ more?: true; /** Drawn lighter, as on its card ("Always in this repository"). */ light?: true }
   /**
    * Ends every question row's line: opens the whole question card (the row's peek on desktop Home, the sheet on a phone
    * and in the sidebar view), where every option reads in full with its consequence. `hidden`: options not on the row.
@@ -49,7 +49,7 @@ export type RowChips = {
   chips: RowChip[];
 };
 
-type Q = { id: string; title: string; /** The ask itself, sent with the answer so a reworded card refuses it. */ question?: string; /** What the developer sends or pastes (an-ask-carries-its-text). */ text?: string; background?: string | null; options: readonly { letter: string; label: string; consequence?: string | null; starts?: string; sends?: unknown }[]; recommend: string | null; need?: string | null; answer?: unknown; closed?: unknown };
+type Q = { id: string; title: string; /** The ask itself, sent with the answer so a reworded card refuses it. */ question?: string; /** What the developer sends or pastes (an-ask-carries-its-text). */ text?: string; background?: string | null; options: readonly { letter: string; label: string; consequence?: string | null; starts?: string; sends?: unknown; always?: string }[]; recommend: string | null; need?: string | null; answer?: unknown; closed?: unknown };
 type Input = {
   key: HeadlineKey;
   agentId: string | null;
@@ -78,7 +78,7 @@ export function rowChips(i: Input, t: Tr = english): RowChips | null {
       const read: RowChip = { kind: "read", hidden: 0 };
       if (isDoneOnly(q)) return { target, chips: [{ kind: "done" }, read] };
       // No options: the answer is words, so Read alone (the card has its field).
-      return { target, chips: [...q.options.map(o => ({ kind: "pick" as const, letter: o.letter, label: o.label, recommended: q.recommend === o.letter, consequence: o.consequence ?? null, ...(o.starts ? { starts: o.starts, ...(o.sends || o.consequence || q.background || q.text || (q.question && !repeatsTitle(q.question, q.title)) ? { more: true as const } : {}) } : {}) })), read] };
+      return { target, chips: [...q.options.map(o => ({ kind: "pick" as const, letter: o.letter, label: o.label, recommended: q.recommend === o.letter, consequence: o.consequence ?? null, ...(o.always ? { light: true as const } : {}), ...(o.starts ? { starts: o.starts, ...(o.sends || o.consequence || q.background || q.text || (q.question && !repeatsTitle(q.question, q.title)) ? { more: true as const } : {}) } : {}) })), read] };
     }
     if (i.key === "action" && i.brief && i.agentId && i.brief.state === "open" && i.brief.kind === "action")
       return { target: { kind: "brief", agentId: i.agentId, briefId: i.brief.id ?? null }, chips: [{ kind: "done" }] };

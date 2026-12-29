@@ -18,7 +18,7 @@ import { Overseer, assistantProjectName, assistantTitle, type OverseerPaseo } fr
 import type { Obligation, State } from "../shared/model";
 import { pr, snapshot, workspace } from "./fixtures";
 import { shipped } from "./support/shipped";
-import { typedId } from "./support/typed";
+import { chatRow, chatRows, typedId } from "./support/typed";
 
 const NOW = Date.parse("2026-11-09T09:50:00.000Z");
 const at = (minutesAgo: number) => new Date(NOW - minutesAgo * 60_000).toISOString();
@@ -186,7 +186,7 @@ function fakePaseo(agents: Record<string, { workspaceId: string; title?: string;
       ref: (id: string) => ({
         refresh: async () => agents[id] ? { agent: { id, workspaceId: agents[id].workspaceId, status: agents[id].status ?? "idle", archivedAt: agents[id].archivedAt ?? null, title: agents[id].title ?? "Main", ...(({ provider, cwd, persistence }) => ({ provider, cwd, persistence }))(agents[id] as any), ...(agents[id].loaded === false ? {} : { activeTurn: null }) } } : null,
         send: async (text: string, options?: Record<string, unknown>) => { sent.push({ agentId: id, text, messageId: options?.messageId as string | undefined }); },
-        timeline: { refetch: async () => { timelineReads.push(id); return { entries: (tails[id] ?? []).map((item, i) => ({ seqStart: i, item, ...((item as { at?: string }).at ? { timestamp: (item as { at?: string }).at } : {}) })) }; } },
+        timeline: { refetch: async () => { timelineReads.push(id); return { entries: (tails[id] ?? []).map((item, i) => ({ seqStart: i, ...chatRow(item, Date.parse((item as { at?: string }).at ?? "") || NOW - 600_000 + i * 2_000) })) }; } },
       }),
     },
     projects: { list: async () => ({ entries: [{ projectId: "p", projectName: "acme-app" }] }) },
@@ -259,7 +259,7 @@ test("a new workspace waits for the developer's approval", async t => {
   // The fake's ref() builds a new handle per call, so swap the Overseer's tail through a map.
   const tails: Record<string, unknown[]> = {};
   const original = f.paseo.agents.ref;
-  f.paseo.agents.ref = (id: string) => { const h = original(id); h.timeline.refetch = async () => ({ entries: (tails[id] ?? []).map((item, i) => ({ seqStart: i, item })) }); return h; };
+  f.paseo.agents.ref = (id: string) => { const h = original(id); h.timeline.refetch = async () => ({ entries: chatRows(tails[id] ?? [], NOW) }); return h; };
   tails[f.ov] = [{ type: "user_message", messageId: typedId(), text: "the export is broken, someone should look" }];
   const blocked = await f.overseer.act(f.paseo, f.ov, "start_workspace", { task: "ACME-7000 fix the CSV export" }) as { planId: string | null; blockers: string[]; plan: { title: string; branch: string; project: string } };
   assert.equal(blocked.planId, null); assert.match(blocked.blockers.join(), /Nothing the developer asked for covers a workspace for ACME-7000/);
@@ -491,8 +491,11 @@ test("asking from the omnibox starts the Assistant on first use and sends the de
   const s = await f.overseer.ask(f.paseo, "  the PRs look good, assign reviewers on all ");
   assert.ok(s.agentId); assert.equal(s.generation, 1);
   assert.equal(f.created.filter(c => c.kind === "agent").length, 1, "created once");
-  assert.deepEqual(f.sent, [{ agentId: s.agentId, text: "the PRs look good, assign reviewers on all", messageId: undefined }], "no \"via the Assistant\" prefix: these are the developer's own words to it");
-  await f.overseer.ask(f.paseo, "and rebase #45");
+  assert.deepEqual(f.sent, [{ agentId: s.agentId, text: "the PRs look good, assign reviewers on all", messageId: f.sent[0]!.messageId }], "no \"via the Assistant\" prefix: these are the developer's own words to it");
+  assert.ok(!f.ledger.some(l => l.by === "developer"), "nobody said that the developer typed it: an agent's overseer_ask");
+  await f.overseer.ask(f.paseo, "and rebase #45", undefined, true);
+  assert.deepEqual(f.ledger.filter(l => l.by === "developer").map(l => [l.agentId, l.messageId]), [[s.agentId, f.sent.at(-1)!.messageId]], "typed on Home: noted as theirs, under the id it went with");
+  assert.ok(f.sent.at(-1)!.messageId);
   assert.equal(f.created.filter(c => c.kind === "agent").length, 1, "a second ask reuses it");
   assert.equal(f.sent.at(-1)!.agentId, s.agentId);
 });

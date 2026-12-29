@@ -26,7 +26,7 @@ import {
   ambiguousNote,
 } from "../shared/new-view";
 import { followDispatch, isFollowed } from "./dispatch-toast";
-import { bottomInset, errorText, useNow, useTopInset } from "./kit";
+import { bottomInset, errorText, Switch, useNow, useTopInset } from "./kit";
 import { ActionRow, Choices, focusRing } from "./action-row";
 import { inPickSearch } from "../shared/pick-list";
 import { AfterDelay, Skeleton, Spinner, skeletonColor } from "./motion";
@@ -35,7 +35,7 @@ import { tint, withAlpha, type Colors, type Theme } from "./theme";
 import { createHostSlot } from "./host-slot";
 import { FILL, FullWindow } from "./full-window";
 import { NEW_NAME, NEW_OF, NEW_WORK } from "../shared/new-name";
-import { useText } from "./i18n";
+import { textNow, useText } from "./i18n";
 import type { Tr } from "../shared/i18n";
 import type { FleetCopy, FleetSources } from "./fleet";
 import { assistantRpc } from "./assistant-host";
@@ -199,7 +199,7 @@ function agentText(plan: DispatchPlan): string {
   return p?.mode ? `${plan.agent} · ${p.mode}` : plan.agent || `${NEW_OF} default agent`;
 }
 
-function Preview({ plan, overrides, setOverrides, c, compact, busy, catalog, loadCatalog, projects, loadProjects, saveBase, instructions, setInstructions, reopen, img, hostRow, pickProject, projectHost }: {
+function Preview({ plan, reply, setReply, overrides, setOverrides, c, compact, busy, catalog, loadCatalog, projects, loadProjects, saveBase, instructions, setInstructions, reopen, img, hostRow, pickProject, projectHost }: {
   /** The host whose projects these are (the chosen host, else this client's): their icons come from it. */
   projectHost: string | null;
   /** Dispatch's Host row (two hosts or more, invariant 505), first above Project. */
@@ -208,10 +208,11 @@ function Preview({ plan, overrides, setOverrides, c, compact, busy, catalog, loa
   pickProject?: (id: string) => void;
   /** The dialog's pasted images: a paste or drop on the note adds them too (shown here on a phone, under the task field on desktop). */
   img: ImageAttachments;
-  plan: DispatchPlan; overrides: Overrides; setOverrides: (o: Overrides) => void; c: Colors; compact: boolean; busy: boolean;
+  plan: DispatchPlan; reply: boolean; setReply: (on: boolean) => void; overrides: Overrides; setOverrides: (o: Overrides) => void; c: Colors; compact: boolean; busy: boolean;
   catalog: Catalog | null; loadCatalog: () => void; projects: { id: string; name: string; hint?: string; hostId?: string; projectId?: string }[] | null; loadProjects: () => void; saveBase: (projectId: string, base: string) => void;
   instructions: boolean; setInstructions: (v: boolean) => void; reopen?: "agent" | "base" | null;
 }) {
+  const tr = useText();
   const [open, setOpen] = useState<Open>(reopen ?? null);
   useEffect(() => { if (reopen === "agent") loadCatalog(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const toggle = (o: Open) => setOpen(v => v === o ? null : o);
@@ -285,13 +286,17 @@ function Preview({ plan, overrides, setOverrides, c, compact, busy, catalog, loa
         </ScrollView>
         <Text style={{ paddingRight: 12, color: c.foregroundMuted, fontSize: 12 }}>Follow-up then adds its usual workspace instructions.</Text>
       </>}</CopyBlock>}
-      {open === "note" || overrides.note ? <ImageField model={img} theme={{ colors: c }} compact={compact} row={compact}><DictatedField theme={{ colors: c } as Theme} compact={compact} multiline autoFocus={open === "note"} value={overrides.note ?? ""} onChangeText={note => set({ note })} placeholder="A note for the agent" placeholderTextColor={c.foregroundMuted} accessibilityLabel="Note for the agent"
+      {open === "note" || overrides.note ? <ImageField model={img} theme={{ colors: c }} compact={compact} row={compact}><DictatedField theme={{ colors: c } as Theme} compact={compact} multiline autoFocus={open === "note"} value={overrides.note ?? ""} onChangeText={note => set({ note })} placeholder="A note for the agent" accessibilityLabel="Note for the agent"
         style={{ minHeight: 64, borderWidth: 1, borderColor: c.border, borderRadius: 8, padding: 10, color: c.foreground, backgroundColor: c.surface0, fontSize: 13, textAlignVertical: "top" }} /></ImageField>
         : <Pressable accessibilityRole="button" accessibilityLabel="Add a note for the agent" onPress={() => setOpen("note")} style={{ flexDirection: "row", alignItems: "center", gap: 8, minHeight: 44 }}>
           <Icon name="Plus" size={15} color={c.foregroundMuted} />
           <Text style={{ color: c.foreground, fontSize: compact ? 14 : 13 }}>Add a note for the agent</Text>
           {!compact && <Text style={{ color: c.foregroundMuted, fontSize: 12 }}>goes after the action's instructions</Text>}
         </Pressable>}
+      {plan.mayReply && <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
+        <View style={{ flex: 1, minWidth: 0 }}><Text style={{ color: c.foreground, fontSize: compact ? 14 : 13 }}>{tr("dispatch.reply.too")}</Text><Text style={{ color: c.foregroundMuted, fontSize: 12 }}>{tr("dispatch.reply.hint")}</Text></View>
+        <Switch theme={{ colors: c } as Theme} compact={compact} label="" accessibilityLabel={tr("dispatch.reply.too")} value={reply} onChange={setReply} />
+      </View>}
     </View>}
   </View>;
 }
@@ -398,7 +403,7 @@ function TaskField({ query, setQuery, img, c, compact }: { query: string; setQue
   const input = grow.ref;
   return <ImageField model={img} theme={{ colors: c }} compact={compact} attach="inline">
     <View style={{ borderWidth: focused ? 2 : 1, borderColor: focused ? c.accent : c.border, borderRadius: 10, padding: focused ? 0 : 1, backgroundColor: c.surface0 }}>
-      <DictatedField theme={{ colors: c } as Theme} compact={compact} ref={input as never} nativeID={NEW_FIELD_ID} value={query} onChangeText={setQuery} autoFocus={!compact} multiline placeholder="Describe the task, or paste a link" placeholderTextColor={c.foregroundMuted}
+      <DictatedField theme={{ colors: c } as Theme} compact={compact} ref={input as never} nativeID={NEW_FIELD_ID} value={query} onChangeText={setQuery} autoFocus={!compact} multiline placeholder="Describe the task, or paste a link"
         accessibilityLabel="Task" accessibilityHint={FIELD_HINT.desktop} autoCorrect={false} autoCapitalize="none" blurOnSubmit={false} onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
         onContentSizeChange={grow.onContentSizeChange}
         style={{ height: grow.height, color: c.foreground, fontSize: compact ? 16 : 15, lineHeight: 22, paddingHorizontal: 14, paddingTop: 12, paddingBottom: 4, textAlignVertical: "top", ...(Platform.OS === "web" ? { outlineStyle: "none", ...grow.resizeStyle } as object : {}) }} />
@@ -555,6 +560,8 @@ export function NewDialog({ request, theme, layout, navigation, onClose, openSet
   const [searched, setSearched] = useState<{ query: string; sources: DispatchSources } | null>(null);
   const [picked, setPicked] = useState<string | null>(null);
   const [overrides, setOverrides] = useState<Overrides>(request.note ? { note: request.note } : {});
+  // Off whenever the form opens or moves to other work: the note never sets it.
+  const [reply, setReply] = useState(false);
   const [planFor, setPlanFor] = useState<{ source: string; rowId: string | null; plan: DispatchPlan } | null>(null);
   const [planError, setPlanError] = useState<string | null>(null);
   const [phase, setPhase] = useState<Phase>({ kind: "edit" });
@@ -595,7 +602,7 @@ export function NewDialog({ request, theme, layout, navigation, onClose, openSet
   useEffect(() => {
     if (rowId === null) return;
     if (firstRow.current === null) { firstRow.current = rowId; return; }
-    setOverrides({}); setMore(false); setReopen(null);
+    setOverrides({}); setReply(false); setMore(false); setReopen(null);
   }, [rowId]);
   useEffect(() => { setPicked(null); }, [query]);
 
@@ -641,7 +648,8 @@ export function NewDialog({ request, theme, layout, navigation, onClose, openSet
       const sentVia = viaRef.current; const sentHost = target && target !== fleet?.lead ? target.hostId : null;
       // Words this window filled in (a row's Send to an agent, a link) aren't theirs until they change them. Another host's copy may be too old to take the field.
       const typed = sentVia ? [] : [...row?.kind === "words" && !row.images && query !== (request.source ?? "") ? ["words" as const] : [], ...overrides.note && overrides.note !== request.note ? ["note" as const] : []];
-      const out = await send({ ...(typed.length ? { typed } : {}), source, actionId, ...shownGuess, ...imageNames, ...overrides, note: overrides.note || undefined, ...(images ? { images } : {}) }) as { dispatchId: string; record: DispatchRecord };
+      const out = await send({ ...(typed.length ? { typed } : {}), source, actionId, ...shownGuess, ...imageNames, ...overrides, note: overrides.note || undefined, ...(images ? { images } : {}), ...(reply && planNow?.mayReply ? { reply: true } : {}) }) as { dispatchId: string; record: DispatchRecord; replyAsks?: true };
+      if (out.replyAsks) pushToast("info", textNow()("dispatch.reply.asks"));
       // dispatch-is-quick: accepted is enough. The sheet closes now and a toast follows the dispatch to the end.
       img.clear(); setQuery(request.source ?? "");
       followDispatch(out.record, {
@@ -732,7 +740,7 @@ export function NewDialog({ request, theme, layout, navigation, onClose, openSet
     if (compact) setScreen("preview");
   };
 
-  const right = planNow ? <Preview plan={planNow} overrides={overrides} setOverrides={setOverrides} c={c} compact={compact} busy={busy} catalog={catalog} loadCatalog={loadCatalog} projects={shownProjects} loadProjects={loadProjects} saveBase={saveBase} instructions={instructions} setInstructions={setInstructions} reopen={reopen} img={img} hostRow={hostRow} pickProject={pickProject} projectHost={projectHost} />
+  const right = planNow ? <Preview plan={planNow} reply={reply} setReply={setReply} overrides={overrides} setOverrides={setOverrides} c={c} compact={compact} busy={busy} catalog={catalog} loadCatalog={loadCatalog} projects={shownProjects} loadProjects={loadProjects} saveBase={saveBase} instructions={instructions} setInstructions={setInstructions} reopen={reopen} img={img} hostRow={hostRow} pickProject={pickProject} projectHost={projectHost} />
     : source ? <View style={{ padding: 16 }}><Spinner color={c.foregroundMuted} size={14} label="Reading the source" /></View>
     : row?.kind === "fold" ? <TakenPane row={row} rows={rows} c={c} />
     : <View style={{ padding: 24, gap: 6 }}>
@@ -816,10 +824,10 @@ export function NewHost({ theme, layout, navigation, openSettings, fleet = null 
   if (!request) return anchor;
   const c = theme.colors;
   const dialog = <NewDialog key={request.token} request={request} theme={theme} layout={layout} navigation={navigation} fleet={fleet} onClose={closeNew} openSettings={openSettings && (() => { closeNew(); openSettings(); })} />;
-  if (layout.compact) return <>{anchor}<View role="dialog" aria-modal aria-label={NEW_NAME} style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0, zIndex: 50, backgroundColor: c.surface0 }}>{dialog}</View></>;
+  if (layout.compact) return <>{anchor}<View role="dialog" aria-modal aria-label={NEW_NAME} style={{ ...FILL, zIndex: 50, backgroundColor: c.surface0 }}>{dialog}</View></>;
   const width = Math.min(1060, win.width - 64), height = Math.min(796, win.height - inset - 64);
   return <>{anchor}<FullWindow onClose={closeNew}><View role="dialog" aria-modal aria-label={NEW_NAME} style={{ ...FILL, paddingTop: inset, alignItems: "center", justifyContent: "center" }}>
-    <Pressable accessible={false} focusable={false} importantForAccessibility="no" onPress={closeNew} style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0, backgroundColor: "rgba(0,0,0,0.42)" }} />
+    <Pressable accessible={false} focusable={false} importantForAccessibility="no" onPress={closeNew} style={{ ...FILL, backgroundColor: "rgba(0,0,0,0.42)" }} />
     <View style={{ width, height, borderRadius: 12, overflow: "hidden", backgroundColor: c.surface0, borderWidth: 1, borderColor: c.border, boxShadow: "0px 24px 64px rgba(0,0,0,0.28)" } as ViewStyle}>{dialog}</View>
   </View></FullWindow></>;
 }

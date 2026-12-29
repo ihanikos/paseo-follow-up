@@ -1,0 +1,1 @@
+- A report about a workspace also hides the titles of its agents, archived ones too, and stops with why when they can't be read.

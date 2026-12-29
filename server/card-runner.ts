@@ -260,10 +260,11 @@ function retryCard(w: Workspace, of: Question, over: readonly { a: CardAct; end:
   // One thing alone: the title names it, so the text only says why.
   const why = what.length === 1 && !done.length ? [lost ? `${cause} ${LOOK}` : over.flatMap(o => o.end.left)[0]!.why] : over.flatMap(o => whys(o.a, o.end)).map(t => t.replace("Look before anything else.", LOOK));
   const plan = { label: "Plan it again", consequence: "The Assistant makes a new plan and shows it to you." };
-  if (step && !again) return { ...base(w, of, at), title: questionTitle(clipText(title, QUESTION_ASK_TITLE_MAX)), question: clipText([...done, ...why].join("\n"), 1900), options: [{ letter: "A", label: "OK" }], recommend: null };
+  const head = questionTitle(clipText(title, QUESTION_ASK_TITLE_MAX)), said = clipText([...done, ...why].join("\n"), 1900);
+  // A step's card says beside its buttons what it is about, and why under it (stepCard, server/pr-steps-gate.ts).
+  if (step && !again) return { ...base(w, of, at), title: head, question: head, background: said, options: [{ letter: "A", label: "OK" }], recommend: null };
   return {
-    ...base(w, of, at), title: questionTitle(clipText(title, QUESTION_ASK_TITLE_MAX)),
-    question: `${clipText([...done, ...why].join("\n"), 1900)}\nWhat now?`,
+    ...base(w, of, at), title: head, ...(step ? { question: head, background: said } : { question: `${said}\nWhat now?` }),
     options: [{ letter: "A", ...(again ? { ...again, ...(lost ? { label: clipText(`Again: ${again.label}`, 200) } : {}) } : plan) }, { letter: "B", label: "Leave it" }], recommend: lost ? "B" : "A", ...(again ? { acts: fresh.map((a): CardAct => ({ ...a, letter: "A", state: "held" })) } : {}),
   };
 }

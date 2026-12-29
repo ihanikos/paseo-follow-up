@@ -10,7 +10,7 @@ import type { State } from "../shared/model";
 import type { Ledger, Sources } from "../server/inbox-classifier";
 import type { LinearIssue } from "../shared/linear-issues";
 import { NAME_FROM_MAX, paseoNamesFrom, workspaceName } from "../shared/workspace-name";
-import { typedId } from "./support/typed";
+import { chatRows, typedId } from "./support/typed";
 
 // Invariant 458 (workspaces-get-paseo-s-name): a workspace Follow-up opens for work that is only the developer's words
 // gets the AI name Paseo's own New workspace button gives (no title, the words as firstAgentContext); a title that
@@ -96,7 +96,7 @@ async function assistant(t: TestContext) {
     agents: { ref: (id: string) => ({
       refresh: async () => ({ agent: { id, workspaceId: "w1", status: "idle", archivedAt: null, title: "Assistant", activeTurn: null } }),
       send: async () => undefined,
-      timeline: { refetch: async () => ({ entries: tail.map((item, i) => ({ seqStart: i, item })) }) },
+      timeline: { refetch: async () => ({ entries: chatRows(tail, T0) }) },
     }) },
     projects: { list: async () => ({ entries: [{ projectId: "p", projectName: "acme-web" }] }) },
   } as unknown as OverseerPaseo;

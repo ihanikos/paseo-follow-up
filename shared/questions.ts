@@ -65,7 +65,8 @@ const text = lazySchema(() => z.string().trim().min(1));
 const httpUrl = lazySchema(() => z.string().url().refine(v => /^https?:\/\//i.test(v), "Use an HTTP or HTTPS link"));
 export const questionOptionSchema = lazySchema(() => z.object({ letter: z.string().regex(/^[A-Z]$/), label: text.max(200), consequence: z.string().trim().max(600).optional(),
   /** Picking it starts work (a-press-runs-its-plan): which starts, said by the worker when the question leaves it, never stored. A press gives it back. */ starts: z.string().optional(),
-  /** Picking it sends this message (a-press-runs-any-plan): whom to and the whole text, said by the worker when the question leaves it. Drawn whole where it is pressed. */ sends: z.object({ to: z.string(), text: z.string() }).optional() }));
+  /** Picking it sends this message (a-press-runs-any-plan): whom to and the whole text, said by the worker when the question leaves it. Drawn whole where it is pressed. */ sends: z.object({ to: z.string(), text: z.string() }).optional(),
+  /** "Always in this repository" on a step's card: what is said once it was pressed. Drawn quieter. */ always: z.string().optional() }));
 // card: a card the asking agent showed in the workspace view (shared/cards.ts); the question card points at it.
 export const questionLinkSchema = lazySchema(() => z.object({ url: httpUrl.optional(), path: z.string().trim().min(1).max(1000).optional(), card: z.string().trim().min(1).max(40).optional(), label: z.string().trim().max(200).optional() })
   .refine(link => [link.url, link.path, link.card].filter(Boolean).length === 1, "Give a link, a file path or a card id"));

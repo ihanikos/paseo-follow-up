@@ -52,7 +52,7 @@ export type InboundOptions = {
   /** A voice note's file to text (download + `server/telegram-voice.ts`). Throws `UnreadableVoice` for a bad file. */
   transcribe: (fileId: string) => Promise<VoiceResult>;
   /** One batch to its target, idempotent by `key`. */
-  deliver: (target: DeliverTarget, text: string, key: string, images: ImageRef[]) => Promise<{ noImages: string } | void>;
+  deliver: (target: DeliverTarget, text: string, key: string, images: ImageRef[], /** When the first of it was written. */ at: number) => Promise<{ noImages: string } | void>;
   /** Where fetched images are kept; absent, an image is named as not delivered. `deliver` answers `noImages`, who can't take them, when the words went alone. */
   images?: Pick<LineImagesOptions, "store" | "ms">;
   /** Where `/to` can send: live workspaces' main agents, best match first. */
@@ -69,7 +69,7 @@ export type InboundOptions = {
   filter?: (text: string, mode: "html" | "plain") => string | null | Promise<string | null>;
   /** Whether messages get reactions (the setting); on when not given. */
   reactions?: () => Promise<boolean>;
-  /** Decisions sent here (server/telegram-decisions.ts): a `qa:` press, and a typed answer they claim (it returns what the bot says back). */
+  /** Decisions sent here (server/telegram-decisions.ts): a press on an option (`qa:`) or on what it shows (`qs:`), and a typed answer they claim (it returns what the bot says back). */
   decide?: {
     press: (chatId: number, data: string) => Promise<string | null>;
     claims: (chatId: number, replyTo: number | null, text: string) => Promise<boolean>;
@@ -314,7 +314,7 @@ export class TelegramInbound {
     });
     if (!fresh) return;
     await this.once(p.updateId, async () => {
-      if (p.data.startsWith("qa:") && this.o.decide) {
+      if (/^q[as]:/.test(p.data) && this.o.decide) {
         const toast = await this.o.decide.press(p.chatId, p.data);
         await this.o.withApi(api => api.answerCallbackQuery(p.id, toast ?? undefined)).catch(() => undefined);
         return;
@@ -731,7 +731,7 @@ export class TelegramInbound {
       const images = batch.items.flatMap(i => inOrder(i.images));
       if (!(await this.read()).delivered.includes(batch.key)) {
         try {
-          const done = await this.o.deliver(batch.target, channelInput({ channel: "telegram", name: batch.name, items: batch.items.map(channelItem), to: batch.target.kind }), batch.key, images.map(({ forward: _, ...ref }) => ref));
+          const done = await this.o.deliver(batch.target, channelInput({ channel: "telegram", name: batch.name, items: batch.items.map(channelItem), to: batch.target.kind }), batch.key, images.map(({ forward: _, ...ref }) => ref), Math.min(...batch.items.map(i => i.at)));
           noImages = done?.noImages ?? null;
         } catch (error) {
           this.o.log?.(`telegram: delivering ${batch.key} failed: ${String((error as Error)?.message ?? error)}`);

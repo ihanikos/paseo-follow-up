@@ -16,7 +16,7 @@ import { ASKED_FILE, AskedStarts } from "../../server/open-requests";
 import { rm, fileTempDir, testStore, trackPersistence } from "./store-temp-dir";
 import { FleetStore } from "../../server/fleet";
 import { testQueue } from "./queue";
-import { typedId } from "./typed";
+import { chatRow, typedId } from "./typed";
 
 /**
  * The Assistant's cards that start work, on the worker's own parts: the dry run, the card, the answer, the dispatch, the
@@ -38,7 +38,7 @@ export async function heldFixture(t: T) {
   /** What the Assistant's other tools would do and did: a test says what each dry run answers. */
   const tools = { dry: {} as Partial<Record<CardTool, (args: Record<string, unknown>) => Record<string, any> | Promise<Record<string, any>>>>, run: {} as Partial<Record<CardTool, (args: Record<string, unknown>) => unknown>>, ran: [] as { tool: string; args: Record<string, unknown> }[], world: { state: { version: 1, workspaces: [] }, rows: [], now: NOW, timeZone: "Europe/Lisbon", workflows: null } as unknown as CardWorld, /** What went with a dry run besides its arguments. */ carried: [] as unknown[], /** Refused before it starts. */ refuses: "", /** What a run waits for before it starts. */ before: null as null | (() => Promise<unknown>), /** How long a run may take. */ runMs: 120_000,
     /** Dry runs the Assistant made, by plan id. */ plans: new Map<string, { tool: string; args: Record<string, unknown> }>() };
-  /** When an entry was written; one without is as old as Paseo says, which is nothing. */ const times = new Map<unknown, string>();
+  /** When an entry was written; one without comes two seconds after the one before it. */ const times = new Map<unknown, string>();
   const later: unknown[] = [];
   const ledger: { agentId: string; messageId: string; at: string; by?: "developer" }[] = [];
   const agents: Record<string, string> = {};
@@ -54,7 +54,7 @@ export async function heldFixture(t: T) {
     },
     agents: { ref: (id: string) => ({
       refresh: async () => agents[id] ? { agent: { id, workspaceId: agents[id], status: "idle", archivedAt: null, title: "Assistant", activeTurn: null } } : null,
-      send: async () => undefined, timeline: { refetch: async (o: { limit?: number }) => { reads.push(o.limit ?? 0); if (world.chat === "fails") throw new Error("no answer"); return { entries: world.chat === "empty" ? [] : tail.map((item, i) => ({ seqStart: i, item, ...times.has(item) ? { timestamp: times.get(item) } : {} })) }; } },
+      send: async () => undefined, timeline: { refetch: async (o: { limit?: number }) => { reads.push(o.limit ?? 0); if (world.chat === "fails") throw new Error("no answer"); return { entries: world.chat === "empty" ? [] : tail.map((item, i) => ({ seqStart: i, ...chatRow(item, times.has(item) ? Date.parse(times.get(item)!) : NOW - 600_000 + i * 2_000) })) }; } },
     }) },
     projects: { list: async () => ({ entries: world.projects.map(p => ({ projectId: p.id, projectName: p.name })) }) },
   } as unknown as OverseerPaseo;

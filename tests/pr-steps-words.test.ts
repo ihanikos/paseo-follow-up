@@ -75,3 +75,23 @@ test("the Assistant's merges stay as strict beside a step", () => {
   assert.ok(!ok(said("Mark #12 ready and merge it"), act("merge"), ASSISTANT));
   assert.ok(!ok(said("Fix the login test and merge #12"), act("merge"), ASSISTANT));
 });
+
+test("\"it\" is only the one they can have meant when they wrote it: one that closed since counts as a second", () => {
+  const at = 1_000, it = (ended: Known["ended"], more: Partial<Said> = { at }) => coveredBy([{ ...said("mark it ready")[0]!, ...more }], act("ready", 13), { ...WORK, own: ["acme/app#13"], ended })[0]!.by !== null;
+  assert.ok(it([]), "none open then, and one opened after it");
+  assert.ok(it([{ key: "acme/app#12", at: at - 1 }]), "it was closed before they wrote");
+  assert.ok(!it([{ key: "acme/app#12", at: at + 1 }]), "it was open then");
+  assert.ok(!it([{ key: "acme/app#12", at: null }]), "nobody knows when it closed");
+  assert.ok(!it([{ key: "acme/app#12", at: at - 1 }], {}), "nobody knows when they wrote");
+  assert.ok(ok(said("mark #13 ready"), act("ready", 13), { ...WORK, own: ["acme/app#13"], ended: [{ key: "acme/app#12", at: null }] }), "a number says which");
+});
+
+test("a branch counts exactly as they wrote it; a label in any case, with its punctuation", () => {
+  const base = (text: string, is: string) => ok(said(text), act("retarget", 12, { names: [{ is }] })), label = (text: string, is: string) => ok(said(text), act("label", 12, { names: [{ is }] }));
+  assert.ok(base("Retarget #12 to Release", "Release")); assert.ok(!base("Retarget #12 to Release", "release")); assert.ok(!base("retarget #12 to release", "Release"));
+  assert.ok(base("Change the base to release/2.x.", "release/2.x")); assert.ok(!base("Move release along and retarget #12 to Release", "Release"), "written both ways, so nobody knows");
+  assert.ok(label('add the "type:docs" label', "type:docs")); assert.ok(!label('add the "type:docs" label', "type docs")); assert.ok(!label("add the type docs label", "type:docs"));
+  assert.ok(label("Add the label Docs to #12", "docs")); assert.ok(!label("Add the label c++ to #12", "c"));
+  assert.ok(ok([{ id: "m0", text: "yes", before: "Shall I retarget acme/app#12 to Release?" }], act("retarget", 12, { names: [{ is: "Release" }] })));
+  assert.ok(!ok([{ id: "m0", text: "yes", before: "Shall I retarget acme/app#12 to Release?" }], act("retarget", 12, { names: [{ is: "release" }] })));
+});

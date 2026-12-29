@@ -1,3 +1,4 @@
+import { answerReads } from "./server/joined-reads";
 import { StoppedPrompts } from "./server/stopped-prompts";
 import { endsOnStoppedPrompt } from "./shared/stopped-prompt";
 import type { TurnEntry } from "./shared/turn-rows";
@@ -85,7 +86,7 @@ import { activityPage, agentView, boundHistory } from "./shared/history";
 import * as rpc from "./shared/contracts";
 import { agentOpenWork, agentOpenWorkRpc, turnsGoOut } from "./shared/agent-open-work";
 import { LogRing } from "./server/report-issue/diagnostics";
-import { followUpReporter } from "./server/report-issue-adapter";
+import { followUpReporter, reportAgents } from "./server/report-issue-adapter";
 import { reportDestinationView, reportTarget } from "./server/report-local";
 import { githubApi, hasKeyring, setAddedAccounts } from "./server/github-api";
 import { githubSetup } from "./server/github-setup";
@@ -218,6 +219,7 @@ import { QueueNext } from "./server/queue-next";
 import { QueueReads } from "./server/queue-reads";
 import { anyNoReview, commandName, handsMergeBack, mayLabel, reviewRules } from "./shared/pr-workflow";
 import { saveWorkflow } from "./server/workflow-words";
+import { replyChoice } from "./shared/pr-steps";
 import { configReviewRules, emptyPrWorkflowConfig, mergeMethodFor, noReviewRepos, workflowFor, type SetPrWorkflowInput } from "./shared/workflows";
 import { gitProjectRepo } from "./server/daemon";
 import { gitlabHosts, glabSetupStatus } from "./server/gitlab-hosts";
@@ -616,7 +618,7 @@ export default function contribute(host: PluginServerContext) {
     unreadSince: key => github.unreadSince(key),
     readAt: key => github.askedAt(key),
     agent: async id => {
-      const a = gateway.directory.cached(id) ?? (await gateway.directory.read({ fresh: "agents" })).agents.find(r => r.agent.id === id)?.agent;
+      const a = await gateway.directory.find(id);
       return a ? { status: a.status, archived: !!a.archivedAt, workspaceId: a.workspaceId ?? null } : null;
     },
     ended: watch => engine.waitEnded(watch),
@@ -630,7 +632,7 @@ export default function contribute(host: PluginServerContext) {
     agent: async id => {
       // A held pass never lists Paseo's agents: one the directory doesn't have is unknown until the hold ends.
       if (!gateway.directory.cached(id) && governor.level() !== "ok") throw new Error("not read while the machine is busy");
-      const a = gateway.directory.cached(id) ?? (await gateway.directory.read({ fresh: "agents" })).agents.find(r => r.agent.id === id)?.agent;
+      const a = await gateway.directory.find(id);
       return a ? { status: a.status, archived: !!a.archivedAt, workspaceId: a.workspaceId ?? null, parentAgentId: a.parentAgentId ?? a.labels?.["paseo.parent-agent-id"] ?? null } : null;
     },
     toOwner: () => gate("parked-wakes:owner"),
@@ -654,7 +656,7 @@ export default function contribute(host: PluginServerContext) {
     snapshot: () => store.snapshot(),
     mode: async () => { updatesOn = await gate("task-updates:say"); return updateMode(); },
     agent: async id => {
-      const a = gateway.directory.cached(id) ?? (await gateway.directory.read({ fresh: "agents" })).agents.find(r => r.agent.id === id)?.agent;
+      const a = await gateway.directory.find(id);
       return a ? { status: a.status, archived: !!a.archivedAt } : null;
     },
     clear: (id, heard) => store.mutateWorkspace(id, w => { if (heard) clearHeard(w, heard); else for (const o of w.obligations) delete o.unheard; }),
@@ -1022,7 +1024,7 @@ export default function contribute(host: PluginServerContext) {
       catch { return null; }
     },
   });
-  onBeforeSend((agentId, messageId, by) => inbox.noteDelivery(agentId, messageId, by === "developer" || by?.startsWith("agent:") ? by as "developer" | `agent:${string}` : undefined));
+  onBeforeSend((agentId, messageId, by) => inbox.noteDelivery(agentId, messageId, by === "developer" || by?.startsWith("agent:") ? by as "developer" | `agent:${string}` : undefined, by === "developer" ? queue.writtenAt(messageId) : undefined));
   // a-message-is-saved-before-sent-and-arrives-once: every message to an agent goes through one queue (queue.json).
   // Pasted images (every-agent-field-takes-images): files under images/, refs on the queue item and the dispatch record.
   const imageStore = new ImageStore(directory);
@@ -1805,7 +1807,7 @@ export default function contribute(host: PluginServerContext) {
   const agentCommands = new AgentCommands({
     store: new CommandsStore(directory),
     loaded: async id => {
-      const a = gateway.directory.cached(id) ?? (await gateway.directory.read({ fresh: "agents" })).agents.find(r => r.agent.id === id)?.agent;
+      const a = await gateway.directory.find(id);
       if (!a || a.archivedAt) return false;
       return withDaemon(async client => !!await gateway.directory.confirmLoaded(client, a));
     },
@@ -2024,7 +2026,7 @@ export default function contribute(host: PluginServerContext) {
     // parked-names-its-wake: a waiting task that names nothing that wakes it gets one note in the reply.
     const parkedNote = await gate("parked-wakes:note");
     // A named worker must be an agent Paseo knows (directory metadata; nothing is loaded).
-    if (!link && workingAgentId && workingAgentId !== agentId && !(gateway.directory.cached(workingAgentId) ?? (await gateway.directory.read({ fresh: "agents" })).agents.find(r => r.agent.id === workingAgentId)?.agent)) throw new Error("workingAgentId isn't an agent Paseo knows. Pass the id of the agent doing the task, or leave it out to record yourself.");
+    if (!link && workingAgentId && workingAgentId !== agentId && !await gateway.directory.find(workingAgentId)) throw new Error("workingAgentId isn't an agent Paseo knows. Pass the id of the agent doing the task, or leave it out to record yourself.");
     // an-ask-carries-what-it-points-at: a task's ask carries links as a question does, a linked picture as a picture card.
     const canShow = await cardsOn();
     if (!link) await requireCards(workspaceId, input.links);
@@ -2173,11 +2175,12 @@ export default function contribute(host: PluginServerContext) {
     // A given secret the store no longer has (its lifetime ran out, the workspace was archived) draws "Expired".
     const liveSecrets = list.cards.some(c => c.blocks.some(b => b.type === "secret")) ? new Set((await secretStore.list().catch(() => [])).map(r => r.id)) : new Set<string>();
     return {
+      sizes: await cards.sizes(list.cards),
       cards: list.cards.map(c => ({ ...c, blocks: markExpired(c.blocks, liveSecrets, now), freshness: freshness(c, agentNow(c.by), now), summary: cardSummary(c), contents: cardContents(c), question: asked.get(c.id) ?? null })),
       removed: list.removed.map(r => ({ id: r.id, title: r.title, removedAt: r.removedAt })),
     };
   });
-  handle(rpc.cardMediaRpc, async ({ workspaceId, hash }) => { await requireReady(); return cards.media(findWorkspace(await store.snapshot(), workspaceId).id, hash); });
+  handle(rpc.cardMediaRpc, async ({ workspaceId, hash, width }) => { await requireReady(); return cards.media(findWorkspace(await store.snapshot(), workspaceId).id, hash, width); });
   // The eye and Copy of a given secret (invariant 1020): the value read now for this one client, never kept or logged.
   handle(rpc.secretRevealRpc, async ({ workspaceId, card, block }) => { await requireReady(); return cards.revealSecret(findWorkspace(await store.snapshot(), workspaceId).id, card, block); });
   handle(rpc.cardActRpc, async ({ workspaceId, id, action }, context) => {
@@ -2422,27 +2425,26 @@ export default function contribute(host: PluginServerContext) {
    * keeps the batch in inbound.json (docs/channels.md#inbound, issue #998). Its images ride it under invariant 97; an
    * agent known not to take them gets the words, and the line tells the developer (invariant 1282).
    */
-  const deliverLine = async (target: ChannelTarget, text: string, key: string, images: ImageRef[]): Promise<{ noImages: string } | void> => {
-    if (target.kind === "agent") return handLine(target.agentId, text, key, images);
+  const deliverLine = async (target: ChannelTarget, text: string, key: string, images: ImageRef[], at?: number): Promise<{ noImages: string } | void> => {
+    if (target.kind === "agent") return handLine(target.agentId, text, key, images, false, at);
     const line = key.startsWith("slack:") ? "slack" as const : "telegram" as const, [{ chatOfKey }, { threadsOf }] = await Promise.all([import("./server/line-owed"), import("./shared/channel")]);
     // Kept first: whatever happens to the hand-over or the turn, it's answered or said (a-line-message-is-kept-until-answered).
     await (await lineOwed()).took({ key, line, chat: chatOfKey(key), thread: line === "slack" ? threadsOf(text).at(-1) ?? null : null, text, images });
-    return handToAssistant(text, key, images);
+    return handToAssistant(text, key, images, false, at);
   };
   /** One message to the Assistant, started first when it isn't running. A `notice` is Follow-up's, never the developer's words. */
-  const handToAssistant = async (text: string, key: string, images: ImageRef[], notice = false): Promise<{ noImages: string } | void> => {
+  const handToAssistant = async (text: string, key: string, images: ImageRef[], notice = false, at?: number): Promise<{ noImages: string } | void> => {
     if (!overseer) throw new Error("The Assistant isn't ready yet.");
     // A line's message can be the first thing after a start, before any event brought Paseo's API: the worker's own connection has it too.
     const agentId = (await overseer.begin(api)).agentId!;
-    return notice ? noticeToAssistant(agentId, text, key) : handLine(agentId, text, key, images, true);
+    return notice ? noticeToAssistant(agentId, text, key) : handLine(agentId, text, key, images, true, at);
   };
-  const handLine = async (agentId: string, text: string, key: string, images: ImageRef[], assistant = false): Promise<{ noImages: string } | void> => {
-    const agent = !images.length ? null : gateway.directory.cached(agentId)
-      ?? (await gateway.directory.read({ fresh: "agents" }).catch(() => null))?.agents.find(r => r.agent.id === agentId)?.agent
+  const handLine = async (agentId: string, text: string, key: string, images: ImageRef[], assistant = false, /** When they wrote it. */ at?: number): Promise<{ noImages: string } | void> => {
+    const agent = !images.length ? null : await gateway.directory.find(agentId).catch(() => null)
       ?? (assistant ? { provider: (await overseer!.agentInfo()).configured.provider } : null);
     const { batchFor } = await import("./server/line-images");
     const batch = batchFor(agent, text, images);
-    await queue.enqueueOnce(key, messageItem(agentId, batch.text, key, "developer", batch.images));
+    await queue.enqueueOnce(key, { ...messageItem(agentId, batch.text, key, "developer", batch.images), ...(at ? { createdAt: new Date(at).toISOString() } : {}) });
     if (batch.noImages) return { noImages: batch.noImages };
   };
   // Built on first use (telegram-stays-off-start-up): a paired bot's first update, or saved inbound work at start. With
@@ -2502,11 +2504,13 @@ export default function contribute(host: PluginServerContext) {
   const TELEGRAM_PRESENT_MS = 30 * 60_000;
   /** an-ask-carries-what-it-points-at: the cards a decision may link; what a line can't send of them it names. */
   const decisionPrs = async (workspaceId: string) => (await store.snapshot()).workspaces.find(w => w.id === workspaceId)?.prs ?? [];
+  /** A question as it is now, for what a press on a line shows of it (decisions-a-person-can-read). */
+  const decisionNow = async (workspaceId: string, questionId: string) => questionHolders(await store.snapshot()).find(w => w.id === workspaceId)?.questions?.find(q => q.id === questionId) ?? null;
   const decisionCards = async (workspaceId: string) => (await cards.list(workspaceId)).cards.map(c => ({ id: c.id, title: c.title, pictures: cardMedia(c).some(m => !m.mime.startsWith("video/")) }));
   let decisionsMade: Promise<import("./server/telegram-decisions").TelegramDecisions> | null = null;
   const telegramDecisions = (): Promise<import("./server/telegram-decisions").TelegramDecisions> => decisionsMade ??= import("./server/telegram-decisions").then(({ TelegramDecisions }) => new TelegramDecisions({
     directory: join(directory, "telegram"), log: telegramLog,
-    bot: () => telegram.botId(), shown: text => telegram.outgoing(text, "html"),
+    bot: () => telegram.botId(), shown: text => telegram.outgoing(text, "html"), question: decisionNow, longest: 4096, piece: 4096, // Telegram's most in one message
     send: async (route, text, key, agentId, buttons, pictures) => {
       const r = await (await telegramInbound()).reply(route.chatId, text, key, await lineAuthor(agentId), route.replyTo ?? null, buttons, pictures); // a decision goes only to a chat someone is paired in
       return r.sent ? r.messageId : null;
@@ -2585,16 +2589,31 @@ export default function contribute(host: PluginServerContext) {
     if (action === "questions") { if (enable_questions === undefined) throw new Error("Questions needs enable_questions: true or false."); return telegram.setQuestions(enable_questions); }
     return action === "pair" ? telegram.pair() : action === "unpair" ? telegram.unpair(who) : telegram.disconnect();
   });
+  /** A send that isn't one says how, before anything else is done (server/line-decision.ts). */
+  const mustGo = async (...send: Parameters<typeof import("./server/line-decision").sendRefused>) => { const why = (await import("./server/line-decision")).sendRefused(...send); if (why) throw new Error(why); };
   /** The decisions a message puts to the developer, as they are now (buttons-under-the-assistants-message). Only the Assistant's: another agent's decision reaches the line through it. */
-  const putDecisions = async (decisions: readonly { workspaceId: string; questionId: string }[], by: ChannelAuthor) => {
+  const putDecisions = async (decisions: readonly { workspaceId: string; questionId: string; text?: string }[], by: ChannelAuthor) => {
     if (by.kind !== "assistant") throw new Error("Only the Assistant sends decisions here. Ask yours with ask_question: it reaches the developer, on this line too when they asked for the work there.");
-    const holders = questionHolders(await store.snapshot());
-    return decisions.map(d => ({ ...d, question: holders.find(w => w.id === d.workspaceId)?.questions?.find(q => q.id === d.questionId) ?? null }));
+    return Promise.all(decisions.map(async d => ({ ...d, question: await decisionNow(d.workspaceId, d.questionId) })));
+  };
+  /** The Assistant spoke on a line once anything went out, also when the rest of it failed. */
+  const spokeIfSent = async <P extends { id: unknown }>(put: Promise<P | null>, dry: boolean | undefined, spoke: () => void): Promise<P | null> => {
+    const r = await put.catch(async error => { if (error instanceof (await import("./server/telegram-decisions")).PartlySent) spoke(); throw error; });
+    if (r && r.id !== null && !dry) spoke();
+    return r;
+  };
+  /** What a send answers about its decisions: every message as the developer reads it. */
+  const wentOut = (put: import("./server/telegram-decisions").Put<unknown>, dry: boolean | undefined) => ({ sent: !dry && put.id !== null, messages: put.messages, ...(dry ? { dryRun: true as const } : {}), ...(put.duplicate ? { duplicate: put.duplicate } : {}), ...(put.notSent ? { notSent: put.notSent } : {}) });
+  /** What a message without decisions says once this line's redaction is done with it, its captions after its words; null: held back. */
+  const telegramReads = async (texts: readonly (string | undefined)[], pictures: number): Promise<string[] | null> => {
+    const { untag } = await import("./server/telegram-html"), seen = await Promise.all(texts.flatMap(t => t?.trim() ? [telegram.outgoing(t, "html")] : []));
+    return seen.includes(null) ? null : [...seen.map(t => untag(t!)), ...(pictures ? [`(${pictures} ${pictures === 1 ? "picture" : "pictures"})`] : [])];
   };
   // telegram_send (docs/channels.md#outbound): to a paired person (by name, else the only one; several
   // and no name: refused, a-line-answers-the-person-who-asked), once per key. A reply to it goes to the Assistant, with what it answers.
   handle(rpc.telegramTokenRpc, async ({ text }) => { await requireReady(); await lineGoesHere(telegram); return { paste: await telegram.paste(text), status: await telegram.status() }; });
-  handle(rpc.telegramSendRpc, async ({ text, key, to, images, decisions }, context) => {
+  handle(rpc.telegramSendRpc, async ({ text, key, to, images, decisions, dry_run: dry }, context) => {
+    await mustGo("telegram_send", { text, images, decisions });
     await requireReady(); // it builds inbound, whose files are the previous worker's until this one has the lock
     const paired = await telegram.chats();
     const { chatId } = (await import("./server/telegram-people")).personFor(to, paired);
@@ -2604,9 +2623,8 @@ export default function contribute(host: PluginServerContext) {
     if (decisions) {
       const items = await putDecisions(decisions, by), bot = await telegram.botId();
       if (!bot) throw new Error("Telegram isn't connected.");
-      const put = await (await telegramDecisions()).put({ chatId, bot }, (await overseer?.state())?.agentId ?? "", text!, `${actorBy(actor)}:${key}:decisions`, items);
-      if (put && actor.kind === "agent") void owedKept?.spoke("telegram", String(chatId), null);
-      return put ? { sent: true, messageId: put.id, ...(put.duplicate ? { duplicate: put.duplicate } : {}) } : { sent: false, messageId: null, filtered: true as const };
+      const put = await spokeIfSent((await telegramDecisions()).put({ chatId, bot }, (await overseer?.state())?.agentId ?? "", text ?? "", `${actorBy(actor)}:${key}:decisions`, items, { dry }), dry, () => { if (actor.kind === "agent") void owedKept?.spoke("telegram", String(chatId), null); });
+      return put ? { messageId: put.id, ...wentOut(put, dry) } : { sent: false, messageId: null, filtered: true as const };
     }
     // Images (invariant 1077): a path in the sender's own folder (the Assistant has none: card pictures only), or a
     // card picture by its hash. One that can't be read is named in the note, never thrown.
@@ -2616,7 +2634,9 @@ export default function contribute(host: PluginServerContext) {
       const { loadPictures } = await import("./server/telegram-pictures");
       pictures = await loadPictures(images, { root, cardFile: hash => cards.pictureFile(hash) });
     }
-    const result = await inbound.reply(chatId, text ?? "", `${actorBy(actor)}:${key}`, by, null, [], pictures);
+    const messages = await telegramReads([text, ...pictures.map(p => p.caption)], pictures.length);
+    if (dry) return messages ? { sent: false, messageId: null, dryRun: true as const, messages } : { sent: false, messageId: null, dryRun: true as const, filtered: true as const };
+    const result = { ...await inbound.reply(chatId, text ?? "", `${actorBy(actor)}:${key}`, by, null, [], pictures), ...(messages ? { messages } : {}) };
     if (result.sent && actor.kind === "agent" && by.kind === "assistant") void owedKept?.spoke("telegram", String(chatId), null);
     return result; // its notes name every picture that didn't go (unreadable or refused), as the developer read them
   });
@@ -2669,7 +2689,7 @@ export default function contribute(host: PluginServerContext) {
         const pool = slackVoicePool ??= new voice.DecoderPool();
         return transcribeClip(line.download(clip, CLIP_MAX_BYTES, signal), { pool, engine: abortableEngine(voice.engineTranscriber(engineLink, "follow-up-slack", { signal }), signal), ffmpeg: await slackFfmpeg(), directory: join(directory, "slack") });
       },
-      deliver: (text, key, images) => deliverLine({ kind: "assistant" }, text, key, images),
+      deliver: (text, key, images, at) => deliverLine({ kind: "assistant" }, text, key, images, at),
       decide: {
         press: async (dm, value) => slackDecisionsMade ? (await slackDecisions()).press(dm, value) : null,
         claims: async (dm, threadTs, text) => !!slackDecisionsMade && (await slackDecisions()).claims(dm, threadTs, text),
@@ -2688,7 +2708,7 @@ export default function contribute(host: PluginServerContext) {
   let slackDecisionsMade: Promise<import("./server/telegram-decisions").ChannelDecisions<string>> | null = null;
   const slackDecisions = (): Promise<import("./server/telegram-decisions").ChannelDecisions<string>> => slackDecisionsMade ??= Promise.all([import("./server/telegram-decisions"), import("./server/slack-text")]).then(([{ ChannelDecisions }, { slackText }]) => new ChannelDecisions<string>({
     directory: join(directory, "slack"), log: telegramLog, channel: "slack", text: slackText, cards: decisionCards, prs: decisionPrs,
-    bot: async () => slackKept ? slackKept.appKey() : null, shown: async text => slackKept ? slackKept.outgoing(text) : null,
+    bot: async () => slackKept ? slackKept.appKey() : null, shown: async text => slackKept ? slackKept.outgoing(text) : null, question: decisionNow,
     // Posted in the request's thread: a reply there carries the thread's root.
     threadOf: (route, ts) => route.replyTo ?? ts,
     send: async (route, text, key, agentId, buttons, _pictures, plain) => {
@@ -2845,8 +2865,8 @@ export default function contribute(host: PluginServerContext) {
   handle(rpc.slackTokenRpc, async ({ text, box }) => { await requireReady(); const line = await slackOn(); if (text !== null) await lineGoesHere(line); const paste = text === null ? (await line.forget(box), null) : await line.paste(text, box); line.start(); return { paste, status: await line.status() }; });
   // slack_send (docs/channels.md#slack-conversation): in the thread of the developer's newest DM, or the one
   // `thread` names, once per key. A reply there goes to the Assistant, with what it answers.
-  handle(rpc.slackSendRpc, async ({ text, key, thread, decisions }, context) => {
-    await requireReady(); const line = await slackOn(); // as telegram_send: it builds inbound
+  handle(rpc.slackSendRpc, async ({ text, key, thread, decisions, dry_run: dry }, context) => {
+    await requireReady(); const line = await slackOn(); await mustGo("slack_send", { text, decisions }); // as telegram_send: it builds inbound
     if (!(await line.status()).connected) throw new Error("Slack isn't connected. slack_act { action: \"connect\" } sets it up.");
     const actor = actorOf(context), inbound = await slackInbound();
     if (thread && !await inbound.knows(thread)) throw new Error(`No Slack thread ${thread} on this line. thread is the id in the message's "Slack thread" line; leave it out for the thread of their newest message.`);
@@ -2854,11 +2874,12 @@ export default function contribute(host: PluginServerContext) {
     if (decisions) {
       const items = await putDecisions(decisions, by), app = await line.appKey(), last = await inbound.lastMessage();
       if (!app || !last) throw new Error("The developer hasn't written to the Slack app yet: once they DM it, answers can go there.");
-      const put = await (await slackDecisions()).put({ chatId: last.dm, bot: app, replyTo: thread ?? last.root }, (await overseer?.state())?.agentId ?? "", text, `${actorBy(actor)}:${key}:decisions`, items);
-      if (put && actor.kind === "agent") void owedKept?.spoke("slack", last.dm, thread ?? null);
-      return put ? { sent: true, ts: put.id, ...(put.duplicate ? { duplicate: put.duplicate } : {}) } : { sent: false, ts: null, filtered: true as const };
+      const put = await spokeIfSent((await slackDecisions()).put({ chatId: last.dm, bot: app, replyTo: thread ?? last.root }, (await overseer?.state())?.agentId ?? "", text ?? "", `${actorBy(actor)}:${key}:decisions`, items, { dry }), dry, () => { if (actor.kind === "agent") void owedKept?.spoke("slack", last.dm, thread ?? null); });
+      return put ? { ts: put.id, ...wentOut(put, dry) } : { sent: false, ts: null, filtered: true as const };
     }
-    const result = await inbound.reply(text, `${actorBy(actor)}:${key}`, by, thread);
+    const messages = [(await import("./server/slack-text")).slackText.read(await line.outgoing(text!))];
+    if (dry) return { sent: false, ts: null, dryRun: true as const, messages };
+    const result = { ...await inbound.reply(text!, `${actorBy(actor)}:${key}`, by, thread), messages };
     if (result.sent && actor.kind === "agent" && by.kind === "assistant") void owedKept?.spoke("slack", await inbound.dm(), thread ?? null);
     return result;
   });
@@ -3293,7 +3314,9 @@ export default function contribute(host: PluginServerContext) {
       return { started, current, next: `${started ? "Re-ranking started" : "A ranking is already running"}; it takes about a minute and Home updates by itself. Tell the developer that in one line, with the current top two or three if they asked what to work on.` };
     } });
   const overseerStatus = async () => {
-    const [s, info] = await Promise.all([overseer!.state(), overseer!.agentInfo()]);
+    const [kept, info] = await Promise.all([overseer!.state(), overseer!.agentInfo(), fleet.load()]);
+    // Another host has the Assistant (invariant 478): the one kept here was archived, so nothing opens it or asks it.
+    const s = oneHost() ? kept : { ...kept, agentId: null, workspaceId: null, startedAt: null, error: null };
     // Labels from the last catalog Settings read (never fetched here: this is polled), so both surfaces say the same.
     const catalog = providerCatalog.peek();
     const runningModel = info.running?.model.replace(/^[^/]+\//, "") ?? "";
@@ -3307,10 +3330,10 @@ export default function contribute(host: PluginServerContext) {
   handle(rpc.overseerStatusRpc, async () => { await requireReady(); return overseerStatus(); });
   handle(rpc.overseerStartRpc, async (_input, { paseo }) => { await requireReady(); seen(); await overseer!.start(paseo); return overseerStatus(); });
   // The Overseer's ask goes straight to it (Overseer.ask, not the queue): its images are sent from memory, never stored.
-  handle(rpc.overseerAskRpc, async ({ text, images }, { paseo }) => { await requireReady(); seen(); await overseer!.ask(paseo, text, images?.map(i => ({ data: i.data, mimeType: i.mimeType }))); return overseerStatus(); });
+  handle(rpc.overseerAskRpc, async ({ text, images }, context) => { await requireReady(); seen(); await overseer!.ask(context.paseo, text, images?.map(i => ({ data: i.data, mimeType: i.mimeType })), actorOf(context).kind === "developer"); return overseerStatus(); });
   // An attached image's thumbnail in agent text: a Paseo attachment path only, read-only (readAttachmentImage).
   handle(rpc.answerImageRpc, async ({ id, mimeType }) => imageStore.answerImage({ id, mimeType }));
-  handle(rpc.attachmentImageRpc, async ({ src }) => readAttachmentImage(src));
+  handle(rpc.attachmentImageRpc, async ({ src }) => readAttachmentImage(src, paseoHome));
   handle(rpc.imageSupportRpc, async ({ target }) => {
     await requireReady();
     const agentOf = (id: string | null | undefined) => id ? gateway.directory.cached(id) ?? null : null;
@@ -3759,6 +3782,15 @@ export default function contribute(host: PluginServerContext) {
     // Compass's suggestions for New's My issues and `{why}` (compass is set before New is ever opened).
     compass: async () => compass && await gate("compass:show") ? compass.suggestions() : [],
     images: imageStore,
+    asksReplies: async key => {
+      const page = await minePr(key) === true ? await prPage() : null, row = page?.prs.find(p => prKeyOf(p.repo, p.number).toLowerCase() === key.toLowerCase());
+      return !!row && row.threads.total > row.threads.resolved && ["ask", "open"].includes(replyChoice(workflowFor(await prWorkflow.read(), row.repo, reviewRules().logins).workflow));
+    },
+    openThreads: async key => {
+      if (await minePr(key) !== true) throw new Error(`${key} isn't known as the developer's own`);
+      const { openThreads } = await import("./server/open-threads");
+      return openThreads(key, (repo, query, variables) => withGithub({ path: "pr-details" }, () => githubApi().graphql(repo, query, variables)));
+    },
     // An issue started from the queue is read on the server that listed it (its link says which); a typed key as before.
     linear: { list: o => linearIssues.list(o), search: q => linearIssues.search(q), get: async (key, url) => linearIssues.get(key, url ? await linearQueue?.serverOf(key, url) : null) },
     github: async (kind, repo, number) => {
@@ -4736,9 +4768,10 @@ export default function contribute(host: PluginServerContext) {
     github: githubApi(), updates: () => updatesView(), call: (method, input) => rpcBridge.call(method, input ?? {}), snapshot: () => store.snapshot(),
     resources: () => governor.current(), serverInfo: () => withDaemon(async client => (client as ServerInfoClient).getLastServerInfoMessage?.() as never), logs: logRing,
     toolTransport: () => toolTransport, startedAt,
-    // A report about one workspace: its agents from the directory (metadata only, wakes nothing); archived ones count, never rows.
-    agents: async workspaceId => ((await gateway.directory.read().catch(() => null))?.agents ?? []).map(r => r.agent).filter(a => a.workspaceId === workspaceId && !a.background)
-      .map(a => ({ id: a.id, title: a.title ?? null, provider: a.provider, status: a.status, archived: !!a.archivedAt, lastActivityAt: a.lastUserMessageAt ?? a.createdAt })),
+    // A report about one workspace: its agents from the directory (metadata only, wakes nothing); archived ones count, never
+    // rows. The titles it hides are of all of them, archived ones too. A failed read of either stops the report.
+    agentTitles: agentRecords.titles,
+    agents: workspaceId => reportAgents(gateway.directory, workspaceId),
   });
   // request_secrets (an action, server/secret-requests.ts): the main agent and contributors may ask, and a contributor's
   // row names it. Read access, so an ask never moves work or reopens anything.
@@ -4802,7 +4835,8 @@ export default function contribute(host: PluginServerContext) {
     },
     rest: (repo, path) => withGithub({ path: "pr-actions", priority: "agent" }, () => githubApi().rest(repo, path)), origin: folder => checkoutRepo(folder),
   });
-  const stepMine = async (key: string): Promise<boolean | null> => {
+  /** Whether the developer opened it, from any of their accounts; null: not known. */
+  const minePr = async (key: string): Promise<boolean | null> => {
     const at = (await store.snapshot()).workspaces.flatMap(w => w.prs).find(p => p.key.toLowerCase() === key.toLowerCase())?.snapshot, author = at?.reviewers?.author;
     if (at?.mine !== undefined) return at.mine;
     if (author) return reviewRules().logins.some(l => l.toLowerCase() === author.toLowerCase());
@@ -4825,7 +4859,7 @@ export default function contribute(host: PluginServerContext) {
       return above.map(a => ({ agent: a.id, holder: state.workspaces.find(w => w.id === a.workspaceId && w.enable_tracking && !w.archived) ?? null }));
     },
     workflow: async repo => workflowFor(await prWorkflow.read(), repo, reviewRules().logins).workflow,
-    mine: key => stepMine(key),
+    mine: minePr,
     word: (caller, act, work, as) => theirWord.run(caller, act, work, as),
     freeze: (workspaceId, args) => (workspaceId === ASSISTANT_KEY ? cardActs! : stepCards!.of(workspaceId)).freeze(randomUUID(), "pr_step", args),
     asked: (caller, workspaceId, question) => { void decisionsOpened(caller, workspaceId, [question]).catch(() => undefined); feeds.home(); },
@@ -4855,6 +4889,7 @@ export default function contribute(host: PluginServerContext) {
     rpc: { validate: (method, input) => agentActionDeps.rpc!.validate(method, input), call: (method, input, actor) => agentActionDeps.rpc!.call(method, input, method === "follow.answer-question" ? actor : DEVELOPER) } });
   const cardWorld = async (): Promise<CardWorld> => ({ state: await store.snapshot(), rows: (await inbox.list()).rows, now: Date.now(), timeZone: deviceZone.value, workflows: await prWorkflow.read().then(config => ({ config, logins: reviewRules().logins }), () => null) });
   const stepDry = (args: StepArgs) => args.tool === SHELL_STEP ? shellGuard.plan(args) : stepPlan(args, {
+    always: change => rpcBridge.call("follow.set-pr-workflow", change),
     dry: (by, tool, given) => cardActions.dry(by, tool, given), context: stepContext,
     heads: async () => new Map((await store.snapshot()).workspaces.flatMap(w => w.prs.map(p => [p.key, p.snapshot?.head ?? null] as const))),
     setting: async (tool, given, reply) => {
@@ -4867,8 +4902,9 @@ export default function contribute(host: PluginServerContext) {
   const stepPermissions = new StepPermissions(directory);
   void ready.then(() => stopped || loadError ? undefined : stepPermissions.start()).catch(() => undefined);
   const shellGuard = new PrShellGuard({
+    always: change => rpcBridge.call("follow.set-pr-workflow", change),
     facts: shellFacts, gate: stepGate, context: stepContext, permissions: stepPermissions, log: line => console.warn(`[follow-up] ${line}`),
-    workflow: async repo => workflowFor(await prWorkflow.read(), repo, reviewRules().logins).workflow, mine: key => stepMine(key),
+    workflow: async repo => workflowFor(await prWorkflow.read(), repo, reviewRules().logins).workflow, mine: key => minePr(key),
   });
   const guardSocket = new PrGuardSocket(directory, { takes: takesSteps, check: call => ready.then(() => shellGuard.check(call)) });
   void ready.then(() => stopped || loadError ? undefined : guardSocket.start()).catch(error => console.warn(`[follow-up] the shell guard isn't running: ${error instanceof Error ? error.message : String(error)}`));
@@ -5011,11 +5047,14 @@ export default function contribute(host: PluginServerContext) {
     timeZone: async () => (await briefClock()).timeZone,
     candidates: async () => (await finishModel()).rows.filter(r => r.finished).map(r => ({ w: r.w, title: r.title })),
     workspace: async id => (await store.snapshot()).workspaces.find(w => w.id === id) ?? null,
-    agents: async (id, fresh) => (await gateway.directory.read(fresh ? { fresh: "agents" } : undefined)).agents.map(r => r.agent).filter(a => a.workspaceId === id),
+    agents: async (id, fresh) => {
+      const { rows, absent } = fresh ? await gateway.directory.workspaceAgents(id) : { rows: await gateway.directory.read(), absent: null };
+      return rows.agents.map(r => r.agent).filter(a => a.workspaceId === id && !absent?.has(a.id));
+    },
     // Metadata only, never a load. Paseo also answers to the start of an id and to a title.
     agent: id => withDaemon(async client => { const a = (await client.fetchAgent(id))?.agent; return a?.id === id ? a : null; }),
     cwds: reviewFolders,
-    knowsFolder: id => knowsFolder(id, gateway.workspaceCwds, pressFolders, () => gateway.directory.read({ fresh: "agents" })),
+    knowsFolder: id => knowsFolder(id, gateway.workspaceCwds, pressFolders, async () => { const { rows, absent } = await gateway.directory.workspaceAgents(id); return { ...rows, agents: rows.agents.filter(r => !absent.has(r.agent.id)) }; }),
     folderStays: async id => keepsFolder((await gateway.directory.read()).workspaces.find(w => w.id === id)),
     readGit: w => finishGit.read(w, reviewFolders(w.id)),
     restoreMcp: id => restoreMcpConfig(reviewFolders(id)),
@@ -5472,6 +5511,11 @@ export default function contribute(host: PluginServerContext) {
     if (approved) console.warn(`[follow-up] trust bypass approved ${approved} prompt(s) already pending at load`);
   }).catch(() => undefined);
   handle(rpc.trustBypassRpc, async () => trust.recent(20));
+  // Several reads in one call (client/joined-reads.ts), each through its own handler and named by itself when it is slow.
+  handle(rpc.readsRpc, ({ reads }, context) => answerReads(reads, (name, input) => {
+    const read = handlers.get(name)!;
+    return rpcTiming.timed(name, async (given: unknown) => read.run(await read.input.parseAsync(given), context))(input);
+  }));
   handle(rpc.onboardingRpc, async () => { await requireReady(); return onboarding.view(); });
   handle(rpc.setOnboardingRpc, async ({ action, step }) => {
     await requireReady();

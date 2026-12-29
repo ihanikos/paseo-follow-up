@@ -8,7 +8,8 @@
 // First, with the Assistant fine (decisions-go-through-the-assistant): two agents it asked, each for a question of its own
 // (on Slack in its own thread), open a decision each. Neither is posted on the line; the Assistant gets one notice with both.
 // It puts them in its words (buttons-under-the-assistants-message): one is pressed, one answered with its letter, neither
-// wakes it, and each message says what was chosen. On Telegram both go in one message, and the press keeps the other's buttons.
+// wakes it, and each message says what was chosen. On Telegram both go in one send, each still a message of its own with its
+// buttons (decisions-a-person-can-read). The first has a text to paste: "Show the text to copy" posts it, once.
 // Still out ten minutes later, an agent's answer and a decision go to the line themselves, marked, once; on Telegram a
 // second person is paired by then and wrote last, and all of it goes to the one who asked.
 // Waiting behind a turn is check-lines.mjs's, with a provider that takes one. Waits run at a tenth of their length (FOLLOW_UP_QUEUE_TIME_SCALE). Every name, id and token is invented.
@@ -56,7 +57,7 @@ const LINES = {
     write(text, thread_ts) { const ts = `${1_700_000_500 + messageId++}.000100`; slack.push("events_api", dmEvent(text, { ts, ...(thread_ts ? { thread_ts } : {}) })); return ts; },
     /** The message that starts with `text`, as it stands. */
     shown(text) {
-      const body = slack.posts().findLast(p => String(p.body.text ?? "").startsWith(text))?.body;
+      const body = slack.posts().findLast(p => String(p.body.text ?? "").includes(text))?.body;
       return body && { ts: body.ts ?? null, text: body.text, thread: body.thread_ts ?? null, buttons: body.blocks.filter(b => b.type === "actions").flatMap(b => b.elements.map(e => ({ text: e.text.text, data: e.value }))) };
     },
     press: (m, value) => slack.push("interactive", pressPayload(value)),
@@ -84,7 +85,7 @@ const LINES = {
     },
     /** Everyone's chats but Dana's. */
     elsewhere: () => telegram.sent.filter(m => m.chat.id !== DANA.id).map(m => m.text),
-    shown(text) { const m = telegram.sent.find(m => m.text.startsWith(text)); return m && { id: m.message_id, text: m.text, buttons: (m.options.reply_markup?.inline_keyboard ?? []).flat().map(b => ({ text: b.text, data: b.callback_data })) }; },
+    shown(text) { const m = telegram.sent.find(m => m.text.includes(text)); return m && { id: m.message_id, text: m.text, buttons: (m.options.reply_markup?.inline_keyboard ?? []).flat().map(b => ({ text: b.text, data: b.callback_data })) }; },
     press: (m, data) => telegram.push({ callback_query: { id: `press-${messageId++}`, from: DANA, data, message: { message_id: m.id, date: 1_700_000_000, chat: { id: DANA.id, type: "private" }, text: m.text } } }),
     said: () => telegram.sent.map(m => ({ thread: null, text: m.text })),
     answer: (n, text) => `follow_telegram_send ${JSON.stringify({ key: `answer-${n}`, text, to: "Dana" })}`,
@@ -116,12 +117,14 @@ async function outage(name, what, why, { before, during, after }) {
   if (asked && said) assert.equal(said.thread, asked, `${name}, ${what}: in the message's thread`);
 }
 
+/** The first decision's text to paste. */
+const PASTE = "acme export --format csv\nacme export --check";
 /** Two agents, each asked something from this line, open a decision: one notice to the Assistant, nothing on the line. */
 async function decisions(name) {
   const line = LINES[name], from = line.said().length, asked = [], titles = agents.map(a => `Which ${a.what} on ${name}?`);
   await assistantIs({ holdIf: "context_reply {requestId" }); // the agents, not the Assistant: both asked before either decides
   for (const [i, a] of agents.entries()) {
-    const ask = `follow_ask_question ${JSON.stringify({ title: titles[i], question: `The ${a.what} can go two ways.`, options: [{ letter: "A", label: "Keep it" }, { letter: "B", label: "Change it" }], recommend: "B" })}`;
+    const ask = `follow_ask_question ${JSON.stringify({ title: titles[i], question: `The ${a.what} can go two ways.`, options: [{ letter: "A", label: "Keep it" }, { letter: "B", label: "Change it" }], recommend: "B", ...(i ? {} : { text: PASTE }) })}`;
     asked.push(line.write(`Please call follow_send_to_agent ${JSON.stringify({ agentId: a.id, question: true, text: `Please call ${ask}` })}`));
     await until(`${name}: ${a.name} has the question`, async () => (await prompts()).some(t => t.includes("context_reply {requestId") && t.includes(titles[i])));
   }
@@ -142,28 +145,36 @@ async function buttons(name, asked) {
   const line = LINES[name], theirs = async a => (await call("follow.get", { workspaceId: a.workspaceId })).workspace.questions.find(q => q.title === `Which ${a.what} on ${name}?`);
   const ids = await Promise.all(agents.map(async a => ({ workspaceId: a.workspaceId, questionId: (await theirs(a)).id })));
   const words = agents.map(a => `The ${a.what} on ${name}: keep it (A) or change it (B)?`);
-  const puts = asked[0] ? ids.map((d, i) => ({ text: words[i], decisions: [d], thread: asked[i] })) : [{ text: words.join(" "), decisions: ids }];
+  const puts = asked[0] ? ids.map((d, i) => ({ text: words[i], decisions: [d], thread: asked[i] })) : [{ decisions: ids.map((d, i) => ({ ...d, text: words[i] })) }];
   for (const [i, p] of puts.entries()) {
     const args = { key: `decide-${name}-${i}`, ...p };
     await client.sendMessage((await assistant()).id, `Please call ${name === "slack" ? `follow_run_action ${JSON.stringify({ action: "slack_send", args })}` : `follow_telegram_send ${JSON.stringify(args)}`}`);
-    await until(`${name}: message ${i + 1} is there`, () => line.shown(p.text));
+    await until(`${name}: message ${i + 1} is there`, () => (p.text ? [p.text] : words).every(w => line.shown(w)));
     await until(`${name}: the Assistant rests`, async () => (await assistant())?.status !== "running");
   }
   const heard = async () => (await records()).filter(r => r.kind === "prompt" && r.sessionId === own).map(r => r.text);
   const own = (await records()).findLast(r => r.kind === "prompt" && r.text.includes(`decide-${name}-0`)).sessionId, before = (await heard()).length;
   const press = (text, label) => { const m = line.shown(text), b = m.buttons.find(b => b.text.startsWith(label)); assert.ok(b, `${name}: a button ${label} in ${JSON.stringify(m)}`); line.press(m, b.data); };
-  const first = line.shown(puts[0].text), many = puts.length === 1;
-  press(puts[0].text, many ? "1B." : "B.");
+  const sent = words.map(w => line.shown(w)), from = line.said().length;
+  for (const _ of [1, 2]) { press(words[0], "Show the text to copy"); await until(`${name}: the text is there`, () => line.said().slice(from).some(m => m.text.includes("acme export --check"))); await new Promise(r => setTimeout(r, 3_000)); }
+  const shown = line.said().slice(from);
+  press(words[0], "B.");
   const one = (await until(`${name}: the first is answered`, async () => (await theirs(agents[0]))?.answer && theirs(agents[0]))).answer;
-  const kept = (await until(`${name}: its message says so`, () => { const m = line.shown(puts[0].text); return /You chose .*B\. Change it/.test(m.text) && m; })).buttons.map(b => b.text);
-  if (many) press(puts[0].text, "2A."); else line.write("a", asked[1]);
+  const kept = (await until(`${name}: its message says so`, () => { const m = line.shown(words[0]); return /You chose .*B\. Change it/.test(m.text) && m; })).buttons.map(b => b.text);
+  const other = line.shown(words[1]).buttons.map(b => b.text);
+  if (asked[0]) line.write("a", asked[1]); else press(words[1], "A.");
   const two = (await until(`${name}: the second is answered`, async () => (await theirs(agents[1]))?.answer && theirs(agents[1]))).answer;
-  await until(`${name}: its message says so`, () => /You chose .*A\. Keep it/.test(line.shown(puts.at(-1).text).text));
+  await until(`${name}: its message says so`, () => /You chose .*A\. Keep it/.test(line.shown(words[1]).text));
   await new Promise(r => setTimeout(r, 8_000)); // longer than a message to the Assistant is collected
-  const r = { line: name, what: "buttons", first, kept, answers: [one, two].map(a => [a.choice, a.by]), last: puts.map(p => line.shown(p.text)), woke: (await heard()).slice(before) };
+  const r = { line: name, what: "buttons", sent, shown, kept, other, answers: [one, two].map(a => [a.choice, a.by]), last: words.map(w => line.shown(w)), woke: (await heard()).slice(before) };
   report.cases.push(r); log("buttons", r);
   assert.deepEqual(r.answers, [["B", "developer"], ["A", "developer"]]);
-  assert.deepEqual(kept, many ? ["2A. Keep it", "2B. Change it (Recommended)"] : []);
+  assert.deepEqual([kept, other], [[], sent[1].buttons.map(b => b.text)], `${name}: a press takes only its own message's buttons`);
+  for (const [i, a] of agents.entries()) assert.match(sent[i].text, new RegExp(`^(?:\\*|<b>)Which ${a.what} on ${name}\\?(?:\\*|</b>)\\n\\n[^]*B\\. Change it \\(Recommended\\)$`), `${name}: what it asks on top, the pick in words`);
+  assert.deepEqual(sent.map(m => m.buttons.length), [3, 2], `${name}: each its own buttons, and one that shows the text`);
+  // Slack has no note that goes away by itself, so there the second press is answered in the thread.
+  assert.equal(shown.filter(m => m.text.includes("acme export --check")).length, 1, `${name}: the text, once`);
+  assert.deepEqual(shown.slice(2).map(m => m.text), name === "slack" ? ["That is here already, further up."] : [], `${name}: one line above the text, and the second press is told`);
   assert.ok(r.last.every(m => !m.buttons.length), `${name}: no buttons left`);
   assert.deepEqual(r.woke, [], `${name}: neither wakes the Assistant`);
 }

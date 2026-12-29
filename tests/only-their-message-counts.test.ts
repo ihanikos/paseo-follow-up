@@ -8,6 +8,7 @@ import { developerTurns } from "../server/start-workspace";
 import { theirMessages } from "../server/their-word-gate";
 import { messageSender } from "../shared/message-sender";
 import { tempDir } from "./support/store-temp-dir";
+import { chatRow } from "./support/typed";
 
 // only-their-message-counts: a message counts as the developer's when they typed it in Paseo's app or Follow-up delivered it for them; anything else asks first. Invented data only.
 
@@ -21,7 +22,7 @@ async function home(t: TestContext, files: Record<string, unknown> = {}, ledger:
   for (const [path, body] of Object.entries(files)) await put(path, body);
   const sources = fileSources(dir, ledger);
   type Line = { user?: string; assistant?: string; id?: string; at?: number };
-  const tail = (chat: Line[]) => async () => ({ start: true, entries: chat.map((l, i) => ({ seqStart: i, timestamp: iso(l.at ?? AT), turnId: "t1", item: l.user !== undefined ? { type: "user_message", text: l.user, messageId: l.id ?? `msg_1766000000000_line${i}` } : { type: "assistant_message", text: l.assistant } })) }) as never;
+  const tail = (chat: Line[]) => async () => ({ start: true, entries: chat.map((l, i) => ({ seqStart: i, turnId: "t1", ...chatRow(l.user !== undefined ? { type: "user_message", text: l.user, messageId: l.id ?? `msg_1766000000000_line${i}` } : { type: "assistant_message", text: l.assistant }, l.at ?? AT) })) }) as never;
   /** What each reader of a permission takes for theirs: the gate, the Assistant's gate, and the start of a workspace. */
   const theirs = async (...chat: Line[]) => {
     const own = (await theirMessages(tail(chat), ME, sources, { id: "t1", at: null }, AT, () => null, true)).map(m => m.text);

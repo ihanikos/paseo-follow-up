@@ -6,7 +6,8 @@ import { AgentActions, type AgentActionDeps } from "../server/agent-actions";
 import { Store } from "../server/store";
 import { gated } from "../server/report-issue-adapter";
 import { TheirWord, WORDS_FILE, theirMessages, type TurnNow } from "../server/their-word-gate";
-import type { Act } from "../server/their-word";
+import { coveredBy, type Act } from "../server/their-word";
+import { developerTurns } from "../server/start-workspace";
 import { assistantRecord } from "../shared/model";
 import { answerMessage, isOpen, type Question } from "../shared/questions";
 import { channelInput } from "../shared/channel";
@@ -20,11 +21,13 @@ const pr = (n: number) => ({ kind: "pr" as const, key: `acme/app#${n}`, name: `a
 const merge = (...n: number[]): Act => ({ verb: "merge", targets: n.map(pr) });
 type Line = { user?: string; assistant?: string; tool?: true; turn?: string; id?: string };
 
+/** Each line two seconds after the one before it. */
+const rowAt = (i: number) => NOW - 600_000 + i * 2_000;
 async function world(t: TestContext) {
   const dir = await tempDir(t, "their-word-"), store = testStore(Store, dir), ledger: Ledger = [];
   const w = { chat: [] as Line[], turn: { id: "t2", at: null } as TurnNow, unread: false, now: NOW, ran: [] as string[], over: new Map<string, string>(), assistant: ME };
-  const entries = () => w.chat.map((l, i) => ({ seqStart: i, timestamp: new Date(NOW - 60_000 + i).toISOString(), turnId: l.turn ?? "t2",
-    item: l.user !== undefined ? { type: "user_message", text: l.user, messageId: l.id ?? `msg_1766000000000_m${i}` } : l.tool ? { type: "tool_call", name: "x" } : { type: "assistant_message", text: l.assistant } }));
+  const entries = () => w.chat.map((l, i) => ({ seqStart: i, timestamp: new Date(rowAt(i)).toISOString(), turnId: l.turn ?? "t2",
+    item: l.user !== undefined ? { type: "user_message", text: l.user, messageId: l.id ?? `msg_${rowAt(i)}_m${i}` } : l.tool ? { type: "tool_call", name: "x" } : { type: "assistant_message", text: l.assistant } }));
   const deps = {
     directory: dir, applies: async (c: string) => c === w.assistant, read: async (_: string, limit: number) => { if (w.unread) throw new Error("Timeout"); const all = entries(); return { entries: all.slice(-limit), start: all.length <= limit }; },
     turn: () => w.turn, sources: { ledger: async () => ledger, defer: async () => false, session: async () => false, schedule: async () => false },
@@ -201,10 +204,10 @@ test("the tools: the Assistant's merge waits for their word, another agent's run
 });
 
 test("a long turn is read further back, up to where the last answer ended", async () => {
-  const chat = [{ type: "assistant_message", text: "Done." }, { type: "user_message", text: "merge #12", messageId: "msg_1766000000000_m1" }, ...Array.from({ length: 80 }, () => ({ type: "tool_call" }))];
-  const entries = chat.map((item, i) => ({ seqStart: i, item, turnId: i ? "t2" : "t1", timestamp: new Date(NOW + i).toISOString() }));
+  const chat = [{ type: "assistant_message", text: "Done." }, { type: "user_message", text: "merge #12", messageId: `msg_${NOW + 2_000}_m1` }, ...Array.from({ length: 80 }, () => ({ type: "tool_call" }))];
+  const entries = chat.map((item, i) => ({ seqStart: i, item, turnId: i ? "t2" : "t1", timestamp: new Date(NOW + i * 2_000).toISOString() }));
   const said = await theirMessages(async limit => ({ entries: entries.slice(-limit), start: entries.length <= limit }), ME, { ledger: async () => [], defer: async () => false, session: async () => false, schedule: async () => false }, { id: "t2", at: null }, NOW);
-  assert.deepEqual(said, [{ id: "msg_1766000000000_m1", text: "merge #12", before: "Done." }]);
+  assert.deepEqual(said, [{ id: `msg_${NOW + 2_000}_m1`, text: "merge #12", before: "Done.", at: NOW + 2_000 }]);
 });
 
 test("a report: the Assistant's confirm is a card with the text and a link that has it filled in, until they say so; another agent's files as before", async t => {
@@ -350,4 +353,54 @@ test("a report that wasn't filed keeps their words and its card, and pictures ar
   assert.equal((await reporter.run(ME, { confirm: true, planId: "p1", screenshot_consent: false })).filed, true, "their words still count after a refusal");
   assert.deepEqual([f.w.ran, seen], [["refused", "filed"], [1, 0, 0]]);
   assert.equal((await f.cards()).filter(isOpen).length, 0);
+});
+
+test("a message older than what is remembered of used ones allows nothing, so nothing runs twice on it", async t => {
+  const day = 86_400_000, dir = await tempDir(t, "old-words-"), w = { now: NOW + 1_000 }, ran: string[] = [];
+  const store = { mutateWorkspace: async () => { throw new Error("unused"); }, snapshot: async () => ({}) } as never;
+  const gate = () => new TheirWord({ directory: dir, applies: async () => false, turn: () => ({ id: "t1", at: null }), store, mode: async () => "work-around", over: async () => new Map(), holder: async () => { throw new Error("unused"); }, now: () => w.now,
+    read: async () => ({ start: true, entries: [{ seqStart: 0, timestamp: new Date(NOW).toISOString(), turnId: "t1", item: { type: "user_message", text: "Mark acme/app#12 ready for review", messageId: "msg_1766000000000_m1" } }] }) as never,
+    sources: { ledger: async () => [], defer: async () => false, session: async () => false, schedule: async () => false }, known: async () => ({ workspaces: [], prs: ["acme/app#12"] }) });
+  const ready = () => gate().run("agent-2", { verb: "ready", targets: [{ kind: "pr", key: "acme/app#12", name: "acme/app#12" }] }, async () => { ran.push("ready"); return { state: "submitted" }; }, { own: ["acme/app#12"], refuse: async () => "card" });
+  await ready(); assert.equal(ran.length, 1);
+  for (const days of [0, 1, 29, 30, 31, 90]) { w.now = NOW + 1_000 + days * day; assert.equal(await ready(), "card", `${days} days later`); }
+  assert.equal(ran.length, 1);
+});
+
+test("a yes, or \"it\", is about a message that was finished before they sent it, in every reader", async () => {
+  const T = NOW - 600_000, ASK = "Shall I merge acme/app#12?", OWN = ["acme/app#12"], quiet = { defer: async () => false, session: async () => false, schedule: async () => false };
+  type Row = { at?: number; text: string; id?: string };
+  /** The agent's lines, what they wrote with the id and the time it arrived with, and what came after. */
+  const chat = (before: Row[], mine: { at?: number; id: string; text?: string }, after: Row[] = []) => [
+    ...before.map(r => ({ item: { type: "assistant_message", text: r.text, ...(r.id ? { messageId: r.id } : {}) }, at: r.at, turnId: "t1" })), { item: { type: "user_message", text: mine.text ?? "yes", messageId: mine.id }, at: mine.at, turnId: "t2" },
+    ...after.map(r => ({ item: { type: "assistant_message", text: r.text, ...(r.id ? { messageId: r.id } : {}) }, at: r.at, turnId: "t2" })), { item: { type: "tool_call", name: "x" }, at: T + 120_000, turnId: "t2" },
+  ].map(({ item, at, turnId }, i) => ({ seqStart: i, item, turnId, ...(at === undefined ? {} : { timestamp: new Date(at).toISOString() }) }));
+  const pressed = (at: number) => `msg_${at}_ab12`, line = "line-1", noted = (at: number): Ledger => [{ agentId: ME, messageId: line, at: new Date(at).toISOString(), by: "developer" }];
+  const cases: [string, ReturnType<typeof chat>, boolean, Ledger?][] = [
+    ["finished, then a yes", chat([{ at: T, text: ASK }], { at: T + 5_000, id: pressed(T + 4_900) }), true],
+    ["it was still being written", chat([{ at: T + 4_950, text: ASK }], { at: T + 5_000, id: pressed(T + 4_900) }), false],
+    ["written while their yes waited in the queue", chat([{ at: T + 30_000, text: ASK }], { at: T + 60_000, id: pressed(T) }), false],
+    ["the rest of that message came after the yes", chat([{ at: T, text: ASK, id: "a1" }], { at: T + 5_000, id: pressed(T + 4_900) }, [{ at: T + 5_100, text: " Or shall I wait for Dana?", id: "a1" }]), false],
+    ["the answer to the yes is another message", chat([{ at: T, text: ASK, id: "a1" }], { at: T + 5_000, id: pressed(T + 4_900) }, [{ at: T + 5_100, text: "On it.", id: "a2" }]), true],
+    ["the first half was there, the last wasn't", chat([{ at: T, text: "Both are green." }, { at: T + 5_000, text: ASK }], { at: T + 5_100, id: pressed(T + 5_050) }), false],
+    ["a clock that runs ahead", chat([{ at: T, text: ASK }], { at: T + 30_000, id: pressed(T + 90_000) }), false],
+    ["a clock a second ahead", chat([{ at: T, text: ASK }], { at: T + 5_000, id: pressed(T + 6_000) }), true],
+    ["a clock a second ahead, and it was still being written", chat([{ at: T + 4_990, text: ASK }], { at: T + 5_000, id: pressed(T + 6_000) }), false],
+    ["a clock that runs behind", chat([{ at: T, text: ASK }], { at: T + 5_000, id: pressed(T - 60_000) }), false],
+    ["the chat has no time for it", chat([{ text: ASK }], { at: T + 5_000, id: pressed(T + 4_900) }), false],
+    ["on a line, and it was there when they wrote it", chat([{ at: T, text: ASK }], { at: T + 60_000, id: line }), true, noted(T + 5_000)],
+    ["on a line, and it was written while theirs was on its way", chat([{ at: T + 30_000, text: ASK }], { at: T + 60_000, id: line }), false, noted(T + 5_000)],
+  ];
+  for (const [what, rows, seen, ledger = []] of cases) {
+    const sources = { ...quiet, ledger: async () => ledger }, read = async () => ({ entries: rows, start: true });
+    for (const all of [true, false]) {
+      const [said] = await theirMessages(read, ME, sources, { id: "t2", at: null }, NOW, () => null, all);
+      assert.equal(coveredBy([said!], merge(12), { workspaces: [], prs: OWN, ...(all ? { own: OWN, ended: [] } : {}) })[0]!.by !== null, seen, `${what}, ${all ? "an agent" : "the Assistant"}`);
+    }
+    const [turn] = await developerTurns(read, ME, sources, NOW, 9, () => false);
+    assert.equal(turn!.message, "yes", what); assert.equal(turn!.proposal.includes(ASK), seen, `${what}, a start`);
+  }
+  // "It" allows what the one open pull request leaves no doubt about, unless the unfinished message named another one.
+  const it = async (text: string) => { const [said] = await theirMessages(async () => ({ entries: chat([{ at: T + 4_990, text }], { at: T + 5_000, id: pressed(T + 4_980), text: "merge it" }), start: true }), ME, { ...quiet, ledger: async () => [] }, { id: "t2", at: null }, NOW, () => null, true); return coveredBy([said!], merge(12), { workspaces: [], prs: [...OWN, "acme/app#13"], own: OWN, ended: [] })[0]!.by !== null; };
+  assert.deepEqual([await it("The checks are green."), await it("acme/app#12 is green."), await it("acme/app#13 is green.")], [true, true, false]);
 });

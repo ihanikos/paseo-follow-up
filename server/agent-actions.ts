@@ -294,7 +294,7 @@ export type AgentActionDeps = {
   /** the-assistant-acts-on-their-word (server/their-word-gate.ts): the Assistant's merges, posts, closes and archives run only on the developer's own words. */
   /** a-pr-step-needs-permission: the gate every agent's step on a pull request passes. Only a press runs without one (index.server.ts, cardActions). */
   prSteps?: PrSteps;
-  /** An agent stopped a merge: its reason goes where the workspace lists what was done on its pull requests, else on the page's row. */
+  /** An agent stopped a merge: its reason goes where the workspace lists what was done on its pull requests. */
   stoppedMerge?(keys: readonly string[], why: string): Promise<void>;
   theirWord?: { applies(caller: string): Promise<boolean>; run(caller: string, act: Act, work: (saw: (answer: unknown) => void) => Promise<unknown>): Promise<unknown>; workspace(id: string): Promise<{ title: string; url: string | null }>; mergeLabels(repo: string): Promise<MergeLabels | null> };
   /** start_workspace (server/start-workspace.ts): the developer asked an agent for a new workspace. */
@@ -579,8 +579,9 @@ export class AgentActions {
       began?.();
       const run = PR_WRITES.has(t.rpc) ? this.d.rpc!.callStep ?? this.d.rpc!.call : this.d.rpc!.call;
       const out = await run(t.rpc, now, actor); saw?.(out);
-      if (t.name === "pr_batch" && given.reason) await this.d.stoppedMerge?.(((out as { results?: { key: string; state: string }[] }).results ?? []).filter(r => r.state === "submitted").map(r => r.key), String(given.reason)).catch(() => undefined); await this.note(caller, caller, t.name);
-      return confirmedResult(t.name, was, seen(out));
+      if (t.name === "pr_batch" && given.reason && (given.action === "auto_merge_off" || given.action === "dequeue")) await this.d.stoppedMerge?.(((out as { results?: { key: string; state: string }[] }).results ?? []).filter(r => r.state === "submitted").map(r => r.key), String(given.reason)).catch(() => undefined); await this.note(caller, caller, t.name);
+      // A card reads what became of each item from the whole answer; only an agent's reply is a short one.
+      return carries ? seen(out) : confirmedResult(t.name, was, seen(out));
     }, given));
     // a-change-keeps-what-it-does-not-name: what will be different, by its old and new value, also where the call doesn't name it.
     const will = before ? t.changes?.(checked, before) : undefined;
@@ -787,8 +788,8 @@ export class AgentActions {
         try {
           const result = await this.d.prActions.requestReviewers(r.workspaceId!, r.pr, ...(args.reviewers ? [r.reviewers] as const : [undefined, r.reviewers] as const));
           await this.note(caller, findWorkspace(await this.d.store.snapshot(), r.workspaceId!).mainAgentId, "add_reviewers");
-          results.push({ pr: r.pr, ...result });
-        } catch (error) { results.push({ pr: r.pr, state: "failed" as const, result: error instanceof Error ? error.message : String(error) }); }
+          results.push({ pr: r.pr, key: r.pr, ...result });
+        } catch (error) { results.push({ pr: r.pr, key: r.pr, state: "failed" as const, result: error instanceof Error ? error.message : String(error) }); }
       }
       return { results };
     }, args)) : null;

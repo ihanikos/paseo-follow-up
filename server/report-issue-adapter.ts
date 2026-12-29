@@ -1,5 +1,6 @@
 import { Reporter, environment, manualIssueLink, type Diagnostics, type DiagnosticsSection, type ReportKind, type ReportPluginConfig } from "./report-issue";
 import { withGithub } from "./github-usage";
+import type { DaemonDirectory } from "./directory";
 import type { LogRing } from "./report-issue/diagnostics";
 import { reportPrompt as kitReportPrompt } from "./report-issue/session";
 import type { RestSend } from "./github-api";
@@ -40,6 +41,8 @@ export type FollowUpReportDeps = {
   startedAt: number;
   /** A workspace's agents from the directory (metadata only; never loads one), for a report about that workspace. */
   agents?: (workspaceId: string) => Promise<ReportAgent[]>;
+  /** The titles of all its agents, archived ones too, to hide in that report. Both reads throw when Paseo can't be asked. */
+  agentTitles?: (workspaceId: string) => Promise<string[]>;
   /** Report workspaces (server/report-send.ts): their agents ask through the question card and end the report. */
   session?: ReportPluginConfig["session"];
   /** Reports to a workspace on this host (Settings → General → Help, server/report-local.ts). */
@@ -51,6 +54,12 @@ export type FollowUpReportDeps = {
 
 /** One agent of the workspace, from the directory: `archived` and `closed` ones are history (`finishedAgent`). */
 export type ReportAgent = { id: string; title: string | null; provider: string; status: string; archived?: boolean; lastActivityAt?: string | null };
+
+/** A workspace's agents from the shared directory, without other plugins' background helpers. Throws when it can't be read. */
+export async function reportAgents(directory: Pick<DaemonDirectory, "read">, workspaceId: string): Promise<ReportAgent[]> {
+  return (await directory.read()).agents.map(r => r.agent).filter(a => a.workspaceId === workspaceId && !a.background)
+    .map(a => ({ id: a.id, title: a.title ?? null, provider: a.provider, status: a.status, archived: !!a.archivedAt, lastActivityAt: a.lastUserMessageAt ?? a.createdAt }));
+}
 
 /**
  * The room a report's local view may take: TOOL_BUDGET less what the first reply carries beside it (the procedure,
@@ -141,15 +150,17 @@ const errorCode = (e: string) => { const status = httpStatusOf(e); return /\b[A-
  * reporting agent to diagnose with, and stays on this machine. `section` is all the public issue gets: states, counts,
  * timings, check and conflict states and error codes, built from structure only, so no title, goal, summary, task or
  * question text, branch or repository name can reach it. `privateTitles` adds the workspace's own text to the
- * redaction list, in case the agent quotes it in a field. Null: no such workspace; throws when that can't be read.
+ * redaction list, in case the agent quotes it in a field, and its agents' titles. Null: no such workspace; throws when
+ * that, or its agents, can't be read (no-report-without-the-names-to-hide).
  */
 export async function workspaceSubject(d: FollowUpReportDeps, workspaceId: string) {
   const w = (await d.snapshot()).workspaces.find(x => x.id === workspaceId);
   if (!w) return null;
   const now = (d.now ?? Date.now)();
-  const agents = await d.agents?.(workspaceId).catch(() => []) ?? [];
+  const [agents, titles] = await Promise.all([d.agents?.(workspaceId) ?? [], d.agentTitles?.(workspaceId) ?? []])
+    .catch((error: unknown) => { throw new Error(`its agents couldn't be listed (${unknownReason(error)})`); });
   const logs = d.logs.recent(40).filter(l => l.includes(workspaceId));
-  return { local: workspaceLocal(w, agents, logs, now), section: workspaceSection(w, agents.filter(a => !a.archived), logs, now), privateTitles: workspaceTexts(w) };
+  return { local: workspaceLocal(w, agents, logs, now), section: workspaceSection(w, agents.filter(a => !a.archived), logs, now), privateTitles: [...workspaceTexts(w), ...[...agents.map(a => a.title ?? ""), ...titles].filter(namesSomething)] };
 }
 
 /**
@@ -226,6 +237,24 @@ function workspaceTexts(w: Workspace): string[] {
     ...w.prs.flatMap(p => [p.snapshot?.title, p.snapshot?.headBranch, p.snapshot?.head, p.stack]),
     ...w.obligations.flatMap(o => [o.title, o.evidence]),
     ...w.questions.flatMap(q => [q.title, q.question, q.background, q.big])].filter((x): x is string => typeof x === "string" && !!x.trim());
+}
+
+/** Words that say what an agent does, not what for. Only for `namesSomething`: a word missing here costs a gap, never a name. */
+const EVERYDAY = new Set(`a an and the of for in on to with my new old main sub first second last next quick small big
+  agent agents assistant helper worker lead reviewer reviewers tester builder planner writer coder developer coordinator orchestrator subagent
+  review reviews reviewing fix fixes fixing test tests testing check checks checking build builds building plan plans planning
+  write writing read reading research explore investigate debug debugging refactor cleanup clean update updates updating upgrade
+  release releases deploy merge rebase commit push branch pull request pr prs ci lint docs documentation notes summary report reports
+  bug bugs issue issues error errors failure failing flaky feature features task tasks work question questions answer answers idea ideas
+  code codebase repo repository workspace project app server client api ui ux design backend frontend database script scripts tool tools
+  settings session chat message messages general misc untitled setup install performance security follow up send`.split(/\s+/));
+/**
+ * False for an agent title of one or two everyday words ("Reviewer", "Fix tests", "Agent 2"): it names nothing private,
+ * and the redactor would take those words out of the whole report. Every other title is hidden.
+ */
+export function namesSomething(title: string): boolean {
+  const words = title.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+  return words.length > 2 || words.some(w => !EVERYDAY.has(w) && !/^\d+$/.test(w));
 }
 
 export function followUpReportConfig(d: FollowUpReportDeps): ReportPluginConfig {

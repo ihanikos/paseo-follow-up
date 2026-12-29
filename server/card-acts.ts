@@ -177,7 +177,7 @@ export const SETTING_FIELDS: Partial<Record<AgentTool, { card: readonly string[]
   set_brief_settings: { card: ["states", "sweepAt", "timeZone", "workdays", "since", "chatHours", "calendarDays"], never: [] },
   set_compass: { card: ["source", "remove", "instructions", "glossary", "expiry", "routing", "cadence", "plan", "queue"], never: ["inputs"] },
   save_reviewers: { card: ["repo", "reviewers"], never: [] },
-  set_pr_workflow: { card: ["repo", "workflow", "define", "edit", "delete", "rule", "setting", "mergeMethod", "reviewFix", "reviewComments", "review", "default", "deploy", "mergeQueue"], never: [] },
+  set_pr_workflow: { card: ["repo", "workflow", "define", "edit", "delete", "rule", "setting", "mergeMethod", "reviewFix", "reviewComments", "review", "steps", "default", "deploy", "mergeQueue"], never: [] },
   set_feature: { card: ["id", "on"], never: [] },
 };
 const isRecord = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);

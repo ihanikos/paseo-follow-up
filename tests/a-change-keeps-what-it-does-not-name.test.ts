@@ -60,6 +60,8 @@ const CASES: Record<string, Case[]> = {
     { saved: [{ define: { name: "Mine", ship: "github" } }, { define: { name: "Theirs", ship: "github" } }, { rule: { own: "Mine", other: "Theirs" } }], read: "follow.pr-workflow", at: v => v.rule, change: [[{ rule: { own: "Theirs" } }, /^own$/], [{ rule: { other: "Mine" } }, /^other$/]] },
     { saved: [{ define: { name: "Slow", ship: "github", mergeMethod: "merge", review: "team", reviewComments: "off", reviewFix: { kind: "builtin" } } }], read: "follow.pr-workflow", at: v => v.workflows.map(({ line: _l, repos: _r, ...w }: Args) => w), change: [
       [{ edit: { workflow: "Slow", mergeMethod: "squash" } }, /\.mergeMethod$/], [{ edit: { workflow: "Slow", review: "none" } }, /\.review$/], [{ edit: { workflow: "Slow", reviewComments: "reply" } }, /\.reviewComments$/]] },
+    { saved: [{ define: { name: "Steps", steps: { ready: "agent", reviewers: "ask", comment: "agent", labels: "ask", retarget: "agent", close: "ask", reply: "agent" } } }], read: "follow.pr-workflow", at: v => v.workflows.map(({ line: _l, repos: _r, ...w }: Args) => w), change:
+      Object.entries({ ready: "ask", reviewers: "agent", comment: "ask", labels: "agent", retarget: "ask", close: "agent", reply: "ask" }).map(([k, v]): [Args, RegExp] => [{ edit: { workflow: "Steps", steps: { [k]: v } } }, new RegExp(`\\.steps\\.${k}$`)]) },
   ],
   set_pr_stats: [{ saved: [{ repo: REPO, enable: true, windowDays: 30, team: { kind: "people", logins: ["dana"] }, ignore: ["*-bot"], slice: 0.05, clock: "working", hours: { days: [1, 2], from: 540, to: 1290 }, timeZone: "Europe/Lisbon", weekStart: 0, enable_stack_aware: false }], read: "follow.pr-stats-settings",
     at: v => { const { repos, ...s } = v.settings, { status: _s, estimate: _e, ...own } = repos[REPO]; return { ...s, own }; }, change: [
@@ -362,6 +364,7 @@ const has = (args: unknown, path: string) => path.split(".").reduce<any>((v, k) 
 const ALONE: Record<string, string> = {
   ...Object.fromEntries(["name", "ship", "mergeMethod", "review", "reviewComments", "reviewFix.kind", "reviewFix.command", "from"].map(f => [`set_pr_workflow.define.${f}`, "a new workflow"])),
   ...Object.fromEntries(["workflow", "edit.workflow", "edit.name", "edit.ship", "edit.reviewFix.kind", "edit.reviewFix.command", "delete.workflow", "delete.moveTo", "reviewFix.kind", "reviewFix.command", "default"].map(f => [`set_pr_workflow.${f}`, "a workflow's name or one more of its fields, all through editWorkflow and changeRepo, as the ones above"])),
+  ...Object.fromEntries(["ready", "reviewers", "comment", "labels", "retarget", "close", "reply"].flatMap(s => [[`set_pr_workflow.define.steps.${s}`, "a new workflow"], [`set_pr_workflow.steps.${s}`, "one repository's, through changeRepo with the same merge (tests/pr-step-settings.test.ts)"]])),
   "set_pr_workflow.review": "\"none\" lets agents merge, so an agent's call of it takes the press (tests/pr-steps-gate.test.ts)",
   "set_dispatch_actions.change.id": "which one", "set_dispatch_actions.change.to": "its place in the list",
   ...Object.fromEntries(["set_pr_stats.team.logins", "set_pr_stats.team.team", "set_compass.source.who.person.id", "set_compass.source.who.person.name", "set_compass.source.who.people"].map(f => [f, "whose: one value, said whole"])),
@@ -399,6 +402,7 @@ const NO_NULL: [reason: string, tool: string, ...fields: string[]][] = [
   [ACT, "set_agent_setting", "role"], [VALUE, "set_agent_setting", ...["same", "dailyCap", "maxPromptChars", "cadenceMinutes", "renameWords", "renameChars"].map(k => `entry.${k}`), "landed_closes.dry_run", "landed_closes.settle_hours", "landed_closes.release_sources", "turn_dispositions.dry_run", "task_updates.dry_run", "outdated_asks.dry_run"],
   [ACT, "set_dispatch_actions", "change"], ["a list: said whole, {} for none", "set_dispatch_settings", "rules", "bases"], [VALUE, "set_dispatch_settings", "noTeam"],
   [ACT, "set_pr_workflow", "repo", "define", "define.name", "define.from", "edit", "delete", "delete.moveTo", "rule"], ["a workflow always has each of these; the merge method alone can be the repository's own, and takes null", "set_pr_workflow", ...["ship", "review", "reviewComments", "reviewFix"].flatMap(k => [`define.${k}`, `edit.${k}`]), "edit.name", "rule.own", "rule.other", "default"],
+  ["a step inside takes null; for replies only the developer's first answer ends that nobody chose", "set_pr_workflow", ...["define.", "edit.", ""].flatMap(p => [...p ? [`${p}steps`] : [], `${p}steps.reply`])],
   [ACT, "set_pr_stats", "repo", "enable", "delete"], [VALUE, "set_pr_stats", "windowDays", "team", "ignore", "slice", "clock", "enable_stack_aware"],
   [VALUE, "set_brief_settings", "states", "sweepAt", "since", "chatHours", "calendarDays"],
   [ACT, "set_compass", "source", "source.id", "remove", "plan", "plan.find", "inputs", "inputs.on", "inputs.retry", "inputs.check", "inputs.preview"],

@@ -110,17 +110,15 @@ test("the sidebar's Assistant row and the chat card open the real chat with the 
   const sidebar = await src("client/sidebar-view.tsx");
   const pick = sidebar.slice(sidebar.indexOf("if (key === OVERSEER_KEY)"), sidebar.indexOf("const target = rowTarget(key,"));
   assert.doesNotMatch(pick, /openAgent/, "the row opens the panel; Open full is in the panel");
-  const client = await src("index.client.tsx");
-  const open = client.slice(client.indexOf("const openOverseer = () => {"), client.indexOf("const openItem ="));
-  assert.match(open, /if \(openAssistantChat\(\)\) return;/, "the real chat with the panel beside where Paseo can");
-  assert.match(open, /params: \{ view: "overseer"/, "else the panel alone, full width");
-  assert.match(client, /layout\.open\(\{ panelId: ASSISTANT_PANEL \}, \{ placement: \{ type: phoneWidth\(\) \? "explorer" : "beside" \} \}\)/);
-  assert.match(client, /if \(!phoneWidth\(\)\) \{/, "a phone opens the chat full screen");
-  assert.match(client, /\{ placement: \{ type: "beside" \}, intent: "background" \}/, "the panel goes beside the chat without taking focus");
+  const client = await src("index.client.tsx"), open = await src("client/open-assistant.ts");
+  assert.match(open, /if \(!chat\(\)\) own\.client\.openScreen\(\{ screenId, params: \{ view: "overseer"/, "the real chat with the panel beside where Paseo can, else the panel alone, full width");
+  assert.match(open, /placement: \{ type: phoneWidth\(\) \? "explorer" : "beside" \}/);
+  assert.match(open, /if \(!phoneWidth\(\)\) \{/, "a phone opens the chat full screen");
+  assert.match(open, /\{ intent: "background" \}/, "the panel goes beside the chat without taking focus");
   const side = await src("client/assistant-side.tsx");
   assert.match(side, /<OverseerPanel\b[^>]*chat=\{false\}/, "beside the chat: no second conversation");
-  assert.match(client, /contributeDayCard\(client, \{ openOverseer, sources \}\)/);
-  assert.match(client, /inboxSidebarView\(sources, openOverseer,/);
+  assert.match(client, /contributeDayCard\(client, assistant\.open, sources\)/);
+  assert.match(client, /inboxSidebarView\(sources, assistant\.open,/);
 });
 
 test("the panel: Open full, What's moving in Home's small caps, the reply box docked on narrow panes", async () => {

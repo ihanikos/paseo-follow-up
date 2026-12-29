@@ -100,6 +100,7 @@ test("How they ship's workflows: 'workflow' and 'review' land on the workflow ro
   const workflow = searchSettings("workflow", ENGLISH_SETTINGS).map(h => settingPath(h.entry));
   assert.equal(workflow[0], "Pull requests → How they ship → Ways to ship");
   for (const row of ["Ship with", "Merge method", "Review", "Review comments"]) assert.ok(workflow.includes(`Pull requests → Ways to ship → ${row}`), `workflow finds ${row}`);
+  assert.equal(top("mark ready")?.label, "Mark it ready for review", "a step's switch, though its row is one of a workflow's");
   const review = searchSettings("review", ENGLISH_SETTINGS).slice(0, 5).map(h => settingPath(h.entry));
   assert.ok(review.includes("Pull requests → Ways to ship → Review"), JSON.stringify(review));
   assert.ok(review.includes("Pull requests → Ways to ship → Review comments"), JSON.stringify(review));

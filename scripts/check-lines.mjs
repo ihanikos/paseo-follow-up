@@ -143,7 +143,7 @@ async function decides(name, assistantId) {
   await idle(agent.id, `${name}: the agent goes on`); await new Promise(r => setTimeout(r, 8_000));
   const r = { asked, notice, put, answer, settled, asks: asks.length, after: line.asks().slice(pressed).filter(m => m.buttons.length), woke: (await prompts(assistantId)).slice(heard), all: line.asks().slice(before).map(m => ({ ...m, text: m.text.slice(0, 300) })) };
   log("decides", { name, ...r });
-  assert.deepEqual(put.buttons.map(b => b.text), ["A. acme.csv", "B. export.csv (Recommended)"]);
+  assert.deepEqual(put.buttons.map(b => b.text), ["A. acme.csv", "B. export.csv"]);
   assert.doesNotMatch(put.text, /needs a decision:|Press an option|Tap an option/, `${name}: its own words, not the agent's card`);
   assert.deepEqual([answer.choice, answer.by, r.woke], ["A", "developer", []], `${name}: recorded, and the Assistant isn't woken`);
   assert.deepEqual([r.asks, r.after], [1, []], `${name}: asked once`);

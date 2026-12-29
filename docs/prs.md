@@ -355,7 +355,7 @@ become one Agent merges). Every repository, and every new one, ships exactly as 
 `from` with changes), `edit` (rename or change a setting; every repository on it follows), `delete` (its repositories go
 to `moveTo` or back to the rule; one the rule uses needs `moveTo`; the last one stays), `repo` + `workflow` (null: back
 on the rule) and `rule`. The older per-repository fields still work (`setting`, `mergeMethod`, `review`,
-`reviewComments`, `reviewFix` with `repo`; null is the rule's value): the repository moves to a workflow equal to its
+`reviewComments`, `reviewFix`, `steps` with `repo`; null is the rule's value): the repository moves to a workflow equal to its
 own with that change, an existing one or a new one named after the difference, and back to the rule when that equals
 the rule's. Setup's shipping step and the Needs-you "Let the agent merge" link use them. Without `repo`, `default`,
 `reviewComments` and `reviewFix` edit the rule's workflow for other repositories.
@@ -431,17 +431,42 @@ rerunning checks, and turning off a merge or leaving a queue, which needs a `rea
   of the agent it was said to, and the child's when that one has none. An agent above that isn't loaded, and whatever is above it, allows
   nothing: reading its chat could make Paseo start it again (`agentsAbove`). An agent without a parent
   asks. What an agent says they said counts for nothing. A message counts as theirs when they typed it in Paseo's app or Follow-up delivered it for them;
-  anything else, a message sent from a terminal too, asks first (`only-their-message-counts`). A message allows a step on a pull request once, also after a restart. It is
-  read from Paseo's chat, which keeps it through a compaction, so nothing else keeps their words. A register_pr
+  anything else, a message sent from a terminal too, asks first (`only-their-message-counts`). That holds for every box Follow-up draws too (`tests/what-they-type-in-follow-up-counts.test.ts`). A message allows a step on a pull request once, also after a restart. It is
+  read from Paseo's chat, which keeps it through a compaction, so nothing else keeps their words.
+  "It", with no pull request named, counts only when it can be just one: a second one open now, or one that was still open when they wrote it, is a card. A branch counts exactly as they wrote it, a label in any case but with its punctuation. A register_pr
   `agentMerges` answer is no permission.
 - **The card** ("Mark acme/shop#12 ready for review?") says the step and the pull request in the worker's words, with
-  **Do it** and **Not now**. The press runs exactly that once and the agent hears how it went. A pull request that was
-  merged, closed or changed since says so and nothing runs. Asked twice it is one card; after Not now it takes the
-  developer's own words. A call that names no reviewers is always a card, with the saved or last asked people as a suggestion. No agent can answer, close or imitate it. An agent Follow-up doesn't follow gets a plain no.
+  **Do it** and **Not now** (and Always, below). The press runs exactly that once and the agent hears how it went. A pull request that was
+  merged or closed since says so and nothing runs. A new commit ends a card that merges; any other step still runs, since agents often push while a card waits. On several pull requests the card names each one's own people. Asked twice it is one card; after Not now it takes the
+  developer's own words. A call that names no reviewers never runs by the setting alone: without their own word for it, it is a card with the saved or last asked people as a suggestion. No agent can answer, close or imitate it. An agent Follow-up doesn't follow gets a plain no.
+- **What is saved.** A workflow's `steps` holds only what the developer set, each step `agent` or `ask` (`ready`,
+  `reviewers`, `comment`, `labels`, `retarget`, `close`, `reply`). A missing step, or a word or step this version doesn't
+  know, asks. A change names only its own steps. For `reply`, missing also means nobody chose yet (`replyChoice`): neither a
+  saved Fix and reply nor a saved review command counts as a choice. A version from before `steps` keeps the file's other
+  settings, but drops `steps` on its next save.
+- **Replies for one start.** Starting an agent on a pull request from New can also allow replies on it: `reply` on
+  `follow.dispatch`, which no tool takes. The worker reads the open threads right then (`server/open-threads.ts`: each one's
+  newest comment, all of them or an error) and keeps them as the record's `allows`. It covers that agent, that pull request
+  and those threads, one reply and one resolve each, while nobody wrote since (`DispatchService.allowedFor`). An agent's
+  start, a held plan and one another host handed over never get it. When the threads can't be read the agent starts
+  without it, and the answer says so (`replyAsks`). In New it is the switch **Reply to them too**, off whenever the form
+  opens. The preview offers it (`mayReply`) only for the developer's own pull request with open comments, where agents ask first.
+- **In Settings** (Pull requests → How they ship → one workflow) **Agents on their own** is one closed row that names
+  the steps that are on, with a switch for each inside. What No review brings is on and locked there; it brings labels but not assignees, so that switch stays free, and off takes the setting away again (`null`). **Review comments**
+  says "Not chosen yet" until somebody picks. The view always carries `steps`, so for a host without it none of this is shown
+  or written. Beside the row stands what the guard can't see, and Codex's unreviewed hook while the host says so (`codexUnguarded`).
+- **Always in this repository**, the card's third and quieter button, saves the step's switch for that repository and then
+  takes the step (`alwaysChange`). If the setting can't be saved, the step isn't taken. It is offered only where a setting
+  could have allowed the step: one repository, the developer's own pull request, saved reviewers the call named, never a merge. The repository moves to a workflow
+  with that switch, an existing one when it fits; a new one keeps the repositories it was said in (`answered`), and the next Always there changes that same one.
 - **Settings that let agents do more** (`set_pr_workflow`, `use_host_settings`) take the same press when an agent
   changes them.
 - **The agent** gets its answer at once: it ran, or which card asks. A step in a shell command passes the same gate,
   right below.
+
+Tests: `tests/pr-steps-gate.test.ts`, `tests/pr-steps-words.test.ts`, `tests/pr-step-settings.test.ts`, `tests/pr-step-switches.test.ts`,
+`tests/reply-tick.test.ts`, `tests/only-their-message-counts.test.ts`, `tests/a-card-is-sent-as-it-can-be-pressed.test.ts`; the card pressed in the
+real app: `npm run shots -- --only step-card`, "Always" there: `--only pr-steps`.
 
 ### The shell
 
@@ -486,7 +511,7 @@ step in it passes the same gate, with the same settings, words and cards.
   `step-permissions.json` (`server/step-permissions.ts`, mode 0600) until it is used, 7 days at most, and then leaves the file.
   One permission is one run. Only a step that changes nothing the second time, such as closing, may run again with the very
   same command for 10 minutes after its first run, for one that failed; a comment may not. One tool call that is asked about
-  twice (its own id says so) is one run. A command that is stopped for something else in it uses nothing up, and two at the
+  twice (its own id says so) is one run. With **Always in this repository** the press saves the setting too. A command that is stopped for something else in it uses nothing up, and two at the
   same time never run on one permission. Their own words are never saved as a permission.
 - **When nobody answers.** A command that takes no step always runs. When Follow-up can't answer, it says so in
   `pr-guard.log`, without the command.
@@ -1112,12 +1137,13 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
   Conversation leaves these out.
 
   **Commenting on lines of code** (invariant 1465.6; `client/line-notes.tsx`, `client/line-press.ts`, `client/open-words.ts`, `shared/line-notes.ts`), in All on an
-  open GitHub pull request, in a review session and on the PR's own page alike. Press a line, or drag over line numbers for several;
-  dragging over the code selects its text, and a small Comment button stands at the end of it (`client/code-selection.tsx`; C presses it, in a session too): it
+  open GitHub pull request, in a review session and on the PR's own page alike. The code is for reading: a press, a double press or a drag on it
+  opens nothing. The plus beside the line under the mouse opens the box, on it or on the number beside it; a drag from there takes several lines and opens once, on release, and Shift
+  takes them from the last one. Dragging over the code selects its text, and a small Comment button stands at the end of it (`client/code-selection.tsx`; C presses it, in a session too): it
   takes the whole lines selected, on their side, but not a last one reached only at its very start; over two files or both sides there is none.
-  Words waiting in an open box stay kept on their lines. In a session ↑ ↓ walk the lines, ⇧ takes several and Enter writes there; N and ⇧N stop at
-  the developer's own comments too, where Enter edits. The box stands under the lines (a sheet on a phone, after a long press, where + and −
-  take a line more or less). Suggest a change (⌘G, Ctrl G) fills the lines in to edit and is sent as GitHub's own suggestion. Each
+  Words waiting in an open box stay kept on their lines, and code selected beside a box neither moves nor closes it. In a session ↑ ↓ walk the lines, ⇧ takes several and Enter writes there; N and ⇧N stop at
+  the developer's own comments too, where Enter edits. The box stands under the lines (one line high at first, as tall as its words later). On a phone a line held down is marked, with a Comment button under it that opens a sheet, where + and −
+  take a line more or less. Suggest a change (⌘G, Ctrl G) fills the lines in to edit and is sent as GitHub's own suggestion. Each
   comment waits in the worker with the rest of the review and says so; replies in the code wait too, but on the developer's own PR
   they go at once, as in Conversation. After a Save whose answer was lost the page asks what became of the comment, which only reads (`asking-changes-nothing`):
   words that aren't the saved ones stay an unsaved change in their box, and the verdict stops there. Esc puts the box away with its words, Cancel forgets them.

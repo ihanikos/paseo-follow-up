@@ -29,7 +29,7 @@ type Steps = Record<string, "agent" | "ask">;
 async function world(t: TestContext, o: { config?: Config; steps?: Steps; mine?: (key: string) => boolean | null; followed?: boolean; git?: FactDeps["git"] } = {}) {
   const dir = await tempDir(t, "pr-shell-guard-"), store = testStore(Store, dir);
   await store.mutate(s => { s.workspaces = [workspace({ prs: [pr()], ...(o.followed === false ? { enable_tracking: false } : {}) })]; });
-  const w = { now: clock, chat: [] as { text: string; id: string }[], config: o.config ?? config(), steps: o.steps, prs: [] as PrFact[], reads: [] as string[], branch: "login" as string | null, down: false, issues: [] as number[], pressed: [] as string[], sent: [] as string[], logs: [] as string[] };
+  const w = { now: clock, chat: [] as { text: string; id: string }[], config: o.config ?? config(), steps: o.steps, prs: [] as PrFact[], reads: [] as string[], branch: "login" as string | null, down: false, issues: [] as number[], pressed: [] as string[], sent: [] as string[], logs: [] as string[], saved: [] as unknown[] };
   const add = (n: number, more: Partial<PrFact> = {}) => { w.prs.push({ key: key(n), open: true, draft: true, headBranch: `branch-${n}`, ...more }); };
   add(1, { headBranch: "login" });
   const word = new TheirWord({
@@ -43,7 +43,7 @@ async function world(t: TestContext, o: { config?: Config; steps?: Steps; mine?:
     git: o.git ?? (async (f, args) => args[0] === "symbolic-ref" ? w.branch : args[0] === "rev-parse" && args[1] === "--show-toplevel" && f.startsWith(CWD) ? `${CWD}\n` : null) });
   const workflow = async (repo: string) => ({ ...workflowFor(w.config, repo, ["sam"]).workflow, ...(w.steps ? { steps: w.steps } : {}) }), mine = async (k: string) => o.mine ? o.mine(k) : true;
   const gate: StepGate = new StepGate({ assistant: async () => false, holder: async () => (await store.snapshot()).workspaces.find(x => x.enable_tracking) ?? null, store, mode: async () => "work-around", asked: () => undefined, now: () => w.now, mine, workflow, word: (c, act, work, as) => word.run(c, act, work, as), freeze: (_w, args) => cards.freeze(crypto.randomUUID(), "pr_step", args) });
-  const made = () => new PrShellGuard({ facts, gate, workflow, mine, context, permissions: new StepPermissions(dir, () => w.now), log: l => w.logs.push(l), now: () => w.now });
+  const made = () => new PrShellGuard({ always: async change => { w.saved.push(change); w.steps = { ...w.steps, ...change.steps }; }, facts, gate, workflow, mine, context, permissions: new StepPermissions(dir, () => w.now), log: l => w.logs.push(l), now: () => w.now });
   let guard = made();
   const cards: CardActs = new CardActs({ at: "workspace", store, reachable: async () => true, asked: () => undefined, send: async id => { w.sent.push(id); }, retryMs: 5,
     dry: async (_tool, a) => {
@@ -71,7 +71,7 @@ test("a step the workflow doesn't allow stops before it runs, with the page's ow
   const why = await f.run("cd /work/app && gh pr ready 1");
   assert.equal(why, "Follow-up stopped this command before it ran, so nothing in it ran.\nMark example/app#1 ready for review: The PR workflow doesn't let agents do this by themselves, and the developer hasn't asked for it. Prepared, and nothing ran: the developer has the card (Q1). Go on with your other work; you hear in this chat when they press. Another command (gh, gt, glab, the API) isn't allowed to do it either.");
   const [q] = await f.questions();
-  assert.deepEqual([q!.title, q!.options.map(o => o.label)], ["Mark example/app#1 ready for review?", ["Do it", "Not now"]]);
+  assert.deepEqual([q!.title, q!.options.map(o => o.label)], ["Mark example/app#1 ready for review?", ["Do it", "Not now", "Always in this repository"]]);
   await f.press("Q1");
   assert.deepEqual(f.w.pressed, ['{"action":"ready","keys":["example/app#1"]}'], "the press does it, so the command isn't needed any more");
 });
@@ -116,6 +116,17 @@ test("Allow once: a step that changes nothing the second time may run again for 
   assert.equal(await f.run("gh pr comment 1 -b x", ME, CWD, { id: "call-1" }), null, "one call, asked about twice");
   assert.ok(await f.run("gh pr comment 1 -b x", ME, CWD, { id: "call-2" }));
   assert.ok(await f.run("gh pr comment 1 -b x"));
+});
+
+test("Always in this repository on a command's card saves the setting, and the command may run", async t => {
+  const f = await world(t);
+  await f.run("gh pr comment 1 -b x");
+  const q = (await f.questions()).at(-1)!;
+  assert.deepEqual(q.options.map(o => o.label), ["Allow once", "Not now", "Always in this repository"]);
+  await f.press(q.id, "C");
+  assert.deepEqual(f.w.saved, [{ repo: REPO, steps: { comment: "agent" }, answered: true }]);
+  assert.equal(await f.run("gh pr comment 1 -b x"), null);
+  assert.equal(await f.run("gh pr comment 1 -b y"), null);
 });
 
 test("a later Stop takes back a word that was read for a stopped command", async t => {
@@ -178,8 +189,8 @@ test("Allow once: the step, the pull request and the names it showed, for this a
   const why = (await f.run("gh pr comment 1 -b 'A long private thought'"))!;
   assert.match(why, /you hear in this chat when they press, and then you run the command again/);
   const [q] = await f.questions();
-  assert.deepEqual([q!.title, q!.options.map(o => o.label)], ["Comment on example/app#1?", ["Allow once", "Not now"]]);
-  assert.match(q!.question, /The agent writes the text itself, and it isn't shown here\./);
+  assert.deepEqual([q!.title, q!.options.map(o => o.label)], ["Comment on example/app#1?", ["Allow once", "Not now", "Always in this repository"]]);
+  assert.match(q!.background ?? "", /The agent writes the text itself, and it isn't shown here\./);
   assert.doesNotMatch(JSON.stringify(q), /private thought/);
   await f.press("Q1");
   assert.equal(await f.outcome("Q1"), "Nothing ran yet: run your command again now. This allows it once.");

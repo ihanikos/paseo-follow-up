@@ -12,7 +12,7 @@ import { stepAllowed, type StepSettings } from "../shared/pr-steps";
 import { repoOf, shellSteps, TOP, type Because, type ShellStep, type ShellVerb } from "../shared/pr-shell";
 import type { Said } from "./card-acts";
 import { labelVerb } from "./held-acts";
-import { named, prTarget, SHELL_STEP, stepOf, stepWords, type StepArgs, type StepContext, type StepGate } from "./pr-steps-gate";
+import { alwaysChange, alwaysWords, named, prTarget, SHELL_STEP, stepOf, stepWords, type StepArgs, type StepContext, type StepGate } from "./pr-steps-gate";
 import type { StepPermissions } from "./step-permissions";
 import type { Act, Verb } from "./their-word";
 
@@ -188,6 +188,7 @@ export type GuardDeps = {
   mine(key: string): Promise<boolean | null>;
   context: Pick<StepContext, "saved" | "into" | "mergeLabels" | "call" | "workspace">;
   permissions: StepPermissions;
+  /** Saves what "Always in this repository" lets agents do. */ always(change: ReturnType<typeof alwaysChange>): Promise<unknown>;
   log?(line: string): void;
   now?(): number;
 };
@@ -382,7 +383,7 @@ export class PrShellGuard {
   private async build(verb: Verb, key: string, names: readonly string[], s: ShellStep): Promise<Found> {
     const step = stepOf({ verb, targets: [prTarget(key)] }), tool = TOOL[verb];
     const people = step === "reviewers" || step === "assignees";
-    const act: Act = people ? { ...named(verb, [key], names, this.d.context) } : { verb, targets: [prTarget(key)], ...(names.length ? { names: names.map(is => ({ is })) } : {}) };
+    const act: Act = people ? { ...named(verb, [{ key, logins: names }], this.d.context) } : { verb, targets: [prTarget(key)], ...(names.length ? { names: names.map(is => ({ is })) } : {}) };
     if (step === "review" && (s.text || verb === "review")) act.unseen = "The command posts a text the developer hasn't seen.";
     let args: Omit<StepArgs, "by"> = { tool: SHELL_STEP, args: { verb, keys: [key], names: [...names] } };
     if (verb === "retarget") {
@@ -397,20 +398,22 @@ export class PrShellGuard {
   }
 
   /** The dry run and the press of an "Allow once" card: it writes the permission, and the agent runs its command again. */
-  async plan({ by, args }: StepArgs): Promise<{ reply: Record<string, unknown>; run(began: () => void): Promise<unknown> }> {
+  async plan({ by, args, always }: StepArgs): Promise<{ reply: Record<string, unknown>; run(began: () => void): Promise<unknown> }> {
     const { verb, keys, names } = args as { verb: Verb; keys: string[]; names: string[] }, act = shellAct(verb, keys, names), said = allowSaid(act);
     const over: string[] = [];
     if (verb !== "reopen") for (const k of keys) { const at = parsePrKey(k), pr = at && await this.d.facts.number(at.repo, at.number).catch(() => undefined); if (pr && !pr.open) over.push(k); }
-    const run = async (began: () => void) => { began(); await this.d.permissions.give(by, act); return { again: true, results: keys.map(key => ({ key, state: "done" })) }; };
+    if (always) said.detail = [said.detail, alwaysWords(always)].filter(Boolean).join(" ");
+    // The setting first: when it can't be saved, the command isn't allowed either.
+    const run = async (began: () => void) => { began(); if (always) await this.d.always(alwaysChange(always)); await this.d.permissions.give(by, act); return { again: true, results: keys.map(key => ({ key, state: "done" })) }; };
     return { reply: over.length ? { why: `${andList(over)} isn't open any more.` } : { said }, run };
   }
 }
 export const shellAct = (verb: Verb, keys: readonly string[], names: readonly string[]): Act => ({ verb, targets: keys.map(prTarget), ...(names.length ? { names: names.map(is => ({ is })) } : {}) });
 /** The card's words. It never quotes the command: it says the step, the pull request and whom it names. */
 export function allowSaid(act: Act): Said {
-  const words = stepWords(act), text = act.verb === "comment" ? "The agent writes the text itself, and it isn't shown here." : "";
-  return { label: words, detail: [act.targets.length > 1 ? `${act.targets.map(t => t.name).join(", ")}.` : "", text].filter(Boolean).join(" "),
-    items: act.targets.map(t => ({ key: t.key, name: stepWords({ ...act, targets: [t] }).replace(/^./, c => c.toLowerCase()), exact: JSON.stringify([act.verb, (act.names ?? []).map(n => n.is.toLowerCase()).sort()]) })) };
+  const words = stepWords(act), whole = stepWords(act, true), names = words === whole ? "" : `${andList((act.names ?? []).map(n => n.is))}.`, text = act.verb === "comment" ? "The agent writes the text itself, and it isn't shown here." : "";
+  return { label: words, detail: [act.targets.length > 1 ? `${act.targets.map(t => t.name).join(", ")}.` : "", names, text].filter(Boolean).join(" "),
+    items: act.targets.map(t => ({ key: t.key, name: stepWords({ ...act, targets: [t] }, true).replace(/^./, c => c.toLowerCase()), exact: JSON.stringify([act.verb, (act.names ?? []).map(n => n.is.toLowerCase()).sort()]) })) };
 }
 
 /** One step with the same names on several pull requests is one act, so one card. */
