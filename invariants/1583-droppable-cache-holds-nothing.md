@@ -8,4 +8,5 @@
    2026-12-29, after builds and tests had filled the cache: 5.4 GB of anon memory beside 16.7 GB of `active_file` under a
    26 GB limit read as 85 %, critical, with memory pressure 0. In half a day background work was held for about a
    third of the time, and more than half of the switches into a hold came from that number alone.
-   Guarded by `tests/governor.test.ts`.
+   The harness slot (`memoryBusy`, `scripts/harness.mjs`) waits by the same two rules, the formula and the pressure.
+   Guarded by `tests/governor.test.ts` and `tests/harness.test.ts`.
