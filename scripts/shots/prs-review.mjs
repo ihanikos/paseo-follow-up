@@ -147,8 +147,12 @@ async function prsReviewShots({ shoot, call }) {
       const sent = PRS_REVIEWS_SENT.length;
       await visible(page.getByRole("button", { name: "Approve…", exact: true })).click(); await page.waitForTimeout(400);
       await visible(page.getByRole("button", { name: /^Submit(?! review)/ }).last()).click();
-      await visible(page.getByText(/Approved #2210 with 2 comments/)).waitFor({ timeout: 30_000 });
-      // The PR just reviewed leaves Needs your review at once, before the fake's search shows the review (invariant 384).
+      const sentIt = visible(page.getByText(/Approved #\d+ with 2 comments/)), again = visible(page.getByText(/These very words were sent already/));
+      await sentIt.or(again).first().waitFor({ timeout: 30_000 });
+      // The second theme sends what the first one did: the page asks once more before the same words go again.
+      if (await again.isVisible()) { await visible(page.getByRole("button", { name: /^Submit(?! review)/ }).last()).click(); await sentIt.waitFor({ timeout: 30_000 }); }
+      // The PR just reviewed leaves Needs your review before the fake's search shows the review (invariant 384); the list holds still until its "1 update" is pressed.
+      const update = visible(page.getByText(/^1 update$/)); await update.waitFor({ timeout: 15_000 }).then(() => update.click()).catch(() => undefined);
       await page.waitForFunction(() => /Needs your review\s*2\b/.test(document.body.innerText), null, { timeout: 15_000 }).catch(() => undefined);
       await page.waitForTimeout(300);
       const s = await state(page); const got = PRS_REVIEWS_SENT[sent];
