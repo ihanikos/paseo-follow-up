@@ -67,6 +67,8 @@ const BEFORE_SUBMIT = String.raw`^\s*(?:(?:if|then|else|do|!)\s+)*(?:[A-Za-z_]\w
 const GH_CREATE = new RegExp(`${BEFORE_SUBMIT}gh\\s+pr\\s+create\\b`), GT_SUBMIT = new RegExp(`${BEFORE_SUBMIT}gt\\s+(?:submit|ss)\\b`), GLAB_CREATE = new RegExp(`${BEFORE_SUBMIT}glab\\s+mr\\s+(?:create|new)\\b`);
 /** Which commands that submit PRs this shell command runs, or null. A flag inside a nested `$( )` is that command's own, never the creation's. */
 export function submitsPrs(command) {
+  // Read letter by letter only when it can be one: discovery hands over every shell command of every history it reads.
+  if (!/\bg(?:h|t|lab)\b/.test(command)) return null;
   const runs = shellCommands(command)?.filter(c => !/\s--(?:help|dry-run)\b/.test(c)) ?? [];
   const [gh, gt, glab] = [GH_CREATE, GT_SUBMIT, GLAB_CREATE].map(re => runs.some(c => re.test(c)));
   return gh || gt || glab ? { gh, gt, glab } : null;
