@@ -190,7 +190,7 @@ export const heardText = (result: HeardResult, ms: number): string => `${result.
  * a read that changed nothing at most once a minute).
  * `repairer`: who else gets the repair of a PR its queue can't merge (queueRepairer, server/tasks.ts), so this agent leaves it.
  */
-export function watchVerdict(watch: CheckWatch, pr: WatchedPr | undefined, now: number, quietSince: number | null = null, unreadSince: number | null = null, readAt: number | null = null, repairer?: () => string | null): { fire: Verdict | null; next: CheckWatch } {
+export function watchVerdict(watch: CheckWatch, pr: WatchedPr | undefined, now: number, quietSince: number | null = null, unreadSince: number | null = null, readAt: number | null = null, repairer?: () => string | null): { fire: Verdict | null; next: CheckWatch; /** Failures of this head the agent knows of, while the rest runs. */ known?: string[] } {
   const keep = (next: CheckWatch = watch) => ({ fire: null, next });
   const end = (kind: VerdictKind, p: WatchedPr, extra: Parameters<typeof verdictText>[2] = {}) =>
     ({ fire: { kind, prKey: watch.prKey, head: p.snapshot?.head ?? null, failed: extra.failed ?? [], text: verdictText(kind, p, extra) }, next: watch });
@@ -206,6 +206,8 @@ export function watchVerdict(watch: CheckWatch, pr: WatchedPr | undefined, now: 
   if (now >= Date.parse(watch.until)) return end("expired", pr, inside ? { queue: queueSays(queue) } : {});
   if (unreadSince !== null && now - Math.max(unreadSince, since) >= WATCH_UNREAD_MS) return end("unread", pr);
   if (!s || realPrError(pr.error) || !s.complete || read < since) return keep();
+  // What was told of another commit says nothing about this one.
+  if (watch.told && watch.told.head !== s.head) { const { told: _, ...rest } = watch; watch = rest; }
   // Its merge queue is landing it: the head is the queue's, and the next reads say merged (invariant 1234.2).
   if (landing(s, now)) return keep();
   if (s.conflict) return end("conflict", pr);
@@ -227,18 +229,18 @@ export function watchVerdict(watch: CheckWatch, pr: WatchedPr | undefined, now: 
   const running = stillRuns(s);
   const cancelled = s.cancelledChecks ?? [];
   const failed = failedOf(s);
-  const known = watch.told?.kind === "failed" && watch.told.head === s.head ? watch.told.checks ?? [] : [];
+  const known = watch.told?.kind === "failed" ? watch.told.checks ?? [] : [];
   if (failed.length && (!running || failed.some(name => !known.includes(name)))) return end("failed", pr, { failed, cancelled, ...(running ? { running: s.runningChecks ?? true } : { rest: known.length > 0 }) });
   if (running) {
-    // One of them runs again: when it fails again, that is news.
+    // One of them runs again: when it fails again, that is news. An empty list stays: this wait still knew of a failure (repairTellsMore).
     const still = known.filter(name => failed.includes(name));
-    if (still.length < known.length) watch = still.length ? { ...watch, told: { ...watch.told!, checks: still } } : forgetHeard(watch);
-    return watch.runningHead === s.head ? keep(watch) : keep({ ...watch, runningHead: s.head });
+    if (still.length < known.length) watch = { ...watch, told: { ...watch.told!, checks: still } };
+    return { ...keep(watch.runningHead === s.head ? watch : { ...watch, runningHead: s.head }), ...(still.length ? { known: still } : {}) };
   }
   // Required checks that still owe a result: the stack's own waiting check isn't one of them.
   const owed = stack ? !!s.missingChecks?.length : s.checksPending;
   // The heard result stopped being true on this head: when it passes again, that is news.
-  if (heardBy(watch)?.head === s.head && (owed || cancelled.length)) watch = forgetHeard(watch);
+  if (heardBy(watch)?.head === s.head && watch.told?.kind !== "failed" && (owed || cancelled.length)) watch = forgetHeard(watch);
   // A cancelled required check with nothing newer is a final answer, once a newer run had time to list its jobs.
   const names = s.missingChecks ?? [];
   const missing = owed ? names.length ? `Required check${names.length === 1 ? "" : "s"} ${names.join(", ")} ${names.length === 1 ? "hasn't" : "haven't"} reported` : "A required check hasn't reported" : undefined;
@@ -263,6 +265,22 @@ export function coveredByRepair(w: { mainAgentId: string; enable_auto_sends: boo
   if (w.ownerRepairs?.some(r => r.agentId === agentId && (["queued", "sending"].includes(r.state) || r.state === "sent" && !!since && !!r.sentAt && Date.parse(since) <= Date.parse(r.sentAt)) && r.tasks.some(t => t.kind === "checks" && t.target === prKey))) return true;
   if (w.mainAgentId !== agentId || !w.enable_auto_sends) return false;
   return w.batches.some(b => ["pending", "sending", "sent", "uncertain"].includes(b.state) && !b.tasks.every(t => t.kind === "inventory") && b.tasks.some(t => t.kind === "checks" && t.target === prKey));
+}
+
+/**
+ * a-wait-ends-when-only-the-stack-is-left (invariant 876.5): a wait that began knowing a failure of this head (`told`) was
+ * promised a message for another one and for the end of the rest. Only a repair that wasn't out when it began, and names
+ * every new failure (by its task's title, server/tasks.ts), says that for it. When that can't be told, the wait does.
+ */
+export function repairTellsMore(watch: Pick<CheckWatch, "told" | "createdAt">, verdict: Pick<Verdict, "head" | "failed">, r: { state: string; sentAt?: string | null; tasks: readonly { kind: string; target: string; title?: string }[] }, prKey: string): boolean {
+  if (watch.told?.kind !== "failed" || watch.told.head !== verdict.head) return true;
+  const more = verdict.failed.filter(name => !watch.told!.checks?.includes(name));
+  if (!more.length || (r.sentAt ? Date.parse(r.sentAt) < Date.parse(watch.createdAt) : ["sent", "uncertain"].includes(r.state))) return false;
+  return r.tasks.some(t => {
+    if (t.kind !== "checks" || t.target !== prKey || !t.title) return false;
+    const names = `, ${t.title.slice(t.title.indexOf(": ") + 2).replace(/ \([^()]*added by the developer\)$/, "")}, `;
+    return more.every(name => names.includes(`, ${name}, `));
+  });
 }
 
 /**

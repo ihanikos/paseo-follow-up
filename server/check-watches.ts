@@ -10,7 +10,7 @@ import { queueTask } from "../shared/send-decision";
 import { queueRepairer } from "./tasks";
 import { writeFileAtomic } from "./atomic-write";
 import { rollupReceipt, type RollupReceipt } from "../shared/turn-checks.mjs";
-import { WATCHES_PER_AGENT, HEARD_KEEP, checkWatchFileSchema, coveredByRepair, failedOf, forgetHeard, heardBy, heardKey, stillHeard, watchVerdict, type CheckWatch, type HeardResult, type ToldResult, type Verdict } from "../shared/check-watch";
+import { WATCHES_PER_AGENT, HEARD_KEEP, checkWatchFileSchema, coveredByRepair, failedOf, forgetHeard, heardBy, heardKey, repairTellsMore, stillHeard, watchVerdict, type CheckWatch, type HeardResult, type ToldResult, type Verdict } from "../shared/check-watch";
 
 export const WATCH_FILE = "check-watches.json";
 /** Verdicts about one head: a held one is dropped when the PR's head moved before it went out. */
@@ -147,7 +147,7 @@ export class CheckWatches {
     this.save([...watches, { id: randomUUID(), ...r, createdAt: new Date(at).toISOString(), answering: false, runningHead: null }]);
   }
   /** The verdict for one watch now, from the stored PR (the tool's immediate answer). */
-  async check(watch: CheckWatch): Promise<{ fire: Verdict | null; next: CheckWatch }> {
+  async check(watch: CheckWatch): Promise<ReturnType<typeof watchVerdict>> {
     const state = await this.deps.snapshot();
     const w = state.workspaces.find(x => x.id === watch.workspaceId);
     return watchVerdict(watch, w?.prs.find(p => p.key === watch.prKey), this.now(), this.deps.quietSince?.(watch.prKey) ?? null, this.deps.unreadSince?.(watch.prKey) ?? null, this.deps.readAt?.(watch.prKey) ?? null, w && (() => queueRepairer(state.workspaces, w, watch.prKey, watch.agentId, this.now())));
@@ -184,7 +184,8 @@ export class CheckWatches {
   private async deliver(watch: CheckWatch, verdict: Verdict, w: Workspace | undefined): Promise<void> {
     // Another repair the PR's own agent has says nothing of a stuck queue.
     const stuck = verdict.kind === "queue-stuck";
-    if ((verdict.kind === "failed" || stuck) && w && coveredByRepair(stuck ? { ...w, ownerRepairs: w.ownerRepairs?.filter(r => r.tasks.some(queueTask)) } : w, watch.agentId, watch.prKey, watch.createdAt)) {
+    const tells = (r: Parameters<typeof repairTellsMore>[2]) => repairTellsMore(watch, verdict, r, watch.prKey);
+    if ((verdict.kind === "failed" || stuck) && w && coveredByRepair(stuck ? { ...w, ownerRepairs: w.ownerRepairs?.filter(r => r.tasks.some(queueTask)) } : { ...w, batches: w.batches.filter(tells), ownerRepairs: w.ownerRepairs?.filter(tells) }, watch.agentId, watch.prKey, watch.createdAt)) {
       // The repair says it: a wait that begins while the rest runs doesn't answer with it again.
       if (!stuck && verdict.head) await this.hears(watch.agentId, watch.prKey, { kind: "failed", head: verdict.head, text: verdict.text, checks: verdict.failed });
       this.fired.push({ watch, verdict, sent: false, why: "repair" }); return;

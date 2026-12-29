@@ -137,7 +137,8 @@ and the developer decides when those go out.
   With nothing else running (`runningChecks`), `watchVerdict` judges the head as finished, by the same settle times, and
   a pass is `stack-waits`; "all checks passed" stays news for after the merge below. A failure ends the wait at once and
   names up to 5 checks that still run. It is kept like a green result (`told`), so a new wait on that head only speaks
-  again for another failure, a rerun that failed or the end of the rest. A wait keeps the kinds an older version doesn't
+  again for another failure, a rerun that failed or the end of the rest, and a repair that was already out doesn't
+  silence that (`repairTellsMore`). A wait keeps the kinds an older version doesn't
   know in its own `told`, since one unknown `heard` would make that version drop every wait. Guarded by
   `tests/waits-on-stacked-prs.test.ts`.
 - **The tool call owns its own verdict.** While the call answers, its watches are `answering` and passes skip them, so a
