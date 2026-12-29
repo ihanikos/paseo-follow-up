@@ -180,6 +180,35 @@ test("a reply past the first page counts from when it was written, on the PR's p
   }
 });
 
+test("the list says replied only when every thread was read, now or by the last read", async t => {
+  const pr = asked(6, "abc1234"), first = thread(false, "oskar-rev", "fern-dev");
+  const failed: { asked: string[]; down?: boolean; pr: object } = { asked: [], down: true, pr }, threads = { 7: [first, ...many(60, true)] };
+  const inbox = page(await tempDir(t, "prs-whole-"), threads, failed);
+  const row = async () => (await inbox.read({ wait: true, fresh: true })).prs[0]!.answered;
+  assert.equal(await row(), undefined, "a page failed on the first read");
+  failed.down = false;
+  assert.equal(await row(), "replied", "all read");
+  failed.down = true;
+  assert.equal(await row(), "replied", "the last read has the rest");
+  threads[7] = [...threads[7], thread(false)];
+  assert.equal(await row(), undefined, "one more came, and it wasn't read");
+  const long = page(await tempDir(t, "prs-whole-"), { 7: [first, ...many(660, true)] }, { asked: [], pr });
+  assert.equal((await long.read({ wait: true })).prs[0]!.answered, undefined, "past the limit");
+});
+
+test("a page of threads failed and the replies read are older than the change request: not answered, in the list and on its page", async t => {
+  for (const before of [true, false]) for (const [at, answer] of [["2026-05-06T06:30:00Z", undefined], ["2026-05-06T07:30:00Z", "replied"]] as const) {
+    const gh: { asked: string[]; down?: boolean; pr: object } = { asked: [], pr: asked(6, "abc1234"), down: !before };
+    const inbox = page(await tempDir(t, "prs-whole-"), { 7: [thread(false, "oskar-rev", "fern-dev", at), ...many(60, true)] }, gh);
+    const list = async () => (await inbox.read({ wait: true, fresh: true })).prs[0]!.answered, own = async () => (await inbox.detail(`${REPO}#7`, { again: true })).pr!.answered;
+    if (before) assert.deepEqual([await list(), await own()], ["replied", "replied"], "read whole, for the first request");
+    gh.down = true; gh.pr = asked(7, "abc1234"); // Oskar asks again, on the head
+    // Read whole before, the list knows the rest, so only when the reply was written decides. Never read whole, nothing does.
+    assert.equal(await list(), before ? answer : undefined, `the list, read whole before: ${before}, replied at ${at}`);
+    if (!answer) assert.equal(await own(), undefined, `its page, read whole before: ${before}`);
+  }
+});
+
 test("a page of the rest costs a point, with or without who wrote", () => {
   assert.deepEqual([graphqlCost(restThreadsQuery(false)), graphqlCost(restThreadsQuery(true))], [1, 1]);
 });
