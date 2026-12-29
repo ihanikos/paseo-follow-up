@@ -54,8 +54,8 @@ export async function theirMessages(read: (limit: number) => Promise<ChatTail>, 
   const out: Said[] = [], again = new Set<number>();
   // One Smart Session sent again speaks from its first row, with what stood before it there.
   // When nobody can tell the order of their words any more it allows nothing, and a no in it still counts.
-  const speaks = async (i: number): Promise<boolean | "maybe"> => { if (again.has(i)) return true; if (all && shownBefore(entries, i)) return false; const at = await judgedAt(entries, i, agentId, sources); return at === null ? "maybe" : at === i; };
-  if (!all) for (const [i, e] of entries.entries()) if (isPrompt(e.item) && (i >= from || running && e.turnId === running)) { const at = await judgedAt(entries, i, agentId, sources); if (at !== null && at !== i) again.add(at); }
+  const speaks = async (i: number): Promise<boolean | "maybe"> => { if (again.has(i)) return true; if (all && shownBefore(entries, i)) return false; const at = await judgedAt({ entries, start }, i, agentId, sources); return at === null ? "maybe" : at === i; };
+  if (!all) for (const [i, e] of entries.entries()) if (isPrompt(e.item) && (i >= from || running && e.turnId === running)) { const at = await judgedAt({ entries, start }, i, agentId, sources); if (at !== null && at !== i) again.add(at); }
   let said = "", talking = false, lines: number[] = [];
   for (const [i, e] of entries.entries()) {
     const item = e.item as { type?: string; text?: unknown; messageId?: string; clientMessageId?: string } | null;

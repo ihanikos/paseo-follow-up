@@ -511,8 +511,9 @@ it answers itself, bigger work goes to a new workspace.
     Everything asks first while a record it needs can't be read (`server/sent-records.ts`). Follow-up's own boxes in the app send with a typed message's id, and the worker's sends refuse to go without one (`server/worker-send.ts`). In a Reply only the words below the line about its row count. Every permission uses this one check: this
     one, a pull request step, a workspace they asked for. Flags keep their own (`classify`).
     A message Smart Session sends again after a full conversation (`smart-session-resend-<uuid>-<first id>`) is judged by its first id
-    (`idsOf`) and the time in it, at its first row when the chat still shows that (`judgedAt`). When they wrote something else in
-    between it allows nothing, so the order of their words is never in doubt. What was used before isn't used again. A message without a time allows nothing.
+    (`idsOf`) and the time in it, at its first row when the chat still shows that (`judgedAt`). When something that
+    may be theirs came in between, sent again or not, or the chat wasn't read back to when they first sent it, it allows nothing, so the
+    order of their words is never in doubt. What was used before isn't used again. A message without a time allows nothing.
   - *What counts* (`coveredBy` in `server/their-word.ts`): an instruction with the act's own verb and the name of what it is about
     ("merge #12 and #13", "archive Refunds export"). Every part of the sentence has to be readable: an instruction, a yes, thanks
     or "looks good". One other part ("ask Dana and merge #12") and the whole sentence allows nothing. A message that also says or asks

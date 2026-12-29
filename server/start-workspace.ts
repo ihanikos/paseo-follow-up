@@ -109,20 +109,25 @@ export async function sentAt(entries: readonly TailRow[], prompt: number, agentI
 }
 /**
  * The row a prompt is judged at: its own, or for one that Smart Session sent again the row it had the first time, when the
- * chat still shows it. Null: they wrote something else since they first sent it, or nobody knows when that was. Then the
- * order of their words is unclear, and it allows nothing.
+ * chat still shows it. Null: something that may be theirs came since they first sent it, or nobody knows when that was or
+ * what was said then. Then the order of their words is unclear, and it allows nothing.
  */
-export async function judgedAt(entries: readonly TailRow[], prompt: number, agentId: string, sources: Sources): Promise<number | null> {
+export async function judgedAt({ entries, start }: ChatTail, prompt: number, agentId: string, sources: Sources): Promise<number | null> {
   const item = entries[prompt]?.item as Prompt;
   if (!item || !isResent(item)) return prompt;
-  const own = idsOf(item), sent = await sentAt(entries, prompt, agentId, sources);
+  const own = idsOf(item), sent = await sentAt(entries, prompt, agentId, sources), timeOf = (e: TailRow) => Date.parse(e.timestamp ?? "");
   if (sent === null) return null;
-  const isFirst = (e: TailRow) => { const i = e.item as Prompt; return i?.type === "user_message" && !isResent(i) && idsOf(i).some(id => own.includes(id)); };
-  const first = entries.findIndex(isFirst);
-  for (const [i, e] of entries.entries()) {
-    const other = e.item as Prompt, at = Date.parse(e.timestamp ?? "");
-    if (i === first || i >= prompt || i < first || other?.type !== "user_message" || typeof other.text !== "string" || isResent(other) || at < sent || /^\s*\/compact\s*$/.test(other.text)) continue;
-    if (await theirOwn(other as PromptItem, at, agentId, sources)) return null;
+  const isSame = (i: Prompt) => idsOf(i ?? {}).some(id => own.includes(id));
+  const first = entries.findIndex(e => { const i = e.item as Prompt; return i?.type === "user_message" && !isResent(i) && isSame(i); });
+  // What was read begins after they first sent it: a no may stand in the part nobody read.
+  if (first < 0 && !start && !(timeOf(entries[0]!) <= sent)) return null;
+  for (let i = first + 1; i < prompt; i++) {
+    const other = entries[i]!.item as Prompt, at = timeOf(entries[i]!);
+    if (other?.type !== "user_message" || typeof other.text !== "string" || isSame(other) || at < sent || /^\s*\/compact\s*$/.test(other.text)) continue;
+    // Another one sent again stands where it was first sent, too.
+    if (isResent(other)) { const then = await sentAt(entries, i, agentId, sources); if (then !== null && then < sent) continue; }
+    // Taking back needs no proof of who wrote it.
+    if (await theirOwn(other as PromptItem, at, agentId, sources) || await maybeTheirs(other as PromptItem, agentId, sources)) return null;
   }
   return first < 0 ? prompt : first;
 }
@@ -170,7 +175,7 @@ export async function developerTurns(read: (limit: number) => Promise<ChatTail>,
       if (turns.length >= max) break;
       // A message they forwarded isn't their words (invariant 1282): it asks for nothing and is never quoted as theirs.
       if (shownBefore(entries, i)) { open = null; continue; }
-      const at = Date.parse(entries[i]!.timestamp ?? "") || now, own = await judgedAt(entries, i, agentId, sources) === null ? null : await theirOwn(item as PromptItem, at, agentId, sources, saidInNew(tail, i, agentId, sources));
+      const at = Date.parse(entries[i]!.timestamp ?? "") || now, own = await judgedAt(tail, i, agentId, sources) === null ? null : await theirOwn(item as PromptItem, at, agentId, sources, saidInNew(tail, i, agentId, sources));
       // It may change or take back anything before it, so nothing older is read as asked for.
       if (!own && await maybeTheirs(item as PromptItem, agentId, sources)) { stopped = true; break; }
       if (!own) { if (!turns.length) followed = true; if (open?.proposal || sender.kind === "developer") open = null; continue; }

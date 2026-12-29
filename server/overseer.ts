@@ -793,7 +793,7 @@ export class Overseer {
       const sources = this.d.sources ?? NO_SOURCES;
       if (prompt?.message && isResent(prompt.message)) {
         // Sent again by Smart Session: it speaks from its first row, or not at all when they wrote something else since.
-        const id = prompt.message.messageId ?? prompt.message.clientMessageId, at = await judgedAt(rows, items.findLastIndex(i => { const u = i as { messageId?: string; clientMessageId?: string } | null; return (u?.messageId ?? u?.clientMessageId) === id; }), agentId, sources);
+        const id = prompt.message.messageId ?? prompt.message.clientMessageId, at = await judgedAt({ entries: rows, start: !!page?.start }, items.findLastIndex(i => { const u = i as { messageId?: string; clientMessageId?: string } | null; return (u?.messageId ?? u?.clientMessageId) === id; }), agentId, sources);
         if (at === null) return { message: null, proposal: "" };
         rows = rows.slice(0, at + 1); items = rows.map(e => e.item); prompt = latestPrompt(items);
       }

@@ -420,7 +420,7 @@ test("a message Smart Session sends again is judged by its first id, with the ti
   // [what, the chat before it, the message sent again, whether it allows the merge]
   const again = (user: string, id = `${RESENT}${FIRST}`): Row => ({ user, id, at: T + 60_000 }), offer: Row = { say: ASK, at: T }, full: Row = { say: FULL, at: T + 7_000 }, first = (user: string): Row => ({ user, id: FIRST, at: T + 5_100 });
   const other = (user: string, id = `msg_${T + 30_000}_cd34`): Row => ({ user, id, at: T + 30_100 });
-  const cases: [string, Row[], boolean, { ledger: Ledger }?][] = [
+  const PLAIN = "8f14e45f-ceea-467f-a0e6-9d2c1f3b7a55", cases: [string, Row[], boolean, { ledger?: Ledger; start?: boolean }?][] = [
     ["named, and the first one isn't in the chat any more", [again("merge acme/app#12")], true],
     ["named, and the first one is still there", [first("merge acme/app#12"), full, again("merge acme/app#12")], true],
     ["a yes to what stood there when they first sent it", [offer, first("yes"), full, again("yes")], true],
@@ -431,6 +431,14 @@ test("a message Smart Session sends again is judged by its first id, with the ti
     ["a no sent again, its first one gone and more of theirs since", [other("merge acme/app#12", `msg_${T + 2_000}_aa11`), other("thanks"), again("don't merge acme/app#12")], false],
     ["only a /compact of theirs between", [first("merge acme/app#12"), full, other("/compact"), again("merge acme/app#12")], true],
     ["another message sent again between", [again("Look at the docs too", `${RESENT}msg_${T + 4_000}_ef56`), again("merge acme/app#12")], true],
+    ["a no between that nobody can say they wrote", [other("don't merge acme/app#12", PLAIN), again("merge acme/app#12")], false],
+    ["the same, and the first one is still there", [first("merge acme/app#12"), full, other("don't merge acme/app#12", PLAIN), again("merge acme/app#12")], false],
+    ["a program's message between", [other("Read the notes and carry on.", LINE), again("merge acme/app#12")], true, { ledger: [{ agentId: ME, messageId: LINE, at: new Date(T + 30_000).toISOString() }] }],
+    ["a later no was sent again before it", [{ ...again("don't merge acme/app#12", `${RESENT}msg_${T + 30_000}_cd34`), at: T + 50_000 }, again("merge acme/app#12")], false],
+    ["a no sent again before it, and nobody knows when it was first sent", [{ ...again("don't merge acme/app#12", `${RESENT}${PLAIN}`), at: T + 50_000 }, again("merge acme/app#12")], false],
+    ["it was sent again twice", [{ ...again("merge acme/app#12"), at: T + 50_000 }, again("merge acme/app#12")], true],
+    ["what was read of the chat begins after they first sent it", [{ say: "Working on it.", at: T + 40_000 }, again("merge acme/app#12")], false, { start: false }],
+    ["what was read of the chat begins before that", [{ say: "Working on it.", at: T + 2_000 }, again("merge acme/app#12")], true, { start: false }],
     ["with an image that didn't come along", [again("merge acme/app#12\n\n(An image came with this message and could not be sent again: the conversation was full when it first arrived.)")], true],
     ["from a line, by Follow-up's own list", [again("merge acme/app#12", `${RESENT}${LINE}`)], true, theirs],
     ["the first id isn't theirs", [again("merge acme/app#12", `${RESENT}8f14e45f-ceea-467f-a0e6-9d2c1f3b7a55`)], false],
@@ -438,11 +446,13 @@ test("a message Smart Session sends again is judged by its first id, with the ti
     ["something else in front of a typed id", [again("merge acme/app#12", `smart-session-resend-1-${FIRST}`)], false],
     ["a first id later than its arrival", [again("merge acme/app#12", `${RESENT}msg_${T + 90_000}_ab12`)], false],
   ];
-  for (const [what, rows, allows, { ledger } = { ledger: [] }] of cases) {
+  for (const [what, rows, allows, { ledger = [], start = true } = {}] of cases) {
     const sources = { ledger: async () => ledger, defer: async () => false, session: async () => false, schedule: async () => false };
     // Everything before the message sent again was over when it came.
     const entries = [...rows.map((r, i) => ({ seqStart: i, turnId: i === rows.length - 1 ? "t2" : "t1", timestamp: new Date(r.at).toISOString(), item: r.user === undefined ? { type: "assistant_message", text: r.say } : { type: "user_message", text: r.user, messageId: r.id } })),
-      { seqStart: rows.length, turnId: "t2", timestamp: new Date(T + 61_000).toISOString(), item: { type: "tool_call", name: "x" } }], read = async () => ({ entries, start: true });
+      { seqStart: rows.length, turnId: "t2", timestamp: new Date(T + 61_000).toISOString(), item: { type: "tool_call", name: "x" } }], read = async () => ({ entries, start });
+    const asked = (await developerTurns(read as never, ME, sources, NOW, 9, () => false)).map(x => x.message);
+    if (/^(a no between|the same, and|a later no|a no sent again before|what was read|it was sent again)/.test(what)) assert.equal(asked.some(m => m.startsWith("merge")), allows, `${what}, a start`);
     for (const all of [true, false]) {
       const said = await theirMessages(read, ME, sources, { id: "t2", at: null }, NOW, () => null, all);
       assert.equal(coveredBy(said, merge(12), { workspaces: [], prs: OWN, ...(all ? { own: OWN, ended: [] } : {}) })[0]!.by !== null, allows, `${what}, ${all ? "an agent" : "the Assistant"}`);

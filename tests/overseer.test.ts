@@ -276,6 +276,23 @@ test("a new workspace waits for the developer's approval", async t => {
   await assert.rejects(f.overseer.act(f.paseo, f.ov, "start_workspace", { confirm: true, planId: plan.planId }), /expired or was used/);
 });
 
+test("a start they asked for in a message Smart Session sent again: only when nothing that may be theirs came since they first sent it", async t => {
+  const sent = NOW - 60_000, again = (text: string, at: number, id: string) => ({ at, item: { type: "user_message", text, messageId: `smart-session-resend-0f1e2d3c-1111-4222-8333-444455556666-${id}` } });
+  const ASK = "Start a new workspace for ACME-7000", ask = again(ASK, NOW - 10_000, `msg_${sent}_ab12`), said = (at: number) => ({ at, item: { type: "assistant_message", text: "Working on it." } });
+  const no = (at: number) => ({ at, item: { type: "user_message", text: "Don't start a workspace for ACME-7000", messageId: "8f14e45f-ceea-467f-a0e6-9d2c1f3b7a55" } });
+  for (const [what, rows, older, starts] of [
+    ["nothing between", [said(sent - 5_000), ask], true, true],
+    ["a no that nobody can say they wrote", [said(sent - 5_000), no(sent + 5_000), ask], false, false],
+    ["a later no, sent again before it", [again("Don't start a workspace for ACME-7000", NOW - 20_000, `msg_${sent + 5_000}_cd34`), ask], false, false],
+    ["the read begins after they first sent it", [said(sent + 5_000), ask], true, false],
+  ] as const) {
+    const f = await overseerFixture(t, [], {}), original = f.paseo.agents.ref;
+    f.paseo.agents.ref = (id: string) => { const h = original(id); if (id === f.ov) h.timeline.refetch = async () => ({ entries: rows.map((r, seqStart) => ({ seqStart, timestamp: new Date(r.at).toISOString(), item: r.item })), hasOlder: older }); return h; };
+    const plan = await f.overseer.act(f.paseo, f.ov, "start_workspace", { task: "ACME-7000 fix the CSV export" }) as { planId: string | null };
+    assert.equal(!!plan.planId, starts, what);
+  }
+});
+
 test("start_workspace runs as New's Create PR once New's dispatch is wired (an alias of dispatch)", async t => {
   const f = await overseerFixture(t, [], {});
   const calls: { op: string; input: Record<string, unknown>; actor: unknown }[] = [];
