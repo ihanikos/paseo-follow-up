@@ -205,7 +205,7 @@ export const prInboxViewSchema = lazySchema(() => z.object({
     /** Why an agent stopped this merge, for the row (a-pr-step-needs-permission). */ why: z.string().optional() })),
   /** A search is running: the page reads again shortly instead of waiting for it (the reply never waits on GitHub). */
   reading: z.boolean().optional(),
-  /** Merged over several hosts, while one reads: the PRs whose row comes from a host that is reading (mergeInboxViews). */
+  /** While a read is out that brings only some rows, those PRs: the worker reads an action's own PRs again (invariant 1533), or, merged over several hosts, not every host reads (mergeInboxViews). */
   readingKeys: z.array(z.string()).optional(),
   /** Merged over several hosts: each GitHub PR whose row's host waits for GitHub's limit, and until when (`githubHeld`). */
   waits: z.record(z.string(), z.number()).optional(),
@@ -948,9 +948,9 @@ export const mergeUnknown = (p: InboxPr) => p.mergeable === "blocked" && !blocke
  * so, before running checks (an update runs them again), a reviewer nobody requires and who may merge.
  */
 const behindOnly = (p: InboxPr) => p.mergeable === "behind" && (p.decision === "approved" || p.decision === "none");
-/** GitHub's limit holds this PR's row until the reset: a read that is out asks GitLab only and brings nothing new for it. */
-export function githubHeld(v: Pick<PrInboxView, "waitUntil" | "waits">, key: string, now: number): boolean {
-  const until = v.waits ? v.waits[key] : isGithubRepo(repoOfKey(key)) ? v.waitUntil : null;
+/** GitHub's limit holds this PR's row until the reset: a read that is out asks GitLab only and brings nothing new for it, unless the worker names it (`readingKeys`: the open PR is read all the same, invariant 1533). */
+export function githubHeld(v: Pick<PrInboxView, "waitUntil" | "waits" | "readingKeys">, key: string, now: number): boolean {
+  const until = v.waits ? v.waits[key] : v.readingKeys?.includes(key) ? null : isGithubRepo(repoOfKey(key)) ? v.waitUntil : null;
   return !!until && until > now;
 }
 /** The merge is blocked by the review alone (GitHub's BLOCKED with a review decision that explains it). */
