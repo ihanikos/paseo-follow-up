@@ -74,7 +74,8 @@ function readExternalsOnce({ types: t }) {
  * minifier never makes such a pair; two came after it: a `let` in a block at a module's top level, which block-scoping
  * hoists there as a `var`, and a function expression's own name (`forwardRef(function Text() {})`), which esbuild counts
  * as top-level too. So a top-level name that a scope inside also has gets one of its own, and a function
- * expression's name nothing reads goes. Runs after block-scoping, on the scopes it left.
+ * expression's name nothing reads or writes goes (one only a direct `eval` reads goes too: the client has none). Runs
+ * after block-scoping, on the scopes it left.
  */
 export function keepShortNames() {
   return {
@@ -83,7 +84,7 @@ export function keepShortNames() {
         path.scope.crawl();
         const inner = new Set();
         path.traverse({
-          FunctionExpression(fn) { const { id } = fn.node; if (id && !fn.scope.getOwnBinding(id.name)?.referenced) { fn.node.id = null; fn.scope.removeOwnBinding(id.name); } },
+          FunctionExpression(fn) { const { id } = fn.node, own = id && fn.scope.getOwnBinding(id.name); if (own && !own.referenced && !own.constantViolations.length) { fn.node.id = null; fn.scope.removeOwnBinding(id.name); } },
           Scope(at) { for (const name of Object.keys(at.scope.bindings)) inner.add(name); },
         });
         for (const name of Object.keys(path.scope.bindings)) if (inner.has(name)) path.scope.rename(name);
