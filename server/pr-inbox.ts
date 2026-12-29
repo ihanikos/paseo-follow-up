@@ -551,8 +551,10 @@ export class PrInbox {
    */
   private asks = 0;
   private outcomeAsks = new Map<string, number>();
+  /** The branch this worker's own Retarget moved it off, which Undo goes back to; null without one. */
+  undoBase(key: string): string | null { const w = this.writes.get(`${key}|base`); return w?.action === "retarget" ? w.from ?? null : null; }
   /** An agent took a merge back and says why (a-pr-step-needs-permission): kept with its outcome. */
-  noteStop(key: string, why: string): void { const o = this.outcomes.get(key); if (o) this.setOutcome(key, { ...o, result: why }); }
+  noteStop(key: string, why: string): void { const o = this.outcomes.get(key); if (o) this.setOutcome(key, { ...o, result: why, why }); }
   private setOutcome(key: string, o: Outcome) { this.outcomes.set(key, o); this.outcomeAsks.set(key, this.asks); }
   /** Whether these rows come from a search asked after the row's outcome was written. */
   private readSince(key: string, c: Pick<Cache, "ask" | "reused"> | null): boolean { const ask = c?.reused?.get(key) ?? c?.ask; return ask !== undefined && ask > (this.outcomeAsks.get(key) ?? 0); }
@@ -1450,7 +1452,7 @@ export class PrInbox {
       const logins = action === "add_reviewers" ? run.reviewers : reviewers;
       const picked = logins?.length ? [logins] as const : [] as const;
       // Retarget's Undo goes back to the branch this worker's own Retarget moved it off; without that record, nothing to undo.
-      const back = action === "unretarget" ? (() => { const w = this.writes.get(`${run.key}|base`); return w?.action === "retarget" ? w.from : undefined; })() : undefined;
+      const back = action === "unretarget" ? this.undoBase(run.key) ?? undefined : undefined;
       const out: { state: "submitted" | "failed" | "uncertain"; result: string; asked?: string[]; left?: string[]; merge?: string; merged?: string[]; from?: string } = action === "unretarget" && !back
         ? { state: "failed", result: "Nothing to undo: Follow-up has no Retarget of this PR from the last few minutes." }
         : await (by ? this.d.act(action, prs, heads, workspace, picked[0], back, by) : back ? this.d.act(action, prs, heads, workspace, undefined, back) : this.d.act(action, prs, heads, workspace, ...picked)).catch((e: unknown) => ({ state: "failed" as const, result: e instanceof Error ? e.message : String(e) }));

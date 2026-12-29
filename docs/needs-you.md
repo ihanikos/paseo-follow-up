@@ -1365,7 +1365,8 @@ list, each ask with all it says, with `still_needed` and answer with `keep_or_dr
 
 Invariant `an-ask-closes-only-on-a-fact` (1450). Follow-up closes an open ask by itself once what it asked for happened.
 `judgeAsk` (`shared/outdated-asks.ts`) decides, always with the reason: close, move to Still needed?, or keep. It closes only on a fact that
-settles the whole ask: every PR it names merged, one of them after it was asked; its task dropped as not needed; or the
+settles the whole ask: every PR it names merged, one of them after it was asked; for a card about an agent's step (`OpenAsk.step`), its pull request
+merged or was closed after it was asked; its task dropped as not needed; or the
 very same question answered in another workspace. In doubt it keeps: "Check production after #12 merged", a PR closed without
 merging, a number two repositories could mean, a PR nobody read, a question whose task was marked done. Age alone moves an
 ask to Still needed?, and never one marked important or about something running.

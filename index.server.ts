@@ -184,7 +184,7 @@ import { LandedCloses, releaseReader } from "./server/landed-closes";
 import { mineOf, readFailedEmpty, type PrInboxView } from "./shared/pr-inbox";
 import { TheirWord } from "./server/their-word-gate";
 import { BY_AGENT } from "./shared/activity";
-import { moreAllowed, StepGate, stepPlan, type StepArgs, type StepContext } from "./server/pr-steps-gate";
+import { moreAllowed, noteStopped, StepGate, stepPlan, type StepArgs, type StepContext } from "./server/pr-steps-gate";
 import { askPrReader, OutdatedAsks } from "./server/outdated-asks";
 import { FinishGitReader, restoreMcpConfig } from "./server/finish-git";
 import { foldersOf, knowsFolder } from "./server/proven-folder";
@@ -927,7 +927,7 @@ export default function contribute(host: PluginServerContext) {
   let polledAt = 0;
   // Who sent a message (server/inbox-classifier.ts): the inbox and the Overseer's new-workspace gate read one ledger.
   const fromFiles = fileSources(paseoHome, async () => (await inbox.store.snapshot()).ledger);
-  const senderSources: Sources = { ...fromFiles, typed: async (agentId, text, at) => await dispatcher.typedFor(agentId, text, at) ?? await fromFiles.typed!(agentId, text, at) };
+  const senderSources: Sources = { ...fromFiles, typed: async (agentId, text, at, again) => (again ? null : await dispatcher.typedFor(agentId, text, at)) ?? await fromFiles.typed!(agentId, text, at) };
   // The main agent's load (docs/coordination.md section 3): fed by the inbox's turn-start classification, read on demand.
   const turnLoad = new TurnLoad();
   const inbox: Inbox = new Inbox(directory, {
@@ -4811,6 +4811,7 @@ export default function contribute(host: PluginServerContext) {
   const stepContext: StepContext = {
     call: (method, input) => rpcBridge.call(method, input), workspace: id => agentActionDeps.theirWord!.workspace(id), mergeLabels: repo => agentActionDeps.theirWord!.mergeLabels(repo), saved: savedReviewers,
     into: async key => (await prPage()).prs.find(p => prKeyOf(p.repo, p.number).toLowerCase() === key.toLowerCase())?.baseMerged?.into ?? null,
+    back: async key => (await prInbox()).undoBase(key),
   };
   const prPage = () => rpcBridge.call("follow.pr-inbox", {}) as Promise<PrInboxView>;
   const stepGate = new StepGate({
@@ -4833,7 +4834,7 @@ export default function contribute(host: PluginServerContext) {
     asked: (caller, workspaceId, question) => { void decisionsOpened(caller, workspaceId, [question]).catch(() => undefined); feeds.home(); },
   });
   agentActionDeps.prSteps = {
-    run: (...a) => stepGate.run(...a), loosen: (...a) => stepGate.loosen(...a), saved: stepContext.saved, into: stepContext.into,
+    run: (...a) => stepGate.run(...a), loosen: (...a) => stepGate.loosen(...a), saved: stepContext.saved, into: stepContext.into, back: stepContext.back,
     more: async (tool, args) => {
       if (tool === "use_host_settings") return ["Agents may then do on pull requests what that host's settings allow."];
       const now = await prWorkflow.read(), next = structuredClone(now);
@@ -4842,12 +4843,8 @@ export default function contribute(host: PluginServerContext) {
     },
   };
   agentActionDeps.stoppedMerge = async (keys, reason) => {
-    const why = `${BY_AGENT}${reason}`, at = new Date().toISOString(), is = (a: string) => keys.some(k => k.toLowerCase() === a.toLowerCase());
-    for (const w of (await store.snapshot()).workspaces.filter(w => !w.archived && w.prs.some(p => is(p.key)))) await store.mutateWorkspace(w.id, w => {
-      const last = w.prActions.findLast(a => a.kind === "disable_mwr" && a.prs.some(is) && Date.now() - Date.parse(a.createdAt) < 60_000);
-      if (last) last.result = why;
-      else { const prs = w.prs.filter(p => is(p.key)); w.prActions.push({ id: randomUUID(), kind: "disable_mwr", prs: prs.map(p => p.key), heads: Object.fromEntries(prs.map(p => [p.key, p.snapshot?.head ?? ""])), createdAt: at, state: "submitted", result: why }); }
-    });
+    const why = `${BY_AGENT}${reason}`, is = (a: string) => keys.some(k => k.toLowerCase() === a.toLowerCase());
+    for (const w of (await store.snapshot()).workspaces.filter(w => !w.archived && w.prs.some(p => is(p.key)))) await store.mutateWorkspace(w.id, w => noteStopped(w, keys, why, Date.now(), randomUUID()));
     const page = await prInbox(); for (const k of keys) page.noteStop(k, why);
   };
   const agentActions = new AgentActions(agentActionDeps);
