@@ -1,3 +1,4 @@
+import { answerReads } from "./server/joined-reads";
 import { StoppedPrompts } from "./server/stopped-prompts";
 import { endsOnStoppedPrompt } from "./shared/stopped-prompt";
 import type { TurnEntry } from "./shared/turn-rows";
@@ -5374,6 +5375,11 @@ export default function contribute(host: PluginServerContext) {
     if (approved) console.warn(`[follow-up] trust bypass approved ${approved} prompt(s) already pending at load`);
   }).catch(() => undefined);
   handle(rpc.trustBypassRpc, async () => trust.recent(20));
+  // Several reads in one call (client/joined-reads.ts), each through its own handler and named by itself when it is slow.
+  handle(rpc.readsRpc, ({ reads }, context) => answerReads(reads, (name, input) => {
+    const read = handlers.get(name)!;
+    return rpcTiming.timed(name, async (given: unknown) => read.run(await read.input.parseAsync(given), context))(input);
+  }));
   handle(rpc.onboardingRpc, async () => { await requireReady(); return onboarding.view(); });
   handle(rpc.setOnboardingRpc, async ({ action, step }) => {
     await requireReady();

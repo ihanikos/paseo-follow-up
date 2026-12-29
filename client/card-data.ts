@@ -2,6 +2,7 @@ import { createContext, useEffect, useRef, useState } from "react";
 import { Image, Platform, type View } from "react-native";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRoutedRpc as useRpc } from "./fleet";
+import { useJoinedRpc } from "./joined-reads";
 import { cardActRpc, cardMediaRpc, cardsRpc } from "../shared/contracts";
 import type { Card } from "../shared/cards";
 
@@ -18,7 +19,7 @@ const stampOf = (shown: ShownStamp) => (shown ?? []).map(s => `${s.id}@${s.updat
 
 /** The workspace's cards. `shown` is the workspace's list of them: no list, no read. */
 export function useCards(workspaceId: string, shown: ShownStamp, enabled = true) {
-  const read = useRpc(cardsRpc);
+  const read = useJoinedRpc(cardsRpc);
   const stamp = stampOf(shown);
   const query = useQuery({
     queryKey: [...cardsKey(workspaceId), stamp], queryFn: () => read({ workspaceId }) as Promise<{ cards: ViewCard[]; removed: { id: string; title: string; removedAt: string }[] }>,

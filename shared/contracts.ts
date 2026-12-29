@@ -990,6 +990,8 @@ const homePartSchema = lazySchema(() => z.object({
     notes: z.object({ set: z.array(sentNoteSchema), gone: z.array(z.string()) }).optional(),
   }),
 }));
+/** Several plain reads in one call (client/joined-reads.ts; which ones: server/joined-reads.ts). An answer without `output` failed: the app asks for that one by itself, and gets its error there. */
+export const readsRpc = defineRpc({ name: "follow.reads", input: lazySchema(() => z.strictObject({ reads: z.array(z.object({ name: z.string(), input: z.unknown() })) })), output: lazySchema(() => z.object({ answers: z.array(z.object({ output: z.unknown().optional() })) })) });
 /** `patch`: the client applies parts. An older worker ignores it and sends whole values; an older client never asks. */
 export const homeFeed = subscription("follow.home-feed", lazySchema(() => z.object({ patch: z.boolean().optional() })), lazySchema(() => z.union([homePartSchema, homeValueSchema])));
 export const displayFeed = subscription("follow.display-feed", lazySchema(() => z.object({})), lazySchema(() => z.object({ status: z.string(), revision: z.string().optional(), values: z.unknown().optional() })));

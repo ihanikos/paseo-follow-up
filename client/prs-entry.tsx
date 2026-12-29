@@ -1,6 +1,5 @@
 import { useSyncExternalStore } from "react";
 import { type PluginClientContext, type PluginSidebarItemProps } from "@getpaseo/plugin/client";
-import { useRoutedRpc as useRpc } from "./fleet";
 import { OwnedSidebarRow } from "./sidebar-mark";
 import type { Theme } from "./kit";
 import { hashKey, replaceEqualDeep, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
@@ -16,6 +15,7 @@ import { buildInbox, olderView, pageNoun, pageOffered, reviewCount, type PageNou
 import { useCallback, useEffect } from "react";
 import { subscribeClock } from "./home-data";
 import { useViewChoice } from "./view-choice";
+import { joinedRead, useJoinedRpc } from "./joined-reads";
 import { sharedRead } from "./shared-read";
 
 /** The Pull requests page's Paseo screen (`addScreen`), beside Home's. */
@@ -96,7 +96,7 @@ function useHeldPrs(cache: QueryClient): PrInboxView | undefined {
  */
 export function usePrsSummary(): { name: string; review: number; overDay: boolean } {
   const on = useFeatureOn("prs");
-  const read = useRpc(prInboxBadgeRpc);
+  const read = useJoinedRpc(prInboxBadgeRpc, "painted");
   const cache = useQueryClient();
   const badge = useQuery({ queryKey: BADGE_KEY, queryFn: () => cache.getQueryData(BADGE_KEY) ? read({}) : firstBadge(() => read({})), enabled: on, structuralSharing: newestPrs, refetchInterval: BADGE_MS, refetchIntervalInBackground: false, staleTime: BADGE_MS });
   const page = useHeldPrs(cache);
@@ -138,7 +138,7 @@ export function contributePrsRow(client: Pick<PluginClientContext, "addSidebarHe
   const sync = () => row.set(rowRegistered("prs", { values, dispatch: false, prs: prsEntryShown(featureOnNow("prs")) }));
   // Whether the host has anything to list comes from the badge's read (no GitHub read: the worker answers from its
   // sign-in check). While the page isn't offered nothing else asks, so it asks again every BADGE_MS while visible.
-  const ask = () => firstBadge(() => client.rpc(prInboxBadgeRpc, {})).then(v => notePrsOffered(pageOffered(v)), () => { if (offered === undefined) notePrsOffered(true); });
+  const ask = () => firstBadge(() => joinedRead("painted", client, prInboxBadgeRpc)).then(v => notePrsOffered(pageOffered(v)), () => { if (offered === undefined) notePrsOffered(true); });
   if (offered === undefined) void ask();
   const hidden = () => (globalThis as { document?: { hidden?: boolean } }).document?.hidden === true;
   const timer = setInterval(() => { if (offered === false && !hidden()) void ask(); }, BADGE_MS);
