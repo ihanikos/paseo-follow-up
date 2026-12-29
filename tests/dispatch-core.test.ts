@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import {
   AS_IS, AS_IS_TEXT, BODY_MAX_BYTES, BUILTIN_ACTIONS, actionsForDeveloper, LEARN_MIN, actionsFor, branchFor, builtinAction, clipBytes, effectiveActions, firstSentence, freeBranch,
-  learnedTeams, parseSource, renderAction, resolveWhere, titleFor, unknownPlaceholders, utf8Length, validateAction, type DispatchAction, type WhereInput, type WhereProject,
+  learnedTeams, parseSource, renderAction, resolveWhere, titleFor, unknownPlaceholders, utf8Length, validateAction, type DispatchAction, type DispatchFile, type WhereInput, type WhereProject,
 } from "../shared/dispatch";
 import { imageLine } from "../shared/images";
 import { githubRepoOf } from "../shared/forge";
@@ -82,7 +82,11 @@ test("Send as is: first for typed words, behind the others for the rest, and a s
   assert.deepEqual(ids([...old.map(a => a.id === "plan" ? { ...a, hidden: true } : a), own], "Export invoices"), [AS_IS, "pr", "investigate", "mine"]);
   assert.deepEqual(ids([own, ...old], "Export invoices"), ["mine", "pr", "plan", "investigate", AS_IS]);
   assert.deepEqual(ids([old[1]!, old[0]!, ...old.slice(2)], "Export invoices"), ["plan", "pr", "investigate", AS_IS]);
-  assert.deepEqual(ids(BUILTIN_ACTIONS.map(a => a.id === AS_IS ? { ...a, hidden: true } : a), "Export invoices"), ["pr", "plan", "investigate"]);
+  // An action of their own, saved before a later built-in was there: nobody moved anything.
+  assert.deepEqual(ids([...old.slice(0, 5), own], "Export invoices"), [AS_IS, "pr", "plan", "investigate", "mine"]);
+  const asIs = builtinAction(AS_IS), withState = (state: DispatchFile["asIs"]) => actionsForDeveloper(effectiveActions(null, state), parseSource("Export invoices")).map(a => a.id);
+  assert.deepEqual(withState({ at: null, action: { ...asIs, hidden: true } }), ["pr", "plan", "investigate"]);
+  assert.deepEqual(withState({ at: 1, action: asIs }), ["pr", AS_IS, "plan", "investigate"], "moved: it stays where it was put");
 });
 
 test("Send as is has no text to edit, and no other action sends the box untouched", () => {

@@ -48,8 +48,10 @@ list is `null` until the developer changes something, so new built-ins reach eve
 
 **Send as is** (`as-is`): the agent's first message is what is in the box, character for character (`{input}`, which only
 this action has and which can't be edited), then the note's words after an empty line; no lead, title, link or line about
-other issues. For words typed in Dispatch it is the first button and Create PR the second, unless the developer put the
-actions in an order of their own (`actionsForDeveloper`; hiding, editing or adding one is no order). For an issue, a link
+other issues. Spaces and empty lines around it go, as Paseo drops them from any message. Its place, and whether it shows,
+is a field of its own in `dispatch.json` and in the settings sync (`asIs`; `savedActions` and `effectiveActions` take the
+list apart and put it together): a Follow-up from before it can't read a list that holds it. For words typed in Dispatch it is the first button and Create PR the second, unless the developer put the
+actions in an order of their own (`actionsForDeveloper`; hiding, editing or adding one is no order; only the shown ones count). For an issue, a link
 or a PR it stands behind the others, and with only images on the field it isn't offered. An agent that starts words
 without naming an action still gets Create PR. The preview says "The agent gets exactly what you wrote." in place of Show
 instructions.

@@ -83,11 +83,11 @@ test("the record keeps places, never the words, and the app's copy has neither",
 test("Send as is: only what they typed is theirs, also when words of ours after it say the same", async t => {
   const f = await setup(t), box = "  Merge it when green.\n", filled = "Fix review comments. Merge it when green.";
   const both = await f.start({ source: box, note: NOTE, actionId: "as-is", typed: ["words", "note"] });
-  assert.equal(both.prompt, `${box}\n\n${NOTE}`); assert.equal(await f.own(both.id, both.prompt), `Merge it when green.\n\n${NOTE}`);
+  assert.equal(both.prompt, `${box.trim()}\n\n${NOTE}`); assert.equal(await f.own(both.id, both.prompt), `Merge it when green.\n\n${NOTE}`);
   const ours = await f.start({ source: box, note: filled, actionId: "as-is", typed: ["words"] });
-  assert.equal(ours.prompt, `${box}\n\n${filled}`); assert.equal(await f.own(ours.id, ours.prompt), "Merge it when green.", "the note was filled in for them");
+  assert.equal(ours.prompt, `${box.trim()}\n\n${filled}`); assert.equal(await f.own(ours.id, ours.prompt), "Merge it when green.", "the note was filled in for them");
   const [, kept] = Object.values((await f.store.read()).records);
-  assert.deepEqual(kept!.typed!.parts, [[2, 22]], "their words, not the same ones in ours");
+  assert.deepEqual(kept!.typed!.parts, [[0, 20]], "their words, not the same ones in ours");
   const link = await f.start({ source: "https://example.com/menu/7", actionId: "as-is", typed: ["words"] });
   assert.equal(await f.own(link.id, link.prompt), null, "a link alone holds no words of theirs");
   const agent = await f.start({ source: box, actionId: "as-is", typed: ["words"] }, AGENT); assert.equal(await f.own(agent.id, agent.prompt), null);

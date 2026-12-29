@@ -28,7 +28,7 @@ import { issueId } from "../shared/linear-queue";
 import { handedOver, Refused } from "../shared/errors";
 import { resolveAgentPick, type Catalog } from "../shared/agent-settings";
 import { holderOf } from "../shared/issue-workspace";
-import { AS_IS, actionsForDeveloper } from "../shared/dispatch";
+import { AS_IS, actionsForDeveloper, savedActions } from "../shared/dispatch";
 export type { DispatchPlan, ExistingWorkspace, SourceRoute } from "../shared/dispatch";
 import type { LinearList } from "./linear-issues";
 import { NO_PROJECT_ID } from "../shared/settings";
@@ -247,7 +247,7 @@ export class DispatchService {
 
   async actions(): Promise<{ actions: DispatchAction[]; edited: boolean }> {
     const file = await this.d.store.read();
-    return { actions: effectiveActions(file.actions), edited: file.actions !== null };
+    return { actions: effectiveActions(file.actions, file.asIs), edited: file.actions !== null || !!file.asIs };
   }
   async settings() {
     const [file, projects] = await Promise.all([this.d.store.read(), this.d.projects().catch(() => [] as DispatchProject[])]);
@@ -330,12 +330,12 @@ export class DispatchService {
     const [file, projects] = await Promise.all([this.d.store.read(), this.d.projects().catch(() => [] as DispatchProject[])]);
     // The dialog's preview carries no images; an agent's dry run and a dispatch say what goes.
     const images = input.images?.length ?? (actor.kind === "agent" ? 0 : undefined);
-    const source = raw ? await this.readSource(raw, { images, body: usesBody(effectiveActions(file.actions)) }) : parseSource("");
+    const source = raw ? await this.readSource(raw, { images, body: usesBody(effectiveActions(file.actions, file.asIs)) }) : parseSource("");
     const blockers: string[] = [];
     if (!raw) blockers.push("Give a source: a Linear key or link, a GitHub issue or PR link, or a sentence.");
     // An agent that names no action gets what it always did; the words are first only for the developer who typed them.
-    const all = effectiveActions(file.actions), offered = actor.kind === "developer" ? actionsForDeveloper(all, source, images) : actionsFor(all, source.kind);
-    const action = input.actionId ? effectiveActions(file.actions).find(a => a.id === input.actionId) ?? null : offered[0] ?? null;
+    const all = effectiveActions(file.actions, file.asIs), offered = actor.kind === "developer" ? actionsForDeveloper(all, source, images) : actionsFor(all, source.kind);
+    const action = input.actionId ? effectiveActions(file.actions, file.asIs).find(a => a.id === input.actionId) ?? null : offered[0] ?? null;
     if (input.actionId && !action) blockers.push(`No action "${input.actionId}". dispatch_actions lists them.`);
     else if (action && !action.appliesTo.includes(source.kind === "pr" ? "pr" : "issue")) blockers.push(`${action.name} isn't offered for a ${KIND_WORD[source.kind]}.`);
     else if (!action) blockers.push(`No action is shown. Turn one on in Settings → ${NEW_WORK}.`);
@@ -425,7 +425,7 @@ export class DispatchService {
     if (plan.blockers.length) throw new (actor.kind === "developer" ? Refused : Error)(plan.blockers.join(" "));
     if (input.expectHash && input.expectHash !== plan.hash) throw new Refused("What this would send changed since the dry run. Run the dry run again.");
     const file = await this.d.store.read();
-    const action = effectiveActions(file.actions).find(a => a.id === plan.action!.id)!;
+    const action = effectiveActions(file.actions, file.asIs).find(a => a.id === plan.action!.id)!;
     const id = input.id ?? randomUUID();
     if (input.images?.length && !this.d.images) throw new Refused("This host can't keep pasted images.");
     const images = input.images?.length ? await this.d.images!.save(input.images) : [];
@@ -526,7 +526,7 @@ export class DispatchService {
     // A workspace just made is known by now, so only its agent can be on its way.
     const before = r.workspaceId ? r.made?.sent ?? null : null;
     const fileNow = await this.d.store.read();
-    const act = action ?? effectiveActions(fileNow.actions).find(a => a.id === r.actionId) ?? null;
+    const act = action ?? effectiveActions(fileNow.actions, fileNow.asIs).find(a => a.id === r.actionId) ?? null;
     let agentId: string, answered = false;
     try {
       let config = made.config;
@@ -692,7 +692,7 @@ export class DispatchService {
   async setActions(change: ActionChange, actor: Actor = { kind: "developer" }, /** The action's agent names only what changes. */ parts = false): Promise<{ actions: DispatchAction[] }> {
     const by = actorBy(actor);
     const next = await this.d.store.mutate(f => {
-      const list = effectiveActions(f.actions).map(a => ({ ...a }));
+      const list = effectiveActions(f.actions, f.asIs).map(a => ({ ...a }));
       const at = (id: string) => { const i = list.findIndex(a => a.id === id); if (i < 0) throw new Error(`No action "${id}". dispatch_actions lists them.`); return i; };
       switch (change.op) {
         case "upsert": {
@@ -712,6 +712,8 @@ export class DispatchService {
           const id = list[i].builtin;
           if (!id) throw new Error("Only a built-in action can be reset.");
           list[i] = { ...builtinAction(id) };
+          // Its place is its own too (`asIs`), so it goes back to the end.
+          if (id === AS_IS) list.push(...list.splice(i, 1));
           break;
         }
         case "delete": {
@@ -720,9 +722,9 @@ export class DispatchService {
           list.splice(i, 1);
           break;
         }
-        case "reset-all": { f.actions = null; return effectiveActions(null); }
+        case "reset-all": { f.actions = null; delete f.asIs; return effectiveActions(null); }
       }
-      f.actions = list;
+      Object.assign(f, savedActions(list, f.actions));
       return list;
     });
     this.d.onChange?.();

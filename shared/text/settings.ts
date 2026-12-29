@@ -142,6 +142,7 @@ export default texts(() => ({
         },
         dispatch: {
           actions: ["{{dispatchPossessive}} actions", "Name of the Dispatch setting, as listed on the settings-sync card's list of what differs. {{dispatchPossessive}} is the possessive product name, Dispatch's."],
+          asIs: ["Send as is", "Name of the Dispatch setting, as listed on the settings-sync card's list of what differs: where the action Send as is stands and whether it shows. The action's own name."],
           noTeam: ["Issues with no team rule", "Name of the Dispatch setting, as listed on the settings-sync card's list of what differs."],
           rules: ["Team rule", "Name of the Dispatch setting, as listed on the settings-sync card's list of what differs."],
           bases: ["Base branch", "Name of the Dispatch setting, as listed on the settings-sync card's list of what differs."],

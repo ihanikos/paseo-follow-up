@@ -175,10 +175,20 @@ export const usesBody = (actions: readonly Pick<DispatchAction, "instructions">[
  * The actions in effect: the saved list (null until someone edits one), with every built-in the saved list doesn't
  * have appended (a built-in added in a later version shows up), in order.
  */
-export function effectiveActions(saved: readonly DispatchAction[] | null): DispatchAction[] {
-  if (!saved) return [...BUILTIN_ACTIONS];
-  const ids = new Set(saved.map(a => a.id));
-  return [...saved.map(currentBuiltin), ...BUILTIN_ACTIONS.filter(a => !ids.has(a.id) && !(a.builtin && saved.some(s => s.builtin === a.builtin)))];
+export function effectiveActions(saved: readonly DispatchAction[] | null, asIs?: DispatchFile["asIs"]): DispatchAction[] {
+  const mine = saved ?? [], ids = new Set(mine.map(a => a.id));
+  const all = [...mine.map(currentBuiltin), ...BUILTIN_ACTIONS.filter(a => !ids.has(a.id) && !(a.builtin && mine.some(s => s.builtin === a.builtin)))].filter(a => a.id !== AS_IS);
+  all.splice(asIs?.at ?? all.length, 0, asIs?.action ?? builtinAction(AS_IS));
+  return all;
+}
+/**
+ * The other way: what the file and the other hosts keep of a list (an-action-is-data). Send as is
+ * never stands in `actions`: a Follow-up from before it can't read a list with it, and would start an empty file.
+ */
+export function savedActions(list: readonly DispatchAction[], was: DispatchFile["actions"]): Pick<DispatchFile, "actions" | "asIs"> {
+  const i = list.findIndex(a => a.id === AS_IS), action = list[i]!, at = i === list.length - 1 ? null : i;
+  const actions = list.filter(a => a.id !== AS_IS), same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+  return { actions: !was && same(actions, BUILTIN_ACTIONS.filter(a => a.id !== AS_IS)) ? null : actions, asIs: at === null && same(action, builtinAction(AS_IS)) ? undefined : { at, action } };
 }
 /** The actions a source offers, visible ones first in list order: the first is Enter, the second Option+Enter. */
 export function actionsFor(actions: readonly DispatchAction[], kind: SourceKind): DispatchAction[] {
@@ -194,7 +204,8 @@ export function actionsForDeveloper(actions: readonly DispatchAction[], source: 
   if (source.kind !== "text") return offered;
   const asIs = offered.filter(a => a.id === AS_IS), rest = offered.filter(a => a.id !== AS_IS);
   if (images === undefined ? isImageLine(source.body) : ourLine(source.body, images)) return rest;
-  return BUILTIN_IDS.some((id, i) => id !== AS_IS && actions[i]?.builtin !== id) ? offered : [...asIs, ...rest];
+  const shown = BUILTIN_IDS.filter(id => offered.some(a => a.builtin === id));
+  return shown.some((id, i) => id !== AS_IS && offered[i]!.builtin !== id) ? offered : [...asIs, ...rest];
 }
 
 /** Placeholder names used in a template that New doesn't know. */
@@ -254,10 +265,10 @@ export const NOTE_LEAD = "Note from the developer: ";
  * The agent's first message: the action's template with each placeholder filled (`{body}` clipped to BODY_MAX_BYTES),
  * plus the developer's note. An empty placeholder renders as nothing; a line whose every placeholder is empty is
  * dropped, and what an empty value leaves behind (`()`, `""`, doubled spaces) is tidied. Unknown placeholders are left
- * as written (saving refuses them, `validateAction`). Send as is changes nothing: the box, then the note's own words. One function for the preview, the dry run and the dispatch.
+ * as written (saving refuses them, `validateAction`). Send as is changes nothing: the box, then the note's own words; only the spaces and empty lines around them go, as Paseo drops them from any message. One function for the preview, the dry run and the dispatch.
  */
 export function renderAction(action: Pick<DispatchAction, "instructions">, values: RenderValues, note?: string | null): string {
-  if (action.instructions === AS_IS_TEXT) return [values.input ?? "", note?.trim()].filter(Boolean).join("\n\n");
+  if (action.instructions === AS_IS_TEXT) return [values.input?.trim(), note?.trim()].filter(Boolean).join("\n\n");
   const raw = (name: string): string | null => {
     if (!(PLACEHOLDERS as readonly string[]).includes(name)) return null;
     const v = values[name as Placeholder]?.trim() ?? "";
@@ -651,6 +662,8 @@ export const dispatchFileSchema = lazySchema(() => z.object({
   version: z.literal(1),
   /** null: the built-ins, untouched. */
   actions: z.array(dispatchActionSchema).max(ACTIONS_MAX).nullable(),
+  /** Send as is, when it was moved (`at`: its place in the whole list; null: the end), hidden or changed. Never in `actions` (`savedActions`). One this version can't read is left out, never the whole file. */
+  asIs: z.object({ at: z.number().int().min(0).nullable(), action: dispatchActionSchema }).optional().catch(undefined),
   /** Linear team key -> project id. */
   rules: z.record(z.string().max(30), z.string().max(200)),
   /** Project id -> base branch. */

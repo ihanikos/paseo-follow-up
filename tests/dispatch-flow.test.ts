@@ -320,18 +320,18 @@ test("actions: a written action is validated; a built-in hides but isn't deleted
 });
 
 test("Send as is: the agent's first message is what is in the box, byte for byte, then the note's words", async t => {
+  // Paseo drops spaces and empty lines around any first message itself, so the preview shows none either.
   const { service, fake } = await setup(t);
   const boxes = ["  Fix the export.\n\n\n- keep  two spaces\n\tand a tab  \n", "/review the last commit", "https://example.com/notes?a=1&b=2 is what I mean", "\u05ea\u05e7\u05df \u05d0\u05ea \u05d4\u05d9\u05d9\u05e6\u05d5\u05d0 \ud83d\ude80",
     "Use `{title}` and \u201c\u201d () here:\n```ts\nconst a = { b: 1 };\n```", "Fix it\r\nand say so ,now", "https://example.com/notes", "ACME-142"];
   for (const source of boxes) {
-    // The dialog's row and what it sends are the same words: nothing on the way trims them.
-    const { rows, selected } = newRows(null, source, T0); assert.equal(rowSource(rows.find(r => r.id === selected)), source);
-    const plan = await service.preview({ source, actionId: AS_IS, projectId: "web" }); assert.equal(plan.instructions, source, "the preview is what goes out"); assert.deepEqual(plan.blockers, []);
+    const { rows, selected } = newRows(null, source, T0); assert.equal(rowSource(rows.find(r => r.id === selected)), source.trim(), "what the dialog sends");
+    const plan = await service.preview({ source, actionId: AS_IS, projectId: "web" }); assert.equal(plan.instructions, source.trim(), "the preview is what goes out"); assert.deepEqual(plan.blockers, []);
     await service.dispatch({ source, actionId: AS_IS, projectId: "web" }); await service.settle();
-    assert.equal(fake.agents.at(-1)!.prompt, source);
+    assert.equal(fake.agents.at(-1)!.prompt, source.trim());
   }
   await service.dispatch({ source: "/fix it\n", note: " Fix review comments. ", actionId: AS_IS, projectId: "web" }); await service.settle();
-  assert.equal(fake.agents.at(-1)!.prompt, "/fix it\n\n\nFix review comments.");
+  assert.equal(fake.agents.at(-1)!.prompt, "/fix it\n\nFix review comments.");
   // Whatever else starts with it is told nowhere in the message.
   assert.equal((await service.preview({ source: "Both of them.", also: ["ACME-150"], context: "A brief.", actionId: AS_IS, projectId: "web" })).instructions, "Both of them.");
 });
