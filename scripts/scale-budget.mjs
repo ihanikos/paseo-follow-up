@@ -1471,12 +1471,16 @@ export function feedIdleVerdict(events, windowMs, budgetKb = FEED_IDLE_BUDGET_KB
  * Same verdict as reading all four, in every case, so neither the false-pass nor the false-fail rate moves; it only
  * saves two test:scale reads (~16 to 25 min) on the rounds it settles. Only after an exact pair boundary (every read
  * paired), so the stand-in pair is the fourth pair itself.
+ * And a leg whose first PAIRS pairs are clear (no `reason`: they neither split nor read close under the limit) is settled
+ * as it stands, within or over: pairedVerdict judges those two and never looks at a later one. An incomplete round
+ * (incomplete-reads-more) gets there in the middle of its second batch (2026-12-28, run 52278025746: read 6 of 8).
  */
 export function moreSettled(readings, legs) {
   const BIG = 1e6;
   const stand = x => [...readings, { tree: "base", idleMb: 0, peakMb: 0, roundPeakMb: 0, inPhase: true }, { tree: "head", idleMb: x, peakMb: x, roundPeakMb: x, inPhase: true }];
   return legs.every(leg => {
     const now = pairedVerdict(readings, { leg });
+    if (now.state !== "incomplete" && !now.reason) return true;
     if (now.state === "incomplete" || now.more || now.pairs !== SPLIT_PAIRS - 1 || readings.length !== 2 * now.pairs) return false;
     return pairedVerdict(stand(-BIG), { leg }).over === now.over && pairedVerdict(stand(BIG), { leg }).over === now.over;
   });

@@ -75,7 +75,7 @@ test("only an enabled, unarchived main agent receives normal-turn instructions, 
     const result = await f.run({ ...event, agent_type: "custom-main" }); assert.match(result.hookSpecificOutput.additionalContext, /sync_workspace/);
     assert.match(result.hookSpecificOutput.additionalContext, /Do routine bookkeeping silently/); assert.match(result.hookSpecificOutput.additionalContext, /without another recap/);
     const context = result.hookSpecificOutput.additionalContext;
-    for (const rule of ["skip resolved tasks", "one PR fully before the next", "/fix-pr", "--publish", "safe reparent", "preserve uncommitted work", "verified serving revision", "acknowledge_batch", "Merging and archiving remain the developer's actions", "FOLLOW_UP_CLIENT_ENTRY", "/fixture/client.js"]) assert.ok(context.includes(rule), `standing context retains ${rule}`);
+    for (const rule of ["skip resolved tasks", "one PR fully before the next", "/fix-pr", "gt submit --draft for a new PR", "safe reparent", "preserve uncommitted work", "verified serving revision", "acknowledge_batch", "Marking a PR ready, its reviewers, labels, assignees and base branch, closing, merging and archiving are the developer's", "FOLLOW_UP_CLIENT_ENTRY", "/fixture/client.js"]) assert.ok(context.includes(rule), `standing context retains ${rule}`);
     // Invariant 208 (agent-text-has-one-home): a field's after-the-fact rules come in the reply of the call that sets it
     // (agentText.fieldNotes), never in the standing context; Done's preconditions are in declare_done's description.
     assert.doesNotMatch(context, /threadUrl|replyUrl|delayDays/);

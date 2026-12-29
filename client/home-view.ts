@@ -7,6 +7,7 @@ import { dailyMessageRpc, dailyMessageSeenRpc, type daySignalSchema, agentTitles
 import { openFeed, type Feed } from "./feeds";
 import { applyHomePart } from "../shared/home-parts";
 import { followDisplayDoc } from "./display-store";
+import { joinedRead } from "./joined-reads";
 import { sharedRead, USAGE_SHARED_MS } from "./shared-read";
 import type { RpcInput, RpcOutput } from "@getpaseo/plugin";
 import type { Priority } from "../shared/priorities";
@@ -276,7 +277,7 @@ export function createHomeExtras(client: PluginClientContext) {
   if (home) {
     // The Display feed's first event is the document (ValueFeed sends the current value first), so the order and the
     // old-choice migration apply from it (sync.apply): no read of its own at open (one-read-per-key-at-mount).
-    void sharedRead("follow.usage", () => client.rpc(usageRpc, {}), USAGE_SHARED_MS).then(next => { usage = { ...next, accounts: usage.accounts.length ? usage.accounts : next.accounts }; emit(); }).catch(() => undefined);
+    void sharedRead("follow.usage", () => joinedRead("now", client, usageRpc), USAGE_SHARED_MS).then(next => { usage = { ...next, accounts: usage.accounts.length ? usage.accounts : next.accounts }; emit(); }).catch(() => undefined);
   } else {
     homePolls = pollHome(); sortPolls = pollSort();
     // 0.15 (no home feed): whether Home shows the PR stats icon, read once when the app starts (Settings' read; no poll).
@@ -350,7 +351,7 @@ export function createHomeExtras(client: PluginClientContext) {
   // Search's agent titles: one compact read from the worker. What Paseo's stream sent first wins.
   // A worker that hasn't read its directory yet (just started) says so: ask again a few times, then Paseo's updates
   // alone fill titles in.
-  const readTitles = (attempt: number): void => void client.rpc(agentTitlesRpc, {}).then(r => {
+  const readTitles = (attempt: number): void => void joinedRead("now", client, agentTitlesRpc).then(r => {
     if (stopped) return;
     let added = false;
     for (const [id, title, workspaceId] of r.agents) if (!agents.has(id) && !gone.has(id)) { agents.set(id, { id, title, workspaceId }); added = true; }

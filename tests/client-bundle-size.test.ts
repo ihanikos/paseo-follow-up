@@ -13,7 +13,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { build } from "esbuild";
 // @ts-expect-error: a plain .mjs build script, no types
-import { buildClientEntry, CLIENT_EXTERNALS, stripTranslatorNotes, textKeyIds, shortenTextKeys } from "../scripts/build-client.mjs";
+import { buildClientEntry, CLIENT_EXTERNALS, keepShortNames, stripTranslatorNotes, textKeyIds, shortenTextKeys } from "../scripts/build-client.mjs";
 import { paseoCompile, sizeOf, growthBase, baseSizeAt, assertNotMissingGenerated, addedReasons, judgeClientSize, parseReason, parseCap, capAt, trainMembers, trainGrowth, trainAllowed, judgeMaybeTrain, judgePlannedTrain, GROWTH_ALLOWANCE, CAP_FILE } from "../scripts/client-size.mjs";
 import * as babel from "@babel/core";
 import { english, englishText, flatKeys, textNotes } from "../shared/i18n";
@@ -400,6 +400,35 @@ test("the shipped entry reads each external once, into one namespace, and import
   assert.equal(new Set(from).size, from.length, "one import per external");
 });
 
+// The compile keeps names, so a local whose name also stands at the top level is written `e2`, `e22`, ... instead of `e`.
+test("no short name in the shipped entry stands both at the top level and in a scope inside (invariant 1568)", async () => {
+  const clashes: string[] = [];
+  babel.transformSync(shipped, { babelrc: false, configFile: false, sourceType: "module", code: false, compact: false, plugins: [{ visitor: { Program(path: any) {
+    const inner = new Set<string>();
+    path.traverse({
+      Scope(at: any) { for (const name of Object.keys(at.scope.bindings)) inner.add(name); },
+      FunctionExpression(fn: any) { const name = fn.node.id?.name; if (name && !fn.scope.getOwnBinding(name)?.referenced) clashes.push(`function ${name}`); },
+    });
+    for (const name of Object.keys(path.scope.bindings)) if (inner.has(name)) clashes.push(name);
+  } } }] });
+  assert.deepEqual(clashes, [], "Paseo's compile renames these everywhere: scripts/build-client.mjs (keepShortNames) missed them");
+});
+
+test("Paseo's compile keeps a parameter's short name past the two clashes that lengthened it (invariant 1568)", async () => {
+  const param = "export const add = (e) => e + 1;\n";
+  const clash = {
+    "a block at the top level": "if (globalThis.fern) { var e = setTimeout(() => {}, 1); e.unref(); }\n",
+    "a function expression's name": "export const drawn = globalThis.moss(function e(t) { return t; });\n",
+  };
+  const compiledAs = async (code: string) => /(\w+)\s*=>\s*\1\s*\+\s*1/.exec(await paseoCompile(code, root, CLIENT_EXTERNALS))?.[1];
+  assert.equal(await compiledAs(param), "e");
+  for (const [what, code] of Object.entries(clash)) {
+    assert.notEqual(await compiledAs(code + param), "e", `${what}: Paseo's compile no longer renames, so keepShortNames may go`);
+    const kept = babel.transformSync(code + param, { babelrc: false, configFile: false, sourceType: "module", plugins: [keepShortNames] })!.code!;
+    assert.equal(await compiledAs(kept), "e", what);
+  }
+});
+
 test("the shipped entry's own names are minified", () => {
   // A long internal name in the bundle means minifyIdentifiers was dropped. Exported names, the host's (`_e2.useMemo`)
   // and object keys stay; a top-level function of ours never does.
@@ -437,6 +466,23 @@ test("a definition only the worker uses never ships: every contract and schema i
   const called = [...contracts].filter(([name]) => new RegExp(`\\((?:\\w+, )?${name}\\b`).test(client));
   assert.ok(called.length > 50, `calls are found: ${called.length} of ${contracts.size}`);
   assert.deepEqual(called.filter(([, name]) => !compiled.includes(`"${name}"`)).map(([name]) => name), [], "a contract the client calls is missing");
+});
+
+test("what nothing in the client reads leaves it, with what only it read; what does something as it is made stays (invariant 1420)", { timeout: 60_000 }, async () => {
+  const contents = `
+    const verbs = "acme-start acme-open".split(" "), stop = new Set(["acme-stop", ...verbs]), either = String.raw\`(?:\${verbs.join("|")})\`;
+    const starts = new RegExp(either, "i"), labels = Object.freeze(Object.fromEntries(verbs.map(v => [v, "acme-label " + v])));
+    const onlyForTheWorker = (text: string) => starts.test(text) && !stop.has(text) ? labels[text] : onlyForTheWorkerToo(text);
+    function onlyForTheWorkerToo(text: string): string { return onlyForTheWorkerToo("acme-again " + text); }
+    const made: string[] = [], register = (name: string) => { made.push(name); return name; };
+    const first = register("acme-called"), second = ["acme-mapped"].map(name => register(name)), third = ["acme-pushed"].map(name => made.push(name)), fourth = ["acme-block"].map(name => { made.push(name); return name; }), fifth = ["acme-named"].map(register);
+    const sixth = [undefined].map((v = register("acme-default")) => v), seventh = [{}].map(({ v = register("acme-taken-apart") }: { v?: string }) => v), eighth = { [register("acme-method")]() {} };
+    const used = new Set("acme-kept acme-too".split(" "));
+    globalThis.acmeRead = () => ({ made, kept: [...used] });`;
+  const text: string = await buildClientEntry({ stdin: { contents, resolveDir: root, loader: "ts" } });
+  for (const gone of ["acme-start", "acme-stop", "acme-label", "acme-again"]) assert.ok(!text.includes(gone), `${gone} is only the worker's`);
+  await import(`data:text/javascript;base64,${Buffer.from(text).toString("base64")}`);
+  const g = globalThis as unknown as { acmeRead?: () => unknown }; try { assert.deepEqual(g.acmeRead!(), { made: ["acme-called", "acme-mapped", "acme-pushed", "acme-block", "acme-named", "acme-default", "acme-taken-apart", "acme-method"], kept: ["acme-kept", "acme-too"] }); } finally { delete g.acmeRead; }
 });
 
 test("stripping a table's notes leaves its English unchanged and only cuts notes", { timeout: 60_000 }, async () => {

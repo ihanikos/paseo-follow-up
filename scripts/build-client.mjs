@@ -68,6 +68,30 @@ function readExternalsOnce({ types: t }) {
   };
 }
 
+/**
+ * Short names stay short in Paseo's compile (`short-names-stay-short`, invariant 1568). Its esbuild keeps our names, but gives a local another one when the
+ * same name also stands at the bundle's top level: one top-level `e` turned nearly every `e` into `e212`. esbuild's own
+ * minifier never makes such a pair; two came after it: a `let` in a block at a module's top level, which block-scoping
+ * hoists there as a `var`, and a function expression's own name (`forwardRef(function Text() {})`), which esbuild counts
+ * as top-level too. So a top-level name that a scope inside also has gets one of its own, and a function
+ * expression's name nothing reads goes. Runs after block-scoping, on the scopes it left.
+ */
+export function keepShortNames() {
+  return {
+    visitor: {
+      Program: { exit(path) {
+        path.scope.crawl();
+        const inner = new Set();
+        path.traverse({
+          FunctionExpression(fn) { const { id } = fn.node; if (id && !fn.scope.getOwnBinding(id.name)?.referenced) { fn.node.id = null; fn.scope.removeOwnBinding(id.name); } },
+          Scope(at) { for (const name of Object.keys(at.scope.bindings)) inner.add(name); },
+        });
+        for (const name of Object.keys(path.scope.bindings)) if (inner.has(name)) path.scope.rename(name);
+      } },
+    },
+  };
+}
+
 /** An area's text file (`shared/text/<area>.ts`), whose leaves are `[English, note]`; define.ts is the helper, not an area. */
 export const TEXT_AREA_FILE = /[\\/]shared[\\/]text[\\/][^\\/]+\.ts$/;
 
@@ -249,6 +273,67 @@ export function shortenTextKeys(ids) {
   });
 }
 
+/** Built-ins that only make a value of what they are given, and methods that only make one of what they are called on. */
+const MAKERS = { new: new Set(["Set", "Map", "RegExp"]), object: new Set(["freeze", "keys", "values", "entries", "fromEntries"]), method: new Set(["split", "join", "slice", "map", "filter", "flat", "flatMap"]), running: new Set(["map", "filter", "flatMap"]) };
+/**
+ * Whether making this value does nothing else, so it can go when nobody reads it. Asked of the shipped code, where every
+ * object is ours or a built-in. Anything not named here (a call of a function of ours, an assignment) counts as doing something.
+ * That leaves out what it can't see, so don't count on one of these in a constant nobody reads: a getter, a generator or iterator
+ * others still read (spread, or given to `new Set`), an object of ours with its own `slice`, `valueOf` or `toString`, `Object.freeze` of a table others use.
+ */
+function onlyMakes(t, n) {
+  const all = nodes => nodes.every(x => x && onlyMakes(t, x));
+  if (t.isLiteral(n) && !t.isTemplateLiteral(n) || t.isIdentifier(n) || t.isFunction(n)) return true;
+  if (t.isTemplateLiteral(n)) return all(n.expressions);
+  if (t.isTaggedTemplateExpression(n)) return t.matchesPattern(n.tag, "String.raw") && all(n.quasi.expressions);
+  if (t.isArrayExpression(n)) return all(n.elements);
+  if (t.isObjectExpression(n)) return n.properties.every(p => t.isSpreadElement(p) ? onlyMakes(t, p.argument) : (!p.computed || onlyMakes(t, p.key)) && (t.isObjectMethod(p) || onlyMakes(t, p.value)));
+  if (t.isSpreadElement(n) || t.isUnaryExpression(n) && n.operator !== "delete") return onlyMakes(t, n.argument);
+  if (t.isBinaryExpression(n) || t.isLogicalExpression(n)) return all([n.left, n.right]);
+  if (t.isConditionalExpression(n)) return all([n.test, n.consequent, n.alternate]);
+  // What a list is made with runs while it is made.
+  const given = args => args.every(a => t.isArrowFunctionExpression(a) ? !a.async && a.params.every(p => t.isIdentifier(p)) && onlyMakes(t, a.body) && !t.isBlockStatement(a.body) : t.isFunction(a) ? false : onlyMakes(t, a));
+  if (t.isNewExpression(n)) return t.isIdentifier(n.callee) && MAKERS.new.has(n.callee.name) && given(n.arguments);
+  if (t.isMemberExpression(n)) return onlyMakes(t, n.object) && (!n.computed || onlyMakes(t, n.property));
+  if (!t.isCallExpression(n) || !t.isMemberExpression(n.callee) || n.callee.computed) return false;
+  const { object, property } = n.callee;
+  if (t.isIdentifier(object, { name: "Object" })) return MAKERS.object.has(property.name) && given(n.arguments);
+  // A function given by its name runs too, and what it does isn't seen here.
+  const runs = MAKERS.running.has(property.name) && !(t.isArrowFunctionExpression(n.arguments[0]) || t.isIdentifier(n.arguments[0], { name: "Boolean" }));
+  return MAKERS.method.has(property.name) && !runs && onlyMakes(t, object) && given(n.arguments);
+}
+/**
+ * What nothing in the client reads leaves it (`server-only-definitions-never-ship`, invariant 1420). esbuild drops unused
+ * functions, but keeps a constant whose value is made by a call (a list of words, a pattern): only the worker reads those.
+ * What only they read goes with them, found in one walk from everything that must stay.
+ */
+function dropUnread({ types: t }) {
+  return {
+    visitor: {
+      Program: {
+        exit(program) {
+          program.scope.crawl();
+          const bindings = Object.values(program.scope.bindings), mayGo = new Map();
+          for (const b of bindings) {
+            const { path } = b;
+            if (b.constant && (path.isFunctionDeclaration() && path.parentPath === program
+              || path.isVariableDeclarator() && path.parentPath.parentPath === program && t.isIdentifier(path.node.id) && (!path.node.init || onlyMakes(t, path.node.init)))) mayGo.set(path.node, b);
+          }
+          /** The one of them this stands in, if any. */
+          const inside = path => { for (let p = path; p; p = p.parentPath) if (mayGo.has(p.node)) return mayGo.get(p.node); return null; };
+          const readBy = new Map(), stays = new Set(), next = [];
+          for (const b of mayGo.values()) for (const ref of b.referencePaths) {
+            const by = inside(ref);
+            if (!by) { if (!stays.has(b)) { stays.add(b); next.push(b); } } else if (by !== b) { if (!readBy.has(by)) readBy.set(by, new Set()); readBy.get(by).add(b); }
+          }
+          while (next.length) for (const b of readBy.get(next.pop()) ?? []) if (!stays.has(b)) { stays.add(b); next.push(b); }
+          for (const b of mayGo.values()) if (!stays.has(b)) b.path.remove();
+        },
+      },
+    },
+  };
+}
+
 /**
  * The shipped client entry's source text: index.client.tsx bundled (ESM, externals kept), text keys shortened
  * (invariant 1092), then block-scoping lowered. `stdin` builds another entry through the same steps (tests).
@@ -268,7 +353,7 @@ export async function buildClientEntry({ stdin } = {}) {
   });
   const lowered = await babel.transformAsync(bundled.outputFiles[0].text, {
     babelrc: false, configFile: false, sourceType: "module", compact: false, comments: false,
-    plugins: [shortenTextKeys(ids), readExternalsOnce, ["@babel/plugin-transform-block-scoping", { tdz: false, throwIfClosureRequired: false }]],
+    plugins: [shortenTextKeys(ids), readExternalsOnce, ["@babel/plugin-transform-block-scoping", { tdz: false, throwIfClosureRequired: false }], dropUnread, keepShortNames],
   });
   if (!lowered?.code) throw new Error("scripts/build-client.mjs: Babel produced no output");
   return `// @ts-nocheck\n// Generated at pack time by scripts/build-client.mjs from index.client.tsx (invariant 299). Edit the source.\n${lowered.code}\n`;

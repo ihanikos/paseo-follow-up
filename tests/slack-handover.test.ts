@@ -11,6 +11,8 @@ import { LineOwner } from "../server/line-owner";
 import { SlackChannel, type SlackMessage } from "../server/slack";
 import { SlackHandover } from "../server/slack-handover";
 import { SlackInbound } from "../server/slack-inbound";
+import { coveredBy, type Act } from "../server/their-word";
+import { theirMessages } from "../server/their-word-gate";
 import { slackHandoverRpc, slackInRpc, type SlackDelivery, type SlackPluginStatus } from "../shared/slack-line";
 import { FAKE_APP, FAKE_BOT_USER, FAKE_DEVELOPER, FAKE_DM, FAKE_TEAM, fakeSlack } from "./support/fake-slack";
 import { tempDir } from "./support/store-temp-dir";
@@ -27,7 +29,7 @@ async function rig(t: T, o: { connect?: boolean } = {}) {
   await mkdir(secrets, { recursive: true });
   const app_token_file = join(secrets, "SLACK_APP_TOKEN"), bot_token_file = join(secrets, "SLACK_BOT_TOKEN");
   await writeFile(app_token_file, fake.appToken); await writeFile(bot_token_file, fake.botToken);
-  const got: string[] = [], messages: SlackMessage[] = [], asked: { rpc: string; input: any }[] = [], logs: string[] = [];
+  const got: string[] = [], delivered: { text: string; at: number }[] = [], messages: SlackMessage[] = [], asked: { rpc: string; input: any }[] = [], logs: string[] = [];
   /** What the plugin answers, by RPC; one that isn't here is a plugin that isn't there. */
   const answers: Record<string, (input: any) => unknown> = {};
   const call = async (rpc: string, input: unknown): Promise<PluginCallResult> => { asked.push({ rpc, input }); const value = answers[rpc]?.(input); return value === undefined ? ABSENT : value === OLD || value === SLOW ? value as PluginCallResult : { status: "ok", value }; };
@@ -36,7 +38,7 @@ async function rig(t: T, o: { connect?: boolean } = {}) {
     const line = new SlackChannel({ directory, secretsDirectory: secrets, ownerDirectory: record, base: fake.base, log: l => logs.push(l), call: (rpc, input) => call(rpc, input),
       onMessage: async m => { messages.push(m); await inbound.message(m); }, onPress: p => inbound.press(p), onPaired: m => inbound.greet(m), onGap: () => handover.connected(), socket: { backoff: { min: 20, max: 100 }, helloMs: 2_000 } });
     const inbound = new SlackInbound({ directory, app: () => line.appKey(), member: async () => (await line.developer())?.user ?? null, withApi: (fn, member) => line.withApi(fn, member), quietMs: 20, firstMs: 10, retryMs: 20,
-      deliver: async (text, key) => { if (!got.some(g => g.startsWith(`${key}\n`))) got.push(`${key}\n${text}`); } });
+      deliver: async (text, key, _images, at) => { if (!got.some(g => g.startsWith(`${key}\n`))) { got.push(`${key}\n${text}`); delivered.push({ text, at }); } } });
     handover = new SlackHandover({ line, inbound: async () => inbound, call: (_plugin, rpc, input) => call(rpc, input), retryMs: 20 });
     t.after(async () => { handover.stop(); inbound.stop(); await line.stop(); });
     return { line, inbound, handover };
@@ -54,7 +56,7 @@ async function rig(t: T, o: { connect?: boolean } = {}) {
     await until(() => existsSync(join(directory, "app-token.moved")) && existsSync(join(directory, "bot-token.moved")), "the keys put aside");
     return r;
   };
-  return { fake, dir, directory, record, ...side, make, plugin, answers, asked, got, heard, messages, logs, up, move, connect: () => side.line.connect({ app_token_file, bot_token_file }) };
+  return { fake, dir, directory, record, ...side, make, plugin, answers, asked, got, delivered, heard, messages, logs, up, move, connect: () => side.line.connect({ app_token_file, bot_token_file }) };
 }
 let n = 0;
 const passed = (text: string, over: Record<string, unknown> = {}): SlackDelivery => {
@@ -144,6 +146,41 @@ test("slack moved: what the plugin passes on is this line's own message, once, i
   assert.equal(r.got.length, 2, "the one that came twice went on once");
   assert.ok(r.got[1]!.includes(`Slack thread ${one.ts}`), "in the thread it was written in");
   assert.deepEqual(r.asked.map(a => a.rpc), [], "its own member and app need no question");
+});
+
+/** Whether this message, written then and delivered now, is their OK for merging #12, for an agent whose other pull request, #11, closed at `ended`. */
+async function allowsMerge({ text, at }: { text: string; at: number }, ended: number | null = null): Promise<boolean> {
+  const id = "slack:1", no = async () => false, act: Act = { verb: "merge", targets: [{ kind: "pr", key: "acme/shop#12", name: "acme/shop#12" }] };
+  const sources = { ledger: async () => [{ agentId: "a1", messageId: id, by: "developer" }], defer: no, session: no, schedule: no } as never;
+  const chat = { entries: [{ item: { type: "user_message", text, messageId: id }, timestamp: new Date(at).toISOString(), seqStart: 1, turnId: "t1" }], start: true } as never;
+  const said = await theirMessages(async () => chat, "a1", sources, { id: "t1", at: Date.now() }, Date.now(), undefined, true);
+  return !!coveredBy(said, act, { workspaces: [], prs: ["acme/shop#12"], own: ["acme/shop#12"], ended: ended === null ? [] : [{ key: "acme/shop#11", at: ended }] })[0]!.by;
+}
+test("slack moved: \"merge it\" passed on counts like one that came in here, with Slack's time and not the plugin's", async t => {
+  const r = await rig(t), direct = r.fake.say("merge it"); await until(() => r.delivered.length === 1, "delivered");
+  await r.move();
+  const hourAgo = Date.now() - 3_600_000, ts = `${Math.floor(hourAgo / 1000)}.250000`;
+  await r.handover.passedOn(passed("merge it", { ts, at: Date.now() })); await until(() => r.delivered.length === 2, "delivered too");
+  const [first, second] = r.delivered as [{ text: string; at: number }, { text: string; at: number }];
+  assert.equal(first.at, Math.round(Number(direct) * 1000)); assert.equal(second.at, Math.round(Number(ts) * 1000));
+  assert.deepEqual([await allowsMerge(first), await allowsMerge(second)], [true, true]);
+  // Another pull request closed half an hour ago: an hour ago "it" could have meant that one.
+  assert.equal(await allowsMerge(second, Date.now() - 1_800_000), false);
+  assert.equal(await allowsMerge({ ...second, at: Date.now() }, Date.now() - 1_800_000), true, "the plugin's time would have let it through");
+});
+test("slack moved: a message read back after a gap keeps the time it was written", async t => {
+  const r = await rig(t);
+  r.fake.say("before"); await until(() => r.delivered.length === 1, "delivered");
+  await r.handover.answer({ ask: "give", to: "slack", ms: 1_200 });
+  const ts = r.fake.say("merge it"), wrote = Math.round(Number(ts) * 1000);
+  await r.up(); await until(() => r.delivered.length === 2, "read back");
+  assert.equal(r.delivered[1]!.at, wrote); assert.equal(await allowsMerge(r.delivered[1]!), true);
+});
+test("slack moved: a \"merge it\" that somebody else wrote and they forwarded never counts", async t => {
+  const r = await rig(t); await r.move();
+  await r.handover.passedOn(passed("", { forwards: [{ by: "Noa Example", where: null, at: null, text: "merge #12" }] })); await until(() => r.delivered.length === 1, "delivered");
+  await r.handover.passedOn(passed("what do you think?", { forwards: [{ by: "Noa Example", where: null, at: null, text: "merge it" }] })); await until(() => r.delivered.length === 2, "delivered too");
+  for (const d of r.delivered) assert.equal(await allowsMerge(d), false, d.text);
 });
 
 test("slack moved: a message handled here before the move and passed on again is known by its time, and late ones take their place", async t => {
