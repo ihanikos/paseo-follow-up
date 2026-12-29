@@ -713,7 +713,8 @@ waiting one, and a waiting one says what moves it ("Check alert emails in stagin
   - **A repair goes to the PR's own agent** (`a-repair-goes-to-the-prs-agent`; `shared/owner-repairs.ts` the rule,
     `server/owner-repairs.ts` the queue kind `pr-repair`). A PR's own agent (`prAgents`) is the one whose command opened
     it (`Pr.openedBy`), whoever registered it, with or without a task; when nobody saw that, the agent that registered it
-    unless that is the main agent. A PR the main agent opened is the main agent's. `server/pr-openers.ts` keeps who opened
+    unless that is the main agent. A PR the main agent opened is the main agent's, and stays that when another agent becomes
+    the main agent (`mainHistory`). `server/pr-openers.ts` keeps who opened
     what in `pr-openers.json` (60 days, 5,000 PRs, the first one said stays) and puts it on a followed PR before each pass,
     so a PR registered later, or by another agent, has it too. It hears from three places: the agent hook when the command
     runs (`hook-state/opened-prs.jsonl`, only the links it printed), the end of a turn (`TurnTimeline.whole`: the whole
@@ -721,14 +722,16 @@ waiting one, and a waiting one says what moves it ("Check alert emails in stagin
     them loads an agent. Only its own finished `gh pr create`, `gt submit` (those it created) or `glab mr create` counts,
     found as the shell would run it (`shared/opened-prs.mjs`): a here-document's body, quoted text and comments don't
     count, a `$( )` does, also inside double quotes, so `--body "$(cat <<'EOF' …)"` and `U=$(gh pr create …)` are seen. A
-    shape it can't read for sure (`<<$X`, an unspaced `((` holding a `<<`) counts as nothing.
+    shape it can't read for sure (`<<$X`, an unspaced `((` holding a `<<`) counts as nothing. So does a link that may be
+    another PR's (`creations`): the output is cut (`| tail -1`, `| grep`), something else than `true` or `exit` runs after
+    `||`, another command reads PRs (`gh pr view`), or more links are printed than PRs were created.
     What Auto-send would send the main agent about that PR goes to that agent instead, in whatever workspace it runs, and
     waits for it by the main agent's own rule (Q96 = A: its turn, its own job while Wait for background jobs is on, a
     permission prompt, a Guard pause; never agents it awaits), however long its turn takes: its turn's end starts a pass.
     `planOwnerRepairs` keeps it on `Workspace.ownerRepairs` (queued, sending, sent, then done or returned), and `tasksFor`
     leaves those conditions out of the main agent's message. The agent acknowledges nothing: two minutes after its turn
     the next GitHub read says what is fixed. Each condition gets one try, and the agent keeps what is still open while
-    anything moves: a turn or job of its own, a push, any change of the PR's checks or reviews. A permission prompt is no
+    anything moves: a turn of its own, a job that turn left running (for two hours, `jobSince`: a dev server never ends), a push, any change of the PR's checks or reviews. A permission prompt is no
     movement. **After an hour in which nothing moved** (`OWNER_QUIET_MS`) the nearest live agent above it hears, once, who
     had the repair and since when; without one, or after a quiet hour there too, the main agent does. An agent that is
     archived, gone, failed or not in use lately is stood in for by the nearest live agent above it with an open task here,

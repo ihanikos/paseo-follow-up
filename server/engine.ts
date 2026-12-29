@@ -166,6 +166,8 @@ export function isHot(w: Workspace): boolean {
 /** The longest an untouched workspace goes without a full observation pass (its time-based rules run then). */
 export const OBSERVE_FULL_MS = 60_000;
 
+/** How long who started an agent is kept: a detached agent has none any more. */
+const PARENT_KEPT_MS = 10 * 60_000;
 /** activate()'s refusal when the workspace was opted out while its discovery ran. */
 export const FOLLOW_TURNED_OFF = "A newer Follow choice replaced this one";
 
@@ -654,15 +656,15 @@ export class Engine {
     }
     return { agents, leads };
   }
-  /** Who started each agent never changes, so Paseo is asked once. Emptied when it grows past any list of agents in use. */
-  private parents = new Map<string, string | null>();
+  /** Who started each agent rarely changes (an agent can be detached), so Paseo is asked every ten minutes. Emptied when it grows past any list of agents in use. */
+  private parents = new Map<string, { id: string | null; at: number }>();
   private async parentOf(id: string): Promise<string | null> {
     const known = this.parents.get(id);
-    if (known !== undefined || !this.gateway.parentOf) return known ?? null;
+    if (known && cacheAge(this.now(), known.at) < PARENT_KEPT_MS || !this.gateway.parentOf) return known?.id ?? null;
     const parent = await this.gateway.parentOf(id).catch(() => undefined);
-    if (parent === undefined) return null;
+    if (parent === undefined) return known?.id ?? null;
     if (this.parents.size >= 2_000) this.parents.clear();
-    this.parents.set(id, parent);
+    this.parents.set(id, { id: parent, at: this.now() });
     return parent;
   }
   /** Who opened each PR (server/pr-openers.ts), put on the PRs before a pass plans. */

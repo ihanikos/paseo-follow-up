@@ -98,6 +98,19 @@ test("what a call opened: any repository, never a PR it only updated or that was
   assert.deepEqual(openedPrs([shell("gh pr create", "https://github.com/example/app/pull/4", { status: "failed" }), { type: "assistant_message", text: url(2) }]), []);
 });
 
+test("a link that may be another PR's credits nobody", () => {
+  const at = (n: number) => `https://github.com/example/app/pull/${n}\n`, opened = (command: string, output = at(4)) => openedPrs([shell(command, output)]);
+  for (const command of [
+    // The line that says the PR was there already is cut off, or hidden and another command names it.
+    "gh pr create --fill 2>&1 | tail -1", "gh pr create --fill 2>&1 | tail -n 1", "gh pr create --fill |& grep -o 'https.*'", "(gh pr create --fill 2>&1) | tail -1", 'echo "$(gh pr create 2>&1)" | tail -1', "U=$(gh pr create 2>&1 | tail -1); echo $U",
+    "gh pr create --fill 2>/dev/null || gh pr view --json url -q .url", "gh pr create 2>/dev/null || cat url.txt", "gh pr create 2>/dev/null; gh pr view --json url -q .url", "glab mr create | tail -1",
+  ]) assert.deepEqual(opened(command), [], command);
+  assert.deepEqual(opened("gh pr create --fill && cat links.txt", at(4) + at(7)), []);
+  assert.deepEqual(opened("gh pr create -R example/app; gh pr create -R example/app", at(4) + at(7)), ["example/app#4", "example/app#7"]);
+  for (const command of ["gh pr create --fill 2>&1 | tail -3", "gh pr create | tee out.txt | cat", "gh pr create || exit 1", "gh pr create || true", "git log | head -1; gh pr create", 'B=$(git log | head -1) && gh pr create --title "$B"', "gh pr create 2>&1; echo done"])
+    assert.deepEqual(opened(command), ["example/app#4"], command);
+});
+
 test("who opened a PR is kept beside the workspaces, first one said, and put on the PR whenever it gets registered", async t => {
   const dir = await tempDir(t, "follow-openers-"); await mkdir(join(dir, "hook-state"));
   let now = clock;
