@@ -9,7 +9,8 @@ const HEREDOC = /<<(-?)[ \t]*((?!#)(?:'[^'\n]*'|"[^"\\$`\n]*"|\\[^\n]|[^\s'"\\$`
 const shellScope = (sums = false) => ({ text: [], quoted: false, depth: 0, sums, unsure: false, bodies: [] });
 
 /**
- * The simple commands the shell runs, one string each: comments and here-document bodies are gone, quoted text is dots, and
+ * The simple commands the shell runs, one list for the command and for each `$( )`, in it the commands and what joins them
+ * in turn: comments and here-document bodies are gone, quoted text is dots, and
  * a `$( )` is a dot where it stands and commands of its own, also inside double quotes. Nothing is ever executed.
  * Null when it can't be told what is a here-document's body: a PR missed is better than one credited wrongly.
  */
@@ -59,7 +60,7 @@ function shellCommands(command) {
   }
   const left = [...outer, at];
   if (left.some(o => o.unsure && o.sums)) return null;
-  return [...read, ...left.map(o => o.text.join(""))].flatMap(text => text.split(/[;|\n()]|(?<![<>])&(?!>)/));
+  return [...read, ...left.map(o => o.text.join(""))].map(text => text.split(/(\|\||&&|\|&|[;|\n()]|(?<![<>])&(?!>))/));
 }
 
 /** What may stand before the command: `timeout 60`, and variables for it alone (`GH_TOKEN=$(gh auth token) gh pr create`). */
@@ -69,9 +70,29 @@ const GH_CREATE = new RegExp(`${BEFORE_SUBMIT}gh\\s+pr\\s+create\\b`), GT_SUBMIT
 export function submitsPrs(command) {
   // Read letter by letter only when it can be one: discovery hands over every shell command of every history it reads.
   if (!/\bg(?:h|t|lab)\b/.test(command)) return null;
-  const runs = shellCommands(command)?.filter(c => !/\s--(?:help|dry-run)\b/.test(c)) ?? [];
+  const runs = shellCommands(command)?.flatMap(list => list.filter((_, i) => i % 2 === 0)).filter(c => !/\s--(?:help|dry-run)\b/.test(c)) ?? [];
   const [gh, gt, glab] = [GH_CREATE, GT_SUBMIT, GLAB_CREATE].map(re => runs.some(c => re.test(c)));
   return gh || gt || glab ? { gh, gt, glab } : null;
+}
+/** What passes every line on, so "already exists" is still there to be read. */
+const KEEPS_LINES = /^\s*(?:cat|tee\s.*|tail(?:\s+(?:-n\s*|--lines=|-)(?!0*1?(?!\d))\d+)?)\s*$/, READS_PRS = /\b(?:gh|glab)\s+(?:pr|mr|api|search)\b/;
+/**
+ * How many links `gh pr create` or `glab mr create` can have printed here, or 0 when a link may be another PR's: the output
+ * is cut (a failed creation names the PR the branch already has), something else runs when it fails, or another command
+ * reads PRs. The first one said to have opened a PR stays, so nobody is better than the wrong agent.
+ */
+function creations(command) {
+  const lists = shellCommands(command) ?? [], cuts = list => list.some((c, i) => i % 2 && /^\|&?$/.test(c) && !KEEPS_LINES.test(list[i + 1]));
+  let n = 0;
+  for (const list of lists) for (let i = 0; i < list.length; i += 2) {
+    if (!GH_CREATE.test(list[i]) && !GLAB_CREATE.test(list[i])) { if (READS_PRS.test(list[i])) return 0; continue; }
+    n++;
+    // Past the end of a `( )` around it.
+    let at = i + 1; while (list[at] === ")" && !list[at + 1].trim()) at += 2;
+    for (; /^\|&?$/.test(list[at] ?? ""); at += 2) if (!KEEPS_LINES.test(list[at + 1])) return 0;
+    if (list[at] === "||" && !/^\s*(?:true|false|:|exit\b[^$]*)\s*$/.test(list[at + 1]) || lists.some(l => l !== list && lists.indexOf(l) > lists.indexOf(list) && cuts(l))) return 0;
+  }
+  return n;
 }
 export const outputLines = output => output.replace(/\x1b\[[0-9;]*m/g, "").split(/\r?\n/);
 /** The links of the PRs a finished command opened, as printed. Narrower than a submission: `gt submit` also names the PRs it only updated. */
@@ -81,8 +102,10 @@ export function openedLinks(command, output) {
   const lines = outputLines(output);
   // `gh pr create` prints the PR a branch already has, whoever opened it.
   if (lines.some(l => /already exists/i.test(l))) return [];
-  return lines.flatMap(line => {
+  const most = ran.gh || ran.glab ? creations(command) : 0;
+  const found = lines.flatMap(line => {
     const alone = /^https?:\/\/\S+$/.exec(line.trim())?.[0], created = /^\S+: (https:\/\/\S+) \(created\)\s*$/.exec(line)?.[1];
     return (ran.gh || ran.glab) && alone ? [alone] : ran.gt && created ? [created] : [];
   });
+  return ran.gh || ran.glab ? new Set(found).size <= most ? found : [] : found;
 }

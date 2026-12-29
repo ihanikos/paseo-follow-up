@@ -7,6 +7,7 @@ import assert from "node:assert/strict";
 import { queueEngine } from "./support/queue";
 import { Engine, type Gateway, type Runtime } from "../server/engine";
 import { ConversationGone } from "../server/delivery";
+import { setMainAgent } from "../server/discovery";
 import { Store } from "../server/store";
 import { tasksFor } from "../server/tasks";
 import { ACTIVE_SCOPE_MIGRATION } from "../shared/settings";
@@ -438,6 +439,61 @@ test("a wait that nothing moves ends after an hour, one Paseo can't speak for af
     await q.tick(400_000); await q.tick(); await q.tick();
     assert.deepEqual([(await q.get()).ownerRepairs![0]!.state, q.sent.length, q.main.length], ["returned", 0, 1], name);
   }
+});
+
+test("a job its turn left running is movement for two hours: then others hear, and Auto-send's turn is free", async t => {
+  for (const busy of [false, true]) {
+    const other = lead({ id: "two", mainAgentId: "two-main", obligations: [], prs: [pr({ key: "example/two#1", repo: "example/two", number: 1, registeredAgentId: "api-agent", snapshot: failing() })] });
+    const f = await fixture(t, [lead(), other], 1);
+    await f.tick(); await f.tick();
+    assert.deepEqual(f.sent.map(s => s.to), ["docs-agent"]);
+    f.agents.set("docs-agent", { title: null, busy: true, turn: true, moving: true }); await f.tick(3 * IN_PROGRESS_MAX_MS);
+    f.agents.set("docs-agent", { title: null, busy, moving: true });
+    await f.tick(1_000); await f.tick(IN_PROGRESS_MAX_MS - 60_000);
+    assert.deepEqual([f.sent.length, (await f.get()).ownerRepairs![0]!.triedAt], [1, undefined], "a job may be the fix");
+    await f.tick(200_000); await f.tick();
+    assert.deepEqual(f.sent.map(s => s.to), ["docs-agent", "api-agent"]);
+    await f.tick(OWNER_QUIET_MS); await f.tick(); await f.tick();
+    assert.equal((await f.get()).ownerRepairs![0]!.state, "returned"); assert.equal((await f.get()).batches.length, 1);
+  }
+});
+
+test("after a change of main agent the new one gets the repairs of the PRs the old one opened or registered", async t => {
+  for (const by of [{ openedBy: "old-lead" }, { registeredAgentId: "old-lead" }]) {
+    const f = await fixture(t, [lead({ mainAgentId: "old-lead", obligations: [], prs: [pr({ key: KEY, number: 40, snapshot: failing(), ...by })] })]);
+    f.agents.set("old-lead", { title: "Old lead", busy: false });
+    await f.edit(w => setMainAgent(w, "new-lead", "developer", f.now()));
+    for (let i = 0; i < 3; i++) await f.tick();
+    const w = await f.get();
+    assert.deepEqual([f.sent.length, f.main.length, w.batches.map(b => b.recipientAgentId ?? w.mainAgentId)], [0, 1, ["new-lead"]]);
+  }
+});
+
+test("two agents that get free before the same pass: only one gets a repair of one PR", async t => {
+  const f = await fixture(t, [lead({ obligations: [] })]);
+  f.parents.set("docs-agent", "api-agent"); f.parents.set("api-agent", "lead-agent");
+  await f.tick(); await f.tick();
+  f.agents.set("api-agent", { title: null, busy: true });
+  await f.tick(130_000); await f.tick(OWNER_QUIET_MS); await f.tick(1_000);
+  f.agents.set("docs-agent", { title: null, busy: true });
+  await f.show({ conflict: true }); await f.tick(); await f.tick();
+  assert.deepEqual((await f.get()).ownerRepairs!.filter(r => r.state === "queued").map(r => r.agentId), ["api-agent", "docs-agent"]);
+  for (const id of ["api-agent", "docs-agent"]) f.agents.set(id, { title: null, busy: false });
+  await f.tick(5_000);
+  assert.deepEqual(f.sent.map(s => s.to), ["docs-agent", "api-agent"]);
+});
+
+test("a queued repair keeps its place, and since when it waits, while its agent can't be read", async t => {
+  const f = await fixture(t, [lead({ obligations: [] })]), busy = { title: null, busy: true, turn: true, moving: true };
+  f.agents.set("docs-agent", busy); await f.tick(); await f.tick();
+  const [before] = (await f.get()).ownerRepairs!;
+  f.agents.set("docs-agent", new Error("no answer")); await f.tick(); await f.tick();
+  f.agents.set("docs-agent", busy); await f.tick();
+  const now = (await f.get()).ownerRepairs!;
+  assert.deepEqual([now.length, now[0]!.id, now[0]!.createdAt, f.main.length], [1, before!.id, before!.createdAt, 0]);
+  // Fixed meanwhile: nothing left to wait for.
+  f.agents.set("docs-agent", new Error("no answer")); await f.show({ failedChecks: [] }); await f.tick();
+  assert.equal((await f.get()).ownerRepairs, undefined);
 });
 
 test("a message still waiting on the queue is taken back at that end, and never goes later", async t => {

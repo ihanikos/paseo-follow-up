@@ -412,6 +412,8 @@ export const ownerRepairSchema = lazySchema(() => z.object({
   opener: idSchema.optional(),
   /** Its turn ended and GitHub still shows one of them: it keeps them, but holds none of Auto-send's turns any more. */
   triedAt: z.string().optional(),
+  /** Since when only a job its agent left running moves, its own turn over. */
+  jobSince: z.string().optional(),
   /** What the PRs looked like (`print`), and when that last changed: a push or any other change is movement. */
   print: z.string().optional(), changedAt: z.string().optional(),
   /** Returned: the agent above it, which hears next. */
