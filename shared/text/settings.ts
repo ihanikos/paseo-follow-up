@@ -142,6 +142,7 @@ export default texts(() => ({
         },
         dispatch: {
           actions: ["{{dispatchPossessive}} actions", "Name of the Dispatch setting, as listed on the settings-sync card's list of what differs. {{dispatchPossessive}} is the possessive product name, Dispatch's."],
+          asIs: ["Send as is", "Name of the Dispatch setting, as listed on the settings-sync card's list of what differs: where the action Send as is stands and whether it shows. The action's own name."],
           noTeam: ["Issues with no team rule", "Name of the Dispatch setting, as listed on the settings-sync card's list of what differs."],
           rules: ["Team rule", "Name of the Dispatch setting, as listed on the settings-sync card's list of what differs."],
           bases: ["Base branch", "Name of the Dispatch setting, as listed on the settings-sync card's list of what differs."],
@@ -653,7 +654,7 @@ export default texts(() => ({
       "drag": ["Drag to move {{action}}", "Settings → Dispatch. Screen-reader name of the handle that reorders an action; the arrow keys move it too. {{action}} is the action's name."],
       "up": ["Move up", "Settings → Dispatch. Button inside an action's row."],
       "down": ["Move down", "Settings → Dispatch. Button inside an action's row."],
-      "whatOffersForAnIssueALink": ["What {{dispatch}} offers for an issue, a link or your words, in this order; from the third on they are under More. A hidden action stays here. Agents can add their own; an action is a template, never code.",
+      "whatOffersForAnIssueALink": ["What {{dispatch}} offers for an issue, a link or your words, in this order; from the third on they are under More. Words you typed get Send as is first, until you move an action. A hidden action stays here. Agents can add their own; an action is a template, never code.",
         "Settings → Dispatch → What it offers, in this order. Help popover paragraph for Dispatch actions, explaining order, hidden actions and templates. {{dispatch}} is the Dispatch product name; keep the name unchanged."],
       "itsKeys": ["The first one shown for an issue is {{first}}, the second {{second}}, the third {{third}}.", "Settings → Dispatch. The end of that popover on a computer: the keys the dialog's actions take. Each placeholder is a key as this computer writes it, like ⌘↵ or Ctrl ↵."],
       "actions": ["What it offers, in this order",

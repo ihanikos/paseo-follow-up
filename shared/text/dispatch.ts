@@ -44,6 +44,12 @@ export default texts(() => ({
       "readingThePlan": ["Reading the plan",
         "Dispatch, the action row. Screen-reader label on the button-shaped placeholders while the plan for the picked work is still being read; the buttons replace them."],
     },
+    asIs: {
+      exactly: ["The agent gets exactly what you wrote.",
+        "Dispatch's preview when the first button is Send as is, where other actions have Show instructions: the first message is the typed words, nothing added."],
+      noteAfter: ["goes after your words",
+        "Muted words beside Add a note for the agent in Dispatch's preview, when the first button is Send as is."],
+    },
     iconLabel: {
       readAgain: ["Read Linear again",
         "Hover, long-press and screen-reader name of the refresh icon on New's Linear list."],

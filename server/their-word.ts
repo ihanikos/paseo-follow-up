@@ -24,12 +24,13 @@ export type Act = {
   /** Where the text goes, for the card. */ where?: string;
   /** Whom or what a step names: logins, labels, a branch. `also`: what else they may call it. */ names?: readonly { is: string; also?: readonly string[] }[];
   /** Whom each pull request asks, by its key, where that isn't `names` for every one. */ each?: Readonly<Record<string, readonly string[]>>;
+  /** What fits two people of the lists it was read from, as `foldName` writes it: it names neither. */ vague?: readonly string[];
   /** Every one of `names` is what the developer saved for this, so "add the reviewers" is enough. */ saved?: true;
   /** The call named nobody and `names` was filled in, so no setting allows it: the developer sees who it is. */ filled?: true;
   /** Why an issue closes. */ reason?: "completed" | "not_planned" | "duplicate"; /** The issue it repeats. */ of?: number;
 };
-/** One message of theirs, with the Assistant's last message before it. `picked`: an option's words, not theirs: it can only take back. */
-export type Said = { id: string; text: string; before: string; /** That message, when it wasn't finished yet as they wrote this: it allows nothing, and what it names still counts against. */ unseen?: string; picked?: true; /** When they sent it, in ms; absent when that isn't known. */ at?: number; /** The agent whose chat it is from, when several are read: "it" is about what was named there. */ chat?: string; /** The open pull requests of the agent it was written to, when that isn't the one asking: "it" is one of those. */ own?: readonly string[]; /** And the ones that left them (Known.ended). */ ended?: Known["ended"] };
+/** One message of theirs, with the Assistant's last message before it. `picked`: an option's words, not theirs: it can only take back. `maybe`: nobody can say they wrote it, so it only takes back too. */
+export type Said = { id: string; text: string; before: string; /** That message, when it wasn't finished yet as they wrote this: it allows nothing, and what it names still counts against. */ unseen?: string; picked?: true; maybe?: true; /** When they sent it, in ms; absent when that isn't known. */ at?: number; /** The agent whose chat it is from, when several are read: "it" is about what was named there. */ chat?: string; /** The open pull requests of the agent it was written to, when that isn't the one asking: "it" is one of those. */ own?: readonly string[]; /** And the ones that left them (Known.ended). */ ended?: Known["ended"] };
 export type Known = {
   /** Every workspace's title, on every host. */ workspaces: readonly { key: string; title: string }[];
   /** Every pull request known here. */ prs: readonly string[];
@@ -341,6 +342,8 @@ const onlyOne = (act: Act, known: Known, many: boolean, at?: number): boolean =>
   return act.targets.every(t => t.kind === "pr" && has(t.key)) && (many || own.length === 1);
 };
 const calls = (s: string) => flat(s).toLowerCase().replace(/[:]+/g, " ");
+/** A name without capitals and accents, for telling whether two people could be meant by it. */
+export const foldName = (s: string) => calls(s).normalize("NFKD").replace(/\p{M}/gu, "");
 const AS_WRITTEN: ReadonlySet<Verb> = new Set(["label", "unlabel", "retarget"]);
 /**
  * Whether a text writes this label or branch the way it is: a branch letter for letter, a label in any case (as GitHub
@@ -353,7 +356,7 @@ function writes(text: string, name: string, verb: Verb): boolean {
   return found.length > 0 && found.every(f => verb === "retarget" ? f === name : f.toLowerCase() === flat(name).toLowerCase());
 }
 /** Whether what they named is everything this step names. `text`: where they named it. */
-const namesAll = (act: Act, names: readonly string[], text: string): boolean => names.length ? act.names!.every(n => names.some(x => [n.is, ...n.also ?? []].some(y => calls(y) === calls(x))) && (!AS_WRITTEN.has(act.verb) || writes(text, n.is, act.verb))) : !!act.saved;
+const namesAll = (act: Act, names: readonly string[], text: string): boolean => names.length ? act.names!.every(n => names.some(x => !act.vague?.includes(foldName(x)) && [n.is, ...n.also ?? []].some(y => calls(y) === calls(x))) && (!AS_WRITTEN.has(act.verb) || writes(text, n.is, act.verb))) : !!act.saved;
 
 const DOES: Record<Verb, string> = { merge: "merge it", "merge-when-ready": "merge it when it's ready", "fast-track": "fast-track it", approve: "approve it", unapprove: "take back your approval", review: "send this review", "request-changes": "request changes", reply: "post this reply", close: "close it", archive: "archive it", report: "file it",
   open: "open it", ready: "mark it ready for review", draft: "turn it back into a draft", "ask-review": "ask for this review", "unask-review": "take back this review request", label: "add this label", unlabel: "remove this label", assign: "assign it", unassign: "unassign it", retarget: "change its base branch", resolve: "resolve this thread", reopen: "reopen it", comment: "comment on it", update: "update it" };
@@ -366,7 +369,11 @@ export function coveredBy(messages: readonly Said[], act: Act, known: Known): Co
     if (m.picked) return read(m, known, { before: "", own: [], unclear: false }).filter(e => e.kind === "no" && !e.unsure);
     let talk = talks.get(m.chat);
     if (talk?.before !== m.before) talks.set(m.chat, talk = { before: m.before, own: [], unclear: false });
-    return read(m, known, talk!);
+    const named = talk!.own.length, all = read(m, known, talk!);
+    if (!m.maybe) return all;
+    // Nor does what it named become the "it" of a later message.
+    talk!.unclear ||= talk!.own.length > named;
+    return all.filter(e => e.kind === "no");
   });
   // A chat whose agent has no open one is about the asking agent's; one that left either may be the one they meant.
   const knownTo = (said: Said): Known => !known.own ? known : said.own ? { ...known, own: said.own, ended: said.ended ?? [] } : said.ended?.length ? { ...known, ended: [...known.ended ?? [], ...said.ended] } : known;

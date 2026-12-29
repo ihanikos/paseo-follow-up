@@ -28,6 +28,7 @@ import { issueId } from "../shared/linear-queue";
 import { handedOver, Refused } from "../shared/errors";
 import { resolveAgentPick, type Catalog } from "../shared/agent-settings";
 import { holderOf } from "../shared/issue-workspace";
+import { AS_IS, actionsForDeveloper, savedActions } from "../shared/dispatch";
 export type { DispatchPlan, ExistingWorkspace, SourceRoute } from "../shared/dispatch";
 import type { LinearList } from "./linear-issues";
 import { NO_PROJECT_ID } from "../shared/settings";
@@ -182,11 +183,12 @@ export type DispatchInput = {
 const pressedInNew = (input: DispatchInput, actor: Actor): boolean => actor.kind === "developer" && !input.start && !input.id && input.instructions === undefined;
 
 /** Where the words a person typed stand in the first message. Only their own press in New has any: not an agent's dispatch, a held plan or one another host handed over. */
-export function typedParts(input: DispatchInput, actor: Actor, source: Pick<DispatchSource, "kind" | "body">, instructions: string): DispatchRecord["typed"] {
+export function typedParts(input: DispatchInput, actor: Actor, source: Pick<DispatchSource, "kind" | "body">, instructions: string, asIs = false): DispatchRecord["typed"] {
   if (!pressedInNew(input, actor) || !input.typed?.length) return undefined;
   const words = source.kind === "text" && input.typed.includes("words") && !ourLine(source.body, input.images) ? source.body.trim() : "", note = input.typed.includes("note") ? input.note?.trim() ?? "" : "";
-  const place = (text: string, after = ""): [number, number][] => { const at = text ? instructions.lastIndexOf(after + text) : -1; return at < 0 ? [] : [[at + after.length, at + after.length + text.length]]; };
-  const parts = [...place(words), ...place(note, NOTE_LEAD)];
+  const place = (text: string, after = "", from: "indexOf" | "lastIndexOf" = "lastIndexOf"): [number, number][] => { const at = text ? instructions[from](after + text) : -1; return at < 0 ? [] : [[at + after.length, at + after.length + text.length]]; };
+  // Send as is starts with their words and has no lead before the note; the same words in a note we filled in are ours.
+  const parts = [...place(words, "", asIs ? "indexOf" : "lastIndexOf"), ...place(note, asIs ? "\n\n" : NOTE_LEAD)];
   return parts.length ? { length: instructions.length, parts } : undefined;
 }
 
@@ -256,7 +258,7 @@ export class DispatchService {
 
   async actions(): Promise<{ actions: DispatchAction[]; edited: boolean }> {
     const file = await this.d.store.read();
-    return { actions: effectiveActions(file.actions), edited: file.actions !== null };
+    return { actions: effectiveActions(file.actions, file.asIs), edited: file.actions !== null || !!file.asIs };
   }
   async settings() {
     const [file, projects] = await Promise.all([this.d.store.read(), this.d.projects().catch(() => [] as DispatchProject[])]);
@@ -352,11 +354,12 @@ export class DispatchService {
     const [file, projects] = await Promise.all([this.d.store.read(), this.d.projects().catch(() => [] as DispatchProject[])]);
     // The dialog's preview carries no images; an agent's dry run and a dispatch say what goes.
     const images = input.images?.length ?? (actor.kind === "agent" ? 0 : undefined);
-    const source = raw ? await this.readSource(raw, { images, body: usesBody(effectiveActions(file.actions)) }) : parseSource("");
+    const source = raw ? await this.readSource(raw, { images, body: usesBody(effectiveActions(file.actions, file.asIs)) }) : parseSource("");
     const blockers: string[] = [];
     if (!raw) blockers.push("Give a source: a Linear key or link, a GitHub issue or PR link, or a sentence.");
-    const offered = actionsFor(effectiveActions(file.actions), source.kind);
-    const action = input.actionId ? effectiveActions(file.actions).find(a => a.id === input.actionId) ?? null : offered[0] ?? null;
+    // An agent that names no action gets what it always did; the words are first only for the developer who typed them.
+    const all = effectiveActions(file.actions, file.asIs), offered = actor.kind === "developer" ? actionsForDeveloper(all, source, images) : actionsFor(all, source.kind);
+    const action = input.actionId ? effectiveActions(file.actions, file.asIs).find(a => a.id === input.actionId) ?? null : offered[0] ?? null;
     if (input.actionId && !action) blockers.push(`No action "${input.actionId}". dispatch_actions lists them.`);
     else if (action && !action.appliesTo.includes(source.kind === "pr" ? "pr" : "issue")) blockers.push(`${action.name} isn't offered for a ${KIND_WORD[source.kind]}.`);
     else if (!action) blockers.push(`No action is shown. Turn one on in Settings → ${NEW_WORK}.`);
@@ -383,9 +386,9 @@ export class DispatchService {
     const why = source.key ? (await this.d.compass?.().catch(() => []) ?? []).find(x => x.key === source.key!.toUpperCase())?.why ?? "" : "";
     const rendered = action ? renderAction(action, {
       title: source.title !== source.key ? source.title : "", url: source.url, key: source.key ?? "", body: source.body, words: source.kind === "text" ? source.body : "", kind: KIND_WORD[source.kind],
-      team: source.team, repo, base: base?.name ?? "", branch: branch ?? (pr ? `the PR's branch` : ""), why,
+      team: source.team, repo, base: base?.name ?? "", branch: branch ?? (pr ? `the PR's branch` : ""), why, input: input.source,
     }, input.note) : "";
-    const instructions = input.instructions ?? (rendered && [rendered, alsoLine(also, action?.id), input.context].filter(Boolean).join("\n\n"));
+    const instructions = input.instructions ?? (rendered && [rendered, ...action?.id === AS_IS ? [] : [alsoLine(also, action?.id), input.context]].filter(Boolean).join("\n\n"));
     const ask = askedKeys(source, also);
     const gate = await this.d.gate?.(actor, ask, action?.id ?? null, workOf(title, source, input.context)).catch(error => { blockers.push(errorLine(error)); return null; });
     if (gate) blockers.push(gate);
@@ -447,7 +450,7 @@ export class DispatchService {
     if (plan.blockers.length) throw new (actor.kind === "developer" ? Refused : Error)(plan.blockers.join(" "));
     if (input.expectHash && input.expectHash !== plan.hash) throw new Refused("What this would send changed since the dry run. Run the dry run again.");
     const file = await this.d.store.read();
-    const action = effectiveActions(file.actions).find(a => a.id === plan.action!.id)!;
+    const action = effectiveActions(file.actions, file.asIs).find(a => a.id === plan.action!.id)!;
     const id = input.id ?? randomUUID();
     if (input.images?.length && !this.d.images) throw new Refused("This host can't keep pasted images.");
     const images = input.images?.length ? await this.d.images!.save(input.images) : [];
@@ -458,7 +461,7 @@ export class DispatchService {
       id, at: this.iso(), by: actorBy(actor), source: { kind: plan.source.kind, key: plan.source.key, title: clipText(plan.source.title, 500), url: plan.source.url }, ...(plan.also ? { also: plan.also } : {}),
       actionId: action.id, actionName: action.name, projectId: plan.where.projectId!, projectName: plan.where.projectName!, workspace: plan.workspace,
       base: plan.base?.name ?? null, branch: plan.branch, prNumber: plan.source.kind === "pr" ? plan.source.number : null, title: plan.title, nameFrom: paseoNamesFrom({ kind: plan.source.kind, words: plan.source.body, typedTitle: input.title, images: images.length }), agentLabel: plan.agent, agent: input.agent ? plan.agentPick.own ?? input.agent : null,
-      promptHash: textHash(text), prompt: text, images, ...(ourLine(plan.source.body, images) ? { imagesOnly: true } : {}), typed: typedParts(input, actor, plan.source, text), allows, state: "queued", step: "Waiting to start", workspaceId: null, agentId: null, error: null, leftBehind: null,
+      promptHash: textHash(text), prompt: text, images, ...(ourLine(plan.source.body, images) ? { imagesOnly: true } : {}), typed: typedParts(input, actor, plan.source, text, plan.action?.id === AS_IS), allows, state: "queued", step: "Waiting to start", workspaceId: null, agentId: null, error: null, leftBehind: null,
       attempts: 0, nextTryAt: null, undoUntil: null, ...(input.start ? { start: input.start } : {}),
     })).catch(refused);
     const giveBack = await this.d.claim?.(actor, { id, keys: [...plan.source.kind === "linear" && plan.source.key ? [plan.source.key] : [], ...plan.also ?? []], projectId: plan.where.projectId, branch: plan.branch, title: plan.title, ask: askedKeys(plan.source, plan.also ?? []), handoff: action.id === HANDOFF_ACTION, work: workOf(plan.title, plan.source, input.context) }).catch(refused);
@@ -549,7 +552,7 @@ export class DispatchService {
     // A workspace just made is known by now, so only its agent can be on its way.
     const before = r.workspaceId ? r.made?.sent ?? null : null;
     const fileNow = await this.d.store.read();
-    const act = action ?? effectiveActions(fileNow.actions).find(a => a.id === r.actionId) ?? null;
+    const act = action ?? effectiveActions(fileNow.actions, fileNow.asIs).find(a => a.id === r.actionId) ?? null;
     let agentId: string, answered = false;
     try {
       let config = made.config;
@@ -715,7 +718,7 @@ export class DispatchService {
   async setActions(change: ActionChange, actor: Actor = { kind: "developer" }, /** The action's agent names only what changes. */ parts = false): Promise<{ actions: DispatchAction[] }> {
     const by = actorBy(actor);
     const next = await this.d.store.mutate(f => {
-      const list = effectiveActions(f.actions).map(a => ({ ...a }));
+      const list = effectiveActions(f.actions, f.asIs).map(a => ({ ...a }));
       const at = (id: string) => { const i = list.findIndex(a => a.id === id); if (i < 0) throw new Error(`No action "${id}". dispatch_actions lists them.`); return i; };
       switch (change.op) {
         case "upsert": {
@@ -735,6 +738,8 @@ export class DispatchService {
           const id = list[i].builtin;
           if (!id) throw new Error("Only a built-in action can be reset.");
           list[i] = { ...builtinAction(id) };
+          // Its place is its own too (`asIs`), so it goes back to the end.
+          if (id === AS_IS) list.push(...list.splice(i, 1));
           break;
         }
         case "delete": {
@@ -743,9 +748,9 @@ export class DispatchService {
           list.splice(i, 1);
           break;
         }
-        case "reset-all": { f.actions = null; return effectiveActions(null); }
+        case "reset-all": { f.actions = null; delete f.asIs; return effectiveActions(null); }
       }
-      f.actions = list;
+      Object.assign(f, savedActions(list, f.actions));
       return list;
     });
     this.d.onChange?.();

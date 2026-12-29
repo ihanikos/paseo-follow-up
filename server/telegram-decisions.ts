@@ -59,6 +59,8 @@ export type DecisionText = {
   copied: (text: string) => string;
   /** What a decision asks, as a line of its own above its words. */
   asks: (title: string) => string;
+  /** How many characters the line takes in one message, less room for the line added once it is answered. */
+  max?: number;
   /** The line has a style for the recommended option's button. */
   highlights?: boolean;
   /** A message as the developer reads it. */
@@ -224,7 +226,11 @@ export class TelegramDecisions<C extends number | string = number> {
     const question = back && !said.startsWith(back) ? [back, said].filter(Boolean).join("\n") : said;
     const links = questionText(question, q.links ?? [], false, known.changes).below.flatMap(l => l.url ? [{ url: l.url, label: l.label?.trim() || l.url }] : []);
     const name = await this.o.name(workspaceId);
-    const text = (marked ? `${this.text.straight(name)}\n` : "") + this.text.decision(name, { title: q.title, question, options: q.options.map(o => { const { label, under } = onALine(q, o); return { letter: o.letter, label, under }; }), recommend: q.recommend ?? null, cards, asked: linkify(question, known), links, ...(again ? { again: true } : {}) });
+    const written = (question: string) => (marked ? `${this.text.straight(name)}\n` : "") + this.text.decision(name, { title: q.title, question, options: q.options.map(o => { const { label, under } = onALine(q, o); return { letter: o.letter, label, under }; }), recommend: q.recommend ?? null, cards, asked: linkify(question, known), links, ...(again ? { again: true } : {}) });
+    // Too long for the line: what stands under the title gets shorter, never the title, the options or how to answer.
+    let text = written(question);
+    const over = () => this.text.read(text).length - (this.text.max ?? Infinity);
+    for (let keep = question.length; keep && over() > 0;) { keep = Math.max(0, keep - over()); text = written(keep > 1 ? clipText(question, keep) : ""); }
     const buttons = this.buttons(token, options, q), shows = showsOf(q);
     await this.hide(options, text, q);
     const messageId = await this.withAlbum(album.pictures, with_ => this.o.send(route, text, key, agentId, buttons, with_));

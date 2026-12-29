@@ -822,7 +822,7 @@ test("a relay that ends with an answer only in chat still settles its request wi
   await f.requests.delivered(out.requestId, new Date(NOW).toISOString());
   const items = [{ type: "user_message", messageId: typedId(), text: f.sent.at(-1)!.text }, { type: "assistant_message", text: "Two review threads, then it's done." }];
   assert.equal(capturedAnswer(items, out.requestId), "Two review threads, then it's done.");
-  await f.requests.turnEnded("a1", items);
+  await f.requests.turnEnded("a1", items, { startedAt: NOW });
   const r = (await f.requests.get(out.requestId))!;
   assert.deepEqual([r.state, r.answer, r.origin?.channel], ["chat", "Two review threads, then it's done.", "telegram"]);
   await f.requests.flush();
@@ -905,4 +905,15 @@ test("assistant-cards-pend-everywhere: every surface reads the Assistant's pendi
     const src = readFileSync(new URL(`../${file}`, import.meta.url), "utf8");
     assert.doesNotMatch(src, /kind === "(decision|action)"/, `${file} names no card kind of its own`);
   }
+});
+
+test("what they send the Assistant is noted with the time they sent it, also when starting it takes a while", async t => {
+  const dir = await tempDir(t, "overseer-ask-time-"), noted: unknown[][] = [], w = { now: NOW }, f = await overseerFixture(t, []);
+  const overseer = new Overseer({ directory: dir, store: { snapshot: async () => ({ version: 1, workspaces: [] }) }, inbox: { async list() { return { rows: [] }; }, async brief() { return null; }, async noteDelivery(_a: string, id: string | null, by?: string, written?: string) { noted.push([typeof id, by, written]); } },
+    sources: sources([]), priorities: { read: async () => [] }, enabled: async () => true, provider: "demo/claude-opus-5-5", now: () => w.now, workspaces: async () => { w.now += 3_000; return []; } } as never);
+  const begin = overseer.start.bind(overseer); overseer.start = async p => { w.now += 3_000; return begin(p); };
+  await overseer.ask(f.paseo, "yes", undefined, true);
+  assert.ok(w.now > NOW, "starting it took a while");
+  assert.deepEqual(noted, [["string", "developer", new Date(NOW).toISOString()]]);
+  await overseer.ask(f.paseo, "yes"); assert.equal(noted.length, 1, "an agent's is never noted as theirs");
 });

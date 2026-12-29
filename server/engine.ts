@@ -12,7 +12,7 @@ import { forgeOf, sameRepo } from "../shared/forge";
 import { prRoutes } from "../shared/coordination";
 import { dueOwnerRepairs, ownerPrs, planOwnerRepairs, repairAgentIds, withOwner, type RepairAgent, type RepairAgents } from "../shared/owner-repairs";
 import { OwnerRepairs } from "./owner-repairs";
-import { batchPrompt, messageText, openTasks, tasksFor, isRecovery, needsPrObservations, type TaskWording } from "./tasks";
+import { batchPrompt, messageText, openTasks, tasksFor, isRecovery, needsPrObservations, type TaskWording, sentForThisRequest } from "./tasks";
 import { isDue, pressedLine, withoutPlans, type Shown } from "./held-plans";
 import { answerRecipients, archivedAnswerError, developerAnswer, dismissQuestion, undoDismiss, syncTaskQuestions, type AnswerAction } from "./questions";
 import { answerMessage, isOther, isOpen as isOpenQuestion, type Question } from "../shared/questions";
@@ -376,7 +376,7 @@ export class Engine {
       const rerouted = (original.prRoutes || routed) ? JSON.stringify(original.prRoutes ?? {}) !== JSON.stringify(routed ?? {}) : false;
       const waited = (waitsFor.get(original.id) ?? []).map(p => ({ key: p.key, snapshot: observations.get(p.key)?.snapshot ?? null }));
       const untouched = !rerouted && !(waited.length && endedWaits(original, waited, this.now()).length) && (original.githubWait?.until ?? null) === githubWait && (original.githubOff ?? null) === githubOff && !!last && last.w === original && last.runtime === runtimeKey && cacheAge(this.now(), last.at) < OBSERVE_FULL_MS && this.now() < last.dueAt && o.workspaceId !== original.id &&
-        original.prs.every(p => { const seen = observations.get(p.key); return !seen || seen.error === p.error && sameSnapshot(seen.snapshot, p.snapshot, !isHot(original) && !awaitsRead(original)); });
+        sameReads(original, observations);
       if (!untouched) this.observationWrites++;
       if (!untouched) await this.store.mutateWorkspace(original.id, w => {
         w.runtimeBusy = runtime.busy; w.runtimeReason = runtime.reason; w.taskAgents = runtime.taskAgents; if (runtime.taskMovers === false) w.taskMovers = false; else if (runtime.taskMovers === true) delete w.taskMovers; if (runtime.parkedWakes === false) w.parkedWakes = false; else delete w.parkedWakes;
@@ -1071,7 +1071,8 @@ export class Engine {
    */
   settleTasks(w: Workspace): void { if (w.enable_tracking && !w.archived) this.reconcile(w); }
   private reconcile(w: Workspace, repairAgents?: RepairAgents): void {
-    let tasks = openTasks(w, this.now(), this.wording);
+    // Before anything plans a send, the main agent's or the PR's own agent's.
+    let tasks = openTasks(w, this.now(), this.wording).filter(t => !sentForThisRequest(w, t));
     // Invariant 203: Auto-send's baseline. Turned on (an install, or the switch), it takes the conditions its first
     // complete PR read finds; those wait for the developer's Send. Off, the baseline goes, so on again takes a new one.
     if (!w.enable_auto_sends) { if (w.autoSendsBaseline) delete w.autoSendsBaseline; }
@@ -1268,6 +1269,11 @@ export class Engine {
 function awaitsRead(w: Workspace): boolean {
   return w.batches.some(b => b.state === "completed" && !b.unacknowledged && !!b.settledAt &&
     b.tasks.some(t => isRepair(t) && !!w.prs.find(p => p.key === t.target)?.snapshot && !readSince(w, t, b.settledAt)));
+}
+/** No PR read that says something new. What decides whether a moved read time counts is asked once, not per PR. */
+function sameReads(w: Workspace, observations: ReadonlyMap<string, { snapshot: object | null; error: string | null }>): boolean {
+  const ignoreReadTimes = !isHot(w) && !awaitsRead(w);
+  return w.prs.every(p => { const seen = observations.get(p.key); return !seen || seen.error === p.error && sameSnapshot(seen.snapshot, p.snapshot, ignoreReadTimes); });
 }
 /** The earliest scheduled task due after `now` (Infinity when none): the untouched-pass skip ends there. */
 function nextDue(w: Workspace, now: number): number {
