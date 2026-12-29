@@ -541,7 +541,7 @@ test("a workspace's PR sheet in a small window: closing takes its history entry 
 test("a link to the developer's own machine in the PR's words opens in its workspace, in the sheet and in the panel beside the view", async () => {
   const [{ PrSheet, openWorkspacePr }, plain, { registerBrowser, LinkWorkspaceProvider }, { QueryClientProvider }, { testQueryClient }, { rpc }, { until }] = await Promise.all([import("../client/pr-sheet"), import("../client/pr-panel"), import("../client/open-link"), import("@tanstack/react-query"), import("./support/query-client"), import("./support/native/plugin-client.mjs" as string), import("./support/until")]);
   const url = "http://localhost:8787/report", key = "example/app#142", w = await tracked("Retry declined cards"), opened: unknown[] = [], off = registerBrowser({ openBrowser: (i: unknown) => { opened.push(i); } }), was = rpc.reply;
-  rpc.reply = (name: string) => name === "follow.pr-detail" ? { key, body: `The [report](${url}) follows #215.`, images: {}, threads: [], threadsTotal: 0, threadsCursor: null, files: [], filesTotal: 0, filesCursor: null, assignees: [], linked: [], checks: [], checksTotal: 0, mine: true }
+  rpc.reply = (name: string) => name === "follow.pr-detail" ? { key, body: `The [report](${url}) follows #215.`, images: {}, links: { "#215": "https://github.com/example/app/pull/215" }, threads: [], threadsTotal: 0, threadsCursor: null, files: [], filesTotal: 0, filesCursor: null, assignees: [], linked: [], checks: [], checksTotal: 0, mine: true }
     : name === "follow.get" ? Promise.resolve({ workspace: w, revision: 1, error: null }) : new Promise(() => undefined);
   const live = { get: () => w, subscribe: () => () => undefined, revisionOf: () => 1 } as never, sheet = createElement(PrSheet, { workspace: w, prKey: key, intent: null, theme, compact: false, browserReady: false, onClose() {} });
   try {
@@ -557,7 +557,7 @@ test("a link to the developer's own machine in the PR's words opens in its works
         assert.equal(plain.prOpen(), how !== "the sheet", how);
         await act(async () => { link(/report/)!.props.onPress({ preventDefault() {}, stopPropagation() {}, nativeEvent: { button: 0 } }); });
         assert.deepEqual(opened, [{ url, workspaceId: w.id }], how);
-        if (how === "from a brief") assert.ok(link(/#215/), "a PR its workspace tracks is a link, as in the brief");
+        assert.ok(link(/#215/), `${how}: a PR its words name is a link (a-prs-text-links-what-it-names)`);
       } finally { await act(async () => { plain.closePanel(); }); await tick(); await act(async () => { r.unmount(); }); client.clear(); }
     });
   } finally { off(); rpc.reply = was; publishDisplay({ ...displayValues(), enable_pr_beside: true } as never); }
