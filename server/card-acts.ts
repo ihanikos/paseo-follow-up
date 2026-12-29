@@ -21,7 +21,7 @@ import { workflowShown, workflowWords, type Workflows } from "./workflow-words";
  * starting work: send a message to an agent, help with pull requests, tidy the list, change a setting. The worker plans
  * it, says it in its own words, and `exact` is what is compared again right before it runs.
  */
-export type CardTool = AgentTool | "send_to_agent" | "pr_step";
+export type CardTool = AgentTool | "send_to_agent" | "pr_step" | "pr_answers";
 
 /** One thing an act does. A set that goes partly keeps only the ones that didn't. */
 const itemSchema = lazySchema(() => z.object({ key: z.string(), /** As a sentence names it. */ name: z.string(), /** What would be done, never a fact that moves by itself. */ exact: z.string() }));
@@ -50,7 +50,7 @@ export type FrozenAct = Omit<CardAct, "letter" | "state" | "outcome">;
 export const actsOf = (q: Pick<Question, "acts">): CardAct[] => (q.acts ?? []).flatMap(a => { const r = cardActSchema.safeParse(a); return r.success ? [r.data] : []; });
 
 /** a-pr-step-needs-permission: a card the worker made for an agent's step (server/pr-steps-gate.ts). No agent answers, closes, replaces or makes one. */
-export const isStepCard = (q: Pick<Question, "acts">): boolean => !!q.acts?.some(a => (a as { tool?: unknown } | null)?.tool === "pr_step");
+export const isStepCard = (q: Pick<Question, "acts">): boolean => !!q.acts?.some(a => ["pr_step", "pr_answers"].includes(String((a as { tool?: unknown } | null)?.tool)));
 export const ONLY_THEIR_PRESS = (id: string) => `${id} is Follow-up's own card for a step on a pull request: only the developer's press counts on it, and it closes by itself when the pull request does. Leave it.`;
 
 /** What the words are made from besides the dry run's reply. */
@@ -71,6 +71,7 @@ export type OnCard = {
   shows?(reply: Reply, args: Args, world: CardWorld, /** When it was pressed. */ since: number): (key: string) => string | null | undefined;
   /** What goes along with the call that no agent gives: the worker's own check that it is still what the card showed. */
   carries?(args: Args, world: CardWorld): Args;
+  /** It makes its own next card, with what wasn't done and why, so there are never two at once. */ ownNext?: true;
   /** Said instead of "It would do something else now" when what it is about changed. */
   changed?: string;
   say(reply: Reply, args: Args, world: CardWorld): Said | string;
@@ -229,6 +230,8 @@ const message = (key: string, to: string, text: string, label = `Send this to ${
 export const ON_A_CARD: Partial<Record<CardTool, OnCard>> = {
   // An agent's step on a pull request, only ever put there by the worker: its dry run already says it (server/pr-steps-gate.ts).
   pr_step: { readBack: false, ended: prEnds, touches: () => null, changed: "The pull request changed since this card, so nothing was done.", say: reply => reply.why ? String(reply.why) : reply.said as Said },
+  // Prepared answers on review comments (server/pr-answers.ts): what no longer fits is looked at while it runs, one by one.
+  pr_answers: { readBack: true, ownNext: true, ended: prEnds, touches: () => null, changed: "An answer changed since this card, so nothing was sent.", shows: reply => key => reply.ended?.[key], say: reply => reply.why ? String(reply.why) : reply.said as Said },
   // Hand work to an agent, forward an answer.
   send_to_agent: { readBack: false, tells: result => result.answersBack === false ? NO_WAY_BACK : null, say: reply => message(String(reply.agentId), `${reply.to}${reply.host ? ` on ${reply.host}` : ""}`, String(reply.text)) },
   // The question's own words stand beside the answer, so the press says yes to what it asks and not to its title. One that
@@ -360,7 +363,8 @@ export const OFF_CARD: Partial<Record<CardTool, string>> = {
 // ---------- on the card ----------
 
 /** What an option's consequence can hold (shared/questions.ts), a message's text, and a label. */
-const CONSEQUENCE_MAX = 600, MESSAGE_MAX = 4000, LABEL_MAX = 200;
+const CONSEQUENCE_MAX = 600, LABEL_MAX = 200;
+export const MESSAGE_MAX = 4000;
 /** A chat line shows this much of a message under its option. */
 export const CHAT_MESSAGE_MAX = 700;
 /**
@@ -414,7 +418,7 @@ export function pressActs(q: Question, developer: boolean, bare: boolean, /** Th
   if (!q.acts) return;
   q.acts = actsOf(q).map((a): CardAct => a.state !== "held" ? a : a.letter !== q.answer?.choice ? { ...a, state: "spent", outcome: `something else was picked on ${q.id}.` }
     : !developer ? { ...a, state: "spent", outcome: "nothing was done: only the developer's own press does it." }
-    : bare ? { ...a, state: "due" } : a.sends && !whole ? { ...a, state: "spent", outcome: "nothing was sent: the developer added something, and where they pressed they didn't see the whole message. Read what they added. If the message still stands, put it on a card again." }
+    : bare ? { ...a, state: "due" } : a.tool === "pr_answers" ? { ...a, state: "spent", outcome: "nothing was sent, because the developer added something. Read it first. Then prepare the answers again with pr_reply, their words taken in: they come on a new card." } : a.sends && !whole ? { ...a, state: "spent", outcome: "nothing was sent: the developer added something, and where they pressed they didn't see the whole message. Read what they added. If the message still stands, put it on a card again." }
     : { ...a, state: "spent", outcome: `nothing was done, because the developer added something. Read it first. If it still stands, do it yourself now with ${a.tool}, their words taken in, and don't ask again. If it says no or asks for something else, don't.` });
   if (isActing(q)) q.answer!.delivery.state = "queued";
 }

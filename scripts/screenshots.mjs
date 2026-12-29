@@ -264,7 +264,7 @@ const running = name => ({ name, status: "IN_PROGRESS", conclusion: null });
 function pulls() {
   return {
     141: { title: "Add the retry schedule table", state: "MERGED", author: "dana", checks: [ok("test"), ok("lint")] },
-    142: { title: "Retry failed charges with exponential backoff", state: "OPEN", author: "dana", reviewers: ["ravi"], checks: [failed("test"), ok("lint"), ok("typecheck")] },
+    142: { title: "Retry failed charges with exponential backoff", state: "OPEN", author: only.includes("answers-card") ? "fixture-kai" : "dana", reviewers: ["ravi"], checks: [failed("test"), ok("lint"), ok("typecheck")] },
     143: { title: "Send the dunning email after the last retry", state: "OPEN", author: "dana", base: "branch-142", approved: true, reviewed: ["ravi"], checks: [ok("test"), ok("lint"), ok("typecheck")] },
     // merge-click only: a three-PR stack, every PR approved and green, so one click merges all three.
     250: { title: "Add the export filter model", state: "OPEN", author: "dana", approved: true, reviewed: ["ravi"], checks: [ok("test"), ok("lint")] },
@@ -7746,13 +7746,19 @@ function prsHandle({ path, body }) {
   // act-link (invariant 440): the page's own search hits the limit too, so the page header warns (See GitHub use →).
   if (PRS_SEARCH_LIMITED && isPageSearch(body.query)) return { status: 200, headers: { "x-ratelimit-remaining": "0", "x-ratelimit-reset": String(Math.floor(PRS_SEARCH_LIMITED / 1000)), "x-ratelimit-resource": "graphql" }, body: { errors: [{ type: "RATE_LIMITED", message: "API rate limit already exceeded for user ID 1." }] } };
   if (isPageSearch(body.query)) return { status: 200, body: rememberSearch(prsSearchReply(body.variables), PRS_KNOWN) };
+  // What a prepared answer is checked against right before it goes out (server/pr-inbox.ts tailsQuery): threads by id, their newest comments.
+  if (/on PullRequestReviewThread \{ id isResolved viewerCanReply/.test(body.query)) {
+    const ids = JSON.parse(/nodes\(ids: (\[[^\]]*\])\)/.exec(body.query)[1]), all = [...PRS_THREADS.values()].flat();
+    return { status: 200, body: { data: { repository: { pullRequest: { state: "OPEN" } }, nodes: ids.map(id => { const t = all.find(t => t.id === id); return t ? { ...t, comments: { nodes: t.comments.slice(-10) } } : null; }) } } };
+  }
   if (isNodesRead(body.query)) return { status: 200, body: nodesReply(body.variables?.ids, PRS_KNOWN) };
   if (PRS_FIXTURE.next && /checkSuites\(first:5,filterBy/.test(body.query)) return { status: 200, body: { data: { repository: { pullRequest: { commits: { nodes: [{ commit: { checkSuites: { nodes: [{ checkRuns: { nodes: [{ summary: PRS_FIXTURE.next, startedAt: "2026-03-01T00:00:00Z" }] } }] } } }] } } } } } };
   if (PRS_FIXTURE.detect && /\blanded:pullRequests\(/.test(body.query)) return { status: 200, body: { data: { repository: PRS_FIXTURE.detect } } };
   // prs-limit (invariant 438): GitHub's GraphQL limit, as it answers it (HTTP 200, RATE_LIMITED, x-ratelimit-reset).
   if (PRS_LIMIT_RESET && /\bbodyHTML\b/.test(body.query)) return { status: 200, headers: { "x-ratelimit-remaining": "0", "x-ratelimit-reset": String(Math.floor(PRS_LIMIT_RESET / 1000)), "x-ratelimit-resource": "graphql" }, body: { errors: [{ type: "RATE_LIMITED", message: "API rate limit already exceeded for user ID 1." }] } };
   if (PRS_FIXTURE.words && /\bissue\(number:/.test(body.query)) return { status: 200, body: { data: { repository: { issue: PRS_FIXTURE.words.issue } } } };
-  if (/\bbodyHTML\b/.test(body.query)) return { status: 200, body: prsDetailReply(Number(/pullRequest\(number: (\d+)\)/.exec(body.query)?.[1])) };
+  // A reply asks for its own bodyHTML too: that is a write, answered below.
+  if (/\bbodyHTML\b/.test(body.query) && !/\bmutation\b/.test(body.query)) return { status: 200, body: prsDetailReply(Number(/pullRequest\(number: (\d+)\)/.exec(body.query)?.[1])) };
   if (/\bmutation\b/.test(body.query) && /addPullRequestReviewThread\(/.test(body.query)) return { status: 200, body: prsReviewWrite(body.query, body.variables) };
   if (/\bmutation\b/.test(body.query) && /ReviewThread/.test(body.query)) return { status: 200, body: prsThreadWrite(body.query, body.variables) };
   // prs-review: Submit's read of the PR (no bodyHTML) and its one addPullRequestReview.
@@ -8545,6 +8551,7 @@ const kit = {
   PRS_LOAD_LOG,
   PRS_PUSHED,
   PRS_REVIEWS_SENT,
+  PRS_THREADS,
   get PRS_SEARCH_LIMITED() { return PRS_SEARCH_LIMITED; }, set PRS_SEARCH_LIMITED(v) { PRS_SEARCH_LIMITED = v; },
   get PRS_SLOW_MS() { return PRS_SLOW_MS; }, set PRS_SLOW_MS(v) { PRS_SLOW_MS = v; },
   PRS_UNREAD,

@@ -198,15 +198,16 @@ export class TheirWord {
   /** Every target's words are used up in one write, or none are. */
   private claim(act: Act, covers: readonly Cover[]): Promise<Cover[]> {
     return this.turnOf(async () => {
+      const key = (c: Cover) => act.part ? `${c.target.key} ${act.part}` : c.target.key;
       const now = this.now(), used = (await this.load()).filter(u => now - Date.parse(u.at) < USED_KEPT_MS);
-      const taken = (c: Cover) => used.some(u => u.message === c.by && u.verb === act.verb && (c.loose || u.loose || u.target === c.target.key));
+      const taken = (c: Cover) => used.some(u => u.message === c.by && u.verb === act.verb && ((!act.part && (c.loose || u.loose)) || u.target === key(c)));
       if (covers.some(taken)) return covers.map(c => taken(c) ? { ...c, by: null, why: "You said it once, and it was done then." } : c);
-      await this.save([...used, ...covers.map(c => ({ message: c.by!, verb: act.verb, target: c.target.key, at: new Date(now).toISOString(), ...(c.loose ? { loose: true as const } : {}) }))]);
+      await this.save([...used, ...covers.map(c => ({ message: c.by!, verb: act.verb, target: key(c), at: new Date(now).toISOString(), ...(c.loose ? { loose: true as const } : {}) }))]);
       return [...covers];
     });
   }
   private giveBack(covers: readonly Cover[], act: Act): Promise<void> {
-    return this.turnOf(async () => this.save((await this.load()).filter(u => !covers.some(c => u.message === c.by && u.verb === act.verb && u.target === c.target.key))));
+    return this.turnOf(async () => this.save((await this.load()).filter(u => !covers.some(c => u.message === c.by && u.verb === act.verb && u.target === (act.part ? `${c.target.key} ${act.part}` : c.target.key)))));
   }
 
   /** The refusal: a card in Needs you that opens what it is about. The one already open for it is kept, and one for a part of it is replaced. */

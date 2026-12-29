@@ -26,6 +26,10 @@ export type Act = {
   /** Whom each pull request asks, by its key, where that isn't `names` for every one. */ each?: Readonly<Record<string, readonly string[]>>;
   /** Every one of `names` is what the developer saved for this, so "add the reviewers" is enough. */ saved?: true;
   /** The call named nobody and `names` was filled in, so no setting allows it: the developer sees who it is. */ filled?: true;
+  /**
+   * One of several things on that target, each said once by the same words: a review thread. `since`: when its newest comment
+   * was written, which words from before it are not about.
+   */ part?: string; since?: number;
   /** Why an issue closes. */ reason?: "completed" | "not_planned" | "duplicate"; /** The issue it repeats. */ of?: number;
 };
 /** One message of theirs, with the Assistant's last message before it. `picked`: an option's words, not theirs: it can only take back. */
@@ -79,6 +83,8 @@ const KIND = words("thanks thank you thx ty cheers great good nice cool perfect 
 const PRAISE = /^(?:(?:\u0001\d+\u0001|it|this|that|they|these|those|both|everything|all)(?:'s|'re| is| are)? ?)*(?:looks? |all )?(?:good|great|fine|green|ready|approved|nice|done|perfect)(?: to (?:me|go)| now)?$/;
 const EASY = /,?\s*\b(?:(?:there'?s )?no need to ask(?: me)?|without asking(?: me)?|no rush|no worries|no hurry)\b/g;
 const NO = /\b(?:no|nope|nah|not|never|don'?t|do not|doesn'?t|isn'?t|won'?t|can'?t|cannot|shouldn'?t|wait|hold|stop|cancel|skip|leave|forget|undo|yet)\b/;
+/** To an agent about its own pull request: "answer the review comments", "resolve the open threads". */
+const REVIEWS = words("review comment comments thread threads open unresolved reviewer's reviewers' feedback");
 /** What makes an instruction hang on something else. */
 const HANGS = /\b(?:if|when|once|unless|until|till|before|after|while|but|only|except|first|later|tomorrow|tonight|soon|maybe|perhaps|assuming|provided|as long as|instead|without)\b/;
 /** A question that asks for a time, and one that takes something back or into their own hands. */
@@ -208,8 +214,8 @@ function sentence(given: string, refs: readonly Ref[], /** An agent's own work i
     if (!verb && work && onlyWork(piece)) { worked = true; current = null; continue; }
     const around = rest.replace(TOKEN, " ").split(/\s+/).filter(Boolean), about = of(rest);
     // A name with something glued on ("#12's parent") is another thing.
-    if (/\u0001'/.test(rest) || !around.every(w => PLAIN.has(w) || (w === "thread" && verb?.[1] === "reply"))) return UNCLEAR;
-    if (verb) orders.push(current = { verb: ready && verb[1] === "merge" ? "merge-when-ready" : verb[1], refs: about, points: around.some(w => POINTS.test(w)) || !around.length, many: MANY.test(rest), stack, reason, of: dup, names });
+    if (/\u0001'/.test(rest) || !around.every(w => PLAIN.has(w) || (w === "thread" && verb?.[1] === "reply") || (work && REVIEWS.has(w) && (verb?.[1] === "reply" || verb?.[1] === "resolve")))) return UNCLEAR;
+    if (verb) orders.push(current = { verb: ready && verb[1] === "merge" ? "merge-when-ready" : verb[1], refs: about, points: around.some(w => POINTS.test(w) || work && REVIEWS.has(w)) || !around.length, many: MANY.test(rest), stack, reason, of: dup, names });
     else if (about.length && current) current.refs.push(...about);
     else return UNCLEAR;
   }
@@ -384,9 +390,10 @@ export function coveredBy(messages: readonly Said[], act: Act, known: Known): Co
       if (!names && (about.length || (order && !order.points) || !pointsAt(e, act, known))) continue;
       if (act.verb === "close" && order && (act.reason ?? "completed") !== (order.reason ?? "completed")) { why = "You haven't said to close it for this reason."; continue; }
       if (act.reason === "duplicate" && act.of !== undefined && order && order.of !== act.of) { why = "You haven't said which issue it repeats."; continue; }
-      if ((e.text !== null && !(act.texts ?? []).some(t => flat(t) === e.text)) || (act.texts ?? []).some(t => ![...quoted(e.said.text), ...quoted(e.said.before)].includes(flat(t)))) { why = "You haven't seen this text."; continue; }
+      if ((e.text !== null && !(act.texts ?? []).some(t => flat(t) === e.text)) || (known.own ? [] : act.texts ?? []).some(t => ![...quoted(e.said.text), ...quoted(e.said.before)].includes(flat(t)))) { why = "You haven't seen this text."; continue; }
       if (act.names && !namesAll(act, (order ?? offers(e.said.before, act.verb, known))?.names ?? [], order ? e.said.text : e.said.before)) { why = `You haven't said ${act.verb === "retarget" ? "this branch" : act.verb === "label" || act.verb === "unlabel" ? "this label" : "these names"}.`; continue; }
       if (e.mixed) { why = e.mixed; continue; }
+      if (act.since !== undefined && !(e.said.at !== undefined && e.said.at >= act.since)) { why = "Somebody wrote in the thread after you said it."; continue; }
       by = e.said; loose = !names;
     }
     return { target, by: by?.id ?? null, why, ...(by && loose && known.own ? { loose: true as const } : {}) };

@@ -96,7 +96,8 @@ export const snapshotSchema = lazySchema(() => z.object({
   mergeWhenReady: z.enum(["on", "off", "unknown"]).default("unknown"),
   threads: z.array(z.object({ id: z.string(), updatedAt: z.string(),
     /** Who started the thread (login), `own`: the developer did, `answered`: its newest comment is the developer's (invariant 382). */
-    by: z.string().optional(), own: z.boolean().optional(), answered: z.boolean().optional() })),
+    by: z.string().optional(), own: z.boolean().optional(), answered: z.boolean().optional(),
+    /** An agent's answer to it waits for the developer, or they said not now (a-prepared-answer-is-no-repair). */ held: z.boolean().optional() })),
   failedChecks: z.array(z.string()), otherFailedChecks: z.array(z.string()).optional(), checksPending: z.boolean(),
   /**
    * Required checks whose newest run was cancelled, with no newer run of them (invariant 855): a timeout-minutes limit or
@@ -172,6 +173,8 @@ export const prObjectSchema = lazySchema(() => z.object({
   recordedState: z.enum(["OPEN", "MERGED", "CLOSED"]).optional(),
   /** Optional checks the developer added to repairs (Add to repairs, `add_repair`; invariant 222): while one fails, the PR's checks repair names it. */
   repairChecks: z.array(z.string().min(1).max(200)).max(50).optional(),
+  /** Review threads whose prepared answer waits for the developer, or was turned down, by id: since when (server/pr-answers.ts). */
+  answering: z.record(z.string(), z.string()).optional(),
   deploymentAnchor: z.object({ mergeCommit: z.string(), at: z.string() }).optional(),
 }));
 /**

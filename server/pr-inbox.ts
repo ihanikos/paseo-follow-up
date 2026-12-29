@@ -14,6 +14,8 @@ import { isGithubOff } from "../shared/github-setup";
 import { MAX_IMAGE_BYTES } from "../shared/images";
 import { GITHUB_IMAGE_HOSTS, PrImages, SIGNED_FRESH_MS, SIGNED_HOSTS, IMAGE_LIMIT_MS, fetchPublicImage, imageDataUrl, pairImages } from "./pr-images";
 import { linkbacksOf, prTextLinks } from "./pr-text-links";
+import { UnsettledError } from "./github-api";
+import type { Tails, ThreadTail } from "./pr-answers";
 import { mergedKey, samePrKey, changeNoun, forgeOf, gitlabUpload, gitlabUploadOfUrl, githubIssueUrl, isGithubRepo, NOT_ARCHIVED, parsePrKey, prKeyOf, refOf, prRef } from "../shared/forge";
 import type { Pr } from "../shared/model";
 import { checkSections, filtersChanged } from "../shared/pr-sections";
@@ -1910,6 +1912,31 @@ export class PrInbox {
     if (!found) throw new Error(`That thread isn't on ${prRef(key)} any more. Read the ${changeNoun([parsePrKey(key)?.repo ?? ""]).short} again.`);
     return found;
   }
+  /** A thread as an agent's own read of it has it: `last` is the newest comment it could see, null when the thread has more. */
+  async threadRead(key: string, id: string): Promise<{ where: string; last: string | null }> {
+    const t = await this.threadOf(key, id);
+    return { where: threadWhere(t), last: t.more ? null : t.comments.at(-1)?.id ?? null };
+  }
+  /**
+   * These threads as GitHub has them now, with their newest comments, in one request: what is looked at right before a
+   * prepared answer goes out (server/pr-answers.ts). The pane's read holds only the first comments of a thread. Throws
+   * when any of it couldn't be read; one that is gone is left out.
+   */
+  async threadTails(key: string, ids: readonly string[]): Promise<Tails> {
+    const { repo, number } = parsePrKey(key)!;
+    if (forgeOf(repo) !== "github") throw new Error("Follow-up can't answer review comments on GitLab.");
+    const [owner, name] = repo.split("/"), threads: [string, ThreadTail][] = [];
+    let open: boolean | null = null;
+    for (let i = 0; i < ids.length; i += THREADS_CHUNK) {
+      const reply = await withGithub({ path: "pr-actions" }, () => this.d.repoApi.graphql(repo, tailsQuery(number, ids.slice(i, i + THREADS_CHUNK)), { owner: owner!, name: name! }));
+      const state = reply?.data?.repository?.pullRequest?.state;
+      // A thread that is gone comes back as null with an error of its own; anything else that failed is no answer.
+      if (typeof state !== "string" || !Array.isArray(reply.data.nodes) || (reply.errors ?? []).some((e: Node) => e?.type !== "NOT_FOUND")) throw new Error(firstError(reply) ?? "GitHub didn't return the threads.");
+      open = state === "OPEN" && open !== false;
+      for (const t of reply.data.nodes as Node[]) if (typeof t?.id === "string") threads.push([t.id, { resolved: !!t.isResolved, canReply: !!t.viewerCanReply, canResolve: !!t.viewerCanResolve, comments: (t.comments?.nodes ?? []).map(commentOf) }]);
+    }
+    return { open: open === true, threads: new Map(threads) };
+  }
   /** Why an agent can't take this action here, by the repository's Review comments setting; null for the developer. */
   private agentBlocked(key: string, actor: Actor): string | null {
     if (actor.kind !== "agent") return null;
@@ -1934,7 +1961,13 @@ export class PrInbox {
    * resolve that changes nothing writes nothing. The kept read takes the result, so the pane redraws without a read,
    * and the list reads again on its next ask (the row's threads column).
    */
+  /** One change of a thread. `posted: false` on an error says that nothing was written: it never went out, or GitHub refused it. */
   async threadAct(key: string, id: string, action: ThreadAction, body: string | undefined, actor: Actor): Promise<ReviewThread> {
+    let out = false;
+    try { return await this.threadWrite(key, id, action, body, actor, () => { out = true; }); }
+    catch (error) { throw !out || error instanceof UnsettledError ? Object.assign(error as Error, { posted: false }) : error; }
+  }
+  private async threadWrite(key: string, id: string, action: ThreadAction, body: string | undefined, actor: Actor, goesOut: () => void): Promise<ReviewThread> {
     const blocked = this.agentBlocked(key, actor);
     if (blocked) throw new Error(blocked);
     const text = (body ?? "").trim();
@@ -1946,10 +1979,11 @@ export class PrInbox {
     if ((action === "resolve" && t.resolved) || (action === "unresolve" && !t.resolved)) return t;
     const repo = parsePrKey(key)!.repo;
     let next: ReviewThread;
+    goesOut();
     if (action === "reply") {
       const reply = await withGithub({ path: "pr-actions" }, () => this.d.repoApi.graphql(repo, REPLY_MUTATION, { thread: id, body: text }));
       const c = reply?.data?.addPullRequestReviewThreadReply?.comment;
-      if (!c) throw new Error(firstError(reply) ?? `${changeNoun([repo]).site} didn't take the reply.`);
+      if (!c) throw notTaken(reply, `${changeNoun([repo]).site} didn't take the reply.`);
       next = { ...t, comments: [...t.comments, commentOf(c)] };
       const images = pairImages(String(c.body ?? ""), String(c.bodyHTML ?? ""));
       this.images.learn(images);
@@ -1959,7 +1993,7 @@ export class PrInbox {
       const field = action === "resolve" ? "resolveReviewThread" : "unresolveReviewThread";
       const reply = await withGithub({ path: "pr-actions" }, () => this.d.repoApi.graphql(repo, action === "resolve" ? RESOLVE_MUTATION : UNRESOLVE_MUTATION, { thread: id }));
       const th = reply?.data?.[field]?.thread;
-      if (!th || typeof th.isResolved !== "boolean") throw new Error(firstError(reply) ?? `${changeNoun([repo]).site} didn't confirm it.`);
+      if (!th || typeof th.isResolved !== "boolean") throw notTaken(reply, `${changeNoun([repo]).site} didn't confirm it.`);
       next = { ...t, resolved: th.isResolved };
     }
     const kept = this.details.get(key);
@@ -2029,7 +2063,14 @@ const REPLY_MUTATION = `mutation($thread: ID!, $body: String!) { addPullRequestR
 const RESOLVE_MUTATION = "mutation($thread: ID!) { resolveReviewThread(input: { threadId: $thread }) { thread { id isResolved } } }";
 const UNRESOLVE_MUTATION = "mutation($thread: ID!) { unresolveReviewThread(input: { threadId: $thread }) { thread { id isResolved } } }";
 
+/** The newest comments of some threads: enough to see whether one stands after another. The ids are in the query, as a list can't be a variable here (`RepoApi.graphql`). */
+export const tailsQuery = (number: number, ids: readonly string[]) => `query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { pullRequest(number: ${Math.trunc(number)}) { state } }
+  nodes(ids: ${JSON.stringify(ids)}) { ... on PullRequestReviewThread { id isResolved viewerCanReply viewerCanResolve comments(last: 10) { nodes { id body createdAt url author { login } } } } } }`;
+
 const firstError = (reply: Node): string | null => { const m = reply?.errors?.[0]?.message; return typeof m === "string" && m ? m : null; };
+/** The kinds of error with which GitHub says that it refused a write. "Something went wrong" and a timeout have none: it may be there. */
+const REFUSED = new Set(["FORBIDDEN", "NOT_FOUND", "UNPROCESSABLE", "RATE_LIMITED", "INSUFFICIENT_SCOPES"]);
+const notTaken = (reply: Node, otherwise: string) => Object.assign(new Error(firstError(reply) ?? otherwise), REFUSED.has(reply?.errors?.[0]?.type) ? { posted: false } : {});
 function commentOf(c: Node): ReviewThread["comments"][number] {
   const login = c.author?.login ?? "ghost";
   return { id: String(c.id ?? ""), author: login, ...(c.author?.name ? { name: String(c.author.name) } : {}), body: String(c.body ?? ""), at: ms(c.createdAt), url: String(c.url ?? "") };

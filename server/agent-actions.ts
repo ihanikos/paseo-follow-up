@@ -590,7 +590,7 @@ export class AgentActions {
       ? { ...(checked as Record<string, unknown>), ...Object.fromEntries(t.hidden.filter(k => (checked as Record<string, unknown>)[k] !== undefined).map(k => [k, "(hidden)"])) } : checked;
     const shown = images ? { ...(masked as Record<string, unknown>), images: images.map(i => ({ name: i.name, mimeType: i.mimeType, bytes: base64Bytes(i.data) })) } : masked;
     return { dryRun: true, planId, tool: t.name, change: shown, ...(will ? { changes: will.slice(0, PLAN_CHANGES_MAX).map(c => ({ at: c.at, before: clip(c.before), after: clip(c.after) })), ...(will.length > PLAN_CHANGES_MAX ? { more: will.length - PLAN_CHANGES_MAX } : {}) } : {}), ...(images ? { images: imagesPlanLine(images.map(i => ({ name: i.name, bytes: base64Bytes(i.data) }))) } : {}), ...(before !== undefined ? { before: carries ? before : touchedBefore(before, given) } : {}), ...(asks ? { question: asks } : {}),
-      next: `Only when the developer asked for this: call ${t.name} with confirm=true and planId=${planId} within 5 minutes.` };
+      next: t.rpc === "follow.pr-thread" ? `Call ${t.name} with confirm=true and planId=${planId} within 5 minutes. It is sent if that is allowed, else kept for the developer's card.` : `Only when the developer asked for this: call ${t.name} with confirm=true and planId=${planId} within 5 minutes.` };
   }
 
   /**

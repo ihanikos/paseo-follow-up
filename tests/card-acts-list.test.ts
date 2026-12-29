@@ -13,7 +13,7 @@ import type { BatchKind } from "../shared/pr-inbox";
 // a-press-runs-any-plan: every tool is sorted, every field of a settings tool too, and the words say what would be done. Invented data only.
 
 test("a new tool is put on the list once: on a card, or why not", () => {
-  const on = Object.keys(ON_A_CARD), all = [...on, ...Object.keys(OFF_CARD), ...READ_ONLY_TOOLS], known = [...AGENT_TOOLS, "send_to_agent", "pr_step"];
+  const on = Object.keys(ON_A_CARD), all = [...on, ...Object.keys(OFF_CARD), ...READ_ONLY_TOOLS], known = [...AGENT_TOOLS, "send_to_agent", "pr_step", "pr_answers"];
   assert.deepEqual(known.filter(t => !all.includes(t)), [], "put it in ON_A_CARD with the worker's words for it, or in OFF_CARD with why (server/card-acts.ts)");
   assert.deepEqual(all.filter((t, i) => all.indexOf(t) !== i), [], "on the list once");
   assert.deepEqual(all.filter(t => !known.includes(t)), [], "a tool that is gone");
@@ -108,7 +108,9 @@ test("how pull requests ship: what merges or posts by itself is said in plain wo
   const ship = (change: object, config = flows()) => said("set_pr_workflow", { change }, {}, works(config));
   assert.deepEqual(ship({ repo: "acme/app", mergeMethod: "rebase" }), { label: "Change a setting for acme/app: Merge method: rebase (now squash)" });
   assert.deepEqual(ship({ repo: "acme/app", review: "none" }), { label: "Let agents merge their own pull requests in acme/app without a review", consequence: "Now a person reviews and merges them." });
-  assert.deepEqual(ship({ repo: "acme/app", reviewComments: "reply" }), { label: "Let agents reply and close review threads on GitHub in acme/app by themselves", consequence: "Now they only push the fix, and people write the comments." });
+  // "Fix and reply" alone: agents prepare, the developer sends. Only their own pick of the step lets agents send.
+  assert.deepEqual(ship({ repo: "acme/app", reviewComments: "reply" }), { label: "Change 1 setting for acme/app", consequence: "Review comments: agents prepare their replies, and you send them (now agents only push the fix, and people write the comments)." });
+  assert.deepEqual(ship({ repo: "acme/app", reviewComments: "reply", steps: { reply: "agent" } }), { label: "Let agents reply and close review threads on GitHub in acme/app by themselves", consequence: "Now they only push the fix, and people write the comments." });
   assert.match(ship({ repo: "acme/app", review: "team" }, flows({}, { "acme/app": { workflow: "solo" } })).label, /Review: a person reviews and merges \(now agents merge their own pull requests\)/);
   const pick = ship({ repo: "acme/app", workflow: "Solo" });
   assert.equal(pick.label, "Let agents merge their own pull requests in acme/app without a review, and use the workflow \"Solo\" in acme/app");

@@ -1,6 +1,7 @@
 import test, { type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { AGENT_TOOLS, AgentActions, READ_ONLY_TOOLS, type AgentActionDeps, type AgentTool } from "../server/agent-actions";
+import { PrAnswers } from "../server/pr-answers";
 import { CardActs, CardWorkers } from "../server/card-runner";
 import { isStepCard } from "../server/card-acts";
 import { FREE, HELD } from "../server/held-acts";
@@ -11,7 +12,7 @@ import { rpcBridge } from "../server/rpc-bridge";
 import { Store } from "../server/store";
 import type { Act } from "../server/their-word";
 import { TheirWord, type TurnNow } from "../server/their-word-gate";
-import { leaving } from "../server/held-plans";
+import { leaving, startsOf } from "../server/held-plans";
 import { ListCache } from "../server/list-cache";
 import { agentActor, DEVELOPER } from "../shared/actor";
 import { listRpc } from "../shared/contracts";
@@ -60,12 +61,16 @@ async function world(t: TestContext, o: { config?: ReturnType<typeof emptyPrWork
     engine: { sendPending: async () => { throw Error("unused"); }, activate: async () => { throw Error("unused"); } }, inbox: { list: async () => ({ enabled: true, rows: [] }), act: async () => ({ results: [] }), noteAction: async () => undefined },
   };
   const press = new AgentActions(deps);
+  // One thread that waits for an answer: it is as open as its pull request.
+  const answers = new PrAnswers({ directory: dir, store, now: () => clock, mode: async () => "work-around", asked: () => undefined, reply: async () => undefined, resolve: async () => undefined, read: async () => ({ where: "src/app.ts:4", last: "c1" }),
+    tails: async (_key, want) => ({ open: !w.closed, threads: new Map(want.map(id => [id, { resolved: false, canReply: true, canResolve: true, comments: [{ id: "c1", author: "dana", body: "Please rename this", at: clock - 60_000 }] }])) }) });
+  t.after(() => answers.stop());
   const cards = () => new CardActs({ at: "workspace", store, reachable: async () => true, asked: () => undefined, send: async id => { w.sent.push(id); }, retryMs: 5,
-    dry: (_tool, args) => stepPlan(args as StepArgs, { always: async change => { if (w.saveFails) throw new Error("The disk is full"); const { answered, ...input } = change; applyChange(w.config, input, ["sam"], answered); }, dry: (by, tool, given) => press.dry(by, tool, given), context, heads: async () => new Map([[KEY, w.head]]), setting: async () => ({ label: "Change it", items: [{ key: "workflow", name: "changing it", exact: "x" }] }) }),
+    dry: (tool, args) => tool === "pr_answers" ? answers.plan(args as never) : stepPlan(args as StepArgs, { always: async change => { if (w.saveFails) throw new Error("The disk is full"); const { answered, ...input } = change; applyChange(w.config, input, ["sam"], answered); }, dry: (by, tool, given) => press.dry(by, tool, given), context, heads: async () => new Map([[KEY, w.head]]), setting: async () => ({ label: "Change it", items: [{ key: "workflow", name: "changing it", exact: "x" }] }) }),
     world: async () => ({ state: await store.snapshot(), rows: [], now: clock, timeZone: null, workflows: null }) });
   let runner = cards();
   const gate = new StepGate({ assistant: async c => c === o.assistant, holder: async () => (await store.snapshot()).workspaces.find(x => x.enable_tracking) ?? null, store, mode: async () => "work-around", asked: () => undefined, now: () => clock, mine: async () => w.mine,
-    workflow: async repo => { if (w.settingDown) throw new Error("Can't read"); return workflowFor(w.config, repo, ["sam"]).workflow; }, word: (c, act, work, as) => word.run(c, act, work, as), freeze: (_w, args) => runner.freeze(crypto.randomUUID(), "pr_step", args) });
+    workflow: async repo => { if (w.settingDown) throw new Error("Can't read"); return workflowFor(w.config, repo, ["sam"]).workflow; }, word: (c, act, work, as) => word.run(c, act, work, as), answers, freeze: (_w, args) => runner.freeze(crypto.randomUUID(), "pr_step", args) });
   const agent = new AgentActions({ ...deps, theirWord: { applies: async c => c === o.assistant, run: (c, a, work) => word.run(c, a, work), workspace: context.workspace, mergeLabels: context.mergeLabels },
     prSteps: { run: (...a) => gate.run(...a), loosen: (...a) => gate.loosen(...a), saved: context.saved, into: context.into, more: async () => ["In example/app, agents may then merge by themselves."] } });
   const act = async (tool: AgentTool, args: Record<string, unknown>, by = ME) => {
@@ -74,8 +79,8 @@ async function world(t: TestContext, o: { config?: ReturnType<typeof emptyPrWork
     return await agent.run(by, tool, { ...(tool.startsWith("pr_") || tool === "use_host_settings" ? args : {}), confirm: true, planId: dry.planId }) as { ran?: boolean; card?: string; why?: string; next?: string };
   };
   const questions = async () => (await store.snapshot()).workspaces[0]!.questions as Question[];
-  const answer = async (id: string, choice: string, runs = true, shown?: { starts?: string; whole?: boolean }) => { await store.mutateWorkspace("workspace", x => { developerAnswer(x, id, choice, undefined, "send", clock, DEVELOPER, shown && { shown }); }); if (runs) { await runner.run(id); await runner.settle(); } };
-  return { w, say, act, questions, answer, store, bridge, restart: () => { word = theirWord(); runner = cards(); }, runner: () => runner };
+  const answer = async (id: string, choice: string, runs = true, shown?: { starts?: string; whole?: boolean }) => { await store.mutateWorkspace("workspace", x => { developerAnswer(x, id, choice, undefined, "send", clock, DEVELOPER, shown && { shown }); }); if (runs) { await runner.run(id); await runner.settle(); await answers.answered("workspace"); } };
+  return { w, turnEnded: () => answers.turnEnded(ME), say, act, questions, answer, store, bridge, restart: () => { word = theirWord(); runner = cards(); }, runner: () => runner };
 }
 const batch = (action: string, more: Record<string, unknown> = {}) => ({ action, keys: [KEY], ...more });
 const noReview = () => { const c = emptyPrWorkflowConfig(); applyChange(c, { repo: "example/app", review: "none" }, ["sam"]); return c; };
@@ -92,8 +97,8 @@ test("what works by a setting today keeps working, on the settings as they are s
   assert.equal(f.w.ran.length, 9, "stopping a merge and rerunning checks never wait");
   assert.deepEqual(await f.questions(), []);
   const thread = await f.act("pr_reply", { key: KEY, thread: "T1", body: "Fixed." });
-  assert.equal(thread.ran, undefined, "replies run as Review comments says, in their own handler");
-  assert.equal(f.w.ran.at(-1), "thread reply");
+  assert.equal(thread.ran, false, "nobody picked that agents reply by themselves (answers-wait-on-one-card)");
+  assert.equal(f.w.ran.length, 9);
 });
 
 test("No review allows nothing else, and nothing on somebody else's pull request", async t => {
@@ -457,17 +462,19 @@ test("every place that shows a step card's buttons says what the press does, and
   const NAMED: Record<string, object> = { reviewers: { reviewers: ["dana-k"] }, labels: { labels: ["docs"] }, assignees: { assignees: ["lee"] } }, seen: string[] = [];
   const calls: [AgentTool, Record<string, unknown>, boolean?][] = []; let thirds = 0;
   for (const [action, step] of Object.entries(BATCH_STEP)) if (typeof step === "string" && step !== "review") for (const keys of [[KEY], [KEY, "example/app#2"]]) calls.push(["pr_batch", { action, keys, ...NAMED[action.split("_").at(-1)!] }]);
-  for (const [tool, step] of Object.entries(TOOL_STEP) as [AgentTool, unknown][]) if (typeof step === "string" && !["batch", "review", "reply"].includes(step)) calls.push([tool, step === "reviewers" ? { prs: [KEY], reviewers: ["dana-k"] } : { pr: KEY }]);
+  for (const [tool, step] of Object.entries(TOOL_STEP) as [AgentTool, unknown][]) if (typeof step === "string" && !["batch", "review"].includes(step)) calls.push([tool, step === "reply" ? { key: KEY, thread: "T1", ...(tool === "pr_reply" ? { body: "Renamed it." } : { resolved: true }) } : step === "reviewers" ? { prs: [KEY], reviewers: ["dana-k"] } : { pr: KEY }]);
   for (const tool of LOOSENS) calls.push([tool, tool === "set_pr_workflow" ? { repo: "example/app", review: "none" } : { host: "laptop" }, true]);
   for (const [tool, args, setting] of calls) {
-    const what = `${tool} ${JSON.stringify(args)}`, f = await world(t);
+    const what = `${tool} ${JSON.stringify(args)}`, f = await world(t), answers = TOOL_STEP[tool] === "reply"; // those wait for the turn's end, on one card
     await f.store.mutate(s => { s.workspaces[0]!.prs.push(pr({ key: "example/app#2", number: 2, snapshot: snapshot({ title: "Another change" }) })); });
-    const out = await f.act(tool, args), w = async () => (await f.store.snapshot()).workspaces[0]!, q = (await f.questions()).find(x => x.id === out.card)!;
+    const out = await f.act(tool, args), w = async () => (await f.store.snapshot()).workspaces[0]!;
+    if (answers) await f.turnEnded();
+    const q = (await f.questions()).find(x => answers ? isOpen(x) : x.id === out.card)!;
     assert.ok(q, `${what}: ${out.why}`);
     if (!setting) assert.ok(q.title.includes((args.keys as string[] | undefined)?.length === 2 ? "2 pull requests" : KEY), `${what}: ${q.title}`);
     for (const [place, says] of Object.entries(await places(t, await w(), q))) assert.ok(says.includes(q.title), `${what}, ${place}: ${says}`);
     assert.equal(underTitle(q.question, q.title), "", `${what}: the opened card says it once`);
-    assert.match(q.background!, /An agent would like to do this\./);
+    assert.match(q.background!, answers ? /An agent answered a review comment\. Nothing is sent before you press\./ : /An agent would like to do this\./);
     // A third button allows more than this once, so a message that has it says that too.
     const always = q.options.find(o => o.always);
     if (always) { thirds++; assert.ok((await places(t, await w(), q))["Telegram and Slack"]!.includes(always.consequence!.replace("Does it now. ", "")), `${what}: ${always.consequence}`); }
@@ -475,9 +482,10 @@ test("every place that shows a step card's buttons says what the press does, and
     seen.push(q.title);
     if (setting) continue;
     f.w.closed = f.w.refuses = true;
-    await f.answer(q.id, "A");
-    const after = (await f.questions()).find(x => x.follows === q.id)!;
+    await f.answer(q.id, "A", true, answers ? { starts: startsOf(q, "A"), whole: true } : undefined);
+    const after = (await f.questions()).find(x => answers ? isOpen(x) : x.follows === q.id)!;
     assert.ok(after, `${what}: a card after it`);
+    if (answers) assert.equal(after.title, `1 answer didn't go through on ${KEY}`);
     for (const [place, says] of Object.entries(await places(t, await w(), after))) assert.ok(says.includes(after.title), `${what}, after, ${place}: ${says}`);
   }
   assert.ok(seen.length > 20, seen.join("\n")); assert.ok(thirds > 10, String(thirds));
