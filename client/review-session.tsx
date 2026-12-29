@@ -358,7 +358,7 @@ export function ReviewSessionScreen({ theme, compact, now, rows, stacks, all, pr
     if (unadded(at, review.comments, tr)) { if (box) closeBox(); return; }
     if (stands(verdict)) { pushToast("info", tr("prs.session.already")); return; }
     const key = at, summary = words.trim(), id = newOneShot(); given.add(id); turn(key); const mine = still(key);
-    tell(key, summary); keep(key, { ...allMine()[key], way: { id, verdict, words: summary, at: gestureNow() } }, took); hold(key, { id, verdict, until: gestureNow() + UNDO_MS });
+    if (took) setWords(words); tell(key, summary); keep(key, { ...allMine()[key], way: { id, verdict, words: summary, at: gestureNow() } }); hold(key, { id, verdict, until: gestureNow() + UNDO_MS });
     move(x => decide(x, verdict, summary, id), true);
     send(key, { key, head, op: "hold", hold: id, event: verdict, summary, seen: allMine()[key]!.told, listed: review.comments.map(x => x.id) }).then(out => { if (mine()) { learn(key, out.review); save(key); } },
       // The worker said no, or its answer was lost on the way: then it may hold the review all the same.

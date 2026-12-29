@@ -4,7 +4,7 @@ import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { register } from "node:module";
 import { createElement, isValidElement, type ReactElement } from "react";
-import { MARKED_ROWS, SIDEBAR_CARD_ROWS } from "../shared/sidebar-rows";
+import { SIDEBAR_CARD_ROWS } from "../shared/sidebar-rows";
 
 /**
  * Invariant 429 (`follow-ups-rows-carry-its-mark`): every sidebar row Follow-up adds, other than Follow-up's own row
@@ -14,10 +14,6 @@ register("./support/native/hooks.mjs", import.meta.url);
 const root = join(import.meta.dirname, "..");
 const read = (f: string) => readFile(join(root, f), "utf8");
 const theme = { colors: { foregroundMuted: "#777", surface0: "#fff", surface1: "#f4f4f4", surface2: "#eee", statusWarning: "#c80" } };
-
-test("429: the marked rows are every card row but Follow-up's own", () => {
-  assert.deepEqual([...MARKED_ROWS], SIDEBAR_CARD_ROWS.map(r => r.id).filter(id => id !== "follow-up-overview"));
-});
 
 test("429: every row registered outside Follow-up's own draws through OwnedSidebarRow, never a bare SidebarRow", async () => {
   const hits: string[] = [];

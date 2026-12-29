@@ -1,1 +1,2 @@
 - When your browser's storage is full, typing over a review's Summary from the PR's page no longer loses it if the app closes, and what you change in another window meanwhile still shows.
+- A Summary written on a PR's page is no longer lost when you send it from a second window while another review of that PR can still be undone.
