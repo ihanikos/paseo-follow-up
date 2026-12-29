@@ -75,6 +75,28 @@ async function shots({ shoot, call }) {
   };
   const words = "The counts live in memory, so each server keeps its own and a restart clears them. Can they go in the shared cache?";
 
+  // The plus beside a line, in the default themes and in Paseo's Zinc, whose accent is white: each state is a picture, and what mustn't happen is printed.
+  for (const look of ["zinc", "dark", "light"]) {
+    const theme = look === "light" ? "light" : "dark", o = look === "zinc" ? { init: () => { const k = "@paseo:app-settings"; localStorage.setItem(k, JSON.stringify({ ...JSON.parse(localStorage.getItem(k) ?? "{}"), theme: "zinc" })); } } : {};
+    const states = (page, size) => ({ box: page.getByTestId("follow-up-line-box"), step: async name => { await page.waitForTimeout(400); await page.screenshot({ path: join(out, `plus-${size}-${look}-${name}.png`), animations: "disabled" }); }, is: (what, ok) => console.log(`[plus] ${size} ${look} ${what}: ${ok ? "ok" : "NOT OK"}`) });
+    for (const [size, vp] of [["2560", W2560], ["1440", W1440]]) await add(`plus-${size}-${look}`, vp, theme, async page => {
+      await start(page, vp); await goTo(page, "One invoice"); await vis(page.getByRole("button", { name: /^Go to src\/billing\/types\.ts/ })).click(); await page.waitForTimeout(1500);
+      const { box, step, is } = states(page, size), row = text => vis(page.locator('[data-path="src/billing/types.ts"] [data-ln^="new"], [data-path="src/billing/types.ts"] [data-ln^="both"]').filter({ hasText: text })), first = row("private readonly max"), last = row("BillingTypes7");
+      const code = first.locator(":scope > :last-child"), marked = () => page.locator("[data-ln][data-on]").count(), button = page.locator("#follow-up-comment-here").filter({ visible: true }), away = async () => { if (await box.count()) await page.keyboard.press("Escape"); await page.waitForTimeout(200); };
+      await code.hover({ position: { x: 90, y: 9 } }); await step("1-hover");
+      await code.click({ position: { x: 90, y: 9 } }); await page.waitForTimeout(700); is("a press on the code opens nothing", !await box.count() && !await marked()); await away();
+      await code.dblclick({ position: { x: 60, y: 9 } }); await page.waitForTimeout(700); is("a double press selects a word and offers Comment, nothing else", !await box.count() && await button.count() === 1); await step("5-selected"); await away(); await page.evaluate(() => getSelection().removeAllRanges());
+      const a = await first.locator("[data-no]").boundingBox(), b = await last.locator("[data-no]").boundingBox(); await page.mouse.move(a.x + a.width - 11, a.y + 9); await page.mouse.down(); await page.mouse.move(b.x + b.width - 11, b.y + 9, { steps: 8 }); is("no box while dragging", !await box.count() && await marked() > 1); await step("2-drag"); await page.mouse.up(); await box.waitFor(); is("one box after it", await box.count() === 1); await away(); is("Esc closes an empty box", !await box.count());
+      await first.locator("[data-no]").click(); await box.waitFor(); await step("3-box"); await page.keyboard.type("Can this limit come from the settings? A customer with many invoices reaches it in a day, and then nobody hears about the ones after it until the next morning."); await step("4-words");
+      await last.locator(":scope > :last-child").dblclick({ position: { x: 60, y: 9 } }); is("code selected beside an open box leaves it", await box.count() === 1 && (await box.locator("textarea").inputValue()).startsWith("Can this limit")); await page.evaluate(() => getSelection().removeAllRanges());
+    }, o);
+    await add(`phone-plus-${look}`, PHONE, theme, async page => {
+      await start(page, PHONE); await tap(page, /\d+ of \d+ done$/); await goTo(page, "Limit login"); await page.mouse.move(195, 500); const { box, step, is } = states(page, "phone");
+      const line = page.locator('[data-ln]:has-text("+")').filter({ visible: true }); for (let i = 0; i < 20 && !await line.count(); i++) { await page.mouse.wheel(0, 300); await page.waitForTimeout(150); }
+      await line.nth(3).evaluate(n => n.scrollIntoView({ block: "center" })); await page.waitForTimeout(400); const at = await line.nth(3).boundingBox(), ask = page.getByTestId("follow-up-pr-files-all").getByRole("button", { name: "Comment", exact: true }).filter({ visible: true }); await page.mouse.click(at.x + 140, at.y + 8); await page.waitForTimeout(500); is("a tap does nothing", !await box.count() && !await ask.count());
+      await page.mouse.move(at.x + 140, at.y + 8); await page.mouse.down(); await page.waitForTimeout(600); await page.mouse.up(); await page.waitForTimeout(400); await step("1-held"); if (await ask.count()) await ask.click(); await box.waitFor(); await page.waitForTimeout(500); await step("2-box"); await page.keyboard.type("Who clears this map?"); await step("3-words"); page.keepFocus = true;
+    }, o);
+  }
   for (const theme of ["dark", "light"]) for (const [size, vp] of [["2560", W2560], ["1920", { width: 1920, height: 1920 / 16 * 9 }], ["1440", W1440]]) {
     await add(`entry-${size}-${theme}`, vp, theme, page => list(page, vp));
     await add(`start-${size}-${theme}`, vp, theme, page => start(page, vp));
@@ -159,15 +181,15 @@ async function shots({ shoot, call }) {
       const step = async name => { await page.waitForTimeout(500); await page.screenshot({ path: join(out, `code-${size}-${theme}-${name}.png`) }); };
       await page.getByTestId("follow-up-pr-last-time").filter({ visible: true }).first().scrollIntoViewIfNeeded(); await step("0-last-time");
       await vis(page.getByRole("button", { name: /^Go to src\/billing\/types\.ts/ })).click(); await page.waitForTimeout(1500);
-      const line = text => vis(page.locator('[data-path="src/billing/types.ts"] [data-ln^="new"]').filter({ hasText: text })), box = page.getByTestId("follow-up-line-box");
+      const line = text => vis(page.locator('[data-path="src/billing/types.ts"] [data-ln^="new"]').filter({ hasText: text })), plus = text => line(text).locator("[data-no]"), box = page.getByTestId("follow-up-line-box");
       const say = async what => console.log(`[code] ${what}: ${JSON.stringify(await page.evaluate(() => ({ boxes: document.querySelectorAll('[data-testid="follow-up-line-box"]').length, on: document.querySelectorAll("[data-ln][data-on]").length, notes: document.querySelectorAll('[id^="follow-up-line-note:"]').length, typing: document.activeElement?.tagName, session: document.querySelector('[data-testid="follow-up-review-session"] [aria-current="true"]')?.getAttribute("aria-label") })))}`);
       const from = await line("private readonly max").locator("[data-no]").boundingBox(), to = await line("BillingTypes7").locator("[data-no]").boundingBox();
       await page.mouse.move(from.x + 20, from.y + 9); await page.mouse.down(); await page.mouse.move(to.x + 20, to.y + 9, { steps: 6 }); await say("dragging"); await page.mouse.up();
       await box.waitFor(); await page.keyboard.type("Can this limit come from the settings, a and r are letters here."); await say("typing"); await step("1-write");
       await page.keyboard.press("Control+g"); await page.waitForTimeout(300); await say("suggesting"); await step("2-suggest"); await page.keyboard.press("Control+g"); await page.waitForTimeout(200);
       await page.keyboard.press("Control+Enter"); await box.waitFor({ state: "detached" }); await say("added");
-      await line("return false; // the caller").click(); await box.waitFor(); await page.keyboard.type("half a thought"); await line("this.pending.set").click(); await say("a stray press"); await page.keyboard.press("Escape"); await page.waitForTimeout(300); await say("Esc");
-      await line("return false; // the caller").click(); await page.waitForTimeout(400); console.log(`[code] again there: ${await box.locator("textarea").inputValue()}`); await page.keyboard.press("Control+Enter"); await box.waitFor({ state: "detached" });
+      await plus("return false; // the caller").click(); await box.waitFor(); await page.keyboard.type("half a thought"); await line("this.pending.set").click(); await say("a press on the code"); await page.keyboard.press("Escape"); await page.waitForTimeout(300); await say("Esc");
+      await plus("return false; // the caller").click(); await page.waitForTimeout(400); console.log(`[code] again there: ${await box.locator("textarea").inputValue()}`); await page.keyboard.press("Control+Enter"); await box.waitFor({ state: "detached" });
       for (const k of ["ArrowDown", "ArrowDown", "Shift+ArrowDown", "Shift+ArrowDown"]) await page.keyboard.press(k); await say("arrows"); await step("3-keyboard");
       await page.keyboard.press("Escape"); await say("Esc"); for (const k of ["n", "Enter"]) { await page.keyboard.press(k); await page.waitForTimeout(700); } await say("n, Enter"); await page.keyboard.press("Escape"); await page.waitForTimeout(300);
       await vis(page.getByRole("button", { name: /^Go to src\/billing\/totals\.ts/ })).click(); await page.waitForTimeout(1200); await page.keyboard.press("n"); await page.waitForTimeout(700); await page.keyboard.press("n"); await page.waitForTimeout(700); await page.keyboard.press("Enter"); await page.waitForTimeout(400); await page.keyboard.type("Then a test with two currencies too?"); await page.keyboard.press("Control+Enter"); await page.waitForTimeout(1200); await say("replied"); await step("4-waits");
@@ -180,9 +202,10 @@ async function shots({ shoot, call }) {
         // The description's own selection is the same button.
         const b = await words.boundingBox(); await page.mouse.move(b.x + 4, b.y + 10); await page.mouse.down(); await page.mouse.move(b.x + 170, b.y + 10, { steps: 6 }); await page.mouse.up(); await page.waitForTimeout(300); await page.screenshot({ path: join(out, `select-${where}-${size}-${theme}-0-description.png`) });
         console.log(`[select] ${where} ${size} description: ${await page.locator("[data-review-block]").first().locator("xpath=..").getByRole("button", { name: /^Comment/ }).filter({ visible: true }).count() ? "ok" : "NOT OK"}`);
-        const here = vis(page.locator("#follow-up-comment-here")).getByRole("button"); await here.click(); await page.getByLabel("Your comment").filter({ visible: true }).first().waitFor({ timeout: 5000 }); console.log(`[select] ${where} ${size} description, pressed with the mouse: ok`); await page.keyboard.press("Escape"); await page.waitForTimeout(300); await vis(page.getByText("All", { exact: true })).click(); await vis(page.getByRole("button", { name: /^Go to src\/billing\/types\.ts/ })).waitFor({ timeout: 30_000 }); }
+        const here = vis(page.locator("#follow-up-comment-here")).getByRole("button"); await here.click(); await page.getByLabel("Your comment").filter({ visible: true }).first().waitFor({ timeout: 5000 }); console.log(`[select] ${where} ${size} description, pressed with the mouse: ok`); await page.keyboard.press("Escape"); await page.waitForTimeout(300); await vis(page.getByText("All", { exact: true })).click(); await page.locator('[data-path="src/billing/types.ts"]').first().waitFor({ state: "attached", timeout: 30_000 }); await page.waitForTimeout(1000); }
       const file = '[data-path="src/billing/types.ts"]', box = page.getByTestId("follow-up-line-box"), button = page.locator('[data-testid="follow-up-pr-files-all"]').getByRole("button", { name: /^Comment/ }).filter({ visible: true });
-      await vis(page.getByRole("button", { name: /^Go to src\/billing\/types\.ts/ })).click(); await page.waitForTimeout(1500);
+      // The PR's own page has no file tree beside the diffs at 1440.
+      const there = page.getByRole("button", { name: /^Go to src\/billing\/types\.ts/ }).filter({ visible: true }); await (await there.count() ? there.first().click() : page.locator(file).first().evaluate(n => n.scrollIntoView())); await page.waitForTimeout(1500);
       const cell = (text, side) => vis(page.locator(`${file} [data-ln^="${side}"]`).filter({ hasText: text })).locator(":scope > :last-child");
       const is = async (what, ok) => { console.log(`[select] ${where} ${size} ${what}: ${ok ? "ok" : "NOT OK"}`); if (!ok) { await page.screenshot({ path: join(out, `select-${where}-${size}-${theme}-FAILED.png`) }); throw new Error(what); } };
       const drag = async (a, b, x = [70, 190]) => { const p = await a.boundingBox(), q = await b.boundingBox(); await page.mouse.move(p.x + x[0], p.y + 9); await page.mouse.down(); await page.mouse.move(q.x + x[1], q.y + 9, { steps: 8 }); const early = await button.count(); await page.mouse.up(); await page.waitForTimeout(250); return early; };
@@ -203,7 +226,7 @@ async function shots({ shoot, call }) {
     // A push while a comment waits: the review comes back, the comment goes along with its line, and then it can be sent.
     await add(`code-pushed-${size}-${theme}`, vp, theme, async page => {
       await start(page, vp); await goTo(page, "Limit login"); const line = page.locator('[data-testid="follow-up-review-now"] [data-ln^="new"]').filter({ hasText: /\w{4}/ });
-      await line.nth(2).click(); await page.getByTestId("follow-up-line-box").waitFor(); await page.keyboard.type("Who clears this map?"); await page.keyboard.press("Control+Enter"); await vis(page.locator('[id^="follow-up-line-note:"]')).waitFor();
+      await line.nth(2).locator("[data-no]").click(); await page.getByTestId("follow-up-line-box").waitFor(); await page.keyboard.type("Who clears this map?"); await page.keyboard.press("Control+Enter"); await vis(page.locator('[id^="follow-up-line-note:"]')).waitFor();
       await key(page, "r"); await page.keyboard.type(words); await page.waitForTimeout(200); PUSHED.add(6131);
       try {
         await page.keyboard.press("Control+Enter");
@@ -240,7 +263,7 @@ async function shots({ shoot, call }) {
       await vis(page.getByText(/Adding floats/)).scrollIntoViewIfNeeded(); await page.waitForTimeout(1500); });
     await add(`phone-code-${theme}`, PHONE, theme, async page => { await start(page, PHONE); await tap(page, /\d+ of \d+ done$/); await goTo(page, "Limit login"); await page.mouse.move(195, 500);
       const line = page.locator('[data-ln]:has-text("+")').filter({ visible: true }); for (let i = 0; i < 20 && !await line.count(); i++) { await page.mouse.wheel(0, 300); await page.waitForTimeout(150); }
-      const at = await line.nth(3).boundingBox(); await page.mouse.move(at.x + 120, at.y + 8); await page.mouse.down(); await page.waitForTimeout(600); await page.mouse.up(); await page.waitForTimeout(900);
+      await line.nth(3).evaluate(n => n.scrollIntoView({ block: "center" })); await page.waitForTimeout(400); const at = await line.nth(3).boundingBox(); await page.mouse.move(at.x + 140, at.y + 8); await page.mouse.down(); await page.waitForTimeout(600); await page.mouse.up(); await page.waitForTimeout(500); await page.getByTestId("follow-up-pr-files-all").getByRole("button", { name: "Comment", exact: true }).click(); await page.waitForTimeout(900);
       await vis(page.getByRole("button", { name: "One line more" })).click(); await page.waitForTimeout(500); await page.keyboard.type("Who clears this map?"); await page.waitForTimeout(600);
       // A small phone with its keyboard up: the box gives way, the code and both buttons stay.
       const low = join(out, `phone-code-low-${theme}.png`); await page.setViewportSize({ width: PHONE.width, height: 400 }); await vis(page.getByRole("button", { name: /^Suggest a change/ })).click(); await page.waitForTimeout(500); await page.screenshot({ path: low });
