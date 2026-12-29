@@ -12,6 +12,7 @@ import { trackedGroup } from "../shared/home";
 import { questionSchema } from "../shared/questions";
 import { askSays, joinAsks, quietAsks, quietTasks, stillNeededAlert, stillNeededList, stillNeededTitle } from "../shared/still-needed";
 import { clock, workspace } from "./fixtures";
+import { until } from "./support/until";
 
 const { QueryClientProvider } = await import("@tanstack/react-query");
 const { StillNeededRow } = await import("../client/still-needed");
@@ -105,7 +106,7 @@ test("Keep goes by the ask's id; Drop is the ask's own Remove", async t => {
 
 test("the week's closes are listed with their reason and Undo", async t => {
   const { r } = await row(t, ["Q1"], { closed: [{ id: "w1/Q9", workspaceId: "w1", title: "Merge #12", reason: "#12 merged.", at: ago(1) }] });
-  for (let i = 0; i < 20 && !/Closed by Follow-up this week/.test(JSON.stringify(r.toJSON())); i++) await act(async () => { await new Promise(res => setImmediate(res)); });
+  await until(async () => { await act(async () => { await new Promise(res => setImmediate(res)); }); return /Closed by Follow-up this week/.test(JSON.stringify(r.toJSON())); }, "the week's closes");
   const fold = r.root.findAll(n => typeof n.props.onPress === "function" && n.props.accessibilityState?.expanded === false).at(-1)!;
   await act(async () => { fold.props.onPress(); });
   assert.match(JSON.stringify(r.toJSON()), /#12 merged\./);

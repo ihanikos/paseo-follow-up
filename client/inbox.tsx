@@ -4,7 +4,6 @@ import { View } from "react-native";
 import { Text } from "./text";
 import type { PluginClientContext } from "@getpaseo/plugin/client";
 import { Icon } from "@getpaseo/plugin/client/ui";
-import { flagHeadline, type Headline } from "../shared/headline";
 import { nextAfter, snoozeUntil, wakeLabel, type InboxRow } from "../shared/inbox";
 import { Button, focusSoon, rowDomId, type Theme } from "./kit";
 import { raised } from "./theme";
@@ -24,8 +23,6 @@ export function useInbox<T>(store: InboxStore, select: () => T): T {
   return select();
 }
 
-/** The row's headline, the same one the pill and the brief card use. A snoozed row keeps its reason, in muted tones. */
-export const rowHeadline = (row: InboxRow, now: number): Headline | null => flagHeadline({ ...row, snooze: null }, now);
 
 /** "until 09:00", "until Tue 09:00", "until next event": a Later's wake time for the Undo bar. */
 export const laterLabel = (until: string, now: number, t: Tr = english) => { const w = wakeLabel({ until, at: new Date(now).toISOString() }, now); return w ? t("needsYou.inbox.until", { subject: w }) : t("needsYou.inbox.snoozed"); };

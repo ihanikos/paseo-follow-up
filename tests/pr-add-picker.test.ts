@@ -21,11 +21,17 @@ async function picker(t: import("node:test").TestContext, props: object, suggest
   let r!: Rendered;
   await act(() => { r = create(createElement(QueryClientProvider, { client }, createElement(ReviewerPicker, { repo: "example/app", author: null, theme, compact: false, busy: false, onCancel() {}, onRequest: (p: { login: string }[]) => { asked.push(p.map(x => x.login)); }, ...props }))); });
   t.after(async () => { await act(() => { r.unmount(); }); client.clear(); rpc.reply = prior; });
-  const press = async (label: string) => { const [b] = r.root.findAll(n => typeof n.type !== "string" && n.props.accessibilityLabel === label && !!n.props.onPress); assert.ok(b, `a button ${label}`); await act(async () => { b!.props.onPress(); }); };
+  // As long as it takes: a set number of rounds runs out on a busy machine. Each look is its own act, which draws what came.
+  const drawnWhen = (check: () => boolean, what: string) => until(async () => { await act(async () => { await new Promise(done => setImmediate(done)); }); return check(); }, what);
+  // An answer that is read isn't drawn yet, so the button may come a little after `settle`.
+  const press = async (label: string) => {
+    const button = () => r.root.findAll(n => typeof n.type !== "string" && n.props.accessibilityLabel === label && !!n.props.onPress)[0];
+    await drawnWhen(() => !!button(), `a button ${label}`); const b = button(); await act(async () => { b!.props.onPress(); });
+  };
   const field = () => r.root.findAll(n => typeof n.type !== "string" && !!n.props.onChangeText)[0]!;
   const drawn = () => r.root.findAll(n => typeof n.type !== "string" && /^Add /.test(n.props.accessibilityLabel ?? "") && !/^Add labels/.test(n.props.accessibilityLabel) && "aria-selected" in n.props && !!n.props.onPress);
   const names = () => [...new Set(drawn().map(n => (n.props.accessibilityLabel as string).slice(4)))];
-  const shown = async (least: number) => { for (let i = 0; i < 50 && names().length < least; i++) await act(async () => { await new Promise(done => setImmediate(done)); }); };
+  const shown = (least: number) => drawnWhen(() => names().length >= least, `${least} suggestions in the list`);
   return { asked, press,
     focus: async () => { await act(async () => { field().props.onFocus(); }); if (Array.isArray(suggestions)) await shown(Math.min(1, suggestions.length)); },
     enter: async () => { await act(async () => { field().props.onSubmitEditing(); }); },

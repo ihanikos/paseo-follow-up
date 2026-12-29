@@ -1,0 +1,1 @@
+- If you wrote a review's Summary on a PR's page and the app closed before it was saved, the review session now shows it, so it goes with your verdict.

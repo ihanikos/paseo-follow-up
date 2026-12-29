@@ -1,0 +1,1 @@
+- Words you already sent in a review are asked about before they go a second time.

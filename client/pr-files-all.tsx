@@ -329,7 +329,7 @@ export function FilesAll({ ctx, s, files, tree, filter, layout: wanted, width, c
     if (!box || top < under || box.bottom > edge(sc) + sc.clientHeight - 8) { const was = sc.scrollTop; sc.scrollTop += top - under - 4 * lineH; if (sc.scrollTop !== was) hear.current(); }
     if (el) { goal.current = null; landOn(to.id, c.accent, pen.current); pen.current = false; }
   });
-  const lines = useLinePress(root, writing, { compact, walks: !!room.all, accent: c.accent, tint: withAlpha(c.accent, 0.16), lines: path => drawn.current.get(path)?.lines,
+  const lines = useLinePress(root, writing, { compact, walks: !!room.all, accent: c.accent, ink: c.accentForeground, tint: withAlpha(c.accent, 0.16), lines: path => drawn.current.get(path)?.lines,
     screen: () => { const sc = scroller.current!, top = edge(sc); return { top: top + room.held + HEAD_H, bottom: top + sc.clientHeight }; }, scroll: by => { scroller.current!.scrollTop += by; hear.current(); } });
   // Handlers that keep their identity, so a scroll's draw touches only what came near.
   const actions = useRef({ fold: (_: PrFile) => {}, view: (_: PrFile) => {}, jump: (_: string) => {}, retry: () => {} });
@@ -522,7 +522,7 @@ const Chunk = memo(function Chunk({ c, d, talk, index, compact }: { c: Colors; d
     const paint = linePainter(l.text, d.patch.marks?.[i], d.patch.changed?.[i], palette, tone ? withAlpha(tone, light ? 0.3 : 0.42) : null);
     const number = side === "both" ? compact || d.sole ? `${l.new ?? l.old}` : `${pad(l.old, d)} ${pad(l.new, d)}` : `${side === "old" ? l.old : l.new}`;
     const said = `${number} ${l.kind === "add" ? "+" : l.kind === "del" ? "−" : " "}`, num = { width: d.gutter, paddingRight: 10, textAlign: "right", color: tone ?? c.foregroundMuted } as const;
-    return createElement(WEB ? "div" : View as never, { key: side, ...(WEB ? { "data-ln": `${side} ${i}` } : write ? touch(() => { const p = pickLines(d.path, d.lines, side === "both" ? sideOf(d.lines, i) : side, i); if (p) write.open(p); else write.far(); }) : {}), style: { ...SIDE, ...(!tone ? {} : WEB && d.sole ? { background: `linear-gradient(${wash(tone)}, ${wash(tone)}) 0 0 / ${d.tint}px 100% no-repeat` } : { backgroundColor: wash(tone) }) } } as never,
+    return createElement(WEB ? "div" : View as never, { key: side, ...(WEB ? { "data-ln": `${side} ${i}` } : write ? touch(() => write.open(pickLines(d.path, d.lines, side === "both" ? sideOf(d.lines, i) : side, i))) : {}), style: { ...SIDE, ...(!tone ? {} : WEB && d.sole ? { background: `linear-gradient(${wash(tone)}, ${wash(tone)}) 0 0 / ${d.tint}px 100% no-repeat` } : { backgroundColor: wash(tone) }) } } as never,
       WEB ? createElement("div", { key: "n", "data-no": "", "aria-hidden": true, style: { ...num, fontFamily: MONO, flexShrink: 0, boxSizing: "border-box", whiteSpace: "pre", userSelect: "none" } } as never, said)
         : <Text key="n" accessibilityElementsHidden importantForAccessibility="no" style={{ ...num, ...code }}>{said}</Text>,
       WEB ? webCode(l.text, cap, paint) : <CodeText key="code" text={l.text} code cap={cap} color={c.foreground} paint={paint} />);

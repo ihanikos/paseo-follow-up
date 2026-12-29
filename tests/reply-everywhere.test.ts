@@ -114,17 +114,20 @@ test("Home's rows: Reply on every one somebody can answer, none where nobody can
   }
 });
 
-test("the weekly archive review's card takes a Reply: to the Assistant, in every state, and the next review starts clean", async () => {
+test("the weekly archive review's card takes a Reply once opened: to the Assistant, done or failed, and the next review starts clean", async () => {
   const { reviewTitle } = await import("../shared/archive-review");
   const view = (patch = {}) => ({ id: "r1", state: "done", when: "Mon 09:00", at: "2026-01-05T09:00:00.000Z", count: 1, read: 1, later: 0, reason: null, rows: [{ workspaceId: "w1", title: "Export retries", verdict: "proven", line: "Goal met", state: "open", note: null, agentId: null }], ...patch });
   const row = (v: ReturnType<typeof view>, over = {}) => homeAlert({ source: "follow-up", key: "archive-review", title: reviewTitle(v), detail: null, review: v as never, ...over });
-  for (const stacked of [false, true]) for (const v of [view(), view({ state: "running", rows: [] }), view({ state: "failed", reason: "It stopped", rows: [] })]) {
+  for (const stacked of [false, true]) for (const v of [view(), view({ state: "failed", reason: "It stopped", rows: [] })]) {
     forgetSentReplies(); answers();
     const r = await draw(createElement(AlertRows, { theme, compact: stacked, stacked, alerts: [row(v)], onDismissed: () => {} }));
+    assert.equal(pressable(r, /^Reply about /).length, 0, "the closed row is one line");
+    await press(r, /^Archive review · /);
     await press(r, /^Reply about Archive review of 2026-01-05/); await type(r, "Keep the export one"); await press(r, /^Send reply$/);
     assert.deepEqual(sentReplies().map(i => i.target), [{ alert: "follow-up/archive-review" }], v.state);
     await act(async () => { r.unmount(); });
     const off = await draw(createElement(AlertRows, { theme, compact: stacked, stacked, alerts: [row(v, { canReply: false })], onDismissed: () => {} }));
+    if (!pressable(off, /^Reply about /).length) await press(off, /^Archive review · /);
     assert.equal(pressable(off, /^Reply about /).length, 0, "nobody would read it");
     await act(async () => { off.unmount(); });
   }

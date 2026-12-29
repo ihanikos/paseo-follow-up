@@ -1,0 +1,2 @@
+- The Stack box on a pull request's page draws its line as clearly as the list does.
+- Every reviewer on a pull request's page says what they did, like Approved, also when the top already names them.
