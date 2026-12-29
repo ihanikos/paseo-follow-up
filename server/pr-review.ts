@@ -167,10 +167,10 @@ export class PrReviews {
   private async all(): Promise<ReviewDrafts> {
     if (this.value) return this.value;
     await (this.loading ??= (async () => {
-      const { records, found } = await readRecords<ReviewDraft>(this.path, reviewDraftSchema as never);
+      this.store ??= new WriteBehind<ReviewDrafts>({ path: this.path, encode: v => JSON.stringify(v), forget: () => { this.value = null; this.loading = null; } });
+      const { records, found } = await this.store.reading(readRecords<ReviewDraft>(this.path, reviewDraftSchema as never));
       // "save" tells it what went without waiting for it, and nothing of a review is shown without knowing whether it waits.
       await this.held.ready();
-      this.store = new WriteBehind<ReviewDrafts>({ path: this.path, encode: v => JSON.stringify(v) });
       this.value = records; if (found) this.store.set(records);
     })().catch(e => { this.loading = null; throw e; }));
     return this.value!;

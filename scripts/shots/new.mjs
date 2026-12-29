@@ -32,7 +32,7 @@ async function newShots({ shoot, call, out, home, billing }) {
   const dialog = page => page.locator('[role="dialog"][aria-label="Dispatch"]').filter({ visible: true }).first();
   const row = (page, name) => dialog(page).getByRole("button", { name }).filter({ visible: true }).first();
   // A preview is up: its instructions toggle, or (project still to pick) the line standing in for the fields.
-  const preview = page => dialog(page).getByText(/^((Show|Hide) instructions|From, branch and agent fill in once you pick a project\.)$/).filter({ visible: true }).first().waitFor();
+  const preview = page => dialog(page).getByText(/^((Show|Hide) instructions|The agent gets exactly what you wrote\.|From, branch and agent fill in once you pick a project\.)$/).filter({ visible: true }).first().waitFor();
   const narrow = async (page, vp) => { if (vp.width < 768) { await page.setViewportSize(vp); await page.waitForTimeout(300); } };
   const openFromHome = async (page, vp, { list = true } = {}) => {
     await openHome(page); await narrow(page, vp);
@@ -121,7 +121,7 @@ async function newShots({ shoot, call, out, home, billing }) {
       check(`${device} ${theme}: words naming two projects ask, both tagged`, await dialog(page).getByText("in your words").count() >= 2);
     });
     // A real task's worth of words: the field grows with them (to about seven lines), the preview stays put while
-    // typing (preview-stays-while-typing) and its first message says the words once (a-prompt-says-each-thing-once).
+    // typing (preview-stays-while-typing).
     await shoot(name("long"), vp, theme, async page => {
       await startWords(page, vp, "Add a CSV export to the audit log page. The finance team asked for it for the quarterly review, so include the actor, the action, the target and the time in the workspace's zone. Keep the existing filters: whatever the page shows is what the file holds. Large exports should stream rather than build in memory, and the button should say how many rows it will write.");
       if (!phone) {
@@ -136,9 +136,10 @@ async function newShots({ shoot, call, out, home, billing }) {
         const grown = await field.boundingBox(); const grownHidden = await field.evaluate(el => el.scrollHeight - el.clientHeight);
         check(`${theme} ${device}: the task field grows with the words`, !!grown && !!box && grown.height > box.height && grown.height > 96 && grownHidden <= 1, { grown, grownHidden });
         await field.fill(words); await page.waitForTimeout(400);
-        await dialog(page).getByText("Show instructions", { exact: true }).filter({ visible: true }).first().click();
-        const message = (await dialog(page).getByText(/^Work on the task below\./).allInnerTexts())[0] ?? "";
-        check(`${theme} ${device}: the first message says the words once`, message.split("Add a CSV export to the audit log page").length === 2, { message });
+        // Typed words go as they are (Send as is): the first button, with nothing of ours to unfold.
+        await dialog(page).getByText("The agent gets exactly what you wrote.").filter({ visible: true }).first().waitFor();
+        const buttons = await dialog(page).getByRole("button", { name: /^(Send as is|Create PR)/ }).filter({ visible: true }).evaluateAll(els => els.map(el => el.getAttribute("aria-label") ?? el.innerText));
+        check(`${theme} ${device}: typed words offer Send as is first, then Create PR`, /^Send as is/.test(buttons[0] ?? "") && /^Create PR/.test(buttons[1] ?? "") && await dialog(page).getByText("Show instructions", { exact: true }).filter({ visible: true }).count() === 0, { buttons });
       }
     });
     await shoot(name("github"), vp, theme, async page => { await openFromHome(page, vp); await type(page, "https://github.com/example/app/issues/77"); if (phone) await pick(page, /^Pasted/); else await preview(page); });

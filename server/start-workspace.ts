@@ -13,7 +13,7 @@ import type { DispatchInput, DispatchPlan } from "./dispatch";
 import type { ChatTail, TailRow } from "./chat-tail";
 import { ledgerSender, type Sources } from "./inbox-classifier";
 import { ENVELOPE_SEPARATOR } from "../shared/queue";
-import { isTheirs } from "./sent-records";
+import { isTheirs, programSent } from "./sent-records";
 
 /**
  * start_workspace for any followed main agent (any-agent-starts-a-workspace, docs/dispatch.md): the developer asks an
@@ -58,6 +58,16 @@ export async function theirOwn(item: PromptItem, at: number, agentId: string, so
   return theirs && await isTheirs(message, agentId, sources) ? ownWords(replyWords(sender.text)) || null : null;
 }
 
+/**
+ * The words of a message that reads like theirs, but that nobody can say they wrote (`theirOwn` is null for it); null when
+ * a program is known to have sent it. Allowing needs that proof and taking back doesn't: it allows nothing and answers
+ * nothing, and a no in it takes back what they asked for before.
+ */
+export async function maybeTheirs(item: PromptItem, agentId: string, sources: Sources): Promise<string | null> {
+  const sender = messageSender(item.text), message = { text: item.text, messageId: item.messageId ?? null, clientMessageId: item.clientMessageId ?? null };
+  return sender.kind === "developer" && !await programSent(message, agentId, sources) ? ownWords(replyWords(sender.text)) || null : null;
+}
+
 /** What is still on its way to their screen when they press Send. */
 const SHOWN_MS = 1_000;
 /** A device's clock may be this far ahead of the host's. More, and it is wrong, so nobody knows when they pressed Send. */
@@ -67,15 +77,17 @@ const APP_SENT_AT = /^(?:draft_)?msg_(\d{13})_/;
 /**
  * What a "yes" can be about: whether a row was there in full before they sent the message at `prompt`. The chat's time of a
  * message is when the host got it, which can be long after, so the earliest known time counts: the one in the app's id, or
- * for a message Follow-up delivered the one in its own list. Not knowing is no. Every reader of a proposal asks this.
+ * for a message Follow-up delivered the one in its own list. For one sent with Dictation it is when the recording began. Not knowing is no. Every reader of a proposal asks this.
  */
-export async function seenBefore(entries: readonly TailRow[], prompt: number, agentId: string, sources: Pick<Sources, "ledger">): Promise<(row: number) => boolean> {
-  const item = entries[prompt]?.item as { messageId?: string; clientMessageId?: string } | null | undefined, arrived = Date.parse(entries[prompt]?.timestamp ?? "");
+export async function seenBefore(entries: readonly TailRow[], prompt: number, agentId: string, sources: Pick<Sources, "ledger" | "notBefore">): Promise<(row: number) => boolean> {
+  const item = entries[prompt]?.item as { text?: unknown; messageId?: string; clientMessageId?: string } | null | undefined, arrived = Date.parse(entries[prompt]?.timestamp ?? "");
   const ids = [item?.messageId, item?.clientMessageId].filter((id): id is string => !!id), pressed = ids.map(id => Number(APP_SENT_AT.exec(id)?.[1])).filter(Number.isFinite);
   if (!Number.isFinite(arrived) || pressed.some(at => at > arrived + CLOCK_MS)) return () => false;
   const noted = pressed.length ? [] : (await sources.ledger().catch(() => null))?.filter(l => l.agentId === agentId && !!l.messageId && ids.includes(l.messageId)).map(l => Date.parse(l.at));
   if (!noted) return () => false;
-  const sent = Math.min(arrived, ...pressed, ...noted.filter(Number.isFinite)), idOf = (e: TailRow) => { const i = e.item as { type?: string; messageId?: string } | null; return i?.type === "assistant_message" ? i.messageId : undefined; };
+  const known = [...pressed, ...noted].filter(Number.isFinite);
+  if (!known.length) { const began = typeof item?.text === "string" ? await sources.notBefore?.(agentId, item.text, arrived).catch(() => null) : null; if (typeof began !== "number" || began > arrived) return () => false; known.push(began); }
+  const sent = Math.min(arrived, ...known), idOf = (e: TailRow) => { const i = e.item as { type?: string; messageId?: string } | null; return i?.type === "assistant_message" ? i.messageId : undefined; };
   const after = new Set(entries.slice(prompt + 1).map(idOf).filter(Boolean));
   // A row's time is its last part's. The same message going on after theirs wasn't finished either.
   return row => Date.parse(entries[row]?.timestamp ?? "") + SHOWN_MS <= sent && !after.has(idOf(entries[row]!));
@@ -83,7 +95,7 @@ export async function seenBefore(entries: readonly TailRow[], prompt: number, ag
 
 /** The developer's last messages in an agent's chat, newest first, each with what the agent said before it. */
 export async function developerTurns(read: (limit: number) => Promise<ChatTail>, agentId: string, sources: Sources, now: number, max = DEVELOPER_TURNS, enough: (turns: AskTurn[]) => boolean = turns => !!startAsk(turns), /** A proposal holds the agent's own tool calls too: what it put on a card. */ cards = false): Promise<AskTurn[]> {
-  let turns: AskTurn[] = [];
+  let turns: AskTurn[] = [], stopped = false;
   for (const limit of TAILS) {
     const tail = await read(limit).catch(() => null);
     // Unreadable: what a shorter read found stands, and nothing more is taken for theirs.
@@ -109,7 +121,9 @@ export async function developerTurns(read: (limit: number) => Promise<ChatTail>,
       if (sender.kind === "system" && sender.source === "harness") continue;
       if (turns.length >= max) break;
       // A message they forwarded isn't their words (invariant 1282): it asks for nothing and is never quoted as theirs.
-      const own = await theirOwn(item as PromptItem, Date.parse(entries[i]!.timestamp ?? "") || now, agentId, sources);
+      const at = Date.parse(entries[i]!.timestamp ?? "") || now, own = await theirOwn(item as PromptItem, at, agentId, sources);
+      // It may change or take back anything before it, so nothing older is read as asked for.
+      if (!own && await maybeTheirs(item as PromptItem, agentId, sources)) { stopped = true; break; }
       if (!own) { if (!turns.length) followed = true; if (open?.proposal || sender.kind === "developer") open = null; continue; }
       // How a line marks a voice note, not a word of theirs.
       open = { message: own.replace(/^\[voice \d+:\d\d\] /gm, ""), proposal: "", id: item.messageId ?? item.clientMessageId ?? null, at: Date.parse(entries[i]!.timestamp ?? "") || null, ...(followed && !turns.length ? { followed: true as const } : {}) };
@@ -118,7 +132,7 @@ export async function developerTurns(read: (limit: number) => Promise<ChatTail>,
       // A Reply answers the row it quotes, never what the agent said last.
       if (replyWords(item.text) !== item.text) open = null;
     }
-    if (turns.length >= max || (turns.length && enough(turns)) || tail.start) break;
+    if (stopped || turns.length >= max || (turns.length && enough(turns)) || tail.start) break;
   }
   return turns;
 }

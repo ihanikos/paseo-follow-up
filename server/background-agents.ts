@@ -1,7 +1,9 @@
 import { isRecovery } from "../shared/legacy";
 import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { untilLock } from "./write-behind";
 import { isHelperAgent, type HelperAgentFacts } from "../shared/helper-workspaces";
 
 /**
@@ -43,19 +45,30 @@ export class BackgroundAgents {
     return !isRecovery(request.labels) && await this.check(request.agentId, async () => request) || await this.check(request.agentId, refresh);
   }
   get ids() { return [...this.known]; }
-  /** Agents found before a restart (background-agents.json), so the hook keeps skipping them. */
-  seed(ids: unknown) { if (Array.isArray(ids)) for (const id of ids.slice(-this.limit)) if (typeof id === "string") this.known.add(id); }
+  /** Agents found before a restart (background-agents.json), so the hook keeps skipping them. They count as older than those known already. */
+  seed(ids: unknown) { if (Array.isArray(ids)) this.known = new Set([...new Set([...ids.filter((id): id is string => typeof id === "string"), ...this.known])].slice(-this.limit)); }
 }
 
-/** background-agents.json, which the agent hook reads so a helper's turns get no context and no Stop-hook nudge. */
-export function backgroundAgentsFile(directory: string, agents: () => string[]) {
+/**
+ * background-agents.json, which the agent hook reads so a helper's turns get no context and no Stop-hook nudge. Reads
+ * what is saved into `agents` and returns the save. An agent found before the lock was held is said once
+ * (nothing-from-before-the-lock-is-kept): nothing is written yet, and it joins what the previous worker saved last.
+ */
+export function backgroundAgentsFile(directory: string, agents: Pick<BackgroundAgents, "ids" | "seed">): () => Promise<void> {
+  const path = join(directory, "background-agents.json");
+  const read = () => { try { agents.seed((JSON.parse(readFileSync(path, "utf8")) as { agents?: unknown } | null)?.agents); } catch { /* none yet */ } };
   let writing = Promise.resolve();
-  return () => {
+  const save = () => {
+    if (lock.waiting) return Promise.resolve();
     writing = writing.then(async () => {
       const temporary = join(directory, `background-agents.${randomUUID()}.tmp`);
-      await writeFile(temporary, JSON.stringify({ version: 1, agents: agents() }), { mode: 0o600 });
-      await rename(temporary, join(directory, "background-agents.json"));
+      await writeFile(temporary, JSON.stringify({ version: 1, agents: agents.ids }), { mode: 0o600 });
+      await rename(temporary, path);
     }).catch(() => undefined);
     return writing;
   };
+  read();
+  const before = new Set(agents.ids);
+  const lock = untilLock(directory, () => { const found = agents.ids.some(id => !before.has(id)); read(); return found ? save() : undefined; });
+  return save;
 }

@@ -1,5 +1,5 @@
 import { NAME_FROM_MAX } from "./workspace-name";
-import { imagesNamed, imageTask } from "./images";
+import { imagesNamed, imageTask, isImageLine, ourLine } from "./images";
 import { z } from "zod";
 import { imageRefSchema, imageUploadsSchema, MAX_IMAGES } from "./images";
 import { classifyLink, linearKey, teamOf } from "./linked";
@@ -60,7 +60,7 @@ export const ACTION_ICONS = ["git-pull-request", "file-text", "search", "folder-
  */
 export const PLACEHOLDERS = ["title", "url", "key", "body", "words", "kind", "team", "repo", "base", "branch", "why"] as const;
 export type Placeholder = typeof PLACEHOLDERS[number];
-export const BUILTIN_IDS = ["pr", "plan", "investigate", "open", "checkout", "task"] as const;
+export const BUILTIN_IDS = ["pr", "plan", "investigate", "open", "checkout", "task", "as-is"] as const;
 export type BuiltinId = typeof BUILTIN_IDS[number];
 /** "issue": anything that isn't a pull request (a Linear issue, a GitHub issue, a link, typed text). */
 export const APPLIES = ["issue", "pr"] as const;
@@ -121,6 +121,9 @@ export function briefLines(task: string | null | undefined, keys: readonly strin
   return /[\p{L}\p{N}]/u.test(rest) ? `From the Assistant, not the developer's words. The work is ${andList(keys)} only; any other issue it names is background:\n${text.split(/\r\n?|[\n\u2028\u2029]/).map(l => `> ${l}`.trimEnd()).join("\n")}` : "";
 }
 
+/** Send as is: the box itself, character for character. Its whole template; no other action can say it (`validateAction`). */
+export const AS_IS = "as-is" satisfies BuiltinId, AS_IS_TEXT = "{input}";
+
 /** The built-in set, in order. The first visible one is Enter, the second Option+Enter. Nothing here names a team, repo or person. */
 export const BUILTIN_ACTIONS: readonly DispatchAction[] = [
   builtin({ id: "pr", name: "Create PR", icon: "git-pull-request", description: "Build it and open a PR",
@@ -142,6 +145,8 @@ export const BUILTIN_ACTIONS: readonly DispatchAction[] = [
   // necessarily a PR. Hidden: start_workspace with pr=false (and dispatch's actionId "task") picks it.
   builtin({ id: "task", name: "Do the work", icon: "play", description: "Any job; a PR only if it changes code", hidden: true,
     instructions: `Work on {key} “{title}” ({url}).\nRead {key} yourself, all of it: comments, attachments, linked docs and threads.\n${HANDOFF_LINE}\n\n{why}\n\n{words}`,
+    workspace: "worktree", follow: { goalFromSource: true, specFromArtifact: false, askWhenPlanReady: false } }),
+  builtin({ id: AS_IS, name: "Send as is", icon: "message-square", description: "Only what you wrote. Nothing is added.", appliesTo: ["issue", "pr"], instructions: AS_IS_TEXT,
     workspace: "worktree", follow: { goalFromSource: true, specFromArtifact: false, askWhenPlanReady: false } }),
 ];
 /** The hidden action the Assistant hands big work over with (start_workspace pr=false): no PR unless it changes code. */
@@ -170,15 +175,37 @@ export const usesBody = (actions: readonly Pick<DispatchAction, "instructions">[
  * The actions in effect: the saved list (null until someone edits one), with every built-in the saved list doesn't
  * have appended (a built-in added in a later version shows up), in order.
  */
-export function effectiveActions(saved: readonly DispatchAction[] | null): DispatchAction[] {
-  if (!saved) return [...BUILTIN_ACTIONS];
-  const ids = new Set(saved.map(a => a.id));
-  return [...saved.map(currentBuiltin), ...BUILTIN_ACTIONS.filter(a => !ids.has(a.id) && !(a.builtin && saved.some(s => s.builtin === a.builtin)))];
+export function effectiveActions(saved: readonly DispatchAction[] | null, asIs?: DispatchFile["asIs"]): DispatchAction[] {
+  const mine = saved ?? [], ids = new Set(mine.map(a => a.id));
+  const all = [...mine.map(currentBuiltin), ...BUILTIN_ACTIONS.filter(a => !ids.has(a.id) && !(a.builtin && mine.some(s => s.builtin === a.builtin)))].filter(a => a.id !== AS_IS);
+  all.splice(asIs?.at ?? all.length, 0, asIs?.action ?? builtinAction(AS_IS));
+  return all;
+}
+/**
+ * The other way: what the file and the other hosts keep of a list (an-action-is-data). Send as is
+ * never stands in `actions`: a Follow-up from before it can't read a list with it, and would start an empty file.
+ */
+export function savedActions(list: readonly DispatchAction[], was: DispatchFile["actions"]): Pick<DispatchFile, "actions" | "asIs"> {
+  const i = list.findIndex(a => a.id === AS_IS), action = list[i]!, at = i === list.length - 1 ? null : i;
+  const actions = list.filter(a => a.id !== AS_IS), same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+  return { actions: !was && same(actions, BUILTIN_ACTIONS.filter(a => a.id !== AS_IS)) ? null : actions, asIs: at === null && same(action, builtinAction(AS_IS)) ? undefined : { at, action } };
 }
 /** The actions a source offers, visible ones first in list order: the first is Enter, the second Option+Enter. */
 export function actionsFor(actions: readonly DispatchAction[], kind: SourceKind): DispatchAction[] {
   const applies = kind === "pr" ? "pr" : "issue";
   return actions.filter(a => !a.hidden && a.appliesTo.includes(applies));
+}
+/**
+ * The same for what the developer has in Dispatch: words they typed go as they are first, unless they put the actions in
+ * an order of their own (hiding, editing or adding one is no order). Only images: there are no words to send.
+ */
+export function actionsForDeveloper(actions: readonly DispatchAction[], source: Pick<DispatchSource, "kind" | "body">, images?: number): DispatchAction[] {
+  const offered = actionsFor(actions, source.kind);
+  if (source.kind !== "text") return offered;
+  const asIs = offered.filter(a => a.id === AS_IS), rest = offered.filter(a => a.id !== AS_IS);
+  if (images === undefined ? isImageLine(source.body) : ourLine(source.body, images)) return rest;
+  const shown = BUILTIN_IDS.filter(id => offered.some(a => a.builtin === id));
+  return shown.some((id, i) => id !== AS_IS && offered[i]!.builtin !== id) ? offered : [...asIs, ...rest];
 }
 
 /** Placeholder names used in a template that New doesn't know. */
@@ -190,7 +217,8 @@ export function unknownPlaceholders(template: string): string[] {
 export function validateAction(raw: unknown): { ok: true; action: DispatchAction } | { ok: false; reason: string } {
   const parsed = dispatchActionSchema.safeParse(raw);
   if (!parsed.success) return { ok: false, reason: parsed.error.issues.map(i => `${i.path.join(".") || "action"}: ${i.message}`).join("; ") };
-  const unknown = unknownPlaceholders(parsed.data.instructions);
+  if ((parsed.data.id === AS_IS) !== (parsed.data.instructions === AS_IS_TEXT)) return { ok: false, reason: `Send as is (${AS_IS}) sends only what was written: its instructions are ${AS_IS_TEXT}, and no other action's are.` };
+  const unknown = parsed.data.id === AS_IS ? [] : unknownPlaceholders(parsed.data.instructions);
   if (unknown.length) return { ok: false, reason: `Unknown placeholder${unknown.length > 1 ? "s" : ""} ${unknown.map(u => `{${u}}`).join(", ")}. Use ${PLACEHOLDERS.map(p => `{${p}}`).join(" ")}.` };
   return { ok: true, action: parsed.data };
 }
@@ -209,7 +237,7 @@ export function utf8Length(text: string): number {
   return n;
 }
 
-export type RenderValues = Partial<Record<Placeholder, string | null>>;
+export type RenderValues = Partial<Record<Placeholder, string | null>> & { /** What is in the box, untouched (Send as is). */ input?: string };
 /** Placeholders that carry a source's own text, which another of them may hold in full. */
 const TEXT_VALUES = ["title", "words", "body", "why"] as const;
 /** Placeholders that name the work itself on a line. */
@@ -237,9 +265,10 @@ export const NOTE_LEAD = "Note from the developer: ";
  * The agent's first message: the action's template with each placeholder filled (`{body}` clipped to BODY_MAX_BYTES),
  * plus the developer's note. An empty placeholder renders as nothing; a line whose every placeholder is empty is
  * dropped, and what an empty value leaves behind (`()`, `""`, doubled spaces) is tidied. Unknown placeholders are left
- * as written (saving refuses them, `validateAction`). One function for the preview, the dry run and the dispatch.
+ * as written (saving refuses them, `validateAction`). Send as is changes nothing: the box, then the note's own words; only the spaces and empty lines around them go, as Paseo drops them from any message. One function for the preview, the dry run and the dispatch.
  */
 export function renderAction(action: Pick<DispatchAction, "instructions">, values: RenderValues, note?: string | null): string {
+  if (action.instructions === AS_IS_TEXT) return [values.input?.trim(), note?.trim()].filter(Boolean).join("\n\n");
   const raw = (name: string): string | null => {
     if (!(PLACEHOLDERS as readonly string[]).includes(name)) return null;
     const v = values[name as Placeholder]?.trim() ?? "";
@@ -633,6 +662,8 @@ export const dispatchFileSchema = lazySchema(() => z.object({
   version: z.literal(1),
   /** null: the built-ins, untouched. */
   actions: z.array(dispatchActionSchema).max(ACTIONS_MAX).nullable(),
+  /** Send as is, when it was moved (`at`: its place in the whole list; null: the end), hidden or changed. Never in `actions` (`savedActions`). One this version can't read is left out, never the whole file. */
+  asIs: z.object({ at: z.number().int().min(0).nullable(), action: dispatchActionSchema }).optional().catch(undefined),
   /** Linear team key -> project id. */
   rules: z.record(z.string().max(30), z.string().max(200)),
   /** Project id -> base branch. */
