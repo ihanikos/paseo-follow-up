@@ -11,5 +11,5 @@ and read on into the round's deadline, which failed a PR whose verdict was withi
 read out of phase left the round 1 pair of 2, and the PR failed on its own over-budget reading, though every pair the
 round read put the head under its base. Guarded by `tests/scale-paired-incomplete.test.ts` (that shape passes after
 the extra batch, a real step still fails, that run's readings stop at read 6, a round that stops early gives the
-verdict of all eight, readings out of phase past the cap stay incomplete and fail, and the round
+verdict of all eight, two clear pairs give one verdict whatever a third or fourth pair reads, readings out of phase past the cap stay incomplete and fail, and the round
 reads one more batch on `more`).

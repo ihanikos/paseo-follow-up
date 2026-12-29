@@ -77,3 +77,23 @@ test("incomplete-reads-more: a round that stops early gives the verdict of all e
   }
   assert.ok(stopped.pass > 500 && stopped.fail > 500, JSON.stringify({ stopped, saved }));
 });
+
+test("incomplete-reads-more: two clear pairs decide alone, whatever a third or fourth pair reads", () => {
+  // One pair as its two reads, the head `step` MB over a base of 230, on both legs (the peak by its cold-start mean).
+  const pair = (step: number, inPhase = true) => [["base", 230], ["head", 230 + step]].map(([tree, mb]) =>
+    ({ tree: tree as Tree, idleMb: mb as number, peakMb: mb as number, roundPeakMb: mb as number, inPhase }));
+  const later = [pair(500), pair(-200), [...pair(500), ...pair(500)], [...pair(-200), ...pair(-200)], [...pair(500), ...pair(-200)], pair(500, false), pair(500).slice(0, 1)];
+  for (const leg of ["idle", "peak"] as const) for (const [name, step, over] of [["within", -5, false], ["a step", 20, true]] as const) {
+    const two = [...pair(step), ...pair(step)];
+    const alone = b.pairedVerdict(two, { leg });
+    assert.deepEqual([alone.over, alone.reason, alone.pairs], [over, null, 2], `${leg}, ${name}: two clear pairs`);
+    assert.equal(b.moreSettled(two, [leg]), true, `${leg}, ${name}: the round may stop here`);
+    for (const reads of later) assert.deepEqual(b.pairedVerdict([...two, ...reads], { leg }), alone, `${leg}, ${name}: ${JSON.stringify(reads)}`);
+  }
+  // Pairs that split aren't clear: there the later pairs do decide, so the comparison above can fail.
+  const split = [...pair(-15), ...pair(15)];
+  for (const leg of ["idle", "peak"] as const) {
+    assert.equal(b.moreSettled(split, [leg]), false);
+    assert.deepEqual([pair(20), pair(-20)].map(p => b.pairedVerdict([...split, ...p, ...p], { leg }).over), [true, false], leg);
+  }
+});
