@@ -441,6 +441,10 @@ export const contextRequestSchema = lazySchema(() => z.object({
    * Telegram, and Slack's thread. The Assistant gets the answer with it, and tells them there. Null: asked in Paseo.
    */
   origin: z.object({ channel: z.enum(CHANNELS), thread: z.string().max(40).nullish() }).nullable().default(null),
+  /** How often `context_reply` brought another answer after this one had settled: each is news again (the-real-answer-always-arrives). */
+  late: z.number().int().optional(),
+  /** Withdrawn before its first answer: what the agent still replies is kept to read back and is news to nobody. */
+  withdrawn: z.boolean().optional(),
 }));
 export type ContextRequest = z.infer<typeof contextRequestSchema>;
 /** `context.json`. v1 (no `version`) had card-bound asks only; it is migrated on load (`migrateContext`). */

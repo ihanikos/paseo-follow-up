@@ -33,6 +33,7 @@ export class WaitWakes {
   private lastPass = -Infinity;
   private running: Promise<void> | null = null;
   private book: Book = { version: 1, mode: "off", since: null, said: {} };
+  /** What the file holds; empty until it was read (load, by start-up, with the lock held), and until then nothing is saved. */
   private saved = "";
   private loading: Promise<void> | null = null;
   private reading: Promise<void> | null = null;
@@ -198,7 +199,7 @@ export class WaitWakes {
 
   private async save(): Promise<void> {
     const text = JSON.stringify(this.book);
-    if (text === this.saved) return;
+    if (!this.saved || text === this.saved) return; // an empty book never goes over one that wasn't read
     await writeFileAtomic(this.bookPath, text, { mode: 0o600 });
     this.saved = text;
   }

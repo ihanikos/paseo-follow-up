@@ -1,4 +1,5 @@
 import { writeFileAtomic } from "./atomic-write";
+import { untilLock, type BeforeLock } from "./write-behind";
 import { readFile, mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { defaultChannel, isChannel, type Channel } from "../shared/version";
@@ -22,14 +23,16 @@ export type UpdatesFile = {
 
 export class UpdatesStore {
   private cache: UpdatesFile | null = null;
-  constructor(private readonly directory: string) {}
+  private lock: BeforeLock;
+  constructor(private readonly directory: string) { this.lock = untilLock(directory, () => { this.cache = null; }); }
   private get file() { return join(this.directory, "updates.json"); }
   async read(): Promise<UpdatesFile> {
     if (this.cache) return this.cache;
-    this.cache = await readFile(this.file, "utf8").then(t => JSON.parse(t) as UpdatesFile, () => ({}));
+    this.cache = await this.lock.reading(readFile(this.file, "utf8")).then(t => JSON.parse(t) as UpdatesFile, () => ({}));
     return this.cache;
   }
   async write(next: UpdatesFile): Promise<void> {
+    this.lock.check();
     await mkdir(this.directory, { recursive: true, mode: 0o700 });
     await writeFileAtomic(this.file, JSON.stringify(next, null, 2));
     this.cache = next;

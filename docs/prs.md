@@ -794,7 +794,8 @@ Agents call `rerun_checks` (tracked PRs) or `pr_batch` `rerun_checks` (the page)
   it beside Send only while exactly one open PR in the workspace has failing checks (`onlyFailingPr`). Any other card
   that names no PR (an agent's action, decision or review ask, a permission, an error) never gets it: it is about
   something else (`cardChecksPr`, `shared/rerun-checks.ts`, status invariant `a-checks-action-names-its-own-pr`;
-  2026-12-17, a card asking to renew a login showed Rerun failed checks).
+  2026-12-17, a card asking to renew a login showed Rerun failed checks). The status check asks it for open PRs and PRs
+  not read yet, never for merged or closed ones.
 - **Not offered:** a closed PR, one whose checks pass, a head Follow-up hasn't read, a repository the developer can't
   write to (the page knows from its read).
 - **Add to repairs on the page:** the pane lists a tracked PR's failing optional checks (not required to merge) with

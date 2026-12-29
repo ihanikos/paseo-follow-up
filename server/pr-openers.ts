@@ -23,14 +23,14 @@ export class PrOpeners {
   private value: Openers | null = null;
   readonly persist: WriteBehind<Openers>;
   constructor(private directory: string, private now: () => number = Date.now) {
-    this.persist = new WriteBehind({ path: join(directory, OPENERS_FILE), encode: v => JSON.stringify(v) });
+    this.persist = new WriteBehind({ path: join(directory, OPENERS_FILE), encode: v => JSON.stringify(v), forget: () => { this.value = null; } });
   }
   async flush(): Promise<void> { await this.persist.flush(); }
   /** Only a missing file is an empty one: any other failure throws, so no save goes over the 60 days it holds, and the next call reads again. */
   private async load(): Promise<Openers> {
     if (this.value) return this.value;
     const path = join(this.directory, OPENERS_FILE);
-    const text = await readFile(path, "utf8").catch(e => { if ((e as NodeJS.ErrnoException).code === "ENOENT") return null; throw e; });
+    const text = await this.persist.read().catch(e => { if ((e as NodeJS.ErrnoException).code === "ENOENT") return null; throw e; });
     let file: unknown = null;
     if (text !== null) try { file = JSON.parse(text); } catch { await rename(path, `${path}.unread`); console.warn(`[follow-up] ${OPENERS_FILE} isn't valid JSON; kept as ${OPENERS_FILE}.unread`); }
     const read: Openers = {};

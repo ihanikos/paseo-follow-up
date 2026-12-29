@@ -1,4 +1,5 @@
 import { readFile } from "node:fs/promises";
+import { untilLock, type BeforeLock } from "./write-behind";
 import { join } from "node:path";
 import { z } from "zod";
 import { lazySchema } from "../shared/lazy-schema";
@@ -67,15 +68,21 @@ export class SettingsSync {
   private tail: Promise<unknown> = Promise.resolve();
   /** Called when a field's stamp moved (the feed pushes, the app catches up). */
   onChange: (() => void) | null = null;
-  constructor(private d: { directory: string; adapters: readonly SyncAdapter[]; here: () => string | null; tracked: () => Promise<number>; now?: () => number }) {}
+  constructor(private d: { directory: string; adapters: readonly SyncAdapter[]; here: () => string | null; tracked: () => Promise<number>; now?: () => number }) { this.lock = untilLock(d.directory, () => { this.loaded = null; return this.load(); }); }
+  private lock: BeforeLock;
   private now() { return this.d.now?.() ?? Date.now(); }
   private get path() { return join(this.d.directory, "settings-sync.json"); }
   load(): Promise<void> {
-    return this.loaded ??= (async () => { try { this.file = fileSchema.parse(JSON.parse(await readFile(this.path, "utf8"))); } catch { this.file = EMPTY; } })();
+    return this.loaded ??= this.lock.reading((async () => { try { this.file = fileSchema.parse(JSON.parse(await readFile(this.path, "utf8"))); } catch { this.file = EMPTY; } })());
   }
-  private save() { const value = this.file; this.writing = this.writing.then(() => atomic(this.path, value)).catch(error => console.warn(`[follow-up] settings-sync.json: ${String((error as Error)?.message ?? error)}`)); }
-  flush(): Promise<void> { return this.tail.then(() => this.writing); }
-  private serial<T>(work: () => Promise<T>): Promise<T> { const next = this.tail.then(work); this.tail = next.catch(() => undefined); return next; }
+  private save() { this.lock.check(); const value = this.file; this.writing = this.writing.then(() => atomic(this.path, value)).catch(error => console.warn(`[follow-up] settings-sync.json: ${String((error as Error)?.message ?? error)}`)); }
+  /** Before the lock nothing was written, and what is asked still waits for it: a stop doesn't. */
+  flush(): Promise<void> { return this.lock.waiting ? this.writing : this.tail.then(() => this.writing); }
+  /**
+   * A round begins once the lock is held (nothing-from-before-the-lock-is-kept): one that read the stores before it
+   * would stamp the previous worker's last change, or undo its stamp, as a change made here now, and win on every host.
+   */
+  private serial<T>(work: () => Promise<T>): Promise<T> { const next = this.tail.then(() => this.lock.held()).then(work); this.tail = next.catch(() => undefined); return next; }
 
   families(): string[] { return [...new Set(this.d.adapters.flatMap(a => a.families))]; }
   private async readAll(): Promise<Record<string, unknown>> {
@@ -217,7 +224,7 @@ export class SettingsSync {
   // ---------- the first meeting, for agents ----------
 
   /** The app's summary of the hosts and what differs, kept for `settings_hosts`. */
-  setSummary(summary: SyncSummary | null): void { void this.load().then(() => { if (canonical(this.file.summary) === canonical(summary)) return; this.file = { ...this.file, summary }; this.save(); }); }
+  setSummary(summary: SyncSummary | null): void { void this.load().then(() => { if (canonical(this.file.summary) === canonical(summary)) return; this.file = { ...this.file, summary }; this.save(); }).catch(() => undefined); }
   async summary(): Promise<SyncSummary | null> { await this.load(); return this.file.summary; }
   /** An agent's (or the card's) choice: use `hostId`'s settings everywhere, carried out by the app the next time it sees every host. */
   async choose(hostId: string, by: string): Promise<void> { await this.load(); this.file = { ...this.file, choice: { hostId, at: this.now(), by } }; this.save(); this.onChange?.(); }
@@ -435,12 +442,12 @@ export function mapStoreAdapter<T extends Record<string, any>>(store: SettingSto
  * bases (project → branch) are per project, keyed by repository. A rule or base for a repository this host has no
  * project for is left out here (it stays on the host that has one).
  */
-export function dispatchAdapter(store: { read(): Promise<{ actions: unknown; noTeam: string; rules: Record<string, string>; bases: Record<string, string> }>; mutate(fn: (f: { actions: unknown; noTeam: string; rules: Record<string, string>; bases: Record<string, string> }) => void): Promise<unknown> }, projects: ProjectRepos): SyncAdapter {
+export function dispatchAdapter(store: { read(): Promise<{ actions: unknown; asIs?: unknown; noTeam: string; rules: Record<string, string>; bases: Record<string, string> }>; mutate(fn: (f: { actions: unknown; asIs?: unknown; noTeam: string; rules: Record<string, string>; bases: Record<string, string> }) => void): Promise<unknown> }, projects: ProjectRepos): SyncAdapter {
   return {
-    store: "dispatch", families: ["actions", "noTeam", "rules", "bases"].map(f => fieldKey("dispatch", f)),
+    store: "dispatch", families: ["actions", "asIs", "noTeam", "rules", "bases"].map(f => fieldKey("dispatch", f)),
     async read(last = {}) {
       const f = await store.read(); const repoOf = projects()?.repoOf;
-      const out: Record<string, unknown> = { [fieldKey("dispatch", "actions")]: f.actions ?? undefined, [fieldKey("dispatch", "noTeam")]: f.noTeam === "last" ? undefined : f.noTeam };
+      const out: Record<string, unknown> = { [fieldKey("dispatch", "actions")]: f.actions ?? undefined, [fieldKey("dispatch", "asIs")]: f.asIs, [fieldKey("dispatch", "noTeam")]: f.noTeam === "last" ? undefined : f.noTeam };
       if (!repoOf) return { ...out, [`!${fieldKey("dispatch", "rules")}`]: true, [`!${fieldKey("dispatch", "bases")}`]: true };
       const repo = (pid: string) => repoOf.get(pid) ?? last[pid] ?? null; const rules: StoredEntries = {};
       for (const [team, project] of Object.entries(f.rules)) {
@@ -455,6 +462,7 @@ export function dispatchAdapter(store: { read(): Promise<{ actions: unknown; noT
         for (const [k, v] of Object.entries(values)) {
           const p = parseKey(k)!;
           if (p.field === "actions") f.actions = v ?? null;
+          else if (p.field === "asIs") f.asIs = v ?? undefined;
           else if (p.field === "noTeam") f.noTeam = (v as string | null) ?? "last";
           else if (p.field === "rules" && p.part) {
             const rules = { ...f.rules };

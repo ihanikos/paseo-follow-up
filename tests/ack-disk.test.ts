@@ -160,7 +160,7 @@ test("an-ack-never-waits-on-the-disk: a failing write logs, retries with backoff
   const blocked = join(d, "blocked");
   await writeFile(blocked, "a file where the folder should be"); // every write fails (ENOTDIR) until it goes
   const logs: string[] = []; const health = new WriteHealth(); const waits: number[] = [];
-  const file = trackPersistence(blocked, new WriteBehind<{ n: number }>({ path: join(blocked, "settings.json"), encode: v => JSON.stringify(v), retryMs: attempt => { waits.push(attempt); return 20; }, health, log: line => logs.push(line) }));
+  const file = trackPersistence(blocked, new WriteBehind<{ n: number }>({ path: join(blocked, "settings.json"), encode: v => JSON.stringify(v), forget: () => undefined, retryMs: attempt => { waits.push(attempt); return 20; }, health, log: line => logs.push(line) }));
   file.set({ n: 1 });
   await until(() => file.attempts >= SURFACE_AFTER);
   assert.equal(health.message() !== null, true, `after ${SURFACE_AFTER} attempts the worker's error line names it`);
