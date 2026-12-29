@@ -215,6 +215,10 @@ export class MessageQueue {
    * `recent`). Every return, the first or a repeat, waits for queue.json to hold it: a failed write throws, so the
    * caller keeps its copy and tries again; a quiet return means the batch is on disk. False when the key was taken before.
    */
+  /** When the oldest part of the message that goes out under this id was written. */
+  writtenAt(messageId: string): string | undefined {
+    return [...this.items.values()].filter(i => i.envelope?.messageId === messageId).map(i => i.createdAt).sort()[0];
+  }
   async enqueueOnce(handoff: string, input: NewQueueItem): Promise<boolean> {
     const first = !this.handed.includes(handoff);
     if (first) {

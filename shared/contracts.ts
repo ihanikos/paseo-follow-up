@@ -43,7 +43,7 @@ import { WORKS_WELL_IDS, worksWellViewSchema } from "./works-well";
 import { z } from "zod";
 import { HISTORY_KINDS, pageInput } from "./paged";
 import { batchGlanceSchema, prGlanceSchema, questionGlanceSchema, taskGlanceSchema, prActionGlanceSchema } from "./history";
-import { actionChangeSchema, dispatchActionSchema, dispatchInputSchema, dispatchRecordSchema, settingsChangeSchema } from "./dispatch";
+import { actionChangeSchema, dispatchActionSchema, dispatchInputSchema, dispatchRecordSchema, settingsChangeSchema, TYPED_PARTS, TYPED_PARTS_MAX } from "./dispatch";
 import { agentTreeNodeSchema, inboxRowSchema, subagentCountsSchema } from "./inbox";
 import { briefSchema } from "./brief";
 import { batchSchema, excludedStackSchema, idSchema, prSchema, textSchema, workspaceSchema } from "./model";
@@ -361,8 +361,8 @@ const cardOut = lazySchema(() => cardSchema.extend({ freshness: z.object({ kind:
 export const showRpc = defineRpc({ name: "follow.show", input: lazySchema(() => z.object({ agentId: idSchema }).passthrough()), output: lazySchema(() => z.object({ workspaceId: idSchema.nullable(), id: z.string(), shown: z.boolean(), removed: z.boolean().optional(), blocks: z.number(), bytes: z.number(), notes: z.array(z.string()),
   /** The id alone: the card as show_card takes it (shared/cards.ts cardAsInput). */
   card: z.object({ id: z.string(), title: z.string(), blocks: z.array(z.record(z.string(), z.unknown())) }).optional() })) });
-export const cardsRpc = defineRpc({ name: "follow.cards", input: lazySchema(() => z.strictObject({ workspaceId: idSchema })), output: lazySchema(() => z.object({ cards: z.array(cardOut), removed: z.array(z.object({ id: z.string(), title: z.string(), removedAt: z.string() })) })) });
-export const cardMediaRpc = defineRpc({ name: "follow.card-media", input: lazySchema(() => z.strictObject({ workspaceId: idSchema, hash: z.string().regex(/^[a-f0-9]{64}$/) })), output: lazySchema(() => z.object({ mime: z.string(), data: z.string(), bytes: z.number() })) });
+export const cardsRpc = defineRpc({ name: "follow.cards", input: lazySchema(() => z.strictObject({ workspaceId: idSchema })), output: lazySchema(() => z.object({ /** Pictures' own sizes by hash, so the view keeps their place before it reads them. */ sizes: z.record(z.string(), z.tuple([z.number(), z.number()])).optional(), cards: z.array(cardOut), removed: z.array(z.object({ id: z.string(), title: z.string(), removedAt: z.string() })) })) });
+export const cardMediaRpc = defineRpc({ name: "follow.card-media", input: lazySchema(() => z.strictObject({ workspaceId: idSchema, hash: z.string().regex(/^[a-f0-9]{64}$/), /** A smaller version for a thumbnail (smallWidth in shared/card-view.ts); none: the full picture. */ width: z.union([z.literal(480), z.literal(960)]).optional() })), output: lazySchema(() => z.object({ mime: z.string(), data: z.string(), bytes: z.number() })) });
 /**
  * A given secret's value for the one client that pressed the eye or Copy (docs/cards.md#a-secret, invariant 1020):
  * read from the store on the agent's host at that moment, never kept. No agent tool reaches it (PARITY exempt).
@@ -835,7 +835,7 @@ const followLineSchema = lazySchema(() => z.object({ question: z.object({ id: z.
 const dispatchIdInput = lazySchema(() => z.strictObject({ dispatchId: idSchema }));
 export const dispatchSourcesRpc = defineRpc({ name: "follow.dispatch-sources", input: lazySchema(() => z.strictObject({ fresh: z.boolean().optional(), query: z.string().trim().min(1).max(200).optional() })), output: lazySchema(() => z.unknown()) });
 export const dispatchPreviewRpc = defineRpc({ name: "follow.dispatch-preview", input: dispatchInputSchema, output: lazySchema(() => z.unknown()) });
-export const dispatchRpc = defineRpc({ name: "follow.dispatch", input: lazySchema(() => dispatchInputSchema.extend({ expectHash: z.string().max(40).optional(), /** The outbox item another host queued it under (facts `startsOnce`): the same one again starts nothing more. */ handed: z.string().min(1).max(70).optional() })), output: lazySchema(() => z.unknown()) });
+export const dispatchRpc = defineRpc({ name: "follow.dispatch", input: lazySchema(() => dispatchInputSchema.extend({ expectHash: z.string().max(40).optional(), /** The outbox item another host queued it under (facts `startsOnce`): the same one again starts nothing more. */ handed: z.string().min(1).max(70).optional(), /** Which of these words the person typed themselves, not filled in for them: only those count as theirs (only-their-message-counts). No tool takes it. */ typed: z.array(z.enum(TYPED_PARTS)).max(TYPED_PARTS_MAX).optional() })), output: lazySchema(() => z.unknown()) });
 export const dispatchRecordsRpc = defineRpc({ name: "follow.dispatch-records", input: lazySchema(() => z.strictObject({})), output: lazySchema(() => z.object({ records: z.array(dispatchRecordSchema) })) });
 export const dispatchUndoRpc = defineRpc({ name: "follow.dispatch-undo", input: lazySchema(() => z.strictObject({ dispatchId: idSchema, /** Only cancel it, while it still waits to start. */ queued: z.literal(true).optional() })), output: dispatchRecordSchema });
 export const dispatchActionsRpc = defineRpc({ name: "follow.dispatch-actions", input: lazySchema(() => z.strictObject({})), output: lazySchema(() => z.object({ actions: z.array(dispatchActionSchema), edited: z.boolean() })) });
@@ -988,6 +988,8 @@ const homePartSchema = lazySchema(() => z.object({
     notes: z.object({ set: z.array(sentNoteSchema), gone: z.array(z.string()) }).optional(),
   }),
 }));
+/** Several plain reads in one call (client/joined-reads.ts; which ones: server/joined-reads.ts). An answer without `output` failed: the app asks for that one by itself, and gets its error there. */
+export const readsRpc = defineRpc({ name: "follow.reads", input: lazySchema(() => z.strictObject({ reads: z.array(z.object({ name: z.string(), input: z.unknown() })) })), output: lazySchema(() => z.object({ answers: z.array(z.object({ output: z.unknown().optional() })) })) });
 /** `patch`: the client applies parts. An older worker ignores it and sends whole values; an older client never asks. */
 export const homeFeed = subscription("follow.home-feed", lazySchema(() => z.object({ patch: z.boolean().optional() })), lazySchema(() => z.union([homePartSchema, homeValueSchema])));
 export const displayFeed = subscription("follow.display-feed", lazySchema(() => z.object({})), lazySchema(() => z.object({ status: z.string(), revision: z.string().optional(), values: z.unknown().optional() })));

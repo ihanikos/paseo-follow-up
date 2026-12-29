@@ -1,3 +1,4 @@
+import { chatRows, typedId } from "./support/typed";
 import { rm, tempDir } from "./support/store-temp-dir";
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -47,7 +48,7 @@ async function fixture(t: { after(fn: () => unknown): void }, over: Record<strin
     agents: { ref: (id: string) => ({
       refresh: async () => agents[id] ? { agent: { id, workspaceId: agents[id].workspaceId, status: "idle", archivedAt: null, title: "Assistant", activeTurn: null } } : null,
       send: async () => undefined,
-      timeline: { refetch: async () => ({ entries: tail.map((item, i) => ({ seqStart: i, item })) }) },
+      timeline: { refetch: async () => ({ entries: chatRows(tail, NOW) }) },
     }) },
     projects: { list: async () => ({ entries: [{ projectId: "p", projectName: "acme-app" }] }) },
   } as unknown as OverseerPaseo;
@@ -59,7 +60,7 @@ async function fixture(t: { after(fn: () => unknown): void }, over: Record<strin
   const ov = (await overseer.state()).agentId!;
   // What the developer wrote is what the Assistant quotes.
   let asked: string | undefined;
-  const typed = (text: string) => { asked = ownWords(text); tail = [{ type: "user_message", text }]; };
+  const typed = (text: string) => { asked = ownWords(text); tail = [{ type: "user_message", messageId: typedId(), text }]; };
   const start = async (args: Record<string, unknown>) => await overseer.act(paseo, ov, "start_workspace", { project: "acme-app", asked, ...args }) as { planId: string | null; blockers: string[]; plan: { firstMessage: string } };
   const confirm = async (planId: string) => await overseer.act(paseo, ov, "start_workspace", { confirm: true, planId }) as { started: boolean; note?: string };
   return { typed, start, confirm, started, created };

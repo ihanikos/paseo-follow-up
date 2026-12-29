@@ -1,3 +1,4 @@
+import { chatRows, typedId } from "./support/typed";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { join } from "node:path";
@@ -65,7 +66,7 @@ test("classifier: one category per sender", () => {
   assert.equal(developerWords(AGENT_MESSAGE), null);
 });
 
-const user = (text: string) => ({ type: "user_message", text });
+const user = (text: string) => ({ type: "user_message", messageId: typedId(), text });
 const claudeLine = (text: string) => JSON.stringify({ type: "user", message: { role: "user", content: text } });
 const codexLine = (text: string) => JSON.stringify({ type: "response_item", payload: { type: "message", role: "user", content: [{ type: "input_text", text }] } });
 
@@ -135,7 +136,7 @@ test("approvesNewWorkspace: an agent's message, notification, schedule or forwar
     agents: { ref: (id: string) => ({
       refresh: async () => agents[id] ? { agent: { id, workspaceId: agents[id].workspaceId, status: "idle", archivedAt: null, title: "Assistant", activeTurn: null } } : null,
       send: async () => undefined,
-      timeline: { refetch: async () => ({ entries: tail.map((item, i) => ({ seqStart: i, item })) }) },
+      timeline: { refetch: async () => ({ entries: chatRows(tail, Date.parse("2026-11-10T10:00:00.000Z")) }) },
     }) },
     projects: { list: async () => ({ entries: [{ projectId: "p", projectName: "acme-app" }] }) },
   } as unknown as OverseerPaseo;

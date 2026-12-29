@@ -3,7 +3,8 @@ import { z } from "zod";
 import { JsonFileStore } from "./json-file-store";
 import type { ChatTail, TailRow } from "./chat-tail";
 import type { Sources } from "./inbox-classifier";
-import { theirOwn, type PromptItem } from "./start-workspace";
+import { isSent, type Sent } from "./sent-records";
+import { replyWords, seenBefore, theirOwn, type PromptItem } from "./start-workspace";
 import { textHash } from "../shared/dispatch";
 import { ownWords } from "../shared/agent-text.mjs";
 import { forwardNote, isDelivered, messageSender } from "../shared/message-sender";
@@ -102,6 +103,8 @@ export type Found = { kind: "found"; quote: Quote }
   | { kind: "none"; back: number | null }
   /** Only in a message, or a part of one, that isn't theirs. */
   | { kind: "others" }
+  /** In a message that reads like theirs, and nobody can tell any more who sent it: its record is gone, or it never had one. */
+  | { kind: "unsure" }
   | { kind: "unread" };
 /** One of the Assistant's chats, read back page by page (`chatPages`). */
 export type Chat = { agentId: string; pages: (want: () => number) => AsyncIterable<ChatTail> };
@@ -123,18 +126,27 @@ export function lastQuestion(text: string): string | null {
 /** Finds the newest message of theirs that holds these words. A page that can't be read ends it: nothing is guessed. */
 export async function findQuote(asked: string, chats: readonly Chat[], sources: Sources, now: number): Promise<Found> {
   const quote = wordsIn(asked);
-  let others = false, back: number | null = null;
+  let others = false, unsure = false, back: number | null = null;
+  const nothing = (since: number | null): Found => unsure ? { kind: "unsure" } : others ? { kind: "others" } : { kind: "none", back: since };
   if (!quote.length) return { kind: "none", back };
   let left = QUOTE_ROWS;
   for (const chat of chats) {
     const rows: TailRow[] = [];
     /** What the Assistant said right before a row, up to the message before it. `whole`: that was reached. */
     const before = async (i: number): Promise<{ said: string; whole: boolean }> => {
+      const answer = (rows[i]!.item as { text?: unknown } | null)?.text;
+      // A Reply answers the row it quotes, never what the Assistant said last.
+      if (typeof answer === "string" && replyWords(answer) !== answer) return { said: "", whole: true };
+      const seen = await seenBefore(rows, i, chat.agentId, sources);
       let said = "";
       for (let j = i - 1; j >= 0; j--) {
         const item = itemOf(rows[j]!);
-        if (item?.type === "assistant_message" && typeof item.text === "string") said = `${item.text}\n${said}`;
-        else if (item?.type === "tool_call" && !isDelivered(item)) { if (ASKS.test(item.name ?? "")) said = `${JSON.stringify(item.detail ?? item.input ?? "").replace(/\\n/g, "\n")}\n${said}`; }
+        if (item?.type === "assistant_message" && typeof item.text === "string") {
+          // Still being written when they sent it: nobody knows what they answered.
+          if (!seen(j)) return { said: "", whole: true };
+          said = `${item.text}\n${said}`;
+        }
+        else if (item?.type === "tool_call" && !isDelivered(item)) { if (seen(j) && ASKS.test(item.name ?? "")) said = `${JSON.stringify(item.detail ?? item.input ?? "").replace(/\\n/g, "\n")}\n${said}`; }
         else if (item?.type === "user_message" && typeof item.text === "string") {
           const sender = messageSender(item.text);
           if (sender.kind === "system" && sender.source === "harness") continue;
@@ -144,6 +156,7 @@ export async function findQuote(asked: string, chats: readonly Chat[], sources: 
       }
       return { said, whole: false };
     };
+    let programs: Sent = { ids: [], texts: [] };
     let waits: { i: number; hit: Hit } | null = null, seen = 0;
     const found = async (last: boolean): Promise<Found | null> => {
       if (waits) {
@@ -166,7 +179,11 @@ export async function findQuote(asked: string, chats: readonly Chat[], sources: 
         // The same limit wherever a page happens to end.
         if (now - (timeOf(rows[i]!) ?? now) > QUOTE_BACK_MS) { seen = rows.length; back = now - QUOTE_BACK_MS; break; }
         if (item?.type !== "user_message" || typeof item.text !== "string" || places(wordsIn(item.text), quote).next().done) continue;
-        const own = await theirOwn(item as PromptItem, timeOf(rows[i]!) ?? now, chat.agentId, sources), hits = own ? [...hitsIn(item.text, quote)] : [];
+        const own = await theirOwn(item as PromptItem, timeOf(rows[i]!) ?? now, chat.agentId, sources);
+        // It reads like theirs, and no program is known to have sent it: that is "can't be checked", not "isn't theirs".
+        if (!own && messageSender(item.text).kind === "developer" && !hitsIn(item.text, quote).next().done && !isSent({ ...item, text: item.text }, programs)) { unsure = true; continue; }
+        // Sent with Dictation, only the recorded words are theirs: what stood in the box before them isn't searched.
+        const hits = own ? [...hitsIn(own === ownWords(messageSender(item.text).text) ? item.text : own, quote)] : [];
         const hit = hits.find(h => !h.inMarks) ?? hits[0];
         if (!hit || size(quote) < WORDS_MIN && !hit.whole) { others ||= !hit; continue; }
         waits = { i: i - rows.length, hit };
@@ -175,6 +192,8 @@ export async function findQuote(asked: string, chats: readonly Chat[], sources: 
       return null;
     };
     try {
+      // Who sent a message is read from these (only-their-message-counts). Unreadable, it is nobody's, and that isn't "not theirs".
+      await sources.ledger(); programs = await sources.sent?.(chat.agentId) ?? programs;
       let first = true, whole = false;
       for await (const page of chat.pages(() => left > 0 ? Math.min(left, PAGE[first ? 0 : 1]) : 0)) {
         first = false; whole = page.start; left -= Math.max(page.entries.length, 1);
@@ -182,18 +201,19 @@ export async function findQuote(asked: string, chats: readonly Chat[], sources: 
         const oldest = page.entries.map(timeOf).find(t => t !== null) ?? null, far = left <= 0 || oldest !== null && now - oldest > QUOTE_BACK_MS;
         const is = await found(page.start || far);
         if (is) return is;
-        if (far && !page.start) return others ? { kind: "others" } : { kind: "none", back: oldest ?? now };
+        if (far && !page.start) return nothing(oldest ?? now);
       }
       // Paseo said there is more and gave no way to it.
       if (!whole) return { kind: "unread" };
     } catch { return { kind: "unread" }; }
   }
-  return others ? { kind: "others" } : { kind: "none", back };
+  return nothing(back);
 }
 
 /** Why these words start nothing, and what to do. */
 export const noQuoteLine = (f: Exclude<Found, { kind: "found" }>): string => f.kind === "unread" ? "Nothing started: Follow-up couldn't read the whole chat with the developer, so it can't check these words. That says nothing about whether they asked. Put it on a card."
-  : f.kind === "others" ? "Nothing started: these words are in the chat, but only in a message or a part of one that isn't the developer's own (forwarded, pasted, quoted, or an agent's). Quote what the developer wrote, or put it on a card."
+  : f.kind === "unsure" ? "Nothing started: these words are in the chat, but Follow-up can't check any more who sent that message, so it can't start on it by itself. That says nothing about whether the developer asked. Put it on a card."
+  : f.kind === "others" ? "Nothing started: these words are in the chat, but only in a message or a part of one that isn't the developer's own (forwarded, pasted, quoted, or sent by an agent or a program). Quote what the developer wrote, or put it on a card."
   : `Nothing started: these words aren't in any message the developer wrote here${f.back === null ? "" : ` since ${new Date(f.back).toISOString()}, and older ones aren't read`}. Quote their words exactly as they wrote them, or put it on a card.`;
 
 /** Why a quote that is theirs doesn't cover this start (`key` null: work without an issue), or null when it does. */
@@ -202,7 +222,7 @@ export function shortFor(q: Quote, key: string | null, teams?: Teams): string | 
   const has = (text: string) => startKeys([text], teams).some(k => sameStart(k, startKeyOf(key!)));
   if (key && has(q.said)) return null;
   const { question, proposal } = q.short, names = question ? startKeys([question], teams) : [];
-  if (!question) return `"${q.said}" counts only as the answer to a question in your message right before it, and there is none.`;
+  if (!question) return `"${q.said}" counts only as the answer to a question that stood in your message right before they sent it, and there is none.`;
   if (key ? has(question) || !names.length && has(proposal) : !names.length) return null;
   return `"${q.said}" answers a question about ${(names.length ? names : startKeys([proposal ?? ""], teams)).join(", ") || "other work"}, not ${key ?? "this work"}.`;
 }

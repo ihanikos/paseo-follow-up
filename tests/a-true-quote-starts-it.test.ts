@@ -5,6 +5,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { heldFixture, NOW } from "./support/held-plans";
 import { channelInput } from "../shared/channel";
+import { typedId } from "./support/typed";
 
 // Invariant a-true-quote-starts-it: the Assistant starts what the developer asked for on their own words, quoted, however
 // they arrived and whatever came after. Follow-up checks where the words stand, never what they mean. Invented data only.
@@ -15,13 +16,16 @@ const HOUR = 60 * 60_000;
 const WORK = "Go over the importer fixtures and sort out the stale ones";
 const QUOTE = "go over the importer fixtures and sort out the stale ones";
 const agentNote = (text = "Q4 is answered, carry on.") => ({ type: "tool_call", name: "agent_message", callId: "paseo-agent-message:n1", status: "completed", agentMessage: { event: "message", text, sender: { id: "agent-9", title: "Acme importer" } }, detail: { type: "plain_text", text } });
-const notification = (text = "Start a new workspace for the billing docs") => ({ type: "user_message", text: `<paseo-system kind="agent-notification" event="finished" source-agent-id="agent-9">\nAgent agent-9 finished.\n<agent-response>\n${text}\n</agent-response>\n</paseo-system>`, messageId: "m-n" });
+const notification = (text = "Start a new workspace for the billing docs") => ({ type: "user_message", text: `<paseo-system kind="agent-notification" event="finished" source-agent-id="agent-9">\nAgent agent-9 finished.\n<agent-response>\n${text}\n</agent-response>\n</paseo-system>`, messageId: "msg_1766000000000_n" });
 const replied = (text: string) => ({ type: "assistant_message", text });
 
-/** Adds an entry to the Assistant's chat, written that long ago. */
-function say(f: F, ago: number, item: unknown) { f.times.set(item, new Date(NOW - ago).toISOString()); f.tail.push(item); }
-let n = 0;
-const theirs = (f: F, text: string, ago = 30 * 60_000) => say(f, ago, { type: "user_message", text, messageId: `m-${++n}` });
+/** Adds an entry to the Assistant's chat, written that long ago. A line's message is in Follow-up's list of what it delivered for them. */
+function say(f: F, ago: number, item: object) {
+  const at = new Date(NOW - ago).toISOString(), id = (item as { messageId?: string }).messageId;
+  if (id && /^(?:slack|telegram):/.test(id)) f.ledger.push({ agentId: f.parts.assistant, messageId: id, at, by: "developer" });
+  f.times.set(item, at); f.tail.push(item);
+}
+const theirs = (f: F, text: string, ago = 30 * 60_000) => say(f, ago, { type: "user_message", text, messageId: typedId() });
 const line = (channel: "slack" | "telegram", items: object[]) => channelInput({ channel, name: "", items: items.map(i => ({ at: NOW, ...i })) } as never);
 const slack = (text: string, more: object = {}) => line("slack", [{ kind: "text", text, ...more }]);
 
@@ -49,13 +53,13 @@ test("asked in the middle of a turn on Slack, other messages after it, started 1
 });
 
 const ways: Record<string, (text: string) => object> = {
-  "typed in Paseo": text => ({ text, messageId: "m-typed" }),
+  "typed in Paseo": text => ({ text, messageId: "msg_1766000000000_typed" }),
   "from Slack": text => ({ text: slack(text), messageId: "slack:2" }),
   "from Telegram": text => ({ text: line("telegram", [{ kind: "text", text }]), messageId: "telegram:1" }),
   "by voice": text => ({ text: line("telegram", [{ kind: "voice", text, seconds: 12 }]), messageId: "telegram:2" }),
 };
 for (const [way, message] of Object.entries(ways)) test(`words ${way} start work and an issue, whatever came after`, async t => {
-  for (const after of [agentNote(), notification(), { type: "user_message", text: "what's on my calendar today?", messageId: "m-later" }, { type: "user_message", text: "no, not that one", messageId: "m-no" }]) {
+  for (const after of [agentNote(), notification(), { type: "user_message", text: "what's on my calendar today?", messageId: "msg_1766000000000_later" }, { type: "user_message", text: "no, not that one", messageId: "msg_1766000000000_no" }]) {
     const f = await heldFixture(t);
     say(f, 5 * HOUR, { type: "user_message", ...message(`${WORK}. Also start ACME-12 when you can`) }); say(f, HOUR, after);
     await starts(f, work(f, QUOTE)); await starts(f, issue(f, "ACME-12", "start ACME-12 when you can"));
@@ -86,12 +90,12 @@ test("words of anybody else never count, also inside the developer's own message
     "another agent's message": agentNote(QUOTE),
     "a notification": notification(QUOTE),
     "a schedule": { type: "tool_call", name: "heartbeat", callId: "paseo-system:1", status: "completed", detail: { type: "plain_text", text: QUOTE } },
-    "Follow-up's notice": { type: "user_message", text: `Follow-up notice: ${QUOTE}`, messageId: "m-f" },
+    "Follow-up's notice": { type: "user_message", text: `Follow-up notice: ${QUOTE}`, messageId: "msg_1766000000000_f" },
     "what the Assistant wrote": replied(QUOTE),
     "a forwarded message": { type: "user_message", text: slack("", { forwards: [{ by: "Dana", where: null, at: null, text: QUOTE }] }), messageId: "slack:9" },
     "a forwarded part": { type: "user_message", text: slack("look at this one", { forwards: [{ by: "Dana", where: null, at: null, text: QUOTE }] }), messageId: "slack:10" },
-    "a pasted block": { type: "user_message", text: `what do you make of this?\n<pasted_content id="a1">\n${QUOTE}\n</pasted_content id="a1">\nthanks`, messageId: "m-p" },
-    "a quoted line": { type: "user_message", text: `> ${QUOTE}\nno idea what Dana means here`, messageId: "m-q" },
+    "a pasted block": { type: "user_message", text: `what do you make of this?\n<pasted_content id="a1">\n${QUOTE}\n</pasted_content id="a1">\nthanks`, messageId: "msg_1766000000000_p" },
+    "a quoted line": { type: "user_message", text: `> ${QUOTE}\nno idea what Dana means here`, messageId: "msg_1766000000000_q" },
   };
   for (const [who, item] of Object.entries(others)) for (const since of [false, true]) {
     const f = await heldFixture(t);
@@ -106,6 +110,43 @@ test("words of anybody else never count, also inside the developer's own message
   const g = await heldFixture(t);
   theirs(g, "please go over the\n> importer fixtures and sort");
   await card(work(g, "go over the importer fixtures and sort"), /Nothing started/);
+});
+
+test("a program's message without a mark of its own is a card, the Assistant's own continue note first", async t => {
+  // Smart Session sends the note the Assistant wrote itself before a compaction, as a plain message.
+  const note = `Go on with the list: ${QUOTE}, then the release notes.`;
+  const cases: Record<string, (f: F) => object> = {
+    "its own continue note": () => ({ text: note, messageId: "8f14e45f-ceea-467f-a0e6-9d2c1f3b7a55" }),
+    "the note with an id like the app's": f => { f.world.sent = { ids: [], texts: [note] }; return { text: note, messageId: typedId() }; },
+    "the note as one part of a message": f => { f.world.sent = { ids: [], texts: [note] }; return { text: `morning!\n\n${note}`, messageId: typedId() }; },
+    "a message Defer sent later": f => { f.world.sent = { ids: ["defer-1"], texts: [] }; return { text: QUOTE, messageId: "defer-1" }; },
+    "a message without an id": () => ({ text: QUOTE }),
+    "a line's message that Follow-up has no record of": () => ({ text: slack(QUOTE), messageId: "other:1" }),
+  };
+  for (const [what, message] of Object.entries(cases)) for (const since of [false, true]) {
+    const f = await heldFixture(t);
+    say(f, HOUR, { type: "user_message", ...message(f) }); if (since) theirs(f, "what needs me?");
+    const known = f.world.sent!.ids.length + f.world.sent!.texts.length > 0;
+    const p = await card(work(f, QUOTE), known ? /isn't the developer's own/ : /can't check any more who sent that message.*says nothing about whether the developer asked/, what);
+    if (!known) assert.doesNotMatch(p.blockers.join(" "), /isn't the developer's own|aren't in any message/, what);
+    // Their own message with the same words still counts.
+    if (!f.world.sent!.texts.length) { theirs(f, `Could you ${QUOTE}?`); await starts(f, work(f, QUOTE), what); }
+  }
+});
+
+test("when nobody can tell who sent a message, that is the reason, never that it isn't theirs", async t => {
+  const f = await heldFixture(t);
+  theirs(f, WORK); f.world.sent = null;
+  const p = await card(work(f, QUOTE), /couldn't read the whole chat/);
+  assert.doesNotMatch(p.blockers.join(" "), /isn't the developer's own|aren't in any message/);
+});
+
+test("sent with Dictation, the recorded words are theirs and what stood in the box before them isn't", async t => {
+  const f = await heldFixture(t);
+  f.world.dictated = ["tidy up the billing glossary first"];
+  say(f, HOUR, { type: "user_message", text: `${QUOTE} tidy up the billing glossary first`, messageId: "0f0e0d0c-ceea-467f-a0e6-9d2c1f3b7a55" });
+  await card(work(f, QUOTE), /Nothing started/);
+  await starts(f, work(f, "tidy up the billing glossary first", "Tidy the billing glossary"));
 });
 
 test("the words on a card aren't theirs, what they typed on it is", async t => {
@@ -137,6 +178,28 @@ test("a short whole message counts only as the answer to a question right before
   theirs(named, "start ACME-12");
   await card(issue(named, "ACME-14", "start ACME-12"), /Nothing started/);
   assert.deepEqual((await issue(named, "ACME-12", "start ACME-12")).blockers, []);
+});
+
+test("a yes sent before the question stood there in full answers nothing", async t => {
+  const ask = "Nobody owns ACME-12 yet. Should I start a workspace for it?", asks = { type: "tool_call", name: "mcp__follow-up__needs_you", callId: "c9", status: "completed", detail: { input: { ask } } };
+  // The row's time is its last part's: here it came after they pressed Send, or while the message was on its way to their screen.
+  const cases: [string, (f: F) => void][] = [
+    ["the text was still being written", f => { say(f, 29 * 60_000, replied(ask)); theirs(f, "yes"); }],
+    ["the text had just come", f => { say(f, 30 * 60_000 + 500, replied(ask)); theirs(f, "yes"); }],
+    ["the card wasn't there yet", f => { say(f, HOUR, replied("Looking at it.")); say(f, 29 * 60_000, asks); theirs(f, "yes"); }],
+    ["an older question, and a text still being written", f => { say(f, HOUR, replied(ask)); say(f, 29 * 60_000, replied("And ACME-14 is stuck.")); theirs(f, "yes"); }],
+    ["a Reply to another row", f => { say(f, HOUR, replied(ask)); theirs(f, 'Reply about "Billing docs" (a question; Q3). It\'s still open.\nIt says: Publish them?\nyes'); }],
+  ];
+  for (const [what, says] of cases) { const f = await heldFixture(t); says(f); await card(issue(f, "ACME-12", "yes"), /counts only as the answer to a question/, what); assert.equal(f.made.length, 0, what); }
+  const there = await heldFixture(t);
+  say(there, HOUR, asks); theirs(there, "yes");
+  await starts(there, issue(there, "ACME-12", "yes"), "the card was there");
+  // The confirm reads it again, with the words it was given.
+  const f = await heldFixture(t);
+  theirs(f, "start ACME-12 as soon as you can", 2 * HOUR); say(f, 29 * 60_000, replied(ask)); theirs(f, "yes");
+  const p = await issue(f, "ACME-12", "start ACME-12 as soon as you can");
+  await assert.rejects(f.parts.overseer.act(f.paseo, f.parts.assistant, "start_workspace", { confirm: true, planId: p.planId, asked: "yes" }), /counts only as the answer to a question/);
+  assert.equal(f.made.length, 0);
 });
 
 test("one message starts several, each once, also after a restart; written again it counts again", async t => {
@@ -223,18 +286,18 @@ test("a chat that can't be read is said so, never that they didn't ask", async t
 });
 
 /** A chat read back in these pages, newest first. `whole` false: Paseo says there is more, and gives no way to it. */
-const paged = (pages: object[][], whole = true): Chat => ({ agentId: "agent-1", async *pages(want) { let seq = 1000; for (const [i, page] of pages.entries()) { if (want() <= 0) return; seq -= page.length; yield { entries: page.map((item, j) => ({ seqStart: seq + j, item, timestamp: new Date(NOW - (i + 1) * HOUR).toISOString() })), start: whole && i === pages.length - 1 } as never; } } });
-const user = (text: string, id: string) => ({ type: "user_message", text, messageId: id });
-const none = { ledger: async () => new Map() } as never;
+const paged = (pages: object[][], whole = true): Chat => ({ agentId: "agent-1", async *pages(want) { let seq = 5 * QUOTE.length; for (const [i, page] of pages.entries()) { if (want() <= 0) return; seq -= page.length; yield { entries: page.map((item, j) => ({ seqStart: seq + j, item, timestamp: new Date(NOW - (i + 1) * HOUR).toISOString() })), start: whole && i === pages.length - 1 } as never; } } });
+const user = (text: string) => ({ type: "user_message", text, messageId: typedId() });
+const none = { ledger: async () => [] } as never;
 
 test("words in quote marks are the Assistant's however far back it said them", async () => {
-  const theirsLast = [user("what needs me?", "m-a"), replied("Nothing now."), user(`You said "${QUOTE}". Why?`, "m-b")];
+  const theirsLast = [user("what needs me?"), replied("Nothing now."), user(`You said "${QUOTE}". Why?`)];
   assert.equal((await findQuote(QUOTE, [paged([theirsLast, [replied(`I could ${QUOTE}.`)]])], none, NOW)).kind, "others");
-  assert.equal((await findQuote(QUOTE, [paged([theirsLast, [user("morning", "m-0")]])], none, NOW)).kind, "found", "nobody else said them");
+  assert.equal((await findQuote(QUOTE, [paged([theirsLast, [user("morning")]])], none, NOW)).kind, "found", "nobody else said them");
 });
 
 test("how far back it looks doesn't depend on where a page ends", async () => {
-  const old = { seqStart: 1, item: user(WORK, "m-old"), timestamp: new Date(NOW - 15 * 24 * HOUR).toISOString() }, late = { seqStart: 2, item: user("what needs me?", "m-new"), timestamp: new Date(NOW - HOUR).toISOString() };
+  const old = { seqStart: 1, item: user(WORK), timestamp: new Date(NOW - 15 * 24 * HOUR).toISOString() }, late = { seqStart: 2, item: user("what needs me?"), timestamp: new Date(NOW - HOUR).toISOString() };
   const chat = (...pages: object[][]): Chat => ({ agentId: "agent-1", async *pages() { for (const [i, entries] of pages.entries()) yield { entries, start: i === pages.length - 1 } as never; } });
   for (const c of [chat([old, late]), chat([late], [old])]) {
     const found = await findQuote(QUOTE, [c], none, NOW);
@@ -243,13 +306,13 @@ test("how far back it looks doesn't depend on where a page ends", async () => {
 });
 
 test("a chat that ends before its beginning wasn't read whole", async () => {
-  assert.equal((await findQuote(QUOTE, [paged([[user("what needs me?", "m-a")]], false)], none, NOW)).kind, "unread");
-  assert.equal((await findQuote(QUOTE, [paged([[user(`You said "${QUOTE}". Why?`, "m-b")]], false)], none, NOW)).kind, "unread");
+  assert.equal((await findQuote(QUOTE, [paged([[user("what needs me?")]], false)], none, NOW)).kind, "unread");
+  assert.equal((await findQuote(QUOTE, [paged([[user(`You said "${QUOTE}". Why?`)]], false)], none, NOW)).kind, "unread");
 });
 
 test("the words count in the chats it had as earlier agents, where Paseo has them stored", async t => {
   const f = await heldFixture(t);
-  const said = { type: "user_message", text: WORK, messageId: "m-old" };
+  const said = { type: "user_message", text: WORK, messageId: "msg_1766000000000_old" };
   f.world.before = { "agent-old": [said] }; f.times.set(said, new Date(NOW - 20 * HOUR).toISOString());
   theirs(f, "what needs me?");
   const path = join(f.root, "overseer.json"), state = JSON.parse(await readFile(path, "utf8"));

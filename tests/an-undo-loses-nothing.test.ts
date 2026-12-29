@@ -86,7 +86,7 @@ test("a folder outside git: any file in it keeps it", async () => {
 const QUOTE = "start ACME-12 as soon as you can";
 async function start(t: Parameters<typeof heldFixture>[0]) {
   const f = await heldFixture(t);
-  f.tail.push({ type: "user_message", text: QUOTE, messageId: "m1" });
+  f.tail.push({ type: "user_message", text: QUOTE, messageId: "msg_1766000000000_m1" });
   const p = await f.plan({ linear_key: "ACME-12", project: "acme/app", asked: QUOTE });
   const out = await f.confirm(p.planId!) as unknown as { dispatchId: string }; await f.settle();
   return { f, out, record: async () => (await f.parts.dispatch.record(out.dispatchId))! };

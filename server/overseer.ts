@@ -1,4 +1,4 @@
-import { sendToAgent } from "../shared/send-behavior";
+import { sendToAgent } from "./worker-send";
 import { clipText } from "../shared/clip-text";
 import { isImageLine } from "../shared/images";
 import { picksOwnMode, withoutFacts, type HelperLaunch } from "../shared/launch-mode";
@@ -360,11 +360,14 @@ export class Overseer {
    * The developer's words from the omnibox: start the Overseer if this is the first use (asking is the click), bring
    * it back if it was archived, then send the text unchanged. Sending may load the Overseer; that's the ask.
    */
-  async ask(paseo: OverseerPaseo, text: string, images?: { data: string; mimeType: string }[]): Promise<OverseerState> {
+  /** `theirs`: the developer typed it in Follow-up's own box, so it is noted as their message (only-their-message-counts). An agent's overseer_ask comes the same way and never is. */
+  async ask(paseo: OverseerPaseo, text: string, images?: { data: string; mimeType: string }[], theirs = false): Promise<OverseerState> {
     const ask = text.trim();
     if (!ask) throw new Error("Type what you want the Assistant to do.");
     const s = await this.begin(paseo);
-    await sendToAgent(paseo.agents.ref(s.agentId!), ask, images?.length ? { images } : {});
+    const messageId = randomUUID();
+    if (theirs) await this.d.inbox.noteDelivery(s.agentId!, messageId, "developer");
+    await sendToAgent(paseo.agents.ref(s.agentId!), ask, { messageId, ...(images?.length ? { images } : {}) });
     return s;
   }
 

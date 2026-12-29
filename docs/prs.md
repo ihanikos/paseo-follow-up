@@ -185,7 +185,7 @@ repository's MR with nobody asked shows Add reviewers. Reviewer suggestions stay
 GitLab usernames and says "Suggestions aren't on GitLab yet."
 
 Agents in a GitLab workspace get PR-workflow mode `gitlab` (`AgentMode`, `PrWorkflowStore.agentMode`; agent-facing
-only, never a Settings choice): `glab mr create --fill --yes`, `glab mr update --ready` / `--target-branch`, the merge
+only, never a Settings choice): `glab mr create --draft --fill --yes`, the merge
 request's unresolved discussions through `glab api`, and a checks line and polling nudge in glab's words
 (`checksLineFor`, `pollsGitlab`). `register_pr` takes the merge request's `url` in place of `repo` and `number`, and
 submissions count `glab mr create`'s URL line as ownership evidence (`server/submissions.ts`). Still GitHub-only, each
@@ -387,13 +387,57 @@ the client doesn't wait: its inbox store hands every surface rows through `witho
 read the daemon's brief through `liveBrief` (`shared/brief.ts`, which `briefAsks` builds on, so the done-brief rule and this one compose in one place; both keyed by `agentMergesKey`), so the ask leaves the pill, the
 inbox row, Home and the panel count the moment the repository flips, and comes back on Undo. The agent's instructions
 follow the mode: `scopes.json` carries `workflow.noReview`, true only when every repository the workspace touches is
-No review, and the hook and the tools say "merge your own PR once CI is
-green" instead of "Merging and archiving remain the developer's actions."
+No review, and the hook and the tools say "mark your own PR ready and merge it once CI is
+green" instead of who takes these steps otherwise (`STEPS_ASK` in `shared/agent-text.mjs`).
 
 Set it on the workflow, by picking a workflow for the repository, from the Needs-you reviewers or merge row ("Let the
 agent merge in <repo>", with Undo: `useSetReviewMode`, `client/review-mode.tsx`), or with `set_pr_workflow` (a dry run
 first, then `confirm`). Undo puts back the workflow the repository had picked, or the rule. Invariant
 `a-no-review-repo-never-asks-for-review-or-merge`, `tests/review-mode.test.ts`, `tests/workflows.test.ts`.
+
+## Agents ask first
+
+An agent takes a step on a pull request only when the repository's PR workflow lets it, when the developer asked that
+agent for that step, or when they press the card that asks (invariant `a-pr-step-needs-permission`). The steps and what
+allows each are one table, `shared/pr-steps.ts`:
+
+| Step | On its own when |
+|---|---|
+| Mark ready | the workflow says so, or No review |
+| Back to draft | the workflow lets it mark ready (No review alone doesn't) |
+| Ask for a review, take one back | the workflow says so, and the call names saved reviewers |
+| Comment | the workflow says so |
+| Labels | the workflow says so, or No review |
+| Assignees | the workflow lets it change labels (No review alone doesn't) |
+| Change the base branch | the workflow says so, or No review |
+| Close and reopen | the workflow says so |
+| Merge, merge when ready, queue, fast-track, a label that merges | No review only |
+| Push to its branch, bring it up to date, title and description | always |
+| Reply to and resolve review threads | Review comments says Reply, on any pull request in the repository |
+| Review, approve | never by a setting |
+
+Every other setting covers only pull requests of the developer's own accounts, never somebody else's. Free: opening a draft,
+rerunning checks, and turning off a merge or leaving a queue, which needs a `reason` the developer sees.
+
+- **One gate.** `StepGate` (`server/pr-steps-gate.ts`) runs in the worker right before the act, for every tool in
+  `TOOL_STEP`. `rpc-bridge.ts` refuses an agent's call of a `PR_WRITES` RPC that didn't come through it. What can't be
+  read (the workflow, the chat, whose pull request it is) counts as no.
+- **The developer's word** is a message of theirs to this very agent, read as for the Assistant
+  ([ai-roles.md](ai-roles.md#the-assistant-beta)) with the words in `server/step-words.ts`. A subagent has none, and neither does what
+  an agent says they said. A message counts as theirs when they typed it in Paseo's app or Follow-up delivered it for them;
+  anything else, a message sent from a terminal too, asks first (`only-their-message-counts`). That holds for every box Follow-up draws too (`tests/what-they-type-in-follow-up-counts.test.ts`). A message allows a step on a pull request once, also after a restart, and one older than 30 days allows nothing.
+  "It", with no pull request named, counts only when it can be just one: a second one open now, or one that was still open when they wrote it, is a card. A branch counts exactly as they wrote it, a label in any case but with its punctuation. A register_pr
+  `agentMerges` answer is no permission.
+- **The card** ("Mark acme/shop#12 ready for review?") says the step and the pull request in the worker's words, with
+  **Do it** and **Not now**. The press runs exactly that once and the agent hears how it went. A pull request that was
+  merged or closed since says so and nothing runs. A new commit ends a card that merges; any other step still runs, since agents often push while a card waits. On several pull requests the card names each one's own people. Asked twice it is one card; after Not now it takes the
+  developer's own words. A call that names no reviewers never runs by the setting alone: without their own word for it, it is a card with the saved or last asked people as a suggestion. No agent can answer, close or imitate it. An agent Follow-up doesn't follow gets a plain no.
+- **Settings that let agents do more** (`set_pr_workflow`, `use_host_settings`) take the same press when an agent
+  changes them.
+- **The agent** gets its answer at once: it ran, or which card asks. The shell (`gh`, `gt`, `glab`) doesn't pass the gate; the
+  instructions say not to use it for these steps.
+
+Tests: `tests/pr-steps-gate.test.ts`, `tests/pr-steps-words.test.ts`, `tests/only-their-message-counts.test.ts`, `tests/a-card-is-sent-as-it-can-be-pressed.test.ts`; the card pressed in the real app: `npm run shots -- --only step-card`.
 
 ## Who merges
 
@@ -1010,12 +1054,13 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
   Conversation leaves these out.
 
   **Commenting on lines of code** (invariant 1465.6; `client/line-notes.tsx`, `client/line-press.ts`, `client/open-words.ts`, `shared/line-notes.ts`), in All on an
-  open GitHub pull request, in a review session and on the PR's own page alike. Press a line, or drag over line numbers for several;
-  dragging over the code selects its text, and a small Comment button stands at the end of it (`client/code-selection.tsx`; C presses it, in a session too): it
+  open GitHub pull request, in a review session and on the PR's own page alike. The code is for reading: a press, a double press or a drag on it
+  opens nothing. The plus beside the line under the mouse opens the box, on it or on the number beside it; a drag from there takes several lines and opens once, on release, and Shift
+  takes them from the last one. Dragging over the code selects its text, and a small Comment button stands at the end of it (`client/code-selection.tsx`; C presses it, in a session too): it
   takes the whole lines selected, on their side, but not a last one reached only at its very start; over two files or both sides there is none.
-  Words waiting in an open box stay kept on their lines. In a session ↑ ↓ walk the lines, ⇧ takes several and Enter writes there; N and ⇧N stop at
-  the developer's own comments too, where Enter edits. The box stands under the lines (a sheet on a phone, after a long press, where + and −
-  take a line more or less). Suggest a change (⌘G, Ctrl G) fills the lines in to edit and is sent as GitHub's own suggestion. Each
+  Words waiting in an open box stay kept on their lines, and code selected beside a box neither moves nor closes it. In a session ↑ ↓ walk the lines, ⇧ takes several and Enter writes there; N and ⇧N stop at
+  the developer's own comments too, where Enter edits. The box stands under the lines (one line high at first, as tall as its words later). On a phone a line held down is marked, with a Comment button under it that opens a sheet, where + and −
+  take a line more or less. Suggest a change (⌘G, Ctrl G) fills the lines in to edit and is sent as GitHub's own suggestion. Each
   comment waits in the worker with the rest of the review and says so; replies in the code wait too, but on the developer's own PR
   they go at once, as in Conversation. After a Save whose answer was lost the page asks what became of the comment, which only reads (`asking-changes-nothing`):
   words that aren't the saved ones stay an unsaved change in their box, and the verdict stops there. Esc puts the box away with its words, Cancel forgets them.

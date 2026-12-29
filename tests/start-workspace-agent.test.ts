@@ -7,6 +7,7 @@ import { resolveAgentPick, type Catalog } from "../shared/agent-settings";
 import { Overseer, type OverseerPaseo } from "../server/overseer";
 import type { State } from "../shared/model";
 import type { Ledger, Sources } from "../server/inbox-classifier";
+import { chatRows, typedId } from "./support/typed";
 
 // Invariant 369: start_workspace takes the new agent's provider, model and thinking, as Dispatch's Agent chip does,
 // through the same dispatch and the same one check against Paseo's catalog; an unknown pick is a blocker in the dry run.
@@ -55,7 +56,7 @@ async function overseerWith(t: { after(fn: () => unknown): void }) {
   const created: Record<string, unknown>[] = [];
   let n = 0;
   const agents: Record<string, { workspaceId: string }> = {};
-  const tail = [{ type: "user_message", text: "Start a new workspace for the export retry on Lumen 9 Pro, extra high." }];
+  const tail = [{ type: "user_message", messageId: typedId(), text: "Start a new workspace for the export retry on Lumen 9 Pro, extra high." }];
   const paseo = {
     workspaces: {
       async create() { const id = `w${++n}`; return { id, agents: { async create(o: Record<string, unknown>) { created.push(o); const aid = `a${n}`; agents[aid] = { workspaceId: id }; return { id: aid }; } } }; },
@@ -64,7 +65,7 @@ async function overseerWith(t: { after(fn: () => unknown): void }) {
     agents: { ref: (id: string) => ({
       refresh: async () => agents[id] ? { agent: { id, workspaceId: agents[id].workspaceId, status: "idle", archivedAt: null, title: "Assistant", activeTurn: null } } : null,
       send: async () => undefined,
-      timeline: { refetch: async () => ({ entries: tail.map((item, i) => ({ seqStart: i, item })) }) },
+      timeline: { refetch: async () => ({ entries: chatRows(tail, Date.parse("2026-11-30T09:00:00.000Z")) }) },
     }) },
     projects: { list: async () => ({ entries: [{ projectId: "p", projectName: "acme-app" }] }) },
   } as unknown as OverseerPaseo;

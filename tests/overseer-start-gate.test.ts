@@ -6,6 +6,7 @@ import { briefLines } from "../shared/dispatch";
 import type { Ledger, Sources } from "../server/inbox-classifier";
 import { Overseer, type OverseerPaseo } from "../server/overseer";
 import type { State } from "../shared/model";
+import { chatRows, typedId } from "./support/typed";
 
 // The Assistant's start gate end to end (a-true-quote-starts-it): start_workspace and dispatch say the same, and what
 // goes to the new agent as the developer's words is the quote.
@@ -27,7 +28,7 @@ async function fixture(t: { after(fn: () => unknown): void }) {
     agents: { ref: (id: string) => ({
       refresh: async () => agents[id] ? { agent: { id, workspaceId: agents[id].workspaceId, status: "idle", archivedAt: null, title: "Assistant", activeTurn: null } } : null,
       send: async () => undefined,
-      timeline: { refetch: async () => ({ entries: tail.map((item, i) => ({ seqStart: i, item })) }) },
+      timeline: { refetch: async () => ({ entries: chatRows(tail, NOW) }) },
     }) },
     projects: { list: async () => ({ entries: [{ projectId: "p", projectName: "acme-app" }] }) },
   } as unknown as OverseerPaseo;
@@ -40,9 +41,9 @@ async function fixture(t: { after(fn: () => unknown): void }) {
     tight: async () => false, workspaces: async () => [], sources: sources(ledger) } as never);
   await overseer.start(paseo);
   const ov = (await overseer.state()).agentId!;
-  const typed = (text: string) => { tail = [{ type: "user_message", text }]; };
+  const typed = (text: string) => { tail = [{ type: "user_message", messageId: typedId(), text }]; };
   /** The Overseer put up a needs_you card, and the developer typed `text` instead of clicking. */
-  const typedAfterCard = (text: string, card: Record<string, unknown>) => { tail = [{ type: "user_message", text: "anything new?" }, { type: "tool_call", name: "mcp__follow-up__needs_you", detail: card }, { type: "assistant_message", text: "Asked you on the card." }, { type: "user_message", text }]; };
+  const typedAfterCard = (text: string, card: Record<string, unknown>) => { tail = [{ type: "user_message", messageId: typedId(), text: "anything new?" }, { type: "tool_call", name: "mcp__follow-up__needs_you", detail: card }, { type: "assistant_message", text: "Asked you on the card." }, { type: "user_message", messageId: typedId(), text }]; };
   const start = async (key: string, asked?: string) => await overseer.act(paseo, ov, "start_workspace", { task: `${key} fix it`, project: "acme-app", linear_key: key, ...(asked ? { asked } : {}) }) as { planId: string | null; blockers: string[]; said?: { text: string } };
   return { typed, typedAfterCard, start, overseer, paseo, ov, gate: (key: string | null) => overseer.newWorkspaceGate(paseo, key) };
 }

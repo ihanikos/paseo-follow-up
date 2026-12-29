@@ -12,15 +12,16 @@ import { ourLine, type ImageRef, type ImageUpload } from "../shared/images";
 import type { Actor } from "../shared/actor";
 import { actorBy } from "../shared/actor";
 import {
-  ACTIONS_MAX, DISPATCH_PENDING, HANDOFF_ACTION, alsoLine, KIND_WORD, LIST_SHOWN, RECORDS_MAX, UNDO_WINDOW_MS, ASSISTANT_UNDO_MS, type Said, actionsFor, baseReason, branchFor, dispatchFileSchema, dispatchRecordSchema,
+  ACTIONS_MAX, DISPATCH_PENDING, HANDOFF_ACTION, NOTE_LEAD, alsoLine, KIND_WORD, LIST_SHOWN, RECORDS_MAX, UNDO_WINDOW_MS, ASSISTANT_UNDO_MS, type Said, actionsFor, baseReason, branchFor, dispatchFileSchema, dispatchRecordSchema,
   effectiveActions, emptyDispatchFile, linearSource, parseSource, recentRecords, renderAction, resolveWhere, retryDelay, textHash, titleFor,
   undoable, usesBody, validateAction, builtinAction,
-  type ActionAgent, type DispatchPlan, type ExistingWorkspace, type SourceRoute, type DispatchAction, type DispatchFile, type DispatchRecord, type DispatchSource, type WhereProject,
+  type ActionAgent, type DispatchPlan, type ExistingWorkspace, type SourceRoute, type DispatchAction, type DispatchFile, type DispatchRecord, type DispatchSource, type WhereProject, type TYPED_PARTS,
 } from "../shared/dispatch";
 import type { AskedStart } from "./held-plans";
 import { withDeadline } from "./delivery";
 import { neverSent } from "./lasting-api";
-import { sendToAgent, TurnBusy, type SendHandle } from "../shared/send-behavior";
+import { TurnBusy, type SendHandle } from "../shared/send-behavior";
+import { sendToAgent } from "./worker-send";
 import { lazySchema } from "../shared/lazy-schema";
 import type { LinearIssue } from "../shared/linear-issues";
 import { issueId } from "../shared/linear-queue";
@@ -177,7 +178,18 @@ export type DispatchInput = {
   instructions?: string;
   undoMs?: number;
   start?: DispatchRecord["start"];
+  /** What the person typed in New themselves (the app says so; never from a tool's input): the only words of a dispatch that are theirs for a permission. */
+  typed?: readonly (typeof TYPED_PARTS)[number][];
 };
+
+/** Where the words a person typed stand in the first message. Only their own press in New has any: not an agent's dispatch, a held plan or one another host handed over. */
+export function typedParts(input: DispatchInput, actor: Actor, source: Pick<DispatchSource, "kind" | "body">, instructions: string): DispatchRecord["typed"] {
+  if (actor.kind !== "developer" || input.start || input.id || input.instructions !== undefined || !input.typed?.length) return undefined;
+  const words = source.kind === "text" && input.typed.includes("words") && !ourLine(source.body, input.images) ? source.body.trim() : "", note = input.typed.includes("note") ? input.note?.trim() ?? "" : "";
+  const place = (text: string, after = ""): [number, number][] => { const at = text ? instructions.lastIndexOf(after + text) : -1; return at < 0 ? [] : [[at + after.length, at + after.length + text.length]]; };
+  const parts = [...place(words), ...place(note, NOTE_LEAD)];
+  return parts.length ? { length: instructions.length, parts } : undefined;
+}
 
 /** How long a held start's check may take (server/held-plans.ts): longer than its Linear, GitHub and Paseo reads one after another. */
 export const CHECK_MS = 60_000;
@@ -281,7 +293,18 @@ export class DispatchService {
     return { linear, routes, taken: linear.issues.filter(i => routes[i.key]?.existing).map(i => i.key), recent: recentRecords(file.records, 3).map(r => this.view(r)), compass };
   }
   records(): Promise<DispatchRecord[]> { return this.d.store.read().then(f => recentRecords(f.records, RECORDS_MAX).map(r => this.view(r))); }
-  private view(r: DispatchRecord): DispatchRecord { const { made: _made, ...shown } = r as StoredRecord; return { ...shown, prompt: null }; }
+  /**
+   * The words the developer typed in New for this agent, when `text` is the first message that start gave it (what Paseo
+   * adds after it is not theirs); null for any other message, and
+   * for one that comes after the start's Undo has ended. The record keeps places and a hash, never the words.
+   */
+  async typedFor(agentId: string, text: string, at: number): Promise<string | null> {
+    const r = (Object.values((await this.d.store.read()).records) as StoredRecord[]).find(x => (x.agentId ?? x.made?.agentId) === agentId);
+    if (!r || r.by !== "developer" || !r.typed || r.undoUntil && at > Date.parse(r.undoUntil) || textHash(text.slice(0, r.typed.length)) !== r.promptHash) return null;
+    return r.typed.parts.map(([from, to]) => text.slice(from, to)).join("\n\n") || null;
+  }
+
+  private view(r: DispatchRecord): DispatchRecord { const { made: _made, typed: _typed, ...shown } = r as StoredRecord; return { ...shown, prompt: null }; }
 
   /** The source as read: a Linear issue from the open list's cache or one get_issue, a GitHub item in process. */
   async readSource(raw: string, o: { body?: boolean; images?: number } = {}): Promise<DispatchSource> {
@@ -421,7 +444,7 @@ export class DispatchService {
       id, at: this.iso(), by: actorBy(actor), source: { kind: plan.source.kind, key: plan.source.key, title: clipText(plan.source.title, 500), url: plan.source.url }, ...(plan.also ? { also: plan.also } : {}),
       actionId: action.id, actionName: action.name, projectId: plan.where.projectId!, projectName: plan.where.projectName!, workspace: plan.workspace,
       base: plan.base?.name ?? null, branch: plan.branch, prNumber: plan.source.kind === "pr" ? plan.source.number : null, title: plan.title, nameFrom: paseoNamesFrom({ kind: plan.source.kind, words: plan.source.body, typedTitle: input.title, images: images.length }), agentLabel: plan.agent, agent: input.agent ? plan.agentPick.own ?? input.agent : null,
-      promptHash: plan.hash, prompt: plan.instructions, images, ...(ourLine(plan.source.body, images) ? { imagesOnly: true } : {}), state: "queued", step: "Waiting to start", workspaceId: null, agentId: null, error: null, leftBehind: null,
+      promptHash: plan.hash, prompt: plan.instructions, images, ...(ourLine(plan.source.body, images) ? { imagesOnly: true } : {}), typed: typedParts(input, actor, plan.source, plan.instructions), state: "queued", step: "Waiting to start", workspaceId: null, agentId: null, error: null, leftBehind: null,
       attempts: 0, nextTryAt: null, undoUntil: null, ...(input.undoMs ?? (plan.assistant ? ASSISTANT_UNDO_MS : 0) ? { undoMs: input.undoMs ?? ASSISTANT_UNDO_MS } : {}), ...(input.start ? { start: input.start } : {}),
     })).catch(refused);
     const giveBack = await this.d.claim?.(actor, { id, keys: [...plan.source.kind === "linear" && plan.source.key ? [plan.source.key] : [], ...plan.also ?? []], projectId: plan.where.projectId, branch: plan.branch, title: plan.title, ask: askedKeys(plan.source, plan.also ?? []), ...(input.asked ? { asked: input.asked } : {}), work: workOf(plan.title, plan.source, input.context) }).catch(refused);

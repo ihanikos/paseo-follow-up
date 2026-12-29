@@ -8,7 +8,7 @@ type NeedsYouLink = { label?: string; url?: string; path?: string; pr?: string; 
 import { DEVELOPER, actorBy, type Actor } from "../shared/actor";
 import { randomUUID } from "node:crypto";
 import { onePlanOneCard, keepOwnWords, onlyWhatItShowed, otherPlans, ownWords, pressPlans, recordedPlans, type Arrived, type FrozenPlan, type HeldPlan, type Shown } from "./held-plans";
-import type { CardAct, FrozenAct } from "./card-acts";
+import { isStepCard, ONLY_THEIR_PRESS, type CardAct, type FrozenAct } from "./card-acts";
 import { ASSISTANT_KEY, blockedOnDeveloper, type Workspace } from "../shared/model";
 import { followUpObligations } from "../shared/follow-up";
 import { resolveTask } from "../shared/task-dup";
@@ -86,6 +86,7 @@ export function replacedBy(w: Pick<Workspace, "questions">, ids: readonly string
   return [...new Set(ids ?? [])].map(id => {
     const q = w.questions.find(q => q.id === id);
     if (!q) throw new Error(`No question ${id} in this workspace, so nothing was asked. Leave it out of replaces.`);
+    if (isStepCard(q)) throw new Error(ONLY_THEIR_PRESS(id));
     if (!isOpen(q) && !isDismissed(q)) throw new Error(`${id} is already ${q.answer ? "answered" : "closed"}, so nothing was asked. ${q.answer ? "Read its answer first, then ask" : "Ask"} without it in replaces.`);
     return q;
   });
@@ -109,6 +110,8 @@ export function askQuestion(w: Workspace, agentId: string, input: AskInput, mode
   let taskId = input.task ? resolveTask(w, input.task).id : null;
   const shape = { title: input.title.trim(), question: input.question.trim(), options };
   const given = checkedText(input.text);
+  // Another ask never stands for a step's card, takes its place or is taken for it.
+  const others = w.questions.filter(q => !isStepCard(q));
   let replace: Question | null = null;
   /** The open question this one repeats with another text: the new card takes everything else the ask left out from it. */
   let corrected: Question | null = null;
@@ -116,9 +119,9 @@ export function askQuestion(w: Workspace, agentId: string, input: AskInput, mode
   if (replaced.length) replace = replaced[0]!;
   else {
     // dismissing-a-question-sends-the-agent-nothing: what the developer dismissed doesn't come back as a new card.
-    const dismissed = findDismissedMatch(w.questions, shape, agentId, opts.taken);
-    if (dismissed && !findOpenMatch(w.questions, shape, agentId, opts.taken)) return { question: dismissed, outcome: "dismissed", of: dismissed.id, instruction: dismissedInstruction(dismissed) };
-    const match = findOpenMatch(w.questions, shape, agentId, opts.taken);
+    const dismissed = findDismissedMatch(others, shape, agentId, opts.taken);
+    if (dismissed && !findOpenMatch(others, shape, agentId, opts.taken)) return { question: dismissed, outcome: "dismissed", of: dismissed.id, instruction: dismissedInstruction(dismissed) };
+    const match = findOpenMatch(others, shape, agentId, opts.taken);
     // an-ask-carries-its-text: another text is a changed question, so every surface (Telegram and Slack too) gets it.
     if (match?.verdict === "same" && textChanged(match.question, given)) replace = corrected = match.question;
     // a-press-runs-its-plan: a card's plans are never edited, so other plans make another card and this one closes.
@@ -131,7 +134,7 @@ export function askQuestion(w: Workspace, agentId: string, input: AskInput, mode
     }
     if (match?.verdict === "changed") replace = match.question;
   }
-  const near = findNearMatch(w.questions, shape, agentId, [...(opts.taken ?? []), ...(replace ? [replace.id] : [])]);
+  const near = findNearMatch(others, shape, agentId, [...(opts.taken ?? []), ...(replace ? [replace.id] : [])]);
   // an-ask-carries-what-it-points-at: words that point at something outside the question need it linked. Read before
   // anything is recorded, so a refused ask leaves the workspace (and the question it would replace) as it was.
   // A replaced question's text stays on the new one unless this ask gives its own ("" clears it): it never goes missing unsaid.
@@ -193,6 +196,7 @@ function withLinks(have: Question["links"] | undefined, more: AskInput["links"])
 function owned(w: Workspace, agentId: string, id: string): Question {
   const q = w.questions.find(q => q.id === id);
   if (!q) throw new Error(`No question ${id} in this workspace.`);
+  if (isStepCard(q)) throw new Error(ONLY_THEIR_PRESS(id));
   if (w.mainAgentId !== agentId) throw new Error(`Only the main agent can change ${id}.`);
   return q;
 }
@@ -231,6 +235,7 @@ export function dismissQuestion(w: Workspace, id: string, actor: Actor, now: num
   const q = w.questions.find(q => q.id === id);
   if (!q) throw new Error(`No question ${id} in this workspace.`);
   if (!isOpen(q)) throw new Error(`${id} is already ${q.answer ? "answered" : isDismissed(q) ? "dismissed" : "closed"}.`);
+  if (actor.kind === "agent" && isStepCard(q)) throw new Error(ONLY_THEIR_PRESS(id));
   if (actor.kind === "agent" && (actor.agentId === q.askedBy || actor.agentId === w.mainAgentId))
     throw new Error(`${id} is your own question: use withdraw_question with a reason. dismiss_question dismisses another agent's question for the developer.`);
   closeAsk(q, { at: now, reason: DISMISS_REASON, by: actorBy(actor), dismissed: true });
@@ -270,6 +275,7 @@ export function developerAnswer(w: Workspace, id: string, choice: string, words:
   const q = w.questions.find(q => q.id === id);
   if (!q) throw new Error(`No question ${id} in this workspace.`);
   if (isDismissed(q)) throw new Error(`${id} was dismissed, so nothing was sent.`);
+  if (actor.kind === "agent" && isStepCard(q)) throw new Error(ONLY_THEIR_PRESS(id));
   if (isArchivedAsk(q)) throw new Error(archivedAnswerError(id));
   if (q.closed) throw new Error(`${id} was withdrawn: ${q.closed.reason}`);
   const at = new Date(now).toISOString();

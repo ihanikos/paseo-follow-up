@@ -7,6 +7,7 @@ import { BRIEF_MAX, HANDOFF_LINE, briefLines } from "../shared/dispatch";
 import { briefAnswers } from "../shared/brief";
 import { retryOf } from "../shared/new-view";
 import type { State } from "../shared/model";
+import { chatRows, typedId } from "./support/typed";
 
 // Several issues in one workspace, and the Assistant's brief along with them (invariant 105): one dry run, one start,
 // every key approved, every key linked, and the brief said to be the Assistant's words. Invented data only.
@@ -27,7 +28,7 @@ async function fixture(t: { after(fn: () => unknown): void }, o: { dispatch?: bo
     },
     agents: { ref: (id: string) => ({
       refresh: async () => agents[id] ? { agent: { id, workspaceId: agents[id].workspaceId, status: "idle", archivedAt: null, title: "Assistant", activeTurn: null } } : null,
-      send: async () => undefined, timeline: { refetch: async () => ({ entries: tail.map((item, i) => ({ seqStart: i, item })) }) },
+      send: async () => undefined, timeline: { refetch: async () => ({ entries: chatRows(tail, NOW) }) },
     }) },
     projects: { list: async () => ({ entries: [{ projectId: "p", projectName: "acme-app" }] }) },
   } as unknown as OverseerPaseo;
@@ -51,7 +52,7 @@ async function fixture(t: { after(fn: () => unknown): void }, o: { dispatch?: bo
   if (o.dispatch !== false) overseer.dispatcher = { preview: (i: never, a: never) => service.preview(i, a), dispatch: (i: never, a: never) => service.dispatch(i, a), projects: async () => [{ id: "p", name: "acme-app" }] } as never;
   // What the developer wrote last is what the Assistant quotes.
   let asked: string | undefined;
-  const typed = (text: string) => { card = false; asked = text; tail = [{ type: "user_message", text }]; };
+  const typed = (text: string) => { card = false; asked = text; tail = [{ type: "user_message", messageId: typedId(), text }]; };
   const act = (args: Record<string, unknown>) => overseer.act(paseo, ov, "start_workspace", args);
   const dry = async (args: Record<string, unknown>) => await act({ project: "acme-app", asked, ...args }) as Dry;
   const confirm = async (planId: string) => { const out = await act({ confirm: true, planId }) as { started?: boolean; queued?: boolean; dispatchId?: string }; await service.settle(); return out; };

@@ -16,6 +16,7 @@ import { ASKED_FILE, AskedStarts } from "../../server/open-requests";
 import { rm, fileTempDir, testStore, trackPersistence } from "./store-temp-dir";
 import { FleetStore } from "../../server/fleet";
 import { testQueue } from "./queue";
+import { chatRow, typedId } from "./typed";
 
 /**
  * The Assistant's cards that start work, on the worker's own parts: the dry run, the card, the answer, the dispatch, the
@@ -31,13 +32,13 @@ export async function heldFixture(t: T, o: { /** Since when Follow-up remembers 
   let unstall = () => {}; t.after(() => unstall());
   const root = fileTempDir("follow-held-plans-");
   /** What the world looks like: each test changes it between the card and the press. */
-  const world = { up: true, /** How much later it is for what waits for another host. */ laterBy: 0, agent: "Claude", issues: {} as Record<string, string>, /** An issue whose workspace another one shares: its id. */ shared: {} as Record<string, string>, projects: [{ id: "p", name: "acme/app", repo: "acme/app", worktree: true, path: "/work/app" }],
+  const world = { /** What other programs recorded as sent to the Assistant; null: that can't be read. */ sent: { ids: [], texts: [] } as { ids: string[]; texts: string[] } | null, /** The words of a recording sent with Dictation. */ dictated: [] as string[], up: true, /** How much later it is for what waits for another host. */ laterBy: 0, agent: "Claude", issues: {} as Record<string, string>, /** An issue whose workspace another one shares: its id. */ shared: {} as Record<string, string>, projects: [{ id: "p", name: "acme/app", repo: "acme/app", worktree: true, path: "/work/app" }],
     /** The dispatcher can't read its records at the start. */ startFails: false, /** Runs as a workspace is being made: a crash or a failure goes here. */ creating: null as null | (() => Promise<void> | void), /** Paseo holds what is sent to the Assistant until its turn ends (`turnEnds`). */ midTurn: false, /** What Paseo held is lost, or went to a chat that isn't the Assistant's any more. */ neverComes: false, /** How long the check before a start may take. */ checkMs: 20_000, /** What reading the Assistant's chat gives. */ chat: "reads" as "reads" | "fails" | "empty", /** The setting for its own ideas. */ ownIdeas: "ask" as "ask" | "do", /** Paseo reads a stopped agent's stored chat. */ storedChats: true, /** The chats of agents it ran as before, by id. */ before: {} as Record<string, unknown[]>, /** What the workspace of a start still holds when it is undone. */ holds: null as string | null, /** Another host's start can't be queued. */ queueFails: false, baseCommit: 1, line: "Pull request, when it's ready." };
   const archived: string[] = [], made: { branch: string; base: string; prompt: string }[] = [], tail: unknown[] = [], asked: Question[] = [], reopened: { question: Question; again: boolean }[] = [], noticed: string[] = [], handed: { dispatchId: string }[] = [], queued: unknown[] = [], reads: number[] = [];
   /** What the Assistant's other tools would do and did: a test says what each dry run answers. */
   const tools = { dry: {} as Partial<Record<CardTool, (args: Record<string, unknown>) => Record<string, any> | Promise<Record<string, any>>>>, run: {} as Partial<Record<CardTool, (args: Record<string, unknown>) => unknown>>, ran: [] as { tool: string; args: Record<string, unknown> }[], world: { state: { version: 1, workspaces: [] }, rows: [], now: NOW, timeZone: "Europe/Lisbon", workflows: null } as unknown as CardWorld, /** What went with a dry run besides its arguments. */ carried: [] as unknown[], /** Refused before it starts. */ refuses: "", /** What a run waits for before it starts. */ before: null as null | (() => Promise<unknown>), /** How long a run may take. */ runMs: 120_000,
     /** Dry runs the Assistant made, by plan id. */ plans: new Map<string, { tool: string; args: Record<string, unknown> }>() };
-  /** When an entry was written; one without is as old as Paseo says, which is nothing. */ const times = new Map<unknown, string>();
+  /** When an entry was written; one without comes two seconds after the one before it. */ const times = new Map<unknown, string>();
   const later: unknown[] = [];
   const ledger: { agentId: string; messageId: string; at: string; by?: "developer" }[] = [];
   const agents: Record<string, string> = {};
@@ -53,11 +54,12 @@ export async function heldFixture(t: T, o: { /** Since when Follow-up remembers 
     },
     agents: { ref: (id: string) => ({
       refresh: async () => agents[id] ? { agent: { id, workspaceId: agents[id], status: "idle", archivedAt: null, title: "Assistant", activeTurn: null } } : null,
-      send: async () => undefined, timeline: { refetch: async (o: { limit?: number }) => { reads.push(o.limit ?? 0); if (world.chat === "fails") throw new Error("no answer"); return { entries: world.chat === "empty" ? [] : (world.before[id] ?? tail).map((item, i) => ({ seqStart: i, item, ...times.has(item) ? { timestamp: times.get(item) } : {} })) }; } },
+      send: async () => undefined, timeline: { refetch: async (o: { limit?: number }) => { reads.push(o.limit ?? 0); if (world.chat === "fails") throw new Error("no answer"); return { entries: world.chat === "empty" ? [] : (world.before[id] ?? tail).map((item, i) => ({ seqStart: i, ...chatRow(item, times.has(item) ? Date.parse(times.get(item)!) : NOW - 600_000 + i * 2_000) })) }; } },
     }) },
     projects: { list: async () => ({ entries: world.projects.map(p => ({ projectId: p.id, projectName: p.name })) }) },
   } as unknown as OverseerPaseo;
-  const sources = { ledger: async () => ledger, defer: async () => false, session: async () => false, schedule: async () => false };
+  const sources = { ledger: async () => ledger, defer: async () => false, session: async () => false, schedule: async () => false,
+    sent: async () => { if (!world.sent) throw new Error("a record that can't be read"); return world.sent; }, typed: async (_agentId: string, text: string) => world.dictated.find(words => text.endsWith(words)) ?? null };
   const stops: (() => Promise<void> | void)[] = [];
 
   await writeFile(join(root, ASKED_FILE), JSON.stringify({ version: 1, since: o.since ?? NOW - 72 * 60 * 60_000, uses: [] }));
@@ -99,7 +101,7 @@ export async function heldFixture(t: T, o: { /** Since when Follow-up remembers 
     const acts = new CardActs({ store, now: () => NOW, retryMs: 5, reachable: async () => world.up, world: async () => tools.world, send: id => engine.sendAnswer(ASSISTANT_KEY, id), asked: qs => { asked.push(...qs); },
       get runMs() { return tools.runMs; },
       dry: async (tool, args, carries) => { const dry = tools.dry[tool]; if (!dry) throw new Error(`no ${tool} here`); return { reply: await dry(args), run: async began => { await tools.before?.(); if (tools.refuses) throw new Error(tools.refuses); began(); tools.carried.push(carries); tools.ran.push({ tool, args }); return await tools.run[tool]?.(args) ?? {}; } }; } });
-    engine.pressed = async id => { await Promise.all([held!.run(id), acts.run(id)]); };
+    engine.pressed = async (_workspaceId, id) => { await Promise.all([held!.run(id), acts.run(id)]); };
     overseer.held = held; fleet.onEnd = (item, end) => held!.landed(item, end);
     // The worker's own order (index.server.ts): the answers left from before, then the dispatcher, then the presses.
     await engine.adoptAnswers(); q.queue.start();
@@ -129,7 +131,7 @@ export async function heldFixture(t: T, o: { /** Since when Follow-up remembers 
   return {
     /** Where its files are, for a test that hands them to the real worker. */ root,
     /** Every read of the Assistant's chat, by how many entries it asked for. */ reads,
-    tools, times, world, made, /** Workspaces an Undo put away. */ archived, paseo, asked, /** The cards that came back, as they went out again. */ reopened, noticed, handed, queued, tail, settle, questions,
+    ledger, tools, times, world, made, /** Workspaces an Undo put away. */ archived, paseo, asked, /** The cards that came back, as they went out again. */ reopened, noticed, handed, queued, tail, settle, questions,
     get parts() { return it; },
     /** The file that says who the Assistant is can't be read any more. */
     losesAssistant: () => writeFile(join(root, "overseer.json"), "{ cut off"),
@@ -140,9 +142,9 @@ export async function heldFixture(t: T, o: { /** Since when Follow-up remembers 
     question: async (id: string) => (await questions()).find(q => q.id === id)!,
     due: async (id: string) => isDue((await questions()).find(q => q.id === id)!),
     /** The developer's last chat message, which the gate reads. */
-    typed: (text: string) => { tail.push({ type: "user_message", text }); },
+    typed: (text: string) => { tail.push({ type: "user_message", messageId: typedId(), text }); },
     /** They ask for a start in chat, and from then on the Assistant quotes that with every plan. */
-    asks: (text: string) => { tail.push({ type: "user_message", text }); quoted = text; },
+    asks: (text: string) => { tail.push({ type: "user_message", messageId: typedId(), text }); quoted = text; },
     plan,
     /** Confirms a plan. One made before they asked goes with their words, as the Assistant has to pass them. */
     confirm: async (planId: string) => { const args = planned.get(planId); return await it.overseer.act(paseo, it.assistant, "start_workspace", { confirm: true, planId, ...(quoted && args && !("asked" in args) ? { asked: quoted } : {}) }) as { started: boolean; title: string }; },
