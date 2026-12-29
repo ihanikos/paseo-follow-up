@@ -275,6 +275,8 @@ test("slack inbound: a press from anyone but the member never reaches the decisi
   assert.deepEqual(pressed, []);
   await inbound.press({ channel: "slack", key: "in:x2", dm: DM, ts: "1700000999.000100", user: FAKE_DEVELOPER, value: "qa:tok:A" });
   assert.deepEqual(pressed, ["qa:tok:A"]);
+  await inbound.press({ channel: "slack", key: "in:x3", dm: DM, ts: "1700000999.000100", user: FAKE_DEVELOPER, value: "undo:d-1" });
+  assert.deepEqual(pressed, ["qa:tok:A", "undo:d-1"], "Undo under a start's line too");
 });
 
 test("slack inbound: long text is split into sections, never cut, and 26 options are all pressable", () => {

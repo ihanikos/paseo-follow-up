@@ -323,7 +323,8 @@ it answers itself, bigger work goes to a new workspace.
   - *Its own idea:* without a quote it goes on a card with one press. Settings → Agents → Work you didn't ask for (`own_ideas`) changes that to
     Do it; `set_question_mode` can only set it back to Ask me first.
   - *After:* the reply has the whole message with its time (`said`), so the Assistant sees a "don't" it cut off. The chat shows the start as a row with its
-    workspace and Undo, for an hour ([docs/dispatch.md](dispatch.md#a-dispatch)).
+    workspace and Undo, for an hour ([docs/dispatch.md](dispatch.md#a-dispatch)). Asked for on Slack or Telegram, Follow-up itself says it there once it
+    runs, in the quoted message's thread: one line with the link and an Undo button ([docs/channels.md](channels.md#a-start-is-said-there)).
 - **One press starts it** (invariant 1449, `a-press-runs-its-plan`, `server/held-plans.ts`). When only the developer's go-ahead is
   missing, `start_workspace`'s dry run gives an `askPlanId`. The Assistant puts it on an option of its card
   (`needs_you`, `approves: [askPlanId]`, up to ten), and the worker keeps the plan on the question (`question.plans`

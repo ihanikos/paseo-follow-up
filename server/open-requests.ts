@@ -96,7 +96,7 @@ function* hitsIn(raw: string, quote: readonly Word[]): Generator<Hit> {
 
 // ---------- in the chat ----------
 
-export type Quote = Omit<Hit, "inMarks" | "asked"> & { id: string | null; hash: string; at: number | null; /** Too short to stand alone: the question it answers, and what the Assistant said with it. */ short: { question: string | null; proposal: string } | null };
+export type Quote = Omit<Hit, "inMarks" | "asked"> & { /** The whole prompt it stands in, with its line's first line. */ prompt: string; id: string | null; hash: string; at: number | null; /** Too short to stand alone: the question it answers, and what the Assistant said with it. */ short: { question: string | null; proposal: string } | null };
 export type Found = { kind: "found"; quote: Quote }
   /** Not in any message of theirs that was read. `back`: since when it was read; null: the whole chat. */
   | { kind: "none"; back: number | null }
@@ -156,7 +156,7 @@ export async function findQuote(asked: string, chats: readonly Chat[], sources: 
         if (marked && rows.slice(0, at).some(r => { const x = itemOf(r); return x?.type === "assistant_message" && typeof x.text === "string" && !places(wordsIn(x.text), marked).next().done; })) others = true;
         else {
           const { inMarks: _marks, asked: card, ...rest } = hit;
-          return { kind: "found", quote: { ...rest, id: item.messageId ?? item.clientMessageId ?? null, hash: textHash(hit.text), at: timeOf(row), short: size(quote) < WORDS_MIN ? { question: card ?? lastQuestion(said), proposal: card ?? said } : null } };
+          return { kind: "found", quote: { ...rest, prompt: item.text as string, id: item.messageId ?? item.clientMessageId ?? null, hash: textHash(hit.text), at: timeOf(row), short: size(quote) < WORDS_MIN ? { question: card ?? lastQuestion(said), proposal: card ?? said } : null } };
         }
       }
       for (let i = rows.length - 1 - seen; i >= 0; i--) {

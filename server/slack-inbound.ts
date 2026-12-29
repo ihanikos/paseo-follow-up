@@ -94,7 +94,7 @@ export type SlackReplyResult = { sent: boolean; ts: string | null; duplicate?: t
 /** `primary`: the option the agent recommends, in Slack's own style for it. */
 export type SlackButton = { text: string; data: string; primary?: true };
 /** A decision's button: an option, or something it shows (server/telegram-decisions.ts `press`). */
-const DECIDES = /^q[as]:/;
+const DECIDES = /^(?:q[as]|undo):/;
 
 export const QUIET_MS = 30_000;
 export const FIRST_MS = 3_000;

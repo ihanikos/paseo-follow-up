@@ -169,6 +169,19 @@ test("the last question of a long text is found in one walk over it", () => {
   assert.ok(performance.now() - from < 2_000, "a text without a question isn't read again from every letter");
 });
 
+test("the start remembers the line and thread of the message that was quoted, not of the newest one", async t => {
+  const f = await heldFixture(t);
+  theirs(f, slack(`Could you ${QUOTE}?`, { thread: { id: "1700000000.000100", words: "", posts: [] } }), 3 * HOUR);
+  theirs(f, line("telegram", [{ kind: "text", text: "ok thanks" }]), HOUR);
+  const p = await work(f, QUOTE), out = await f.confirm(p.planId!) as unknown as { dispatchId: string; note: string };
+  await f.settle();
+  assert.deepEqual((f.handed as { dispatchId: string; origin: unknown }[]).find(h => h.dispatchId === out.dispatchId)?.origin, { channel: "slack", thread: "1700000000.000100" });
+  assert.match(out.note, /Follow-up tells the developer on Slack/);
+  const g = await heldFixture(t);
+  theirs(g, `Could you ${QUOTE}?`); await starts(g, issue(g, "ACME-12", QUOTE));
+  assert.deepEqual(g.handed, [], "asked in Paseo: the chat's own row says it");
+});
+
 test("two starts at the same moment on one quote make one workspace", async t => {
   const f = await heldFixture(t);
   theirs(f, "start ACME-12 as soon as you can");

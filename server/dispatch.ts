@@ -133,6 +133,8 @@ export type DispatchDeps = {
    * that isn't saved, another agent, a terminal), or null when nothing would be lost. What can't be read counts as held.
    */
   stopAndCheck?(record: DispatchRecord): Promise<string | null>;
+  /** It was undone, from wherever. */
+  undone?(record: DispatchRecord): Promise<void>;
   /** After the agent starts: link the source, set the goal. Best effort. */
   afterCreate?(record: DispatchRecord, source: DispatchSource, action: DispatchAction): Promise<void>;
   /** Pasted images on disk (server/image-store.ts). Absent (tests): images are refused. */
@@ -662,10 +664,11 @@ export class DispatchService {
     const paseo = await this.d.paseo();
     if (!paseo) throw new Error("Paseo can't be reached. Try again in a moment.");
     const held = r.undoMs ? await this.d.stopAndCheck?.(r) : null;
-    if (held) return (await this.patch(dispatchId, { state: "undone", undoUntil: null, leftBehind: held }))!;
+    if (held) return this.told((await this.patch(dispatchId, { state: "undone", undoUntil: null, leftBehind: held }))!);
     if (!archivedNow(await paseo.workspaces.archive(r.workspaceId!))) throw new Error("Paseo didn't archive it: something in it isn't saved yet. Archive it from Paseo's sidebar.");
-    return (await this.patch(dispatchId, { state: "undone", undoUntil: null }))!;
+    return this.told((await this.patch(dispatchId, { state: "undone", undoUntil: null }))!);
   }
+  private async told(record: DispatchRecord): Promise<DispatchRecord> { await this.d.undone?.(record).catch(() => undefined); return record; }
 
   // ---------- settings ----------
 

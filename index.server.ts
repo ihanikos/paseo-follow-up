@@ -2469,7 +2469,7 @@ export default function contribute(host: PluginServerContext) {
       },
       // Decisions sent here (a-decision-asked-on-telegram-is-answered-there): only once one was, never a read before.
       decide: {
-        press: async (chatId, data) => decisionsMade ? (await telegramDecisions()).press(chatId, data) : null,
+        press: async (chatId, data) => data.startsWith("undo:") ? undoStarted(String(chatId), data.slice(5)) : decisionsMade ? (await telegramDecisions()).press(chatId, data) : null,
         claims: async (chatId, replyTo, text) => !!decisionsMade && (await telegramDecisions()).claims(chatId, replyTo, text),
         typed: async (chatId, replyTo, text) => (await telegramDecisions()).typed(chatId, replyTo, text),
       },
@@ -2479,6 +2479,11 @@ export default function contribute(host: PluginServerContext) {
   });
   const telegram = new TelegramChannel({ mine: () => lockHeld, directory: join(directory, "telegram"), secretsDirectory: join(paseoHome, "secrets"), log: telegramLog,
     onMessage: async m => (await telegramInbound()).message(m), onPress: async p => (await telegramInbound()).press(p) });
+  /** Undo under the line that says what started: null when it is done, for then the line itself says so. */
+  const undoStarted = async (chat: string, dispatchId: string): Promise<string | null> => {
+    if (!await handoffs?.pressedIn(chat, dispatchId)) return "That can't be undone from here. Look in Paseo.";
+    return dispatcher.undo(dispatchId).then(() => null, error => String((error as Error)?.message ?? error).slice(0, 190));
+  };
   /** Who says something on a line, for the Assistant when the developer replies to it (everything-goes-to-the-assistant). Null, or its own id: the Assistant. */
   const lineAuthor = async (agentId: string | null, title?: string | null): Promise<ChannelAuthor> => {
     if (!agentId || agentId === (overseer ? (await overseer.state()).agentId : null)) return { kind: "assistant" };
@@ -2682,7 +2687,7 @@ export default function contribute(host: PluginServerContext) {
       },
       deliver: (text, key, images) => deliverLine({ kind: "assistant" }, text, key, images),
       decide: {
-        press: async (dm, value) => slackDecisionsMade ? (await slackDecisions()).press(dm, value) : null,
+        press: async (dm, value) => value.startsWith("undo:") ? undoStarted(dm, value.slice(5)) : slackDecisionsMade ? (await slackDecisions()).press(dm, value) : null,
         claims: async (dm, threadTs, text) => !!slackDecisionsMade && (await slackDecisions()).claims(dm, threadTs, text),
         typed: async (dm, threadTs, text) => (await slackDecisions()).typed(dm, threadTs, text),
       },
@@ -3267,6 +3272,23 @@ export default function contribute(host: PluginServerContext) {
     tell: (text, key, chat) => tellAssistant(text, key, async () => chat),
     link: async workspaceId => workspaceLink(await serverIdFrom(paseoHome)(), workspaceId),
     name: async workspaceId => (await paseoWorkspaces()).find(w => w.id === workspaceId)?.name ?? "",
+    // the-start-is-said-where-they-asked: Follow-up's own line, with Undo.
+    say: async (origin, { name, link, undo }, key) => {
+      if (origin.channel === "slack") {
+        if (!slackKept || !await gate("slack:run")) return null;
+        const line = await slackInbound(), { slackText } = await import("./server/slack-text");
+        const r = await line.reply(slackText.started(name, link), key, { kind: "assistant" }, origin.thread ?? null, [{ text: "Undo", data: `undo:${undo}` }]), dm = (await line.lastMessage())?.dm;
+        return r.sent && r.ts && dm ? { chat: dm, message: r.ts } : null;
+      }
+      const chatId = (await import("./server/telegram-people")).askersChat(origin.chat, await telegram.chats());
+      if (chatId === null) return null;
+      const r = await (await telegramInbound()).reply(chatId, (await import("./server/telegram-text")).botText.started(name, link), key, { kind: "assistant" }, null, [[{ text: "Undo", data: `undo:${undo}` }]]);
+      return r.sent && r.messageId ? { chat: String(chatId), message: String(r.messageId) } : null;
+    },
+    resay: async (origin, line, { name, kept }) => {
+      if (origin.channel === "slack") await (await slackInbound()).edit(line.chat, line.message, (await import("./server/slack-text")).slackText.undone(name, kept));
+      else await (await telegramInbound()).edit(Number(line.chat), Number(line.message), (await import("./server/telegram-text")).botText.undone(name, kept));
+    },
     log: line => console.warn(`[follow-up] ${line}`),
   });
   const storedChats = hostAtLeast(STORED_CHATS_SINCE, () => withDaemon(async client => (client as ServerInfoClient).getLastServerInfoMessage?.()));
@@ -3854,8 +3876,9 @@ export default function contribute(host: PluginServerContext) {
       // any-agent-starts-a-workspace: followed whatever the project's default (the developer asked for this one), with the
       // developer's words as its goal, not the first line of its instructions.
       if (record.start) await engine.activate(record.workspaceId).then(() => store.mutateWorkspace(record.workspaceId!, w => { w.goal = record.start!.goal; })).catch(error => console.warn(`[follow-up] following a started workspace: ${(error as Error).message}`));
-      if (record.actionId === HANDOFF_ACTION) await handoffs?.created({ dispatchId: record.id, workspaceId: record.workspaceId, agentId: record.agentId }).catch(() => undefined);
+      await handoffs?.created({ dispatchId: record.id, workspaceId: record.workspaceId, agentId: record.agentId }).catch(() => undefined);
     },
+    undone: async r => { await handoffs?.undone(r.id, r.leftBehind ?? null); },
     stopAndCheck: r => stopAndCheck(r, {
       stop: id => withDaemon(client => (client as unknown as UndoClient).cancelAgent(id)),
       agents: id => withDaemon(client => agentsNow(client as unknown as UndoClient, id)),

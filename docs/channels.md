@@ -513,6 +513,14 @@ One that goes to the line itself (`a-decision-asked-on-telegram-is-answered-ther
 - **Kept per bot.** `telegram/decisions.json` keeps what was sent; another bot connected since never answers or edits.
 - **Off is zero work.** Nothing loads before the first decision goes, or at start unless `decisions.json` is there.
 
+### A start is said there
+
+`the-start-is-said-where-they-asked` (`server/handoffs.ts`). When the Assistant starts something on words from Slack or Telegram, the claim keeps
+the line and thread of the quoted message before anything is created (`Overseer.claimStart`). Once the workspace is there, Follow-up posts one
+line: what started, as a link to it, and an **Undo** button (`undo:<dispatch id>`). The Assistant's tool reply says so, so it doesn't say it too.
+The button works in the chat its line stands in, for an hour, and does what Undo does in Paseo. After an Undo, from there or from Paseo, the line
+says what became of the workspace. When the line is off, or Follow-up doesn't know whose Telegram chat it was, the Assistant is told instead.
+
 ### Two hosts
 
 With Follow-up on two hosts or more, the Assistant runs on one of them (invariant 478), and a line to it is connected

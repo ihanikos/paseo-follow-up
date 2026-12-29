@@ -69,7 +69,7 @@ export async function heldFixture(t: T, o: { /** Since when Follow-up remembers 
     const overseer = new Overseer({ directory: root, store: { snapshot: async () => ({ version: 1, workspaces: [] }) }, inbox, priorities: { read: async () => [] }, enabled: async () => true, provider: "demo/claude", now: () => NOW,
       tight: async () => false, workspaces: async () => [], sources, ownIdeas: async () => world.ownIdeas, storedChats: async () => world.storedChats,
       fleet: { elsewhere: () => null, merged: (r: never[]) => r, hostOfAgent: () => null, queue: async () => ({ id: "q" }), record: () => ({ assistantHost: "srv-dev", assistantLabel: "dev-box", here: "srv-dev", hosts: [{ id: "srv-dev", label: "dev-box" }, { id: "srv-lap", label: "laptop" }], at: NOW }),
-        queueDispatch: async (...args: Parameters<FleetStore["queueDispatch"]>) => { if (world.queueFails) throw new Error("disk full"); const item = await fleet.queueDispatch(...args); queued.push(args[1]); return item; } }, handoffs: { started: async (h: { dispatchId: string }) => { handed.push(h); } } } as never);
+        queueDispatch: async (...args: Parameters<FleetStore["queueDispatch"]>) => { if (world.queueFails) throw new Error("disk full"); const item = await fleet.queueDispatch(...args); queued.push(args[1]); return item; } }, handoffs: { started: async (h: { dispatchId: string }) => { handed.push(h); }, saidOn: async (id: string) => (handed as { dispatchId: string; origin?: unknown }[]).find(h => h.dispatchId === id)?.origin ?? null } } as never);
     await overseer.start(paseo);
     const assistant = (await overseer.state()).agentId!;
     await store.ensureAssistant(assistant, () => assistantRecord(assistant, NOW));

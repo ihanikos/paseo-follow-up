@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { writeFileAtomic } from "./atomic-write";
 import { handoffReport, type HandoffEvent, type HandoffOrigin } from "../shared/handoff";
+import type { RelayOrigin } from "../shared/relay";
 import { cacheAge } from "../shared/cache-age";
 
 /**
@@ -28,8 +29,15 @@ type Handoff = {
   at: number;
   /** What the Assistant was told already: "started", "done:<n>", "ask:<question id>". */
   told: string[];
+  /** Not big work handed over: only its start is said, where they asked. */
+  startOnly?: true;
+  /** the-start-is-said-where-they-asked: Follow-up's own line there, for its Undo. */
+  line?: SentLine;
 };
 type HandoffsState = { version: 1; handoffs: Handoff[] };
+
+/** The line that says what started, on Slack or Telegram. */
+export type SentLine = { chat: string; message: string };
 
 export type HandoffsOptions = {
   directory: string;
@@ -39,6 +47,13 @@ export type HandoffsOptions = {
   link(workspaceId: string): Promise<string | null>;
   /** The workspace's name as Home shows it. */
   name(workspaceId: string): Promise<string>;
+  /**
+   * Says on that line what started, with an Undo button that carries `undo` (the dispatch id). Null: it can't be said
+   * there now, so the Assistant is told instead.
+   */
+  say?(origin: RelayOrigin, start: { name: string; link: string | null; undo: string }, key: string): Promise<SentLine | null>;
+  /** Writes that line anew, without its button. */
+  resay?(origin: RelayOrigin, line: SentLine, undone: { name: string; kept: string | null }): Promise<void>;
   now?: () => number;
   log?: (line: string) => void;
 };
@@ -60,10 +75,13 @@ export class Handoffs {
    * The Assistant started a handoff: through New's dispatch (`dispatchId`, its workspace comes later through `created`)
    * or directly (`workspaceId`, told at once).
    */
-  started(input: { dispatchId?: string; workspaceId?: string; agentId?: string; title: string; origin: HandoffOrigin }): Promise<void> {
+  started(input: { dispatchId?: string; workspaceId?: string; agentId?: string; title: string; origin: HandoffOrigin; startOnly?: true }): Promise<void> {
     return this.serial(async () => {
       const s = await this.read();
-      const h: Handoff = { id: input.dispatchId ?? input.workspaceId ?? `${this.now()}`, dispatchId: input.dispatchId ?? null, workspaceId: input.workspaceId ?? null, agentId: input.agentId ?? null, title: input.title, origin: input.origin, at: this.now(), told: [] };
+      const h: Handoff = { id: input.dispatchId ?? input.workspaceId ?? `${this.now()}`, dispatchId: input.dispatchId ?? null, workspaceId: input.workspaceId ?? null, agentId: input.agentId ?? null, title: input.title, origin: input.origin, at: this.now(), told: [], ...(input.startOnly ? { startOnly: true as const } : {}) };
+      // Remembered by its claim already, with where the quoted message came from: that is where they asked.
+      const was = s.handoffs.find(x => x.id === h.id);
+      if (was) Object.assign(h, { workspaceId: h.workspaceId ?? was.workspaceId, agentId: h.agentId ?? was.agentId, origin: was.origin ?? h.origin, told: was.told, ...(was.line ? { line: was.line } : {}) });
       s.handoffs = [...s.handoffs.filter(x => x.id !== h.id), h];
       await this.save(s);
       if (h.workspaceId) await this.report(s, h, "started", { kind: "started" });
@@ -82,6 +100,23 @@ export class Handoffs {
     });
   }
 
+  /** Where Follow-up itself says that this start happened, or null: then the Assistant says it. */
+  async saidOn(dispatchId: string): Promise<HandoffOrigin> {
+    return this.o.say ? this.serial(async () => (await this.read()).handoffs.find(x => x.dispatchId === dispatchId)?.origin ?? null) : null;
+  }
+
+  /** Undone, from that line or anywhere else: the line says so. `kept`: why the workspace stayed. */
+  undone(dispatchId: string, kept: string | null): Promise<void> {
+    return this.serial(async () => {
+      const h = (await this.read()).handoffs.find(x => x.dispatchId === dispatchId);
+      if (h?.line && h.origin) await this.o.resay?.(h.origin, h.line, { name: h.title, kept }).catch(error => this.o.log?.(`a start's line couldn't be updated: ${String((error as Error)?.message ?? error).slice(0, 200)}`));
+    });
+  }
+  /** Whether the Undo pressed in this chat is that start's own. */
+  pressedIn(chat: string, dispatchId: string): Promise<boolean> {
+    return this.serial(async () => (await this.read()).handoffs.some(x => x.dispatchId === dispatchId && x.line?.chat === chat));
+  }
+
   /**
    * A handed-over workspace's agent opened questions for the developer (ask_question, needs_you decisions). Those that
    * belong on a line go to the Assistant with the others there instead (server/decision-bundle.ts).
@@ -90,7 +125,7 @@ export class Handoffs {
     if (!workspaceId || !questions.length) return Promise.resolve();
     return this.serial(async () => {
       const s = await this.read();
-      const h = s.handoffs.find(x => x.workspaceId === workspaceId);
+      const h = s.handoffs.find(x => x.workspaceId === workspaceId && !x.startOnly);
       if (!h) return;
       for (const q of questions) await this.report(s, h, `ask:${q.id}`, { kind: "asks", question: q.title });
     });
@@ -98,7 +133,7 @@ export class Handoffs {
 
   /** Where the developer asked for a handed-over workspace's work; null when that was in Paseo, or nobody handed it over. */
   originOf(workspaceId: string): Promise<HandoffOrigin> {
-    return this.serial(async () => (await this.read()).handoffs.find(x => x.workspaceId === workspaceId)?.origin ?? null);
+    return this.serial(async () => (await this.read()).handoffs.find(x => x.workspaceId === workspaceId && !x.startOnly)?.origin ?? null);
   }
 
   /** A handed-over workspace declared Done (and it held: no blockers). Each later Done is told again. */
@@ -106,7 +141,7 @@ export class Handoffs {
     if (!workspaceId) return Promise.resolve();
     return this.serial(async () => {
       const s = await this.read();
-      const h = s.handoffs.find(x => x.workspaceId === workspaceId);
+      const h = s.handoffs.find(x => x.workspaceId === workspaceId && !x.startOnly);
       if (!h) return;
       await this.report(s, h, `done:${h.told.filter(t => t.startsWith("done:")).length + 1}`, { kind: "done", summary });
     });
@@ -115,7 +150,12 @@ export class Handoffs {
   private async report(s: HandoffsState, h: Handoff, what: string, event: HandoffEvent): Promise<void> {
     if (h.told.includes(what) || !h.workspaceId) return;
     const [name, link] = await Promise.all([this.o.name(h.workspaceId).catch(() => h.title), this.o.link(h.workspaceId).catch(() => null)]);
-    await this.o.tell(handoffReport({ name: name || h.title, link, origin: h.origin, event }), `handoff:${h.id}:${what}`, h.origin?.chat);
+    const key = `handoff:${h.id}:${what}`;
+    if (event.kind === "started" && h.origin && h.dispatchId && this.o.say) {
+      const line = await this.o.say(h.origin, { name: name || h.title, link, undo: h.dispatchId }, key).catch(error => { this.o.log?.(`a start couldn't be said where they asked: ${String((error as Error)?.message ?? error).slice(0, 200)}`); return null; });
+      if (line) h.line = line;
+    }
+    if (!h.line || event.kind !== "started") await this.o.tell(handoffReport({ name: name || h.title, link, origin: h.origin, event }), key, h.origin?.chat);
     h.told.push(what);
     await this.save(s);
   }
