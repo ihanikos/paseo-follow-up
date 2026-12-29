@@ -1,0 +1,1 @@
+- A task can wait for a pull request to be released, and its own agent can now hear by itself when that happens, or when the pull request is merged, deployed or closed. For now this only writes a log.

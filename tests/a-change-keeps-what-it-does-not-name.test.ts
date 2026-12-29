@@ -25,8 +25,8 @@ const REPO = "example/app";
 const role = (role: string, saved: Args, change: Args[]): Case => ({ saved: [{ role, entry: saved }], read: "follow.agent-settings", at: v => v.roles.map(({ summary: _s, isDefault: _d, ...r }: Args) => ({ id: r.role, ...r })),
   change: change.map(c => [{ role, entry: c }, new RegExp(`^\\[${role}\\]\\.(${[...Object.keys(c), ...c.model ? ["thinking"] : []].join("|")})$`)]) });
 const ACTION = { id: "tidy", name: "Tidy", icon: "wrench", description: "Small things", instructions: "Tidy {title}.", agent: { provider: "claude", model: "m-1", mode: "plan", thinking: "high" }, workspace: "worktree", branch: "title", follow: { goalFromSource: true, specFromArtifact: false, askWhenPlanReady: true }, appliesTo: ["issue"], hidden: true };
-const AGENTS = { agent_messages_per_hour: 33, landed_closes: { dry_run: false, settle_hours: 9, release_sources: [{ repo: REPO, kind: "github-release" }] }, turn_dispositions: { dry_run: false }, task_updates: { dry_run: false }, outdated_asks: { dry_run: true } };
-const settings = (v: any) => ({ agentMessagesPerHour: v.agentMessagesPerHour, landedCloses: v.landedCloses, turnDispositions: v.turnDispositions, taskUpdates: v.taskUpdates, outdatedAsks: v.outdatedAsks, roles: v.roles });
+const AGENTS = { agent_messages_per_hour: 33, landed_closes: { dry_run: false, settle_hours: 9, release_sources: [{ repo: REPO, kind: "github-release" }] }, turn_dispositions: { dry_run: false }, task_updates: { dry_run: false }, parked_wakes: { dry_run: false }, outdated_asks: { dry_run: true } };
+const settings = (v: any) => ({ agentMessagesPerHour: v.agentMessagesPerHour, landedCloses: v.landedCloses, turnDispositions: v.turnDispositions, taskUpdates: v.taskUpdates, parkedWakes: v.parkedWakes, outdatedAsks: v.outdatedAsks, roles: v.roles });
 const QUEUE = { states: ["started"], sweepAt: "08:15", timeZone: "Europe/Lisbon", workdays: ["Mon", "Tue"], since: "workday", chatHours: 72, calendarDays: 2 };
 const LABELS = { kind: "label", label: "ship it", check: "queue / gate", needsYou: "held", fast: "hurry", every: true };
 const DEPLOY = { gcpProject: "acme-prod", serviceLabel: "app=shop", servicePrefix: "acme-shop-", roles: ["web"], registry: "us-docker.pkg.dev", imagePath: "acme-prod/images", images: ["web"], buildShaEnv: "BUILT_FROM" };
@@ -45,7 +45,7 @@ const CASES: Record<string, Case[]> = {
     role("ranker", { model: "m-1", dailyCap: 2, cadenceMinutes: 600, maxPromptChars: 8_000 }, [{ model: "m-2" }, { cadenceMinutes: 540 }, { dailyCap: 3 }]),
     { saved: [AGENTS], read: "follow.agent-settings", at: settings, change: [
       [{ agent_messages_per_hour: 34 }, /^agentMessagesPerHour$/], [{ landed_closes: { settle_hours: 8 } }, /^landedCloses\.settleHours$/], [{ landed_closes: { dry_run: true } }, /^landedCloses\.dryRun$/], [{ landed_closes: { release_sources: [] } }, /^landedCloses\.releaseSources/],
-      [{ turn_dispositions: { dry_run: true } }, /^turnDispositions\.dryRun$/], [{ task_updates: { dry_run: true } }, /^taskUpdates\.dryRun$/], [{ outdated_asks: { dry_run: false } }, /^outdatedAsks\.dryRun$/]] },
+      [{ turn_dispositions: { dry_run: true } }, /^turnDispositions\.dryRun$/], [{ task_updates: { dry_run: true } }, /^taskUpdates\.dryRun$/], [{ parked_wakes: { dry_run: true } }, /^parkedWakes\.dryRun$/], [{ outdated_asks: { dry_run: false } }, /^outdatedAsks\.dryRun$/]] },
   ],
   set_dispatch_actions: [{ saved: [{ change: { op: "upsert", action: ACTION } }], read: "follow.dispatch-actions", at: v => v.actions.map(({ by: _by, ...a }: Args) => a), change: [
     [{ change: { op: "upsert", action: { ...ACTION, agent: { model: "m-2" } } } }, /^\[tidy\]\.agent\.(model|thinking)$/], [{ change: { op: "upsert", action: { ...ACTION, agent: { provider: "claude", model: "m-3" } } } }, /^\[tidy\]\.agent\.model$/],
@@ -395,7 +395,7 @@ const typeOf = (schema: unknown): string | undefined => { let s = schema as { de
 /** Why an optional field doesn't take null. A new one: let null clear it (CLEARS in server/rpc-bridge.ts), or say why here. */
 const VALUE = "always has a value: the default is one more to name", ACT = "what the call does, or to which one: nothing saved";
 const NO_NULL: [reason: string, tool: string, ...fields: string[]][] = [
-  [ACT, "set_agent_setting", "role"], [VALUE, "set_agent_setting", ...["same", "dailyCap", "maxPromptChars", "cadenceMinutes", "renameWords", "renameChars"].map(k => `entry.${k}`), "landed_closes.dry_run", "landed_closes.settle_hours", "landed_closes.release_sources", "turn_dispositions.dry_run", "task_updates.dry_run", "outdated_asks.dry_run"],
+  [ACT, "set_agent_setting", "role"], [VALUE, "set_agent_setting", ...["same", "dailyCap", "maxPromptChars", "cadenceMinutes", "renameWords", "renameChars"].map(k => `entry.${k}`), "landed_closes.dry_run", "landed_closes.settle_hours", "landed_closes.release_sources", "turn_dispositions.dry_run", "task_updates.dry_run", "parked_wakes.dry_run", "outdated_asks.dry_run"],
   [ACT, "set_dispatch_actions", "change"], ["a list: said whole, {} for none", "set_dispatch_settings", "rules", "bases"], [VALUE, "set_dispatch_settings", "noTeam"],
   [ACT, "set_pr_workflow", "repo", "define", "define.name", "define.from", "edit", "delete", "delete.moveTo", "rule"], ["a workflow always has each of these; the merge method alone can be the repository's own, and takes null", "set_pr_workflow", ...["ship", "review", "reviewComments", "reviewFix"].flatMap(k => [`define.${k}`, `edit.${k}`]), "edit.name", "rule.own", "rule.other", "default"],
   [ACT, "set_pr_stats", "repo", "enable", "delete"], [VALUE, "set_pr_stats", "windowDays", "team", "ignore", "slice", "clock", "enable_stack_aware"],

@@ -154,9 +154,9 @@ export const imagesPlanLine = (images: readonly { name: string; bytes: number }[
 
 /**
  * Images in agent text (docs/client.md#images-in-agent-text). Paseo writes an attached or tool-made image into a
- * message as `![Image](<path>)`, the path a content-hashed file in its private temp folder: `paseo-attachments/` or
- * `paseo-attachments-<random>/` (sometimes one folder deeper, `user-<uid>/`), the name `<64 hex>.<ext>`, as a file://
- * URI or a plain (POSIX or Windows) path. This is the one shape `follow.attachment-image` reads; nothing else on disk is
+ * message as `![Image](<path>)`, the path a content-hashed file in its own folder: `paseo-attachments/` in its home, or
+ * before that `paseo-attachments/` or `paseo-attachments-<random>/` in the temp dir (sometimes one folder deeper,
+ * `user-<uid>/`), the name `<64 hex>.<ext>`, as a file:// URI or a plain (POSIX or Windows) path. This is the one shape `follow.attachment-image` reads; nothing else on disk is
  * readable through it.
  */
 const ATTACHMENT_PATH = /^(?:\/|[A-Za-z]:[\\/])(?:[^\\/\0]+[\\/])*?paseo-attachments(?:-[A-Za-z0-9_]{1,40})?[\\/](?:user-\d{1,10}[\\/])?[0-9a-f]{64}\.(?:png|jpe?g|gif|webp)$/;

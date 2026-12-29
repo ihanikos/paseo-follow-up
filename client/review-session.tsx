@@ -7,7 +7,6 @@ import { Pressable, Text } from "./text";
 import { bottomInset, Button, errorText, focusRing, IconButton, SubmitScope, text, type Theme, hovered, focused } from "./kit";
 import { floating, isLight, withAlpha, type Colors } from "./theme";
 import { BADGE_KEY, PRS_KEY } from "./prs-entry";
-import { DictatedField } from "./dictation";
 import { gestureNow } from "./gesture-clock";
 import { newOneShot } from "./one-shot";
 import { useText } from "./i18n";
@@ -20,7 +19,7 @@ import { KeysSheet } from "./catch-up";
 import { whenWordsCame } from "./kept-device";
 import { adopt, allMine, alsoTold, goOn, keep, readMine, stillThere, tooOld, typedHere, type From, type Mine } from "./review-words";
 import { commentKey } from "../shared/prs-keys";
-import { homeOf, landOn, reviewKey, summaryKey, useReview, type KeptSummary } from "./pr-review";
+import { homeOf, landOn, reviewKey, summaryKey, useReview, Words as Field, type KeptSummary } from "./pr-review";
 import { patchAllKey, WaitCount } from "./pr-files-all";
 import { openBox, unadded } from "./open-words";
 import { askLine, FIRST_OPEN } from "./thread-keys";
@@ -679,8 +678,7 @@ function Words({ theme, compact, verdict, quiet, value, onChange, comments, unre
   const c = theme.colors; const tr = useText(); const ask = tr(SAY[verdict][1]);
   return <SubmitScope enabled={!why} onSubmit={onSend} compact={compact} style={{ gap: 10, padding: compact ? 16 : 12, backgroundColor: c.surface0, borderColor: c.border,
     ...(compact ? { borderTopWidth: 1 } : { position: "absolute", top: BAR_H - 6, right: 20, width: 440, borderRadius: 10, zIndex: 20, ...floating(c) } as const) }}>
-    <DictatedField theme={theme} compact={compact} multiline autoFocus={!quiet} value={value} onChangeText={onChange} placeholder={[ask]} accessibilityLabel={ask}
-      style={{ minHeight: 96, borderWidth: 1, borderColor: c.border, borderRadius: 6, paddingHorizontal: 10, paddingVertical: 8, color: c.foreground, backgroundColor: c.surface0, fontSize: compact ? 16 : 14, lineHeight: 20, textAlignVertical: "top" }} />
+    <Field theme={theme} compact={compact} value={value} onChange={onChange} ask={ask} least={96} autoFocus={!quiet} />
     {!!comments?.length && <View testID="follow-up-review-together" style={{ gap: 2 }}>
       <Text style={{ color: c.foreground, fontSize: 12.5, fontWeight: "600", paddingBottom: 2 }}>{tr("prs.lines.together")}</Text>
       <ScrollView style={[STABLE_GUTTER, { maxHeight: compact ? 160 : 300 }]}>{comments.map(cm => { const { words, code } = splitSuggestion(cm.body);

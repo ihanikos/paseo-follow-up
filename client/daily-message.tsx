@@ -319,11 +319,10 @@ export function useSeenOnShow(dot: boolean, seen: () => void, opened = true, onS
   }, [dot, opened, looked, onScreen, seen]);
 }
 
-export function contributeDayCard(client: PluginClientContext, deps: { openOverseer: () => void; sources?: HomeSources }) {
+export function contributeDayCard(client: PluginClientContext, onOpen: () => void, sources: HomeSources) {
   // Cards in the chat off (off-means-fully-off): a card appended before stays in the timeline, drawn as nothing.
   const Component = ({ item, theme, layout }: PluginTimelineItemProps<DayCard>) => useChatCardsOn()
-    ? deps.sources ? <TodayCard sources={deps.sources} card={item.data} theme={theme as Theme} compact={!!layout?.compact} onOpen={deps.openOverseer} />
-      : <DayCardView card={item.data} theme={theme as Theme} compact={!!layout?.compact} onOpen={deps.openOverseer} /> : null;
+    ? <TodayCard sources={sources} card={item.data} theme={theme as Theme} compact={!!layout?.compact} onOpen={onOpen} /> : null;
   return client.addTimelineRenderer({ kind: DAY_CARD_KIND, version: DAY_CARD_VERSION, schema: dayCardSchema, Component });
 }
 

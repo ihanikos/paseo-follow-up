@@ -50,7 +50,7 @@ export type ReleaseSource = z.infer<typeof releaseSourceSchema>;
 
 export type LandedSettings = { dryRun: boolean; settleHours: number; releaseSources: ReleaseSource[] };
 /** Dry run ships on: the 24 h shadow logs every close before any task closes. */
-export const LANDED_DEFAULTS: Readonly<LandedSettings> = Object.freeze({ dryRun: true, settleHours: 6, releaseSources: [] });
+export const LANDED_DEFAULTS: Readonly<LandedSettings> = /* @__PURE__ */ Object.freeze({ dryRun: true, settleHours: 6, releaseSources: [] });
 /** agents.json `landed_closes` (set_agent_setting `landed_closes`): only what differs from the defaults is kept. */
 export const landedSettingsSchema = lazySchema(() => z.strictObject({
   dry_run: z.boolean().optional(),
@@ -196,6 +196,8 @@ export function planCloses(workspaces: readonly Workspace[], prior: LandedBook, 
         after(w, o, rec, agents, now, lines);
       }
       if (!closable(o)) continue;
+      // A task that waits for the release (`dependencyStage`) isn't over at the merge, with or without a source named here.
+      if (o.dependencyStage === "released" && o.afterPrs.some(k => w.prs.find(p => p.key === k)?.release?.state !== "out")) continue;
       const landings = o.afterPrs.map(k => ({ key: k, pr: w.prs.find(p => p.key === k) })).map(x => ({ ...x, l: prLanding(x.pr, settings.releaseSources, releases, now) }));
       for (const x of landings) if (x.l.state === "release") for (const s of x.l.needs) if (s.kind !== "cloud-run") needs.set(sourceKey(s), s);
       if (landings.some(x => x.l.state !== "landed")) continue;

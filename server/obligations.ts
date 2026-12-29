@@ -26,7 +26,7 @@ type Update = {
   command?: string;
   /** Background for whoever works it (Make a task: the question and its answer). Kept when an update leaves it out. */
   note?: string;
-  dependencyStage?: "merged" | "deployed"; enable_follow_up?: boolean; communication?: Pick<Communication, "threadUrl" | "recipient"> & Partial<Communication>;
+  dependencyStage?: "merged" | "deployed" | "released"; enable_follow_up?: boolean; communication?: Pick<Communication, "threadUrl" | "recipient"> & Partial<Communication>;
   trigger?: TaskTriggerInput | TaskTrigger | null;
   /** due-by-fact: when to look at it again, "YYYY-MM-DD" or an ISO time. An open task with no PRs gets RECHECK_DAYS out by default. */
   recheck?: string;

@@ -1,2 +1,2 @@
-- Comment on a line of code without leaving Follow-up: press a line in a pull request's files, or drag over several line numbers. Everything goes out together with your review.
+- Comment on a line of code without leaving Follow-up: press the plus beside a line in a pull request's files, or drag from it over several. Everything goes out together with your review.
 - Suggest a change in a comment: edit the lines right there, and the author can apply it on GitHub with one press.

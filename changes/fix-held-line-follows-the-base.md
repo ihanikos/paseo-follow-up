@@ -1,0 +1,1 @@
+- Commenting on code in the phone app: the line you hold is marked until you press Comment or Cancel. If the PR's base changes meanwhile, a deleted line has to be held again, so a comment can't land on another line.
