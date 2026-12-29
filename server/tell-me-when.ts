@@ -46,7 +46,7 @@ export async function tellMeWhenAnswer(input: Input, deps: Deps): Promise<Answer
   const state = await deps.state();
   const own = live(state).find(w => w.mainAgentId === input.agentId || w.contributorAgentIds?.includes(input.agentId));
   const refs = input.about ?? [];
-  const events: TellEvent[] = input.events?.length ? [...new Set(input.events)] : ["checks"];
+  let events: TellEvent[] = input.events?.length ? [...new Set(input.events)] : ["checks"];
   const answer = (text: string, more: Partial<Answer> = {}): Answer => ({ text, waiting: [], done: [], notFollowed: [], ...more });
   const keyOf = (ref: string): string | null => { if (parseBranchRef(ref)) return ref.trim(); const p = parsePrRef(ref); return !p ? null : p.repo ? prKeyOf(p.repo, p.number) : own?.prs.find(x => x.number === p.number)?.key ?? null; };
   if (input.cancel) {
@@ -64,7 +64,7 @@ export async function tellMeWhenAnswer(input: Input, deps: Deps): Promise<Answer
   const notFollowed: string[] = [], reasons: string[] = [];
   /** One is on a forge Follow-up can't read: who else can watch it. */
   let elsewhere = false;
-  const found = new Map<string, { prKey: string; workspaceId: string; url: string }>();
+  const found = new Map<string, { prKey: string; workspaceId: string; url: string; noLive?: true }>();
   const take = (w: Workspace, key: string) => found.set(key, { prKey: key, workspaceId: w.id, url: w.prs.find(p => p.key === key)?.snapshot?.url ?? "" });
   if (!refs.length) for (const p of open(own!)) take(own!, p.key);
   for (const ref of refs) {
@@ -98,7 +98,8 @@ export async function tellMeWhenAnswer(input: Input, deps: Deps): Promise<Answer
     found.set(key, { prKey: key, workspaceId: "", url: "" });
   }
   // a-wait-for-live-says-when-it-cant-see: said now, not by a wait that could only run out.
-  const blind: string[] = [];
+  // Only `live` is left out: what else was asked for is still waited for.
+  const blind: string[] = [], partly = new Map<string, string>(), rest = events.filter(e => e !== "live");
   if (events.includes("live")) {
     const repos = new Map<string, Promise<string | null>>();
     const seenLive = (key: string, id: string) => { const pr = state.workspaces.find(w => w.id === id)?.prs.find(x => x.key === key); return !!pr && deployed(pr); };
@@ -106,9 +107,14 @@ export async function tellMeWhenAnswer(input: Input, deps: Deps): Promise<Answer
     await Promise.all([...found.values()].map(async ({ prKey, workspaceId }) => {
       if (parseBranchRef(prKey) || seenLive(prKey, workspaceId)) return;
       const reason = await why(repoOfKey(prKey));
-      if (reason) { found.delete(prKey); blind.push(`${prKey}: ${cantSeeLive(reason)}, so nothing is watched for it. Ask for merged instead, and look at the deploy yourself after that.`); }
+      if (reason && rest.length) { found.get(prKey)!.noLive = true; partly.set(prKey, cantSeeLive(reason)); }
+      else if (reason) { found.delete(prKey); blind.push(`${prKey}: ${cantSeeLive(reason)}, so nothing is watched for it. Ask for merged instead, and look at the deploy yourself after that.`); }
     }));
+    // None of them can be seen live: then the wait is simply for the rest.
+    if (partly.size && [...found.values()].every(p => p.noLive || parseBranchRef(p.prKey))) { events = rest; for (const p of found.values()) delete p.noLive; }
   }
+  const promise = rest.length === 1 && rest[0] === "merged" ? "merges" : `is ${eventWords(rest)}`;
+  const partial = (over: (key: string) => boolean) => [...partly].map(([key, why]) => `${key}: ${over(key) ? "" : `I'll tell you when it ${promise}. `}${why}.`);
   // Read before the wait begins: a repository nobody can see is said now.
   const asked = [...found.keys()].filter(k => parseBranchRef(k));
   const unread = asked.length ? await within(deps.watches.readBranches(asked), deps.readMs ?? ANSWER_READ_MS, []) : [];
@@ -135,7 +141,7 @@ export async function tellMeWhenAnswer(input: Input, deps: Deps): Promise<Answer
   const now = await deps.watches.answerTell(tell.id);
   const met = now?.answers.filter(a => a.state !== "waiting") ?? [];
   const done = met.map(a => ({ pr: a.prKey, result: a.kind, text: a.text }));
-  if (now?.end) return answer([now.text, missing].filter(Boolean).join("\n"), { done, notFollowed });
+  if (now?.end) return answer([now.text, ...partial(() => true), missing].filter(Boolean).join("\n"), { done, notFollowed });
   const waiting = tell.prs.map(p => p.prKey).filter(k => !met.some(a => a.prKey === k));
   // Others it still has: after a compaction the agent may not know.
   const older = (await deps.watches.listTells(input.agentId)).filter(t => t.id !== tell.id && others.some(o => o.id === t.id));
@@ -144,6 +150,7 @@ export async function tellMeWhenAnswer(input: Input, deps: Deps): Promise<Answer
   return answer([
     ...met.map(a => `${a.prKey}: ${a.text}.`),
     `You get one message when ${until}, at once if something goes wrong, or after ${spanText(ms)} if it hasn't happened. End your turn now; don't poll or sleep meanwhile.${many ? ` Waiting on ${waiting.join(", ")}.` : ""}`,
+    ...partial(key => met.some(a => a.prKey === key)),
     now?.standing.length ? `There already, so it doesn't end the wait: ${now.standing.join("; ")}.` : null,
     handed.length ? routedWaitLine(handed) : null,
     older.length ? `You also wait for: ${older.slice(0, 5).map(t => `${t.prs.map(p => p.prKey).slice(0, 5).join(", ")} (${t.prs.every(p => parseBranchRef(p.prKey)) ? "a PR" : eventWords(t.events)}${t.note ? `; ${t.note}` : ""})`).join("; ")}.` : null,

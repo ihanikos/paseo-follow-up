@@ -14,7 +14,7 @@ import { WATCHES_PER_AGENT, HEARD_KEEP, checkWatchFileSchema, coveredByRepair, s
 import type { OutsideReads } from "./tell-outside";
 import { deployState } from "../shared/follow-up";
 import { parseBranchRef } from "../shared/forge";
-import { TELLS_PER_AGENT, endSign, judgeBranch, judgePr, oldBranchPr, problemsOf, tellOver, tellSchema, tellText, type AnswerKind, type Tell, type TellAnswer, type TellEnd, type TellEvent } from "../shared/tell-me";
+import { TELLS_PER_AGENT, endSign, eventsOf, judgeBranch, judgePr, oldBranchPr, problemsOf, tellOver, tellSchema, tellText, type AnswerKind, type Tell, type TellAnswer, type TellEnd, type TellEvent } from "../shared/tell-me";
 import { routedVerdictLine } from "../shared/agent-text.mjs";
 import { z } from "zod";
 
@@ -180,7 +180,7 @@ export class CheckWatches {
   }
   // ---- tell_me_when -------------------------------------------------------------------------------------------------
   /** A new wait. The same question asked again (same PRs, same events) replaces the first: its clock and note are the new ones. */
-  async tell(input: { agentId: string; events: TellEvent[]; note: string | null; ms: number; prs: { prKey: string; workspaceId: string; url: string }[] }): Promise<Tell> {
+  async tell(input: { agentId: string; events: TellEvent[]; note: string | null; ms: number; prs: { prKey: string; workspaceId: string; url: string; noLive?: true }[] }): Promise<Tell> {
     await this.load();
     const same = (t: Tell) => t.agentId === input.agentId && String([...t.events].sort()) === String([...input.events].sort()) && String(t.prs.map(p => p.prKey).sort()) === String(input.prs.map(p => p.prKey).sort());
     const rest = this.tells.filter(t => !same(t));
@@ -236,7 +236,7 @@ export class CheckWatches {
     const standing: string[] = [];
     const asked: Tell = { ...tell, prs: tell.prs.map(p => {
       const pr = state.workspaces.find(w => w.id === p.workspaceId)?.prs.find(x => x.key === p.prKey);
-      const there = pr ? problemsOf(pr, tell.events) : [];
+      const there = pr ? problemsOf(pr, eventsOf(tell, p)) : [];
       for (const x of there) standing.push(`${p.prKey}: ${x.text}`);
       return there.length ? { ...p, known: there.map(x => x.sig) } : p;
     }) };

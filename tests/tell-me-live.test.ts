@@ -91,6 +91,26 @@ test("a deploy nobody can see is said when the agent asks, and nothing is watche
   assert.equal((await r.ask({ about: ["42"], events: ["live"] }, { cantSee: async () => "the token expired" })).text, "Follow-up: example/app#42: merged and live.", "one already seen live needs no look");
 });
 
+test("asked for the merge too, only live is left out, and the reply says so", async t => {
+  const a = followed(41), b = followed(42); const r = await rig(t, [a, b]);
+  const blind = { cantSee: async () => "the token expired" };
+  const reply = await r.ask({ about: ["41"], events: ["merged", "live"], note: "close the task" }, blind);
+  assert.equal(reply.text, "You get one message when example/app#41 is merged, at once if something goes wrong, or after 1 day if it hasn't happened. End your turn now; don't poll or sleep meanwhile.\nexample/app#41: I'll tell you when it merges. I can't see whether it is live, because the token expired.");
+  a.snapshot = snapshot(41, T0 + 2 * MIN, { state: "MERGED", mergeCommit: MERGE });
+  assert.deepEqual(await r.pass(T0 + 2 * MIN), ["Follow-up: example/app#41: merged.\nYou wanted to: close the task"]);
+  assert.equal((await r.ask({ about: ["41"], events: ["merged", "live"] }, blind)).text, "Follow-up: example/app#41: merged.\nexample/app#41: I can't see whether it is live, because the token expired.", "merged already: no promise");
+  // One repository can be seen, the other can't: each PR waits for what can be seen.
+  r.world.prs["example/lib#7"] = () => ({ snapshot: snapshot(7, T0 + 3 * MIN), error: null }); r.clock.now = T0 + 3 * MIN;
+  const both = await r.ask({ about: ["42", "example/lib#7"], events: ["merged", "live"] }, { cantSee: async repo => repo === "example/lib" ? "the token expired" : null });
+  assert.match(both.text, /all of them are merged and live[^\n]*\nexample\/lib#7: I'll tell you when it merges\. I can't see/);
+  await r.store.flush(); const again = r.make(); again.attachQueue(r.q.queue);
+  r.world.prs["example/lib#7"] = () => ({ snapshot: snapshot(7, T0 + 6 * MIN, { state: "MERGED", mergeCommit: MERGE }), error: null });
+  b.snapshot = snapshot(42, T0 + 6 * MIN, { state: "MERGED", mergeCommit: MERGE, deployment: deploy(T0 + 6 * MIN, "pending") });
+  assert.deepEqual(await r.pass(T0 + 6 * MIN, again), []);
+  b.snapshot = { ...b.snapshot, deployment: deploy(T0 + 9 * MIN, "deployed") };
+  assert.deepEqual(await r.pass(T0 + 9 * MIN, again), ["Follow-up: all of it happened.\n- example/app#42: merged and live.\n- example/lib#7: merged."]);
+});
+
 test("a deploy check that stops working ends the wait after ten minutes in a row, never before", async t => {
   const a = followed(41); const r = await rig(t, [a]);
   await r.ask({ about: ["41"], events: ["live"] });

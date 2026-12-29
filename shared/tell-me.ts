@@ -35,6 +35,8 @@ export const tellPrSchema = lazySchema(() => checkWatchSchema.pick({ prKey: true
   known: z.array(z.string().max(4000)).default([]),
   /** Empty: no workspace follows it, so the wait has it read itself (server/tell-outside.ts). A branch is always so. */
   workspaceId: z.string().max(200),
+  /** Nobody can see its deploys, as the reply said: `live` isn't waited for here, the other events are. */
+  noLive: z.literal(true).optional(),
   /** Merged, and since when its deploy check can't be read. */
   blindAt: z.string().optional(),
 }));
@@ -51,6 +53,8 @@ export const tellSchema = lazySchema(() => z.object({
 export type Tell = z.infer<typeof tellSchema>;
 
 export type AnswerKind = VerdictKind | "approved" | "changes" | "live" | "blind" | "opened" | "waiting";
+/** What is waited for on this PR. */
+export const eventsOf = (tell: Pick<Tell, "events">, p: Pick<TellPr, "noLive">): TellEvent[] => p.noLive ? tell.events.filter(e => e !== "live") : tell.events;
 /** One PR of a wait, now. `met`: all of its events happened. `wrong`: it ends the wait. */
 export type TellAnswer = { prKey: string; state: "met" | "wrong" | "waiting"; kind: AnswerKind; head: string | null; text: string };
 type S = NonNullable<WatchedPr["snapshot"]> & Partial<Pick<Snapshot, "stackReview" | "approvedByAnyone" | "approvedBy" | "changesRequested" | "deployment">>;
@@ -117,12 +121,12 @@ export const cantSeeLive = (why: string): string => `I can't see whether it is l
 export function judgePr(tell: Pick<Tell, "events" | "createdAt">, p: TellPr, pr: TellablePr | undefined, r: TellReads): { answer: TellAnswer; next: TellPr } {
   // The limit is the whole wait's (tellOver), so the PR's own watch never runs out.
   const watch: CheckWatch = { id: "tell", agentId: "tell", workspaceId: p.workspaceId, prKey: p.prKey, url: p.url, createdAt: tell.createdAt, until: "9999-01-01T00:00:00.000Z", answering: false, runningHead: p.runningHead, ...(p.queued ? { queued: p.queued } : {}), ...(p.outAt ? { outAt: p.outAt } : {}) };
-  const wants = (e: TellEvent) => tell.events.includes(e);
+  const events = eventsOf(tell, p), wants = (e: TellEvent) => events.includes(e);
   // An outage says nothing about an approval or a merge: that wait goes on, and its limit is its end.
   const v = watchVerdict(watch, pr, r.now, r.quietSince ?? null, wants("checks") ? r.unreadSince ?? null : null, r.readAt ?? null, r.repairer);
   const { runningHead, queued, outAt } = v.next;
   const moved = runningHead !== p.runningHead || queued !== p.queued || outAt !== p.outAt;
-  let next: TellPr = moved ? { prKey: p.prKey, workspaceId: p.workspaceId, url: p.url, known: p.known, runningHead, ...(queued ? { queued } : {}), ...(outAt ? { outAt } : {}), ...(p.blindAt ? { blindAt: p.blindAt } : {}) } : p;
+  let next: TellPr = moved ? { prKey: p.prKey, workspaceId: p.workspaceId, url: p.url, known: p.known, runningHead, ...(queued ? { queued } : {}), ...(outAt ? { outAt } : {}), ...(p.noLive ? { noLive: true as const } : {}), ...(p.blindAt ? { blindAt: p.blindAt } : {}) } : p;
   const s = pr?.snapshot ?? null;
   const head = s?.head ?? null;
   const answer = (state: TellAnswer["state"], kind: AnswerKind, text: string) => ({ answer: { prKey: p.prKey, state, kind, head, text }, next });
@@ -136,10 +140,10 @@ export function judgePr(tell: Pick<Tell, "events" | "createdAt">, p: TellPr, pr:
     return r.now - Date.parse(next.blindAt!) >= TELL_BLIND_MS ? answer("wrong", "blind", `merged. ${cantSeeLive(why)}`) : answer("waiting", "waiting", `merged. ${cantSeeLive(why)}`);
   }
   if (fire && FINAL.has(fire.kind)) return answer("wrong", fire.kind, said(fire.text, p.prKey));
-  const missing = () => answer("waiting", "waiting", [...notYet(tell.events), ...(r.unreadSince ? ["Follow-up can't read it at the moment"] : [])].join(", "));
+  const missing = () => answer("waiting", "waiting", [...notYet(events), ...(r.unreadSince ? ["Follow-up can't read it at the moment"] : [])].join(", "));
   const fresh = !!pr && !!s && s.complete && !realPrError(pr.error) && Math.max(Date.parse(s.observedAt), r.readAt ?? 0) >= Date.parse(tell.createdAt);
   if (!pr || !s || !fresh || landing(s, r.now)) return missing();
-  const problems = problemsOf(pr, tell.events);
+  const problems = problemsOf(pr, events);
   if (fire && (fire.kind === "queue-stuck" || wants("checks") && ["failed", "cancelled", "unreported", "conflict"].includes(fire.kind))) problems.unshift({ kind: fire.kind, sig: fire.kind === "failed" ? anyFailed(s) : fire.kind, text: said(fire.text, p.prKey) });
   // A problem that went away is news when it comes back. Failed checks are gone while a new run is on.
   const stands = (sig: string) => problems.some(x => x.sig === sig) || sig === "queue-stuck" && !!queued || wants("checks") && (sig === "conflict" ? s.conflict : sig === anyFailed(s));
@@ -152,7 +156,7 @@ export function judgePr(tell: Pick<Tell, "events" | "createdAt">, p: TellPr, pr:
   if (known.length !== p.known.length || known.some((k, i) => k !== p.known[i])) next = { ...next, known };
   const approval = wants("approved") ? approvalOf(s) : null;
   const passed = fire?.kind === "passed" || fire?.kind === "queue-waits";
-  const left = tell.events.filter(e => e === "checks" ? !passed : e === "approved" ? !approval : true);
+  const left = events.filter(e => e === "checks" ? !passed : e === "approved" ? !approval : true);
   if (!left.length) return answer("met", approval ? "approved" : fire!.kind, [passed && wants("checks") ? said(fire!.text, p.prKey) : null, approval].filter(Boolean).join("; "));
   const now = problems.filter(x => known.includes(x.sig)).map(x => x.text);
   return answer("waiting", "waiting", [...(approval ? [approval] : []), ...notYet(left), ...now].join(", "));

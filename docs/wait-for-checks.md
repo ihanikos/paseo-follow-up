@@ -36,7 +36,8 @@ current commit, from `Snapshot.approvedBy`, which the full read already carried 
 
 **Live** (`a-wait-for-live-says-when-it-cant-see`) is the merge running in production, as the repository's deploy check sees it
 (`deployState`). A merge meets every other event, but not this one. When nobody can see it (no deploy check is set up, or it can't be
-read), the reply says "I can't see whether it is live, because …" and nothing is watched for that PR. A check that stops working
+read), the reply says "I can't see whether it is live, because …". Asked for `live` alone, nothing is watched for that PR; asked for more, only
+`live` is left out (`TellPr.noLive`) and the rest is still waited for: "I'll tell you when it merges." A check that stops working
 during the wait ends it with the same words after 10 minutes in a row (`TELL_BLIND_MS`). A deploy that failed isn't known as such: the
 limit says "merged, not live yet".
 
