@@ -75,8 +75,12 @@ test("what can't be read, or takes too long, counts as held", async () => {
 test("a folder outside git: any file in it keeps it", async () => {
   const at = fileTempDir("undo-plain-"), none: Partial<UndoReads> = { git: async () => { throw new Error("not a git repository"); } };
   assert.equal(await stopAndCheck(started, reads(at, none)), null);
+  assert.equal(await stopAndCheck(started, reads(at)), null, "git's own words for it");
   writeFileSync(join(at, "list.txt"), "x");
   assert.match((await stopAndCheck(started, reads(at, none)))!, /The workspace stays/);
+  // An empty folder inside a checkout, where git didn't answer: that isn't "outside git".
+  const work = checkout(), sub = join(work, "drafts"); mkdirSync(sub); writeFileSync(join(work, "notes.md"), "x");
+  assert.match((await stopAndCheck(started, reads(sub, { git: async () => { throw new Error("Command failed: git rev-parse"); } })))!, /work Follow-up couldn't check/);
 });
 
 const QUOTE = "start ACME-12 as soon as you can";

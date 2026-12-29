@@ -101,7 +101,7 @@ test("after a start that failed the notice says whether the press still counts",
     f.world.creating = () => { f.typed("what's next?"); throw new Error("no room"); };
     await f.confirm(p.planId!); await f.settle(); f.world.creating = null;
     assert.equal(f.noticed.length, 1);
-    assert.equal(/still counts/.test(f.noticed[0]!), counts, f.noticed[0]);
+    assert.equal(/counts for it again/.test(f.noticed[0]!), counts, f.noticed[0]);
     assert.equal(!!(await plan()).planId, counts);
   }
 });

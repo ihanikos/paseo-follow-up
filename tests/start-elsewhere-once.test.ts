@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { chmod, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { resetAssistantHost, runCourier, settleAssistantHost, type AssistantCopy } from "../client/assistant-host";
-import { DispatchService, DispatchStore, type DispatchDeps } from "../server/dispatch";
+import { DispatchService, DispatchStore, handedInput, type DispatchDeps } from "../server/dispatch";
 import { FleetStore } from "../server/fleet";
 import { ASSISTANT_FLEET_CONTRACT, type FleetFacts, type FleetRecord } from "../shared/assistant-host";
 import { dispatchRpc, fleetOutboxAckRpc } from "../shared/contracts";
@@ -34,7 +34,7 @@ async function two(t: { after(fn: () => unknown): void }, o: { older?: boolean; 
   const devBox = copy("srv-dev", "dev-box", { "follow.fleet-facts": () => facts(9, { fleet: RECORD }), "follow.fleet-rows": async () => ({ outbox: await fleet.due() }),
     "follow.fleet-outbox-ack": async raw => { const i = fleetOutboxAckRpc.input.parse(raw) as { delivered: string[]; failed?: { id: string; error: string }[]; trying?: string[] }; if (i.delivered.length && world.losesAck-- > 0) throw new Error("Timeout waiting for message (60000ms)"); await fleet.ack(i.delivered, i.failed ?? [], i.trying); return { ok: true }; } });
   const lapTop = copy("srv-lap", "laptop", { "follow.fleet-facts": () => { if (world.unread) throw new Error("Timeout waiting for message (60000ms)"); return facts(2, o.older ? {} : { startsOnce: true }); }, "follow.fleet-rows-out": () => ({ rows: [], outbox: [] }),
-    "follow.dispatch": async raw => { world.handed.push(raw); const { handed, ...input } = dispatchRpc.input.parse(raw) as { handed?: string; source: string }; return laptop.dispatch({ ...input, ...(handed ? { id: handedOver(handed) } : {}) }).catch(e => { throw notStarted(e); }); } });
+    "follow.dispatch": async raw => { world.handed.push(raw); const { handed, ...input } = dispatchRpc.input.parse(raw) as { handed?: string; source: string }; return laptop.dispatch(handed ? handedInput(input, handed) : input).catch(e => { throw notStarted(e); }); } });
   t.after(resetAssistantHost); resetAssistantHost();
   await settleAssistantHost(HOSTS, [devBox, lapTop], NOW);
   const item = await fleet.queueDispatch({ hostId: "srv-lap", label: "laptop" }, { source: "Fix the login", projectId: "acme/app" }, "Fix the login");
@@ -63,6 +63,18 @@ test("an older host gets what it got before: no field that it would refuse", asy
   await f.courier();
   assert.deepEqual(f.world.handed, [{ source: "Fix the login", projectId: "acme/app" }]);
   assert.deepEqual([await f.started(), f.fleet.outbox().length], [1, 0]);
+});
+
+test("a start the Assistant queued has the Assistant's Undo there, an hour with its checks; anybody else's has the usual one", async t => {
+  for (const older of [false, true]) {
+    const f = await two(t, { older });
+    await f.fleet.queueDispatch({ hostId: "srv-lap", label: "laptop" }, { source: "Sort the refunds", projectId: "acme/app" }, "Sort the refunds", { id: "elsewhere:p1", keys: [], projectId: null, title: "Sort the refunds" });
+    await f.courier();
+    const undo = Object.fromEntries((await f.laptop.records()).map(r => [r.source.title, r.undoMs]));
+    // An older copy takes the start as it always did: no field that it would refuse.
+    assert.deepEqual(undo, { "Fix the login": undefined, "Sort the refunds": older ? undefined : 3_600_000 });
+    if (older) assert.ok(f.world.handed.every(h => !("handed" in h) && !("undoMs" in h)));
+  }
 });
 
 test("a second hand-over to a host where Dispatch was turned off since is no refusal: the first one started", async t => {

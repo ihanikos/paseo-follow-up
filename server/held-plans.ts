@@ -561,7 +561,7 @@ export class HeldPlans {
     if (!why || !back.length) return;
     const about = [...new Set(back.flatMap(({ q, plans }) => plans.length ? plans.map(what) : [`what the developer picked on ${q.id}`]))].join(", ");
     this.d.tell(`Follow-up notice: ${about} didn't start: ${why} ${back.map(({ q, plans, opened, keys }) => {
-      if (!plans.length) return keys.every(Boolean) ? `Their answer to ${q.id} still counts for it.` : `Their answer to ${q.id} counts for it only while it is their newest message.`;
+      if (!plans.length) return keys.every(Boolean) ? `Their answer to ${q.id} counts for it again, unless they answered about it since.` : `Their answer to ${q.id} counts for it only while it is their newest message.`;
       const approved = plans.filter(p => p.state === "approved").map(p => p.id);
       return approved.length ? `The developer's approval on ${q.id} still stands: to try again, call start_workspace with confirm=true and planId=${approved.join(" or ")}.`
         : q.answer ? `${q.id} doesn't offer it any more: its answer was something else.`

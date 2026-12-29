@@ -1,7 +1,7 @@
 1612. **A true quote starts it** (`a-true-quote-starts-it`, `findQuote` and `AskedStarts` in `server/open-requests.ts`). The
    Assistant starts what the developer asked for: it passes their own words as `asked`, and Follow-up checks one thing, that
-   those words stand in a message the developer wrote to it (Paseo, Slack, Telegram, a voice note), any time and whatever
-   came after. Where words stand, never what they mean: whether they asked, and whether they took it back, is the
+   those words stand in a message the developer wrote to it (Paseo, Slack, Telegram, a voice note), whatever
+   came after, as far back as it reads (4,000 rows or 14 days: `docs/ai-roles.md`); further back is a card that says so. Where words stand, never what they mean: whether they asked, and whether they took it back, is the
    Assistant's to read, and the reply gives back the whole message with its time. A quote is four words in a row or more, or a
    whole message; one shorter than that counts for the issue it names, or as the answer to the question right before it.
    Never theirs: a forwarded or pasted part, a quoted line, an agent's message, a notice, a task's text, the Assistant's

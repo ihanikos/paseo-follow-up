@@ -24,7 +24,7 @@ import { sendToAgent, TurnBusy, type SendHandle } from "../shared/send-behavior"
 import { lazySchema } from "../shared/lazy-schema";
 import type { LinearIssue } from "../shared/linear-issues";
 import { issueId } from "../shared/linear-queue";
-import { handedOver, Refused } from "../shared/errors";
+import { assistantStart, handedOver, Refused } from "../shared/errors";
 import { resolveAgentPick, type Catalog } from "../shared/agent-settings";
 import { holderOf } from "../shared/issue-workspace";
 export type { DispatchPlan, ExistingWorkspace, SourceRoute } from "../shared/dispatch";
@@ -218,6 +218,8 @@ const errorLine = (error: unknown) => (error instanceof Error ? error.message : 
 type Later = (sent: Made["sent"], workspaceId?: string) => Promise<void>;
 type Anew = (error: unknown, workspaceId?: string) => Promise<boolean>;
 
+/** A start another host queued, as this one takes it: under that one's id, and with the Assistant's Undo when it made it. */
+export const handedInput = <T extends object>(input: T, handed: string) => ({ ...input, id: handedOver(handed), ...(handed.startsWith(assistantStart("")) ? { undoMs: ASSISTANT_UNDO_MS } : {}) });
 type Started = { dispatchId: string; record: DispatchRecord; /** Null for a start that was recorded before. */ plan: DispatchPlan | null };
 /** Refused hand-overs from another host that are remembered; one waits there for a day at most. */
 const REFUSED_KEPT = 200;

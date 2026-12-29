@@ -20,7 +20,7 @@ import { meters as usageMeters } from "./shared/usage";
 import { writeFileAtomic } from "./server/atomic-write";
 import { pathToFileURL } from "node:url";
 import { newestActivity } from "./shared/home-arrange";
-import { handedOver, notStarted, plainError } from "./shared/errors";
+import { notStarted, plainError } from "./shared/errors";
 import { TranscriptTitleLookup, TranscriptTitleStore, trackedTitleTranscripts } from "./server/transcript-titles";
 import { fillLinkedTitles, fillWorkspaceTitles, localTitles, workspaceNeedsTitles, type TitleIndex } from "./shared/local-titles";
 import { settleWithin, stopWorker } from "./server/teardown";
@@ -229,7 +229,7 @@ import { mayAct } from "./server/may-act";
 import { withDaemon } from "./server/daemon";
 import { AgentCommands, CommandsStore } from "./server/agent-commands";
 import { RenameService, RenameStore, renameDaemon } from "./server/rename";
-import { DispatchService, DispatchStore, type ActionChange, paseoAway, type DispatchPaseo, type DispatchProject } from "./server/dispatch";
+import { DispatchService, DispatchStore, handedInput, type ActionChange, paseoAway, type DispatchPaseo, type DispatchProject } from "./server/dispatch";
 import { LinearIssues } from "./server/linear-issues";
 import { LinearQueue, LinearQueueStore } from "./server/linear-queue";
 import { HANDOFF_ACTION, learnedTeams } from "./shared/dispatch";
@@ -2668,7 +2668,7 @@ export default function contribute(host: PluginServerContext) {
   let slackInboundMade: Promise<import("./server/slack-inbound").SlackInbound> | null = null;
   /** Bumped each time the switch turns the line off: a build that started before never starts after. */
   let slackGeneration = 0;
-  const slackInbound = (): Promise<import("./server/slack-inbound").SlackInbound> => slackInboundMade ??= (() => {
+  const slackInbound = (): Promise<import("./server/slack-inbound").SlackInbound> => !slackKept ? Promise.reject(new Error("The Slack line isn't on.")) : slackInboundMade ??= (() => {
     const generation = slackGeneration;
     return import("./server/slack-inbound").then(async ({ SlackInbound }) => {
     const line = slackBuilt(); // the line exists: inbound is built only from it, or behind its switch
@@ -3988,7 +3988,7 @@ export default function contribute(host: PluginServerContext) {
   handle(rpc.dispatchSourcesRpc, async ({ fresh, query }) => { await requireReady(); return dispatcher.sources({ fresh, query }); });
   handle(rpc.dispatchPreviewRpc, async (input, context) => { await requireReady(); seen(); return dispatcher.preview(input, actorOf(context)); });
   // What it refuses says that nothing started: the app carries it to the host that asked (server/fleet.ts).
-  handle(rpc.dispatchRpc, async ({ handed, ...input }, context) => { try { await requireReady(); seen(); return await dispatcher.dispatch(handed ? { ...input, id: handedOver(handed) } : input, actorOf(context)); } catch (error) { throw notStarted(error); } });
+  handle(rpc.dispatchRpc, async ({ handed, ...input }, context) => { try { await requireReady(); seen(); return await dispatcher.dispatch(handed ? handedInput(input, handed) : input, actorOf(context)); } catch (error) { throw notStarted(error); } });
   handle(rpc.dispatchRecordsRpc, async () => { await requireReady(); return { records: await dispatcher.records() }; });
   handle(rpc.dispatchUndoRpc, async ({ dispatchId, queued }, context) => { await requireReady(); seen(); return queued ? dispatcher.cancel(dispatchId) : dispatcher.undo(dispatchId); });
   handle(rpc.dispatchActionsRpc, async () => { await requireReady(); return dispatcher.actions(); });

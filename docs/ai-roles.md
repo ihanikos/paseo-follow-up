@@ -313,10 +313,10 @@ it answers itself, bigger work goes to a new workspace.
     line's own marks (`*bold*`, `&amp;`) don't matter (`wordsIn`); in scripts without spaces three signs are one word. A shorter whole message
     counts for the issue it names, or as the answer to the question in the Assistant's message right before it (`shortFor`).
   - *Whose words:* `theirOwn` says who wrote the message. In it, a forwarded or pasted part, a quoted line and the words on
-    a card aren't theirs, and neither is something in quote marks that the Assistant had said; what they typed on a card is.
+    a card aren't theirs, and neither is something in quote marks that the Assistant had said, however far back; what they typed on a card is.
   - *How far back:* this chat page by page, 4,000 rows or 14 days (`QUOTE_ROWS`, `QUOTE_BACK_MS`); the first page of 40 usually has it. Then the
     chats of the agents it ran as before (`overseer.json`, `before`, up to 5), where Paseo reads a stopped agent's stored chat without starting
-    it (0.22). When it can't be read, the start goes on a card and the refusal says so.
+    it (0.22). When it can't be read, or not to the end, the start goes on a card and the refusal says so.
   - *Used:* the claim writes the message, the place in it, the issue and the work to `asked-starts.json` before the start is
     recorded. So the same words start an issue, or the same work, once, also after a restart; one message can start several;
     and the same words in a later message are a new request. A start that failed gives them back.
@@ -325,6 +325,8 @@ it answers itself, bigger work goes to a new workspace.
   - *After:* the reply has the whole message with its time (`said`), so the Assistant sees a "don't" it cut off. The chat shows the start as a row with its
     workspace and Undo, for an hour ([docs/dispatch.md](dispatch.md#a-dispatch)). Asked for on Slack or Telegram, Follow-up itself says it there once it
     runs, in the quoted message's thread: one line with the link and an Undo button ([docs/channels.md](channels.md#a-start-is-said-there)).
+  - *On another host* the start has the same Undo, in New there: the queued item's id says that the Assistant made it (`assistantStart`).
+    A host with a Follow-up before 2.12 has its usual Undo of 10 minutes, without the check. No link comes back to the chat; the Assistant is told both.
 - **One press starts it** (invariant 1449, `a-press-runs-its-plan`, `server/held-plans.ts`). When only the developer's go-ahead is
   missing, `start_workspace`'s dry run gives an `askPlanId`. The Assistant puts it on an option of its card
   (`needs_you`, `approves: [askPlanId]`, up to ten), and the worker keeps the plan on the question (`question.plans`
@@ -405,7 +407,7 @@ it answers itself, bigger work goes to a new workspace.
       waited a day and the app never began to hand it over (`tried`). A device says that before it does (`trying`), and is refused once the item left the queue. That host's Dispatch gives every hand-over of one item the first one's answer. "Is starting already" isn't such a refusal: it can be this very start, handed over a second time. The Assistant hears the reason, also when there was no press to give back. After that, a timeout, no answer or an
       older host's error nobody knows: the press stays used, and the Assistant is told to look on that host before it
       asks again. The limit: once that host has recorded the start, a failure there is shown there and isn't reported here.
-    - A start that failed gives the press back, and the notice says "still counts" only when the next dry run would accept it (`stillCounts`).
+    - A start that failed gives the press back, and the notice says that the answer counts again unless they answered about it since; the next dry run decides.
     - The new agent gets the note of every press the start stands on, once each, in the order they were written (`notesFor`),
       looked up by the key the gate asks about (a GitHub issue's too). Of what the developer typed, only the message
       that asks for this start goes along (`requestFor`). A plan approved with a note ends the same way, in the dry run and the

@@ -39,7 +39,7 @@ test("that host refused it: the press counts again, and the Assistant hears why"
   const f = await heldFixture(t), id = await queued(f);
   await refuses(f, "No project named acme/app on this host.");
   assert.equal(f.noticed.length, 1);
-  assert.match(f.noticed[0]!, new RegExp(`didn't start: laptop refused it: No project named acme/app on this host\\. Their answer to ${id} still counts for it\\.`));
+  assert.match(f.noticed[0]!, new RegExp(`didn't start: laptop refused it: No project named acme/app on this host\\. Their answer to ${id} counts for it again, unless they answered about it since\\.`));
   await f.confirm((await here(f)).planId!); await f.settle();
   assert.equal(f.made.length, 1);
   assert.equal((await there(f)).planId, null, "once");
@@ -61,7 +61,7 @@ test("a day without that host gives the press back", async t => {
   f.world.laterBy = 23 * 3600_000; assert.equal((await f.parts.fleet.due()).length, 1);
   assert.deepEqual(f.noticed, []);
   f.world.laterBy = 25 * 3600_000; assert.equal((await f.parts.fleet.due()).length, 0);
-  assert.match(f.noticed[0]!, new RegExp(`waited a day for laptop and never got there\\. Their answer to ${id} still counts`));
+  assert.match(f.noticed[0]!, new RegExp(`waited a day for laptop and never got there\\. Their answer to ${id} counts for it again`));
   assert.ok((await here(f)).planId);
 });
 

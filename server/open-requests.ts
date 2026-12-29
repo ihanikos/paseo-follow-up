@@ -147,14 +147,15 @@ export async function findQuote(asked: string, chats: readonly Chat[], sources: 
     let waits: { i: number; hit: Hit } | null = null, seen = 0;
     const found = async (last: boolean): Promise<Found | null> => {
       if (waits) {
-        const { i, hit } = waits, at = i + rows.length, { said, whole } = await before(at);
-        if (!whole && !last) return null;
-        waits = null;
-        const row = rows[at]!, item = itemOf(row)!;
-        // Words of the Assistant's own that they put in quote marks are still the Assistant's.
-        const marked = hit.inMarks && wordsIn(hit.inMarks);
-        if (marked && rows.slice(0, at).some(r => { const x = itemOf(r); return x?.type === "assistant_message" && typeof x.text === "string" && !places(wordsIn(x.text), marked).next().done; })) others = true;
+        const { i, hit } = waits, at = i + rows.length;
+        // Words of the Assistant's own that they put in quote marks are still the Assistant's, however far back it said them.
+        const marked = hit.inMarks && wordsIn(hit.inMarks), copied = marked && rows.slice(0, at).some(r => { const x = itemOf(r); return x?.type === "assistant_message" && typeof x.text === "string" && !places(wordsIn(x.text), marked).next().done; });
+        if (copied) { waits = null; others = true; }
         else {
+          const { said, whole } = marked && !last ? { said: "", whole: false } : await before(at);
+          if (!whole && !last) return null;
+          waits = null;
+          const row = rows[at]!, item = itemOf(row)!;
           const { inMarks: _marks, asked: card, ...rest } = hit;
           return { kind: "found", quote: { ...rest, prompt: item.text as string, id: item.messageId ?? item.clientMessageId ?? null, hash: textHash(hit.text), at: timeOf(row), short: size(quote) < WORDS_MIN ? { question: card ?? lastQuestion(said), proposal: card ?? said } : null } };
         }
@@ -162,6 +163,8 @@ export async function findQuote(asked: string, chats: readonly Chat[], sources: 
       for (let i = rows.length - 1 - seen; i >= 0; i--) {
         seen++;
         const item = itemOf(rows[i]!);
+        // The same limit wherever a page happens to end.
+        if (now - (timeOf(rows[i]!) ?? now) > QUOTE_BACK_MS) { seen = rows.length; back = now - QUOTE_BACK_MS; break; }
         if (item?.type !== "user_message" || typeof item.text !== "string" || places(wordsIn(item.text), quote).next().done) continue;
         const own = await theirOwn(item as PromptItem, timeOf(rows[i]!) ?? now, chat.agentId, sources), hits = own ? [...hitsIn(item.text, quote)] : [];
         const hit = hits.find(h => !h.inMarks) ?? hits[0];
@@ -172,15 +175,17 @@ export async function findQuote(asked: string, chats: readonly Chat[], sources: 
       return null;
     };
     try {
-      let first = true;
+      let first = true, whole = false;
       for await (const page of chat.pages(() => left > 0 ? Math.min(left, PAGE[first ? 0 : 1]) : 0)) {
-        first = false; left -= Math.max(page.entries.length, 1);
+        first = false; whole = page.start; left -= Math.max(page.entries.length, 1);
         rows.unshift(...page.entries.sort((a, b) => a.seqStart - b.seqStart));
         const oldest = page.entries.map(timeOf).find(t => t !== null) ?? null, far = left <= 0 || oldest !== null && now - oldest > QUOTE_BACK_MS;
         const is = await found(page.start || far);
         if (is) return is;
         if (far && !page.start) return others ? { kind: "others" } : { kind: "none", back: oldest ?? now };
       }
+      // Paseo said there is more and gave no way to it.
+      if (!whole) return { kind: "unread" };
     } catch { return { kind: "unread" }; }
   }
   return others ? { kind: "others" } : { kind: "none", back };

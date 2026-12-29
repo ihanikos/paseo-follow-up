@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { lastQuestion } from "../server/open-requests";
+import { findQuote, lastQuestion, type Chat } from "../server/open-requests";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { heldFixture, NOW } from "./support/held-plans";
@@ -222,6 +222,31 @@ test("a chat that can't be read is said so, never that they didn't ask", async t
   assert.doesNotMatch(p.blockers.join(" "), /aren't in any message|didn't ask/);
 });
 
+/** A chat read back in these pages, newest first. `whole` false: Paseo says there is more, and gives no way to it. */
+const paged = (pages: object[][], whole = true): Chat => ({ agentId: "agent-1", async *pages(want) { let seq = 1000; for (const [i, page] of pages.entries()) { if (want() <= 0) return; seq -= page.length; yield { entries: page.map((item, j) => ({ seqStart: seq + j, item, timestamp: new Date(NOW - (i + 1) * HOUR).toISOString() })), start: whole && i === pages.length - 1 } as never; } } });
+const user = (text: string, id: string) => ({ type: "user_message", text, messageId: id });
+const none = { ledger: async () => new Map() } as never;
+
+test("words in quote marks are the Assistant's however far back it said them", async () => {
+  const theirsLast = [user("what needs me?", "m-a"), replied("Nothing now."), user(`You said "${QUOTE}". Why?`, "m-b")];
+  assert.equal((await findQuote(QUOTE, [paged([theirsLast, [replied(`I could ${QUOTE}.`)]])], none, NOW)).kind, "others");
+  assert.equal((await findQuote(QUOTE, [paged([theirsLast, [user("morning", "m-0")]])], none, NOW)).kind, "found", "nobody else said them");
+});
+
+test("how far back it looks doesn't depend on where a page ends", async () => {
+  const old = { seqStart: 1, item: user(WORK, "m-old"), timestamp: new Date(NOW - 15 * 24 * HOUR).toISOString() }, late = { seqStart: 2, item: user("what needs me?", "m-new"), timestamp: new Date(NOW - HOUR).toISOString() };
+  const chat = (...pages: object[][]): Chat => ({ agentId: "agent-1", async *pages() { for (const [i, entries] of pages.entries()) yield { entries, start: i === pages.length - 1 } as never; } });
+  for (const c of [chat([old, late]), chat([late], [old])]) {
+    const found = await findQuote(QUOTE, [c], none, NOW);
+    assert.equal(found.kind, "none"); assert.ok(found.kind === "none" && found.back !== null, "it says since when it looked");
+  }
+});
+
+test("a chat that ends before its beginning wasn't read whole", async () => {
+  assert.equal((await findQuote(QUOTE, [paged([[user("what needs me?", "m-a")]], false)], none, NOW)).kind, "unread");
+  assert.equal((await findQuote(QUOTE, [paged([[user(`You said "${QUOTE}". Why?`, "m-b")]], false)], none, NOW)).kind, "unread");
+});
+
 test("the words count in the chats it had as earlier agents, where Paseo has them stored", async t => {
   const f = await heldFixture(t);
   const said = { type: "user_message", text: WORK, messageId: "m-old" };
@@ -245,6 +270,8 @@ test("its own idea is a card with one press, unless the developer set that it do
   f.world.ownIdeas = "do";
   await starts(f, issue(f, "ACME-14"));
   await card(issue(f, "ACME-14"), /was started already/);
+  // Its card is no longer the only way, so neither text sends it there without the id a card needs.
+  for (const file of ["server/overseer-prompt.md", "server/mcp.mjs"]) assert.match(await readFile(join(import.meta.dirname, "..", file), "utf8"), /askPlanId`? it returns/, file);
   // Words that aren't theirs are never its own idea.
   await card(issue(f, "ACME-16", "please start ACME-16 for me now"), /aren't in any message/);
 });
@@ -261,6 +288,33 @@ test("a press on a card without a held plan counts for its issue until it is use
   const no = await g.card("Start a new workspace for ACME-12?", [{ label: "New workspace" }, { label: "Not now" }]);
   await g.press(no, "B"); await g.settle();
   await card(issue(g, "ACME-12"), /pass their own words/);
+});
+
+test("a press starts the issue also when the words passed along were used before", async t => {
+  const f = await heldFixture(t);
+  theirs(f, "please start ACME-12 for me now");
+  await starts(f, issue(f, "ACME-12", "please start ACME-12 for me now"));
+  const id = await f.card("Start a new workspace for ACME-12?", [{ label: "New workspace" }, { label: "Not now" }]); await f.press(id, "A"); await f.settle();
+  await starts(f, issue(f, "ACME-12", "please start ACME-12 for me now"));
+  await card(issue(f, "ACME-12", "please start ACME-12 for me now"), /started/, "the press is used up, and so are the words");
+});
+
+test("the confirming call's words are the ones used and given back", async t => {
+  const f = await heldFixture(t), { overseer, assistant } = f.parts, laptop = { hostId: "srv-lap", label: "laptop" };
+  theirs(f, "start ACME-12 on the laptop please", 2 * HOUR);
+  const dry = () => overseer.dispatchElsewhere(f.paseo, assistant, laptop, "start ACME-12 on the laptop please", { source: "ACME-12", actionId: "pr" }) as Promise<Reply>;
+  const [first, second] = [await dry(), await dry()];
+  await f.confirm(first.planId!);
+  await f.parts.fleet.ack([f.parts.fleet.outbox()[0]!.id]); await f.settle();
+  theirs(f, "one more: start ACME-12 on the laptop again", -60_000);
+  const again = (words: string) => overseer.act(f.paseo, assistant, "start_workspace", { confirm: true, planId: second.planId, asked: words });
+  await again("start ACME-12 on the laptop again");
+  assert.equal(f.queued.length, 2);
+  const g = await heldFixture(t);
+  theirs(g, `${WORK}, whenever you like`, 2 * HOUR); theirs(g, `And now ${QUOTE}`, HOUR);
+  const p = await work(g, "sort out the stale ones, whenever you like");
+  const out = await g.parts.overseer.act(g.paseo, g.parts.assistant, "start_workspace", { confirm: true, planId: p.planId, asked: `and now ${QUOTE}` }) as { said?: { text: string } };
+  assert.equal(out.said?.text, `And now ${QUOTE}`);
 });
 
 test("the new agent gets the quote as they wrote it, not what they said since", async t => {

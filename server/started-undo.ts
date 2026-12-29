@@ -1,5 +1,5 @@
 import { readdir } from "node:fs/promises";
-import { readFinishGit, type GitRun } from "./finish-git";
+import { readFinishGit, runGit, type GitRun } from "./finish-git";
 import { andList } from "../shared/dispatch";
 import { isHelperAgent } from "../shared/helper-workspaces";
 
@@ -32,9 +32,10 @@ const count = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? on
 export async function stopAndCheck(r: { workspaceId: string | null; agentId: string | null }, d: UndoReads): Promise<string | null> {
   const stopped = !r.agentId || await d.stop(r.agentId).then(() => true, () => false);
   const read = async () => {
-    const cwds = await d.cwds(r.workspaceId!), git = await readFinishGit(cwds, [], d.now?.() ?? Date.now(), d.git);
-    // Outside git nothing says what is new: any file in the folder counts.
-    return git.noGit && (await readdir(cwds[0]!)).length ? null : git;
+    let failed = "";
+    const cwds = await d.cwds(r.workspaceId!), git = await readFinishGit(cwds, [], d.now?.() ?? Date.now(), (cwd, args) => (d.git ?? runGit)(cwd, args).catch(error => { failed = String(error?.message ?? error); throw error; }));
+    // Outside git only when git itself says so: one that didn't answer looks the same. There nothing says what is new, so any file counts.
+    return git.noGit && (!/not a git repository/i.test(failed) || (await readdir(cwds[0]!)).length) ? null : git;
   };
   const [git, others, terminals] = await Promise.all([
     read().catch(() => null),

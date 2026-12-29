@@ -263,7 +263,7 @@ test("a press whose start was cut off before it was recorded counts again after 
   await f.parts.store.flush();
   (f.parts.dispatch as unknown as { d: { store: { mutate: unknown } } }).d.store.mutate = async () => undefined;
   await f.restart(); await f.settle();
-  assert.match(f.noticed[0]!, new RegExp(`${id} still counts`));
+  assert.match(f.noticed[0]!, new RegExp(`${id} counts for it again`));
   const again = await dry(f, "ACME-12");
   assert.ok(again.planId, again.blockers.join(" "));
   await f.confirm(again.planId); await f.settle();
