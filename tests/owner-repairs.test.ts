@@ -11,7 +11,7 @@ import { Store } from "../server/store";
 import { tasksFor } from "../server/tasks";
 import { ACTIVE_SCOPE_MIGRATION } from "../shared/settings";
 import { autoSentLastHour, conditionId, IN_PROGRESS_MAX_MS, noProgressSends } from "../shared/send-decision";
-import { OWNER_READ_MAX_MS, OWNER_REPAIRS_KEPT, planOwnerRepairs, prAgents, type RepairAgent } from "../shared/owner-repairs";
+import { OWNER_QUIET_MS, OWNER_READ_MAX_MS, OWNER_REPAIRS_KEPT, planOwnerRepairs, prAgents, type RepairAgent } from "../shared/owner-repairs";
 import { messageStrip, ownerStrips, repairRows } from "../shared/task-rows";
 import { needsYou, queueFixing } from "../shared/attention";
 import { sendingOf } from "../shared/sending";
@@ -49,30 +49,31 @@ async function fixture(t: { after: (f: () => Promise<void>) => void }, ws: Works
     repairAgent: async id => { const a = agents.get(id) ?? null; if (a instanceof Error) throw a; return a; },
   };
   const github = { observe: async (prs: { key: string; snapshot: Snapshot }[]) => new Map(prs.map(p => [p.key, { snapshot: { ...p.snapshot, observedAt: reads ? iso(now) : p.snapshot.observedAt }, error: null }])) };
+  const parents = new Map<string, string>();
+  gateway.parentOf = async id => parents.get(id) ?? null;
   const engine = new Engine(store, github as never, gateway, () => now);
   const q = await queueEngine(engine, gateway, root, { deliver: async (target, text) => { deliver?.(); sent.push({ to: target.recipients[0]!, workspaceId: target.workspaceId, text }); return target.recipients[0]!; } });
   const get = async (id = "lead") => (await store.snapshot()).workspaces.find(w => w.id === id)!;
   const tick = async (ms = 61_000) => { now += ms; await engine.tick(); await engine.idle(); await engine.idle(); };
-  return { engine, q, main, sent, agents, get, tick, now: () => now, reading: (on: boolean) => { reads = on; }, mainWorks: (on: boolean) => { mainBusy = on; }, edit: (work: (w: Workspace) => void, id = "lead") => store.mutateWorkspace(id, w => { work(w); }),
+  /** Its turn ended and an hour passed in which nothing moved, then the next message's settle minute. */
+  const hour = async () => { await tick(130_000); await tick(OWNER_QUIET_MS); await tick(); };
+  return { engine, q, main, sent, agents, parents, hour, get, tick, now: () => now, reading: (on: boolean) => { reads = on; }, mainWorks: (on: boolean) => { mainBusy = on; }, edit: (work: (w: Workspace) => void, id = "lead") => store.mutateWorkspace(id, w => { work(w); }),
     show: (patch: Partial<Snapshot>, key = KEY) => store.mutateWorkspace("lead", w => { const p = w.prs.find(p => p.key === key)!; p.snapshot = { ...p.snapshot!, ...patch }; }) };
 }
 
-test("a PR's own agent is the one open task's agent that registered it, and a list of PRs to wait for is not enough", () => {
+test("a PR's own agent is the one that opened it, with or without a task, whoever registered it", () => {
   const of = (patch: Partial<Workspace>) => prAgents(lead(patch)).get(KEY);
-  const by = (registeredAgentId?: string) => [pr({ key: KEY, number: 40, registeredAgentId, snapshot: failing() })];
-  assert.equal(of({}), "docs-agent");
-  assert.equal(of({ prs: by("helper"), obligations: [task({ linked: [{ agentId: "helper", title: null, at: iso(clock) }] })] }), "docs-agent", "an agent linked to the task opened it: the task's agent has it");
-  assert.equal(of({ prs: by("lead-agent"), obligations: [task({ afterPrs: [KEY] })] }), undefined, "it may only wait for that PR");
+  const by = (registeredAgentId?: string, openedBy?: string) => [pr({ key: KEY, number: 40, registeredAgentId, openedBy, snapshot: failing() })];
+  for (const obligations of [[], [task()], [task({ status: "done" })]]) for (const who of ["lead-agent", "docs-agent", undefined])
+    assert.equal(of({ prs: by(who, "api-agent"), obligations }), "api-agent", `registered by ${who}`);
+  assert.equal(of({ prs: by("docs-agent", "lead-agent") }), undefined, "the main agent opened it");
+  // Nobody saw it opened: the agent that registered it, unless that is the main agent.
+  assert.equal(of({ obligations: [] }), "docs-agent");
+  assert.equal(of({ prs: by("lead-agent"), obligations: [task({ afterPrs: [KEY] })] }), undefined, "a task may only wait for that PR");
   assert.equal(of({ prs: by(undefined) }), undefined);
-  // Who opened it counts when the main agent registered it, or nobody did.
-  const opened = [task({ opened: ["Example/App#40"] })];
-  for (const who of ["lead-agent", undefined]) assert.equal(of({ prs: by(who), obligations: opened }), "docs-agent", `opened by the task's agent, registered by ${who}`);
-  assert.equal(of({ prs: by("api-agent"), obligations: [...opened, task({ id: "t2", workingAgentId: "api-agent" })] }), "api-agent", "another agent registered it as its own: that says more");
-  assert.equal(of({ prs: by("api-agent"), obligations: opened }), undefined);
-  assert.equal(of({ prs: by("lead-agent"), obligations: [...opened, task({ id: "t2", workingAgentId: "api-agent", opened: [KEY] })] }), undefined, "two agents: ambiguous");
-  assert.equal(of({ prs: by("lead-agent"), obligations: [task({ status: "done", opened: [KEY] })] }), undefined);
-  assert.equal(of({ obligations: [task({ status: "done" })] }), undefined, "the task is over");
-  assert.equal(of({ prs: by("helper"), obligations: ["docs-agent", "api-agent"].map((a, i) => task({ id: `t${i}`, workingAgentId: a, linked: [{ agentId: "helper", title: null, at: iso(clock) }] })) }), undefined, "two agents: ambiguous");
+  // From before a PR kept its opener: the task says who.
+  for (const who of ["lead-agent", undefined]) assert.equal(of({ prs: by(who), obligations: [task({ opened: ["Example/App#40"] })] }), "docs-agent");
+  assert.equal(of({ prs: by("lead-agent"), obligations: [task({ opened: [KEY] }), task({ id: "t2", workingAgentId: "api-agent", opened: [KEY] })] }), undefined, "two agents: ambiguous");
   assert.equal(of({ prRoutes: { [KEY]: { agentId: "docs-agent", workspaceId: "docs", title: null } } }), undefined, "its own workspace repairs it");
   assert.equal(of({ prs: [pr({ key: KEY, number: 40, registeredAgentId: "docs-agent", snapshot: snapshot({ state: "MERGED" }) })] }), undefined);
 });
@@ -98,10 +99,70 @@ test("the repair goes to the PR's own agent, in whatever workspace it runs, and 
   assert.equal(messageStrip(w, clock)!.to, w.mainAgentTitle ?? "the main agent");
 });
 
-test("a PR the main agent registered goes to the agent that opened it", async t => {
-  const f = await fixture(t, [lead({ prs: [pr({ key: KEY, number: 40, registeredAgentId: "lead-agent", snapshot: failing() })], obligations: [task({ opened: [KEY] })] })]);
+test("a PR the main agent registered goes to the agent that opened it, which needs no task", async t => {
+  const f = await fixture(t, [lead({ prs: [pr({ key: KEY, number: 40, registeredAgentId: "lead-agent", openedBy: "docs-agent", snapshot: failing() })], obligations: [] })]);
   await f.tick(); await f.tick();
   assert.deepEqual([f.sent.map(s => s.to), f.main.length], [["docs-agent"], 0]);
+  assert.doesNotMatch(f.sent[0]!.text, /update_obligation/);
+});
+
+test("nothing moved for an hour: the agent above the opener hears once, who had it and since when; then the main agent", async t => {
+  const f = await fixture(t, [lead({ obligations: [] })]);
+  f.parents.set("docs-agent", "api-agent"); f.parents.set("api-agent", "lead-agent");
+  await f.tick(); await f.tick();
+  assert.deepEqual(f.sent.map(s => s.to), ["docs-agent"]);
+  await f.tick(130_000); await f.tick(OWNER_QUIET_MS - 200_000);
+  assert.deepEqual([(await f.get()).ownerRepairs!.map(r => r.state), f.sent.length, f.main.length], [["sent"], 1, 0], "not before the hour");
+  await f.tick(200_000); await f.tick();
+  assert.deepEqual([f.sent.map(s => s.to), f.main.length], [["docs-agent", "api-agent"], 0]);
+  assert.match(f.sent[1]!.text, /nothing moved for an hour[\s\S]*with Docs agent \(agent docs-age\) since \d{4}-\d\d-\d\d \d\d:\d\d UTC, still open/);
+  for (let i = 0; i < 5; i++) await f.tick();
+  assert.deepEqual([f.sent.length, f.main.length], [2, 0], "once");
+  // A new problem on that PR is the opener's again, though the first one is still open.
+  await f.show({ conflict: true }); await f.tick(); await f.tick();
+  assert.deepEqual(f.sent.map(s => s.to), ["docs-agent", "api-agent", "docs-agent"]);
+  assert.match(f.sent[2]!.text, /Resolve merge conflicts/); assert.doesNotMatch(f.sent[2]!.text, /lint/);
+  await f.show({ conflict: false }); await f.tick(130_000); await f.hour(); await f.tick();
+  assert.equal(f.sent.length, 3); assert.equal(f.main.length, 1, "the agent above it didn't help either");
+  assert.match(f.main[0]!, /with API agent \(agent api-agen\) since/);
+});
+
+test("the hour starts again with every turn or job of the agent, and with every change on the PR", async t => {
+  const moves: [string, (f: Awaited<ReturnType<typeof fixture>>) => Promise<unknown>][] = [
+    ["a turn or job", async f => { f.agents.set("docs-agent", { title: null, busy: true, moving: true }); await f.tick(1_000); f.agents.set("docs-agent", { title: null, busy: false }); }],
+    ["a review", f => f.show({ reviewDecision: "REVIEW_REQUIRED" })], ["its checks", f => f.show({ checksRunning: true })],
+  ];
+  for (const [name, move] of moves) {
+    const f = await fixture(t, [lead()]);
+    await f.tick(); await f.tick(); await f.tick(130_000); await f.tick(OWNER_QUIET_MS - 300_000);
+    await move(f); await f.tick(130_000); await f.tick(OWNER_QUIET_MS - 300_000);
+    assert.deepEqual([(await f.get()).ownerRepairs![0]!.state, f.main.length], ["sent", 0], name);
+    await f.tick(300_000); await f.tick(); await f.tick();
+    assert.deepEqual([(await f.get()).ownerRepairs![0]!.state, f.main.length], ["returned", 1], name);
+  }
+});
+
+test("an opener that is archived is stood in for by the nearest live agent above it that has the task, else the main agent", async t => {
+  const prs = [pr({ key: KEY, number: 40, registeredAgentId: "lead-agent", openedBy: "helper", snapshot: failing() })];
+  for (const [name, patch, to] of [
+    ["the agent above has the task", {}, "docs-agent"], ["it has none", { obligations: [] }, null], ["its task is over", { obligations: [task({ status: "done" })] }, null],
+  ] as const) {
+    const f = await fixture(t, [lead({ prs, ...patch } as Partial<Workspace>)]);
+    // The one in between lives, but isn't on the task.
+    f.parents.set("helper", "api-agent"); f.parents.set("api-agent", "docs-agent"); f.parents.set("docs-agent", "lead-agent");
+    await f.tick(); await f.tick();
+    assert.deepEqual([f.sent.map(s => s.to), f.main.length], to ? [[to], 0] : [[], 1], name);
+  }
+  const linked = await fixture(t, [lead({ prs, obligations: [task({ linked: [{ agentId: "helper", title: null, at: iso(clock) }] })] })]);
+  await linked.tick(); await linked.tick();
+  assert.deepEqual(linked.sent.map(s => s.to), ["docs-agent"], "linked to its task");
+});
+
+test("an opener whose own followed workspace repairs the PR doesn't get it a second time from here", async t => {
+  const own = workspace({ id: "docs", mainAgentId: "docs-agent", enable_auto_sends: true, prs: [pr({ key: KEY, number: 40, registeredAgentId: "docs-agent", snapshot: failing() })] });
+  const f = await fixture(t, [lead(), own], 5);
+  await f.tick(); await f.tick();
+  assert.deepEqual([(await f.get()).ownerRepairs, f.sent.length], [undefined, 0]);
 });
 
 test("fixed on GitHub: done, and nobody else hears of it", async t => {
@@ -115,16 +176,16 @@ test("fixed on GitHub: done, and nobody else hears of it", async t => {
   assert.equal(liteHistory(await f.get()).ownerRepairs!.length, 0, "lists carry only the open ones");
 });
 
-test("still open after its one try: the main agent gets it, and the agent never twice", async t => {
+test("still open an hour after its one try, with no agent above it: the main agent gets it, and the agent never twice", async t => {
   const f = await fixture(t, [lead()]);
   await f.tick(); await f.tick();
-  f.agents.set("docs-agent", { title: "Docs agent", busy: true });
+  f.agents.set("docs-agent", { title: "Docs agent", busy: true, moving: true });
   for (let i = 0; i < 5; i++) await f.tick(130_000);
   assert.equal((await f.get()).ownerRepairs![0]!.state, "sent", "its turn runs: it still has it");
   f.agents.set("docs-agent", { title: "Docs agent", busy: false });
-  await f.tick(130_000);
+  await f.hour();
   assert.equal((await f.get()).ownerRepairs![0]!.state, "returned");
-  await f.tick(); await f.tick();
+  await f.tick();
   assert.deepEqual([f.sent.length, f.main.length], [1, 1]);
   // Another push, another failure: new work, so its own agent's again once the main agent is off that PR.
   await f.edit(w => { for (const b of w.batches) { b.state = "completed"; b.settledAt = iso(clock); } });
@@ -138,9 +199,9 @@ test("a try is judged on a GitHub read from after it, not the one before its pus
   await f.tick(); await f.tick();
   f.reading(false);
   await f.tick(130_000); await f.tick(130_000);
-  assert.equal((await f.get()).ownerRepairs![0]!.state, "sent", "GitHub wasn't read since");
+  assert.equal((await f.get()).ownerRepairs![0]!.triedAt, undefined, "GitHub wasn't read since");
   await f.tick(OWNER_READ_MAX_MS);
-  assert.equal((await f.get()).ownerRepairs![0]!.state, "returned", "but never forever");
+  assert.ok((await f.get()).ownerRepairs![0]!.triedAt, "but never forever");
 });
 
 test("no agent to take it: the main agent gets it at once, also when that happens later", async t => {
@@ -164,10 +225,10 @@ test("no agent to take it: the main agent gets it at once, also when that happen
   assert.deepEqual([sent.sent.length, sent.main.length], [1, 1], "archived with it");
 });
 
-test("a busy agent's repair waits for it, and the main agent isn't told meanwhile", async t => {
+test("a busy agent's repair waits for it however long its turn takes, and the main agent isn't told meanwhile", async t => {
   const f = await fixture(t, [lead()]);
-  f.agents.set("docs-agent", { title: null, busy: true });
-  for (let i = 0; i < 6; i++) await f.tick();
+  f.agents.set("docs-agent", { title: null, busy: true, turn: true, moving: true });
+  for (let i = 0; i < 6; i++) await f.tick(i % 2 ? IN_PROGRESS_MAX_MS : undefined);
   assert.deepEqual([f.sent.length, f.main.length], [0, 0]);
   f.agents.set("docs-agent", { title: null, busy: false });
   await f.tick();
@@ -218,28 +279,20 @@ test("it counts like every Auto-send: turns at once", async t => {
   const f = await fixture(t, [other("one", "docs-agent"), other("two", "api-agent")], 1);
   await f.tick(); await f.tick(); await f.tick(1000);
   assert.deepEqual(f.sent.map(s => s.to), ["docs-agent"]);
-  await f.edit(w => { w.ownerRepairs![0]!.state = "done"; }, "one");
-  await f.tick();
+  // Its turn is over: the repair stays with it, and the next one may go.
+  await f.tick(130_000); await f.tick(1000);
+  assert.equal((await f.get("one")).ownerRepairs![0]!.state, "sent");
   assert.deepEqual(f.sent.map(s => s.to), ["docs-agent", "api-agent"]);
 });
 
-test("one agent per PR: what its try left open, and all that comes after it there, is the main agent's", async t => {
+test("one agent per PR: while the main agent is on it, what is new there is the main agent's", async t => {
   const f = await fixture(t, [lead()]);
-  await f.tick(); await f.tick();
-  f.mainWorks(true); await f.tick(130_000);
-  assert.equal((await f.get()).ownerRepairs![0]!.state, "returned");
-  await f.show({ conflict: true });
-  for (let i = 0; i < 3; i++) await f.tick();
-  let w = await f.get();
-  assert.deepEqual([f.sent.length, w.ownerRepairs!.length, w.batches[0]!.tasks.map(x => x.kind).sort()], [1, 1, ["checks", "conflict"]], "the main agent is busy, and it still isn't the PR agent's");
-  f.mainWorks(false); await f.tick(); await f.tick();
+  await f.tick(); await f.tick(); await f.hour(); await f.tick();
   assert.deepEqual([f.sent.length, f.main.length], [1, 1]);
-  // Both fixed, then something new: its own agent's again.
-  await f.show({ conflict: false, failedChecks: [], head: "fixed" }); await f.tick(130_000); await f.tick(130_000);
-  await f.show({ failedChecks: ["types"], head: "later" }); await f.tick(); await f.tick();
-  assert.equal(f.sent.length, 2);
+  await f.show({ conflict: true }); f.mainWorks(true); for (let i = 0; i < 3; i++) await f.tick();
+  assert.deepEqual([f.sent.length, (await f.get()).ownerRepairs!.length], [1, 1]);
+  const w = await f.get();
   // The main agent said it is on that PR: a new condition there is its too, while that work runs.
-  w = await f.get();
   const main = await fixture(t, [lead({ prs: [pr({ key: KEY, number: 40, registeredAgentId: "docs-agent", snapshot: snapshot({ conflict: true }) })], batches: [{ ...w.batches[0]!, state: "completed", inProgress: true, sentAt: iso(clock - 60_000), settledAt: iso(clock), tasks: [{ ...w.batches[0]!.tasks[0]!, fingerprint: "older" }] }] })]);
   main.mainWorks(true); await main.tick(1000);
   assert.equal((await main.get()).ownerRepairs, undefined);
@@ -248,15 +301,15 @@ test("one agent per PR: what its try left open, and all that comes after it ther
 test("one agent per PR: the main agent's message leaves out a PR its own agent is on, and another agent waits too", async t => {
   const f = await fixture(t, [lead()]);
   await f.tick(); await f.tick();
-  f.agents.set("docs-agent", { title: "Docs agent", busy: true, turn: true });
+  f.agents.set("docs-agent", { title: "Docs agent", busy: true, turn: true, moving: true });
   // A backlog conflict is the main agent's (the developer's Send): not while the agent is on that PR.
   await f.show({ conflict: true });
   const conflict = tasksFor(await f.get(), clock).find(x => x.kind === "conflict")!;
   await f.edit(w => { w.autoSendsBaseline = { at: iso(clock - 9e6), keys: [`${conflict.key}:${conflict.fingerprint}`] }; });
   await f.tick();
   assert.equal((await f.get()).batches.filter(b => b.state === "pending").length, 0);
-  // The PR's task moves to another agent meanwhile: that one gets nothing about it yet.
-  await f.edit(w => { delete w.autoSendsBaseline; w.obligations[0]!.workingAgentId = "api-agent"; w.prs[0]!.registeredAgentId = "api-agent"; });
+  // Another agent turns out to have opened it: that one gets nothing about it yet.
+  await f.edit(w => { delete w.autoSendsBaseline; w.prs[0]!.openedBy = "api-agent"; });
   await f.tick(); await f.tick();
   assert.deepEqual([f.sent.length, (await f.get()).ownerRepairs!.map(r => r.agentId)], [1, ["docs-agent"]]);
   // A repair the developer keeps stays listed as theirs.
@@ -305,13 +358,13 @@ test("a PR's queue puts its label on again after its own agent's try: the same l
   }
 });
 
-test("the main agent keeps what its queue says where its own message had it, or a repair there is still open after a try", async t => {
+test("the main agent keeps what its queue says while it is on that PR, or its agent is gone", async t => {
   const f = await fixture(t, [lead()]);
-  await f.tick(); await f.tick(); for (let i = 0; i < 4; i++) await f.tick();
+  await f.tick(); await f.tick(); await f.hour(); await f.tick();
   assert.deepEqual([f.sent.length, f.main.length], [1, 1], "the checks went to its agent, then to the main agent");
-  await f.edit(w => { const b = w.batches.at(-1)!; b.state = "completed"; b.settledAt = b.sentAt; });
-  await f.show(BLOCKED); for (let i = 0; i < 3; i++) await f.tick();
-  assert.equal(f.sent.length, 1); assert.match(f.main.at(-1)!, /merge queue says/);
+  // The main agent is still on it: what the queue says is its too.
+  f.mainWorks(true); await f.show(BLOCKED); for (let i = 0; i < 3; i++) await f.tick();
+  assert.equal(f.sent.length, 1); assert.ok((await f.get()).batches.some(b => b.tasks.some(x => x.key === QUEUE)));
   // Its agent is gone before the message went: never a try, so the main agent gets the one there is.
   const gone = await fixture(t, [lead({ prs: [pr({ key: KEY, number: 40, registeredAgentId: "docs-agent", snapshot: snapshot(BLOCKED) })] })]);
   await gone.tick(); gone.agents.set("docs-agent", null); await gone.tick(); await gone.tick();
@@ -363,31 +416,25 @@ test("a PR its merge queue can't land: an agent that waits on it is told who has
   assert.match(own.answer, FIX); assert.equal(own.message, null);
   // A coordinator's workspace repairs its PR: the main agent that waits on it leaves it alone too.
   const routed = { prRoutes: { [KEY]: { agentId: "pier-agent", workspaceId: "pier", title: "Pier" } } };
-  const pier = (patch: Partial<Workspace>) => workspace({ id: "pier", mainAgentId: "pier-agent", enable_auto_sends: true, prs, ...patch });
+  const pier = (patch: Partial<Workspace>) => workspace({ id: "pier", mainAgentId: "pier-agent", enable_auto_sends: true, prs: [{ ...prs[0]!, registeredAgentId: "pier-agent" }], ...patch });
   assert.match((await heard(t, [lead({ prs, ...routed }), pier({})], "lead-agent")).message!, /Pier gets this repair, so don't start on it/);
   assert.match((await heard(t, [lead({ prs, ...routed }), pier({ enable_auto_sends: false })], "lead-agent")).message!, FIX);
 });
 
-test("a wait that never clears ends: the turn is freed and the main agent gets it, unless the agent's own turn runs", async t => {
-  const other = workspace({ id: "two", mainAgentId: "two-main", enable_auto_sends: true, prs: [pr({ key: "example/two#1", repo: "example/two", number: 1, snapshot: failing() })] });
-  const f = await fixture(t, [lead(), other], 1);
-  for (let i = 0; i < 4 && !f.sent.length; i++) await f.tick();
-  assert.deepEqual([f.sent.length, f.main.length], [1, 0]);
-  f.agents.set("docs-agent", { title: null, busy: true, turn: true });
+test("a wait that nothing moves ends after an hour, one Paseo can't speak for after two; the agent's own turn never does", async t => {
+  const f = await fixture(t, [lead()]);
+  await f.tick(); await f.tick();
+  f.agents.set("docs-agent", { title: null, busy: true, turn: true, moving: true });
   await f.tick(IN_PROGRESS_MAX_MS + 1_000); await f.tick();
   assert.deepEqual([(await f.get()).ownerRepairs![0]!.state, f.main.length], ["sent", 0], "its own turn still runs");
-  f.agents.set("docs-agent", { title: null, busy: true });
-  await f.tick(); assert.equal((await f.get()).ownerRepairs![0]!.state, "returned");
-  for (let i = 0; i < 6; i++) await f.tick(130_000);
-  assert.equal((await f.get("two")).batches.some(b => !!b.sentAt), true, "the other workspace's repair went");
-  assert.equal((await f.get()).batches.some(b => !!b.sentAt), true, "and the main agent has this one");
-
-  for (const [name, a] of [["a permission prompt", { title: null, busy: true }], ["Paseo can't say", new Error("unreachable")]] as const) {
+  f.agents.set("docs-agent", { title: null, busy: true, turn: true });
+  await f.tick(OWNER_QUIET_MS + 1_000); await f.tick();
+  assert.deepEqual([(await f.get()).ownerRepairs![0]!.state, f.main.length], ["returned", 1], "it waits for a permission");
+  for (const [name, a, ms] of [["a permission prompt", { title: null, busy: true }, OWNER_QUIET_MS], ["Paseo can't say", new Error("unreachable"), IN_PROGRESS_MAX_MS]] as const) {
     const q = await fixture(t, [lead()]);
-    await q.tick(); await q.tick(1000);
-    q.agents.set("docs-agent", { title: null, busy: true }); await q.tick(1000);
+    await q.tick(); q.agents.set("docs-agent", { title: null, busy: true }); await q.tick(1000);
     if (a instanceof Error) { await q.edit(w => { w.ownerRepairs![0]!.state = "sent"; w.ownerRepairs![0]!.sentAt = iso(clock); }); q.agents.set("docs-agent", a); }
-    await q.tick(IN_PROGRESS_MAX_MS - 200_000); assert.notEqual((await q.get()).ownerRepairs![0]!.state, "returned", name);
+    await q.tick(ms - 200_000); assert.notEqual((await q.get()).ownerRepairs![0]!.state, "returned", name);
     await q.tick(400_000); await q.tick(); await q.tick();
     assert.deepEqual([(await q.get()).ownerRepairs![0]!.state, q.sent.length, q.main.length], ["returned", 0, 1], name);
   }
@@ -401,7 +448,7 @@ test("a message still waiting on the queue is taken back at that end, and never 
   f.agents.get = ((id: string) => id === "docs-agent" && ++reads === 1 ? { title: null, busy: false } : { title: null, busy: true }) as never;
   await f.tick();
   assert.deepEqual([(await f.get()).ownerRepairs![0]!.state, f.sent.length], ["sending", 0]);
-  await f.tick(IN_PROGRESS_MAX_MS + 1_000);
+  await f.tick(OWNER_QUIET_MS + 1_000);
   assert.equal((await f.get()).ownerRepairs![0]!.state, "returned");
   f.agents.get = get;
   const { queue } = f.q, id = `pr-repair:lead:${(await f.get()).ownerRepairs![0]!.id}`;
@@ -420,7 +467,7 @@ test("once its repair is out, an agent that waits for a rerun hears that it fail
   assert.equal(w.ownerRepairs![0]!.state, "sent");
   assert.equal(coveredByRepair(w, "docs-agent", KEY, before), true, "it waited before the repair told it");
   assert.equal(coveredByRepair(w, "docs-agent", KEY, iso(Date.parse(w.ownerRepairs![0]!.sentAt!) + 1_000)), false);
-  assert.match(f.sent[0]!.text, /fails again on a rerun, goes to the main agent/);
+  assert.match(f.sent[0]!.text, /What stays open with nothing moving for an hour goes to the agent above you, or the main agent/);
 });
 
 test("a-repair-goes-to-the-prs-agent: the PR's page names the agent a repair is with, and the main agent's stays short", () => {

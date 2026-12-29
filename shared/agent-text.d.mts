@@ -91,7 +91,7 @@ export function taskUpdatesText(lines: readonly string[]): string;
 export function noReleasesNote(repos: readonly string[]): string;
 export function waitWakeLine(input: { id: string; title: string; fact: string }): string;
 export function waitWakeText(input: { lines: readonly string[]; more?: number; forMain?: boolean }): string;
-export function ownerRepairText(input: { lines: string; task: string | null }): string;
+export function ownerRepairText(input: { lines: string; task: string | null; lead?: boolean }): string;
 export function closedHeader(n: number): string;
 export const unlinkedBriefLine: string;
 export const ownerDueHeader: string;

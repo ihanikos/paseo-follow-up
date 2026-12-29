@@ -1,3 +1,4 @@
+import { answerReads } from "./server/joined-reads";
 import { StoppedPrompts } from "./server/stopped-prompts";
 import { endsOnStoppedPrompt } from "./shared/stopped-prompt";
 import type { TurnEntry } from "./shared/turn-rows";
@@ -113,7 +114,8 @@ import { quotaHintOf } from "./shared/quota-stop";
 import { Engine, FOLLOW_TURNED_OFF, agentWorkspace, findWorkspace } from "./server/engine";
 import { applyFollowChoices } from "./server/follow-choices";
 import { turnStarted, turnEnded, agentTrackedWorkspace, settleFromChat } from "./server/turn-events";
-import { noteOpened } from "./server/submissions";
+import { onHandedTask } from "./server/submissions";
+import { PrOpeners } from "./server/pr-openers";
 import { TurnTimeline } from "./server/turn-timeline";
 import { nextMessageInfo } from "./shared/task-rows";
 import { sendingOf } from "./shared/sending";
@@ -613,12 +615,16 @@ export default function contribute(host: PluginServerContext) {
     unreadSince: key => github.unreadSince(key),
     readAt: key => github.askedAt(key),
     agent: async id => {
-      const a = gateway.directory.cached(id) ?? (await gateway.directory.read({ fresh: "agents" })).agents.find(r => r.agent.id === id)?.agent;
+      const a = await gateway.directory.find(id);
       return a ? { status: a.status, archived: !!a.archivedAt, workspaceId: a.workspaceId ?? null } : null;
     },
     ended: watch => engine.waitEnded(watch),
   });
   engine.checkWatches = checkWatches;
+  // a-repair-goes-to-the-prs-agent: who opened each PR, from the hook, the end of a turn and the histories discovery reads.
+  const prOpeners = engine.openers = new PrOpeners(directory);
+  const noteOpened = (agentId: string, items: readonly unknown[]) => void prOpeners.read(agentId, items).catch(() => undefined);
+  turnTimeline.whole = noteOpened; gateway.opened = noteOpened;
   // Scheduled tasks (a-scheduled-task-arrives-once-at-its-time): a task's time trigger goes out once, at its time,
   // Auto-send or not; the agent is read the same way as for a checks verdict (no load).
   const scheduledTasks = new ScheduledTasks({
@@ -627,7 +633,7 @@ export default function contribute(host: PluginServerContext) {
     agent: async id => {
       // A held pass never lists Paseo's agents: one the directory doesn't have is unknown until the hold ends.
       if (!gateway.directory.cached(id) && governor.level() !== "ok") throw new Error("not read while the machine is busy");
-      const a = gateway.directory.cached(id) ?? (await gateway.directory.read({ fresh: "agents" })).agents.find(r => r.agent.id === id)?.agent;
+      const a = await gateway.directory.find(id);
       return a ? { status: a.status, archived: !!a.archivedAt, workspaceId: a.workspaceId ?? null, parentAgentId: a.parentAgentId ?? a.labels?.["paseo.parent-agent-id"] ?? null } : null;
     },
     toOwner: () => gate("parked-wakes:owner"),
@@ -651,7 +657,7 @@ export default function contribute(host: PluginServerContext) {
     snapshot: () => store.snapshot(),
     mode: async () => { updatesOn = await gate("task-updates:say"); return updateMode(); },
     agent: async id => {
-      const a = gateway.directory.cached(id) ?? (await gateway.directory.read({ fresh: "agents" })).agents.find(r => r.agent.id === id)?.agent;
+      const a = await gateway.directory.find(id);
       return a ? { status: a.status, archived: !!a.archivedAt } : null;
     },
     clear: (id, heard) => store.mutateWorkspace(id, w => { if (heard) clearHeard(w, heard); else for (const o of w.obligations) delete o.unheard; }),
@@ -1818,7 +1824,7 @@ export default function contribute(host: PluginServerContext) {
   const agentCommands = new AgentCommands({
     store: new CommandsStore(directory),
     loaded: async id => {
-      const a = gateway.directory.cached(id) ?? (await gateway.directory.read({ fresh: "agents" })).agents.find(r => r.agent.id === id)?.agent;
+      const a = await gateway.directory.find(id);
       if (!a || a.archivedAt) return false;
       return withDaemon(async client => !!await gateway.directory.confirmLoaded(client, a));
     },
@@ -2037,7 +2043,7 @@ export default function contribute(host: PluginServerContext) {
     // parked-names-its-wake: a waiting task that names nothing that wakes it gets one note in the reply.
     const parkedNote = await gate("parked-wakes:note");
     // A named worker must be an agent Paseo knows (directory metadata; nothing is loaded).
-    if (!link && workingAgentId && workingAgentId !== agentId && !(gateway.directory.cached(workingAgentId) ?? (await gateway.directory.read({ fresh: "agents" })).agents.find(r => r.agent.id === workingAgentId)?.agent)) throw new Error("workingAgentId isn't an agent Paseo knows. Pass the id of the agent doing the task, or leave it out to record yourself.");
+    if (!link && workingAgentId && workingAgentId !== agentId && !await gateway.directory.find(workingAgentId)) throw new Error("workingAgentId isn't an agent Paseo knows. Pass the id of the agent doing the task, or leave it out to record yourself.");
     // an-ask-carries-what-it-points-at: a task's ask carries links as a question does, a linked picture as a picture card.
     const canShow = await cardsOn();
     if (!link) await requireCards(workspaceId, input.links);
@@ -2186,11 +2192,12 @@ export default function contribute(host: PluginServerContext) {
     // A given secret the store no longer has (its lifetime ran out, the workspace was archived) draws "Expired".
     const liveSecrets = list.cards.some(c => c.blocks.some(b => b.type === "secret")) ? new Set((await secretStore.list().catch(() => [])).map(r => r.id)) : new Set<string>();
     return {
+      sizes: await cards.sizes(list.cards),
       cards: list.cards.map(c => ({ ...c, blocks: markExpired(c.blocks, liveSecrets, now), freshness: freshness(c, agentNow(c.by), now), summary: cardSummary(c), contents: cardContents(c), question: asked.get(c.id) ?? null })),
       removed: list.removed.map(r => ({ id: r.id, title: r.title, removedAt: r.removedAt })),
     };
   });
-  handle(rpc.cardMediaRpc, async ({ workspaceId, hash }) => { await requireReady(); return cards.media(findWorkspace(await store.snapshot(), workspaceId).id, hash); });
+  handle(rpc.cardMediaRpc, async ({ workspaceId, hash, width }) => { await requireReady(); return cards.media(findWorkspace(await store.snapshot(), workspaceId).id, hash, width); });
   // The eye and Copy of a given secret (invariant 1020): the value read now for this one client, never kept or logged.
   handle(rpc.secretRevealRpc, async ({ workspaceId, card, block }) => { await requireReady(); return cards.revealSecret(findWorkspace(await store.snapshot(), workspaceId).id, card, block); });
   handle(rpc.cardActRpc, async ({ workspaceId, id, action }, context) => {
@@ -2450,8 +2457,7 @@ export default function contribute(host: PluginServerContext) {
     return notice ? noticeToAssistant(agentId, text, key) : handLine(agentId, text, key, images, true);
   };
   const handLine = async (agentId: string, text: string, key: string, images: ImageRef[], assistant = false): Promise<{ noImages: string } | void> => {
-    const agent = !images.length ? null : gateway.directory.cached(agentId)
-      ?? (await gateway.directory.read({ fresh: "agents" }).catch(() => null))?.agents.find(r => r.agent.id === agentId)?.agent
+    const agent = !images.length ? null : await gateway.directory.find(agentId).catch(() => null)
       ?? (assistant ? { provider: (await overseer!.agentInfo()).configured.provider } : null);
     const { batchFor } = await import("./server/line-images");
     const batch = batchFor(agent, text, images);
@@ -3325,7 +3331,9 @@ export default function contribute(host: PluginServerContext) {
       return { started, current, next: `${started ? "Re-ranking started" : "A ranking is already running"}; it takes about a minute and Home updates by itself. Tell the developer that in one line, with the current top two or three if they asked what to work on.` };
     } });
   const overseerStatus = async () => {
-    const [s, info] = await Promise.all([overseer!.state(), overseer!.agentInfo()]);
+    const [kept, info] = await Promise.all([overseer!.state(), overseer!.agentInfo(), fleet.load()]);
+    // Another host has the Assistant (invariant 478): the one kept here was archived, so nothing opens it or asks it.
+    const s = oneHost() ? kept : { ...kept, agentId: null, workspaceId: null, startedAt: null, error: null };
     // Labels from the last catalog Settings read (never fetched here: this is polled), so both surfaces say the same.
     const catalog = providerCatalog.peek();
     const runningModel = info.running?.model.replace(/^[^/]+\//, "") ?? "";
@@ -4954,11 +4962,14 @@ export default function contribute(host: PluginServerContext) {
     timeZone: async () => (await briefClock()).timeZone,
     candidates: async () => (await finishModel()).rows.filter(r => r.finished).map(r => ({ w: r.w, title: r.title })),
     workspace: async id => (await store.snapshot()).workspaces.find(w => w.id === id) ?? null,
-    agents: async (id, fresh) => (await gateway.directory.read(fresh ? { fresh: "agents" } : undefined)).agents.map(r => r.agent).filter(a => a.workspaceId === id),
+    agents: async (id, fresh) => {
+      const { rows, absent } = fresh ? await gateway.directory.workspaceAgents(id) : { rows: await gateway.directory.read(), absent: null };
+      return rows.agents.map(r => r.agent).filter(a => a.workspaceId === id && !absent?.has(a.id));
+    },
     // Metadata only, never a load. Paseo also answers to the start of an id and to a title.
     agent: id => withDaemon(async client => { const a = (await client.fetchAgent(id))?.agent; return a?.id === id ? a : null; }),
     cwds: reviewFolders,
-    knowsFolder: id => knowsFolder(id, gateway.workspaceCwds, pressFolders, () => gateway.directory.read({ fresh: "agents" })),
+    knowsFolder: id => knowsFolder(id, gateway.workspaceCwds, pressFolders, async () => { const { rows, absent } = await gateway.directory.workspaceAgents(id); return { ...rows, agents: rows.agents.filter(r => !absent.has(r.agent.id)) }; }),
     folderStays: async id => keepsFolder((await gateway.directory.read()).workspaces.find(w => w.id === id)),
     readGit: w => finishGit.read(w, reviewFolders(w.id)),
     restoreMcp: id => restoreMcpConfig(reviewFolders(id)),
@@ -5415,6 +5426,11 @@ export default function contribute(host: PluginServerContext) {
     if (approved) console.warn(`[follow-up] trust bypass approved ${approved} prompt(s) already pending at load`);
   }).catch(() => undefined);
   handle(rpc.trustBypassRpc, async () => trust.recent(20));
+  // Several reads in one call (client/joined-reads.ts), each through its own handler and named by itself when it is slow.
+  handle(rpc.readsRpc, ({ reads }, context) => answerReads(reads, (name, input) => {
+    const read = handlers.get(name)!;
+    return rpcTiming.timed(name, async (given: unknown) => read.run(await read.input.parseAsync(given), context))(input);
+  }));
   handle(rpc.onboardingRpc, async () => { await requireReady(); return onboarding.view(); });
   handle(rpc.setOnboardingRpc, async ({ action, step }) => {
     await requireReady();
@@ -5753,8 +5769,11 @@ export default function contribute(host: PluginServerContext) {
         if (["canceled", "failed"].includes(event.outcome.kind) && !guarded) await store.mutateWorkspace(assigned.id, w => { const b = w.batches.find(b => b.recipientAgentId === event.agent.id && ["sending", "sent", "uncertain"].includes(b.state)); if (b) { b.state = "blocked"; b.result = b.acknowledgmentError ? `Recovery acknowledgment was refused: ${b.acknowledgmentError.error}` : "Recovery stopped or failed. Check its agent before retrying."; } });
         void engine.nudge(assigned.id); await contextRequests.turnEnded(event.agent.id, turnRead, thisEnd).catch(() => undefined); return;
       }
-      // a-repair-goes-to-the-prs-agent: what a task's agent opened, from this turn's one read (a helper is in no workspace of ours).
-      await noteOpened(store, event.agent.id, turnRead).catch(() => undefined);
+      // a-repair-goes-to-the-prs-agent: what a task's agent opened, from this turn's one read, which TurnTimeline.whole
+      // passes on (a helper is in no workspace of ours). A repair that waits for this turn to end goes now.
+      const now = await store.snapshot();
+      if (onHandedTask(now, event.agent.id)) await turnRead().catch(() => undefined);
+      for (const w of now.workspaces) if (w.ownerRepairs?.some(r => r.agentId === event.agent.id && r.state === "queued")) void engine.nudge(w.id);
       if (!agentTrackedWorkspace(await store.snapshot(), event.agent.id)) { await contextRequests.turnEnded(event.agent.id, turnRead, thisEnd).catch(() => undefined); return; }
       // Since Paseo 0.13 the lifecycle payload deliberately contains no history.
       // Read the ended turn through the plugin-owned API, outside the state lock: one read from the agent's cursor,
@@ -5806,7 +5825,7 @@ export default function contribute(host: PluginServerContext) {
     // outlives it can't write, because the store closes before the lock is released. Nothing is awaited before
     // stopWorker: a wait here has a deadline of its own on top (2026-12-22: 1.5 s for the secrets guard, past Paseo's 2 s).
     engineLink.close();
-    await stopWorker({ prs: prInboxKept ?? undefined, files: [contextRequests, checkWatches, reviewerStore, agentSettings, prWorkflow, labelQueues, queue, prStats, alerts, deviceZone, hostsSeen, prInboxFile, githubUsage(), jobRuns()], ready, guard: () => secretsStarted.then(() => secretGuard.stop()), hooks: hooksStarted ? () => agentHooks.stop() : undefined, actions, closeConnections, engine, store, inbox: inbox.store, unlock: async () => store.releaseLock() });
+    await stopWorker({ prs: prInboxKept ?? undefined, files: [contextRequests, checkWatches, reviewerStore, agentSettings, prWorkflow, labelQueues, queue, prStats, alerts, deviceZone, hostsSeen, prInboxFile, githubUsage(), jobRuns(), prOpeners], ready, guard: () => secretsStarted.then(() => secretGuard.stop()), hooks: hooksStarted ? () => agentHooks.stop() : undefined, actions, closeConnections, engine, store, inbox: inbox.store, unlock: async () => store.releaseLock() });
   })();
   return stop;
 }

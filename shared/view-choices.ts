@@ -41,7 +41,7 @@ export const VIEW_CHOICES = {
   agents_pill_offer: (v: unknown): v is "dismissed" => v === "dismissed",
 } as const;
 export type ViewChoiceKey = keyof typeof VIEW_CHOICES;
-export const VIEW_CHOICE_KEYS = Object.keys(VIEW_CHOICES) as ViewChoiceKey[];
+export const VIEW_CHOICE_KEYS = /* @__PURE__ */ Object.keys(VIEW_CHOICES) as ViewChoiceKey[];
 export type ViewChoices = Partial<Record<ViewChoiceKey, string>>;
 
 /** The Display field's schema: lenient strings, read through `viewChoice`. */
