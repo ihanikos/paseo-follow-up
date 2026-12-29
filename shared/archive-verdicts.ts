@@ -58,3 +58,10 @@ export function changedSince(was: Seen, now: Seen): string | null {
   for (const k of Object.keys(CHANGED) as (keyof typeof CHANGED)[]) if (was[k] !== now[k]) return CHANGED[k];
   return null;
 }
+
+/**
+ * Whether Paseo's archive leaves this workspace's folder in place (its row menu says it by the same facts, shared/row-menu.ts).
+ * Unknown is false: the question then names the files that go (`a-loose-end-says-what-is-lost`).
+ */
+export const keepsFolder = (w: { workspaceKind?: string; gitRuntime?: { isPaseoOwnedWorktree?: boolean } | null } | undefined) =>
+  !!w?.workspaceKind && !(w.workspaceKind === "worktree" && w.gitRuntime?.isPaseoOwnedWorktree !== false);

@@ -6,6 +6,9 @@ import { join } from "node:path";
 import { PaseoGateway, agentIndexStats, type Agent, type Daemon, type withDaemon } from "../server/daemon";
 import { daemonDirectory } from "../server/inbox-directory";
 import { DaemonDirectory } from "../server/directory";
+import { AgentRecords } from "../server/agent-records";
+import { chatFile, writeDigest } from "../server/archive-review-digest";
+import { trackedTitleTranscripts } from "../server/transcript-titles";
 import { HistoryCache } from "../server/history-cache";
 import { SessionGuard } from "../server/session-guard";
 import { Engine, type Gateway, type Runtime } from "../server/engine";
@@ -351,4 +354,29 @@ test("a list that started before the newest one never replaces its rows", async 
   await until(() => answers.length === 2, "both lists are asked");
   answers[1]!(); await newer; answers[0]!(); await older;
   assert.deepEqual((await directory.read()).agents.map(r => r.agent.id), ["list-2"]);
+});
+
+// 2026-12-28: a daemon answers a chat read of an agent that isn't loaded and never had a turn by resuming its provider,
+// so even "is there any history?" wakes it.
+test("a sweep over agents without history reads no timeline: discovery, records, titles, the archive review and every inbox reader", async t => {
+  const dir = await temp(t);
+  const agents = ["one", "two", "three"].map(n => ({ ...agent(`${n}-main`, `w-${n}`, { lastUserMessageAt: null }), persistence: { sessionId: `session-${n}` } }) as Agent);
+  const d = daemon(agents, ["one", "two", "three"].map(n => ({ id: `w-${n}`, name: n, projectId: "project" })));
+  const shared = new DaemonDirectory(d.connect), inbox = daemonDirectory(shared, d.connect), records = new AgentRecords({ connect: d.connect, directory: shared });
+  const gateway = new PaseoGateway(d.connect, new SessionGuard(dir), async () => false, new HistoryCache(null), () => clock);
+  const followed = agents.map(a => workspace({ id: a.workspaceId!, mainAgentId: a.id }));
+  for (let pass = 0; pass < 2; pass++) await gateway.discover({ version: 1, workspaces: followed });
+  await trackedTitleTranscripts(await records.all(), followed);
+  const facts = { head: "h", branch: "main", commits: [], ignored: [], ignoredMore: 0, ignoredPrint: "", unlisted: [], mcp: null, failed: false };
+  for (const [i, a] of agents.entries()) {
+    const w = followed[i]!;
+    await gateway.observe(w, true);
+    assert.equal(await chatFile(records.known)(a.id), null);
+    const digest = await writeDigest({ w, title: "T", agents: [a], git: { at: "", state: "clean", changed: 0, unpushed: 0, stash: 0 }, facts, locate: chatFile(records.known) });
+    assert.ok(digest.gap, "a chat nobody could read is said, never taken for nothing left to do");
+    await inbox.turnItems!(a.id, null); await inbox.turnStart!(a.id); await inbox.tail(a.id, 40); await inbox.tailToStart(a.id, 40); await inbox.liveTail!(a.id, 40);
+    assert.equal(await inbox.lookBack!(a.id, { ids: ["q"], since: 0, turnId: null }), null, "unread, not unanswered");
+    assert.equal(await gateway.arrivedMessage(a.id, "m", iso(clock), "marker"), null, "unknown, not lost");
+  }
+  assert.deepEqual(d.reads, []); assert.deepEqual(d.subagents, []);
 });

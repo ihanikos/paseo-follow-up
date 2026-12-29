@@ -17,7 +17,7 @@ import { firstSentence } from "../shared/agent-tree";
 import { cacheAge } from "../shared/cache-age";
 import { workOf, type NowWorkspace } from "../shared/now";
 import type { AgentTreeNode } from "../shared/inbox";
-import { agentRecord, tailLines, transcriptFile, transcriptTurnItems, type TranscriptRoots } from "./transcript";
+import { tailLines, transcriptFile, transcriptTurnItems, type AgentRecordLite, type TranscriptRoots } from "./transcript";
 
 /** How much of a transcript a line reads: plenty for one reply. */
 export const LINE_TAIL_BYTES = 64 * 1024;
@@ -31,7 +31,8 @@ export const CACHE_MAX = 500;
 type Cached = { file: string; size: number; mtimeMs: number; line: string | null };
 
 export type LineReaderOptions = {
-  paseoHome: string;
+  /** The agent as Paseo has it (`AgentRecords.known`): null for none, an error when Paseo couldn't be read. */
+  record: (agentId: string) => Promise<AgentRecordLite | null>;
   roots?: TranscriptRoots;
   /** The tracked workspaces, for sources 1-4. */
   workspaces: () => Promise<readonly (NowWorkspace & { id: string })[]>;
@@ -54,8 +55,9 @@ export function lineReader(o: LineReaderOptions) {
     const hit = files.get(agentId);
     if (files.size > CACHE_MAX) files.clear();
     if (hit && cacheAge(now(), hit.at) < FILE_TTL_MS) return hit.file;
-    let file: string | null = null;
-    try { const record = await agentRecord(o.paseoHome, agentId); file = record ? await transcriptFile(record, o.roots) : null; } catch { file = null; }
+    let file: string | null;
+    // A read that failed says nothing about the agent, so it is never kept as "no transcript".
+    try { const record = await o.record(agentId); file = record ? await transcriptFile(record, o.roots) : null; } catch { return null; }
     files.set(agentId, { file, at: now() });
     return file;
   }

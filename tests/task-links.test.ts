@@ -37,7 +37,7 @@ function linker(workspaces: Workspace[], prompt: string | null | unknown[], on =
   const l = new TaskLinker({
     enabled: async () => on,
     state: async () => ({ workspaces }),
-    tail: async (id, limit) => { reads.push(id); if (Array.isArray(prompt)) return prompt.slice(-limit); return prompt === null ? [] : [{ type: "assistant_message", text: "earlier" }, { type: "user_message", text: prompt }]; },
+    tail: async (id, limit) => { reads.push(id); if (Array.isArray(prompt)) return { items: prompt.slice(-limit), start: prompt.length < limit }; return { items: prompt === null ? [] : [{ type: "assistant_message", text: "earlier" }, { type: "user_message", text: prompt }], start: true }; },
     workspaceOf: id => parents[id] ?? null,
     link: async (ref, agent) => linkTask(workspaces.find(w => w.id === ref.workspaceId)!, ref.taskId, agent, at),
     tag: async (id, ref) => { tags.push([id, ref]); },

@@ -1,6 +1,7 @@
 // --only shortcut: moved from scripts/screenshots.mjs (one file per scene, AGENTS.md "Screenshots and the gallery").
 import * as fs from "node:fs/promises";
 import { join } from "node:path";
+import { composer } from "../composer.mjs";
 
 /** The screenshot script's helpers and run state (scripts/screenshots.mjs `kit`), set before the scene runs. */
 let kit;
@@ -24,9 +25,7 @@ async function shortcutShots({ shoot, seeded, call, out, billing }) {
   const settle = async (page, ok) => { for (let i = 0; i < 20; i++) { if (await ok()) return true; await page.waitForTimeout(150); } return false; };
   const inComposer = async page => {
     await openChat(page, billing.title, billing.prompt);
-    const composer = page.locator("textarea").filter({ visible: true }).last();
-    await composer.click(); await composer.fill("draft");
-    return composer;
+    await composer(page).click(); await composer(page).fill("draft");
   };
   await setKey("mod-shift-k");
   await shoot("shortcut-check", DESKTOP, "dark", async page => {
@@ -46,7 +45,7 @@ async function shortcutShots({ shoot, seeded, call, out, billing }) {
     await inComposer(page);
     await page.keyboard.press("Control+b"); await page.waitForTimeout(400);
     const sidebarRow = await page.getByText("Follow-up", { exact: true }).filter({ visible: true }).count();
-    await page.locator("textarea").filter({ visible: true }).last().click();
+    await composer(page).click();
     await page.keyboard.press("Control+Shift+K");
     check("works with Paseo's sidebar collapsed", await settle(page, async () => onHome(page) && await searchFocused(page)), { sidebarRowsVisible: sidebarRow });
     await page.keyboard.press("Control+b"); await page.waitForTimeout(300);

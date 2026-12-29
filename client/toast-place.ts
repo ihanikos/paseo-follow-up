@@ -11,14 +11,14 @@ type El = { getBoundingClientRect(): { top: number; bottom?: number; left?: numb
 const GAP = 8;
 
 /**
- * The host composer's box: the lowest text field in the bottom half of the window, grown to the box around it while
- * that stays in the bottom half and under 240 px tall (the composer card with its buttons), stepping past boxes with no
- * size; null when there is none.
+ * The host composer's box (a textarea, or Paseo 0.23's editor): the lowest text field in the bottom half of the window,
+ * grown to the box around it while that stays in the bottom half and under 240 px tall (the composer card with its
+ * buttons), stepping past boxes with no size; null when there is none.
  */
 export function composerBox(doc: { querySelectorAll(sel: string): ArrayLike<El> }, height: number, width: number): Box | null {
   if (!height) return null;
   let field: El | null = null; let top = 0; let left = 0; let right = width;
-  for (const el of Array.from(doc.querySelectorAll("textarea"))) {
+  for (const el of Array.from(doc.querySelectorAll("textarea,[data-prompt-editor]"))) {
     const b = el.getBoundingClientRect();
     if (b.height > 0 && b.top > height / 2 && b.top < height && b.top > top) { field = el; top = b.top; left = b.left ?? 0; right = b.right ?? width; }
   }

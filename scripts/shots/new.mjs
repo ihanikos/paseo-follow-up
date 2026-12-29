@@ -1,6 +1,7 @@
 // --only new: moved from scripts/screenshots.mjs (one file per scene, AGENTS.md "Screenshots and the gallery").
 import * as fs from "node:fs/promises";
 import { join } from "node:path";
+import { composer } from "../composer.mjs";
 
 /** The screenshot script's helpers and run state (scripts/screenshots.mjs `kit`), set before the scene runs. */
 let kit;
@@ -239,7 +240,7 @@ async function newShots({ shoot, call, out, home, billing }) {
     });
     await shoot(`new-entry-key-${theme}`, DESKTOP, theme, async page => {
       await openChat(page, billing.title, billing.prompt);
-      const composer = page.locator("textarea").filter({ visible: true }).last(); await composer.click(); await composer.fill("draft");
+      await composer(page).click(); await composer(page).fill("draft");
       await page.keyboard.press("Control+Shift+N"); await page.waitForTimeout(800);
       check(`${theme}: Ctrl+Shift+N does nothing in a browser tab`, await dialog(page).count() === 0);
       await page.keyboard.press("Control+Shift+O"); await dialog(page).waitFor();
@@ -250,7 +251,7 @@ async function newShots({ shoot, call, out, home, billing }) {
     });
     await shoot(`new-entry-key-app-${theme}`, DESKTOP, theme, async page => {
       await openChat(page, billing.title, billing.prompt);
-      const composer = page.locator("textarea").filter({ visible: true }).last(); await composer.click();
+      await composer(page).click();
       await page.keyboard.press("Control+Shift+N"); await dialog(page).waitFor();
       check(`${theme}: Ctrl+Shift+N opens New in the desktop app`, true);
     }, { init: () => { const ua = navigator.userAgent; Object.defineProperty(navigator, "userAgent", { get: () => `${ua} Electron/38.0.0` }); } });

@@ -5,7 +5,7 @@ import { isTheCommand, leadWords, shellReports, terminalEnds, terminalEvents, ty
 import { commandKey, terminalName } from "../shared/terminal-command";
 import { isSignIn, SCREEN_ROWS } from "../shared/terminal-screen";
 import { outputOf, promptOf, withoutSecrets, type RunFrom, type SavedOutput } from "../shared/terminal-output";
-import { apiOver, withDaemon, type Daemon } from "./daemon";
+import { CANT_RUN, type LastingApi } from "./lasting-api";
 import { SHELL_FILES } from "./terminal-shell";
 import { cacheAge } from "../shared/cache-age";
 import { keepsRunning } from "../shared/terminal-asks";
@@ -22,27 +22,8 @@ import { AskWatch } from "./terminal-asks";
  * run exists.
  */
 export type TerminalRun = { workspaceId: string; command: string; createdAt: number; /** Ends already told. */ told: number; /** Run on the card: the terminal the worker made for it. */ terminal?: string; /** It worked: its tab closes soon. */ worked?: boolean; /** Its output goes to the agent, and the prompt it was typed at. */ share?: boolean; from?: RunFrom; /** It showed a sign-in, so its tab is never run in again. */ signIn?: boolean; /** When it was started from the card, whether it waits for the developer, and whether the agent heard that it still runs. */ at?: number; asks?: boolean; still?: boolean };
-/** The slice of Paseo's terminals Run uses. */
-export type RunTerminals = {
-  create(o: { workspaceId: string; name: string; command: string; args: string[]; size: { rows: number; cols: number } }): Promise<{ id: string }>;
-  ref(id: string): { write(data: string): Promise<unknown>; kill(): Promise<void>; capture?(o: { start: number }): Promise<{ lines?: readonly string[] }> };
-};
-type PaseoTerminals = { create: RunTerminals["create"]; ref(id: string): { write(data: string): number; kill(): Promise<void>; capture?: ReturnType<RunTerminals["ref"]>["capture"] } };
-/**
- * Paseo's terminals over the worker's own connection, taken anew for every call. Never a request's own client: a run is
- * read and its tab closed long after Run was answered, and Paseo 0.23 ends that client with the answer.
- */
-export function lastingTerminals(connect: <T>(work: (client: Daemon) => Promise<T>) => Promise<T> = withDaemon, over: (client: Daemon) => object = apiOver): RunTerminals {
-  const use = <T>(work: (terminals: PaseoTerminals) => Promise<T>) => connect(async client => {
-    const { terminals } = over(client) as { terminals?: PaseoTerminals }; if (!terminals) throw new Error(CANT_RUN);
-    return work(terminals);
-  });
-  return {
-    create: o => use(async t => ({ id: (await t.create(o)).id })),
-    ref: id => ({ write: data => use(async t => t.ref(id).write(data)), kill: () => use(t => t.ref(id).kill()), capture: o => use(async t => await t.ref(id).capture?.(o) ?? {}) }),
-  };
-}
-const CANT_RUN = "This computer can't run commands from a card. Use Open in terminal.";
+/** The slice of Paseo's terminals Run uses: over the worker's own connection (server/lasting-api.ts), never a request's, since a run is read and its tab closed long after Run was answered. */
+export type RunTerminals = LastingApi["terminals"];
 export interface TerminalRunsDeps {
   shell(): string | undefined;
   /** Whether an open ask still shows this command. Throws while that can't be read. */

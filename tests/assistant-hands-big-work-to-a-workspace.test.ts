@@ -92,7 +92,7 @@ test("the developer's request is the go-ahead for a handoff, and only for one", 
   assert.deepEqual(f.started, [{ workspaceId: "w2", agentId: "a2", title: (f.started[0] as { title: string }).title, origin: null }]);
   // A question is not a request: nothing is handed over.
   f.typed("what needs me?");
-  assert.match((await f.start({ ...job, pr: false })).blockers.join(" "), /doesn't ask for this work/);
+  assert.match((await f.start({ ...job, pr: false })).blockers.join(" "), /Nothing the developer asked for covers this work/);
 });
 
 test("a handoff asked on Slack is told on Slack", async t => {

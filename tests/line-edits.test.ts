@@ -30,13 +30,14 @@ async function page(t: TestContext, body: string, compact = false) {
   await act(async () => { r = create(tree(), { createNodeMock: () => null } as never); }); await rest(); t.after(() => act(() => r.unmount()));
   const press = async (title: string) => { const b = r.root.findAll(n => n.type === "Pressable" && (n.props.accessibilityLabel === title || n.findAll(x => x.type === "Text" && x.children.includes(title)).length > 0)).at(-1); assert.ok(b, `a button "${title}"`); await act(async () => { b.props.onPress({ stopPropagation() {} }); }); await rest(); };
   const fields = () => r.root.findAll(n => n.type === "TextInput");
-  const p = { /** Patches read. */ reads: 0, /** On another base, the same commit. */ on: async (base: string) => { s = { ...s, base }; await act(async () => { r.update(tree()); }); await rest(); }, /** A deleted line, pressed. */ old: async (line: number) => { await act(async () => { lines.press!.open({ path: "a.ts", side: "old", line, code: ["return 20;"] }, false); }); await rest(); },
+  const p = { /** Patches read. */ reads: 0, /** On another base, the same commit. */ on: async (base: string) => { s = { ...s, base }; await act(async () => { r.update(tree()); }); await rest(); }, /** A deleted line, pressed. */ old: async (line: number) => { await act(async () => { lines.press!.open({ path: "a.ts", side: "old", line, code: ["return 20;"] }); }); await rest(); },
     /** Where the worker finds the comment on a commit. */ where: (_: string): unknown => ({ first: null }), /** What a save waits for. */ slow: undefined as Promise<unknown> | undefined, press, wrote, fields, rest,
     /** Pushed to: the page is on that commit now. */ push: async (headSha: string) => { s = { ...s, headSha }; await act(async () => { r.update(tree()); }); await rest(); },
     /** The comment stands there by now. */ put: async (line: object) => { place = line; now = review(body); await act(async () => { r.update(tree()); }); await rest(); }, box: () => readKept<Open>(BOX, null), type: async (v: string, at = 0) => { await act(async () => { fields()[at]!.props.onChangeText(v); }); await rest(); },
     /** Code selected with the mouse, and Comment pressed. */ select: async (from: number, line: number) => { await act(async () => { lines.press!.open({ path: "a.ts", side: "new", line, ...(from < line ? { from } : {}), code: CODE.slice(from - 1, line) }, "new"); }); await rest(); },
-    /** The lines picked in the code while the box is open. */ pick: async (from: number, line: number) => { await act(async () => { (lines.press as unknown as { open(p: object, m: boolean): void }).open({ path: "a.ts", side: "new", line, ...(from < line ? { from } : {}), code: CODE.slice(from - 1, line) }, true); }); await rest(); },
+    /** The lines picked in the code while the box is open. */ pick: async (from: number, line: number) => { await act(async () => { (lines.press as unknown as { open(p: object): void }).open({ path: "a.ts", side: "new", line, ...(from < line ? { from } : {}), code: CODE.slice(from - 1, line) }); }); await rest(); },
     /** The code pressed, no box open yet. */ write: async (line: number) => { await act(async () => { (lines.press as unknown as { open(p: object): void }).open({ path: "a.ts", side: "new", line, code: CODE.slice(line - 1, line) }); }); await rest(); },
+    /** The lines painted in the code. */ lit: () => lines.press!.on, texts: () => r.root.findAll(n => n.type === "Text").map(n => n.children.filter(x => typeof x === "string").join("")),
     close: async () => { await act(async () => { lines.press!.close(); }); await rest(); },
     /** The comment as it is by now, changed on another computer. */ says: async (b: string) => { now = review(b); await act(async () => { r.update(tree()); }); await rest(); } };
   return p;
@@ -115,7 +116,7 @@ test("an Add is on its way: a press on other code, more lines or a push doesn't 
 });
 test("on a phone the lines can't be made more or fewer while the Add is on its way", async t => {
   const p = await page(t, "Never mind.", true), add = gate(); await p.push("sha2"); // its diff is read by now
-  await p.write(2); await p.type("Why here?"); await p.press("One line more"); assert.deepEqual([p.box()?.line.from, p.box()?.line.line], [2, 3]);
+  await p.write(2); await p.press("Comment"); await p.type("Why here?"); await p.press("One line more"); assert.deepEqual([p.box()?.line.from, p.box()?.line.line], [2, 3]);
   p.slow = add.wait; await p.press("Add"); await p.press("One line more"); assert.equal(p.box()?.line.line, 3); add.open(); await p.rest(); assert.equal(p.box(), null); assert.deepEqual(putAway(KEY, null), []);
 });
 test("an open box that was moved and emptied holds no words: a verdict goes to those put away on another line", async t => {
@@ -170,12 +171,13 @@ test("a comment on a picture is deleted from the open picture while it is change
 test("a new comment on the description is slow to add, its box is closed and opened again: what is typed there since stays", async t => {
   const p = await pictured(t, true), hold = () => act(async () => { p.page.root.findAll(n => typeof n.props.onLongPress === "function")[0]!.props.onLongPress(); }), open = async () => { await hold(); await p.press(p.page, "Comment on this"); };
   await open(); await p.type(p.page, "Why here?"); await p.press(p.page, "Add to review"); assert.equal(p.wrote[0]!.op, "add"); await act(async () => { p.field(p.page)!.props.onKeyPress({ nativeEvent: { key: "Escape" } }); });
-  await open(); await p.type(p.page, "Why here? Or there?"); await p.answer(); await open(); assert.equal(p.field(p.page)?.props.value, "Why here? Or there?");
+  await open(); await p.type(p.page, "Why here? Or there?"); await p.answer(); assert.equal(p.field(p.page)?.props.value, "Why here? Or there?", "its box stays open");
 });
 for (const [saved, deleted] of [["box", "page"], ["page", "box"]] as const) test(`a comment on a picture is saved in the ${saved === "box" ? "open picture" : "page"} and deleted in the other before the answer: Undo brings back the words that were saved`, async t => {
   const p = await pictured(t); if (saved === "page") await p.press(p.page, "Edit comment"); await p.type(p[saved], "Why 40, and not 60?"); await p.press(p[saved], "Save"); await p.press(p[deleted], deleted === "page" ? "Delete comment" : "Delete"); await p.answer();
   const undo = toasts.toastsNow().flatMap(x => x.actions).find(a => a.label === "Undo"); assert.ok(undo, "the toast offers Undo"); await act(async () => { undo.onPress!(); }); await p.answer();
   assert.deepEqual(p.wrote.map(w => [w.op, w.body]), [["edit", "Why 40, and not 60?"], ["remove", undefined], ["add", "Why 40, and not 60?"]]); assert.equal(readKept(`pr-review:edit:${p.wrote[2]!.id}`, null), null);
+  assert.equal(p.wrote[1]!.was, p.wrote[0]!.was, "Delete says which words were on screen"); assert.ok(p.wrote[1]!.was);
 });
 test("words wait in an open box and other code is selected for a comment: they stay kept on their lines, and the new box is empty", async t => {
   const p = await page(t, "Never mind."); await p.select(4, 4); await p.type("Why here?"); await p.select(1, 2); assert.deepEqual([p.box()?.line.from, p.box()?.line.line, p.fields()[0]!.props.value], [1, 2, ""]);
@@ -197,4 +199,14 @@ test("dragged over the line numbers: the box stands on exactly those lines too, 
   assert.deepEqual([p.box()?.line.from, p.box()?.line.line, p.fields()[0]!.props.value], [2, 4, ""]); await p.type("On all three."); await p.press("Add");
   const add = p.wrote.find(w => w.op === "add")!; assert.deepEqual([add.line!.from, add.line!.line, add.body], [2, 4, "On all three."]); assert.equal(putAway(KEY, null).length, 1, "the other one is still there");
   const q = await page(t, "Never mind."); await q.pick(2, 4); await q.type("On all three."); await q.close(); await q.pick(4, 4); assert.deepEqual([q.box()?.line.from, q.fields()[0]!.props.value], [2, "On all three."]);
+});
+test("on a phone held lines offer Comment first, and only its press opens the box; Cancel lets them go", async t => {
+  const p = await page(t, "Never mind.", true); await p.write(3); assert.equal(p.box(), null, "nothing covers the code yet"); assert.equal(p.lit()?.line, 3); await p.press("Cancel"); assert.equal(p.lit(), null);
+  await p.write(3); await p.write(4); assert.equal(p.lit()?.line, 4, "another line held takes its place"); await p.press("Comment"); assert.equal(p.box()?.line.line, 4); assert.equal(p.fields().length, 1); await p.type("Why here?"); await p.press("Add"); assert.equal(p.wrote.find(w => w.op === "add")!.body, "Why here?");
+  await p.write(3); await p.push("sha2"); assert.equal(p.lit(), null, "after a push the finger points at other code");
+});
+test("a box for one line is a field and its buttons; several lines are named; the words' field has no border of its own", async t => {
+  const p = await page(t, "Never mind."), said = () => p.texts().join("|"), look = () => Object.assign({}, ...[p.fields()[0]!.props.style].flat(5)) as Record<string, unknown>;
+  await p.write(3); assert.doesNotMatch(said(), /Line 3/); assert.match(said(), /Suggest a change/); assert.equal(look().borderWidth, 0); assert.equal(p.fields()[0]!.props.placeholderTextColor, (theme as { colors: Record<string, string> }).colors.foregroundMuted); await p.close();
+  await p.select(2, 3); assert.match(said(), /Lines 2–3/);
 });

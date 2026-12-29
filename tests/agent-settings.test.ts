@@ -148,7 +148,7 @@ function overseerHarness(dir: string, setting: () => { provider: string; model: 
   };
   const state: State = { version: 1, workspaces: [] };
   const overseer = new Overseer({ directory: dir, store: { snapshot: async () => state }, inbox: { list: async () => ({ rows: [] }), brief: async () => null, noteDelivery: async () => undefined },
-    priorities: { read: async () => [] }, workspaces: async () => [], enabled: async () => true, agent: async () => setting(), paseoHome: dir });
+    priorities: { read: async () => [] }, workspaces: async () => [], enabled: async () => true, agent: async () => setting() });
   return { overseer, paseo, created, timelineReads };
 }
 

@@ -106,14 +106,17 @@ test("P2-6: mixed presets: the bulk button says each PR's suggested reviewers an
 
 test("P2-1: a card's toast on desktop sits above the composer, over the chat column; no composer keeps the top", () => {
   const box = (top: number, left: number, right: number, height = 40) => ({ getBoundingClientRect: () => ({ top, bottom: top + height, left, right, height }), parentElement: null });
-  const doc = { querySelectorAll: (sel: string) => sel === "textarea" ? [box(820, 400, 1100)] : [] };
+  const doc = { querySelectorAll: (sel: string) => sel.split(",").includes("textarea") ? [box(820, 400, 1100)] : [] };
   assert.deepEqual(composerBox(doc, 900, 1440), { top: 820, left: 400, right: 1100 });
   assert.equal(composerBox({ querySelectorAll: () => [] }, 900, 1440), null);
+  // Paseo 0.23's composer is a contenteditable editor, with no textarea in it.
+  const editor = { querySelectorAll: (sel: string) => sel.split(",").includes("[data-prompt-editor]") ? [box(820, 400, 1100)] : [] };
+  assert.deepEqual(composerBox(editor, 900, 1440), { top: 820, left: 400, right: 1100 });
   // Paseo 0.21: the textarea's own parent has no box; the composer card above it does.
   const card = { getBoundingClientRect: () => ({ top: 768, bottom: 884, left: 336, right: 864, height: 116 }), parentElement: null };
   const empty = { getBoundingClientRect: () => ({ top: 0, bottom: 0, left: 0, right: 0, height: 0 }), parentElement: card };
   const field = { getBoundingClientRect: () => ({ top: 785, bottom: 831, left: 353, right: 847, height: 46 }), parentElement: empty };
-  assert.deepEqual(composerBox({ querySelectorAll: (sel: string) => sel === "textarea" ? [field] : [] }, 900, 1440), { top: 768, left: 336, right: 864 });
+  assert.deepEqual(composerBox({ querySelectorAll: (sel: string) => sel.split(",").includes("textarea") ? [field] : [] }, 900, 1440), { top: 768, left: 336, right: 864 });
   const above = toastPlace({ web: true, compact: false, near: true, composer: { top: 820, left: 400, right: 1100 }, height: 900, width: 1440, hostBottom: 0, hostTop: 0 });
   assert.deepEqual(above, { bottom: 900 - 820 + 8, left: 400, right: 1440 - 1100 });
   const top = toastPlace({ web: true, compact: false, near: true, composer: null, height: 900, width: 1440, hostBottom: 0, hostTop: 0 });

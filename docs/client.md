@@ -151,7 +151,7 @@ still controls focus. `tests/move-testids.test.ts` pins the strings, every rende
 | `client/sidebar-view.tsx`, `client/sidebar-visibility.ts`, `shared/sidebar-hosts.ts` | Home's list as Paseo's sidebar (on hosts that support it), and its registration. With two hosts or more it draws one list over every host: each host's copy registers its fleet entry (`registerSidebarSection`, placed by `assignHostSections`), `client/fleet.ts` merges them into one `HomeSources` and routes every action to the owning copy, a host without a compatible copy adds its workspaces as plain Quiet rows, and rows from hosts other than the main one carry the host's label (AGENTS.md invariants 356, 363, 364). `client/fleet-view.tsx` is the gate: the registry, the last-seen memory and `WithFleet`, through which Home, the Catch up it draws and the sidebar rows' badges read the same merged sources (one host: their own copy's, unchanged), with every action routed to the owning host and the detail pane naming the host (invariants 401-403). On a phone the list ends with room for Paseo's floating controls only where they float over the view: `FrameGuard` reports the window under the view's frame and `phoneEnd` drops the room on Paseo 0.21.2+, which bounds the view above them itself (invariant 413). |
 | `client/tab-showing.ts` | Whether a workspace's Follow-up tab is on screen (`useTabShowing`) and whether the side panel's column is (`useColumnShowing`); each reports its own root (web only). Beside the tab the side panel draws the new view's column, which drives the tab's reader (`tabLink`: the tab publishes its row, the panel sends picks); the tab gives the reader its whole width while the column shows (invariant 278). Pure part: `shared/tab-showing.ts`. |
 | `client/open-steps.ts` | Runs a picked row's open steps (`rowOpenSteps`, invariant 135): the workspace view's tab alone, or the agent's chat with the view docked in the side panel; `openRowChat` is Open chat's plan wherever it's offered (the view's More, the tab's Open chat). |
-| `client/row-badges.tsx`, `shared/row-badges.ts` | Paseo 0.17.1+: Follow-up's badges on Paseo's own sidebar workspace rows (`addWorkspaceRowBadgeItem`). One item, "Follow-up: Done" in the sidebar's Show menu: a green Done where Home shows the workspace as Done, read from the live store (no poll of its own). It replaces the worker's Done label there; older hosts register nothing and keep the label (invariant 113). |
+| `client/row-badges.tsx`, `shared/row-badges.ts` | Paseo 0.17.1+: Follow-up's badges on Paseo's own sidebar workspace rows (`addWorkspaceRowBadgeItem`). One item, "Follow-up: Done" in the sidebar's Show menu: a green Done where Home shows the workspace as Done, while no agent there has an ask open, read from the live store and the inbox (no poll of its own). It replaces the worker's Done label there; older hosts register nothing and keep the label (invariant 113). |
 | `client/panel.tsx` | The workspace view (`WorkspaceView`) and its two panels: this workspace only. In more than one column the cards' measured heights and placement live in `Columns`, so a card that changes height (a question picked or closed) redraws the columns and no other card (invariant `a-card-resize-redraws-no-other-card`, `tests/card-resize.test.ts`). |
 | `client/fold.tsx` | The one fold (panel-sections-fold): `useFold` (open or closed per device, per section) and `FoldButton` (the header button with its expanded state), used by every panel section (`Card`'s `fold`, Your questions) and settings' `Disclosure`. Section ids are `PANEL_FOLDS` (`shared/settings-nav.ts`). |
 | `client/recovery-actions.ts` | The Recovery block's one primary action per state (`recovery-offers-one-primary-action`): Retry recovery after a failure, Run recovery (or Run queued recovery) otherwise, plus Open recovery agent when an agent exists. |
@@ -257,7 +257,8 @@ instead. It sends Paseo's own archive request (`archive_workspace_request`, what
 what Paseo's archive does: every agent in the workspace is archived (a running one stops), its terminals close, it
 leaves the list (and shows under Archived in search), and for a worktree Paseo created Paseo runs the teardown and
 deletes the folder with `git worktree remove --force`, so uncommitted changes there are lost; the branch and its
-commits stay and Paseo can restore it. The confirm step says so for this workspace (`archiveConfirm`), from what
+commits stay and Paseo can restore it, without the files that were only in that folder (`archive-questions-name-what-is-lost`,
+1148.7). The confirm step says so for this workspace (`archiveConfirm`), from what
 Paseo's workspace list already streams (`ArchiveFacts`: kind, `isPaseoOwnedWorktree`, `isDirty`, `diffStat`,
 `aheadOfOrigin`, a running status), never a new git read. Paseo's list streams `isDirty` only once something read the
 worktree's status, so while it's unknown (and no diff) the line says uncommitted changes, if any, are lost; it says
@@ -1007,13 +1008,13 @@ made, as `![Image](<path>)` to a content-hashed file in its private temp folder.
 - **A thumbnail** (96 px tall, its own shape, on its own line; a click or tap opens the image viewer,
   `client/image-viewer.tsx`) when the text has room (not `plain`, and no clamp under 4 lines) and the source loads here:
   a Paseo attachment, read on the host through `follow.attachment-image` (only Paseo's attachment path shape,
-  `attachmentImagePath` in `shared/images.ts`; the real path, symlinks resolved, must sit directly in a
-  `paseo-attachments` or `paseo-attachments-<x>` folder, or its `user-<uid>/` folder, of the host's temp dir; then a
-  regular file, an image by its bytes that matches its extension, at most 5 MB), or a `data:image/...` URI. While it reads, the frame
+  `attachmentImagePath` in `shared/images.ts`; the real path, symlinks resolved, must be directly in
+  `paseo-attachments` in the daemon's home, where Paseo keeps them, or in the folder a Paseo before 0.19 used:
+  `paseo-attachments` or `paseo-attachments-<x>`, or its `user-<uid>/` folder, of the host's temp dir; then a regular file, an image by its bytes that matches its extension, at most 5 MB), or a `data:image/...` URI. While it reads, the frame
   holds the thumbnail's place. Reads are cached per source in the client (24 MB at most).
 - **A quiet "Image" chip** (inline, muted, an image glyph before its words; the alt text, up to 40 characters, when it
-  says more) otherwise: a clamped or inert line, a read the host refused (Paseo clears its temp folder when it
-  restarts), bytes that don't draw, another local path. It says why on hover and to screen readers ("This image is no
+  says more) otherwise: a clamped or inert line, a read the host refused (the file is gone: an older Paseo kept them in the temp
+  dir, which the system clears), bytes that don't draw, another local path. It says why on hover and to screen readers ("This image is no
   longer on this machine." for an attachment, else "Can't show this image here.").
 - **A remote http(s) image** is a chip that opens it in the browser (the link colour, an external-link glyph after its
   words, no fill), never loaded in place: loading it on render would tell whatever host the text names (an agent

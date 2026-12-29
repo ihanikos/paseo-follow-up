@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { createMomentLedger, MOMENT_TOOLS, TOOL_PRESENTATION, type TimelineToolCall } from "../shared/chat";
+import { createMomentLedger, TOOL_PRESENTATION, type TimelineToolCall } from "../shared/chat";
 import { viewAtRow } from "../shared/view-r";
 import { CARD_TOOLS, followChatItem, momentCard, momentCardSchema, momentLabel, momentView, type MomentCard } from "../shared/moments";
 
@@ -23,7 +23,6 @@ const noted = (requestId = "ctx-1a2b3c4d", o = {}) => call("note_question", { qu
 test("the three moments become cards in every result shape, and nothing else does", () => {
   assert.deepEqual([...CARD_TOOLS].sort(), ["ask_question", "note_question", "show_card"]);
   for (const t of CARD_TOOLS) assert.equal(TOOL_PRESENTATION[t], "moment", `${t} leaves Paseo's group as a moment`);
-  assert.ok(MOMENT_TOOLS.includes("show_card"));
   for (const codex of [false, true]) {
     const card = momentCard(shown("retry-plot", {}, { codex }), createMomentLedger())!;
     assert.deepEqual(card, { kind: "card", workspaceId: "wks_acme", id: "retry-plot", title: "Retry latency" });
