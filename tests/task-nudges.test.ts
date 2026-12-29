@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { emptyWakeBook, planWakes, WAKE_DEFAULTS, type WakeBook, type WakeSettings } from "../shared/task-wakes";
+import { emptyStopBook, stopClock } from "../shared/stop-clock";
 import { nothingMovingList, type ListWatch } from "../shared/task-nudges";
 import { dueByAgent } from "../shared/task-due";
 import { quietHandoffs } from "../shared/coordination";
@@ -34,17 +34,15 @@ function shape(o: Partial<Obligation> = {}, agents: Agents = {}, prs: Workspace[
   };
   return w;
 }
-const dry: WakeSettings = { ...WAKE_DEFAULTS };
-/** Runs the wake pass (the stop clock) every minute and returns the list at each minute the caller asks about. */
-function run(ws: (at: number) => Workspace, minutes: number, opts: { settings?: WakeSettings; watches?: (at: number) => ListWatch[]; clockOnly?: boolean } = {}) {
-  const settings = opts.settings ?? dry;
-  let book: WakeBook = emptyWakeBook(settings.dryRun);
+/** Runs the stop clock every minute and returns the list at each minute the caller asks about. */
+function run(ws: (at: number) => Workspace, minutes: number, opts: { watches?: (at: number) => ListWatch[] } = {}) {
+  let book = emptyStopBook();
   const lists: { at: number; keys: string[]; lines: string[] }[] = [];
   for (let m = 0; m <= minutes; m++) {
     const at = t0 + m * MIN;
     const w = ws(at);
-    book = planWakes([w], book, settings, at, { clockOnly: opts.clockOnly }).book;
-    const list = nothingMovingList(w, { book, escalateMinutes: settings.escalateMinutes, watches: opts.watches?.(at) ?? [] }, at);
+    book = stopClock([w], book, at);
+    const list = nothingMovingList(w, { book, watches: opts.watches?.(at) ?? [] }, at);
     lists.push({ at, keys: list.map(e => e.key), lines: list.map(e => e.line) });
   }
   return { book, lists, at: (min: number) => lists[min]! };
@@ -169,24 +167,6 @@ test("a-nudge-checks-the-leaf-first: lines don't arrive per sync reply; one list
   assert.deepEqual(pickNothingMoving([a, b], next.receipt, t0 + 5 * HOUR).lines, []);
   // Only the main agent hears it.
   assert.equal(turnEndDecision({ trigger: "hook", role: "contributor", root: false, nudgeOn: false, changed: false, synced: true, needsYouCalled: false, askedElsewhere: false, now: t0, nothingMoving: [a] }).moving?.lines.length ?? 0, 0);
-});
-
-test("a-nudge-checks-the-leaf-first: a live wake about the stop inside escalate_minutes says it instead", () => {
-  const live: WakeSettings = { ...WAKE_DEFAULTS, dryRun: false };
-  const { lists } = run(() => shape(), 120, { settings: live });
-  // The wake goes to the coordinator at +15 (with the nothing-moves list to main), main's own ladder step is done at
-  // +45 without a message; the line waits escalate_minutes after the last of them.
-  const first = lists.findIndex(l => l.keys.length);
-  assert.equal(first, 15 + 2 * live.escalateMinutes, "never the same stop twice at once");
-  // Dry run (the shipped default): the wake is only logged, so the list is what anybody hears.
-  assert.equal(run(() => shape(), 40).lists.findIndex(l => l.keys.length), 30);
-});
-
-test("a-nudge-checks-the-leaf-first: the wakes' switch off keeps the stop clock (clock only), and no wake is planned", () => {
-  let book = emptyWakeBook();
-  for (let m = 0; m <= 40; m++) { const p = planWakes([shape()], book, { ...WAKE_DEFAULTS, dryRun: false }, t0 + m * MIN, { clockOnly: true }); book = p.book; assert.deepEqual(p.wakes, []); }
-  assert.equal(Object.values(book.tasks)[0]!.stoppedAt, iso(t0));
-  assert.equal(Object.values(book.tasks)[0]!.level, 0, "no ladder step used");
 });
 
 test("a-nudge-checks-the-leaf-first: the text names each task and asks for a move, never a halt", () => {

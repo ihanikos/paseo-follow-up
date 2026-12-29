@@ -3,6 +3,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { mkdir, writeFile, appendFile, rename } from "node:fs/promises";
 import { join } from "node:path";
+import type { ListedRecord } from "../server/agent-records";
 import { TranscriptTitleLookup, TranscriptTitleStore, trackedTitleTranscripts, TITLE_PARK_RECHECK_MS, parseArtifactLine } from "../server/transcript-titles";
 import { emptyLinkedFile, noteRefs } from "../shared/linked";
 import { fillLinkedTitles } from "../shared/local-titles";
@@ -71,13 +72,13 @@ test("stop when nothing is untitled; an index hit fills another tracked workspac
 });
 
 test("only agents of tracked workspaces supply transcript files; no daemon or wake calls", async t => {
-  const dir = await temp(t), agents = join(dir, "agents", "acme-app"), projects = join(dir, "claude", "projects", "acme-app");
-  await mkdir(agents, { recursive: true }); await mkdir(projects, { recursive: true }); const w = workspace();
+  const dir = await temp(t), agents = new Map<string, ListedRecord>(), projects = join(dir, "claude", "projects", "acme-app");
+  await mkdir(projects, { recursive: true }); const w = workspace();
   for (const [id, workspaceId] of [["old-root", w.id], ["foreign-root", "untracked"]]) {
-    await writeFile(join(agents, id + ".json"), JSON.stringify({ id, workspaceId, provider: "claude", cwd: "/scratch/acme-app", persistence: { sessionId: id } }));
+    agents.set(id, { id, workspaceId, provider: "claude", cwd: "/scratch/acme-app", persistence: { sessionId: id } });
     await writeFile(join(projects, id + ".jsonl"), receipt("Plan"));
   }
-  assert.deepEqual(await trackedTitleTranscripts(dir, [w], { claude: join(dir, "claude") }), [join(projects, "old-root.jsonl")]);
+  assert.deepEqual(await trackedTitleTranscripts(agents, [w], { claude: join(dir, "claude") }), [join(projects, "old-root.jsonl")]);
 });
 
 test("a receipt spanning an append and worker reload keeps only its pending input", async t => {
@@ -93,14 +94,14 @@ test("a receipt spanning an append and worker reload keeps only its pending inpu
 
 test("untitled-link workspaces precede other tracked transcripts, newest first within each group", async t => {
   const { utimes } = await import("node:fs/promises");
-  const dir = await temp(t), agents = join(dir, "agents", "acme-app"), projects = join(dir, "claude", "projects", "acme-app");
-  await mkdir(agents, { recursive: true }); await mkdir(projects, { recursive: true });
+  const dir = await temp(t), agents = new Map<string, ListedRecord>(), projects = join(dir, "claude", "projects", "acme-app");
+  await mkdir(projects, { recursive: true });
   const priority = workspace({ id: "needs-title" }), other = workspace({ id: "other" });
   for (const [id, workspaceId, time] of [["priority-old", priority.id, 10], ["priority-new", priority.id, 20], ["other-new", other.id, 30], ["other-old", other.id, 5]] as const) {
-    await writeFile(join(agents, id + ".json"), JSON.stringify({ id, workspaceId, provider: "claude", cwd: "/scratch/acme-app", persistence: { sessionId: id } }));
+    agents.set(id, { id, workspaceId, provider: "claude", cwd: "/scratch/acme-app", persistence: { sessionId: id } });
     const path = join(projects, id + ".jsonl"); await writeFile(path, "{}\n"); await utimes(path, time, time);
   }
-  assert.deepEqual((await trackedTitleTranscripts(dir, [priority, other], { claude: join(dir, "claude") }, new Set([priority.id]))).map(p => p.split("/").at(-1)), ["priority-new.jsonl", "priority-old.jsonl", "other-new.jsonl", "other-old.jsonl"]);
+  assert.deepEqual((await trackedTitleTranscripts(agents, [priority, other], { claude: join(dir, "claude") }, new Set([priority.id]))).map(p => p.split("/").at(-1)), ["priority-new.jsonl", "priority-old.jsonl", "other-new.jsonl", "other-old.jsonl"]);
 });
 
 for (const wake of ["link", "scope", "timer", "readd"] as const) test(`caught-up misses park without filesystem work until ${wake} wakes them`, async t => {

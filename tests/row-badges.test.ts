@@ -12,6 +12,8 @@ import { hostAtLeast, ROW_BADGES_SINCE } from "../server/host-features";
 import { doneBadge, DONE_BADGE } from "../shared/row-badges";
 import { listEntry, type ListWorkspace } from "../shared/list";
 import type { Workspace } from "../shared/model";
+import { buildHome } from "../shared/home";
+import type { InboxRow, Reason } from "../shared/inbox";
 import { clock, workspace, pr, snapshot } from "./fixtures";
 
 const merged = () => workspace({ prs: [pr({ snapshot: snapshot({ state: "MERGED" }) })] });
@@ -85,4 +87,31 @@ test("the Done badge shows where Home shows Done, with Home's icon and tone", ()
   assert.equal(doneBadge(entry(done({ hold: "Check it first" })), clock), null, "Home shows it in Needs you");
   assert.equal(doneBadge(entry(done({ enable_tracking: false })), clock), null, "not followed");
   assert.equal(doneBadge(undefined, clock), null);
+});
+
+test("the Finished badge leaves while an agent's ask is open, as Home's row does", () => {
+  const w = done({ id: "w-ask", mainAgentId: "main" }), at = (days = 0) => new Date(clock - days * 86_400_000).toISOString();
+  const brief = (kind: string, days = 0) => ({ kind, source: "agent", state: "open", ask: "Run this command, or not?", at: at(days) }) as InboxRow["brief"];
+  const row = (reason: Reason, patch: Partial<InboxRow> = {}, days = 0): InboxRow => ({ agentId: "main", workspaceId: "w-ask", title: "Main", workspaceTitle: "Signup form", multiRoot: false, status: "idle",
+    delegatedFrom: null, resumesAt: null, lastActivityAt: at(days), snooze: null, signedOffAt: null, undoable: false, seq: 1, muteTurn: false, enable_finish_flags: true, brief: null,
+    needs: { reasons: [{ reason, at: at(days), detail: reason, dedupeKey: reason }], since: at(days) }, ...patch });
+  const later = { until: new Date(clock + 3_600_000).toISOString(), at: at() };
+  const cases: [string, InboxRow, boolean][] = [
+    ["the main agent's ask", row("finished", { brief: brief("decision") }), false],
+    ["another agent's ask", row("finished", { agentId: "second", brief: brief("decision") }), false],
+    ["an ask put off", row("finished", { brief: brief("decision"), snooze: later }), false],
+    ["a permission", row("permission"), false],
+    ["a closed agent's old ask", row("finished", { status: "closed", brief: brief("decision", 9) }, 9), false],
+    ["another workspace's ask", row("finished", { workspaceId: "w-other", brief: brief("decision") }), true],
+    ["an answered ask", row("finished", { needs: null, brief: { ...brief("decision")!, state: "answered" } }), true],
+    ["a finished turn", row("finished"), true],
+    ["a finished turn that needs nothing", row("finished", { brief: brief("done") }), true],
+    ["a merge", row("pr_merged"), true],
+    ["a closed agent's finish", row("finished", { status: "closed" }), true],
+  ];
+  for (const [name, r, shows] of cases) {
+    assert.equal(!!doneBadge(listEntry(w) as ListWorkspace, clock, [r]), shows, name);
+    const home = buildHome({ rows: [r], tracked: [w], paseo: [], now: clock }).groups.flatMap(g => g.items).filter(i => i.workspaceId === "w-ask");
+    assert.equal(home.some(i => ["needs", "later", "older"].includes(i.group)), !shows, `Home agrees: ${name}`);
+  }
 });

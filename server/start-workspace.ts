@@ -6,10 +6,11 @@ import { resolveDispatchHost } from "../shared/dispatch-host";
 import type { FleetRecord, OutboxItem } from "../shared/assistant-host";
 import { modeRank, unpickedMode, type LaunchMode } from "../shared/launch-mode";
 import { ownWords } from "../shared/agent-text.mjs";
-import { forwardNote, isAgentNote, messageSender } from "../shared/message-sender";
+import { forwardNote, isDelivered, messageSender } from "../shared/message-sender";
 import { approvalCovers, linearKeys, startAsk, workAsked, type AskTurn } from "../shared/overseer";
 import { NO_PROJECT_ID } from "../shared/settings";
 import type { DispatchInput, DispatchPlan } from "./dispatch";
+import type { ChatTail } from "./chat-tail";
 import { classify, ledgerSender, type Sources } from "./inbox-classifier";
 
 /**
@@ -31,38 +32,49 @@ export const START_WAIT_MS = 45_000;
 /** The same words from the same agent within this long are the same start. */
 const SAME_START_MS = 60 * 60_000;
 
-type Entry = { seqStart: number; item: unknown; timestamp?: string };
+
+export type PromptItem = { type: "user_message"; text: string; messageId?: string; clientMessageId?: string };
+/** The developer's own words in one prompt of an agent's chat, or null when it is anyone else's or holds none of theirs. */
+export async function theirOwn(item: PromptItem, at: number, agentId: string, sources: Sources): Promise<string | null> {
+  const sender = messageSender(item.text), message = { text: item.text, messageId: item.messageId ?? null, clientMessageId: item.clientMessageId ?? null };
+  // The developer's own message, or their click on an answer (the ledger says whose click it was).
+  const theirs = sender.kind === "follow-up" && sender.what === "answer" ? await ledgerSender(message, agentId, at, sources) === "tom"
+    // Their words forwarded by the Assistant: only when Follow-up's own record shows it sent them.
+    : sender.kind === "overseer-forward" ? await ledgerSender(message, agentId, at, sources) !== null
+    : sender.kind === "developer" && await classify(message, agentId, at, sources) === "tom";
+  return theirs ? ownWords(sender.text) || null : null;
+}
 
 /** The developer's last messages in an agent's chat, newest first, each with what the agent said before it. */
-export async function developerTurns(read: (limit: number) => Promise<Entry[]>, agentId: string, sources: Sources, now: number, max = DEVELOPER_TURNS): Promise<AskTurn[]> {
+export async function developerTurns(read: (limit: number) => Promise<ChatTail>, agentId: string, sources: Sources, now: number, max = DEVELOPER_TURNS, enough: (turns: AskTurn[]) => boolean = turns => !!startAsk(turns), /** A proposal holds the agent's own tool calls too: what it put on a card. */ cards = false): Promise<AskTurn[]> {
   let turns: AskTurn[] = [];
   for (const limit of TAILS) {
-    const entries = [...await read(limit).catch(() => [])].sort((a, b) => a.seqStart - b.seqStart);
+    const tail = await read(limit).catch(() => null);
+    // Unreadable: what a shorter read found stands, and nothing more is taken for theirs.
+    if (!tail) break;
+    const { entries } = tail;
     turns = [];
-    let open: AskTurn | null = null;
+    let open: AskTurn | null = null, followed = false;
     for (let i = entries.length - 1; i >= 0; i--) {
       const item = (forwardNote(entries[i]!.item) ?? entries[i]!.item) as { type?: string; text?: unknown; messageId?: string; clientMessageId?: string } | null;
       if (item?.type === "assistant_message" && typeof item.text === "string") { if (open) open.proposal = `${item.text}\n${open.proposal}`; continue; }
-      if (item?.type !== "user_message" || typeof item.text !== "string") { if (isAgentNote(item)) open = null; continue; }
+      if (item?.type !== "user_message" || typeof item.text !== "string") {
+        // Another agent's message after the offer leaves it standing; one before what the agent said last ends it.
+        if (isDelivered(item)) { if (!turns.length) followed = true; if (open?.proposal) open = null; }
+        else if (cards && open && item?.type === "tool_call") { const { detail, input } = item as { detail?: unknown; input?: unknown }, body = detail ?? input; if (body) open.proposal = `${typeof body === "string" ? body : JSON.stringify(body)}\n${open.proposal}`; }
+        continue;
+      }
       const sender = messageSender(item.text);
       if (sender.kind === "system" && sender.source === "harness") continue;
-      open = null;
       if (turns.length >= max) break;
-      const message = { text: item.text, messageId: item.messageId ?? null, clientMessageId: item.clientMessageId ?? null };
-      const at = Date.parse(entries[i]!.timestamp ?? "") || now;
-      // The developer's own message, or their click on an answer (the ledger says whose click it was).
-      const theirs = sender.kind === "follow-up" && sender.what === "answer" ? await ledgerSender(message, agentId, at, sources) === "tom"
-        // Their words forwarded by the Assistant: only when Follow-up's own record shows it sent them.
-        : sender.kind === "overseer-forward" ? await ledgerSender(message, agentId, at, sources) !== null
-        : sender.kind === "developer" && await classify(message, agentId, at, sources) === "tom";
-      if (!theirs) continue;
       // A message they forwarded isn't their words (invariant 1282): it asks for nothing and is never quoted as theirs.
-      const own = ownWords(sender.text);
-      if (!own) continue;
-      open = { message: own, proposal: "" };
+      const own = await theirOwn(item as PromptItem, Date.parse(entries[i]!.timestamp ?? "") || now, agentId, sources);
+      if (!own) { if (!turns.length) followed = true; if (open?.proposal || sender.kind === "developer") open = null; continue; }
+      // How a line marks a voice note, not a word of theirs.
+      open = { message: own.replace(/^\[voice \d+:\d\d\] /gm, ""), proposal: "", id: item.messageId ?? item.clientMessageId ?? null, at: Date.parse(entries[i]!.timestamp ?? "") || null, ...(followed && !turns.length ? { followed: true as const } : {}) };
       turns.push(open);
     }
-    if (turns.length >= max || (turns.length && startAsk(turns)) || entries.length < limit) break;
+    if (turns.length >= max || (turns.length && enough(turns)) || tail.start) break;
   }
   return turns;
 }

@@ -62,6 +62,7 @@ import { clearPendingAnswer, confirmPendingAnswer, failPendingAnswer, markSentHe
 import { DictatedField } from "./dictation";
 import type { Theme } from "./theme";
 import { CommandRow } from "./command-row";
+import { noteLastKnownHost } from "./last-known";
 import { NoteLink } from "./note-link";
 import { askEnded } from "../shared/ask-ended";
 import { hoverTitle } from "./hover-title";
@@ -276,7 +277,7 @@ export function BriefBody({ b, c, compact, tight, embedded, height, mode, picks,
         </OptionList>
         {/* Something else's field with its Send answer, kept on screen together while typing (DockedPane). */}
         {!readonly && isOther(picks[d.id]) && <View {...PRIMARY_FORM} style={{ gap: 8 }}>
-          <WithImages img={imgOn[d.id]} c={c} compact={compact} row={rowAt === d.id || refusedAt === d.id}><DictatedField theme={{ colors: c } as Theme} compact={compact} accessibilityLabel={tr("home.briefBody.yourAnswerRequired", { question: numbered ? tr("home.briefBody.toQuestion", { number: i + 1 }) : "" })} placeholder={img?.images.length && pictured === d.id ? ADD_WORDS : tr("home.briefBody.yourAnswerRequired2")} placeholderTextColor={c.foregroundMuted} autoFocus multiline maxLength={2000}
+          <WithImages img={imgOn[d.id]} c={c} compact={compact} row={rowAt === d.id || refusedAt === d.id}><DictatedField theme={{ colors: c } as Theme} compact={compact} accessibilityLabel={tr("home.briefBody.yourAnswerRequired", { question: numbered ? tr("home.briefBody.toQuestion", { number: i + 1 }) : "" })} placeholder={img?.images.length && pictured === d.id ? ADD_WORDS : tr("home.briefBody.yourAnswerRequired2")} autoFocus multiline maxLength={2000}
             value={words[d.id] ?? ""} editable={!busy} onChangeText={t => onWords?.(d.id, t)}
             style={{ minHeight: compact ? 66 : 58, paddingHorizontal: 10, paddingVertical: 8, borderRadius: 8, borderWidth: 1, borderColor: words[d.id]?.trim() ? c.border : withAlpha(c.accent, 0.7), color: c.foreground, backgroundColor: c.surface0, fontSize: 14, lineHeight: 20, textAlignVertical: "top" }} /></WithImages>
           {mode === "send" && <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 10 }}>
@@ -288,8 +289,7 @@ export function BriefBody({ b, c, compact, tight, embedded, height, mode, picks,
         {/* A note on a lettered pick ("A, but…"): quiet until asked for, never in the way of the one-tap answer. */}
         {!readonly && !done && !isOther(picks[d.id]) && (notesOpen[d.id] ? <View {...PRIMARY_FORM} style={{ gap: 6, marginTop: 2 }}>
           <Text style={{ color: c.foregroundMuted, fontSize: 12, lineHeight: 16, fontWeight: "600" }}>{tr("home.briefBody.note")}</Text>
-          <WithImages img={imgOn[d.id]} c={c} compact={compact} row={rowAt === d.id || refusedAt === d.id}><DictatedField theme={{ colors: c } as Theme} compact={compact} accessibilityLabel={tr("home.briefBody.noteForTheAgentOptional", { decision: numbered ? tr("home.briefBody.onDecision", { number: i + 1 }) : "" })} placeholder={mode === "select" ? tr("home.briefBody.sentWithYourPickForThisDecision") : tr("home.briefBody.sentWithTheOptionYouTap")}
-            placeholderTextColor={c.foregroundMuted} autoFocus={focusNote === d.id} multiline maxLength={2000} value={notes[d.id] ?? ""} editable={!busy} onChangeText={t => onNote?.(d.id, t)}
+          <WithImages img={imgOn[d.id]} c={c} compact={compact} row={rowAt === d.id || refusedAt === d.id}><DictatedField theme={{ colors: c } as Theme} compact={compact} accessibilityLabel={tr("home.briefBody.noteForTheAgentOptional", { decision: numbered ? tr("home.briefBody.onDecision", { number: i + 1 }) : "" })} placeholder={mode === "select" ? tr("home.briefBody.sentWithYourPickForThisDecision") : tr("home.briefBody.sentWithTheOptionYouTap")} autoFocus={focusNote === d.id} multiline maxLength={2000} value={notes[d.id] ?? ""} editable={!busy} onChangeText={t => onNote?.(d.id, t)}
             style={{ minHeight: compact ? 66 : 58, paddingHorizontal: 10, paddingVertical: 8, borderRadius: 8, borderWidth: 1, borderColor: c.border, color: c.foreground, backgroundColor: c.surface0, fontSize: 14, lineHeight: 20, textAlignVertical: "top" }} /></WithImages>
           <NoteLink icon="X" label={tr("home.briefBody.removeNote")} a11y={tr("home.briefBody.removeTheNote", { decision: numbered ? tr("home.briefBody.onDecision", { number: i + 1 }) : "" })} disabled={!!busy} onPress={() => { onNote?.(d.id, ""); onNoteOpen?.(d.id, false); setFocusNote(null); }} c={c} compact={compact} />
         </View> : <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: 14 }}>
@@ -475,7 +475,7 @@ function Past({ b, agentId, c, now, compact, height, bare = false, pending = fal
  */
 /** `snoozed`: the row is in Later, so the card wears the row's muted tone and says "Later" instead of "Needs you". */
 /** `bare`: a section of the Needs you block (client/needs-you.tsx), whose frame says "Needs you": no border, margin or second label. */
-type BriefCardProps = PluginTimelineItemProps<Brief> & { deps: BriefDeps; embedded?: boolean; snoozed?: boolean; bare?: boolean; /** After its x is pressed (Catch up moves on). */ onDismissed?: () => void;
+type BriefCardProps = PluginTimelineItemProps<Brief> & { deps: BriefDeps; embedded?: boolean; snoozed?: boolean; bare?: boolean; /** "host": what draws the card has its Remove (the Still needed? row's Drop). */ dismissAt?: "host"; /** After its x is pressed (Catch up moves on). */ onDismissed?: () => void;
   /** The chat's card: whether the agent's own ask under a blocker (`also`) still stands; default while the row is open. */ alsoStands?: boolean;
   /** The chat's card: this ask is being answered here (Done's Undo window, a send on its way), or no longer. */ onSettling?: (on: boolean) => void };
 /** A brief names its PRs ("#240 is merged"): each "#N" its workspace tracks opens that PR (a-row-that-names-a-pr-opens-it-in-one-click). */
@@ -506,7 +506,7 @@ function AgentAskCard({ ask, context, theme, compact, bare }: { ask: string; con
   </View>;
 }
 
-function BriefCardBody({ item, theme, layout, agentId, deps, embedded = false, snoozed = false, bare = false, onDismissed, onSettling }: BriefCardProps) {
+function BriefCardBody({ item, theme, layout, agentId, deps, embedded = false, snoozed = false, bare = false, dismissAt, onDismissed, onSettling }: BriefCardProps) {
   const tr = useText();
   const c = theme.colors; const row = useMemo(() => wholeBrief(item.data), [item.data]); const compact = layout.compact;
   // The row is a snapshot; the live brief decides (shownBrief). Only a row that still looks open asks, one query per
@@ -669,7 +669,7 @@ function BriefCardBody({ item, theme, layout, agentId, deps, embedded = false, s
   const ageText = age(b.at, now);
   // dismissing-anything-in-needs-you-sends-the-agent-nothing: an ask still in Needs you (or in Later) has the small x
   // beside its age. It signs the row off as dismissed: the agent is sent nothing, and a restated ask isn't flagged again.
-  const x = flaggedAct && shown.actionable && agentId ? <View style={{ marginVertical: compact ? -8 : -5, marginRight: compact ? -8 : -6 }}>
+  const x = flaggedAct && shown.actionable && agentId && dismissAt !== "host" ? <View style={{ marginVertical: compact ? -8 : -5, marginRight: compact ? -8 : -6 }}>
     <DismissX theme={theme} compact={compact} label={tr("home.briefCardBody.removeTheAgentSAsk")} disabled={!!sending} onPress={() => dismiss({ agentId }, { onDismissed })} />
   </View> : null;
   const border = acts ? withAlpha(attention, isLight(c) ? 0.5 : 0.45) : c.border;
@@ -790,11 +790,11 @@ function BriefCardBody({ item, theme, layout, agentId, deps, embedded = false, s
     }
     const wid = workspace!.id;
     // What this card showed of each question, sent with its answer: one changed since is refused, never answered unseen.
-    const shown = new Map(workspace!.questions.map(q => [q.id, { asked: q.question, askedText: q.text ?? "" }]));
+    const shown = new Map(workspace!.questions.map(q => [q.id, q]));
     for (const x of list) { setPendingAnswer(wid, x.decisionId, { choice: x.choice, words: x.words, ...(x.decisionId === pictured ? images : {}) }); markSentHere(wid, x.decisionId); }
     try {
       // The images ride one message only: the answer they are drawn in.
-      for (const x of list) { await answerQuestion({ workspaceId: wid, questionId: x.decisionId, choice: x.choice, ...(x.words ? { words: x.words } : {}), ...(x.decisionId === pictured ? images : {}), action: "send", ...shown.get(x.decisionId) }); confirmPendingAnswer(wid, x.decisionId); }
+      for (const x of list) { await answerQuestion({ workspaceId: wid, questionId: x.decisionId, choice: x.choice, ...(x.words ? { words: x.words } : {}), ...(x.decisionId === pictured ? images : {}), action: "send", asked: shown.get(x.decisionId)?.question, askedText: shown.get(x.decisionId)?.text ?? "", starts: shown.get(x.decisionId)?.options.find(o => o.letter === x.choice)?.starts }); confirmPendingAnswer(wid, x.decisionId); }
     } catch (e) {
       // The questions are open again on every surface, each with what was picked and "Not sent · Retry"; this card
       // carries the reason too, with its picks and words (cleared only on success).
@@ -877,7 +877,7 @@ function BriefCardBody({ item, theme, layout, agentId, deps, embedded = false, s
       {replies && reply === null && moves.length === 0 && <NoteLink icon="Reply" label={tr("home.briefCardBody.reply")} a11y={tr("home.briefCardBody.replyToThisCard")} disabled={!!busy} onPress={() => setReply("")} c={c} compact={compact} />}
       {/* Invariant 280: the card's own Reply. The words go to the agent tied to this card, and the card reads "You replied". */}
       {replies && reply !== null && <View {...PRIMARY_FORM} style={{ gap: 8 }}>
-        <WithImages img={img} c={c} compact={compact} row><DictatedField theme={{ colors: c } as Theme} compact={compact} accessibilityLabel={tr("home.briefCardBody.yourReplyToThisCard")} placeholder={tr("home.briefCardBody.yourReply")} placeholderTextColor={c.foregroundMuted} autoFocus multiline maxLength={4000}
+        <WithImages img={img} c={c} compact={compact} row><DictatedField theme={{ colors: c } as Theme} compact={compact} accessibilityLabel={tr("home.briefCardBody.yourReplyToThisCard")} placeholder={tr("home.briefCardBody.yourReply")} autoFocus multiline maxLength={4000}
           value={reply} editable={!busy} onChangeText={setReply}
           style={{ minHeight: compact ? 66 : 58, paddingHorizontal: 10, paddingVertical: 8, borderRadius: 8, borderWidth: 1, borderColor: canReply ? c.border : withAlpha(c.accent, 0.7), color: c.foreground, backgroundColor: c.surface0, fontSize: 14, lineHeight: 20, textAlignVertical: "top" }} /></WithImages>
         <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 14 }}>
@@ -938,6 +938,6 @@ function ChatAsk(props: BriefCardProps) {
 export function contributeBrief(client: PluginClientContext, deps: BriefDeps) {
   // Cards in the chat off (off-means-fully-off): a card the worker appended before stays in the timeline, drawn as nothing.
   // Inside the Chat section's embedded chat (#683) it draws nothing: Follow-up's own body leaves it out too.
-  const Component = (props: PluginTimelineItemProps<Brief>) => { const on = useChatCardsOn(); const inSection = useInChatSection(); return on && !inSection ? <ChatAsk {...props} deps={deps} /> : null; };
+  const Component = (props: PluginTimelineItemProps<Brief>) => { const on = useChatCardsOn(); const inSection = useInChatSection(); noteLastKnownHost(props.host?.id); return on && !inSection ? <ChatAsk {...props} deps={deps} /> : null; };
   return client.addTimelineRenderer({ kind: BRIEF_KIND, version: BRIEF_VERSION, schema: briefSchema, Component });
 }

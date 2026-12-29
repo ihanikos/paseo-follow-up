@@ -18,12 +18,13 @@ import { prKeyOf, forgeOf, gitlabMrApi, numberOfKey, repoOfKey } from "../shared
 import type { Forgejo } from "./forgejo";
 import { realPrError } from "../shared/pr-error";
 import { RERUN_CONCLUSIONS } from "../shared/rerun-checks";
-import { coveredBelow, inQueue, labelQueue, landing, needsCheck, prQueueState, queueCheckOf, queueEventsOf, requeue, resolveQueue, splitQueueCheck, statusOnly, type MergeQueueSetting, type RepoQueue } from "../shared/merge-queue";
+import { coveredBelow, hasLabel, inQueue, labelQueue, landing, needsCheck, prQueueState, queueCheckOf, queueEventsOf, requeue, resolveQueue, splitQueueCheck, statusOnly, type MergeQueueSetting, type RepoQueue } from "../shared/merge-queue";
 import { pushRestricted, type LabelQueues } from "./label-queues";
 import type { QueueNext } from "./queue-next";
 import { withQueueRead, type QueueReads } from "./queue-reads";
 import type { Gitlab } from "./gitlab";
-import { MERGED_BASE_FIELDS, mergedBase } from "../shared/pr-actions";
+import { approvalRule, approvalsGiven, enforced } from "./pr-approvals";
+import { landedReview, MERGED_BASE_FIELDS, mergedBase, type Review } from "../shared/pr-actions";
 import { mergeUnread, supersedes } from "./deployment-anchor";
 const exec = promisify(execFile);
 type Node = Record<string, any>;
@@ -208,6 +209,8 @@ export function fingerprint(pr: Node): Fingerprint | null {
 export const QUEUE_FIELDS = `mergeQueueEntry{position state} labels(first:30){nodes{name}}
 queueEvents:timelineItems(last:6,itemTypes:[ADDED_TO_MERGE_QUEUE_EVENT,REMOVED_FROM_MERGE_QUEUE_EVENT,LABELED_EVENT,UNLABELED_EVENT]){nodes{__typename ...on AddedToMergeQueueEvent{createdAt} ...on RemovedFromMergeQueueEvent{createdAt reason} ...on LabeledEvent{createdAt label{name} actor{__typename}} ...on UnlabeledEvent{createdAt label{name} actor{__typename}}}}`;
 /** The repository's labels that may be Graphite's queue label (`graphiteLabelOf`), read with its PRs. */
+/** What a label write is about when it isn't a merge queue's. */
+const PLAIN_LABEL = "label";
 export const QUEUE_LABELS = `queueLabels:labels(first:10,query:"queue"){nodes{name description}}`;
 /** The queue facts of one PR as GitHub returned them (`QUEUE_FIELDS`). */
 export function queueFactsOf(pr: Node): Pick<Snapshot, "queueEntry" | "labels" | "queueEvents"> {
@@ -217,8 +220,8 @@ export function queueFactsOf(pr: Node): Pick<Snapshot, "queueEntry" | "labels" |
   if (Array.isArray(pr.queueEvents?.nodes)) out.queueEvents = queueEventsOf(pr.queueEvents.nodes);
   return out;
 }
-/** Ruleset rules for a ref (GraphQL `Ref.rules`), the same set REST `rules/branches/<branch>` returns. */
-const RULES = "rules(first:100){pageInfo{hasNextPage} nodes{type repositoryRuleset{enforcement} parameters{...on RequiredStatusChecksParameters{requiredStatusChecks{context}}}}}";
+/** Ruleset rules for a ref (GraphQL `Ref.rules`), the same set REST `rules/branches/<branch>` returns, and the approvals asked for (server/pr-approvals.ts). */
+const RULES = "rules(first:100){pageInfo{hasNextPage} nodes{type repositoryRuleset{enforcement} parameters{...on RequiredStatusChecksParameters{requiredStatusChecks{context}} ...on PullRequestParameters{requiredApprovingReviewCount requireCodeOwnerReview}}}} refUpdateRule{requiredApprovingReviewCount requiresCodeOwnerReviews}";
 /** One review thread and one check as every page of a full read asks for them. */
 const THREAD_NODE = "id isResolved first:comments(first:1){nodes{author{login} viewerDidAuthor}} comments(last:1){nodes{updatedAt viewerDidAuthor}}";
 const CHECK_NODE = `...on CheckRun{name status conclusion title detailsUrl databaseId startedAt ${CHECK_SOURCE}} ...on StatusContext{context state description targetUrl}`;
@@ -226,7 +229,7 @@ const fields = `number title url state updatedAt viewerDidAuthor headRefOid head
 author{login}
 ${QUEUE_FIELDS}
 reviewRequests(first:100){pageInfo{hasNextPage} nodes{requestedReviewer{__typename ...on User{login} ...on Team{slug}}}}
-latestReviews(first:100){pageInfo{hasNextPage} nodes{state submittedAt commit{oid} author{__typename login}}}
+latestReviews(first:100){pageInfo{hasNextPage} nodes{state authorCanPushToRepository submittedAt commit{oid} author{__typename login}}}
 baseRef{branchProtectionRule{requiredStatusCheckContexts} ${RULES} associatedPullRequests(first:100,states:[OPEN]){nodes{number headRefName state headRepository{nameWithOwner}}} ${MERGED_BASE_FIELDS}}
 reviewThreads(first:${PAGE}){totalCount pageInfo{hasNextPage endCursor} nodes{${THREAD_NODE}}}
 commits(last:1){nodes{commit{oid statusCheckRollup{contexts(first:${PAGE}){${CHECK_COUNTS} pageInfo{hasNextPage endCursor} nodes{${CHECK_NODE}}}}}}}`;
@@ -296,7 +299,7 @@ export const RULES_TTL_MS = 10 * 60_000;
 export function ruleChecks(ref: Node | null | undefined): string[] | null {
   const rules = ref?.rules;
   if (!rules || !Array.isArray(rules.nodes) || rules.pageInfo?.hasNextPage) return null;
-  return rules.nodes.filter((r: Node) => r?.type === "REQUIRED_STATUS_CHECKS" && !["EVALUATE", "DISABLED"].includes(r.repositoryRuleset?.enforcement))
+  return rules.nodes.filter((r: Node) => r?.type === "REQUIRED_STATUS_CHECKS" && enforced(r))
     .flatMap((r: Node) => (r.parameters?.requiredStatusChecks ?? []).map((c: Node) => c.context as string));
 }
 
@@ -431,22 +434,55 @@ export class Github {
    * and the ones below it (Graphite labels those too); taking it off removes them from the queue. The label is always
    * the resolved queue's (`resolveQueue`), never one only guessed. `also`: a second label added in the same request (fast-track).
    */
-  async queueLabel(pr: Pick<Pr, "repo" | "number">, label: string, add: boolean, also: readonly string[] = []): Promise<void> {
+  async queueLabel(pr: Pick<Pr, "repo" | "number">, label: string, add: boolean, also: readonly string[] = [], what = "merge queue label"): Promise<void> {
     if (forgeOf(pr.repo) !== "github") throw new Error("Merge queues are on GitHub repositories only.");
-    if (add) for (const l of [label, ...also]) await this.needLabel(pr.repo, l);
+    if (add) for (const l of [label, ...also]) await this.needLabel(pr.repo, l, what);
     const args = add ? ["api", "--method", "POST", `repos/${pr.repo}/issues/${pr.number}/labels`, ...[label, ...also].flatMap(l => ["-f", `labels[]=${l}`])]
       : ["api", "--method", "DELETE", `repos/${pr.repo}/issues/${pr.number}/labels/${encodeURIComponent(label)}`];
     // Before and after: a narrow read asked while the write runs may still have the old labels (invariant 1239).
     const forget = () => this.queueReads?.forget(prKeyOf(pr.repo, pr.number)); forget();
-    try { await this.write(args, pr.repo, add ? "GitHub did not confirm the merge queue label. Check the PR before trying again." : "GitHub did not confirm removing the merge queue label. Check the PR before trying again."); } catch (error) {
+    try { await this.write(args, pr.repo, add ? `GitHub did not confirm the ${what}. Check the PR before trying again.` : `GitHub did not confirm removing the ${what}. Check the PR before trying again.`); } catch (error) {
       // Already off the PR (a try before this one, or the queue): what was asked for holds.
       if (add || !/label does not exist/i.test(error instanceof Error ? error.message : "")) throw error;
     } finally { forget(); }
   }
+  /**
+   * Labels on or off a PR (the + beside Labels, invariant 1468): the same request as a queue's, each checked to exist
+   * first. Answers which changed, by every label the PR has (one full page holds GitHub's most; `observe` reads 30): one
+   * that was there before isn't Undo's to take off.
+   */
+  async setLabels(pr: Pick<Pr, "repo" | "number">, labels: readonly string[], add: boolean): Promise<string[]> {
+    let on: string[];
+    try { on = JSON.parse(await this.run(["api", `repos/${pr.repo}/issues/${pr.number}/labels?per_page=100`, "--jq", "[.[].name]"], pr.repo)) as string[]; } catch (error) { throw writeError(error, "GitHub didn't answer. Nothing was sent; try again."); }
+    const want = labels.filter(l => hasLabel(on, l) !== add);
+    if (add) { if (want.length) await this.queueLabel(pr, want[0]!, true, want.slice(1), PLAIN_LABEL); }
+    else for (const l of want) await this.queueLabel(pr, l, false, [], PLAIN_LABEL);
+    return want;
+  }
+  /**
+   * Assign people, or take them off (invariant 1468). Answers who changed (`done`) and who GitHub left out (`left`): it
+   * drops anyone it can't assign without an error, so its own answer is read. Someone assigned before is in neither:
+   * they aren't Undo's to take off.
+   */
+  async setAssignees(pr: Pick<Pr, "repo" | "number">, logins: readonly string[], add: boolean): Promise<{ done: string[]; left: string[] }> {
+    if (forgeOf(pr.repo) !== "github") throw new Error("Assigning is on GitHub repositories only.");
+    if (!logins.length || logins.some(l => !USER_LOGIN.test(l))) throw new Error("Assignees are GitHub logins, never a team.");
+    const path = `repos/${pr.repo}/issues/${pr.number}`;
+    const read = async (args: string[], failed: string) => { try { return (await this.run(["api", ...args, "--jq", "[.assignees[].login]"], pr.repo)); } catch (error) { throw writeError(error, failed); } };
+    const on = (raw: string) => { const l = (JSON.parse(raw) as string[]).map(x => x.toLowerCase()); return (login: string) => l.includes(login.toLowerCase()); };
+    const before = on(await read([path], "GitHub didn't answer. Nothing was sent; try again."));
+    const want = logins.filter(l => before(l) !== add);
+    if (!want.length) return { done: [], left: [] };
+    const after = on(await read(["--method", add ? "POST" : "DELETE", `${path}/assignees`, ...want.flatMap(l => ["-f", `assignees[]=${l}`])], "GitHub did not confirm the assignees. Check the PR before trying again."));
+    const done = want.filter(l => after(l) === add);
+    if (!done.length) throw new GithubWriteError(`GitHub can't assign ${want.join(", ")} here. Only people with access to ${pr.repo} can be assigned.`, false);
+    return { done, left: want.filter(l => !done.includes(l)) };
+  }
   /** GitHub makes a label it doesn't have, on the PR too: one renamed or deleted is refused, and what is known of the queue read again. */
-  private async needLabel(repo: string, label: string): Promise<void> {
+  private async needLabel(repo: string, label: string, what: string): Promise<void> {
     try { await this.api.rest(repo, `repos/${repo}/labels/${encodeURIComponent(label)}`); } catch (error) {
-      if ((error as { status?: number } | null)?.status !== 404) throw new GithubWriteError("GitHub didn't say whether the merge queue's label is still there, so nothing was added. Try again.", false);
+      if ((error as { status?: number } | null)?.status !== 404) throw new GithubWriteError(`GitHub didn't say whether the ${what} is still there, so nothing was added. Try again.`, false);
+      if (what === PLAIN_LABEL) throw new GithubWriteError(`${repo} has no label ${label}, so nothing was added. Make it on GitHub first.`, false);
       void this.labelQueues?.detect(repo, true).catch(() => undefined);
       throw new GithubWriteError(`${repo} has no label ${label} any more, so nothing was added. Set its merge queue in Settings → Pull requests.`, false);
     }
@@ -699,8 +735,43 @@ export class Github {
    */
   private withSettledQueues(result: Map<string, Observation>, prs: readonly Pr[]): Map<string, Observation> {
     this.withSettings(result);
+    this.withStackReviews(result);
     this.withStandings(result, prs);
     return result;
+  }
+  /**
+   * The review each stacked PR's stack asks for (`stackReview`), over every PR known: GitHub answers it only for the PR
+   * into the protected branch, and that one can change with no change on the PRs above it.
+   */
+  private withStackReviews(result: Map<string, Observation>): void {
+    if (![...result.values()].some(v => v.snapshot?.baseIsPr || v.snapshot?.stackReview)) return;
+    // The read on record wins over this tick's: `remember` keeps a newer one when an older read lands late.
+    const known = new Map<string, Snapshot>();
+    for (const [key, { snapshot: s }] of [...result, ...this.last]) if (s) known.set(key.toLowerCase(), s);
+    const below = (key: string, s: Snapshot) => s.basePr ? known.get(prKeyOf(repoOfKey(key), s.basePr).toLowerCase()) : undefined;
+    const word: Record<string, Review> = { APPROVED: "approved", CHANGES_REQUESTED: "changes", REVIEW_REQUIRED: "required", "": "none" };
+    // Each branch's landing PR once, so a long stack is one pass (invariant a-check-costs-linear-in-its-workspace).
+    const roots = new Map<Snapshot, Snapshot | null>();
+    const rootOf = (key: string, s: Snapshot): Snapshot | null => {
+      const path: Snapshot[] = []; let q: Snapshot | undefined = s;
+      while (q?.baseIsPr && !roots.has(q) && !path.includes(q)) { path.push(q); q = below(key, q); }
+      const root = !q ? null : roots.has(q) ? roots.get(q)! : q.baseIsPr ? null : q;
+      for (const p of path) roots.set(p, root);
+      return root;
+    };
+    for (const [key, value] of result) {
+      const s = value.snapshot; if (!s) continue;
+      const own = s.state === "OPEN" && s.baseIsPr && !s.reviewDecision && forgeOf(repoOfKey(key)) === "github";
+      const root = own ? rootOf(key, s) : null;
+      // The page's count (`needs`): what the branch the stack lands on asks for, or the default branch with that PR unread.
+      const asked = (root ?? s).approvals?.asked, given = s.approvals?.given, lacks = asked !== undefined && given !== undefined && given < asked;
+      const review = !own ? "none" : lacks ? "required" : landedReview(root && (word[root.reviewDecision] ?? null), !!s.approvedByAnyone);
+      const stackReview = review === "none" ? undefined : ({ approved: "APPROVED", required: "REVIEW_REQUIRED", unknown: "UNKNOWN" } as const)[review];
+      // Before the first full read by this version nobody knows whether it was approved: not a reason to refuse yet.
+      const next = stackReview === "REVIEW_REQUIRED" && s.approvedByAnyone === undefined ? "UNKNOWN" : stackReview;
+      if (next === s.stackReview) continue;
+      const { stackReview: _, ...rest } = s; result.set(key, { ...value, snapshot: next ? { ...rest, stackReview: next } : rest });
+    }
   }
   /**
    * What one PR's own read can't say about its merge queue (invariants 1234, 1234.2): that a PR above it in the stack
@@ -921,15 +992,16 @@ export class Github {
             const at = typeof path[1] === "string" ? path[1] : null;
             if (e.type === "RATE_LIMITED" || e.type === "RATE_LIMIT") throw Object.assign(new Error("rate limited"), { rateLimited: true });
             if (path[0] !== "repository" || !at) throw new Error("GitHub response error");
-            (path.includes("rules") ? rulesBroken : broken).add(at);
+            (path.includes("rules") || path.includes("refUpdateRule") ? rulesBroken : broken).add(at);
           }
           const repository = payload.data?.repository;
           if (!repository) throw new Error("Repository unavailable");
           if (broken.has("defaultBranchRef")) throw new Error("Default branch unavailable");
           const cut = await this.readRest(repo, group.flatMap((p, i) => { const data = repository[`p${i}`]; return data?.state === "OPEN" && !broken.has(`p${i}`) ? [{ p, data }] : []; }));
           const trunk: string = repository.defaultBranchRef.name;
-          const stacked = (data: Node) => data.baseRefName !== trunk &&
-            data.baseRef?.associatedPullRequests?.nodes.some((parent: Node) => parent.state === "OPEN" && parent.number !== data.number && parent.headRefName === data.baseRefName && parent.headRepository?.nameWithOwner?.toLowerCase() === repo.toLowerCase());
+          const parentOf = (data: Node): Node | undefined => data.baseRefName === trunk ? undefined :
+            data.baseRef?.associatedPullRequests?.nodes.find((parent: Node) => parent.state === "OPEN" && parent.number !== data.number && parent.headRefName === data.baseRefName && parent.headRepository?.nameWithOwner?.toLowerCase() === repo.toLowerCase());
+          const stacked = (data: Node) => !!parentOf(data);
           // Ruleset checks: inline from GraphQL's Ref.rules; REST only for a branch whose rules didn't come back whole.
           const trunkRules = rulesBroken.has("defaultBranchRef") ? null : ruleChecks(repository.defaultBranchRef);
           const rules = new Map<string, Promise<string[]>>();
@@ -958,7 +1030,18 @@ export class Github {
             snapshot.queue = queue;
             if (!data.files) { const kept = keptFiles(p.snapshot, data); if (kept) snapshot.files = kept; }
             // Whether the base is another open PR's branch: a stack may land on a base no PR owns (invariant 419).
-            if (data.baseRefName !== trunk && data.baseRef?.associatedPullRequests) snapshot.baseIsPr = !!stacked(data);
+            if (data.baseRefName !== trunk && data.baseRef?.associatedPullRequests) snapshot.baseIsPr = stacked(data);
+            if (snapshot.baseIsPr) snapshot.basePr = parentOf(data)!.number;
+            if (snapshot.baseIsPr && !snapshot.reviewDecision) {
+              // Somebody asked again counts as waiting, as on the page (invariant 399); GitHub leaves them out of latestReviews too.
+              const again = new Set((data.reviewRequests?.nodes ?? []).flatMap((r: Node) => r.requestedReviewer?.login ?? []));
+              const said = (data.latestReviews?.nodes ?? []).filter((r: Node) => r.author?.login !== data.author?.login && !again.has(r.author?.login)), states = said.map((r: Node) => r.state);
+              // With more reviews than one page, only a request for changes settles it: the rest may hold one, or an approval.
+              if (states.includes("CHANGES_REQUESTED")) snapshot.approvedByAnyone = false;
+              else if (!data.latestReviews?.pageInfo?.hasNextPage) snapshot.approvedByAnyone = states.includes("APPROVED");
+              const asked = approvalRule({ baseRef: repository.defaultBranchRef })?.asked;
+              if (!data.latestReviews?.pageInfo?.hasNextPage) snapshot.approvals = { given: approvalsGiven(said), ...(asked ? { asked } : {}) };
+            } else if (open && !snapshot.baseIsPr) { const asked = approvalRule(data)?.asked; if (asked) snapshot.approvals = { asked }; }
             // Or a merged PR's branch, which a merge must never land in (invariant 1014).
             if (open && !snapshot.baseIsPr) { const dead = mergedBase(data, trunk); if (dead) snapshot.baseMerged = dead; }
             const print = fingerprint(data);

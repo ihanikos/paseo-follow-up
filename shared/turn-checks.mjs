@@ -424,7 +424,7 @@ export function updatesReceipt(list, said, fresh, now) {
  * mid-session, so a part goes only to a session that has its tool (`tools`, from hook-state/tools-<agent>.json,
  * server/session-tools.ts). A part that names a Follow-up tool has an entry here (tests/checks-follow-session-tools.test.ts).
  */
-export const PART_TOOLS = Object.freeze({ sync: "sync_workspace", nudge: "needs_you", due: "update_obligation", stillOpen: "record_answer" });
+export const PART_TOOLS = /* @__PURE__ */ (() => Object.freeze({ sync: "sync_workspace", nudge: "needs_you", due: "update_obligation", stillOpen: "record_answer" }))();
 /** Whether a session with these tools can do this part; `tools` null or absent: not recorded (an older session), the role decides. */
 export const hasPartTool = (tools, part) => !Array.isArray(tools) || tools.includes(PART_TOOLS[part]);
 /**
@@ -633,3 +633,44 @@ export function openWork(tool, input) {
 /** Whether the turn's last reply promises later work ("I'll …", "once it lands"), for the shadow log. Pure. */
 const TC_LATER = /\b(?:I\x27ll|I\u2019ll|I will|will (?:do|add|build|fix|ship|open|send|look|check|merge|release|install|start|move|write|draft|post|make)|next (?:release|beta|version|turn)|later|once (?:it|that|the|#)|when (?:it|that|the) (?:lands|merges|finishes|is ready)|after (?:it|that|the|#))\b/i;
 export const promisesLater = text => TC_LATER.test(String(text ?? ""));
+
+/** Words that say nothing about which ask a message is about, however often both hold them. */
+const TC_PLAIN = /* @__PURE__ */ (() => new Set("about after again also always another anything back been before being both change could does done each every first from give going good have here into just keep know last later like look made make maybe more much need next only open other over please question really right same should since some something start still stop sure take tell than thanks that their them then there these they thing think this those today tomorrow want well were what when where which while will with work workspace would yesterday your".split(" ")))();
+/** A message that is only a yes or a no, a few words long. */
+const TC_YES_NO = /^(?:yes|yep|yeah|yup|ok|okay|sure|no|nope|go ahead|do it|not now|not yet|don\x27?t)(?![\p{L}\p{N}])/iu;
+const tcWords = text => new Set((String(text ?? "").toLowerCase().match(/[\p{L}\p{N}]+(?:-[\p{L}\p{N}]+)*/gu) ?? []).filter(w => (w.length > 3 || /\d/.test(w)) && !TC_PLAIN.has(w)).map(w => w.length > 4 && w.endsWith("s") ? w.slice(0, -1) : w));
+/**
+ * a-touched-ask-is-settled: which open asks the developer's own words are about, by the words alone. An ask is touched
+ * when they name its number, when they share two words with its title or options that no other open ask has, or when
+ * they are only a yes or a no and it is the one thing open. Unsure means not touched: a wrong one costs a needless line,
+ * a missed one stays in the list. `words`: developerText and ownWords already applied; `asks`: shownAsks. Pure.
+ */
+export function touchedAsks(words, asks) {
+  const text = String(words ?? "").trim();
+  if (!text) return [];
+  const own = asks.map(a => tcWords([a.title, ...(Array.isArray(a.options) ? a.options : [])].join(" ")));
+  const said = tcWords(text), short = (text.match(/[\p{L}\p{N}\x27\u2019]+/gu) ?? []).length <= 5;
+  return asks.filter((a, i) => {
+    if (!a.id) return false;
+    if (new RegExp(`(?<![\\p{L}\\p{N}])${a.id}(?![\\p{L}\\p{N}])`, "iu").test(text)) return true;
+    if (asks.length === 1 && short && TC_YES_NO.test(text)) return true;
+    return [...own[i]].filter(w => said.has(w) && !own.some((o, j) => j !== i && o.has(w))).length >= 2;
+  }).map(a => a.id);
+}
+/**
+ * How a turn left the asks it touched: `settled` (no longer shown), `kept` (still open and the reply names it) and
+ * `left` (still open, not a word). `reply` null: the provider didn't give it, so what is open can't be judged.
+ */
+export function settledAsks(touched, asks, reply) {
+  const open = touched.filter(id => asks.some(a => a.id === id));
+  const named = id => new RegExp(`(?<![\\p{L}\\p{N}])${id}(?![\\p{L}\\p{N}])`, "u").test(reply);
+  return { settled: touched.filter(id => !open.includes(id)), kept: reply === null ? [] : open.filter(named), left: reply === null ? [] : open.filter(id => !named(id)), unseen: reply === null ? open : [] };
+}
+/** The most days assistant-asks-count.json keeps. */
+const TC_COUNT_DAYS = 60;
+/** The counts file with one turn added on its day (UTC): numbers only, never a word of the chat. */
+export function countAsks(file, day, add) {
+  const days = file?.days && typeof file.days === "object" ? file.days : {}, was = days[day] ?? {};
+  const now = Object.fromEntries(["turns", "touching", "settled", "kept", "left", "unseen"].map(k => [k, (Number.isFinite(was[k]) ? was[k] : 0) + (add[k] ?? 0)]));
+  return { version: 1, days: Object.fromEntries(Object.entries({ ...days, [day]: now }).sort(([a], [b]) => a < b ? -1 : 1).slice(-TC_COUNT_DAYS)) };
+}

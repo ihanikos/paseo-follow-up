@@ -186,8 +186,9 @@ Tests: `tests/main-claim.test.ts`, `tests/main-handover.test.ts`.
      as stuck (`stuckBatch`); Activity words it as updated, sent again or no longer needed, muted. Retry on an answered
      batch marks it `movedOn` `retried` instead of rewriting it `cancelled`. `acknowledge_batch` takes
      `outcome: "in_progress"` when the agent or its own subagent is already on it: the batch settles `completed` with
-     `inProgress`, and its unchanged conditions count as delivered while the workspace is busy (`inProgressHolds`, at
-     most `IN_PROGRESS_MAX_MS`, 2 h), so the same items are never sent again meanwhile. Other agents' work keeps a sent
+     `inProgress`, and its unchanged conditions count as delivered until background work seen after the answer, or the
+     agent's own `wait_for_checks` on that PR, ends (`workSeen`), or GitHub changes (`inProgressHolds`, at most `IN_PROGRESS_MAX_MS`, 2 h), so the same items are never
+     sent again meanwhile. The answering turn's own end doesn't count: it often waits for checks. Other agents' work keeps a sent
      message open at most `IN_PROGRESS_MAX_MS` after it went out, and an agent in `error` or `closed` reports no
      background work (`backgroundCount`), so a busy signal that can't clear never holds auto-sends. `healBatches`
      (in `recover()`, logged in counts only) relabels a churned "No longer needed" whose task a later batch carried,
@@ -474,13 +475,18 @@ waiting one, and a waiting one says what moves it ("Check alert emails in stagin
     This backstop is what the main agent hears only while One list of tasks nothing moves is off (or What moves a task
     is off for the workspace); on, the list below replaces it.
   - **How to run agents** (invariant 1224 `the-how-to-comes-once`, the Coordination tips switch, `coordination:how-to`;
-    `server/how-to.ts`, `howToText` in `shared/agent-text.mjs`). When a second agent a main agent started
-    (`parentAgentId`) is at work, that main agent gets one short text, once in its life: split by files, a task per
+    `server/how-to.ts`, `howToText` in `shared/agent-text.mjs`). When a second agent started
+    (`parentAgentId`) by a followed workspace's main agent, or by an agent below one, is at work, the one that started
+    it gets one short text, once per context: split by files, a task per
     agent with its id in the brief, brief the goal, how results come back, check the evidence, one lead per area, what
     to do with one that went idle. Checked only when an agent another agent started begins a turn, on the directory's
-    rows. The scope writer puts the text on the main agent's `scopes.json` entry (`howTo`); the hook says it after the
+    rows. The scope writer puts the text on the main agent's `scopes.json` entry (`howTo`), or for another
+    agent in the file's own `howTo` map, by agent; the hook says it after the
     next tool call or with the next prompt, and where no hook runs the next Follow-up tool result carries it. Both make
-    one receipt, `hook-state/how-to-<agent>.json`. It starts no turn, and isn't repeated after a compaction. It says
+    one receipt, `hook-state/how-to-<agent>.json`. It starts no turn. After a compaction or a clear the hook
+    drops the receipt (SessionStart's `source`), so the next start of one of its agents makes it due again; where no
+    hook runs it stays said. An agent that isn't the main agent can't record tasks and hears no task updates, so its
+    text says to put its own task's id in each brief and to ask for one message per finished job. It says
     only what is true now: "messages you only when it needs an answer" needs task updates live and Hand-offs link their
     task on; else it asks for one message per finished job. The hottest file is named when there is one.
   - **Lanes and hot files** (invariant `coordination-lanes-follow-files`, docs/coordination.md section 2). A task's
@@ -582,82 +588,29 @@ waiting one, and a waiting one says what moves it ("Check alert emails in stagin
     reads idle with `jobEnded` and its row "Stopped 20m ago · Render pass idle, its job ended". `workspace_status`
     carries `moving`: each working or waiting task's row, its movers and `stoppedSince` (agent parity). Off: the rows
     name only the recorded agent, as before, and nothing extra is read.
-  - **When nothing moves a task, its owner hears it** (invariants 982 `a-stopped-task-wakes-its-owner`, 1222,
-    `a-wake-never-reaches-an-archived-or-held-agent`, `wakes-are-capped-per-agent`; switch `enable_task_wakes`, feature
-    `task-wakes`, gates `task-wakes:send` and `task-wakes:ladder`, on by default, and dry run on by default).
-    `shared/task-wakes.ts` `planWakes` holds the rules, `server/task-wakes.ts` the worker's side; it reads What moves a
-    task, so it does nothing while that switch is off. After each engine pass (at most once a minute) every working or
-    waiting task whose `taskBacking` has been stopped for `stop_minutes` (15; Follow-up's own first-seen stamp, never
-    Paseo's `updatedAt`) gets one wake to the lowest agent on its ladder (`wakeLadder`): the agent that started the
-    idle leaf (usually the coordinator), or the leaf itself when it is the task's agent, then up Paseo's
-    `parentAgentId` to the main agent. Nothing moving `escalate_minutes` (30) after a wake sends the next step up; after
-    the main agent's step, nothing more for that stop. A task that moves again keeps its place on the ladder until it
-    has moved for `escalate_minutes`, so a woken agent's turn that leaves nothing behind never restarts the first wake.
-    An archived agent is skipped (the wake goes one level up); an agent inside a Session Guard hold, or one the
-    directory hasn't answered for yet, gets nothing until that ends. Each agent gets at most `per_hour` (3) wakes an
-    hour; one wake lists every task due for that agent, and tasks over the cap wait and fold into its next one. When a
-    workspace has open tasks and nothing moves any of them, its main agent gets one list (`nothing-moves`) of those it
-    hasn't heard of in their current stop, at most once per `nothing_moves_hours` (2); the tasks it names count as the
-    main agent's step. **A task that waits isn't stopped** (`waitsNow`, `a-waiting-task-is-not-stopped`): no wake while
-    its open PRs need nothing from their author (no failed or cancelled checks, no conflict, no review that asks for a
-    fix, no draft under a task still "working", none its agent merges itself and could now), or until the re-check date its agent chose (`recheckChosen`; the
-    default one, on nearly every task, doesn't count). Its row and the list below still read it as before. The words name each task, how
-    long nothing moved it and its idle agent, and ask to pick it back up (continue it, hand it on, record `waitsFor`
-    or a trigger, or mark it done); they never tell an agent to halt. The worker reads the agents above each owner and
-    the main agent into `taskAgents` with the same directory snapshot (`wakeLadderIds`, gate `task-wakes:ladder`).
-    **Dry run** (`task_wakes.dry_run`, on by default): every wake is planned and logged but nothing is sent. Every wake
-    (whom, its tasks, the exact words) and the first reason each due wake waits (`archived`, `held`, `capped`,
-    `unknown`, `top`, or what it waits for: `pr`, `date`) is appended to `task-wakes.jsonl` either way; the book is `task-wakes.json`, and turning dry
-    run off starts a fresh book. Dry run holds back only these wakes, which are about tasks that stopped: a task whose PRs reached
-    their stage, a trigger and a batch go out as usual, and `workspace_status` (`wakesNote`) and `agent_settings`
-    (`taskWakes.about`) say so. Live, each wake is one `wake` queue message: it waits for a running turn to end,
-    cancels for an archived agent or when every task it names moved again or closed; a closed agent is reopened by the
-    send (owed work, as for a scheduled task). The thresholds and dry run are `set_agent_setting` `task_wakes` (agent
-    parity; `agent_settings` shows them as `taskWakes` with the log's path), and `workspace_status` carries `wakes`:
-    each such task's stop time, ladder step, last wake (with `dryRun`) and why a due one waits. A logged wake keeps its
-    task's status and each open PR's draft state, checks, conflict, whether its review asks for something and whether its agent could merge it.
-  - **An agent on no task that goes quiet is heard about** (invariants 1222.2 `an-agent-that-goes-quiet-is-heard`,
-    1222.3 `a-lost-job-is-heard-by-its-agent`; `shared/quiet-agents.ts` `planQuiet` the rules, `server/task-wakes.ts` the
-    worker's side). Planned in the same pass as the wakes above, with their switch, dry run, minutes and hourly cap.
-    - *Quiet:* an agent another agent started, seen at work, then without a turn for `stop_minutes`. It counts only when
-      its starter asked for the work last, and got no message and no task update (or when it was cut off mid-work), and
-      nothing in the starter's timeline since shows it heard: no finish notice, no call about that agent. The starter
-      hears once; if it runs no turn for `escalate_minutes`, the next agent up hears once; then nobody. An agent that something
-      will bring back is not quiet: a job, an agent it awaits or one below it at work, a
-      heartbeat, a permission, its own open question, a check watch, a Session Guard pause. Nor is one an open task
-      covers (its own, or of an agent above it below the main agent), or a workspace's main agent.
-    - *Lost job:* any agent of a followed workspace that was idle on background jobs, whose jobs are gone for five
-      minutes with no turn after them, gets one message itself; a turn before that message goes cancels it. Paseo keeps the count in memory, so a restart ends them
-      without a word. At most five such messages a pass, because each opens an agent.
-    - *Reads:* agents come from the directory's rows. Only an agent that just went quiet, and its starter (then, and
-      once more when it is due), have their timelines read: loaded ones only, three at a time, never waited for by the
-      pass. One that isn't loaded counts as quiet; one whose read fails goes behind the others and is given up on after
-      three tries (`unread` in the log).
-    - The log gets each message and, for every quiet agent that wasn't news, why (`quiet-settled`). `workspace_status`
-      shows them as `quietAgents`.
   - **One list of tasks nothing moves** (invariants `a-nudge-checks-the-leaf-first`, `a-recheck-holds-a-nudge-once`;
     switch `enable_task_nudges`, feature `task-nudges`, gate `task-nudges:list`, on by default). It replaces the
     "Hand-off quiet" due line, which rode every `sync_workspace` and `needs_you` reply, checked only the owner, and was
-    re-armed or re-parked by any write. `shared/task-nudges.ts` `nothingMovingList` holds the rule; the wake pass
-    (`server/task-wakes.ts`, at most once a minute) builds each workspace's list and the scope writer puts it on the
+    re-armed or re-parked by any write. `shared/task-nudges.ts` `nothingMovingList` holds the rule; the worker's pass
+    (`server/stop-clock.ts`, at most once a minute) builds each workspace's list and the scope writer puts it on the
     main agent's `scopes.json` entry as `nothingMoving`. A handed-off working or waiting task is on it only when, at
     the leaf first: What moves a task says nothing moves it (no agent at work at any depth below its owner or linked
     agents, no running checks or merge queue, no open question, check-back, Guard hold or outside wait); no live check
     watch (`wait_for_checks`) by one of those agents or on one of its PRs; its open `afterPrs` had news (merged,
     closed, failing checks, a conflict, or green with nobody on it; a PR still running or not read yet is the wait);
-    a `waiting` task's first future re-check date in this stop has passed (the wake book's `recheckHold`, set once
-    per stop: a later re-check write never moves it; PR news ends it); the wake book's own stop clock (`stoppedAt`)
-    is `COORDINATION.handoffQuietMinutes` (30) old; and no live wake about this stop went out inside
-    `escalate_minutes` (the wake already told the agent nearest the task). The key is the task and `stoppedAt`, so
+    a `waiting` task's first future re-check date in this stop has passed (the stop clock's `recheckHold`, set once
+    per stop: a later re-check write never moves it; PR news ends it); and Follow-up's own stop clock
+    (`shared/stop-clock.ts` `stoppedAt`, never Paseo's `updatedAt`; kept in `task-wakes.json`) is
+    `COORDINATION.handoffQuietMinutes` (30) old. The key is the task and `stoppedAt`, so
     neither a write nor an idle turn re-arms it. The Stop hook says the list at most once an hour, each key once
     (`pickNothingMoving`, receipt `hook-state/nothing-moving-<agent>.json`, at most 10 lines a list; the rest wait for
     the next hour): "Follow-up: 2 open tasks have nothing moving them (you hear each one once):", one line per task
     with its evidence ("nothing has moved it since 15:40 UTC; Builder Fen is idle; PR example/app#12 is green and
     nobody is on it."), then one ask to pick it up, hand it on, record what it waits for or mark it done. The words
     never tell an agent to halt. `workspace_status` carries the same lines as `nothingMoving` (agent parity), and the
-    quiet hand-offs leave the due list that `sync_workspace` and `needs_you` replies carry. With Wake a task's owner
-    off, the wake pass still keeps each task's stop clock (`planWakes` `clockOnly`), and plans no wake. Off: the
-    backstop above, as before.
+    quiet hand-offs leave the due list that `sync_workspace` and `needs_you` replies carry.
+    Nothing starts a turn for a stopped task ([coordination.md](coordination.md#why-a-stopped-task-wakes-nobody)). Off:
+    the backstop above, as before, and no clock is kept.
   - **Landed work closes itself** (invariants `landed-work-closes-itself`, `a-close-notice-reaches-its-owner-without-waking-it`,
     `done-on-a-closed-task-is-a-no-op`, `a-new-pr-or-question-reopens-a-closed-task`, `reopen-is-an-agent-tool`,
     `a-release-stage-task-closes-on-the-release`; switch `enable_landed_closes`, feature `landed-closes`, gate
@@ -687,7 +640,7 @@ waiting one, and a waiting one says what moves it ("Check alert emails in stagin
     agent at work on it `turn`, or the agent marking it done itself `agent-closed`), which is what the 24 h shadow
     measures harm with. `agent_settings` shows the settings as `landedCloses` with the log's path.
   - **Old tasks ask "Still needed?"** (invariants `one-row-for-old-tasks` 1165, `tasks-are-never-dropped-silently`
-    1165.2; `shared/still-needed.ts`, `client/still-needed.tsx`). A task can wait weeks on purpose, so nothing drops one
+    1165.2; `shared/still-needed.ts`, `client/still-needed.tsx`, `client/still-needed-line.tsx`). A task can wait weeks on purpose, so nothing drops one
     by itself, but a task nobody touched for weeks usually outlived its reason and keeps its workspace from finishing.
     An open task with no change for the setting's days (Settings → Agents → Ask about tasks
     nobody touched for: 1 week, 2 weeks, 30 days, 60 days or Never; 2 weeks by default; the host document `questions`,
@@ -706,6 +659,7 @@ waiting one, and a waiting one says what moves it ("Check alert emails in stagin
     `keep_or_drop_task` alike; `still_needed` reads the list (`follow.still-needed`). No answer leaves the task open and
     in the row; nothing here archives a workspace. The row's x (`follow.hide-still-needed`, 1165.3) hides the row for two
     weeks (`still_needed_hidden_until`, beside the setting) or sets Never; `stillNeededRow` then reads no task.
+    Old asks join the same row (1165.4, [needs-you.md](needs-you.md#old-tasks-still-needed)).
   - **A request becomes a task** (`every-developer-turn-has-a-disposition`, [hooks.md](hooks.md#a-request-with-no-task)). The line starts as a dry run (`turn_dispositions.dry_run`, on by default): logged to `turn-dispositions.jsonl`, never said; `agent_settings` shows it as `turnDispositions`.
     A main agent's turn that started with the developer's request and recorded nothing hears one line at its Stop hook;
     `update_obligation` `fromTurn` records the turn on the task (`turns`, at most 10), and `sync_workspace` `answered`
@@ -720,8 +674,8 @@ waiting one, and a waiting one says what moves it ("Check alert emails in stagin
     `waitsFor` link, an open PR in `afterPrs`, or an open question; on the row a re-check date still ahead names a day
     (invariant 212), though the note below ignores it, since a re-check wakes nobody. What moves a task counts a trigger only by that
     rule, so a dead trigger no longer reads "Check-back set". A waiting task that names nothing and that nothing moves
-    reads "Waiting on nothing named · <agent> idle" (`nothingNamedLine`) and is a gap the stopped-task wake above
-    reaches; `update_obligation` on such a task saves it and adds one note (`NOTHING_NAMED_NOTE`) that teaches
+    reads "Waiting on nothing named · <agent> idle" (`nothingNamedLine`) and is a gap, which the list
+    above names when it was handed off; `update_obligation` on such a task saves it and adds one note (`NOTHING_NAMED_NOTE`) that teaches
     `waitsFor` and `trigger`. A time trigger goes to the task's owner (`workingAgentId`, else its nearest parent that
     isn't archived, else the main agent; `server/scheduled-tasks.ts`), waits out the owner's Session Guard hold, and
     falls back to the main agent when the owner was archived after it was queued. A deferred question comes back
@@ -751,7 +705,8 @@ waiting one, and a waiting one says what moves it ("Check alert emails in stagin
     any repair of an agent that is archived, gone, failed or not in use lately, and of a PR the main agent already has
     a message about. **One agent per PR**: while a condition either agent already tried on a PR is still open, new ones
     there are the main agent's too, and while the PR's agent has a repair the main agent's message carries nothing about
-    that PR. A wait that never clears ends after `IN_PROGRESS_MAX_MS` (2 h), unless the agent's own turn runs: the turn
+    that PR. What the PR's merge queue says goes with its other repairs and gets that one try only: the queue has ten
+    minutes to try the fix, then it is one Needs-you item (invariant 1235), never a message to the main agent. A wait that never clears ends after `IN_PROGRESS_MAX_MS` (2 h), unless the agent's own turn runs: the turn
     is freed and what is open is the main agent's. It counts in Auto-send's turns at once and hourly pace. Every status
     surface reads it like a repair with the main agent (`shared/owner-line.ts`: "1 repair queued for Docs", "Docs is
     working on 1 repair", Home's Sending, a calm stack bar). The Messages to the agent card shows a line
@@ -794,9 +749,9 @@ waiting one, and a waiting one says what moves it ("Check alert emails in stagin
     - a turn end that already continues for something else (the Stop hook);
     - where no hook runs, its next Follow-up tool result, except updates newer than the running turn;
     - one message (queue kind `updates`), 10 minutes after the first unheard update with `wakeAt`, while it is idle. It
-      carries every unheard update. `wakeAt` is set only for work another agent handed over that is done, or stuck
-      (waiting or not started, with nothing named that moves it, `namedWake`); never for work still going, an agent's
-      own task or Follow-up's close.
+      carries every unheard update. `wakeAt` is set only for work another agent handed over that is done; never for
+      work still going or waiting (for a release, a review or its own check, which no fact says), an agent's own task or
+      Follow-up's close.
 
     An update during a turn the developer started waits for that turn's end like any other. Two receipts, each with one
     writer, say what was heard: the hook's `hook-state/updates-<workspace>.json` and the worker's
@@ -938,7 +893,7 @@ waiting one, and a waiting one says what moves it ("Check alert emails in stagin
   drafts that record nothing; a sent message carrying the pick settles the question
   ([needs-you.md](needs-you.md#a-draft-is-not-an-answer)). Send and Resend go through the message queue
   (below): an answer the agent can't take yet waits there and goes out on its own.
-- Answers given in chat are recorded with `record_answer`.
+- Answers given in chat are recorded with `record_answer`, the Assistant's own asks included.
 - **Something else on every question with options.** A built-in last choice, recorded as `choice: "other"` with
   required words; agents never add it. The agent gets `Follow-up answer Qn (title): Something else — "words"`, and a
   multi-decision brief keeps one line per decision. `answer_question`, `record_answer` and `brief_action` accept
@@ -970,8 +925,10 @@ waiting one, and a waiting one says what moves it ("Check alert emails in stagin
     twice, or that replaced an open one (`mergedDecisionsNote`), beside any other note.
   - Outcomes (`outcome` in the `follow.ask-question` reply, with `of`):
     - `duplicate`: the same question returns the open one ("Already open as Qn").
-    - `superseded`: changed options replace it. An agent can also pass `supersedes: "Qn"` to replace one
-      explicitly.
+    - `superseded`: changed options replace it. An agent can also name the ones its ask replaces, in `ask_question` and in
+      `needs_you`: `replaces: ["Q3", "Q7"]` (`replacedBy`). They close when the new ask is made. An answered one is
+      refused before anything changes, so the agent reads the answer first. The reply names every ask that is still open
+      (`stillOpenNote`). `supersedes: "Qn"` is the old name, still taken from a session opened before.
     - `asked`: a new question.
   - Two versions are never open at once. The invariant is `no-duplicate-open-question`
     (`duplicateOpenQuestions`). Tests: `tests/question-dedupe.test.ts` and `tests/decisions-never-merge-unsaid.test.ts`.
@@ -991,7 +948,7 @@ Undo (`undo: true`) reopens it exactly as it was. The card reads "Dismissed by y
 The agent learns only when it looks: `workspace_status` lists `dismissedQuestions`; pointing at one with `needs_you`
 questions=["Qn"] is refused with why; restating it as a needs_you decision leaves it off the card (the call's `note`
 says so); and asking it again with `ask_question` returns the dismissed question with outcome `dismissed` and no new
-card, so an agent can't bring it back by asking again. `supersedes="Qn"` is the way to ask again on purpose when
+card, so an agent can't bring it back by asking again. `replaces=["Qn"]` is the way to ask again on purpose when
 something really changed. A blocked task's question that is dismissed isn't asked again for the same block; the task
 stays blocked, since a task's state is the agent's (it can update or waive it), and a new block asks anew. An agent
 can't dismiss a question it asked or owns: that is `withdraw_question`.
@@ -1063,7 +1020,8 @@ re-checks `finished` (a declared Done goes on the agent's word), and sends Paseo
 is reported. The toast says what was archived and what stayed (`archiveResultLine`).
 
 Agents: `finish_status` (read, `follow.finish-status`) lists ready workspaces and every other one's stay line;
-`archive_finished` (planned) runs the same handler as Archive N. Tests: `tests/finish.test.ts`.
+`archive_finished` (planned) runs the same handler as Archive N, and its dry run's `question` is Archive N's own. Neither
+promises back files that were only in a deleted folder (`archive-questions-name-what-is-lost`, 1148.7). Tests: `tests/finish.test.ts`.
 
 ### The weekly archive review
 
@@ -1104,20 +1062,21 @@ on the developer's clock, the one the morning brief and Compass use.
 hour. So a weekly run has a share of its own, half the hour's tokens and half its calls (`REVIEW_SHARE`), beside the
 hour's ceiling: the next digest is made only when the review is under its share and the hour has room, its job starts only when it
 fits in what is left of the share (at about four characters a token; one larger than the whole share runs alone), and Summaries and
-AI priority get the rest. While it waits the card says so. What is still to read is in `archive-review.json`, so a
+AI priority get the rest. While it waits nothing is in Needs you (`archive_review` says why). What is still to read is in `archive-review.json`, so a
 restart carries on. Twelve hours after it started (`REVIEW_END_MS`, on the clock) a weekly run ends with the verdicts it
-has: the card says how many wait for the next review, which reads them first. If it read none, it says so and why.
+has: the review says how many wait for the next one, which reads them first. If it read none, it says so and why.
 Review now is never held and doesn't end early; pressed while a weekly run waits, it carries that run on. It counts in the
 hour like any job, so Summaries and AI priority can wait up to an hour after a large one.
 
-A run in which every job failed says so on the card, archives nothing, and has Review again.
+A run in which every job failed says so on its row, archives nothing, and has Try again.
 
-**The card** (`client/archive-review.tsx`) is one row of its own at the head of Needs you
+**The card** (`client/archive-review.tsx`) is one row at the end of Needs you, closed until a press opens it
 ([needs-you.md](needs-you.md#the-weekly-archive-review)).
 
 **A pick** (`review-archives-only-picks`, 1223) is the only way a review archives. It is recorded by
 `follow.archive-review-pick`, which only the app's card calls: it isn't in the handler map that agent tools, the bridge
-and `run_action` run from. Proven rows go together, a Can't prove row alone, a loose end never. Then, one workspace at a
+and `run_action` run from. Proven rows go together or one at a time, a Can't prove row alone, and a loose end alone and only with
+`anyway`, which the card sends after it said what is open and asked again. Then, one workspace at a
 time, right before its archive (`review-rereads-before-archive`, 1223.2): its agents, PRs, tasks and git are read again,
 and anything at work, open, uncommitted, unread, too slow or different from what the verdict saw keeps it, with the
 reason on its row. So does a workspace Follow-up no longer follows; only an archived one reads Already archived.
@@ -1126,6 +1085,10 @@ uses; a declared Done skips nothing here. A lone `.mcp.json` edit is restored on
 is kept in the report, and is put back if the workspace stays (after a crash, at the next start).
 A restart cuts it short: the stopping worker checks after each read, and again right before Paseo's archive, that it is
 still the one running; if not, it archives nothing and writes nothing on the row, and the next worker says so there.
+The folder it reads comes from the worker's first pass. When that hasn't run, because the worker started while background
+work is held, the pick proves the folder itself (`server/proven-folder.ts`): the checkout Paseo has for the workspace,
+when every one of its agents sits in that same one, in a subfolder or not. Each press proves it again, and only the review reads that proof. When they disagree, or there is no agent,
+nothing is archived and the row says that Follow-up hasn't looked at the workspace yet.
 
 Keep, and a loose end, hold until that workspace changes. Open rows come back with the next review.
 

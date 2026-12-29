@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { fakeServer, hangingHost, type Registered } from "./support/hanging-host";
 import { seed } from "./support/seed";
 import { FIXTURE } from "./support/sample-input";
+import { serveWorkerPaseo } from "./support/worker-paseo";
 
 /**
  * The line's agent input and its agent tool, on the real worker (contribute() from index.server.ts): sync_workspace's
@@ -25,6 +26,7 @@ test("sync_workspace milestone is stored per agent, and workspace_now returns th
   t.after(() => stop());
   const agent = (id: string) => ({ id, workspaceId: FIXTURE.workspaceId, labels: {}, parentAgentId: null, provider: "pi", status: "idle" });
   const paseo = { agents: { ref: (id: string) => ({ refresh: async () => ({ agent: agent(id) }) }) } };
+  t.after(serveWorkerPaseo(paseo));
   const run = (name: string, input: unknown) => { const h = handlers.get(name) as Registered | undefined; assert.ok(h, `${name} is registered`); return h.input.parseAsync(input).then(i => h.run(i, { paseo })); };
   const stored = async () => ((await run("follow.get", { workspaceId: FIXTURE.workspaceId })) as { workspace: { milestones?: Record<string, { now: string; done: string[]; next: string[] }> } }).workspace.milestones;
 

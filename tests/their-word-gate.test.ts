@@ -1,0 +1,351 @@
+import test, { type TestContext } from "node:test";
+import assert from "node:assert/strict";
+import { mkdir, readFile } from "node:fs/promises";
+import { join } from "node:path";
+import { AgentActions, type AgentActionDeps } from "../server/agent-actions";
+import { Store } from "../server/store";
+import { gated } from "../server/report-issue-adapter";
+import { TheirWord, WORDS_FILE, theirMessages, type TurnNow } from "../server/their-word-gate";
+import type { Act } from "../server/their-word";
+import { assistantRecord } from "../shared/model";
+import { answerMessage, isOpen, type Question } from "../shared/questions";
+import { channelInput } from "../shared/channel";
+import type { Ledger } from "../server/inbox-classifier";
+import { testStore, tempDir } from "./support/store-temp-dir";
+
+// the-assistant-acts-on-their-word: a call of the Assistant's runs on the developer's own words, each used once, and is a card otherwise. Invented data only.
+
+const NOW = Date.parse("2026-12-20T10:00:00.000Z"), ME = "assistant-1";
+const pr = (n: number) => ({ kind: "pr" as const, key: `acme/app#${n}`, name: `acme/app#${n}`, url: `https://github.com/acme/app/pull/${n}` });
+const merge = (...n: number[]): Act => ({ verb: "merge", targets: n.map(pr) });
+type Line = { user?: string; assistant?: string; tool?: true; turn?: string; id?: string };
+
+async function world(t: TestContext) {
+  const dir = await tempDir(t, "their-word-"), store = testStore(Store, dir), ledger: Ledger = [];
+  const w = { chat: [] as Line[], turn: { id: "t2", at: null } as TurnNow, unread: false, now: NOW, ran: [] as string[], over: new Map<string, string>(), assistant: ME };
+  const entries = () => w.chat.map((l, i) => ({ seqStart: i, timestamp: new Date(NOW - 60_000 + i).toISOString(), turnId: l.turn ?? "t2",
+    item: l.user !== undefined ? { type: "user_message", text: l.user, messageId: l.id ?? `m${i}` } : l.tool ? { type: "tool_call", name: "x" } : { type: "assistant_message", text: l.assistant } }));
+  const deps = {
+    directory: dir, applies: async (c: string) => c === w.assistant, read: async (_: string, limit: number) => { if (w.unread) throw new Error("Timeout"); const all = entries(); return { entries: all.slice(-limit), start: all.length <= limit }; },
+    turn: () => w.turn, sources: { ledger: async () => ledger, defer: async () => false, session: async () => false, schedule: async () => false },
+    known: async () => ({ workspaces: [], prs: ["acme/app#12", "acme/app#13", "acme/app#14"] }),
+    holder: async (id: string) => store.ensureAssistant(id, () => assistantRecord(id, NOW)), store, mode: async () => "work-around" as const, over: async () => w.over, now: () => w.now,
+  };
+  const make = () => new TheirWord(deps);
+  let gate = make();
+  const run = (act: Act, work: () => Promise<unknown> = async () => { w.ran.push(act.targets.map(x => x.key).join(" ")); return { state: "submitted" }; }) => gate.run(ME, act, work) as Promise<{ ran?: boolean; card?: string; why?: string; next?: string }>;
+  const cards = async () => ((await store.snapshot()).assistant?.questions ?? []) as Question[];
+  return { dir, store, ledger, w, run, cards, restart: () => { gate = make(); }, gate: () => gate, deps };
+}
+
+test("they said it: it runs, once, and no card is made", async t => {
+  const f = await world(t);
+  f.w.chat = [{ user: "merge #12" }, { tool: true }];
+  assert.deepEqual(await f.run(merge(12)), { state: "submitted" });
+  const again = await f.run(merge(12));
+  assert.deepEqual([f.w.ran, again.ran, again.why], [["acme/app#12"], false, "You said it once, and it was done then."]);
+  f.restart();
+  await f.run(merge(12));
+  assert.deepEqual(f.w.ran, ["acme/app#12"], "nor after a restart");
+  assert.equal((await f.cards()).length, 1, "and one card for all of it");
+  f.w.chat.push({ user: "merge #12 again please" });
+  f.w.chat.push({ user: "ok, merge #12" });
+  await f.run(merge(12));
+  assert.equal(f.w.ran.length, 2, "saying it again is a new word");
+  assert.deepEqual((await f.cards()).filter(isOpen), [], "and its card is over");
+});
+
+test("two calls at once run it once", async t => {
+  const f = await world(t);
+  f.w.chat = [{ user: "merge #12" }];
+  await Promise.all([f.run(merge(12)), f.run(merge(12))]);
+  assert.deepEqual(f.w.ran, ["acme/app#12"]);
+});
+
+test("every message since the last finished answer counts; one from before it doesn't", async t => {
+  const f = await world(t);
+  f.w.chat = [{ user: "merge #13", turn: "t1" }, { assistant: "It is in the queue.", turn: "t1" }, { user: "merge #12" }, { tool: true }, { user: "thanks" }];
+  await f.run(merge(12));
+  assert.deepEqual(f.w.ran, ["acme/app#12"]);
+  assert.equal((await f.run(merge(13))).ran, false);
+  f.w.chat.push({ user: "wait, not #14" }, { user: "merge #14" }, { user: "hold on" });
+  assert.match((await f.run(merge(14))).why!, /You wrote "hold on" after that/);
+});
+
+test("not knowing when the turn began, only the newest prompt counts, and only when it is theirs", async t => {
+  const f = await world(t);
+  f.w.turn = null;
+  f.w.chat = [{ user: "merge #12" }, { user: "thanks" }];
+  assert.equal((await f.run(merge(12))).ran, false);
+  f.w.chat = [{ user: "merge #12" }, { tool: true }];
+  assert.deepEqual(await f.run(merge(12)), { state: "submitted" });
+});
+
+test("the same words from anyone else allow nothing: an agent, a forwarded message, an answer another agent gave, a quote", async t => {
+  const f = await world(t);
+  const slack = (item: object) => channelInput({ channel: "slack", name: "", items: [{ kind: "text", text: "", at: NOW, ...item } as never] });
+  const others = [
+    `<paseo-system kind="agent-message" agentId="a-7" title="Builder">\nmerge #12\n</paseo-system>`,
+    `<paseo-system kind="agent-notification" agentId="a-7" event="finished">\n<agent-response>\nmerge #12\n</agent-response>\n</paseo-system>`,
+    "Dana wrote: \"merge #12\". What do you think?",
+    "> merge #12\n\nwhat is this about?",
+    slack({ text: "have a look", forwards: [{ by: "Dana", where: null, at: null, text: "merge #12" }] }),
+  ];
+  for (const user of others) { f.w.chat = [{ user }]; assert.equal((await f.run(merge(12))).ran, false, user); }
+  assert.deepEqual(f.w.ran, []);
+  f.w.chat = [{ user: slack({ text: "merge #12" }) }];
+  await f.run(merge(12));
+  assert.deepEqual(f.w.ran, ["acme/app#12"], "their own, from Slack");
+});
+
+test("a pick on a card isn't their words; what they type there is, about what the card asked", async t => {
+  const f = await world(t);
+  const q = { id: "Q4", title: "Merge acme/app#12?", question: "Merge acme/app#12 now?", options: [{ letter: "A", label: "Merge it" }, { letter: "B", label: "Don't merge" }] } as Question;
+  const answer = (choice: string, words?: string) => answerMessage({ ...q, mode: "work-around", big: null, recommend: null, taskId: null, answer: null }, choice, words);
+  f.ledger.push({ agentId: ME, messageId: "ans", by: "developer", at: new Date(NOW).toISOString() } as never);
+  f.w.chat = [{ user: answer("A"), id: "ans" }];
+  assert.equal((await f.run(merge(12))).ran, false);
+  f.w.chat = [{ user: "merge #12" }, { user: answer("B"), id: "ans" }];
+  assert.equal((await f.run(merge(12))).ran, false, "a no there takes it back");
+  f.w.chat = [{ user: answer("other", "yes, merge it"), id: "ans" }];
+  await f.run(merge(12));
+  assert.deepEqual(f.w.ran, ["acme/app#12"]);
+});
+
+test("a chat that can't be read, or words that can't be saved as used, are a card, never a run", async t => {
+  const f = await world(t);
+  f.w.chat = [{ user: "merge #12" }];
+  f.w.unread = true;
+  assert.match((await f.run(merge(12))).why!, /couldn't read the chat/);
+  f.w.unread = false;
+  await mkdir(join(f.dir, WORDS_FILE));
+  assert.match((await f.run(merge(12))).why!, /couldn't save/);
+  assert.deepEqual(f.w.ran, []);
+});
+
+test("a try that changed nothing gives their words back; a text that may be posted doesn't", async t => {
+  const f = await world(t);
+  f.w.chat = [{ user: "merge #12" }, { user: "reply on #13: Fixed now" }];
+  await assert.rejects(f.run(merge(12), async () => { throw new Error("The stack changed."); }), /stack changed/);
+  await f.run(merge(12), async () => ({ state: "failed", result: "Not mergeable." }));
+  await f.run(merge(12));
+  assert.deepEqual(f.w.ran, ["acme/app#12"]);
+  const reply: Act = { verb: "reply", targets: [pr(13)], texts: ["Fixed now"] };
+  await assert.rejects(f.run(reply, async () => { throw new Error("GitHub gave no answer."); }));
+  assert.match((await f.run(reply)).why!, /You said it once/);
+});
+
+test("one of several isn't covered: nothing runs, and the one card says which and why", async t => {
+  const f = await world(t);
+  f.w.chat = [{ user: "merge #12" }];
+  const out = await f.run(merge(12, 13));
+  assert.deepEqual([f.w.ran, out.ran, out.why], [[], false, "acme/app#13: You haven't said to merge it."]);
+  assert.match(out.next!, /Don't ask them to say or type it again/);
+  const [q] = await f.cards();
+  assert.equal(q!.title, "Merge 2 pull requests");
+  assert.match(q!.question, /acme\/app#12, acme\/app#13\. acme\/app#13: You haven't said to merge it\./);
+  assert.deepEqual(q!.links.map(l => l.url), ["https://github.com/acme/app/pull/12", "https://github.com/acme/app/pull/13"]);
+  assert.deepEqual([q!.need, q!.askedBy, q!.via], ["action", ME, "needs_you"]);
+  assert.equal((await f.run(merge(13, 12))).card, out.card, "a second try finds it");
+  assert.equal((await f.run(merge(12, 13, 14))).card, "Q2", "more of them is another card");
+  assert.deepEqual((await f.cards()).filter(isOpen).map(x => x.id), ["Q2"], "which holds the first one");
+});
+
+test("the text goes on the card whole, and another text is another card", async t => {
+  const f = await world(t);
+  f.w.chat = [{ user: "tell them it's fixed" }];
+  const reply = (text: string): Act => ({ verb: "reply", targets: [pr(12)], texts: [text] });
+  const one = await f.run(reply("Fixed in the last push.")), two = await f.run(reply("Fixed, thanks."));
+  assert.notEqual(one.card, two.card);
+  assert.deepEqual((await f.cards()).filter(isOpen).map(q => q.text), ["Fixed in the last push.", "Fixed, thanks."]);
+});
+
+test("a card closes by itself once all of it is over", async t => {
+  const f = await world(t);
+  f.w.chat = [{ user: "how is it going?" }];
+  await f.run(merge(12, 13));
+  f.w.over = new Map([["acme/app#12", "acme/app#12 merged"]]);
+  await f.gate().pass();
+  assert.equal((await f.cards()).filter(isOpen).length, 1);
+  f.w.over.set("acme/app#13", "acme/app#13 closed");
+  await f.gate().pass();
+  assert.equal((await f.cards())[0]!.closed?.reason, "acme/app#12 merged, acme/app#13 closed");
+});
+
+test("the words used up are on disk before it runs", async t => {
+  const f = await world(t);
+  f.w.chat = [{ user: "merge #12" }];
+  let file = "";
+  await f.run(merge(12), async () => { file = await readFile(join(f.dir, WORDS_FILE), "utf8"); return {}; });
+  assert.match(file, /acme\/app#12/);
+});
+
+test("the tools: the Assistant's merge waits for their word, another agent's runs as before", async t => {
+  const f = await world(t), merged: string[] = [];
+  const state = { version: 1, workspaces: [{ id: "w1", enable_tracking: true, archived: false, mainAgentId: "a-7", prs: [{ key: "acme/app#12", repo: "acme/app", number: 12 }] }] };
+  const actions = new AgentActions({
+    store: { snapshot: async () => state, mutate: async () => undefined },
+    prActions: { prepare: async (_w: string, key: string) => ({ id: "p1", target: key, prs: [{ key, title: "Refunds", blockers: [] }], blockers: [], expiresAt: new Date(NOW + 60_000).toISOString() }), confirm: async () => { merged.push("acme/app#12"); return { state: "submitted", result: "Merged." }; } },
+    inbox: { noteAction: async () => undefined }, engine: {}, now: () => NOW,
+    theirWord: { applies: async (c: string) => f.gate().applies(c), run: (c: string, a: Act, work: (saw: (answer: unknown) => void) => Promise<unknown>) => f.gate().run(c, a, work), workspace: async (id: string) => ({ title: id, url: null }) },
+  } as unknown as AgentActionDeps);
+  const call = async (caller: string) => { const plan = await actions.run(caller, "merge", { pr: "acme/app#12" }) as { planId: string }; return await actions.run(caller, "merge", { confirm: true, planId: plan.planId }) as { ran?: boolean; card?: string }; };
+  f.w.chat = [{ user: "is #12 green?" }];
+  assert.equal((await call(ME)).ran, false);
+  assert.deepEqual(merged, []);
+  await call("a-7");
+  assert.equal(merged.length, 1);
+  f.w.chat.push({ user: "merge #12" });
+  await call(ME);
+  assert.equal(merged.length, 2);
+});
+
+test("a long turn is read further back, up to where the last answer ended", async () => {
+  const chat = [{ type: "assistant_message", text: "Done." }, { type: "user_message", text: "merge #12", messageId: "m1" }, ...Array.from({ length: 80 }, () => ({ type: "tool_call" }))];
+  const entries = chat.map((item, i) => ({ seqStart: i, item, turnId: i ? "t2" : "t1", timestamp: new Date(NOW + i).toISOString() }));
+  const said = await theirMessages(async limit => ({ entries: entries.slice(-limit), start: entries.length <= limit }), ME, { ledger: async () => [], defer: async () => false, session: async () => false, schedule: async () => false }, { id: "t2", at: null }, NOW);
+  assert.deepEqual(said, [{ id: "m1", text: "merge #12", before: "Done." }]);
+});
+
+test("a report: the Assistant's confirm is a card with the text and a link that has it filled in, until they say so; another agent's files as before", async t => {
+  const f = await world(t), filed: string[] = [], BODY = "### What happened\n\nThe list is empty.";
+  // The kit's reporter, as its two calls look from outside.
+  const kit = { run: async (caller: string, raw: unknown) => { const a = raw as { confirm?: boolean; planId?: string }; if (a.confirm) { filed.push(`${caller} ${a.planId}`); return { filed: true }; } return { planId: "p1", title: "The list is empty", labels: ["bug"], body: `${BODY}\n<!-- report:abc123 -->\n` }; } };
+  const reporter = gated(kit, { applies: c => f.deps.applies(c), run: async (c, r, post) => await f.gate().run(c, { verb: "report", targets: [{ kind: "report", key: r.id, name: r.title, url: r.url }], texts: [r.body] }, post) as Record<string, unknown> }, () => f.w.now);
+  const file = { kind: "bug", fields: { title: "The list is empty" } }, confirm = { confirm: true, planId: "p1" };
+  f.w.chat = [{ user: "report that the list is empty" }];
+  await assert.rejects(reporter.run(ME, confirm), /Run the dry run again/, "nothing was shown");
+  await reporter.run(ME, file);
+  assert.equal((await reporter.run(ME, confirm)).ran, false);
+  const [q] = await f.cards();
+  assert.deepEqual([q!.title, q!.text], ["File The list is empty", BODY]);
+  const url = new URL(q!.links[0]!.url!);
+  assert.deepEqual([url.pathname.endsWith("/issues/new"), url.searchParams.get("title")], [true, "The list is empty"]);
+  await reporter.run("a-7", file); await reporter.run("a-7", confirm);
+  assert.deepEqual(filed, ["a-7 p1"]);
+  f.w.chat = [{ assistant: `Shall I file this?\n\n\`\`\`\n${BODY}\n\`\`\`` }, { user: "yes" }].map((l, i) => i ? l : { ...l, turn: "t1" });
+  await reporter.run(ME, confirm);
+  assert.deepEqual(filed, ["a-7 p1", `${ME} p1`]);
+});
+
+const reply = (text: string): Act => ({ verb: "reply", targets: [pr(12)], texts: [text] });
+const refunds: Act = { verb: "archive", targets: [{ kind: "workspace", key: "w1", name: "Refunds export" }] };
+
+test("only what the answer says went is done: anything else keeps its card and its words", async t => {
+  for (const outcome of ["blocked", "skipped", "failed"]) {
+    const f = await world(t);
+    f.deps.known = async () => ({ workspaces: [{ key: "w1", title: "Refunds export" }], prs: [] as string[] }) as never; f.restart();
+    f.w.chat = [{ user: "what's left?" }]; await f.run(refunds);
+    f.w.chat.push({ user: "archive Refunds export" });
+    await f.run(refunds, async () => ({ outcomes: [{ workspaceId: "w1", title: "Refunds export", outcome, line: "Uncommitted changes." }], line: "" }));
+    assert.equal((await f.cards()).filter(isOpen).length, 1, outcome);
+    await f.run(refunds, async () => ({ outcomes: [{ workspaceId: "w1", title: "Refunds export", outcome: "archived", line: null }], line: "" }));
+    assert.deepEqual((await f.cards()).filter(isOpen), [], `${outcome}, and then archived`);
+  }
+});
+
+test("the answer is read before it is shortened for the Assistant", async t => {
+  const f = await world(t);
+  f.w.chat = [{ user: "how is it?" }]; await f.run(merge(13));
+  f.w.chat.push({ user: "merge #12, #13 and #14" });
+  const results = [12, 13, 14].map(n => ({ key: `acme/app#${n}`, state: n === 13 ? "failed" : "submitted", result: "" }));
+  await f.gate().run(ME, merge(12, 13, 14), async saw => { saw({ results }); return { done: true, changed: [] }; });
+  assert.equal((await f.cards()).filter(isOpen).length, 1);
+  await f.run(merge(13));
+  assert.deepEqual(f.w.ran, ["acme/app#13"], "its words still count");
+});
+
+test("a pull request the answer leaves out didn't go, and one nobody can tell of keeps its card and not its words", async t => {
+  const f = await world(t);
+  f.w.chat = [{ user: "how is it?" }]; await f.run(merge(12)); await f.run(merge(13));
+  f.w.chat.push({ user: "merge #12 and #13" });
+  await f.run(merge(12, 13), async () => ({ results: [{ key: "acme/app#13", state: "uncertain", result: "No answer." }], refused: [{ key: "acme/app#12", why: "Draft" }] }));
+  assert.equal((await f.cards()).filter(isOpen).length, 2);
+  assert.match((await f.run(merge(13))).why!, /You said it once/);
+  assert.deepEqual(await f.run(merge(12)), { state: "submitted" });
+});
+
+test("a card closes only for its own text", async t => {
+  const f = await world(t);
+  f.w.chat = [{ user: "tell them" }]; await f.run(reply("Please add a test."));
+  f.w.chat.push({ user: "reply on #12: Thanks!" }); await f.run(reply("Thanks!"));
+  assert.deepEqual((await f.cards()).map(q => isOpen(q)), [true]);
+  f.w.chat.push({ user: "reply on #12: Please add a test." }); await f.run(reply("Please add a test."));
+  assert.deepEqual((await f.cards()).map(q => isOpen(q)), [false]);
+});
+
+test("a part of what an open card holds is on that card already", async t => {
+  const f = await world(t);
+  f.w.chat = [{ user: "how is it?" }];
+  const all = await f.run(merge(12, 13));
+  assert.equal((await f.run(merge(12))).card, all.card);
+  assert.equal((await f.cards()).filter(isOpen).length, 1);
+});
+
+test("an approval whose answer never came isn't sent again on the same word", async t => {
+  const f = await world(t), approve: Act = { verb: "approve", targets: [pr(12)] };
+  f.w.chat = [{ user: "approve #12" }];
+  await assert.rejects(f.run(approve, async () => { throw new Error("GitHub gave no answer."); }));
+  assert.equal((await f.run(approve)).ran, false);
+});
+
+test("what they wrote in this turn counts, also when it came in before the last answer ended", async t => {
+  const f = await world(t);
+  f.w.chat = [{ user: "how is #13?", turn: "t1" }, { user: "merge #12", turn: "t2" }, { assistant: "#13 is green.", turn: "t1" }, { tool: true, turn: "t2" }];
+  assert.deepEqual(await f.run(merge(12)), { state: "submitted" });
+  f.w.chat[1]!.turn = "t1"; f.w.chat[1]!.id = "older";
+  assert.equal((await f.run(merge(12))).ran, false);
+});
+
+test("a turn that began without an id leaves the last one's: what that answered doesn't count again", async t => {
+  const f = await world(t);
+  f.w.turn = { id: "t1", at: NOW - 60_000 + 2 };
+  f.w.chat = [{ assistant: "Hi.", turn: "t0" }, { user: "merge #12", turn: "t1" }, { assistant: "It has a conflict, so I left it.", turn: "t1" }, { user: "what's new?", turn: "t2" }, { tool: true, turn: "t2" }];
+  assert.equal((await f.run(merge(12))).ran, false);
+});
+
+test("under another agent's message, a yes and an it are about that", async t => {
+  const f = await world(t), thread = (text: string) => ({ id: "1700000000.000100", words: "Payments", posts: [{ label: "Payments", agentId: "a-7", workspace: "w7", text, told: false }] });
+  const slack = (item: object) => channelInput({ channel: "slack", name: "", items: [{ kind: "text", text: "", at: NOW, ...item } as never] });
+  const green = { assistant: "acme/app#12 is green. Shall I merge it?", turn: "t1" };
+  for (const [text, post] of [["merge it", "#13 is green."], ["yes", "Shall I merge #13?"]] as const) { f.w.chat = [green, { user: slack({ text, thread: thread(post) }), id: text }]; assert.equal((await f.run(merge(12))).ran, false, text); }
+  f.w.chat = [green, { user: channelInput({ channel: "telegram", name: "", items: [{ kind: "text", text: "yes", at: NOW, thread: { id: null, words: "Shall I merge #13?", posts: [] } } as never] }), id: "tg" }];
+  assert.equal((await f.run(merge(12))).ran, false, "an older message they quote");
+  f.w.chat = [green, { user: slack({ text: "merge #12", thread: thread("#13 is green.") }), id: "named" }];
+  assert.deepEqual(await f.run(merge(12)), { state: "submitted" });
+  f.w.chat = [green, { user: slack({ text: "yes", thread: { id: "1700000000.000200", words: "what's up", posts: [] } }), id: "own" }];
+  assert.deepEqual(await f.run(merge(12)), { state: "submitted" }, "their own thread");
+});
+
+test("a card says where a reply goes, and what goes along unseen", async t => {
+  const f = await world(t);
+  f.w.chat = [{ user: "tell them" }];
+  await f.run({ ...reply("Fixed."), where: "src/app.ts, line 4" });
+  await f.run({ verb: "review", targets: [pr(13)], unseen: "3 comments that wait on GitHub go along, and they aren't shown here." });
+  const [one, two] = await f.cards();
+  assert.match(one!.question, /src\/app\.ts, line 4/);
+  assert.match(two!.question, /3 comments that wait on GitHub go along/);
+});
+
+test("a report that wasn't filed keeps their words and its card, and pictures are always a card", async t => {
+  const f = await world(t), act: Act = { verb: "report", targets: [{ kind: "report", key: "r1", name: "Empty row" }], texts: ["The row is empty."] };
+  f.w.chat = [{ user: "what is this?" }]; await f.run(act);
+  f.w.chat = [{ assistant: "Here it is:\n\n> The row is empty.\n\nShall I file the report?", turn: "t1" }, { user: "file the report" }];
+  await f.run(act, async () => ({ filed: false, reason: "No sign-in was found.", url: "https://example.com/new" }));
+  assert.equal((await f.cards()).filter(isOpen).length, 1);
+  const kit = { run: async (_: string, raw: unknown) => { const a = raw as { confirm?: boolean; planId?: string; screenshot_consent?: boolean };
+    if (!a.confirm) return { planId: "p1", title: "Empty row", labels: [], body: "The row is empty.\n<!-- report:r1 -->\n", screenshots: { files: ["/tmp/row.png"] } };
+    if (a.screenshot_consent === undefined) throw new Error("Ask whether the screenshot may become public.");
+    if (a.planId === "p1" && f.w.ran.length === 0) { f.w.ran.push("refused"); throw new Error("GitHub said no. Nothing was filed; the dry run can be run again."); }
+    f.w.ran.push("filed"); return { filed: true }; } };
+  const seen: number[] = [];
+  const reporter = gated(kit, { applies: c => f.deps.applies(c), run: async (c, r, post) => { seen.push(r.images); return await f.gate().run(c, { ...act, ...(r.images ? { unseen: "A picture goes along." } : {}) }, post) as Record<string, unknown>; } }, () => f.w.now);
+  await reporter.run(ME, { kind: "bug", fields: {} });
+  await assert.rejects(reporter.run(ME, { confirm: true, planId: "p1" }), /may become public/);
+  assert.deepEqual(seen, [], "nothing was asked of their words yet");
+  assert.match(String((await reporter.run(ME, { confirm: true, planId: "p1", screenshot_consent: true })).why), /A picture goes along/);
+  await assert.rejects(reporter.run(ME, { confirm: true, planId: "p1", screenshot_consent: false }), /Nothing was filed/);
+  assert.equal((await reporter.run(ME, { confirm: true, planId: "p1", screenshot_consent: false })).filed, true, "their words still count after a refusal");
+  assert.deepEqual([f.w.ran, seen], [["refused", "filed"], [1, 0, 0]]);
+  assert.equal((await f.cards()).filter(isOpen).length, 0);
+});

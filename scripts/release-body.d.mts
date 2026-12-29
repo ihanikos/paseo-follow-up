@@ -2,6 +2,7 @@ export type Source = {
   tags(): string[];
   file(ref: string, path: string): string | null;
   added(from: string, to: string): string[];
+  lastSeen(from: string, to: string, path: string): string | null;
 };
 export const VERIFIED: string;
 export const MAINTENANCE: string;
@@ -18,6 +19,8 @@ export const LATEST: string;
 export function install(tag: string, src: Source, options?: { pinned?: boolean }): { cmd: string; line: string };
 export function verifiedAtTag(tag: string, src: Source): boolean;
 export function releaseBody(tag: string, src: Source, options?: { notes?: string | null; backfill?: boolean }): string;
+export function nextBeta(version: string): string;
+export function nextBetaBody(ref: string, src: Source): { tag: string; body: string };
 export function ownNotes(body: string | null | undefined): { text: string; replaced: string[] };
 export function framed(body: string | null | undefined): boolean;
 export function hasNotes(body: string | null | undefined): boolean;

@@ -142,7 +142,9 @@ stop.
      curated section. A beta with no fragments says "Maintenance release; no user-visible changes." The install
      command appears once, at the top; `## Install` holds the update command, the dist-tag note, the Paseo floor and,
      only when that run did those checks, the verification sentence. Preview a body
-     with `node scripts/release-body.mjs <tag>`. This is the GitHub page only: in the app, What's new opens after
+     with `node scripts/release-body.mjs <tag>`, or the next beta's
+     from this commit with `--next`. CI runs `--next` on every pull request and push (`a-beta-page-renders-before-its-tag`),
+     so a note it can't render fails there and not after npm has the version (v2.12.0-beta.0). This is the GitHub page only: in the app, What's new opens after
      a stable update that brings new release notes, unless the switch is off; betas never do. So every stable
      section, a patch's included, is written for that sheet. `tests/release-body.test.ts` covers the format and that the workflow uses the renderer.
 6. `scripts/publish-npm.mjs` waits up to 45 minutes for matching registry integrity **and** the expected dist-tag.

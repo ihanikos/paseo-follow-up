@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { archiveAllConfirm } from "../shared/finish";
 import { REVIEW_ACTIONS, archiveReviewSettingSchema, type ReviewView } from "../shared/archive-review";
 import { SCALE } from "../shared/scale";
 import { treeForAgent } from "../shared/agent-tree";
@@ -11,12 +12,14 @@ import { PERIODS as USAGE_PERIODS } from "../shared/usage-stats";
 import { FEATURE_IDS, type FeatureId } from "../shared/features.mjs";
 import { CARDS_NOTE, cardAsInput, isVideo } from "../shared/cards";
 import { cardMedia } from "./cards";
+import type { Changed } from "../shared/plan-change";
+import type { State } from "../shared/model";
+import { actionChanges, agentSettingChanges, halfAWait, planNamed, workflowChanges } from "./saved-parts";
 import { MAX_IMAGES } from "../shared/images";
 import { QUESTION_REF } from "../shared/outside-run";
 import { z } from "zod";
 import { REDACTION_RULES_MAX, redactionRuleSchema } from "../shared/channel";
-import { AGENT_ROLES, agentMessagesPerHourSchema, savedRoleSchema, taskUpdateSettingsSchema, turnDispositionSettingsSchema } from "../shared/agent-settings";
-import { wakeSettingsSchema } from "../shared/task-wakes";
+import { AGENT_ROLES, agentMessagesPerHourSchema, savedRoleSchema, taskUpdateSettingsSchema, outdatedAskSettingsSchema, turnDispositionSettingsSchema } from "../shared/agent-settings";
 import { landedSettingsSchema } from "../shared/landed-closes";
 import { ONBOARDING_ACTIONS, stepSchema } from "../shared/onboarding";
 import { setPrWorkflowInputSchema } from "../shared/workflows";
@@ -37,7 +40,7 @@ import { compareVersions } from "../shared/version";
 import { githubRepoSchema, prKeySchema } from "../shared/forge";
 import { DECISIONS } from "../shared/issue-triage";
 import { QUOTE_MAX, REVIEW_EVENTS, REVIEW_IMAGES_MAX, REVIEW_OPS, boxSchema, reviewForAgent } from "../shared/pr-review";
-import { BATCH_ACTIONS, BATCH_KEYS_MAX, REPLY_MAX, inboxForAgent, prSectionsSchema, threadsForAgent, reviewsForAgent, filesForAgent, patchForAgent, factsForAgent } from "../shared/pr-inbox";
+import { BATCH_ACTIONS, tagsPr, BATCH_KEYS_MAX, REPLY_MAX, inboxForAgent, prSectionsSchema, threadsForAgent, reviewsForAgent, filesForAgent, patchForAgent, factsForAgent } from "../shared/pr-inbox";
 
 /** decide_issue's arguments as the RPC and its dry run take them. */
 const issueArgs = (a: Record<string, any>) => ({ repo: a.repo, number: a.number, decision: a.decision,
@@ -73,23 +76,47 @@ export type RpcTool = {
   toRpc?: (args: Record<string, any>, caller?: string) => unknown;
   /** A read RPC whose answer the dry run shows as `before`. */
   before?: { rpc: string; input?: (args: Record<string, any>) => unknown };
+  /** What the dry run saw that the confirm goes by, so it does nothing to what changed in between. */
+  pin?: (before: any) => Record<string, unknown>;
   guard?: (args: Record<string, any>, caller: string) => string | null;
+  /** Why this call would drop something saved that it doesn't name, or null. */
+  drops?: (args: Record<string, any>, state: State) => string | null;
   /** A read's answer as the agent gets it, from the RPC's answer and the tool's arguments (bounding a list that grows). */
   view?: (out: any, args: Record<string, any>) => unknown;
+  /** What an agent never gets, taken out of every answer: the read, the dry run's `before` and the confirm's result. */
+  seen?: (out: any) => unknown;
+  /** What the developer is asked for this change, from the arguments and the `before` read's answer (null: it failed): the dry run's `question`. Undefined only when there is nothing to ask. */
+  asks?: (args: Record<string, any>, before: any) => string | undefined;
+  /** Every value the change makes other than it is now, for the dry run: the ones its arguments don't name too. Throws why it can't be done. */
+  changes?: (change: any, before: any) => Changed[] | undefined;
   /** Its RPC does one thing once however often it runs with one input (a reply id): a failed confirm keeps its plan, so the same planId tries again. */
   again?: true;
   /** Arguments that are secrets (a row's field value): the dry run shows them as "(hidden)", never their text. */
   hidden?: readonly string[];
 };
 
+/**
+ * Whom a line answers is set by a person in Settings (a-person-sets-who-a-line-answers): an agent hears that a one-time
+ * code is open and where it shows, never the code or the link with it.
+ */
+const lineSeen = (name: "Telegram" | "Slack") => (out: any) => {
+  if (!out || typeof out !== "object") return out;
+  const { pairing: _pairing, code, ...rest } = out;
+  return { ...rest, code: code ? { state: code.state, left: code.left } : null,
+    ...(code ? { next: `${code.state === "open" ? "A one-time code is open" : "The one-time code no longer works; a new one is a press away"}. Only the developer sees it, in Follow-up's Settings → Connections → ${name}: whoever sends it is the one the line answers.` } : {}) };
+};
+
 /** pr_review's arguments as the pane's request: an agent's quote is the words alone (the server finds their place). */
 const reviewArgs = (a: Record<string, any>) => ({ key: a.key, op: a.op, ...(a.quote ? { quote: { exact: a.quote, prefix: "", suffix: "" } } : {}),
-  ...(a.image !== undefined ? { image: a.image } : {}), ...(a.box ? { box: a.box } : {}),
-  ...(a.body !== undefined ? { body: a.body } : {}), ...(a.id ? { id: a.id } : {}), ...(a.event ? { event: a.event } : {}), ...(a.summary !== undefined ? { summary: a.summary } : {}) });
+  ...(a.image !== undefined ? { image: a.image } : {}), ...(a.box ? { box: a.box } : {}), ...(a.path || a.line ? { line: { path: a.path ?? "", side: a.side ?? "new", line: a.line ?? 0, ...(a.from ? { from: a.from } : {}), code: [] } } : {}), ...(a.thread ? { reply: a.thread } : {}),
+  ...(a.body !== undefined ? { body: a.body } : {}), ...(a.id ? { id: a.id } : {}), ...(a.event ? { event: a.event } : {}), ...(a.summary !== undefined ? { summary: a.summary } : {}), ...(a.head ? { head: a.head } : {}) });
 const id = z.string().trim().min(1).max(200);
 const repo = githubRepoSchema();
 const confirm = { planId: id.optional(), confirm: z.boolean().optional() };
 const none = z.strictObject({});
+
+/** pr_batch's names on the wire: one field, whatever the action adds or takes back. */
+const batchNames = (a: { action?: unknown; reviewers?: unknown; labels?: unknown; assignees?: unknown }) => { const names = tagsPr(String(a.action)) ? a.labels ?? a.assignees : a.reviewers; return names ? { reviewers: names } : {}; };
 
 export const RPC_TOOLS: readonly RpcTool[] = [
   // Settings -> Agents
@@ -108,7 +135,14 @@ export const RPC_TOOLS: readonly RpcTool[] = [
       ready: (out.workspaces ?? []).filter(w => w.readyToArchive).slice(0, 200).map(w => ({ workspaceId: w.workspaceId, title: w.title, ...(w.done ? { done: true } : {}) })),
       stays: (out.workspaces ?? []).filter(w => !w.readyToArchive).slice(0, 200).map(w => ({ workspaceId: w.workspaceId, title: w.title, why: w.line })) }) },
   { name: "archive_finished", rpc: "follow.archive-finished", kind: "planned", before: { rpc: "follow.finish-status" },
-    input: z.strictObject({ workspaceIds: z.array(id).min(1).max(SCALE.workspaces).optional(), ...confirm }), toRpc: a => a.workspaceIds ? { workspaceIds: a.workspaceIds } : {} },
+    input: z.strictObject({ workspaceIds: z.array(id).min(1).max(SCALE.workspaces).optional(), ...confirm }), toRpc: a => a.workspaceIds ? { workspaceIds: a.workspaceIds } : {},
+    // archive-questions-name-what-is-lost: Archive N's own confirm, for the ready ones this call names.
+    asks: (a, before: { workspaces?: { workspaceId: string; readyToArchive: boolean }[] } | null) => {
+      // Which ones isn't known: the warning stays, without a count.
+      if (!before?.workspaces) return ["Archive the finished workspaces? Follow-up couldn't read which ones are ready.", ...archiveAllConfirm(2).split("\n").slice(1)].join("\n");
+      const n = before.workspaces.filter(w => w.readyToArchive && (!a.workspaceIds || a.workspaceIds.includes(w.workspaceId))).length;
+      return n ? archiveAllConfirm(n) : undefined;
+    } },
   // The weekly archive review (shared/archive-review.ts): read, and what an agent may do. No tool records a pick.
   { name: "archive_review", rpc: "follow.archive-review", kind: "read", input: none,
     view: (out: { review: ReviewView | null; evidence: Record<string, string[]> }) => out.review ? { ...out.review, rows: out.review.rows.map(r => ({ ...r, evidence: out.evidence[r.workspaceId] ?? [] })) } : { review: null } },
@@ -119,7 +153,7 @@ export const RPC_TOOLS: readonly RpcTool[] = [
     input: z.strictObject({ projectId: id.optional(), enable_default_tracking: z.boolean().optional(), ...confirm }) },
   // Settings -> Pull requests -> How they ship (workflow, merge method and review fixes, per repository or the default)
   { name: "pr_workflow", rpc: "follow.pr-workflow", kind: "read", input: z.strictObject({ refresh: z.boolean().optional() }) },
-  { name: "set_pr_workflow", rpc: "follow.set-pr-workflow", kind: "planned", before: { rpc: "follow.pr-workflow" }, input: setPrWorkflowInputSchema.extend(confirm) },
+  { name: "set_pr_workflow", rpc: "follow.set-pr-workflow", kind: "planned", before: { rpc: "follow.pr-workflow" }, changes: workflowChanges, input: setPrWorkflowInputSchema.extend(confirm) },
   // PR statistics (docs/pr-stats.md): the page's model, Settings -> Pull requests -> Statistics, and its writes. Turning a repository
   // on shows the estimate first (the dry run's `before`), like the opt-in sheet.
   // The Pull requests page (docs/prs.md#the-pull-requests-page): its sections, a PR's description, its batches and its
@@ -135,18 +169,23 @@ export const RPC_TOOLS: readonly RpcTool[] = [
       : { key: out.key, body: out.body, ...factsForAgent(out), threads: threadsForAgent(out), ...(out.reviews?.length ? { reviews: reviewsForAgent(out) } : {}), files: filesForAgent(out), ...(out.review && (out.review.comments.length || out.review.summary || out.review.onGithub) ? { review: reviewForAgent(out.review) } : {}) } },
   // pr_patch reads one changed file's patch, as the pane does when the file opens (invariant 331).
   { name: "pr_patch", rpc: "follow.pr-patch", kind: "read", input: z.strictObject({ key: prKeySchema("Use owner/repo#number keys from pr_inbox."), path: z.string().min(1).max(1000) }), view: out => patchForAgent(out) },
+  // pr_viewed sets GitHub's Viewed mark on one file, the box in the pane's All view; pr_detail's files say which are.
+  { name: "pr_viewed", rpc: "follow.pr-viewed", kind: "planned", input: z.strictObject({ key: prKeySchema("Use owner/repo#number keys from pr_inbox."), path: z.string().min(1).max(1000), viewed: z.boolean().default(true), ...confirm }), toRpc: a => ({ key: a.key, path: a.path, viewed: a.viewed }), seen: () => ({}) },
   { name: "pr_reply", rpc: "follow.pr-thread", kind: "planned", before: { rpc: "follow.pr-thread-plan", input: a => ({ key: a.key, thread: a.thread, action: "reply", body: a.body }) },
     input: z.strictObject({ key: prKeySchema("Use owner/repo#number keys from pr_inbox."), thread: id, body: z.string().trim().min(1).max(REPLY_MAX), ...confirm }), toRpc: a => ({ key: a.key, thread: a.thread, action: "reply", body: a.body }) },
   { name: "pr_resolve", rpc: "follow.pr-thread", kind: "planned", before: { rpc: "follow.pr-thread-plan", input: a => ({ key: a.key, thread: a.thread, action: a.resolved === false ? "unresolve" : "resolve" }) },
     input: z.strictObject({ key: prKeySchema("Use owner/repo#number keys from pr_inbox."), thread: id, resolved: z.boolean().default(true), ...confirm }), toRpc: a => ({ key: a.key, thread: a.thread, action: a.resolved === false ? "unresolve" : "resolve" }) },
   // pr_review writes and sends the review on a PR's description (invariants 384, 385), the pane's own path, planned.
-  { name: "pr_review", rpc: "follow.pr-review-act", kind: "planned", before: { rpc: "follow.pr-review-plan", input: a => reviewArgs(a) },
+  { name: "pr_review", rpc: "follow.pr-review-act", kind: "planned", before: { rpc: "follow.pr-review-plan", input: a => reviewArgs(a) }, pin: out => typeof out?.was === "string" ? out.op === "edit" || out.op === "remove" ? { was: out.was } : { seen: [out.was] } : {},
     input: z.strictObject({ key: prKeySchema("Use owner/repo#number keys from pr_inbox."), op: z.enum(REVIEW_OPS), quote: z.string().trim().min(1).max(QUOTE_MAX).optional(),
-      image: z.number().int().min(1).max(REVIEW_IMAGES_MAX).optional(), box: boxSchema.strict().optional(), body: z.string().trim().min(1).max(REPLY_MAX).optional(),
-      id: z.string().min(1).max(64).optional(), event: z.enum(REVIEW_EVENTS).optional(), summary: z.string().max(REPLY_MAX).optional(), ...confirm }), toRpc: a => reviewArgs(a) },
-  { name: "pr_batch", rpc: "follow.pr-batch", kind: "planned", before: { rpc: "follow.pr-batch-plan", input: a => ({ action: a.action, keys: a.keys, ...(a.reviewers ? { reviewers: a.reviewers } : {}), by: "agent" }) },
-    toRpc: a => ({ action: a.action, keys: a.keys, ...(a.reviewers ? { reviewers: a.reviewers } : {}), by: "agent" }),
-    input: z.strictObject({ action: z.enum(BATCH_ACTIONS), keys: z.array(prKeySchema("Use owner/repo#number keys from pr_inbox.")).min(1).max(BATCH_KEYS_MAX), reviewers: z.array(reviewerLoginSchema).min(1).max(MAX_REVIEWERS).optional(), ...confirm })
+      image: z.number().int().min(1).max(REVIEW_IMAGES_MAX).optional(), box: boxSchema.strict().optional(), path: z.string().min(1).max(1000).optional(), line: z.number().int().min(1).optional(), from: z.number().int().min(1).optional(), side: z.enum(["old", "new"]).optional(), thread: id.optional(), body: z.string().trim().min(1).max(REPLY_MAX).optional(),
+      id: z.string().min(1).max(64).optional(), event: z.enum(REVIEW_EVENTS).optional(), summary: z.string().max(REPLY_MAX).optional(), head: z.string().trim().min(1).max(200).optional(), ...confirm })
+      .refine(a => !a.path === !a.line, { message: "A comment on code names both path and line." }).refine(a => a.path || !a.from && !a.side, { message: "from and side go with path and line." }), toRpc: a => reviewArgs(a) },
+  { name: "pr_batch", rpc: "follow.pr-batch", kind: "planned", before: { rpc: "follow.pr-batch-plan", input: a => ({ action: a.action, keys: a.keys, ...batchNames(a), by: "agent" }) },
+    toRpc: a => ({ action: a.action, keys: a.keys, ...batchNames(a), by: "agent" }),
+    input: z.strictObject({ action: z.enum(BATCH_ACTIONS), keys: z.array(prKeySchema("Use owner/repo#number keys from pr_inbox.")).min(1).max(BATCH_KEYS_MAX), reviewers: z.array(reviewerLoginSchema).min(1).max(MAX_REVIEWERS).optional(),
+      labels: z.array(z.string().trim().min(1).max(100)).min(1).max(MAX_REVIEWERS).optional(), assignees: z.array(reviewerLoginSchema).min(1).max(MAX_REVIEWERS).optional(), ...confirm })
+      .refine(a => !!a.labels === a.action.endsWith("_labels") && !!a.assignees === a.action.endsWith("_assignees"), { message: "labels goes with add_labels and remove_labels (and is needed there), assignees with add_assignees and remove_assignees." })
       .refine(a => !a.reviewers || a.action === "add_reviewers" || a.action === "remove_reviewers", { message: "reviewers goes only with add_reviewers (Pick reviewers…) or remove_reviewers." })
       .refine(a => a.action !== "remove_reviewers" || !!a.reviewers?.length, { message: "remove_reviewers needs reviewers: the logins whose review request to take back." }) },
   // Issue triage (docs/prs.md#issues), off by default: the queue as the Issues view reads it, and one decision, planned.
@@ -172,8 +211,10 @@ export const RPC_TOOLS: readonly RpcTool[] = [
   { name: "save_reviewers", rpc: "follow.save-reviewers", kind: "planned", before: { rpc: "follow.reviewer-settings" },
     input: z.strictObject({ repo: repo.nullable().optional(), reviewers: reviewerListSchema.optional(), ...confirm }), toRpc: a => ({ repo: a.repo ?? null, reviewers: a.reviewers }) },
   // Settings -> Agents
-  { name: "set_agent_setting", rpc: "follow.set-agent-setting", kind: "planned", before: { rpc: "follow.agent-settings", input: () => ({}) },
-    input: z.strictObject({ role: z.enum(AGENT_ROLES).optional(), entry: savedRoleSchema.nullable().optional(), agent_messages_per_hour: agentMessagesPerHourSchema.nullable().optional(), task_wakes: wakeSettingsSchema.nullable().optional(), landed_closes: landedSettingsSchema.nullable().optional(), turn_dispositions: turnDispositionSettingsSchema.nullable().optional(), task_updates: taskUpdateSettingsSchema.nullable().optional(), ...confirm }) },
+  { name: "set_agent_setting", rpc: "follow.set-agent-setting", kind: "planned", changes: agentSettingChanges,
+    // A role left on its default runs on a provider this computer has, so what a change does to one is said from the catalog.
+    before: { rpc: "follow.agent-settings", input: a => a.role ? { catalog: true } : {} },
+    input: z.strictObject({ role: z.enum(AGENT_ROLES).optional(), entry: savedRoleSchema.nullable().optional(), agent_messages_per_hour: agentMessagesPerHourSchema.nullable().optional(), landed_closes: landedSettingsSchema.nullable().optional(), turn_dispositions: turnDispositionSettingsSchema.nullable().optional(), task_updates: taskUpdateSettingsSchema.nullable().optional(), outdated_asks: outdatedAskSettingsSchema.nullable().optional(), ...confirm }) },
   { name: "set_wait_for_jobs", rpc: "follow.set-wait", kind: "planned", before: { rpc: "follow.agent-settings", input: () => ({}) },
     input: z.strictObject({ enable_wait: z.boolean().optional(), ...confirm }) },
   // The big features' switches (shared/features.mjs, invariant 242): the same RPC Settings and the usage page call.
@@ -265,7 +306,7 @@ export const RPC_TOOLS: readonly RpcTool[] = [
   { name: "refresh", rpc: "follow.refresh", kind: "write", input: z.strictObject({ workspaceId: id.optional() }) },
   { name: "set_workspace_spec", rpc: "follow.workspace-spec", kind: "planned",
     input: z.strictObject({ workspaceId: id.optional(), action: z.enum(["set", "remove", "reset"]).optional(), url: z.string().trim().min(1).max(2000).optional(), title: z.string().trim().max(120).nullable().optional(), ...confirm }) },
-  { name: "set_task_trigger", rpc: "follow.set-task-trigger", kind: "planned",
+  { name: "set_task_trigger", rpc: "follow.set-task-trigger", kind: "planned", drops: halfAWait,
     input: z.strictObject({ workspaceId: id.optional(), obligationId: id.optional(), expectedRevision: z.number().int().nonnegative().optional(), trigger: taskTriggerInputSchema.strict().nullable().optional(), afterPrs: z.array(id).optional(), ...confirm }),
     toRpc: a => ({ workspaceId: a.workspaceId, obligationId: a.obligationId, expectedRevision: a.expectedRevision, trigger: a.trigger ?? null, afterPrs: a.afterPrs ?? [] }) },
   // The task row's Not needed (#633): waive one task with the developer's reason; the agent's own waive is update_obligation.
@@ -274,7 +315,7 @@ export const RPC_TOOLS: readonly RpcTool[] = [
   // one-row-for-old-tasks (shared/still-needed.ts): Home's Still needed? row, read, and its Keep or Drop on one task, planned.
   { name: "still_needed", rpc: "follow.still-needed", kind: "read", input: none },
   { name: "keep_or_drop_task", rpc: "follow.answer-still-needed", kind: "planned", before: { rpc: "follow.still-needed" },
-    input: z.strictObject({ workspaceId: id, obligationId: id, expectedRevision: z.number().int().nonnegative().optional(), answer: z.enum(["keep", "drop"]), note: z.string().trim().max(400).optional(), ...confirm }) },
+    input: z.strictObject({ workspaceId: id.optional(), obligationId: id.optional(), ask: z.string().min(1).max(300).optional(), expectedRevision: z.number().int().nonnegative().optional(), answer: z.enum(["keep", "drop", "undo"]), note: z.string().trim().max(400).optional(), ...confirm }) },
   // 985.5 (reopen-is-an-agent-tool): Reopen a done or waived task, such as one Follow-up closed because its PRs landed.
   // A write, not planned: reopening loses nothing and the next close is Follow-up's own again.
   { name: "reopen_task", rpc: "follow.reopen-task", kind: "write", input: z.strictObject({ workspaceId: id.optional(), obligationId: id }) },
@@ -294,16 +335,16 @@ export const RPC_TOOLS: readonly RpcTool[] = [
   { name: "send_to_paseo_status", rpc: "follow.send-to-paseo", kind: "read", input: z.strictObject({ fresh: z.boolean().optional() }) },
   { name: "set_up_send_to_paseo", rpc: "follow.set-up-send-to-paseo", kind: "planned", before: { rpc: "follow.send-to-paseo", input: () => ({}) },
     input: z.strictObject({ action: z.enum(["install", "turn-on"]).optional(), ...confirm }) },
-  // The Telegram channel (docs/channels.md): the bot from an attached secret's file, pairing, disconnect. Never the token.
-  { name: "telegram_status", rpc: "follow.telegram-status", kind: "read", input: none },
-  { name: "telegram_act", rpc: "follow.telegram-act", kind: "planned", before: { rpc: "follow.telegram-status" },
-    input: z.strictObject({ action: z.enum(["connect", "pair", "unpair", "disconnect", "redaction", "reactions", "questions"]).optional(), secret_file: z.string().trim().min(1).max(4096).optional(), who: z.string().trim().min(1).max(80).optional(), enable_redaction: z.boolean().optional(), enable_reactions: z.boolean().optional(), enable_questions: z.boolean().optional(), rules: z.array(redactionRuleSchema).max(REDACTION_RULES_MAX).optional(), ...confirm }) },
+  // The Telegram channel (docs/channels.md): the bot from an attached secret's file, unpairing, disconnect. Never the token or a code.
+  { name: "telegram_status", rpc: "follow.telegram-status", kind: "read", input: none, seen: lineSeen("Telegram") },
+  { name: "telegram_act", rpc: "follow.telegram-act", kind: "planned", before: { rpc: "follow.telegram-status" }, seen: lineSeen("Telegram"),
+    input: z.strictObject({ action: z.enum(["connect", "unpair", "disconnect", "redaction", "reactions", "questions"]).optional(), secret_file: z.string().trim().min(1).max(4096).optional(), who: z.string().trim().min(1).max(80).optional(), enable_redaction: z.boolean().optional(), enable_reactions: z.boolean().optional(), enable_questions: z.boolean().optional(), rules: z.array(redactionRuleSchema).max(REDACTION_RULES_MAX).optional(), ...confirm }) },
   // An agent's message to the developer, text and images (audited like every write; once per key, so a retry never sends twice).
   { name: "telegram_send", rpc: "follow.telegram-send", kind: "write", input: telegramSendInputSchema },
-  // The Slack channel (docs/channels.md#slack): two tokens from request_secrets' files, the one member, disconnect.
-  { name: "slack_status", rpc: "follow.slack-status", kind: "read", input: none },
-  { name: "slack_act", rpc: "follow.slack-act", kind: "planned", before: { rpc: "follow.slack-status" },
-    input: z.strictObject({ action: z.enum(["connect", "user", "name", "code", "disconnect"]).optional(), app_token_file: z.string().trim().min(1).max(4096).optional(), bot_token_file: z.string().trim().min(1).max(4096).optional(), user: z.string().trim().min(1).max(40).optional(), name: z.string().max(200).optional(), ...confirm }) },
+  // The Slack channel (docs/channels.md#slack): two tokens from request_secrets' files, the name, disconnect. Never a token or a code.
+  { name: "slack_status", rpc: "follow.slack-status", kind: "read", input: none, seen: lineSeen("Slack") },
+  { name: "slack_act", rpc: "follow.slack-act", kind: "planned", before: { rpc: "follow.slack-status" }, seen: lineSeen("Slack"),
+    input: z.strictObject({ action: z.enum(["connect", "name", "disconnect"]).optional(), app_token_file: z.string().trim().min(1).max(4096).optional(), bot_token_file: z.string().trim().min(1).max(4096).optional(), name: z.string().max(200).optional(), ...confirm }) },
   { name: "slack_send", rpc: "follow.slack-send", kind: "write", input: slackSendInputSchema },
   // Works well with: setup's last step and Settings -> Connections (shared/works-well.ts)
   { name: "recommended_plugins", rpc: "follow.works-well", kind: "read", input: z.strictObject({ fresh: z.boolean().optional() }) },
@@ -339,7 +380,7 @@ export const RPC_TOOLS: readonly RpcTool[] = [
   { name: "dispatch_records", rpc: "follow.dispatch-records", kind: "read", input: none },
   { name: "dispatch_undo", rpc: "follow.dispatch-undo", kind: "planned", before: { rpc: "follow.dispatch-records", input: () => ({}) }, input: z.strictObject({ dispatchId: id.optional(), ...confirm }) },
   { name: "dispatch_actions", rpc: "follow.dispatch-actions", kind: "read", input: none },
-  { name: "set_dispatch_actions", rpc: "follow.set-dispatch-actions", kind: "planned", before: { rpc: "follow.dispatch-actions", input: () => ({}) }, input: z.strictObject({ change: actionChangeSchema.optional(), ...confirm }) },
+  { name: "set_dispatch_actions", rpc: "follow.set-dispatch-actions", kind: "planned", before: { rpc: "follow.dispatch-actions", input: () => ({}) }, changes: (given, now) => actionChanges(given.change, now), input: z.strictObject({ change: actionChangeSchema.optional(), ...confirm }) },
   { name: "dispatch_settings", rpc: "follow.dispatch-settings", kind: "read", input: none },
   { name: "set_dispatch_settings", rpc: "follow.set-dispatch-settings", kind: "planned", before: { rpc: "follow.dispatch-settings", input: () => ({}) }, input: settingsChangeSchema.extend(confirm),
     toRpc: a => ({ rules: a.rules, bases: a.bases, noTeam: a.noTeam }) },
@@ -351,7 +392,7 @@ export const RPC_TOOLS: readonly RpcTool[] = [
   { name: "brief_settings", rpc: "follow.brief-settings", kind: "read", input: none },
   { name: "set_brief_settings", rpc: "follow.set-brief-settings", kind: "planned", before: { rpc: "follow.brief-settings", input: () => ({}) }, input: queueChangeSchema.extend(confirm) },
   { name: "brief_plan", rpc: "follow.brief-plan", kind: "read", input: briefPlanInputSchema },
-  { name: "set_brief_plan", rpc: "follow.set-brief-plan", kind: "planned", before: { rpc: "follow.brief-plan", input: a => (typeof a.link === "string" && a.link ? { link: a.link } : {}) }, input: planChangeSchema.extend(confirm) },
+  { name: "set_brief_plan", rpc: "follow.set-brief-plan", kind: "planned", toRpc: planNamed, before: { rpc: "follow.brief-plan", input: a => (typeof a.link === "string" && a.link ? { link: a.link } : {}) }, input: planChangeSchema.extend(confirm) },
   // The brief's sources: on/off, Retry, check again (set_brief_sources is planned: the dry run shows the sources now).
   { name: "brief_sources", rpc: "follow.brief-sources", kind: "read", input: z.strictObject({ check: z.boolean().optional() }) },
   { name: "set_brief_sources", rpc: "follow.set-brief-sources", kind: "planned", before: { rpc: "follow.brief-sources", input: () => ({}) }, input: sourcesChangeSchema.extend(confirm) },
@@ -359,8 +400,8 @@ export const RPC_TOOLS: readonly RpcTool[] = [
   // Compass (docs/compass.md): the sources that set the developer's priorities. compass_find is the only way an agent
   // learns a place id; set_compass and read_compass are planned (the dry run shows Compass as it is now).
   { name: "compass", rpc: "follow.compass", kind: "read", input: z.strictObject({ workspace: z.string().min(1).max(200).optional() }) },
-  { name: "compass_find", rpc: "follow.compass-find", kind: "read", input: z.strictObject({ kind: z.enum(["people", "channels"]), query: z.string().trim().min(1).max(100) }) },
-  { name: "set_compass", rpc: "follow.set-compass", kind: "planned", before: { rpc: "follow.compass", input: () => ({}) }, input: compassSetSchema.extend(confirm) },
+  { name: "compass_find", rpc: "follow.compass-find", kind: "read", input: z.strictObject({ kind: z.enum(["people", "channels", "docs", "file", "trackers", "calendars"]), query: z.string().trim().min(1).max(1_000) }) },
+  { name: "set_compass", rpc: "follow.set-compass", kind: "planned", toRpc: a => a.plan ? { ...a, plan: planNamed(a.plan) } : a, before: { rpc: "follow.compass", input: () => ({}) }, input: compassSetSchema.extend(confirm) },
   // A note by hand: pin, edit, unpin, or Tell the agent (compass-reaches-an-agent-only-by-a-click: a tell is planned, so
   // an agent's tell needs the developer's confirm, like the click). why_suggested reads the notes behind a ranking.
   { name: "compass_note", rpc: "follow.compass-note", kind: "planned", before: { rpc: "follow.compass", input: (a: { workspace?: string }) => (a.workspace ? { workspace: a.workspace } : {}) }, input: noteActionBase.extend(confirm) },
@@ -388,10 +429,10 @@ export const PARITY: Record<string, { tools: readonly string[]; note?: string } 
   "follow.recover": { tools: ["run_recovery"] },
   // Settings -> Connections → Telegram: the card's buttons are the tools the Assistant uses.
   "follow.telegram-status": { tools: ["telegram_status"] },
-  "follow.telegram-act": { tools: ["telegram_act"] },
+  "follow.telegram-act": { tools: ["telegram_act"], note: "Without pair: a person sets whom the line answers, in Settings (a-person-sets-who-a-line-answers)." },
   // Settings -> Connections → Slack: the status line and Connect/member/Disconnect are the same tools the Assistant uses.
   "follow.slack-status": { tools: ["slack_status"] },
-  "follow.slack-act": { tools: ["slack_act"] },
+  "follow.slack-act": { tools: ["slack_act"], note: "Without user, code and connect's user: a person sets whom the line answers, in Settings (a-person-sets-who-a-line-answers)." },
   "follow.refresh": { tools: ["refresh"] },
   "follow.request-reviewers": { tools: ["add_reviewers"] },
   "follow.rerun-checks": { tools: ["rerun_checks"] },
@@ -425,13 +466,17 @@ export const PARITY: Record<string, { tools: readonly string[]; note?: string } 
   "follow.pr-inbox-badge": { exempt: "The sidebar row's and Home's icon count: Needs your review's length from the page's last read, which pr_inbox returns whole." },
   "follow.pr-detail": { tools: ["pr_detail"] },
   "follow.pr-patch": { tools: ["pr_patch"] },
+  "follow.pr-lines": { exempt: "Opens the unchanged lines between a patch's hunks in the pane, read-only; an agent reads the file itself in its checkout." },
+  "follow.pr-changed-since": { exempt: "Tells a review session whether a push changed the PR's own diff, read-only; an agent names the commit it read (pr_review) and reads the new one with pr_detail." },
+  "follow.pr-line-now": { exempt: "Tells the pane where an unsent comment's lines are after a push, read-only; an agent says itself which line its comment is on (pr_review)." },
+  "follow.pr-viewed": { tools: ["pr_viewed"], note: "The All view's Viewed box on a file; pr_detail's files say which are marked." },
   "follow.pr-image": { exempt: "Draws an image in a PR's words (description, reviews, threads) in the pane, read-only; pr_detail gives the agent the words and their image links." },
   "follow.avatars": { exempt: "Draws each person's forge picture on their face (invariant 393), read-only; agents already get every login." },
   "follow.pr-seen": { exempt: "Marks a PR read when the developer opens it in the pane: their own read marks, nothing an agent reads for them." },
   "follow.set-pr-sections": { tools: ["set_pr_sections"] },
   "follow.pr-batch": { tools: ["pr_batch"] },
   "follow.pr-review": { tools: ["pr_detail"], note: "The pane's pending comments and summary; pr_detail returns them as review." },
-  "follow.pr-review-act": { tools: ["pr_review"], note: "Comment on selected description text, Edit, Delete, the review box's Summary, Submit and Discard review." },
+  "follow.pr-review-act": { tools: ["pr_review"], note: "Comment on selected description text, on lines of code and in a thread, Edit, Delete, the review box's Summary, Submit and Discard review; a review held for Undo, and Undo." },
   "follow.pr-thread": { tools: ["pr_reply", "pr_resolve"], note: "The pane's Reply, Resolve and Unresolve on one review thread." },
   "follow.pr-stats": { tools: ["pr_stats"], note: "The page's leaderboard, a person's drill-down (person) and a refresh (fresh); pr_stats also returns the waiting-now list the page leaves out." },
   "follow.pr-stats-settings": { tools: ["pr_stats_settings"], note: "With estimate: true it is the opt-in sheet's numbers; set_pr_stats enable shows them as its dry run." },
@@ -510,7 +555,8 @@ export const PARITY: Record<string, { tools: readonly string[]; note?: string } 
   "follow.workspace-spec": { tools: ["set_workspace_spec"] },
   "follow.set-task-trigger": { tools: ["set_task_trigger", "update_obligation"] },
   "follow.hide-still-needed": { tools: ["set_question_mode"], note: "The Still needed? row's x: still_needed_hide 2w, or still_needed_after never; its Undo is show. Hides the row, never a task." },
-  "follow.answer-still-needed": { tools: ["keep_or_drop_task"], note: "The Still needed? row's Keep and Drop on one task (planned). The only way a quiet task is dropped." },
+  "follow.still-needed": { tools: ["still_needed"], note: "The asks Follow-up closed this week, under the open Still needed? row and in Settings." },
+  "follow.answer-still-needed": { tools: ["keep_or_drop_task"], note: "The Still needed? row's Keep and Drop on one task or ask, and Undo on an ask Follow-up closed (planned). The only way a quiet task is dropped." },
   "follow.waive-task": { tools: ["waive_task", "update_obligation"], note: "waive_task is the row's Not needed for any workspace (planned); a main agent waives its own task with update_obligation status waived." },
   "settings.display": { tools: ["display_settings", "set_display"] },
   "settings.questions": { tools: ["question_settings", "set_question_mode"] },

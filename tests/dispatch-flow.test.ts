@@ -3,6 +3,7 @@ import test, { type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { rm, testStore, tempDir } from "./support/store-temp-dir";
+import { noneThere } from "./support/keyed-paseo";
 import { DispatchService, DispatchStore, type DispatchDeps, type DispatchPaseo, type DispatchProject } from "../server/dispatch";
 import { RETRY_MS, UNDO_WINDOW_MS, builtinAction } from "../shared/dispatch";
 import { isEdited } from "../shared/new-settings";
@@ -34,14 +35,16 @@ function fakePaseo(): Fake {
     creates: [], agents: [], archived: [], failCreate: null, failAgent: null, failArchive: false,
     paseo: {
       workspaces: {
-        create: async o => {
+        create: async ({ idempotencyKey, workspaceId, onEvent, ...o }) => {
+          assert.ok(idempotencyKey && workspaceId && onEvent, "every create has its key and id (a-lost-answer-is-not-a-failure)");
           if (f.failCreate) throw f.failCreate;
           f.creates.push(o);
           const id = `ws-${f.creates.length}`;
-          return { id, agents: { create: async a => { if (f.failAgent) throw f.failAgent; f.agents.push(a); return { id: `agent-${f.agents.length}` }; } } };
+          return { id, agents: { create: async ({ idempotencyKey: _k, agentId: _a, onEvent: _e, ...a }) => { if (f.failAgent) throw f.failAgent; f.agents.push(a); return { id: `agent-${f.agents.length}` }; } } };
         },
-        archive: async id => { if (f.failArchive) throw new Error("refused"); f.archived.push(id); },
+        archive: async id => { if (f.failArchive) throw new Error("refused"); f.archived.push(id); }, ref: noneThere.workspaces.ref,
       },
+      agents: noneThere.agents,
     },
   };
   return f;
@@ -289,7 +292,7 @@ test("a saved built-in with the old pasted-body text reads as the current built-
 
 test("the gate sees the source's Linear key, so the Assistant's dispatch is scoped to what the developer approved", async t => {
   const seen: (string | null)[] = [];
-  const { service } = await setup(t, { gate: async (actor, key) => { seen.push(key); return actor.kind === "agent" && key !== "ACME-142" ? `The developer approved ACME-142, not ${key ?? "this"}.` : null; } });
+  const { service } = await setup(t, { gate: async (actor, keys) => { const key = keys as string | null; seen.push(key); return actor.kind === "agent" && key !== "ACME-142" ? `The developer approved ACME-142, not ${key ?? "this"}.` : null; } });
   const overseer = { kind: "agent" as const, agentId: "overseer-1", title: null };
   assert.deepEqual((await service.preview({ source: "ACME-142", projectId: "web" }, overseer)).blockers, []);
   assert.match((await service.preview({ source: "fix the flaky login test", projectId: "web" }, overseer)).blockers.join(), /not this/);
@@ -298,7 +301,7 @@ test("the gate sees the source's Linear key, so the Assistant's dispatch is scop
 
 test("417: the gate sees a GitHub issue's owner/repo#N, so the Assistant can start an issue the developer approved", async t => {
   const seen: (string | null)[] = [];
-  const { service } = await setup(t, { gate: async (actor, key) => { seen.push(key); return actor.kind === "agent" && key?.toLowerCase() !== "example/app#12" ? `Not approved: ${key ?? "this"}.` : null; } });
+  const { service } = await setup(t, { gate: async (actor, keys) => { const key = keys as string | null; seen.push(key); return actor.kind === "agent" && key?.toLowerCase() !== "example/app#12" ? `Not approved: ${key ?? "this"}.` : null; } });
   const overseer = { kind: "agent" as const, agentId: "overseer-1", title: null };
   assert.deepEqual((await service.preview({ source: "https://github.com/example/app/issues/12", projectId: "web" }, overseer)).blockers.filter(b => /approved/.test(b)), []);
   assert.deepEqual(seen.map(k => k?.toLowerCase() ?? null), ["example/app#12"]);

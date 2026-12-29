@@ -1,0 +1,1 @@
+- When a start you approved is refused on another host, or a day passes before the app tries to hand it over, the Assistant hears why and your approval counts again. If nobody can tell whether it started, it looks there before it asks again.

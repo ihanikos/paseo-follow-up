@@ -14,7 +14,7 @@ import { pathToFileURL, fileURLToPath } from "node:url";
 import { freePort } from "./free-port.mjs";
 import { harness, onShutdown, waitUntil } from "./harness.mjs";
 import { linkRuntimeDeps } from "./plugin-deps.mjs";
-import { claudeLoginOrExit, claudeDirFor, claudeProjectDir, harnessLogin, timelineReader, agentMcpGuard, agentVersions, claudeEnv, PROVIDER_REFRESH_MS } from "./harness-agents.mjs";
+import { claudeLoginOrExit, claudeDirFor, claudeProjectDir, harnessLogin, timelineReader, agentMcpGuard, agentVersions, claudeEnv, PROVIDER_REFRESH_MS, promptWithNote } from "./harness-agents.mjs";
 import { harnessEnv, applyEnv, harnessConfig, harnessDaemonProviders, assertProviderStubsUnused } from "./harness-env.mjs";
 
 export const exec = promisify(execFile);
@@ -258,9 +258,8 @@ export async function runChecks(runProvider, { followUp = true, finish, env = {}
     const claude = new ClaudeAgentClient({ logger, runtimeSettings: providerConfig.agentProviderSettings.claude, queryFactory(input) {
       const id = input.options.env?.PASEO_AGENT_ID;
       if (id) launches.set(id, [...(launches.get(id) ?? []), { at: Date.now(), env: input.options.env, systemPrompt: input.options.systemPrompt, mcpServers: input.options.mcpServers, resume: input.options.resume ?? null }]);
-      const preset = input.options.systemPrompt && typeof input.options.systemPrompt === "object" ? input.options.systemPrompt : { type: "preset", preset: "claude_code" };
       return query({ ...input, options: { ...input.options, settingSources: [], strictMcpConfig: true, hooks: undefined, settings: { hooks: hooksNow },
-        systemPrompt: { ...preset, append: [preset.append, note].filter(Boolean).join("\n\n") } } });
+        systemPrompt: promptWithNote(input.options.systemPrompt, note) } });
     } });
     let hooksNow = {};
     daemon = await createPaseoDaemon({ ...providerConfig, listen: `127.0.0.1:${port}`, paseoHome: home, daemonVersion: paseoVersion.replace(/^\D+/, ""), corsAllowedOrigins: [], hostnames: true, mcpEnabled: true, mcpInjectIntoAgents: true, browserToolsEnabled: false, relayEnabled: false, staticDir: root, ...(rendersDir ? { webUi: { enabled: true, distDir: (await load("@getpaseo/server/configuration")).resolveBundledWebUiDistDir() } } : {}), mcpDebug: false, agentStoragePath: join(home, "agents"), agentClients: { claude }, providerCatalogRefreshTimeoutMs: PROVIDER_REFRESH_MS, metadataGeneration: { providers: [] }, pluginsEnabled: true, plugins: followUp ? { [pluginId]: { source: "directory", path: packedDirectory, enabled: true } } : {} }, logger);

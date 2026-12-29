@@ -1,0 +1,1 @@
+- When you ask an agent to change one setting, such as the Assistant's model, the other settings beside it stay as they are. Before, its permissions and daily limits could go back to their defaults.

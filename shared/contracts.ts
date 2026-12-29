@@ -28,11 +28,11 @@ import { sendingSchema } from "./sending";
 import { usageSchema } from "./usage";
 import { aboutViewSchema } from "./about";
 import { LINKED_KINDS, linkedItemSchema } from "./linked";
-import { AGENT_ROLES, agentMessagesPerHourSchema, agentSettingsViewSchema, savedRoleSchema, taskUpdateSettingsSchema, turnDispositionSettingsSchema } from "./agent-settings";
+import { AGENT_ROLES, agentMessagesPerHourSchema, agentSettingsViewSchema, savedRoleSchema, taskUpdateSettingsSchema, outdatedAskSettingsSchema, turnDispositionSettingsSchema } from "./agent-settings";
 import { prStatsInputSchema, prStatsOutputSchema, setPrStatsInputSchema, statsRepoName, statsSettingsViewSchema, statsStatusSchema } from "./pr-stats-settings";
 import { defineRpc, type PluginSubscriptionContract } from "@getpaseo/plugin";
 import { reviewActSchema, reviewPlanSchema, reviewResultSchema, reviewViewSchema } from "./pr-review";
-import { BATCH_ACTIONS, BATCH_KEYS_MAX, REPLY_MAX, THREAD_ACTIONS, prDetailSchema, prPatchSchema, prInboxViewSchema, prSectionsSchema, reviewThreadSchema, threadPlanSchema } from "./pr-inbox";
+import { BATCH_ACTIONS, BATCH_KEYS_MAX, REPLY_MAX, THREAD_ACTIONS, prDetailSchema, prPatchesSchema, viewedSchema, prPatchSchema, PATCHES_PER_READ, OPEN_RANGES_MAX, prInboxViewSchema, prSectionsSchema, reviewThreadSchema, threadPlanSchema } from "./pr-inbox";
 import { CONTEXT_ANSWER_MAX, CONTEXT_TARGETS, NOTE_STATES, contextRequestSchema, sentNoteSchema } from "./catch-up";
 import { HISTORY_FILTERS, QUESTION_ACTIONS } from "./your-questions";
 import { ONBOARDING_ACTIONS, stepSchema, checksSchema, onboardingViewSchema } from "./onboarding";
@@ -66,9 +66,8 @@ import { IMAGE_TYPES, imageSupportSchema, imageTargetSchema, imageUploadsSchema 
 import { actionPlanSchema, actionResultSchema, browserCommandSchema, browserExchangeSchema, browserPrSchema, browserStatusSchema, prActionKind } from "./pr-actions";
 import { agentCommandSchema, COMMAND_SOURCES } from "./agent-commands";
 import { REVIEW_ACTIONS, archiveReviewSettingSchema, archiveReviewViewSchema } from "./archive-review";
-import { FIELD_VALUE_MAX, alertSchema, attentionSetInput, attentionSetOutput } from "./alerts";
+import { FIELD_VALUE_MAX, alertSchema, stillNeededAskSchema, attentionSetInput, attentionSetOutput } from "./alerts";
 import { GITHUB_REPO, prKeySchema, repoSchema } from "./forge";
-import { wakeSettingsSchema } from "./task-wakes";
 import { landedSettingsSchema } from "./landed-closes";
 import { AVATARS_PER_READ, avatarKeySchema } from "./avatars";
 import { decisionRecordSchema, decisionSchema, triageViewSchema } from "./issue-triage";
@@ -174,7 +173,7 @@ export const acknowledgeRpc = defineRpc({ name: "follow.acknowledge", input: laz
 export const controlRpc = defineRpc({ name: "follow.control", input: lazySchema(() => z.object({ workspaceId: idSchema, /** Add to repairs (invariant 222): a failing optional check joins the PR's checks repair. */ repairCheck: z.strictObject({ prKey: idSchema, check: z.string().trim().min(1).max(200) }).optional(), enable_auto_sends: z.boolean().optional(), clearHold: z.boolean().optional(), retryBatchId: idSchema.optional(), /** Retry one capped task (Q49): its key. */ retryTask: z.string().max(400).optional(), /** Auto per task: a task key and whether Follow-up sends it. */ taskAuto: z.object({ key: z.string().max(400), auto: z.boolean() }).optional(), /** The developer's "Make main agent": one of the workspace's other root agents. */ mainAgentId: idSchema.optional(),
   /** Later on a workspace-only Needs-you row; null is Bring back now. */ snooze: z.object({ until: z.string().trim().min(1).max(200) }).nullable().optional(),
   /** Mark important / Not important (invariant 319): its Needs-you rows lead Needs you, after blocking asks. */ important: z.boolean().optional() })), output: workspaceSchema });
-export const refreshRpc = defineRpc({ name: "follow.refresh", input: lazySchema(() => z.object({ workspaceId: idSchema.optional() })), output: lazySchema(() => z.object({ ok: z.boolean() })) });
+export const refreshRpc = defineRpc({ name: "follow.refresh", input: lazySchema(() => z.object({ workspaceId: idSchema.optional() })), output: lazySchema(() => z.object({ ok: z.boolean(), waits: z.string().optional() })) });
 
 export const activateRpc = defineRpc({ name: "follow.activate", input: lazySchema(() => z.object({ workspaceId: idSchema })), output: workspaceSchema });
 export const sendRpc = defineRpc({ name: "follow.send", input: lazySchema(() => z.object({ workspaceId: idSchema, batchId: idSchema })), output: workspaceSchema });
@@ -210,8 +209,8 @@ const reviewerSettingsSchema = lazySchema(() => z.object({ config: reviewerConfi
 export const reviewerSettingsRpc = defineRpc({ name: "follow.reviewer-settings", input: lazySchema(() => z.object({})), output: reviewerSettingsSchema });
 /** `repo: null` is the default for all repos. An empty list clears it. */
 export const saveReviewersRpc = defineRpc({ name: "follow.save-reviewers", input: lazySchema(() => z.object({ repo: z.string().regex(REPO).nullable(), reviewers: reviewerListSchema })), output: reviewerSettingsSchema });
-/** Autocomplete from the repository's collaborators and teams. Read on demand and cached; never polled. */
-export const reviewerSuggestionsRpc = defineRpc({ name: "follow.reviewer-suggestions", input: lazySchema(() => z.object({ repo: z.string().regex(GITHUB_REPO) })), output: lazySchema(() => z.object({ suggestions: z.array(z.object({ login: z.string(), name: z.string().nullable(), kind: z.enum(["user", "team"]) })), error: z.string().nullable() })) });
+/** Autocomplete from the repository's collaborators and teams, or with `labels` its labels. Read on demand and cached; never polled. */
+export const reviewerSuggestionsRpc = defineRpc({ name: "follow.reviewer-suggestions", input: lazySchema(() => z.object({ repo: z.string().regex(GITHUB_REPO), labels: z.boolean().optional() })), output: lazySchema(() => z.object({ suggestions: z.array(z.object({ login: z.string(), name: z.string().nullable(), kind: z.enum(["user", "team", "label"]) })), error: z.string().nullable() })) });
 
 export const projectSettingsRpc = defineRpc({ name: "follow.project-settings", input: lazySchema(() => z.object({})), output: lazySchema(() => z.object({ projects: z.array(projectSchema) })) });
 export const setProjectTrackingRpc = defineRpc({ name: "follow.set-project-tracking", input: lazySchema(() => z.object({ projectId: idSchema, enable_default_tracking: z.boolean() })), output: lazySchema(() => z.object({ projects: z.array(projectSchema) })) });
@@ -293,13 +292,20 @@ export const waiveTaskRpc = defineRpc({ name: "follow.waive-task", input: lazySc
  * and the row's Keep or Drop on one task (Keep: quiet for another period; Drop: waived with the note). The same function
  * Home's row and the agent's keep_or_drop_task call.
  */
-export const stillNeededTaskSchema = lazySchema(() => z.object({ workspaceId: idSchema, workspaceTitle: z.string(), obligationId: idSchema, revision: z.number().int().nonnegative(), title: z.string(), status: z.string(), quietSince: z.string().nullable(), quietDays: z.number().int().nonnegative() }));
-export const stillNeededRpc = defineRpc({ name: "follow.still-needed", input: lazySchema(() => z.object({})), output: lazySchema(() => z.object({ days: z.number().int().positive().nullable(), hiddenUntil: z.string().nullable(), tasks: z.array(stillNeededTaskSchema) })) });
+/** An old ask in the row, with all it says. */
+const saidAskSchema = lazySchema(() => stillNeededAskSchema.extend({ text: z.string() }));
+export const stillNeededTaskSchema = lazySchema(() => z.object({ workspaceId: idSchema, workspaceTitle: z.string(), obligationId: idSchema, revision: z.number().int().nonnegative(), title: z.string(), status: z.string(), quietSince: z.string().nullable(), quietDays: z.number().int().nonnegative(), /** The old ask about it, in the row with it. */ ask: saidAskSchema.optional() }));
+export const stillNeededRpc = defineRpc({ name: "follow.still-needed", input: lazySchema(() => z.object({})), output: lazySchema(() => z.object({ days: z.number().int().positive().nullable(), hiddenUntil: z.string().nullable(), tasks: z.array(stillNeededTaskSchema), asks: z.array(saidAskSchema).default([]),
+  /** What Follow-up closed on a fact in the last week (shared/outdated-closes.ts), newest first; answer undo with its id brings one back. */
+  closed: z.array(z.object({ id: z.string(), workspaceId: z.string().nullable(), title: z.string(), reason: z.string(), at: z.string() })).optional(),
+  /** Said instead of `closed` when that list can't be read. */
+  closedError: z.string().optional() })) });
 /** The row's x and its Undo (the-still-needed-row-can-be-hidden): hides or shows the row, never touches a task. `was`: the setting before, for Undo. */
 export const hideStillNeededRpc = defineRpc({ name: "follow.hide-still-needed", input: lazySchema(() => z.strictObject({ hide: z.enum(STILL_NEEDED_HIDES), after: z.enum(STILL_NEEDED_CHOICES).optional() })),
   output: lazySchema(() => z.object({ after: z.enum(STILL_NEEDED_CHOICES), hiddenUntil: z.string().nullable(), was: z.enum(STILL_NEEDED_CHOICES) })) });
-export const answerStillNeededRpc = defineRpc({ name: "follow.answer-still-needed", input: lazySchema(() => z.object({ workspaceId: idSchema, obligationId: idSchema, expectedRevision: z.number().int().nonnegative().optional(), answer: z.enum(["keep", "drop"]), note: z.string().trim().max(400).optional() })),
-  output: lazySchema(() => z.object({ ok: z.boolean(), answer: z.enum(["keep", "drop"]), title: z.string(), text: z.string(), left: z.number().int().nonnegative() })) });
+export const answerStillNeededRpc = defineRpc({ name: "follow.answer-still-needed", input: lazySchema(() => z.object({ workspaceId: idSchema.optional(), obligationId: idSchema.optional(), /** An old ask by its id in `asks`, or with undo one Follow-up closed, by its id in `closed`. */ ask: z.string().min(1).max(300).optional(), expectedRevision: z.number().int().nonnegative().optional(), answer: z.enum(["keep", "drop", "undo"]), note: z.string().trim().max(400).optional() })
+    .refine(i => !!i.ask || i.answer !== "undo" && !!i.workspaceId && !!i.obligationId, { message: "Give workspaceId and obligationId (a task) or ask (its id); undo takes ask." })),
+  output: lazySchema(() => z.object({ ok: z.boolean(), answer: z.enum(["keep", "drop", "undo"]), title: z.string(), text: z.string(), left: z.number().int().nonnegative() })) });
 
 // Narrow integration: no inventory, messages, paths, or credentials cross this RPC.
 export const prOwnerRpc = defineRpc({ name: "follow.pr-owner", input: lazySchema(() => z.strictObject({ repo: repoSchema, number: z.number().int().positive() })), output: lazySchema(() => z.object({ owner: z.object({ workspaceId: idSchema, agentId: idSchema }).nullable() })) });
@@ -313,7 +319,9 @@ export const askQuestionRpc = defineRpc({ name: "follow.ask-question", input: la
   agentId: idSchema, title: z.string().trim().min(1).max(120), question: z.string().trim().min(1).max(2000),
   options: z.array(optionInput).max(26).optional(), recommend: z.string().trim().max(200).optional(), big: z.string().trim().max(300).optional(),
   background: z.string().trim().max(4000).optional(), links: z.array(linkInput).max(10).optional(), text: z.string().optional(),
-  pr: z.string().trim().max(200).optional(), task: idSchema.optional(), supersedes: z.string().regex(/^Q\d+$/).optional(),
+  pr: z.string().trim().max(200).optional(), task: idSchema.optional(),
+  /** The open questions this one replaces. `supersedes`: the old name, for one; a session opened before an update still sends it. */
+  replaces: z.array(z.string().regex(/^Q\d+$/)).max(SCALE.perWorkspace).optional(), supersedes: z.string().regex(/^Q\d+$/).optional(),
 })), output: lazySchema(() => z.object({ workspaceId: idSchema, question: questionSchema, mode: z.enum(QUESTION_MODES), instruction: z.string(),
   outcome: z.enum(["asked", "duplicate", "superseded", "dismissed"]).default("asked"), of: z.string().nullable().default(null) })) });
 /** `id: "card"` (invariant 280): the developer's chat message answered the agent's own open card; it reads "You replied". */
@@ -345,7 +353,9 @@ export const answerQuestionRpc = defineRpc({ name: "follow.answer-question", inp
   /** The ask as the developer's surface showed it: a task card reworded since is refused, not answered (one-request-one-item). An agent's answer_question leaves it out. */
   asked: z.string().max(20000).optional(),
   /** The text to send that surface showed ("": none): replaced since, the answer is refused the same way (an-ask-carries-its-text). */
-  askedText: z.string().max(TEXT_MAX).optional() })), output: lazySchema(() => z.object({ workspace: workspaceSchema, question: questionSchema })) });
+  askedText: z.string().max(TEXT_MAX).optional(),
+  /** What the picked option said it starts (its `starts`): the developer's press on one that starts anything else, or without this, is refused (a-press-runs-its-plan). */
+  starts: z.string().max(2000).optional(), /** It showed the whole message that option sends (a-press-runs-any-plan). */ whole: z.boolean().optional() })), output: lazySchema(() => z.object({ workspace: workspaceSchema, question: questionSchema })) });
 // Cards an agent shows the developer (shared/cards.ts, docs/cards.md). show is the agent's; the rest the view's, with agent parity.
 const cardOut = lazySchema(() => cardSchema.extend({ freshness: z.object({ kind: z.enum(["live", "updated", "stale", "old"]), label: z.string() }), summary: z.string(), contents: z.string(), question: z.string().nullable() }));
 export const showRpc = defineRpc({ name: "follow.show", input: lazySchema(() => z.object({ agentId: idSchema }).passthrough()), output: lazySchema(() => z.object({ workspaceId: idSchema.nullable(), id: z.string(), shown: z.boolean(), removed: z.boolean().optional(), blocks: z.number(), bytes: z.number(), notes: z.array(z.string()),
@@ -413,11 +423,12 @@ export const inboxActRpc = defineRpc({ name: "follow.inbox-act", input: lazySche
 })), output: lazySchema(() => z.object({ results: z.array(z.object({ agentId: z.string(), ok: z.boolean(), cameBack: z.boolean() })) })) });
 
 // The brief ("what you need to do"). needs_you comes from the agent's bridge; brief-action from the card.
-const needsYouOption = lazySchema(() => z.strictObject({ label: z.string(), consequence: z.string().optional() }));
+const needsYouOption = lazySchema(() => z.strictObject({ label: z.string(), consequence: z.string().optional(), /** The Assistant: plans a press runs (server/held-plans.ts). */ approves: z.array(z.string().max(100)).max(10).optional() }));
 export const needsYouRpc = defineRpc({ name: "follow.needs-you", input: lazySchema(() => z.strictObject({
   agentId: idSchema, ask: z.string(), kind: z.enum(["decision", "action", "review", "done"]),
   decisions: z.array(z.strictObject({ question: z.string(), options: z.array(needsYouOption).optional(), recommend: z.number().int().optional() })).optional(),
   questions: z.array(z.string()).optional(),
+  replaces: z.array(z.string().regex(/^Q\d+$/)).max(SCALE.perWorkspace).optional(),
   context: z.string().optional(),
   links: z.array(z.strictObject({ label: z.string(), url: z.string().optional(), path: z.string().optional(), pr: z.string().optional(), card: z.string().optional() })).optional(),
   /** What the developer sends or pastes, whole (shared/ask-text.ts). */
@@ -469,7 +480,7 @@ export const fleetRowsRpc = defineRpc({ name: "follow.fleet-rows", input: lazySc
   output: lazySchema(() => z.object({ outbox: z.array(outboxItemSchema) })) });
 /** The owning host's side of a queued send: put on its own message queue (invariant 36), like the Assistant's forwards. */
 export const fleetDeliverRpc = defineRpc({ name: "follow.fleet-deliver", input: lazySchema(() => z.object({ id: z.string().min(1).max(100), agentId: idSchema, text: z.string().min(1).max(20_000), by: z.enum(["developer"]).optional() })), output: lazySchema(() => z.object({ queued: z.boolean() })) });
-export const fleetOutboxAckRpc = defineRpc({ name: "follow.fleet-outbox-ack", input: lazySchema(() => z.object({ delivered: z.array(z.string()).max(OUTBOX_MAX), failed: z.array(z.object({ id: z.string(), error: z.string().max(500) })).max(OUTBOX_MAX).optional() })), output: lazySchema(() => z.object({ ok: z.boolean() })) });
+export const fleetOutboxAckRpc = defineRpc({ name: "follow.fleet-outbox-ack", input: lazySchema(() => z.object({ delivered: z.array(z.string()).max(OUTBOX_MAX), failed: z.array(z.object({ id: z.string(), error: z.string().max(500) })).max(OUTBOX_MAX).optional(), /** About to be handed over: from here on only an answer says that it didn't start. */ trying: z.array(z.string()).max(OUTBOX_MAX).optional() })), output: lazySchema(() => z.object({ ok: z.boolean() })) });
 export const assistantHostViewSchema = lazySchema(() => z.object({
   /** False with one host (or an app that never told this copy): everything runs here, as before. */
   multiHost: z.boolean(),
@@ -585,14 +596,13 @@ export const overseerRestartRpc = defineRpc({ name: "follow.overseer-restart", i
 /** Settings -> Agents. `catalog` asks for Paseo's provider list (cached ten minutes; `fresh` re-reads it). */
 export const agentSettingsRpc = defineRpc({ name: "follow.agent-settings", input: lazySchema(() => z.object({ catalog: z.boolean().optional(), fresh: z.boolean().optional() })), output: agentSettingsViewSchema });
 /**
- * A role's saved entry, or the load threshold (`agent_messages_per_hour`, null for the default), or a stopped task's
- * wakes (`task_wakes`: dry_run and the thresholds, merged onto what is saved; null for every default), or landed work
- * closing itself (`landed_closes`: dry_run, settle_hours, release_sources, merged the same way), a request with no task
+ * A role's saved entry, or the load threshold (`agent_messages_per_hour`, null for the default), or landed work
+ * closing itself (`landed_closes`: dry_run, settle_hours, release_sources, merged onto what is saved; null for every default), a request with no task
  * (`turn_dispositions`: dry_run; false says the line to the agent), or task updates heard together (`task_updates`:
- * dry_run; false says them), or several.
+ * dry_run; false says them), or outdated asks closing (`outdated_asks`: dry_run; true only logs them), or several.
  */
-export const setAgentSettingRpc = defineRpc({ name: "follow.set-agent-setting", input: lazySchema(() => z.strictObject({ role: z.enum(AGENT_ROLES).optional(), entry: savedRoleSchema.nullable().optional(), agent_messages_per_hour: agentMessagesPerHourSchema.nullable().optional(), task_wakes: wakeSettingsSchema.nullable().optional(), landed_closes: landedSettingsSchema.nullable().optional(), turn_dispositions: turnDispositionSettingsSchema.nullable().optional(), task_updates: taskUpdateSettingsSchema.nullable().optional() })
-  .refine(i => i.role ? i.entry !== undefined : i.entry === undefined && (i.agent_messages_per_hour !== undefined || i.task_wakes !== undefined || i.landed_closes !== undefined || i.turn_dispositions !== undefined || i.task_updates !== undefined), { message: "Give role with entry, agent_messages_per_hour, task_wakes, landed_closes, turn_dispositions, or task_updates." })), output: agentSettingsViewSchema });
+export const setAgentSettingRpc = defineRpc({ name: "follow.set-agent-setting", input: lazySchema(() => z.strictObject({ role: z.enum(AGENT_ROLES).optional(), entry: savedRoleSchema.nullable().optional(), agent_messages_per_hour: agentMessagesPerHourSchema.nullable().optional(), landed_closes: landedSettingsSchema.nullable().optional(), turn_dispositions: turnDispositionSettingsSchema.nullable().optional(), task_updates: taskUpdateSettingsSchema.nullable().optional(), outdated_asks: outdatedAskSettingsSchema.nullable().optional() })
+  .refine(i => i.role ? i.entry !== undefined : i.entry === undefined && (i.agent_messages_per_hour !== undefined || i.landed_closes !== undefined || i.turn_dispositions !== undefined || i.task_updates !== undefined || i.outdated_asks !== undefined), { message: "Give role with entry, agent_messages_per_hour, landed_closes, turn_dispositions, task_updates, or outdated_asks." })), output: agentSettingsViewSchema });
 /** Settings -> Agents -> Let long commands run in the background (1.4.0-beta.24). Applies to sessions opened afterwards. */
 export const setWaitRpc = defineRpc({ name: "follow.set-wait", input: lazySchema(() => z.strictObject({ enable_wait: z.boolean() })), output: agentSettingsViewSchema });
 /**
@@ -645,23 +655,21 @@ export const telegramTokenRpc = defineRpc({ name: "follow.telegram-token", input
  */
 /** Telegram's largest album (sendMediaGroup): one message's own pictures, never a list that grows with a workspace. */
 export const TELEGRAM_ALBUM_MAX = 10;
-/** Decisions the Assistant's message puts to the developer (docs/channels.md#decisions): a button per option goes under it. */
-export const SENT_DECISIONS_MAX = 5;
-const sentDecisionsSchema = lazySchema(() => z.array(z.strictObject({ workspaceId: z.string().trim().min(1).max(200), questionId: z.string().trim().min(1).max(80) })).min(1).max(SENT_DECISIONS_MAX, `${SENT_DECISIONS_MAX} decisions is the most one message takes.`));
-/** Room under the words for how each decision ends, within Telegram's 4096 characters. */
-const SENT_DECISIONS_TEXT_MAX = 3000;
-/** telegram_send's input: text, images or both (invariant 1077), or text with decisions. */
+/** Decisions the Assistant puts to the developer (docs/channels.md#decisions). How many, and what goes with them: `sendRefused` (server/line-decision.ts), so the app doesn't carry it. */
+const sentDecisionsSchema = lazySchema(() => z.array(z.strictObject({ workspaceId: z.string().trim().min(1).max(200), questionId: z.string().trim().min(1).max(80), text: z.string().trim().optional() })));
+/** telegram_send's input: text, images or both (invariant 1077), or decisions. */
 export const telegramSendInputSchema = lazySchema(() => z.strictObject({
   text: z.string().trim().max(4096).optional(),
   key: z.string().trim().min(1).max(120),
   to: z.string().trim().min(1).max(80).optional(),
   images: z.array(z.strictObject({ path: z.string().trim().min(1).max(4096).optional(), hash: z.string().trim().min(1).max(128).optional(), caption: z.string().trim().max(4096).optional() })
     .refine(i => !!i.path !== !!i.hash, "Each image is a path or a card picture's hash, not both.")).max(TELEGRAM_ALBUM_MAX, `${TELEGRAM_ALBUM_MAX} images is the most one album takes.`).optional(),
-  decisions: sentDecisionsSchema.optional(),
-}).refine(i => !!i.text || !!i.images?.length, "Send text, images or both.")
-  .refine(i => !i.decisions || !!i.text && !i.images?.length && i.text.length <= SENT_DECISIONS_TEXT_MAX, `With decisions, send text of at most ${SENT_DECISIONS_TEXT_MAX} characters and no images: their cards' pictures go with them.`));
+  decisions: sentDecisionsSchema.optional(), dry_run: z.boolean().optional(),
+}));
+/** What went out as the developer reads it, buttons included and what stands behind them (`dryRun`: would go, and nothing did), and the decisions that didn't go, with why. */
+const wentSchema = () => ({ messages: z.array(z.string()).optional(), dryRun: z.literal(true).optional(), notSent: z.array(z.string()).optional() });
 export const telegramSendRpc = defineRpc({ name: "follow.telegram-send", input: telegramSendInputSchema,
-  output: lazySchema(() => z.object({ sent: z.boolean(), messageId: z.number().int().nullable(), duplicate: z.literal(true).optional(), filtered: z.literal(true).optional(), plain: z.literal(true).optional(), pictures: z.number().int().optional(), fallback: z.literal(true).optional(), notes: z.array(z.string()).optional() })) });
+  output: lazySchema(() => z.object({ sent: z.boolean(), messageId: z.number().int().nullable(), duplicate: z.literal(true).optional(), filtered: z.literal(true).optional(), plain: z.literal(true).optional(), pictures: z.number().int().optional(), fallback: z.literal(true).optional(), notes: z.array(z.string()).optional(), ...wentSchema() })) });
 /** The Slack channel (docs/channels.md#slack): its state, never a token. Refused while the line is off (shared/features.mjs `slack`). */
 export const slackStatusRpc = defineRpc({ name: "follow.slack-status", input: lazySchema(() => z.object({})), output: slackStatusSchema });
 /**
@@ -679,12 +687,12 @@ export const slackTokenRpc = defineRpc({ name: "follow.slack-token", input: lazy
  * Assistant, with what it answers.
  */
 export const slackSendInputSchema = lazySchema(() => z.strictObject({
-  text: z.string().trim().min(1).max(3000), key: z.string().trim().min(1).max(120),
+  text: z.string().trim().max(3000).optional(), key: z.string().trim().min(1).max(120),
   thread: z.string().trim().regex(/^\d+\.\d+$/, "thread is a Slack thread's id, as in 1700000000.000100.").optional(),
-  decisions: sentDecisionsSchema.optional(),
+  decisions: sentDecisionsSchema.optional(), dry_run: z.boolean().optional(),
 }));
 export const slackSendRpc = defineRpc({ name: "follow.slack-send", input: slackSendInputSchema,
-  output: lazySchema(() => z.object({ sent: z.boolean(), ts: z.string().nullable(), duplicate: z.literal(true).optional(), filtered: z.literal(true).optional() })) });
+  output: lazySchema(() => z.object({ sent: z.boolean(), ts: z.string().nullable(), duplicate: z.literal(true).optional(), filtered: z.literal(true).optional(), ...wentSchema() })) });
 export const setUpSendToPaseoRpc = defineRpc({ name: "follow.set-up-send-to-paseo", input: lazySchema(() => z.strictObject({ action: z.enum(["install", "turn-on"]) })), output: sendToPaseoViewSchema });
 /**
  * Works well with (shared/works-well.ts): which recommended plugins this Paseo has. Read while setup's last step or
@@ -710,14 +718,22 @@ export const prInboxBadgeRpc = defineRpc({ name: "follow.pr-inbox-badge", input:
 // `head`: the head the caller knows (invariant 377); a kept read for another head is read again.
 export const prDetailRpc = defineRpc({ name: "follow.pr-detail", input: lazySchema(() => z.object({ key: prKeyInput, after: z.string().min(1).max(500).optional(), filesAfter: z.string().min(1).max(500).optional(), head: z.string().min(1).max(200).optional() })), output: lazySchema(() => prDetailSchema.extend({ review: reviewViewSchema.optional() })) });
 // One changed file's patch, read when the pane opens the file (invariant 331); `filesAfter` above pages the file list.
-export const prPatchRpc = defineRpc({ name: "follow.pr-patch", input: lazySchema(() => z.object({ key: prKeyInput, path: z.string().min(1).max(1000) })), output: prPatchSchema });
+export const prPatchRpc = defineRpc({ name: "follow.pr-patch", input: lazySchema(() => z.object({ key: prKeyInput, path: z.string().min(1).max(1000), also: z.array(z.string().min(1).max(1000)).max(PATCHES_PER_READ - 1).optional() })), output: prPatchesSchema });
+/** A changed file's patch with unchanged lines put back between its hunks, all the developer opened so far (invariant `unfolding-reads-one-file-once`). */
+export const prLinesRpc = defineRpc({ name: "follow.pr-lines", input: lazySchema(() => z.object({ key: prKeyInput, path: z.string().min(1).max(1000), open: z.array(z.tuple([z.number().int().min(1), z.number().int().min(1)])).min(1).max(OPEN_RANGES_MAX) })), output: prPatchSchema });
+/** Where lines of a file are after a push: `from` to `line` on commit `was`, the first of them on `now`; null when nobody can tell (server/line-moves.ts). */
+export const prLineNowRpc = defineRpc({ name: "follow.pr-line-now", input: lazySchema(() => z.object({ key: prKeyInput, path: z.string().min(1).max(1000), side: z.enum(["old", "new"]), was: z.string().min(1).max(200), now: z.string().min(1).max(200), from: z.number().int().min(1), line: z.number().int().min(1) })), output: lazySchema(() => z.object({ first: z.number().nullable() })) });
+/** How many of a PR's files are another change on commit `now` than on `was`: 0 only when that is certain, null when nobody can tell (server/same-changes.ts). */
+export const prChangedSinceRpc = defineRpc({ name: "follow.pr-changed-since", input: lazySchema(() => z.object({ key: prKeyInput, was: z.string().min(1).max(200), now: z.string().min(1).max(200) })), output: lazySchema(() => z.object({ files: z.number().nullable() })) });
+/** The developer's Viewed marks as GitHub has them; with `path`, marks that file (or takes its mark away) first. */
+export const prViewedRpc = defineRpc({ name: "follow.pr-viewed", input: lazySchema(() => z.object({ key: prKeyInput, path: z.string().min(1).max(1000).optional(), viewed: z.boolean().optional() })), output: lazySchema(() => z.object({ viewed: z.record(z.string(), viewedSchema) })) });
 const threadInput = { key: prKeyInput, thread: lazySchema(() => z.string().trim().min(1).max(200)), action: lazySchema(() => z.enum(THREAD_ACTIONS)), body: lazySchema(() => z.string().max(REPLY_MAX).optional()) };
 export const prThreadPlanRpc = defineRpc({ name: "follow.pr-thread-plan", input: lazySchema(() => z.object(threadInput)), output: threadPlanSchema });
 export const prThreadRpc = defineRpc({ name: "follow.pr-thread", input: lazySchema(() => z.object(threadInput)), output: lazySchema(() => z.object({ thread: reviewThreadSchema })) });
 // A review written on the description (invariants 384, 385): the PR's unsent comments and summary (`follow.pr-review`,
 // no GitHub read), one change to them (`follow.pr-review-act`: add, edit, remove, summary, discard, submit) and its dry
 // run (`follow.pr-review-plan`, pr_review's before: the exact body GitHub gets and any refusal).
-export const prReviewRpc = defineRpc({ name: "follow.pr-review", input: lazySchema(() => z.object({ key: prKeyInput })), output: reviewViewSchema });
+export const prReviewRpc = defineRpc({ name: "follow.pr-review", input: lazySchema(() => z.object({ key: prKeyInput, /** What became of this comment of the review, and whether its last words were these. With a commit as `id`: whether a review with these words went on it. */ of: z.object({ id: z.string().min(1).max(64), body: z.string().max(REPLY_MAX) }).optional() })), output: reviewViewSchema });
 export const prReviewPlanRpc = defineRpc({ name: "follow.pr-review-plan", input: reviewActSchema, output: reviewPlanSchema });
 export const prReviewActRpc = defineRpc({ name: "follow.pr-review-act", input: reviewActSchema, output: reviewResultSchema });
 /** Faces (invariant 393): each person's forge picture as a data: URL, or null to keep the initials. */
@@ -727,10 +743,12 @@ export const prSeenRpc = defineRpc({ name: "follow.pr-seen", input: lazySchema((
 export const prSectionsRpc = defineRpc({ name: "follow.pr-sections", input: lazySchema(() => z.object({})), output: prSectionsSchema });
 export const setPrSectionsRpc = defineRpc({ name: "follow.set-pr-sections", input: prSectionsSchema, output: prSectionsSchema });
 /** Pick reviewers... (invariant 371): add_reviewers asks these logins (or org/team) instead of the saved list. */
-const batchReviewers = lazySchema(() => z.array(reviewerLoginSchema).min(1).max(MAX_REVIEWERS).optional());
-export const prBatchPlanRpc = defineRpc({ name: "follow.pr-batch-plan", input: lazySchema(() => z.object({ action: batchKindSchema, keys: z.array(prKeyInput).min(1).max(BATCH_KEYS_MAX), reviewers: batchReviewers, by: z.literal("agent").optional() })), output: lazySchema(() => z.object({ action: batchKindSchema, runs: z.array(z.object({ key: z.string(), head: z.string(), reviewers: z.array(z.string()).optional() })), refused: z.array(refusalSchema), first: z.array(z.string()) })) });
+/** The names an action takes: logins, or for add_labels and remove_labels the labels (`namesFit`). */
+const batchReviewers = lazySchema(() => z.array(z.string().trim().min(1).max(255)).min(1).max(MAX_REVIEWERS).optional());
+const namesFit = (a: { action: string; reviewers?: string[] }) => a.action.endsWith("_labels") || !a.reviewers?.some(l => !reviewerLoginSchema.safeParse(l).success);
+export const prBatchPlanRpc = defineRpc({ name: "follow.pr-batch-plan", input: lazySchema(() => z.object({ action: batchKindSchema, keys: z.array(prKeyInput).min(1).max(BATCH_KEYS_MAX), reviewers: batchReviewers, by: z.literal("agent").optional() }).refine(namesFit)), output: lazySchema(() => z.object({ action: batchKindSchema, runs: z.array(z.object({ key: z.string(), head: z.string(), reviewers: z.array(z.string()).optional() })), refused: z.array(refusalSchema), first: z.array(z.string()) })) });
 /** ack: reply once queued; the rows and the Undo then follow follow.pr-inbox's outcomes for `batch` (a-page-batch-replies-once-queued). card: the Assistant card pressed (docs/assistant-cards.md). by: an agent's pr_batch, which may not put a label queue's label on a PR a person merges (invariant 1234.3). */
-export const prBatchRpc = defineRpc({ name: "follow.pr-batch", input: lazySchema(() => z.object({ action: batchKindSchema, keys: z.array(prKeyInput).min(1).max(BATCH_KEYS_MAX), reviewers: batchReviewers, ack: z.boolean().optional(), card: cardIdSchema.optional(), by: z.literal("agent").optional() })), output: lazySchema(() => z.object({ results: z.array(z.object({ key: z.string(), state: z.string(), result: z.string(), reviewers: z.array(z.string()).optional(), undo: z.boolean().optional() })), refused: z.array(refusalSchema), batch: z.string().optional(), boot: z.string().optional() })) });
+export const prBatchRpc = defineRpc({ name: "follow.pr-batch", input: lazySchema(() => z.object({ action: batchKindSchema, keys: z.array(prKeyInput).min(1).max(BATCH_KEYS_MAX), reviewers: batchReviewers, ack: z.boolean().optional(), card: cardIdSchema.optional(), by: z.literal("agent").optional(), /** Nothing runs when it would take any other pull request along. */ only: z.array(prKeyInput).max(SCALE.perWorkspace).optional() }).refine(namesFit)), output: lazySchema(() => z.object({ results: z.array(z.object({ key: z.string(), state: z.string(), result: z.string(), reviewers: z.array(z.string()).optional(), left: z.array(z.string()).optional(), undo: z.boolean().optional() })), refused: z.array(refusalSchema), batch: z.string().optional(), boot: z.string().optional() })) });
 
 // PR statistics (docs/pr-stats.md): the model the page and pr_stats read, Settings -> Pull requests -> Statistics, and its writes.
 export const prStatsRpc = defineRpc({ name: "follow.pr-stats", input: prStatsInputSchema, output: prStatsOutputSchema });
@@ -738,7 +756,7 @@ export const prStatsSettingsRpc = defineRpc({ name: "follow.pr-stats-settings", 
 export const setPrStatsRpc = defineRpc({ name: "follow.set-pr-stats", input: setPrStatsInputSchema, output: statsSettingsViewSchema });
 export const prWorkflowRpc = defineRpc({ name: "follow.pr-workflow", input: lazySchema(() => z.object({ refresh: z.boolean().optional() })), output: prWorkflowViewSchema });
 /** `{ repo, setting }` sets one repository (`setting: null` inherits the default); `default` sets the default. */
-export const setPrWorkflowRpc = defineRpc({ name: "follow.set-pr-workflow", input: setPrWorkflowInputSchema, output: prWorkflowViewSchema });
+export const setPrWorkflowRpc = defineRpc({ name: "follow.set-pr-workflow", input: lazySchema(() => setPrWorkflowInputSchema.extend({ /** From a card: what it said this does (server/workflow-words.ts). */ shown: z.string().max(64).optional() })), output: prWorkflowViewSchema });
 /** What's new and the release notes: this host's version record and every shipped note. Never polled. */
 export const releaseNotesRpc = defineRpc({ name: "follow.release-notes", input: lazySchema(() => z.object({ start: z.boolean().optional() })), output: releaseNotesViewSchema });
 /** What's new was closed for `version`: the host-wide record, for apps without local storage. Only moves forward. */
@@ -817,9 +835,9 @@ const followLineSchema = lazySchema(() => z.object({ question: z.object({ id: z.
 const dispatchIdInput = lazySchema(() => z.strictObject({ dispatchId: idSchema }));
 export const dispatchSourcesRpc = defineRpc({ name: "follow.dispatch-sources", input: lazySchema(() => z.strictObject({ fresh: z.boolean().optional(), query: z.string().trim().min(1).max(200).optional() })), output: lazySchema(() => z.unknown()) });
 export const dispatchPreviewRpc = defineRpc({ name: "follow.dispatch-preview", input: dispatchInputSchema, output: lazySchema(() => z.unknown()) });
-export const dispatchRpc = defineRpc({ name: "follow.dispatch", input: lazySchema(() => dispatchInputSchema.extend({ expectHash: z.string().max(40).optional() })), output: lazySchema(() => z.unknown()) });
+export const dispatchRpc = defineRpc({ name: "follow.dispatch", input: lazySchema(() => dispatchInputSchema.extend({ expectHash: z.string().max(40).optional(), /** The outbox item another host queued it under (facts `startsOnce`): the same one again starts nothing more. */ handed: z.string().min(1).max(70).optional() })), output: lazySchema(() => z.unknown()) });
 export const dispatchRecordsRpc = defineRpc({ name: "follow.dispatch-records", input: lazySchema(() => z.strictObject({})), output: lazySchema(() => z.object({ records: z.array(dispatchRecordSchema) })) });
-export const dispatchUndoRpc = defineRpc({ name: "follow.dispatch-undo", input: dispatchIdInput, output: dispatchRecordSchema });
+export const dispatchUndoRpc = defineRpc({ name: "follow.dispatch-undo", input: lazySchema(() => z.strictObject({ dispatchId: idSchema, /** Only cancel it, while it still waits to start. */ queued: z.literal(true).optional() })), output: dispatchRecordSchema });
 export const dispatchActionsRpc = defineRpc({ name: "follow.dispatch-actions", input: lazySchema(() => z.strictObject({})), output: lazySchema(() => z.object({ actions: z.array(dispatchActionSchema), edited: z.boolean() })) });
 export const setDispatchActionsRpc = defineRpc({ name: "follow.set-dispatch-actions", input: lazySchema(() => z.strictObject({ change: actionChangeSchema })), output: lazySchema(() => z.object({ actions: z.array(dispatchActionSchema) })) });
 export const dispatchSettingsRpc = defineRpc({ name: "follow.dispatch-settings", input: lazySchema(() => z.strictObject({})), output: lazySchema(() => z.unknown()) });
@@ -1049,7 +1067,8 @@ export const archiveReviewRpc = defineRpc({ name: "follow.archive-review", input
   output: lazySchema(() => z.object({ setting: archiveReviewSettingSchema.nullable(), review: archiveReviewViewSchema.nullable(), evidence: z.record(z.string(), z.array(z.string())) })) });
 // The card's own click, and the only call that records a pick. index.server.ts serves it to the app alone, never through
 // the handlers agent tools and the bridge run (`review-archives-only-picks`). It answers once the picks are saved.
-export const archiveReviewPickRpc = defineRpc({ name: "follow.archive-review-pick", input: lazySchema(() => z.strictObject({ review: z.string().min(1).max(100), workspaceIds: z.array(idSchema).min(1).max(SCALE.workspaces) })),
+export const archiveReviewPickRpc = defineRpc({ name: "follow.archive-review-pick", input: lazySchema(() => z.strictObject({ review: z.string().min(1).max(100), workspaceIds: z.array(idSchema).min(1).max(SCALE.workspaces),
+  /** One loose end, after its row asked "Archive anyway?". Without it the worker refuses one. */ anyway: z.literal(true).optional() })),
   output: lazySchema(() => z.object({ ok: z.literal(true) })) });
 // Everything else the card does, and `archive_review_act`: `archive` only tries again what the developer already picked.
 export const archiveReviewActRpc = defineRpc({ name: "follow.archive-review-act", input: lazySchema(() => z.strictObject({ action: z.enum(REVIEW_ACTIONS), workspaceIds: z.array(idSchema).max(SCALE.workspaces).optional() })),

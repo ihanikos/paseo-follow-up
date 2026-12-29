@@ -1,7 +1,11 @@
+import * as sdk from "@getpaseo/plugin/client";
 import { createContext, useCallback, useContext, useMemo, type ReactNode } from "react";
+import { textNow } from "./i18n";
 import { useRoutedRpc } from "./fleet";
+import { notedHost } from "./last-known";
+import type { SettingsCopy } from "./settings-host";
 import type { PluginClientContext } from "@getpaseo/plugin/client";
-import { prBatchRpc, prInboxRpc, prSeenRpc, setPrSectionsRpc } from "../shared/contracts";
+import { prBatchRpc, prInboxRpc, prReviewRpc, prSeenRpc, setPrSectionsRpc } from "../shared/contracts";
 import { mergeInboxViews, mergedBoot, splitByOwner } from "../shared/prs-fleet";
 import { prKey } from "../shared/pr-inbox";
 import type { PrInboxView } from "../shared/pr-inbox";
@@ -34,6 +38,8 @@ export type PrsFleet = {
   /** The host a PR's actions and pane reads go to, and its client. */
   hostForKey(key: string): string;
   rpcForKey(key: string): PluginClientContext["rpc"];
+  /** One host's client; null: it isn't connected. */
+  rpcOf(hostId: string): PluginClientContext["rpc"] | null;
 };
 
 /** Page batch ids start past any worker's own sequence, so a page batch reads as newer than what a worker ran before. */
@@ -81,6 +87,7 @@ export function createPrsFleet(copies: readonly PrsCopy[], lead: () => string | 
     adopt(view) { if (view !== adopted) { adopted = view; owners = ownersOf(view); } },
     hostForKey,
     rpcForKey: key => copyOf(hostForKey(key)).rpc,
+    rpcOf: hostId => copies.find(c => c.hostId === hostId)?.rpc ?? null,
   };
 }
 
@@ -97,31 +104,62 @@ export function usePrsFleet(copies: readonly PrsCopy[], lead: string | null): Pr
  */
 export const prsPageKey = (base: readonly unknown[], fleet: PrsFleet | null): readonly unknown[] => fleet ? [...base, "fleet", fleet.hosts] : base;
 
-const RouterContext = createContext<PrsFleet | null>(null);
-export function PrsFleetRouter({ fleet, children }: { fleet: PrsFleet | null; children: ReactNode }) {
-  return <RouterContext.Provider value={fleet}>{children}</RouterContext.Provider>;
+const RouterContext = createContext<{ fleet: PrsFleet | null; alone?: string | undefined }>({ fleet: null });
+/** `alone`: the host the page calls while no other is online. */
+export function PrsFleetRouter({ fleet, alone, children }: { fleet: PrsFleet | null; alone?: string | undefined; children: ReactNode }) {
+  const route = useMemo(() => ({ fleet, alone }), [fleet, alone]);
+  return <RouterContext.Provider value={route}>{children}</RouterContext.Provider>;
+}
+/**
+ * The client of the copy of Follow-up on a host, for a view that knows no fleet: from the registry every copy joins
+ * (`registerSettingsCopy`, on `globalThis`). `one`: one copy is running. That means "this is the only
+ * computer" only while this view's own isn't known: a copy that is gone leaves the registry too.
+ */
+function copyOn(hostId: string): { one: boolean; rpc: SettingsCopy["rpc"] } {
+  const copies = [...(globalThis as { __followUpSettingsCopies?: { copies: Map<string, SettingsCopy> } }).__followUpSettingsCopies?.copies.values() ?? []];
+  return { one: copies.length < 2, rpc: copies.find(c => c.knownHost() === hostId)?.rpc };
+}
+/** Nothing was sent: the host it is for isn't connected. */
+export class HostAway extends Error {}
+/** A computer's name as Paseo shows it; its id while Paseo doesn't list it. */
+export function useHostName(): (hostId: string) => string {
+  const hosts = (sdk as { useHosts?(): readonly { serverId: string; label: string }[] }).useHosts?.() ?? [];
+  return hostId => hosts.find(h => h.serverId === hostId)?.label.trim() || hostId;
+}
+/** The host a PR's calls go to now; undefined: not known (one host). */
+export function usePrHost(): (key: string) => string | undefined {
+  const { fleet, alone } = useContext(RouterContext);
+  return useCallback((key: string) => fleet ? fleet.hostForKey(key) : alone, [fleet, alone]);
 }
 
 /** A pane read's own row (a PR the list doesn't hold, opened by its link) with the host that read it, whose workspace it names. */
 export const withHost = <T,>(reply: T, host: string): T => {
-  const pr = (reply as { pr?: object } | null)?.pr;
-  return pr ? { ...reply, pr: { ...pr, host } } : reply;
+  const { pr, review } = (reply ?? {}) as { pr?: object; review?: object };
+  return pr ? { ...reply, pr: { ...pr, host } } : review ? { ...reply, review: { ...review, host } } : reply;
 };
 
 /**
  * The fleet's routed `useRpc` (fleet-sources-route-to-the-owner), sent to the PR's owner while the page is merged
- * over several hosts (inputs that name a PR: `key`, or a check added to repairs).
+ * over several hosts (inputs that name a PR: `key`, or a check added to repairs). `at`: only that host, whoever owns the
+ * PR by the newest read of the list, which may have missed a host or been made without it (a-review-stays-on-its-computer).
+ * Outside the page (a workspace's PR sheet, a PR link's preview) no router says which hosts there are: a call is this
+ * copy's own, but one for another host goes to the copy there or nowhere, and every answer still says whose it is.
  */
-export function usePrRpc<C extends Parameters<typeof useRoutedRpc>[0]>(contract: C): ReturnType<typeof useRoutedRpc<RpcIn<C>, RpcOut<C>>> {
+export function usePrRpc<C extends Parameters<typeof useRoutedRpc>[0]>(contract: C): (input: Parameters<ReturnType<typeof useRoutedRpc<RpcIn<C>, RpcOut<C>>>>[0], at?: string) => ReturnType<ReturnType<typeof useRoutedRpc<RpcIn<C>, RpcOut<C>>>> {
   const plain = useRoutedRpc(contract) as unknown as (input: unknown) => Promise<unknown>;
-  const fleet = useContext(RouterContext);
-  return useCallback((input: unknown) => {
+  const { fleet, alone } = useContext(RouterContext);
+  return useCallback(async (input: unknown, at?: string) => {
     const named = input as { key?: unknown; repairCheck?: { prKey?: unknown } } | null;
     const key = named?.key ?? named?.repairCheck?.prKey;
-    if (!fleet || typeof key !== "string") return plain(input);
-    const host = fleet.hostForKey(key);
-    return (fleet.rpcForKey(key) as unknown as Call)(contract, input).then(r => withHost(r, host));
-  }, [fleet, plain, contract]) as never;
+    if (typeof key !== "string") return plain(input);
+    const own = alone ?? notedHost(), host = at ?? (fleet ? fleet.hostForKey(key) : own);
+    if (!host) return plain(input);
+    const there = fleet || host === own || alone !== undefined ? null : copyOn(host);
+    const rpc = (fleet ? fleet.rpcOf(host) : host === own || !own && there?.one ? (_: unknown, i: unknown) => plain(i) : there?.rpc) as Call | null | undefined;
+    if (!rpc) throw new HostAway(textNow()("prs.session.away"));
+    const r = await rpc(contract, input);
+    return contract as unknown === prReviewRpc ? { ...r as object, host } : withHost(r, host);
+  }, [fleet, alone, plain, contract]) as never;
 }
 type RpcIn<C> = C extends { input: infer I } ? I extends import("zod").ZodType ? I : never : never;
 type RpcOut<C> = C extends { output: infer O } ? O extends import("zod").ZodType ? O : never : never;

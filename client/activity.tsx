@@ -1,3 +1,4 @@
+import { useFirstWidth } from "./first-width";
 import { StatsSkeleton } from "./page-skeleton";
 import { monoFamily } from "./rich-text";
 import { useViewChoice } from "./view-choice";
@@ -102,6 +103,7 @@ export function ActivityPage({ theme, compact, period: initial, section, deps }:
     queryFn: () => callOf(deps.fleet!.lead.rpc)<object, UsageStats>(usageStatsRpc, { period, scope: "host" }) });
   useHandOver(deps.fleet, period, every.hosts, ownRead.data ?? null);
   const [width, setWidth] = useState(0);
+  const box = useFirstWidth(compact ? 1 : width, setWidth);
   const anchors = useRef<Partial<Record<Section, unknown>>>({});
   const scroll = useRef<{ scrollTo?: (o: { y: number; animated: boolean }) => void } | null>(null);
   const jumped = useRef(false);
@@ -133,7 +135,7 @@ export function ActivityPage({ theme, compact, period: initial, section, deps }:
       <Button theme={theme} compact={compact} title="Try again" onPress={() => void query.refetch()} />
     </View>
     : p ? <Body theme={theme} compact={compact} p={p} cols={cols} width={width} deps={deps} jump={jump} anchor={anchor} /> : null;
-  return <View style={{ flex: 1, backgroundColor: c.surface0 }} onLayout={(e: LayoutChangeEvent) => setWidth(e.nativeEvent.layout.width)}>
+  return <View ref={box} style={{ flex: 1, backgroundColor: c.surface0 }} onLayout={(e: LayoutChangeEvent) => setWidth(e.nativeEvent.layout.width)}>
     <ScrollView ref={scroll as never} style={[STABLE_GUTTER, { flex: 1 }]} contentContainerStyle={{ padding: compact ? sp.gutter : 28, paddingBottom: 56, gap: compact ? 18 : 22, width: "100%" }}>
       <View testID="follow-up-activity" style={{ gap: compact ? 18 : 22 }}>
         {header}
@@ -355,7 +357,7 @@ function GithubCost({ theme, compact, g, now, preview }: { theme: Theme; compact
     </View>)}
     {g.paths.length > 0 && <View>
       <Text style={[t.small, { marginBottom: 2 }]}>Last hour, by what it read</Text>
-      <PagedRows items={g.paths} open={all} onToggle={() => setAll(v => !v)} preview={preview} theme={theme} compact={compact} icon="Github" noun="paths" row={(x, i) => {
+      <PagedRows items={g.paths} open={all} onToggle={() => setAll(v => !v)} preview={preview} theme={theme} compact={compact} icon="Activity" noun="paths" row={(x, i) => {
         const failingSince = x.lastFailedAt !== null && (x.lastOkAt === null || x.lastFailedAt > x.lastOkAt) ? `failing ${sinceWords(x.lastFailedAt, now)}` : null;
         const detail = [pathDetail(x), failingSince].filter(Boolean).join(" · ");
         return <View key={`${x.path}|${x.bucket}`} style={{ paddingVertical: compact ? 10 : 7, gap: 2, borderTopWidth: i ? 1 : 0, borderTopColor: withAlpha(c.foreground, 0.06) }}>

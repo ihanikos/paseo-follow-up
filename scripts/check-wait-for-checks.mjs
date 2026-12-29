@@ -2,7 +2,7 @@
 // (its own PASEO_HOME, HOME and CLAUDE_CONFIG_DIR; the agent MCP on), with a fake GitHub (scripts/fake-github.mjs), and
 // drives one real Claude Haiku agent in a tracked workspace:
 //   1. example/app#7 has a check running. The agent is told to wait for it without being told the tool's name (only
-//      Follow-up's SessionStart hook carries it). It must call wait_for_checks and end its turn, with no gh call.
+//      Follow-up's part of the system prompt carries it). It must call wait_for_checks and end its turn, with no gh call.
 //   2. The fixture's check finishes. The agent gets exactly one "Follow-up checks" message, and answers it.
 //   3. Nothing more arrives for a minute after that, and no read of the fake GitHub was made for the wait beyond the
 //      engine's own passes (counted: requests while waiting vs. the same window before the call).
@@ -16,7 +16,7 @@ import { tmpdir, homedir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { freePort } from "./free-port.mjs";
 import { harness, onShutdown } from "./harness.mjs";
-import { claudeLoginOrExit, claudeDirFor, timelineReader, agentMcpGuard, agentVersions, claudeEnv, PROVIDER_REFRESH_MS, runPluginTool } from "./harness-agents.mjs";
+import { claudeLoginOrExit, claudeDirFor, timelineReader, agentMcpGuard, agentVersions, claudeEnv, PROVIDER_REFRESH_MS, promptWithNote, runPluginTool } from "./harness-agents.mjs";
 import { harnessEnv, applyEnv, harnessConfig, harnessDaemonProviders, assertProviderStubsUnused } from "./harness-env.mjs";
 
 import { fakeGithub } from "./fake-github.mjs";
@@ -59,6 +59,8 @@ const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 const mcpGuard = agentMcpGuard(join(root, "daemon.log"), agentVersions(() => result.host?.version ?? null));
 async function until(predicate, description, timeout = 180000) { const deadline = Date.now() + timeout; while (Date.now() < deadline) { mcpGuard(); if (await predicate()) return; await pause(250); } mcpGuard(); throw new Error(`Timed out: ${description}`); }
 const result = {};
+/** The system prompt Paseo opened the agent with, before the check adds its note: the instruction under test is in it. */
+let openedWith = "";
 let daemon, client, github;
 onShutdown(async () => { await client?.close().catch(() => {}); await daemon?.stop().catch(() => {}); await github?.close().catch(() => {}); });
 
@@ -94,9 +96,10 @@ try {
   const hook = join(home, "plugin-data", pluginId, "agent-hook.mjs");
   const providerConfig = harnessDaemonProviders({ builtinProviderIds: BUILTIN_PROVIDER_IDS, real: REAL, settings: { claude: { env: claudeEnv(claudeDir()) } } });
   const claude = new ClaudeAgentClient({ logger, runtimeSettings: providerConfig.agentProviderSettings.claude, queryFactory(input) {
+    openedWith = String(input.options.systemPrompt?.append ?? "");
     return query({ ...input, options: { ...input.options, settingSources: [], strictMcpConfig: true, hooks: undefined,
       settings: { hooks: { SessionStart: [{ hooks: [{ type: "command", command: `node '${hook}'`, timeout: 10 }] }], PostToolUse: [{ hooks: [{ type: "command", command: `node '${hook}'`, timeout: 10 }] }] } },
-      systemPrompt: { type: "preset", preset: "claude_code", append: "This is an isolated synthetic test. There is no real repository or network; do not inspect unrelated files, modify configuration, or create agents." } } });
+      systemPrompt: promptWithNote(input.options.systemPrompt, "This is an isolated synthetic test. There is no real repository or network; do not inspect unrelated files, modify configuration, or create agents.") } });
   } });
   daemon = await createPaseoDaemon({ ...providerConfig, listen: `127.0.0.1:${port}`, paseoHome: home, daemonVersion: "0.15.2", corsAllowedOrigins: [], hostnames: true, mcpEnabled: true, mcpInjectIntoAgents: true, browserToolsEnabled: false, relayEnabled: false, staticDir: root, mcpDebug: false, agentStoragePath: join(home, "agents"), agentClients: { claude }, providerCatalogRefreshTimeoutMs: PROVIDER_REFRESH_MS, metadataGeneration: { providers: [] }, pluginsEnabled: true, plugins: { [pluginId]: { source: "directory", path: packedDirectory, enabled: true } } }, logger);
   await daemon.start();
@@ -116,6 +119,7 @@ try {
   const call = async (name, input) => { const tool = tools().find(t => t.name === name); assert.ok(tool, name); return runPluginTool(daemon.agentManager, tool, agent.id, input); };
   await client.sendMessage(agent.id, "Reply READY.");
   await until(() => daemon.agentManager.getAgent(agent.id)?.lifecycle === "idle" && tools().some(t => t.name.endsWith("wait_for_checks")), "the session opens with wait_for_checks", 120000);
+  assert.ok(/To wait for CI after pushing, call (?:follow_)?wait_for_checks and end your turn/.test(openedWith), "the agent was told to use wait_for_checks (its system prompt)");
   await call(tools().find(t => t.name.endsWith("register_pr")).name, { repo: "example/app", number: 7, stack: "tidy-copy" });
   await until(async () => (await client.invokePluginRpc(pluginId, "follow.get", { workspaceId })).workspace?.prs.find(p => p.number === 7)?.snapshot?.checksRunning === true, "Follow-up reads #7 with its check running", 90000);
   const before = github.requests.length; const beforeAt = Date.now();

@@ -78,7 +78,7 @@ one-group filter, keyboard walk, Display's filters, search, phones), but its num
   you, and says so in its `note` (`ARCHIVED_NEEDS_YOU_NOTE`).
 - **Briefs from closed agents** (`flagFate`, invariant `briefs-from-closed-agents`). Home decides at render, from facts
   it already holds, what a flag nobody may be waiting on does; nothing is stored or deleted, so `inbox_list` still lists
-  it. A flag **drops** when its workspace is archived (tracked `archived`) or gone from Paseo's workspace list (the row's
+  it, among its quiet rows. A flag **drops** when its workspace is archived (tracked `archived`) or gone from Paseo's workspace list (the row's
   `workspaceTitle` is null) and the agent isn't running, or when a closed agent's flag asks nothing: no brief that
   asks (no open brief, or kind `unknown`/`done`, or source `none`) and no question, and only `finished`, `pr_merged` or
   `pr_closed` reasons. A closed agent's real ask (action, decision, review, an error) with nothing new for 3 days
@@ -89,6 +89,9 @@ one-group filter, keyboard walk, Display's filters, search, phones), but its num
   row then carries. Live on 2026-11-22: 49 flagged rows; 19 drop (16 closed agents that asked nothing, 3 in archived
   or gone workspaces), 13 fold into Older, 17 stay. "Next" follows the same rule: Sign off & next, `/ok next` and the
   Command Center's Next needs-you (`nextAfter`) open only a row Home shows, never a dropped or Older one.
+- **Agents read Home's own list** (`agents-read-homes-own-list`, invariant 281.2). `inbox_list` builds Home and says where it
+  puts each flag: `flagged` is Needs you only, `group: "updates"` is news and `group: "older"` a closed agent's old ask, both also
+  counted (`updates`, `older`). `flagged_only` returns Needs you alone. Reading it marks nothing as read.
 - **Pure logic** is in `shared/inbox.ts`: the reducer, `REASONS` in urgency order (permission, error, paused, ci,
   review, reviewers, finished, pr_closed, pr_merged), snoozes (`next-event`, an ISO time, or `pr:<repo#n>`), finish flags, and
   undo. A registered PR that leaves OPEN (`prEndEvent`, shared by the worker and the invariants) flags `pr_merged`
@@ -374,6 +377,10 @@ Queued with when it retries, Retrying, Failed with **Retry**, Not sent) and clea
   message, until Done, the card's Reply or `record_answer` settles it. A card stored as "You replied" while its question is open reads open (`shownBrief`), and the one-time
   repair `reopen-collapsed-briefs-2` reopens it on the server. 2026-12-06: an unrelated message collapsed a card to
   "Answered · You replied" while its question stayed open in Needs you; the same on Action cards.
+- **One way to close an ask** (`one-close-path`): every ask closes through `closeAsk` and opens again through
+  `reopenAsk` (`shared/questions.ts`): answered elsewhere, withdrawn, dismissed, replaced, its task moved on, its
+  workspace archived. Only an open ask closes, so an answer and a first reason stand. What a closed ask loses, or a
+  reopened one gets, is written there once. Guarded by `tests/one-close-path.test.ts`.
 - **An archived workspace asks nothing** (invariant 1226, `an-archived-workspace-asks-nothing`). Archiving closes its open
   questions (`settleArchivedAsks` in `server/questions.ts`, part of `Store.normalize`, so a question an earlier version
   left open closes at load) and unarchiving opens those same ones again. No agent is woken or told. An answer that
@@ -635,11 +642,18 @@ Catch up deals Needs you one card at a time: act, next, act, next. Design and th
   `catch_up_deck` gives each card's `sent`, so an agent reads the same mark. 2026-11-17, the developer: show a "sent
   to the agent" mark in the card's footer and its context panel, and send added context straight to the agent that
   owns the item. Guarded by `tests/catch-up-sent.test.ts`.
-- **An ask always ends.** The ask records when it was delivered (`deliveredAt`: the queue's settle for the main
-  agent), and the first turn end after that without a `context_reply` settles it as `chat`,
-  so a prompt steered into a turn already running counts. After a worker restart, an ask still open is re-derived
-  from the queue's record and the cached agent list (delivered to an idle agent: `chat`; a send that failed for good:
-  `failed`), never by waking anyone. The prompt carries who asked (`by`): the developer, or the agent that called
+- **An ask always ends.** The ask records when its message left (`deliveredAt`, `leftAt` in `shared/queue.ts`), and the
+  first turn that had it and finishes without a `context_reply` settles it as `chat`
+  (`a-turn-answers-only-what-it-had`). Had it means the chat shows its message with the agent's work after it
+  (`workedOn`). Where the ended turn's items don't show the message, `lookBack` (`server/turn-timeline.ts`) reads the chat
+  back to it, only while a question is owed and never more than ten pages. A turn that only compacted, was stopped or failed,
+  never had the question or can't be read leaves it open, and the next turn that finishes is looked at the same way. One
+  the Assistant asked is reported after ten minutes as not answered yet. An agent that is archived, deleted or whose
+  conversation is gone fails what it owes at once (`gone`; Paseo tells no delete, so `closeGone` sees it in the next agent
+  list). A recovery batch's turn, and one of an agent
+  whose workspace isn't followed any more, is read only when a question is owed. After a worker restart, an ask still
+  open is re-derived from the queue's record, the cached agent list and the same look at an idle agent's chat (a send
+  that failed for good: `failed`), never by waking anyone. The prompt carries who asked (`by`): the developer, or the agent that called
   `ask_context`.
 
 ## More context
@@ -707,12 +721,12 @@ about a card (`cardKey`), a free question has `cardKey: null`. Design: `DESIGN.m
   folds it; the link shows only when the text is clipped (measured, not guessed). No backstop guesses unrecorded
   questions (the harness measures recall, docs/testing.md).
 - **The answer, reliably** (`your-question-always-gets-its-answer`): `context_reply {requestId, text}` first (≤4000
-  chars, a corrected reply wins). Else **turn-end capture**: the first turn end after delivery takes the agent's final
-  message after the question's own message in that turn (`capturedAnswer`): its last assistant message, joined with
+  chars, a corrected reply wins). Else **turn-end capture**: the end of the first turn that had it takes the agent's final
+  message after the question's own message in that turn (`capturedAnswer`; `questionAt` finds it, an agent's question too): its last assistant message, joined with
   the Codex pieces right before it (Codex sends one reply as several messages, each after the first led by a `---`
   line Paseo adds), each without that line (`finalMessage`); a chat question's capture does the same, from the items the worker already
   read for the turn end (`a-turn-s-timeline-is-read-once`; `agent.turn_ended` on every provider, no hook), and marks it
-  "from its chat". With no items (the turn couldn't be read) it is "answered in its chat" with Open chat. A send that
+  "from its chat". When the agent worked on it and said nothing it is "answered in its chat" with Open chat. A send that
   fails for good fails the question (Ask again); Withdraw while asking settles it as withdrawn and drops a message
   still queued.
 - **After the answer** (`follow.question-action`, `question_action`): Done (read; stays in history), Reply (a follow-up
@@ -841,7 +855,7 @@ answers, on every surface and at phone width.
   `server/questions.ts`): a url or path as it is, the first tracked PR as the question's own PR, any other PR as its
   page's link. A decision restated as an open question adds the links that question lacks.
 - **Nothing is dropped without the agent knowing.** url or path links beside `questions` alone (card links too) are refused with the
-  fix (`QUESTIONS_LINKS_ERROR`: put them on the question with `ask_question` and `supersedes`); a call the server folds
+  fix (`QUESTIONS_LINKS_ERROR`: put them on the question with `ask_question` and `replaces`); a call the server folds
   into cards it found itself says its links aren't shown (`FOLDED_LINKS_NOTE`).
 - **A picture shows as a picture.** A path link (from `ask_question` or `needs_you`) to an image inside the asking
   agent's workspace becomes a card of that picture (`server/ask-pictures.ts`, the same copy `show_card` makes, id
@@ -958,7 +972,7 @@ card beside a question list.
   agent nobody messages kept its stale "No ask stated" flag for hours (2026-11-13). `rowViolations` checks it.
 - **A compaction is not a finish** (`a-compaction-is-not-a-finish`, AGENTS.md invariant 130). A turn that only
   compacted (`compactionOnly`, `server/inbox-classifier.ts`: a compaction item and no reply, reasoning, tool call, to-do
-  list or error) ends without a turn_end event or a brief step (`Inbox.turnEnded`), and on a provider without hooks
+  list or error; a message that came in meanwhile isn't the agent's work, `isDelivered`) ends without a turn_end event or a brief step (`Inbox.turnEnded`), and on a provider without hooks
   without a turn-end check (`TurnEnd.turnEnded`, `server/turn-end.ts`); a developer's `/compact` starts the turn as
   automation, so it answers nothing (`isCompactCommand`, `shared/status.ts`). The open brief and its flag stay as they
   were. An earlier failed `/compact`'s words, repeated behind one that worked (`earlierCompactWords`), aren't a reply.
@@ -1070,7 +1084,7 @@ Follow-up holds:
 | Kind | What Dismiss does | What brings it back | What the agent sees |
 | --- | --- | --- | --- |
 | Agent's turn-end brief (decision, action, review, error) | Signs the row off as dismissed: the card reads "Removed" (stored as "Dismissed"), the ask is remembered (`dismissedAsk`) | Undo; a new, different ask; the developer's next message to the agent clears the memory | Nothing is sent. `workspace_status` shows `dismissedAsk`; a `needs_you` restating it (`sameAsk`) ends the turn quiet and its `note` says it was dismissed |
-| `question` | Closes it as dismissed (invariant 59's rule) | Undo; `supersedes="Qn"` asks again on purpose | `dismissedQuestions`; re-asking returns it as dismissed, pointing at it is refused with why |
+| `question` | Closes it as dismissed (invariant 59's rule) | Undo; `replaces=["Qn"]` asks again on purpose | `dismissedQuestions`; re-asking returns it as dismissed, pointing at it is refused with why |
 | `merge` (approved, ready) | Hides the Merge ask; the PR sheet still offers Merge | A new head commit on the PR | `dismissedItems` |
 | `reviewers` | Hides the ask and withdraws the agent row's "Add reviewers" flag (`reviewersAskStands`) | A new head commit | `dismissedItems` |
 | `send` (repairs waiting on you) | Hides the ask; the batch stays queued on its Tasks rows and still goes with Send now or Auto | A new batch, or a task added or changed in it | `dismissedItems`; the batch is untouched |
@@ -1121,9 +1135,9 @@ fields. Code: `shared/item-reply.ts` (who gets the words and what they read), `s
 | An answer that may not have arrived | The agent that asked the question | No: Send again |
 | Merge, reviewers, send, finish, retry, capped, paused, check, message, waiting on others | The main agent | No: each keeps its own button |
 | Alike rows in one | The main agent, about all of them; each row inside has its own | No |
-| Still needed? | Per task: that workspace's main agent | No: Keep or Drop |
+| Still needed? | Per task: that workspace's main agent. An ask is answered on its own card | No: Keep or Drop |
 | Nobody's on it, the sources invite | The Assistant, told which issue: its key, or `<organization>/<key>` where two organizations' issues share it (`issueRef`) | No |
-| The weekly archive review | The Assistant | No: only a pick on the card archives |
+| The weekly archive review | The Assistant | No: only a pick on its row archives |
 | A shown card | The agent that made it, else the main agent; the Assistant's own cards, the Assistant | Nothing to settle |
 
 - **Nobody to read it.** A Home row that names no live agent has no Reply while the Assistant is off (`canReply`):
@@ -1321,7 +1335,7 @@ An agent that needs a secret the developer has (an API key, a token, a password,
 Invariants `one-row-for-old-tasks` (1165) and `tasks-are-never-dropped-silently` (1165.2). Every follow-up task with no
 change for the setting's days (Settings → Agents → Ask about tasks nobody touched for, 2 weeks by
 default; Never turns the row off, reads no task and leaves tasks alone) joins one Home-level row at the head of Needs you, with the approvals and other plugins' rows: "3 tasks:
-still needed?", a line saying how long and in how many workspaces, and **Review**. Review opens the list: each task's
+still needed?" and a line saying how long and in how many workspaces. A press opens the list under the row, and another closes it: each task's
 title, its workspace and "no change for 3 weeks", with **Keep** (it stays open and asks again after another period)
 and **Drop** (waived with a note, kept in Activity). An answered task leaves the list at once; the row goes with the
 last one. The row counts once in every Needs-you count however many tasks it holds. A task leaves it only by an answer
@@ -1333,29 +1347,78 @@ on the click, with Undo in the toast. The tasks stay open in their workspaces, a
 bring the row back early. While it is hidden, Settings → Agents says until when, with Show now; picking a period there
 shows it again too.
 
+**Old asks** (invariant `old-asks-join-still-needed`, 1165.4). An open question or an agent's card nobody answered for the same days, whose agent isn't
+loaded, joins the row: "5 asks and 3 tasks: still needed?". Never one marked important, about something running or in Later.
+While the row is hidden for its two weeks no new ask joins it, so none leaves Needs you for a row nobody sees; those in it stay
+hidden with it. Once the two weeks are over the next pass moves the old ones, and the row counts them in its title. `inbox_list` leaves a moved ask out as Home does.
+`OutdatedAsks` marks it `quiet` on the question or the card, and `eligibleNeeds` and `flagFate` then leave it out of Needs you
+everywhere; its workspace's own view still shows it. Review draws each ask whole, with when it was asked and what is known
+about it ("#12 merged, but it may ask for more than that."), and it is answered there. An ask about a listed task is under that
+task. **Keep** brings it back to Needs you for another period; **Drop** is its Remove, with Undo. The narrow sidebar shows a line per ask that opens
+its workspace. An agent that is loaded again has its ask back in Needs you. While `outdated_asks.dry_run` is on, none move.
+
 Each Keep or Drop goes to the host that owns the task's workspace. What counts as a change and which tasks are left out: [workspaces.md](workspaces.md#tasks-obligations). Agents read the same
-list with `still_needed` and answer with `keep_or_drop_task` (planned); the setting is `set_question_mode`
+list, each ask with all it says, with `still_needed` and answer with `keep_or_drop_task` (planned), `answer_question` or `brief_action`; the setting is `set_question_mode`
 `still_needed_after`, and hiding is its `still_needed_hide` (`2w`, or `show` to bring the row back).
+
+## No outdated asks
+
+Invariant `an-ask-closes-only-on-a-fact` (1450). Follow-up closes an open ask by itself once what it asked for happened.
+`judgeAsk` (`shared/outdated-asks.ts`) decides, always with the reason: close, move to Still needed?, or keep. It closes only on a fact that
+settles the whole ask: every PR it names merged, one of them after it was asked; its task dropped as not needed; or the
+very same question answered in another workspace. In doubt it keeps: "Check production after #12 merged", a PR closed without
+merging, a number two repositories could mean, a PR nobody read, a question whose task was marked done. Age alone moves an
+ask to Still needed?, and never one marked important or about something running.
+
+- **What it looks at** (`openAsks`, `shared/outdated-closes.ts`): the open questions of followed workspaces and the agents'
+  flagged Action, Review and decision cards. A blocked task's own question closes and moves only with its task, an archived workspace's with the
+  workspace, and a card whose PRs are linked still expires first (`pr-linked-asks-expire`, 210).
+- **Reads.** `OutdatedAsks` (`server/outdated-asks.ts`) runs after an engine pass, at most every 5 minutes. A PR an ask names is read
+  once, in one query per GitHub account; one that was open again after a day, and none a workspace already tracks as open.
+  When an account can't be read, only its PRs wait an hour; what the others answered counts. No agent is loaded or told.
+- **Undo.** The question or card reads "Closed by Follow-up · #12 merged". For a week the close is listed in `still_needed`
+  (`closed`), and `keep_or_drop_task` with `answer: "undo"` and its id opens it again as it was. An ask brought back is never closed
+  by Follow-up again: its id is kept for 90 days after it was last seen open, also while its workspace isn't followed. The same
+  list, "Closed by Follow-up this week" (`client/closed-asks.tsx`), is under the open Still needed? row and in Settings → Agents; it
+  never makes a Needs-you row by itself. The book is `outdated-asks.json`. Only a missing file counts as empty; one that can't be read is left alone, the
+  pass is skipped, and `still_needed` (`closedError`) and Undo say so.
+- **Log and dry run.** Each new verdict is one line in `outdated-asks.jsonl` (`close`, `old`, `kept`) with the ask's id, the rule and the
+  reason. With `set_agent_setting` `outdated_asks.dry_run` on (off by default) that log is all: nothing closes or moves (`would-close`,
+  `would-ask`), and what had moved is back in Needs you. It counts from the next pass, with no restart; what already closed keeps its Undo. `agent_settings`
+  shows it as `outdatedAsks` with the log's path.
+
+## Every row stays small until you open it
+
+Invariant `nothing-opens-itself-in-needs-you` (1539). Whatever Needs you holds, closed it is at most two workspace rows tall, in the
+sidebar view, on Home and on a phone. A list is one row that a press opens in place (`NeedsRow`, `client/needs-row.tsx`: an
+icon, a title, one line, a chevron): the archive review, Still needed?, a fresh install's backlog. A single ask with no workspace
+(another plugin's item, a secret, a raised issue) is `NeedsAsk` in the same file. In it a long reason is cut, and a press on the words shows
+them whole. `tests/needs-you-rows-stay-small.test.ts` measures each of them with its longest words, and fails when something new is drawn
+there without being measured.
 
 ## The weekly archive review
 
-Off by default; [workspaces.md](workspaces.md#the-weekly-archive-review) has the run and the rules. The card is a
-Home-level row of its own (source `follow-up`, key `archive-review`), with three groups: **Proven safe**, **Loose ends** and
-**Can't prove**, each row with the reviewer's one line. A group shows three rows and "N more"; a row that stayed is never
-under the fold.
+Off by default; [workspaces.md](workspaces.md#the-weekly-archive-review) has the run and the rules. It is one Home-level
+row (source `follow-up`, key `archive-review`), "Archive review" with "8 can be archived, 3 have loose ends", and it comes last in
+Needs you, after every question and task (`review-comes-last`, 1539.2). A press opens it in place and another closes it. Which review is open is kept on the host
+(`view_choices.archive_review_open`, the review's id), so it is open again after a reload, and next week's starts closed.
 
-- **Archive N proven** opens a confirm with every one of those rows in view, and archives exactly them.
-- A **Can't prove** row has its own Archive. A **loose end** has Open and Keep, no Archive.
-- **Keep** takes a row off the card until its workspace changes. The **x** hides the card; its open rows come back with
-  the next review.
-- While a run is at work the card says how many it has read, and why it waits when it does. When it ends, the footer says how
-  many workspaces wait for the next review.
-- Its **Reply** goes to the Assistant, about the whole review, and archives nothing. The row's title holds the review's
+Open, it has three groups: **Proven safe**, **Loose ends** and **Can't prove**, each workspace with the reviewer's one line,
+**Archive** and **Keep**. A press on its title opens its chat. A group shows three workspaces and "N more"; one that stayed is never under
+the fold.
+
+- **Archive N proven** opens a confirm with every one of those in view, and archives exactly them.
+- A workspace's own **Archive** archives that one. On a **loose end** it first says what is still open and asks "Archive anyway?".
+  The question says that files only in the worktree's folder are gone for good (`a-loose-end-says-what-is-lost`, 1539.3).
+- **Keep** takes a workspace off the review until it changes. The **x** takes the row away; the toast says when the next review
+  comes and has Undo. What was still open comes back with that review.
+- While a run is at work nothing is in Needs you. One that failed is the same row, "Didn't finish", with **Try again**; why is inside.
+- Its **Reply**, inside, goes to the Assistant, about the whole review, and archives nothing. The row's title for a reply holds the review's
   date, so the next review starts without "You replied".
-- After a pick each row reads Archiving…, then Archived, or why it stayed, with Archive to try again.
+- After a pick a workspace reads Archiving…, then Archived, or why it stayed, with Archive to try again. The row leaves with the
+  last open one.
 
-It counts once in every Needs-you count while it asks something. A run at work and a card with nothing left to decide
-are drawn and count nowhere. It stays on its card (`review-stays-on-its-card`, 1223.7): the daily message, the
+It counts once in every Needs-you count while it asks something. It stays on its card (`review-stays-on-its-card`, 1223.7): the daily message, the
 Assistant's brief, Telegram and Slack never carry it.
 
 ## An agent's request to install or start code

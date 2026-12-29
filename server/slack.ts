@@ -16,7 +16,7 @@ import { collect, PictureRefused } from "./line-images";
 import { TRANSPORT_OFF, type SlackPaste, type SlackStatus } from "../shared/channel";
 import { APP_ID, APP_TOKEN_SHAPE, BOT_SCOPES, BOT_TOKEN_SHAPE, MEMBER_ID, SLACK_APP_TOKEN, SLACK_BOT_TOKEN, TEAM_ID, slackBackoffReason, slackChatLink, slackCreateLink, slackDmLink, slackDmUrl, slackManifest, slackSenderIs } from "../shared/slack";
 import { cacheAge } from "../shared/cache-age";
-import { appPages, cleanName, explainSlackError, readToken } from "../shared/slack-setup/index.mjs";
+import { appPages, cleanName, explainSlackError, nameNote, noNameAsk, readToken, slackName } from "../shared/slack-setup/index.mjs";
 
 /**
  * The Slack channel (docs/channels.md#slack): the two tokens Follow-up keeps, the one member it answers, and which
@@ -50,7 +50,7 @@ const MOVED = ".moved";
 const elsewhere = (o: Ownership): boolean => o.state === "settled" ? o.owner !== ME : o.state === "expired" && o.from !== ME;
 /** A file of a message the Slack plugin passed on: its id there, never an address. */
 const FILE_ID = /^[0-9a-f]{32}$/;
-const PLUGIN_NAME = "Slack for Paseo";
+const PLUGIN_NAME = "Paseo for Slack";
 const JOURNAL_FILE = "inbox.json";
 /** A send for a member who is no longer the line's: it never goes. */
 export class MemberChanged extends Error {
@@ -70,7 +70,7 @@ type Line = {
   app: string | null;
   /** The one member the line answers. */
   user: string | null;
-  /** The owner's name in the app's names ("Follow-up · alice"); "" for none, null until set (then it is suggested). */
+  /** The owner's name in the app's names ("Follow-up (alice)"); "" for none, null until set (then it is suggested). */
   name: string | null;
   /** The open one-time code: its hash only, the wrong tries of each sender (so nobody can use up another's), and who sent the last. Then the one that last set the member: sending that again is consumed. */
   code: { hash: string; expiresAt: number; tries: Record<string, number>; last: string | null } | null;
@@ -292,7 +292,8 @@ export class SlackChannel {
 
   /**
    * What the Slack plugin passes on, as this line's own message or press. Only this line's app and member; anyone else only
-   * when the plugin itself says that is who chose this line (somebody new sent the code, or the app was never here).
+   * when the plugin itself says that is whom it answers (somebody new sent the code there, or the app was never here).
+   * Who gets their new messages doesn't count: a thread that began here comes here also after somebody else was chosen.
    */
   async passedOn(d: SlackDelivery): Promise<{ message: SlackMessage } | { press: SlackPress }> {
     if (!this.owner || (await this.owner.read(d.app)).state === "none") throw new Error("This app wasn't moved.");
@@ -301,7 +302,7 @@ export class SlackChannel {
     if (!mine || l.user !== user) {
       if (!mine && await this.appToken()) throw new Error("Follow-up has a Slack app of its own.");
       const s = await this.plugin();
-      if (typeof s === "string" || s.app !== d.app || s.chat !== ME || s.person?.user !== user || s.person.team !== team || !MEMBER_ID.test(user) || !TEAM_ID.test(team)) throw new Error("These messages aren't for Follow-up.");
+      if (typeof s === "string" || s.app !== d.app || s.person?.user !== user || s.person.team !== team || !MEMBER_ID.test(user) || !TEAM_ID.test(team)) throw new Error("These messages aren't for Follow-up.");
       await this.locked(async () => {
         const now = await this.read();
         await this.save({ ...(mine ? now : { ...EMPTY, name: now.name, dropped: now.dropped, team: { id: team, name: now.team?.id === team ? now.team.name : "Slack" }, app: d.app, bot: { userId: "", key: appKey(d.app) } }), user, code: null });
@@ -511,7 +512,7 @@ export class SlackChannel {
       connected, team: connected ? l.team : null, app: connected ? l.app : null, user: l.user,
       dmLink: connected ? slackDmLink(l.team?.id, l.app, dm) : null, homeScreen: connected ? homeScreen(slackChatLink(l.team?.id, dm)) : null, dmUrl: connected ? slackDmUrl(l.team?.id, appId) : null, dropped: l.dropped.count,
       aacVoice: aacVoice(connected ? this.o.ffmpeg?.() ?? null : null),
-      setup: name === null ? null : { name, manifest: slackManifest(name), link: slackCreateLink(name) },
+      setup: name === null ? null : { name, manifest: slackManifest(name), link: slackCreateLink(name), note: nameNote("Follow-up", name), ask: slackName(name) ? null : noNameAsk("Follow-up") },
       tokens: { app: appBox, bot: botBox, why, pages: appPages(next.app ? next.app.appId : appId) },
       code: open && state ? { state, code: state === "open" ? this.shown : null, expiresAt: open.expiresAt, left: open.last ? Math.max(0, CODE_TRIES - (open.tries[open.last] ?? 0)) : null } : null,
       answer: !connected ? null : this.undelivered ? { problem: `Slack didn't deliver the last answer (${this.undelivered}).`, fix: NOT_ITS_DM.has(this.undelivered) ? "Check that both tokens come from the same app." : null }
@@ -648,7 +649,7 @@ export class SlackChannel {
     if (input.user !== undefined && !MEMBER_ID.test(input.user)) throw new Error(memberHelp);
     let auth;
     try { auth = await this.api(bot).authTest(); } catch (error) { throw new Error(`Slack didn't accept the bot token: ${redactAll(errorText(error), [app, bot])}`); }
-    if (!TEAM_ID.test(auth.team_id) || !auth.bot_id) throw new Error("That isn't a bot token (xoxb-). Copy the Bot User OAuth Token from the app's OAuth & Permissions page.");
+    if (!TEAM_ID.test(auth.team_id) || !auth.bot_id) throw new Error("That isn't a bot token (xoxb-). Copy the Bot User OAuth Token from the app's Install App page.");
     try { await this.api(app).connectionsOpen(); } catch (error) { throw new Error(`Slack didn't accept the app-level token: ${redactAll(errorText(error), [app, bot])}. Make one under Basic Information, App-Level Tokens, with the connections:write scope.`); }
     await this.locked(async () => {
       if (since !== this.disconnects) throw new Error(DISCONNECTED);

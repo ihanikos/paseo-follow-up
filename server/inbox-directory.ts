@@ -4,7 +4,8 @@ import { BACKSTOP_REFRESH_MS, DaemonDirectory } from "./directory";
 import { cacheAge } from "../shared/cache-age";
 import type { AgentInfo, Directory } from "./inbox";
 import { isLoaded, liveStatus, waitingCount } from "./agent-load";
-import { TurnTimeline } from "./turn-timeline";
+import { lookBack, readTurn, TurnTimeline } from "./turn-timeline";
+import { chatTail } from "./chat-tail";
 import { localServerId } from "./workspace-agent";
 
 type Snapshot = Agent & { updatedAt?: string; parentAgentId?: string | null; requiresAttention?: boolean; attentionReason?: string | null; attentionTimestamp?: string | null };
@@ -26,11 +27,9 @@ const info = (a: Snapshot): AgentInfo => ({
  */
 export { TURN_PAGE, TURN_READ_CAP } from "./turn-timeline";
 /** How long the engine's and the inbox's handlers of one turn end share the read (they run on the same event). */
-/** Pages of 100 one read of a busy agent's recent entries may take. */
-const ENTRY_PAGES = 5;
 const TURN_READ_SHARE_MS = 10_000;
 
-export function daemonDirectory(shared: DaemonDirectory = new DaemonDirectory(), connect: typeof withDaemon = withDaemon, timeline = new TurnTimeline(), now = Date.now): Directory {
+export function daemonDirectory(shared: DaemonDirectory = new DaemonDirectory(), connect: typeof withDaemon = withDaemon, timeline = new TurnTimeline(), now = Date.now): Directory & { tailToStart(id: string, limit: number): Promise<{ items: unknown[]; start: boolean }> } {
   const turnReads = new Map<string, Promise<unknown[]>>();
   // A parent missing from the list might be archived here, or run on another host. Its one local lookup is kept as
   // long as the list itself can be old, so refreshing the inbox doesn't ask about every remote parent again. A parent
@@ -85,6 +84,16 @@ export function daemonDirectory(shared: DaemonDirectory = new DaemonDirectory(),
       });
     },
     joined: id => timeline.takeJoined(id),
+    async lookBack(id, o) {
+      return connect(async client => {
+        // Never wake one that isn't loaded. Off a turn (after a restart) the cached row may predate an unload: ask Paseo.
+        const agent = o.turnId ? shared.cached(id) ?? (await client.fetchAgent(id))?.agent : await shared.live(client, id);
+        return isLoaded(agent) ? lookBack(client, id, o) : null;
+      });
+    },
+    async turnAgain(id, turnId) {
+      return connect(async client => isLoaded(await shared.live(client, id)) ? readTurn(client, id, turnId) : []);
+    },
     async tail(id, limit) {
       return connect(async client => {
         // Called from turn hooks, so the agent is normally live. Never wake one that isn't. The directory row, patched
@@ -95,6 +104,14 @@ export function daemonDirectory(shared: DaemonDirectory = new DaemonDirectory(),
         return [...page.entries].sort((a, b) => a.seqStart - b.seqStart).map(e => e.item);
       });
     },
+    async tailToStart(id, limit) {
+      return connect(async client => {
+        const agent = shared.cached(id) ?? (await client.fetchAgent(id))?.agent;
+        if (!isLoaded(agent)) return { items: [], start: false };
+        const { entries, start } = await chatTail(options => client.fetchAgentTimeline(id, { ...options, timeout: 10_000 }), limit);
+        return { items: entries.map(e => e.item), start };
+      });
+    },
     async liveTail(id, limit) {
       return connect(async client => {
         // Called off a turn (a pass's background read), so the cached row may predate an unload: ask Paseo now and
@@ -103,23 +120,6 @@ export function daemonDirectory(shared: DaemonDirectory = new DaemonDirectory(),
         if (!isLoaded(agent)) return [];
         const page = await client.fetchAgentTimeline(id, { direction: "tail", limit, projection: "canonical", timeout: 10_000 });
         return [...page.entries].sort((a, b) => a.seqStart - b.seqStart).map(e => e.item);
-      });
-    },
-    async liveEntries(id, since) {
-      return connect(async client => {
-        const agent = await shared.live(client, id);
-        if (!isLoaded(agent)) return null;
-        const entries: { item: unknown; seqStart: number; timestamp?: string }[] = [];
-        let cursor: { epoch: string; seq: number } | null = null;
-        for (let pages = 0; pages < ENTRY_PAGES; pages++) {
-          const page = await client.fetchAgentTimeline(id, { direction: cursor ? "before" : "tail", ...(cursor ? { cursor } : {}), limit: 100, projection: "canonical", timeout: 10_000 });
-          if (page.error) throw new Error(page.error);
-          entries.push(...page.entries);
-          const oldest = page.entries.reduce<string | null>((a, e) => e.timestamp && (!a || e.timestamp < a) ? e.timestamp : a, null);
-          if (!since || !page.hasOlder || !page.startCursor || !oldest || oldest < since) break;
-          cursor = page.startCursor;
-        }
-        return entries.sort((a, b) => a.seqStart - b.seqStart);
       });
     },
     async clearAttention(ids) { await connect(async client => { await client.clearAgentAttention?.(ids); }); },

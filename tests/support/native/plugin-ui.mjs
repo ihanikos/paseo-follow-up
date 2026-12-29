@@ -26,7 +26,9 @@ export const failCopies = on => { refuses = on; };
 export const copyText = async text => { if (refuses) throw new Error("clipboard refused"); copied.push(text); };
 /** What the host's error toasts said, in order. */
 export const errorToasts = [];
-export const useToast = () => ({ show() {}, success() {}, error: message => { errorToasts.push(message); }, info() {} });
+/** What a rendered component said through Paseo's toast (`show`), in order. */
+export const shownToasts = [];
+export const useToast = () => ({ show(message) { shownToasts.push(message); }, success() {}, error: message => { errorToasts.push(message); }, info() {} });
 export { Text };
 export const WorkspaceRowBadge = props => createElement(View, { testID: "row-badge", accessibilityLabel: props.accessibilityLabel }, createElement(Text, null, props.label ?? ""));
 // Paseo 0.20+'s chat components: absent by default (an older app); a test sets them with setHostChat.

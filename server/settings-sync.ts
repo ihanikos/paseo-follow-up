@@ -6,6 +6,7 @@ import {
   SETTINGS_SYNC_CONTRACT, SYNC_DIFFER_MAX, SYNC_HOSTS_MAX, canonical, familyOf, fieldKey, hashValue, parseKey, stampSchema, syncedFields,
   type SettingStore, type Stamp, type SyncView, type SyncWrite,
 } from "../shared/settings-sync";
+import { keepSidebarShown } from "../shared/view-choices";
 import { cacheAge } from "../shared/cache-age";
 import { repoKey } from "../shared/reviewers";
 import { atomic } from "./overseer";
@@ -182,12 +183,16 @@ export class SettingsSync {
     return this.serial(async () => {
       const { values: before } = await this.observeNow();
       const families = new Set(this.families().filter(f => before[`!${f}`] !== true));
-      const due: Record<string, SyncWrite> = {};
+      const due: Record<string, SyncWrite> = {}; let repaired = false;
       for (const [key, w] of Object.entries(writes)) {
         if (!parseKey(key) || !families.has(familyOf(key))) continue;
         const local: Stamp | undefined = this.file.fields[key];
         if (local && (w.at < local.at || (w.at === local.at && local.h === hashValue(w.value)))) continue;
-        due[key] = w;
+        // An off that an older Follow-up can't keep stays, and as the newest it goes back to every host (told below). A
+        // host's settings the developer picked for every host come as they are.
+        const kept = key === "display.view_choices" && !w.picked ? keepSidebarShown(before[key], w.value) : null;
+        if (kept) repaired = true;
+        due[key] = kept ? { value: kept, at: w.at + 1, host: this.d.here() } : w;
       }
       if (!Object.keys(due).length) return [];
       const written: string[] = [];
@@ -203,6 +208,8 @@ export class SettingsSync {
       for (const k of written) fields[k] = { h: hashValue(values[k] ?? null), at: due[k]!.at, host: due[k]!.host };
       this.file = { ...this.file, baselined: true, fields, projects: this.remember(values, new Set(written)) };
       this.save();
+      // The app sent something else than what is here now, so its feed has to hear it.
+      if (repaired) this.onChange?.();
       return written;
     });
   }
@@ -335,28 +342,28 @@ export function followAdapter(store: { snapshot(): Promise<Record<string, any>>;
 }
 
 /** Settings → Agents (`agents.json`): each role's pick, its feature switches and the load threshold. */
-type AgentsFile = { roles: Record<string, unknown>; enable_wait?: boolean; enable_outside_runs?: boolean; enable_keep_tasks?: boolean; enable_coordination_tips?: boolean; enable_task_links?: boolean; enable_task_movers?: boolean; enable_task_wakes?: boolean; agent_messages_per_hour?: number } & Record<string, unknown>;
+type AgentsFile = { roles: Record<string, unknown>; enable_wait?: boolean; enable_outside_runs?: boolean; enable_keep_tasks?: boolean; enable_coordination_tips?: boolean; enable_task_links?: boolean; enable_task_movers?: boolean; agent_messages_per_hour?: number } & Record<string, unknown>;
 type AgentsStore = {
   load(): Promise<{ file: AgentsFile }>; save(role: never, entry: never): Promise<unknown>;
   setWait(on: boolean): Promise<unknown>; setOutsideRuns(on: boolean): Promise<unknown>; setKeepTasks(on: boolean): Promise<unknown>; setCoordinationTips(on: boolean): Promise<unknown>;
   setTaskLinks(on: boolean): Promise<unknown>; setTaskMovers(on: boolean): Promise<unknown>; setAgentMessagesPerHour(value: number | null): Promise<unknown>;
-  setTaskWakes(on: boolean): Promise<unknown>; setParkedWakes(on: boolean): Promise<unknown>; setTurnDispositions(on: boolean): Promise<unknown>; setLandedCloses(on: boolean): Promise<unknown>; setTaskNudges(on: boolean): Promise<unknown>; setTaskUpdates(on: boolean): Promise<unknown>;
-  setTaskWakeSettings(change: never): Promise<unknown>; setTurnDispositionSettings(change: never): Promise<unknown>; setLandedCloseSettings(change: never): Promise<unknown>; setTaskUpdateSettings(change: never): Promise<unknown>;
+  setParkedWakes(on: boolean): Promise<unknown>; setTurnDispositions(on: boolean): Promise<unknown>; setLandedCloses(on: boolean): Promise<unknown>; setTaskNudges(on: boolean): Promise<unknown>; setTaskUpdates(on: boolean): Promise<unknown>;
+  setTurnDispositionSettings(change: never): Promise<unknown>; setLandedCloseSettings(change: never): Promise<unknown>; setTaskUpdateSettings(change: never): Promise<unknown>; setOutdatedAskSettings(change: never): Promise<unknown>;
 };
 /** Each feature switch in agents.json (absent means on, so only a false is synced) and the store's setter for it. */
 const AGENT_SWITCHES = {
   enable_wait: "setWait", enable_outside_runs: "setOutsideRuns", enable_keep_tasks: "setKeepTasks", enable_coordination_tips: "setCoordinationTips",
-  enable_task_links: "setTaskLinks", enable_task_movers: "setTaskMovers", enable_task_wakes: "setTaskWakes", enable_parked_wakes: "setParkedWakes", enable_turn_dispositions: "setTurnDispositions", enable_landed_closes: "setLandedCloses", enable_task_nudges: "setTaskNudges", enable_task_updates: "setTaskUpdates",
+  enable_task_links: "setTaskLinks", enable_task_movers: "setTaskMovers", enable_parked_wakes: "setParkedWakes", enable_turn_dispositions: "setTurnDispositions", enable_landed_closes: "setLandedCloses", enable_task_nudges: "setTaskNudges", enable_task_updates: "setTaskUpdates",
 } as const satisfies Partial<Record<keyof AgentsFile, keyof AgentsStore>>;
 /**
  * Each feature's settings object in agents.json (only what differs from its defaults is kept) and the store's setter,
  * which merges a change and clears to the defaults with null. Synced whole: the newest host's object replaces this one's.
  */
 const AGENT_OBJECTS = {
-  task_wakes: "setTaskWakeSettings",
   turn_dispositions: "setTurnDispositionSettings",
   landed_closes: "setLandedCloseSettings",
   task_updates: "setTaskUpdateSettings",
+  outdated_asks: "setOutdatedAskSettings",
 } as const satisfies Record<string, keyof AgentsStore>;
 /** `after`: the switches were written past `follow.set-feature`, so the worker's own copies of them are read again. */
 export function agentsAdapter(store: AgentsStore, after?: () => Promise<void> | void): SyncAdapter {

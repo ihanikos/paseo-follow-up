@@ -9,8 +9,9 @@ import { idleDueAt, unheardUpdates, type TaskUpdate, type UpdateMode } from "../
 import { writeFileAtomic } from "./atomic-write";
 import type { MessageQueue, Resolution } from "./message-queue";
 import { REPLACED_MS } from "./stopped-prompts";
-import type { WakeAgent } from "./task-wakes";
 
+/** What the channel needs to know about the agent when the message goes: nothing here loads it. */
+export type UpdateAgent = { status: string; archived: boolean } | null;
 /** One pass a minute at most: the wait is ten minutes, and the engine ticks far more often. */
 export const UPDATE_PASS_GAP_MS = 60_000;
 export const UPDATE_LOG = "task-updates.jsonl";
@@ -38,7 +39,7 @@ export class TaskUpdates {
   private running: Promise<void> | null = null;
   /** Messages sent to a main agent whose turn hasn't ended yet: until it does, one may turn out never to have run. */
   private sends = new Map<string, { item: string; workspaceId: string; keys: string[]; at: number; stopped?: number }[]>();
-  /** The updates each workspace had at the last pass. The hook's list is written after the store, so it can still name one that was just replaced: its claim stays for one more pass. */
+  /** The updates each workspace had at the last pass. The hook's list is written after the store, so it can still name one that was just replaced: its claim stays for one more pass, and through the first pass after a restart. */
   private listed = new Map<string, Set<string>>();
   /** Receipt changes, one at a time. */
   private tail: Promise<unknown> = Promise.resolve();
@@ -46,7 +47,7 @@ export class TaskUpdates {
   constructor(private directory: string, private deps: {
     snapshot: () => Promise<State>;
     mode: () => Promise<UpdateMode>;
-    agent: (agentId: string) => Promise<WakeAgent>;
+    agent: (agentId: string) => Promise<UpdateAgent>;
     /** Drops the marks of these heard updates from state.json; `null` drops every mark (the switch went off). */
     clear: (workspaceId: string, heard: ReadonlySet<string> | null) => Promise<void>;
     now?: () => number;
@@ -76,7 +77,7 @@ export class TaskUpdates {
       const claims = await this.change(w.id, c => {
         for (const [key, claim] of Object.entries(c.keys)) {
           // Heard and cleared, or a message that is gone without having been sent: not claimed any more.
-          if (!all.some(u => u.key === key) && !before?.has(key) || claim.item && !this.queue?.get(claim.item)) delete c.keys[key];
+          if (before && !all.some(u => u.key === key) && !before.has(key) || claim.item && !this.queue?.get(claim.item)) delete c.keys[key];
         }
       });
       // Another main agent now: the last one's turns say nothing about these any more.
@@ -143,7 +144,7 @@ export class TaskUpdates {
       resolve: async (item): Promise<Resolution> => {
         const workspaceId = item.ref.workspaceId!, agentId = item.ref.agentId!;
         const w = (await this.deps.snapshot()).workspaces.find(x => x.id === workspaceId);
-        let agent: WakeAgent;
+        let agent: UpdateAgent;
         try { agent = await this.deps.agent(agentId); }
         catch { return { defer: "Paseo unreachable" }; }
         if (!agent || agent.archived) return { cancel: "The agent was archived, so the task updates weren't sent." };
@@ -161,7 +162,7 @@ export class TaskUpdates {
     });
   }
   /** Claims a message's updates just before it goes, or says why it doesn't go any more. */
-  private async claim(item: QueueItem, w: Workspace | undefined, agent: WakeAgent): Promise<string | null> {
+  private async claim(item: QueueItem, w: Workspace | undefined, agent: UpdateAgent): Promise<string | null> {
     if (!agent || agent.archived) return "The agent was archived, so the task updates weren't sent.";
     if (!w || w.archived || w.mainAgentId !== item.ref.agentId) return "The workspace was archived or has another main agent, which hears them.";
     if (await this.deps.mode() !== "live") return "Task updates were turned off.";

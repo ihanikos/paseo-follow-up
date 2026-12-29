@@ -17,12 +17,13 @@ import { english, type Tr } from "./i18n";
  * (their pane's button names its scope first), and a question with no options (the answer is words).
  */
 import { isNewsOnly, type HeadlineKey } from "./headline";
-import { isDoneOnly, isOpen, TASK_DONE } from "./questions";
+import { isDoneOnly, isOpen, repeatsTitle, TASK_DONE } from "./questions";
 import { sendButton } from "./send-words";
 import { optionWords } from "./option-label";
+import { isStale } from "./errors";
 
 export type RowChip =
-  | { kind: "pick"; letter: string; label: string; recommended: boolean; /** What picking it means: the hover card of a cut chip reads it under the label. */ consequence?: string | null }
+  | { kind: "pick"; letter: string; label: string; recommended: boolean; /** What picking it means: the hover card of a cut chip reads it under the label. */ consequence?: string | null; /** Which starts it names (a-press-runs-its-plan), sent with the press. */ starts?: string; /** Its card says more about that start than the label does. */ more?: true }
   /**
    * Ends every question row's line: opens the whole question card (the row's peek on desktop Home, the sheet on a phone
    * and in the sidebar view), where every option reads in full with its consequence. `hidden`: options not on the row.
@@ -48,7 +49,7 @@ export type RowChips = {
   chips: RowChip[];
 };
 
-type Q = { id: string; title: string; /** The ask itself, sent with the answer so a reworded card refuses it. */ question?: string; /** What the developer sends or pastes (an-ask-carries-its-text). */ text?: string; options: readonly { letter: string; label: string; consequence?: string | null }[]; recommend: string | null; need?: string | null; answer?: unknown; closed?: unknown };
+type Q = { id: string; title: string; /** The ask itself, sent with the answer so a reworded card refuses it. */ question?: string; /** What the developer sends or pastes (an-ask-carries-its-text). */ text?: string; background?: string | null; options: readonly { letter: string; label: string; consequence?: string | null; starts?: string; sends?: unknown }[]; recommend: string | null; need?: string | null; answer?: unknown; closed?: unknown };
 type Input = {
   key: HeadlineKey;
   agentId: string | null;
@@ -77,7 +78,7 @@ export function rowChips(i: Input, t: Tr = english): RowChips | null {
       const read: RowChip = { kind: "read", hidden: 0 };
       if (isDoneOnly(q)) return { target, chips: [{ kind: "done" }, read] };
       // No options: the answer is words, so Read alone (the card has its field).
-      return { target, chips: [...q.options.map(o => ({ kind: "pick" as const, letter: o.letter, label: o.label, recommended: q.recommend === o.letter, consequence: o.consequence ?? null })), read] };
+      return { target, chips: [...q.options.map(o => ({ kind: "pick" as const, letter: o.letter, label: o.label, recommended: q.recommend === o.letter, consequence: o.consequence ?? null, ...(o.starts ? { starts: o.starts, ...(o.sends || o.consequence || q.background || q.text || (q.question && !repeatsTitle(q.question, q.title)) ? { more: true as const } : {}) } : {}) })), read] };
     }
     if (i.key === "action" && i.brief && i.agentId && i.brief.state === "open" && i.brief.kind === "action")
       return { target: { kind: "brief", agentId: i.agentId, briefId: i.brief.id ?? null }, chips: [{ kind: "done" }] };
@@ -98,7 +99,7 @@ export function rowChips(i: Input, t: Tr = english): RowChips | null {
  * Read. `charPx` estimates one character at the chip's type size; `chrome` is a pick's disc, padding and border
  * (`recChrome` with the recommended mark).
  */
-export type FitOpts = { charPx: number; chrome: number; recChrome: number; gap: number; maxLabel: number; floorChars: number; readPx: number; readMorePx: number; /** Lines the chips may wrap onto when every option then fits whole (2 on every surface). */ lines?: number };
+export type FitOpts = { charPx: number; chrome: number; recChrome: number; gap: number; maxLabel: number; floorChars: number; readPx: number; readMorePx: number; /** Lines the chips may wrap onto when every option then fits whole (2 on every surface). */ lines?: number; /** A phone: the first pick that starts work, cut on one line, has the row's width and its label two lines. */ tall?: boolean };
 type Pick = Extract<RowChip, { kind: "pick" }>;
 /**
  * A label's width at the average glyph (charPx), plus what wide glyphs ("%", "@", "M", "W", about 0.9 em) add: the
@@ -112,13 +113,35 @@ export const labelPx = (label: string, charPx: number): number => { const words 
  * estimate the line's arithmetic used. The average glyph undercounts capitals and wide glyphs, so a cap at it clipped
  * short labels ("CSV" drew "C…", "4%" drew "4.."). Only a label the fit cuts is capped.
  */
-export function fitChips(chips: readonly RowChip[], width: number, o: FitOpts): { chip: RowChip; max: number | null; brk?: boolean; whole?: true }[] {
+export function fitChips(chips: readonly RowChip[], width: number, o: FitOpts): FitChip[] {
+  const fit = fitLine(chips, width, o), first = o.tall ? chips.find((c): c is Pick => c.kind === "pick" && !!c.starts) : undefined;
+  if (!first || fit.some(f => f.chip === first && f.whole)) return fit;
+  const rest = fitLine(chips.filter(c => c !== first), width, { ...o, lines: 1 });
+  return [{ chip: first, max: null, tall: true, ...(twoLines(first.label, width - (first.recommended ? o.recChrome : o.chrome), o.charPx * WRAPPED) ? { whole: true as const } : {}) },
+    ...rest.map((f, i) => i ? f : { ...f, brk: true })];
+}
+type FitChip = { chip: RowChip; max: number | null; brk?: boolean; whole?: true; /** Over the row's width, its label on up to two lines (`whole`: all of it, and then nothing cuts it). */ tall?: true };
+/** `charPx` is wide on purpose, for labels that would be cut. Nothing cuts this one, so it takes a width nearer the drawn one: a wrong guess is a third line. */
+const WRAPPED = 0.85;
+/** Whether a label wraps onto two lines of `width` px at most: its words one after the other, as they are drawn. */
+function twoLines(label: string, width: number, charPx: number): boolean {
+  let lines = 1, x = 0;
+  for (const word of optionWords(label).split(/\s+/)) {
+    const w = labelPx(word, charPx);
+    if (w > width) return false;
+    if (x && x + charPx + w > width) { lines++; x = w; } else x += (x ? charPx : 0) + w;
+  }
+  return lines <= 2;
+}
+function fitLine(chips: readonly RowChip[], width: number, o: FitOpts): FitChip[] {
   const picks = chips.filter((c): c is Pick => c.kind === "pick");
   const hasRead = chips.some(c => c.kind === "read");
   if (!picks.length) return chips.map(chip => ({ chip, max: null }));
   const chromeOf = (p: Pick) => p.recommended ? o.recChrome : o.chrome;
-  const natural = (p: Pick) => chromeOf(p) + Math.min(o.maxLabel, labelPx(p.label, o.charPx));
-  const floor = (p: Pick) => Math.min(natural(p), chromeOf(p) + o.floorChars * o.charPx);
+  // One that starts work acts only when it says all of it (`chipActs`), so it takes the room for that where the line has it.
+  const all = (p: Pick) => { const w = chromeOf(p) + labelPx(p.label, o.charPx); return p.starts && !p.more && w <= width - o.gap - o.readPx - o.readMorePx ? w : 0; };
+  const natural = (p: Pick) => all(p) || chromeOf(p) + Math.min(o.maxLabel, labelPx(p.label, o.charPx));
+  const floor = (p: Pick) => all(p) || Math.min(natural(p), chromeOf(p) + o.floorChars * o.charPx);
   const rec = picks.find(p => p.recommended) ?? null;
   const rest = picks.filter(p => p !== rec);
   const readW = (folded: boolean) => hasRead ? o.gap + o.readPx + (folded ? o.readMorePx : 0) : 0;
@@ -165,6 +188,9 @@ export function fitChips(chips: readonly RowChip[], width: number, o: FitOpts): 
   if (hasRead) out.push({ chip: { kind: "read", hidden: picks.length - shown.length }, max: null });
   return out;
 }
+
+/** Whether a press on a drawn chip does what it says. One that starts work does only when its label, whole, says all that its card would have said before the press; else it opens the card (a-chip-starts-what-it-says). */
+export const chipActs = (f: { chip: RowChip; whole?: true }): boolean => f.chip.kind !== "pick" || !f.chip.starts || (!!f.whole && !f.chip.more);
 
 /** How wide one option's label may get before it ends in "…" (the full label is in the card, one step away on Read). */
 /**
@@ -216,4 +242,6 @@ export function chipSpoken(c: RowChip, target: RowChips["target"], t: Tr = engli
 }
 
 /** One line for a row's signature, so a memoised row redraws when its chips change. */
-export const chipsSig = (r: RowChips | null | undefined): string => !r ? "" : `${r.target.kind}:${"questionId" in r.target ? r.target.questionId : ""}:${r.chips.map(c => c.kind === "pick" ? `${c.letter}${c.recommended ? "*" : ""}${c.label}` : c.kind === "read" ? `read${c.hidden}` : c.kind === "send" ? `send${c.label}` : c.kind).join("|")}`;
+export const chipsSig = (r: RowChips | null | undefined): string => !r ? "" : `${r.target.kind}:${"questionId" in r.target ? r.target.questionId : ""}:${r.chips.map(c => c.kind === "pick" ? `${c.letter}${c.recommended ? "*" : ""}${c.label}${c.starts ?? ""}${c.more ? "+" : ""}` : c.kind === "read" ? `read${c.hidden}` : c.kind === "send" ? `send${c.label}` : c.kind).join("|")}`;
+/** What a row offers under a pick that didn't go: Retry, or Open when the card changed, since the same press is refused every time. */
+export const afterRefusal = <R, O>(error: unknown, o: { retry: R; open: O }): { retry: R } | { open: O } => isStale(error) ? { open: o.open } : { retry: o.retry };

@@ -107,6 +107,14 @@ export function agentAuthFailure(text, provider = "claude") {
   return line ? new Error(`the harness ${provider} login was refused (${line.trim().slice(0, 160)}): sign it in again with ${LOGIN_SCRIPT[provider] ?? "its login script"}`) : null;
 }
 
+/** Every item of an agent's chat, oldest first. Paseo 0.23 has no getTimeline: its walkTimelineBack gives rows, the newest first. */
+async function readTimeline(manager, agentId) {
+  if (typeof manager.getTimeline === "function") return (await manager.getTimeline(agentId)) ?? [];
+  if (typeof manager.walkTimelineBack !== "function") throw new Error("this Paseo's AgentManager has neither getTimeline nor walkTimelineBack: teach scripts/harness-agents.mjs how it reads a chat");
+  const items = [];
+  for await (const row of manager.walkTimelineBack(agentId, { batchSize: 200 })) items.push(row.item);
+  return items.reverse();
+}
 /**
  * An agent timeline that reads on any Paseo (`timeline-reads-await`). Paseo 0.19 made AgentManager.getTimeline async:
  * synchronous readers got a Promise, `.slice`/`.some` threw inside every wait, and each check timed out though the
@@ -118,7 +126,7 @@ export function agentAuthFailure(text, provider = "claude") {
 export function timelineReader(agentManager, { guard = () => {} } = {}) {
   const last = new Map();
   const items = agentId => last.get(agentId) ?? [];
-  const refresh = async agentId => { guard(); last.set(agentId, (await agentManager().getTimeline(agentId)) ?? []); return items(agentId); };
+  const refresh = async agentId => { guard(); last.set(agentId, await readTimeline(agentManager(), agentId)); return items(agentId); };
   return { items, refresh };
 }
 
@@ -159,6 +167,16 @@ export const claudeDirFor = login => () => login ?? process.env.CLAUDE_CONFIG_DI
  * 2000ms; pending: models" before any agent ran. Stub runs answer at once, so a long budget costs them nothing.
  */
 export const PROVIDER_REFRESH_MS = 30_000;
+
+/**
+ * A real agent's system prompt in a check: what Paseo opens it with, plus the check's own note at the end. Follow-up's
+ * session text travels in that prompt (server/session-prompt.ts) and its hook then leaves it out, so a check that
+ * writes a prompt of its own drives an agent that was never told how to use Follow-up.
+ */
+export function promptWithNote(systemPrompt, note) {
+  const preset = systemPrompt && typeof systemPrompt === "object" ? systemPrompt : { type: "preset", preset: "claude_code", ...(typeof systemPrompt === "string" && systemPrompt ? { append: systemPrompt } : {}) };
+  return { ...preset, append: [preset.append, note].filter(Boolean).join("\n\n") };
+}
 
 /**
  * The agent's Paseo MCP refused, named (`a-protocol-mismatch-fails-fast`). 2026-11-27 (#358's Wait run): the pinned

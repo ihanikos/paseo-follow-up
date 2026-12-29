@@ -57,10 +57,15 @@ with Telegram (`getMe`, which must be a bot) and keeps its own copy at `telegram
 
 ### Pairing
 
-Only paired people reach the Assistant. Pair (`follow.telegram-act` `pair`) makes a one-time code: 6 characters from an
+**A person sets whom a line answers** (invariant 1425, `a-person-sets-who-a-line-answers`), for Telegram and Slack: only in
+Settings, where the one-time code shows. `telegram_act` has no `pair`, `slack_act` no `user` or `code`, and what an agent
+reads says that a code is open and where, never the code or its link (`lineSeen` in `server/agent-parity.ts`).
+
+Only paired people reach the Assistant. A bot's first code opens by itself once its token is kept, also when an agent
+connected it; the card's button (`follow.telegram-act` `pair`) makes another. It is a one-time code: 6 characters from an
 alphabet without look-alikes, valid 10 minutes (`CODE_TTL_MS`), voided after 5 wrong tries over all senders
-(`CODE_TRIES`), kept in `pairing.json` as a hash and on screen only while it's open. Pair's result carries `pairing.say`,
-what to tell the developer word for word: tap `https://t.me/<bot>?start=<code>` then Start (Telegram shows only
+(`CODE_TRIES`), kept in `pairing.json` as a hash and on screen only while it's open. The status for Settings
+carries `pairing`: tap `https://t.me/<bot>?start=<code>` then Start (Telegram shows only
 "/start" in the chat but sends the code), or send the code itself. Whoever sends it in a private chat is paired.
 
 The bot guides whoever is pairing (`botText` in `server/telegram-text.ts`, worker-only, so never in the client bundle): "Paired." with what works
@@ -98,7 +103,7 @@ opens its box again; a bot another program reads says so. The status is read on 
 waits, and every 5 s while the line is in trouble. Redaction rules are set by an agent only.
 
 `follow.telegram-status` (`telegram_status`) reads the channel. `follow.telegram-act` (`telegram_act`, planned) runs the
-same handler as each button: `connect` (it takes the secret's path, and the agent never reads the file), `pair`,
+same handler as each button, except the one that makes a code: `connect` (it takes the secret's path, and the agent never reads the file),
 `unpair`, `disconnect`, `redaction`, `reactions` (`enable_reactions`: the bot's 👀 ✍ 👍 on messages, on by default) and
 `questions` (`enable_questions`: every open question goes to Telegram while the developer is on it, off by default; see
 [Decisions](#decisions)).
@@ -264,7 +269,7 @@ Your-questions request (`via: "assistant"`), and its message follows one contrac
   request keeps it as `origin` (`{ channel: "slack", thread }`, or null for Paseo). Only with several Slack threads
   open does the Assistant name one (`send_to_agent`'s `thread`), and it must be one a recent message came from.
 - **How it settles.** Like any question: `context_reply`, `note_question` (it matches the open request), or the
-  turn's end (the agent's last message). Your questions lists it too, with where it was asked.
+  turn's end (the agent's last message; `a-turn-answers-only-what-it-had`). Your questions lists it too, with where it was asked.
 - **Not a request.** The Assistant's own task forwards from Paseo and `reply_to_ask` (the developer answering that
   agent's own ask) stay plain forwards: no request, no Your-questions row. An agent
   that can't answer with `context_reply` (no tracked workspace's main agent or contributor) gets a plain forward,
@@ -282,7 +287,9 @@ Your-questions request (`via: "assistant"`), and its message follows one contrac
 - **Why there is none, too.** An ask that failed, or was answered in a chat that couldn't be read, comes back the same
   way. A withdrawn one says nothing.
 - **Never silence.** Ten minutes after the agent got the question without an answer, the Assistant hears so once
-  (`answer-slow:<id>`) and tells the developer where it stands; the answer still follows.
+  (`answer-slow:<id>`) and tells the developer where it stands; the answer still follows. When the agent's turn was
+  stopped or failed and nothing runs there, the notice says so. An agent stopped after it is told of once more, ten
+  minutes after it stopped (`answer-stopped:<id>`).
 - **Never the developer's words.** The notice opens `Follow-up notice: `, which no reader takes for the developer
   (`shared/message-sender.ts`), the question and the agent's words are on `[thread] ` lines (invariant 1282), and it is
   never sent in one envelope with the developer's own message.
@@ -327,6 +334,11 @@ itself, without AI (`a-line-message-is-kept-until-answered`, `server/line-owed.t
   finished the turn that had it, or was stopped after it sent something in that conversation (on Slack: in that thread).
   A turn that failed after a first "on it" didn't finish: the message stays, and the plain line says so.
   An agent's answer on its way to the Assistant for a line is kept the same way.
+- **A turn that couldn't be read.** A finished turn may have only compacted, which answers nothing, and its read can fail.
+  If the Assistant wrote in that conversation meanwhile, the message is answered and never goes again. Otherwise the turn
+  is read again every 30 seconds until two minutes after its end (`readTurn`, `server/turn-timeline.ts`), also after a
+  restart. Work in it answers the message. Still unreadable: the message goes again, at once the first time and then after
+  15, 30 and 60 minutes, with the line that asks to write nothing if it was answered. Nothing is said on the line.
 - **Sent again.** A turn that failed or was stopped before that leaves the message owed. The same words go again, still
   as the developer's, with one `[thread] ` line under the header that says so and asks not to repeat what was done or written, and to write nothing if it had answered in full. When:
   a minute after the usage limit resets, else after 5, 15, 30 and then every 60 minutes, and at once when the Assistant
@@ -396,33 +408,83 @@ Agents don't post their decisions on a line. The Assistant gets them and puts th
   question isn't tried again on the line, and stays in Needs you.
 - **Off is zero work.** Without a decision for a line the module is never loaded.
 
+**How a decision reads** (`decisions-a-person-can-read`, `server/line-decision.ts`), the same on Slack and Telegram, for the
+Assistant's messages and for those Follow-up posts by itself:
+
+- **One decision, one message**: its title as one bold line (`asks`; not when the words start with it), its words, its options,
+  then its own buttons right under them. No list of titles.
+- **Each option has its letter above the buttons.** One that the words don't name by its letter gets a line "A. label"
+  (`namesOption`; in doubt the line is written). The recommended one's line ends with "(Recommended)" (`recommendedIn`). When the
+  words name it only in passing, every option gets its line.
+- **A button is short and never cut**: the letter with the label. When one label of a decision doesn't fit in 24 characters,
+  all its buttons are letters alone (`buttonLabels`). Short ones stand side by side. Slack also gives the recommended one its
+  primary style.
+- **An option that starts work says so in one line** (`a-press-runs-its-plan`, [ai-roles.md](ai-roles.md), `onALine` in
+  `server/held-plans.ts`): how many workspaces, the project and every name, whole. Under it stands only what isn't usual:
+  an issue that already has a workspace, another base branch, name, agent or folder. When the new agent is told more, it says
+  "It also gets instructions from the Assistant." and a button "Show its instructions" ("Show A's instructions" with two such options).
+- **A text to send or paste is behind "Show the text to copy"**, never posted by itself (`an-ask-carries-its-text`).
+- **A press on such a button** (`qs:<token>:t` or `qs:<token>:<letter>`, `show`) posts it in the decision's thread, under a line
+  that says what it is and for which decision. A text to copy is alone in its own message, so a long press copies exactly that;
+  instructions are in one message with their line, without quote marks. Both go as plain text on Slack and escaped on
+  Telegram, without a link preview, so nothing in them mentions anyone or loses a character. Only a press that would count as an answer
+  opens it. Once: a second press says it is there already, and when only the line went, the next press sends only the
+  text. Answered, closed or changed since: it says that, and shows nothing. It answers nothing.
+- **Never cut.** A text to paste that is longer than one message isn't split, because half a command does something else:
+  the press says to open the card. Instructions too long for one message go on in further ones, split at line ends.
+- **Hidden parts.** Everything passes the line's redaction. When it hid a part, the line over the text says so. When it hid a
+  part of the message, or of what the new agent is told, a press on an option that does something does nothing and says to
+  open the card. So does a start whose names don't fit.
+
+An option that starts work has a short button ("A. Start 1 workspace", `startButton`). A press here is the same
+press as the app's. One that couldn't be recorded says so, and never "Already answered".
+
+- **It starts at most what its message showed.** Each entry of `decisions.json` keeps, per option, which plans the
+  message showed (`starts`, their short ids), and `developerAnswer` checks them in the write that records the answer.
+  Fewer by now is fine. A plan the message didn't show, one that came back under a new id included, refuses the press
+  or the typed letter: nothing starts, the chat says so, the card goes out again once as it is now, in the same chat
+  and thread, and the old message ends with "This card has changed since, so nothing is done from here. It was sent
+  again as it is now." If it can't go out, the old message stays and the next press tries again. Only one place gets it: a message about
+  the card in another chat or thread says that it is in Paseo. An entry from before
+  `starts` was kept counts only while the option's line is the same.
+- **A card that comes back** (its start in chat failed or was refused, [ai-roles.md](ai-roles.md)) goes out again where
+  its last message is, on Slack or Telegram, in that chat and thread (`lastOf`, `relayAgain` in `index.server.ts`),
+  whatever that line's `questions` setting says. One that never went to a line stays in Paseo. Its old message then says
+  it was sent again as it is now, also when it had already said "Closed in Paseo." (`endStale`).
+- **On a card that was sent again only its buttons count** in a Slack thread, and a bare letter on Telegram doesn't: the
+  letter may be for the older message.
+
 The Assistant's message with its buttons (`buttons-under-the-assistants-message`, `ChannelDecisions.put` in
 `server/telegram-decisions.ts`), the same on Slack and Telegram:
 
-- **Sent.** `slack_send` and `telegram_send` take `decisions: [{ workspaceId, questionId }]` (up to 5, by workspace too,
-  as two workspaces can both have a Q1). The words are the Assistant's; a button per option goes under them. Only the
+- **Sent.** `slack_send` and `telegram_send` take `decisions` (up to 3, by workspace too, as two workspaces can both have
+  a Q1). One: `[{ workspaceId, questionId }]`, and `text` is its words. Two or three: each brings its own `text`, and the
+  one on top is an optional opening line. Anything else is refused with one sentence that shows how. Only the
   Assistant passes them: another agent is told to use `ask_question`. One that isn't open any more, or that went
   [straight](#straight) and is still open there, sends nothing, and the error names it.
-- **Several in one message** are listed under the words by number and title, and their buttons carry the number
-  ("2B. Tonight"), each decision's in rows of their own.
+- **Several go one after the other**, in order, in the same thread, each kept in `decisions.json` as soon as it is out
+  under a key of its own. When one fails, or Paseo stops in between, what went out stays answerable, the error says
+  which that is, and the same call again sends only the rest. One that closed meanwhile is then left out and named (`notSent`).
+- **The sender sees what went out.** The answer's `messages` are the messages as the developer reads them, after redaction,
+  with their buttons and what stands behind them. `dry_run: true` gives the same and sends nothing, for any message.
 - **A press** records the developer's answer as the card does and starts no Assistant turn. The message then says "You
-  chose B. JSON." under the words; with several, on that decision's line, and the others keep their buttons. The same
+  chose B. JSON." under the words. The same
   decision put in two messages is settled in both.
-- **Answered or withdrawn first.** The message says so in one line and loses that decision's buttons; a press after it
+- **Answered or withdrawn first.** The message says so in one line and loses its buttons; a press after it
   isn't recorded. When the message couldn't be rewritten then, the press does it. An answer the Assistant recorded from
   the developer's words reads "Answered: ...", one given in Paseo "Answered in Paseo: ...".
-- **A letter** counts only when it can mean one thing: a reply that is just an option's letter, to a message with one
-  decision. In a Slack thread, where a reply names no message, that message is also the last one sent there and its
-  decision the only one open there. Everything else, a bare letter in the chat included, goes to the Assistant.
-- **With it.** A question's text to copy goes just before as its own message, and its card's pictures too (Telegram);
-  what can't go is named under the words ("In Paseo: Two layouts"), and so is each
+- **A letter** counts only when it can mean one thing: a reply that is just an option's letter, to its
+  message. In a Slack thread, where a reply names no message, that message (or what a press showed of it) is also the last
+  one sent there and its decision the only one open there. Everything else, a bare letter in the chat included, goes to the Assistant.
+- **With it.** Its card's pictures go just before (Telegram); what can't go is named under the words ("In Paseo: Two layouts"), and so is each
   card with pictures that didn't fit the message's one album of ten. So `images` and `decisions` don't go together.
 - **Once per key**, across a crash right after the send: the buttons' handles come from the key.
-- **Sent before this.** An entry of `decisions.json` without the message's key (`put`) works as below.
+- **Sent before this.** An entry of `decisions.json` without the message's key (`put`) works as below. Until
+  2.12.0-beta.9 one message could ask several: those entries share a key, and the message keeps its numbered list and buttons.
 
 One that goes to the line itself (`a-decision-asked-on-telegram-is-answered-there`, `server/telegram-decisions.ts`):
 
-- **One message, a button per option.** The title, the question and the lettered options, the agent's pick marked
+- **One message, a button per option.** The title, the question (once, when it only says the title again) and the lettered options, the agent's pick marked
   "(Recommended)" as on the card, through `TelegramInbound.reply` (the filter, once per key
   `decision:<workspace>:<question>`, quoting the developer's message when it answers a request); every button label
   passes the filter too. A button carries a short handle (`qa:<token>:<letter>`), never ids.
@@ -436,10 +498,7 @@ One that goes to the line itself (`a-decision-asked-on-telegram-is-answered-ther
   that Telegram refuses is named in a note before the question, never dropped silently; a before image goes even when
   its after is missing. When the album can't go at all (a network failure), the question still goes, alone, under the
   same key.
-- **Its text first** (`an-ask-carries-its-text`). A question with a `text` to send or paste gets that text as its own
-  message just before it (key `decision:<workspace>:<question>:text`), on Slack too, there as
-  plain text (`plain_text`), so `*`, `_` and backticks in it are copied as they are, and its notification isn't read as markup (`mrkdwn: false`). If that fails, the question still
-  goes and says the text is in Paseo.
+- **Its text** (`an-ask-carries-its-text`) is behind "Show the text to copy", as [above](#decisions).
 - **Answered like the card.** A press, a reply with an option's letter, or a reply in the developer's own words (the
   card's Something else, `other` with those words) calls `Engine.answer` as the developer: recorded and sent through
   the message queue exactly as Paseo's card sends it. Only a paired person's press counts. The message keeps the
@@ -500,7 +559,7 @@ The developer chose (Q315, 2026-12-16): the Assistant's words go to Telegram eve
 - **Agent parity.** `telegram_status` shows the setting. `telegram_act` action `redaction` (planned, audited) turns
   it on or off and replaces the rules; it's the only control (Settings doesn't show the rules). Changes go one at a
   time (`changeSettings`), so two at once both land.
-- **What it is, in plain words.** The status carries `privacy` (`settings.telegram.cloud`): Telegram bot chats are
+- **What it is, in plain words.** The status carries `privacy` (`CLOUD_CHATS`): Telegram bot chats are
   cloud chats, not end-to-end encrypted, and only the bot token is always cut out. The README says the same.
 
 ### Tests
@@ -564,7 +623,7 @@ other. The app can move to the Slack plugin (`paseo-slack`), so both read one sm
 
 ### Slack: moved
 
-Slack for Paseo (`paseo-slack`, id `slack`) can hold the app instead, for Follow-up and other plugins. Its page moves the app
+Paseo for Slack (`paseo-slack`, id `slack`) can hold the app instead, for Follow-up and other plugins. Its page moves the app
 there and back (invariant 1424, `slack-app-moves-whole`); without that plugin nothing here is loaded, asked or written.
 `shared/slack-line.ts` has the messages both sides send, `server/slack-handover.ts` (`SlackHandover`) this side of it.
 
@@ -575,8 +634,8 @@ there and back (invariant 1424, `slack-app-moves-whole`); without that plugin no
   nothing waits in the journal, the two tokens are renamed `*.moved`: kept for the way back, never connected with.
 - **A move that isn't confirmed** ends by itself (above) and the line connects with its own tokens.
 - **Then the plugin passes messages and presses on** to `follow.slack-in`, which answers once they are saved. They go the
-  way every DM goes. Only the line's own app and member count; another member only when the plugin itself says they chose
-  Follow-up (they sent the code there). The same message twice, by any way, is handled once (`stamps`).
+  way every DM goes. Only the line's own app and member count; another member only when the plugin itself says it answers
+  them (they sent the code there). Who gets new messages doesn't count: a thread that began here still comes here. The same message twice, by any way, is handled once (`stamps`).
 - **Answers go out through the plugin** (`slack.send`, `slack.edit`, `SlackChannel.via`), with one key for every try, so a
   try whose answer got lost is never posted twice. A message sent before the move is still changed with the kept bot
   token. A picture or voice clip is read from the copy the plugin made (`slack.file`), only inside its own folder.
@@ -625,7 +684,7 @@ box comes back.
 ### One user
 
 The line answers exactly one member of one workspace (invariant 1110.2, `slack-answers-one-user`, `slackSenderIs` in
-`shared/slack.ts`): the member the one-time code named, or the member id set in Settings or with `slack_act` `user` (in
+`shared/slack.ts`): the member the one-time code named, or the member id set in Settings (in
 Slack: their profile, the menu, Copy member ID), in the workspace `auth.test` named, in a DM with the app. Anything else (another member, another
 workspace, a channel or group DM, a bot, an edit) gets no reply and no processing; only `dropped` counts it. Before a
 member is set, nobody is answered. The app's own messages echo back as events and are skipped without counting.
@@ -636,18 +695,22 @@ a DM becomes the member, and the app greets them there (`SlackInbound.greet`), s
 lasts 10 minutes and one use, and counts only from a real member of the bot's workspace. Each sender has five wrong
 tries of their own: past them the code stops working for that sender alone, so nobody can block the owner by guessing.
 A wrong code is never answered; the card shows how many tries its sender has left, and offers a new code. Only its hash is on disk, so after a restart it takes a new one
-(`slack_act` `code`). **Answer someone else** opens one too; the member stays until it is used.
+(the card's button). **Answer someone else** opens one too; the member stays until it is used.
 
 ### The app
 
 Each teammate makes their own app: Slack may hand a Socket Mode message to any of an app's open connections, so two
-people on one app would lose messages to each other. The app's name therefore carries its owner's, "Follow-up · alice",
+people on one app would lose messages to each other. The app's name therefore carries its owner's, "Follow-up (alice)",
 so several Follow-ups in one workspace can be told apart.
 
 The first setup step asks for that name. It is prefilled with the first word of the host's global git `user.name`
 (`gitFirstName`, read only while the setup steps show), saved as it is typed (`slack_act` `name` for agents) and kept in
-`slack/line.json`; empty means plain "Follow-up". `slackAppNames` cuts the names to Slack's limits (35 characters for the
-app, 80 for the bot), never through an emoji or an accented letter. **Create your Slack app** opens `slackCreateLink`:
+`slack/line.json`; empty means plain "Follow-up". `slackAppNames` keeps what Slack takes of it (letters a to z, digits, space, dot, dash,
+underscore: Slack makes a username out of the bot's name and refuses the whole manifest when it can't, as it did for
+"Follow-up · alice") and cuts it to Slack's limits (35 characters for the app, 80 for the bot), never the closing
+bracket. When that isn't what was typed, a line under the field says what the app will be called (`setup.note`).
+**Create your Slack app** asks first when there is no name (`setup.ask`: why one helps, back to the name, or create
+without it), in the page and only while there is no app yet. It opens `slackCreateLink`:
 Slack's own create page with the manifest filled in (`api.slack.com/apps?new_app=1&manifest_json=…`). An app that
 already exists is renamed in Slack (App Home → display name). The link, the token reading and the words for Slack's
 errors are the plugin kit's `slack-setup` module (`shared/slack-setup/`), the same as in Send to Paseo.

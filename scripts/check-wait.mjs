@@ -22,7 +22,7 @@ import { tmpdir, homedir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { freePort } from "./free-port.mjs";
 import { harness, onShutdown } from "./harness.mjs";
-import { claudeLoginOrExit, claudeDirFor, harnessLogin, timelineReader, agentMcpGuard, agentVersions, claudeEnv, PROVIDER_REFRESH_MS, runPluginTool, keepAgentEvidence, agentAuthFailure } from "./harness-agents.mjs";
+import { claudeLoginOrExit, claudeDirFor, harnessLogin, timelineReader, agentMcpGuard, agentVersions, claudeEnv, PROVIDER_REFRESH_MS, promptWithNote, runPluginTool, keepAgentEvidence, agentAuthFailure } from "./harness-agents.mjs";
 import { harnessEnv, applyEnv, harnessConfig, harnessDaemonProviders, assertProviderStubsUnused } from "./harness-env.mjs";
 
 import { linkRuntimeDeps } from "./plugin-deps.mjs";
@@ -201,7 +201,7 @@ try {
     return query({ ...input, options: { ...input.options, settingSources: [], strictMcpConfig: true, hooks: undefined,
       // Follow-up's own SessionStart hook only: the production path that gives Wait's guidance.
       settings: { hooks: { SessionStart: [{ hooks: [{ type: "command", command: `node '${hook}'`, timeout: 10 }] }] } },
-      systemPrompt: { type: "preset", preset: "claude_code", append: "This is an isolated synthetic test. Execute only the requested finite command; do not inspect unrelated files, modify configuration, or create agents." } } });
+      systemPrompt: promptWithNote(input.options.systemPrompt, "This is an isolated synthetic test. Execute only the requested finite command; do not inspect unrelated files, modify configuration, or create agents.") } });
   } });
   daemon = await createPaseoDaemon({ ...providerConfig, listen: `127.0.0.1:${port}`, paseoHome: home, daemonVersion: "0.15.2", corsAllowedOrigins: [], hostnames: true, mcpEnabled: true, mcpInjectIntoAgents: true, browserToolsEnabled: false, relayEnabled: false, staticDir: root, mcpDebug: false, agentStoragePath: join(home, "agents"), agentClients: { claude }, providerCatalogRefreshTimeoutMs: PROVIDER_REFRESH_MS, metadataGeneration: { providers: [] }, pluginsEnabled: true, plugins: { [pluginId]: { source: "directory", path: packedDirectory, enabled: true } } }, logger);
   await daemon.start();

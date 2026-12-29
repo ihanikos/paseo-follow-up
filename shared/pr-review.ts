@@ -43,9 +43,23 @@ export const REVIEW_IMAGES_MAX = 50;
  */
 export const imageRefSchema = lazySchema(() => z.object({ index: z.number().int().min(1).max(REVIEW_IMAGES_MAX), alt: z.string().max(300), src: z.string().min(1).max(2000), box: boxSchema.optional() }));
 export type ImageRef = z.infer<typeof imageRefSchema>;
-/** One pending comment: on quoted text (`quote`) or on an image (`image`), never both. */
+/** Lines of code one comment keeps as they read when it was written. */
+export const CODE_KEPT = 100;
+const lineNumber = lazySchema(() => z.number().int().min(1).max(10_000_000));
+/**
+ * The lines of a file's diff a comment is on, as GitHub counts them: `side` new is the code after the change, old the
+ * code before it. `code` is what they said, for when they are gone; `head` the commit whose diff they are in.
+ */
+const linePlace = () => ({ path: z.string().min(1).max(1000), side: z.enum(["old", "new"]), line: lineNumber, /** The first line, of several. */ from: lineNumber.optional() });
+/** Its code: for when it is gone. */
+const lineCode = () => ({ code: z.array(z.string().max(2000)).max(CODE_KEPT).default([]), /** A deleted line's: which base of the PR it was counted on (`PrDetail.base`). */ base: z.string().max(300).optional() });
+export const codeLineSchema = lazySchema(() => z.object({ ...linePlace(), ...lineCode(), head: z.string().min(1).max(200) }));
+export type CodeLine = z.infer<typeof codeLineSchema>;
+/** One pending comment: on quoted text (`quote`), on an image (`image`), on lines of code (`line`) or an answer in a thread (`reply`, its id): one of them. */
 export const reviewCommentSchema = lazySchema(() => z.object({
-  id: z.string().min(1).max(64), quote: quoteSchema.optional(), image: imageRefSchema.optional(), body: z.string().min(1).max(REPLY_MAX), at: z.number(),
+  id: z.string().min(1).max(64), quote: quoteSchema.optional(), image: imageRefSchema.optional(), line: codeLineSchema.optional(), reply: z.string().min(1).max(200).optional(), body: z.string().min(1).max(REPLY_MAX), at: z.number(),
+  /** A hash of the lines its page last asked for with Add: the same ones again only mean that the answer was lost, wherever it was moved since. */
+  added: z.string().max(64).optional(),
   /** "developer", or "agent:<id>" for an agent's (planned and confirmed) comment. */
   by: z.string().max(200),
   /** The agent's title, for the card's "Added by ...". */
@@ -54,19 +68,58 @@ export const reviewCommentSchema = lazySchema(() => z.object({
    * The pending GitHub review this comment's thread was already added to (a Submit that failed after it): a retry on
    * the same pending review skips it instead of adding the thread twice.
    */
-  sent: z.string().max(200).optional(),
+  sent: z.string().max(200).optional(), /** Its id there, and a hash of the words that went: changed there since, they are the developer's own. */ sentId: z.string().max(200).optional(), sentWords: z.string().max(64).optional(),
 }));
 export type ReviewComment = z.infer<typeof reviewCommentSchema>;
 /** One PR's unsent review: the summary, the comments, and the head the developer saw when they started it. */
-export const reviewDraftSchema = lazySchema(() => z.object({ summary: z.string().max(SUMMARY_MAX).default(""), head: z.string().max(200).default(""), comments: z.array(reviewCommentSchema).max(REVIEW_COMMENTS_MAX).default([]), at: z.number().default(0) }));
+export const reviewDraftSchema = lazySchema(() => z.object({ summary: z.string().max(SUMMARY_MAX).default(""), head: z.string().max(200).default(""), comments: z.array(reviewCommentSchema).max(REVIEW_COMMENTS_MAX).default([]), at: z.number().default(0),
+  /** Comments already on a pending GitHub review and changed or deleted since: they go from there before the review is sent. */
+  stale: z.array(z.object({ review: z.string().max(200), id: z.string().max(200), words: z.string().max(64).optional() })).max(500).optional(),
+  /**
+   * The one being added to the pending GitHub review, kept before it is asked for: its comment here ("" once that one was
+   * changed or deleted), a hash of its words and its place. The next try looks for it there before anything else; `had`
+   * are those there with the same words that aren't it.
+   */
+  adding: z.object({ id: z.string().max(64), review: z.string().max(200), words: z.string().max(64), path: z.string().max(1000), line: z.number().optional(), reply: z.string().max(200).optional(), had: z.array(z.string().max(200)).max(100), /** When it was asked for, or when that ended without an answer; none: GitHub answered. */ at: z.number().optional() }).optional() }));
 export type ReviewDraft = z.infer<typeof reviewDraftSchema>;
 /** pr-review-drafts.json: PR key -> its unsent review. */
-export const reviewDraftsFileSchema = lazySchema(() => z.record(z.string(), reviewDraftSchema));
-export type ReviewDrafts = z.infer<typeof reviewDraftsFileSchema>;
+export type ReviewDrafts = Record<string, ReviewDraft>;
 
-/** A review GitHub holds unsent for the developer (one they started on github.com): it goes with Follow-up's. */
-export const pendingReviewSchema = lazySchema(() => z.object({ id: z.string(), comments: z.number(), body: z.string() }));
+/** A review GitHub holds unsent for the developer (one they started on github.com): it goes with Follow-up's. `commit`: the one it was started on ("" when that is gone), only when asked for. */
+export const pendingReviewSchema = lazySchema(() => z.object({ id: z.string(), comments: z.number(), body: z.string(), commit: z.string().optional(),
+  /** Its newest hundred comments: which they are, and a hash of their words. */ there: z.array(z.object({ id: z.string(), words: z.string() })).optional() }));
 export type PendingReview = z.infer<typeof pendingReviewSchema>;
+
+/**
+ * A review the worker holds for UNDO_MS before it sends it (server/held-reviews.ts), then what became of it: `sent`, or
+ * `returned` with why, its words still the PR's unsent review.
+ */
+export const HELD_STATES = ["held", "sending", "sent", "returned"] as const;
+export const heldReviewSchema = lazySchema(() => z.object({
+  id: z.string().max(64), key: z.string().max(300), event: z.enum(REVIEW_EVENTS), summary: z.string().max(SUMMARY_MAX),
+  /** The commit the developer saw. The review goes to that one or not at all. */ head: z.string().min(1).max(200),
+  /** When it was held; once settled, when it settled. */ at: z.number(), sendAt: z.number(), state: z.enum(HELD_STATES),
+  by: z.string().max(200), byName: z.string().max(200).optional(),
+  /** The developer's newest review on the PR right before this one's first write (null: none); absent until then. A send that is tried again keeps the first. */
+  before: z.string().max(200).nullable().optional(),
+  /** When anyone's newest review there was submitted, at that same moment (null: there were none). */ since: z.string().max(40).nullable().optional(),
+  /** A hash of the exact words sent. */ words: z.string().max(64).optional(),
+  /** The pending review it goes in, once GitHub gave it an id (null: not started yet); absent for one that goes whole. */ review: z.string().max(200).nullable().optional(),
+  why: z.string().max(2000).optional(), url: z.string().max(2000).nullable().optional(), comments: z.number().optional(),
+}));
+export type HeldReview = z.infer<typeof heldReviewSchema>;
+/** pr-review-held.json: PR key -> its held review. */
+export type HeldFile = Record<string, HeldReview>;
+export const heldViewSchema = lazySchema(() => z.object({
+  id: z.string(), state: z.enum(HELD_STATES), event: z.enum(REVIEW_EVENTS), head: z.string(), at: z.number(),
+  /** Milliseconds Undo still has, by the worker's clock (0 once it is being sent). */ left: z.number(),
+  why: z.string().optional(), url: z.string().nullable().optional(), comments: z.number().optional(),
+}));
+export type HeldView = z.infer<typeof heldViewSchema>;
+export const heldView = (h: HeldReview, now: number): HeldView => ({
+  id: h.id, state: h.state, event: h.event, head: h.head, at: h.at, left: h.state === "held" ? Math.max(0, h.sendAt - now) : 0,
+  ...(h.why ? { why: h.why } : {}), ...(h.url !== undefined ? { url: h.url } : {}), ...(h.comments !== undefined ? { comments: h.comments } : {}),
+});
 
 /** The pane's and pr_detail's view of one PR's review (`follow.pr-review`). */
 export const reviewViewSchema = lazySchema(() => z.object({
@@ -74,10 +127,21 @@ export const reviewViewSchema = lazySchema(() => z.object({
   comments: z.array(reviewCommentSchema.extend({ found: z.boolean() })),
   /** Comments the developer started on github.com (their pending review there), sent along on Submit. */
   onGithub: z.number(),
+  /** GitHub wasn't read for this PR yet, so `onGithub` isn't known. */ unread: z.boolean().optional(),
+  /** A review held for Undo, on its way, or what became of it. */ held: heldViewSchema.optional(),
+  /** This worker holds a review for Undo and takes back the one an Undo names. Absent: an older Follow-up, whose PRs a review session only shows. */
+  undoById: z.boolean().optional(),
+  /** This worker takes comments on lines of code and answers in threads. Absent: an older Follow-up. */ onCode: z.boolean().optional(),
+  /** The comment asked about isn't among `comments`: it was sent or deleted, with the words asked about (`same`) or others (`other`). Absent: it is, or this computer doesn't know it. */
+  became: z.enum(["same", "other"]).optional(),
 }));
-export type ReviewView = z.infer<typeof reviewViewSchema>;
+/** `host`: the computer that answered, put there by the page (client/prs-fleet.tsx). */
+export type ReviewView = z.infer<typeof reviewViewSchema> & { host?: string };
+/** It waits for Undo or is on its way: its words went with it, and that computer sends it. */
+export const going = (v: ReviewView | undefined) => v?.held?.state === "held" || v?.held?.state === "sending";
 
-export const REVIEW_OPS = ["add", "edit", "remove", "summary", "submit", "discard"] as const;
+export const REVIEW_OPS = ["add", "edit", "remove", "summary", "submit", "discard", "hold", "undo"] as const;
+export type ReviewOp = typeof REVIEW_OPS[number];
 /** One change to a PR's review: the pane's buttons and pr_review send the same. */
 export const reviewActSchema = lazySchema(() => z.object({
   key: z.string().min(1).max(300), op: z.enum(REVIEW_OPS),
@@ -85,27 +149,39 @@ export const reviewActSchema = lazySchema(() => z.object({
   quote: quoteSchema.optional(),
   /** add: the description image (1-based) the comment is on, instead of a quote; add, edit: its box (none: the whole image). */
   image: z.number().int().min(1).max(REVIEW_IMAGES_MAX).optional(), box: boxSchema.optional(),
-  /** add, edit: the comment's words. */ body: z.string().max(REPLY_MAX).optional(),
-  /** edit, remove: which comment. */ id: z.string().min(1).max(64).optional(),
-  /** submit: the verdict; summary: the review's top text (submit may carry it too). */
+  /** add: the lines of code the comment is on (`head`: the commit read); edit: where they are now. */
+  line: z.object({ ...linePlace(), ...lineCode() }).optional(),
+  /** add: the thread it answers. */ reply: z.string().min(1).max(200).optional(),
+  /** hold: the comments that were shown with it. One that isn't among them stops it. */ listed: z.array(z.string().max(64)).max(REVIEW_COMMENTS_MAX).optional(),
+  /** summary, hold, submit: the review's words the caller had seen or sent itself. Others there by now are never written over. */ seen: z.array(z.string().max(SUMMARY_MAX)).optional(),
+  /** add, edit: the comment's words; an edit of only its `line` leaves them. */ body: z.string().max(REPLY_MAX).optional(),
+  /** edit, remove: the words it changes or deletes. Others there by now: refused. */ was: z.string().max(REPLY_MAX).optional(),
+  /** edit, remove: which comment; add: the caller's own id for it, the same when it asks again. */ id: z.string().min(1).max(64).optional(),
+  /** submit, hold: the verdict; summary: the review's top text (submit may carry it too). */
   event: z.enum(REVIEW_EVENTS).optional(), summary: z.string().max(SUMMARY_MAX).optional(),
-  /** The head the caller shows (the pane's row): Approve and Request changes are pinned to it. */
+  /** The head the caller shows (the pane's row): Approve and Request changes are pinned to it, and all of a hold. */
   head: z.string().max(200).optional(),
+  /** hold: the caller's own id for it. undo: the hold it takes back, whichever waits now; without it, the one that waits. */
+  hold: z.string().min(1).max(64).optional(),
 }));
 export type ReviewAct = z.infer<typeof reviewActSchema>;
-/** What a review change would do (the dry run of pr_review). For submit, `body` is exactly what GitHub gets. */
+/** What a review change would do (the dry run of pr_review). For submit, `body` is exactly what GitHub gets, but for `pictures`. */
 export const reviewPlanSchema = lazySchema(() => z.object({
   key: z.string(), op: z.enum(REVIEW_OPS), refused: z.string().nullable(),
   /** Where an added or edited comment lands: the quote as the description has it, or that it isn't there. */
   where: z.string().optional(),
   event: z.enum(REVIEW_EVENTS).optional(), body: z.string().optional(), comments: z.number(), onGithub: z.number(),
   /** The head the review is pinned to. */ head: z.string().optional(),
+  /** The words an edit, or a `summary` given with the act, replaces, as they are now. */ was: z.string().optional(),
   /** GitHub: each comment's own resolvable thread, the file it sits on and its exact body (invariant 1122). */
-  threads: z.array(z.object({ path: z.string(), body: z.string() })).optional(),
+  threads: z.array(z.object({ path: z.string(), body: z.string(), line: z.number().optional(), from: z.number().optional(), side: z.enum(["old", "new"]).optional(), /** An answer in this thread. */ reply: z.string().optional() })).optional(),
+  /** GitHub: what a box may change in those texts on Submit, which nothing is uploaded for before. */ pictures: z.string().optional(),
 }));
 export type ReviewPlan = z.infer<typeof reviewPlanSchema>;
 /** `warning`: what didn't go though the rest did (GitLab: the comments published, the approval refused). */
-export const reviewResultSchema = lazySchema(() => z.object({ review: reviewViewSchema, sent: z.object({ event: z.enum(REVIEW_EVENTS), comments: z.number(), url: z.string().nullable(), warning: z.string().optional() }).optional() }));
+export const reviewResultSchema = lazySchema(() => z.object({ review: reviewViewSchema, sent: z.object({ event: z.enum(REVIEW_EVENTS), comments: z.number(), url: z.string().nullable(), warning: z.string().optional() }).optional(),
+  /** An undo that named its hold: true, that one never goes (also when it hasn't arrived yet); false, too late or it came back. */ undone: z.boolean().optional(),
+  /** A summary wasn't saved: the review has words by now that weren't among those `seen`. */ unseen: z.boolean().optional() }));
 export type ReviewResult = z.infer<typeof reviewResultSchema>;
 
 // ---------- quotes ----------
@@ -253,16 +329,39 @@ export const boxMarker = (image: number, box?: Box) =>
 const MARKER = /<!--\s*follow-up:box v1 image=(\d+)(?: x=([\d.]+) y=([\d.]+) w=([\d.]+) h=([\d.]+))?\s*-->/;
 export function parseBoxMarker(text: string): { image: number; box?: Box } | null {
   const m = MARKER.exec(text); if (!m) return null;
-  const image = Number(m[1]);
-  if (!m[2]) return { image };
-  const box = boxSchema.safeParse({ x: Number(m[2]), y: Number(m[3]), w: Number(m[4]), h: Number(m[5]) });
-  return box.success ? { image, box: box.data } : { image };
+  const [image, x, y, w, h] = m.slice(1).map(Number) as [number, ...number[]];
+  // Without its four numbers it is the whole image.
+  const { data } = boxSchema.safeParse({ x, y, w, h });
+  return data ? { image, box: data } : { image };
+}
+const unattr = (s: string) => s.replace(/&lt;/g, "<").replace(/&quot;/g, '"').replace(/&amp;/g, "&");
+/** The tag `imageSection` writes: its source, its alt, and the image's own source where another picture stands. */
+const IMAGE = /<img src="([^"]+)"[^>]*? alt="([^"]*)"(?: data-from="([^"]+)")?>/;
+/**
+ * An image section read back, or null for any other text. `src` is the description's image, on which the pane draws the
+ * box itself; `at`, the picture the comment shows (the same, or one with the box in it already), is for when that image is
+ * gone from the description. Only what `imageSection` added goes: the place in a drawn picture's alt, or else the lead
+ * before the words. One like it that the developer or the image's author wrote stays.
+ */
+function readImage(text: string) {
+  const marker = parseBoxMarker(text), img = IMAGE.exec(text); if (!marker || !img) return null;
+  const [, at, shown, from] = img.map(s => s && unattr(s)), alt = from ? shown!.replace(/ ?\(red box: [^(]*$/, "") : shown!, words = text.replace(img[0], "").replace(MARKER, "").trim();
+  return { ...marker, src: from ?? at!, at: at!, alt, words: alt === shown ? drawnWords(words) : words };
 }
 /** The width the image is embedded at in a review body. */
 export const REVIEW_IMAGE_WIDTH = 360;
 const attr = (s: string) => s.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
-/** One image comment's section: the image again (its own source, small), the box in words, the words, the marker. */
-export function imageSection(image: ImageRef, words: string, index = image.index): string {
+/** The alt of a picture with its box drawn in: the image's own, then where the box is. */
+const drawnAlt = (alt: string, box: Box) => `${alt} (red box: ${areaWords(box)})`.trim();
+/** What the images of comments say of a picture made for them on Submit: `drawn`, where the image with the box in it is (server/box-picture.ts). */
+export type SentImage = ImageRef & { drawn?: string };
+/**
+ * One image comment's section: the image again (its own source, small), the box in words, the words, the marker. With
+ * `drawn` that picture shows the place, so the words follow it directly; its alt says the place to whoever reads the text
+ * (`drawnAlt`), and the tag keeps the image's own source in `data-from`, which GitHub leaves out of the page.
+ */
+export function imageSection(image: SentImage, words: string, index = image.index): string {
+  if (image.drawn && image.box) return `<img src="${attr(image.drawn)}" width="${REVIEW_IMAGE_WIDTH}" alt="${attr(drawnAlt(image.alt, image.box))}" data-from="${attr(image.src)}">\n\n${words.trim()}\n${boxMarker(index, image.box)}`;
   const lead = image.box ? `**In the image above, ${areaWords(image.box)}:**` : "**On the image above:**";
   return `<img src="${attr(image.src)}" width="${REVIEW_IMAGE_WIDTH}" alt="${attr(image.alt)}">\n\n${lead} ${words.trim()}\n${boxMarker(index, image.box)}`;
 }
@@ -270,22 +369,27 @@ export function imageSection(image: ImageRef, words: string, index = image.index
 export const originalImage = (image: Pick<ImageRef, "alt" | "src">) => `![${image.alt.replace(/[[\]\n]/g, " ").trim()}](${image.src})`;
 /**
  * One comment as a GitLab draft note (invariants 410, 411): a quote and the words, or an image comment. With `uploaded`
- * (GitLab markdown for the image) and a box: `drawn`, the PNG with its box drawn into it, says "In the box drawn above";
+ * (GitLab markdown for the image) and a box: `drawn`, the PNG with its box drawn into it, has the place in its alt and the words right after it;
  * otherwise (the original image, a type Follow-up doesn't draw on) "In the image above", the box only in words. Without
  * `uploaded` (not one of the project's uploads, or a whole-image comment) it is the GitHub section (the image again from
  * its own source, the area in words). Every image note keeps Follow-up's marker.
  */
 export function gitlabNote(c: Pick<ReviewComment, "quote" | "image" | "body">, index: number | undefined, uploaded?: string | null, drawn = true): string {
   if (!c.image) return `${quoteMarkdown(c.quote?.exact ?? "")}\n\n${c.body.trim()}`;
-  if (uploaded && c.image.box) return `${uploaded}\n\n**In the ${drawn ? "box drawn" : "image"} above (${areaWords(c.image.box)}):** ${c.body.trim()}\n${boxMarker(index ?? c.image.index, c.image.box)}`;
+  if (uploaded && c.image.box) return `${drawn ? uploaded.replace(/^!\[[^\]]*\]/, () => `![${drawnAlt(c.image!.alt.replace(/[[\]\n]/g, " ").trim(), c.image!.box!)}]`) : uploaded}\n\n${drawn ? "" : `**In the image above (${areaWords(c.image.box)}):** `}${c.body.trim()}\n${boxMarker(index ?? c.image.index, c.image.box)}`;
   return imageSection(c.image, c.body, index ?? c.image.index);
 }
 
+/** "line 12", "lines 10–12". */
+export const linesOf = (l: Pick<CodeLine, "line" | "from">) => l.from && l.from < l.line ? `lines ${l.from}–${l.line}` : `line ${l.line}`;
+
 /** How a comment is named in the review box and the composer: its quote, or the image and where on it. */
-export function commentWhere(c: Pick<ReviewComment, "quote" | "image">): string {
+export function commentWhere(c: Pick<ReviewComment, "quote" | "image" | "line" | "reply">): string {
+  if (c.line) return `${c.line.path} ${linesOf(c.line)}`;
+  if (c.reply) return "Reply";
   if (c.quote) return `“${fold(c.quote.exact)}”`;
-  const name = c.image?.alt && !/^image$/i.test(c.image.alt) ? c.image.alt : `Image ${c.image?.index ?? ""}`.trim();
-  return c.image?.box ? `${name} · box at ${boxWhere(c.image.box)}` : `${name} · whole image`;
+  const { image } = c, alt = image?.alt, name = alt && !/^image$/i.test(alt) ? alt : `Image ${image?.index ?? ""}`.trim();
+  return `${name} · ${image?.box ? `box at ${boxWhere(image.box)}` : "whole image"}`;
 }
 
 // ---------- reading a sent review back ----------
@@ -293,27 +397,21 @@ export function commentWhere(c: Pick<ReviewComment, "quote" | "image">): string 
 export type ReviewSection =
   | { kind: "text"; markdown: string }
   | { kind: "quote"; quote: string; words: string }
-  | { kind: "box"; image: number; src: string; alt: string; box?: Box; words: string };
+  | { kind: "box"; image: number; src: string; alt: string; box?: Box; words: string; at: string };
 /**
  * A submitted review's body as sections the pane draws: Follow-up's image sections (read by their marker) draw the
  * box on the image, a quoted section can jump to its place in the description, anything else is plain Markdown.
  */
 /** A box section's words without their lead ("**In the image above, the top right:**"): the pane draws the box itself. */
-export const drawnWords = (words: string) => words.replace(/^\*\*(?:(?:In|On) the image above|In the box drawn above)[^*]*:\*\*\s*/, "");
+export const drawnWords = (words: string) => words.replace(/^\*\*(In|On) the (image|box drawn) above[^*]*:\*\*\s*/, "");
 
 export function reviewSections(body: string): ReviewSection[] {
   return body.split(/\n\n---\n\n/).map((part): ReviewSection => {
-    const marker = parseBoxMarker(part);
-    const img = /<img\b[^>]*\bsrc="([^"]+)"[^>]*>/i.exec(part);
-    if (marker && img) {
-      const alt = /\balt="([^"]*)"/i.exec(img[0])?.[1] ?? "";
-      const unattr = (s: string) => s.replace(/&lt;/g, "<").replace(/&quot;/g, '"').replace(/&amp;/g, "&");
-      const words = part.replace(img[0], "").replace(MARKER, "").trim();
-      return { kind: "box", image: marker.image, src: unattr(img[1]!), alt: unattr(alt), ...(marker.box ? { box: marker.box } : {}), words };
-    }
+    const img = readImage(part);
+    if (img) return { kind: "box", ...img };
     const lines = part.split("\n"); let n = 0;
     while (n < lines.length && /^>/.test(lines[n]!)) n++;
-    if (n > 0 && n < lines.length) return { kind: "quote", quote: lines.slice(0, n).map(l => l.replace(/^> ?/, "")).join("\n").trim(), words: lines.slice(n).join("\n").trim() };
+    if (n && n < lines.length) return { kind: "quote", quote: lines.slice(0, n).map(l => l.replace(/^> ?/, "")).join("\n").trim(), words: lines.slice(n).join("\n").trim() };
     return { kind: "text", markdown: part.trim() };
   }).filter(s => s.kind !== "text" || s.markdown);
 }
@@ -391,13 +489,27 @@ export function threadBody(c: Pick<ReviewComment, "quote" | "image" | "body">, f
   }
   return `**On the PR description, not on this file.** ${NO_GENERAL}\n\n**${FROM_DESCRIPTION}**\n${quoteMarkdown(c.quote?.exact ?? "")}\n\n${c.body.trim()}\n${DESCRIPTION_MARKER}`;
 }
-/** Each comment's thread in description order, or none when the PR has no changed files. */
-export function descriptionThreads(comments: readonly Pick<ReviewComment, "quote" | "image" | "body" | "at">[], description: string, files: readonly DiffFile[]): { path: string; body: string }[] {
-  if (!files.length) return [];
-  return inDescriptionOrder(comments, description).map(c => {
-    const f = threadFile(c, files)!;
-    return { path: f.path, body: threadBody(c, f, c.image ? imageIn(description, c.image)?.index : undefined) };
+/** What GitHub gets for one comment: a thread on a file or on lines of its diff, or an answer in the thread `reply`. */
+export type OutThread = { path: string; body: string; line?: number; from?: number; side?: CodeLine["side"]; reply?: string };
+/** Each comment with its thread, the description's in its order first. One on the description needs a changed file to sit on; without any the review's body carries it. */
+export function outThreads<C extends Pick<ReviewComment, "quote" | "image" | "line" | "reply" | "body" | "at">>(comments: readonly C[], description: string, files: readonly DiffFile[]): { c: C; t: OutThread }[] {
+  return inDescriptionOrder(comments, description).flatMap(c => {
+    if (c.reply) return [{ c, t: { path: "", body: c.body.trim(), reply: c.reply } }];
+    if (c.line) return [{ c, t: { path: c.line.path, body: c.body.trim(), line: c.line.line, ...(c.line.from && c.line.from < c.line.line ? { from: c.line.from } : {}), side: c.line.side } }];
+    const f = threadFile(c, files);
+    return f ? [{ c, t: { path: f.path, body: threadBody(c, f, c.image ? imageIn(description, c.image)?.index : undefined) } }] : [];
   });
+}
+/** A comment on a pending review on GitHub, as Submit reads it: `line` as it was written, `replyTo` the first comment of the thread it answers in. */
+export type WaitingComment = { id: string; body: string; path: string; line: number | null; replyTo: string | null };
+/** The comments with those marked `sent` on the pending review `id` by an older version, which kept no id of them there: the same words on the same file, each taken once. */
+export function foundWaiting<C extends Pick<ReviewComment, "quote" | "image" | "line" | "reply" | "body" | "at" | "sent" | "sentId">>(comments: readonly C[], id: string, there: readonly WaitingComment[], description: string, files: readonly DiffFile[]): C[] {
+  const words = (b: string) => b.replace(/\r\n?/g, "\n").trim(), left = there.filter(w => !comments.some(c => c.sent === id && c.sentId === w.id));
+  const hit = new Map(outThreads(comments.filter(c => c.sent === id && !c.sentId), description, files).flatMap(({ c, t }) => {
+    const i = left.findIndex(w => words(w.body) === words(t.body) && w.path === t.path && !w.replyTo);
+    return i < 0 ? [] : [[c, left.splice(i, 1)[0]!.id] as const];
+  }));
+  return comments.map(c => hit.has(c) ? { ...c, sentId: hit.get(c)! } : c);
 }
 
 export type DescriptionThread = { quote?: string; image?: { index: number; src: string; alt: string; box?: Box }; words: string };
@@ -405,12 +517,8 @@ export type DescriptionThread = { quote?: string; image?: { index: number; src: 
 export function descriptionThread(body: string): DescriptionThread | null {
   if (!body.includes(DESCRIPTION_MARKER)) return null;
   const rest = body.replace(DESCRIPTION_MARKER, "").trim().replace(/^\*\*On [^*\n]*\*\*[^\n]*\n+/, "");
-  const marker = parseBoxMarker(rest); const img = /<img\b[^>]*\bsrc="([^"]+)"[^>]*>/i.exec(rest);
-  if (marker && img) {
-    const unattr = (v: string) => v.replace(/&lt;/g, "<").replace(/&quot;/g, '"').replace(/&amp;/g, "&");
-    const alt = /\balt="([^"]*)"/i.exec(img[0])?.[1] ?? "";
-    return { image: { index: marker.image, src: unattr(img[1]!), alt: unattr(alt), ...(marker.box ? { box: marker.box } : {}) }, words: drawnWords(rest.replace(img[0], "").replace(MARKER, "").trim()) };
-  }
+  const img = readImage(rest);
+  if (img) return { image: { ...img, index: img.image }, words: img.words };
   const m = new RegExp(`^\\*\\*${FROM_DESCRIPTION}\\*\\*\\n((?:>[^\\n]*(?:\\n|$))+)`).exec(rest);
   if (!m) return { words: rest };
   return { quote: m[1]!.split("\n").map(l => l.replace(/^> ?/, "")).join("\n").trim(), words: rest.slice(m[0].length).trim() };
@@ -423,7 +531,9 @@ export function blockOfThread(blocks: readonly { source: string; plain: string }
 }
 
 /** What Undo sends to put a deleted comment back: its quote with its context, or its image and box, and its words. */
-export function restoreAct(c: Pick<ReviewComment, "quote" | "image" | "body">): Pick<ReviewAct, "op" | "quote" | "image" | "box" | "body"> {
+export function restoreAct(c: Pick<ReviewComment, "quote" | "image" | "line" | "reply" | "body">): Pick<ReviewAct, "op" | "quote" | "image" | "box" | "line" | "reply" | "head" | "body"> {
+  if (c.line) { const { head, ...line } = c.line; return { op: "add", line, head, body: c.body }; }
+  if (c.reply) return { op: "add", reply: c.reply, body: c.body };
   return c.image ? { op: "add", image: c.image.index, ...(c.image.box ? { box: c.image.box } : {}), body: c.body } : { op: "add", quote: c.quote, body: c.body };
 }
 /** Where the composer keeps its words: per PR and per quote, so Esc keeps a draft and the same quote brings it back. */
@@ -435,7 +545,27 @@ export type ReviewFacts = {
   key: string; event: ReviewEvent; mine: boolean | undefined; open: boolean;
   /** The head the review is pinned to, and the PR's head now. */ pinned: string; head: string;
   comments: number; onGithub: number; summary: string;
+  /** Any verdict only on the commit seen (a held review, sent while the developer already reads the next PR). */ exact?: boolean;
+  /** The commit of the developer's unsent review on GitHub, which this one would go in. */ startedOn?: string | undefined; /** Part of this review is on that one already. */ half?: boolean;
 };
+export const APPROVED_ALREADY = "You already approved this commit.";
+/** An add or an edit that isn't done, as the page knows them again (`a-comment-says-what-it-changes`). */
+export const ALREADY = "These very words were sent or deleted already. Press again to add them once more.";
+export const GONE = "That comment isn't in this review any more: it was sent or deleted.";
+export const NEW_COMMITS = "Commits were pushed since you looked, so your review wasn't sent.";
+/** Why comments on code can't go with a review of `head`: GitHub would put one written on another commit on whatever is at that line now. */
+export function oldCode(comments: readonly Pick<ReviewComment, "line">[], head: string): string | null {
+  const n = comments.filter(c => c.line && c.line.head !== head).length;
+  return n ? `${n === 1 ? "A comment is" : `${n} comments are`} on code from an older commit. Look at ${n === 1 ? "it" : "them"} again first.` : null;
+}
+/**
+ * The comments as they stand with the PR's base as it is now. Another base, on the same commit, starts the diff from another
+ * file: a deleted line counted before that is nowhere known, so its comment reads as one from another commit and waits to be placed.
+ */
+export const onBase = <T extends Pick<ReviewComment, "line">>(comments: readonly T[], base: string | undefined): T[] =>
+  comments.map(c => base !== undefined && c.line?.side === "old" && c.line.base !== base ? { ...c, line: { ...c.line, head: `${c.line.head.slice(0, 64)}-` } } : c);
+/** GitHub sets a review's commit when it is started, and submitting it takes no other one. */
+export const STARTED_EARLIER = "You have an unsent review on GitHub from an older commit, so this one wasn't sent. Send or discard that one on GitHub first.";
 /** Why a review can't be sent like this, in plain words; null when it can. */
 export function reviewRefusal(f: ReviewFacts): string | null {
   const repo = parsePrKey(f.key)?.repo ?? "";
@@ -445,6 +575,8 @@ export function reviewRefusal(f: ReviewFacts): string | null {
   // read (`user_can_approve`) is no answer: gitlab.com says false for an author it then lets approve.
   if (f.event === "approve" && !lab && f.mine) return "You can't approve your own pull request.";
   if (f.mine && f.event === "request_changes") return `You can't request changes on your own ${one}.`;
+  if (f.exact && f.pinned !== f.head) return NEW_COMMITS;
+  if ((f.exact || f.half) && f.startedOn !== undefined && f.startedOn !== f.head) return STARTED_EARLIER;
   if (f.event !== "comment" && f.pinned && f.head && f.pinned !== f.head) return "Commits were pushed since you looked. Read them first, or send it as Comment.";
   // GitHub needs words for Comment and Request changes.
   if (f.event !== "approve" && !f.comments && !f.onGithub && !f.summary.trim()) return "Write a comment or a summary first.";
@@ -472,7 +604,7 @@ export function reviewView(key: string, d: ReviewDraft | undefined, description:
   return {
     key, summary: d?.summary ?? "", head: d?.head ?? "", onGithub,
     comments: inDescriptionOrder(d?.comments ?? [], description ?? "").map(c => {
-      if (text === null) return { ...c, found: true };
+      if (text === null || c.line || c.reply) return { ...c, found: true };
       if (!c.image) return { ...c, found: !!c.quote && locateQuote(text, c.quote) >= 0 };
       // An image keeps its comment when it moves; its place follows it.
       const now = imageIn(description!, c.image);
@@ -486,9 +618,11 @@ export function reviewForAgent(v: ReviewView) {
   return {
     comments: v.comments.map(c => ({ id: c.id,
       ...(c.quote ? { quote: c.quote.exact.length > 300 ? `${c.quote.exact.slice(0, 300)}…` : c.quote.exact } : {}),
+      ...(c.line ? { path: c.line.path, line: c.line.line, ...(c.line.from ? { from: c.line.from } : {}), side: c.line.side, commit: c.line.head } : {}), ...(c.reply ? { thread: c.reply } : {}),
       ...(c.image ? { image: c.image.index, alt: c.image.alt, ...(c.image.box ? { box: c.image.box, area: areaWords(c.image.box) } : { area: "the whole image" }) } : {}),
       body: c.body.length > 1500 ? `${c.body.slice(0, 1500)}…` : c.body, by: c.by,
       ...(c.found ? {} : { gone: c.image ? `This image (${c.image.alt}) isn't in the description anymore; it still sends with its image.` : "This text isn't in the description anymore; it still sends with its quote." }) })),
-    summary: v.summary, onGithub: v.onGithub,
+    summary: v.summary, onGithub: v.onGithub, ...(v.unread ? { onGithubKnown: false } : {}),
+    ...(v.held ? { held: { state: v.held.state, event: v.held.event, ...(v.held.state === "held" ? { undoLeftMs: v.held.left } : {}), ...(v.held.why ? { why: v.held.why } : {}), ...(v.held.url ? { url: v.held.url } : {}) } } : {}),
   };
 }

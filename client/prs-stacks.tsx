@@ -9,15 +9,13 @@ import { Icon } from "@getpaseo/plugin/client/ui";
 import { Pressable, Text } from "./text";
 import { useText } from "./i18n";
 import { hoverTitle } from "./hover-title";
-import { focusRing, type Theme } from "./kit";
+import { focusRing, type Theme, hovered, focused } from "./kit";
 import { isLight, withAlpha } from "./theme";
 import { toneInk } from "./pr-detail";
 import { copyStack } from "./row-actions";
-import type { InboxPr, Row } from "../shared/pr-inbox";
-import { elsewhereCue, elsewhereWords, stackLabel, stackTip } from "../shared/pr-stacks";
+import { stackLabel, type InboxPr, type Row } from "../shared/pr-inbox";
+import { elsewhereCue, elsewhereWords, stackTip } from "../shared/pr-stacks";
 
-const hovered = (s: unknown) => !!(s as { hovered?: boolean }).hovered;
-const focused = (s: unknown) => (s as { focused?: boolean }).focused;
 type Where = { name: string; refs: readonly string[] };
 
 /** The hover label on a View (invariant 1009: Follow-up draws it, never a native title), one ref per tip. */
@@ -29,17 +27,19 @@ function useTitle(tip: string) {
 const RAIL_X = 6;
 const NODE = 8;
 
+/** The line that joins a stack's rows, wherever a list draws it: this page's, and a review session's. */
+export const railLine = (c: Theme["colors"]) => ({ width: 2, backgroundColor: withAlpha(c.foregroundMuted, isLight(c) ? 0.42 : 0.5) });
+
 /**
  * A stacked row's place on its stack's rail: a line up to the row above and down to the row below when they are of the
  * same stack, and a node at the row's middle. Drawn in the row's left padding, so nothing in the row moves.
  */
 export function RailMark({ theme, up, down, merged = false }: { theme: Theme; up: boolean; down: boolean; merged?: boolean }) {
   const c = theme.colors;
-  const line = withAlpha(c.foregroundMuted, isLight(c) ? 0.42 : 0.5);
   return <View pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={{ position: "absolute", left: RAIL_X - NODE / 2 + 1, top: 0, bottom: 0, width: NODE, alignItems: "center" }}>
-    <View style={{ width: 2, flex: 1, backgroundColor: up ? line : "transparent" }} />
+    <View style={{ flex: 1, ...(up && railLine(c)) }} />
     <View style={{ width: NODE, height: NODE, borderRadius: NODE / 2, borderWidth: 2, borderColor: merged ? toneInk(c, "merged") : withAlpha(c.foregroundMuted, 0.9), backgroundColor: merged ? toneInk(c, "merged") : c.surface0 }} />
-    <View style={{ width: 2, flex: 1, backgroundColor: down ? line : "transparent" }} />
+    <View style={{ flex: 1, ...(down && railLine(c)) }} />
   </View>;
 }
 
@@ -84,14 +84,13 @@ export function StackCaption({ theme, compact, stack, elsewhere, left, first }: 
   const cue = elsewhereCue(elsewhere, tr);
   const cueNode = useTitle(cue ? elsewhereWords(elsewhere, tr) : "");
   const copyLabel = tr("prs.stack.copy");
-  const line = withAlpha(c.foregroundMuted, isLight(c) ? 0.42 : 0.5);
   const copy = () => void copyStack(stack, tr);
   return <View accessibilityRole="header" accessibilityLabel={[tr("prs.stack.tipName", { name }), cue ? elsewhereWords(elsewhere, tr) : ""].filter(Boolean).join(", ")}
     style={{ flexDirection: "row", alignItems: "center", gap: 6, minHeight: compact ? 30 : 26, paddingLeft: left, paddingRight: compact ? 12 : 8, paddingTop: 2, borderTopWidth: first ? 0 : 1, borderTopColor: c.border }}>
     {/* The rail's start: from the line's middle down into the block's first row, with a short tick toward the name. */}
     <View pointerEvents="none" style={{ position: "absolute", left: RAIL_X, top: 0, bottom: 0, width: 10 }}>
-      <View style={{ position: "absolute", left: 0, top: "50%", bottom: 0, width: 2, backgroundColor: line }} />
-      <View style={{ position: "absolute", left: 0, top: "50%", width: 8, height: 2, borderRadius: 1, backgroundColor: line }} />
+      <View style={{ position: "absolute", left: 0, top: "50%", bottom: 0, ...railLine(c) }} />
+      <View style={{ position: "absolute", left: 0, top: "50%", height: 2, borderRadius: 1, ...railLine(c), width: 8 }} />
     </View>
     <Icon name="Layers" size={12} color={c.foregroundMuted} />
     <Text numberOfLines={1} style={{ flexShrink: 1, minWidth: 0, color: c.foregroundMuted, fontSize: 12, lineHeight: 16, fontWeight: "600" }}>{name}</Text>

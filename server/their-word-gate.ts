@@ -1,0 +1,258 @@
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
+import { messageSender } from "../shared/message-sender";
+import { clipText } from "../shared/clip-text";
+import { ASSISTANT_KEY, type Workspace } from "../shared/model";
+import { answersOf } from "../shared/overseer";
+import { closeAsk, isOpen, nextQuestionId, QUESTION_ASK_TITLE_MAX, questionTitle, TASK_DONE, type Question, type QuestionMode } from "../shared/questions";
+import { bareRef } from "../shared/forge";
+import { THREAD_MARK } from "../shared/agent-text.mjs";
+import { TEXT_MAX } from "../shared/ask-text";
+import { writeFileAtomic } from "./atomic-write";
+import { agentDid, type Sources } from "./inbox-classifier";
+import type { ChatTail, TailRow } from "./chat-tail";
+import { theirOwn, type PromptItem } from "./start-workspace";
+import { coveredBy, type Act, type Cover, type Known, type Said, type Target, type Verb } from "./their-word";
+
+/**
+ * the-assistant-acts-on-their-word (docs/overseer.md): right before one of Follow-up's own tools merges, posts, closes
+ * or archives for the Assistant, this reads the developer's messages of the turn from the chat itself. An act they asked
+ * for uses their words up and runs. Any other becomes a card in Needs you with the thing to press, and nothing runs.
+ */
+export const WORDS_FILE = "assistant-word.json";
+/** Words older than this can't count any more: only this turn's do. */
+const USED_KEPT_MS = 30 * 86_400_000;
+const PASS_GAP_MS = 5 * 60_000;
+/** A small read of the chat first, and a longer one when the turn began before it. */
+const TAILS = [60, 400] as const;
+const CARDS_LINKS_MAX = 10;
+
+type Entry = TailRow;
+/** The turn an agent is in; null when this worker hasn't seen it start. */
+export type TurnNow = { id: string | null; at: number | null } | null;
+type Used = { message: string; verb: Verb; target: string; at: string };
+
+/**
+ * The developer's messages since the Assistant's last finished answer, oldest first: every one of this turn, and the ones
+ * still unanswered when it began. Not knowing when the turn began, only the chat's newest prompt can count.
+ */
+export async function theirMessages(read: (limit: number) => Promise<ChatTail>, agentId: string, sources: Sources, turn: TurnNow, now: number, questionOf: (id: string) => string | null = () => null): Promise<Said[]> {
+  let entries: Entry[] = [], from = 0;
+  for (const limit of TAILS) {
+    const tail = await read(limit);
+    entries = tail.entries;
+    const earlier = (e: Entry) => turn!.id && e.turnId ? e.turnId !== turn!.id : turn!.at === null || !(Date.parse(e.timestamp ?? "") >= turn!.at);
+    from = turn && (turn.id || turn.at !== null) ? entries.findLastIndex(e => agentDid(e.item) && earlier(e)) + 1 : entries.findLastIndex(e => isPrompt(e.item));
+    if (from > 0 || tail.start) break;
+  }
+  // A prompt of this turn can stand before the last line of the answer before it. The id is this turn's only while the
+  // chat's newest entry has it: a turn that began without one leaves the last turn's here.
+  const running = turn?.id && entries.at(-1)?.turnId === turn.id ? turn.id : null;
+  const out: Said[] = [];
+  let said = "", talking = false;
+  for (const [i, e] of entries.entries()) {
+    const item = e.item as { type?: string; text?: unknown; messageId?: string; clientMessageId?: string } | null;
+    if (item?.type === "assistant_message" && typeof item.text === "string") { said = talking ? `${said}\n${item.text}` : item.text; talking = true; continue; }
+    talking = false;
+    if (!isPrompt(item) || (i < from && !(running && e.turnId === running))) continue;
+    const text = await theirOwn(item as PromptItem, Date.parse(e.timestamp ?? "") || now, agentId, sources);
+    if (!text) continue;
+    const id = item!.messageId ?? item!.clientMessageId ?? `seq-${e.seqStart}`, answers = answersOf(text);
+    if (!answers) { out.push({ id, text: text.replace(/^\[voice \d+:\d\d\] /gm, ""), before: aboutAnother((item as { text: string }).text) ? "" : said }); continue; }
+    // A pick isn't their words, so it allows nothing; one that says no still takes back what they said before it.
+    for (const a of answers) out.push(a.typed ? { id: `${id}:${a.id}`, text: a.typed, before: questionOf(a.id) ?? a.question } : { id: `${id}:${a.id}`, text: a.picked, before: "", picked: true });
+  }
+  return out;
+}
+/** On a line, under another agent's message or quoting an older one: "yes" and "it" are about that, not the Assistant's last message. */
+const aboutAnother = (raw: string): boolean => raw.split("\n").some(l => l.startsWith(THREAD_MARK) && /^A reply to: |\(agent [^)]*\) sent the developer this/.test(l.slice(THREAD_MARK.length)));
+const isPrompt = (item: unknown): boolean => {
+  const i = item as { type?: string; text?: unknown } | null;
+  if (i?.type !== "user_message" || typeof i.text !== "string") return false;
+  const sender = messageSender(i.text);
+  return !(sender.kind === "system" && sender.source === "harness");
+};
+
+const DO: Record<Verb, string> = { merge: "Merge", "merge-when-ready": "Merge when ready:", "fast-track": "Fast-track", approve: "Approve", unapprove: "Take back your approval of", review: "Send your review of", "request-changes": "Request changes on", reply: "Reply on", close: "Close", archive: "Archive", report: "File" };
+const WHAT: Record<Target["kind"], [string, string]> = { pr: ["pull request", "pull requests"], issue: ["issue", "issues"], workspace: ["workspace", "workspaces"], report: ["report", "reports"] };
+const REASON = { completed: "as completed", not_planned: "as not planned", duplicate: "as a duplicate" } as const;
+/** "Merge acme/app#12", "Archive 3 workspaces". */
+export function actTitle(act: Act): string {
+  const [first] = act.targets, n = act.targets.length;
+  return `${DO[act.verb]} ${n === 1 ? first!.name : `${n} ${WHAT[first!.kind][1]}`}${act.reason ? ` ${REASON[act.reason]}${act.of ? ` of ${bareRef(act.of)}` : ""}` : ""}`;
+}
+/** Which ones their words don't cover, and why, in one line. */
+export function whyLine(act: Act, covers: readonly Cover[]): string {
+  const missing = covers.filter(c => !c.by), whys = [...new Set(missing.map(c => c.why))];
+  if (whys.length === 1 && missing.length === act.targets.length) return whys[0]!;
+  const names = (cs: readonly Cover[]) => cs.length > 4 ? `${cs.slice(0, 3).map(c => c.target.name).join(", ")} and ${cs.length - 3} more` : cs.map(c => c.target.name).join(", ");
+  return whys.map(w => `${names(missing.filter(c => c.why === w))}: ${w}`).join(" ");
+}
+const awaitsOf = (act: Act) => ({ verb: act.verb, targets: act.targets.map(t => t.key), ...(act.reason ? { reason: act.reason } : {}), ...(act.of ? { of: act.of } : {}) });
+const textOf = (act: Act) => act.texts?.length ? act.texts.join("\n\n---\n\n") : null;
+const waits = (q: Question, act: Act) => q.awaits?.verb === act.verb && q.awaits.reason === act.reason && q.awaits.of === act.of && (q.text ?? null) === cut(textOf(act));
+const cut = (t: string | null) => t === null ? null : clipText(t, TEXT_MAX);
+
+/** Whether each target is over: a merged or closed pull request, a closed issue, an archived workspace. Null: not known now. */
+export type OverReader = (kind: "pr" | "issue" | "workspace", keys: readonly string[]) => Promise<ReadonlyMap<string, string>>;
+export type WordDeps = {
+  directory: string;
+  /** Whether this caller is the Assistant that runs now; an earlier one is refused by throwing. */
+  applies(caller: string): Promise<boolean>;
+  read(agentId: string, limit: number): Promise<ChatTail>;
+  turn(agentId: string): TurnNow;
+  sources: Sources;
+  known(): Promise<Known>;
+  holder(agentId: string): Promise<Workspace>;
+  store: { mutateWorkspace<T>(id: string, work: (w: Workspace) => T): Promise<T>; snapshot(): Promise<{ assistant?: Workspace }> };
+  mode(): Promise<QuestionMode>;
+  /** What became of what the open cards wait for: `key -> why it is over`. */
+  over: OverReader;
+  now?: () => number;
+};
+
+const messageOf = (e: unknown) => e instanceof Error ? e.message : String(e);
+/** Others may see it although no answer came, so their words are never used for it twice. */
+const POSTS = new Set<Verb>(["approve", "unapprove", "review", "request-changes", "reply", "report"]);
+/** What a run's own answer says of each target: it went, it didn't, or nobody can tell. */
+function wentOf(out: unknown, act: Act): Map<string, "went" | "failed" | "unknown"> {
+  const said = (state: unknown) => state === "failed" ? "failed" as const : state === "uncertain" || state === "running" ? "unknown" as const : "went" as const;
+  const o = (out ?? {}) as { filed?: unknown; alreadyFiled?: unknown; state?: unknown; results?: unknown; refused?: unknown; outcomes?: unknown }, each = new Map<string, "went" | "failed" | "unknown">(), rows = (x: unknown) => (Array.isArray(x) ? x : []) as Record<string, unknown>[];
+  // A report's answer: not filed, unless GitHub had it already.
+  if (o.filed === false && !o.alreadyFiled) return new Map(act.targets.map(t => [t.key, "failed"]));
+  for (const r of rows(o.refused)) each.set(String(r.key).toLowerCase(), "failed");
+  for (const r of rows(o.results)) each.set(String(r.key).toLowerCase(), said(r.state));
+  for (const r of rows(o.outcomes)) each.set(String(r.workspaceId).toLowerCase(), r.outcome === "archived" ? "went" : "failed");
+  const listed = Array.isArray(o.results) || Array.isArray(o.outcomes);
+  return new Map(act.targets.map(t => [t.key, each.get(t.key.toLowerCase()) ?? (listed ? "unknown" : said(o.state))]));
+}
+
+export class TheirWord {
+  private used: Used[] | null = null;
+  private tail: Promise<unknown> = Promise.resolve();
+  private lastPass = -Infinity;
+  private readonly path: string;
+  constructor(private d: WordDeps) { this.path = join(d.directory, WORDS_FILE); }
+  private now() { return this.d.now?.() ?? Date.now(); }
+  applies(caller: string): Promise<boolean> { return this.d.applies(caller); }
+
+  /**
+   * Runs `work` when the developer said so, each of their messages once per target; otherwise a card, and nothing runs.
+   * `saw`: the run's own answer, when what it returns is a shorter one.
+   */
+  async run(caller: string, act: Act, work: (saw: (answer: unknown) => void) => Promise<unknown>): Promise<unknown> {
+    let covers: Cover[];
+    try {
+      const questions = (await this.d.store.snapshot()).assistant?.questions ?? [];
+      const asked = (id: string) => { const q = questions.find(q => q.id === id); return q ? [q.title, q.question, q.text].filter(Boolean).join("\n") : null; };
+      const [messages, known] = await Promise.all([theirMessages(limit => this.d.read(caller, limit), caller, this.d.sources, this.d.turn(caller), this.now(), asked), this.d.known()]);
+      covers = coveredBy(messages, act, known);
+    } catch (error) {
+      console.warn(`[follow-up] couldn't read what the developer said before ${act.verb}: ${messageOf(error)}`);
+      return this.refuse(caller, act, act.targets.map(target => ({ target, by: null, why: "Follow-up couldn't read the chat just now to see whether you said so." })));
+    }
+    if (covers.some(c => !c.by)) return this.refuse(caller, act, covers);
+    const claimed = await this.claim(act, covers).catch((error): Cover[] => {
+      console.warn(`[follow-up] couldn't save that the developer's words are used: ${messageOf(error)}`);
+      return covers.map(c => ({ ...c, by: null, why: "Follow-up couldn't save just now that this runs once." }));
+    });
+    if (claimed.some(c => !c.by)) return this.refuse(caller, act, claimed);
+    let out: unknown, answer: { is: unknown } | null = null;
+    try { out = await work(is => { answer = { is }; }); } catch (error) {
+      // What was posted may be there all the same, so those words are never used twice, unless it is known that nothing was.
+      if (!POSTS.has(act.verb) || (error as { posted?: unknown } | null)?.posted === false) await this.giveBack(covers, act).catch(() => undefined);
+      throw error;
+    }
+    const went = wentOf(answer ? (answer as { is: unknown }).is : out, act), only = (as: string) => act.targets.map(t => t.key).filter(k => went.get(k) === as), failed = only("failed");
+    if (failed.length && (!act.texts?.length || act.verb === "report")) await this.giveBack(covers.filter(c => failed.includes(c.target.key)), act).catch(() => undefined);
+    await this.settle(act, only("went")).catch(() => undefined);
+    return out;
+  }
+
+  private turnOf<T>(work: () => Promise<T>): Promise<T> { const next = this.tail.then(work); this.tail = next.catch(() => undefined); return next; }
+  private async load(): Promise<Used[]> {
+    if (this.used) return this.used;
+    // Only a missing file is an empty one: anything else throws, and what can't be read is never taken for unused.
+    const text = await readFile(this.path, "utf8").catch(e => { if ((e as NodeJS.ErrnoException).code === "ENOENT") return null; throw e; });
+    const file = text === null ? { used: [] } : JSON.parse(text) as { used?: unknown };
+    if (!Array.isArray(file.used)) throw new Error(`${WORDS_FILE} isn't in the expected form`);
+    return this.used = file.used as Used[];
+  }
+  private async save(used: Used[]): Promise<void> {
+    await writeFileAtomic(this.path, JSON.stringify({ version: 1, used }), { mode: 0o600, mkdir: true });
+    this.used = used;
+  }
+  /** Every target's words are used up in one write, or none are. */
+  private claim(act: Act, covers: readonly Cover[]): Promise<Cover[]> {
+    return this.turnOf(async () => {
+      const now = this.now(), used = (await this.load()).filter(u => now - Date.parse(u.at) < USED_KEPT_MS);
+      const taken = (c: Cover) => used.some(u => u.message === c.by && u.verb === act.verb && u.target === c.target.key);
+      if (covers.some(taken)) return covers.map(c => taken(c) ? { ...c, by: null, why: "You said it once, and it was done then." } : c);
+      await this.save([...used, ...covers.map(c => ({ message: c.by!, verb: act.verb, target: c.target.key, at: new Date(now).toISOString() }))]);
+      return [...covers];
+    });
+  }
+  private giveBack(covers: readonly Cover[], act: Act): Promise<void> {
+    return this.turnOf(async () => this.save((await this.load()).filter(u => !covers.some(c => u.message === c.by && u.verb === act.verb && u.target === c.target.key))));
+  }
+
+  /** The refusal: a card in Needs you that opens what it is about. The one already open for it is kept, and one for a part of it is replaced. */
+  private async refuse(caller: string, act: Act, covers: readonly Cover[]): Promise<Record<string, unknown>> {
+    await this.d.holder(caller);
+    const mode = await this.d.mode(), keys = act.targets.map(t => t.key), at = new Date(this.now()).toISOString(), why = whyLine(act, covers);
+    const id = await this.d.store.mutateWorkspace(ASSISTANT_KEY, w => {
+      const open = w.questions.filter(q => isOpen(q) && waits(q, act));
+      const same = open.find(q => keys.every(k => q.awaits!.targets.includes(k)));
+      if (same) return same.id;
+      const q = wordCard(act, covers, { id: nextQuestionId(w.questions), askedBy: caller, at, mode });
+      for (const old of open) if (old.awaits!.targets.every(k => keys.includes(k))) closeAsk(old, { at, reason: `${q.id} asks about all of it.`, by: null });
+      w.questions.push(q);
+      return q.id;
+    });
+    return { ran: false, card: id, why, next: `Nothing ran. ${id} is in Needs you with it, and the developer does it from there with a press. Tell them in one line that the card is there. Don't ask them to say or type it again, and don't call this again for it.` };
+  }
+
+  /** It went: the cards that waited for exactly that, with the same text and reason, close. */
+  private async settle(act: Act, done: readonly string[]): Promise<void> {
+    if (!done.length || !(await this.d.store.snapshot()).assistant?.questions.some(q => isOpen(q) && q.awaits)) return;
+    const at = new Date(this.now()).toISOString();
+    await this.d.store.mutateWorkspace(ASSISTANT_KEY, w => { for (const q of w.questions) if (isOpen(q) && waits(q, act) && q.awaits!.targets.every(k => done.includes(k))) closeAsk(q, { at, reason: "Done on your word.", by: null, auto: "word" }); });
+  }
+
+  /** After an engine pass, every few minutes: a card closes once everything it waits for is over. Never holds the engine. */
+  evaluate(): void {
+    if (this.now() - this.lastPass < PASS_GAP_MS) return;
+    this.lastPass = this.now();
+    void this.pass().catch(error => console.warn(`[follow-up] the Assistant's cards weren't checked: ${messageOf(error)}`));
+  }
+  async pass(): Promise<void> {
+    const open = ((await this.d.store.snapshot()).assistant?.questions ?? []).filter(q => isOpen(q) && q.awaits);
+    if (!open.length) return;
+    const over = new Map<string, string>();
+    for (const kind of ["pr", "issue", "workspace"] as const) {
+      const keys = [...new Set(open.filter(q => kindOf(q.awaits!.verb) === kind).flatMap(q => q.awaits!.targets))];
+      if (keys.length) for (const [k, why] of await this.d.over(kind, keys).catch(() => new Map<string, string>())) over.set(k, why);
+    }
+    const ended = (q: Question) => q.awaits!.targets.every(k => over.has(k));
+    if (!open.some(ended)) return;
+    const at = new Date(this.now()).toISOString();
+    await this.d.store.mutateWorkspace(ASSISTANT_KEY, w => {
+      for (const q of w.questions) if (isOpen(q) && q.awaits && ended(q)) closeAsk(q, { at, reason: [...new Set(q.awaits.targets.map(k => over.get(k)!))].slice(0, 3).join(", "), by: null, auto: "word" });
+    });
+  }
+}
+const kindOf = (verb: string): "pr" | "issue" | "workspace" | "report" => verb === "archive" ? "workspace" : verb === "close" ? "issue" : verb === "report" ? "report" : "pr";
+
+function wordCard(act: Act, covers: readonly Cover[], at: { id: string; askedBy: string; at: string; mode: QuestionMode }): Question {
+  const n = act.targets.length, names = act.targets.map(t => t.name), text = cut(textOf(act));
+  const list = names.slice(0, 5).join(", ") + (n > 5 ? ` and ${n - 5} more` : "");
+  const more = n > 5 ? `All of them: ${names.join(", ")}` : null;
+  return {
+    id: at.id, title: questionTitle(clipText(actTitle(act), QUESTION_ASK_TITLE_MAX)),
+    question: clipText([n > 1 ? `${list}.` : null, whyLine(act, covers), act.where ? `It goes to ${act.where}.` : null, `Open ${n === 1 ? "it" : "each"} to do it.`].filter(Boolean).join(" "), 1900),
+    options: [{ ...TASK_DONE }], recommend: null, big: null, background: more ? clipText(more, 3900) : null,
+    links: act.targets.flatMap(t => t.url ? [{ url: t.url, label: clipText(`Open ${t.name}`, 200) }] : []).slice(0, CARDS_LINKS_MAX),
+    prKey: null, taskId: null, taskRevision: null, askedBy: at.askedBy, askedAt: at.at, mode: at.mode, answer: null, closed: null, via: "needs_you", need: "action",
+    ...(text ? { text } : {}), awaits: awaitsOf(act),
+  };
+}

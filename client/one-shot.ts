@@ -1,5 +1,6 @@
 import { useEffect } from "react";
 import { oneShotActs, oneShotToken, remember } from "../shared/one-shot";
+import { tabStorage } from "../shared/page-storage";
 
 /**
  * one-shot-route-requests-act-once (invariant 452, shared/one-shot.ts): the page's record of the one-shot route
@@ -16,12 +17,11 @@ const page = (): Page => {
   return (g[PAGE_KEY] ??= {});
 };
 const storeKey = (kind: OneShotKind) => `follow-up:one-shot:${kind}`;
-const session = (): Storage | null => { try { return (globalThis as { sessionStorage?: Storage }).sessionStorage ?? null; } catch { return null; } };
 
 function taken(kind: OneShotKind): string[] {
   const mine = page()[kind] ?? [];
   let kept: string[] = [];
-  try { const raw = session()?.getItem(storeKey(kind)); const parsed: unknown = raw ? JSON.parse(raw) : []; if (Array.isArray(parsed)) kept = parsed.filter((t): t is string => typeof t === "string"); } catch { /* the page's copy */ }
+  try { const raw = tabStorage()?.getItem(storeKey(kind)); const parsed: unknown = raw ? JSON.parse(raw) : []; if (Array.isArray(parsed)) kept = parsed.filter((t): t is string => typeof t === "string"); } catch { /* the page's copy */ }
   return [...new Set([...kept, ...mine])];
 }
 
@@ -31,7 +31,7 @@ export function takeOneShot(kind: OneShotKind, token: string | null | undefined,
   if (!oneShotActs(token, new Set(list), now)) return false;
   const next = remember(list, token!);
   page()[kind] = next;
-  try { session()?.setItem(storeKey(kind), JSON.stringify(next)); } catch { /* the page's copy holds it */ }
+  try { tabStorage()?.setItem(storeKey(kind), JSON.stringify(next)); } catch { /* the page's copy holds it */ }
   return true;
 }
 
@@ -47,5 +47,5 @@ export const newOneShot = (): string => oneShotToken();
 /** Test seam: forget every taken token. */
 export function resetOneShots(): void {
   const p = page(); for (const k of Object.keys(p)) delete p[k];
-  try { for (const k of ["new", "ask", "next", "setup"] as const) session()?.removeItem(storeKey(k)); } catch { /* nothing kept */ }
+  try { for (const k of ["new", "ask", "next", "setup"] as const) tabStorage()?.removeItem(storeKey(k)); } catch { /* nothing kept */ }
 }

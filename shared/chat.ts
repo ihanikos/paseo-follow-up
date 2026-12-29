@@ -174,7 +174,7 @@ export const TOOL_PRESENTATION: Record<string, "routine" | "moment"> = {
   retry_batch: "routine", add_repair: "routine", rerun_checks: "routine", inbox_list: "routine", sign_off: "routine", set_finish_flags: "routine", set_priorities: "routine", agent_digest: "routine",
   route_candidates: "routine", send_to_agent: "routine", start_workspace: "routine", display_settings: "routine", set_display: "routine", settings_hosts: "routine", use_host_settings: "routine", question_settings: "routine", set_question_mode: "routine",
   follow_settings: "routine", finish_status: "routine", archive_finished: "routine", archive_review: "routine", archive_review_act: "routine", set_follow_settings: "routine", set_report_destination: "routine", project_settings: "routine", set_project_tracking: "routine", pr_workflow: "routine",
-  set_pr_workflow: "routine", pr_inbox: "routine", pr_detail: "routine", pr_patch: "routine", pr_batch: "routine", pr_send_to_agent: "routine", pr_reply: "routine", pr_resolve: "routine", pr_review: "routine", set_pr_sections: "routine", triage_issues: "routine", decide_issue: "routine", pr_stats: "routine", usage_stats: "routine", assistant_host: "routine", retry_job: "routine", pr_stats_settings: "routine", set_pr_stats: "routine", reviewer_settings: "routine", reviewer_suggestions: "routine", save_reviewers: "routine", set_agent_setting: "routine",
+  set_pr_workflow: "routine", pr_inbox: "routine", pr_detail: "routine", pr_patch: "routine", pr_batch: "routine", pr_send_to_agent: "routine", pr_reply: "routine", pr_resolve: "routine", pr_viewed: "routine", pr_review: "routine", set_pr_sections: "routine", triage_issues: "routine", decide_issue: "routine", pr_stats: "routine", usage_stats: "routine", assistant_host: "routine", retry_job: "routine", pr_stats_settings: "routine", set_pr_stats: "routine", reviewer_settings: "routine", reviewer_suggestions: "routine", save_reviewers: "routine", set_agent_setting: "routine",
   set_wait_for_jobs: "routine", turn_on_paseo_tools: "routine", set_feature: "routine", set_outside_runs: "routine", onboarding_status: "routine", onboarding_checks: "routine", set_onboarding: "routine", rank_status: "routine",
   // 985.5: reopening a task is bookkeeping, like waiving one.
   reopen_task: "routine",
@@ -191,7 +191,6 @@ export const TOOL_PRESENTATION: Record<string, "routine" | "moment"> = {
   // as do record_answer, withdraw_question and context_reply for a drawn question (foldsIntoMoment).
   declare_done: "moment", ask_question: "moment", note_question: "moment", show_card: "moment",
 };
-export const MOMENT_TOOLS = Object.keys(TOOL_PRESENTATION).filter(t => TOOL_PRESENTATION[t] === "moment") as FollowTool[];
 
 /** The fields of Paseo's tool_call timeline item that the transform reads. */
 export type TimelineToolCall = { type: "tool_call"; callId: string; name: string; status: "running" | "completed" | "failed" | "canceled"; error: unknown; detail: unknown; /** Paseo 0.20.3+ (shared/tool-name.ts). */ mcp?: unknown };

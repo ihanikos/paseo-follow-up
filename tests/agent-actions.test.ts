@@ -87,6 +87,14 @@ test("add_reviewers takes explicit logins, drops the author, and blocks PRs that
   assert.deepEqual(f.writes, [{ key: "example/app#1", logins: ["carol"] }], "blocked rows are skipped");
 });
 
+test("a press that is given up on halfway asks nobody on the pull requests that are left", async t => {
+  const f = await fixture(t, [pr({ snapshot: snapshot({ reviewers: reviewers() }) }), pr({ key: "example/app#2", number: 2, snapshot: snapshot({ reviewers: reviewers() }) })]);
+  const { reply, run } = await f.agent.dry("orchestrator", "add_reviewers", { prs: ["example/app#1", "example/app#2"] });
+  assert.deepEqual((reply as any).rows.map((r: any) => r.blockers), [[], []]);
+  await assert.rejects(run(() => { if (f.writes.length) throw new Error("given up"); }), /given up/);
+  assert.deepEqual(f.writes.map(w => w.key), ["example/app#1"]);
+});
+
 test("confirm is refused without the plan id, for another agent's plan or another tool's plan", async t => {
   const f = await fixture(t);
   const plan = await f.agent.run("orchestrator", "add_reviewers", { prs: ["example/app#1"] }) as any;

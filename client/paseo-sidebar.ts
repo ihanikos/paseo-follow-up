@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useState, type RefObject } from "react";
 import { Platform } from "react-native";
 import { useIntersecting } from "./off-screen-hold";
 import { SidebarHold, type SidebarPage } from "../shared/sidebar-hold";
@@ -66,4 +66,19 @@ export function useSidebarHidden(box: RefObject<unknown>, hide: boolean | null):
     if (!hide) { hold().restore(); return; }
     return hold().enter();
   }, [hide, seen !== false]); // eslint-disable-line react-hooks/exhaustive-deps
+}
+
+/**
+ * Whether Paseo's sidebar is closed beside the page now, whoever closed it. `hiding`: the page is closing it as it opens,
+ * so its first frame already counts it as closed and nothing in the header moves.
+ */
+export function useSidebarClosed(can: boolean, hiding: boolean): boolean {
+  const [closed, setClosed] = useState<boolean | null>(null);
+  useEffect(() => {
+    if (!can || !usable()) return;
+    const look = () => { const b = inBrowser.wide() ? inBrowser.button() : null; setClosed(b ? !b.open : false); };
+    const first = setTimeout(look, LOOK_MS), stop = inBrowser.watch(look);
+    return () => { clearTimeout(first); stop(); };
+  }, [can]);
+  return can && (closed ?? hiding);
 }

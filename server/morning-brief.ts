@@ -53,8 +53,8 @@ export type MorningBriefDeps = {
   env: () => string | null | undefined;
   /** The developer's device zone (follow.client-time-zone). */
   deviceZone: () => string | null;
-  /** One artifact read (the ranker's), kept as its plan for the day. */
-  readPlan?: (url: string) => Promise<{ title: string | null; items: unknown[] }>;
+  /** One artifact read (the ranker's), kept as its plan for the day. `by`: a person's press reads now, the background only with room. */
+  readPlan?: (url: string, by: "background" | "developer") => Promise<{ title: string | null; items: unknown[] }>;
   /** The ranker's cached plan read, its items matched to issues. */
   lastRead?: () => Promise<PlanRead | null>;
   /** Read the sources that post the plan now (Compass's read of just those). */
@@ -168,7 +168,7 @@ export class MorningBrief {
     if (file.found?.postedAt && found.postedAt && Date.parse(found.postedAt) <= Date.parse(file.found.postedAt)) return false;
     await this.d.store.mutate(f => { Object.assign(f, recordFound(f, { ...found, foundAt: new Date(this.now()).toISOString() })); });
     const url = await this.planUrl();
-    if (url === found.url) void this.d.readPlan?.(url).then(() => this.d.onChange?.(), () => undefined);
+    if (url === found.url) void this.d.readPlan?.(url, "background").then(() => this.d.onChange?.(), () => undefined);
     this.d.onChange?.();
     return true;
   }
@@ -184,7 +184,7 @@ export class MorningBrief {
   /** Read the plan's title now (the dry run of `set_brief_plan`, and Settings after a paste). */
   async readTitle(url: string): Promise<{ title: string | null; items: number } | { error: string }> {
     if (!this.d.readPlan) return { error: "The plan reader isn't available." };
-    try { const r = await this.d.readPlan(url); return { title: r.title, items: r.items.length }; }
+    try { const r = await this.d.readPlan(url, "developer"); return { title: r.title, items: r.items.length }; }
     catch (e) { return { error: readError(e, "The plan") }; }
   }
 }

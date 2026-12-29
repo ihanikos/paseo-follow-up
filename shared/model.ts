@@ -60,12 +60,24 @@ export const snapshotSchema = lazySchema(() => z.object({
    * stack may land on like the default branch (invariant 419, `landingBranch`).
    */
   baseIsPr: z.boolean().optional(),
+  /** That open PR's number, in the same repository: a fork's PR can have a branch of the same name. */
+  basePr: z.number().int().optional(),
   /**
    * The base is a merged PR's branch (its tip still that PR's merged head, no open PR owning it): that PR and where it
    * merged. Merge is refused and Retarget offered (invariant 1014, `mergedBase` in shared/pr-actions.ts). Absent: live.
    */
   baseMerged: z.object({ number: z.number().int(), into: z.string() }).optional(),
   conflict: z.boolean(), reviewDecision: z.string(),
+  /** Stacked with no review decision of its own: somebody approved it and nobody asks for changes, as the last full read saw it. Absent when it had more reviews than one page and couldn't tell. */
+  approvedByAnyone: z.boolean().optional(),
+  /** Approvals counted as the pull request page does (server/pr-approvals.ts): `asked` by its base branch, for a stacked PR by the default branch, and a stacked PR's own `given`. Each absent when GitHub didn't tell. */
+  approvals: z.object({ asked: z.number().int().optional(), given: z.number().int().optional() }).optional(),
+  /**
+   * What its stack's branch asks of a PR on another open PR's branch, which GitHub gives no decision (invariant 326,
+   * `landedReview`): worked out over every PR known after each read. Absent when GitHub's own word stands. UNKNOWN: the
+   * PR that lands the stack wasn't read, or has changes requested; never shown as ready, never a reason to refuse.
+   */
+  stackReview: z.enum(["APPROVED", "REVIEW_REQUIRED", "UNKNOWN"]).optional(),
   /**
    * The newest CHANGES_REQUESTED review (any author, a bot included): when it was submitted and the commit it reviewed.
    * A head past that commit, or an acknowledged repair carrying it, answers it until a newer one arrives (invariant 305,
@@ -240,8 +252,6 @@ export const obligationSchema = lazySchema(() => z.object({
    * earliest a PR-made due fact nudges it again. ISO time.
    */
   recheckAt: z.string().optional(),
-  /** The re-check date an agent chose itself, while it is still `recheckAt`: only that one holds a wake (waitsNow). */
-  recheckChosen: z.string().optional(),
   /**
    * While blocked on the developer: when it became blocked with its current ask (ISO). Its card takes this as its asked
    * time, so a card made later (a-task-ask-is-always-answerable: at load, for a resting workspace) keeps the ask's age.
@@ -364,10 +374,12 @@ export const batchSchema = lazySchema(() => z.object({
   holdEnded: z.array(z.object({ key: z.string().max(500), at: z.string(), why: z.string().max(500) })).optional(),
   /**
    * The agent acknowledged it in_progress: it (or its own subagent) is already working on it. Settled completed, not a
-   * failure; its unchanged conditions are not sent again while that work runs (inProgressHolds, shared/send-decision.ts),
-   * only once the workspace is quiet or the condition changes (invariant a-changed-review-updates-never-cancels).
+   * failure; its unchanged conditions are not sent again until that work ends or the condition changes
+   * (inProgressHolds, shared/send-decision.ts; invariant a-changed-review-updates-never-cancels).
    */
   inProgress: z.boolean().optional(),
+  /** After the in-progress answer, background work ran (noteWorkSeen) or the agent's wait for the PR's checks ended (waitEnded): once the workspace is quiet, the answer holds nothing. */
+  workSeen: z.boolean().optional(),
   /**
    * A sent batch whose conditions moved on after it went out: `changed` (the same task, new content on GitHub, which the
    * next message carries), `gone` (nothing it asked for still applies), `retried` (the developer sent it again) or

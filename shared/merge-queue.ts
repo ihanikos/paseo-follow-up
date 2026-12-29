@@ -134,6 +134,8 @@ export const statusOnly = (q: RepoQueue | null | undefined): boolean => q?.kind 
 export const joinsByLabel = (q: RepoQueue | null | undefined): q is RepoQueue & { label: string } => (q?.kind === "label" || q?.kind === "graphite") && !!q.label;
 /** The labels one click puts on: the queue's, and with `fast` the one that jumps the line. Taking it out takes both off. */
 export const joinLabels = (q: RepoQueue & { label: string }, fast = false): string[] => fast && q.fast ? [q.label, q.fast] : [q.label];
+/** One of these labels joins or jumps this queue, so putting it on is a merge (invariants 1234, 1468). */
+export const queueLabelIn = (q: RepoQueue | null | undefined, labels: readonly string[]): boolean => joinsByLabel(q) && joinLabels(q, true).some(l => hasLabel(labels, l));
 /** GitHub calls a PR blocked there whatever its state (only the app may push to main), so blocked says nothing about the PR. */
 export const blockedByDesign = (q: RepoQueue | null | undefined): boolean => q?.kind === "label" || q?.kind === "other";
 
@@ -264,12 +266,16 @@ export const queueStuck = (s: QueueState | null | undefined): s is QueueState & 
 /** What is wrong, without what changes between two tries of the same thing ("Tests failed in batch 12"): one problem, one fingerprint. */
 export const queueProblem = (s: Pick<QueueState & { state: "queued" }, "line">): string => (s.line ?? "").toLowerCase().replace(/\d+/g, "#").replace(/\s+/g, " ").trim();
 /**
- * The queue's next step, from its check's summary: the first line of plain words, its Markdown marks gone. A summary is
- * the queue's to word, so nothing in it decides anything.
+ * The queue's next step, from its check's summary: the first line of plain words, its Markdown marks gone. A line that
+ * is only links leads to the queue's own page and says nothing to do, so it is passed over. A summary is the queue's to
+ * word, so nothing in it decides anything.
  */
 export function nextStepOf(summary: unknown): string | null {
   if (typeof summary !== "string") return null;
+  // Images first, then links: one pattern for both repeats inside a repeat, and a long summary would hold the worker.
+  const unlinked = (s: string) => s.replace(/!\[[^\]]*\]\([^)]*\)/g, "").replace(/<a\b[^>]*>.*?<\/a>|!?\[[^\]]*\]\([^)]*\)|<?https?:\/\/[^\s>]+>?/gi, "");
   for (const raw of summary.slice(0, 4000).split(/\n+/)) {
+    if (!/\p{L}/u.test(unlinked(raw).replace(/<[^>]*>/g, ""))) continue;
     const line = raw.replace(/<[^>]*>/g, " ").replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/[*_`]+/g, "").replace(/^\s*(?:[#>-]+|\d+\.)\s*/, "").replace(/\s+/g, " ").trim();
     if (/\p{L}{2,}\s+\p{L}/u.test(line) && !/^\|/.test(line)) return clipText(line, 300);
   }

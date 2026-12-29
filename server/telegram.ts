@@ -10,7 +10,6 @@ import { REDACTION_OFF, redactionSchema, type Redaction, type TelegramCode, type
 import { cacheAge } from "../shared/cache-age";
 import { botText, tokenText } from "./telegram-text";
 import { applyHtml, applyPlain, substitute, type Find } from "./telegram-html";
-import { englishText } from "../shared/i18n";
 
 /**
  * The Telegram channel (docs/channels.md#telegram): the bot token Follow-up keeps, pairing, and which messages count.
@@ -30,6 +29,8 @@ import { englishText } from "../shared/i18n";
  */
 
 export const TOKEN_FILE = "token";
+/** The status's `privacy`: what a bot chat is and what goes into it. Said by the worker alone, so no client carries it. */
+const CLOUD_CHATS = "Telegram bot chats aren't end-to-end encrypted: Telegram keeps them on its servers. Your Assistant's words go there as written, from every workspace. The bot token is always cut out; redaction rules, when on, rewrite the rest.";
 /** The redaction setting (docs/channels.md#redaction). Kept through disconnect and a bot change: it's the developer's choice, not the bot's. */
 export const SETTINGS_FILE = "settings.json";
 /** How long one redaction rule may run on one message before the message is dropped (a ReDoS can't stall the worker). */
@@ -189,7 +190,7 @@ export class TelegramChannel {
       } : null,
       code: connected ? this.codeState(p) : null,
       dropped: p.dropped.count, transport: this.poller.status(),
-      redaction: await this.redaction(), reactions: await this.reactions(), questions: await this.questions(), privacy: englishText().settings.telegram.cloud,
+      redaction: await this.redaction(), reactions: await this.reactions(), questions: await this.questions(), privacy: CLOUD_CHATS,
     };
   }
 
@@ -279,6 +280,7 @@ export class TelegramChannel {
     try { me = await this.api(token).getMe(); } catch (error) { throw new Error(`Telegram didn't accept that token: ${redact(String((error as Error)?.message ?? error), token)}`); }
     if (!me.is_bot || !me.username) throw new Error("That token isn't a bot's. Make one with @BotFather and attach its token.");
     if (!await this.keep(token, me, check)) throw new Error(tokenText.overtaken.problem);
+    await this.firstCode(check);
     return this.status();
   }
 
@@ -322,12 +324,17 @@ export class TelegramChannel {
       return worthRetry(error) ? { ok: false, retry: true, ...tokenText.unreachable } : { ok: false, retry: false, ...tokenText.refused };
     }
     if (!me.is_bot || !me.username) return { ok: false, retry: false, ...tokenText.refused };
-    if (await this.keep(token, me, check)) {
-      const p = await this.read();
-      if (!p.paired.length && !(this.shown && this.codeOpen(p))) await this.newCode(check);
-    }
+    if (await this.keep(token, me, check)) await this.firstCode(check);
     if (this.settled !== check) return { ok: false, retry: false, ...tokenText.overtaken };
     return { ok: true, retry: false, problem: null, fix: null };
+  }
+
+  /**
+   * With nobody paired yet the one-time code opens by itself, so the card in Settings shows its next step. The bot is
+   * kept by now: a code that couldn't be written is logged, never a failed connect, and Settings can make one.
+   */
+  private async firstCode(check: number): Promise<void> {
+    try { await this.newCode(check); } catch (error) { this.o.log?.(`telegram: the bot is connected, but its first code wasn't written (${String((error as Error)?.message ?? error).slice(0, 99)})`); }
   }
 
   /** Delete the kept token and forget pairing; the poller stops. */
@@ -348,12 +355,16 @@ export class TelegramChannel {
     if (!await this.newCode()) throw new Error("Connect a Telegram bot first.");
     return this.status();
   }
-  /** False with no bot, or when `check` is given and no longer the one that decided the line. */
+  /**
+   * False with no bot. `check` is given for a code that opens by itself: false too when a newer check decided the line,
+   * somebody is paired or a code is open, all read under the lock, so it never replaces the one Settings just made.
+   */
   private newCode(check?: number): Promise<boolean> {
     const code = Array.from({ length: CODE_LENGTH }, () => CODE_ALPHABET[randomInt(CODE_ALPHABET.length)]).join("");
     return this.locked(async () => {
       if (check !== undefined && check !== this.settled || !await this.token()) return false;
       const p = await this.read();
+      if (check !== undefined && (p.paired.length || this.shown && this.codeOpen(p))) return false;
       await this.save({ ...p, code: { hash: sha(code), expiresAt: this.now() + CODE_TTL_MS, tries: 0 } });
       this.shown = code; // only once the hash it matches is on disk
       return true;

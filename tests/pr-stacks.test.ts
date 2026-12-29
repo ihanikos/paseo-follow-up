@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { buildInbox, countLine, type InboxPr } from "../shared/pr-inbox";
-import { GROUP_STACK, connectStacks, railLinks, sharedPrefix, stackLabel, stackTip } from "../shared/pr-stacks";
+import { GROUP_STACK, connectStacks, railLinks, stackTip } from "../shared/pr-stacks";
 import { VIEW_CHOICES, mergeViewChoices, viewChoice } from "../shared/view-choices";
 import { H, NOW, pr } from "./support/inbox-pr";
 
@@ -45,21 +45,6 @@ test("prs-group-by-stack: the choice is a kept view choice (invariant 500)", () 
   assert.equal(viewChoice({ view_choices: {} }, "prs_group"), undefined, "absent: off, 2.9.0's default");
   assert.deepEqual(mergeViewChoices({ prs_group: "stack", prs_view: "list" }, {}), { prs_view: "list", prs_group: "stack" });
 });
-
-test("prs-group-by-stack: a stack's name is its registered name, else its branches' shared prefix, else the bottom PR's title", () => {
-  const a = pr({ number: 3101, headRef: "kai/roles-1", title: "Roles table" });
-  const b = pr({ number: 3102, baseRef: "kai/roles-1", headRef: "kai/roles-2" });
-  assert.equal(stackLabel([a, b]), "kai/roles");
-  assert.equal(stackLabel([{ ...a, stackName: "Roles rework" }, b]), "Roles rework", "the name the agent registered wins");
-  assert.equal(stackLabel([{ ...a, headRef: "s1" }, { ...b, headRef: "s2" }]), "Roles table", "nothing shared: the bottom PR's title");
-  assert.equal(sharedPrefix(["kai/roles", "kai/route"]), null, "only the owner's folder names nothing");
-  assert.equal(sharedPrefix(["kai/web-totals-1", "kai/web-totals-2", "kai/web-totals-3"]), "kai/web-totals");
-  assert.equal(sharedPrefix(["12-17-a", "12-17-b"]), null, "a date prefix is too short to name anything");
-  const inbox = buildInbox({ prs: [a, b].map(p => ({ ...p, decision: "approved" as const })), logins: ME, now: NOW });
-  const row = inbox.rows.get("example/app#3102")!;
-  assert.match(stackTip(row, inbox.stacks.get(row.key)!.prs), /^Stack kai\/roles · /, "the place's hover names the same stack");
-});
-
 
 test("prs-stacks-in-sections: the one-line index keeps the sections, grouped or not", () => {
   const inbox = buildInbox({ prs: fixture(), logins: ME, now: NOW });

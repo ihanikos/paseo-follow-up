@@ -4,7 +4,7 @@ import { z } from "zod";
 import { DEFAULT_SORT, isSortMode, SORT_MODES, type SortMode } from "./sort";
 import { ACTIVE_WINDOWS, activeWindows, homeViewSchema, parseHomeView, type ActiveWindow, type HomeView, type Surface } from "./home-arrange";
 import { DEFAULT_SEARCH_SHORTCUT, NEW_SHORTCUTS, SEARCH_SHORTCUTS } from "./search-key";
-import { FILES_VIEWS } from "./file-tree";
+import { SAVED_FILES_VIEWS } from "./file-tree";
 import { viewChoicesSchema } from "./view-choices";
 import { lazySchema } from "./lazy-schema";
 import { SPLIT_FIELDS, type SplitField } from "./split";
@@ -154,6 +154,8 @@ export const displayPreferences = defineSettings({
     // column (before, per device only). Absent means the divider's own default (`prPaneFraction`,
     // `indexDefaultFraction`), which follows the window's width.
     prs_pane_fraction: splitShare("prs_pane_fraction"),
+    // The PR beside a review session's list. Absent: the list is 288 px (client/review-session.tsx).
+    review_pane_fraction: splitShare("review_pane_fraction"),
     view_index_fraction: splitShare("view_index_fraction"),
     // 2.1: the key that opens Home with the cursor in its search from anywhere in Paseo (shared/search-key.ts).
     // Absent means DEFAULT_SEARCH_SHORTCUT (CmdShiftK or Ctrl+Shift+K); "none" turns it off.
@@ -193,7 +195,7 @@ export const displayPreferences = defineSettings({
     sidebar_rows: z.enum(SIDEBAR_ROWS).optional(),
     // 2.8 (invariant 434): how the Pull requests pane lists a PR's changed files, "list" (the default when absent) or
     // "tree" (folders that fold). Its List / Tree switch writes it; set_display sets it.
-    prs_files_view: z.enum(FILES_VIEWS).optional(),
+    prs_files_view: z.enum(SAVED_FILES_VIEWS).optional(),
     // 2.9 (invariant 500): the view choices made on Follow-up's pages (the Pull requests page's repository and tab, PR
     // stats' period and sort, Follow-up activity's period), so a reload, an update or another device keeps them
     // (shared/view-choices.ts). A link's params never write here. set_display merges it; null forgets one.
@@ -249,7 +251,7 @@ export const DISPLAY_KEYS: readonly string[] = [
   "enable_header_button", "enable_follow_up_sidebar_row", "showSidebar", "enable_composer_pill", "enable_inbox",
   "enable_inbox_pr_closed", "enable_brief_nudge", "enable_overseer", "enable_ranker", "enable_trust_bypass",
   "home_sort", "sidebar_sort", "home_active", "sidebar_active", "notices_seen", "home_view", "home_detail_fraction",
-  "catch_up_rail_fraction", "prs_pane_fraction", "view_index_fraction", "search_shortcut", "new_shortcut", "enable_new_sidebar_row",
+  "catch_up_rail_fraction", "prs_pane_fraction", "review_pane_fraction", "view_index_fraction", "search_shortcut", "new_shortcut", "enable_new_sidebar_row",
   "enable_catch_up_sidebar_row", "enable_dispatch", "enable_compass", "enable_prs", "enable_prs_sidebar_row", "enable_issues", "issue_triage", "enable_slack",
   "sidebar_rows", "prs_files_view", "view_choices", "open_workspace_on", "header_button_opens", "enable_dock_beside_chat",
   "enable_cards", "enable_chat_questions", "enable_summaries", "enable_chat_cards", "enable_workspace_view_beta",

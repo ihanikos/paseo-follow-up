@@ -4,7 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   buildInbox, compactRef, foldedFacts, issueStateWord, issueTone, mergeWhenReadyShown, refusedLine, reviewerStateWord, rowLabel, rowSubLine, sheetReviewers,
-  threadsShort, threadsWords, type InboxPr,
+  threadsShort, threadsTone, threadsWords, type InboxPr,
 } from "../shared/pr-inbox";
 import { NOW, pr } from "./support/inbox-pr";
 
@@ -24,31 +24,28 @@ test("a linked issue's state is a plain word in sentence case, drawn muted or gr
   for (const t of ["active", "todo", "cancelled", null] as const) assert.equal(issueTone(t), "muted", `${t} reads as pending`);
 });
 
-test("the pane's reviewers never say the review decision again: whom the decision names shows no state word", () => {
+test("every reviewer in the pane has their state word, also whom the review decision names", () => {
   const approved = pr({ number: 1, author: DANA, decision: "approved", reviewers: [{ ...RIN, state: "approved" }, { login: "mo-ops", name: "Mo Park", state: "waiting" }] });
-  assert.equal(reviewerStateWord(approved.reviewers[0]!, approved), null, "Approved by Rin is the Status line's");
-  assert.equal(reviewerStateWord(approved.reviewers[1]!, approved), "Requested");
+  assert.equal(reviewerStateWord(approved.reviewers[0]!), "Approved", "beside Requested, a person without a word looks unfinished");
+  assert.equal(reviewerStateWord(approved.reviewers[1]!), "Requested");
   const changes = pr({ number: 2, decision: "changes", reviewers: [{ ...DANA, state: "changes" }, { ...RIN, state: "commented" }] });
-  assert.equal(reviewerStateWord(changes.reviewers[0]!, changes), null);
-  assert.equal(reviewerStateWord(changes.reviewers[1]!, changes), "Commented");
-  const none = pr({ number: 3, decision: "none", reviewers: [{ ...DANA, state: "changes" }] });
-  assert.equal(reviewerStateWord(none.reviewers[0]!, none), "Changes requested", "written in full, never a clipped \"Changes\"");
-  // The folded line lists only the rest with their state; with nobody else, the names alone (never "Nobody asked yet").
+  assert.equal(reviewerStateWord(changes.reviewers[0]!), "Changes requested", "written in full, never a clipped \"Changes\"");
+  assert.equal(reviewerStateWord(changes.reviewers[1]!), "Commented");
+  // The folded line says it too, but for who is still awaited: "Mo requested" would say Mo asked.
   const line = (p: InboxPr, me: string[] = []) => foldedFacts(p, undefined, me).find(f => f.id === "reviewers")!.text;
-  assert.equal(line(approved), "Rin · Mo requested");
-  assert.equal(line(pr({ number: 4, author: DANA, decision: "approved", reviewers: [{ ...RIN, state: "approved" }] })), "Rin");
+  assert.equal(line(approved), "Rin approved · Mo");
+  assert.equal(line(pr({ number: 4, author: DANA, decision: "approved", reviewers: [{ ...RIN, state: "approved" }] })), "Rin approved");
   assert.equal(line(pr({ number: 5, author: DANA, decision: "required", requested: "you", reviewers: [{ login: "kai-dev", name: "Kai Doe", state: "waiting" }] }), ME), "You");
 });
 
-test("threads read the same on the row and in the pane: how many are open", () => {
+test("comments read the same everywhere: resolved of all, drawn short and said in full", () => {
   const p = pr({ number: 6, threads: { resolved: 1, total: 3, fromOthers: true } });
-  assert.equal(threadsShort(p), "2 open");
-  assert.equal(threadsWords(p), "2 open · 1 resolved");
+  assert.deepEqual([threadsShort(p), threadsWords(p), threadsTone(p)], ["1/3", "1 of 3 comments resolved", "warning"]);
   const done = pr({ number: 7, threads: { resolved: 3, total: 3, fromOthers: true } });
-  assert.equal(threadsShort(done), "3 resolved");
-  assert.equal(threadsWords(done), "3 resolved");
+  assert.deepEqual([threadsShort(done), threadsWords(done), threadsTone(done)], ["3/3", "3 of 3 comments resolved", "muted"]);
+  assert.equal(threadsWords(pr({ number: 8, threads: { resolved: 0, total: 1, fromOthers: true } })), "0 of 1 comment resolved");
   const inbox = buildInbox({ prs: [p], logins: ME, now: NOW });
-  assert.match(rowLabel(inbox.rows.get("example/app#6")!, NOW), /2 open · 1 resolved/);
+  assert.match(rowLabel(inbox.rows.get("example/app#6")!, NOW), /1 of 3 comments resolved/);
 });
 
 test("the developer's own PR leaves its author out of the row's second line; someone else's names them", () => {

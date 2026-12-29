@@ -42,7 +42,7 @@ export const SETTING_SCOPE = {
     sidebar_rows: "yours",
     enable_inbox: "yours", enable_inbox_pr_closed: "yours", enable_brief_nudge: "yours", enable_overseer: "yours", enable_ranker: "yours",
     enable_trust_bypass: "yours", home_sort: "yours", view_choices: "yours", sidebar_sort: "yours", home_active: "yours", sidebar_active: "yours",
-    notices_seen: "yours", home_view: "yours", home_detail_fraction: "yours", catch_up_rail_fraction: "yours", prs_pane_fraction: "yours", view_index_fraction: "yours", search_shortcut: "yours",
+    notices_seen: "yours", home_view: "yours", home_detail_fraction: "yours", catch_up_rail_fraction: "yours", prs_pane_fraction: "yours", review_pane_fraction: "yours", view_index_fraction: "yours", search_shortcut: "yours",
     new_shortcut: "yours", enable_new_sidebar_row: "yours", enable_catch_up_sidebar_row: "yours", enable_dispatch: "yours",
     enable_compass: "yours", enable_prs: "yours", enable_prs_sidebar_row: "yours", enable_issues: "yours", issue_triage: "yours", enable_slack: "machine", prs_files_view: "yours", open_workspace_on: "yours",
     header_button_opens: "yours", enable_dock_beside_chat: "yours", enable_cards: "yours", enable_chat_questions: "yours",
@@ -61,14 +61,14 @@ export const SETTING_SCOPE = {
   /** `agents.json` (shared/agent-settings.ts): each role's provider, model, effort and mode; Wait; Progress runs. */
   agents: {
     version: "record", roles: "yours", enable_wait: "yours", enable_outside_runs: "yours", enable_keep_tasks: "yours", enable_coordination_tips: "yours",
-    enable_task_links: "yours", enable_task_movers: "yours", enable_task_wakes: "yours", task_wakes: "yours", enable_parked_wakes: "yours", enable_turn_dispositions: "yours", turn_dispositions: "yours", enable_landed_closes: "yours", landed_closes: "yours", enable_task_nudges: "yours", enable_task_updates: "yours", task_updates: "yours", agent_messages_per_hour: "yours",
+    enable_task_links: "yours", enable_task_movers: "yours", enable_parked_wakes: "yours", enable_turn_dispositions: "yours", turn_dispositions: "yours", enable_landed_closes: "yours", landed_closes: "yours", enable_task_nudges: "yours", enable_task_updates: "yours", task_updates: "yours", outdated_asks: "yours", agent_messages_per_hour: "yours",
   },
   /** `pr-workflow.json` (shared/workflows.ts). */
   prWorkflow: { version: "record", workflows: "yours", rule: "yours", repos: "project", migratedAt: "record" },
   /** `reviewers.json` (shared/reviewers.ts). */
   reviewers: { version: "record", repos: "project", defaults: "yours", migratedAt: "record" },
   /** `dispatch.json` (shared/dispatch.ts): Dispatch's actions and rules; the records are data. */
-  dispatch: { version: "record", actions: "yours", rules: "project", bases: "project", noTeam: "yours", lastProjectId: "machine", records: "record" },
+  dispatch: { version: "record", actions: "yours", rules: "project", bases: "project", noTeam: "yours", lastProjectId: "machine", records: "record", refused: "record" },
   /** `updates.json` (server/updates.ts): the mode and channel follow the developer; each host installs on its own. */
   updates: { mode: "yours", channel: "yours", enable_whats_new: "yours", dismissed: "record", ready: "record", notes: "record", provenance: "record" },
   /** Settings of the jobs that run with the Assistant (invariant 478): saved to its host from any screen. */
@@ -123,7 +123,7 @@ export const syncFieldSchema = lazySchema(() => z.object({ value: z.unknown(), a
 export type SyncField = z.infer<typeof syncFieldSchema>;
 
 /** A field as the app writes it: the value with the stamp it carries from where it changed. */
-export const syncWriteSchema = lazySchema(() => z.object({ value: z.unknown(), at: z.number(), host: z.string().max(200).nullable() }));
+export const syncWriteSchema = lazySchema(() => z.object({ value: z.unknown(), at: z.number(), host: z.string().max(200).nullable(), /** The developer picked this host's settings for every host (`firstMeeting`). */ picked: z.boolean().optional() }));
 export type SyncWrite = z.infer<typeof syncWriteSchema>;
 
 /** What the app reads from each copy (`follow.settings-sync`, also pushed by `follow.settings-feed`). */
@@ -217,7 +217,7 @@ export function firstMeeting(copies: readonly SyncCopy[], unsettled: readonly Di
       if (!takes(c.view, d.key)) continue;
       // The chosen host is stamped too, so its value reads as the newest everywhere from now on.
       const m = writes.get(c.hostId) ?? {};
-      m[d.key] = { value, at: now, host: hostId };
+      m[d.key] = { value, at: now, host: hostId, picked: true };
       writes.set(c.hostId, m);
     }
   }

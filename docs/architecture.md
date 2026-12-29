@@ -265,13 +265,20 @@ and at most `TURN_READ_CAP` entries, and the engine's and the inbox's handlers s
     opens at most one whatever the workspace count (`one-daemon-connection-per-tick`). It sits in the same client set
     as `withDaemon`'s, so `closeConnections` closes it within `stopWorker`'s deadline and nothing opens after stop.
   - **A running worker holds one daemon connection** (`a-running-worker-holds-one-daemon-connection`). Nothing closes
-    the shared connection for being unused: it closes on stop, a dropped one is retired at once, and
+    the shared connection for being unused: it closes on stop, a dropped one closes at once with its calls (`a-dropped-connection-ends-its-calls`), and
     `SHARED_CLIENT_MAX_MS` (30 min) replaces a long-lived one. No idle bound is safe: the engine's loop waits `TICK_MS`
     after a tick ends, a tick's daemon calls come before its GitHub reads, and a paused tick (the governor) calls the
     daemon not at all. 2026-11-13 live: a 5 s idle close opened one per tick (39 hellos in 12 min); 2.0.1-beta.7's
     `TICK_MS` + 10 s still closed and reopened it every 80-130 s (22 hellos in 30 min, "Client closed" each time).
     Guarded by `tests/daemon-connection.test.ts` (the real loop with 12 s of reads and paused ticks opens one
     connection; only stop, a drop or the max age replace it; `sharedDaemon` has no timer).
+  - **An RPC's client ends with it** (`an-rpc-s-client-ends-with-it`). Paseo 0.23 closes a handler's `context.paseo` when
+    the handler returns, or after 30 s while it still runs. So `handle()` never passes it on: every handler gets
+    `lastingApi()` (`server/lasting-api.ts`), Paseo's API over the shared connection above, as do timers, dispatches, the
+    message lines and the jobs. A held plan runs on the confirming call's. Paseo takes a chat row only from a plugin's own
+    client, so those go through `follow.plugin-call`, an RPC the worker calls on itself (`server/plugin-call.ts`).
+    Hooks and native tools keep the client they were given, which lasts on every Paseo.
+    Guarded by `tests/rpc-client-ends.test.ts`.
   - `InboxStore` keeps what `inbox.json` holds after the first read; it's the file's only writer. Its mutations copy
     only the entries they touch (`a-mutation-copies-only-what-it-changes`, below), and the worker writes the file at
     most once per `INBOX_WRITE_MS` (2 s, `the-inbox-writes-at-most-once-per-window`, below), outside its mutation

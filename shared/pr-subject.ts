@@ -12,6 +12,8 @@ export type PrSubject = {
   key: string; repo: string; number: number; url: string;
   /** The head the read is kept for: a push reads again. */
   headSha: string;
+  /** What the old side of its diff starts from (`PrDetail.base`), where that was read. */
+  base?: string | undefined;
   /** The latest activity the caller knows of (ms): a newer comment reads again. 0 when unknown. */
   updatedAt: number;
   /** Totals for the Files heading; without them it sums the files read. */

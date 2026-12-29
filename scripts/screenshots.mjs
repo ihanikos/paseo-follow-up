@@ -31,12 +31,13 @@ import { execFile, execFileSync } from "node:child_process";
 import { promisify } from "node:util";
 import { openSync, existsSync, readFileSync as readFileNow } from "node:fs";
 import * as fs from "node:fs/promises";
-import { basename, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { tmpdir } from "node:os";
 import { assertNoRealNames } from "./real-names.mjs";
 import { freePort } from "./free-port.mjs";
+import { installedPaseoServer, paseoPictureMarkdown } from "./paseo-picture.mjs";
 import { createRequire } from "node:module";
 import { tsImport } from "tsx/esm/api";
 import { DaemonClient } from "@getpaseo/client/internal/daemon-client";
@@ -45,6 +46,8 @@ import { harness, spawnDaemon } from "./harness.mjs";
 import { fontWeightProblem } from "./font-weights.mjs";
 import { PROVIDER_TOOLS, daemonCrashes, harnessEnv, harnessConfig } from "./harness-env.mjs";
 import { fakeGithub } from "./fake-github.mjs";
+import { filesAllFixture } from "./files-all-fixture.mjs";
+import * as RS from "./review-session-fixture.mjs";
 // shared/onboarding.ts imports without extensions, which plain node can't load: read its step list as text.
 const ONBOARDING_STEPS = JSON.parse((await fs.readFile(new URL("../shared/onboarding.ts", import.meta.url), "utf8")).match(/ONBOARDING_STEPS = (\[[^\]]*\])/)[1]);
 import { cardNote, noteCard, openQuestion, questionRowName } from "./ui-question-card.mjs";
@@ -60,6 +63,7 @@ import { numberedLine } from "./numbered-line.mjs";
 
 import { linkRuntimeDeps } from "./plugin-deps.mjs";
 import { packLock } from "./pack-lock.mjs";
+import { composer, composerSettled } from "./composer.mjs";
 const exec = promisify(execFile);
 const argv = process.argv.slice(2);
 const arg = (name, fallback) => { const i = argv.indexOf(name); return i >= 0 ? argv[i + 1] : fallback; };
@@ -468,6 +472,14 @@ else if (process.argv[2] === "api" && process.argv.includes("POST") && /pulls\\/
 // assistant-cards' PRs answer faster: eight at once under load would pass the client's RPC timeout at 3.5 s each.
 // The states card's #2264 answers slowly, so its row is caught on "Requesting…".
 }, /pulls\\/2264\\//.test(process.argv.find(a => a.includes("requested_reviewers")) || "") ? 9000 : /pulls\\/(2241|2243|2246|2248|2250|412|415|417)\\//.test(process.argv.find(a => a.includes("requested_reviewers")) || "") ? 1200 : 3500);
+// pr-add: labels and assignees on a PR (issues/N), added or taken off, answered as GitHub does: assignees it can't assign are left out.
+else if (process.argv[2] === "api" && process.argv.some(a => /\\/issues\\/\\d+(\\/(labels|assignees)(\\/.+)?)?$/.test(a))) {
+  const [, n, what, one] = /\\/issues\\/(\\d+)(?:\\/(labels|assignees)(?:\\/(.+))?)?$/.exec(process.argv.find(a => /\\/issues\\/\\d+/.test(a)));
+  const now = JSON.parse(require("fs").readFileSync(${JSON.stringify(file)}, "utf8")); const p = now[n] ?? {};
+  const names = one ? [decodeURIComponent(one)] : process.argv.filter(a => /^(labels|assignees)\\[\\]=/.test(a)).map(a => a.slice(a.indexOf("=") + 1));
+  if (what) { const rest = (p[what] ?? []).filter(x => !names.includes(x)); p[what] = process.argv.includes("DELETE") ? rest : [...rest, ...names.filter(x => x !== "out-sider")]; require("fs").writeFileSync(${JSON.stringify(file)}, JSON.stringify(now)); }
+  setTimeout(() => { console.log(process.argv.includes("--jq") ? JSON.stringify(p.assignees ?? []) : "[]"); process.exit(0); }, what ? 700 : 90);
+}
 // merged-fold: production is behind every merge the deploy check asks about.
 else if (process.argv[2] === "api" && /\\/compare\\//.test(process.argv[3] || "")) { console.log('{"status":"ahead"}'); process.exit(0); }
 // rerun-checks (invariant 834): a commit's check runs as GitHub's REST lists them, and a rerun marks its PR's failed
@@ -1568,14 +1580,18 @@ const MD_LIST_STATES = [
 /**
  * Images in agent text (`--only chat-images`, an-image-in-text-is-never-its-link): the developer's message carries an
  * attached screenshot as Paseo writes it (`![Image](file://…/paseo-attachments-…/<sha256>.png)`, a real PNG the run
- * writes where Paseo would, in the OS temp dir, and removes at the end: `writeAttachmentFixture`), and the agent's reply names a remote image and an attachment
- * Paseo already cleared, so the shots show the thumbnail and both chips. `{{ATTACH}}` and `{{GONE}}` are filled in once
+ * has Paseo save where it keeps them, and removes at the end: `writeAttachmentFixture`), and the agent's reply shows it too,
+ * a remote image and an attachment no longer on disk, so the shots show the thumbnails and both chips. `{{ATTACH}}` and `{{GONE}}` are filled in once
  * the root exists. Fictional data only.
  */
 const CHAT_IMG_STATES = [
   { key: "img-msg", project: "app", title: "Checkout button overlap", minute: 164, prompt: "APP-231: the Pay button overlaps the total on narrow screens, see the screenshot.\n\n![Image]({{ATTACH}})",
     steps: [rpc("follow.enroll", { goal: "APP-231 Pay button overlaps the total" }), bash("pnpm test checkout-layout", "pass 9"), msg([
-      "Fixed: the total now wraps above **Pay** below 380 px. Here is the design note it follows:",
+      "Fixed: the total now wraps above **Pay** below 380 px. This is the overlap I reproduced first:",
+      "",
+      "![Image]({{ATTACH}})",
+      "",
+      "Here is the design note it follows:",
       "",
       "![the checkout spacing spec](https://example.com/acme/checkout-spacing.png)",
       "",
@@ -3442,16 +3458,6 @@ async function offSidebarRow(page, row) {
   await row.evaluate(el => { const a = document.activeElement; if (a instanceof HTMLElement && (a === el || a.contains(el) || el.contains(a))) a.blur(); }).catch(() => {});
   const card = page.getByText(/follow-up-shots-fixture/).filter({ visible: true });
   for (let i = 0; i < 8 && await card.count(); i++) await page.waitForTimeout(250);
-}
-
-// Paseo focuses an agent's composer on open and retries until it holds focus or 1.5 s pass by Date.now(); the scenes
-// pin the clock, so those 1.5 s never pass and the composer takes focus back from any field a scene clicks first (a
-// note's caret "lost on refresh" was this). A scene that opens a chat lets the composer take its focus first.
-async function composerSettled(page) {
-  for (let i = 0; i < 30; i++) {
-    if (await page.evaluate(() => { const a = document.activeElement; return a?.tagName === "TEXTAREA" && /^Message/.test(a.getAttribute("aria-label") ?? a.getAttribute("placeholder") ?? ""); }).catch(() => false)) return;
-    await page.waitForTimeout(100);
-  }
 }
 
 async function shootAll({ shoot, seeded, plugin, home, cli, call }) {
@@ -5949,7 +5955,7 @@ async function searchFocusChecks({ shoot, out, billing }) {
     return s;
   };
   // A chat opened inside the app (Paseo's stack keeps what was before it mounted), the caret in its composer.
-  const composer = async (page, keep = false) => { await openChat(page, billing.title, billing.prompt); if (vp !== DESKTOP && !keep) { await page.setViewportSize(vp); await page.waitForTimeout(300); } const c = page.locator("textarea").filter({ visible: true }).last(); await c.click(); await c.fill("draft"); if (vp !== DESKTOP && !keep) await page.setViewportSize(DESKTOP); };
+  const inComposer = async (page, keep = false) => { await openChat(page, billing.title, billing.prompt); if (vp !== DESKTOP && !keep) { await page.setViewportSize(vp); await page.waitForTimeout(300); } const c = composer(page); await c.click(); await c.fill("draft"); if (vp !== DESKTOP && !keep) await page.setViewportSize(DESKTOP); };
   // Home opened inside the app: the sidebar's Follow-up row, never a page load.
   const appHome = async page => { await clickTop(page.getByText("Follow-up", { exact: true })); await page.getByRole("toolbar", { name: "Status", exact: true }).filter({ visible: true }).first().waitFor(); };
   for (const [device, size] of [["desktop", DESKTOP], ["phone", PHONE]]) {
@@ -5957,7 +5963,7 @@ async function searchFocusChecks({ shoot, out, billing }) {
       vp = size;
       // 1. Home closed: a fresh app, the caret in a chat's composer.
       await page.goto(ORIGIN); await page.getByText("Follow-up", { exact: true }).first().waitFor();
-      await composer(page);
+      await inComposer(page);
       await press(page, `${device}: from a chat with Home never opened`);
       // The caret in Home's search after the key from a chat, at the device's size (focus kept for the frame).
       if (vp !== DESKTOP) { await page.setViewportSize(vp); await page.waitForTimeout(400); }
@@ -5967,10 +5973,10 @@ async function searchFocusChecks({ shoot, out, billing }) {
       await page.evaluate(() => document.activeElement?.blur?.());
       await press(page, `${device}: a second press on Home`);
       // 3. Home in the back history: Home and a chat, both opened inside the app.
-      await appHome(page); await composer(page);
+      await appHome(page); await inComposer(page);
       await press(page, `${device}: from a chat with Home in the history`);
       // 4. Home twice in the history.
-      await appHome(page); await composer(page);
+      await appHome(page); await inComposer(page);
       await press(page, `${device}: from a chat after Home was opened twice`);
       // 5. Home open, a row selected.
       await appHome(page);
@@ -5996,7 +6002,7 @@ async function searchFocusChecks({ shoot, out, billing }) {
       await page.getByText("Follow-up", { exact: true }).first().waitFor({ state: "attached" });
       await press(page, `${device}: while Home is loading`);
       // 10. ⌘K "Follow-up: Search" from a chat with Home in the history, then `/` on Home.
-      await composer(page);
+      await inComposer(page);
       await press(page, `${device}: ⌘K Follow-up: Search from a chat`, "cmdk");
       await page.evaluate(() => document.activeElement?.blur?.());
       await press(page, `${device}: / on Home`, "slash");
@@ -6010,9 +6016,9 @@ async function searchFocusChecks({ shoot, out, billing }) {
     await page.getByText("Default view", { exact: true }).first().click();
     await page.getByText("Follow-up: Needs you", { exact: true }).last().click();
     await page.goto(ORIGIN); await page.waitForTimeout(1500);
-    await composer(page);
+    await inComposer(page);
     await press(page, "sidebar view: from a chat");
-    await composer(page);
+    await inComposer(page);
     await press(page, "sidebar view: from a chat with Home in the history");
     return null;
   });
@@ -6029,13 +6035,13 @@ async function searchFocusChecks({ shoot, out, billing }) {
     };
     const held = async name => { await hold(); const s = await landed(page); check(name, s.focusedShown, s); };
     await page.goto(ORIGIN); await page.getByText("Follow-up", { exact: true }).first().waitFor();
-    await composer(page);
+    await inComposer(page);
     await held(`${os}: the key held (auto-repeat) from a chat with Home never opened`);
     await shoot.now(`search-focus-caret-held-${os}`, page, "dark");
-    await appHome(page); await composer(page);
+    await appHome(page); await inComposer(page);
     await held(`${os}: the key held from a chat with Home in the history`);
     // Type-ahead: the chord, then a query typed at once (before Home has drawn).
-    for (const [where, before] of [["a chat with Home never opened", async () => { await page.goto(ORIGIN); await page.getByText("Follow-up", { exact: true }).first().waitFor(); await composer(page); }], ["a chat with Home in the history", async () => { await appHome(page); await composer(page); }]]) {
+    for (const [where, before] of [["a chat with Home never opened", async () => { await page.goto(ORIGIN); await page.getByText("Follow-up", { exact: true }).first().waitFor(); await inComposer(page); }], ["a chat with Home in the history", async () => { await appHome(page); await inComposer(page); }]]) {
       await before();
       await page.keyboard.press(`${mod}+Shift+K`); await page.keyboard.type("acme");
       const s = await landed(page);
@@ -6047,7 +6053,7 @@ async function searchFocusChecks({ shoot, out, billing }) {
     const busy = WORKSPACES.find(w => w.key === "audit");
     for (const [what, act] of [["held", hold], ["typed at once", async () => { await page.keyboard.press(`${mod}+Shift+K`); await page.keyboard.type("acme"); }]]) {
       await openChat(page, busy.title, busy.prompt);
-      const c = page.locator("textarea").filter({ visible: true }).last(); await c.click(); await c.fill("draft");
+      const c = composer(page); await c.click(); await c.fill("draft");
       await act();
       const s = await landed(page);
       check(`${os}: the key ${what} from a running agent's chat composer`, s.focusedShown && (what === "held" || s.value === "acme"), s);
@@ -7179,12 +7185,12 @@ function prsSearchReply(variables = {}) {
     // Waiting on the author: kai-dev reviewed after the last push.
     node({ n: 2198, title: "Split the invoice export into pages", author: ["omar-s", "Omar Saleh"], hours: 20, pushed: 22, reviews: [[kai, "CHANGES_REQUESTED", 21]], threads: [[false, "kai-dev"], [true, "omar-s"]], decision: "CHANGES_REQUESTED" }),
     // Returned to you: changes requested on kai-dev's own PR.
-    node({ n: 2201, title: "Move the audit log writes off the request path", hours: 4, decision: "CHANGES_REQUESTED", reviews: [[dana, "CHANGES_REQUESTED", 4]], threads: [[false, "dana-l"], [false, "dana-l"], [true, "dana-l"]], add: 310, del: 96, files: 14 }),
+    node({ n: 2201, title: "Move the audit log writes off the request path", hours: 4, decision: "CHANGES_REQUESTED", reviews: [[dana, "CHANGES_REQUESTED", 4]], threads: [[false, "dana-l"], [false, "dana-l"], [true, "dana-l"]], ...(only.includes("prs-files-all") ? prsSize(2201) : { add: 310, del: 96, files: 14 }) }),
     // Ready to merge.
     node({ n: 2205, title: "Cache the plan lookup per request", hours: 6, decision: "APPROVED", merge: "CLEAN", reviews: [[rin, "APPROVED", 6]], add: 46, del: 8, files: 2 }),
     // A stack of three on example/app: its base approved and green, so the stack sits in Ready to merge.
     node({ n: 2220, title: "Add a roles table", hours: 8, head: "kai/roles-1", decision: "APPROVED", merge: "CLEAN", reviews: [[dana, "APPROVED", 7]], add: 88, del: 0, files: 3 }),
-    node({ n: 2221, title: "Backfill roles for existing members", hours: 7, base: "kai/roles-1", head: "kai/roles-2", asked: [dana], add: 140, del: 12, files: 4 }),
+    node({ n: 2221, title: only.includes("prs-wide") ? "Backfill roles for existing members in batches of five hundred, resume after a stopped run, and report what each batch changed in the audit log" : "Backfill roles for existing members", hours: 7, base: "kai/roles-1", head: "kai/roles-2", asked: only.includes("prs-wide") ? [dana, rin, omar] : [dana], add: 140, del: 12, files: 4 }),
     node({ n: 2222, title: "Check roles in the admin routes", hours: 3, base: "kai/roles-2", head: "kai/roles-3", asked: [dana], checks: [check("test", "RUNNING"), check("lint")], add: 96, del: 40, files: 7 }),
     // No reviewers.
     node({ repo: "example/web", n: 330, title: "Empty state for the invoices list", hours: 9, add: 64, del: 5, files: 3 }),
@@ -7361,7 +7367,7 @@ function prsFacts(number) {
     closingIssuesReferences: { nodes: [{ number: 88, title: "Retries hammer a card that was declined", url: "https://github.com/example/app/issues/88", state: "OPEN", repository: { nameWithOwner: "example/app" } }] },
     commits: { nodes: [{ commit: { statusCheckRollup: { contexts: { totalCount: 1, nodes: [{ __typename: "CheckRun", name: "unit", status: "COMPLETED", conclusion: "SUCCESS", detailsUrl: "https://ci.example.com/runs/unit" }] } } } }] },
   };
-  if (number !== 334) return { assignees: { nodes: [] }, closingIssuesReferences: { nodes: [] }, commits: { nodes: [] } };
+  if (number !== 334) return { assignees: { nodes: PRS_FIXTURE.assigned?.(number) ?? [] }, closingIssuesReferences: { nodes: [] }, commits: { nodes: [] } };
   const run = (name, status, conclusion) => ({ __typename: "CheckRun", name, status, conclusion, detailsUrl: `https://ci.example.com/runs/${name}` });
   return {
     headRefName: "kai/acme-41-lazy-charts",
@@ -7430,12 +7436,17 @@ function prsDetailReply(number) {
     return { data: { repository: { pullRequest: { body: PRS_IMAGES_BODY, bodyHTML: PRS_IMAGES_HTML, headRefOid: `7d1e${number}a`, reviewThreads: prsImagesThreads(), submitted: prsImagesReview(), ...prsFacts(number),
       files: { totalCount: files.length, pageInfo: { hasNextPage: false, endCursor: null }, nodes: files.map(([path, changeType, additions, deletions]) => ({ path, changeType, additions, deletions })) } } } } };
   }
+  // prs-text-links: the scene's own description and thread, naming other PRs, an issue and issue keys.
+  if (PRS_FIXTURE.words?.number === number) return { data: { repository: { pullRequest: { ...prsRowFields(number), body: PRS_FIXTURE.words.body, bodyHTML: "", linkbacks: { nodes: PRS_FIXTURE.words.linkbacks ?? [] }, headRefOid: `7d1e${number}a`, submitted: prsSubmitted(number), ...prsFacts(number),
+    reviewThreads: { totalCount: 1, pageInfo: { hasNextPage: false, endCursor: null }, nodes: PRS_FIXTURE.words.threads.map(t => ({ ...t, comments: { totalCount: t.comments.length, nodes: t.comments } })) },
+    files: { totalCount: 0, pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] } } } } };
+  if (PRS_FIXTURE.words?.issue.number === number) return { data: { repository: { pullRequest: null } }, errors: [{ type: "NOT_FOUND", message: `Could not resolve to a PullRequest with the number of ${number}.` }] };
   const id = `5c1f0e2a-${number}`;
   const body = prsBody(number);
   const html = number === 2210 || number === 2205 ? `<p>…</p><img src="https://private-user-images.githubusercontent.com/1/${id}.png?jwt=fixture-signed" alt="${number === 2210 ? "Delivery log with retries" : "Plan queries per request, before and after"}">` : "<p>A short change.</p>";
   const files = PRS_FILES.get(number) ?? [];
-  return { data: { repository: { pullRequest: { ...prsRowFields(number), body, bodyHTML: html, headRefOid: `7d1e${number}a`, viewerDidAuthor: number === 142 || undefined, reviewThreads: prsThreads(number), submitted: prsSubmitted(number), ...prsFacts(number),
-    files: { totalCount: files.length, pageInfo: { hasNextPage: false, endCursor: null }, nodes: files.map(([path, changeType, additions, deletions]) => ({ path, changeType, additions, deletions })) } } } } };
+  return { data: { repository: { pullRequest: { id: `PR_${number}`, ...prsRowFields(number), body, bodyHTML: html, headRefOid: `7d1e${number}a`, viewerDidAuthor: number === 142 || undefined, reviewThreads: prsThreads(number), submitted: prsSubmitted(number), ...prsFacts(number),
+    files: { totalCount: files.length, pageInfo: { hasNextPage: false, endCursor: null }, nodes: files.map(([path, changeType, additions, deletions]) => ({ path, changeType, additions, deletions, ...prsViewed(path) })) } } } } };
 }
 /**
  * The list row a PR's detail read carries (invariant 462): the search's own node, its commits as `rowCommits`; a PR the
@@ -7468,6 +7479,7 @@ const PRS_BODY_LONG = (number) => [`Moves the ${number === 246 ? "audit log expo
   "- Old export links in emails keep working until they expire.",
   "", "## Testing", "", "Ran the suite twice on a copy of staging, then exported an account with 1.2M rows."].join("\n");
 function prsBody(number) {
+  if (RS_ON && RS.BODIES[number]) return RS.BODIES[number];
   const id = `5c1f0e2a-${number}`;
   if (PRS_UNLISTED[number] && only.includes("pr-hover")) return PRS_BODY_LONG(number);
   return number === 2205 ? PRS_MARKDOWN_BODY : number === 142 ? PR_SHEET_BODY : number === 2210
@@ -7535,6 +7547,15 @@ const PRS_PATCHES = {
   "src/audit/writer.ts": "@@ -12,18 +12,24 @@ import { AuditQueue } from \"./queue\";\n export class AuditWriter {\n-  constructor(private readonly db: Db) {}\n+  private dropped = 0;\n+  constructor(private readonly db: Db, private readonly queue = new AuditQueue()) {}\n \n   /** Called on every request. */\n   write(entry: AuditEntry) {\n-    return this.db.insert(\"audit_log\", entry);\n+    // Off the request path: the queue flushes in the background.\n+    if (!this.queue.push(entry)) this.dropped++;\n   }\n \n+  /** Entries the full queue turned away since the last flush. */\n+  takeDropped() {\n+    const n = this.dropped;\n+    this.dropped = 0;\n+    return n;\n+  }\n+\n   async close() {\n-    await this.db.flush();\n+    await this.queue.drain((batch) => this.db.insertMany(\"audit_log\", batch));\n   }\n }",
   "src/audit/queue.ts": "@@ -0,0 +1,12 @@\n+export class AuditQueue {\n+  private items: AuditEntry[] = [];\n+  constructor(private readonly max = 10_000) {}\n+  push(entry: AuditEntry) {\n+    if (this.items.length >= this.max) return false;\n+    this.items.push(entry);\n+    return true;\n+  }\n+  async drain(write: (batch: AuditEntry[]) => Promise<void>) {\n+    const batch = this.items.splice(0);\n+    if (batch.length) await write(batch);\n+  }\n+}",
 };
+let PRS_TEXTS = {};
+// prs-files-all: GitHub's Viewed marks (invariant `viewed-is-githubs-mark`), kept by the fake; one file was pushed to since.
+const PRS_VIEWED = only.includes("prs-files-all") ? new Map([["src/audit/queue.ts", "DISMISSED"]]) : null;
+const prsViewed = path => PRS_VIEWED ? { viewerViewedState: PRS_VIEWED.get(path) ?? "UNVIEWED" } : {};
+// prs-files-all: #2201 at 100 files and about 10,000 changed lines (scripts/files-all-fixture.mjs).
+if (only.includes("prs-files-all")) { const big = filesAllFixture(); PRS_FILES.set(2201, big.files); Object.assign(PRS_PATCHES, big.patches); PRS_TEXTS = big.texts; }
+const prsSize = n => { const f = PRS_FILES.get(n); return { add: f.reduce((t, x) => t + x[2], 0), del: f.reduce((t, x) => t + x[3], 0), files: f.length }; };
+const RS_ON = only.includes("review-session");
+if (RS_ON) { PRS_FIXTURE.edit = RS.queueEdit; for (const [n, files] of Object.entries(RS.FILES)) PRS_FILES.set(Number(n), files.map(f => [f.path, f.change, f.add, f.del])); }
 const PRS_THREADS = new Map();
 function prsThreadList(number) {
   if (!PRS_THREADS.has(number)) {
@@ -7565,6 +7586,17 @@ function prsThreadList(number) {
       ]);
       return PRS_THREADS.get(2205);
     }
+    // One of each: several lines, answered; on a removed line; resolved; code that is gone; a line the diff leaves out; a whole file.
+    if (RS_ON && number === 6126) { PRS_THREADS.set(6126, [
+      t("PRRT_r1", { path: "src/billing/totals.ts", line: 10, startLine: 8, diffSide: "RIGHT", comments: [
+        c("c91", "kai-dev", "Kai Doe", "Adding floats drifts by a cent or two over many invoices. Can we add whole cents?", 50),
+        c("c92", "dana-l", "Dana Lee", "Whole cents now, as `bigint`, and a test with a thousand invoices.", 9)] }),
+      t("PRRT_r2", { path: "src/billing/totals.ts", line: 8, diffSide: "LEFT", comments: [c("c93", "rin-q", "Rin Quill", "This took the first invoice's currency for all of them.", 30)] }),
+      t("PRRT_r3", { path: "src/billing/totals.ts", line: 12, diffSide: "RIGHT", isResolved: true, comments: [c("c94", "rin-q", "Rin Quill", "Largest first, or by name?", 28), c("c95", "dana-l", "Dana Lee", "Largest first, as the page shows them.", 27)] }),
+      t("PRRT_r4", { path: "src/billing/totals.ts", isOutdated: true, originalLine: 10, originalStartLine: 9, diffSide: "RIGHT", diffHunk: "@@ -5,12 +5,9 @@\n+export function totals(invoices: Invoice[]): Money[] {\n+  const sums: Record<string, number> = {};\n+  for (const i of invoices) sums[i.currency] += i.amount;", comments: [c("c96", "kai-dev", "Kai Doe", "The first one of a currency adds to undefined, so this gives NaN.", 49)] }),
+      t("PRRT_r5", { path: "web/invoices/list.tsx", line: 4, diffSide: "RIGHT", comments: [c("c97", "omar-s", "Omar Saleh", "This one still reads `total`, not `totals`.", 6)] }),
+      t("PRRT_r6", { path: "docs/billing/totals.md", comments: [c("c98", "rin-q", "Rin Quill", "Can this go into the billing guide instead of a page of its own?", 5)] }),
+    ]); return PRS_THREADS.get(6126); }
     PRS_THREADS.set(number, number !== 2201 ? [] : [
       t("PRRT_a1", { path: "src/audit/writer.ts", line: 58, comments: [
         c("c11", "dana-l", "Dana Lee", "If the queue is full this drops the entry silently. Can we count drops and log once a minute?", 4.2),
@@ -7581,7 +7613,7 @@ function prsThreadList(number) {
   }
   return PRS_THREADS.get(number);
 }
-const prsThreads = number => { const nodes = prsThreadList(number); return { totalCount: nodes.length, pageInfo: { hasNextPage: false, endCursor: null }, nodes: nodes.map(n => ({ ...n, comments: { totalCount: n.comments.length, nodes: n.comments } })) }; };
+const prsThreads = number => { const nodes = prsThreadList(number); return { totalCount: nodes.length, pageInfo: { hasNextPage: false, endCursor: null }, nodes: nodes.map(n => ({ ...n, first: { nodes: [{ diffHunk: n.diffHunk ?? "" }] }, comments: { totalCount: n.comments.length, nodes: n.comments } })) }; };
 function prsThreadWrite(query, variables) {
   const thread = [...PRS_THREADS.values()].flat().find(t => t.id === variables?.thread);
   if (!thread) return { data: null, errors: [{ message: "Could not resolve to a node with the global id." }] };
@@ -7680,6 +7712,7 @@ async function prsImagePng(page) {
 /** prs-review: the sent reviews a PR's read carries (`submitted`): one from a teammate, then whatever Submit sent. */
 function prsSubmitted(number) {
   const nodes = (number === 2210 && only.includes("prs-review")) || (number === 2201 && (only.includes("prs-pane-list") || only.includes("prs-polish"))) ? [{ id: "PRR_rin", body: "Ran it against the sandbox; the backoff timings match the doc.", state: "COMMENTED", url: `https://github.com/example/app/pull/${number}#pullrequestreview-90`, submittedAt: new Date(Date.now() - 50 * 60_000).toISOString(), author: { login: "rin-q", name: "Rin Quill" } }] : [];
+  if (RS_ON && number === 6126) nodes.push({ id: "PRR_mine", body: "The split looks right. The sums need whole cents before this goes in.", state: "CHANGES_REQUESTED", submittedAt: new Date(BASE + VIEW - 50 * 3600_000).toISOString(), url: "https://github.com/example/app/pull/6126#r1", author: { login: "kai-dev", name: "Kai Doe" } });
   for (const [i, r] of PRS_REVIEWS_SENT.entries()) if (String(r.pr) === `PR_${number}`) nodes.push({ id: `PRR_${i + 1}`, body: r.body, state: r.event === "COMMENT" ? "COMMENTED" : r.event === "APPROVE" ? "APPROVED" : "CHANGES_REQUESTED", url: `https://github.com/example/app/pull/${number}#pullrequestreview-${i + 1}`, submittedAt: new Date(Date.now() - 60_000).toISOString(), author: { login: "kai-dev", name: "Kai Doe" } });
   return { nodes };
 }
@@ -7688,11 +7721,25 @@ function prsHandle({ path, body }) {
   if (path.startsWith("_signed/") && COMMENT_IMAGES_ON) { try { const file = path.split("/").pop(); return { status: 200, raw: readFileNow(join(root, "pr-images", file)), type: file.endsWith(".svg") ? "image/svg+xml" : "image/png" }; } catch { return { status: 404, body: { message: "Not Found" } }; } }
   if (path.startsWith("_signed/") && PRS_IMAGES_ON) { try { return { status: 200, raw: readFileNow(join(root, "pr-images", path.split("/").pop())), type: "image/png" }; } catch { return { status: 404, body: { message: "Not Found" } }; } }
   if (path.startsWith("_signed/") && PRS_IMAGE_PNG) return { status: 200, raw: PRS_IMAGE_PNG, type: "image/png" };
+  // A changed file whole, for its opened lines (invariant `unfolding-reads-one-file-once`).
+  const whole = /^repos\/example\/app\/contents\/([^?]+)\?ref=/.exec(path ?? "");
+  if (whole) { const text = PRS_TEXTS[decodeURIComponent(whole[1])]; return text === undefined ? { status: 404, body: { message: "Not Found" } } : { status: 200, body: { encoding: "base64", content: Buffer.from(text).toString("base64") } }; }
   // A file's patch: the REST files page (invariant 331).
-  const files = /^repos\/example\/app\/pulls\/(\d+)\/files\?/.exec(path ?? "");
+  const files = /^repos\/example\/(?:app|web)\/pulls\/(\d+)\/files\?/.exec(path ?? "");
+  if (files && RS_ON && RS.FILES[files[1]]) return { status: 200, body: RS.FILES[files[1]].map(f => ({ filename: f.path, status: f.change.toLowerCase(), contents_url: `https://api.github.com/repos/example/app/contents/${f.path}?ref=7d1e${files[1]}a`, additions: f.add, deletions: f.del, patch: f.patch })) };
   if (files) return { status: 200, body: (PRS_FILES.get(Number(files[1])) ?? []).map(([filename, , additions, deletions]) => ({
     filename, additions, deletions, ...(filename.endsWith(".png") || filename.endsWith("README.md") ? {} : { patch: PRS_PATCHES[filename] ?? `@@ -1,3 +1,3 @@\n context\n-${filename} before\n+${filename} after` }) })) };
+  // pr-add: the lists the + reads (people, labels).
+  const rest = PRS_FIXTURE.rest?.(path ?? ""); if (rest) return { status: 200, body: rest };
   if (path !== "graphql" || typeof body?.query !== "string") return undefined;
+  const mark = /\b(un)?markFileAsViewed\b/.exec(body.query);
+  if (mark) {
+    const p = body.variables.path;
+    if (p === "src/billing/reader.ts") return { status: 200, body: { data: { [mark[0]]: null }, errors: [{ message: "Resource not accessible" }] } };
+    PRS_VIEWED.set(p, mark[1] ? "UNVIEWED" : "VIEWED");
+    return { status: 200, body: { data: { [mark[0]]: { pullRequest: { id: body.variables.pr } } } } };
+  }
+  if (PRS_VIEWED && /viewerViewedState/.test(body.query) && !/bodyHTML/.test(body.query)) return { status: 200, body: { data: { repository: { pullRequest: { files: { pageInfo: { hasNextPage: false }, nodes: (PRS_FILES.get(Number(/number: (\d+)/.exec(body.query)[1])) ?? []).map(([path]) => ({ path, ...prsViewed(path) })) } } } } } };
   // The Issues view (docs/prs.md#issues): its search, id reads and writes (scripts/issue-fixture.mjs).
   const triage = issueTriageReply(body, BASE); if (triage) return triage;
   // Invariant 400: the search asks ids only and the PRs come by id; the fixture answers both from its whole nodes.
@@ -7704,6 +7751,7 @@ function prsHandle({ path, body }) {
   if (PRS_FIXTURE.detect && /\blanded:pullRequests\(/.test(body.query)) return { status: 200, body: { data: { repository: PRS_FIXTURE.detect } } };
   // prs-limit (invariant 438): GitHub's GraphQL limit, as it answers it (HTTP 200, RATE_LIMITED, x-ratelimit-reset).
   if (PRS_LIMIT_RESET && /\bbodyHTML\b/.test(body.query)) return { status: 200, headers: { "x-ratelimit-remaining": "0", "x-ratelimit-reset": String(Math.floor(PRS_LIMIT_RESET / 1000)), "x-ratelimit-resource": "graphql" }, body: { errors: [{ type: "RATE_LIMITED", message: "API rate limit already exceeded for user ID 1." }] } };
+  if (PRS_FIXTURE.words && /\bissue\(number:/.test(body.query)) return { status: 200, body: { data: { repository: { issue: PRS_FIXTURE.words.issue } } } };
   if (/\bbodyHTML\b/.test(body.query)) return { status: 200, body: prsDetailReply(Number(/pullRequest\(number: (\d+)\)/.exec(body.query)?.[1])) };
   if (/\bmutation\b/.test(body.query) && /addPullRequestReviewThread\(/.test(body.query)) return { status: 200, body: prsReviewWrite(body.query, body.variables) };
   if (/\bmutation\b/.test(body.query) && /ReviewThread/.test(body.query)) return { status: 200, body: prsThreadWrite(body.query, body.variables) };
@@ -8322,8 +8370,8 @@ const home = join(root, "home"); const plugin = join(root, "plugin"); const fixt
 const clockFile = join(root, "clock-offset");
 const attachDir = only.includes("chat-images") ? await writeAttachmentFixture() : null;
 /**
- * A real attached screenshot for `--only chat-images`, where Paseo keeps one: a `paseo-attachments-<random>` folder in
- * the OS temp dir (follow.attachment-image reads nothing else), `<sha256>.png`
+ * A real attached screenshot for `--only chat-images`, saved by the installed Paseo itself where that version keeps one
+ * (scripts/paseo-picture.mjs; follow.attachment-image reads nothing else): the run's own Paseo home, or its temp dir
  * (a small drawn PNG: a fictional checkout card whose Pay button overlaps its total), filled into CHAT_IMG_STATES.
  */
 async function writeAttachmentFixture() {
@@ -8339,14 +8387,12 @@ async function writeAttachmentFixture() {
   const chunk = (type, data) => { const len = Buffer.alloc(4); len.writeUInt32BE(data.length); const td = Buffer.concat([Buffer.from(type), data]); const c = Buffer.alloc(4); c.writeUInt32BE(crc(td)); return Buffer.concat([len, td, c]); };
   const ihdr = Buffer.alloc(13); ihdr.writeUInt32BE(W, 0); ihdr.writeUInt32BE(H, 4); ihdr[8] = 8; ihdr[9] = 6;
   const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk("IHDR", ihdr), chunk("IDAT", deflateSync(px)), chunk("IEND", Buffer.alloc(0))]);
-  const folder = await fs.mkdtemp(join(tmpdir(), "paseo-attachments-"));
-  await fs.chmod(folder, 0o700);
-  const file = join(folder, `${createHash("sha256").update(png).digest("hex")}.png`);
-  await fs.writeFile(file, png, { mode: 0o600 });
+  await fs.mkdir(home, { recursive: true });
+  const file = fileURLToPath(paseoPictureMarkdown(installedPaseoServer(), { home, temp: tmpdir(), png }).match(/\((file:[^)]+)\)/)[1]), folder = dirname(file);
   const gone = join(folder, `${createHash("sha256").update("cleared").digest("hex")}.png`);
   for (const s of CHAT_IMG_STATES) {
     s.prompt = s.prompt.replace("{{ATTACH}}", `file://${file}`);
-    for (const step of s.steps) if (step.item?.text) step.item.text = step.item.text.replace("{{GONE}}", `file://${gone}`);
+    for (const step of s.steps) if (step.item?.text) step.item.text = step.item.text.replace("{{ATTACH}}", `file://${file}`).replace("{{GONE}}", `file://${gone}`);
   }
   return folder;
 }
@@ -8620,7 +8666,7 @@ try {
     // overseer-setup: the day's GitHub read (review-requested:@me, as the active account) answers, with nothing asked.
     ...(only.includes("overseer-setup") || wants("claude-connectors") ? { active: "fixture-example", handle: ({ path }) => path.startsWith("search/issues") ? { status: 200, body: { total_count: 0, items: [] } } : path === "user" ? { status: 200, body: { login: "alice-example" } } : null } : {}),
     ...(only.includes("prs-instant") ? { handle: prsSlowHandle, handleGraphql: true, logins: ["fixture-kai"] } : {}),
-    ...(wants("prs-api") ? { handle: prsHandle, handleGraphql: true, logins: ["fixture-kai"] } : {}),
+    ...(wants("prs-api") ? { handle: RS_ON ? async req => { await new Promise(r => setTimeout(r, 500)); const out = await prsHandle(req); return out && RS.PUSHED.size ? JSON.parse(RS.pushed(JSON.stringify(out))) : out; } : prsHandle, handleGraphql: true, logins: ["fixture-kai"] } : {}),
     ...(only.includes("prs-load") ? { handle: prsLoadHandle, handleGraphql: true, logins: ["fixture-kai"] } : {}),
     ...(only.includes("prs-steady") ? { handle: prsSteadyHandle, handleGraphql: true, logins: ["fixture-kai"] } : {}) });
   if (variant?.gh) await fs.writeFile(join(root, "gh-auth"), `#!/bin/sh\n[ "$1" = auth ] && [ "$2" = token ] && echo fixture-token-example && exit 0\nexit 1\n`);

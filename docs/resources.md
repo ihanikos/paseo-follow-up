@@ -30,8 +30,6 @@ loaded for an hour.
 - **Requested messages arrive.** A time trigger or `wait_for_checks` verdict resumes the agent even when its runtime
   was unloaded (`closed`), including after an hour idle, outside the window and the limit. A running turn waits; an
   archived workspace, archived agent or gone agent cancels. See invariants 1, 71, 121 and 133.
-- **A lost job reopens its agent.** With the stopped-task wakes live, an agent whose background job a restart ended gets
-  one message, which resumes it: it was waiting to go on. At most five a minute (`LOST_JOBS_PER_PASS`).
 - **Ask only when needed.** Provider subagents are asked about only when a send is due or awaiting
   acknowledgment, or completion is being checked.
 - **Finding what woke an agent.** Every wake goes through a timeline or subagent read: `paseo.agents.ref(id).timeline`
@@ -102,8 +100,9 @@ loaded for an hour.
 
 `server/governor.ts` (`Governor`) and `shared/resources.ts`:
 
-- **Samples.** It reads Paseo's cgroup working set (`memory.current` minus `inactive_file` and `slab_reclaimable`)
-  against `memory.high`, plus PSI memory and CPU pressure.
+- **Samples.** It reads Paseo's cgroup working set against `memory.high`, plus PSI memory and CPU pressure. The working
+  set is what the kernel can't drop: `memory.current` minus `active_file`, `inactive_file` and `slab_reclaimable`.
+  `shmem` stays in. File cache that is really in use shows as memory pressure once the kernel has to drop it.
 - **Levels** (`governorLevel`):
   - `constrained`: memory ≥ 75 %, or pressure (memory ≥ 10, CPU ≥ 60). Background work waits: engine ticks,
     auto-sends, AI jobs, the Assistant digest. A due reminder goes to a loaded agent, one at a time (invariant 121). A read the developer starts still goes (invariant 106): a workspace's
@@ -129,13 +128,13 @@ Tests: `tests/governor.test.ts`, `tests/incremental.test.ts`, `tests/list-cache.
 ## Model use: the usage record and the hourly budget
 
 Follow-up spends model tokens in two ways: its own jobs (`server/ai-jobs.ts`: Summaries, AI priority and its plan
-reader, Compass, Ask, Rename, a job agent on another provider) and the turns it starts in agents (an Auto-send repair,
+reader, Compass, Ask, Rename, stack names, a job agent on another provider) and the turns it starts in agents (an Auto-send repair,
 the Assistant, a recovery agent). Invariant 203 (`follow-up-model-use-is-bounded`) keeps both bounded and visible.
 
 - **One record.** Every such call is one row of `usage.jsonl` (`shared/usage-record.ts` `usageRowSchema`; written by
   `UsageRecord`, `server/usage-record.ts`; rolled to `usage.jsonl.1` past 2 MB). Fields: `v`, `at` (the call's start),
   `kind` (`job` or `agent-turn`), `name` (`about`, `rank`, `rank-reasons`, `rank-plan`, `compass-extract`, `ask-plan`,
-  `ask-items`, `rename`; `auto-send`, `overseer`, `recovery`, `stop-hook`), `trigger` (`background`, `schedule`, `open`,
+  `ask-items`, `rename`, `stack-names`; `auto-send`, `overseer`, `recovery`, `stop-hook`), `trigger` (`background`, `schedule`, `open`,
   `developer`, `agent`), `provider`, `model`, `workspaceId`, `ok`, `reason` (`ceiling`, `usage`, `timeout`…),
   `inputTokens` (cache reads and writes included), `cachedInputTokens`, `outputTokens`, `costUsd`, `durationMs`, and for
   jobs `promptChars`, `validationReason` and `refused`. Never a prompt, a reply, a name or a title. `readUsage(directory,

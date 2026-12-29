@@ -23,6 +23,7 @@ import { Field } from "./field";
 import { useRoutedRpc as useRpc } from "./fleet";
 import { useText } from "./i18n";
 import { Button, Switch, errorText, text, type Theme } from "./kit";
+import { ClosedAsks } from "./closed-asks";
 import { useOnboarding } from "./onboarding-read";
 import { openLink } from "./open-link";
 import { useOptimisticSetting } from "./optimistic-setting";
@@ -189,7 +190,6 @@ export function TasksRow({ theme, compact }: Look) {
   const part = { ...look, bare: true };
   return <OpenRow {...look} id="agents.tasks" testID="feature-switch-tasks" title={title} line={off ? tr("settings.agents.partsOff", { count: off }) : tr("settings.agents.tasksHint")} closed={!known}
     controls={<Switch {...look} label="" accessibilityLabel={title} value={tasks.on} onChange={tasks.set} />}>
-    <FeatureSwitch id="task-wakes" look={part} />
     <FeatureSwitch id="task-nudges" look={part} />
     <FeatureSwitch id="task-updates" look={part} />
     <FeatureSwitch id="landed-closes" look={part} />
@@ -248,6 +248,8 @@ export function MoreRows({ theme, compact, data, change, questions }: Look & { d
     {/* Hidden from the row's own x (the-still-needed-row-can-be-hidden): until when, and the way back. */}
     {q && date && <Lined {...look} sub><SettingsAction label={tr("settings.questions.stillNeededHidden", { date })} actionLabel={tr("settings.questions.stillNeededShow")} disabled={q.saving}
       onPress={() => save(hideStillNeeded(stillNeededValues(q.values, Date.now()), "show", Date.now()), tr("settings.questions.stillNeededShown"))} /></Lined>}
+    {/* Asks Follow-up closed on a fact this week (shared/outdated-closes.ts), with Undo: here too, since a list of them alone never makes a Needs-you row. */}
+    <ClosedAsks {...look} inset={compact ? 8 : 44} />
     {/* How long a secret pasted into an agent's request stays on disk (shared/secret-requests.ts). */}
     {q && <Lined {...look} sub><SettingsSelect<SecretLifetime> label={tr("settings.questions.secretFiles")} hint={tr("settings.questions.secretFilesHint")} value={life!} disabled={q.saving}
       options={SECRET_LIFETIMES.map(value => ({ value, label: tr(SECRET_LIFETIME_KEYS[value]) }))}

@@ -28,7 +28,7 @@ test("view-state-is-per-device-settings-are-per-host: home_sort stays in the hos
   assert.match(def.slice(0, def.indexOf("})")), /home_sort/, "home_sort is a Display field");
   assert.ok(!isViewKey("home_sort") && !isViewKey("follow-up.home.sort"), "home_sort is never view state");
   // No device-scoped document anywhere may carry home_sort.
-  for (const file of ["shared/display.ts", "client/view-store.ts", "shared/settings-nav.ts", "client/home-view.ts"]) {
+  for (const file of ["shared/display.ts", "client/view-store.ts", "client/device-document.ts", "shared/settings-nav.ts", "client/home-view.ts"]) {
     const src = await readFile(join(root, file), "utf8");
     for (const m of src.matchAll(/scope: "device"/g)) {
       const block = src.slice(m.index!, src.indexOf(")", m.index!));

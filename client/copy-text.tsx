@@ -71,13 +71,13 @@ export function CopyBlock({ text, colors: c, style, head, children }: { text: st
   </View>;
 }
 
-export function CopyText({ text, theme, compact }: { text: string; theme: Theme; compact: boolean }) {
+export function CopyText({ text, theme, compact, unfolded = false }: { text: string; theme: Theme; compact: boolean; /** A message a press sends: all of it, before the press. */ unfolded?: boolean }) {
   const t = useText();
   const c = theme.colors;
   const { copied, copy } = useCopy(text, t("needsYou.text.failed"));
   const [whole, setWhole] = useState(false);
   const [width, setWidth] = useState(0);
-  const long = linesOf(text, width, useRoleScale("content")) > LINES + 2;
+  const long = linesOf(text, width, useRoleScale("content")) > LINES + 2 && !unfolded;
   return <View style={{ borderRadius: 8, borderWidth: 1, borderColor: c.border, backgroundColor: c.surface1, paddingHorizontal: 12, paddingTop: 10, paddingBottom: compact ? 6 : 8, gap: 8, minWidth: 0 }}>
     <View onLayout={e => setWidth(e.nativeEvent.layout.width)}>
       {/* Someone else's words: they follow Content size (invariant 479), the buttons Interface size. */}

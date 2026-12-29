@@ -35,6 +35,17 @@ the PR read the pane already makes), a GitLab project's uploads through glab, an
 when a PR it read names it, only from a public internet address, with no cookies or tokens. An image from GitHub has 15 s to arrive. Image bytes only, at most
 5 MB each and 40 a PR, kept in the worker's memory (at most 16 MB in all) and never stored.
 
+A review with a box on a PNG in a GitHub PR's description uploads one new file per box to that PR's repository, when the
+review is sent and never before: the image with the box drawn on it (`uploads.github.com`, the way GitHub's own CLI attaches
+files, with the token of the account the review goes out as). GitHub shows it to whoever can read the repository. A copy
+is made only of an image anyone can already open or, in a private repository, of an attachment that the person who uploaded
+it put into this description themselves. To tell, Follow-up reads the description's earlier versions and who wrote each.
+Of any other image, or when it can't be told, nothing is uploaded and the box goes in words: GitHub also shows the reviewer
+attachments of other private repositories, which this one's readers may not be allowed to see. GitHub has no way to delete an attachment, so if the
+review then fails, the file stays there with nothing linking to it. Sending again uses the same one for up to
+an hour. Its address is in the worker's memory only, at most 200 of them; it isn't deleted after the hour, only no longer used.
+Then, or after Follow-up restarted, sending again uploads the picture once more.
+
 GitLab merge requests go through the GitLab CLI, `glab`, signed in on the daemon host (`glab auth login`, or
 `GITLAB_TOKEN` with `GITLAB_HOST` in the daemon's environment); Follow-up keeps no GitLab token of its own. A project
 whose remote isn't on github.com counts as GitLab when its host is gitlab.com or the host in `GITLAB_HOST`, or when
@@ -50,7 +61,7 @@ time is honoured. The Summary reads a linked merge request's title and descripti
 never through GitHub. Merge, When ready and turning When ready off (`glab api`), retargeting a stacked merge request
 and Add reviewers (`glab mr update`), Approve and its Undo, and a review's draft notes and their publish (`glab api`) run only
 from your click or a plan you confirmed, like on GitHub. A review with a box on a description image uploads one new
-file to that project: the image with the box drawn on it, as an SVG (`POST projects/:id/uploads`). To show a GitLab
+file to that project: the PNG with the box drawn on it (`POST projects/:id/uploads`). To show a GitLab
 description's uploaded images in the pane, and to draw that box, Follow-up reads each image through glab (`GET
 projects/:id/uploads/…`): image bytes only, at most 5 MB, held in memory for that answer and never stored. The review
 box reads your draft notes on the merge request, its approvals, your GitLab user and the host's version, the last two
@@ -81,6 +92,8 @@ The Assistant (beta) is one Claude agent in a Follow-up workspace under `plugin-
 The reply box under the Chat section keeps an unsent draft per agent on the device you type on, never on the host: its words go into that agent's own composer draft through Paseo's plugin API (`useComposers`, Paseo 0.16+), so the chat shows them too; where Paseo can't give that composer, and always for pasted images, Follow-up keeps them in the app's own storage on that device (words in localStorage under `follow-up.reply-draft.<agentId>`, images in IndexedDB `follow-up-reply-drafts` on the web, memory on a phone). Send clears both.
 
 The Summary keeps its overviews in `plugin-data/follow-up/about.json` (gist, overview, linked rows, when and from what; never raw history) and logs each model call's tokens, cost and duration to the usage record, `usage.jsonl`, with no prompt or reply text; the turns Follow-up starts in agents (Auto-send repairs, the Assistant, recovery) get a row too, from Paseo's own usage numbers for that turn. To write one it reads the root agent's latest steps from its live timeline only when Paseo already has the agent loaded; otherwise it reads the first and last part of the agent's provider transcript on disk (Claude Code's `~/.claude/projects`, Codex's `~/.codex/sessions`), read-only, and never wakes the agent. It reads subagent titles from Paseo's agent list, PR titles and bodies with `gh pr view`, and only the Linear issues and Slack threads the workspace itself links, through the source directory (mcpproxy's `tool-read`, or without mcpproxy the agent reader below: an issue read and a thread read); there are no searches. The model is set under Settings → Agents (default Haiku). With Claude it runs as a headless `claude -p` with no tools, no MCP servers, no settings and no saved session. With Codex it runs as `codex exec --ephemeral` with no user config or rules, no shell tool and a read-only sandbox in an empty temporary folder. Either way it gets one turn, a 90-second timeout, and runs one call at a time; on timeout the whole process group is killed. Overviews are written ahead of time only for non-dormant workspaces in Needs you, at most 60 a day by default (Settings → Agents), and not while a Claude account is above 85% of a limit or the resource governor has paused background work; above its higher threshold, opening the section shows the cached overview and writes none.
+
+With Summaries on and the Pull requests page on, one background job sends that page's stacked PR titles, and nothing else, to Summaries' agent for a short name per stack, at most 40 times a day; the names are kept in `plugin-data/follow-up/stack-names.json` under hashes of the titles.
 
 Settings → Agents (`plugin-data/follow-up/agents.json`, its own file) chooses the provider, model, effort and mode for Summaries, the Assistant, recovery agents and the priority ranker. Missing or invalid entries use the defaults. The provider and model list comes from Paseo's provider snapshot. It is read only when that settings screen opens, and cached for ten minutes. A changed Assistant setting is never applied mid-conversation: Home offers a restart, and the new Assistant is handed the old one's last steps (read from its transcript on disk when it isn't loaded). The old agent is left as it is. A recovery agent on a different provider than the main agent keeps the main agent's system prompt, MCP servers and tool policy, and drops its provider-specific model, mode and options. `FOLLOW_UP_OVERSEER_PROVIDER` ("provider/model") overrides the Assistant's setting; it exists only for isolated test daemons.
 

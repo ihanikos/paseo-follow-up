@@ -183,10 +183,11 @@ test("the app starts a queued dispatch through its host's own Dispatch, from the
   calls.length = 0;
   await runCourier(NOW + 120_000);
   const names = calls.map(c => c.name);
-  assert.deepEqual(names, ["laptop:follow.fleet-rows-out", "dev-box:follow.fleet-rows", "laptop:follow.dispatch", "dev-box:follow.fleet-outbox-ack", "dev-box:follow.dispatch", "laptop:follow.fleet-outbox-ack"]);
-  assert.deepEqual(calls[2]!.input, forLap.dispatch);
-  assert.deepEqual(calls[3]!.input, { delivered: ["d1"] });
-  assert.deepEqual(calls[4]!.input, forDev.dispatch);
+  assert.deepEqual(names, ["laptop:follow.fleet-rows-out", "dev-box:follow.fleet-rows", "dev-box:follow.fleet-outbox-ack", "laptop:follow.dispatch", "dev-box:follow.fleet-outbox-ack", "laptop:follow.fleet-outbox-ack", "dev-box:follow.dispatch", "laptop:follow.fleet-outbox-ack"]);
+  assert.deepEqual(calls[2]!.input, { delivered: [], trying: ["d1"] }, "said before it goes");
+  assert.deepEqual(calls[3]!.input, forLap.dispatch);
+  assert.deepEqual(calls[4]!.input, { delivered: ["d1"] });
+  assert.deepEqual(calls[6]!.input, forDev.dispatch);
 });
 
 test("the dialog sends every per-host read and the dispatch through the chosen host's copy", () => {

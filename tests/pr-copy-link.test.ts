@@ -4,7 +4,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { buildInbox, inboxForAgent, type InboxPr, type PrInboxView, type Row } from "../shared/pr-inbox";
-import { copyLinks, graphiteUrl } from "../shared/forge";
+import { copyLinks, graphiteUrl, prSites } from "../shared/forge";
 import { PR_MENU_ACTIONS, prRowMenu } from "../shared/pr-menu";
 import { ROW_ACTIONS } from "../shared/row-menu";
 import { PRS_KEYS, copyLinkKey, prsKeysSheet } from "../shared/prs-keys";
@@ -91,4 +91,10 @@ test("copy-link: the pane's head has one copy button named as the menu's first c
   assert.match(body, /tr\(copyLinkLabel\(!!links\.github\)\)/, "Copy Graphite link or Copy link, as the row menu (copyLinkLabel)");
   assert.doesNotMatch(src, /copyGithubLink/, "Copy GitHub link is the row menu's item, which the pane's ⋯ menu draws");
   assert.match(src, /graphite: !!copyTarget\(\)\?\.github/, "the keys sheet names the key as its button");
+});
+
+test("every site a PR opens on is named, the one its repository ships through first", () => {
+  assert.deepEqual(prSites(viaGraphite), [{ site: "Graphite", url: graphiteUrl("acme/app", 42) }, { site: "GitHub", url: "https://github.com/acme/app/pull/42" }]);
+  assert.deepEqual(prSites(pr({ number: 44, repo: "acme/app" })), [{ site: "GitHub", url: "https://github.com/acme/app/pull/44" }]);
+  assert.deepEqual(prSites(gitlab), [{ site: "GitLab", url: gitlab.url }], "Graphite never holds a merge request");
 });

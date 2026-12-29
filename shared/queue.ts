@@ -13,6 +13,7 @@ import { dateText } from "./kept-intl";
  * runs the prompt (agent-manager recordSubmittedPrompt). So a send that left without a confirmation is never resent
  * blind: the agent's chat is read for it first.
  */
+/** `wake` is only read: an older version's file may hold one, and an unknown kind would drop the whole file. */
 export const QUEUE_KINDS = ["answer", "brief", "repair", "recovery", "message", "checks", "scheduled", "wake", "updates", "pr-repair"] as const;
 export type QueueKind = typeof QUEUE_KINDS[number];
 
@@ -159,6 +160,8 @@ export function envelopeParts(text: string): string[] {
 export const QUEUE_RECENT = 20;
 /** How many hand-off keys queue.json keeps (`handed`): far more than any store keeps batches waiting to hand over. */
 export const QUEUE_HANDED = 2_000;
+/** When a message left for its agent. The turn it starts can begin before the queue has written that it went (`settledAt`). */
+export const leftAt = (item: Pick<QueueItem, "envelope" | "settledAt"> | null | undefined): string | null => item?.envelope?.at ?? item?.settledAt ?? null;
 /** The quiet window: an envelope goes out once its workspace has been quiet this long… */
 export const QUEUE_QUIET_MS = 2_000;
 /** …but never later than this after its first item, so a stream of clicks can't starve it. */

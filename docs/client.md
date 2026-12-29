@@ -151,7 +151,7 @@ still controls focus. `tests/move-testids.test.ts` pins the strings, every rende
 | `client/sidebar-view.tsx`, `client/sidebar-visibility.ts`, `shared/sidebar-hosts.ts` | Home's list as Paseo's sidebar (on hosts that support it), and its registration. With two hosts or more it draws one list over every host: each host's copy registers its fleet entry (`registerSidebarSection`, placed by `assignHostSections`), `client/fleet.ts` merges them into one `HomeSources` and routes every action to the owning copy, a host without a compatible copy adds its workspaces as plain Quiet rows, and rows from hosts other than the main one carry the host's label (AGENTS.md invariants 356, 363, 364). `client/fleet-view.tsx` is the gate: the registry, the last-seen memory and `WithFleet`, through which Home, the Catch up it draws and the sidebar rows' badges read the same merged sources (one host: their own copy's, unchanged), with every action routed to the owning host and the detail pane naming the host (invariants 401-403). On a phone the list ends with room for Paseo's floating controls only where they float over the view: `FrameGuard` reports the window under the view's frame and `phoneEnd` drops the room on Paseo 0.21.2+, which bounds the view above them itself (invariant 413). |
 | `client/tab-showing.ts` | Whether a workspace's Follow-up tab is on screen (`useTabShowing`) and whether the side panel's column is (`useColumnShowing`); each reports its own root (web only). Beside the tab the side panel draws the new view's column, which drives the tab's reader (`tabLink`: the tab publishes its row, the panel sends picks); the tab gives the reader its whole width while the column shows (invariant 278). Pure part: `shared/tab-showing.ts`. |
 | `client/open-steps.ts` | Runs a picked row's open steps (`rowOpenSteps`, invariant 135): the workspace view's tab alone, or the agent's chat with the view docked in the side panel; `openRowChat` is Open chat's plan wherever it's offered (the view's More, the tab's Open chat). |
-| `client/row-badges.tsx`, `shared/row-badges.ts` | Paseo 0.17.1+: Follow-up's badges on Paseo's own sidebar workspace rows (`addWorkspaceRowBadgeItem`). One item, "Follow-up: Done" in the sidebar's Show menu: a green Done where Home shows the workspace as Done, read from the live store (no poll of its own). It replaces the worker's Done label there; older hosts register nothing and keep the label (invariant 113). |
+| `client/row-badges.tsx`, `shared/row-badges.ts` | Paseo 0.17.1+: Follow-up's badges on Paseo's own sidebar workspace rows (`addWorkspaceRowBadgeItem`). One item, "Follow-up: Done" in the sidebar's Show menu: a green Done where Home shows the workspace as Done, while no agent there has an ask open, read from the live store and the inbox (no poll of its own). It replaces the worker's Done label there; older hosts register nothing and keep the label (invariant 113). |
 | `client/panel.tsx` | The workspace view (`WorkspaceView`) and its two panels: this workspace only. In more than one column the cards' measured heights and placement live in `Columns`, so a card that changes height (a question picked or closed) redraws the columns and no other card (invariant `a-card-resize-redraws-no-other-card`, `tests/card-resize.test.ts`). |
 | `client/fold.tsx` | The one fold (panel-sections-fold): `useFold` (open or closed per device, per section) and `FoldButton` (the header button with its expanded state), used by every panel section (`Card`'s `fold`, Your questions) and settings' `Disclosure`. Section ids are `PANEL_FOLDS` (`shared/settings-nav.ts`). |
 | `client/recovery-actions.ts` | The Recovery block's one primary action per state (`recovery-offers-one-primary-action`): Retry recovery after a failure, Run recovery (or Run queued recovery) otherwise, plus Open recovery agent when an agent exists. |
@@ -191,6 +191,10 @@ still controls focus. `tests/move-testids.test.ts` pins the strings, every rende
 | `client/display-settings.ts` | `useDisplaySettings`: Display for a page of its switches; a save Paseo refused is said in a toast. |
 | `client/display-store.ts` | The Display store: the host's Display values as this client last read them (`displayValues`, `subscribeDisplay`, `useCardsOn` and the other live reads) and the Display document's followers. `contributeDisplay` (`client/display.tsx`) feeds it; it imports no screen, so anything can read it (invariant 357). |
 | `client/settings.tsx`, `client/settings-shell.tsx`, `client/settings-screens.ts` | The settings screens (one per category on Paseo 0.16, one with Follow-up's own tabs on 0.15) and their collapsible sections. |
+| `client/kept-device.ts` | The device settings document `follow-up-words` on Paseo's phone app: the words of a review nobody has yet (invariant 1465.7), through `client/kept.ts`, one save at a time |
+| `client/device-document.ts` | A settings document that stays on this device, where the phone app keeps things: how one is defined and read; used by `client/kept-device.ts`, `client/last-known-device.ts` and `client/view-store.ts`. What phones already hold is written out in `tests/device-documents.test.ts` |
+| `shared/page-storage.ts` | The page's own storage and the tab's, or null where there is none or the browser shuts it off |
+| `client/review-words.ts` | What this page knows of a review's words that the worker may not, in memory and on the device (invariants 1465.3 and 1465.7) |
 | `client/view-store.ts` | The device settings document `follow-up-view` (Paseo 0.16): view state per device, seeded once from localStorage; `<ViewSync />` mounts it on each surface ([settings.md](settings.md#where-settings-live)). |
 | `client/agents-page.tsx` | Settings → Agents: what Follow-up does by itself (which workspaces, fixes, Keep tasks moving and its parts, approvals, questions, the fold with Wait). |
 | `client/agents.tsx` | Settings → Agents: the shared job rows, with what only Settings has under each model. |
@@ -253,7 +257,8 @@ instead. It sends Paseo's own archive request (`archive_workspace_request`, what
 what Paseo's archive does: every agent in the workspace is archived (a running one stops), its terminals close, it
 leaves the list (and shows under Archived in search), and for a worktree Paseo created Paseo runs the teardown and
 deletes the folder with `git worktree remove --force`, so uncommitted changes there are lost; the branch and its
-commits stay and Paseo can restore it. The confirm step says so for this workspace (`archiveConfirm`), from what
+commits stay and Paseo can restore it, without the files that were only in that folder (`archive-questions-name-what-is-lost`,
+1148.7). The confirm step says so for this workspace (`archiveConfirm`), from what
 Paseo's workspace list already streams (`ArchiveFacts`: kind, `isPaseoOwnedWorktree`, `isDirty`, `diffStat`,
 `aheadOfOrigin`, a running status), never a new git read. Paseo's list streams `isDirty` only once something read the
 worktree's status, so while it's unknown (and no diff) the line says uncommitted changes, if any, are lost; it says
@@ -711,7 +716,7 @@ for an "-ing…" word, and React Native's bare `ActivityIndicator` outside `moti
 Every list that grows with use draws one page at a time (invariant `pr-scale-lists-batch-not-throw`, "every list
 pages"). One component, `client/paged-list.tsx`: `usePagedList` returns the rows to draw and the footer, and
 `PagedRows` is the same as an element, for a list inside a condition or a fold. Page math and copy are
-`shared/paged.ts` (`PAGE.size` 25 rows a page, `PAGE.preview` 5 folded; a fold that would hide 2 rows or fewer shows them all, `foldHides`, invariant 425). Headings in rich text step up in size (h1-h3, invariant 426).
+`shared/paged.ts` (`PAGE.size` 25 rows a page, `PAGE.preview` 5 folded; a fold that would hide 2 rows or fewer shows them all, `foldHides`, invariant 425). Headings in rich text step up in size (h1-h3, invariant 426). Text a person reads in full takes `reading={c}` with `text().reading` in place of `markdown={c}`: larger headings with room over them, clear bullets, inline code without a box.
 
 - **Folded**: a list with its own fold shows `preview` rows and "Show all N". **Opened**: one page and the pager:
   Show less on the left, then Previous, "26–50 of 312" (read as "Rows 26 to 50 of 312 …, page 2 of 13", a polite
@@ -1003,13 +1008,13 @@ made, as `![Image](<path>)` to a content-hashed file in its private temp folder.
 - **A thumbnail** (96 px tall, its own shape, on its own line; a click or tap opens the image viewer,
   `client/image-viewer.tsx`) when the text has room (not `plain`, and no clamp under 4 lines) and the source loads here:
   a Paseo attachment, read on the host through `follow.attachment-image` (only Paseo's attachment path shape,
-  `attachmentImagePath` in `shared/images.ts`; the real path, symlinks resolved, must sit directly in a
-  `paseo-attachments` or `paseo-attachments-<x>` folder, or its `user-<uid>/` folder, of the host's temp dir; then a
-  regular file, an image by its bytes that matches its extension, at most 5 MB), or a `data:image/...` URI. While it reads, the frame
+  `attachmentImagePath` in `shared/images.ts`; the real path, symlinks resolved, must be directly in
+  `paseo-attachments` in the daemon's home, where Paseo keeps them, or in the folder a Paseo before 0.19 used:
+  `paseo-attachments` or `paseo-attachments-<x>`, or its `user-<uid>/` folder, of the host's temp dir; then a regular file, an image by its bytes that matches its extension, at most 5 MB), or a `data:image/...` URI. While it reads, the frame
   holds the thumbnail's place. Reads are cached per source in the client (24 MB at most).
 - **A quiet "Image" chip** (inline, muted, an image glyph before its words; the alt text, up to 40 characters, when it
-  says more) otherwise: a clamped or inert line, a read the host refused (Paseo clears its temp folder when it
-  restarts), bytes that don't draw, another local path. It says why on hover and to screen readers ("This image is no
+  says more) otherwise: a clamped or inert line, a read the host refused (the file is gone: an older Paseo kept them in the temp
+  dir, which the system clears), bytes that don't draw, another local path. It says why on hover and to screen readers ("This image is no
   longer on this machine." for an attachment, else "Can't show this image here.").
 - **A remote http(s) image** is a chip that opens it in the browser (the link colour, an external-link glyph after its
   words, no fill), never loaded in place: loading it on render would tell whatever host the text names (an agent
@@ -1143,7 +1148,8 @@ command. The Assistant's box has no list.
 Paseo rebuilds Follow-up's view whenever the window crosses its compact breakpoint (768 px): a phone or tablet rotated,
 a desktop window narrowed. Every component under the view mounts again, so state held in one is lost. What the developer
 has open or typed lives in `client/kept.ts` instead: `useKept(key, initial)` is `useState` whose value lives in the
-module, so a remount under the same key reads it back (memory only; a reload starts clean). Keys name the place and the
+module, so a remount under the same key reads it back (memory only; a reload starts clean, but for the words of a review nobody has yet, which are
+on the device too: invariant 1465.7). Keys name the place and the
 thing (`panel:<workspace>:sheet`, `answer:<workspace>:<question>:words`, `ask:<workspace>`), so the side panel and the tab,
 or two workspaces, never share one. Setting a value back to its initial one (a sheet closed, a draft sent) forgets it.
 
@@ -1201,6 +1207,19 @@ the text, and `chipLineTop` keeps a single chip line `CHIP_CENTRE_MARGIN` below 
 room, so on a wrapped row a centre press can land on a chip; the title line opens the row. Every hook in a component runs before its first early return (invariant 277; `tests/hooks-before-return.test.ts` sweeps
 `client/`; no lint runs here): ChipLine's held-pick branch once returned before two `useRef` calls and blanked Home
 (React #300) when an option was picked.
+
+A chip that starts work (`starts`, the Assistant's cards) starts it only when its label says all that the card would have
+said before the press (`chipActs`, invariant 1472, `a-chip-starts-what-it-says`): the label is drawn whole, its option has no line under it,
+the card has no text above its options, and its question only repeats the title. Else a press opens the card
+with that option already picked (its draft, client/question-draft.ts), so the next press is Start it; opening sends nothing.
+When the Assistant's chat or panel on screen shows that question already, no second card opens: `showAsk`
+(`client/ask-in-sight.ts`) scrolls to the card there, with the option picked, and puts the focus on its Start it. In sight
+means the list it scrolls in is drawn and on top; a closed, hidden or covered chat, another chat, or one without the
+question opens the card, and so does the phone app. The label
+takes the room it needs in `fitChips`. On a phone the first such chip that doesn't fit one line has the row's whole
+width and two lines (`tall`), and one that is judged to fit is drawn without a line limit, so it is never cut; a longer label opens the card. An ordinary option's chip answers as before. The Assistant's own row
+(`OverseerRow`, `overseerRowState`) has its first open ask's chips, on Home and in the sidebar view: the same `ChipLine`,
+the same wait of 6 seconds with Undo.
 
 ## The agents pill
 

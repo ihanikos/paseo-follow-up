@@ -379,17 +379,22 @@ function linearBase(file: LinkedFile | null): string | null {
   }
   return null;
 }
+/** Where a Linear key in a PR's words lives: the workspace's address and its teams, when both are known. */
+export function linearHome(file: LinkedFile | null): { base: string; teams: string[] } | undefined {
+  const base = linearBase(file); return base ? { base, teams: knownTeams(file) } : undefined;
+}
 /**
  * What a PR is about, from what Follow-up already has (never a read of its own): the GitHub issues the PR closes (they
  * ride the pane's one request), the Linear keys in its branch, and the issues its workspace linked. A branch key reads
  * its title, state and URL from any workspace's linked item with that key; one nobody linked still opens, at the
- * Linear workspace's address another item gives, or shows as plain words when none does. Each key once, closing
+ * Linear workspace's address another item gives, or shows as plain words when none does; its title then comes from
+ * Linear's own comment on the PR, or from the developer's kept Linear queue (`queue`). Each key once, closing
  * issues first, at most PR_ISSUES_MAX.
  */
-export function prIssueLinks(o: { file: LinkedFile | null; workspace: string | null; branch: string; closing?: readonly PrIssueLink[] }): PrIssueLink[] {
+export function prIssueLinks(o: { file: LinkedFile | null; workspace: string | null; branch: string; closing?: readonly PrIssueLink[]; queue?: readonly { key: string; title: string; url: string | null }[] }): PrIssueLink[] {
   const out = new Map<string, PrIssueLink>();
   const add = (i: PrIssueLink) => { if (!out.has(i.key) && out.size < PR_ISSUES_MAX) out.set(i.key, i); };
-  for (const i of o.closing ?? []) add(i);
+  for (const i of o.closing ?? []) if (i.kind === "issue") add(i);
   const all = Object.entries(o.file?.workspaces ?? {});
   const known = (key: string) => (o.workspace ? o.file?.workspaces[o.workspace]?.items.find(i => i.key === key) : undefined) ?? all.flatMap(([, ws]) => ws.items).find(i => i.key === key);
   const base = linearBase(o.file);
@@ -398,10 +403,16 @@ export function prIssueLinks(o: { file: LinkedFile | null; workspace: string | n
   // A branch word is a key only when its team's prefix is on a real Linear item Follow-up holds: "kai/change-2210"
   // looks like CHANGE-2210, but no team CHANGE exists, so it's left out rather than linked to an issue nobody has.
   const teams = new Set(knownTeams(o.file));
-  for (const key of keysFromBranch(o.branch)) {
-    if (removed.has(key) || !teams.has(key.split("-")[0]!)) continue;
-    const item = known(key);
-    add(item ? asIssue(item) : { kind: "linear", key, title: null, url: base ? `${base}/issue/${key}` : null, status: null, tone: null });
+  // What Linear's own comment on the PR links, and its title there; else the title the kept queue has for it.
+  const said = new Map((o.closing ?? []).flatMap(i => i.kind === "linear" ? [[i.key, i] as const] : []));
+  const home = (url: string | null) => /^https:\/\/linear\.app\/[^/]+/.exec(url ?? "")?.[0] ?? null;
+  for (const key of new Set([...keysFromBranch(o.branch), ...said.keys()])) {
+    const link = said.get(key), item = known(key);
+    if (removed.has(key) || !link && !teams.has(key.split("-")[0]!)) continue;
+    const url = item?.url ?? link?.url ?? (base ? `${base}/issue/${key}` : null);
+    // Two Linear workspaces can both have an ACME-12, so the queue's title counts only at the same address.
+    const title = item?.title ?? link?.title ?? o.queue?.find(i => i.key === key && !!home(url) && home(i.url) === home(url))?.title ?? null;
+    add({ ...(item ? asIssue(item) : { kind: "linear", key, status: null, tone: null }), title, url });
   }
   const own = o.workspace ? o.file?.workspaces[o.workspace]?.items ?? [] : [];
   for (const i of own) if (i.kind === "linear" || i.kind === "issue") add(asIssue(i));

@@ -7,12 +7,13 @@ import { Icon } from "@getpaseo/plugin/client/ui";
 import { type PluginSvgIcon } from "@getpaseo/plugin/client";
 import { PressScale, Spinner } from "./motion";
 import { usePrLinkSeam } from "./pr-link-seam";
-import { disabledPrimary, isLight, raised, tint, withAlpha, type Colors, type Theme } from "./theme";
+import { disabledPrimary, isLight, quiet, raised, tint, withAlpha, type Colors, type Theme } from "./theme";
 import { FoldButton, PANEL_FOLDS, useFold, type PanelFold } from "./fold";
 import { HintBubble, HintIcon, useHint } from "./hint";
 import { messageEnter, readSendShortcut } from "../shared/send-shortcut";
 import { labelWithKey, watchBadgeText } from "./anywhere-actions";
 import { hoverTitle } from "./hover-title";
+import { pageStorage } from "../shared/page-storage";
 
 export type { Theme } from "./theme";
 
@@ -40,9 +41,10 @@ export const text = (colors: Colors, compact = false) => {
     /**
      * People's and agents' writing read in full (a PR's description, its reviews and comments): Paseo's default Content
      * size (15, 16 on a phone, `paseoDefaultContent`), drawn inside RichText so it follows the Content size setting
-     * (invariant 479). Follow-up's own lines stay on `body`.
+     * (invariant 479), a tone softer than the foreground. RichText's `reading` lays it out. Follow-up's own lines stay on
+     * `body`. A getter: only the surfaces that read mix the tone.
      */
-    reading: { color: colors.foreground, fontSize: compact ? 16 : 15, lineHeight: compact ? 24 : 22, ...cap(1.4) },
+    get reading() { return { color: quiet(colors.surface0, colors, 0.1), fontSize: compact ? 16 : 15, lineHeight: compact ? 24 : 22, ...cap(1.4) }; },
     meta: { color: colors.foregroundMuted, fontSize: 12, lineHeight: 17, fontVariant: ["tabular-nums" as const], ...cap(1.25) },
     small: { color: colors.foregroundMuted, fontSize: 11, lineHeight: 15, fontVariant: ["tabular-nums" as const], ...cap(1.25) },
     label: { color: colors.foreground, fontSize: compact ? 14 : 13, lineHeight: compact ? 20 : 18, fontWeight: "600" as const, ...cap(1.4) },
@@ -104,22 +106,23 @@ export function useTopInset(): number {
 
 type DomKey = { key: string; metaKey: boolean; ctrlKey: boolean; altKey: boolean; shiftKey: boolean; repeat: boolean; isComposing?: boolean; keyCode?: number; defaultPrevented?: boolean; target: unknown; preventDefault(): void; stopPropagation(): void };
 type DomNode = { addEventListener(t: "keydown", f: (e: DomKey) => void): void; removeEventListener(t: "keydown", f: (e: DomKey) => void): void };
-const isMac = () => typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test((navigator as { platform?: string }).platform ?? navigator.userAgent ?? "");
-/** The page's localStorage, or null where there is none or it throws (a sandboxed frame). */
-const webStorage = () => { try { return (globalThis as { localStorage?: { getItem(k: string): string | null } }).localStorage ?? null; } catch { return null; } };
+export const isMac = () => typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test((navigator as { platform?: string }).platform ?? navigator.userAgent ?? "");
 /** "⌘↵" on a Mac, "Ctrl ↵" elsewhere: the hint a primary Button shows on desktop web. */
 export const submitHint = () => isMac() ? "⌘↵" : "Ctrl ↵";
+
+/** Spread on a field while its own Enter picks a row: the scope hears the key before the field does, and would take it. */
+export const OWN_ENTER = { dataSet: { ownEnter: "1" } } as object;
 
 /**
  * What a keydown inside a SubmitScope does. Cmd+Enter (Ctrl+Enter off a Mac) submits from anywhere, including the
  * note field. Plain Enter submits only when focus is on nothing that uses Enter itself: not a button, a link, a radio
  * or a switch, and not a multiline field unless that field is a message box whose Enter sends (`send` "enter": Paseo's
- * composer rule, shared/send-shortcut.ts). Repeats, IME composition (keyCode 229 too) and Shift/Alt never submit.
+ * composer rule, shared/send-shortcut.ts), and not a field whose Enter picks a row now (`own`, OWN_ENTER). Repeats, IME composition (keyCode 229 too) and Shift/Alt never submit.
  */
-export function submitKey(e: Pick<DomKey, "key" | "metaKey" | "ctrlKey" | "altKey" | "shiftKey" | "repeat" | "isComposing" | "keyCode">, target: { tag?: string; role?: string | null; multiline?: boolean; send?: "enter" | "mod-enter" }, mac: boolean): boolean {
+export function submitKey(e: Pick<DomKey, "key" | "metaKey" | "ctrlKey" | "altKey" | "shiftKey" | "repeat" | "isComposing" | "keyCode">, target: { tag?: string; role?: string | null; multiline?: boolean; send?: "enter" | "mod-enter"; own?: boolean }, mac: boolean): boolean {
   if (e.key !== "Enter" || e.repeat || e.isComposing || e.keyCode === 229 || e.altKey || e.shiftKey) return false;
   if (mac ? e.metaKey : e.ctrlKey) return true;
-  if (e.metaKey || e.ctrlKey) return false;
+  if (e.metaKey || e.ctrlKey || target.own) return false;
   const tag = (target.tag ?? "").toUpperCase();
   if (tag === "TEXTAREA" || target.multiline) return target.send === "enter";
   if (tag === "BUTTON" || tag === "A" || tag === "SELECT") return false;
@@ -146,8 +149,8 @@ export function SubmitScope({ enabled, onSubmit, children, style, accessibilityR
       if (e.defaultPrevented) return;
       const t = e.target as { tagName?: string; getAttribute?: (n: string) => string | null } | null;
       // Paseo's "Send with" setting is read on each press, so a change there applies at once, with no reload.
-      const send = latest.current.message ? messageEnter(true, latest.current.compact, readSendShortcut(webStorage())) : undefined;
-      const target = { tag: t?.tagName, role: t?.getAttribute?.("role") ?? null, send };
+      const send = latest.current.message ? messageEnter(true, latest.current.compact, readSendShortcut(pageStorage())) : undefined;
+      const target = { tag: t?.tagName, role: t?.getAttribute?.("role") ?? null, send, own: t?.getAttribute?.("data-own-enter") === "1" };
       const tag = (target.tag ?? "").toUpperCase();
       if (latest.current.onLetter && /^[a-z]$/i.test(e.key) && !e.metaKey && !e.ctrlKey && !e.altKey && !e.repeat && !e.isComposing && tag !== "INPUT" && tag !== "TEXTAREA" && t?.getAttribute?.("contenteditable") !== "true") {
         if (latest.current.onLetter(e.key.toUpperCase())) { e.preventDefault(); e.stopPropagation(); }
@@ -318,12 +321,12 @@ export function Glyph({ icon, size, color }: { icon: string | PluginSvgIcon; siz
 }
 
 /** An icon-only button: its label is its accessibility label, its hover title and its long-press text (an-icon-says-what-it-is). */
-export function IconButton({ icon, label, onPress, theme, compact = false, disabled = false, spinning = false, expanded, color, nativeID }: { icon: string; label: string; onPress: () => void; theme: Theme; compact?: boolean; disabled?: boolean; spinning?: boolean; /** A button that opens a menu: whether it is open. */ expanded?: boolean; color?: string; nativeID?: string }) {
+export function IconButton({ icon, label, onPress, theme, compact = false, disabled = false, spinning = false, expanded, color, nativeID, role = "button" }: { icon: string | PluginSvgIcon; role?: "button" | "link"; label: string; onPress: () => void; theme: Theme; compact?: boolean; disabled?: boolean; spinning?: boolean; /** A button that opens a menu: whether it is open. */ expanded?: boolean; color?: string; nativeID?: string }) {
   const c = theme.colors;
   const size = compact ? 44 : 28;
-  return <PressScale {...hoverTitle(label)} nativeID={nativeID} accessibilityRole="button" accessibilityLabel={label} aria-expanded={expanded} disabled={disabled} onPress={onPress} hitSlop={compact ? 0 : 6}
+  return <PressScale {...hoverTitle(label)} nativeID={nativeID} accessibilityRole={role} accessibilityLabel={label} aria-expanded={expanded} disabled={disabled} onPress={onPress} hitSlop={compact ? 0 : 6}
     style={({ pressed, hovered }) => ({ width: size, height: size, borderRadius: 6, alignItems: "center", justifyContent: "center", backgroundColor: pressed ? c.surface2 : hovered ? c.surface1 : "transparent", opacity: disabled && !spinning ? 0.45 : 1 })}>
-    {spinning ? <Spinner color={color ?? c.foregroundMuted} size={14} label={label} /> : <Icon name={icon} size={compact ? 18 : 15} color={color ?? c.foregroundMuted} />}
+    {spinning ? <Spinner color={color ?? c.foregroundMuted} size={14} label={label} /> : <Icon {...typeof icon === "string" ? { name: icon } : { icon }} size={compact ? 18 : 15} color={color ?? c.foregroundMuted} />}
   </PressScale>;
 }
 
@@ -451,6 +454,10 @@ export function focusSoon(id: string, tries = 20): void {
 }
 /** Web: the focus came from the keyboard (:focus-visible), so a click never draws the ring. */
 export const keyboardFocus = () => { try { return !!(globalThis as { document?: { activeElement?: { matches?(q: string): boolean } | null } }).document?.activeElement?.matches?.(":focus-visible"); } catch { return true; } };
+/** What a Pressable's style function is told, which React Native's types leave out. */
+export const hovered = (s: unknown) => !!(s as { hovered?: boolean }).hovered;
+export const focused = (s: unknown) => !!(s as { focused?: boolean }).focused;
+
 /** The keyboard focus ring: buttons ring outside (offset 2); list rows ring inside their own bounds (`inset`). */
 export const focusRing = (focused: boolean | undefined, c: Colors, inset = false) => focused && Platform.OS === "web" && keyboardFocus()
   ? ({ outlineWidth: 2, outlineStyle: "solid", outlineColor: withAlpha(c.accent, 0.6), outlineOffset: inset ? -2 : 2 } as object) : {};

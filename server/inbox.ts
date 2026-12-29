@@ -11,7 +11,7 @@ import { WriteBehind } from "./write-behind";
 import { stableMessageId, withDeadline } from "./delivery";
 import type { MessageQueue, Resolution } from "./message-queue";
 import { wordsOrImages, type ImageRef } from "../shared/images";
-import { deliveryOf, type QueueItem, type QueueItemInput } from "../shared/queue";
+import { deliveryOf, envelopeParts, type QueueItem, type QueueItemInput } from "../shared/queue";
 import { BackgroundAgents } from "./background-agents";
 import { deepFreeze } from "./store";
 import { copyOnAccess, detach, peek, type Changes } from "./cow";
@@ -270,12 +270,14 @@ export interface Directory {
   tail(id: string, limit: number): Promise<unknown[]>;
   /** A tail read off a turn: re-checks the agent is loaded with a fresh fetch first (never wakes one). */
   liveTail?(id: string, limit: number): Promise<unknown[]>;
-  /** The same with each entry's time, oldest first: the last page, or back to `since` (a few pages at most). Null when the agent isn't loaded. */
-  liveEntries?(id: string, since: string | null): Promise<{ item: unknown; timestamp?: string }[] | null>;
   /** The ended turn's items, oldest first, read once per turn end and shared with the engine (inbox-directory.ts). */
   turnItems?(id: string, turnId: string | null): Promise<unknown[]>;
   /** A turn start's read: what's new since the agent's last read, normally the prompt (a-turn-s-timeline-is-read-once). */
   turnStart?(id: string): Promise<unknown[]>;
+  /** One finished turn by its id, read once more after its own read failed; empty when the agent isn't loaded. */
+  turnAgain?(id: string, turnId: string): Promise<unknown[]>;
+  /** The chat back to questions the agent owes (turn-timeline.ts lookBack); null when the agent isn't loaded. Read only while one is owed. */
+  lookBack?(id: string, o: import("./turn-timeline").LookBack): Promise<import("./turn-timeline").LookedBack | null>;
   /** Messages that joined the agent's running turns since the last call, from those same reads (turn-timeline.ts takeJoined). */
   joined?(id: string): { item: unknown; at: number | null; started?: boolean }[];
   clearAttention(ids: string[]): Promise<void>;
@@ -290,8 +292,9 @@ export type BriefHost = {
   /**
    * invariant 905: the questions this agent asked since `since` (its turn's start) that are still open, as the needs_you
    * record `questions: [...]` would make. Read only when the turn made no needs_you call. Null when there are none.
+   * `heard`: the messages that arrived in the turn, which can tell of a card the worker made (a-new-card-is-in-the-chat).
    */
-  turnQuestions?(agentId: string, since: number, until: number, turnId: string | null): Promise<NeedsYouRecord | null>;
+  turnQuestions?(agentId: string, since: number, until: number, turnId: string | null, heard?: readonly string[]): Promise<NeedsYouRecord | null>;
   /** The agent's newest open PR in a tracked workspace, with facts. */
   pr(agentId: string, event?: string | null): Promise<PrState | null>;
   /** Every open PR in the agent's tracked workspace, each with its own facts: a brief that links one shows that PR. */
@@ -299,7 +302,7 @@ export type BriefHost = {
   /** The tracked workspace the agent is main in, for PR moves and questions. */
   workspaceId?(agentId: string): Promise<string | null>;
   /** Which of these stored questions are settled, and how (invariant 300): a pick on one is refused. */
-  settledQuestions?(workspaceId: string, ids: string[]): Promise<ReadonlyMap<string, "answered" | "removed" | "closed">>;
+  settledQuestions?(workspaceId: string, ids: string[], /** A pick is about to be sent: one that starts work is refused (a-press-runs-its-plan). */ picking?: boolean): Promise<ReadonlyMap<string, "answered" | "removed" | "closed">>;
   /** The items on this brief's card right now (shared/card-items.ts cardItemKeys), as it closes. Sync: read inside the inbox's write. */
   beside?(agentId: string, brief: Brief): string[];
   /** A brief collapsed; its decisions stored as questions may need settling. */
@@ -370,7 +373,9 @@ export function autoBrief(event: InboxEvent, prev?: Entry): BriefEvent | null {
     if (!event.live.includes("ci") && !event.live.includes("review")) kinds.push("review");
     return kinds.length ? { type: "fact_ended", kinds, ...(event.requested?.length ? { requested: event.requested } : {}) } : null;
   }
-  if (event.type === "ask_ended") return { type: "ask_ended", briefId: event.briefId };
+  if (event.type === "ask_ended") return { type: "ask_ended", briefId: event.briefId, ...(event.why ? { why: event.why } : {}) };
+  if (event.type === "ask_back") return { type: "ask_back", briefId: event.briefId };
+  if (event.type === "ask_quiet") return { type: "ask_quiet", briefId: event.briefId, quiet: event.quiet };
   return null;
 }
 /** Session Guard's note and reset time, read defensively: anything unexpected shows as no detail. */
@@ -385,6 +390,10 @@ const DAY = 24 * 3_600_000;
 const LIST_FRESH_MS = 3_000;
 /** The longest one directory call (list agents, clear the unread dot) may stay in flight. */
 const DIRECTORY_MS = 20_000;
+/** How many answer messages are kept per agent until a turn of its ends by itself. */
+const ANSWERS_HEARD_MAX = 20;
+/** What a turn asks, from its needs_you record. */
+const asIts = (r: NeedsYouRecord | null): Pick<TurnSources, "agent" | "askedAt" | "questionIds"> => ({ agent: r?.call ?? null, ...(r ? { askedAt: new Date(r.at).toISOString(), questionIds: r.questionIds ?? [] } : {}) });
 const stub = (a: InboxAgent): AgentInfo => ({ id: a.id, workspaceId: a.workspaceId, parentAgentId: a.parentAgentId ?? null, title: null, status: "", archivedAt: null, updatedAt: null, lastUserMessageAt: null, requiresAttention: false, attentionReason: null });
 const one = (text: string, max = 140) => { const line = text.replace(/\s+/g, " ").trim(); return line.length > max ? `${line.slice(0, max - 1)}…` : line; };
 const lastLine = (text: string) => one(text.split(/\n+/).map(l => l.trim()).filter(Boolean).at(-1) ?? "");
@@ -507,6 +516,15 @@ export class Inbox {
   /** The current turn per agent, from turn starts, so a needs_you call is matched to the turn it was made in. */
   /** Each running root turn: its id, when it started, and `asked`: the developer's own message started it (invariant 281). */
   private turns = new Map<string, { turnId: string | null; at: number; asked?: boolean }>();
+  /**
+   * a-new-card-is-in-the-chat: what Follow-up told each agent of the developer's answers since its last turn that ended by
+   * itself. A turn's items start at its last message, so one that arrived before that isn't among them.
+   */
+  private answersHeard = new Map<string, string[]>();
+  private hears(agentId: string, items: readonly unknown[]): void {
+    const told = items.flatMap(i => { const m = i as { type?: string; text?: unknown } | null; return m?.type === "user_message" && typeof m.text === "string" && envelopeParts(m.text).some(p => p.startsWith("Follow-up answer ")) ? [m.text] : []; });
+    if (told.length) this.answersHeard.set(agentId, [...new Set([...this.answersHeard.get(agentId) ?? [], ...told])].slice(-ANSWERS_HEARD_MAX));
+  }
   private async previousBriefAt(agentId: string): Promise<number | null> {
     const at = (await this.store.snapshot()).entries[agentId]?.brief?.at;
     const ms = at ? Date.parse(at) : NaN;
@@ -528,7 +546,17 @@ export class Inbox {
     const [record, pr, prs] = await Promise.all([b.call(agentId).catch(() => null), b.pr(agentId).catch(() => null), b.prs?.(agentId).catch(() => []) ?? []]);
     const stated = record && (turnId && record.turnId === turnId || since !== null && record.at >= since && record.at <= until) ? record : null;
     const current = stated ?? (since !== null ? await b.turnQuestions?.(agentId, since, until, turnId).catch(() => null) ?? null : null);
-    return { agent: current?.call ?? null, ...(current ? { askedAt: new Date(current.at).toISOString(), questionIds: current.questionIds ?? [] } : {}), pr, prs };
+    return { ...asIts(current), pr, prs };
+  }
+  /**
+   * a-new-card-is-in-the-chat: a turn that heard of a card the worker made has it as its ask, also when it said that
+   * nothing is needed. One that asks something itself keeps that, and its card shows every open item anyway.
+   */
+  private async withNewCards(agentId: string, stated: TurnSources, heard: readonly string[], since: number | null, until: number, turnId: string | null): Promise<TurnSources> {
+    const done = stated.agent?.kind === "done";
+    if (!heard.length || stated.agent && !done) return stated;
+    const asks = await this.o.briefs?.turnQuestions?.(agentId, done || since === null ? Infinity : since, until, turnId, heard).catch(() => null);
+    return asks ? { ...stated, ...asIts(asks) } : stated;
   }
 
   /** A decider that creates a brief, flagged when the event's reason is newly on the entry. */
@@ -604,6 +632,7 @@ export class Inbox {
     const at = this.now();
     this.turns.set(agent.id, { turnId: turnId ?? null, at });
     const items = await (this.o.directory.turnStart?.(agent.id) ?? this.o.directory.tail(agent.id, 20)).catch(() => []);
+    this.hears(agent.id, items);
     const prompt = turnPrompt(items);
     const sender = prompt.from ?? await classify(prompt.message, agent.id, at, this.o.sources);
     // The messages of the turn before (a stopped one is read only now) come first: one may be that turn's own prompt.
@@ -640,8 +669,10 @@ export class Inbox {
    * `started`: the turn's own prompt, added after the turn start was read and counted; it corrects that count.
    */
   private async countJoined(agentId: string, now: number): Promise<void> {
+    const joined = this.o.directory.joined?.(agentId) ?? [];
+    this.hears(agentId, joined.map(j => j.item));
     if (!this.o.load) return;
-    for (const { item, at, started } of this.o.directory.joined?.(agentId) ?? []) {
+    for (const { item, at, started } of joined) {
       const { message, from, by } = turnPrompt([item]);
       if (started && this.o.load.startedBy(agentId, from ?? await classify(message, agentId, at ?? now, this.o.sources), by)) continue;
       const text = message ? messageSender(message.text) : null;
@@ -685,7 +716,7 @@ export class Inbox {
     const asked = !!this.turns.get(agent.id)?.asked;
     const since = turnAt ?? await this.previousBriefAt(root.rootId);
     this.turns.delete(agent.id);
-    const stated = await this.sources(agent.id, since, turnId, endedAt);
+    let stated = await this.sources(agent.id, since, turnId, endedAt);
     if (outcome.kind === "completed") {
       const items = await (this.o.directory.turnItems?.(agent.id, turnId) ?? this.o.directory.tail(agent.id, 20)).catch(() => []);
       await this.countJoined(agent.id, endedAt);
@@ -694,6 +725,10 @@ export class Inbox {
       if (compactionOnly(items)) return;
       // One that failed to, while a full conversation is compacted: whoever runs it says what came of it, on the card.
       if (compactionFailed(items) && (await this.store.snapshot()).entries[root.rootId]?.compacting) return;
+      this.hears(agent.id, items);
+      const heard = this.answersHeard.get(agent.id) ?? [];
+      this.answersHeard.delete(agent.id);
+      stated = await this.withNewCards(agent.id, stated, heard, since, endedAt, turnId);
       // Never Follow-up's own bookkeeping continuation's reply (finishedReply).
       const saved = /^[\w-]+$/.test(agent.id) ? await readFile(join(this.hookState, `bookkeeping-${agent.id}.json`), "utf8").then(t => JSON.parse(t), () => null) : null;
       const reply = { text: finishedReply(items, saved, turnAt) };
@@ -911,7 +946,7 @@ export class Inbox {
     // sends nothing.
     const picked = [input.decisionId, ...(input.choices ?? []).map(c => c.decisionId)].filter((id): id is string => !!id && b.questionIds.includes(id));
     if (picked.length && b.workspaceId && this.o.briefs?.settledQuestions) {
-      const settled = await this.o.briefs.settledQuestions(b.workspaceId, picked);
+      const settled = await this.o.briefs.settledQuestions(b.workspaceId, picked, true);
       const [id, how] = [...settled][0] ?? [];
       if (id) throw new Error(`${id} was already ${how}, so nothing was sent. Reload to see the card as it is now.`);
     }
@@ -1583,7 +1618,7 @@ export class Inbox {
       // (a-running-agent-is-not-finished, running-is-not-stale).
       const running = ["running", "initializing"].includes(agent.status);
       const turnStartedAt = !running ? null : turn ? new Date(turn.at).toISOString() : agent.lastUserMessageAt ?? null;
-      const flagged = liveFlag(agent.status, e?.needs ?? null, e?.brief ? { kind: e.brief.kind, source: e.brief.source, state: e.brief.state, ask: e.brief.ask, questionIds: e.brief.questionIds, at: e.brief.at, ...(reviewersBriefPr(e.brief) ? { prKey: reviewersBriefPr(e.brief)! } : {}) } : null, turnStartedAt, !!agent.backgroundWork, this.waitingMains.has(agent.id));
+      const flagged = liveFlag(agent.status, e?.needs ?? null, e?.brief ? { kind: e.brief.kind, source: e.brief.source, state: e.brief.state, ask: e.brief.ask, questionIds: e.brief.questionIds, at: e.brief.at, ...(reviewersBriefPr(e.brief) ? { prKey: reviewersBriefPr(e.brief)! } : {}), ...(e.brief.quiet ? { quiet: true } : {}) } : null, turnStartedAt, !!agent.backgroundWork, this.waitingMains.has(agent.id));
       const live = alerted.has(agent.id) ? besideAlert(flagged) : flagged;
       return {
       agentId: agent.id, workspaceId: agent.workspaceId, title: agent.title || "Agent",

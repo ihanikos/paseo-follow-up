@@ -92,8 +92,9 @@ test("start_workspace hands the pick to New's dispatch, and confirm sends the sa
   assert.equal(plan.plan.agent, "codex lumen-9-pro", "the dry run names the agent");
   assert.deepEqual(calls[0].agent, { provider: "codex", model: "Lumen 9 Pro", thinking: "extra high" }, "Dispatch checks and resolves it, as for its own Agent chip");
   await f.overseer.act({} as never, (await f.overseer.state()).agentId!, "start_workspace", { confirm: true, planId: plan.planId });
-  assert.deepEqual(calls[1].agent, calls[0].agent);
-  assert.equal(calls[1].expectHash, "h7");
+  const started = calls.at(-1)!;
+  assert.deepEqual(started.agent, calls[0].agent);
+  assert.equal(started.expectHash, "h7");
   const none = await f.act({ task: "the export retry" });
   assert.ok(none.planId);
   assert.equal(calls.at(-1)!.agent, undefined, "no pick: New's default agent");
@@ -115,7 +116,8 @@ test("the tool lists take the pick", () => {
   const start = mcp.split("\n").find(l => l.includes('["start_workspace", "Start a new workspace with an agent'))!; // the Assistant's
   for (const k of ["provider: string", "model: string", "thinking: string"]) assert.ok(start.includes(k), k);
   const dispatch = mcp.split("\n").find(l => l.includes('["dispatch", "Start work like New'))!;
-  assert.match(dispatch, /agent: \{ type: "object"/);
+  assert.match(dispatch, /agent: dispatchAgent\b/);
+  assert.match(mcp, /const dispatchAgent = \{ type: "object"/);
 });
 
 // A partial pick keeps the configured rest (CodeRabbit on #689): the pick is laid over the configured agent before

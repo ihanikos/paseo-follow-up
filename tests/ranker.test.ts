@@ -84,7 +84,9 @@ test("ranker: a dry run reads and ranks but writes nothing", async t => {
   const r = await f.ranker.run({ trigger: "manual", dryRun: true });
   assert.equal(r.ok, true); assert.equal(r.priorities.length, 2);
   await assert.rejects(stat(join(f.dir, "priorities.json")), "no priorities written");
-  await assert.rejects(stat(join(f.dir, "ranker.json")), "no ranker state written");
+  // The plan it read is kept (one-plan-read-at-a-time): the ranking after it doesn't pay for it again.
+  const { planning, ...rest } = await f.ranker.state();
+  assert.equal(planning?.value.title, "Week 46"); assert.deepEqual([rest.lastRunAt, rest.lastHash, rest.last, rest.runsToday], [null, null, null, 0], "nothing of the ranking written");
 });
 
 test("ranker: unchanged inputs skip the model; a change calls it again", async t => {
@@ -112,14 +114,15 @@ test("ranker: unchanged rankings are re-stamped before Home's 6-hour freshness r
   assert.ok((await f.priorities.read())[0].at > first); assert.equal(f.calls.length, 1);
 });
 
-test("ranker: markDue (the morning's Ask items changed) lets the next scheduled tick run once inside the cadence", async t => {
+test("ranker: markDue (the morning's Ask items changed) lets a scheduled tick run once inside the cadence, an hour after the last ranking", async t => {
   let n = 0;
-  const f = await fixture(t, { role: { cadenceMinutes: 60 }, sources: { async linear() { n++; return [{ ...LINEAR[0], title: `changed ${n}` }]; } } });
+  const f = await fixture(t, { role: { cadenceMinutes: 480 }, sources: { async linear() { n++; return [{ ...LINEAR[0], title: `changed ${n}` }]; } } });
   assert.equal((await f.ranker.tick())?.skipped, null);
   f.setNow(NOW + 10 * 60_000); assert.equal(await f.ranker.tick(), null, "within the cadence");
   f.ranker.markDue();
-  f.setNow(NOW + 11 * 60_000); assert.equal((await f.ranker.tick())?.skipped, null, "due once: today's items reach today's rank");
-  f.setNow(NOW + 12 * 60_000); assert.equal(await f.ranker.tick(), null, "once, then the cadence again");
+  f.setNow(NOW + 11 * 60_000); assert.equal(await f.ranker.tick(), null, "within an hour of the last ranking");
+  f.setNow(NOW + 61 * 60_000); assert.equal((await f.ranker.tick())?.skipped, null, "due once: today's items reach today's rank");
+  f.setNow(NOW + 62 * 60_000); assert.equal(await f.ranker.tick(), null, "once, then the cadence again");
   assert.equal(f.calls.length, 2);
 });
 
@@ -127,12 +130,12 @@ test("ranker: markDue survives a scheduled run that skips before it starts (the 
   let n = 0;
   // tick checks tight, then the run checks again: false, true here, so the run skips without starting.
   const tight = [false, true];
-  const f = await fixture(t, { role: { cadenceMinutes: 60 }, tight: () => tight.shift() ?? false, sources: { async linear() { n++; return [{ ...LINEAR[0], title: `changed ${n}` }]; } } });
+  const f = await fixture(t, { role: { cadenceMinutes: 480 }, tight: () => tight.shift() ?? false, sources: { async linear() { n++; return [{ ...LINEAR[0], title: `changed ${n}` }]; } } });
   assert.equal((await f.ranker.run({ trigger: "manual" })).skipped, null);
   f.ranker.markDue();
-  f.setNow(NOW + 10 * 60_000); assert.equal((await f.ranker.tick())?.skipped, "tight", "the run itself skipped");
-  f.setNow(NOW + 11 * 60_000); assert.equal((await f.ranker.tick())?.skipped, null, "the mark held: the next tick runs inside the cadence");
-  f.setNow(NOW + 12 * 60_000); assert.equal(await f.ranker.tick(), null, "and then it's spent");
+  f.setNow(NOW + 60 * 60_000); assert.equal((await f.ranker.tick())?.skipped, "tight", "the run itself skipped");
+  f.setNow(NOW + 61 * 60_000); assert.equal((await f.ranker.tick())?.skipped, null, "the mark held: the next tick runs inside the cadence");
+  f.setNow(NOW + 62 * 60_000); assert.equal(await f.ranker.tick(), null, "and then it's spent");
   assert.equal(f.calls.length, 2);
 });
 

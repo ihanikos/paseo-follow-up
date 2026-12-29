@@ -13,6 +13,7 @@ import { prRoutes } from "../shared/coordination";
 import { dueOwnerRepairs, ownerPrs, planOwnerRepairs, repairAgentIds, withOwner, type RepairAgent, type RepairAgents } from "../shared/owner-repairs";
 import { OwnerRepairs } from "./owner-repairs";
 import { batchPrompt, messageText, openTasks, tasksFor, isRecovery, needsPrObservations, type TaskWording } from "./tasks";
+import { isDue, pressedLine, withoutPlans, type Shown } from "./held-plans";
 import { answerRecipients, archivedAnswerError, developerAnswer, dismissQuestion, undoDismiss, syncTaskQuestions, type AnswerAction } from "./questions";
 import { answerMessage, isOther, isOpen as isOpenQuestion, type Question } from "../shared/questions";
 import { reconcileSubmittedStacks } from "./submissions";
@@ -21,9 +22,10 @@ import { ACTIVE_SCOPE_MIGRATION, followsByDefault, migrateActiveScope, turnAutoS
 import { replyRecorded } from "../shared/communication";
 import type { CheckWatches } from "./check-watches";
 import type { ScheduledTasks } from "./scheduled-tasks";
-import type { TaskWakes } from "./task-wakes";
+import type { StopClock } from "./stop-clock";
 import type { TaskUpdates } from "./task-updates";
 import type { LandedCloses } from "./landed-closes";
+import type { OutdatedAsks } from "./outdated-asks";
 import type { MessageQueue, Resolution, Target } from "./message-queue";
 import { wordsOrImages, type ImageRef } from "../shared/images";
 import type { ImageStore } from "./image-store";
@@ -33,7 +35,7 @@ import { awaitedPrs, deployUnseen, RestingDeploys } from "./resting-deploys";
 import { askRefusal } from "../shared/reopen";
 import { pruneUnsent } from "./batch-archive";
 import { holdSuperseded, liftHold } from "../shared/status";
-import { agentAnswered, autoSentLastHour, changeRequestOnly, noProgressSends, paceExempt, autoTurnsPerHour, DEFAULT_MAX_AUTO_SENDS, runningAutoTurns, changedNotGone, conditionId, holdEnded, holdsQueue, inProgressHolds, IN_PROGRESS_MAX_MS, isCapped, MAIN_WAIT, movedOnReason, personHeld, personPart, queueRetrying, QUIET_WAIT, readSince, repairWait, sendDecision, settleGoneParts, settleUnacknowledged, stillApplies, stuckRepair, UNACKNOWLEDGED_MS, type MainWait } from "../shared/send-decision";
+import { agentAnswered, noteWorkSeen, autoSentLastHour, changeRequestOnly, noProgressSends, paceExempt, autoTurnsPerHour, DEFAULT_MAX_AUTO_SENDS, runningAutoTurns, changedNotGone, conditionId, holdEnded, holdsQueue, inProgressHolds, IN_PROGRESS_MAX_MS, isCapped, MAIN_WAIT, movedOnReason, personHeld, personPart, queueRetrying, QUIET_WAIT, readSince, repairWait, sendDecision, settleGoneParts, settleUnacknowledged, stillApplies, stuckRepair, UNACKNOWLEDGED_MS, type MainWait } from "../shared/send-decision";
 import { isRepair } from "../shared/task-rows";
 import { endedWaits, endWaits, parkedOutside } from "../shared/person-wait";
 import { outsideQuestions, parseOutsideId, type OutsideRun } from "../shared/outside-run";
@@ -378,7 +380,7 @@ export class Engine {
       if (!untouched) this.observationWrites++;
       if (!untouched) await this.store.mutateWorkspace(original.id, w => {
         w.runtimeBusy = runtime.busy; w.runtimeReason = runtime.reason; w.taskAgents = runtime.taskAgents; if (runtime.taskMovers === false) w.taskMovers = false; else if (runtime.taskMovers === true) delete w.taskMovers; if (runtime.parkedWakes === false) w.parkedWakes = false; else delete w.parkedWakes;
-        w.backgroundBusy = runtime.backgroundBusy ?? false;
+        w.backgroundBusy = runtime.backgroundBusy ?? false; noteWorkSeen(w, this.now());
         w.mainBusy = repairWait(runtime);
         if (rerouted) { if (routed) w.prRoutes = routed; else delete w.prRoutes; }
         if ((w.githubWait?.until ?? null) !== githubWait) w.githubWait = githubWait ? { until: githubWait } : null;
@@ -511,12 +513,14 @@ export class Engine {
   checkWatches: Pick<CheckWatches, "watched" | "evaluate"> | null = null;
   /** Scheduled tasks (server/scheduled-tasks.ts): a task's time trigger fires from the pass its due time started. */
   scheduledTasks: Pick<ScheduledTasks, "evaluate"> | null = null;
-  /** A stopped task wakes its owner (server/task-wakes.ts): planned after every pass, at most once a minute. */
-  taskWakes: Pick<TaskWakes, "evaluate"> | null = null;
+  /** Since when nothing moves each task (server/stop-clock.ts): read after every pass, at most once a minute. */
+  stopClock: Pick<StopClock, "evaluate"> | null = null;
   /** The task is the report (server/task-updates.ts): looked at after every pass, at most once a minute. */
   taskUpdates: Pick<TaskUpdates, "evaluate"> | null = null;
   /** Landed work closes itself (server/landed-closes.ts): planned after every pass, at most every 5 min. */
   landedCloses: Pick<LandedCloses, "evaluate"> | null = null;
+  /** Asks a fact settled (server/outdated-asks.ts): planned after every pass, at most every 5 min. */
+  outdatedAsks: Pick<OutdatedAsks, "evaluate"> | null = null;
   /** The git part of `finished` (server/finish-git.ts): a few checkouts read after every pass, each at most every 10 min. */
   finishGit: { evaluate(): Promise<void> } | null = null;
   private restingDeploys = new RestingDeploys();
@@ -554,9 +558,10 @@ export class Engine {
     if (!affected) await this.readRestingDeploys().catch(error => console.warn(`[follow-up] couldn't read resting workspaces' deploys: ${error instanceof Error ? error.message : String(error)}`));
     if (this.checkWatches) await this.checkWatches.evaluate(affected).catch(error => console.warn(`[follow-up] couldn't check the waits for checks: ${error instanceof Error ? error.message : String(error)}`));
     if (this.scheduledTasks && !this.stopped) await this.scheduledTasks.evaluate(affected).catch(error => console.warn(`[follow-up] couldn't send the scheduled tasks: ${error instanceof Error ? error.message : String(error)}`));
-    if (this.taskWakes && !this.stopped) await this.taskWakes.evaluate();
+    if (this.stopClock && !this.stopped) await this.stopClock.evaluate();
     if (this.taskUpdates && !this.stopped) await this.taskUpdates.evaluate();
     if (this.landedCloses && !this.stopped) await this.landedCloses.evaluate();
+    if (this.outdatedAsks && !this.stopped) await this.outdatedAsks.evaluate();
     if (this.finishGit && !this.stopped) await this.finishGit.evaluate().catch(error => console.warn(`[follow-up] couldn't read git for finished workspaces: ${error instanceof Error ? error.message : String(error)}`));
   }
   /**
@@ -680,7 +685,7 @@ export class Engine {
   /** The pictures kept with recorded answers (index.server.ts sets it), so Send again on an outside answer takes them along. */
   answerPictures?: Pick<ImageStore, "kept" | "restore">;
   /** Records the developer's answer, then queues it unless they chose to copy it or put it in chat. */
-  async answer(workspaceId: string, questionId: string, choice: string, words: string | undefined, action: AnswerAction, actor: Actor = DEVELOPER, images: ImageRef[] = [], asked?: string, askedText?: string): Promise<{ workspace: Workspace; question: Question }> {
+  async answer(workspaceId: string, questionId: string, choice: string, words: string | undefined, action: AnswerAction, actor: Actor = DEVELOPER, images: ImageRef[] = [], asked?: string, askedText?: string, shown?: Shown): Promise<{ workspace: Workspace; question: Question }> {
     // an-image-alone-is-enough: Something else with only an image is answered by the image, said in words.
     if (isOther(choice)) words = wordsOrImages(words, images.length, "answer") || undefined;
     if (parseOutsideId(questionId)) return this.answerOutside(workspaceId, questionId, choice, words, action, actor, images);
@@ -689,7 +694,7 @@ export class Engine {
     await this.store.mutateWorkspace(workspaceId, w => {
       if (w.archived) throw new Error(archivedAnswerError(questionId));
       if (!w.enable_tracking) throw new Error("Follow-up isn't following this workspace. Turn it back on in Follow-up settings, under Workspace exceptions.");
-      developerAnswer(w, questionId, choice, words, action, this.now(), actor, { later, timeZone: this.timeZone?.() ?? null, asked, askedText });
+      developerAnswer(w, questionId, choice, words, action, this.now(), actor, { later, timeZone: this.timeZone?.() ?? null, asked, askedText, shown, images: images.length });
       const answered = w.questions.find(q => q.id === questionId)?.answer;
       if (answered && images.length) answered.images = images;
       if (!w.questions.some(isOpenQuestion)) w.updatedAt = new Date(this.now()).toISOString();
@@ -697,14 +702,21 @@ export class Engine {
     // Recorded: the reply goes back now. The message goes through the queue (server/message-queue.ts), which saves it
     // before sending, retries what never left, and reads the chat before resending what may have.
     const recorded = findWorkspace(await this.store.snapshot(), workspaceId).questions.find(q => q.id === questionId)!;
+    // a-press-runs-its-plan: the starts it approved run first, and the answer then says what became of them.
+    if (isDue(recorded)) void this.pressed?.(questionId);
     // Kept for later: no answer, so nothing goes to the agent.
-    if (this.queue && (action === "send" && recorded.answer || action === "resend")) {
+    else if (this.queue && (action === "send" && recorded.answer || action === "resend")) {
       const id = answerItemId(workspaceId, recorded);
       const queued = this.queue.get(id);
       if (action === "resend" && queued && !["sent", "cancelled"].includes(queued.state)) await this.queue.retry(id);
       else this.queue.enqueue({ ...this.answerItem(workspaceId, recorded, action === "resend"), ...(images.length ? { images } : {}) });
     }
-    const workspace = findWorkspace(await this.store.snapshot(), workspaceId);
+    return this.answered(workspaceId, questionId);
+  }
+  /** What the app and an agent get back: never the starts a card holds (a-press-runs-its-plan). */
+  private async answered(workspaceId: string, questionId: string): Promise<{ workspace: Workspace; question: Question }> {
+    const w = findWorkspace(await this.store.snapshot(), workspaceId);
+    const workspace = w.questions.some(q => q.plans || q.acts) ? { ...w, questions: w.questions.map(withoutPlans) } : w;
     return { workspace, question: workspace.questions.find(q => q.id === questionId)! };
   }
   /**
@@ -724,8 +736,7 @@ export class Engine {
       if (undo) undoDismiss(w, questionId); else dismissQuestion(w, questionId, actor, this.now());
       w.updatedAt = new Date(this.now()).toISOString();
     });
-    const workspace = findWorkspace(await this.store.snapshot(), workspaceId);
-    return { workspace, question: workspace.questions.find(q => q.id === questionId)! };
+    return this.answered(workspaceId, questionId);
   }
   /**
    * An outside run's ask ("Progress Q1", server/outside-answers.ts): read the run fresh, record the answer, and queue
@@ -773,17 +784,24 @@ export class Engine {
   outsideTurnStarted(agentId: string): void { this.outsideStarts.set(agentId, this.now()); }
   /**
    * An agent's turn ended: its workspace's run is read now (the agent may just have recorded an answer), and a
-   * delivered answer the file still shows open comes back once (outside-answers.ts comebacks).
+   * delivered answer the file still shows open comes back once (outside-answers.ts comebacks), unless the turn only compacted.
    */
-  async outsideTurnEnded(agentId: string): Promise<void> {
+  async outsideTurnEnded(agentId: string, compacted = false): Promise<void> {
     const startedAt = this.outsideStarts.get(agentId) ?? null;
     this.outsideStarts.delete(agentId);
     const w = (await this.store.snapshot()).workspaces.find(x => x.enable_tracking && !x.archived && (x.mainAgentId === agentId || x.contributorAgentIds?.includes(agentId)));
     if (!w || (!w.outsideRun && !this.gateway.outsideRun)) return;
     await this.applyOutside(w);
     const after = findWorkspace(await this.store.snapshot(), w.id);
-    if (!after.outsideAnswers?.some(a => a.answer.delivery.state === "sent")) return;
+    if (compacted || !after.outsideAnswers?.some(a => a.answer.delivery.state === "sent")) return;
     await this.store.mutateWorkspace(w.id, x => { comebacks(x, agentId, startedAt); });
+  }
+  /** Runs the starts a press made due (server/held-plans.ts; index.server.ts sets it). */
+  pressed?: (questionId: string) => Promise<void>;
+  /** The recorded answer to a card whose starts have run goes to the Assistant. */
+  async sendAnswer(workspaceId: string, questionId: string): Promise<void> {
+    const q = holderOf(await this.store.snapshot(), workspaceId)?.questions.find(q => q.id === questionId);
+    if (q?.answer && !isDue(q)) this.queue?.enqueue({ ...this.answerItem(workspaceId, q), ...(q.answer.images?.length ? { images: q.answer.images } : {}) });
   }
   /** The queue that carries answers; the worker attaches it (tests may leave it off: answers are then only recorded). */
   private queue: MessageQueue | null = null;
@@ -797,7 +815,7 @@ export class Engine {
   private answerItem(workspaceId: string, q: Question, now = false): NewQueueItem {
     const a = q.answer!;
     return { id: answerItemId(workspaceId, q), kind: "answer", key: workspaceId, ref: { workspaceId, questionId: q.id }, messageId: a.delivery.messageId!,
-      text: answerMessage(q, a.choice, a.words), by: answeredBy(a), priority: "now", state: "queued", ...(now ? { nextAt: new Date(this.now()).toISOString() } : {}) };
+      text: answerMessage({ ...q, pressed: pressedLine(q) }, a.choice, a.words), by: answeredBy(a), priority: "now", state: "queued", ...(now ? { nextAt: new Date(this.now()).toISOString() } : {}) };
   }
   /**
    * Every start: an answer its record still shows as on its way, with no queue item, joins the queue (the upgrade from
@@ -811,6 +829,8 @@ export class Engine {
     const at = new Date(this.now()).toISOString();
     for (const w of questionHolders(await this.store.snapshot())) for (const q of w.questions) {
       const d = q.answer?.delivery;
+      // Its starts haven't run yet: HeldPlans.open runs them, then sends it.
+      if (isDue(q)) continue;
       if (!d?.messageId || !["sending", "queued", "unconfirmed", "retrying", "failed"].includes(d.state) || queue.get(answerItemId(w.id, q))) continue;
       const left = d.state !== "queued";
       inputs.push({ ...this.answerItem(w.id, q), state: d.state === "failed" ? "failed" : left ? "uncertain" : "queued", nextAt: d.state === "failed" ? null : at, reason: d.reason ?? null,
@@ -1087,7 +1107,7 @@ export class Engine {
     // (a-person-part-leaves-with-its-task), and it stays gone if the condition comes back as new work.
     settleGoneParts(w);
     // A human-only outcome isn't a delivery that awaits GitHub: its still-open conditions are held as "person" at once.
-    // An in-progress answer holds its unchanged conditions while the agent's work runs (inProgressHolds), then they go
+    // An in-progress answer holds its unchanged conditions until the agent's work ends (inProgressHolds), then they go
     // out again like any unacknowledged condition, toward the same cap.
     // A sent Done check stays delivered once it settles, acknowledged or not, so it isn't queued again for the same
     // condition (a-settled-done-check-is-not-queued-again); Ask to finish again (a Retry) releases it.
@@ -1098,8 +1118,8 @@ export class Engine {
         // Invariant 305: an acknowledged answer to a thread-less change request settles that review until a newer one,
         // unless the developer handed it back since (Retry re-arms its sends, taskRetries).
         !b.unacknowledged && changeRequestOnly(t) && noProgressSends(w, t) > 0)
-        // Its wait on a person ended: it goes again, once the agent's own work on it is over.
-        .filter(t => !holdEnded(b, t.key) || inProgressHolds(w, b, this.now())).map(conditionId)));
+        // Its wait on a person ended: it goes again, once nobody in the workspace is at work on it.
+        .filter(t => !holdEnded(b, t.key) || (w.runtimeBusy || w.backgroundBusy) && inProgressHolds(w, b, this.now())).map(conditionId)));
     const completion = tasks.find(t => t.kind === "completion");
     const completionId = completion && conditionId(completion);
     const check = completionId ? w.batches.findLast(b => b.state !== "cancelled" && completionCheck(b) &&
@@ -1157,7 +1177,7 @@ export class Engine {
     return this.store.mutate(state => {
       const w = ownedWorkspace(state, agentId, workspaceId);
       w.runtimeBusy = runtime.busy; w.runtimeReason = runtime.reason; w.taskAgents = runtime.taskAgents; if (runtime.taskMovers === false) w.taskMovers = false; else if (runtime.taskMovers === true) delete w.taskMovers; if (runtime.parkedWakes === false) w.parkedWakes = false; else delete w.parkedWakes;
-      w.backgroundBusy = runtime.backgroundBusy ?? false;
+      w.backgroundBusy = runtime.backgroundBusy ?? false; noteWorkSeen(w, this.now());
       w.mainBusy = repairWait(runtime);
       if (runtime.archived) w.archived = true;
       for (const pr of w.prs) {
@@ -1221,13 +1241,19 @@ export class Engine {
       const carried = outcome === "in_progress" && waitingOn === undefined ? b.tasks.map(t => personPart({ ...w, batches: w.batches.filter(x => x !== b) }, t.key)?.text).find(Boolean) : undefined;
       const part = waitingOn?.trim() || carried;
       if (part && !isRecovery(b) && !completionCheck(b)) b.waitingOn = part; else delete b.waitingOn;
-      if (outcome === "in_progress") b.inProgress = true; else delete b.inProgress;
+      if (outcome === "in_progress") b.inProgress = true; else delete b.inProgress; delete b.workSeen;
       delete b.movedOn;
       if (outcome === "completed" && w.inventory) for (const task of b.tasks.filter(t => t.kind === "inventory"))
         w.inventory.syncedRevision = Math.max(w.inventory.syncedRevision, Number(task.fingerprint));
       return w;
     });
     return w;
+  }
+  /** An agent's wait for a PR's checks is over: so is what its in-progress answers about that PR were waiting for (Batch.workSeen). */
+  async waitEnded(x: { agentId: string; workspaceId: string; prKey: string }): Promise<void> {
+    const theirs = (w: Workspace) => w.batches.filter(b => !b.workSeen && (b.recipientAgentId ?? w.mainAgentId) === x.agentId && b.tasks.some(t => t.target === x.prKey) && inProgressHolds(w, b, this.now()));
+    const w = (await this.store.snapshot()).workspaces.find(w => w.id === x.workspaceId);
+    if (w && theirs(w).length) await this.store.mutateWorkspace(w.id, w => { for (const b of theirs(w)) b.workSeen = true; });
   }
   /** How long stop waits on a pass or recovery in flight (worker-stop-never-waits-on-a-stuck-pass); tests shorten it. */
   stopWaitMs = STOP_WAIT_MS;

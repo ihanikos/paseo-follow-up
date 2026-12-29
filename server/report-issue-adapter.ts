@@ -1,8 +1,10 @@
 import { Reporter, environment, manualIssueLink, type Diagnostics, type DiagnosticsSection, type ReportKind, type ReportPluginConfig } from "./report-issue";
 import { withGithub } from "./github-usage";
+import type { DaemonDirectory } from "./directory";
 import type { LogRing } from "./report-issue/diagnostics";
 import { reportPrompt as kitReportPrompt } from "./report-issue/session";
 import type { RestSend } from "./github-api";
+import { cacheAge } from "../shared/cache-age";
 import { summary, type State, type Workspace } from "../shared/model";
 import { checksState } from "../shared/pr-status";
 import type { Resources } from "../shared/resources";
@@ -11,7 +13,8 @@ import { agentView } from "../shared/history";
 import { finishedAgent } from "../shared/finished";
 import { PAGE, TOOL_BUDGET } from "../shared/paged";
 import { httpStatusOf } from "./http-status";
-import { fullRefOf } from "../shared/forge";
+import { fullRefOf, githubIssueUrl } from "../shared/forge";
+import { newIssueUrl } from "./report-issue/render";
 import { reasonForReport } from "./report-reason";
 import { deliverLocalReport, reportTarget, type ReportLocalDeps } from "./report-local";
 
@@ -38,15 +41,25 @@ export type FollowUpReportDeps = {
   startedAt: number;
   /** A workspace's agents from the directory (metadata only; never loads one), for a report about that workspace. */
   agents?: (workspaceId: string) => Promise<ReportAgent[]>;
+  /** The titles of all its agents, archived ones too, to hide in that report. Both reads throw when Paseo can't be asked. */
+  agentTitles?: (workspaceId: string) => Promise<string[]>;
   /** Report workspaces (server/report-send.ts): their agents ask through the question card and end the report. */
   session?: ReportPluginConfig["session"];
   /** Reports to a workspace on this host (Settings → General → Help, server/report-local.ts). */
   local?: ReportLocalDeps;
+  /** What a confirm goes through right before it reaches GitHub (server/their-word-gate.ts). */
+  gate?: ReportGate;
   now?: () => number;
 };
 
 /** One agent of the workspace, from the directory: `archived` and `closed` ones are history (`finishedAgent`). */
 export type ReportAgent = { id: string; title: string | null; provider: string; status: string; archived?: boolean; lastActivityAt?: string | null };
+
+/** A workspace's agents from the shared directory, without other plugins' background helpers. Throws when it can't be read. */
+export async function reportAgents(directory: Pick<DaemonDirectory, "read">, workspaceId: string): Promise<ReportAgent[]> {
+  return (await directory.read()).agents.map(r => r.agent).filter(a => a.workspaceId === workspaceId && !a.background)
+    .map(a => ({ id: a.id, title: a.title ?? null, provider: a.provider, status: a.status, archived: !!a.archivedAt, lastActivityAt: a.lastUserMessageAt ?? a.createdAt }));
+}
 
 /**
  * The room a report's local view may take: TOOL_BUDGET less what the first reply carries beside it (the procedure,
@@ -107,11 +120,14 @@ async function stateSection(d: FollowUpReportDeps): Promise<DiagnosticsSection> 
   return { title: "Follow-up state", level: "state", rows };
 }
 
-/** Repository names and PR titles Follow-up knows: private ones become repo-N and PR-N in a report. */
+/**
+ * Repository names and PR titles Follow-up knows: private ones become repo-N and PR-N in a report. Throws when they can't
+ * be read, and the kit then makes no plan, issue or link (no-report-without-the-names-to-hide).
+ */
 async function redaction(d: FollowUpReportDeps) {
-  const s = await d.snapshot().catch(() => null);
+  const s = await d.snapshot();
   const repos = new Set<string>(); const titles = new Set<string>();
-  for (const w of s?.workspaces ?? []) {
+  for (const w of s.workspaces) {
     if (w.repo) repos.add(w.repo);
     for (const p of w.prs) { repos.add(p.repo); if (p.snapshot?.title) titles.add(p.snapshot.title); }
     if (w.title) titles.add(w.title);
@@ -134,16 +150,17 @@ const errorCode = (e: string) => { const status = httpStatusOf(e); return /\b[A-
  * reporting agent to diagnose with, and stays on this machine. `section` is all the public issue gets: states, counts,
  * timings, check and conflict states and error codes, built from structure only, so no title, goal, summary, task or
  * question text, branch or repository name can reach it. `privateTitles` adds the workspace's own text to the
- * redaction list, in case the agent quotes it in a field.
+ * redaction list, in case the agent quotes it in a field, and its agents' titles. Null: no such workspace; throws when
+ * that, or its agents, can't be read (no-report-without-the-names-to-hide).
  */
 export async function workspaceSubject(d: FollowUpReportDeps, workspaceId: string) {
-  const s = await d.snapshot().catch(() => null);
-  const w = s?.workspaces.find(x => x.id === workspaceId);
+  const w = (await d.snapshot()).workspaces.find(x => x.id === workspaceId);
   if (!w) return null;
   const now = (d.now ?? Date.now)();
-  const agents = await d.agents?.(workspaceId).catch(() => []) ?? [];
+  const [agents, titles] = await Promise.all([d.agents?.(workspaceId) ?? [], d.agentTitles?.(workspaceId) ?? []])
+    .catch((error: unknown) => { throw new Error(`its agents couldn't be listed (${unknownReason(error)})`); });
   const logs = d.logs.recent(40).filter(l => l.includes(workspaceId));
-  return { local: workspaceLocal(w, agents, logs, now), section: workspaceSection(w, agents.filter(a => !a.archived), logs, now), privateTitles: workspaceTexts(w) };
+  return { local: workspaceLocal(w, agents, logs, now), section: workspaceSection(w, agents.filter(a => !a.archived), logs, now), privateTitles: [...workspaceTexts(w), ...[...agents.map(a => a.title ?? ""), ...titles].filter(namesSomething)] };
 }
 
 /**
@@ -222,6 +239,24 @@ function workspaceTexts(w: Workspace): string[] {
     ...w.questions.flatMap(q => [q.title, q.question, q.background, q.big])].filter((x): x is string => typeof x === "string" && !!x.trim());
 }
 
+/** Words that say what an agent does, not what for. Only for `namesSomething`: a word missing here costs a gap, never a name. */
+const EVERYDAY = new Set(`a an and the of for in on to with my new old main sub first second last next quick small big
+  agent agents assistant helper worker lead reviewer reviewers tester builder planner writer coder developer coordinator orchestrator subagent
+  review reviews reviewing fix fixes fixing test tests testing check checks checking build builds building plan plans planning
+  write writing read reading research explore investigate debug debugging refactor cleanup clean update updates updating upgrade
+  release releases deploy merge rebase commit push branch pull request pr prs ci lint docs documentation notes summary report reports
+  bug bugs issue issues error errors failure failing flaky feature features task tasks work question questions answer answers idea ideas
+  code codebase repo repository workspace project app server client api ui ux design backend frontend database script scripts tool tools
+  settings session chat message messages general misc untitled setup install performance security follow up send`.split(/\s+/));
+/**
+ * False for an agent title of one or two everyday words ("Reviewer", "Fix tests", "Agent 2"): it names nothing private,
+ * and the redactor would take those words out of the whole report. Every other title is hidden.
+ */
+export function namesSomething(title: string): boolean {
+  const words = title.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+  return words.length > 2 || words.some(w => !EVERYDAY.has(w) && !/^\d+$/.test(w));
+}
+
 export function followUpReportConfig(d: FollowUpReportDeps): ReportPluginConfig {
   return {
     name: "Follow-up", repo: REPORT_REPO, toolName: `follow_${REPORT_TOOL}`, assetsFolder: "follow-up",
@@ -234,14 +269,46 @@ export function followUpReportConfig(d: FollowUpReportDeps): ReportPluginConfig 
     subject: { param: "workspace_id", read: id => workspaceSubject(d, id) },
     ...(d.session ? { session: d.session } : {}),
     // While a workspace is set, reports go there instead of GitHub (invariant 470); read on every call.
-    ...(d.local ? { local: { target: async () => reportTarget(await d.local!.snapshot()), deliver: report => deliverLocalReport(d.local!, report) } } : {}),
+    ...(d.local ? { local: { target: async () => reportTarget(await d.local!.snapshot().catch((error: unknown) => { throw new Error(`Follow-up couldn't read where reports go, so nothing was filed: ${unknownReason(error)}`); })), deliver: report => deliverLocalReport(d.local!, report) } } : {}),
     now: d.now,
+  };
+}
+
+/** `applies`: whether this caller's confirm is held. `run` posts it, or answers with why nothing was posted. */
+export type ReportGate = { applies(caller: string): Promise<boolean>; run(caller: string, report: { id: string; title: string; body: string; url: string; /** How many pictures would become public with it. */ images: number }, post: () => Promise<Record<string, unknown>>): Promise<Record<string, unknown>> };
+/** How long a dry run is remembered: at least as long as the kit keeps its plan. */
+const SHOWN_MS = 60 * 60_000;
+/** The kit's own words for a confirm that certainly posted nothing. */
+const NOT_POSTED = /\bnothing was (?:filed|posted|delivered)\b|this plan expired or was already used/i;
+/** The kit's reporter with the gate around its confirm: what the dry run showed is what the gate is asked about. */
+export function gated(kit: Pick<Reporter, "run">, gate: ReportGate, now: () => number = Date.now): Pick<Reporter, "run"> {
+  const shown = new Map<string, { at: number; report: Parameters<ReportGate["run"]>[1] }>();
+  const post = (caller: string, raw: unknown) => kit.run(caller, raw).catch((error: unknown) => { throw NOT_POSTED.test(error instanceof Error ? error.message : "") ? Object.assign(error as Error, { posted: false }) : error; });
+  return {
+    async run(caller, raw) {
+      const a = (raw ?? {}) as { confirm?: unknown; end?: unknown; planId?: unknown; kind?: ReportKind; fields?: { comment_on?: number }; screenshot_consent?: unknown };
+      if (a.confirm && !a.end && await gate.applies(caller)) {
+        const seen = shown.get(String(a.planId ?? ""));
+        if (!seen) throw new Error(`follow_${REPORT_TOOL}: this plan expired or was already used. Run the dry run again.`);
+        // The kit asks for the answer about its pictures first, so nobody's words are used up on that.
+        if (seen.report.images && a.screenshot_consent === undefined) return kit.run(caller, raw);
+        return gate.run(caller, { ...seen.report, images: a.screenshot_consent === true ? seen.report.images : 0 }, () => post(caller, raw));
+      }
+      const out = await kit.run(caller, raw);
+      if (typeof out.planId === "string" && typeof out.body === "string") {
+        for (const [id, s] of shown) if (cacheAge(now(), s.at) > SHOWN_MS) shown.delete(id);
+        const mark = /\s*<!-- report:(\w+) -->\s*$/.exec(out.body), body = mark ? out.body.slice(0, mark.index) : out.body, on = a.fields?.comment_on;
+        const title = typeof out.title === "string" ? out.title : String(out.action ?? "a comment");
+        shown.set(out.planId, { at: now(), report: { id: mark?.[1] ?? out.planId, title, body, url: on ? githubIssueUrl(REPORT_REPO, on) : newIssueUrl(REPORT_REPO, title, body, (out.labels as string[] | undefined) ?? []).url, images: (out.screenshots as { files?: unknown[] } | undefined)?.files?.length ?? 0 } });
+      }
+      return out;
+    },
   };
 }
 
 export function followUpReporter(d: FollowUpReportDeps) {
   const config = followUpReportConfig(d);
-  const reporter = new Reporter(config);
+  const kit = new Reporter(config), reporter = d.gate ? gated(kit, d.gate, d.now) : kit;
   return {
     reporter,
     /** The sheet's Open on GitHub (no agent to send to): a prefilled link with the redacted versions block. */

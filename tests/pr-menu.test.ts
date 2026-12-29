@@ -119,9 +119,9 @@ test("prs-copy-stack: the text/html twin is the same list as links, head first, 
   ].join("\n"));
 });
 
-test("prs-copy-link: the PR page's Copy link sits beside Open on (both heads) and reuses the menu's copy; one Copy stack path", async () => {
+test("prs-copy-link: the PR page's Copy link sits beside the names of its sites (both heads) and reuses the menu's copy; one Copy stack path", async () => {
   const src = await readFile("client/prs.tsx", "utf8");
-  assert.equal(src.match(/icon="ExternalLink" label=\{`Open on [^\n]*\n\s*<PaneCopyLink /g)?.length, 2, "PrPane's and LinkedPane's heads");
+  assert.equal(src.match(/<PrSites [^\n]*\n\s*<PaneCopyLink /g)?.length, 2, "PrPane's and LinkedPane's heads");
   assert.match(src, /const shown = \(ok: boolean\) => \{ if \(!ok\) return; setCopied\(true\); AccessibilityInfo\.announceForAccessibility/, "Copied only after the copy worked, said to screen readers");
   assert.match(src, /copyPrLink\(url, tr, \{ quiet: true \}\)\.then\(shown\)/, "a click: the Copied state, no toast");
   assert.match(src, /accessibilityLiveRegion="polite"[^\n]*\{copied \? done : ""\}/, "web screen readers hear it too");
@@ -175,11 +175,13 @@ test("prs-row-menu: Retry on a picked Add reviewers asks the picked logins again
   assert.deepEqual(retryReviewers("add_reviewers", ["rin-q", "acme/web"]), ["rin-q", "acme/web"]);
   assert.equal(retryReviewers("add_reviewers", undefined), undefined, "the row's own Add reviewers asks the saved list");
   assert.equal(retryReviewers("merge", ["rin-q"]), undefined);
+  assert.deepEqual(retryReviewers("add_labels", ["bug"]), ["bug"], "a refused label is asked again by name");
+  for (const undo of ["remove_labels", "remove_assignees", "remove_reviewers"]) assert.deepEqual(retryReviewers(undo, ["bug"]), ["bug"], `a failed Undo names what to take back again: ${undo}`);
   const src = await readFile("client/prs.tsx", "utf8");
   assert.match(src, /title="Retry"[^\n]*ctx\.retry\(row, o\.action\)/, "Retry goes through ctx.retry");
   assert.match(src, /retryReviewers\(action, pickedLogins\.current\[row\.key\]\)/);
   // The picker sits in the pane's Reviewers fact, part of the one PR detail (invariant 377).
-  assert.match(await readFile("client/pr-detail.tsx", "utf8"), /<ReviewerPicker key=\{row\.key\}/, "each PR's picker starts from its own choices");
+  assert.match(await readFile("client/pr-detail.tsx", "utf8"), /<ReviewerPicker key=\{`\$\{row\.key\} \$\{kind\}`\}/, "each PR's picker starts from its own choices");
   assert.match(src, /saveReviewers\(\{ repo, reviewers \}\)\.then\(data => \{ cache\.setQueryData\(reviewerSettingsKey, data\); setReviewerConfig\(data\.config\)/, "Remember updates the saved list the next picker reads");
 });
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { readFile, writeFile, mkdir, rename, stat, appendFile } from "node:fs/promises";
+import { readFile, writeFile, mkdir, rename, stat, appendFile, rm } from "node:fs/promises";
 import { execFile } from "node:child_process";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -7,8 +7,8 @@ import { realpathSync } from "node:fs";
 import { createHash, randomUUID } from "node:crypto";
 // One place for Follow-up's words and the one turn-end decision (shared/agent-text.mjs, shared/turn-checks.mjs).
 // scripts/build.mjs inlines both into hook-source.ts, so the copy in the data directory still imports nothing else.
-import { ownWorkspaceNudge, mentionsNewWorkspace, makesWorkspace, assistantSubagentNudge, startsSubagent, featuresOff, named, detachedNotice, quietInstruction, stopReason, nudgeReasonFor, syncBookkeeping, syncCall, checksLineFor, pollNudge, pollNudgeGitlab, workspaceText, demotedNotice, needsYouInstruction, actionInstruction, overseerInstruction, waitInstruction, backgroundWorkInstruction, runLineChange, stillOpenLine, openAskLine, unlinkedBriefLine, dispositionLine, taskUpdatesText, onlyForwarded, ownWords } from "../shared/agent-text.mjs";
-import { rollupReceipt, namedUpdates, unlinkedHandoff, isAskInput, isAgentReport, ownerBlock, readOnlyCall, pickNudges, nothingMovingBlock, closedBlock, turnEndDecision, reportCall, answerPrompt, developerPrompt, hasPartTool, sessionToolsFor, restartNoticeFor, dueBlock, bookkeepingTurn, treeFingerprint, runStat, TREE_GIT_TIMEOUT_MS, developerText, developerAsk, turnId, disposingCall, clearedTurn, pickDisposition, openWork, promisesLater, promptDone, freshUpdates, updatesReceipt } from "../shared/turn-checks.mjs";
+import { assistantAsksText, shownAsks, touchedAsksLine, ownWorkspaceNudge, mentionsNewWorkspace, makesWorkspace, assistantSubagentNudge, startsSubagent, featuresOff, named, detachedNotice, quietInstruction, stopReason, nudgeReasonFor, syncBookkeeping, syncCall, checksLineFor, pollNudge, pollNudgeGitlab, workspaceText, demotedNotice, needsYouInstruction, actionInstruction, overseerInstruction, waitInstruction, backgroundWorkInstruction, runLineChange, stillOpenLine, openAskLine, unlinkedBriefLine, dispositionLine, taskUpdatesText, onlyForwarded, ownWords } from "../shared/agent-text.mjs";
+import { rollupReceipt, namedUpdates, unlinkedHandoff, isAskInput, isAgentReport, ownerBlock, readOnlyCall, pickNudges, nothingMovingBlock, closedBlock, turnEndDecision, reportCall, answerPrompt, developerPrompt, hasPartTool, sessionToolsFor, restartNoticeFor, dueBlock, bookkeepingTurn, treeFingerprint, runStat, TREE_GIT_TIMEOUT_MS, developerText, developerAsk, turnId, disposingCall, clearedTurn, pickDisposition, openWork, promisesLater, promptDone, freshUpdates, updatesReceipt, touchedAsks, settledAsks, countAsks } from "../shared/turn-checks.mjs";
 import { ProgressLog, progressLines, reduceProgressRun } from "../shared/progress-run.mjs";
 import { toolsUnproven, unprovenLine } from "../shared/turn-checks.mjs";
 
@@ -348,14 +348,36 @@ async function main() {
       process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: "PostToolUse", additionalContext: assistantSubagentNudge } }) + "\n");
       return;
     }
+    const askedPath = join(directory, "hook-state", `assistant-touched-${agentId}.json`);
+    const openAsks = async () => { const f = await json(join(directory, "assistant-asks.json")).catch(() => null); return f?.agentId === agentId ? shownAsks(f.asks, Date.now()) : []; };
+    // a-touched-ask-is-settled: how the turn left the asks the developer's words touched. Never a word here (invariant 995):
+    // what was left is said at the next turn's start, once.
+    if (event.hook_event_name === "Stop") {
+      const turn = await json(askedPath).catch(() => null);
+      if (!turn?.open) return;
+      const reply = typeof event.last_assistant_message === "string" && event.last_assistant_message.trim() ? event.last_assistant_message : null;
+      const touched = Array.isArray(turn.touched) ? turn.touched : [], out = settledAsks(touched, touched.length ? await openAsks() : [], reply);
+      await save(askedPath, { left: out.left });
+      const countPath = join(directory, "assistant-asks-count.json");
+      await save(countPath, countAsks(await json(countPath).catch(() => null), new Date().toISOString().slice(0, 10), { turns: 1, touching: touched.length ? 1 : 0, ...Object.fromEntries(Object.entries(out).map(([k, v]) => [k, v.length])) }));
+      return;
+    }
     if (event.hook_event_name !== "UserPromptSubmit") return;
     const seenPath = join(directory, "hook-state", `overseer-seen-${agentId}.json`);
     const seen = await json(seenPath).catch(() => null);
     const { file } = await freshDigest(() => json(join(directory, "overseer-digest.json")).catch(() => null), seen);
-    if (!file || file.agentId !== agentId) return;
-    const digest = overseerDigest(file, seen);
-    await save(seenPath, { ...digest.seen, ...(file.builtAt ? { builtAt: file.builtAt } : {}) });
-    process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: "UserPromptSubmit", additionalContext: digest.text } }) + "\n");
+    const digest = file?.agentId === agentId ? overseerDigest(file, seen) : null;
+    if (digest) await save(seenPath, { ...digest.seen, ...(file.builtAt ? { builtAt: file.builtAt } : {}) });
+    // the-assistant-sees-its-open-asks: a file of its own, so it is current when the digest is old or skipped.
+    const open = await openAsks(), asks = assistantAsksText(open, Date.now());
+    const before = await json(askedPath).catch(() => null), still = ids => (Array.isArray(ids) ? ids : []).filter(id => open.some(a => a.id === id));
+    const theirs = open.length ? ownWords(developerText(event.prompt) ?? "").trim() : "";
+    // A message that joins a running turn: what the turn already touched stays with it, settled or not.
+    const running = before?.open ? before.touched ?? [] : [], now = touchedAsks(theirs, open);
+    const touched = [...new Set([...running, ...now])], left = before?.open ? [] : still(before?.left).filter(id => !now.includes(id));
+    if (theirs || before) await save(askedPath, { open: before?.open === true || !!theirs, touched }).catch(() => undefined);
+    const text = [[asks, asks ? touchedAsksLine(now, left) : null].filter(Boolean).join("\n"), digest?.text].filter(Boolean).join("\n\n");
+    if (text) process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: "UserPromptSubmit", additionalContext: text } }) + "\n");
     return;
   }
   // scopes.json is a few KB; this hook runs on every tool call. Older workers don't write it: read state.json.
@@ -389,7 +411,11 @@ async function main() {
     await appendFile(join(directory, "task-updates.jsonl"), JSON.stringify({ at: new Date(now).toISOString(), dryRun: !live, how, workspaceId: workspace.id, agentId, keys: heard.map(u => u.key), text }) + "\n").catch(() => undefined);
     return live ? text : null;
   };
-  // the-how-to-comes-once: scopes.json carries it only while a second agent this main agent started made it due; the
+  // An agent below a main agent that runs agents itself (scopes.json `howTo`, by agent).
+  if (!howTo && typeof scopes?.howTo?.[agentId] === "string") howTo = scopes.howTo[agentId];
+  // Compacted or cleared: its context no longer has the text, so the next start of one of its agents makes it due again.
+  if (event.hook_event_name === "SessionStart" && ["compact", "clear"].includes(event.source) && /^[\w-]+$/.test(agentId)) await rm(join(directory, "hook-state", `how-to-${agentId}.json`), { force: true }).catch(() => undefined);
+  // the-how-to-comes-once: scopes.json carries it only while a second agent this agent started made it due; the
   // receipt is made first and only once (`wx`), so two tool calls that end together say it once.
   const sayHowTo = async () => howTo && /^[\w-]+$/.test(agentId) && await writeFile(join(directory, "hook-state", `how-to-${agentId}.json`), JSON.stringify({ at: new Date().toISOString(), by: "hook" }), { flag: "wx", mode: 0o600 }).then(() => true, () => false) ? howTo : null;
   // The brief nudge applies to root agents launched with FOLLOW_UP_BRIEF, tracked or not.
@@ -397,6 +423,7 @@ async function main() {
   const brief = provider ? await json(join(directory, "brief.json")).catch(() => null) : null;
   if (!workspace && !(brief?.enable_inbox && brief?.enable_brief_nudge) && !(native && env("ROOT") === "1")) {
     // Every other Claude session with Wait (subagents, untracked agents) still gets Wait's guidance, once per session.
+    if (["PostToolUse", "UserPromptSubmit"].includes(event.hook_event_name)) { const text = await sayHowTo(); if (text) process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: event.hook_event_name, additionalContext: text } }) + "\n"); }
     if (event.hook_event_name === "SessionStart") { const extras = await waitExtras(); if (extras.length) process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: extras.join("\n\n") } }) + "\n"); }
     return;
   }

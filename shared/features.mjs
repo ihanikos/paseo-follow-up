@@ -37,7 +37,7 @@ export const FEATURES = [
     id: "prs", label: "Pull requests", category: "reviewers", store: "display", field: "enable_prs", default: true,
     does: "One page of every open pull request you're on, by what each needs from you, with one-click Approve, Merge and Auto-merge: its sidebar row, Home's icon, ⌘K and the badge.",
     off: "Off: no page, sidebar row, icon, ⌘K item or badge, and nothing is searched on GitHub. Sections and read marks are kept; PR stats stays in Settings.",
-    tools: ["pr_inbox", "pr_detail", "pr_patch", "pr_batch", "pr_send_to_agent", "pr_reply", "pr_resolve", "pr_review", "set_pr_sections"],
+    tools: ["pr_inbox", "pr_detail", "pr_patch", "pr_batch", "pr_send_to_agent", "pr_reply", "pr_resolve", "pr_viewed", "pr_review", "set_pr_sections"],
     gates: [
       { id: "prs:read", kind: "background", where: "index.server.ts", what: "the page's search, the badge's read and the worker's warm read every 10 minutes (PrInbox asks it before every read)" },
       { id: "prs:sidebar", kind: "surface", where: "client/prs-entry.tsx", what: "the sidebar's Pull requests row" },
@@ -127,19 +127,19 @@ export const FEATURES = [
   {
     // One switch over the parts below (`part: "tasks"`): each keeps its own field, so a part someone turned off is still off when this comes back on.
     id: "tasks", label: "Keep tasks moving", category: "agents", store: "agents", field: "enable_keep_tasks", default: true,
-    does: "Wakes an agent whose task stopped, and closes a task once its pull requests are merged.",
+    does: "Tells the main agent about tasks nobody works on, and says on each task what it waits for.",
     off: "Off: agents get no messages about their tasks, and tasks stay open until an agent closes them.",
     tools: [],
     gates: [],
   },
   {
     id: "coordination", label: "Give tips to an agent that runs other agents", category: "agents", part: "tasks", store: "agents", field: "enable_coordination_tips", default: true,
-    does: "A main agent that runs a second agent gets one short how-to on splitting and checking the work. When most of its messages come from other agents, it hears who writes most.",
+    does: "An agent that runs a second agent gets one short how-to on splitting and checking the work, and again after its chat was compacted. When most of a main agent's messages come from other agents, it hears who writes most.",
     off: "Off: no tips. Task owners, quiet hand-offs and the main agent's load are still followed.",
     tools: [],
     gates: [
       { id: "coordination:note", kind: "data", where: "index.server.ts", what: "the file several pieces of work change, in update_obligation's reply" },
-      { id: "coordination:how-to", kind: "data", where: "index.server.ts", what: "the how-to when a main agent runs a second agent" },
+      { id: "coordination:how-to", kind: "data", where: "index.server.ts", what: "the how-to when an agent runs a second agent" },
       { id: "coordination:load", kind: "data", where: "index.server.ts", what: "the load advice in sync_workspace's reply" },
     ],
   },
@@ -164,16 +164,6 @@ export const FEATURES = [
     ],
   },
   {
-    id: "task-wakes", label: "Wake an agent whose task stopped", category: "agents", part: "tasks", store: "agents", field: "enable_task_wakes", default: true,
-    does: "When nothing has moved a task for a while, the agent nearest above it hears it once, with the task, then one level up if nothing moves. The same for an agent on no task that went idle without a word, and an agent whose background job was lost hears that. At most a few such messages an agent an hour.",
-    off: "Off: no such messages and nothing planned. Tasks still say what moves them.",
-    tools: [],
-    gates: [
-      { id: "task-wakes:send", kind: "background", where: "index.server.ts", what: "planning the wakes after each pass (stopped tasks, quiet agents, lost jobs), and sending them once dry run is off" },
-      { id: "task-wakes:ladder", kind: "data", where: "index.server.ts", what: "the agents above a task's owner, read with the agent list" },
-    ],
-  },
-  {
     id: "task-nudges", label: "Tell the main agent about tasks nobody works on", category: "agents", part: "tasks", store: "agents", field: "enable_task_nudges", default: true,
     does: "The main agent hears, at most once an hour, the handed-off tasks nothing moves (no agent at work below them, no checks running or watched, no PR news it waits for), each with its evidence and each once.",
     off: "Off: the main agent hears quiet hand-offs as before, in its due tasks.",
@@ -184,7 +174,7 @@ export const FEATURES = [
   },
   {
     id: "task-updates", label: "Tell the main agent about task updates together", category: "agents", part: "tasks", store: "agents", field: "enable_task_updates", default: true,
-    does: "When another agent updates a task, the main agent hears it in its next turn, one line per task. If it is idle, finished or stuck work reaches it in one message after 10 minutes. Starts in a dry run that only logs what it would say.",
+    does: "When another agent updates a task, the main agent hears it in its next turn, one line per task. If it is idle, finished work reaches it in one message after 10 minutes. Starts in a dry run that only logs what it would say.",
     off: "Off: agents report by message as before, and the main agent hears only how many tasks were finished.",
     tools: [],
     gates: [

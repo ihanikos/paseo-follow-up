@@ -161,7 +161,7 @@ test("agent parity: the row's read, Keep and Drop, and the setting are tools; Ke
   assert.ok(PLANNED_TOOLS.includes("keep_or_drop_task" as never));
   assert.ok(PLANNED_TOOLS.includes("set_question_mode" as never), "the setting's tool is planned");
   assert.deepEqual((PARITY["follow.answer-still-needed"] as { tools: string[] }).tools, ["keep_or_drop_task"]);
-  assert.equal(PARITY["follow.still-needed"], undefined, "an agent-only read: no button calls it, the row carries its list");
+  assert.deepEqual((PARITY["follow.still-needed"] as { tools: string[] }).tools, ["still_needed"]);
   for (const name of ["still_needed", "keep_or_drop_task"]) {
     assert.ok(actionTools.some((t: unknown[]) => t[0] === name), `${name} is an action`);
     assert.equal(TOOL_PRESENTATION[name as keyof typeof TOOL_PRESENTATION], "routine");
@@ -175,7 +175,7 @@ test("Never turns it off: no row, no task read, and tasks are left alone", async
   let reads = 0;
   const load = async () => { reads++; return { workspaces: [w], landedLive: false }; };
   const off = await stillNeededList(stillNeededDays(stillNeededOf("never")), clock, load);
-  assert.deepEqual(off, { days: null, tasks: [] });
+  assert.deepEqual(off, { days: null, tasks: [], asks: [] });
   assert.equal(reads, 0, "Never reads no task");
   assert.equal(w.obligations[0]!.status, "waiting", "the task is untouched");
   const on = await stillNeededList(stillNeededDays(stillNeededOf(undefined)), clock, load);

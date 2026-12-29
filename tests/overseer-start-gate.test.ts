@@ -3,6 +3,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { briefAnswers } from "../shared/brief";
+import { briefLines } from "../shared/dispatch";
 import type { Ledger, Sources } from "../server/inbox-classifier";
 import { Overseer, type OverseerPaseo } from "../server/overseer";
 import type { State } from "../shared/model";
@@ -125,7 +126,7 @@ test("a typed yes to the Assistant's card approves the keys on that card", async
   assert.equal((await f.start("ACME-99")).planId, null);
 });
 
-test("the Assistant's dispatch carries the developer's own words, never its summary of the issue", async t => {
+test("the Assistant's dispatch carries the developer's own words as theirs, and its brief as its own", async t => {
   const f = await fixture(t);
   const inputs: Record<string, unknown>[] = [];
   f.overseer.dispatcher = {
@@ -133,16 +134,18 @@ test("the Assistant's dispatch carries the developer's own words, never its summ
     dispatch: async () => ({ dispatchId: "d", record: { title: "t", branch: "b", projectName: "acme-app" } }),
     projects: async () => [{ id: "p", name: "acme-app" }],
   };
-  const paraphrase = "ACME-12: the export endpoint times out on large accounts; the issue says to stream rows and add a progress bar.";
+  const paraphrase = "ACME-12 goes first; the mobile half waits.";
+  // The brief goes as `context`, headed as the Assistant's words: never as the note, which is the developer's.
+  const context = briefLines(paraphrase, ["ACME-12"]);
   f.typed("Can you create workspaces for these:\nACME-12\nACME-14");
   await f.overseer.act(f.paseo, f.ov, "start_workspace", { task: paraphrase, linear_key: "ACME-12" });
-  assert.deepEqual(inputs.at(-1), { source: "ACME-12", actionId: "pr" }, "nothing left of the developer's words: no note");
+  assert.deepEqual(inputs.at(-1), { source: "ACME-12", actionId: "pr", context }, "nothing left of the developer's words: no note");
   f.typed("start ACME-12, keep the old endpoint working");
   await f.overseer.act(f.paseo, f.ov, "start_workspace", { task: paraphrase, linear_key: "ACME-12" });
-  assert.deepEqual(inputs.at(-1), { source: "ACME-12", note: "keep the old endpoint working", actionId: "pr" });
+  assert.deepEqual(inputs.at(-1), { source: "ACME-12", note: "keep the old endpoint working", actionId: "pr", context });
   f.clicked(briefAnswers("Start workspaces?", [{ id: "D1", question: "Start a new workspace for ACME-12?", options: [{ letter: "A", label: "New workspace" }] }], { D1: "A" }, { D1: "only the backend part" }));
   await f.overseer.act(f.paseo, f.ov, "start_workspace", { task: paraphrase, linear_key: "ACME-12" });
-  assert.deepEqual(inputs.at(-1), { source: "ACME-12", note: "only the backend part", actionId: "pr" }, "a card's note on that decision");
+  assert.deepEqual(inputs.at(-1), { source: "ACME-12", note: "only the backend part", actionId: "pr", context }, "a card's note on that decision");
   // Work with no issue has no other home: its task text is the source.
   f.typed("open a workspace for the flaky login test");
   await f.overseer.act(f.paseo, f.ov, "start_workspace", { task: "Fix the flaky login test" });

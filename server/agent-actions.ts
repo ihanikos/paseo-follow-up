@@ -1,3 +1,5 @@
+import { HELD, type MergeLabels } from "./held-acts";
+import type { Act } from "./their-word";
 import { STILL_NEEDED_CHOICES, hideStillNeeded, stillNeededValues } from "../shared/still-needed";
 import { clipText } from "../shared/clip-text";
 import { SECRET_LIFETIMES, requestSecretsInput, secretLifetimeOf } from "../shared/secret-requests";
@@ -21,7 +23,7 @@ import { mergeBlockers } from "../shared/pr-actions";
 import { recoveryBatch } from "../shared/follow-up";
 import { prLink, type PrLink } from "../shared/presentation";
 import { flagHeadline } from "../shared/headline";
-import { quietFinish, resolveUntil, sectionOf, type InboxRow } from "../shared/inbox";
+import { quietFinish, resolveUntil, sectionOf, type InboxRow, withoutQuietAsk } from "../shared/inbox";
 import { needKey, needsYou } from "../shared/attention";
 import { completionCheck, type Pr, type State, type Workspace } from "../shared/model";
 import { askedFor, reviewerLoginSchema, noReviewers, reviewerLabel, withoutAuthor, type ReviewerEntry } from "../shared/reviewers";
@@ -32,17 +34,19 @@ import { priorityInputSchema, type Priority } from "../shared/priorities";
 import type { AboutView } from "../shared/about";
 import { ROLE_INFO, roleSummary, type RoleConfig } from "../shared/agent-settings";
 import { DISPLAY_TOOLS, RPC_TOOLS, imagePaths, type RpcTool } from "./agent-parity";
+import { withoutNulls } from "./rpc-bridge";
 import { readImageFiles } from "./image-store";
 import { base64Bytes, imageLine, imagesPlanLine, wordsOrImages, type ImageLineKind } from "../shared/images";
 
 /** The words field of each one-RPC tool that sends the developer's words, and what those words are. */
 const IMAGE_WORDS: Record<string, [field: string, kind: ImageLineKind]> = { overseer_ask: ["text", "message"], ask_context: ["ask", "question"], question_action: ["text", "message"], reply_item: ["words", "message"] };
-import { confirmedResult, touchedBefore } from "../shared/plan-change";
+import { triageSettingsOf } from "../shared/issue-triage";
+import { clip, confirmedResult, PLAN_CHANGES_MAX, touchedBefore } from "../shared/plan-change";
 import { waitNote, type WaitStatus } from "../shared/wait";
 import { reportInputSchema } from "./report-issue";
 import type { RenameStatus } from "../shared/rename";
 import { isLanguageChoice, LOCALES, SAME_AS_PASEO } from "../shared/i18n";
-import { DEFAULT_FILES_VIEW, FILES_VIEWS } from "../shared/file-tree";
+import { DEFAULT_FILES_VIEW, FILES_VIEWS, filesView } from "../shared/file-tree";
 import { SIDEBAR_REQUEST_FRESH_MS, SIDEBAR_SETUP_PLACE, SIDEBAR_VIEW_CHOICES, type SidebarViewChoice } from "../shared/sidebar-setup";
 import { DISPLAY_KEYS, displayPreferences, HOME_DETAIL_DEFAULT, CATCH_UP_RAIL_DEFAULT, DEFAULT_OPEN_WORKSPACE_ON, OPEN_WORKSPACE_ON, DEFAULT_HEADER_BUTTON_OPENS, HEADER_BUTTON_OPENS, followUpRowOn, rankerEnabled, trustBypassEnabled } from "../shared/display";
 import { mergeViewChoices } from "../shared/view-choices";
@@ -50,7 +54,7 @@ import { QUESTION_MODES, QUESTION_MODE_RULES, DEFAULT_QUESTION_MODE, type Questi
 import { DEFAULT_SEARCH_SHORTCUT, NEW_SHORTCUTS, SEARCH_SHORTCUTS } from "../shared/search-key";
 import { DEFAULT_SORT, MENU_SORTS } from "../shared/sort";
 import { ACTIVE_WINDOWS, DEFAULT_HOME_VIEW, GROUPINGS, parseHomeView, SHOW_ITEMS } from "../shared/home-arrange";
-import { rowFlagHeadline } from "../shared/home";
+import { buildHome, rowFlagHeadline } from "../shared/home";
 import { SCALE } from "../shared/scale";
 import { boundDone, newestFirst, pageInput } from "../shared/paged";
 import { boundReply } from "./bounded-reply";
@@ -91,7 +95,7 @@ export function rowPrs(state: State, r: InboxRow, now: number): PrLink[] {
   return [...out.values()];
 }
 
-export const AGENT_TOOLS = ["make_main_agent", "start_workspace", "list_prs", "add_reviewers", "merge", "enable_merge_when_ready", "disable_merge_when_ready", "send_repairs", "set_auto_send", "clear_hold", "retry_batch", "add_repair", "rerun_checks", "assistant_host", "settings_hosts", "use_host_settings", "track", "inbox_list", "read", "sign_off", "snooze", "snooze_workspace", "set_finish_flags", "set_priorities", "workspace_about", "agent_settings", "brief_settings", "set_brief_settings", "brief_plan", "set_brief_plan", "brief_chat_search", "brief_sources", "set_brief_sources", "compass", "compass_find", "set_compass", "read_compass", "compass_note", "why_suggested", "follow_settings", "set_follow_settings", "finish_status", "archive_finished", "archive_review", "archive_review_act", "set_report_destination", "project_settings", "set_project_tracking", "pr_workflow", "set_pr_workflow", "pr_inbox", "pr_detail", "pr_patch", "pr_batch", "pr_reply", "pr_resolve", "pr_review", "set_pr_sections", "triage_issues", "decide_issue", "pr_stats", "pr_stats_settings", "set_pr_stats", "reviewer_settings", "reviewer_suggestions", "save_reviewers", "set_agent_setting", "set_wait_for_jobs", "set_outside_runs", "turn_on_paseo_tools", "features", "set_feature", "onboarding_status", "onboarding_checks", "set_onboarding", "priorities", "rank_status", "rerank_priorities", "usage", "overseer_status", "overseer_start", "overseer_restart", "overseer_ask", "inbox_brief", "brief_action", "queue_list", "queue_action", "inbox_act", "answer_question", "reply_item", "dismiss_question", "dismiss_item", "run_recovery", "refresh", "set_workspace_spec", "set_task_trigger", "waive_task", "reopen_task", "still_needed", "keep_or_drop_task", "pr_controls", "browser_status", "send_to_paseo_status", "set_up_send_to_paseo", "recommended_plugins", "install_recommended", "alert_action", "trust_bypass_status", "release_notes", "link_items", "set_linked_items", "updates_status", "check_updates", "set_updates", "install_update", "display_settings", "set_display", "use_sidebar_view", "question_settings", "set_question_mode", "retry_move", "report_issue", "report_send", "request_secrets", "ai_rename", "pin_workspace", "catch_up_deck", "daily_brief", "daily_message", "regenerate_day", "sources_scan", "source_test", "context_requests", "ask_context", "question_action", "dispatch", "linear_queue", "sweep_queue", "dispatch_sources", "dispatch_records", "dispatch_undo", "dispatch_actions", "set_dispatch_actions", "dispatch_settings", "set_dispatch_settings", "workspace_cards", "card_action", "usage_stats", "activity", "agent_tree", "retry_job", "pr_send_to_agent", "mark_important", "telegram_status", "telegram_act", "telegram_send", "slack_status", "slack_act", "slack_send"] as const;
+export const AGENT_TOOLS = ["make_main_agent", "start_workspace", "list_prs", "add_reviewers", "merge", "enable_merge_when_ready", "disable_merge_when_ready", "send_repairs", "set_auto_send", "clear_hold", "retry_batch", "add_repair", "rerun_checks", "assistant_host", "settings_hosts", "use_host_settings", "track", "inbox_list", "read", "sign_off", "snooze", "snooze_workspace", "set_finish_flags", "set_priorities", "workspace_about", "agent_settings", "brief_settings", "set_brief_settings", "brief_plan", "set_brief_plan", "brief_chat_search", "brief_sources", "set_brief_sources", "compass", "compass_find", "set_compass", "read_compass", "compass_note", "why_suggested", "follow_settings", "set_follow_settings", "finish_status", "archive_finished", "archive_review", "archive_review_act", "set_report_destination", "project_settings", "set_project_tracking", "pr_workflow", "set_pr_workflow", "pr_inbox", "pr_detail", "pr_patch", "pr_batch", "pr_reply", "pr_resolve", "pr_viewed", "pr_review", "set_pr_sections", "triage_issues", "decide_issue", "pr_stats", "pr_stats_settings", "set_pr_stats", "reviewer_settings", "reviewer_suggestions", "save_reviewers", "set_agent_setting", "set_wait_for_jobs", "set_outside_runs", "turn_on_paseo_tools", "features", "set_feature", "onboarding_status", "onboarding_checks", "set_onboarding", "priorities", "rank_status", "rerank_priorities", "usage", "overseer_status", "overseer_start", "overseer_restart", "overseer_ask", "inbox_brief", "brief_action", "queue_list", "queue_action", "inbox_act", "answer_question", "reply_item", "dismiss_question", "dismiss_item", "run_recovery", "refresh", "set_workspace_spec", "set_task_trigger", "waive_task", "reopen_task", "still_needed", "keep_or_drop_task", "pr_controls", "browser_status", "send_to_paseo_status", "set_up_send_to_paseo", "recommended_plugins", "install_recommended", "alert_action", "trust_bypass_status", "release_notes", "link_items", "set_linked_items", "updates_status", "check_updates", "set_updates", "install_update", "display_settings", "set_display", "use_sidebar_view", "question_settings", "set_question_mode", "retry_move", "report_issue", "report_send", "request_secrets", "ai_rename", "pin_workspace", "catch_up_deck", "daily_brief", "daily_message", "regenerate_day", "sources_scan", "source_test", "context_requests", "ask_context", "question_action", "dispatch", "linear_queue", "sweep_queue", "dispatch_sources", "dispatch_records", "dispatch_undo", "dispatch_actions", "set_dispatch_actions", "dispatch_settings", "set_dispatch_settings", "workspace_cards", "card_action", "usage_stats", "activity", "agent_tree", "retry_job", "pr_send_to_agent", "mark_important", "telegram_status", "telegram_act", "telegram_send", "slack_status", "slack_act", "slack_send"] as const;
 export type AgentTool = typeof AGENT_TOOLS[number];
 /** Tools that only read. */
 export const READ_ONLY_TOOLS: readonly AgentTool[] = ["list_prs", "inbox_list", "workspace_about", "agent_settings", "display_settings", "question_settings", ...RPC_TOOLS.filter(t => t.kind === "read").map(t => t.name as AgentTool)];
@@ -181,7 +185,7 @@ export function controlWorkspace(state: State, input: { workspaceId: string; rep
       else b.state = "cancelled";
     }
     // The copy is a new message: it carries none of the old one's outcome marks.
-    const { movedOn: _movedOn, inProgress: _inProgress, ...copy } = b;
+    const { movedOn: _movedOn, inProgress: _inProgress, workSeen: _workSeen, ...copy } = b;
     const next = { ...copy, ...(recoveryBatch(b) ? { enable_manual_recovery: true } : {}), id: randomUUID(), messageId: randomUUID(), state: "pending" as const, attempts: askAgain ? 1 : b.attempts + 1, createdAt: new Date(now).toISOString(), sentAt: null, settledAt: null, result: "", activityAt: null, acknowledgmentError: null };
     if (askAgain) {
       delete next.unacknowledged;
@@ -230,7 +234,7 @@ export type AgentActionDeps = {
   prActions: {
     prepare(workspaceId: string, key: string, kind: "merge" | "enable_mwr" | "disable_mwr"): Promise<ActionPlan>;
     confirm(planId: string, scope: "target" | "downstack", by?: "agent"): Promise<Result>;
-    requestReviewers(workspaceId: string, key: string, logins?: string[]): Promise<Result>;
+    requestReviewers(workspaceId: string, key: string, logins?: string[], defaults?: string[]): Promise<Result>;
     /** Rerun failed checks (invariant 476): the target from the stored snapshot, and the one run. */
     rerunTarget?(workspaceId: string, key: string): Promise<RerunTarget>;
     rerunChecks?(t: RerunTarget): Promise<Result>;
@@ -286,6 +290,8 @@ export type AgentActionDeps = {
   report?: { run(caller: string, args: unknown): Promise<unknown> };
   /** request_secrets (server/secret-requests.ts): one Needs-you row per secret the caller asks for. */
   secrets?: { ask(caller: string, args: Record<string, any>): Promise<unknown> };
+  /** the-assistant-acts-on-their-word (server/their-word-gate.ts): the Assistant's merges, posts, closes and archives run only on the developer's own words. */
+  theirWord?: { applies(caller: string): Promise<boolean>; run(caller: string, act: Act, work: (saw: (answer: unknown) => void) => Promise<unknown>): Promise<unknown>; workspace(id: string): Promise<{ title: string; url: string | null }>; mergeLabels(repo: string): Promise<MergeLabels | null> };
   /** start_workspace (server/start-workspace.ts): the developer asked an agent for a new workspace. */
   startWorkspace?: Pick<StartWorkspace, "start">;
   now?: () => number;
@@ -302,7 +308,7 @@ export const TOOL_INPUT = {
   merge: z.strictObject({ pr: prKey.optional(), scope: z.enum(["target", "downstack"]).optional(), ...confirm }),
   enable_merge_when_ready: z.strictObject({ pr: prKey.optional(), scope: z.enum(["target", "downstack"]).optional(), ...confirm }),
   disable_merge_when_ready: z.strictObject({ pr: prKey.optional(), scope: z.enum(["target", "downstack"]).optional(), ...confirm }),
-  send_repairs: z.strictObject({ workspace: id, batchId: id.optional() }),
+  send_repairs: z.strictObject({ workspace: id, batchId: id.optional(), dry_run: z.boolean().optional() }),
   set_auto_send: z.strictObject({ workspace: id, value: z.boolean(), task: z.string().max(400).optional() }),
   clear_hold: z.strictObject({ workspace: id }),
   add_repair: z.strictObject({ workspace: id, prKey, check: z.string().trim().min(1).max(200) }),
@@ -344,7 +350,8 @@ export const TOOL_INPUT = {
 /** One PR as an agent sees it: enough to decide "add reviewers on all" or "merge what's ready". */
 export function prRow(w: Workspace, p: Pr) {
   const s = p.snapshot;
-  const blockers = mergeBlockers(p);
+  // Unknown refuses no merge the page can run, but nothing here may call it ready (invariant 326).
+  const blockers = [...mergeBlockers(p), ...(s?.stackReview === "UNKNOWN" ? ["An unknown review (its stack's bottom PR wasn't read or has changes requested)"] : [])];
   return {
     key: p.key, workspaceId: w.id, workspace: w.title, stack: p.stack, parent: p.parent, title: s?.title ?? null, url: s?.url ?? null,
     state: realPrError(p.error) ? "unknown" : s?.state ?? "unknown", draft: !!s?.draft, error: p.error,
@@ -361,7 +368,7 @@ export function prRow(w: Workspace, p: Pr) {
   };
 }
 
-type Plan = { id: string; tool: AgentTool; caller: string; expiresAt: number; run: () => Promise<unknown> };
+type Plan = { id: string; tool: AgentTool; caller: string; expiresAt: number; /** `began`: right before each thing that can't be taken back; it throws when a press was given up on. */ run: (began?: () => void) => Promise<unknown>; /** The dry run's own arguments, for a card. */ args?: Record<string, unknown>; /** On a card: the developer's press runs it. */ carded?: true };
 
 const PLAN_TTL_MS = 5 * 60_000;
 export class AgentActions {
@@ -375,16 +382,41 @@ export class AgentActions {
    * through `boundReply`: a stored workspace inside it comes as workspace_status's summary (invariant 63, TOOL_BUDGET).
    */
   async run(caller: string, tool: AgentTool, raw: unknown): Promise<unknown> {
-    return boundReply(await this.dispatch(caller, tool, raw));
+    const args = structuredClone(raw) as Record<string, unknown> | undefined, out = await this.dispatch(caller, tool, raw), plan = this.plans.get((out as { planId?: string } | null)?.planId ?? "");
+    if (plan) plan.args = args ?? {};
+    return boundReply(out);
+  }
+  /** a-press-runs-any-plan: what a dry run would do, for the card that offers it. From then on only a press runs it. */
+  toCard(caller: string, planId: string): { tool: AgentTool; args: Record<string, unknown> } | null {
+    const plan = this.plans.get(planId);
+    if (!plan || plan.caller !== caller || !plan.args || plan.expiresAt <= this.now()) return null;
+    plan.carded = true;
+    return { tool: plan.tool, args: plan.args };
+  }
+  /**
+   * The same dry run, whole, and how to run exactly it: for a press (server/card-runner.ts), on an instance of its own.
+   * Making a card, checking it and looking at it afterwards all come here, so nothing is ever done from here: only `run`
+   * does it. What the arguments say about that isn't asked, and a tool that would act without a plan isn't called.
+   */
+  async dry(caller: string, tool: AgentTool, args: Record<string, unknown>, /** What the worker adds to the call itself, that no agent gives. */ carries: Record<string, unknown> = {}): Promise<{ reply: Record<string, any>; run: (began: () => void) => Promise<unknown> }> {
+    const { confirm: _c, planId: _p, dry_run: _d, ...given } = structuredClone(args);
+    if ("dry_run" in ((TOOL_INPUT[tool] as { shape?: object }).shape ?? {})) given.dry_run = true;
+    else if (!PLANNED_TOOLS.includes(tool)) throw new Error(`${tool} acts at once, so it can't be on a card.`);
+    const reply = await this.dispatch(caller, tool, given, carries) as Record<string, any>, plan = this.plans.get(reply?.planId ?? "");
+    this.plans.delete(reply?.planId ?? "");
+    return { reply, run: async began => { if (!plan) throw new Error("There is nothing to run."); 
+      // One that doesn't say itself when it begins counts as begun from the start.
+      if (!plan.run.length) began();
+      return plan.run(began); } };
   }
 
-  private async dispatch(caller: string, tool: AgentTool, raw: unknown): Promise<unknown> {
-    const parsed = TOOL_INPUT[tool].safeParse(raw ?? {});
+  private async dispatch(caller: string, tool: AgentTool, raw: unknown, carries?: Record<string, unknown>): Promise<unknown> {
+    const { input, back } = withoutNulls(RPC_TOOL.get(tool)?.rpc ?? "", raw ?? {}), parsed = TOOL_INPUT[tool].safeParse(input);
     if (!parsed.success) throw new Error(`${tool}: ${parsed.error.issues.map(i => `${i.path.join(".") || "arguments"} ${i.message}`).join("; ")}`);
-    const args = parsed.data as Record<string, any>;
+    const args = back(parsed.data) as Record<string, any>;
     if (PLANNED_TOOLS.includes(tool) && args.confirm) return this.confirm(caller, tool, args.planId);
     const rpcTool = RPC_TOOL.get(tool);
-    if (rpcTool) return this.runRpc(caller, rpcTool, args);
+    if (rpcTool) return this.runRpc(caller, rpcTool, args, carries);
     if (tool === "display_settings" || tool === "set_display") return this.displayTool(caller, tool, args);
     if (tool === "use_sidebar_view") return this.planSidebarView(caller, (args.view as SidebarViewChoice | undefined) ?? "follow-up");
     if (tool === "question_settings" || tool === "set_question_mode") return this.questionTool(caller, tool, args);
@@ -415,12 +447,12 @@ export class AgentActions {
       case "disable_merge_when_ready": return this.planPr(caller, tool, "disable_mwr", args);
       case "read": case "sign_off": case "snooze": case "set_finish_flags": return this.planInbox(caller, tool, args);
       case "set_priorities": return this.planPriorities(caller, args as { priorities?: z.infer<typeof priorityInputSchema>[]; replace?: boolean });
-      case "send_repairs": return this.sendRepairs(caller, args as { workspace: string; batchId?: string });
+      case "send_repairs": return this.sendRepairs(caller, args as { workspace: string; batchId?: string; dry_run?: boolean });
       case "set_auto_send": return this.control(caller, tool, args.task ? { workspaceId: args.workspace, taskAuto: { key: args.task, auto: args.value } } : { workspaceId: args.workspace, enable_auto_sends: args.value });
       case "clear_hold": return this.control(caller, tool, { workspaceId: args.workspace, clearHold: true });
       case "ai_rename": return this.planRename(caller, args as { workspaceId?: string; title?: string; undo?: boolean });
       case "pin_workspace": return this.planPin(caller, args as { workspaceId: string; pinned: boolean });
-      case "mark_important": return this.planImportant(caller, args as { workspace?: string; important?: boolean });
+      case "mark_important": return this.planImportant(caller, args as { workspace?: string; important?: boolean }, carries ? "developer" : `agent:${caller}`);
       case "dispatch": return this.planDispatch(caller, args as DispatchToolInput);
       case "pr_send_to_agent": return this.planSendPr(caller, args as DispatchToolInput & { key: string });
       case "snooze_workspace": return this.planWorkspaceSnooze(caller, args as { workspace?: string; until?: string; bring_back?: boolean });
@@ -442,7 +474,7 @@ export class AgentActions {
     for (const w of this.tracked(state)) { const p = w.prs.find(p => p.key.toLowerCase() === key.toLowerCase()); if (p) return { w, p }; }
     throw new Error(`${key} isn't a PR in a tracked workspace. Use a key from list_prs.`);
   }
-  private plan(caller: string, tool: AgentTool, run: () => Promise<unknown>, ttl = PLAN_TTL_MS): string {
+  private plan(caller: string, tool: AgentTool, run: (began?: () => void) => Promise<unknown>, ttl = PLAN_TTL_MS): string {
     for (const [key, p] of this.plans) if (p.expiresAt <= this.now()) this.plans.delete(key);
     const planId = randomUUID();
     this.plans.set(planId, { id: planId, tool, caller, expiresAt: this.now() + ttl, run });
@@ -453,6 +485,7 @@ export class AgentActions {
     const plan = this.plans.get(planId);
     if (!plan || plan.expiresAt <= this.now()) throw new Error("This plan expired or was already used. Run the dry run again.");
     if (plan.tool !== tool || plan.caller !== caller) throw new Error("This plan belongs to a different tool or agent. Run the dry run again.");
+    if (plan.carded) throw new Error("This plan is on a card: the developer's press there runs it. If they said yes in chat instead, run the dry run again and confirm that one.");
     this.plans.delete(planId);
     if (!RPC_TOOLS.find(t => t.name === tool)?.again) return plan.run();
     try { return await plan.run(); } catch (error) {
@@ -461,12 +494,25 @@ export class AgentActions {
     }
   }
 
+  /** What a tool that merges, posts, closes or archives runs: for the Assistant only on the developer's word, read right now. Every other caller's runs as it is. */
+  private async onTheirWord(caller: string, tool: AgentTool, args: unknown, work: (input?: unknown, saw?: (answer: unknown) => void) => Promise<unknown>): Promise<unknown> {
+    const gate = this.d.theirWord, build = HELD[tool];
+    if (!gate || !build || !await gate.applies(caller)) return work();
+    const actor = agentActor(caller, await this.d.agentTitle?.(caller).catch(() => null));
+    const held = await build(args, { call: (method, i) => this.d.rpc!.call(method, i, actor), workspace: id => gate.workspace(id), mergeLabels: repo => gate.mergeLabels(repo) });
+    if ("stop" in held) return { ran: false, why: held.stop };
+    const { act, input } = held;
+    return act ? gate.run(caller, act, saw => work(input, saw)) : work(input);
+  }
+
   /** A tool that is one developer RPC: reads run it; writes run it and are noted; planned writes dry-run first. */
-  private async runRpc(caller: string, t: RpcTool, args: Record<string, any>) {
+  private async runRpc(caller: string, t: RpcTool, args: Record<string, any>, carries?: Record<string, unknown>) {
     if (!this.d.rpc) throw new Error(`${t.name} isn't available in this Follow-up.`);
     const refusal = t.guard?.(args, caller);
     if (refusal) throw new Error(refusal);
     const { planId: _p, confirm: _c, ...given } = args;
+    const drops = t.drops?.(given, await this.d.store.snapshot());
+    if (drops) throw new Error(drops);
     // Image paths become the uploads the RPC takes, checked now (the whole call is refused on a bad file). Only for a
     // tool whose images are the shared path list: one with its own image shape (telegram_send) loads them itself.
     const paths = (t.input as unknown as { shape?: Record<string, unknown> }).shape?.images === imagePaths;
@@ -475,10 +521,11 @@ export class AgentActions {
     // an-image-alone-is-enough: a tool's images with no words say so in the words the RPC takes.
     const field = images?.length ? IMAGE_WORDS[t.name] : undefined;
     if (field && (t.name !== "question_action" || given.action === "reply")) given[field[0]] = wordsOrImages(given[field[0]], images!.length, field[1]);
-    const input = t.toRpc ? t.toRpc(given, caller) : given;
+    const own = t.toRpc ? t.toRpc(given, caller) : given, input = carries ? { ...(own as Record<string, unknown>), ...carries } : own;
     // Every RPC an agent tool runs carries the acting agent, so its handler never records the developer.
     const actor = agentActor(caller, await this.d.agentTitle?.(caller).catch(() => null));
-    if (t.kind === "read") { const out = await this.d.rpc.call(t.rpc, input, actor); return t.view ? t.view(out, given) : out; }
+    const seen = (out: unknown) => t.seen ? t.seen(out) : out;
+    if (t.kind === "read") { const out = seen(await this.d.rpc.call(t.rpc, input, actor)); return t.view ? t.view(out, given) : out; }
     if (t.kind === "write") { const out = await this.d.rpc.call(t.rpc, input, actor); await this.note(caller, caller, t.name); return out; }
     // Planned: the RPC's own contract checks the arguments now, so a bad call fails at the dry run.
     const checked = await this.d.rpc.validate(t.rpc, input).catch((error: unknown) => { throw new Error(`${t.name}: ${error instanceof Error ? error.message : String(error)}`); });
@@ -486,8 +533,13 @@ export class AgentActions {
     const reader = t.before ? RPC_TOOLS.find(r => r.kind === "read" && r.rpc === t.before!.rpc && r.view) : undefined;
     // Read as the acting agent, the caller its confirm runs as, so a read that answers per caller shows the agent what
     // its confirm would meet (a refusal reads as no before).
-    const readBefore = () => this.d.rpc!.call(t.before!.rpc, t.before!.input ? t.before!.input(given) : {}, actor);
-    const before = t.before ? await readBefore().then(out => reader?.view ? reader.view(out, {}) : out).catch(() => null) : undefined;
+    const readBefore = () => this.d.rpc!.call(t.before!.rpc, t.before!.input ? t.before!.input(given) : {}, actor).then(seen);
+    // A card says what is so now, so it gets all of it.
+    let read: unknown = null;
+    const before = t.before ? await readBefore().then(out => { read = out; return reader?.view && !carries ? reader.view(out, {}) : out; }).catch(() => null) : undefined;
+    // On its own: a question that can't be made takes no `before` away, and says so (archive-questions-name-what-is-lost).
+    let asks: string | undefined;
+    try { asks = t.asks?.(given, read); } catch { asks = "Follow-up couldn't work out what this change loses. Tell the developer that before they say yes."; }
     // Invariant 310: code from outside Follow-up (an install, an update, a plugin started) runs only on the developer's
     // Approve. The confirm files the request in Needs you and runs nothing; the dry run says so up front.
     const outside = outsideCode(t.rpc, checked);
@@ -503,16 +555,20 @@ export class AgentActions {
         next: `Only when the developer asked for this: call ${t.name} with confirm=true and planId=${planId} within 5 minutes to send them the request.` };
     }
     // Invariant 264: the confirm answers with what changed against the read just before it ran, never the whole config.
-    const planId = this.plan(caller, t.name as AgentTool, async () => {
+    const going = t.pin ? { ...(checked as Record<string, unknown>), ...t.pin(before) } : checked;
+    const planId = this.plan(caller, t.name as AgentTool, began => this.onTheirWord(caller, t.name as AgentTool, going, async (now = going, saw) => {
       const was = t.before ? await readBefore().catch(() => null) : undefined;
-      const out = await this.d.rpc!.call(t.rpc, checked, actor); await this.note(caller, caller, t.name);
-      return confirmedResult(t.name, was, out);
-    });
+      began?.();
+      const out = await this.d.rpc!.call(t.rpc, now, actor); saw?.(out); await this.note(caller, caller, t.name);
+      return confirmedResult(t.name, was, seen(out));
+    }));
+    // a-change-keeps-what-it-does-not-name: what will be different, by its old and new value, also where the call doesn't name it.
+    const will = before ? t.changes?.(checked, before) : undefined;
     // The plan names the images by name and size, never their bytes.
     const masked = t.hidden?.some(k => (checked as Record<string, unknown>)?.[k] !== undefined)
       ? { ...(checked as Record<string, unknown>), ...Object.fromEntries(t.hidden.filter(k => (checked as Record<string, unknown>)[k] !== undefined).map(k => [k, "(hidden)"])) } : checked;
     const shown = images ? { ...(masked as Record<string, unknown>), images: images.map(i => ({ name: i.name, mimeType: i.mimeType, bytes: base64Bytes(i.data) })) } : masked;
-    return { dryRun: true, planId, tool: t.name, change: shown, ...(images ? { images: imagesPlanLine(images.map(i => ({ name: i.name, bytes: base64Bytes(i.data) }))) } : {}), ...(before !== undefined ? { before: touchedBefore(before, given) } : {}),
+    return { dryRun: true, planId, tool: t.name, change: shown, ...(will ? { changes: will.slice(0, PLAN_CHANGES_MAX).map(c => ({ at: c.at, before: clip(c.before), after: clip(c.after) })), ...(will.length > PLAN_CHANGES_MAX ? { more: will.length - PLAN_CHANGES_MAX } : {}) } : {}), ...(images ? { images: imagesPlanLine(images.map(i => ({ name: i.name, bytes: base64Bytes(i.data) }))) } : {}), ...(before !== undefined ? { before: carries ? before : touchedBefore(before, given) } : {}), ...(asks ? { question: asks } : {}),
       next: `Only when the developer asked for this: call ${t.name} with confirm=true and planId=${planId} within 5 minutes.` };
   }
 
@@ -551,35 +607,49 @@ export class AgentActions {
   private async displayTool(caller: string, tool: "display_settings" | "set_display", args: Record<string, any>) {
     if (!this.d.display) throw new Error(`${tool} isn't available in this Follow-up.`);
     const current = await this.d.display.read();
-    if (tool === "display_settings") return { values: { home_sort: DEFAULT_SORT, sidebar_sort: current.values.home_sort ?? DEFAULT_SORT, home_view: DEFAULT_HOME_VIEW, home_active: "any", sidebar_active: "any", home_detail_fraction: HOME_DETAIL_DEFAULT, catch_up_rail_fraction: CATCH_UP_RAIL_DEFAULT, search_shortcut: DEFAULT_SEARCH_SHORTCUT, open_workspace_on: DEFAULT_OPEN_WORKSPACE_ON, header_button_opens: DEFAULT_HEADER_BUTTON_OPENS, prs_files_view: DEFAULT_FILES_VIEW, view_choices: {}, language: SAME_AS_PASEO, sidebar_rows: "one", ...current.values, enable_ranker: rankerEnabled(current.values as { enable_ranker?: boolean }, await this.d.installKind?.() ?? null), enable_trust_bypass: trustBypassEnabled(current.values as { enable_trust_bypass?: boolean }, await this.d.installKind?.() ?? null), enable_follow_up_sidebar_row: followUpRowOn(current.values as { enable_follow_up_sidebar_row?: boolean; showSidebar?: boolean }), showSidebar: undefined }, languages: [SAME_AS_PASEO, ...Object.keys(LOCALES)], sorts: MENU_SORTS, active_windows: ACTIVE_WINDOWS, groupings: GROUPINGS, show_items: SHOW_ITEMS, open_workspace_on: OPEN_WORKSPACE_ON, header_button_opens: HEADER_BUTTON_OPENS, files_views: FILES_VIEWS, search_shortcuts: SEARCH_SHORTCUTS, new_shortcuts: NEW_SHORTCUTS, change: "set_display changes these, only when the developer asked. home_sort orders Home and sidebar_sort the sidebar view (priority, recent, oldest, name); home_sort alone sets both, so give sidebar_sort too (or only it) to set them apart. home_active filters Home and sidebar_active the sidebar view to workspaces active within a window (any, 1, 7 or 30 days; rows that need the developer, run, send, are snoozed or pinned always show); each is its own, and neither sets the other. home_view arranges both: grouping (status, project, none), title (title or branch), show (branch, project, pr, labels, time: true or false), projects, hosts and labels (Display's filters: only rows of these projects, on these hosts, carrying one of these labels, and every count, the badge and Catch up follow; empty lists clear them; hosts are labels as the app names them and narrow the app's lists over two hosts or more, while this host's own tools read only its own workspaces) and show_background. home_detail_fraction is the share of Home's width its right pane takes (0.2 to 0.8, default 0.42). catch_up_rail_fraction is the share of the Catch up screen its queue rail takes on a desktop (0.16 to 0.5, default 0.28). search_shortcut is the key that opens Home's search from anywhere: mod-shift-k (the default), mod-shift-h or none. new_shortcut is the key that opens New from anywhere: mod-shift-n, mod-shift-o or none; unset, it is ⌘⇧N in Paseo's desktop app and ⌘⇧O in a browser tab (Chrome keeps Ctrl/Cmd+Shift+N). open_workspace_on is what opening a workspace from Follow-up's sidebar list and Home's Open shows: view (its workspace view as a tab, the default) or chat (its main agent's chat). prs_files_view is how the Pull requests pane lists a PR's changed files: list (the default) or tree (folders that fold). view_choices holds the choices made on Follow-up's pages, each absent for its default: prs_repo (the Pull requests page's repository, owner/name; absent: all), prs_view (list or stats), stats_period (week, last-week, 30d, 90d), stats_sort (a PR stats column) and usage_period (window, today, week); it merges, and null forgets one. language is Follow-up's own UI language: app (Same as Paseo, the default) or one of languages; it changes only Follow-up's screens, never what agents read. notices_seen holds Home's one-time notices closed with Got it (notice key → when, e.g. { \"outside-runs:progress\": \"2026-11-28\" }); it merges." };
-    const values = args.values as Record<string, unknown> | undefined;
+    if (tool === "display_settings") return { values: { home_sort: DEFAULT_SORT, sidebar_sort: current.values.home_sort ?? DEFAULT_SORT, home_view: DEFAULT_HOME_VIEW, home_active: "any", sidebar_active: "any", home_detail_fraction: HOME_DETAIL_DEFAULT, catch_up_rail_fraction: CATCH_UP_RAIL_DEFAULT, search_shortcut: DEFAULT_SEARCH_SHORTCUT, open_workspace_on: DEFAULT_OPEN_WORKSPACE_ON, header_button_opens: DEFAULT_HEADER_BUTTON_OPENS, view_choices: {}, language: SAME_AS_PASEO, sidebar_rows: "one", ...current.values, prs_files_view: filesView(current.values), enable_ranker: rankerEnabled(current.values as { enable_ranker?: boolean }, await this.d.installKind?.() ?? null), enable_trust_bypass: trustBypassEnabled(current.values as { enable_trust_bypass?: boolean }, await this.d.installKind?.() ?? null), enable_follow_up_sidebar_row: followUpRowOn(current.values as { enable_follow_up_sidebar_row?: boolean; showSidebar?: boolean }), showSidebar: undefined }, languages: [SAME_AS_PASEO, ...Object.keys(LOCALES)], sorts: MENU_SORTS, active_windows: ACTIVE_WINDOWS, groupings: GROUPINGS, show_items: SHOW_ITEMS, open_workspace_on: OPEN_WORKSPACE_ON, header_button_opens: HEADER_BUTTON_OPENS, files_views: FILES_VIEWS, search_shortcuts: SEARCH_SHORTCUTS, new_shortcuts: NEW_SHORTCUTS, change: "set_display changes these, only when the developer asked. home_sort orders Home and sidebar_sort the sidebar view (priority, recent, oldest, name); home_sort alone sets both, so give sidebar_sort too (or only it) to set them apart. home_active filters Home and sidebar_active the sidebar view to workspaces active within a window (any, 1, 7 or 30 days; rows that need the developer, run, send, are snoozed or pinned always show); each is its own, and neither sets the other. home_view arranges both: grouping (status, project, none), title (title or branch), show (branch, project, pr, labels, time: true or false), projects, hosts and labels (Display's filters: only rows of these projects, on these hosts, carrying one of these labels, and every count, the badge and Catch up follow; empty lists clear them; hosts are labels as the app names them and narrow the app's lists over two hosts or more, while this host's own tools read only its own workspaces) and show_background. home_detail_fraction is the share of Home's width its right pane takes (0.2 to 0.8, default 0.42). catch_up_rail_fraction is the share of the Catch up screen its queue rail takes on a desktop (0.16 to 0.5, default 0.28). search_shortcut is the key that opens Home's search from anywhere: mod-shift-k (the default), mod-shift-h or none. new_shortcut is the key that opens New from anywhere: mod-shift-n, mod-shift-o or none; unset, it is ⌘⇧N in Paseo's desktop app and ⌘⇧O in a browser tab (Chrome keeps Ctrl/Cmd+Shift+N). open_workspace_on is what opening a workspace from Follow-up's sidebar list and Home's Open shows: view (its workspace view as a tab, the default) or chat (its main agent's chat). prs_files_view is how the Pull requests pane lists a PR's changed files: list (the default), tree (folders that fold) or all (every diff in one scroll). view_choices holds the choices made on Follow-up's pages, each absent for its default: prs_repo (the Pull requests page's repository, owner/name; absent: all), prs_view (list or stats), stats_period (week, last-week, 30d, 90d), stats_sort (a PR stats column) and usage_period (window, today, week); it merges, and null forgets one. language is Follow-up's own UI language: app (Same as Paseo, the default) or one of languages; it changes only Follow-up's screens, never what agents read. notices_seen holds Home's one-time notices closed with Got it (notice key → when, e.g. { \"outside-runs:progress\": \"2026-11-28\" }); it merges." };
+    let values = args.values as Record<string, unknown> | undefined;
     if (!values || !Object.keys(values).length) throw new Error("set_display: give values, e.g. { enable_trust_bypass: false } or { home_sort: \"recent\" }. display_settings lists them.");
     // showSidebar is the Follow-up row's 2.8 name: accepted for a release, saved under its 2.9 name.
     // 2.9.0's name for one row (one-sidebar-row): still taken for a release, as the 2.9.1 key (true one, false four).
     if (values.enable_one_sidebar_row !== undefined) { if (typeof values.enable_one_sidebar_row !== "boolean") throw new Error("set_display: enable_one_sidebar_row is true or false; sidebar_rows (one or four) replaces it."); if (values.sidebar_rows === undefined) values.sidebar_rows = values.enable_one_sidebar_row ? "one" : "four"; delete values.enable_one_sidebar_row; }
     if (values.showSidebar !== undefined) { if (values.enable_follow_up_sidebar_row === undefined) values.enable_follow_up_sidebar_row = values.showSidebar; delete values.showSidebar; }
-    // home_sort alone sets both surfaces' order (what it did before the sidebar had its own); sidebar_sort says otherwise.
-    if (values.home_sort !== undefined && values.sidebar_sort === undefined) values.sidebar_sort = values.home_sort;
-    // home_view merges, so { home_view: { grouping: "project" } } keeps the developer's filters and Show choices.
-    if (values.home_view && typeof values.home_view === "object") { const was = parseHomeView(current.values.home_view), patch = values.home_view as Partial<typeof was>; values.home_view = { ...was, ...patch, show: { ...was.show, ...patch.show } }; }
-    // view_choices merges too (invariant 500): one choice set keeps the others, and null forgets one.
-    if (values.view_choices !== undefined) { if (!values.view_choices || typeof values.view_choices !== "object") throw new Error("set_display: view_choices is an object, e.g. { view_choices: { stats_period: \"30d\" } }."); try { values.view_choices = mergeViewChoices(current.values.view_choices, values.view_choices as Record<string, unknown>); } catch (e) { throw new Error(`set_display: ${(e as Error).message}`); } }
-    // notices_seen merges too: an agent's Got it on one notice keeps the others seen.
-    if (values.notices_seen && typeof values.notices_seen === "object") values.notices_seen = { ...(current.values.notices_seen as object | undefined), ...values.notices_seen };
+    // a-change-keeps-what-it-does-not-name: what is saved now with the change in it, made again right before the save.
+    const asked = values, onto = (now: Record<string, unknown>) => {
+      const values = structuredClone(asked);
+      // home_sort alone moves the sidebar along (what it did before the sidebar had its own), unless the sidebar was set apart.
+      if (values.home_sort !== undefined && values.sidebar_sort === undefined && (now.sidebar_sort === undefined || now.sidebar_sort === (now.home_sort ?? DEFAULT_SORT))) values.sidebar_sort = values.home_sort;
+      // home_view merges, so { home_view: { grouping: "project" } } keeps the developer's filters and Show choices.
+      if (values.home_view && typeof values.home_view === "object") { const was = parseHomeView(now.home_view), patch = values.home_view as Partial<typeof was>; values.home_view = { ...was, ...patch, show: { ...was.show, ...patch.show } }; }
+      // All isn't a value Display saves there (shared/file-tree.ts): it goes in and out of view_choices.
+      if (values.prs_files_view === "all" || (filesView(now) === "all" && values.prs_files_view !== undefined)) {
+        values.view_choices = { ...(values.view_choices as object | undefined), prs_files: values.prs_files_view === "all" ? "all" : null };
+        if (values.prs_files_view === "all") delete values.prs_files_view;
+      }
+      // view_choices merges too (invariant 500): one choice set keeps the others, and null forgets one.
+      if (values.view_choices !== undefined) { if (!values.view_choices || typeof values.view_choices !== "object") throw new Error("set_display: view_choices is an object, e.g. { view_choices: { stats_period: \"30d\" } }."); try { values.view_choices = mergeViewChoices(now.view_choices, values.view_choices as Record<string, unknown>); } catch (e) { throw new Error(`set_display: ${(e as Error).message}`); } }
+      // notices_seen merges too: an agent's Got it on one notice keeps the others seen.
+      if (values.notices_seen && typeof values.notices_seen === "object") values.notices_seen = { ...(now.notices_seen as object | undefined), ...values.notices_seen };
+      // issue_triage merges too: a repository added keeps the queue, the labels and the buttons.
+      if (values.issue_triage && typeof values.issue_triage === "object") values.issue_triage = { ...triageSettingsOf(now.issue_triage), ...values.issue_triage };
+      return values;
+    };
+    values = onto(current.values);
     if (values.language !== undefined && !isLanguageChoice(values.language)) throw new Error(`set_display: language must be ${[SAME_AS_PASEO, ...Object.keys(LOCALES)].join(", ")} (Follow-up ships no other yet).`);
     if (values.sidebar_view_request !== undefined) throw new Error("set_display: sidebar_view_request is use_sidebar_view's; call that to make Follow-up the sidebar.");
     const unknown = Object.keys(values).filter(k => !DISPLAY_KEYS.includes(k));
     if (unknown.length) throw new Error(`set_display: unknown setting ${unknown.join(", ")}. display_settings lists them.`);
     const parsed = displayPreferences.schema.safeParse({ ...current.values, ...values });
     if (!parsed.success) throw new Error(`set_display: ${parsed.error.issues.map(i => `${i.path.join(".")}: ${i.message}`).join("; ")}`);
-    const was = (k: string) => k === "enable_follow_up_sidebar_row" ? followUpRowOn(current.values) : current.values[k] ?? (k === "home_sort" ? DEFAULT_SORT : k === "sidebar_sort" ? current.values.home_sort ?? DEFAULT_SORT : k === "home_view" ? DEFAULT_HOME_VIEW : k === "home_active" || k === "sidebar_active" ? "any" : k === "home_detail_fraction" ? HOME_DETAIL_DEFAULT : k === "catch_up_rail_fraction" ? CATCH_UP_RAIL_DEFAULT : k === "search_shortcut" ? DEFAULT_SEARCH_SHORTCUT : k === "open_workspace_on" ? DEFAULT_OPEN_WORKSPACE_ON : k === "header_button_opens" ? DEFAULT_HEADER_BUTTON_OPENS : k === "prs_files_view" ? DEFAULT_FILES_VIEW : k === "view_choices" ? {} : k === "language" ? SAME_AS_PASEO : k === "sidebar_rows" ? "one" : undefined);
+    const was = (k: string, set = current.values) => k === "enable_follow_up_sidebar_row" ? followUpRowOn(set) : set[k] ?? (k === "home_sort" ? DEFAULT_SORT : k === "sidebar_sort" ? set.home_sort ?? DEFAULT_SORT : k === "home_view" ? DEFAULT_HOME_VIEW : k === "home_active" || k === "sidebar_active" ? "any" : k === "home_detail_fraction" ? HOME_DETAIL_DEFAULT : k === "catch_up_rail_fraction" ? CATCH_UP_RAIL_DEFAULT : k === "search_shortcut" ? DEFAULT_SEARCH_SHORTCUT : k === "open_workspace_on" ? DEFAULT_OPEN_WORKSPACE_ON : k === "header_button_opens" ? DEFAULT_HEADER_BUTTON_OPENS : k === "prs_files_view" ? DEFAULT_FILES_VIEW : k === "view_choices" ? {} : k === "language" ? SAME_AS_PASEO : k === "sidebar_rows" ? "one" : undefined);
     const changes = Object.entries(values).filter(([k, v]) => JSON.stringify(was(k)) !== JSON.stringify(v)).map(([key, to]) => ({ key, from: was(key), to }));
-    const planId = changes.length ? this.plan(caller, "set_display", async () => {
-      const now = await this.d.display!.read();
+    const planId = changes.length ? this.plan(caller, "set_display", async began => {
+      const now = await this.d.display!.read(), values = onto(now.values);
       const { showSidebar: _old, ...kept } = now.values;
+      began?.();
       await this.d.display!.write(now.revision, { ...(values.enable_follow_up_sidebar_row !== undefined ? kept : now.values), ...values });
       await this.note(caller, caller, "set_display");
-      return { changed: changes.map(c => c.key), values: { ...now.values, ...values } };
+      return { changed: Object.keys(values).filter(k => JSON.stringify(was(k, now.values)) !== JSON.stringify(values[k])), values: { ...now.values, ...values } };
     }) : null;
     return { dryRun: true, planId, changes, next: planId ? `Only when the developer asked for this: call set_display with confirm=true and planId=${planId}.` : "Nothing changes." };
   }
@@ -690,11 +760,12 @@ export class AgentActions {
       } catch (error) { return { pr: key, workspaceId: null, title: null, reviewers: [] as string[], source: args.reviewers ? "given" : "defaults", blockers: [error instanceof Error ? error.message : String(error)] }; }
     });
     const ready = rows.filter(r => !r.blockers.length);
-    const planId = ready.length ? this.plan(caller, "add_reviewers", async () => {
+    const planId = ready.length ? this.plan(caller, "add_reviewers", async began => {
       const results = [];
       for (const r of ready) {
+        began?.();
         try {
-          const result = await this.d.prActions.requestReviewers(r.workspaceId!, r.pr, args.reviewers ? r.reviewers : undefined);
+          const result = await this.d.prActions.requestReviewers(r.workspaceId!, r.pr, ...(args.reviewers ? [r.reviewers] as const : [undefined, r.reviewers] as const));
           await this.note(caller, findWorkspace(await this.d.store.snapshot(), r.workspaceId!).mainAgentId, "add_reviewers");
           results.push({ pr: r.pr, ...result });
         } catch (error) { results.push({ pr: r.pr, state: "failed" as const, result: error instanceof Error ? error.message : String(error) }); }
@@ -718,13 +789,14 @@ export class AgentActions {
         const { w, p } = this.findPr(state, key);
         const target = await rerunTarget.call(this.d.prActions, w.id, p.key);
         const block = rerunBlock(target);
-        return { pr: p.key, workspaceId: w.id, title: p.snapshot?.title ?? null, failed: target.failedNames, target, blockers: block ? [block] : [] };
-      } catch (error) { return { pr: key, workspaceId: null, title: null, failed: [] as string[], target: null, blockers: [error instanceof Error ? error.message : String(error)] }; }
+        return { pr: p.key, workspaceId: w.id, title: p.snapshot?.title ?? null, head: target.head, failed: target.failedNames, target, blockers: block ? [block] : [] };
+      } catch (error) { return { pr: key, workspaceId: null, title: null, head: null, failed: [] as string[], target: null, blockers: [error instanceof Error ? error.message : String(error)] }; }
     }));
     const ready = rows.filter(r => !r.blockers.length);
-    const planId = ready.length ? this.plan(caller, "rerun_checks", async () => {
+    const planId = ready.length ? this.plan(caller, "rerun_checks", async began => {
       const results = [];
       for (const r of ready) {
+        began?.();
         const out = await rerunChecks.call(this.d.prActions, r.target!).catch((e: unknown) => ({ state: "failed" as const, result: e instanceof Error ? e.message : String(e) }));
         await this.note(caller, findWorkspace(await this.d.store.snapshot(), r.workspaceId!).mainAgentId, "rerun_checks");
         results.push({ pr: r.pr, ...out });
@@ -743,23 +815,31 @@ export class AgentActions {
     // A label queue's label is the merge (invariant 1234.3): an agent adds it only in a No review repository.
     if (kind !== "disable_mwr" && blockedByDesign(p.snapshot?.queue) && plan.prs.some(x => !mayLabel(w.prs.find(y => y.key === x.key) ?? { repo: x.repo }))) plan.blockers.push(`Can't: ${AGENTS_ASK}`);
     const blocked = plan.blockers.length > 0 || (kind === "merge" ? (scope === "target" ? plan.prs.slice(-1) : plan.prs) : plan.prs.slice(-1)).some(p => p.blockers.length > 0);
-    const planId = blocked ? null : this.plan(caller, tool, async () => {
+    const prs = (scope === "target" ? plan.prs.slice(-1) : plan.prs).map(x => x.key);
+    const planId = blocked ? null : this.plan(caller, tool, () => this.onTheirWord(caller, tool, { prs, top: plan.target }, async () => {
       const result = await this.d.prActions.confirm(plan.id, scope, "agent");
       await this.note(caller, w.mainAgentId, tool);
       return { pr: plan.target, scope, ...result };
-    }, Math.max(1_000, Date.parse(plan.expiresAt) - this.now()));
+    }), Math.max(1_000, Date.parse(plan.expiresAt) - this.now()));
     return { dryRun: true, planId, kind, target: plan.target, scope, expiresAt: plan.expiresAt, blockers: plan.blockers, prs: plan.prs.map(p => ({ key: p.key, title: p.title, blockers: p.blockers })),
       next: planId ? `Run only if the developer asked for it: call ${tool} with confirm=true and planId=${planId} within a minute.` : "Blocked. Resolve the blockers first." };
   }
 
-  private async sendRepairs(caller: string, args: { workspace: string; batchId?: string }) {
+  private async sendRepairs(caller: string, args: { workspace: string; batchId?: string; dry_run?: boolean }) {
     const w = findWorkspace(await this.d.store.snapshot(), args.workspace);
     const batchId = args.batchId ?? w.batches.find(b => b.state === "pending" && !recoveryBatch(b))?.id;
     if (!batchId) throw new Error("No repairs are waiting to send in this workspace.");
-    const after = await this.d.engine.sendPending(w.id, batchId);
-    await this.note(caller, w.mainAgentId, "send_repairs");
-    const b = after.batches.find(b => b.id === batchId);
-    return { workspaceId: w.id, batch: b ? { id: b.id, state: b.state, tasks: b.tasks.length, result: b.result } : null };
+    const send = async (began?: () => void) => {
+      began?.();
+      const after = await this.d.engine.sendPending(w.id, batchId);
+      await this.note(caller, w.mainAgentId, "send_repairs");
+      const b = after.batches.find(b => b.id === batchId);
+      return { workspaceId: w.id, batch: b ? { id: b.id, state: b.state, tasks: b.tasks.length, result: b.result } : null };
+    };
+    if (!args.dry_run) return send();
+    const batch = w.batches.find(b => b.id === batchId);
+    if (batch?.state !== "pending") throw new Error("Those repairs aren't waiting to be sent any more.");
+    return { dryRun: true, planId: this.plan(caller, "send_repairs", send), workspaceId: w.id, workspace: w.title, batchId, tasks: batch.tasks.map(t => ({ key: t.key, title: t.title, head: w.prs.find(p => p.key === t.target)?.snapshot?.head ?? null })), next: "Nothing was sent." };
   }
 
   private async control(caller: string, tool: AgentTool, input: Parameters<typeof controlWorkspace>[1]) {
@@ -774,18 +854,19 @@ export class AgentActions {
    * name now and the name after; confirm runs the dialog's Rename with that exact name.
    */
   /**
-   * Mark important / Not important, the row menu's item (invariant 319): the same mutator, recorded as `agent:<id>`. A
+   * Mark important / Not important, the row menu's item (invariant 319): the same mutator, recorded as `agent:<id>`, or as
+   * the developer's when it was their press on a card. A
    * workspace already in the asked state plans nothing.
    */
-  private async planImportant(caller: string, args: { workspace?: string; important?: boolean }) {
+  private async planImportant(caller: string, args: { workspace?: string; important?: boolean }, by: string) {
     if (!args.workspace || args.important === undefined) throw new Error("mark_important: give workspace (an id from list_prs) and important (true or false).");
     const { workspace, important } = args as { workspace: string; important: boolean };
     const state = await this.d.store.snapshot();
     const before = !!state.workspaces.find(w => w.id === workspace)?.important;
     // The dry run runs the mutator on a copy, so an unknown or archived workspace fails here.
-    const preview = controlWorkspace(structuredClone(state), { workspaceId: workspace, important: important }, this.now(), null, `agent:${caller}`);
+    const preview = controlWorkspace(structuredClone(state), { workspaceId: workspace, important: important }, this.now(), null, by);
     const planId = before === important ? null : this.plan(caller, "mark_important", async () => {
-      const w = await controlAndSend(this.d.store, this.d.engine, { workspaceId: workspace, important: important }, this.now(), null, `agent:${caller}`);
+      const w = await controlAndSend(this.d.store, this.d.engine, { workspaceId: workspace, important: important }, this.now(), null, by);
       await this.note(caller, w.mainAgentId, "mark_important");
       return { workspaceId: w.id, important: !!w.important };
     });
@@ -924,7 +1005,9 @@ export class AgentActions {
   }
 
   private async inboxList(caller: string, args: { flagged_only?: boolean; offset?: number; limit?: number }) {
-    const { enabled, rows } = await this.d.inbox.list();
+    const { enabled, rows: stored } = await this.d.inbox.list();
+    // An old ask in the Still needed? row has left its row on Home, so it has here too (old-asks-join-still-needed).
+    const rows = stored.map(withoutQuietAsk);
     const now = this.now();
     const state = await this.d.store.snapshot();
     const tracked = new Map(state.workspaces.map(w => [w.id, w]));
@@ -932,22 +1015,28 @@ export class AgentActions {
     // Flagged, snoozed, running and signed-off-today rows (and your own) in full; quiet ones as the newest few and a count.
     // A helper's or delegated child's quiet finish is no ask on Home either (quietFinish, invariant 249): not flagged here.
     const quiet = (r: (typeof rows)[number]) => quietFinish(r, r.workspaceId ? tracked.get(r.workspaceId)?.mainAgentId : null);
-    const listed = rows.filter(r => !args.flagged_only || r.needs && !r.snooze && !quiet(r));
+    // agents-read-homes-own-list (281.2): Home itself says where each flag is. News is an update, a closed agent's old ask is in Older,
+    // and a flag Home shows nowhere is a quiet row: none of them is something the developer has to move.
+    const home = new Map(buildHome({ rows, tracked: state.workspaces.filter(w => w.enable_tracking), paseo: [], now, autoSendsHeld: held }).groups.flatMap(g => g.items.flatMap(s => s.key.startsWith("agent:") ? [[s.key.slice(6), g.id] as const] : [])));
+    const flagged = (r: (typeof rows)[number]) => home.get(r.agentId) === "needs";
+    const gone = (r: (typeof rows)[number]) => sectionOf(r, now) === "needs" && !home.has(r.agentId);
+    const listed = rows.filter(r => !args.flagged_only || flagged(r));
+    const count = (group: "updates" | "older") => rows.filter(r => r.agentId !== caller && home.get(r.agentId) === group).length;
     // Display's filters: rows outside them are marked, and the flagged ones counted, so "what needs me?" answers inside them.
     const filters = await this.d.filters?.().catch(() => null) ?? null;
     const outside = (r: (typeof rows)[number]) => !!filters && !!r.workspaceId && !filterKeeps(filters.view, filters.facts(r.workspaceId));
-    const outsideFilter = rows.filter(r => r.needs && !r.snooze && !quiet(r) && r.agentId !== caller && outside(r)).length;
-    const bounded = boundDone(listed, r => r.agentId !== caller && sectionOf(r, now) === null, { newestFirst: newestFirst(listed, r => Date.parse(r.lastActivityAt ?? "") || 0), hint: "inbox_list offset/limit pages these (newest first)", offset: args.offset, limit: args.limit });
-    return { enabled, you: caller, filter: filters ? filterOf(filters.view) : null, outsideFilter, quiet: bounded.done, rows: bounded.items.map(r => {
+    const outsideFilter = rows.filter(r => flagged(r) && r.agentId !== caller && outside(r)).length;
+    const bounded = boundDone(listed, r => r.agentId !== caller && (sectionOf(r, now) === null || gone(r)), { newestFirst: newestFirst(listed, r => Date.parse(r.lastActivityAt ?? "") || 0), hint: "inbox_list offset/limit pages these (newest first)", offset: args.offset, limit: args.limit });
+    return { enabled, you: caller, filter: filters ? filterOf(filters.view) : null, outsideFilter, updates: count("updates"), older: count("older"), quiet: bounded.done, rows: bounded.items.map(r => {
       // Home's Sending row rides its workspace's main agent: queued or sent, when and why, and whether send_repairs would go through.
       const w = r.workspaceId ? tracked.get(r.workspaceId) : undefined;
       // The same headline as Home's row (rowFlagHeadline, invariant 249).
-      const head = quiet(r) ? null : rowFlagHeadline(r, w, now);
+      const head = quiet(r) || gone(r) ? null : rowFlagHeadline(r, w, now), group = home.get(r.agentId);
       const sending = w && w.mainAgentId === r.agentId ? sendingOf(w, now, { held }) : null;
       // An outside run on this agent (docs/outside-runs.md): its work line and what it holds open for the developer.
       const run = w?.outsideRun && (w.outsideRun.agentId ?? w.mainAgentId) === r.agentId ? w.outsideRun : null;
       const outsideRun = run ? { plugin: run.plugin, work: runWork(run), openAsks: outsideQuestions(w!).filter(q => !q.outside.answeredThere).map(q => q.id), stuck: runOpen(run) ? run.stuck.length : 0 } : undefined;
-      return { agentId: r.agentId, title: r.title, workspace: r.workspaceTitle, workspaceId: r.workspaceId, status: r.status, flagged: !!head, headline: head?.label ?? null, ask: head?.line ?? null, prs: rowPrs(state, r, now), sending, ...(outsideRun ? { outsideRun } : {}),
+      return { agentId: r.agentId, title: r.title, workspace: r.workspaceTitle, workspaceId: r.workspaceId, status: r.status, flagged: !!head && flagged(r), ...(group === "updates" || group === "older" ? { group } : {}), headline: head?.label ?? null, ask: head?.line ?? null, prs: rowPrs(state, r, now), sending, ...(outsideRun ? { outsideRun } : {}),
         snoozedUntil: r.snooze ? (r.snooze as { until?: string }).until ?? "next-event" : null, enable_finish_flags: r.enable_finish_flags, self: r.agentId === caller, ...(outside(r) ? { outsideFilter: true } : {}) };
     }) };
   }

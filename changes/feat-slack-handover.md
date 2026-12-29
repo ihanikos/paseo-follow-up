@@ -1,2 +1,2 @@
-- Your Slack app can move to the new plugin Slack for Paseo with one press on its page, and back. Your messages still reach the Assistant, and nothing changes if you don't use that plugin.
+- Your Slack app can move to the new plugin Paseo for Slack with one press on its page, and back. Your messages still reach the Assistant, and nothing changes if you don't use that plugin.
 - Settings → Connections → Slack says who has your Slack app. If that plugin is ever removed, Connect here again takes the app back.

@@ -10,7 +10,7 @@ import { featureToolsOff } from "./features.mjs";
 // Tool names that read unambiguously in prose: the underscore names a session can list (server/mcp.mjs ROLE_TOOLS and
 // the Overseer's; a test checks it). Action names stay bare: they run through run_action, never as follow_<name>.
 export const TOOL_NAMES = ["workspace_status", "workspace_now", "sync_workspace", "enroll_workspace", "register_pr", "exclude_stack", "update_obligation", "acknowledge_batch", "ask_question", "record_answer", "withdraw_question", "show_card", "link_item", "unlink_item", "needs_you", "declare_done", "agent_digest", "route_candidates", "send_to_agent", "start_workspace", "make_main_agent", "note_question", "context_reply", "wait_for_checks", "find_action", "run_action"];
-const atToolPattern = new RegExp(`(?<![\\w])(${TOOL_NAMES.join("|")})(?![\\w])`, "g");
+const atToolPattern = /* @__PURE__ */ (() => new RegExp(`(?<![\\w])(${TOOL_NAMES.join("|")})(?![\\w])`, "g"))();
 /** Names Follow-up's tools the way the agent has them: follow_<name> for native tools, the bare name on the bridge. */
 export function named(text, isNative) { return isNative ? text.replace(atToolPattern, "follow_$1") : text; }
 
@@ -41,7 +41,7 @@ export const restartToolsLine = names => `Your role in this workspace changed af
  * outside any tracked workspace has needs_you but no tasks: shared/turn-checks.mjs nudgeTasks).
  */
 export const nudgeTaskClause = " (each other one its own task: update_obligation status=blocked need=action)";
-export const nudgeReason = `Before you stop, call needs_you once with what the developer has to do next: a decision with options (or questions=["Q18"] for one that is already an open question), one action only they can take${nudgeTaskClause}, or kind=done ("Nothing needed" plus what you finished), which means nothing for the developer and won't flag you. Then stop; don't repeat your reply.`;
+export const nudgeReason = /* @__PURE__ */ (() => `Before you stop, call needs_you once with what the developer has to do next: a decision with options (or questions=["Q18"] for one that is already an open question), one action only they can take${nudgeTaskClause}, or kind=done ("Nothing needed" plus what you finished), which means nothing for the developer and won't flag you. Then stop; don't repeat your reply.`)();
 /** The nudge for a session with or without update_obligation (invariant 921). */
 export const nudgeReasonFor = (tasks = true) => tasks ? nudgeReason : nudgeReason.replace(nudgeTaskClause, "");
 /**
@@ -102,6 +102,33 @@ export const openAskLine = ids => {
   if (qs.length) return `${list} on your card ${qs.length > 1 ? "are" : "is"} still open. If the developer's message answers ${qs.length > 1 ? "them" : "it"}, call record_answer${tail}`;
   return `Your card is still open. If the developer's message answers it, call record_answer with id "card"${tail}`;
 };
+/** The asks of assistant-asks.json that "Asks you" shows at `now`: not put off until later, not past their end. */
+export const shownAsks = (held, now) => (Array.isArray(held) ? held : []).filter(a => typeof a?.title === "string" && !(Date.parse(a.from) > now) && !(Date.parse(a.until) <= now));
+/**
+ * a-touched-ask-is-settled: said after the list, at the turn's start only (invariant 995: never at its end). `touched`:
+ * the asks the developer's message seems to be about; `left`: the ones their last message touched and that turn left
+ * open without a word, said this once. Null without any.
+ */
+export function touchedAsksLine(touched, left) {
+  const them = ids => ids.length > 1 ? "them" : "it";
+  return [
+    left.length ? `${left.join(", ")} ${left.length > 1 ? "are" : "is"} still open from their last message: settle ${them(left)} now if that message did.` : null,
+    touched.length ? `Their message seems to be about ${touched.join(", ")}. Before you reply: record_answer, withdraw_question, or say in your reply that ${touched.join(", ")} ${touched.length > 1 ? "stay" : "stays"} open.` : null,
+  ].filter(Boolean).join("\n") || null;
+}
+/**
+ * the-assistant-sees-its-open-asks: every turn of the Assistant opens with its asks as the developer sees them under
+ * "Asks you" (`held`: { id, title, at, from?, until? }, `id` null for a row that isn't a question). One put off until
+ * `from`, or past `until`, isn't shown there now and isn't said. Every other one is named, never the first few. Null
+ * without any.
+ */
+export function assistantAsksText(held, now) {
+  const asks = shownAsks(held, now);
+  if (!asks.length) return null;
+  const age = at => { const m = Math.max(0, Math.round((now - Date.parse(at)) / 60_000)); return !Number.isFinite(m) ? "" : m < 1 ? " (now)" : m < 60 ? ` (${m}m)` : m < 1440 ? ` (${Math.round(m / 60)}h)` : ` (${Math.round(m / 1440)}d)`; };
+  return [`Your open asks, as the developer sees them now (${asks.length}):`, ...asks.map(a => `- ${a.id ? `${a.id} ` : ""}${a.title}${age(a.at)}`),
+    "If their words answer one, do what it was about and call record_answer; if one no longer matters, withdraw_question. Never ask one again beside it: needs_you with replaces."].join("\n");
+}
 export const syncCall = "Call sync_workspace with a short summary; pass milestone when the milestone you're on changed.";
 /**
  * One Follow-up message can carry several parts (shared/queue.ts ENVELOPE_SEPARATOR, PART_HEADERS): an answer and the
@@ -181,23 +208,27 @@ export function fieldNotes(input) {
   return [input?.trigger ? triggerNote : null, input?.communication ? communicationNote : null, input?.touches ? touchesNote : null].filter(Boolean);
 }
 /**
- * How to run agents (docs/coordination.md, the "coordination" switch in shared/features.mjs; the-how-to-comes-once): what a
- * main agent hears once, when a second agent it started is at work. It says only what is true now: `links`: an agent whose
+ * How to run agents (docs/coordination.md, the "coordination" switch in shared/features.mjs; the-how-to-comes-once): what an
+ * agent hears once per context, when a second agent it started is at work. It says only what is true now: `links`: an agent whose
  * brief names a task can write that task and register its PRs; `updates`: the main agent hears task updates by itself.
- * Without both, an agent that sent no message would never be heard. `file`: the file most open work changes, or null.
+ * Without both, an agent that sent no message would never be heard. `file`: the file most open work changes, or null. `lead`:
+ * it isn't the main agent, so it can't record tasks and hears no task updates: its agents write to it.
  */
-export function howToText({ updates, links, file = null }) {
+export function howToText({ updates, links, file = null, lead = false }) {
+  const heard = updates && links && !lead;
   return [
     "You now run more than one agent. What works:",
     "- Split only work that doesn't touch the same files. Otherwise do it yourself, one piece after another.",
     file ? `- ${file}` : null,
-    `- Record a task for each agent and put its id in the brief.${links ? " It then updates that task and registers its own PRs." : ""}`,
+    // Only a main agent records tasks.
+    !lead ? `- Record a task for each agent and put its id in the brief.${links ? " It then updates that task and registers its own PRs." : ""}`
+      : links ? "- If your work has a Follow-up task, put its id in each brief, so that agent can register its own PRs." : null,
     "- Brief the goal, the limits and what to hand back. Leave the method to the agent.",
-    updates && links
+    heard
       ? "- Ask for results in the task, with evidence. You hear them from there; it messages you only when it needs an answer."
       : "- Ask for one message when it is done or needs an answer, with the evidence, not for progress reports.",
     "- Check the evidence (the diff, the test output), not the summary.",
-    "- If an area needs several agents, give it one lead that starts them and checks their work.",
+    lead ? null : "- If an area needs several agents, give it one lead that starts them and checks their work.",
     "- An agent that went idle without finishing: read its last turn, then resume it or take the task back.",
     "The developer's own instructions win.",
   ].filter(Boolean).join("\n");
@@ -240,12 +271,10 @@ export const closedHeader = n => `Follow-up: ${n === 1 ? "1 task you worked on w
 export const dispositionLine = (time, turn) => `Follow-up: the developer asked for something at ${time} (turn ${turn}) and it has no task yet. Record it: update_obligation with fromTurn "${turn}" (a new task, or the open one it belongs to). If this turn already answered it, call sync_workspace with answered "${turn}" instead.`;
 /** update_obligation's reply when a task already carries a different developer turn (one ask, one task). */
 /** parked-names-its-wake: update_obligation's note on a waiting task that names nothing that wakes it (never a refusal). */
-export const NOTHING_NAMED_NOTE = "Saved as waiting, but nothing named wakes it: no open PR, question, trigger or waitsFor. Add waitsFor (the issue or PR link) or a trigger (a time, or merge/deploy of its PRs); otherwise Follow-up counts it as idle and checks back with its owner.";
+export const NOTHING_NAMED_NOTE = "Saved as waiting, but nothing named wakes it: no open PR, question, trigger or waitsFor. Add waitsFor (the issue or PR link) or a trigger (a time, or merge/deploy of its PRs); otherwise Follow-up counts it as idle.";
 /** a-deploy-check-that-cant-work-says-so: said in the reply of the call that makes a task wait for a deploy. */
 export const deployNotWorkingNote = faults => `The deploy check isn't working for ${faults.map(f => `${f.repo} (${f.reason})`).join(", ")}, so this task won't come due on its deploy. Fix the check with set_pr_workflow, or wait for the merge (dependencyStage "merged") or a recheck date instead.`;
 export const deployNoCheckNote = repos => `No deploy check is set up for ${repos.join(", ")}, so a deploy trigger never fires there. Use a merge trigger or a time instead, or set one up with set_pr_workflow.`;
-/** task-wakes in dry run, wherever an agent reads its state: it was read as "tasks are never woken". */
-export const WAKES_DRY_RUN_NOTE = "Wakes are only about tasks that stopped with nothing moving them; dry run logs those instead of sending them. A task whose PRs merged or deployed, a trigger and a batch still go out as usual.";
 export const secondAskLine = title => `This adds a second ask to "${title}": give it its own task unless it is the same work.`;
 export const nothingMovingAsk = "For each: pick it up yourself or with the agent that had it, hand it on, record what it waits for (update_obligation with waitsFor, a trigger or a recheck date), or mark it done with evidence if it is finished.";
 /**
@@ -265,7 +294,7 @@ export const mergedRollupLine = keys => `Merged since you last heard: ${keys.sli
 /** the-task-is-the-report: how many updated tasks one text names, and how much of the evidence each line keeps. */
 export const UPDATES_SHOWN = 10;
 const UPDATE_EVIDENCE = 200;
-const UPDATE_STATE = { done: "Done", waived: "Dropped", stuck: "Stuck", waiting: "Waiting", working: "Working", pending: "Not started", blocked: "Waits on the developer" };
+const UPDATE_STATE = { done: "Done", waived: "Dropped", waiting: "Waiting", working: "Working", pending: "Not started", blocked: "Waits on the developer" };
 const oneLine = (text, max) => { const t = String(text ?? "").replace(/\s+/g, " ").trim(); return t.length > max ? `${t.slice(0, max - 1).trimEnd()}…` : t; };
 /** One updated task: its state, title, who updated it and its evidence, cut to one line. */
 export const taskUpdateLine = ({ id, title, state, by, evidence }) => `${UPDATE_STATE[state] ?? state}: ${id} "${oneLine(title, 100)}"${by ? ` (${oneLine(by, 60)})` : ""}${oneLine(evidence, 1) ? `: ${oneLine(evidence, UPDATE_EVIDENCE)}` : ""}`;

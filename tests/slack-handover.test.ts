@@ -165,14 +165,23 @@ test("slack moved: a message for another app, another person, or before any move
   const stranger = { id: `${FAKE_TEAM.id}-U0STRANGER9`, user: "U0STRANGER9", team: FAKE_TEAM.id };
   await assert.rejects(r.handover.passedOn(passed("from a stranger", { person: stranger })), /aren't for Follow-up/);
   await assert.rejects(r.handover.passedOn(passed("from another app", { app: "A0ELSE0001" })), /wasn't moved/);
-  r.answers["slack.status"] = () => ({ ...HERE, person: { user: "U0STRANGER9", team: FAKE_TEAM.id }, chat: "acme-notes" });
-  await assert.rejects(r.handover.passedOn(passed("chosen somebody else", { person: stranger })), /aren't for Follow-up/);
   assert.equal((await r.line.developer())!.user, FAKE_DEVELOPER);
-  // Only once the plugin itself says this person chose Follow-up are they the one it answers.
+  // Only once the plugin itself says that it answers this person are they the one here too: they sent the code there.
   r.answers["slack.status"] = () => ({ ...HERE, person: { user: "U0STRANGER9", team: FAKE_TEAM.id } });
   await r.handover.passedOn(passed("now theirs", { person: stranger }));
   assert.equal((await r.line.developer())!.user, "U0STRANGER9");
-  assert.equal(r.heard("stranger") + r.heard("another app") + r.heard("somebody else"), 0);
+  assert.equal(r.heard("stranger") + r.heard("another app"), 0);
+});
+
+test("slack moved: a thread that began here comes here also after somebody else was chosen for new messages, for a new person too", async t => {
+  const r = await rig(t); r.answers["slack.status"] = () => HERE; await r.move();
+  const first = passed("a question"); await r.handover.passedOn(first); await until(() => r.heard("a question") === 1, "delivered");
+  const other = { ...HERE, chat: "acme-notes" }; r.answers["slack.status"] = () => other;
+  await r.handover.passedOn(passed("a reply to it", { thread: first.ts })); await until(() => r.heard("a reply to it") === 1, "the reply too");
+  // Written while Follow-up was chosen, passed on only after somebody else was.
+  r.answers["slack.status"] = () => ({ ...other, person: { user: "U0STRANGER9", team: FAKE_TEAM.id } });
+  await r.handover.passedOn(passed("the first of theirs", { person: { id: `${FAKE_TEAM.id}-U0STRANGER9`, user: "U0STRANGER9", team: FAKE_TEAM.id } }));
+  assert.equal((await r.line.developer())!.user, "U0STRANGER9");
 });
 
 test("slack moved: an answer goes out through the plugin, under one key for every try, and never twice", async t => {

@@ -1,3 +1,4 @@
+import { useFirstWidth } from "./first-width";
 import { english, type Tr } from "../shared/i18n";
 // The daily message (docs/morning-brief.md#the-daily-message): today's page of the Overseer. One component every host
 // draws (Home's Overseer pane now, the Overseer panel in PR 3), and the chat card the worker appends to the Overseer's
@@ -196,6 +197,7 @@ export function DailyMessageView({ theme, compact, view, regenerate, navigation,
   const c = theme.colors; const t = text(c, compact);
   const dispatchOn = useFeatureOn("dispatch");
   const [width, setWidth] = useState(0);
+  const box = useFirstWidth(compact ? 1 : width, setWidth);
   const m = view.message;
   if (!m) return <View style={{ gap: 8 }}>
     <Text style={t.meta}>{view.running ? tr("home.dailyMessageView.buildingTodaySMessage") : tr("home.dailyMessageView.todaySMessageComesWithTheMorningRead")}</Text>
@@ -229,7 +231,7 @@ export function DailyMessageView({ theme, compact, view, regenerate, navigation,
     <DayLineView day={m.day_line} theme={theme} compact={compact} />
     {m.day_line.meetings.length > 0 && <Text style={t.meta}>{m.day_line.meetings.map(x => `${x.title} ${x.time}`).join(" · ")}</Text>}
   </Section>;
-  return <View style={{ gap: compact ? 16 : 20 }} onLayout={(e: LayoutChangeEvent) => setWidth(Math.round(e.nativeEvent.layout.width))}>
+  return <View ref={box} style={{ gap: compact ? 16 : 20 }} onLayout={(e: LayoutChangeEvent) => setWidth(Math.round(e.nativeEvent.layout.width))}>
     {head}
     {catchUp && catchUp.count > 0 && <CatchUpButton theme={theme} compact={compact} count={catchUp.count} onPress={catchUp.onPress} rows />}
     {wide ? <View style={{ flexDirection: "row", gap: 32, alignItems: "flex-start" }}>
@@ -317,11 +319,10 @@ export function useSeenOnShow(dot: boolean, seen: () => void, opened = true, onS
   }, [dot, opened, looked, onScreen, seen]);
 }
 
-export function contributeDayCard(client: PluginClientContext, deps: { openOverseer: () => void; sources?: HomeSources }) {
+export function contributeDayCard(client: PluginClientContext, onOpen: () => void, sources: HomeSources) {
   // Cards in the chat off (off-means-fully-off): a card appended before stays in the timeline, drawn as nothing.
   const Component = ({ item, theme, layout }: PluginTimelineItemProps<DayCard>) => useChatCardsOn()
-    ? deps.sources ? <TodayCard sources={deps.sources} card={item.data} theme={theme as Theme} compact={!!layout?.compact} onOpen={deps.openOverseer} />
-      : <DayCardView card={item.data} theme={theme as Theme} compact={!!layout?.compact} onOpen={deps.openOverseer} /> : null;
+    ? <TodayCard sources={sources} card={item.data} theme={theme as Theme} compact={!!layout?.compact} onOpen={onOpen} /> : null;
   return client.addTimelineRenderer({ kind: DAY_CARD_KIND, version: DAY_CARD_VERSION, schema: dayCardSchema, Component });
 }
 

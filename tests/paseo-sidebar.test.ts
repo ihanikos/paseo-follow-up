@@ -2,8 +2,14 @@
 // again only what it closed itself. A made-up app stands in for Paseo: one button, one remembered open/closed state.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { SidebarHold, type SidebarPage } from "../shared/sidebar-hold";
+import { readFileSync } from "node:fs";
+import { AgentActions, type AgentActionDeps } from "../server/agent-actions";
+import { documentAdapter, SettingsSync } from "../server/settings-sync";
+import { displayPreferences } from "../shared/display";
+import { planCatchUp } from "../shared/settings-sync";
+import { hidesSidebar, SidebarHold, type SidebarPage } from "../shared/sidebar-hold";
 import { mergeViewChoices, viewChoice } from "../shared/view-choices";
+import { tempDir, trackPersistence } from "./support/store-temp-dir";
 
 /** Paseo as this sees it. `reload` starts a new page over the same device storage and the same remembered sidebar. */
 function app(open = true) {
@@ -90,9 +96,104 @@ test("a reload never leaves the sidebar closed for good, on the page or elsewher
   assert.equal(c.s.open, false, "a start owes nothing Follow-up didn't close");
 });
 
-test("the choice is off until saved, and agents set it like the page's others", () => {
-  assert.equal(viewChoice({ view_choices: {} }, "prs_sidebar"), undefined);
-  assert.deepEqual(mergeViewChoices({ prs_group: "stack" }, { prs_sidebar: "hidden" }), { prs_group: "stack", prs_sidebar: "hidden" });
-  assert.deepEqual(mergeViewChoices({ prs_sidebar: "hidden" }, { prs_sidebar: null }), {});
+// 2026-12-27, on by default: "make that the default".
+test("never chosen, the page hides the sidebar; not before the settings are read, and never on a phone", () => {
+  const read = (view_choices: unknown) => viewChoice({ view_choices }, "prs_sidebar") ?? null;
+  assert.equal(hidesSidebar({ can: true, known: true, choice: read({}) }), true);
+  assert.equal(hidesSidebar({ can: true, known: true, choice: read({ prs_sidebar: "hidden" }) }), true);
+  assert.equal(hidesSidebar({ can: true, known: true, choice: read({ prs_sidebar: "shown" }) }), false);
+  for (const choice of [null, "hidden", "shown"]) {
+    assert.equal(hidesSidebar({ can: true, known: false, choice }), null, "nothing moves before the choice is known");
+    assert.equal(hidesSidebar({ can: false, known: true, choice }), false, "no such sidebar on a phone");
+  }
+});
+
+test("turned off is a saved choice, so it is still off after a reload; forgetting it goes back to the default by name", () => {
+  const off = mergeViewChoices({ prs_group: "stack" }, { prs_sidebar: "shown" });
+  assert.deepEqual(off, { prs_group: "stack", prs_sidebar: "shown" });
+  const reloaded = displayPreferences.schema.parse(JSON.parse(JSON.stringify({ view_choices: off })));
+  assert.equal(viewChoice(reloaded, "prs_sidebar"), "shown");
+  assert.deepEqual(mergeViewChoices(off, { prs_view: "stats" }), { prs_group: "stack", prs_view: "stats", prs_sidebar: "shown" }, "another choice keeps it");
+  assert.deepEqual(mergeViewChoices(off, { prs_sidebar: null }), { prs_group: "stack", prs_sidebar: "hidden" });
+  assert.deepEqual(mergeViewChoices({}, { prs_sidebar: null }), {});
   assert.throws(() => mergeViewChoices({}, { prs_sidebar: "open" }), /prs_sidebar can't be/);
+  // The page's Display menu and the Settings row save the same two values, and start from the same default.
+  for (const file of ["client/prs.tsx", "client/prs-entry.tsx"]) {
+    const src = readFileSync(new URL(`../${file}`, import.meta.url), "utf8");
+    assert.match(src, /useViewChoice<string>\("prs_sidebar", "hidden"\)/, file);
+    assert.match(src, /setSidebar\((\w+) \? "hidden" : "shown"\)/, file);
+  }
+});
+
+test("an agent's set_display turns it off with the same value, and back on", async () => {
+  let display = { revision: "r1", values: { view_choices: { prs_repo: "acme/web" } } as Record<string, unknown> };
+  const agent = new AgentActions({
+    store: { snapshot: async () => ({ version: 1, workspaces: [] }) }, inbox: { noteAction: async () => undefined },
+    display: { read: async () => display, write: async (_r: string, values: Record<string, unknown>) => { display = { revision: "r2", values }; return { status: "saved" }; } },
+  } as unknown as AgentActionDeps);
+  const set = async (prs_sidebar: string | null) => {
+    const plan = await agent.run("a", "set_display", { values: { view_choices: { prs_sidebar } } }) as { planId: string };
+    await agent.run("a", "set_display", { confirm: true, planId: plan.planId });
+    return display.values.view_choices;
+  };
+  assert.deepEqual(await set("shown"), { prs_repo: "acme/web", prs_sidebar: "shown" });
+  assert.deepEqual(await set("hidden"), { prs_repo: "acme/web", prs_sidebar: "hidden" });
+});
+
+/** 2.11's own merge: it knows `prs_sidebar` as `hidden` only, so any other choice made there drops a `shown`. */
+const on211 = (saved: Record<string, unknown>, patch: Record<string, unknown>) => {
+  const { prs_sidebar, ...rest } = saved;
+  return { ...rest, ...(prs_sidebar === "hidden" ? { prs_sidebar } : {}), ...patch };
+};
+
+test("a host on 2.11 never undoes the off, and both hosts still get each other's other choices", async t => {
+  const clock = { now: Date.parse("2026-12-27T09:00:00.000Z") };
+  const defaults = displayPreferences.schema.parse({}) as Record<string, unknown>;
+  const host = async (id: string) => {
+    let values: Record<string, unknown> = {}, revision = 0;
+    const dir = await tempDir(t, `fu-side-${id}-`);
+    const doc = { read: async () => ({ revision: String(revision), values: displayPreferences.schema.parse(values) as Record<string, unknown> }), write: async (_r: string, next: Record<string, unknown>) => { values = next; revision++; } };
+    const sync = trackPersistence(dir, new SettingsSync({ directory: dir, adapters: [documentAdapter("display", doc, defaults)], here: () => id, tracked: async () => 1, now: () => clock.now }));
+    return { sync, get choices() { return (values.view_choices ?? {}) as Record<string, unknown>; }, get sort() { return values.home_sort; },
+      set: async (patch: Record<string, unknown>) => { clock.now += 60_000; await doc.write("", { ...values, ...patch }); await sync.observe(); } };
+  };
+  const mine = await host("dev-box"), old = await host("laptop"), third = await host("tablet-box"), all = { "dev-box": mine, laptop: old, "tablet-box": third };
+  const catchUp = async (...ids: (keyof typeof all)[]) => {
+    let writes = 0;
+    for (let round = 0; round < 6; round++) {
+      const plan = planCatchUp(await Promise.all(ids.map(async id => ({ hostId: id, label: id, view: await all[id].sync.view() }))));
+      if (!plan.writes.size) { assert.deepEqual(plan.unsettled, []); return writes; }
+      for (const [id, w] of plan.writes) { writes++; await all[id as keyof typeof all].sync.apply(w); }
+    }
+    throw new Error("the hosts never settle");
+  };
+  for (const h of Object.values(all)) await h.sync.observe();
+  await mine.set({ view_choices: { prs_sidebar: "shown" } });
+  await catchUp("dev-box", "laptop", "tablet-box");
+  assert.deepEqual([old.choices, third.choices], [{ prs_sidebar: "shown" }, { prs_sidebar: "shown" }], "2.11 keeps the value it is given");
+  // A choice made on 2.11 drops it there; another setting changes too. The third host is away.
+  await old.set({ view_choices: on211(old.choices, { stats_period: "30d" }), home_sort: "name" });
+  assert.deepEqual(old.choices, { stats_period: "30d" });
+  await catchUp("dev-box", "laptop");
+  assert.deepEqual(mine.choices, { stats_period: "30d", prs_sidebar: "shown" }, "still off, with 2.11's own choice");
+  assert.equal(mine.sort, "name", "and nothing else is held up");
+  await catchUp("dev-box", "laptop", "tablet-box");
+  for (const h of [old, third]) assert.deepEqual(h.choices, { stats_period: "30d", prs_sidebar: "shown" }, "every host has both");
+  assert.equal(await catchUp("dev-box", "laptop", "tablet-box"), 0, "settled: nothing goes back and forth");
+  // The app holds each host's last view and hears of a new one through the feed, so what the sync added is told.
+  let told = 0; mine.sync.onChange = () => { told++; };
+  await old.set({ view_choices: on211(old.choices, { stats_period: "week" }) });
+  const from = (await old.sync.view()).fields["display.view_choices"]!, key = "display.view_choices";
+  await mine.sync.apply({ [key]: from });
+  assert.equal(told, 1, "the off that was kept is told");
+  assert.equal(mine.choices.prs_sidebar, "shown");
+  await mine.sync.apply({ [key]: { ...from, at: from.at + 10 } });
+  await catchUp("dev-box", "laptop", "tablet-box");
+  // The developer picked that host's settings for every host: they come as they are.
+  await mine.sync.apply({ [key]: { value: { stats_period: "week" }, at: clock.now + 50, host: "laptop", picked: true } });
+  assert.deepEqual(mine.choices, { stats_period: "week" });
+  // Turned on again, on this version or by 2.11's own switch, it is on everywhere.
+  await old.set({ view_choices: on211(old.choices, { prs_sidebar: "hidden" }) });
+  await catchUp("dev-box", "laptop", "tablet-box");
+  for (const h of [mine, third]) assert.equal(h.choices.prs_sidebar, "hidden");
 });

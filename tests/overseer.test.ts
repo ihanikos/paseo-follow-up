@@ -183,7 +183,7 @@ function fakePaseo(agents: Record<string, { workspaceId: string; title?: string;
     },
     agents: {
       ref: (id: string) => ({
-        refresh: async () => agents[id] ? { agent: { id, workspaceId: agents[id].workspaceId, status: agents[id].status ?? "idle", archivedAt: agents[id].archivedAt ?? null, title: agents[id].title ?? "Main", ...(agents[id].loaded === false ? {} : { activeTurn: null }) } } : null,
+        refresh: async () => agents[id] ? { agent: { id, workspaceId: agents[id].workspaceId, status: agents[id].status ?? "idle", archivedAt: agents[id].archivedAt ?? null, title: agents[id].title ?? "Main", ...(({ provider, cwd, persistence }) => ({ provider, cwd, persistence }))(agents[id] as any), ...(agents[id].loaded === false ? {} : { activeTurn: null }) } } : null,
         send: async (text: string, options?: Record<string, unknown>) => { sent.push({ agentId: id, text, messageId: options?.messageId as string | undefined }); },
         timeline: { refetch: async () => { timelineReads.push(id); return { entries: (tails[id] ?? []).map((item, i) => ({ seqStart: i, item, ...((item as { at?: string }).at ? { timestamp: (item as { at?: string }).at } : {}) })) }; } },
       }),
@@ -193,7 +193,7 @@ function fakePaseo(agents: Record<string, { workspaceId: string; title?: string;
   return { paseo, sent, created, agents, timelineReads };
 }
 
-async function overseerFixture(t: any, rows: InboxRow[], tails: Record<string, unknown[]> = {}, extra: { w1?: Parameters<typeof workspace>[0]; relay?: ConstructorParameters<typeof Overseer>[0]["relay"]; turnStart?: ConstructorParameters<typeof Overseer>[0]["turnStart"]; titles?: ConstructorParameters<typeof Overseer>[0]["titles"]; renameProject?: ConstructorParameters<typeof Overseer>[0]["renameProject"]; renameAgent?: ConstructorParameters<typeof Overseer>[0]["renameAgent"]; paseoHome?: string; tight?: () => Promise<boolean>; start?: boolean; enabled?: () => Promise<boolean> } = {}) {
+async function overseerFixture(t: any, rows: InboxRow[], tails: Record<string, unknown[]> = {}, extra: { w1?: Parameters<typeof workspace>[0]; relay?: ConstructorParameters<typeof Overseer>[0]["relay"]; turnStart?: ConstructorParameters<typeof Overseer>[0]["turnStart"]; titles?: ConstructorParameters<typeof Overseer>[0]["titles"]; renameProject?: ConstructorParameters<typeof Overseer>[0]["renameProject"]; renameAgent?: ConstructorParameters<typeof Overseer>[0]["renameAgent"]; tight?: () => Promise<boolean>; start?: boolean; enabled?: () => Promise<boolean> } = {}) {
   const dir = await tempDir(t, "overseer-");
   const ledger: Ledger = [];
   const inbox = {
@@ -202,7 +202,7 @@ async function overseerFixture(t: any, rows: InboxRow[], tails: Record<string, u
   };
   const state: State = { version: 1, workspaces: [workspace({ id: "w1", title: "Moss", mainAgentId: "a1", prs: [pr({ key: "acme/app#7002", repo: "acme/app", number: 7002, snapshot: snapshot({ title: "ACME-3333 Moss sync" }) })], ...extra.w1 })] };
   const overseer = new Overseer({ directory: dir, store: { snapshot: async () => state }, inbox, sources: sources(ledger), priorities: { read: async () => [] }, enabled: extra.enabled ?? (async () => true), provider: "demo/claude-opus-5-5", now: () => NOW,
-    tight: extra.tight ?? (async () => false), paseoHome: extra.paseoHome, titles: extra.titles, renameProject: extra.renameProject, renameAgent: extra.renameAgent, relay: extra.relay, turnStart: extra.turnStart,
+    tight: extra.tight ?? (async () => false), titles: extra.titles, renameProject: extra.renameProject, renameAgent: extra.renameAgent, agentTitle: async id => fake.agents[id]?.title ?? null, relay: extra.relay, turnStart: extra.turnStart,
     workspaces: async () => [{ id: "w1", name: "Moss", project: "acme-app", projectId: "p", activityAt: at(5), branch: "tom/acme-3333-moss" }, { id: "w2", name: "Export", project: "acme-app", projectId: "p", activityAt: at(9), branch: "tom/export" }] });
   const fake = fakePaseo({ a1: { workspaceId: "w1" }, a2: { workspaceId: "w2" } }, tails);
   if (extra.start !== false) { await overseer.start(fake.paseo); await overseer.naming; }
@@ -261,7 +261,7 @@ test("a new workspace waits for the developer's approval", async t => {
   f.paseo.agents.ref = (id: string) => { const h = original(id); h.timeline.refetch = async () => ({ entries: (tails[id] ?? []).map((item, i) => ({ seqStart: i, item })) }); return h; };
   tails[f.ov] = [{ type: "user_message", text: "the export is broken, someone should look" }];
   const blocked = await f.overseer.act(f.paseo, f.ov, "start_workspace", { task: "ACME-7000 fix the CSV export" }) as { planId: string | null; blockers: string[]; plan: { title: string; branch: string; project: string } };
-  assert.equal(blocked.planId, null); assert.match(blocked.blockers.join(), /doesn't ask for a workspace for ACME-7000/);
+  assert.equal(blocked.planId, null); assert.match(blocked.blockers.join(), /Nothing the developer asked for covers a workspace for ACME-7000/);
   assert.equal(f.created.filter(c => c.kind === "workspace").length, 1, "nothing but the Assistant's own workspace");
   // The answer is the developer's click on the Overseer's card: the brief action records it in the ledger first.
   f.ledger.push({ agentId: f.ov, messageId: "answer-1", at: new Date(NOW).toISOString(), by: "developer" });
@@ -286,7 +286,7 @@ test("start_workspace runs as New's Create PR once New's dispatch is wired (an a
   const plan = await f.overseer.act(f.paseo, f.ov, "start_workspace", { task: "ACME-7000 fix the CSV export", project: "acme-app" }) as { planId: string; plan: { project: string; firstMessage: string } };
   assert.ok(plan.planId);
   assert.deepEqual([plan.plan.project, plan.plan.firstMessage], ["acme-app", "Work on ACME-7000."]);
-  assert.deepEqual(calls[0].input, { source: "ACME-7000", actionId: "pr", projectId: "p" }, "the issue by its key; the Assistant's task text is never the note");
+  assert.deepEqual(calls[0].input, { source: "ACME-7000", actionId: "pr", projectId: "p", context: "From the Assistant, not the developer's words. The work is ACME-7000 only; any other issue it names is background:\n> ACME-7000 fix the CSV export" }, "the issue by its key; the Assistant's task text goes as its own, never as the note");
   assert.deepEqual(calls[0].actor, { kind: "agent", agentId: f.ov, title: "Assistant" });
   const done = await f.overseer.act(f.paseo, f.ov, "start_workspace", { confirm: true, planId: plan.planId }) as { started: boolean; dispatchId: string };
   assert.deepEqual([done.started, done.dispatchId], [true, "d1"]);
@@ -341,15 +341,16 @@ import { encodeProjectDir, transcriptSteps, transcriptTail } from "../server/tra
 import { mkdir } from "node:fs/promises";
 import { hookEnv } from "./support/hook-env";
 
-/** A Paseo home with one stored agent record and its Claude transcript, plus a Codex one. Synthetic only. */
+/** One agent as Paseo returns it and its Claude transcript, plus a Codex one. Synthetic only. */
 async function transcriptHome(t: any) {
   const root = await tempDir(t, "overseer-transcripts-");
-  const home = join(root, "paseo"), claude = join(root, "claude"), codex = join(root, "codex");
+  const claude = join(root, "claude"), codex = join(root, "codex");
   const cwd = join(root, "work", "export");
   await mkdir(cwd, { recursive: true });
-  await mkdir(join(home, "agents", "work-export"), { recursive: true });
-  await writeFile(join(home, "agents", "work-export", "a2.json"), JSON.stringify({ id: "a2", provider: "claude", cwd, persistence: { sessionId: "sess-a2", metadata: { secret: "x" } } }));
-  await writeFile(join(home, "agents", "work-export", "a3.json"), JSON.stringify({ id: "a3", provider: "codex", cwd, persistence: { sessionId: "thread-a3" } }));
+  const records = {
+    a2: { id: "a2", provider: "claude", cwd, persistence: { sessionId: "sess-a2", metadata: { secret: "x" } } },
+    a3: { id: "a3", provider: "codex", cwd, persistence: { sessionId: "thread-a3" } },
+  };
   const { realpath } = await import("node:fs/promises");
   await mkdir(join(claude, "projects", encodeProjectDir(await realpath(cwd))), { recursive: true });
   await writeFile(join(claude, "projects", encodeProjectDir(await realpath(cwd)), "sess-a2.jsonl"), [
@@ -371,26 +372,27 @@ async function transcriptHome(t: any) {
   const prior = { CLAUDE_CONFIG_DIR: process.env.CLAUDE_CONFIG_DIR, CODEX_HOME: process.env.CODEX_HOME };
   process.env.CLAUDE_CONFIG_DIR = claude; process.env.CODEX_HOME = codex;
   t.after(() => { for (const [k, v] of Object.entries(prior)) if (v === undefined) delete process.env[k]; else process.env[k] = v; });
-  return { home };
+  return { records };
 }
 
 test("transcripts: Claude and Codex steps from disk, tolerant of junk lines and harness wrappers", async t => {
-  const { home } = await transcriptHome(t);
-  assert.deepEqual(await transcriptTail(home, "a2", 10), [
+  const { records } = await transcriptHome(t);
+  assert.deepEqual(await transcriptTail(records.a2 as never, 10), [
     { kind: "you", text: "the CSV export drops the last row" },
     { kind: "agent", text: "Looking at the writer." },
     { kind: "tool", text: "workspace_status" },
     { kind: "agent", text: "Fixed the off-by-one; PR #114 is up." },
   ]);
-  assert.deepEqual((await transcriptTail(home, "a3", 2))!.map(s => s.text), ["shell", "Done."]);
-  assert.equal(await transcriptTail(home, "nobody", 5), null);
-  assert.equal(await transcriptTail(home, "../etc", 5), null, "ids never become paths");
+  assert.deepEqual((await transcriptTail(records.a3 as never, 2))!.map(s => s.text), ["shell", "Done."]);
+  assert.equal(await transcriptTail(null, 5), null);
+  assert.equal(await transcriptTail({ ...records.a2, persistence: { sessionId: "../etc" } }, 5), null, "ids never become paths");
   assert.deepEqual(transcriptSteps(["", "null", "[]", JSON.stringify({ type: "assistant", message: { content: 7 } })]), []);
 });
 
 test("agent_digest never reads an unloaded agent's timeline: transcript first, then Follow-up's cache", async t => {
-  const { home } = await transcriptHome(t);
-  const f = await overseerFixture(t, [row("a1", { workspaceId: "w1" }), row("a2", { workspaceId: "w2" })], {}, { paseoHome: home });
+  const { records } = await transcriptHome(t);
+  const f = await overseerFixture(t, [row("a1", { workspaceId: "w1" }), row("a2", { workspaceId: "w2" })], {}, {});
+  Object.assign(f.agents.a2, records.a2);
   f.agents.a2.loaded = false; f.agents.a1.loaded = false;
   f.timelineReads.length = 0;
   const d = await f.overseer.act(f.paseo, f.ov, "agent_digest", { agentId: "a2" }) as { source: string; loaded: boolean; note: string; steps: { text: string }[] };
@@ -711,6 +713,20 @@ test("the-assistant-is-never-the-overseer: an agent an older version titled Over
     assert.deepEqual(renamed, expect ? [[f.ov, "Assistant"]] : [], title);
   }
   assert.deepEqual(f.timelineReads, [], "naming reads no timeline");
+});
+
+// an-rpc-s-client-ends-with-it: the check runs on many callers' clients, and a read that failed is not "gone".
+test("a moment Paseo can't be read never starts a second Assistant, and naming outlives the caller's client", async t => {
+  const renamed: string[] = [], titles = { get: async () => ({ title: "Assistant", name: "overseer-home" }), set: async () => undefined };
+  const f = await overseerFixture(t, [row("a1", { workspaceId: "w1" })], {}, { titles, renameAgent: async (_id, name) => { renamed.push(name); } }), made = f.created.length;
+  let fails = true, ended = false;
+  const paseo = { ...f.paseo, agents: { ...f.paseo.agents, ref: (id: string) => { if (ended) throw new Error("ended"); return { ...f.paseo.agents.ref(id), ...(fails ? { refresh: async () => { throw new Error("socket closed"); } } : {}) }; } } } as typeof f.paseo;
+  await assert.rejects(f.overseer.ensure(paseo), /socket closed/); await assert.rejects(f.overseer.begin(paseo), /socket closed/);
+  assert.equal(f.created.length, made); assert.equal((await f.overseer.state()).agentId, f.ov);
+  fails = false; f.agents[f.ov]!.title = "Overseer";
+  const next = new Overseer({ ...(f.overseer as unknown as { d: ConstructorParameters<typeof Overseer>[0] }).d });
+  assert.equal(await next.ensure(paseo), "alive"); ended = true; await next.naming;
+  assert.deepEqual(renamed, ["Assistant"]);
 });
 
 // ---------- the relay (shared/relay.ts, a-relay-carries-its-id-and-how-to-answer) ----------

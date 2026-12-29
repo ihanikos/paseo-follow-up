@@ -98,8 +98,17 @@ follows the record:
 - **created**: Undo is offered for `UNDO_WINDOW_MS` (10 minutes) and archives the workspace. The source is linked to it.
 - **failed**: Paseo refused the workspace (nothing was created), or the agent couldn't start, in which case the
   workspace just created is archived again (`a-failed-dispatch-leaves-nothing-behind`). The record says what was left.
-- **queued** again while Paseo can't be reached, retried after 15 s, 1 min, then every 5 min. Undo on a queued
-  dispatch cancels it.
+- **queued** again while Paseo can't be reached, or didn't answer, retried after 15 s, 1 min, then every 5 min. Undo on
+  a queued dispatch cancels it, unless Paseo was already asked and hasn't answered: then it may be there, and Undo comes
+  once it answers. A list of projects, a model or a mode that couldn't be read because Paseo was away waits too, with the
+  workspace it already has: only a list that was read can say the project is gone.
+
+Each create goes out under one key, with the workspace's and the agent's id picked before Paseo is asked, both kept on
+the record (`made`, never sent to the app). Paseo works a key once and answers a second ask with the first one's outcome,
+so a start whose answer was lost is asked for again, with the same words, and never made twice
+(`a-lost-answer-is-not-a-failure`). An earlier ask is looked for by its id first. "Nothing was created." is said only
+when Paseo refused it and has no such workspace. When Paseo stopped in the middle of making one, its receipt can keep that
+answer for good: if Paseo then says there is none, the start asks anew under another key and ids, five times at most.
 
 The workspace's name (invariant 458, `shared/workspace-name.ts`): a dispatch from the developer's words passes those
 words as `firstAgentContext` and no title, so Paseo names it with AI exactly as its own New workspace button does (the
@@ -108,8 +117,8 @@ developer typed in the dialog, and the title of an issue, PR or link (its key fi
 finds an issue's workspace by the key in its title, and the issue's title is already its name. The Assistant's
 start_workspace follows the same rule when it starts work without New's dispatch.
 
-A worker that restarts while a dispatch is creating or starting marks it failed and says to check Paseo's sidebar. It
-never creates again blind, which could make a second workspace.
+A worker that restarts while a dispatch is creating or starting asks for it again under the same key. A record from before
+starts had a key is marked failed and says to check Paseo's sidebar.
 
 ## Rules
 
@@ -118,16 +127,19 @@ never creates again blind, which could make a second workspace.
   resolved project and the instructions' hash, and confirm is refused if what it would send has changed.
 - `the-overseer-starts-what-the-developer-asked` (invariant 105): the Assistant's dispatch passes its start gate, which
   hands the source's key to `gate(actor, key)`: a Linear key, or a GitHub issue's or PR's `owner/repo#N` (invariant 417).
-  Only keys the developer's latest message approved pass: named in a chat request, proposed by the Assistant before a
+  Only keys the developer approved pass, [until that start is made](ai-roles.md#a-request-counts-until-it-is-done): named in a chat request, proposed by the Assistant before a
   "yes" or "start them", or answered New workspace on its card. Its note is the
-  developer's own words (`developerNote`: their message minus the keys and the request), never the Assistant's summary
-  of the issue.
+  developer's own words (`developerNote`: the message that asked, minus the keys and the request), never the Assistant's summary
+  of the issue. `start_workspace` takes `linear_keys`: the first is the source, the others (`also` on the input and the
+  record) are named to the new agent, linked to the workspace, and each needs its own approval. `task` beside keys is the
+  Assistant's brief, at most 2,000 characters, headed as its words and quoted (`briefLines`); the dry run's `existing`
+  lists the issues a live workspace already has. To another host both go in the note, which an older copy understands.
 - `a-failed-dispatch-leaves-nothing-behind`: see above.
 - `new-reads-nothing-while-closed`: Linear is read only when Dispatch asks; the one timer is a queued dispatch's retry.
   Settings → Dispatch reads Dispatch's own settings once when the tab opens, never Linear.
 - `an-action-is-data` and `new-never-switches-the-project-silently`: see AGENTS.md's invariants.
-- The Assistant's own dispatches keep its new-workspace gate: the developer's latest message must ask for or approve a
-  new workspace. Its `start_workspace` is an alias of `dispatch` with Create PR for one release.
+- The Assistant's own dispatches keep its new-workspace gate: the developer must have asked for or approved this
+  new workspace (`gate`'s `work` says what it is about). Its `start_workspace` is an alias of `dispatch` with Create PR for one release.
 - `any-agent-starts-a-workspace`: any followed main agent's `start_workspace` is the same dispatch in one call
   ([below](#an-agent-starts-a-workspace)).
 
@@ -317,7 +329,10 @@ Agents: `dispatch` and `start_workspace` take `host` (a label or id); the dry ru
 host). A worker can't reach another host, so another host's dispatch is planned without a preview (that host's own
 Dispatch picks the rest; `projectId` may be a project's name there) and, once confirmed, queued in `fleet.json`'s
 outbox. The app's courier (`runCourier`, invariant 478) starts it through that host's own `follow.dispatch` the next
-time the app is open with both online, acking it at once; this host's own queue rides on `follow.fleet-rows-out`.
+time the app is open with both online, acking it at once. The item's own id goes along (`handed`) to a host whose facts say
+it takes one (`startsOnce`), and that host records the start under it: when the ack gets lost, or two devices hand the
+item over at the same moment, the first record stands and nothing more starts, whatever Dispatch would refuse by then.
+One it refused stays refused (`refused` in `dispatch.json`). While that host's facts can't be read the item waits. An older host takes no id and can still start it twice. This host's own queue rides on `follow.fleet-rows-out`.
 Pasted images never queue. An unknown host is refused with the hosts, and nothing starts.
 
 ## Agent tools

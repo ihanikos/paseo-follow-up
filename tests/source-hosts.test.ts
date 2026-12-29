@@ -402,8 +402,8 @@ test("two servers Claude Code gives the same tool names: neither is read, so no 
   await assert.rejects(read("acme", "list_notes"), /a read ran/, "a name only one server has is read");
   // Settings says it beforehand, on both rows and on no other, and no turn is spent listing them.
   const rows = new Map((await reader.upstreams()).map(u => [u.name, u]));
-  assert.equal(rows.get("a.b")!.summary, 'Claude Code can\'t tell "a.b" from "a_b", so Follow-up reads neither. Rename one of them there.');
-  assert.equal(rows.get("a_b")!.summary, 'Claude Code can\'t tell "a_b" from "a.b", so Follow-up reads neither. Rename one of them there.');
+  assert.equal(rows.get("a.b")!.summary, 'Claude Code can\'t tell "a.b" from "a_b", so Follow-up reads neither. Rename one there.');
+  assert.equal(rows.get("a_b")!.summary, 'Claude Code can\'t tell "a_b" from "a.b", so Follow-up reads neither. Rename one there.');
   assert.deepEqual(upstreamHealth(rows.get("a.b")), { health: "off", detail: rows.get("a.b")!.summary }, "the row's own words, not Claude Code's waiting line");
   for (const name of ["acme", "acme__notes"]) assert.doesNotMatch(rows.get(name)!.summary ?? "", /can't tell/);
 });

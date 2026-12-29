@@ -333,7 +333,7 @@ test("merged-stays-merged: the pane says merged throughout when the workspace le
   const dir = await tempDir(t, "merged-page-"); let reads = 0;
   const f = page(dir, { mergedAt: async () => new Map(reads++ ? [] : [[KEYS[0]!, NOW]]) });
   const row = { ...inboxPr({ number: 5120 }), repo: "example/app" };
-  Object.assign(f.inbox, { detailNow: async (key: string) => ({ key, state: "OPEN", pr: row }) });
+  Object.assign(f.inbox, { detailNow: async (key: string) => ({ key, state: "OPEN", pr: row, linked: [], threads: [] }) });
   const d = await f.inbox.detail(KEYS[0]!);
   assert.deepEqual([d.state, d.pr?.state], ["MERGED", "MERGED"]);
   await f.inbox.close();
@@ -351,7 +351,7 @@ test("merged-stays-merged: a workspace's merge stays on the page after that work
 test("merged-stays-merged: a merge the pane read found is saved: a restart opens on it merged", async t => {
   const dir = await tempDir(t, "merged-page-"); const f = page(dir);
   await f.inbox.read({ wait: true });
-  Object.assign(f.inbox, { detailNow: async (key: string) => ({ key, state: "MERGED" }) });
+  Object.assign(f.inbox, { detailNow: async (key: string) => ({ key, state: "MERGED", linked: [], threads: [] }) });
   await f.inbox.detail(KEYS[0]!); await f.inbox.close();
   const again = page(dir);
   assert.equal(stateOf(await again.inbox.read(), 5120), "MERGED"); assert.equal(again.seen.searches, 0);
@@ -379,4 +379,12 @@ test("merged-stays-merged: the click's result is said in the server's words", ()
   assert.equal(doneWords([at(KEYS[0]!, "submitted", "Merged #5120 and #5121."), at(KEYS[1]!, "submitted", "Merged #5120 and #5121.")]), "Merged #5120 and #5121.");
   assert.equal(doneWords([at(KEYS[0]!, "failed", "GitHub refused it")]), null);
   assert.equal(outcomeWord({ action: "merge", phase: "done", requested: true }).text, "Merge requested");
+});
+
+test("a batch that was checked for some pull requests runs for no other", async t => {
+  const f = page(await tempDir(t, "merged-only-"));
+  await f.inbox.read({ wait: true });
+  await assert.rejects(f.inbox.batch("merge", [KEYS[0]!], undefined, { only: [KEYS[1]!] }), /The stack changed since this was checked, so nothing ran/);
+  assert.equal(stateOf(await f.inbox.read(), 5120), "OPEN");
+  assert.equal((await f.inbox.batch("merge", [KEYS[0]!], undefined, { only: [KEYS[0]!] })).results[0]!.state, "submitted");
 });

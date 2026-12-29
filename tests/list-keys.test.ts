@@ -2,9 +2,12 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
+import { register } from "node:module";
 import { listMove, overlayOver, ownsKey, stepKey, surfaceVisible, walkOrder, walkTarget } from "../shared/list-keys";
 import { listEntries, type ListEntriesInput, UPDATES_MORE } from "../shared/list-entries";
 import { sidebarSelected } from "../client/theme";
+
+const guards = async () => { register("./support/native/hooks.mjs", import.meta.url); return import("../client/list-keys"); };
 
 // one-keyboard-walk: Home and the sidebar view walk their rows with the same keys, through one hook.
 test("plain keys walk the list; modified keys stay Paseo's own workspace shortcuts", () => {
@@ -110,7 +113,7 @@ test("an open row menu or its confirm step keeps every key, even while focus sit
   // Home's keys sheet is a non-modal dialog beside the list: S must still close it (home-keys "S again hides them").
   assert.ok(!overlays.split(",").includes('[role="dialog"]'), "a non-modal dialog leaves the list its keys");
   assert.match(await src("catch-up.tsx"), /<FloatingSurface modal=\{false\}[^>]*label=\{label\}/, "the keys sheet is that non-modal dialog");
-  assert.match(hook, /overlayOpen: overlayOver\(doc\.querySelectorAll\?\.\(OVERLAYS\) \?\? \[\], root\)/, "the walk asks whether one is over the list on every key");
+  assert.match(hook, /if \(!keyIsMine\(target, scope\(\), doc, !!claimBody\)\) return;/, "the walk asks the shared guard on every key");
   assert.match(await src("row-menu.tsx"), /role=\{confirm \? "alertdialog" : "menu"\}/, "the row menu's two roles are the ones listed");
 });
 
@@ -147,9 +150,32 @@ test("a mounted but hidden Home never takes a body key", async () => {
   assert.equal(surfaceVisible({ getClientRects: () => ({ length: 0 }) }, {}), false);
   // No root yet: not visible.
   assert.equal(surfaceVisible(null, { visibilityState: "visible" }), false);
-  // The hook gates the body claim on it.
-  const hook = await readFile(join(import.meta.dirname, "..", "client", "list-keys.ts"), "utf8");
-  assert.match(hook, /visible: !!claimBody && surfaceVisible\(/);
+});
+
+// 2026-12-27 (#1465 review): the review session heard the whole window, so "a" pressed elsewhere in Paseo could approve
+// a pull request nobody saw. Every surface with keys of its own asks the one guard.
+test("keyIsMine: a surface's keys work in front only, never from another surface, under an overlay or inside a dialog", async () => {
+  const { keyIsMine, mayTakeFocus } = await guards();
+  const inside = { closest: () => null }, elsewhere = { closest: () => null }, body = {};
+  const root = (shown = true) => ({ contains: (x: unknown) => x === inside, checkVisibility: () => shown });
+  const page = (o: { overlay?: boolean; active?: unknown; state?: string } = {}) => ({ body, activeElement: "active" in o ? o.active : body, visibilityState: o.state ?? "visible",
+    querySelectorAll: () => o.overlay ? [{ contains: () => false, checkVisibility: () => true }] : [] }) as never;
+  const mine = (target: unknown, r: unknown = root(), d = page()) => keyIsMine(target as never, r as never, d, true);
+  assert.equal(mine(inside), true); assert.equal(mine(body), true, "nothing focused, the page in front");
+  assert.equal(mine(elsewhere), false, "focus in a chat beside or over it");
+  assert.equal(mine(body, root(false)), false, "kept mounted behind another tab");
+  assert.equal(mine(body, root(), page({ state: "hidden" })), false);
+  for (const at of [inside, body]) assert.equal(mine(at, root(), page({ overlay: true })), false, "a menu or dialog over it");
+  assert.equal(mine({ closest: () => ({}) }, { contains: () => true, checkVisibility: () => true }), false, "inside a menu, a dialog, a divider or a slider");
+  assert.equal(mayTakeFocus(root() as never, page()), true); assert.equal(mayTakeFocus(root() as never, page({ active: inside })), true);
+  assert.equal(mayTakeFocus(root() as never, page({ active: null })), true);
+  assert.equal(mayTakeFocus(root() as never, page({ active: elsewhere })), false, "never out of another screen");
+  assert.equal(mayTakeFocus(root(false) as never, page()), false); assert.equal(mayTakeFocus(root() as never, page({ overlay: true })), false);
+});
+test("the review session hears no key and takes no focus past the shared guard", async () => {
+  const code = await readFile(join(import.meta.dirname, "..", "client", "review-session.tsx"), "utf8");
+  assert.match(code, /const hear = \(e: KeyEv\) => \{\s+const el = e\.target; if \(!keyIsMine\(/, "asked before anything else: Esc, Space, F and the box's cursor too");
+  assert.match(code, /requestAnimationFrame\(\(\) => \{ if \(!mayTakeFocus\(/);
 });
 
 test("phones and native draw no listener; the sidebar's selected row wears Paseo's selected-item fill", async () => {

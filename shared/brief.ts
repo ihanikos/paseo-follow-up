@@ -9,7 +9,7 @@ import { z } from "zod";
 import type { ListPr as Pr, ListWorkspace as Workspace } from "./list";
 import { agentMergesKey } from "./pr-workflow";
 import { reviewersAsk } from "./reviewers";
-import { ANSWER_PREFIX, CONTINUE_LINES, NOT_AN_OPTION, OTHER_LABEL, answerLabel, answerTitle, answerWords, isArchivedAsk, isOther, repeatsTitle, type Question } from "./questions";
+import { CLOSED_BY_FOLLOW_UP, closedByFollowUpLine, ANSWER_PREFIX, CONTINUE_LINES, NOT_AN_OPTION, OTHER_LABEL, answerLabel, answerTitle, answerWords, isArchivedAsk, isOther, quietSchema, repeatsTitle, type Question, type Quiet } from "./questions";
 import { imageRefSchema } from "./images";
 import { numberOfKey, prRef, refsIn } from "./forge";
 import { lazySchema } from "./lazy-schema";
@@ -66,6 +66,8 @@ export const briefSchema = lazySchema(() => z.object({
   /** <= 140 chars. The one-liner on the card, the inbox row and the composer tooltip. */
   ask: z.string(),
   state: z.enum(BRIEF_STATES).default("open"),
+  /** Old, so it is asked about in Still needed? instead of Needs you (shared/outdated-closes.ts), with what is known about it. */
+  quiet: quietSchema.optional(),
   /** Decisions stored as Follow-up questions (tracked workspaces only). */
   questionIds: z.array(z.string()).default([]),
   at: z.string(),
@@ -147,9 +149,11 @@ export const BRIEF_VERSION = 1;
 export const NEEDS_YOU_KINDS = ["decision", "action", "review", "done"] as const;
 export type NeedsYouCall = {
   ask: string; kind: typeof NEEDS_YOU_KINDS[number];
-  decisions?: { question: string; options?: { label: string; consequence?: string }[]; recommend?: number }[];
+  decisions?: { question: string; options?: { label: string; consequence?: string; approves?: string[] }[]; recommend?: number }[];
   /** Open questions (Q18) this ask is about, instead of restating them as decisions. */
   questions?: string[];
+  /** Open questions this ask takes the place of (asks-say-what-they-replace): they close when it is made. */
+  replaces?: string[];
   context?: string;
   links?: { label: string; url?: string; path?: string; pr?: string; card?: string }[];
   /** kind action only: the one line the developer runs (shared/terminal-command.ts). */
@@ -210,6 +214,7 @@ export function validateNeedsYou(input: NeedsYouCall, resolvePr: (ref: string) =
     if (options.length && (!Number.isInteger(d.recommend) || d.recommend! < 0 || d.recommend! >= options.length)) throw new Error(`decisions[${i}].recommend must be an index from 0 to ${options.length - 1}.`);
     if (!options.length && d.recommend !== undefined) throw new Error(`decisions[${i}] has no options to recommend.`);
   }
+  if (input.replaces?.length && input.kind === "done") throw new Error("replaces is for a new ask that takes another's place, and a done turn asks nothing. Close a question that no longer matters with withdraw_question, and one they answered with record_answer.");
   if (questions.length && input.context?.trim()) throw new Error(QUESTIONS_CONTEXT_ERROR);
   // ask-links-reach-the-card: with only questions, a url or path link would be on no card.
   if (questions.length && !(input.decisions ?? []).length && (input.links ?? []).some(l => l.url || l.path || l.card)) throw new Error(QUESTIONS_LINKS_ERROR);
@@ -223,7 +228,7 @@ export function validateNeedsYou(input: NeedsYouCall, resolvePr: (ref: string) =
   if (text && input.kind === "done") throw new Error("text is for an ask: something the developer sends or pastes. A done turn asks nothing.");
   // One text, one card: on two it would show, and go to Telegram or Slack, twice.
   if (text && decisions.length > 1) throw new Error("text goes with one decision, and this call has " + decisions.length + ". Ask the one it belongs to with ask_question and text, then point at it here: questions=[\"Q…\"], with the others in decisions.");
-  if (text && questions.length && !decisions.length) throw new Error("questions show each question's own card, so this call's text would show nowhere. Put it on the question: ask_question with text and supersedes=\"Q…\", or update_obligation with text for a task's card.");
+  if (text && questions.length && !decisions.length) throw new Error("questions show each question's own card, so this call's text would show nowhere. Put it on the question: ask_question with text and replaces=[\"Q…\"], or update_obligation with text for a task's card.");
   if ((input.context?.length ?? 0) > 400) throw new Error("Keep context to 400 characters: only what's needed to decide or act. A text they send or paste goes in text.");
   const links = input.links ?? [];
   if (links.length > 4) throw new Error("Give at most 4 links.");
@@ -234,7 +239,7 @@ export function validateNeedsYou(input: NeedsYouCall, resolvePr: (ref: string) =
     if (l.url !== undefined && !/^https?:\/\//i.test(l.url)) throw new Error(`links[${i}].url must be an http(s) link.`);
     return l.pr !== undefined ? { ...l, pr: resolvePr(l.pr) } : l;
   });
-  return { ask, kind: input.kind, ...(decisions.length ? { decisions } : {}), ...(questions.length ? { questions: [...new Set(questions)] } : {}), ...(context?.trim() ? { context: context.trim() } : {}), ...(input.links ? { links: checked } : {}), ...(command ? { command } : {}), ...(text ? { text } : {}) };
+  return { ask, kind: input.kind, ...(decisions.length ? { decisions } : {}), ...(questions.length ? { questions: [...new Set(questions)] } : {}), ...(input.replaces?.length ? { replaces: [...new Set(input.replaces)] } : {}), ...(context?.trim() ? { context: context.trim() } : {}), ...(input.links ? { links: checked } : {}), ...(command ? { command } : {}), ...(text ? { text } : {}) };
 }
 
 // ---------- sources and precedence (section 5) ----------
@@ -442,6 +447,8 @@ export const RESOLVED = {
   factEnded: "No longer needed · the PR moved on",
   reviewersRequested: "Reviewers requested",
 } as const;
+/** A card whose ask Follow-up closed on a fact; only such a card takes its Undo. */
+export const closedByFollowUp = (b: Pick<Brief, "id" | "state" | "outcome"> | null | undefined, briefId: string): boolean => b?.id === briefId && b.state === "superseded" && !!b.outcome?.startsWith(CLOSED_BY_FOLLOW_UP);
 /** Allowed or denied in Paseo's own prompt, which doesn't say which: never "the agent kept going". */
 const PERMISSION_ANSWERED = "Permission answered";
 const OWN_OUTCOMES: readonly string[] = Object.values(RESOLVED);
@@ -536,7 +543,11 @@ export type BriefEvent =
   /** The PR facts a Follow-up card reported no longer hold (shared/inbox.ts FACT_REASONS): its card of these kinds closes. */
   | { type: "fact_ended"; kinds: BriefKind[]; /** PRs a review request went out for: an Add reviewers card on one ends "Reviewers requested". */ requested?: string[] }
   /** Every PR the agent's open Review or Action links has ended (askExpired): that ask closes. */
-  | { type: "ask_ended"; briefId: string };
+  | { type: "ask_ended"; briefId: string; /** Why Follow-up closed it on a fact (shared/outdated-closes.ts), as its card says it. */ why?: string }
+  /** Undo on an ask Follow-up closed that way: the same card, open again. */
+  | { type: "ask_back"; briefId: string }
+  /** Still needed? takes the ask over, or gives it back (null). */
+  | { type: "ask_quiet"; briefId: string; quiet: Quiet | null };
 
 
 /**
@@ -634,8 +645,18 @@ export function briefStep(prev: Brief | null, event: BriefEvent, now: string): {
       }
     case "ask_ended": {
       if (prev?.state !== "open" || prev.id !== event.briefId || prev.questionIds.length) return keep;
-      const b = collapse(prev, "superseded", RESOLVED.factEnded);
+      const b = collapse(prev, "superseded", event.why ? closedByFollowUpLine(event.why) : RESOLVED.factEnded);
       return { brief: b, appends: [b] };
+    }
+    case "ask_back": {
+      if (!closedByFollowUp(prev, event.briefId)) return keep;
+      const { beside: _closed, quiet: _old, ...was } = prev!; const b: Brief = { ...was, state: "open", outcome: null, outcomeAt: null };
+      return { brief: b, appends: [b] };
+    }
+    case "ask_quiet": {
+      if (prev?.state !== "open" || prev.id !== event.briefId) return keep;
+      const { quiet: _was, ...rest } = prev;
+      return { brief: event.quiet ? { ...rest, quiet: event.quiet } : rest, appends: [] };
     }
     case "facts":
       if (prev?.state !== "open" || prev.factsPr !== event.prKey || JSON.stringify(prev.facts) === JSON.stringify(event.facts.slice(0, 3))) return keep;

@@ -1,5 +1,6 @@
 import type { ImageUpload } from "../shared/images";
 import { DraftSync, DRAFT_AGENTS, draftTextKey } from "../shared/reply-draft";
+import { pageStorage } from "../shared/page-storage";
 
 /**
  * The reply box's draft under the Chat section, per agent (a-reply-draft-is-kept, docs/client.md#the-reply-draft): what was
@@ -21,17 +22,15 @@ function touch(agentId: string, patch: Kept): void {
   while (mem.size > DRAFT_AGENTS) mem.delete(mem.keys().next().value!);
 }
 
-const storage = (): Storage | null => { try { return (globalThis as { localStorage?: Storage }).localStorage ?? null; } catch { return null; } };
-
 /** This agent's own kept words (the fallback when the composer can't be reached). */
 export function ownText(agentId: string): string {
   const m = mem.get(agentId)?.text;
   if (m !== undefined) return m;
-  try { return storage()?.getItem(draftTextKey(agentId)) ?? ""; } catch { return ""; }
+  try { return pageStorage()?.getItem(draftTextKey(agentId)) ?? ""; } catch { return ""; }
 }
 export function setOwnText(agentId: string, text: string): void {
   touch(agentId, { text });
-  try { if (text) storage()?.setItem(draftTextKey(agentId), text); else storage()?.removeItem(draftTextKey(agentId)); } catch { /* memory only */ }
+  try { if (text) pageStorage()?.setItem(draftTextKey(agentId), text); else pageStorage()?.removeItem(draftTextKey(agentId)); } catch { /* memory only */ }
 }
 
 /** The images kept in memory for this agent, or undefined when none were read this session (then `loadImages`). */

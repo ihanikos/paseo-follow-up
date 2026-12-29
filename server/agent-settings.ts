@@ -3,12 +3,12 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { WriteBehind } from "./write-behind";
 import {
-  AGENT_ROLES, EMPTY_AGENT_SETTINGS, hasSame, isJobRole, parseAgentSettings, resolveRole, turnDispositionSettings, taskUpdateSettings, type TaskUpdateSettingsFile,
+  AGENT_ROLES, EMPTY_AGENT_SETTINGS, hasSame, isJobRole, parseAgentSettings, resolveRole, turnDispositionSettings, taskUpdateSettings, outdatedAskSettings, type TaskUpdateSettingsFile, type OutdatedAskSettingsFile,
   type AgentRole, type AgentSettingsFile, type Catalog, type CatalogProvider, type RoleConfig, type SavedRole, type TurnDispositionSettingsFile,
 } from "../shared/agent-settings";
-import { mergeWakeSettings, wakeSettings, type WakeSettings, type WakeSettingsFile } from "../shared/task-wakes";
 import { landedSettings, mergeLandedSettings, type LandedSettings, type LandedSettingsFile } from "../shared/landed-closes";
 import { runnableRole } from "../shared/job-rows";
+import { providerCleared, roleAfter } from "./saved-parts";
 
 /**
  * The role settings file (`agents.json`), its own small file next to state.json. Read once and cached; changes are
@@ -45,6 +45,10 @@ export class AgentSettingsStore {
     const catalog = needs && this.catalog ? await this.catalog().catch(() => null) : null;
     return resolved.map(r => runnableRole(r, file.roles[r.role], catalog));
   }
+  /** The role as it would run on its own pick, also while it is set to run as the main agent does. */
+  private async alone(file: AgentSettingsFile, role: AgentRole): Promise<RoleConfig> {
+    return (await this.runnable({ ...file, roles: { ...file.roles, [role]: { ...file.roles[role], same: false } } }, [role]))[0]!;
+  }
   /** The role as it runs: the saved pick, or the default on a provider Paseo has. */
   async role(role: AgentRole): Promise<RoleConfig> { return (await this.runnable((await this.load()).file, [role]))[0]!; }
   async all(): Promise<Record<AgentRole, RoleConfig>> {
@@ -52,14 +56,14 @@ export class AgentSettingsStore {
     return Object.fromEntries(list.map(r => [r.role, r])) as Record<AgentRole, RoleConfig>;
   }
 
-  /** Replace one role's saved entry; null resets it to the default. */
-  save(role: AgentRole, entry: SavedRole | null): Promise<AgentSettingsFile> {
+  /** Replace one role's saved entry, or with `parts` only the fields it names; null resets it to the default. */
+  save(role: AgentRole, entry: SavedRole | null, parts = false): Promise<AgentSettingsFile> {
     const next = this.tail.then(async () => {
       const { file } = await this.load();
       const copy: AgentSettingsFile = structuredClone(file);
       if (entry === null) delete copy.roles[role];
       else {
-        const parsed = parseAgentSettings({ roles: { [role]: entry } });
+        const parsed = parseAgentSettings({ roles: { [role]: parts ? roleAfter(file, role, entry, await this.alone(providerCleared(file, role, entry), role)) : entry } });
         if (parsed.invalid.length) throw new Error(`That ${role} setting isn't valid.`);
         copy.roles[role] = clean(role, parsed.file.roles[role] ?? {});
         if (!Object.keys(copy.roles[role]!).length) delete copy.roles[role];
@@ -155,19 +159,6 @@ export class AgentSettingsStore {
     this.tail = next.catch(() => undefined);
     return next;
   }
-  /** A stopped task wakes its owner (shared/task-wakes.ts): on unless the developer turned it off. */
-  setTaskWakes(enabled: boolean): Promise<AgentSettingsFile> {
-    const next = this.tail.then(async () => {
-      const { file, invalid } = await this.load();
-      const copy: AgentSettingsFile = { ...structuredClone(file), enable_task_wakes: enabled };
-      if (enabled) delete copy.enable_task_wakes;
-      this.cached = { file: copy, invalid };
-      this.persist.set(copy);
-      return copy;
-    });
-    this.tail = next.catch(() => undefined);
-    return next;
-  }
   /** One list of tasks nothing moves (shared/task-nudges.ts): on unless the developer turned it off. */
   setTaskNudges(enabled: boolean): Promise<AgentSettingsFile> {
     const next = this.tail.then(async () => {
@@ -249,6 +240,22 @@ export class AgentSettingsStore {
     this.tail = next.catch(() => undefined);
     return next;
   }
+  /** Outdated asks: its dry run in use (off unless saved on). Read on every pass, so a change needs no restart. */
+  async outdatedAskSettings(): Promise<{ dryRun: boolean }> { return outdatedAskSettings((await this.load()).file.outdated_asks); }
+  /** A change saved; dry_run back to its default (or null) leaves the file. */
+  setOutdatedAskSettings(change: OutdatedAskSettingsFile | null): Promise<AgentSettingsFile> {
+    const next = this.tail.then(async () => {
+      const { file, invalid } = await this.load();
+      const copy: AgentSettingsFile = { ...structuredClone(file) };
+      const dry = change === null ? undefined : change.dry_run ?? copy.outdated_asks?.dry_run;
+      if (dry === true) copy.outdated_asks = { dry_run: true }; else delete copy.outdated_asks;
+      this.cached = { file: copy, invalid };
+      this.persist.set(copy);
+      return copy;
+    });
+    this.tail = next.catch(() => undefined);
+    return next;
+  }
   /** A request with no task: its dry run in use (on unless saved off). */
   async turnDispositionSettings(): Promise<{ dryRun: boolean }> { return turnDispositionSettings((await this.load()).file.turn_dispositions); }
   /** A change saved; dry_run back to its default (or null) leaves the file. */
@@ -274,22 +281,6 @@ export class AgentSettingsStore {
       const copy: AgentSettingsFile = { ...structuredClone(file) };
       const merged = change === null ? undefined : mergeLandedSettings(copy.landed_closes, change);
       if (merged) copy.landed_closes = merged; else delete copy.landed_closes;
-      this.cached = { file: copy, invalid };
-      this.persist.set(copy);
-      return copy;
-    });
-    this.tail = next.catch(() => undefined);
-    return next;
-  }
-  /** Its dry run and thresholds in use (defaults for what the file lacks). */
-  async taskWakeSettings(): Promise<WakeSettings> { return wakeSettings((await this.load()).file.task_wakes); }
-  /** A change merged onto the saved one; null goes back to every default (the key leaves the file). */
-  setTaskWakeSettings(change: WakeSettingsFile | null): Promise<AgentSettingsFile> {
-    const next = this.tail.then(async () => {
-      const { file, invalid } = await this.load();
-      const copy: AgentSettingsFile = { ...structuredClone(file) };
-      const merged = change === null ? undefined : mergeWakeSettings(copy.task_wakes, change);
-      if (merged) copy.task_wakes = merged; else delete copy.task_wakes;
       this.cached = { file: copy, invalid };
       this.persist.set(copy);
       return copy;

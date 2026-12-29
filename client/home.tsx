@@ -1,5 +1,5 @@
 import { sendToAgent } from "../shared/send-behavior";
-import { drawnAlerts, isInvite } from "../shared/source-setup";
+import { drawnAlerts, lastAlerts } from "../shared/source-setup";
 import { useFeatureOn } from "./features";
 import { useText } from "./i18n";
 import { ActivityPage } from "./activity";
@@ -48,7 +48,8 @@ import { YourQuestionsCard, useWorkspaceRunning } from "./your-questions";
 import { HeldMerges } from "./merge-button";
 import { PrSheet } from "./pr-sheet";
 import { StatsPage, type StatsParams } from "./pr-stats";
-import { QuestionSheet } from "./questions";
+import { QuestionBody, QuestionSheet } from "./questions";
+import type { StillNeededAsk } from "../shared/alerts";
 import { isDoneOnly } from "../shared/questions";
 import { DismissReveal } from "./dismiss";
 import { panelRowOpener, resolveRow } from "./panel-row";
@@ -75,7 +76,7 @@ import { OutsideRunsNotice, UpdateNotice, VersionMark } from "./updates";
 import { ToolsOffNotice } from "./tools-off";
 import { WhatsNewGate } from "./release-notes";
 import { ViewSync, useViewVersion } from "./view-store";
-import { CatchUp, CatchUpButton, KeysSheet } from "./catch-up";
+import { BriefAsk, CatchUp, CatchUpButton, KeysSheet } from "./catch-up";
 import { searchEnter } from "../shared/list-keys";
 import { HOME_KEYS, homeKey } from "../shared/home-keys";
 import { deckCards, needsSource } from "../shared/catch-up";
@@ -267,7 +268,7 @@ function HomeBody(props: PluginScreenProps & { deps: HomeDeps; onboarding: Onboa
   const route = compact && deps.openItem ? deps.openItem : null;
   const onSelect = useCallback((key: string) => { if (route) route(key); else setSelected(key); }, [route]);
   // #397: a row's chips act in place; +N and Write answer show the ask in full (the pane, or the item's screen on a phone).
-  const peekQuestion = useMemo(() => livePeekQuestion(deps.sources.live), [deps.sources.live]);
+  const peekQuestion = useMemo(() => livePeekQuestion(deps.sources.live, deps.sources.extras.overseer), [deps.sources]);
   const onChip = useRowChipActions(inbox, useCallback((s: ChipRow) => onSelect(s.key), [onSelect]));
   // A key names a row (`ws:…`, an agent row) or, from a ⌘K or chat link, an agent (`agent:<id>`): one lookup for both.
   const resolve = (key: string | null) => resolveRow(model.byKey, key);
@@ -465,6 +466,7 @@ function HomeBody(props: PluginScreenProps & { deps: HomeDeps; onboarding: Onboa
   // Follow-up activity's permanent way in (client/activity.tsx): the dot is amber while something is held, red while
   // something fails, from the usage read Home already makes (no read of its own).
   const activityButton = deps.openActivity ? <ActivityButton theme={theme} compact={compact} sources={deps.sources} onPress={() => deps.openActivity!()} /> : null;
+  const last = lastAlerts(alerts);
   const list = <HomeList model={model} theme={theme} dense={compact} touch={compact} selectedKey={shownKey} onSelect={onSelect}
     keys={{ mode: "select", onOpen: openKey, onKeys: () => setKeysOpen(v => !v), scope: homeRef, claimBody: true,
       onExtra: e => { if (homeKey(e, false, !!openPrs) !== "prs" || e.repeat) return false; openPrs!(); return true; } }}
@@ -479,10 +481,12 @@ function HomeBody(props: PluginScreenProps & { deps: HomeDeps; onboarding: Onboa
     // Phones: the setup offer goes after the Needs-you group when there is one, so the first ask stays high.
     // Other plugins' Home-level rows first (a machine or a guard needs a person), then Nobody's on it.
     uncounted={drawnAlerts(alerts).length > 0}
-    raised={<><AlertRows theme={theme} compact={compact} alerts={drawnAlerts(alerts)} titleOf={titleOf} onDismissed={deps.sources.extras.refreshQueue} openShipping={deps.openShipping} openAgent={navigation ? agentId => navigation.openAgent({ agentId }) : undefined} />
+    raised={<><AlertRows theme={theme} compact={compact} alerts={drawnAlerts(alerts)} titleOf={titleOf} onDismissed={deps.sources.extras.refreshQueue} openShipping={deps.openShipping} openAgent={navigation ? agentId => navigation.openAgent({ agentId }) : undefined}
+      askDeps={{ ...deps.briefDeps, draw: a => <OldAsk ask={a} theme={theme} compact={compact} deps={deps.briefDeps} onDone={deps.sources.extras.refreshQueue} /> }} />
       <NobodyRows theme={theme} compact={compact} data={queue} onDismissed={deps.sources.extras.refreshQueue} /></>}
-    // The sources invite: a suggestion, last in Needs you and counted nowhere (shared/source-setup.ts countedAlerts).
-    suggested={alerts.some(isInvite) ? <AlertRows theme={theme} compact={compact} alerts={alerts.filter(isInvite)} titleOf={titleOf} onDismissed={deps.sources.extras.refreshQueue} /> : undefined}
+    // Last in Needs you: the archive review, then the sources invite (shared/source-setup.ts lastAlerts).
+    asksLast={last.some(a => a.review)}
+    suggested={last.length ? <AlertRows theme={theme} compact={compact} alerts={last} titleOf={titleOf} onDismissed={deps.sources.extras.refreshQueue} openAgent={navigation ? agentId => navigation.openAgent({ agentId }) : undefined} /> : undefined}
     afterNeeds={compact && model.needs > 0 && setupRow ? <><SetupOffer theme={theme} compact view={props.onboarding} /><FinishSetupLine theme={theme} compact /></> : undefined}
     emptyAction={dispatchOn ? <Button theme={theme} compact={compact} kind="primary" icon={NEW_ICON} title={NEW_NAME} onPress={() => openNew()} /> : undefined}
     top={<ListTop theme={theme} dense={compact} title={compact ? undefined : <ListHeader theme={theme} compact={compact} onSettings={deps.openSettings} onKeys={() => setKeysOpen(v => !v)} onStats={openStats} onPrs={openPrs} onNew={dispatchOn ? () => openNew() : undefined} newLabel={newLabel} newBadge={newBadge} activity={activityButton} />}>
@@ -966,4 +970,11 @@ function useActivityLog(sources: HomeSources, since: number, theme: Theme, compa
     {page.shown.map(l => <LogRow key={l.key} l={l} c={c} onOpen={() => onOpen(`agent:${l.agentId}`)} />)}
     {page.footer}
   </View> };
+}
+
+/** One old ask of the Still needed? row, whole: the question's own body, or the agent's card. */
+function OldAsk({ ask, theme, compact, deps, onDone }: { ask: StillNeededAsk; theme: Theme; compact: boolean; deps: BriefDeps; onDone: () => void }) {
+  if (!ask.questionId) return <BriefAsk row s={{ agentId: ask.agentId, line: ask.title }} theme={theme} compact={compact} deps={{ briefDeps: deps }} onDismissed={onDone} />;
+  const w = ask.workspaceId ? deps.workspace(ask.workspaceId) : undefined, q = w?.questions.find(x => x.id === ask.questionId);
+  return w && q ? <QuestionBody workspace={w} question={q} theme={theme} compact={compact} dismissAt="host" openAgent={deps.openAgent} onAnswered={onDone} moreContext={false} /> : null;
 }

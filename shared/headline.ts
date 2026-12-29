@@ -86,6 +86,9 @@ export const isAsk = (i: NeedItem) => i.kind === "question";
  */
 export const isNewsOnly = <H extends Pick<Headline, "key">>(h: H | null, workspaceItems: readonly unknown[]): h is H => !!h && FYI_KEYS.has(h.key) && !workspaceItems.length;
 
+/** A flag's headline whether or not it is put off with Later. */
+export const rowHeadline = (row: Pick<InboxRow, "needs" | "brief">, now: number): Headline | null => flagHeadline({ ...row, snooze: null }, now);
+
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 /** The reason that headlines a flag: the first by urgency, skipping a CI failure while anything else is flagged. */

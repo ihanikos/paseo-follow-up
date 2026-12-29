@@ -1,4 +1,5 @@
 import { createContext, useContext, type ReactNode } from "react";
+import type { StyleProp, TextStyle } from "react-native";
 import type { Theme } from "./kit";
 
 /**
@@ -16,7 +17,7 @@ export type PrLinkProps = {
   preview: ReactNode;
 };
 type UsePrLink = (url: string | null | undefined, node: { current: unknown }, browser: () => void) => PrLinkProps | null;
-type LinkText = (props: { url: string; label?: string; linkColor?: string; open: (url: string) => void; children: ReactNode }) => ReactNode;
+type LinkText = (props: { url: string; label?: string; look?: StyleProp<TextStyle>; open: (url: string) => void; children: ReactNode }) => ReactNode;
 
 const seam: { use: UsePrLink; Text: LinkText | null } = { use: () => null, Text: null };
 /** client/pr-link.tsx, once at import: bound before the first render, so a component's hooks never change between renders. */

@@ -122,7 +122,8 @@ export const telegramStatusSchema = lazySchema(() => z.object({
  * workspace and app ids Slack reported, `user` the one member the line answers, `dmLink` the "open this DM" link
  * (filled in once both ids are known; it names the DM itself once the member wrote), `dropped` how many messages from anyone else were counted and ignored. `setup`,
  * while the line isn't connected (or Slack refused its tokens): the owner's name (kept, or suggested from git), the app
- * manifest and Slack's create link with that name in both;
+ * manifest and Slack's create link with that name in both, `note` when Slack won't show the name as typed, and `ask`: what to
+ * ask before the app is made without a name (both the kit's words; an older host sends neither);
  * served here so none of it ships in the client.
  */
 export const SLACK_BOX = ["empty", "checked", "kept", "refused"] as const;
@@ -139,7 +140,7 @@ export const slackStatusSchema = lazySchema(() => z.object({
   aacVoice: z.enum(["ready", "needs-ffmpeg"]).nullable().optional(),
   dmUrl: z.string().nullable(),
   moved: z.object({ state: z.enum(["moving", "on", "other", "off", "gone", "unknown"]), back: z.boolean() }).optional(),
-  setup: z.object({ name: z.string(), manifest: z.string(), link: z.string() }).nullable(),
+  setup: z.object({ name: z.string(), manifest: z.string(), link: z.string(), note: z.string().nullish(), ask: z.record(z.string(), z.string()).nullish() }).nullable(),
   tokens: z.object({ app: z.enum(SLACK_BOX), bot: z.enum(SLACK_BOX), why: z.object({ problem: z.string(), fix: z.string() }).nullable(),
     pages: z.object({ appLevelTokens: z.string(), oauth: z.string(), install: z.string(), appHome: z.string() }) }),
   code: z.object({ state: z.enum(["open", "expired"]), code: z.string().nullable(), expiresAt: z.number(), left: z.number().nullable() }).nullable(),
@@ -166,7 +167,7 @@ export type SlackStatus = {
    * somebody else gets them. `off`: it doesn't use the app. `gone`: it isn't there. `back`: the keys to connect here are kept.
    */
   moved?: { state: "moving" | "on" | "other" | "off" | "gone" | "unknown"; back: boolean };
-  setup: { name: string; manifest: string; link: string } | null;
+  setup: { name: string; manifest: string; link: string; note?: string | null; ask?: Record<string, string> | null } | null;
   /** The two boxes: whether each token is there, and why Slack refused one, in plain words; never a token. */
   tokens: { app: SlackBox; bot: SlackBox; why: { problem: string; fix: string } | null; pages: { appLevelTokens: string; oauth: string; install: string; appHome: string } };
   /** The one-time code that says who the member is: sent to the app in a DM. `left`: wrong tries left. */

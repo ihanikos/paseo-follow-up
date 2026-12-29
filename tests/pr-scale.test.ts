@@ -208,6 +208,12 @@ test("pr-scale: prRefs and browserBatches", () => {
 const FIXED_CAPS: Record<string, string> = {
   "shared/slack-line.ts:seen:2000": "the last messages of one chat, not a workspace's: both sides keep and send 1,000 at most, plus the few still in the journal",
   "shared/slack-line.ts:threads:50": "the newest 50 threads of one chat; the sender cuts to 50",
+  "shared/pr-review.ts:code:CODE_KEPT": "the lines of code one comment is on, as they read when it was written (a pick stops at 100): one comment's own, it doesn't grow with a workspace",
+  "shared/pr-review.ts:stale:500": "one unsent review's comments to take off GitHub's pending review before it goes: the worker keeps the newest 500 (server/pr-review.ts) and clears them with each Submit",
+  "shared/pr-review.ts:had:100": "the ids one read of GitHub's pending review brings, at most: one unsent review's own, replaced with each comment that is added there",
+  "server/label-queues.ts:merging:LABELS_READ": "taken from the one page of labels a read brings, never more",
+  "shared/contracts.ts:approves:10": "the starts one option of the Assistant's card runs: one call's own input, and its card has to say each of them, so it doesn't grow with a workspace",
+  "shared/contracts.ts:also:PATCHES_PER_READ - 1": "the other files one ask of the All view reads with the first (12 at most): a call's own input, the view asks again for the next",
   "shared/archive-verdicts.ts:evidence:200": "one verdict's evidence lines in the reviewer's verdicts.json (at most EVIDENCE_MAX are kept): a file read once a run, it doesn't grow with a workspace",
   "shared/secret-requests.ts:secrets:SECRETS_PER_ASK": "one request_secrets call's secrets (at most 8): what the agent asks at once, not a list that grows with a workspace",
   "shared/secret-requests.ts:requests:500": "secret-requests.json: at most 300 open (MAX_OPEN, a new ask past it is refused) plus the newest 200 settled (KEEP_SETTLED)",

@@ -38,7 +38,7 @@
   menu Sort writes only its own key, and each is the same on every device. The first client to read a document with
   `home_sort` and no `sidebar_sort` copies one into the other, once (`homeSortSync`), and a write while the other is
   still unset stores what that surface shows (`sortPatch`), so nothing changes until the developer changes one.
-  `set_display` with `{ values: { home_sort: "recent" } }` sets both, as before; `sidebar_sort` sets the sidebar's.
+  `set_display` with `{ values: { home_sort: "recent" } }` sets both until the sidebar's order is set apart; `sidebar_sort` sets the sidebar's.
 - **Each list's Active filter** (invariant 294) is per surface like the sort: Home's is the Display field `home_active`,
   the sidebar view's `sidebar_active` (`any`, `1`, `7` or `30` days; absent reads `any`). Each surface's Display menu
   Active, and Settings → Display's two rows, write only that surface's key; neither is ever seeded from the
@@ -59,7 +59,8 @@
   screen on a desktop, 0.16 to 0.5, absent until first dragged (read as 0.28). It saves the same way as Home's right
   pane; `set_display` sets it with `{ values: { catch_up_rail_fraction: 0.3 } }`.
 - **The Pull requests pane width** is the Display field `prs_pane_fraction`: the open PR's pane's share of the page,
-  0.3 to 0.75, absent until first dragged (then the pane follows the window, `prPaneFraction`). **The workspace view's
+  0.3 to 0.75, absent until first dragged (then the pane follows the window, `prPaneFraction`). **A review session's** is
+  `review_pane_fraction`, 0.4 to 0.95 (absent: the list is 288 px). **The workspace view's
   list width** is `view_index_fraction`, 0.15 to 0.5 (absent: `indexDefaultFraction`; before 2.10 it was kept per
   device, and that share still seeds it). Both save the same way as Home's right pane.
 - **Every divider is saved** (`every-divider-is-saved`): each draggable divider is a `DisplaySplit`
@@ -79,11 +80,14 @@
   but not switch to it. Settings → Display → Opening, The button in a workspace's header opens, whose last
   choice is no button; `set_display` sets it with `{ values: { header_button_opens: "side" } }`.
 - **How the Pull requests pane lists files** is the Display field `prs_files_view` (invariant 434): `list` (the default
-  when absent) or `tree`. The pane's List / Tree switch writes it; `set_display` sets it with
+  when absent) or `tree`. All, every diff in one scroll, is the view choice `prs_files` over it, because 2.11 refuses a
+  Display document with a value it doesn't know in the field. The pane's switch writes both, `display_settings` reads one
+  answer (`list`, `tree` or `all`), and `set_display` takes any of the three:
   `{ values: { prs_files_view: "tree" } }` ([prs](prs.md#the-pull-requests-page)).
 - **Choices kept on Follow-up's pages** are the Display field `view_choices` (invariant 500, `shared/view-choices.ts`,
   `client/view-choice.ts`): the Pull requests page's repository (`prs_repo`) and its List / Stats tab (`prs_view`), whether it hides
-  Paseo's own sidebar (`prs_sidebar`), PR
+  Paseo's own sidebar (`prs_sidebar`: `hidden`, the default, or `shown`), Files' All view (`prs_files`), in one column (`prs_diff`) and over the whole page (`prs_files_width`), the archive review left open in Needs you
+  (`archive_review_open`, that review's id), PR
   stats' period (`stats_period`) and sort (`stats_sort`), and Follow-up activity's period (`usage_period`). Each is
   absent until the developer picks one, saved on the host so a reload, an update or another device opens the page the
   way it was left. A link's own params (a repository, a period, a sort) apply to that visit only and never write here,
@@ -179,7 +183,7 @@
   when it is all read, and one fold for the rest. With sources off that is one row and nothing about them is read.
 - **Agents is two cards** (`client/agents-page.tsx`, `client/agents.tsx`). What Follow-up does by itself: which
   workspaces it follows (opens to the exceptions and a search; never a list of all of them), sending fixes, Keep tasks
-  moving (one switch; its nine parts open under it, and it says how many are off), asking agents, approving prompts and
+  moving (one switch; its eight parts open under it, and it says how many are off), asking agents, approving prompts and
   questions, then one fold whose title is the values inside. Follow-up's own agents: one row a job with its model and
   its switch; pressing the model opens the pickers, what the job needs and costs, and its limits.
 - **Pull requests lists only what differs** (`client/shipping.tsx`, `client/reviewers.tsx`, `client/pr-stats-settings.tsx`).
@@ -241,8 +245,8 @@ follow the Display feed, so a switch flipped anywhere takes effect live without 
 | Progress runs | agents.json `enable_outside_runs` | `progress:read` |
 | Issue triage (id `issues`) | Display `enable_issues`, top of its section in Settings → Pull requests; **off by default** | `issues:read` (the Issues tab's read, every decision and Undo: zero GitHub issue reads while off, invariant 1012), `issues:tab` (the tab); tools `triage_issues`, `decide_issue` ([prs.md](prs.md#issues)) |
 | Wait for background jobs | agents.json `enable_wait` | `wait:run` |
-| Keep tasks moving (id `tasks`) | agents.json `enable_keep_tasks`, its row in Settings → Agents | its nine parts (`part: "tasks"` in the registry: `coordination`, `task-links`, `task-movers`, `task-wakes`, `task-nudges`, `task-updates`, `landed-closes`, `turn-dispositions`, `parked-wakes`), each with its own field, switch and gates |
-| Tips to an agent that runs others (id `coordination`) | agents.json `enable_coordination_tips`, under Keep tasks moving | `coordination:note` (a file several pieces of work change, in `update_obligation`'s reply), `coordination:how-to` (the how-to when a main agent runs a second agent), `coordination:load` (the load line in `sync_workspace`'s reply; task owners, quiet hand-offs and the load counts stay on, [workspaces.md](workspaces.md#tasks-obligations)) |
+| Keep tasks moving (id `tasks`) | agents.json `enable_keep_tasks`, its row in Settings → Agents | its eight parts (`part: "tasks"` in the registry: `coordination`, `task-links`, `task-movers`, `task-nudges`, `task-updates`, `landed-closes`, `turn-dispositions`, `parked-wakes`), each with its own field, switch and gates |
+| Tips to an agent that runs others (id `coordination`) | agents.json `enable_coordination_tips`, under Keep tasks moving | `coordination:note` (a file several pieces of work change, in `update_obligation`'s reply), `coordination:how-to` (the how-to when an agent runs a second agent), `coordination:load` (the load line in `sync_workspace`'s reply; task owners, quiet hand-offs and the load counts stay on, [workspaces.md](workspaces.md#tasks-obligations)) |
 
 - **One switch, one write path.** Settings (`FeatureSwitch`, the first card of the feature's section, with
   nothing under it while it's off; the job rows' switches in Settings → Agents), the usage page and the

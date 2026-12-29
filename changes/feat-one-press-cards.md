@@ -1,0 +1,1 @@
+- One press on the Assistant's card starts the work, with nothing to write. The card says exactly what a press starts, on Slack and Telegram too. Add a note and the Assistant reads it before anything starts.

@@ -99,7 +99,10 @@ type State = {
   from?: string | null;
 };
 export type SlackReplyResult = { sent: boolean; ts: string | null; duplicate?: true; filtered?: true };
-export type SlackButton = { text: string; data: string };
+/** `primary`: the option the agent recommends, in Slack's own style for it. */
+export type SlackButton = { text: string; data: string; primary?: true };
+/** A decision's button: an option, or something it shows (server/telegram-decisions.ts `press`). */
+const DECIDES = /^q[as]:/;
 
 export const QUIET_MS = 30_000;
 export const FIRST_MS = 3_000;
@@ -140,7 +143,7 @@ export function splitText(text: string, max = SECTION_MAX): string[] {
 
 /**
  * A message's blocks: its whole text as sections of at most 3000 characters (never cut off), then its buttons in rows
- * of 25 (each label at most 75 characters), so every option stays pressable; each decision's start a row of their own.
+ * of 25 (each label at most 75 characters), so every option stays pressable; each decision's start a row of their own, and so do the ones that show something.
  * Within Slack's 50 blocks. `plain`: the
  * text as plain text, so copying it gives every character back (an-ask-carries-its-text).
  */
@@ -149,7 +152,7 @@ export function messageBlocks(text: string, buttons: readonly SlackButton[] = []
   const asks = (b: SlackButton) => b.data.slice(0, b.data.lastIndexOf(":"));
   for (let i = 0, end = 0; i < buttons.length; i = end) {
     while (end < buttons.length && end < i + ROW_MAX && asks(buttons[end]!) === asks(buttons[i]!)) end++;
-    rows.push({ type: "actions", elements: buttons.slice(i, end).map((b, j) => ({ type: "button", action_id: `follow-up-${i + j}`, text: { type: "plain_text", text: b.text.slice(0, 75) }, value: b.data.slice(0, 2000) })) });
+    rows.push({ type: "actions", elements: buttons.slice(i, end).map((b, j) => ({ type: "button", action_id: `follow-up-${i + j}`, text: { type: "plain_text", text: b.text.slice(0, 75) }, value: b.data.slice(0, 2000), ...(b.primary ? { style: "primary" } : {}) })) });
   }
   const sections = splitText(text).slice(0, BLOCKS_MAX - rows.length).map((t): SlackBlock => ({ type: "section", text: plain ? { type: "plain_text", text: t, emoji: false } : { type: "mrkdwn", text: t } }));
   return [...sections, ...rows];
@@ -320,11 +323,11 @@ export class SlackInbound {
       if (s.seen.includes(p.key) && !resumed) return false;
       if (resumed) { this.running.add(p.key); return true; }
       s.seen = [...s.seen, p.key].slice(-SEEN_KEPT);
-      if (this.o.decide && p.value.startsWith("qa:")) this.begin(s, p.key);
+      if (this.o.decide && DECIDES.test(p.value)) this.begin(s, p.key);
       await this.save();
       return true;
     });
-    if (!fresh || !this.o.decide || !p.value.startsWith("qa:")) return;
+    if (!fresh || !this.o.decide || !DECIDES.test(p.value)) return;
     await this.once(p.key, async () => {
       const say = await this.o.decide!.press(p.dm, p.value);
       // Slack shows no toast for a press: a refusal ("Already answered.") goes in the decision's thread.

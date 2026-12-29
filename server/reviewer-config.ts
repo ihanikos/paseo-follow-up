@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { WriteBehind } from "./write-behind";
 import type { State } from "../shared/model";
 import { githubApi, type GithubApi } from "./github-api";
-import { MAX_REVIEWERS, cleanList, emptyReviewerConfig, repoKey, reviewerConfigSchema, setReviewerConfig, type ReviewerConfig, type ReviewerEntry } from "../shared/reviewers";
+import { LABELS_READ, MAX_REVIEWERS, cleanList, emptyReviewerConfig, repoKey, reviewerConfigSchema, setReviewerConfig, type ReviewerConfig, type ReviewerEntry } from "../shared/reviewers";
 import { repoOfKey } from "../shared/forge";
 import type { LastAsked } from "../shared/reviewer-preset";
 
@@ -109,26 +109,33 @@ export function lastAskedFromHistory(state: State): LastAsked {
   return out;
 }
 
-export type Suggestion = { login: string; name: string | null; kind: "user" | "team" };
+export type Suggestion = { login: string; name: string | null; kind: "user" | "team" | "label" };
 
 /**
- * Autocomplete for the picker: the repository's collaborators and teams, read on demand only (never polled),
+ * Autocomplete for the picker: the repository's collaborators and teams (or its labels), read on demand only (never polled),
  * one page each, cached for ten minutes, at most 20 repositories. A failure answers with what it couldn't read.
  */
 export class ReviewerSuggestions {
   private cache = new Map<string, { until: number; value: Promise<{ suggestions: Suggestion[]; error: string | null }> }>();
   /** Reads in process through `api` (worker-reads-github-in-process). */
   constructor(private api: Pick<GithubApi, "rest"> = githubApi(), private now = Date.now) {}
-  suggest(repo: string): Promise<{ suggestions: Suggestion[]; error: string | null }> {
-    const key = repoKey(repo);
+  suggest(repo: string, labels = false): Promise<{ suggestions: Suggestion[]; error: string | null }> {
+    const key = `${labels ? "labels " : ""}${repoKey(repo)}`;
     const hit = this.cache.get(key);
     if (hit && hit.until > this.now()) return hit.value;
-    const value = this.load(repo);
+    const value = labels ? this.labels(repo) : this.load(repo);
     this.cache.delete(key); this.cache.set(key, { until: this.now() + 600_000, value });
     while (this.cache.size > 20) this.cache.delete(this.cache.keys().next().value!);
     // A failed read isn't kept for ten minutes: the next open tries again after a minute.
     void value.then(r => { if (r.error && this.cache.get(key)?.value === value) this.cache.set(key, { until: this.now() + 60_000, value }); });
     return value;
+  }
+  /** The repository's first LABELS_READ labels; one past them can still be typed (the write checks it exists). */
+  private async labels(repo: string): Promise<{ suggestions: Suggestion[]; error: string | null }> {
+    try {
+      const got = await withGithub({ path: "reviewers" }, () => this.api.rest(repo, `repos/${repo}/labels?per_page=${LABELS_READ}`));
+      return { suggestions: (Array.isArray(got) ? got as { name?: unknown }[] : []).flatMap(l => typeof l?.name === "string" ? [{ login: l.name, name: null, kind: "label" as const }] : []), error: null };
+    } catch (e) { return { suggestions: [], error: isGithubOff(e) ? githubOffText(e.off, "Listing labels") : "Couldn't read this repository's labels from GitHub. Type a label's name instead." }; }
   }
   private async load(repo: string) {
     const owner = repo.split("/")[0];

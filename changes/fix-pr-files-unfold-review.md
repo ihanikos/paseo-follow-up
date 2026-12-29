@@ -1,0 +1,1 @@
+- Pull requests: opening unchanged lines right after a push never mixes the old and new versions of a file.

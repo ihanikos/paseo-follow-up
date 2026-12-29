@@ -2,72 +2,27 @@
 
 What changed in each version of Follow-up, newest first. Follow-up shows "What's new" after an update that brings new release notes: the curated part of each stable release since you last looked (betas install quietly; Settings → General can turn it off), and every version's notes from Home's version line.
 
-## 2.11.0 (2026-12-25)
+## 2.11.1 (2026-12-28)
 
-You can now set up Slack and Telegram from Settings, and everything you write there goes to your Assistant. An agent with a full conversation gets going again with one press, and Follow-up is faster when you have lots of workspaces.
+We fixed signing in to GitHub, pull requests that were missing from Needs your review, and a few small things.
 
-### Set up in Settings
+- **Pull requests:** a colleague's pull request that asks for your review is always under Needs your review, also when you already reviewed the ones below it in its stack.
+- **GitHub sign-in:** Settings no longer says GitHub refused your login when the GitHub CLI can't hand it over for a moment. The one-time code shows with GitHub CLI 2.101 and newer too.
+- **Slack and Telegram:** who your lines answer is now set only in Settings → Agents, and the one-time code shows only there. Agents can no longer set it for you.
+- **Deploys:** a task that waits for a deploy now comes due even when its workspace is resting.
+- **Limits:** when an account's limit gives no reset time, Settings says when Follow-up checks again, instead of when the work continues.
+- **Phone:** the X of an image you open full screen sits below the status bar, so you can tap it.
 
-- **Slack:** one button opens Slack with your own app filled in, two boxes check its tokens as you paste them, and a one-time code connects you.
-- **Telegram:** one button opens BotFather, one box checks your bot's token, and pressing Start in its chat connects you.
-- **Linear, Slack and your calendar:** connect them from one card that turns green by itself. Servers you connected to Codex or Pi work as sources too, and so does every Linear server you have.
-- **GitHub:** sign in with a one-time code when Follow-up has no working login.
+## 2.11.0 (2026-12-27)
 
-![Slack's setup in Settings: a button that creates your Slack app, two boxes for its tokens, and the last step, a short code you send it](https://raw.githubusercontent.com/tomgrin10/paseo-follow-up/835f4ebaa6963b7d35d507bde3e9dac1c5bd86e5/docs/screenshots/follow-up-notes-2110-slack.png#900x530)
+We made Follow-up easier to set up and faster with lots of workspaces, and fixed lots of small things.
 
-### Your Assistant on Slack and Telegram
-
-- Write in any thread and it reaches the Assistant. It asks the right agent and tells you what matters in its own words.
-- When an agent needs you to decide something you asked for there, the Assistant puts it to you with a button for each option.
-- Images you send or forward reach it as images.
-- When it can't answer, Follow-up says why. After ten minutes, agents' answers and decisions come to you directly.
-
-### Needs you
-
-- Reply to any item and any card an agent shows. An image alone is enough.
-- When an agent's conversation is full, **Compact and continue** makes room and sends again what the agent couldn't read.
-- A message that was stopped before it ran shows up with **Resend**.
-- A text you need to send or paste yourself sits whole on the item, with **Copy text**. Code blocks on cards copy with one press.
-
-![A Needs you card in an agent's chat: the conversation is full, with Compact and continue](https://raw.githubusercontent.com/tomgrin10/paseo-follow-up/835f4ebaa6963b7d35d507bde3e9dac1c5bd86e5/docs/screenshots/follow-up-notes-2110-compact.png#900x600)
-
-### Agents
-
-- Ask any agent for a separate workspace. It starts one in a single step, with its own agent and your exact words, and you can undo it for 10 minutes.
-- With Auto-send on, repairs for a pull request go to the agent whose task it is, wherever it runs.
-- Your main agent hears of every merged pull request once, without being woken for it.
-- Background AI work no longer waits because another account is near its limit. When its own is, it says which limit.
-
-### Pull requests
-
-- Merge queues that use a label: add a stack from the Pull requests page, see where it stands, and take it out again. Set the queue's **Needs a person** label in Settings, and an agent hears why when a pull request can't merge.
-- A failed check is no longer hidden when another workflow has a passing one with the same name.
-- A deploy check that can't work says what is missing.
-- The page can hide Paseo's sidebar while it's open (**Display**), and ⌘F (Ctrl+F) opens its search.
-
-![The Pull requests page with a stack in Ready to merge and one button that adds its pull requests to the merge queue](https://raw.githubusercontent.com/tomgrin10/paseo-follow-up/835f4ebaa6963b7d35d507bde3e9dac1c5bd86e5/docs/screenshots/follow-up-notes-2110-queue.png#900x563)
-
-### Weekly archive review
-
-- Once a week, AI reads your finished workspaces and one card shows which are safe to archive, which have loose ends and which it can't prove. Only what you pick is archived. It's off until you turn it on in Settings → Following.
-
-![The archive review on Home: workspaces that are safe to archive, ones with loose ends and ones it can't prove, each with Keep](https://raw.githubusercontent.com/tomgrin10/paseo-follow-up/835f4ebaa6963b7d35d507bde3e9dac1c5bd86e5/docs/screenshots/follow-up-notes-2110-archive.png#900x563)
-
-### Faster with lots of workspaces
-
-- Follow-up opens from the copy your browser kept, and only what changed is sent after that.
-- What an agent changes shows right away, instead of after a running refresh.
-
-### Updates
-
-- Installed from Paseo's plugin list? From this version on, Follow-up only gets versions that list has reviewed. For betas, press **Move to npm** in Settings → General.
-- Updating from inside 2.10 or older still moves your copy to npm once; **Reviewed versions only** on the same page brings it back.
-
-### Smaller fixes
-
-- Your time zone comes from the device you use, not from any browser that opens Paseo.
-- With Follow-up on several hosts, one host that can't read its projects no longer clears project settings on the others.
-- An update that lost its connection halfway is no longer shown as failed.
+- **Setup:** connect Slack, Telegram, Linear, your calendar and GitHub from Settings, step by step.
+- **Assistant:** everything you write on Slack or Telegram now goes to your Assistant. It asks the right agent and answers you in its own words.
+- **Needs you:** reply to any item or card, even with only an image. When an agent's conversation is full, **Compact and continue** gets it going again.
+- **Workspaces:** ask any agent for a separate workspace and it starts one in a single step. A weekly archive review, off by default, shows which finished ones are safe to archive.
+- **Pull requests:** add a stack to a merge queue that uses a label. A failed check no longer hides behind a passing one with the same name.
+- **Updates:** if you installed from Paseo's plugin list, you now only get versions it has reviewed. Updating from inside 2.10 or older still moves your copy to npm once; **Reviewed versions only** in Settings → General brings it back.
 
 <details><summary>All 104 changes since 2.10.3</summary>
 
