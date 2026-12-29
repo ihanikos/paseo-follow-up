@@ -30,6 +30,10 @@ kind, a cancelled one and a required one that never reported end it too, judged 
 don't. A problem the agent gets as its repair anyway (`coveredByRepair`) isn't said twice: the wait goes on for what comes after it.
 About a PR of a workspace that isn't the agent's, the message says the fix is that workspace's.
 
+**When its message is lost** (`unstick`): a wait whose message left the queue without a word (a lost `queue.json`) waits again and
+says it anew. One whose message failed (the agent's conversation is gone, or it was stopped) is the developer's to resend until the
+limit; then it is tried once more, and the wait is over.
+
 **Approved** (`approvalOf`) is the forge's own decision; for a PR on another PR's branch what its stack asks (`stackReview`); where no
 rule asks for a review, one approval with no request for changes against it. The message says who approved and whether that was its
 current commit, from `Snapshot.approvedBy`, which the full read already carried (GitLab doesn't say the commit).
