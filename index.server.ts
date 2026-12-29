@@ -3282,12 +3282,12 @@ export default function contribute(host: PluginServerContext) {
       }
       const chatId = (await import("./server/telegram-people")).askersChat(origin.chat, await telegram.chats());
       if (chatId === null) return null;
-      const r = await (await telegramInbound()).reply(chatId, (await import("./server/telegram-text")).botText.started(name, link), key, { kind: "assistant" }, null, [[{ text: "Undo", data: `undo:${undo}` }]]);
+      const r = await (await telegramInbound()).reply(chatId, (await import("./server/telegram-text")).botText.started(name, link), key, { kind: "assistant" }, null, [[{ text: "Undo", data: `undo:${undo}` }]]); // the chat they asked in: someone is paired
       return r.sent && r.messageId ? { chat: String(chatId), message: String(r.messageId) } : null;
     },
     resay: async (origin, line, { name, kept }) => {
       if (origin.channel === "slack") await (await slackInbound()).edit(line.chat, line.message, (await import("./server/slack-text")).slackText.undone(name, kept));
-      else await (await telegramInbound()).edit(Number(line.chat), Number(line.message), (await import("./server/telegram-text")).botText.undone(name, kept));
+      else await (await telegramInbound()).edit(Number(line.chat), Number(line.message), (await import("./server/telegram-text")).botText.undone(name, kept)); // a line that was sent: someone is paired
     },
     log: line => console.warn(`[follow-up] ${line}`),
   });

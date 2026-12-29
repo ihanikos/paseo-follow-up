@@ -128,12 +128,13 @@ test("work that outlives its RPC keeps a client that lasts", { timeout: 240_000 
   // Before the line's message and the press: the gate reads the newest message in the Assistant's chat.
   await t.test("a plan of the Assistant is confirmed on the confirming call, also past its 30 seconds", async () => {
     const act = (args: Args, o?: { timedOut: boolean }) => call("follow.overseer-act", { agentId: me, tool: "start_workspace", args }, o);
-    chats.get(me)!.push({ type: "user_message", text: "Compare the two csv parsers and fix the slower one.", messageId: "m9" });
-    const dry = await act({ task: "Compare the two csv parsers", title: "Csv parsers", project: "acme/app", pr: false });
+    chats.get(me)!.push({ type: "user_message", text: "Compare the two csv parsers and fix the slower one.", messageId: "msg_1798000000000_csvparser" });
+    const asked = "compare the two csv parsers";
+    const dry = await act({ task: "Compare the two csv parsers", title: "Csv parsers", project: "acme/app", pr: false, asked });
     assert.ok(dry.planId, JSON.stringify(dry.blockers));
     // What it checks today it still checks: the plan runs once.
-    assert.equal((await act({ confirm: true, planId: dry.planId }, { timedOut: true })).started, true);
-    await assert.rejects(act({ confirm: true, planId: dry.planId }), /expired or was used/);
+    assert.equal((await act({ confirm: true, planId: dry.planId, asked }, { timedOut: true })).started, true);
+    await assert.rejects(act({ confirm: true, planId: dry.planId, asked }), /expired or was used/);
     await started("Csv parsers");
     assert.equal(made().filter(x => x === "Csv parsers").length, 1);
   });

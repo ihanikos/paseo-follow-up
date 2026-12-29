@@ -78,7 +78,7 @@ test("a second hand-over to a host where Dispatch was turned off since is no ref
 test("a day after a hand-over without an answer nobody knows; a day without any hand-over gives the press back", async t => {
   for (const tried of [true, false]) {
     const f = await heldFixture(t);
-    f.typed("start ACME-12 on the laptop");
+    f.asks("start ACME-12 on the laptop");
     await f.confirm((await f.plan({ linear_keys: ["ACME-12"], host: "laptop" })).planId!);
     const { fleet } = f.parts;
     if (tried) await fleet.ack([], [], [fleet.outbox()[0]!.id]);
