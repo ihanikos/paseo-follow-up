@@ -67,11 +67,19 @@ import { changeKey, changeOfUrl, plainChangeLink } from "./change-refs";
 import { questionState, questionText, repeatsTitle } from "./questions";
 import { isRepair } from "./send-words";
 import { shownTone } from "./overview-waits";
-import { estFormHeight, footPin, pinnedHeight, PIN_SHARE, questionLayout, questionColumns, MEASURE_PX, PANE_PX, WIDE_MIN, WIDE_READERS } from "./question-layout";
+import { estFormHeight, footPin, pinnedHeight, PIN_SHARE, questionLayout, questionColumns, MEASURE_PX, PANE_PX, WIDE_MIN } from "./question-layout";
 import { refOf, prRef, refsIn } from "./forge";
 import { lazySchema } from "./lazy-schema";
 import { cardChecksPr } from "./rerun-checks";
 import { fitLatch, foldsMore, settleFit } from "./steady-fit";
+
+/**
+ * The reader's content width (px) in a 2000 and a 2560 px window: the window less Paseo's 320 px sidebar, the 380 px
+ * index and its divider, and the reader's 28 px padding each side. What invariant 301 and tests/wide-screens.test.ts
+ * check a question at.
+ */
+export const WIDE_READERS = [2000, 2560].map(win => win - 320 - PANE_PX - 1 - 56);
+
 export { reopenViolations } from "./reopen";
 
 /** Invariants 313 and 314: two invented projects, app and web, one row labelled billing. */

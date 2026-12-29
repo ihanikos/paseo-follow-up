@@ -1,2 +1,1 @@
-- Words of a review that already went to GitHub are no longer sent a second time by mistake. If a box still has them, you are asked once before they go again.
-- With a pull request open in two windows, both show the same unsent words, so one window no longer replaces what you typed in the other.
+- Words you already sent in a review are asked about before they go a second time.

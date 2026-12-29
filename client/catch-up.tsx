@@ -63,6 +63,7 @@ import { questionsByWorkspace } from "../shared/your-questions";
 import { Field } from "./field";
 import { CardBoundary } from "./card-boundary";
 import { STABLE_GUTTER } from "./scroll-gutter";
+import { FILL } from "./full-window";
 
 export { MorePanel, MoveResult, ContextAnswer };
 
@@ -387,7 +388,7 @@ export function CatchUp({ theme, compact, deps, navigation, onExit }: { theme: T
   const peekWhat = dragDir === "back" ? tr("home.catchUp.back") : tr("home.catchUp.skip", { kind: card ? skipNoun(card, tr) : tr("home.catchUp.card") });
   const peekCard = cardOf(peekKey);
   const peek = compact && dragDir && <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" pointerEvents="none"
-    style={{ position: "absolute", top: 0, bottom: 0, left: 0, right: 0, backgroundColor: c.surface1, justifyContent: "center", alignItems: dragDir === "skip" ? "flex-end" : "flex-start", paddingHorizontal: 20 }}>
+    style={{ ...FILL, backgroundColor: c.surface1, justifyContent: "center", alignItems: dragDir === "skip" ? "flex-end" : "flex-start", paddingHorizontal: 20 }}>
     <View style={{ maxWidth: "42%", gap: 4, alignItems: dragDir === "skip" ? "flex-end" : "flex-start" }}>
       <Icon name={dragDir === "back" ? "ChevronLeft" : "ArrowRight"} size={18} color={c.foregroundMuted} />
       <Text style={[t.small, { fontWeight: "600" }]}>{peekWhat}</Text>
@@ -753,7 +754,7 @@ export function NoteRow({ theme, compact, agentId, workspaceId, cardKey, sendNot
     finally { going.current = false; setSending(false); }
   };
   return <ImageField model={img} theme={theme} compact={compact}><View {...PRIMARY_FORM} style={{ flexDirection: "row", alignItems: "flex-end", gap: 8 }}>
-    <DictatedField theme={theme} compact={compact} accessibilityLabel={tr("home.noteRow.tellTheAgentSomething")} placeholder={tr("home.noteRow.tellTheAgentSomething")} placeholderTextColor={c.foregroundMuted} value={words} onChangeText={setWords} multiline
+    <DictatedField theme={theme} compact={compact} accessibilityLabel={tr("home.noteRow.tellTheAgentSomething")} placeholder={tr("home.noteRow.tellTheAgentSomething")} value={words} onChangeText={setWords} multiline
       style={{ flex: 1, minHeight: compact ? 44 : 36, paddingHorizontal: 10, paddingVertical: 8, borderRadius: 6, borderWidth: 1, borderColor: c.border, color: c.foreground, backgroundColor: c.surface0 }} />
     <IconButton theme={theme} compact={compact} icon="Send" label={tr("home.noteRow.sendToTheAgent")} disabled={!sendable(words, img) || sending} spinning={sending} onPress={() => void send()} />
   </View>{error ? <Text style={{ color: c.statusDanger, fontSize: 13, marginTop: 6 }}>{error}</Text> : null}</ImageField>;

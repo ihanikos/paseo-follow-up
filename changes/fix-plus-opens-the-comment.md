@@ -1,0 +1,2 @@
+- Commenting on code: only the plus beside a line opens the comment box, so clicking, double-clicking or selecting code no longer does. The plus is clear in every theme, and Shift takes the lines from the last one.
+- The comment box is calmer: one line high at first, growing as you write. On a phone, hold a line and press Comment.

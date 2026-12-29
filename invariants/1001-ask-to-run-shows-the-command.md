@@ -16,7 +16,8 @@
    first and the command typed once its prompt holds still, so the shell never draws it twice; if a late resize still
    does, Ctrl+L (which runs nothing) has the shell redraw the line once. A second press focuses the
    same tab and never types the command twice; only a closed tab gets a new one. Where the app can't create or focus a
-   terminal (Paseo before 0.21's plugin terminals), the button is hidden and Copy stays. Paseo's phone apps open
+   terminal (Paseo before 0.21's plugin terminals), the button is hidden and Copy stays. The chat's card and the
+   composer name the host too, so a page opened straight on a chat has the button. Paseo's phone apps open
    terminal tabs (the compact header lists them), so phones keep the button.
    Agent parity: the button calls no Follow-up RPC and changes nothing Follow-up keeps; an agent reads the command back
    from the brief or the task, and opens a terminal with Paseo's own `create_terminal` and `send_terminal_keys` tools.
@@ -24,5 +25,5 @@
    terminal tab with the command or something? A lot of the time agents ask the user to run a command (that they
    can't), and I want an easier way for that in follow-up". The same day, the review of #1001: never truncate the
    command, the reason above it with no "Run:", say so after the click, name the tab after the command, and reuse it.
-   Guarded by `tests/open-in-terminal.test.ts` and
-   `tests/copyable-commands.test.ts`.
+   Guarded by `tests/open-in-terminal.test.ts`,
+   `tests/chat-names-its-host.test.ts` and `tests/copyable-commands.test.ts`.

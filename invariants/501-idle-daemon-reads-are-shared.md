@@ -7,6 +7,7 @@
    but `AgentRecords` (`server/agent-records.ts`, `paseo-s-records-come-from-paseo`): its list also holds the archived and
    background agents the directory leaves out, and its readers share one for a minute. An idle worker asks for none, but
    one every half hour while a published page's title is in no chat (every five minutes while those chats are first read).
+   A list that failed is asked for again after five minutes by a pass nobody waits for, at once by a read somebody does.
    2026-12-15: four callers read the plugin list on their own and the Progress owner check did so once a minute, ~1
    `plugin.list` a minute, so idle readings sat at the budget's edge (1.8, 2.0) and a client-only PR failed at 2.4.
    Background work that reads the lists during a pass (Summaries) takes the rows in memory (`DaemonDirectory.recent`),

@@ -12,7 +12,7 @@ import { collect, PictureRefused } from "./line-images";
 import { TRANSPORT_OFF, type SlackPaste, type SlackStatus } from "../shared/channel";
 import { APP_ID, APP_TOKEN_SHAPE, BOT_SCOPES, BOT_TOKEN_SHAPE, MEMBER_ID, SLACK_APP_TOKEN, SLACK_BOT_TOKEN, TEAM_ID, slackBackoffReason, slackChatLink, slackCreateLink, slackDmLink, slackDmUrl, slackManifest, slackSenderIs } from "../shared/slack";
 import { cacheAge } from "../shared/cache-age";
-import { appPages, cleanName, explainSlackError, readToken } from "../shared/slack-setup/index.mjs";
+import { appPages, cleanName, explainSlackError, nameNote, noNameAsk, readToken, slackName } from "../shared/slack-setup/index.mjs";
 
 /**
  * The Slack channel (docs/channels.md#slack): the two tokens Follow-up keeps, the one member it answers, and which
@@ -54,7 +54,7 @@ type Line = {
   app: string | null;
   /** The one member the line answers. */
   user: string | null;
-  /** The owner's name in the app's names ("Follow-up · alice"); "" for none, null until set (then it is suggested). */
+  /** The owner's name in the app's names ("Follow-up (alice)"); "" for none, null until set (then it is suggested). */
   name: string | null;
   /** The open one-time code: its hash only, the wrong tries of each sender (so nobody can use up another's), and who sent the last. Then the one that last set the member: sending that again is consumed. */
   code: { hash: string; expiresAt: number; tries: Record<string, number>; last: string | null } | null;
@@ -325,7 +325,7 @@ export class SlackChannel {
       connected, team: connected ? l.team : null, app: connected ? l.app : null, user: l.user,
       dmLink: connected ? slackDmLink(l.team?.id, l.app, dm) : null, homeScreen: connected ? homeScreen(slackChatLink(l.team?.id, dm)) : null, dmUrl: connected ? slackDmUrl(l.team?.id, appId) : null, dropped: l.dropped.count,
       aacVoice: aacVoice(connected ? this.o.ffmpeg?.() ?? null : null),
-      setup: name === null ? null : { name, manifest: slackManifest(name), link: slackCreateLink(name) },
+      setup: name === null ? null : { name, manifest: slackManifest(name), link: slackCreateLink(name), note: nameNote("Follow-up", name), ask: slackName(name) ? null : noNameAsk("Follow-up") },
       tokens: { app: appBox, bot: botBox, why, pages: appPages(next.app ? next.app.appId : appId) },
       code: open && state ? { state, code: state === "open" ? this.shown : null, expiresAt: open.expiresAt, left: open.last ? Math.max(0, CODE_TRIES - (open.tries[open.last] ?? 0)) : null } : null,
       answer: !connected ? null : this.undelivered ? { problem: `Slack didn't deliver the last answer (${this.undelivered}).`, fix: NOT_ITS_DM.has(this.undelivered) ? "Check that both tokens come from the same app." : null }
@@ -455,7 +455,7 @@ export class SlackChannel {
     if (input.user !== undefined && !MEMBER_ID.test(input.user)) throw new Error(memberHelp);
     let auth;
     try { auth = await this.api(bot).authTest(); } catch (error) { throw new Error(`Slack didn't accept the bot token: ${redactAll(errorText(error), [app, bot])}`); }
-    if (!TEAM_ID.test(auth.team_id) || !auth.bot_id) throw new Error("That isn't a bot token (xoxb-). Copy the Bot User OAuth Token from the app's OAuth & Permissions page.");
+    if (!TEAM_ID.test(auth.team_id) || !auth.bot_id) throw new Error("That isn't a bot token (xoxb-). Copy the Bot User OAuth Token from the app's Install App page.");
     try { await this.api(app).connectionsOpen(); } catch (error) { throw new Error(`Slack didn't accept the app-level token: ${redactAll(errorText(error), [app, bot])}. Make one under Basic Information, App-Level Tokens, with the connections:write scope.`); }
     await this.locked(async () => {
       if (since !== this.disconnects) throw new Error(DISCONNECTED);

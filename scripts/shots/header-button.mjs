@@ -1,4 +1,5 @@
 // --only header-button: moved from scripts/screenshots.mjs (one file per scene, AGENTS.md "Screenshots and the gallery").
+import { chatComposer } from "../composer.mjs";
 
 /** The screenshot script's helpers and run state (scripts/screenshots.mjs `kit`), set before the scene runs. */
 let kit;
@@ -23,7 +24,7 @@ async function headerButtonShots({ shoot, call, seeded }) {
   const agent = seeded.workspaces.find(w => w.key === "billing").agentId;
   const size = DESKTOP;
   const shown = (page, place) => page.locator(`[data-testid="follow-up-view-${place}"]`).filter({ visible: true });
-  const chatShown = page => page.getByText(spec.prompt).or(page.getByPlaceholder(/^Message the agent/)).filter({ visible: true });
+  const chatShown = page => page.getByText(spec.prompt).or(chatComposer(page)).filter({ visible: true });
   // The header's icon button, not the Follow-up tab (also a "Follow-up" button once the view is open): the narrow one.
   const press = async page => {
     const all = page.getByRole("button", { name: "Follow-up", exact: true }).filter({ visible: true });

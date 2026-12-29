@@ -20,12 +20,20 @@ import { fileURLToPath } from "node:url";
  * bundled twice (a second React), one extra would be imported from a host that never supplies it. Mirrors Paseo's
  * `compileTarget` in packages/server/src/server/plugins/compiler.ts (dist: compiler-build.js), whose client list is
  * `PLUGIN_SDK_SPECIFIERS` (plugin-sdk-specifiers.ts) plus five names. tests/hermes-sees-what-v8-sees.test.ts reads that
- * list from the installed Paseo and fails when the two differ.
+ * list from the installed Paseo and fails when the two differ in more than NEWER_PASEO_EXTERNALS.
  */
 export const CLIENT_EXTERNALS = [
   "@getpaseo/plugin", "@getpaseo/plugin/server", "@getpaseo/plugin/server/provider", "@getpaseo/plugin/server/usage",
   "@getpaseo/plugin/server/acp", "@getpaseo/plugin/client", "@getpaseo/plugin/client/ui", "@getpaseo/plugin/client/react-native",
   "@tanstack/react-query", "react", "react/jsx-runtime", "react-native", "zod",
+];
+/**
+ * Names only a newer Paseo's client list has (since the version named), so an older supported one can't supply them.
+ * Our client may not import them: such an import stays in the built entry (esbuild keeps all of @getpaseo/plugin out), and
+ * tests/hermes-sees-what-v8-sees.test.ts fails on it. Once every supported Paseo has a name, it moves to CLIENT_EXTERNALS.
+ */
+export const NEWER_PASEO_EXTERNALS = [
+  "@getpaseo/plugin/server/authentication", // 0.23.0
 ];
 export const SHIPPED_ENTRY = "index.client.ts";
 const root = fileURLToPath(new URL("..", import.meta.url));
@@ -56,6 +64,30 @@ function readExternalsOnce({ types: t }) {
         const imports = [...spaces].map(([from, id]) => t.importDeclaration([t.importNamespaceSpecifier(id)], t.stringLiteral(from)));
         path.node.body = [...imports, ...(locals.length ? [t.variableDeclaration("var", locals)] : []), ...keep];
       },
+    },
+  };
+}
+
+/**
+ * Short names stay short in Paseo's compile (`short-names-stay-short`, invariant 1568). Its esbuild keeps our names, but gives a local another one when the
+ * same name also stands at the bundle's top level: one top-level `e` turned nearly every `e` into `e212`. esbuild's own
+ * minifier never makes such a pair; two came after it: a `let` in a block at a module's top level, which block-scoping
+ * hoists there as a `var`, and a function expression's own name (`forwardRef(function Text() {})`), which esbuild counts
+ * as top-level too. So a top-level name that a scope inside also has gets one of its own, and a function
+ * expression's name nothing reads goes. Runs after block-scoping, on the scopes it left.
+ */
+export function keepShortNames() {
+  return {
+    visitor: {
+      Program: { exit(path) {
+        path.scope.crawl();
+        const inner = new Set();
+        path.traverse({
+          FunctionExpression(fn) { const { id } = fn.node; if (id && !fn.scope.getOwnBinding(id.name)?.referenced) { fn.node.id = null; fn.scope.removeOwnBinding(id.name); } },
+          Scope(at) { for (const name of Object.keys(at.scope.bindings)) inner.add(name); },
+        });
+        for (const name of Object.keys(path.scope.bindings)) if (inner.has(name)) path.scope.rename(name);
+      } },
     },
   };
 }
@@ -319,7 +351,7 @@ export async function buildClientEntry({ stdin } = {}) {
   });
   const lowered = await babel.transformAsync(bundled.outputFiles[0].text, {
     babelrc: false, configFile: false, sourceType: "module", compact: false, comments: false,
-    plugins: [shortenTextKeys(ids), readExternalsOnce, ["@babel/plugin-transform-block-scoping", { tdz: false, throwIfClosureRequired: false }], dropUnread],
+    plugins: [shortenTextKeys(ids), readExternalsOnce, ["@babel/plugin-transform-block-scoping", { tdz: false, throwIfClosureRequired: false }], dropUnread, keepShortNames],
   });
   if (!lowered?.code) throw new Error("scripts/build-client.mjs: Babel produced no output");
   return `// @ts-nocheck\n// Generated at pack time by scripts/build-client.mjs from index.client.tsx (invariant 299). Edit the source.\n${lowered.code}\n`;
