@@ -12,7 +12,7 @@ const SLACK = { channel: "slack" as const, thread: "1700000000.000100" };
 
 async function fixture(t: { after(fn: () => unknown): void }, say: HandoffsOptions["say"] = async () => ({ chat: "D1", message: "1700000009.000100" })) {
   const directory = await tempDir(t as never, "said-"), told: string[] = [], said: unknown[] = [], resaid: unknown[] = [];
-  const make = () => new Handoffs({ directory, now: () => NOW, tell: async text => { told.push(text); }, link: async id => `https://example.com/${id}`, name: async () => "Importer fixtures",
+  const make = () => new Handoffs({ directory, now: () => NOW, tell: async text => { told.push(text); }, link: async id => `https://example.com/${id}`, /* Paseo's own name for new work, until its naming is done: the first message, cut at a length. */ name: async () => "Write the importer fixtures and che",
     say: async (...args) => { said.push(args); return say!(...args); }, resay: async (...args) => { resaid.push(args); } });
   return { make, told, said, resaid };
 }
@@ -26,7 +26,7 @@ test("said once, in the thread they asked in, also after a restart; the Assistan
   const h = f.make();
   assert.deepEqual(await h.saidOn("d-1"), SLACK);
   await h.created(made); await h.created(made); await f.make().created(made);
-  assert.deepEqual(f.said, [[SLACK, { name: "Importer fixtures", link: "https://example.com/w-1", undo: "d-1" }, "handoff:d-1:started"]]);
+  assert.deepEqual(f.said, [[SLACK, { name: "Importer", link: "https://example.com/w-1", undo: "d-1" }, "handoff:d-1:started"]]);
   assert.deepEqual(f.told, []);
   // Work with a PR isn't handed over: its questions and Done go their usual way.
   await h.asked("w-1", [{ id: "Q1", title: "Which one?" }]); await h.done("w-1", "All of it.");

@@ -149,7 +149,8 @@ export class Handoffs {
 
   private async report(s: HandoffsState, h: Handoff, what: string, event: HandoffEvent): Promise<void> {
     if (h.told.includes(what) || !h.workspaceId) return;
-    const [name, link] = await Promise.all([this.o.name(h.workspaceId).catch(() => h.title), this.o.link(h.workspaceId).catch(() => null)]);
+    // Right after its start, Paseo's name for it is the first message cut in the middle of a word.
+    const [name, link] = await Promise.all([event.kind === "started" ? h.title : this.o.name(h.workspaceId).catch(() => h.title), this.o.link(h.workspaceId).catch(() => null)]);
     const key = `handoff:${h.id}:${what}`;
     if (event.kind === "started" && h.origin && h.dispatchId && this.o.say) {
       const line = await this.o.say(h.origin, { name: name || h.title, link, undo: h.dispatchId }, key).catch(error => { this.o.log?.(`a start couldn't be said where they asked: ${String((error as Error)?.message ?? error).slice(0, 200)}`); return null; });
