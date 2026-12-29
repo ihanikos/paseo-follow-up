@@ -1,7 +1,7 @@
 import type { CompassPick } from "./dispatch";
 import { UNDO_WINDOW_MS, againSource, parseSource, undoable, type DispatchPlan, type DispatchRecord, type DispatchSources, type SourceKind, type SourceRoute } from "./dispatch";
 import type { LinearIssue } from "./linear-issues";
-import { issueId, mayBeSame, refsOf, startOf } from "./linear-queue";
+import { issueId, issueOrg, mayBeSame, refsOf, startOf } from "./linear-queue";
 import { NEW_WORK } from "./new-name";
 import { imageLine, imagesWord, ourLine } from "./images";
 
@@ -215,8 +215,16 @@ export function targetLine(plan: Pick<DispatchPlan, "source" | "where" | "base" 
   return [what, where, plan.agent && plan.where.projectName ? `${plan.agent}${mode ? ` ${mode}` : ""}` : ""].filter(Boolean).join(" · ");
 }
 
-/** What Try again puts in the task field: nothing for work that was only images (they are not kept), never our own title. */
-export const retryOf = (r: Pick<DispatchRecord, "source" | "imagesOnly" | "also">) => (r.also?.length ? [r.source.key, ...r.also].join(", ") : r.imagesOnly ? "" : againSource(r.source));
+/**
+ * What Try again puts in the task field: nothing for work that was only images (they are not kept), never our own title.
+ * Several issues are their keys, then the first one's link as a sentence of its own: it says which organization's it is,
+ * and the workspace's name and branch still come from the keys. The others are kept by key alone.
+ */
+export const retryOf = (r: Pick<DispatchRecord, "source" | "imagesOnly" | "also">) => {
+  if (!r.also?.length) return r.imagesOnly ? "" : againSource(r.source);
+  const keys = [r.source.key, ...r.also].join(", ");
+  return issueOrg(r.source.url) ? `${keys}. ${r.source.key} is ${r.source.url}` : keys;
+};
 /** The source card's first line: "Linear · ACME-142", "GitHub issue · example/app#77", "Your words". */
 export function sourceLine(source: Pick<DispatchPlan["source"], "kind" | "key" | "body">, images = 0): string {
   const n = images ? imagesWord(images) : "";

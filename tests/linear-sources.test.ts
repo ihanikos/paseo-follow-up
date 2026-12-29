@@ -26,7 +26,7 @@ import { dismissRpc } from "../shared/contracts";
 import { ISSUES, withPendingIssues } from "../shared/optimistic-removals";
 import * as queueWords from "../shared/linear-queue";
 import * as dispatchWords from "../shared/dispatch";
-import { newRows, rowSource } from "../shared/new-view";
+import { newRows, retryOf, rowSource } from "../shared/new-view";
 import { buildDailyMessage, sinceLines } from "../shared/daily-message";
 import { holderOf, issueOrg, issueWorkspaces, sourceHolder, type IssueWorkspaceInput } from "../shared/issue-workspace";
 import { placeNote, settleNotes } from "../shared/compass";
@@ -2915,4 +2915,12 @@ test("every-linear-server-feeds-the-queue: a server read through MCP Proxy keeps
   assert.deepEqual(await kept(), names, "mcpproxy's own list says nothing about it");
   endpoint = null;
   assert.deepEqual(await kept(), ["linear-a"]);
+});
+
+test("every-linear-server-feeds-the-queue: Try again on a start of several issues keeps the first one's organization", () => {
+  const record = { source: { kind: "linear" as const, key: "ENG-42", title: "Fix it", url: link("acme-b") }, also: ["ENG-43"] };
+  const again = retryOf(record), source = dispatchWords.parseSource(again);
+  assert.ok(again.includes(link("acme-b")));
+  assert.deepEqual([source.kind, source.title, source.body], ["text", "ENG-42, ENG-43", again], "its name comes from the keys, and the agent gets the link");
+  assert.equal(retryOf({ ...record, source: { ...record.source, url: null } }), "ENG-42, ENG-43");
 });
