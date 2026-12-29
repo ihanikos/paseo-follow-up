@@ -6,7 +6,7 @@
 | --- | --- |
 | `npm run verify` | `typecheck`, `check:notes` (release-note fragments), `npm test` (every `tests/*.test.ts` through tsx), `button-visibility.test.mjs`, `test:scale`, `test:native`, `test:trust`. PR CI (`.github/workflows/ci.yml`) runs it with the Paseo pinned in `scripts/agent-pins.json`. |
 | `npm run test:install` | `scripts/check-pinned-tree.mjs` (the packed tarball pins its runtime tree, runtime-deps-ship-a-pinned-tree), then `scripts/check-install.mjs` (packs the plugin and installs it into an isolated daemon with fixture providers: activation, recovery, ownership, hooks, tasks, Session Guard coordination, project defaults), then `scripts/check-job-tools.mjs` (an AI job on the pinned Claude Code and Codex is offered no tools) and `scripts/check-agent-tools.mjs` (a real claude agent on the pinned CLIs, its model calls answered by a local fake Anthropic API, must list every tool Follow-up attached as `mcp__paseo__<name>`; no credentials, about a minute), then `scripts/check-wait.mjs` ([wait.md](wait.md)), then `scripts/check-archived-lookup.mjs`, then `scripts/check-voice-install.mjs`. PR CI doesn't run it. The publish workflow runs it with the CLIs pinned in `scripts/agent-pins.json` and no model credentials. |
-| `npm pack --dry-run` | Checks the package contents: runtime entries, generated sources, `server/wait-runner.sh`, screenshots, and no state, logs or credentials. Its `prepack` writes `npm-shrinkwrap.json` (`scripts/shrinkwrap.mjs`: the runtime tree from package-lock.json, nothing dev) and `index.client.ts` (`scripts/build-client.mjs`: the client bundled with Paseo's externals and block scoping lowered for the phone's Hermes, names minified and each external read once, invariant 299; translator notes cut from every text leaf, invariant 1027; text keys shortened to short ids, invariant 1092) and `postpack` removes it; `tests/hermes-sees-what-v8-sees.test.ts` checks that entry, `tests/client-bundle-size.test.ts` its compiled size (`CLIENT_BUDGET`), `tests/catch-up-phone.test.ts` walks Catch up's deck on the native stand-in. |
+| `npm pack --dry-run` | Checks the package contents: runtime entries, generated sources, `server/wait-runner.sh`, screenshots, and no state, logs or credentials. Its `prepack` writes `npm-shrinkwrap.json` (`scripts/shrinkwrap.mjs`: the runtime tree from package-lock.json, nothing dev) and `index.client.ts` (`scripts/build-client.mjs`: the client bundled with Paseo's externals and block scoping lowered for the phone's Hermes, names minified and each external read once, invariant 299; translator notes cut from every text leaf, invariant 1027; text keys shortened to short ids, invariant 1092) and `postpack` removes it; `tests/hermes-sees-what-v8-sees.test.ts` checks that entry, `tests/client-bundle-size.test.ts` its compiled size, `tests/catch-up-phone.test.ts` walks Catch up's deck on the native stand-in. |
 
 Write the failing test first. Bugs get a root cause, a failing test, a fix for the whole class, and an invariant,
 not a patch for one instance.
@@ -40,10 +40,12 @@ not a patch for one instance.
   compiled client twice on a PR run, the PR's merge ref and its first parent (the base as it is now), with
   `scripts/client-size.mjs`, and fails only when the PR grows it more than `GROWTH_ALLOWANCE` (4 KB raw, 1.25 KB gzip).
   A PR that needs more adds its own file, `tests/client-growth/<change>.md` (`raw: <bytes>`, `gzip: <bytes>`, then why),
-  so no two PRs edit the same line. Main's cap (`CLIENT_BUDGET`) is judged on a push to main or `release/**`, at
-  publish, before a release tags (`npm run check:client-cap`, `scripts/check-client-cap.mjs`: exit 0 within, 1 over), and on a PR's merged tree: a PR whose merge with main is
-  over the cap fails though its growth fits, unless it raises the cap itself (to at most main + `CAP_HEADROOM`). `CLIENT_SIZE_BASE=origin/main npm test`
-  runs the PR check locally.
+  so no two PRs edit the same line. The whole client answers to one budget per
+  release, `scripts/client-budget.json`, on a merge train, on a push to main or `release/**`, at publish and before a release
+  tags (`npm run check:client-cap`, `scripts/check-client-cap.mjs`: exit 0 within, 1 over, 2 no verdict). Only the captain changes it, in a
+  merge train: a PR never edits it, and a PR over it reads a note, not a failure. Before building a train,
+  `npm run check:client-cap -- --train <PR numbers>` says whether those PRs fit together. On a branch the test compares with
+  where the branch left origin/main, as the PR's check does; `CLIENT_SIZE_BASE=<commit>` names another base.
 - **Random orders look for lost review words** (`no-word-is-lost`). `tests/no-word-is-lost.test.ts` plays the real page and
   worker (`tests/support/words-world.ts`; stand-ins only for GitHub, the clock and the browser's storage) through random
   orders of typing, saving, sending, Undo, Discard, a push, a second window or computer, a full storage, a lost answer

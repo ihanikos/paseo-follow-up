@@ -10,7 +10,7 @@
    spells `import_react12` at every use of a named import: 2026-12-16, the compiled client went from 3.07 MB to 2.28 MB
    (gzip 789 KB to 700 KB), an estimated 60 to 100 ms less compile at 4x CPU. Errors keep their messages; stack frames name
    minified functions (no sourcemap is loaded at runtime). `tests/client-bundle-size.test.ts` holds the compiled
-   client to its budget (a PR its own growth, main `CLIENT_BUDGET`, invariant 1031) and fails on a named external import or an unminified name. Catch up draws each card and the whole screen inside `CardBoundary` (invariant
+   client to its budget (a PR its own growth, main the release's, invariant 1031) and fails on a named external import or an unminified name. Catch up draws each card and the whole screen inside `CardBoundary` (invariant
    189), and both report to the drop log (`section` `catch-up`). 2026-12-06, the developer on 2.7.0-beta.24 in the
    Android app: Catch up showed only "Plugin failed: Cannot convert undefined value to object" while web drew the same
    deck; the throw didn't reproduce on fictional data (the native stand-in, and Hermes 0.13 with block scoping off), so
