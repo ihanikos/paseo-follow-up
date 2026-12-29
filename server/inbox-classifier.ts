@@ -1,7 +1,7 @@
 import { readFile, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { earlierCompactWords } from "../shared/full-conversation";
-import { dictated, sentReader, type Sent } from "./sent-records";
+import { dictated, dictatedAfter, sentReader, type Sent } from "./sent-records";
 import { forwardNote, isAgentNote, isDelivered, messageSender, workItems, type MessageSender } from "../shared/message-sender";
 
 /**
@@ -23,6 +23,8 @@ export type Sources = {
   sent?: (agentId: string) => Promise<Sent>;
   /** The words the developer typed in New (server/dispatch.ts typedFor) or sent with Dictation. */
   typed?: (agentId: string, text: string, at: number) => Promise<string | null>;
+  /** For a message sent with Dictation: a time, in ms, before which they hadn't sent it. */
+  notBefore?: (agentId: string, text: string, at: number) => Promise<number | null>;
 };
 export const WINDOW_MS = 10_000;
 
@@ -108,7 +110,7 @@ export function compactionOnly(items: readonly unknown[]): boolean {
 export function fileSources(paseoHome: string, ledger: () => Promise<Ledger>): Sources {
   const data = (...p: string[]) => join(paseoHome, "plugin-data", ...p);
   return {
-    ledger, sent: sentReader(paseoHome), typed: dictated(paseoHome),
+    ledger, sent: sentReader(paseoHome), typed: dictated(paseoHome), notBefore: dictatedAfter(paseoHome),
     async defer(agentId, at) {
       const queue = await json(data("defer", "queue.json"));
       if (queue?.version !== 1 || !Array.isArray(queue.items)) return false;

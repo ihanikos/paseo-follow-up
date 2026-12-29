@@ -10,7 +10,8 @@ import { submitsPrs } from "../shared/opened-prs.mjs";
 import { PaseoGateway, type Daemon, type Agent, type withDaemon } from "../server/daemon";
 import { applyDiscovery, extractHistory } from "../server/discovery";
 import { workspace, pr, snapshot, clock } from "./fixtures";
-import { rm, tempDir, trackPersistence } from "./support/store-temp-dir";
+import { Store } from "../server/store";
+import { rm, tempDir, testStore, trackPersistence } from "./support/store-temp-dir";
 
 // The hook reads stdin unless told it is being imported.
 process.env.FOLLOW_UP_HOOK_IMPORT = "1";
@@ -150,6 +151,19 @@ test("only a missing record is an empty one: one that can't be read is never wri
   await writeFile(file, '{"example/app#4":{"ag');
   const again = trackPersistence(dir, new PrOpeners(dir, () => clock)); await again.note("glazer", ["example/app#9"]); await again.flush();
   assert.deepEqual([Object.keys(JSON.parse(await readFile(file, "utf8"))), await readFile(`${file}.unread`, "utf8")], [["example/app#9"], '{"example/app#4":{"ag']);
+});
+
+test("nothing-from-before-the-lock-is-kept: an opener the previous worker saved as it stopped is still there after the next one", async t => {
+  const dir = await tempDir(t, "follow-openers-"), file = join(dir, OPENERS_FILE), save = (...n: number[]) => writeFile(file, JSON.stringify(Object.fromEntries(n.map(i => [`example/app#${i}`, { agentId: "potter", at: clock }]))));
+  await save(4);
+  const state = testStore(Store, dir, 20); state.awaitLock();
+  const o = trackPersistence(dir, new PrOpeners(dir, () => clock));
+  await assert.rejects(o.note("glazer", ["example/app#9"]), /nothing was saved/);
+  await save(4, 5);
+  const release = await state.lock();
+  await o.note("glazer", ["example/app#5", "example/app#9"]); await o.flush();
+  assert.deepEqual(Object.entries(JSON.parse(await readFile(file, "utf8")) as Record<string, { agentId: string }>).map(([k, v]) => [k, v.agentId]), [["example/app#4", "potter"], ["example/app#5", "potter"], ["example/app#9", "glazer"]]);
+  await release();
 });
 
 test("a command without gh, gt or glab in it is never read letter by letter", () => {

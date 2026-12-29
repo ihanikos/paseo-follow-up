@@ -14,8 +14,9 @@ export class DeviceZoneStore {
   readonly persist: WriteBehind<string>;
   constructor(directory: string) {
     const path = join(directory, "client-time-zone.json");
-    this.value = (() => { try { const z = JSON.parse(readFileSync(path, "utf8")).timeZone; return isTimeZone(z) ? z : null; } catch { return null; } })();
-    this.persist = new WriteBehind({ path, encode: timeZone => JSON.stringify({ timeZone }) });
+    const read = () => { try { const z = JSON.parse(readFileSync(path, "utf8")).timeZone; return isTimeZone(z) ? z : null; } catch { return null; } };
+    this.value = read();
+    this.persist = new WriteBehind({ path, encode: timeZone => JSON.stringify({ timeZone }), forget: () => { this.value = read(); } });
   }
   /** False for a name this host doesn't know. */
   set(timeZone: string): boolean {
