@@ -10,7 +10,7 @@ import { BoxPictures, type BoxPicturesDeps } from "../server/box-picture";
 import { pairImages } from "../server/pr-images";
 import { PrReviews } from "../server/pr-review";
 import { DEVELOPER } from "../shared/actor";
-import { blockOfThread, descriptionBlocks, descriptionThread, reviewSections } from "../shared/pr-review";
+import { blockOfThread, descriptionBlocks, descriptionThread, imageSection, reviewSections } from "../shared/pr-review";
 
 const NOW = Date.parse("2026-05-04T09:00:00Z");
 const KEY = "acme/app#4417", REPO_ID = 90210;
@@ -229,6 +229,39 @@ test("a PR with no changed files: the picture is in the review's text, and the p
   const [sec] = reviewSections(bodies[0]!);
   assert.ok(sec?.kind === "box");
   assert.deepEqual([sec.src, sec.at, sec.box, sec.alt, sec.words], [SHOT, UP(1), BOX, "Limiter dashboard", "Axis labels missing."], "the box goes on the description's own image; the drawn one stands in when that is gone");
+});
+
+test("a-box-goes-in-the-picture: read back, the developer's own words and the image's own name are whole, also where they look like ours", () => {
+  const read = (section: string) => { const [sec] = reviewSections(section); assert.ok(sec?.kind === "box"); return [sec.alt, sec.words]; };
+  const image = { index: 1, src: SHOT, box: BOX }, whole = { index: 1, src: SHOT };
+  for (const words of ["**In the image above:** the axis has no unit.", "**On the image above:** too small.", "**In the box drawn above (left):** no."]) {
+    assert.deepEqual(read(imageSection({ ...image, alt: "Limiter", drawn: UP(1) }, words)), ["Limiter", words], "beside a picture with the box in it");
+    assert.deepEqual(read(imageSection({ ...image, alt: "Limiter" }, words)), ["Limiter", words], "after the place in words: only ours goes");
+    assert.deepEqual(read(imageSection({ ...whole, alt: "Limiter" }, words)), ["Limiter", words], "on the whole image");
+  }
+  for (const alt of ["Limiter (red box: the old one)", "(red box: draft)", ""]) {
+    assert.deepEqual(read(imageSection({ ...image, alt, drawn: UP(1) }, "Hm.")), [alt, "Hm."], "only the place we added goes");
+    assert.deepEqual(read(imageSection({ ...image, alt }, "Hm.")), [alt, "Hm."], "nothing was added");
+    assert.deepEqual(read(imageSection({ ...whole, alt }, "Hm.")), [alt, "Hm."]);
+  }
+});
+
+test("the plan says that a box may go as a picture of its own, uploads nothing, and keeps the texts as they are", async t => {
+  for (const files of [FILES, []]) {
+    const w = world(), { r, log } = await review(t, w, { files });
+    const plan = await r.plan({ key: KEY, op: "submit", event: "comment" }, DEVELOPER);
+    assert.match(plan.pictures ?? "", /^1 box may go as a copy of its image with the box drawn in red/);
+    assert.match(plan.threads?.[0]?.body ?? plan.body!, /\*\*In the image above, /, "what goes when it can't");
+    assert.deepEqual([w.asked.length, w.read.length, w.sent.length, log.includes("pictures")], [0, 0, 0, false]);
+  }
+  const { r } = await review(t, world());
+  await r.act({ key: KEY, op: "add", image: 1, body: "The whole image." }, DEVELOPER);
+  await r.act({ key: KEY, op: "add", image: 1, box: { x: 0, y: 0, w: 1, h: 0.2 }, body: "Another." }, DEVELOPER);
+  assert.match((await r.plan({ key: KEY, op: "hold", event: "comment", head: "c0ffee1" }, DEVELOPER)).pictures ?? "", /^2 boxes may go as copies of their images/);
+  const plain = await review(t, world());
+  await plain.r.act({ key: KEY, op: "discard" }, DEVELOPER);
+  await plain.r.act({ key: KEY, op: "add", image: 1, body: "The whole image." }, DEVELOPER);
+  assert.equal((await plain.r.plan({ key: KEY, op: "submit", event: "comment" }, DEVELOPER)).pictures, undefined, "no box, nothing to say");
 });
 
 test("a refused review uploads nothing, and one sent again after a failure uses the picture it has", async t => {
