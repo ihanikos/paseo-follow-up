@@ -68,12 +68,13 @@ const wrapAnywhere: object = Platform.OS === "web" ? { overflowWrap: "anywhere",
 const open = (url: string, ctx: BlockCtx) => { void openLink(url, { workspaceId: ctx.workspaceId }).catch(() => undefined); };
 
 /** A "Show all N" / "Show less" row under a long list, table or code. */
-function ShowAll({ ctx, open: on, total, noun, onPress }: { ctx: BlockCtx; open: boolean; total: number; noun: string; onPress: () => void }) {
+/** What folds a long block: `more` while it is folded, Show less once open. */
+function ShowAll({ ctx, open: on, more, onPress }: { ctx: BlockCtx; open: boolean; more: string; onPress: () => void }) {
   const c = ctx.theme.colors;
   return <Pressable accessibilityRole="button" aria-expanded={on} accessibilityState={{ expanded: on }} onPress={onPress} hitSlop={ctx.compact ? 0 : 4}
     style={s => ({ flexDirection: "row", alignItems: "center", gap: 4, alignSelf: "flex-start", minHeight: ctx.compact ? 44 : 24, paddingVertical: 2, borderRadius: 4, opacity: s.pressed ? 0.7 : 1 })}>
     <Icon name={on ? "ChevronUp" : "ChevronDown"} size={12} color={c.foregroundMuted} />
-    <Text style={[text(c).meta, { fontWeight: "600" }]}>{on ? "Show less" : `Show all ${total} ${noun}`}</Text>
+    <Text style={[text(c).meta, { fontWeight: "600" }]}>{on ? "Show less" : more}</Text>
   </Pressable>;
 }
 
@@ -108,16 +109,8 @@ export function TextBlock({ md, ctx }: { md: string; ctx: BlockCtx }) {
   if (!clips) return body;
   return <View style={{ gap: 4 }}>
     <View style={all ? undefined : { maxHeight: lineHeight * CARD_VIEW.textLines + 6 * 2, overflow: "hidden" }}>{body}</View>
-    <ShowAllWords ctx={ctx} open={all} words={wordCount(md)} onPress={() => setAll(!all)} />
+    <ShowAll ctx={ctx} open={all} more={`Read all · ${wordCount(md).toLocaleString("en-US")} words`} onPress={() => setAll(!all)} />
   </View>;
-}
-function ShowAllWords({ ctx, open: on, words, onPress }: { ctx: BlockCtx; open: boolean; words: number; onPress: () => void }) {
-  const c = ctx.theme.colors;
-  return <Pressable accessibilityRole="button" aria-expanded={on} accessibilityState={{ expanded: on }} onPress={onPress} hitSlop={ctx.compact ? 0 : 4}
-    style={s => ({ flexDirection: "row", alignItems: "center", gap: 4, alignSelf: "flex-start", minHeight: ctx.compact ? 44 : 24, opacity: s.pressed ? 0.7 : 1 })}>
-    <Icon name={on ? "ChevronUp" : "ChevronDown"} size={12} color={c.foregroundMuted} />
-    <Text style={[text(c).meta, { fontWeight: "600" }]}>{on ? "Show less" : `Read all · ${words.toLocaleString("en-US")} words`}</Text>
-  </Pressable>;
 }
 
 // ---------- media ----------
@@ -136,36 +129,26 @@ export function MediaGap({ name, why, ctx, box }: { name: string; why: string; c
   </View>;
 }
 
-/** One image fitted into a box (never cropped, never blown up past 2x), on the surface tint; a tap opens the viewer. */
-function Thumb({ src, box, ctx, label, onPress, fitTo = "box" }: { src: MediaSource; box: { width: number; height: number }; ctx: BlockCtx; label: string; onPress?: () => void; fitTo?: "box" | "natural" }) {
+/** One image fitted into a box (never cropped, never blown up past 2x), on the surface tint; a tap opens the viewer. `single`: as tall as the picture. */
+function Thumb({ src, width, ctx, label, onPress, single }: { src: MediaSource; width: number; ctx: BlockCtx; label: string; onPress: () => void; single?: boolean }) {
   const c = ctx.theme.colors;
   const hash = hashOf(src);
-  const at = useRef<View>(null);
-  const near = useNear(at);
-  const m = useMediaData(ctx.workspaceId, hash, { width: widthFor(box.width), enabled: near });
-  if (!hash) return <MediaGap name={nameOf(src)} why={(src as { missing?: string }).missing ?? "Missing"} ctx={ctx} box={box} />;
-  if (m.error) return <MediaGap name={nameOf(src)} why="Couldn't load" ctx={ctx} box={box} />;
+  const at = useRef<View>(null), near = useNear(at);
+  const m = useMediaData(ctx.workspaceId, hash, { width: widthFor(width), enabled: near });
+  const box = single && m.size ? { width, height: singleBox(m.size, width).height } : thumbBox(width);
+  if (!hash || m.error) return <MediaGap name={nameOf(src)} why={hash ? "Couldn't load" : (src as { missing?: string }).missing ?? "Missing"} ctx={ctx} box={box} />;
   const drawn = m.size ? fitInto(m.size, box) : box;
-  const frame: ViewStyle = { width: box.width, height: fitTo === "natural" && m.size ? drawn.height : box.height, borderRadius: 6, overflow: "hidden", backgroundColor: c.surface2, alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: c.border };
-  const img = m.uri ? <Image source={{ uri: m.uri }} accessibilityIgnoresInvertColors resizeMode="contain" style={{ width: drawn.width, height: drawn.height }} /> : <Spinner color={c.foregroundMuted} size={12} label={`Loading ${label}`} />;
-  const inside = img;
-  if (!onPress) return <View ref={at} accessibilityRole="image" accessibilityLabel={label} style={frame}>{inside}</View>;
   return <Pressable ref={at} accessibilityRole="button" accessibilityLabel={label} accessibilityHint="Opens it larger" onPress={onPress}
-    style={s => [frame, { opacity: s.pressed ? 0.85 : 1 }, (s as { hovered?: boolean }).hovered ? { borderColor: withAlpha(c.foreground, 0.3) } : null]}>{inside}</Pressable>;
+    style={s => [{ ...box, borderRadius: 6, overflow: "hidden", backgroundColor: c.surface2, alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: c.border }, { opacity: s.pressed ? 0.85 : 1 }, (s as { hovered?: boolean }).hovered ? { borderColor: withAlpha(c.foreground, 0.3) } : null]}>
+    {m.uri ? <Image source={{ uri: m.uri }} accessibilityIgnoresInvertColors resizeMode="contain" style={drawn} /> : <Spinner color={c.foregroundMuted} size={12} label={`Loading ${label}`} />}
+  </Pressable>;
 }
 
 /** A caption short enough to be a tag ("changed") sits after the label in the caption row, never on the image. */
 const tagOf = (caption?: string) => caption && caption.length <= 12 ? caption : undefined;
 /** Narrow grids show this many before "N more". */
 const GRID_SHOWN = 6;
-function MoreToggle({ ctx, open, rest, noun, onPress }: { ctx: BlockCtx; open: boolean; rest: number; noun: string; onPress: () => void }) {
-  const c = ctx.theme.colors;
-  return <Pressable accessibilityRole="button" aria-expanded={open} accessibilityState={{ expanded: open }} onPress={onPress}
-    style={s => ({ flexDirection: "row", alignItems: "center", gap: 4, alignSelf: "flex-start", minHeight: ctx.compact ? 44 : 24, opacity: s.pressed ? 0.7 : 1 })}>
-    <Icon name={open ? "ChevronUp" : "ChevronDown"} size={12} color={c.foregroundMuted} />
-    <Text style={[text(c, ctx.compact).meta, { fontWeight: "600" }]}>{open ? "Show less" : `${rest} more ${noun}${rest === 1 ? "" : "s"}`}</Text>
-  </Pressable>;
-}
+const moreOf = (rest: number, noun: string) => `${rest} more ${noun}${rest === 1 ? "" : "s"}`;
 function Caption({ ctx, label, caption, lines = 1 }: { ctx: BlockCtx; label?: string; caption?: string; lines?: number }) {
   const c = ctx.theme.colors; const t = text(c, ctx.compact);
   if (!label && !caption) return null;
@@ -198,12 +181,8 @@ export function MediaBlock({ block, ctx }: { block: Extract<Block, { type: "medi
 
 function SingleImage({ item, ctx, onOpen }: { item: MediaItem; ctx: BlockCtx; onOpen: () => void }) {
   const { inner } = cardMode(ctx.width, ctx.compact);
-  const at = useRef<View>(null);
-  const near = useNear(at);
-  const m = useMediaData(ctx.workspaceId, hashOf(item.src), { width: widthFor(inner), enabled: near });
-  const box = singleBox(m.size ?? { width: 0, height: 0 }, inner);
-  return <View ref={at}>
-    <Thumb src={item.src} box={{ width: inner, height: box.height }} ctx={ctx} label={item.label ?? nameOf(item.src)} onPress={onOpen} />
+  return <View>
+    <Thumb single src={item.src} width={inner} ctx={ctx} label={item.label ?? nameOf(item.src)} onPress={onOpen} />
     <Caption ctx={ctx} label={item.label} caption={item.caption} lines={2} />
   </View>;
 }
@@ -217,11 +196,11 @@ function Grid({ items, ctx, onOpen }: { items: MediaItem[]; ctx: BlockCtx; onOpe
   return <View style={{ gap: 8 }}>
     <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
       {shown.map((it, i) => <View key={i} style={{ width: w }}>
-        <Thumb src={it.src} box={thumbBox(w)} ctx={ctx} label={[it.label ?? nameOf(it.src), it.caption].filter(Boolean).join(", ")} onPress={() => onOpen(i)} />
+        <Thumb src={it.src} width={w} ctx={ctx} label={[it.label ?? nameOf(it.src), it.caption].filter(Boolean).join(", ")} onPress={() => onOpen(i)} />
         <Caption ctx={ctx} label={it.label} caption={it.caption} />
       </View>)}
     </View>
-    {items.length > cap && <MoreToggle ctx={ctx} open={more} rest={items.length - cap} noun="image" onPress={() => setMore(!more)} />}
+    {items.length > cap && <ShowAll ctx={ctx} open={more} more={moreOf(items.length - cap, "image")} onPress={() => setMore(!more)} />}
   </View>;
 }
 
@@ -242,11 +221,11 @@ function Pairs({ items, ctx, onOpen }: { items: MediaItem[]; ctx: BlockCtx; onOp
       </View>
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
         {shown.map((it, i) => <View key={i} style={{ width: w }}>
-          <Thumb src={side === "after" ? it.src : it.before!} box={thumbBox(w)} ctx={ctx} label={[`${it.label ?? `Pair ${i + 1}`}, ${side}`, it.caption].filter(Boolean).join(", ")} onPress={() => onOpen(i)} />
+          <Thumb src={side === "after" ? it.src : it.before!} width={w} ctx={ctx} label={[`${it.label ?? `Pair ${i + 1}`}, ${side}`, it.caption].filter(Boolean).join(", ")} onPress={() => onOpen(i)} />
           <Caption ctx={ctx} label={it.label} caption={it.caption} />
         </View>)}
       </View>
-      {items.length > GRID_SHOWN && <MoreToggle ctx={ctx} open={more} rest={items.length - GRID_SHOWN} noun="pair" onPress={() => setMore(!more)} />}
+      {items.length > GRID_SHOWN && <ShowAll ctx={ctx} open={more} more={moreOf(items.length - GRID_SHOWN, "pair")} onPress={() => setMore(!more)} />}
     </View>;
   }
   const w = cellWidth(inner, 2, 6);
@@ -257,16 +236,12 @@ function Pairs({ items, ctx, onOpen }: { items: MediaItem[]; ctx: BlockCtx; onOp
     </View>
     {shown.map((it, i) => <View key={i} style={{ gap: 4 }}>
       <View style={{ flexDirection: "row", gap: 6 }}>
-        <Thumb src={it.before!} box={thumbBox(w)} ctx={ctx} label={`${it.label ?? `Pair ${i + 1}`}, before`} onPress={() => onOpen(i)} />
-        <Thumb src={it.src} box={thumbBox(w)} ctx={ctx} label={`${it.label ?? `Pair ${i + 1}`}, after`} onPress={() => onOpen(i)} />
+        <Thumb src={it.before!} width={w} ctx={ctx} label={`${it.label ?? `Pair ${i + 1}`}, before`} onPress={() => onOpen(i)} />
+        <Thumb src={it.src} width={w} ctx={ctx} label={`${it.label ?? `Pair ${i + 1}`}, after`} onPress={() => onOpen(i)} />
       </View>
       <Caption ctx={ctx} label={it.label} caption={it.caption} lines={2} />
     </View>)}
-    {items.length > CARD_VIEW.pairsShown && <Pressable accessibilityRole="button" aria-expanded={more} accessibilityState={{ expanded: more }} onPress={() => setMore(!more)}
-      style={s => ({ flexDirection: "row", alignItems: "center", gap: 4, alignSelf: "flex-start", minHeight: ctx.compact ? 44 : 24, opacity: s.pressed ? 0.7 : 1 })}>
-      <Icon name={more ? "ChevronUp" : "ChevronDown"} size={12} color={c.foregroundMuted} />
-      <Text style={[t.meta, { fontWeight: "600" }]}>{more ? "Show less" : `${items.length - CARD_VIEW.pairsShown} more pair${items.length - CARD_VIEW.pairsShown === 1 ? "" : "s"}`}</Text>
-    </Pressable>}
+    {items.length > CARD_VIEW.pairsShown && <ShowAll ctx={ctx} open={more} more={moreOf(items.length - CARD_VIEW.pairsShown, "pair")} onPress={() => setMore(!more)} />}
   </View>;
 }
 
@@ -378,7 +353,7 @@ export function TableBlock({ block, ctx }: { block: TableBlockData; ctx: BlockCt
     {rows.map((r, i) => <View key={i} style={{ flexDirection: "row" }}>{from.map(j => bodyCell(r, i, j))}</View>)}
   </>;
   const legend = lay.legend.length > 0 && <View style={{ paddingHorizontal: pad, paddingTop: 8 }}><Legend states={lay.legend} ctx={ctx} /></View>;
-  const more = block.rows.length > CARD_VIEW.tableRows && <View style={{ paddingHorizontal: pad, paddingTop: 4 }}><ShowAll ctx={ctx} open={all} total={block.rows.length} noun="rows" onPress={() => setAll(!all)} /></View>;
+  const more = block.rows.length > CARD_VIEW.tableRows && <View style={{ paddingHorizontal: pad, paddingTop: 4 }}><ShowAll ctx={ctx} open={all} more={`Show all ${block.rows.length} rows`} onPress={() => setAll(!all)} /></View>;
   if (!lay.scroll) return <View accessibilityRole="summary" accessibilityLabel={`Table: ${block.columns.filter(Boolean).join(", ")}`}>{tableRows(cols)}{more}{legend}</View>;
   return <View accessibilityLabel={`Table: ${block.columns.filter(Boolean).join(", ")}; scrolls sideways`}>
     <View style={{ flexDirection: "row" }}>
@@ -454,7 +429,7 @@ function ListBlock({ block, ctx }: { block: { items: ListItem[]; ranked?: boolea
       </View>
       {!!it.at && <Text style={[t.meta, { flexShrink: 0 }]}>{it.at}</Text>}
     </View>)}
-    {block.items.length > CARD_VIEW.listItems && <ShowAll ctx={ctx} open={all} total={block.items.length} noun="items" onPress={() => setAll(!all)} />}
+    {block.items.length > CARD_VIEW.listItems && <ShowAll ctx={ctx} open={all} more={`Show all ${block.items.length} items`} onPress={() => setAll(!all)} />}
   </View>;
 }
 
@@ -500,7 +475,7 @@ function BarChart({ block, ctx }: { block: ChartData; ctx: BlockCtx }) {
         </View>
       </View>)}
     </View>
-    {block.labels.length > CARD_VIEW.listItems + 2 && <ShowAll ctx={ctx} open={all} total={block.labels.length} noun="bars" onPress={() => setAll(!all)} />}
+    {block.labels.length > CARD_VIEW.listItems + 2 && <ShowAll ctx={ctx} open={all} more={`Show all ${block.labels.length} bars`} onPress={() => setAll(!all)} />}
   </View>;
 }
 
@@ -607,7 +582,7 @@ function CodeBlock({ block, ctx }: { block: { text: string; ref?: string; lang?:
         })}
       </View>}
     </CopyBlock>
-    {lines.length > CARD_VIEW.codeLines && <ShowAll ctx={ctx} open={all} total={lines.length} noun="lines" onPress={() => setAll(!all)} />}
+    {lines.length > CARD_VIEW.codeLines && <ShowAll ctx={ctx} open={all} more={`Show all ${lines.length} lines`} onPress={() => setAll(!all)} />}
   </View></TextRole>;
 }
 
@@ -618,13 +593,11 @@ export function firstImage(blocks: readonly Block[]): MediaSource | null {
 }
 /** A small thumbnail (the question row's), or nothing. */
 export function MiniThumb({ src, workspaceId, theme, size }: { src: MediaSource; workspaceId: string; theme: Theme; size: { width: number; height: number } }) {
-  const at = useRef<View>(null);
-  const near = useNear(at);
+  const at = useRef<View>(null), near = useNear(at);
   const m = useMediaData(workspaceId, hashOf(src), { width: widthFor(size.width), enabled: near });
   const c = theme.colors;
-  const drawn = m.size ? fitInto(m.size, size) : size;
-  return <View ref={at} style={{ width: size.width, height: size.height, borderRadius: 5, overflow: "hidden", backgroundColor: c.surface2, alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: c.border }}>
-    {m.uri ? <Image source={{ uri: m.uri }} resizeMode="contain" accessibilityIgnoresInvertColors style={{ width: drawn.width, height: drawn.height }} /> : null}
+  return <View ref={at} style={{ ...size, borderRadius: 5, overflow: "hidden", backgroundColor: c.surface2, alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: c.border }}>
+    {m.uri ? <Image source={{ uri: m.uri }} resizeMode="contain" accessibilityIgnoresInvertColors style={m.size ? fitInto(m.size, size) : size} /> : null}
   </View>;
 }
 export type { Viewed };

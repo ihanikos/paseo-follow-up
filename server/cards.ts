@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { lstat, mkdir, open, readdir, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
-import { pngSize, sniffImageType } from "../shared/images";
+import { imageSize, sniffImageType } from "../shared/images";
 import {
   CARD_LIMITS, MEDIA_EXTENSIONS, cardAsInput, cardsFileSchema, changedRows, capRefusal, emptyCardsFile, isVideo, recommendColumn, recommendRow, showInputSchema, workspaceCardsSchema,
   type Block, type BlockInput, type Card, type CardsFile, type MediaRef, type MediaSource, type MediaType, type ShowInput, type WorkspaceCards,
@@ -91,16 +91,30 @@ export class Cards {
 
   /**
    * A copied file, read for the client (only a hash some card references). `width`: a smaller version for a thumbnail,
-   * made once and kept beside the copy; the full picture when a smaller one wins nothing. `size` is the picture's own.
+   * made once and kept beside the copy; the full picture when a smaller one wins nothing.
    */
-  async media(workspaceId: string, hash: string, width?: number): Promise<{ mime: MediaType; data: string; bytes: number; size?: { width: number; height: number } }> {
+  async media(workspaceId: string, hash: string, width?: number): Promise<{ mime: MediaType; data: string; bytes: number }> {
     const ref = (await this.list(workspaceId)).cards.flatMap(cardMedia).find(r => r.hash === hash);
     if (!ref) throw new Error("That image isn't on any card here any more.");
     const file = await readFile(join(this.mediaDir, `${ref.hash}.${MEDIA_EXTENSIONS[ref.mime]}`)).catch(() => null);
     if (!file) throw new Error("That image's copy is gone; ask the agent to show the card again.");
-    const size = ref.mime === "image/png" ? pngSize(file) : null;
-    const bytes = width && size ? await this.smaller(ref.hash, file, width) ?? file : file;
-    return { mime: ref.mime, data: bytes.toString("base64"), bytes: bytes.length, ...(size ? { size } : {}) };
+    const bytes = width && ref.mime === "image/png" ? await this.smaller(ref.hash, file, width) ?? file : file;
+    return { mime: ref.mime, data: bytes.toString("base64"), bytes: bytes.length };
+  }
+
+  private measured = new Map<string, [number, number] | null>();
+  /**
+   * Each picture's own size by hash, from the first bytes of its copy, read once: the view keeps its place before it reads
+   * the picture. None for a photo with camera data, which may be drawn turned: that one is measured when it is drawn.
+   */
+  async sizes(list: readonly Card[]): Promise<Record<string, [number, number]>> {
+    const refs = new Map(list.flatMap(cardMedia).filter(r => !isVideo(r.mime)).map(r => [r.hash, r]));
+    await Promise.all([...refs.values()].filter(r => !this.measured.has(r.hash)).map(async r => {
+      const head = await readHead(join(this.mediaDir, `${r.hash}.${MEDIA_EXTENSIONS[r.mime]}`), 65_536);
+      const size = head && !(r.mime === "image/jpeg" && Buffer.from(head).includes("Exif")) ? imageSize(head) : null;
+      if (head) this.measured.set(r.hash, size && [size.width, size.height]);
+    }));
+    return Object.fromEntries([...refs.keys()].flatMap(h => { const s = this.measured.get(h); return s ? [[h, s]] : []; }));
   }
 
   private making = new Map<string, Promise<Buffer | null>>();
@@ -337,7 +351,11 @@ export class Cards {
     let names: string[];
     try { names = await readdir(this.mediaDir); } catch { return 0; }
     let removed = 0;
-    for (const name of names) if (!keep.has(name.split(".")[0])) await rm(join(this.mediaDir, name), { force: true }).then(() => { removed++; }, () => undefined);
+    for (const name of names) {
+      const hash = name.split(".")[0]!; if (keep.has(hash)) continue;
+      this.measured.delete(hash);
+      await rm(join(this.mediaDir, name), { force: true }).then(() => { removed++; }, () => undefined);
+    }
     return removed;
   }
 
@@ -359,10 +377,10 @@ export class Cards {
   }
 }
 
-async function readHead(path: string): Promise<Uint8Array | null> {
+async function readHead(path: string, bytes = 16): Promise<Uint8Array | null> {
   const info = await lstat(path).catch(() => null);
   if (!info) return null;
   const handle = await open(path, "r").catch(() => null);
   if (!handle) return null;
-  try { const head = new Uint8Array(16); await handle.read(head, 0, 16, 0); return head; } finally { await handle.close(); }
+  try { const head = new Uint8Array(bytes); await handle.read(head, 0, bytes, 0); return head; } finally { await handle.close(); }
 }

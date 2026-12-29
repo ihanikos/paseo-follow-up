@@ -53,7 +53,8 @@ secret the agent made, [below](#a-secret)). A card is a title
   of the screen, at most 4 at once, and at the size of the box. `follow.card-media` takes an optional `width` (480 or 960
   pixels, `smallWidth`); the server makes that smaller PNG once (`server/small-png.ts`) and keeps it beside the original
   as `<sha256>.w480.png`, empty when it wouldn't be smaller. Opened large, the full picture is read, with the small one
-  shown until it's here. The phone apps can't tell what is on screen, so there every picture is read small, 4 at once.
+  shown until it's here. `follow.cards` brings each picture's own size (`sizes`, from the copy's first bytes, read once), so
+  one nobody has read yet keeps its height and nothing below it moves. The phone apps can't tell what is on screen, so there every picture is read small, 4 at once.
 - No remote image loads: a URL is only ever a `files` row the developer opens outside Paseo.
 - The 13th card is refused: "12 cards. Remove one to add another (show_card {id, remove: true})."
 - Main agents and contributors list it (a contributor's card says who wrote it). Recovery agents don't.

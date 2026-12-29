@@ -1,12 +1,12 @@
 import { decodePng, encodePng, pacer } from "./png-box";
-import { pngSize } from "../shared/images";
+import { imageSize } from "../shared/images";
 
 /**
  * A PNG drawn smaller, for a card's thumbnail (docs/cards.md), on server/png-box.ts: no dependency, zlib on its own
  * thread, the loops in turns of a few ms. Null when it wins nothing or can't be read safely: the full picture is sent.
  */
 export async function smallPng(png: Buffer, width: number): Promise<Buffer | null> {
-  const size = pngSize(png);
+  const size = imageSize(png);
   if (!size || size.width < width * 1.25) return null;
   const full = await decodePng(png); if (!full) return null;
   const height = Math.max(1, Math.round(full.height * width / full.width)), rgba = Buffer.alloc(width * height * 4), pace = pacer();

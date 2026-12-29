@@ -272,10 +272,3 @@ export function dataImageSize(dataUrl: string): { width: number; height: number 
   if (m[1] === "image/svg+xml") return svgSize(ascii(base64Head(data, 4096)));
   return imageSize(base64Head(data, 64 * 1024));
 }
-
-/** A PNG's own size from its first bytes; null when it isn't one. */
-export function pngSize(png: Uint8Array): { width: number; height: number } | null {
-  if (png.length < 33 || sniffImageType(png) !== "image/png") return null;
-  const at = (i: number) => new DataView(png.buffer, png.byteOffset, png.byteLength).getUint32(i);
-  return at(12) === 0x49484452 && at(16) && at(20) ? { width: at(16), height: at(20) } : null;
-}

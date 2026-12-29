@@ -9,9 +9,11 @@ import { act, colors, create, createElement } from "./support/render";
 import { tempDir, trackPersistence } from "./support/store-temp-dir";
 import { until } from "./support/until";
 import { readRgba, writePng, type PngSpec } from "./support/png";
+import { QueryClientProvider } from "@tanstack/react-query";
+import { testQueryClient } from "./support/query-client";
 import { MediaReads } from "../client/media-reads";
 import { smallPng } from "../server/small-png";
-import { pngSize } from "../shared/images";
+import { imageSize } from "../shared/images";
 import { Cards, CardsStore } from "../server/cards";
 import { smallWidth } from "../shared/card-view";
 
@@ -58,10 +60,11 @@ test("the store makes a small version once, keeps it through a sweep and drops i
   await cards.show("w1", author, { id: "beds", title: "Beds", blocks: [{ type: "media", items: [{ src: "bed.png" }, { src: "icon.png" }] }] });
   const [bed, icon] = ((await cards.list("w1")).cards[0]!.blocks[0] as unknown as { items: { src: { hash: string } }[] }).items.map(i => i.src.hash);
   const [a, b] = await Promise.all([cards.media("w1", bed, 480), cards.media("w1", bed, 480)]);
-  assert.equal(a.data, b.data); assert.ok(a.bytes < file.length * 0.8); assert.deepEqual(a.size, { width: 1200, height: 700 }, "the picture's own size, for its frame");
-  assert.equal(pngSize(Buffer.from(a.data, "base64"))!.width, 480);
+  assert.equal(a.data, b.data); assert.ok(a.bytes < file.length * 0.8);
+  assert.equal(imageSize(Buffer.from(a.data, "base64"))!.width, 480);
   assert.equal((await cards.media("w1", bed)).bytes, file.length, "opened, it is the full picture");
-  assert.deepEqual((await cards.media("w1", icon, 480)).size, { width: 40, height: 40 }); assert.equal(pngSize(Buffer.from((await cards.media("w1", icon, 480)).data, "base64"))!.width, 40);
+  assert.equal(imageSize(Buffer.from((await cards.media("w1", icon, 480)).data, "base64"))!.width, 40);
+  assert.deepEqual(await cards.sizes((await cards.list("w1")).cards), { [bed]: [1200, 700], [icon]: [40, 40] }, "each picture's own size, for the view to keep its place");
   const small = async () => (await readdir(join(dir, "cards-media"))).filter(n => n.includes(".w480.")).length;
   assert.equal(await small(), 2); await cards.sweep(); assert.equal(await small(), 2, "a sweep keeps them");
   await cards.forget(new Set()); assert.deepEqual(await readdir(join(dir, "cards-media")), [], "they go with their picture");
@@ -87,14 +90,52 @@ test("reads go four at a time, one nobody shows any more leaves the line, and wh
 const { Platform } = await import("./support/native/react-native.mjs" as string) as { Platform: { OS: string } };
 const { rpc } = await import("./support/native/plugin-client.mjs" as string) as { rpc: { reply: (name: string, input: never) => unknown } };
 const { MediaBlock } = await import("../client/card-blocks");
+const { useCards } = await import("../client/card-data");
 const theme = new Proxy({ colors }, { get: (tt, k) => (k in tt ? tt[k as keyof typeof tt] : colors) }) as never;
+
+/** A browser whose observers the test answers; `seen(n, true)` brings the nth watched element near the screen. */
+function screen(t: { after(f: () => void): void }) {
+  const saved = Platform.OS, g = globalThis as { IntersectionObserver?: unknown }, had = g.IntersectionObserver, watchers: ((v: boolean) => void)[] = [];
+  Platform.OS = "web";
+  g.IntersectionObserver = class { constructor(private cb: (e: { isIntersecting: boolean }[]) => void) {} observe() { watchers.push(v => this.cb([{ isIntersecting: v }])); } disconnect() {} };
+  t.after(() => { Platform.OS = saved; g.IntersectionObserver = had; });
+  return watchers;
+}
+const block = (src: object, layout: string) => createElement(MediaBlock, { block: { type: "media", id: "b1", layout, items: [{ src }] } as never, ctx: { workspaceId: "w1", theme, width: 440, compact: false } as never });
+const leaf = (n: number) => ({ hash: n.toString(16).padStart(64, "a"), mime: "image/png", bytes: 9, name: `petal-${n}.png`, path: `petal-${n}.png` });
+const drawn = () => new Promise(r => setImmediate(r));
+
+test("a picture that was missing and is there when the card is shown again is read and drawn", async t => {
+  for (const layout of ["grid", "single"]) {
+    const watchers = screen(t); let asked = 0;
+    rpc.reply = () => { asked++; return { mime: "image/png", data: "AAAA", bytes: 3 }; };
+    let r!: Root; await act(() => { r = create(block({ missing: "no such file", name: "petal.png" }, layout), { createNodeMock: () => ({}) }); });
+    await act(() => { for (const w of watchers) w(false); });
+    await act(() => { (r as unknown as { update(el: unknown): void }).update(block(leaf(layout.length), layout)); });
+    await act(async () => { for (const w of watchers) w(true); await drawn(); }); await act(async () => { await drawn(); });
+    assert.equal(asked, 1, layout); assert.equal(r.root.findAll(n => n.type === "Image").length, 1, `${layout}: drawn, not a spinner for good`);
+    await act(() => { r.unmount(); });
+  }
+});
+
+test("a picture nobody has read yet already has its height, so what is below it stays where it is", async t => {
+  screen(t); const src = leaf(77);
+  rpc.reply = name => name === "follow.cards" ? { cards: [{ id: "c1" }], removed: [], sizes: { [src.hash]: [1200, 300] } } : new Promise(() => undefined);
+  const View = () => useCards("w1", [{ id: "c1", updatedAt: "2031-04-02T08:00:00.000Z" }]).cards.length ? block(src, "single") : null;
+  let r!: Root; const client = testQueryClient({ defaultOptions: { queries: { retry: false } } });
+  await act(async () => { r = create(createElement(QueryClientProvider, { client }, createElement(View, null)), { createNodeMock: () => ({}) }); });
+  const box = () => r.root.findAll(n => n.type === "Pressable").map(n => { const st = n.props.style as unknown; return ([typeof st === "function" ? st({ pressed: false }) : st].flat(9) as ({ width: number; height: number } | null)[])[0]!; })[0];
+  await until(async () => { await act(async () => { await drawn(); }); return !!box(); }, "the card");
+  assert.equal(box()!.height / box()!.width, 300 / 1200, "the picture's own shape, before any byte of it");
+  await act(() => { r.unmount(); }); client.clear();
+});
 
 test("opening a workspace with 90 pictures starts at most 4 reads, and none for what is far below the screen", async t => {
   const saved = Platform.OS, g = globalThis as { IntersectionObserver?: unknown }, had = g.IntersectionObserver;
   Platform.OS = "web"; const watchers: ((v: boolean) => void)[] = [];
   g.IntersectionObserver = class { constructor(private cb: (e: { isIntersecting: boolean }[]) => void) {} observe() { watchers.push(v => this.cb([{ isIntersecting: v }])); } disconnect() {} };
   let now = 0, most = 0; const asked: { hash: string; width?: number }[] = [], answer: (() => void)[] = [];
-  rpc.reply = (_name, input: { hash: string; width?: number }) => { asked.push(input); most = Math.max(most, ++now); return new Promise(r => answer.push(() => { now--; r({ mime: "image/png", data: "AAAA", bytes: 3, size: { width: 1200, height: 700 } }); })); };
+  rpc.reply = (_name, input: { hash: string; width?: number }) => { asked.push(input); most = Math.max(most, ++now); return new Promise(r => answer.push(() => { now--; r({ mime: "image/png", data: "AAAA", bytes: 3 }); })); };
   const items = Array.from({ length: 90 }, (_, i) => ({ src: { hash: i.toString(16).padStart(64, "0"), mime: "image/png", bytes: 9, name: `leaf-${i}.png`, path: `leaf-${i}.png` } }));
   let r!: Root;
   await act(() => { r = create(createElement("View", null, ...items.map((it, i) => createElement(MediaBlock, { key: i, block: { type: "media", id: `b${i}`, layout: "grid", items: [it] } as never, ctx: { workspaceId: "w1", theme, width: 440, compact: false } as never }))), { createNodeMock: () => ({}) }); });
