@@ -545,7 +545,7 @@ export const ago = (ms: number) => {
   return `${Math.round(h / 24)}d`;
 };
 /** Since when a row waits for the developer: in Needs your review only. */
-const waits = (p: InboxPr, section?: string) => section === "review" && p.waitsSince;
+export const waits = (p: InboxPr, section?: string) => section === "review" && p.waitsSince;
 /** A row's time: its last activity, and in Needs your review how long it waits for the developer, said as that ("waiting 1d"). */
 export const age = (p: InboxPr, now: number, section?: string) => { const w = waits(p, section); return w ? `waiting ${ago(now - w)}` : ago(now - p.updatedAt); };
 const UNITS: Record<string, string> = { m: " minute", h: " hour", d: " day" };

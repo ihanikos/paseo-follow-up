@@ -79,7 +79,7 @@ export { CodeText } from "./pr-detail";
 import {
   BATCH_ACTIONS, queueMoving, tagsPr, ago, age, batchOf, forgeActs, buildInbox, inboxInputOf, drawnSections, searchInbox, sectionAsks, countLine, mergeState, narrowWord, isUndoAction, outcomeButton, outcomeOver, outcomeWord, pageColumns, pageOffered, prKey, readFailedEmpty, PREVIEW, railItems, railPill, refusedLine,
   editLink,
-  rowLabel, CUSTOM_MAX, sortName, waitWords, statusGlyphs, type Action, type BatchKind, type Column, type Glyph, type Inbox, type InboxPr,
+  rowLabel, CUSTOM_MAX, sortName, waits, waitWords, statusGlyphs, type Action, type BatchKind, type Column, type Glyph, type Inbox, type InboxPr,
   type Outcome, type PageNoun, type PrDetail, type PrInboxView, type PrSections, type Row, type Section, type SectionPref, type Tone,
   offerOf, refuseWhy, stackLabel,
   compactRef, rowSubLine, wideLayout, shareRoom, previews, facesWidth, namedReviewers, peopleFirst, COLUMNS, changesWidth, reviewerName, linkedRow,
@@ -1410,7 +1410,7 @@ function MetaLine({ ctx, row, section }: { ctx: RowCtx; row: Row; section: strin
     <Text style={[num, { color: c.foregroundMuted }]}>{age(p, now, section)}</Text>,
     p.additions + p.deletions > 0 && <Text style={num}><Text style={{ color: c.statusSuccess }}>{`+${p.additions}`}</Text> <Text style={{ color: c.statusDanger }}>{`−${p.deletions}`}</Text></Text>,
   ].filter(Boolean);
-  return <View style={{ maxHeight: waitWords(p, now, section) ? lh * 2 : lh, overflow: "hidden" }}><View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", marginLeft: -17 }}>
+  return <View style={{ maxHeight: waits(p, section) ? lh * 2 : lh, overflow: "hidden" }}><View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", marginLeft: -17 }}>
     {parts.map((x, i) => <View key={i} style={{ flexDirection: "row", alignItems: "center", gap: 3, flexShrink: 0, height: lh }}>
       <Text style={{ width: 14, textAlign: "center", color: c.foregroundMuted, fontSize: fs, lineHeight: lh }}>·</Text>{x}
     </View>)}
