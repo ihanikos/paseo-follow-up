@@ -11,6 +11,7 @@ import { assistantAsksText, shownAsks, touchedAsksLine, ownWorkspaceNudge, menti
 import { rollupReceipt, namedUpdates, unlinkedHandoff, isAskInput, isAgentReport, ownerBlock, readOnlyCall, pickNudges, nothingMovingBlock, closedBlock, turnEndDecision, reportCall, answerPrompt, developerPrompt, hasPartTool, sessionToolsFor, restartNoticeFor, dueBlock, bookkeepingTurn, treeFingerprint, runStat, TREE_GIT_TIMEOUT_MS, developerText, developerAsk, turnId, disposingCall, clearedTurn, pickDisposition, openWork, promisesLater, promptDone, freshUpdates, updatesReceipt, touchedAsks, settledAsks, countAsks } from "../shared/turn-checks.mjs";
 import { ProgressLog, progressLines, reduceProgressRun } from "../shared/progress-run.mjs";
 import { toolsUnproven, unprovenLine } from "../shared/turn-checks.mjs";
+import { openedLinks } from "../shared/opened-prs.mjs";
 
 /** Set by the worker's prelude (shared/legacy.ts withRuntimePrelude); absent when a test imports this file. */
 const runtime = globalThis.followUpRuntime ?? {};
@@ -141,6 +142,20 @@ export function ghCommands(tool, input) {
     out.push(GH_ONE_WORD.has(group) || !verb ? `gh ${group}` : `gh ${group} ${verb}`);
   }
   return out;
+}
+/**
+ * The links of the PRs a finished shell call opened (a-repair-goes-to-the-prs-agent), said when the command runs, so the
+ * PR's repairs find its agent while its turn still goes on. Only the links leave here, never the command or its output.
+ */
+export function openedBy(tool, input, response) {
+  if (!SHELL_TOOL.test(String(tool ?? ""))) return [];
+  const asked = input?.command ?? input?.cmd, command = Array.isArray(asked) ? asked.at(-1) : asked;
+  if (typeof command !== "string" || !/\b(?:gh|gt|glab)\b/.test(command)) return [];
+  let r = response;
+  if (typeof r === "string" && r.startsWith("{")) try { r = JSON.parse(r); } catch { /* plain output */ }
+  if (r?.interrupted || r?.is_error || Number(r?.exit_code ?? r?.metadata?.exit_code ?? 0)) return [];
+  const output = typeof r === "string" ? r : r?.stdout ?? r?.output ?? (Array.isArray(r?.content) ? r.content.map(c => c?.text ?? "").join("\n") : "");
+  return typeof output === "string" ? openedLinks(command, output) : [];
 }
 /** The same for GitLab's CLI: a live pipeline watch, or a glab pipeline read inside a loop. A single glab ci status never nudges. */
 const GLAB_QUERY = /\bglab\s+(?:ci\s+(?:status|view|get|list)\b|mr\s+view\b|api\b[^\n;|&]*(?:pipelines|\/jobs\b|merge_requests))/;
@@ -516,6 +531,8 @@ async function main() {
     // Invariant 439: agents' gh commands, one line each (minute and command words), appended for the worker to count.
     const gh = ghCommands(event.tool_name, event.tool_input);
     if (gh.length) { const m = Math.floor(Date.now() / 60_000); await appendFile(join(directory, "hook-state", "gh-commands.jsonl"), gh.map(c => JSON.stringify({ m, c })).join("\n") + "\n").catch(() => undefined); }
+    const links = openedBy(event.tool_name, event.tool_input, event.tool_response);
+    if (links.length) await appendFile(join(directory, "hook-state", "opened-prs.jsonl"), JSON.stringify({ a: agentId, l: links }) + "\n").catch(() => undefined);
     // Another tool asked the developer this turn (PostToolUse fires only on success): the Stop nudge stays quiet.
     const asked = !trackedTool && isAskInput(event.tool_input) ? { askedAt: Date.now() } : {};
     // coordination: a call that tells another agent where work stands (update_obligation, a message to an agent).

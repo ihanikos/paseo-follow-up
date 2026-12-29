@@ -302,9 +302,9 @@ export const taskUpdateLine = ({ id, title, state, by, evidence }) => `${UPDATE_
 export const taskUpdatesText = lines => [`Follow-up: ${lines.length === 1 ? "1 task was updated" : `${lines.length} tasks were updated`} since you last heard:`, ...lines.slice(0, UPDATES_SHOWN).map(l => `- ${l}`), ...(lines.length > UPDATES_SHOWN ? [`- and ${lines.length - UPDATES_SHOWN} more, which you'll hear next.`] : [])].join("\n");
 /**
  * A repair to the PR's own agent (a-repair-goes-to-the-prs-agent). It has no batch to acknowledge: GitHub shows a fix,
- * and a try that leaves it open passes to the main agent, so it only says why on its task.
+ * and what nothing moves for an hour passes on, so it only says why on its task. `lead`: the agent above the one that had it.
  */
-export const ownerRepairText = ({ lines, task }) => `Follow-up: your PR needs work.\n\n${lines}\n\nFix it, push, and end your turn; there is nothing to acknowledge. What is still open then, or fails again on a rerun, goes to the main agent.${task ? ` If you can't fix it, say why on task ${task} with update_obligation.` : ""}`;
+export const ownerRepairText = ({ lines, task, lead }) => `Follow-up: ${lead ? "nothing moved for an hour on a repair an agent of yours has" : "your PR needs work"}.\n\n${lines}\n\n${lead ? "Get it moving again or fix it yourself" : "Fix it, push, and end your turn"}; there is nothing to acknowledge. What stays open with nothing moving for an hour goes to ${lead ? "the main agent" : "the agent above you, or the main agent"}.${task ? ` If you can't fix it, say why on task ${task} with update_obligation.` : ""}`;
 /** A routed PR's watch message to the agent that asked (pr-events-go-to-the-pr-owner): who has it, so it doesn't fix it too. */
 export const routedVerdictLine = (who, failing) => `With ${who}${failing ? ", who gets the repair" : ""}; merges are yours.`;
 /** wait_for_checks' reply line for routed PRs: the coordinator hears too; the caller ends its turn as usual. */

@@ -23,7 +23,7 @@ const DEPLOYMENT_DETAIL = { evidence: true, commits: true } as const;
 // repoMerge stays: Home's Merge button reads it to say "Add to merge queue" (shared/merge-click.ts mergeScope).
 // files: only the panel (follow.get) and agent tools read them (coordination's hot files).
 const SNAPSHOT_DETAIL = { missingChecks: true, base: true, trunk: true, headBranch: true, baseIsPr: true, basePr: true, approvedByAnyone: true, approvals: true, files: true } as const;
-const PR_DETAIL = { discoveredFromSubmission: true } as const;
+const PR_DETAIL = { discoveredFromSubmission: true, openedBy: true } as const;
 const OBLIGATION_DETAIL = { evidence: true, previousTitles: true, createdBy: true, unheard: true, opened: true } as const;
 const BATCH_DETAIL = { contextPath: true, recoveryHandoffs: true, acknowledgmentError: true } as const;
 const QUESTION_DETAIL = { background: true, links: true, text: true } as const;

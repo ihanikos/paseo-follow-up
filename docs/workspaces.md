@@ -686,28 +686,35 @@ waiting one, and a waiting one says what moves it ("Check alert emails in stagin
     picked option is always an answer. Agents do the same through `answer_question` (agent parity). Off: everything
     reads and routes as before, and "later" is sent as an answer.
   - **A repair goes to the PR's own agent** (`a-repair-goes-to-the-prs-agent`; `shared/owner-repairs.ts` the rule,
-    `server/owner-repairs.ts` the queue kind `pr-repair`). A PR's own agent (`prAgents`) is the `workingAgentId` of the
-    one open handed-off task whose agents, it or one linked to the task, registered the PR, or opened it when
-    the main agent registered it or nobody did; a task that only lists the PR in `afterPrs` may just wait for it. Who
-    opened it comes from the turn's end (`server/submissions.ts` `noteOpened`): only for an agent of an open handed-off
-    task, its ended turn is read once, and the PRs its own finished `gh pr create`, `gt submit` (those it created) or
-    `glab mr create` printed are kept on the task (`Obligation.opened`, the newest 50). The command is found as the shell
-    would run it (`commands`): a here-document's body, quoted text and comments don't count, a `$( )` does, also inside
-    double quotes, so `--body "$(cat <<'EOF' …)"` and `U=$(gh pr create …)` are seen. A shape it can't read for sure
-    (`<<$X`, an unspaced `((` holding a `<<`) counts as nothing: a PR missed goes to the main agent, one credited wrongly doesn't. A PR opened another way, or whose
-    checks fail before that turn ends, goes by who registered it. What Auto-send would send the main agent about that PR goes to that agent
-    instead, in whatever workspace it runs, once it is free by the main agent's own rule (Q96 = A: its turn, its own job
-    while Wait for background jobs is on, a permission prompt, a Guard pause; never agents it awaits): `planOwnerRepairs` keeps it on
-    `Workspace.ownerRepairs` (queued, sending, sent, then done or returned), and `tasksFor` leaves those conditions out
-    of the main agent's message. The agent acknowledges nothing: two minutes after its turn the next GitHub read says
-    what is fixed. Each condition gets one try. What stays open, and everything Auto-send wouldn't send by itself
-    (Auto-send off, a hold, the backlog, a repair set to stay with the developer), is the main agent's as before; so is
-    any repair of an agent that is archived, gone, failed or not in use lately, and of a PR the main agent already has
-    a message about. **One agent per PR**: while a condition either agent already tried on a PR is still open, new ones
-    there are the main agent's too, and while the PR's agent has a repair the main agent's message carries nothing about
-    that PR. What the PR's merge queue says goes with its other repairs and gets that one try only: the queue has ten
-    minutes to try the fix, then it is one Needs-you item (invariant 1235), never a message to the main agent. A wait that never clears ends after `IN_PROGRESS_MAX_MS` (2 h), unless the agent's own turn runs: the turn
-    is freed and what is open is the main agent's. It counts in Auto-send's turns at once and hourly pace. Every status
+    `server/owner-repairs.ts` the queue kind `pr-repair`). A PR's own agent (`prAgents`) is the one whose command opened
+    it (`Pr.openedBy`), whoever registered it, with or without a task; when nobody saw that, the agent that registered it
+    unless that is the main agent. A PR the main agent opened is the main agent's. `server/pr-openers.ts` keeps who opened
+    what in `pr-openers.json` (60 days, 5,000 PRs, the first one said stays) and puts it on a followed PR before each pass,
+    so a PR registered later, or by another agent, has it too. It hears from three places: the agent hook when the command
+    runs (`hook-state/opened-prs.jsonl`, only the links it printed), the end of a turn (`TurnTimeline.whole`: the whole
+    turn, also what came before another agent's message joined it), and the histories discovery reads anyway. None of
+    them loads an agent. Only its own finished `gh pr create`, `gt submit` (those it created) or `glab mr create` counts,
+    found as the shell would run it (`shared/opened-prs.mjs`): a here-document's body, quoted text and comments don't
+    count, a `$( )` does, also inside double quotes, so `--body "$(cat <<'EOF' …)"` and `U=$(gh pr create …)` are seen. A
+    shape it can't read for sure (`<<$X`, an unspaced `((` holding a `<<`) counts as nothing.
+    What Auto-send would send the main agent about that PR goes to that agent instead, in whatever workspace it runs, and
+    waits for it by the main agent's own rule (Q96 = A: its turn, its own job while Wait for background jobs is on, a
+    permission prompt, a Guard pause; never agents it awaits), however long its turn takes: its turn's end starts a pass.
+    `planOwnerRepairs` keeps it on `Workspace.ownerRepairs` (queued, sending, sent, then done or returned), and `tasksFor`
+    leaves those conditions out of the main agent's message. The agent acknowledges nothing: two minutes after its turn
+    the next GitHub read says what is fixed. Each condition gets one try, and the agent keeps what is still open while
+    anything moves: a turn or job of its own, a push, any change of the PR's checks or reviews. A permission prompt is no
+    movement. **After an hour in which nothing moved** (`OWNER_QUIET_MS`) the nearest live agent above it hears, once, who
+    had the repair and since when; without one, or after a quiet hour there too, the main agent does. An agent that is
+    archived, gone, failed or not in use lately is stood in for by the nearest live agent above it with an open task here,
+    then by the agent of the task it is linked to, then by the main agent. One Paseo can't be asked about holds a repair
+    two hours at most. Everything Auto-send wouldn't send by itself (off, a hold, the backlog, a repair set to stay with
+    the developer) is the main agent's as before, and so is a PR the opener's own followed workspace repairs already.
+    **One agent per PR**: while the main agent is on a PR, new conditions there are its too, and while another agent has a
+    repair the main agent's message carries nothing about that PR; otherwise a new problem is the opener's again. What the
+    PR's merge queue says goes with its other repairs and gets that one try only: the queue has ten
+    minutes to try the fix, then it is one Needs-you item (invariant 1235), never a message to another agent. A repair
+    counts in Auto-send's turns at once until its agent's turn is over, and in the hourly pace. Every status
     surface reads it like a repair with the main agent (`shared/owner-line.ts`: "1 repair queued for Docs", "Docs is
     working on 1 repair", Home's Sending, a calm stack bar). The Messages to the agent card shows a line
     per agent, `workspace_status` lists them as `repairsWithTheirAgents`, and the main agent's own wait for that PR's

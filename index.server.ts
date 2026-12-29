@@ -113,7 +113,8 @@ import { quotaHintOf } from "./shared/quota-stop";
 import { Engine, FOLLOW_TURNED_OFF, agentWorkspace, findWorkspace } from "./server/engine";
 import { applyFollowChoices } from "./server/follow-choices";
 import { turnStarted, turnEnded, agentTrackedWorkspace, settleFromChat } from "./server/turn-events";
-import { noteOpened } from "./server/submissions";
+import { onHandedTask } from "./server/submissions";
+import { PrOpeners } from "./server/pr-openers";
 import { TurnTimeline } from "./server/turn-timeline";
 import { nextMessageInfo } from "./shared/task-rows";
 import { sendingOf } from "./shared/sending";
@@ -615,6 +616,10 @@ export default function contribute(host: PluginServerContext) {
     ended: watch => engine.waitEnded(watch),
   });
   engine.checkWatches = checkWatches;
+  // a-repair-goes-to-the-prs-agent: who opened each PR, from the hook, the end of a turn and the histories discovery reads.
+  const prOpeners = engine.openers = new PrOpeners(directory);
+  const noteOpened = (agentId: string, items: readonly unknown[]) => void prOpeners.read(agentId, items).catch(() => undefined);
+  turnTimeline.whole = noteOpened; gateway.opened = noteOpened;
   // Scheduled tasks (a-scheduled-task-arrives-once-at-its-time): a task's time trigger goes out once, at its time,
   // Auto-send or not; the agent is read the same way as for a checks verdict (no load).
   const scheduledTasks = new ScheduledTasks({
@@ -5712,8 +5717,11 @@ export default function contribute(host: PluginServerContext) {
         if (["canceled", "failed"].includes(event.outcome.kind) && !guarded) await store.mutateWorkspace(assigned.id, w => { const b = w.batches.find(b => b.recipientAgentId === event.agent.id && ["sending", "sent", "uncertain"].includes(b.state)); if (b) { b.state = "blocked"; b.result = b.acknowledgmentError ? `Recovery acknowledgment was refused: ${b.acknowledgmentError.error}` : "Recovery stopped or failed. Check its agent before retrying."; } });
         void engine.nudge(assigned.id); await contextRequests.turnEnded(event.agent.id, turnRead, thisEnd).catch(() => undefined); return;
       }
-      // a-repair-goes-to-the-prs-agent: what a task's agent opened, from this turn's one read (a helper is in no workspace of ours).
-      await noteOpened(store, event.agent.id, turnRead).catch(() => undefined);
+      // a-repair-goes-to-the-prs-agent: what a task's agent opened, from this turn's one read, which TurnTimeline.whole
+      // passes on (a helper is in no workspace of ours). A repair that waits for this turn to end goes now.
+      const now = await store.snapshot();
+      if (onHandedTask(now, event.agent.id)) await turnRead().catch(() => undefined);
+      for (const w of now.workspaces) if (w.ownerRepairs?.some(r => r.agentId === event.agent.id && r.state === "queued")) void engine.nudge(w.id);
       if (!agentTrackedWorkspace(await store.snapshot(), event.agent.id)) { await contextRequests.turnEnded(event.agent.id, turnRead, thisEnd).catch(() => undefined); return; }
       // Since Paseo 0.13 the lifecycle payload deliberately contains no history.
       // Read the ended turn through the plugin-owned API, outside the state lock: one read from the agent's cursor,
@@ -5765,7 +5773,7 @@ export default function contribute(host: PluginServerContext) {
     // outlives it can't write, because the store closes before the lock is released. Nothing is awaited before
     // stopWorker: a wait here has a deadline of its own on top (2026-12-22: 1.5 s for the secrets guard, past Paseo's 2 s).
     engineLink.close();
-    await stopWorker({ prs: prInboxKept ?? undefined, files: [contextRequests, checkWatches, reviewerStore, agentSettings, prWorkflow, labelQueues, queue, prStats, alerts, deviceZone, hostsSeen, prInboxFile, githubUsage(), jobRuns()], ready, guard: () => secretsStarted.then(() => secretGuard.stop()), hooks: hooksStarted ? () => agentHooks.stop() : undefined, actions, closeConnections, engine, store, inbox: inbox.store, unlock: async () => store.releaseLock() });
+    await stopWorker({ prs: prInboxKept ?? undefined, files: [contextRequests, checkWatches, reviewerStore, agentSettings, prWorkflow, labelQueues, queue, prStats, alerts, deviceZone, hostsSeen, prInboxFile, githubUsage(), jobRuns(), prOpeners], ready, guard: () => secretsStarted.then(() => secretGuard.stop()), hooks: hooksStarted ? () => agentHooks.stop() : undefined, actions, closeConnections, engine, store, inbox: inbox.store, unlock: async () => store.releaseLock() });
   })();
   return stop;
 }

@@ -88,7 +88,7 @@ export const UPDATE_HEARD_NOTE: string;
 export const UPDATES_SHOWN: number;
 export function taskUpdateLine(u: { id: string; title: string; state: string; by: string | null; evidence: string }): string;
 export function taskUpdatesText(lines: readonly string[]): string;
-export function ownerRepairText(input: { lines: string; task: string | null }): string;
+export function ownerRepairText(input: { lines: string; task: string | null; lead?: boolean }): string;
 export function closedHeader(n: number): string;
 export const unlinkedBriefLine: string;
 export const ownerDueHeader: string;

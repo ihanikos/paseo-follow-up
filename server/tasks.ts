@@ -1,4 +1,4 @@
-import { nextOwner, openOwnerRepair, withOwner } from "../shared/owner-repairs";
+import { hadBefore, nextOwner, openOwnerRepair, withOwner } from "../shared/owner-repairs";
 import { ownerName } from "../shared/owner-line";
 import { finishedTask, recordedSettled } from "../shared/finished";
 import { BATCH_PREFIX, RECOVERY_TITLE } from "../shared/legacy";
@@ -57,7 +57,7 @@ export function queueRepairer(workspaces: readonly Workspace[], w: Workspace, pr
   if (queueRetrying(home, task, now)) return tried ? own(tried.agentId, tried.title) : main;
   if (home.manualTasks?.includes(key) || isCapped(home, task) || personHeld(home, task)) return null;
   // Not in a message yet: judged as the message it will be in.
-  const pending = mine.find(b => b.state === "pending"), next = pending ? null : nextOwner(home, open, task);
+  const pending = mine.find(b => b.state === "pending"), next = pending ? null : nextOwner(home, task);
   const batch = pending ?? { id: "", messageId: "", state: "pending", tasks: [task], createdAt: new Date(now).toISOString(), sentAt: null, settledAt: null, recipientAgentId: null, attempts: 0 } as unknown as Workspace["batches"][number];
   return sendDecision(home, now, { batch }).waitingOn === "you" ? null : next ? own(next, home.ownerRepairs?.findLast(r => r.agentId === next)?.title ?? null) : main;
 }
@@ -176,7 +176,9 @@ export function messageText(w: Workspace, batch: Pick<Batch, "tasks">): string {
     const update = taskUpdate(before, t);
     // A plugin report (invariant 470): the task's own title stays short; the message says where its record is and that it's private.
     const report = t.kind === "obligation" ? reportLine(w.obligations.find(o => o.id === t.target)) : null;
-    return `${i + 1}. ${t.title}${update ? ` (${update})` : ""}${report ? `: ${report}` : ""}${part ? `. Leave this part for a person: "${part.text.replace(/\s+/g, " ").trim()}"` : parkedNote(before, t)}`;
+    // A repair another agent had first says who, and since when (a-repair-goes-to-the-prs-agent).
+    const had = hadBefore(w, t);
+    return `${i + 1}. ${t.title}${update ? ` (${update})` : ""}${had ? ` (${had})` : ""}${report ? `: ${report}` : ""}${part ? `. Leave this part for a person: "${part.text.replace(/\s+/g, " ").trim()}"` : parkedNote(before, t)}`;
   }).join("\n");
 }
 

@@ -50,7 +50,7 @@ export type ReleaseSource = z.infer<typeof releaseSourceSchema>;
 
 export type LandedSettings = { dryRun: boolean; settleHours: number; releaseSources: ReleaseSource[] };
 /** Dry run ships on: the 24 h shadow logs every close before any task closes. */
-export const LANDED_DEFAULTS: Readonly<LandedSettings> = Object.freeze({ dryRun: true, settleHours: 6, releaseSources: [] });
+export const LANDED_DEFAULTS: Readonly<LandedSettings> = /* @__PURE__ */ Object.freeze({ dryRun: true, settleHours: 6, releaseSources: [] });
 /** agents.json `landed_closes` (set_agent_setting `landed_closes`): only what differs from the defaults is kept. */
 export const landedSettingsSchema = lazySchema(() => z.strictObject({
   dry_run: z.boolean().optional(),
