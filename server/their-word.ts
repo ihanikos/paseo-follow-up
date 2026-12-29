@@ -29,8 +29,8 @@ export type Act = {
   /** The call named nobody and `names` was filled in, so no setting allows it: the developer sees who it is. */ filled?: true;
   /** Why an issue closes. */ reason?: "completed" | "not_planned" | "duplicate"; /** The issue it repeats. */ of?: number;
 };
-/** One message of theirs, with the Assistant's last message before it. `picked`: an option's words, not theirs: it can only take back. */
-export type Said = { id: string; text: string; before: string; /** That message, when it wasn't finished yet as they wrote this: it allows nothing, and what it names still counts against. */ unseen?: string; picked?: true; /** When they sent it, in ms; absent when that isn't known. */ at?: number };
+/** One message of theirs, with the Assistant's last message before it. `picked`: an option's words, not theirs: it can only take back. `partly`: only its end is known to be theirs, so it allows nothing. */
+export type Said = { id: string; text: string; before: string; /** That message, when it wasn't finished yet as they wrote this: it allows nothing, and what it names still counts against. */ unseen?: string; picked?: true; partly?: true; /** When they sent it, in ms; absent when that isn't known. */ at?: number };
 export type Known = {
   /** Every workspace's title, on every host. */ workspaces: readonly { key: string; title: string }[];
   /** Every pull request known here. */ prs: readonly string[];
@@ -367,7 +367,11 @@ export function coveredBy(messages: readonly Said[], act: Act, known: Known): Co
   const events = messages.flatMap(m => {
     if (m.picked) return read(m, known, { before: "", own: [], unclear: false }).filter(e => e.kind === "no" && !e.unsure);
     if (talk?.before !== m.before) talk = { before: m.before, own: [], unclear: false };
-    return read(m, known, talk!);
+    const named = talk!.own.length, all = read(m, known, talk!);
+    if (!m.partly) return all;
+    // Nor does what it named become the "it" of a later message.
+    talk!.unclear ||= talk!.own.length > named;
+    return all.filter(e => e.kind === "no");
   });
   const one = (target: Target): Cover => {
     let by: Said | null = null, why = NOT_SAID(act.verb), loose = false;

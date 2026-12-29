@@ -101,22 +101,25 @@ export function sentReader(paseoHome: string): (agentId: string) => Promise<Sent
 const SENT_WITHIN = 60_000;
 /**
  * The words the developer sent to this agent with Dictation's Send: its recording says that it was stopped with Send for
- * this very agent. Only the recorded words count, not what stood in the box before them. Dictation keeps it for a day.
+ * this very agent. They count when they are the whole message, spaces aside: what else stood in the box can turn them
+ * around ("Please don't"), so such a message is only partly known (`dictatedPart`). Dictation keeps it for a day.
  */
-export const dictated = (paseoHome: string) => async (agentId: string, text: string, at: number): Promise<string | null> => (await recorded(paseoHome, agentId, text, at))?.words ?? null;
+export const dictated = (paseoHome: string) => async (agentId: string, text: string, at: number): Promise<string | null> => { const r = await recorded(paseoHome, agentId, text, at); return r?.whole ? r.words : null; };
+/** Whether a message ends with words they sent with Dictation, and holds more than those. */
+export const dictatedPart = (paseoHome: string) => async (agentId: string, text: string, at: number): Promise<boolean> => (await recorded(paseoHome, agentId, text, at))?.whole === false;
 /** When that recording began, by this host's clock. Its record doesn't hold the press of Send, which came after this. */
 export const dictatedAfter = (paseoHome: string) => async (agentId: string, text: string, at: number): Promise<number | null> => (await recorded(paseoHome, agentId, text, at))?.began ?? null;
-/** The same words can be recorded twice: never one that began after the message came, and of the rest the one sent nearest to it. */
-async function recorded(paseoHome: string, agentId: string, text: string, at: number): Promise<{ words: string; began: number | null } | null> {
+/** The same words can be recorded twice: never one that began after the message came, and of the rest one that is the whole message, else the one sent nearest to it. */
+async function recorded(paseoHome: string, agentId: string, text: string, at: number): Promise<{ words: string; whole: boolean; began: number | null } | null> {
   const directory = join(paseoHome, "dictation", "recordings"), said = flat(text);
-  let best: { words: string; began: number | null; off: number } | null = null;
+  let best: { words: string; whole: boolean; began: number | null; off: number } | null = null;
   for (const id of await readdir(directory).catch(() => [])) {
     const r = await readFile(join(directory, id, "meta.json"), "utf8").then(raw => JSON.parse(raw) as Row, () => null);
     if (r?.intent !== "send" || r.state !== "done" || typeof r.target !== "string" || !r.target.startsWith("agent:") || !r.target.endsWith(`:${agentId}`)) continue;
     const words = isText(r.text) ? r.text.trim() : "";
     if (!words || typeof r.insertedAt !== "number" || said !== flat(words) && !said.endsWith(` ${flat(words)}`)) continue;
-    const off = Math.abs(r.insertedAt - at), began = typeof r.createdAt === "number" ? r.createdAt : null;
-    if (off <= SENT_WITHIN && !(began !== null && began > at) && (!best || off < best.off)) best = { words, began, off };
+    const off = Math.abs(r.insertedAt - at), whole = said === flat(words), began = typeof r.createdAt === "number" ? r.createdAt : null;
+    if (off <= SENT_WITHIN && !(began !== null && began > at) && (!best || (whole === best.whole ? off < best.off : whole))) best = { words, whole, began, off };
   }
   return best;
 }

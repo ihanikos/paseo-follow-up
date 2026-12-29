@@ -1,2 +1,3 @@
 - The time of a message is taken when you press Send, so a "yes" is about what you had read by then.
 - A first name that two of your reviewers share asks you who you mean.
+- Words you dictate count by themselves only when they are the whole message; otherwise the agent asks.

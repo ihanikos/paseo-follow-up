@@ -19,7 +19,7 @@ async function fixture(t: { after(fn: () => unknown): void }) {
   const dir = await tempDir(t, "start-gate-");
   const ledger: Ledger = [];
   const agents: Record<string, { workspaceId: string }> = {};
-  let tail: unknown[] = [];
+  let tail: unknown[] = [], spoken = "";
   let n = 0;
   const paseo: OverseerPaseo = {
     workspaces: {
@@ -39,17 +39,19 @@ async function fixture(t: { after(fn: () => unknown): void }) {
   };
   const state = { version: 1, workspaces: [] } as unknown as State;
   const overseer = new Overseer({ directory: dir, store: { snapshot: async () => state }, inbox, priorities: { read: async () => [] }, enabled: async () => true, provider: "demo/claude", now: () => NOW,
-    tight: async () => false, workspaces: async () => [], sources: sources(ledger) } as never);
+    tight: async () => false, workspaces: async () => [], sources: { ...sources(ledger), typed: async (_: string, text: string) => spoken && text === spoken ? spoken : null, partly: async (_: string, text: string) => !!spoken && text !== spoken && text.endsWith(spoken) } } as never);
   await overseer.start(paseo);
   const ov = (await overseer.state()).agentId!;
   /** The developer typed `text` (after the Overseer said `said`, if given). */
   const typed = (text: string, said?: string) => { tail = [...(said ? [{ type: "user_message", messageId: typedId(), text: "what needs me?" }, { type: "assistant_message", text: said }] : []), { type: "user_message", messageId: typedId(), text }]; };
+  /** They dictated `words` with Send while `box` stood in the field, after they typed `before`. */
+  const dictated = (box: string, words: string, before: string) => { spoken = words; tail = [{ type: "user_message", messageId: typedId(), text: before }, { type: "assistant_message", text: "Looking." }, { type: "user_message", messageId: "8f14e45f-ceea-467f-a0e6-9d2c1f3b7a55", text: box + words }]; };
   /** The Overseer put up a needs_you card, and the developer typed `text` instead of clicking. */
   const typedAfterCard = (text: string, card: Record<string, unknown>) => { tail = [{ type: "user_message", messageId: typedId(), text: "anything new?" }, { type: "tool_call", name: "mcp__follow-up__needs_you", detail: card }, { type: "assistant_message", text: "Asked you on the card." }, { type: "user_message", messageId: typedId(), text }]; };
   /** The developer clicked the Overseer's card: the answer is in the ledger as theirs. */
   const clicked = (text: string) => { ledger.push({ agentId: ov, messageId: `answer-${ledger.length}`, at: new Date(NOW).toISOString(), by: "developer" }); tail = [{ type: "user_message", text, messageId: `answer-${ledger.length - 1}` }]; };
   const start = async (key: string) => await overseer.act(paseo, ov, "start_workspace", { task: `${key} fix it`, project: "acme-app", linear_key: key }) as { planId: string | null; blockers: string[] };
-  return { typed, typedAfterCard, clicked, start, overseer, paseo, ov, gate: (key: string | null) => overseer.newWorkspaceGate(paseo, key) };
+  return { typed, dictated, typedAfterCard, clicked, start, overseer, paseo, ov, gate: (key: string | null) => overseer.newWorkspaceGate(paseo, key) };
 }
 
 const card = (picks: Record<string, string>) => briefAnswers("Start workspaces for ACME-12 and ACME-14?", [
@@ -65,6 +67,16 @@ test("a plural chat request starts every key it names", async t => {
   const other = await f.start("ACME-99");
   assert.equal(other.planId, null, "a key the developer didn't name");
   assert.match(other.blockers.join(" "), /ACME-99/);
+});
+
+test("words they dictated start a workspace only as the whole message, and with more in it no older request stands", async t => {
+  const f = await fixture(t);
+  f.dictated("", "start ACME-12", "hello");
+  assert.ok((await f.start("ACME-12")).planId, "only what they dictated");
+  for (const [box, words, before] of [["Please don't ", "start ACME-12", "hello"], ["Not yet, ", "thanks", "start ACME-12"], ["no, ", "don't", "start ACME-12"]] as const) {
+    f.dictated(box, words, before);
+    assert.equal((await f.start("ACME-12")).planId, null, `${before} / ${box}${words}`);
+  }
 });
 
 test("a multi-line request with the keys on their own lines", async t => {

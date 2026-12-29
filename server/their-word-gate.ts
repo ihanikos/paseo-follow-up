@@ -11,7 +11,7 @@ import { TEXT_MAX } from "../shared/ask-text";
 import { writeFileAtomic } from "./atomic-write";
 import { agentDid, type Sources } from "./inbox-classifier";
 import type { ChatTail, TailRow } from "./chat-tail";
-import { replyWords, seenBefore, theirOwn, type PromptItem } from "./start-workspace";
+import { partlyTheirs, replyWords, seenBefore, theirOwn, type PromptItem } from "./start-workspace";
 import { coveredBy, type Act, type Cover, type Known, type Said, type Target, type Verb } from "./their-word";
 
 /**
@@ -61,13 +61,13 @@ export async function theirMessages(read: (limit: number) => Promise<ChatTail>, 
     const at = Date.parse(e.timestamp ?? "") || undefined;
     // Past what `claim` remembers, or nobody knows how old: it may have been used already.
     if (all && at === undefined || at !== undefined && now - at >= USED_KEPT_MS) continue;
-    const text = await theirOwn(item as PromptItem, at ?? now, agentId, sources), when = at === undefined ? {} : { at };
+    const own = await theirOwn(item as PromptItem, at ?? now, agentId, sources), text = own ?? await partlyTheirs(item as PromptItem, at ?? now, agentId, sources), when = at === undefined ? {} : { at };
     if (!text) continue;
     const raw = (item as { text: string }).text, reply = replyWords(raw) !== raw;
-    const id = item!.messageId ?? item!.clientMessageId ?? `seq-${e.seqStart}`, answers = answersOf(text);
+    const id = item!.messageId ?? item!.clientMessageId ?? `seq-${e.seqStart}`, answers = own ? answersOf(own) : null;
     if (!answers) {
       const about = reply || aboutAnother(raw) ? "" : said, seen = !about || lines.every(await seenBefore(entries, i, agentId, sources));
-      out.push({ id, text: text.replace(/^\[voice \d+:\d\d\] /gm, ""), before: seen ? about : "", ...(seen ? {} : { unseen: about }), ...when });
+      out.push({ id, text: text.replace(/^\[voice \d+:\d\d\] /gm, ""), before: seen ? about : "", ...(seen ? {} : { unseen: about }), ...(own ? {} : { partly: true as const }), ...when });
       continue;
     }
     // A pick isn't their words, so it allows nothing; one that says no still takes back what they said before it.

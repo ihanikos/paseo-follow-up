@@ -5,6 +5,8 @@ import { join } from "node:path";
 import { classify, fileSources, type Ledger } from "../server/inbox-classifier";
 import { keptLedger } from "../server/inbox";
 import { developerTurns, seenBefore } from "../server/start-workspace";
+import { coveredBy } from "../server/their-word";
+import { startAsk } from "../shared/overseer";
 import { theirMessages } from "../server/their-word-gate";
 import { messageSender } from "../shared/message-sender";
 import { tempDir } from "./support/store-temp-dir";
@@ -112,7 +114,8 @@ test("words they spoke and sent with Dictation are theirs; anything else asks fi
   const rec = (more: object = {}) => ({ [file]: { id: "rec-1", state: "done", text: ` ${said}\n`, intent: "send", target: `agent:srv-1:${ME}`, insertedAt: AT + 300, ...more } });
   const f = await home(t, rec());
   assert.deepEqual(await f.theirs({ user: said, id: UUID }), [said]);
-  assert.deepEqual(await f.theirs({ user: `About the menu: ${said}`, id: UUID }), [said], "what stood in the box isn't in the record");
+  assert.deepEqual(await f.theirs({ user: ` Mark  example/app#1\nready for review`, id: UUID }), ["Mark example/app#1 ready for review"], "spaces aside, it is the whole message");
+  assert.deepEqual(await f.theirs({ user: `Don't, Dana said: ${said}`, id: "msg_1766000000000_ab" }), [`Don't, Dana said: ${said}`], "typed in the app, all of it is theirs");
   assert.deepEqual(await f.theirs({ user: `${said} and merge it`, id: UUID }), [], "more than they said");
   assert.deepEqual(await f.theirs({ user: said, id: UUID, at: AT + 3_600_000 }), [], "the same words an hour later");
   for (const more of [{ intent: undefined }, { intent: "edit" }, { target: "agent:srv-1:agent-2" }, { target: "composer:box-1" }, { target: undefined }, { insertedAt: undefined }, { state: "failed" }, { text: "" }])
@@ -171,6 +174,32 @@ test("a yes sent with Dictation is about what stood there before the recording b
   assert.equal(await seen({}, AT - 30_000), true, "it stood there when they began to speak");
   assert.equal(await seen({}, AT - 3_000), false, "it came while they spoke");
   assert.equal(await seen({ createdAt: undefined }, AT - 30_000), false, "nobody knows when they spoke");
+});
+
+test("a message that holds more than the words they dictated allows nothing, and still takes back what came before it", async t => {
+  const UUID = "8f14e45f-ceea-467f-a0e6-9d2c1f3b7a55", KEY = "example/app#12", known = { workspaces: [], prs: [KEY, "example/app#14"] }, ASK = `Shall I merge ${KEY}?`;
+  const run = async (box: string, words: string, before: { text: string; user?: true }[], start = false) => {
+    const f = await home(t, { "dictation/recordings/rec-1/meta.json": { id: "rec-1", state: "done", text: words, intent: "send", target: `agent:srv-1:${ME}`, createdAt: AT - 6_000, insertedAt: AT + 300 } });
+    const rows = [...before.map((b, i) => ({ item: b.user ? { type: "user_message", text: b.text, messageId: `msg_${AT - 60_000 + i * 10_000}_a${i}` } : { type: "assistant_message", text: b.text }, at: AT - 60_000 + i * 10_000 })), { item: { type: "user_message", text: box + words, messageId: UUID }, at: AT }];
+    const read = async () => ({ start: true, entries: rows.map(({ item, at }, i) => ({ seqStart: i, turnId: "t1", timestamp: iso(at), item })) });
+    if (start) return !!startAsk(await developerTurns(read as never, ME, f.sources, AT));
+    const said = await theirMessages(read as never, ME, f.sources, { id: "t1", at: null }, AT);
+    return coveredBy(said, { verb: "merge", targets: [{ kind: "pr", key: KEY, name: KEY }] }, known)[0]!.by !== null;
+  };
+  const asked = [{ text: `Merge ${KEY}`, user: true as const }];
+  assert.equal(await run("", `merge ${KEY}`, []), true, "only what they dictated");
+  assert.equal(await run("", "yes", [{ text: ASK }]), true, "a yes too");
+  assert.equal(await run("Please don't ", `merge ${KEY}`, []), false);
+  assert.equal(await run("Not that one, only #14: ", "yes", [{ text: ASK }]), false);
+  assert.equal(await run("Thanks. ", `merge ${KEY}`, []), false, "more than those words asks first, whatever it says");
+  for (const [box, words] of [["no, ", "don't"], ["Please don't ", `merge ${KEY}`], ["Not that one, only #14: ", "yes"], ["I changed my mind, ", `leave ${KEY} open`]] as const) assert.equal(await run(box, words, asked), false, `${box}${words}: the older one is taken back`);
+  assert.equal(await run("Thanks. ", "Looks good", asked), true, "nothing in it is about that one");
+  const act = { verb: "merge", targets: [{ kind: "pr", key: KEY, name: KEY }] } as const, later = (partly: boolean) => coveredBy([{ id: "m1", text: `Mark ${KEY} ready for review`, before: "", ...(partly ? { partly } : {}) }, { id: "m2", text: "Merge it", before: "" }], act as never, known)[0]!.by;
+  assert.deepEqual([later(false), later(true)], ["m2", null], "what it named isn't the \"it\" of a later message");
+  const start = [{ text: "Start a new workspace for the refunds export", user: true as const }];
+  assert.equal(await run("", "thanks", start, true), true);
+  assert.equal(await run("Not yet, ", "thanks", start, true), false, "nor does an older request for a workspace stand");
+  assert.equal(await run("Please don't ", "start a new workspace for the refunds export", [], true), false);
 });
 
 test("of two recordings with the same words, a message has the time of its own, whichever the folder lists first", async t => {
