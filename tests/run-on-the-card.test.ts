@@ -9,7 +9,8 @@ import { appendFile, readFile, writeFile } from "node:fs/promises";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { act, create, createElement, theme, type Rendered, type TestNode } from "./support/render";
-import { CLOSE_AFTER_MS, lastingTerminals, TerminalRuns, type RunTerminals } from "../server/terminal-runs";
+import { lastingApi } from "../server/lasting-api";
+import { CLOSE_AFTER_MS, TerminalRuns, type RunTerminals } from "../server/terminal-runs";
 import { lostMessage } from "../shared/terminal-run";
 import { rowChips } from "../shared/row-chips";
 import { shortFolder } from "../shared/terminal-command";
@@ -52,15 +53,15 @@ test("Run types the ask's own words and Enter once, however often and from where
 test("a run's terminal is reached over the worker's own connection, never over a request's client", async () => {
   // Paseo 0.23 ends a request's client with its answer; a run is read and its tab closed long after.
   const did: string[] = []; let made = 0;
-  const lasting = lastingTerminals(work => work(++made as never), n => ({ terminals: {
+  const lasting = lastingApi(work => work(++made as never), n => ({ terminals: {
     create: async () => ({ id: `t${n}` }), ref: (id: string) => ({ write: (d: string) => { did.push(`${n} ${id} ${d}`); return 1; }, kill: async () => { did.push(`${n} ${id} closed`); } }),
-  } }));
+  } })).terminals;
   const { id } = await lasting.create({ workspaceId: "ws-1", name: "deploy", command: "bash", args: [], size: { rows: 24, cols: 80 } }), tab = lasting.ref(id);
   await tab.write("y"); await tab.kill();
   assert.deepEqual(did, ["2 t1 y", "3 t1 closed"], "the connection is taken anew each time, also for a tab kept from before");
-  const old = lastingTerminals(work => work({} as never), () => ({}));
+  const old = lastingApi(work => work({} as never), () => ({})).terminals;
   await assert.rejects(old.ref("t1").kill(), /can't run commands from a card/, "a Paseo without terminals");
-  assert.match(await readFile(new URL("../index.server.ts", import.meta.url), "utf8"), /= lastingTerminals\(\);/);
+  assert.match(await readFile(new URL("../index.server.ts", import.meta.url), "utf8"), /terminals: \(\) => api\.terminals,/);
 });
 
 test("a failure is told at once, and Run again uses the same tab unless the developer went on in it", async t => {

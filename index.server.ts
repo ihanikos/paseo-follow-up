@@ -259,7 +259,7 @@ import { ReportWorkspaces, reportPlace } from "./server/report-send";
 type ServerInfoClient = { getLastServerInfoMessage?: () => ServerInfo };
 import { inboxAnswer } from "./server/etag";
 import { CheckWatches } from "./server/check-watches";
-import { lastingTerminals, TerminalRuns, type TerminalRun } from "./server/terminal-runs";
+import { TerminalRuns, type TerminalRun } from "./server/terminal-runs";
 import { TERMINAL_COLOURS, TerminalScreens } from "./server/terminal-screens";
 import { failedMessage, lostMessage, workedNote, type CommandEnd, type CommandRun } from "./shared/terminal-run";
 import { shortFolder } from "./shared/terminal-command";
@@ -2303,10 +2303,9 @@ export default function contribute(host: PluginServerContext) {
       await queue.enqueueOnce(id, { id, kind: "message", key: run.workspaceId, ref: { agentId }, messageId: stableMessageId(id), text, priority: "now", state: "queued" });
     }
   };
-  const runTerminals = lastingTerminals();
   const terminalRuns = new TerminalRuns(join(directory, "terminal-runs"), {
     shell: () => process.env.SHELL,
-    terminals: () => runTerminals,
+    terminals: () => api.terminals,
     started: (run, at) => commandIs(run, { running: { terminal: run.terminal!, at: new Date(at).toISOString() } }),
     async lost(run, startedAt) {
       await commandIs(run, { ran: { code: null, ms: Date.now() - startedAt, at: new Date().toISOString() } });
