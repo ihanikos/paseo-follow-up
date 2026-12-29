@@ -14,7 +14,8 @@ are pure in `shared/tell-me.ts`). Every root agent gets it, the Assistant too; r
 for, ends its turn, and gets **one message** (`a-wait-ends-with-one-message-and-its-note`):
 
 - `about`: PRs by URL, `owner/repo#N` or number; none means every open PR of the caller's workspace. A PR counts wherever
-  Follow-up follows it, in another workspace too: that workspace is read even while nothing runs there (`CheckWatches.awaited`).
+  Follow-up follows it, in another workspace too: in one that rests, only the PRs waited on are read (`CheckWatches.awaited`,
+  `Engine.readAwaited`), and it goes on resting.
   One no workspace follows counts too, and `owner/repo:branch` stands for that branch's first PR ([below](#outside)).
 - `events`: `checks` (the default), `approved`, `merged`, `live`. All of them, on all the PRs.
 - The message comes when all of it happened, at once when something goes wrong, or at the limit: `minutes`, else 3 h for checks

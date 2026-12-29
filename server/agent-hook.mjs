@@ -177,7 +177,7 @@ export function ghCommands(tool, input) {
 export function openedBy(tool, input, response) {
   if (!SHELL_TOOL.test(String(tool ?? ""))) return [];
   const asked = input?.command ?? input?.cmd, command = Array.isArray(asked) ? asked.at(-1) : asked;
-  if (typeof command !== "string" || !/\b(?:gh|gt|glab)\b/.test(command)) return [];
+  if (typeof command !== "string") return [];
   let r = response;
   if (typeof r === "string" && r.startsWith("{")) try { r = JSON.parse(r); } catch { /* plain output */ }
   if (r?.interrupted || r?.is_error || Number(r?.exit_code ?? r?.metadata?.exit_code ?? 0)) return [];

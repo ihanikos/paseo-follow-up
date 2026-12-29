@@ -166,6 +166,8 @@ export function isHot(w: Workspace): boolean {
 /** The longest an untouched workspace goes without a full observation pass (its time-based rules run then). */
 export const OBSERVE_FULL_MS = 60_000;
 
+/** How long who started an agent is kept: a detached agent has none any more. */
+const PARENT_KEPT_MS = 10 * 60_000;
 /** activate()'s refusal when the workspace was opted out while its discovery ran. */
 export const FOLLOW_TURNED_OFF = "A newer Follow choice replaced this one";
 
@@ -354,6 +356,7 @@ export class Engine {
     // sends). Before 2.0.1-beta.2 it read nothing, so a stale PR error there outlived every Refresh.
     const asleep = o.workspaceId ? current.workspaces.find(w => w.id === o.workspaceId && w.enable_tracking && !w.archived && w.dormant) : undefined;
     if (asleep) await this.refreshPrs(asleep);
+    await this.readAwaited(current.workspaces, o.affected);
     if (!active.length) { await this.afterPass(o.affected); this.error = null; return; }
     // Busy workspaces keep every-tick PR reads: their agent may push or answer review at any moment.
     const keys = (ws: Workspace[]) => new Set(ws.flatMap(w => w.prs.map(p => p.key)));
@@ -517,7 +520,7 @@ export class Engine {
    * Wait for checks (server/check-watches.ts): agents waiting on a PR's checks hear from the reads this pass just made,
    * never from a read of their own (waiting-for-checks-adds-no-github-read). A nudge's pass judges only its workspaces.
    */
-  checkWatches: (Pick<CheckWatches, "watched" | "evaluate"> & Partial<Pick<CheckWatches, "outsideKeys">>) | null = null;
+  checkWatches: (Pick<CheckWatches, "watched" | "evaluate"> & Partial<Pick<CheckWatches, "outsideKeys" | "awaited">>) | null = null;
   /** Scheduled tasks (server/scheduled-tasks.ts): a task's time trigger fires from the pass its due time started. */
   scheduledTasks: Pick<ScheduledTasks, "evaluate"> | null = null;
   /** Since when nothing moves each task (server/stop-clock.ts): read after every pass, at most once a minute. */
@@ -532,6 +535,21 @@ export class Engine {
   outdatedAsks: Pick<OutdatedAsks, "evaluate"> | null = null;
   /** The git part of `finished` (server/finish-git.ts): a few checkouts read after every pass, each at most every 10 min. */
   finishGit: { evaluate(): Promise<void> } | null = null;
+  /**
+   * The PRs of resting workspaces that an agent waits on with tell_me_when, at their usual pace. The workspace keeps resting:
+   * somebody else's question is no use of it, so its agents aren't looked at and a parked Auto-send stays parked.
+   */
+  private async readAwaited(workspaces: readonly Workspace[], affected?: ReadonlySet<string>): Promise<void> {
+    const keys = this.checkWatches?.awaited?.();
+    if (!keys?.size) return;
+    const resting = workspaces.filter(w => w.dormant && w.enable_tracking && !w.archived && (!affected || affected.has(w.id)) && w.prs.some(p => keys.has(p.key)));
+    if (!resting.length) return;
+    const seen = await this.github.observe(resting.flatMap(w => w.prs.filter(p => keys.has(p.key))), { background: true, watched: this.checkWatches!.watched() });
+    const news = (p: Workspace["prs"][number]) => { const o = keys.has(p.key) ? seen.get(p.key) : undefined; return o && (o.error !== p.error || !!o.snapshot && JSON.stringify(o.snapshot) !== JSON.stringify(p.snapshot)) ? o : null; };
+    for (const { id } of resting.filter(w => w.prs.some(news))) await this.store.mutateWorkspace(id, w => {
+      for (const p of w.prs) { const o = news(p); if (!o) continue; p.error = o.error; if (o.snapshot) recordSnapshot(p, o.snapshot, this.now()); }
+    });
+  }
   private restingDeploys = new RestingDeploys();
   /**
    * Resting workspaces' unconfirmed deploys (a-resting-workspace-still-learns-its-deploy): only the deploy check is
@@ -654,15 +672,15 @@ export class Engine {
     }
     return { agents, leads };
   }
-  /** Who started each agent never changes, so Paseo is asked once. Emptied when it grows past any list of agents in use. */
-  private parents = new Map<string, string | null>();
+  /** Who started each agent rarely changes (an agent can be detached), so Paseo is asked every ten minutes. Emptied when it grows past any list of agents in use. */
+  private parents = new Map<string, { id: string | null; at: number }>();
   private async parentOf(id: string): Promise<string | null> {
     const known = this.parents.get(id);
-    if (known !== undefined || !this.gateway.parentOf) return known ?? null;
+    if (known && cacheAge(this.now(), known.at) < PARENT_KEPT_MS || !this.gateway.parentOf) return known?.id ?? null;
     const parent = await this.gateway.parentOf(id).catch(() => undefined);
-    if (parent === undefined) return null;
+    if (parent === undefined) return known?.id ?? null;
     if (this.parents.size >= 2_000) this.parents.clear();
-    this.parents.set(id, parent);
+    this.parents.set(id, { id: parent, at: this.now() });
     return parent;
   }
   /** Who opened each PR (server/pr-openers.ts), put on the PRs before a pass plans. */

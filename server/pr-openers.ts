@@ -26,9 +26,13 @@ export class PrOpeners {
     this.persist = new WriteBehind({ path: join(directory, OPENERS_FILE), encode: v => JSON.stringify(v) });
   }
   async flush(): Promise<void> { await this.persist.flush(); }
+  /** Only a missing file is an empty one: any other failure throws, so no save goes over the 60 days it holds, and the next call reads again. */
   private async load(): Promise<Openers> {
     if (this.value) return this.value;
-    const file = await readFile(join(this.directory, OPENERS_FILE), "utf8").then(t => JSON.parse(t) as unknown).catch(() => null);
+    const path = join(this.directory, OPENERS_FILE);
+    const text = await readFile(path, "utf8").catch(e => { if ((e as NodeJS.ErrnoException).code === "ENOENT") return null; throw e; });
+    let file: unknown = null;
+    if (text !== null) try { file = JSON.parse(text); } catch { await rename(path, `${path}.unread`); console.warn(`[follow-up] ${OPENERS_FILE} isn't valid JSON; kept as ${OPENERS_FILE}.unread`); }
     const read: Openers = {};
     if (file && typeof file === "object") for (const [k, v] of Object.entries(file as Openers)) if (typeof v?.agentId === "string" && typeof v.at === "number") read[k] = { agentId: v.agentId, at: v.at };
     return this.value ??= read;
@@ -46,6 +50,8 @@ export class PrOpeners {
   read(agentId: string, items: readonly unknown[]): Promise<void> { return this.note(agentId, openedPrs(items)); }
   /** What the hook saw since the last look. Moved aside first, so a line appended meanwhile lands in a fresh file. */
   async take(): Promise<void> {
+    // While the record can't be read, what the hook said stays where it is.
+    await this.load();
     const path = join(this.directory, "hook-state", OPENED_FILE), taken = `${path}.${process.pid}.reading`;
     if (!await rename(path, taken).then(() => true, () => false)) return;
     const text = await readFile(taken, "utf8").catch(() => "");

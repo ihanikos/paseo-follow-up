@@ -1,11 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rmdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { OPENED_FILE, OPENER_KEPT_MS, OPENERS_FILE, PrOpeners } from "../server/pr-openers";
 import { onHandedTask, openedPrs, submittedPrs, reconcileSubmittedStacks } from "../server/submissions";
+import { submitsPrs } from "../shared/opened-prs.mjs";
 import { PaseoGateway, type Daemon, type Agent, type withDaemon } from "../server/daemon";
 import { applyDiscovery, extractHistory } from "../server/discovery";
 import { workspace, pr, snapshot, clock } from "./fixtures";
@@ -97,6 +98,19 @@ test("what a call opened: any repository, never a PR it only updated or that was
   assert.deepEqual(openedPrs([shell("gh pr create", "https://github.com/example/app/pull/4", { status: "failed" }), { type: "assistant_message", text: url(2) }]), []);
 });
 
+test("a link that may be another PR's credits nobody", () => {
+  const at = (n: number) => `https://github.com/example/app/pull/${n}\n`, opened = (command: string, output = at(4)) => openedPrs([shell(command, output)]);
+  for (const command of [
+    // The line that says the PR was there already is cut off, or hidden and another command names it.
+    "gh pr create --fill 2>&1 | tail -1", "gh pr create --fill 2>&1 | tail -n 1", "gh pr create --fill |& grep -o 'https.*'", "(gh pr create --fill 2>&1) | tail -1", 'echo "$(gh pr create 2>&1)" | tail -1', "U=$(gh pr create 2>&1 | tail -1); echo $U",
+    "gh pr create --fill 2>/dev/null || gh pr view --json url -q .url", "gh pr create 2>/dev/null || cat url.txt", "gh pr create 2>/dev/null; gh pr view --json url -q .url", "glab mr create | tail -1",
+  ]) assert.deepEqual(opened(command), [], command);
+  assert.deepEqual(opened("gh pr create --fill && cat links.txt", at(4) + at(7)), []);
+  assert.deepEqual(opened("gh pr create -R example/app; gh pr create -R example/app", at(4) + at(7)), ["example/app#4", "example/app#7"]);
+  for (const command of ["gh pr create --fill 2>&1 | tail -3", "gh pr create | tee out.txt | cat", "gh pr create || exit 1", "gh pr create || true", "git log | head -1; gh pr create", 'B=$(git log | head -1) && gh pr create --title "$B"', "gh pr create 2>&1; echo done"])
+    assert.deepEqual(opened(command), ["example/app#4"], command);
+});
+
 test("who opened a PR is kept beside the workspaces, first one said, and put on the PR whenever it gets registered", async t => {
   const dir = await tempDir(t, "follow-openers-"); await mkdir(join(dir, "hook-state"));
   let now = clock;
@@ -118,6 +132,31 @@ test("who opened a PR is kept beside the workspaces, first one said, and put on 
   // Old ones go with the next write.
   now += OPENER_KEPT_MS + 1; await second.read("glazer", [created(9)]); await second.flush();
   assert.deepEqual(Object.keys(JSON.parse(await readFile(join(dir, OPENERS_FILE), "utf8"))), ["example/app#9"]);
+});
+
+test("only a missing record is an empty one: one that can't be read is never written over, and the hook's lines wait for it", async t => {
+  const dir = await tempDir(t, "follow-openers-"), file = join(dir, OPENERS_FILE), lines = join(dir, "hook-state", OPENED_FILE); await mkdir(join(dir, "hook-state"));
+  const kept = JSON.stringify({ "example/app#4": { agentId: "potter", at: clock } }), line = `${JSON.stringify({ a: "thrower", l: ["https://github.com/example/app/pull/6"] })}\n`;
+  // A folder in its place: a read that fails with something else than "not there", as too many open files would.
+  await mkdir(file); await writeFile(lines, line);
+  const o = trackPersistence(dir, new PrOpeners(dir, () => clock));
+  await assert.rejects(o.note("glazer", ["example/app#5"]), { code: "EISDIR" });
+  await assert.rejects(o.take(), { code: "EISDIR" });
+  assert.equal(await readFile(lines, "utf8"), line);
+  await rmdir(file); await writeFile(file, kept);
+  await o.note("glazer", ["example/app#4", "example/app#5"]); await o.take(); await o.flush();
+  assert.deepEqual(Object.entries(JSON.parse(await readFile(file, "utf8")) as Record<string, { agentId: string }>).map(([k, v]) => [k, v.agentId]), [["example/app#4", "potter"], ["example/app#5", "glazer"], ["example/app#6", "thrower"]]);
+  // Damaged for good: kept beside it, and a new one starts.
+  await writeFile(file, '{"example/app#4":{"ag');
+  const again = trackPersistence(dir, new PrOpeners(dir, () => clock)); await again.note("glazer", ["example/app#9"]); await again.flush();
+  assert.deepEqual([Object.keys(JSON.parse(await readFile(file, "utf8"))), await readFile(`${file}.unread`, "utf8")], [["example/app#9"], '{"example/app#4":{"ag']);
+});
+
+test("a command without gh, gt or glab in it is never read letter by letter", () => {
+  const command = (text: string) => ({ toString: () => text, get length(): number { throw new Error("read letter by letter"); } }) as unknown as string;
+  assert.equal(submitsPrs(command("cat <<'E'\nthe high night light\nE\nnpm test")), null);
+  assert.throws(() => submitsPrs(command("cd app && gh pr create")), /letter by letter/);
+  assert.deepEqual(submitsPrs("cd app && gt submit"), { gh: false, gt: true, glab: false });
 });
 
 test("a turn is read at its end for the PRs it opened only for an agent on somebody's open task", () => {

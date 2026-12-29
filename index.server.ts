@@ -548,7 +548,7 @@ export default function contribute(host: PluginServerContext) {
     await settleWithin(Promise.all(repos.map(async repo => { const reason = await deployments.problem(repo); if (reason) faults.push({ repo, reason }); })), 3_000);
     const unset = o?.trigger?.event === "deploy" ? repos.filter(repo => !deployments.configured(repo)) : [];
     const silent: string[] = [];
-    if (o && !o.trigger && o.dependencyStage === "released") await settleWithin(Promise.all([...new Set(o.afterPrs.flatMap(k => w.prs.find(p => p.key === k)?.repo ?? []))].map(async repo => { if (await prReleases.publishes(repo) === false) silent.push(repo); })), 3_000);
+    if (o && !o.trigger && o.untilReleased) await settleWithin(Promise.all([...new Set(o.afterPrs.flatMap(k => w.prs.find(p => p.key === k)?.repo ?? []))].map(async repo => { if (await prReleases.publishes(repo) === false) silent.push(repo); })), 3_000);
     return [silent.length ? agentText.noReleasesNote(silent) : null, faults.length ? agentText.deployNotWorkingNote(faults) : null, unset.length ? agentText.deployNoCheckNote(unset) : null].filter(Boolean).join(" ") || null;
   };
   const github = new Github(undefined, graphite, deployments);
@@ -624,7 +624,6 @@ export default function contribute(host: PluginServerContext) {
     outside: new OutsideReads({ observe: (prs, o) => github.observe(prs, o), api: githubApi(), off: () => github.off(), resting: owner => github.resting(owner), spent: (owner, rate) => github.noteBudget(owner, rate) }),
   });
   engine.checkWatches = checkWatches;
-  gateway.awaited = () => checkWatches.awaited();
   // a-repair-goes-to-the-prs-agent: who opened each PR, from the hook, the end of a turn and the histories discovery reads.
   const prOpeners = engine.openers = new PrOpeners(directory);
   const noteOpened = (agentId: string, items: readonly unknown[]) => void prOpeners.read(agentId, items).catch(() => undefined);

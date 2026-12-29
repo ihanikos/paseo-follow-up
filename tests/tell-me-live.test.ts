@@ -157,7 +157,7 @@ test("a PR that doesn't exist is said at once, and one a workspace takes over go
   r.world.prs["example/app#41"] = () => ({ snapshot: snapshot(41, T0 + 1_000), error: null });
   await r.ask({ about: ["example/app#41"], events: ["merged"] });
   r.state.workspaces[0]!.prs.push(followed(41)); await r.pass(T0 + MIN);
-  assert.deepEqual([[...r.store.awaited()], r.store.outsideKeys()], [["own"], []]);
+  assert.deepEqual([[...r.store.awaited()], r.store.outsideKeys()], [["example/app#41"], []]);
   r.state.workspaces[0]!.prs[0] = followed(41, { state: "MERGED" });
   assert.deepEqual(await r.pass(T0 + 2 * MIN), ["Follow-up: example/app#41: merged."]);
 });

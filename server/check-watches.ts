@@ -23,6 +23,8 @@ export const WATCH_FILE = "check-watches.json";
 const HEAD_VERDICTS = new Set<Verdict["kind"]>(["passed", "failed", "cancelled", "unreported", "conflict", "queue-waits", "queue-stuck"]);
 export const checksItemId = (w: Pick<CheckWatch, "agentId" | "id">) => `checks:${w.agentId}:${w.id}`;
 
+const tellItemId = (t: Pick<Tell, "agentId" | "id" | "tries">) => `checks:${t.agentId}:${t.id}:${t.tries}`;
+
 /** The results a later wait doesn't say again (invariant 876.4). */
 const isGreen = (kind: string | undefined): kind is HeardResult["kind"] => kind === "passed" || kind === "queue-waits";
 
@@ -105,8 +107,8 @@ export class CheckWatches {
   async forChecks(): Promise<Pick<CheckWatch, "agentId" | "prKey" | "until">[]> {
     return [...await this.load(), ...this.tells.filter(t => t.events.includes("checks")).flatMap(t => t.prs.filter(p => !parseBranchRef(p.prKey)).map(p => ({ agentId: t.agentId, prKey: p.prKey, until: t.until })))];
   }
-  /** The workspaces a wait needs read, another agent's own resting one too. */
-  awaited(): ReadonlySet<string> { return new Set(this.tells.flatMap(t => t.prs.flatMap(p => p.workspaceId || []))); }
+  /** The PRs tell_me_when waits on: the engine reads these in a resting workspace too, and nothing else there; those no workspace follows are `outsideKeys`. */
+  awaited(): ReadonlySet<string> { return new Set(this.tells.flatMap(t => t.prs.flatMap(p => p.workspaceId ? p.prKey : []))); }
   /** PRs waited for that no workspace follows: github.ts keeps what it remembers of them as long as the wait lasts. */
   outsideKeys(): string[] { return this.tells.flatMap(t => t.prs.flatMap(p => p.workspaceId || parseBranchRef(p.prKey) ? [] : p.prKey)); }
   async listTells(agentId?: string): Promise<Tell[]> {
@@ -267,6 +269,7 @@ export class CheckWatches {
   private async evaluateTells(ids?: ReadonlySet<string>): Promise<void> {
     if (!ids) await this.deps.outside?.look(this.tells, this.watched()).catch(error => console.warn(`[follow-up] couldn't read what a wait names outside the workspaces: ${error instanceof Error ? error.message : String(error)}`));
     if (!this.tells.length) return;
+    await this.unstick();
     const state = await this.deps.snapshot();
     for (const tell of this.tells) {
       if (tell.answering || tell.sending || ids && !tell.prs.some(p => ids.has(p.workspaceId)) && this.now() < Date.parse(tell.until)) continue;
@@ -279,8 +282,22 @@ export class CheckWatches {
       if (!this.queue) continue;
       const sent: Tell = { ...next, sending: true, tries: tell.tries + 1 };
       this.saveTells(this.tells.map(t => t === tell ? sent : t));
-      this.queue.enqueue({ id: `checks:${tell.agentId}:${tell.id}:${sent.tries}`, kind: "checks", key: agent?.workspaceId ?? (tell.prs[0]!.workspaceId || tell.agentId), ref: { agentId: tell.agentId, prKey: answers[0]!.prKey, tell: tell.id, tries: String(sent.tries), sign: endSign(end, answers) },
+      this.queue.enqueue({ id: tellItemId(sent), kind: "checks", key: agent?.workspaceId ?? (tell.prs[0]!.workspaceId || tell.agentId), ref: { agentId: tell.agentId, prKey: answers[0]!.prKey, tell: tell.id, tries: String(sent.tries), sign: endSign(end, answers) },
         messageId: `tell-${tell.id}-${sent.tries}`, text: tellText(sent, end, answers, this.who(sent, state)), priority: "now", state: "queued" });
+    }
+  }
+  /**
+   * A wait whose message is on the queue no more, without the wait having heard how it ended (a lost queue file, a stop in
+   * between), is settled as the queue says, or waits again. One whose message failed (its agent's conversation is gone, or it was stopped)
+   * is left to the developer's Resend until its limit; the limit gets one message more, and then the wait is over.
+   */
+  private async unstick(): Promise<void> {
+    if (!this.queue) return;
+    for (const tell of this.tells.filter(t => t.sending)) {
+      const item = this.queue.get(tellItemId(tell)), state = item?.state;
+      if (state === "queued" || state === "sending" || state === "uncertain" || state === "failed" && this.now() < Date.parse(tell.until)) continue;
+      if (item && (state !== "failed" || Date.parse(item.createdAt) >= Date.parse(tell.until))) { await this.tellSettled(item.ref, state === "sent"); continue; }
+      this.saveTells(this.tells.map(t => t === tell ? { ...t, sending: false } : t));
     }
   }
   /** Right before a wait's message goes: does it still say what is so? A head that moved or an approval taken back puts the wait back. */

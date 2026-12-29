@@ -237,7 +237,12 @@ export const obligationSchema = lazySchema(() => z.object({
    */
   report: z.object({ fingerprint: z.string().max(64), file: z.string().max(4096), occurrences: z.number().int().positive(), lastAt: z.string() }).optional(),
   enable_follow_up: z.boolean().default(false), revision: z.number().int().nonnegative(),
-  dependencyStage: z.enum(["merged", "deployed", "released"]).optional(), category: z.enum(["follow_up", "pr_lifecycle"]).optional(),
+  dependencyStage: z.enum(["merged", "deployed"]).optional(), category: z.enum(["follow_up", "pr_lifecycle"]).optional(),
+  /**
+   * It waits for the release, which comes after `dependencyStage` "deployed" (read both with `taskStage`). A field of its own:
+   * an older version drops one it doesn't know, but refuses the whole state, bundle or list over an unknown stage.
+   */
+  untilReleased: z.boolean().optional(),
   previousTitles: z.array(z.string()).optional(),
   communication: communicationSchema.optional(),
   trigger: taskTriggerSchema.nullable().optional(),
@@ -407,6 +412,8 @@ export const ownerRepairSchema = lazySchema(() => z.object({
   opener: idSchema.optional(),
   /** Its turn ended and GitHub still shows one of them: it keeps them, but holds none of Auto-send's turns any more. */
   triedAt: z.string().optional(),
+  /** Since when only a job its agent left running moves, its own turn over. */
+  jobSince: z.string().optional(),
   /** What the PRs looked like (`print`), and when that last changed: a push or any other change is movement. */
   print: z.string().optional(), changedAt: z.string().optional(),
   /** Returned: the agent above it, which hears next. */
