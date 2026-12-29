@@ -26,13 +26,13 @@ const ask = (over: Partial<RelayRequest> = {}): RelayRequest => ({ id: "ctx-0000
 async function owedLine(t: { after(fn: () => unknown): void }) {
   const f = { now: T0, straight: [] as { chat: string | null; key: string }[], said: [] as (string | null)[], sent: [] as string[], directory: await tempDir(t, "two-people-") };
   const owed = new LineOwed({
-    directory: f.directory, now: () => f.now, agent: async () => "assistant-1", turn: () => null, away: async () => null, guard: async () => null, resets: async () => T0 + 5 * 3_600_000,
+    directory: f.directory, now: () => f.now, agent: async () => "assistant-1", turn: () => null, again: async () => null, away: async () => null, guard: async () => null, resets: async () => T0 + 5 * 3_600_000,
     send: async m => { f.sent.push(m.key); }, item: async () => ({ state: "sent", reason: null, leftAt: T0, behind: false, to: "assistant-1" }),
     theirs: async (_line, chat) => chat === null || BOTH.some(u => String(u.chatId) === chat),
     post: async (_line, chat) => { f.said.push(chat); }, straight: async o => { f.straight.push({ chat: o.chat, key: o.key }); return "sent"; }, withdraw: async () => true,
   });
   t.after(() => owed.stop());
-  return { f, owed, out: () => owed.turnEnded({ agent: "assistant-1", startedAt: T0, endedAt: f.now, kind: "failed", why: "Claude AI usage limit reached|1", provider: "claude" }), pass: (ms: number) => { f.now += ms; return owed.settled(); } };
+  return { f, owed, out: () => owed.turnEnded({ agent: "assistant-1", startedAt: T0, endedAt: f.now, kind: "failed", why: "Claude AI usage limit reached|1", provider: "claude", turnId: null, compacted: false }), pass: (ms: number) => { f.now += ms; return owed.settled(); } };
 }
 /** The relay as index.server.ts builds it for these people; `last` is whoever wrote last. */
 const relayFor = (directory: string, paired = BOTH) => new RelayReturn({ directory, now: () => T0, route: async chat => { const chatId = askersChat(chat, paired); return { chatId, bot: BOT, replyTo: chatId && chatId + 90_000 }; } });

@@ -126,6 +126,7 @@ export class HeldReviews {
 
   /** The hash of the words a comment of this PR had when it was deleted or sent; null: it wasn't. */
   async goneWords(key: string, id: string): Promise<string | null> { await this.load(); const of = `${key} ${id} `; return [...this.gone].find(x => x.startsWith(of))?.slice(of.length) ?? null; }
+  async isGone(id: string): Promise<boolean> { await this.load(); return this.gone.has(id); }
   async forgo(comments: readonly string[]): Promise<void> { await this.load(); for (const id of comments) remember(this.gone, id); this.store.set({ ...this.value }); }
   /** Whether an Undo already took this hold back. */
   isTaken(id: string): boolean { return this.taken.has(id); }
@@ -138,6 +139,8 @@ export class HeldReviews {
     this.put(r.key, { ...r, id, state: "held", at, sendAt: at + UNDO_MS });
     this.arm();
   }
+  /** One that is on GitHub before it was held: it has gone, under its own name. */
+  async found(h: HeldReview): Promise<void> { await this.load(); this.put(h.key, { ...h, state: "sent", at: this.d.now() }); }
   /**
    * Undo: the review never went, and its words stay the PR's unsent review. With `id` it takes back that very hold and
    * never another one that waits there now (a second window's): false when that one went, is going or came back.

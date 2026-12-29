@@ -19,8 +19,8 @@ import type { Verdict } from "../shared/review-session";
  * they went out, so only the developer sends them again.
  */
 export type Mine = { text?: string; told?: string[]; base?: string; blind?: boolean; way?: Way; host?: string; at?: number; back?: true; maybe?: true; from?: From[]; /** Other pages' copies of what these words went on from, still on disk because these couldn't be written: they go once these are. */ over?: From[] };
-/** An entry of another page, as it was written last. */
-type From = { key: string; at?: number | undefined };
+/** An entry of another page, as it was written last. `words`: it is the Summary typed on the PR's own page, and says these. */
+export type From = { key: string; at?: number | undefined; words?: string };
 /** `id`: its hold, this page's own name for it. `words`: went with it. `undo`: being taken back. `why`: nobody answered it, or no. `never`: it was never sent. */
 export type Way = { id: string; verdict: Verdict; words: string; at: number; undo?: true; why?: string; never?: true };
 const WORDS = "review-session-words", NO_WORDS: Record<string, Mine> = {}, PRE = "pr-review:words:", readers = new Set<() => void>();
@@ -44,24 +44,24 @@ const entry = (key: string): Mine | null => {
   } catch { return null; }
 };
 /** Still as it was found: what its page wrote since, or cleared, is that page's own. */
-const same = (f: From) => { const m = entry(f.key); return !!m && m.at === f.at; };
+const same = (f: From) => { if (f.words !== undefined) return readKept<From | null>(f.key, null)?.words === f.words; const m = entry(f.key); return !!m && m.at === f.at; };
 
-/** The one place that writes. `host` stays; an entry of another page is taken over once something changed here. */
-export const keep = (key: string, m: Mine) => {
-  const { [key]: was, ...rest } = allMine(), from = was?.from, over = from ?? was?.over, none = m.text === undefined && !m.told && !m.way;
-  if (from && !none && m.text === was!.text && m.way?.id === was!.way?.id && m.way?.undo === was!.way?.undo && m.maybe === was!.maybe) {
+/** The one place that writes. `host` stays; an entry of another page is taken over once something changed here. `took`: so is this Summary. */
+export const keep = (key: string, m: Mine, took?: From) => {
+  const { [key]: was, ...rest } = allMine(), from = was?.from, over = [...from ?? was?.over ?? [], ...took ? [took] : []], none = m.text === undefined && !m.told && !m.way;
+  if (from && !took && !none && m.text === was!.text && m.way?.id === was!.way?.id && m.way?.undo === was!.way?.undo && m.maybe === was!.maybe) {
     const next = { ...m, host: was!.host, at: was!.at, from };
     // That a save was tried is known here only, so it is written here; the words are still that page's, which may send them.
     if (`${m.told}` !== `${was!.told}`) writeKept(page() + key, { ...next, at: next.at = Date.now() }, null);
     set({ ...rest, [key]: next }); return;
   }
   const { from: _, over: __, ...next } = { ...m, ...(was?.host ? { host: was.host } : {}), at: Date.now() };
-  if (was && !from && !none && JSON.stringify({ ...was, at: 0 }) === JSON.stringify({ ...next, at: 0 })) return;
+  if (was && !from && !took && !none && JSON.stringify({ ...was, at: 0 }) === JSON.stringify({ ...next, at: 0 })) return;
   // Without words of its own there is nothing to find again.
   const own = page() + key, put = next.text === undefined && !next.way ? null : next; writeKept(own, put, null);
   // The other page's copy goes once these are really on disk: with a full storage it is all there is.
-  const safe = !over || !put || written(own) === JSON.stringify(put);
-  if (safe) over?.filter(same).forEach(f => writeKept(f.key, null, null));
+  const safe = !over.length || !put || written(own) === JSON.stringify(put);
+  if (safe) over.filter(same).forEach(f => writeKept(f.key, null, null));
   set(none ? rest : { ...rest, [key]: safe ? next : { ...next, over } });
 };
 /** Takes up what other loads of this page left, the newest of each PR; an older one's turn comes once that is done with. Two are never joined. */

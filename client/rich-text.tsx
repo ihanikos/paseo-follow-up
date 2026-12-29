@@ -527,7 +527,7 @@ function TaskBox({ done, colors: c, size }: { done: boolean; colors: Colors | un
   return <View accessibilityRole="checkbox" accessibilityLabel={done ? "Done" : "Not done"} accessibilityState={{ checked: done, disabled: true }} aria-checked={done} aria-disabled
     style={{ width: size, height: size, marginTop: Math.round(size * 0.22), flexShrink: 0, borderRadius: 3, borderWidth: 1.5,
       borderColor: done ? on : withAlpha(c?.foregroundMuted ?? NEUTRAL, 0.7), backgroundColor: done ? on : "transparent", alignItems: "center", justifyContent: "center" }}>
-    {done ? <Icon name="Check" size={size - 4} color={c?.surface0 ?? "#ffffff"} /> : null}
+    {done ? <Icon name="Check" size={size - 4} color={c?.accentForeground ?? "#ffffff"} /> : null}
   </View>;
 }
 

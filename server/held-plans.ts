@@ -1,3 +1,4 @@
+import type { AskedStarts, RequestUse } from "./open-requests";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { DEVELOPER, type Actor } from "../shared/actor";
@@ -107,12 +108,14 @@ const QUESTION_MAX = 2000, REASON_MIN = 80, REASON_MAX = 300;
 /** What an option's consequence can hold (shared/questions.ts). */
 const CONSEQUENCE_MAX = 600;
 
-const what = (p: Pick<HeldPlan, "view">) => p.view.keys.length ? p.view.keys.join(", ") : `"${clipText(p.view.title, 80)}"`;
+const nameOf = (p: Pick<HeldPlan, "view">, max = 80) => p.view.keys.length ? p.view.keys.join(", ") : `"${clipText(p.view.title, max)}"`;
+const what = (p: Pick<HeldPlan, "view">) => nameOf(p);
 const several = (n: number) => n === 1 ? "1 workspace" : `${n} workspaces`;
 const quote = (text: string) => text.trim().split(/\r\n?|[\n\u2028\u2029]/).map(l => `> ${l}`.trimEnd()).join("\n");
-function startLabel(plans: readonly Pick<HeldPlan, "view">[]): string {
+/** `max`: how much of a name it says; a chat line says each whole. */
+function startLabel(plans: readonly Pick<HeldPlan, "view">[], max?: number): string {
   const projects = new Set(plans.map(p => p.view.project));
-  const list = plans.map(p => `${what(p)}${projects.size > 1 ? ` in ${p.view.project}` : ""}`).join(plans.some(p => p.view.keys.length > 1) ? "; " : ", ");
+  const list = plans.map(p => `${nameOf(p, max)}${projects.size > 1 ? ` in ${p.view.project}` : ""}`).join(plans.some(p => p.view.keys.length > 1) ? "; " : ", ");
   return `Start ${several(plans.length)}${projects.size === 1 && plans[0]!.view.project ? ` in ${plans[0]!.view.project}` : ""}: ${list}`;
 }
 /** The workspaces its issues already have, each said once. `alone`: no other start on the option, so "both" is clear. */
@@ -122,12 +125,12 @@ function takenLines(p: Pick<HeldPlan, "view" | "taken">, alone: boolean): string
     return `${all ? keys.length === 2 ? "Both" : `All ${keys.length}` : andList(keys)} already ${keys.length > 1 ? "have" : "has"} the workspace "${p.taken.find(t => t.workspaceId === id)!.title}".`;
   });
 }
-function startConsequence(plans: readonly Pick<HeldPlan, "view" | "agent" | "taken" | "input">[]): string {
+function startConsequence(plans: readonly Pick<HeldPlan, "view" | "agent" | "taken" | "input">[], max?: number): string {
   return plans.flatMap(p => {
     const own = (k: HeldPlan["view"]["own"][number]) => p.view.own.includes(k);
     // The usual name, a new branch from the usual base and the usual agent go without saying. Anything else is named.
     const how = [own("name") && `named "${p.view.title}"`, !p.view.base ? p.input.workspace === "local" ? "in the project's own folder" : "on the PR's branch" : own("base") && `on a new branch from ${p.view.base}`, own("agent") && `with ${p.agent}`].filter(Boolean).join(", ");
-    return [...(how ? [`${plans.length > 1 ? `${what(p)}: ${how}` : how[0]!.toUpperCase() + how.slice(1)}.`] : []), ...takenLines(p, plans.length === 1)];
+    return [...(how ? [`${plans.length > 1 ? `${nameOf(p, max)}: ${how}` : how[0]!.toUpperCase() + how.slice(1)}.`] : []), ...takenLines(p, plans.length === 1)];
   }).join(" ");
 }
 /** Someone's words after a colon: one line goes on it, more lines are quoted one by one, so none reads as the worker's. */
@@ -137,6 +140,8 @@ export const cardBrief = (o: { keys: readonly string[]; brief: string; task: str
   o.keys.length ? o.brief && `It is also told, in the Assistant's words:${words(o.task)}` : `It is told, in the Assistant's words:${words(o.task)}`, o.note);
 /** The developer's own words under it. */
 const withNote = (brief: string, note?: string | null) => [brief, note && `${brief ? "And" : "It is also told,"} in the developer's words:${words(note)}`].filter(Boolean).join("\n");
+/** A brief as plain text: a chat line shows `quote`'s marks as characters. An empty line ends each quote instead. */
+const unquoted = (brief: string) => brief.split("\n").map((l, i, all) => /^>( |$)/.test(l) ? l.slice(2) : l && i && /^>( |$)/.test(all[i - 1]!) ? `\n${l}` : l).join("\n");
 /** Away from its option, each text says whose it is: the option, and with several starts on it their issues. */
 const startBackground = (plans: readonly Pick<HeldPlan, "view">[], letter: string) => plans.flatMap(p => p.view.brief ? [`With ${[letter, ...(plans.length > 1 ? [what(p)] : [])].join(", ")}: ${p.view.brief}`] : []).join("\n\n");
 /**
@@ -149,22 +154,23 @@ function startOption(plans: readonly Pick<HeldPlan, "view" | "agent" | "taken" |
   return { label: startLabel(plans), ...(consequence ? { consequence } : {}), more: fits ? "" : startBackground(plans, letter) };
 }
 
+/** The most a chat line says of one option's start. Over it, the press there does nothing and says to open the card. */
+const CHAT_START_MAX = 830;
 /**
- * What a press on an option starts beside its label, for a chat line, or null for an option that starts nothing or says
- * it all. A long brief is cut there, and says that the card has the rest.
+ * decisions-a-person-can-read: one option of a card on a chat line. `label` is its line and `under` what a person must
+ * know besides: only what isn't the usual (`startConsequence`), and that the new agent is told more. `brief` is all of
+ * that, for the button that shows it, as plain text. `whole`: every name stands there; else a press there does nothing.
  */
-export function startUnder(q: { plans?: unknown[]; acts?: unknown[] }, letter: string): string | null {
-  const of = plansOf(q).filter(p => p.state === "held" && p.letter === letter);
-  if (!of.length) return actUnder(q, letter);
-  const more = of.length > 1 ? startBackground(of, letter) : of[0]!.view.brief, cut = clipText(more, 700);
-  return [startConsequence(of), cut, cut === more ? "" : "The rest is on its card in Paseo."].filter(Boolean).join("\n") || null;
-}
-/** The whole line of each option that starts work, for a message whose own words can be the Assistant's. */
-export const startLines = (q: { plans?: unknown[]; acts?: unknown[]; options: readonly { letter: string; label?: string }[]; recommend?: string | null }): string[] => q.options.flatMap(o => {
+export function onALine(q: { plans?: unknown[]; acts?: unknown[] }, o: { letter: string; label: string }): { label: string; under: string | null; brief: string | null; whole: boolean } {
   const of = plansOf(q).filter(p => p.state === "held" && p.letter === o.letter);
-  if (actIds(q, o.letter).length) return [[`${o.letter}. ${o.label}${q.recommend === o.letter ? " (Recommended)" : ""}`, actUnder(q, o.letter)].filter(Boolean).join("\n")];
-  return of.length ? [[`${o.letter}. ${startLabel(of)}${q.recommend === o.letter ? " (Recommended)" : ""}`, startUnder(q, o.letter)].filter(Boolean).join("\n")] : [];
-});
+  if (!of.length) return { label: o.label, under: actUnder(q, o.letter), brief: null, whole: true };
+  const told = of.filter(p => p.view.brief), brief = told.length ? unquoted(of.length > 1 ? startBackground(of, o.letter) : of[0]!.view.brief) : null;
+  const by = [told.some(p => p.view.brief.includes("in the Assistant's words")) && "instructions from the Assistant", told.some(p => p.view.brief.includes("in the developer's words")) && "what you wrote"].filter(Boolean).join(" and ");
+  const more = brief ? told.length === 1 && of.length > 1 ? `${nameOf(told[0]!, Infinity)} also gets ${by}.` : `${of.length > 1 ? "They also get" : "It also gets"} ${by}.` : "";
+  const label = startLabel(of, Infinity), under = [startConsequence(of, Infinity), more].filter(Boolean).join(" ");
+  return label.length + under.length <= CHAT_START_MAX ? { label, under: under || null, brief, whole: true }
+    : { label: `Start ${several(of.length)}`, under: "Not all of it fits here, so this button doesn't start it. Open its card in Paseo.", brief, whole: false };
+}
 /** What a chat's button says for an option that starts work: short, because the line with the issues is in the message. */
 export const startButton = (q: { plans?: unknown[] }, letter: string) => { const n = plansOf(q).filter(p => p.state === "held" && p.letter === letter).length; return n ? `Start ${several(n)}` : null; };
 
@@ -235,7 +241,7 @@ export function onePlanOneCard(w: Pick<Workspace, "questions">, arrived: Arrived
 /** What a start is about, to tell whether two are the same work. */
 export type StartOf = { id: string; keys: readonly string[]; projectId: string | null; branch: string | null; title: string };
 /** A start the Assistant asks for: with what the gate is asked for (Dispatch's `gate`), every key of either kind or null. */
-export type AskedStart = StartOf & { ask: string | readonly string[] | null; /** The Assistant's handoff. */ handoff?: boolean };
+export type AskedStart = StartOf & { ask: string | readonly string[] | null; /** The Assistant's handoff. */ handoff?: boolean; /** Its task and title, to tell which request it is for. */ work?: string };
 /** The id of a start that gets no record here (another host's, or one Paseo makes directly): after a restart nobody knows whether it began. */
 export const unrecorded = (planId: string) => `unrecorded:${planId}`;
 /** A press a start stands on (a-press-is-remembered): its question, the issue ("" for work without one), and whether it counts for one start only. */
@@ -437,6 +443,8 @@ export type HeldPlansDeps = {
   handoffs?: { started(input: { dispatchId: string; title: string; origin: HandoffOrigin }): Promise<void> };
   /** The starts that still wait for another host (server/fleet.ts outbox). */
   elsewhere?(): Promise<readonly OutboxItem[]>;
+  /** Which of the developer's requests in chat a start used up (a-request-counts-until-it-is-done). Absent (tests): only their newest message counts. */
+  requests?: AskedStarts;
   now?(): number;
   log?(line: string): void;
   retryMs?: number;
@@ -463,6 +471,8 @@ export class HeldPlans {
   private confirming = new Set<string>();
   private turn: Promise<unknown> = Promise.resolve();
   constructor(private d: HeldPlansDeps) {}
+  /** Read by the gate, off the same moment as the chat. */
+  get asked(): AskedStarts | undefined { return this.d.requests; }
   private now() { return this.d.now?.() ?? Date.now(); }
   private get checkMs() { return this.d.checkMs ?? CHECK_MS; }
   private async question(id: string): Promise<Question | undefined> { return (await this.d.store.snapshot()).assistant?.questions.find(q => q.id === id); }
@@ -474,10 +484,11 @@ export class HeldPlans {
   async open(ready: () => Promise<void> = async () => undefined): Promise<void> {
     try {
       await ready();
+      await this.d.requests?.begin();
       this.opened = true;
       for (const i of await this.d.elsewhere?.() ?? []) if (i.start) this.inChat.set(i.start.id, { ...i.start, branch: null, host: i.hostLabel });
       const questions = (await this.d.store.snapshot()).assistant?.questions ?? [];
-      for (const by of questions.flatMap(openStarts)) if (!this.inChat.has(by)) this.inChat.set(by, null);
+      for (const by of [...questions.flatMap(openStarts), ...await this.d.requests?.open() ?? []]) if (!this.inChat.has(by)) this.inChat.set(by, null);
       await Promise.all([...questions.filter(isStarting).map(q => this.run(q.id)), ...[...this.inChat.keys()].map(id => this.settleChat(id))]);
     } catch (error) {
       this.d.log?.(`pressed plans can't start: ${line(error)}`);
@@ -532,16 +543,19 @@ export class HeldPlans {
   }
   private async over(id: string, off: boolean): Promise<void> {
     if (await this.used(id)) await this.d.store.mutateWorkspace(ASSISTANT_KEY, w => settleIn(w, id, off));
+    await this.d.requests?.settled(id);
     this.inChat.delete(id);
   }
   /** A restart cut off a start that has no record: it may be running, so what it used up stays used, and that is said. */
   private async unknown(id: string): Promise<void> {
-    const on = ((await this.d.store.snapshot()).assistant?.questions ?? []).filter(q => openStarts(q).includes(id)).map(q => q.id);
+    const on = ((await this.d.store.snapshot()).assistant?.questions ?? []).filter(q => openStarts(q).includes(id)).map(q => q.id), words = !on.length && !!(await this.d.requests?.open())?.includes(id);
     await this.over(id, false);
+    if (words) this.d.tell("Follow-up notice: a start the developer asked for in chat was cut off when Follow-up restarted, and it can't tell whether it started. Look for it before anything else. If it isn't there, ask the developer again on a card.");
     if (on.length) this.d.tell(`Follow-up notice: a start of what ${on.join(" and ")} asked about was cut off when Follow-up restarted, and it can't tell whether it started. Look for it before anything else. If it isn't there, ask the developer again on a card.`);
   }
   /** `why` null: it was refused before it began, and the tool's reply says so. */
   private async giveBack(id: string, why: string | null, /** What to say it was when nothing comes back: it stood on their own words. */ named?: string): Promise<void> {
+    await this.d.requests?.giveBack(id);
     const back = await this.used(id) ? await this.d.store.mutateWorkspace(ASSISTANT_KEY, w => giveBackIn(w, id, why)) : [];
     this.inChat.delete(id);
     // Its old message on a line closed with it, so it goes out again, whether or not the start had begun.
@@ -788,15 +802,20 @@ export class HeldPlans {
    * refused while the same work is on its way, when its own card has gone, or when a press it stands on (`presses`) was
    * used. Returns how to give everything back when the start is refused after all.
    */
-  async claim(start: StartOf, presses: readonly UsedPress[] = []): Promise<(() => Promise<void>) | null> {
-    const records = await this.d.dispatch.records(), busy = this.busy(start, records);
+  async claim(start: StartOf, presses: readonly UsedPress[] = [], /** Their words it stands on. */ requests: readonly RequestUse[] = []): Promise<(() => Promise<void>) | null> {
+    const now = (await this.d.store.snapshot()).assistant, records = await this.d.dispatch.records(), busy = this.busy(start, records);
     if (busy) throw new Error(`Nothing started: ${busy}`);
+    // Before this one is in the press's way: a press that tries again meanwhile would find it here and give up, and neither would start.
+    const first = now && dueElsewhere(now, start, overlaps);
+    if (first) throw new Error(pressed(first));
     // The same plan again at the same moment: the first one's entry is its own to remove.
     if (this.inChat.has(start.id)) throw new Error("Nothing started: this plan is starting already.");
     // In the same step as the check, so two at the same moment see each other.
     this.inChat.set(start.id, start);
+    let took = false;
     try {
       const arrived = await this.arrivals();
+      if (requests.length) { await this.d.requests?.use(start.id, requests); took = true; }
       if (presses.length || (await this.d.store.snapshot()).assistant?.questions.some(q => q.plans)) await this.d.store.mutateWorkspace(ASSISTANT_KEY, w => {
         const unread = w.questions.find(q => reading(q, arrived) === "waits" && plansOf(q).some(p => p.id !== start.id && overlaps(startOf(p), start))), own = holding(w.questions, start.id);
         // A noted plan that is starting: its answer was read long ago.
@@ -807,7 +826,11 @@ export class HeldPlans {
         usePresses(w, start, presses);
         claimIn(w, start, "in chat", new Date(this.now()).toISOString(), start.id);
       });
-    } catch (error) { this.inChat.delete(start.id); throw error; }
+    } catch (error) {
+      if (took) await this.unclaim(start.id);
+      this.inChat.delete(start.id);
+      throw error;
+    }
     return () => this.unclaim(start.id);
   }
 }

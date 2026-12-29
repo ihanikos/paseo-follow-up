@@ -46,7 +46,7 @@ test("every surface counts countedAlerts and draws the invite in the suggested s
   for (const f of ["client/home.tsx", "client/sidebar-view.tsx"]) {
     const src = read(f);
     assert.match(src, /raised=\{<(?:><)?AlertRows[^>]*alerts=\{drawnAlerts\(alerts\)\}/, `${f}: raised rows leave the invite out`);
-    assert.match(src, /suggested=\{alerts\.some\(isInvite\) \? <AlertRows[^>]*alerts=\{alerts\.filter\(isInvite\)\}/, `${f}: the invite in the suggested slot`);
+    assert.match(src, /const last = lastAlerts\(alerts\);[^]*suggested=\{last\.length \? <AlertRows[^>]*alerts=\{last\}/, `${f}: the invite in the suggested slot`);
   }
 });
 

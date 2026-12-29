@@ -54,7 +54,7 @@ test("slack setup, start to end: two pastes connect by themselves, the code in a
   assert.deepEqual(app, { box: "app", moved: false, ok: true, retry: false, problem: null, fix: null, other: null });
   const half = await r.channel.status();
   assert.deepEqual([half.connected, half.tokens.app, half.tokens.bot], [false, "checked", "empty"]);
-  assert.equal(half.tokens.pages.oauth, `https://api.slack.com/apps/${FAKE_APP}/oauth`, "the app token names its app: the links go to its own pages");
+  assert.equal(half.tokens.pages.install, `https://api.slack.com/apps/${FAKE_APP}/install-on-team`, "the app token names its app: the links go to its own pages");
   assert.deepEqual((await r.files()).filter(([f]) => f.endsWith("token")), [], "half a pair is on no disk");
 
   assert.equal((await r.channel.paste(r.fake.botToken, "bot")).ok, true);
@@ -300,7 +300,7 @@ test("slack setup: a token revoked later says which one, and a new one brings th
   await assert.rejects(r.channel.withApi(api => api.authTest()));
   const bot = await r.channel.status();
   assert.deepEqual([bot.tokens.app, bot.tokens.bot], ["kept", "refused"]);
-  assert.match(bot.tokens.why!.fix!, /Reinstall/);
+  assert.match(bot.tokens.why!.fix!, /^Under Install App, install it again/);
   const sockets = r.fake.sockets.length;
   assert.equal((await r.channel.paste(r.fake.botToken, "bot")).ok, true);
   assert.deepEqual([(await r.channel.status()).tokens.bot, (await r.channel.status()).user], ["kept", FAKE_DEVELOPER]);

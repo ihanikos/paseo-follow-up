@@ -6,6 +6,7 @@ import { seed } from "./support/seed";
 import { FIXTURE } from "./support/sample-input";
 import { communicationNote, triggerNote } from "../shared/agent-text.mjs";
 import { compact } from "../server/mcp.mjs";
+import { serveWorkerPaseo } from "./support/worker-paseo";
 
 /**
  * Invariant 208 (agent-text-has-one-home): a rule that matters only once a field is set is said in the reply of the
@@ -24,6 +25,7 @@ test("agent-text-has-one-home: update_obligation's reply says the trigger and co
   t.after(() => stop());
   const agent = (id: string) => ({ id, workspaceId: FIXTURE.workspaceId, labels: {}, parentAgentId: null, provider: "pi", status: "idle" });
   const paseo = { agents: { ref: (id: string) => ({ refresh: async () => ({ agent: agent(id) }) }) } };
+  t.after(serveWorkerPaseo(paseo));
   const run = (name: string, input: unknown) => { const h = handlers.get(name) as Registered | undefined; assert.ok(h, `${name} is registered`); return h.input.parseAsync(input).then(i => h.run(i, { paseo })); };
   const update = async (input: Record<string, unknown>) => {
     const args = { title: "Check the invented export job after the change", status: "waiting", new: true, ...input };
