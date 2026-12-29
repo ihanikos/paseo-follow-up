@@ -358,8 +358,8 @@ test("agent text in mode gitlab names glab, never gh or Graphite", () => {
     assert.match(text, /glab/);
     assert.doesNotMatch(text, /\bgh\b|Graphite|GitHub/, text);
   }
-  assert.match(batchParagraph(gitlab), /glab mr create --fill --yes/);
-  assert.match(batchInstructions(gitlab), /glab mr update --target-branch/);
+  assert.match(batchParagraph(gitlab), /glab mr create --draft --fill --yes/);
+  assert.match(batchInstructions(gitlab), /tell the developer when GitLab didn't retarget its child/);
   assert.equal(checksLineFor({ mode: "github", reviewFix: null }), checksLine, "other modes keep their words");
   assert.equal(checksLineFor(gitlab), checksLineGitlab);
 });
@@ -378,7 +378,7 @@ test("a GitLab stack's restack repair and Settings' rows say GitLab, and what is
   const parent = mr(18, { snapshot: labSnapshot({ state: "MERGED", head: "a1", headBranch: "feat-a" }) });
   const child = mr(19, { parent: parent.key, snapshot: labSnapshot({ head: "b1", base: "feat-a" }) });
   const restack = tasksFor(workspace({ prs: [parent, child] })).find(t => t.kind === "restack");
-  assert.match(restack!.title, /glab mr update --target-branch main if GitLab didn't/);
+  assert.match(restack!.title, /tell the developer if GitLab didn't retarget it/);
   const row = { repo: REPO, workflow: "default", workflowFrom: "rule", effective: "github", detected: null } as never;
   assert.match(repoWorkflowLine(row), /ships with GitLab · Graphite, merge queues and deploy checks aren't on GitLab yet/);
 });

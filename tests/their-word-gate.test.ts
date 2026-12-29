@@ -24,7 +24,7 @@ async function world(t: TestContext) {
   const dir = await tempDir(t, "their-word-"), store = testStore(Store, dir), ledger: Ledger = [];
   const w = { chat: [] as Line[], turn: { id: "t2", at: null } as TurnNow, unread: false, now: NOW, ran: [] as string[], over: new Map<string, string>(), assistant: ME };
   const entries = () => w.chat.map((l, i) => ({ seqStart: i, timestamp: new Date(NOW - 60_000 + i).toISOString(), turnId: l.turn ?? "t2",
-    item: l.user !== undefined ? { type: "user_message", text: l.user, messageId: l.id ?? `m${i}` } : l.tool ? { type: "tool_call", name: "x" } : { type: "assistant_message", text: l.assistant } }));
+    item: l.user !== undefined ? { type: "user_message", text: l.user, messageId: l.id ?? `msg_1766000000000_m${i}` } : l.tool ? { type: "tool_call", name: "x" } : { type: "assistant_message", text: l.assistant } }));
   const deps = {
     directory: dir, applies: async (c: string) => c === w.assistant, read: async (_: string, limit: number) => { if (w.unread) throw new Error("Timeout"); const all = entries(); return { entries: all.slice(-limit), start: all.length <= limit }; },
     turn: () => w.turn, sources: { ledger: async () => ledger, defer: async () => false, session: async () => false, schedule: async () => false },
@@ -201,10 +201,10 @@ test("the tools: the Assistant's merge waits for their word, another agent's run
 });
 
 test("a long turn is read further back, up to where the last answer ended", async () => {
-  const chat = [{ type: "assistant_message", text: "Done." }, { type: "user_message", text: "merge #12", messageId: "m1" }, ...Array.from({ length: 80 }, () => ({ type: "tool_call" }))];
+  const chat = [{ type: "assistant_message", text: "Done." }, { type: "user_message", text: "merge #12", messageId: "msg_1766000000000_m1" }, ...Array.from({ length: 80 }, () => ({ type: "tool_call" }))];
   const entries = chat.map((item, i) => ({ seqStart: i, item, turnId: i ? "t2" : "t1", timestamp: new Date(NOW + i).toISOString() }));
   const said = await theirMessages(async limit => ({ entries: entries.slice(-limit), start: entries.length <= limit }), ME, { ledger: async () => [], defer: async () => false, session: async () => false, schedule: async () => false }, { id: "t2", at: null }, NOW);
-  assert.deepEqual(said, [{ id: "m1", text: "merge #12", before: "Done." }]);
+  assert.deepEqual(said, [{ id: "msg_1766000000000_m1", text: "merge #12", before: "Done." }]);
 });
 
 test("a report: the Assistant's confirm is a card with the text and a link that has it filled in, until they say so; another agent's files as before", async t => {
@@ -308,6 +308,8 @@ test("under another agent's message, a yes and an it are about that", async t =>
   const f = await world(t), thread = (text: string) => ({ id: "1700000000.000100", words: "Payments", posts: [{ label: "Payments", agentId: "a-7", workspace: "w7", text, told: false }] });
   const slack = (item: object) => channelInput({ channel: "slack", name: "", items: [{ kind: "text", text: "", at: NOW, ...item } as never] });
   const green = { assistant: "acme/app#12 is green. Shall I merge it?", turn: "t1" };
+  // Each came over a line, and Follow-up's own list says so.
+  for (const id of ["merge it", "yes", "tg", "named", "own"]) f.ledger.push({ agentId: ME, messageId: id, at: new Date(NOW).toISOString(), by: "developer" });
   for (const [text, post] of [["merge it", "#13 is green."], ["yes", "Shall I merge #13?"]] as const) { f.w.chat = [green, { user: slack({ text, thread: thread(post) }), id: text }]; assert.equal((await f.run(merge(12))).ran, false, text); }
   f.w.chat = [green, { user: channelInput({ channel: "telegram", name: "", items: [{ kind: "text", text: "yes", at: NOW, thread: { id: null, words: "Shall I merge #13?", posts: [] } } as never] }), id: "tg" }];
   assert.equal((await f.run(merge(12))).ran, false, "an older message they quote");

@@ -1,3 +1,4 @@
+import { typedId } from "./support/typed";
 import { rm, tempDir } from "./support/store-temp-dir";
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -70,7 +71,7 @@ async function fixture(t: { after(fn: () => unknown): void }, over: Record<strin
     provider: "demo/claude", now: () => NOW, tight: async () => false, workspaces: async () => [], handoffs: { started: async (x: unknown) => { started.push(x); } }, ...over } as never);
   await overseer.start(paseo);
   const ov = (await overseer.state()).agentId!;
-  const typed = (text: string) => { tail = [{ type: "user_message", text }]; };
+  const typed = (text: string) => { tail = [{ type: "user_message", messageId: typedId(), text }]; };
   const start = async (args: Record<string, unknown>) => await overseer.act(paseo, ov, "start_workspace", { project: "acme-app", ...args }) as { planId: string | null; blockers: string[]; plan: { firstMessage: string } };
   const confirm = async (planId: string) => await overseer.act(paseo, ov, "start_workspace", { confirm: true, planId }) as { started: boolean; note?: string };
   return { typed, start, confirm, started, created };

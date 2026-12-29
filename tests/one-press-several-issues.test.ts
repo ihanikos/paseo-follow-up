@@ -7,6 +7,7 @@ import { BRIEF_MAX, HANDOFF_LINE, briefLines } from "../shared/dispatch";
 import { briefAnswers } from "../shared/brief";
 import { retryOf } from "../shared/new-view";
 import type { State } from "../shared/model";
+import { typedId } from "./support/typed";
 
 // Several issues in one workspace, and the Assistant's brief along with them (invariant 105): one dry run, one start,
 // every key approved, every key linked, and the brief said to be the Assistant's words. Invented data only.
@@ -49,7 +50,7 @@ async function fixture(t: { after(fn: () => unknown): void }, o: { dispatch?: bo
   const service = new DispatchService(deps);
   t.after(() => service.stop());
   if (o.dispatch !== false) overseer.dispatcher = { preview: (i: never, a: never) => service.preview(i, a), dispatch: (i: never, a: never) => service.dispatch(i, a), projects: async () => [{ id: "p", name: "acme-app" }] } as never;
-  const typed = (text: string) => { card = false; tail = [{ type: "user_message", text }]; };
+  const typed = (text: string) => { card = false; tail = [{ type: "user_message", messageId: typedId(), text }]; };
   const clicked = (text: string) => { card = true; tail = [{ type: "user_message", text, messageId: "m1" }]; };
   const act = (args: Record<string, unknown>) => overseer.act(paseo, ov, "start_workspace", args);
   const dry = async (args: Record<string, unknown>) => await act({ project: "acme-app", ...args }) as Dry;

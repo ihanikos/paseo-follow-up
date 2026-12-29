@@ -3,6 +3,7 @@
 // dispatch runs in the chosen host's own copy (its record, toast and Undo live with the workspace), and the agent tools
 // `dispatch` and `start_workspace` take `host`; another host's start is queued and the app starts it there. Every id and
 // label here is invented (dev-box, laptop, acme/app).
+import { typedId } from "./support/typed";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -142,10 +143,10 @@ test("start_workspace's host: the developer's ask still gates it, and another ho
     dispatch: async () => ({ dispatchId: "d", record: { title: "t", branch: "b", projectName: "acme/app" } }), projects: async () => [{ id: "p", name: "acme/app" }] } as never;
   const ov = (await overseer.state()).agentId!;
   // Not asked for: blocked, on any host.
-  tail = [{ type: "user_message", text: "what needs me?" }];
+  tail = [{ type: "user_message", messageId: typedId(), text: "what needs me?" }];
   const blocked = await overseer.act(paseo, ov, "start_workspace", { linear_key: "ACME-12", host: "laptop" }) as { planId: string | null; blockers: string[] };
   assert.equal(blocked.planId, null);
-  tail = [{ type: "user_message", text: "start ACME-12 on the laptop" }];
+  tail = [{ type: "user_message", messageId: typedId(), text: "start ACME-12 on the laptop" }];
   const plan = await overseer.act(paseo, ov, "start_workspace", { linear_key: "ACME-12", project: "p", host: "laptop" }) as { planId: string; plan: { host: string; project: string } };
   assert.deepEqual([plan.plan.host, plan.plan.project], ["laptop", "acme/app"], "the project goes by name, never this host's id");
   assert.deepEqual(previews, [], "nothing is previewed here for another host");

@@ -48,6 +48,7 @@ import { isRecovery, withRuntimePrelude, invokeSelf, PLUGIN_ID } from "./shared/
 import { displayPreferences, followUpRowMigration, rankerEnabled, trustBypassEnabled } from "./shared/display";
 import { closeAsk, deferredNow, DEFAULT_QUESTION_MODE, QUESTION_DEDUPE_MIGRATION, anyAnsweredInChat, dropUnsentAnswers, collapseDuplicateQuestions, questionPreferences, isOpen as questionOpen, type Question, type QuestionMode } from "./shared/questions";
 import { cardDecisions, CardActs } from "./server/card-runner";
+import { isStepCard, ON_A_CARD, type CardWorld } from "./server/card-acts";
 import { AskedStarts } from "./server/open-requests";
 import { HeldPlans, arrival, withoutPlans } from "./server/held-plans";
 import { askQuestion, coverNote, mergedDecisionsNote, stillOpenNote, needsYouLinks, needsYouQuestions, recordAnswer, settleAsks, syncTaskQuestions, turnQuestionsRecord, undoDismiss, withdrawQuestion } from "./server/questions";
@@ -127,7 +128,7 @@ import { ASSISTANT_FLEET_CONTRACT, assistantHereLine } from "./shared/assistant-
 import { pendingRepair, repairOf } from "./server/pr-send-fix";
 import { sendItems } from "./shared/send-words";
 import { ReviewerConfigStore, ReviewerSuggestions, lastAskedFromHistory } from "./server/reviewer-config";
-import { lastAsked, mergeAsked, repoKey } from "./shared/reviewers";
+import { askedFor, lastAsked, mergeAsked, repoKey } from "./shared/reviewers";
 import { Graphite } from "./server/graphite";
 import { BrowserBridge } from "./server/browser-bridge";
 import { PrActions } from "./server/pr-actions";
@@ -179,8 +180,10 @@ import { RepliedOpen, stillOpenAfterReply } from "./server/replied-open";
 import { turnIdOf, ourSendCanceled } from "./shared/status";
 import { answerStillNeeded, reopenTask, updateObligation, waiveTask } from "./server/obligations";
 import { LandedCloses, releaseReader } from "./server/landed-closes";
-import { readFailedEmpty, type PrInboxView } from "./shared/pr-inbox";
+import { mineOf, readFailedEmpty, type PrInboxView } from "./shared/pr-inbox";
 import { TheirWord } from "./server/their-word-gate";
+import { BY_AGENT } from "./shared/activity";
+import { moreAllowed, StepGate, stepPlan, type StepArgs, type StepContext } from "./server/pr-steps-gate";
 import { askPrReader, OutdatedAsks } from "./server/outdated-asks";
 import { FinishGitReader, restoreMcpConfig } from "./server/finish-git";
 import { foldersOf, knowsFolder } from "./server/proven-folder";
@@ -194,7 +197,7 @@ import { ASK_CANDIDATES_MAX, DAY_CARD_KIND, DAY_CARD_VERSION, askReplySchema, ch
 import { sinceBlock } from "./shared/brief-since";
 import { current as currentSweep, queueIssues, zoned } from "./shared/linear-queue";
 import { daemonDirectory, guardPath } from "./server/inbox-directory";
-import { compactionOnly, fileSources } from "./server/inbox-classifier";
+import { compactionOnly, fileSources, type Sources } from "./server/inbox-classifier";
 import { daemonReopenGap, onBeforeSend, onDaemonConnect, onDaemonReconnect, openConnection, REOPEN_GAP_MS, sharedConnect, type OpeningAgent } from "./server/daemon";
 import { MissedOpens } from "./server/missed-opens";
 import { MessageQueue, undeliveredEntry } from "./server/message-queue";
@@ -212,7 +215,7 @@ import { QueueNext } from "./server/queue-next";
 import { QueueReads } from "./server/queue-reads";
 import { anyNoReview, commandName, handsMergeBack, mayLabel, reviewRules } from "./shared/pr-workflow";
 import { saveWorkflow } from "./server/workflow-words";
-import { configReviewRules, emptyPrWorkflowConfig, mergeMethodFor, noReviewRepos } from "./shared/workflows";
+import { configReviewRules, emptyPrWorkflowConfig, mergeMethodFor, noReviewRepos, workflowFor, type SetPrWorkflowInput } from "./shared/workflows";
 import { gitProjectRepo } from "./server/daemon";
 import { gitlabHosts, glabSetupStatus } from "./server/gitlab-hosts";
 import { batchArchive, pruneUnsent } from "./server/batch-archive";
@@ -921,7 +924,8 @@ export default function contribute(host: PluginServerContext) {
   let appOpen: () => boolean = () => false;
   let polledAt = 0;
   // Who sent a message (server/inbox-classifier.ts): the inbox and the Overseer's new-workspace gate read one ledger.
-  const senderSources = fileSources(paseoHome, async () => (await inbox.store.snapshot()).ledger);
+  const fromFiles = fileSources(paseoHome, async () => (await inbox.store.snapshot()).ledger);
+  const senderSources: Sources = { ...fromFiles, typed: async (agentId, text, at) => await dispatcher.typedFor(agentId, text) ?? await fromFiles.typed!(agentId, text, at) };
   // The main agent's load (docs/coordination.md section 3): fed by the inbox's turn-start classification, read on demand.
   const turnLoad = new TurnLoad();
   const inbox: Inbox = new Inbox(directory, {
@@ -3852,14 +3856,18 @@ export default function contribute(host: PluginServerContext) {
     log: line => console.warn(`[follow-up] ${line}`),
   });
   let cardActs: CardActs | null = null;
+  // a-pr-step-needs-permission: the cards of a workspace's agents, each workspace's pressed one after another.
+  let stepCards: ((workspaceId: string) => CardActs) | null = null;
   // An option starts work or does something else, so one of the two has nothing to do.
-  engine.pressed = async id => { await Promise.all([heldPlans.run(id), cardActs?.run(id)]); };
+  engine.pressed = async (workspaceId, id) => { await (workspaceId === ASSISTANT_KEY ? Promise.all([heldPlans.run(id), cardActs?.run(id)]) : stepCards?.(workspaceId).run(id)); };
   overseer!.held = heldPlans;
   fleet.onEnd = (item, end) => heldPlans.landed(item, end);
   void ready.then(async () => {
     if (stopped || loadError) return;
     await heldPlans.open(() => dispatcher.start());
-    await cardActs?.open().catch(error => console.warn(`[follow-up] pressed cards can't go on: ${error instanceof Error ? error.message : String(error)}`));
+    const cut = (error: unknown) => console.warn(`[follow-up] pressed cards can't go on: ${error instanceof Error ? error.message : String(error)}`);
+    await cardActs?.open().catch(cut);
+    for (const w of (await store.snapshot()).workspaces) if (!w.archived && w.questions.some(isStepCard)) await stepCards?.(w.id).open().catch(cut);
     // Pasted images no queue item or waiting dispatch references (a crash between saving and queueing) are removed.
     const removed = await imageStore.sweep(async () => {
       // The chat lines' files first, the queue after: a batch that moves meanwhile is in one or the other.
@@ -4773,20 +4781,85 @@ export default function contribute(host: PluginServerContext) {
     },
     // The directory's agent list (metadata only): a claim never loads or refreshes the main agent.
     agentInfo: async agentId => { const row = gateway.directory.cached(agentId) ?? (await gateway.directory.read()).agents.find(r => r.agent.id === agentId)?.agent; return row ? { status: row.status, activeTurn: row.activeTurn, pendingPermissions: row.pendingPermissions, archivedAt: row.archivedAt } : null; } };
+  // a-pr-step-needs-permission: the one gate of every agent's step on a pull request (server/pr-steps-gate.ts).
+  const savedReviewers = (repo: string) => { const now = askedFor(repo, null); return now.source === "repo" || now.source === "default" ? now.reviewers : []; };
+  const stepContext: StepContext = {
+    call: (method, input) => rpcBridge.call(method, input), workspace: id => agentActionDeps.theirWord!.workspace(id), mergeLabels: repo => agentActionDeps.theirWord!.mergeLabels(repo), saved: savedReviewers,
+    into: async key => (await prPage()).prs.find(p => prKeyOf(p.repo, p.number).toLowerCase() === key.toLowerCase())?.baseMerged?.into ?? null,
+  };
+  const prPage = () => rpcBridge.call("follow.pr-inbox", {}) as Promise<PrInboxView>;
+  const stepGate = new StepGate({
+    assistant: caller => theirWord.applies(caller), store, mode: questionMode,
+    holder: async caller => {
+      if (await theirWord.applies(caller)) return await assistantHolder(await wordAgent(caller), currentAssistant, store) ?? null;
+      const id = (await wordAgent(caller) as { workspaceId?: string | null }).workspaceId;
+      return (await store.snapshot()).workspaces.find(w => w.id === id && w.enable_tracking && !w.archived) ?? null;
+    },
+    workflow: async repo => workflowFor(await prWorkflow.read(), repo, reviewRules().logins).workflow,
+    mine: async key => {
+      const at = (await store.snapshot()).workspaces.flatMap(w => w.prs).find(p => p.key.toLowerCase() === key.toLowerCase())?.snapshot, author = at?.reviewers?.author;
+      if (at?.mine !== undefined) return at.mine;
+      if (author) return reviewRules().logins.some(l => l.toLowerCase() === author.toLowerCase());
+      const page = await prPage(), row = page.prs.find(p => prKeyOf(p.repo, p.number).toLowerCase() === key.toLowerCase());
+      return row ? mineOf(row, page.logins) : null;
+    },
+    word: (caller, act, work, as) => theirWord.run(caller, act, work, as),
+    freeze: (workspaceId, args) => (workspaceId === ASSISTANT_KEY ? cardActs! : stepCards!(workspaceId)).freeze(randomUUID(), "pr_step", args),
+    asked: (caller, workspaceId, question) => { void decisionsOpened(caller, workspaceId, [question]).catch(() => undefined); feeds.home(); },
+  });
+  agentActionDeps.prSteps = {
+    run: (...a) => stepGate.run(...a), loosen: (...a) => stepGate.loosen(...a), saved: stepContext.saved, into: stepContext.into,
+    more: async (tool, args) => {
+      if (tool === "use_host_settings") return ["Agents may then do on pull requests what that host's settings allow."];
+      const now = await prWorkflow.read(), next = structuredClone(now);
+      saveWorkflow(next, args as SetPrWorkflowInput, reviewRules().logins, true);
+      return moreAllowed(now, next, knownRepos(await store.snapshot()), reviewRules().logins);
+    },
+  };
+  agentActionDeps.stoppedMerge = async (keys, reason) => {
+    const why = `${BY_AGENT}${reason}`, at = new Date().toISOString(), is = (a: string) => keys.some(k => k.toLowerCase() === a.toLowerCase());
+    for (const w of (await store.snapshot()).workspaces.filter(w => !w.archived && w.prs.some(p => is(p.key)))) await store.mutateWorkspace(w.id, w => {
+      const last = w.prActions.findLast(a => a.kind === "disable_mwr" && a.prs.some(is) && Date.now() - Date.parse(a.createdAt) < 60_000);
+      if (last) last.result = why;
+      else { const prs = w.prs.filter(p => is(p.key)); w.prActions.push({ id: randomUUID(), kind: "disable_mwr", prs: prs.map(p => p.key), heads: Object.fromEntries(prs.map(p => [p.key, p.snapshot?.head ?? ""])), createdAt: at, state: "submitted", result: why }); }
+    });
+    const page = await prInbox(); for (const k of keys) page.noteStop(k, why);
+  };
   const agentActions = new AgentActions(agentActionDeps);
   // a-press-runs-any-plan: a pressed card runs the same dry run as the Assistant's tool, as the developer's own click. Only
   // a message says who wrote it, so an answer it sends goes as the Assistant's.
-  const cardActions = new AgentActions({ ...agentActionDeps, theirWord: undefined, approvals: undefined, inbox: { list: () => inbox.list(), act: input => inbox.act(input), noteAction: async () => undefined },
+  const cardActions = new AgentActions({ ...agentActionDeps, theirWord: undefined, prSteps: undefined, approvals: undefined, inbox: { list: () => inbox.list(), act: input => inbox.act(input), noteAction: async () => undefined },
     rpc: { validate: (method, input) => agentActionDeps.rpc!.validate(method, input), call: (method, input, actor) => agentActionDeps.rpc!.call(method, input, method === "follow.answer-question" ? actor : DEVELOPER) } });
+  const cardWorld = async (): Promise<CardWorld> => ({ state: await store.snapshot(), rows: (await inbox.list()).rows, now: Date.now(), timeZone: deviceZone.value, workflows: await prWorkflow.read().then(config => ({ config, logins: reviewRules().logins }), () => null) });
+  const stepDry = (args: StepArgs) => stepPlan(args, {
+    dry: (by, tool, given) => cardActions.dry(by, tool, given), context: stepContext,
+    heads: async () => new Map((await store.snapshot()).workspaces.flatMap(w => w.prs.map(p => [p.key, p.snapshot?.head ?? null] as const))),
+    setting: async (tool, given, reply) => {
+      const more = (await agentActionDeps.prSteps!.more(tool, reply.change)).join(" ");
+      if (tool === "use_host_settings") return { label: `Use ${String(given.host)}'s settings on every host`, detail: more, items: [{ key: "settings", name: `using ${String(given.host)}'s settings on every host`, exact: JSON.stringify(given.host) }] };
+      const said = ON_A_CARD.set_pr_workflow!.say(reply, given, await cardWorld());
+      return typeof said === "string" ? said : { ...said, detail: [more, said.detail].filter(Boolean).join(" ") };
+    },
+  });
+  const stepWorkers = new Map<string, CardActs>();
+  stepCards = workspaceId => {
+    let mine = stepWorkers.get(workspaceId);
+    if (!mine) stepWorkers.set(workspaceId, mine = new CardActs({
+      at: workspaceId, store, reachable: () => dispatcher.reachable(), dry: (_tool, args) => stepDry(args as StepArgs), world: cardWorld,
+      send: questionId => engine.sendAnswer(workspaceId, questionId), asked: () => feeds.home(), log: line => console.warn(`[follow-up] ${line}`),
+    }));
+    return mine;
+  };
   cardActs = new CardActs({
     store, reachable: () => dispatcher.reachable(),
     dry: async (tool, args, carries) => {
+      if (tool === "pr_step") return stepDry(args as StepArgs);
       const assistant = (await overseer!.state()).agentId;
       if (!assistant) throw new Error("The Assistant isn't there now.");
       const paseo = api;
       return tool === "send_to_agent" ? { reply: await overseer!.sendPlan(paseo, args as never), run: began => overseer!.sendPressed(paseo, args as never, began) } : cardActions.dry(assistant, tool, args, carries);
     },
-    world: async () => ({ state: await store.snapshot(), rows: (await inbox.list()).rows, now: Date.now(), timeZone: deviceZone.value, workflows: await prWorkflow.read().then(config => ({ config, logins: reviewRules().logins }), () => null) }),
+    world: cardWorld,
     send: questionId => engine.sendAnswer(ASSISTANT_KEY, questionId),
     asked: questions => { void overseer?.state().then(s => s.agentId ? decisionsOpened(s.agentId, ASSISTANT_KEY, questions) : undefined).catch(() => undefined); },
     log: line => console.warn(`[follow-up] ${line}`),
@@ -5758,7 +5831,7 @@ export default function contribute(host: PluginServerContext) {
     gateway.directory.onAgentsChanged = () => {};
     gateway.directory.onWorkspacesRead = () => {}; workspaceStates.stop();
     clearInterval(reviewTimer); archiveReview.stop();
-    stopped = true; cardActs?.stop(); void prReviewsMade?.then(r => r.held.stop(), () => undefined); signInMade?.stop(); wait.close(); updater.stop(); pluginMove.stop(); governor.stop(); if (timer) clearTimeout(timer); if (aboutTimer) clearTimeout(aboutTimer); if (linkedTimer) clearTimeout(linkedTimer); if (titleTimer) clearTimeout(titleTimer); if (reportTimer) clearTimeout(reportTimer); aiJobs.stop(); inboundKept?.stop(); relayKept?.stop(); answersKept?.stop(); bundleKept?.stop(); owedKept?.stop(); void telegram.stop(); void slackKept?.stop(); slackInboundKept?.stop(); slackRelayKept?.stop(); slackVoicePool?.close(); voicePoolKept?.close(); dispatcher.stop(); heldPlans.stop(); ranker = null; if (inboxTimer) clearTimeout(inboxTimer); inbox.stop(); fullConversations.stop(); queue.stop(); rpcTiming.stop(); if (hookTimer) clearInterval(hookTimer); clearInterval(ghCommandsTimer); if (dueTimer) clearInterval(dueTimer); if (prsWarmTimer) clearTimeout(prsWarmTimer); memoryWatch?.stop(); displayOff?.(); usageWatch?.close(); removers.forEach(remove => remove());
+    stopped = true; cardActs?.stop(); for (const c of stepWorkers.values()) c.stop(); void prReviewsMade?.then(r => r.held.stop(), () => undefined); signInMade?.stop(); wait.close(); updater.stop(); pluginMove.stop(); governor.stop(); if (timer) clearTimeout(timer); if (aboutTimer) clearTimeout(aboutTimer); if (linkedTimer) clearTimeout(linkedTimer); if (titleTimer) clearTimeout(titleTimer); if (reportTimer) clearTimeout(reportTimer); aiJobs.stop(); inboundKept?.stop(); relayKept?.stop(); answersKept?.stop(); bundleKept?.stop(); owedKept?.stop(); void telegram.stop(); void slackKept?.stop(); slackInboundKept?.stop(); slackRelayKept?.stop(); slackVoicePool?.close(); voicePoolKept?.close(); dispatcher.stop(); heldPlans.stop(); ranker = null; if (inboxTimer) clearTimeout(inboxTimer); inbox.stop(); fullConversations.stop(); queue.stop(); rpcTiming.stop(); if (hookTimer) clearInterval(hookTimer); clearInterval(ghCommandsTimer); if (dueTimer) clearInterval(dueTimer); if (prsWarmTimer) clearTimeout(prsWarmTimer); memoryWatch?.stop(); displayOff?.(); usageWatch?.close(); removers.forEach(remove => remove());
     // One deadline for every wait (worker-stop-never-waits-on-a-stuck-pass, server/teardown.ts): start-up and the work
     // in flight may be stuck on a daemon or CLI that never answers. Work that ends inside the deadline is saved; what
     // outlives it can't write, because the store closes before the lock is released. Nothing is awaited before

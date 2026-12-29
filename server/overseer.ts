@@ -20,7 +20,8 @@ import type { Brief } from "../shared/brief";
 import { flagHeadline } from "../shared/headline";
 import { rowFlagHeadline, tailSteps, HOME_GROUPS, type PaseoWorkspaceLite, type TailStep } from "../shared/home";
 import { isOpen as questionOpen } from "../shared/questions";
-import { classify, latestPrompt, ledgerSender, type Sources } from "./inbox-classifier";
+import { latestPrompt, ledgerSender, type Sources } from "./inbox-classifier";
+import { isTheirs } from "./sent-records";
 import type { ChannelId } from "../shared/channel-id";
 import { NO_WAY_BACK, answerThere, noticeOrigin, noticeThreads, relayPrompt, type RelayOrigin } from "../shared/relay";
 import { channelOf, threadOf, threadsOf } from "../shared/channel";
@@ -790,9 +791,12 @@ export class Overseer {
       if (!prompt?.message || typeof prompt.sender === "string") return { message: null, proposal: "" };
       const proposal = proposalBefore(items, prompt.message.text);
       const sources = this.d.sources ?? NO_SOURCES;
+      const when = page!.entries.findLast(e => (e.item as { text?: unknown }).text === prompt.message!.text)?.timestamp, said = await sources.typed?.(agentId, prompt.message.text, Date.parse(when ?? "") || this.now()).catch(() => null);
+      if (said) return { message: said, proposal };
+      if (!await isTheirs(prompt.message, agentId, sources)) return { message: null, proposal: "" };
       if (prompt.sender.kind === "follow-up" && prompt.sender.what === "answer") return { message: await ledgerSender(prompt.message, agentId, this.now(), sources) === "tom" ? prompt.message.text : null, proposal };
       if (prompt.sender.kind !== "developer") return { message: null, proposal };
-      return { message: await classify(prompt.message, agentId, this.now(), sources) === "tom" ? prompt.sender.text : null, proposal };
+      return { message: prompt.sender.text, proposal };
     }
     // Transcript steps say "you" only for the developer's own message (shared/message-sender.ts).
     const read = await this.steps(paseo, agentId, 20, agent).catch(() => null);
@@ -801,6 +805,7 @@ export class Overseer {
     if (at < 0 || steps[at].kind !== "you") return { message: null, proposal: "" };
     const before = steps.slice(0, at);
     const since = before.map(x => x.kind === "you" || x.kind === "message").lastIndexOf(true);
+    if (!await isTheirs({ text: steps[at].text }, agentId, this.d.sources ?? NO_SOURCES)) return { message: null, proposal: "" };
     return { message: steps[at].text, proposal: before.slice(since + 1).filter(x => x.kind === "agent").map(x => x.text).join("\n") };
   }
 

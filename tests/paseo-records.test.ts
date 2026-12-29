@@ -9,6 +9,7 @@ import { developerTurns } from "../server/start-workspace";
 import { theirMessages } from "../server/their-word-gate";
 import { daemonDirectory } from "../server/inbox-directory";
 import { DaemonDirectory } from "../server/directory";
+import { typedId } from "./support/typed";
 
 /**
  * Follow-up on Paseo 0.22.4 and 0.23.0 alike: an agent's record comes from Paseo, never its files
@@ -124,7 +125,7 @@ test("a-short-page-is-not-the-start: a tail is read back until it holds what was
 const sources = { ledger: async () => [], defer: async () => false, session: async () => false, schedule: async () => false };
 const ASK = "Please start a new workspace for the fixture cleanup";
 test("a-short-page-is-not-the-start: the developer's ask is found past a long turn, on capped pages too", async () => {
-  const items = [{ type: "user_message", text: ASK }, ...work(300)];
+  const items = [{ type: "user_message", messageId: typedId(), text: ASK }, ...work(300)];
   for (const cap of [2000, 200, 35]) {
     const c = chat(items, cap);
     const turns = await developerTurns(limit => chatTail(c.refetch, limit), "a1", sources, Date.now());
@@ -136,7 +137,7 @@ test("a-short-page-is-not-the-start: the developer's ask is found past a long tu
 });
 test("a-short-page-is-not-the-start: every message of a long turn is the developer's, on capped pages too", async () => {
   const now = Date.now();
-  const items = [{ type: "assistant_message", text: "Done." }, { type: "user_message", text: "Merge the small one", messageId: "m1" }, ...work(250), { type: "user_message", text: "and close the other", messageId: "m2" }];
+  const items = [{ type: "assistant_message", text: "Done." }, { type: "user_message", text: "Merge the small one", messageId: typedId() }, ...work(250), { type: "user_message", text: "and close the other", messageId: typedId() }];
   for (const cap of [2000, 200, 35]) {
     const c = chat(items, cap, { timestamp: new Date(now).toISOString() });
     const said = await theirMessages(limit => chatTail(c.refetch, limit), "a1", sources, { id: null, at: now - 1000 }, now);
@@ -144,7 +145,7 @@ test("a-short-page-is-not-the-start: every message of a long turn is the develop
   }
 });
 test("a-short-page-is-not-the-start: the task linker's read says whether it reached the chat's first item, and never wakes", async () => {
-  const c = chat([{ type: "user_message", text: "first" }, ...work(250)], 200);
+  const c = chat([{ type: "user_message", messageId: typedId(), text: "first" }, ...work(250)], 200);
   let status = "running";
   const client = { fetchAgent: async () => ({ agent: { id: "a1", status } }), fetchAgentTimeline: async (_: string, o: unknown) => c.refetch(o) };
   const connect = (async (w: (x: unknown) => unknown) => w(client)) as never;

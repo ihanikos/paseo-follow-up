@@ -16,6 +16,7 @@ import { ASKED_FILE, AskedStarts } from "../../server/open-requests";
 import { rm, fileTempDir, testStore, trackPersistence } from "./store-temp-dir";
 import { FleetStore } from "../../server/fleet";
 import { testQueue } from "./queue";
+import { typedId } from "./typed";
 
 /**
  * The Assistant's cards that start work, on the worker's own parts: the dry run, the card, the answer, the dispatch, the
@@ -99,7 +100,7 @@ export async function heldFixture(t: T) {
     const acts = new CardActs({ store, now: () => NOW, retryMs: 5, reachable: async () => world.up, world: async () => tools.world, send: id => engine.sendAnswer(ASSISTANT_KEY, id), asked: qs => { asked.push(...qs); },
       get runMs() { return tools.runMs; },
       dry: async (tool, args, carries) => { const dry = tools.dry[tool]; if (!dry) throw new Error(`no ${tool} here`); return { reply: await dry(args), run: async began => { await tools.before?.(); if (tools.refuses) throw new Error(tools.refuses); began(); tools.carried.push(carries); tools.ran.push({ tool, args }); return await tools.run[tool]?.(args) ?? {}; } }; } });
-    engine.pressed = async id => { await Promise.all([held!.run(id), acts.run(id)]); };
+    engine.pressed = async (_workspaceId, id) => { await Promise.all([held!.run(id), acts.run(id)]); };
     overseer.held = held; fleet.onEnd = (item, end) => held!.landed(item, end);
     // The worker's own order (index.server.ts): the answers left from before, then the dispatcher, then the presses.
     await engine.adoptAnswers(); q.queue.start();
@@ -122,7 +123,7 @@ export async function heldFixture(t: T) {
   return {
     /** Where its files are, for a test that hands them to the real worker. */ root,
     /** Every read of the Assistant's chat, by how many entries it asked for. */ reads,
-    tools, times, world, made, asked, /** The cards that came back, as they went out again. */ reopened, noticed, handed, queued, tail, settle, questions,
+    ledger, tools, times, world, made, asked, /** The cards that came back, as they went out again. */ reopened, noticed, handed, queued, tail, settle, questions,
     get parts() { return it; },
     /** The file that says who the Assistant is can't be read any more. */
     losesAssistant: () => writeFile(join(root, "overseer.json"), "{ cut off"),
@@ -133,7 +134,7 @@ export async function heldFixture(t: T) {
     question: async (id: string) => (await questions()).find(q => q.id === id)!,
     due: async (id: string) => isDue((await questions()).find(q => q.id === id)!),
     /** The developer's last chat message, which the gate reads. */
-    typed: (text: string) => { tail.push({ type: "user_message", text }); },
+    typed: (text: string) => { tail.push({ type: "user_message", messageId: typedId(), text }); },
     plan: async (args: Record<string, unknown>) => await it.overseer.act(paseo, it.assistant, "start_workspace", args) as Dry,
     confirm: async (planId: string) => { const out = await it.overseer.act(paseo, it.assistant, "start_workspace", { confirm: true, planId }) as { started: boolean; title: string }; return out; },
     /** needs_you, as index.server.ts records it. `previous`: the call this one replaces in the same turn. */

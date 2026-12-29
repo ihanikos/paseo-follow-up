@@ -1,4 +1,5 @@
 import { HELD, type MergeLabels } from "./held-acts";
+import { HELD_VERBS, isStep, stopReason, WHY_STOPPED, LOOSENS, PR_WRITES, stepAct, type PrSteps, type StepContext } from "./pr-steps-gate";
 import type { Act } from "./their-word";
 import { STILL_NEEDED_CHOICES, hideStillNeeded, stillNeededValues } from "../shared/still-needed";
 import { clipText } from "../shared/clip-text";
@@ -260,7 +261,7 @@ export type AgentActionDeps = {
   /** Each known repository's PR workflow (Settings -> Pull requests -> How they ship). */
   prWorkflows?: () => Promise<{ default: string; repos: { repo: string; effective: string; setting: string; reason: string; reviewFix: unknown; reviewComments?: unknown }[]; reviewFix: unknown; reviewComments?: unknown }>;
   /** Runs a developer RPC's own handler (the button's path), and checks an input against its contract. */
-  rpc?: { call(method: string, input: unknown, actor?: Actor): Promise<unknown>; validate(method: string, input: unknown): Promise<unknown> };
+  rpc?: { call(method: string, input: unknown, actor?: Actor): Promise<unknown>; /** After the gate, for `PR_WRITES`. */ callStep?(method: string, input: unknown, actor?: Actor): Promise<unknown>; validate(method: string, input: unknown): Promise<unknown> };
   /**
    * Requests for actions that install or start code from outside Follow-up (shared/approvals.ts, invariant 310): the
    * confirm files one here and runs nothing. Without it those confirms are refused.
@@ -291,6 +292,10 @@ export type AgentActionDeps = {
   /** request_secrets (server/secret-requests.ts): one Needs-you row per secret the caller asks for. */
   secrets?: { ask(caller: string, args: Record<string, any>): Promise<unknown> };
   /** the-assistant-acts-on-their-word (server/their-word-gate.ts): the Assistant's merges, posts, closes and archives run only on the developer's own words. */
+  /** a-pr-step-needs-permission: the gate every agent's step on a pull request passes. Only a press runs without one (index.server.ts, cardActions). */
+  prSteps?: PrSteps;
+  /** An agent stopped a merge: its reason goes where the workspace lists what was done on its pull requests, else on the page's row. */
+  stoppedMerge?(keys: readonly string[], why: string): Promise<void>;
   theirWord?: { applies(caller: string): Promise<boolean>; run(caller: string, act: Act, work: (saw: (answer: unknown) => void) => Promise<unknown>): Promise<unknown>; workspace(id: string): Promise<{ title: string; url: string | null }>; mergeLabels(repo: string): Promise<MergeLabels | null> };
   /** start_workspace (server/start-workspace.ts): the developer asked an agent for a new workspace. */
   startWorkspace?: Pick<StartWorkspace, "start">;
@@ -307,7 +312,7 @@ export const TOOL_INPUT = {
   add_reviewers: z.strictObject({ prs: z.array(prKey).min(1).max(SCALE.perWorkspace).optional(), reviewers: z.array(login).min(1).max(15).optional(), ...confirm }),
   merge: z.strictObject({ pr: prKey.optional(), scope: z.enum(["target", "downstack"]).optional(), ...confirm }),
   enable_merge_when_ready: z.strictObject({ pr: prKey.optional(), scope: z.enum(["target", "downstack"]).optional(), ...confirm }),
-  disable_merge_when_ready: z.strictObject({ pr: prKey.optional(), scope: z.enum(["target", "downstack"]).optional(), ...confirm }),
+  disable_merge_when_ready: z.strictObject({ pr: prKey.optional(), scope: z.enum(["target", "downstack"]).optional(), reason: stopReason, ...confirm }),
   send_repairs: z.strictObject({ workspace: id, batchId: id.optional(), dry_run: z.boolean().optional() }),
   set_auto_send: z.strictObject({ workspace: id, value: z.boolean(), task: z.string().max(400).optional() }),
   clear_hold: z.strictObject({ workspace: id }),
@@ -494,15 +499,29 @@ export class AgentActions {
     }
   }
 
-  /** What a tool that merges, posts, closes or archives runs: for the Assistant only on the developer's word, read right now. Every other caller's runs as it is. */
-  private async onTheirWord(caller: string, tool: AgentTool, args: unknown, work: (input?: unknown, saw?: (answer: unknown) => void) => Promise<unknown>): Promise<unknown> {
-    const gate = this.d.theirWord, build = HELD[tool];
+  /** What a tool that merges, posts, closes or archives runs: for the Assistant only on the developer's word, read right now. A step on a pull request passes its gate for every caller. `call`: the tool's own arguments. */
+  private async onTheirWord(caller: string, tool: AgentTool, args: unknown, work: (input?: unknown, saw?: (answer: unknown) => void) => Promise<unknown>, call: Record<string, unknown> = {}): Promise<unknown> {
+    const gate = this.d.theirWord, build = HELD[tool], steps = this.d.prSteps;
+    if (steps && LOOSENS.includes(tool)) return steps.loosen(caller, { tool, args: call }, () => steps.more(tool, args), () => work());
+    if (steps && isStep(tool)) {
+      const built = await stepAct(tool, args, this.stepContext(agentActor(caller, null)));
+      if (!built) return work();
+      if ("stop" in built) return { ran: false, why: built.stop };
+      if (!built.act) return work(built.input);
+      if (!gate || !HELD_VERBS.has(built.act.verb) || !await gate.applies(caller)) return steps.run(caller, built.act, { tool, args: call }, saw => work(built.input, saw));
+    }
     if (!gate || !build || !await gate.applies(caller)) return work();
     const actor = agentActor(caller, await this.d.agentTitle?.(caller).catch(() => null));
     const held = await build(args, { call: (method, i) => this.d.rpc!.call(method, i, actor), workspace: id => gate.workspace(id), mergeLabels: repo => gate.mergeLabels(repo) });
     if ("stop" in held) return { ran: false, why: held.stop };
     const { act, input } = held;
     return act ? gate.run(caller, act, saw => work(input, saw)) : work(input);
+  }
+
+  private stepContext(actor: Actor): StepContext {
+    const gate = this.d.theirWord, steps = this.d.prSteps;
+    return { call: (method, i) => this.d.rpc!.call(method, i, actor), workspace: id => gate!.workspace(id), mergeLabels: repo => gate ? gate.mergeLabels(repo) : Promise.resolve(null),
+      saved: repo => steps?.saved(repo) ?? [], into: key => steps?.into(key) ?? Promise.resolve(null) };
   }
 
   /** A tool that is one developer RPC: reads run it; writes run it and are noted; planned writes dry-run first. */
@@ -559,9 +578,11 @@ export class AgentActions {
     const planId = this.plan(caller, t.name as AgentTool, began => this.onTheirWord(caller, t.name as AgentTool, going, async (now = going, saw) => {
       const was = t.before ? await readBefore().catch(() => null) : undefined;
       began?.();
-      const out = await this.d.rpc!.call(t.rpc, now, actor); saw?.(out); await this.note(caller, caller, t.name);
+      const run = PR_WRITES.has(t.rpc) ? this.d.rpc!.callStep ?? this.d.rpc!.call : this.d.rpc!.call;
+      const out = await run(t.rpc, now, actor); saw?.(out);
+      if (t.name === "pr_batch" && given.reason) await this.d.stoppedMerge?.(((out as { results?: { key: string; state: string }[] }).results ?? []).filter(r => r.state === "submitted").map(r => r.key), String(given.reason)).catch(() => undefined); await this.note(caller, caller, t.name);
       return confirmedResult(t.name, was, seen(out));
-    }));
+    }, given));
     // a-change-keeps-what-it-does-not-name: what will be different, by its old and new value, also where the call doesn't name it.
     const will = before ? t.changes?.(checked, before) : undefined;
     // The plan names the images by name and size, never their bytes.
@@ -760,7 +781,7 @@ export class AgentActions {
       } catch (error) { return { pr: key, workspaceId: null, title: null, reviewers: [] as string[], source: args.reviewers ? "given" : "defaults", blockers: [error instanceof Error ? error.message : String(error)] }; }
     });
     const ready = rows.filter(r => !r.blockers.length);
-    const planId = ready.length ? this.plan(caller, "add_reviewers", async began => {
+    const planId = ready.length ? this.plan(caller, "add_reviewers", began => this.onTheirWord(caller, "add_reviewers", { rows: ready }, async () => {
       const results = [];
       for (const r of ready) {
         began?.();
@@ -771,7 +792,7 @@ export class AgentActions {
         } catch (error) { results.push({ pr: r.pr, state: "failed" as const, result: error instanceof Error ? error.message : String(error) }); }
       }
       return { results };
-    }) : null;
+    }, args)) : null;
     return { dryRun: true, planId, rows, next: planId ? `Show the developer this plan if they haven't approved it; then call add_reviewers with confirm=true and planId=${planId}. Blocked rows are skipped.` : "Nothing to request." };
   }
 
@@ -807,7 +828,8 @@ export class AgentActions {
   }
 
   /** Merge and merge-when-ready: Follow-up's own action plan (plan, then confirm), with its blockers. */
-  private async planPr(caller: string, tool: AgentTool, kind: "merge" | "enable_mwr" | "disable_mwr", args: { pr?: string; scope?: "target" | "downstack" }) {
+  private async planPr(caller: string, tool: AgentTool, kind: "merge" | "enable_mwr" | "disable_mwr", args: { pr?: string; scope?: "target" | "downstack"; reason?: string }) {
+    if (kind === "disable_mwr" && !args.reason) throw new Error(`${tool}: ${WHY_STOPPED}`);
     if (!args.pr) throw new Error(`${tool}: give pr (an owner/repo#number key from list_prs).`);
     const { w, p } = this.findPr(await this.d.store.snapshot(), args.pr);
     const plan = await this.d.prActions.prepare(w.id, p.key, kind);
@@ -818,9 +840,10 @@ export class AgentActions {
     const prs = (scope === "target" ? plan.prs.slice(-1) : plan.prs).map(x => x.key);
     const planId = blocked ? null : this.plan(caller, tool, () => this.onTheirWord(caller, tool, { prs, top: plan.target }, async () => {
       const result = await this.d.prActions.confirm(plan.id, scope, "agent");
+      if (kind === "disable_mwr" && result.state === "submitted") await this.d.stoppedMerge?.(prs, args.reason!).catch(() => undefined);
       await this.note(caller, w.mainAgentId, tool);
       return { pr: plan.target, scope, ...result };
-    }), Math.max(1_000, Date.parse(plan.expiresAt) - this.now()));
+    }, args), Math.max(1_000, Date.parse(plan.expiresAt) - this.now()));
     return { dryRun: true, planId, kind, target: plan.target, scope, expiresAt: plan.expiresAt, blockers: plan.blockers, prs: plan.prs.map(p => ({ key: p.key, title: p.title, blockers: p.blockers })),
       next: planId ? `Run only if the developer asked for it: call ${tool} with confirm=true and planId=${planId} within a minute.` : "Blocked. Resolve the blockers first." };
   }

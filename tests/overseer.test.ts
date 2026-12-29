@@ -18,6 +18,7 @@ import { Overseer, assistantProjectName, assistantTitle, type OverseerPaseo } fr
 import type { Obligation, State } from "../shared/model";
 import { pr, snapshot, workspace } from "./fixtures";
 import { shipped } from "./support/shipped";
+import { typedId } from "./support/typed";
 
 const NOW = Date.parse("2026-11-09T09:50:00.000Z");
 const at = (minutesAgo: number) => new Date(NOW - minutesAgo * 60_000).toISOString();
@@ -244,7 +245,7 @@ test("the Assistant is created once in its own labelled workspace, its digest is
 
 test("route_candidates, workstreams and agent_digest answer from Follow-up's state", async t => {
   const f = await overseerFixture(t, [row("a1", { workspaceId: "w1", needs: { reasons: [{ reason: "review", at: at(3), detail: "Ready for review", dedupeKey: "review" }], since: at(3) } }), row("a2", { workspaceId: "w2" })],
-    { a1: [{ type: "user_message", text: "fix the sync" }, { type: "tool_call", name: "Bash", detail: { command: "pnpm test" } }, { type: "assistant_message", text: "Fixed and pushed." }] });
+    { a1: [{ type: "user_message", messageId: typedId(), text: "fix the sync" }, { type: "tool_call", name: "Bash", detail: { command: "pnpm test" } }, { type: "assistant_message", text: "Fixed and pushed." }] });
   const route = await f.overseer.act(f.paseo, f.ov, "route_candidates", { ask: "merge plan for ACME-3333?" }) as { confident: boolean; candidates: { workspaceId: string }[] };
   assert.equal(route.confident, true); assert.equal(route.candidates[0].workspaceId, "w1");
   const page = await f.overseer.act(f.paseo, f.ov, "workstreams", { group: "needs" }) as { total: number; rows: WorkstreamRow[] };
@@ -259,7 +260,7 @@ test("a new workspace waits for the developer's approval", async t => {
   const tails: Record<string, unknown[]> = {};
   const original = f.paseo.agents.ref;
   f.paseo.agents.ref = (id: string) => { const h = original(id); h.timeline.refetch = async () => ({ entries: (tails[id] ?? []).map((item, i) => ({ seqStart: i, item })) }); return h; };
-  tails[f.ov] = [{ type: "user_message", text: "the export is broken, someone should look" }];
+  tails[f.ov] = [{ type: "user_message", messageId: typedId(), text: "the export is broken, someone should look" }];
   const blocked = await f.overseer.act(f.paseo, f.ov, "start_workspace", { task: "ACME-7000 fix the CSV export" }) as { planId: string | null; blockers: string[]; plan: { title: string; branch: string; project: string } };
   assert.equal(blocked.planId, null); assert.match(blocked.blockers.join(), /Nothing the developer asked for covers a workspace for ACME-7000/);
   assert.equal(f.created.filter(c => c.kind === "workspace").length, 1, "nothing but the Assistant's own workspace");
@@ -752,7 +753,7 @@ async function relayFixture(t: any, rows: InboxRow[]) {
 
 test("a relay from a Telegram turn carries its request id and reply call, and the request remembers Telegram", async t => {
   const f = await relayFixture(t, [row("a1", { workspaceId: "w1" })]);
-  f.tails[f.ov] = [{ type: "user_message", text: channelInput({ channel: "telegram", name: "Dana", items: [{ kind: "voice", text: "ask the Moss agent if the sync is ready to ship", at: 0, seconds: 9 }] }) }];
+  f.tails[f.ov] = [{ type: "user_message", messageId: typedId(), text: channelInput({ channel: "telegram", name: "Dana", items: [{ kind: "voice", text: "ask the Moss agent if the sync is ready to ship", at: 0, seconds: 9 }] }) }];
   const out = await f.overseer.act(f.paseo, f.ov, "send_to_agent", { agentId: "a1", text: "Is the Moss sync ready to ship?" }) as { requestId: string; origin: string; next: string };
   const sent = f.sent.at(-1)!;
   const parsed = parseRelay(sent.text);
@@ -773,7 +774,7 @@ test("a relay from a Telegram turn carries its request id and reply call, and th
 test("with two Slack threads open, a question goes back to the thread it came from: the latest, or the one the Assistant names", async t => {
   const f = await relayFixture(t, [row("a1", { workspaceId: "w1" })]);
   const A = "1700000001.000100", B = "1700000002.000200";
-  const wrote = (text: string, id: string) => ({ type: "user_message", text: channelInput({ channel: "slack", name: "", items: [{ kind: "text", text, at: 0, thread: { id, words: "", posts: [] } }] }) });
+  const wrote = (text: string, id: string) => ({ type: "user_message", messageId: typedId(), text: channelInput({ channel: "slack", name: "", items: [{ kind: "text", text, at: 0, thread: { id, words: "", posts: [] } }] }) });
   f.tails[f.ov] = [wrote("is Moss ready?", A), wrote("and what's left on it?", B)];
   const origin = async (args: Record<string, unknown>) => { const out = await f.overseer.act(f.paseo, f.ov, "send_to_agent", { agentId: "a1", question: true, ...args }) as { requestId: string; next: string }; return [(await f.requests.get(out.requestId))!.origin, out.next] as const; };
   const [latest, next] = await origin({ text: "What's left?" });
@@ -782,20 +783,20 @@ test("with two Slack threads open, a question goes back to the thread it came fr
   assert.deepEqual((await origin({ text: "Is it ready?", thread: A }))[0], { channel: "slack", thread: A });
   await assert.rejects(origin({ text: "Is it ready?", thread: "1700000009.000900" }), /No recent message came from Slack thread/);
   // The agent's answer is a turn of its own: asking again from it still goes back to the first thread.
-  f.tails[f.ov]!.push({ type: "user_message", text: answerReport({ ask: "Is it ready?", name: "Moss", agentId: "a1", origin: { channel: "slack", thread: A }, event: { kind: "answered", answer: "Mostly." } }) });
+  f.tails[f.ov]!.push({ type: "user_message", messageId: typedId(), text: answerReport({ ask: "Is it ready?", name: "Moss", agentId: "a1", origin: { channel: "slack", thread: A }, event: { kind: "answered", answer: "Mostly." } }) });
   assert.deepEqual((await origin({ text: "What does mostly mean?" }))[0], { channel: "slack", thread: A });
   // So does one about a decision, whose notice can hold two threads.
   const decision = (id: string, thread: string) => ({ id, workspaceId: "w1", name: "Moss", agentId: "a1", thread, link: null, title: "Which one?", question: "Which one?", options: [], recommend: null, links: [], cards: [], hasText: false });
   const C = "1700000003.000300", D = "1700000004.000400";
-  f.tails[f.ov]!.push({ type: "user_message", text: decisionReport({ line: "slack", items: [decision("Q1", C), decision("Q2", D)] }) });
+  f.tails[f.ov]!.push({ type: "user_message", messageId: typedId(), text: decisionReport({ line: "slack", items: [decision("Q1", C), decision("Q2", D)] }) });
   for (const thread of [C, D]) assert.deepEqual((await origin({ text: "What would each cost?", thread }))[0], { channel: "slack", thread });
   await f.requests.flush();
 });
 
 test("a message from another line that lands in the running turn doesn't take over the question before it", async t => {
   const f = await relayFixture(t, [row("a1", { workspaceId: "w1" })]);
-  const on = (channel: "slack" | "telegram", text: string, ago: number) => ({ type: "user_message", at: new Date(NOW - ago).toISOString(), text: channelInput({ channel, name: "", items: [{ kind: "text", text, at: 0 }] }) });
-  const typed = (text: string, ago: number) => ({ type: "user_message", at: new Date(NOW - ago).toISOString(), text });
+  const on = (channel: "slack" | "telegram", text: string, ago: number) => ({ type: "user_message", messageId: typedId(), at: new Date(NOW - ago).toISOString(), text: channelInput({ channel, name: "", items: [{ kind: "text", text, at: 0 }] }) });
+  const typed = (text: string, ago: number) => ({ type: "user_message", messageId: typedId(), at: new Date(NOW - ago).toISOString(), text });
   const origin = async (text: string) => { const out = await f.overseer.act(f.paseo, f.ov, "send_to_agent", { agentId: "a1", question: true, text }) as { requestId: string }; return (await f.requests.get(out.requestId))!.origin?.channel ?? "paseo"; };
   // Typed in Paseo, then a Telegram message steered into the same turn.
   f.tails[f.ov] = [typed("What code name did the export agent pick for the acme release? Ask it.", 50_000), on("telegram", "Also: good work today", 20_000)];
@@ -813,10 +814,10 @@ test("a message from another line that lands in the running turn doesn't take ov
 
 test("a relay that ends with an answer only in chat still settles its request with that answer", async t => {
   const f = await relayFixture(t, [row("a1", { workspaceId: "w1" })]);
-  f.tails[f.ov] = [{ type: "user_message", text: channelInput({ channel: "telegram", name: "Dana", items: [{ kind: "text", text: "what's left on Moss?", at: 0 }] }) }];
+  f.tails[f.ov] = [{ type: "user_message", messageId: typedId(), text: channelInput({ channel: "telegram", name: "Dana", items: [{ kind: "text", text: "what's left on Moss?", at: 0 }] }) }];
   const out = await f.overseer.act(f.paseo, f.ov, "send_to_agent", { agentId: "a1", text: "What's left on Moss?" }) as { requestId: string };
   await f.requests.delivered(out.requestId, new Date(NOW).toISOString());
-  const items = [{ type: "user_message", text: f.sent.at(-1)!.text }, { type: "assistant_message", text: "Two review threads, then it's done." }];
+  const items = [{ type: "user_message", messageId: typedId(), text: f.sent.at(-1)!.text }, { type: "assistant_message", text: "Two review threads, then it's done." }];
   assert.equal(capturedAnswer(items, out.requestId), "Two review threads, then it's done.");
   await f.requests.turnEnded("a1", items);
   const r = (await f.requests.get(out.requestId))!;
@@ -827,7 +828,7 @@ test("a relay that ends with an answer only in chat still settles its request wi
 test("a question typed to the Assistant in Paseo is a request with no channel; an answer to the agent's own ask stays a plain forward", async t => {
   const flagged = row("a1", { workspaceId: "w1", needs: { reasons: [{ reason: "finished", at: at(9), detail: "Pick A or B", dedupeKey: "d" }], since: at(9) } });
   const f = await relayFixture(t, [flagged]);
-  f.tails[f.ov] = [{ type: "user_message", text: "ask Moss whether the retry is safe" }];
+  f.tails[f.ov] = [{ type: "user_message", messageId: typedId(), text: "ask Moss whether the retry is safe" }];
   const asked = await f.overseer.act(f.paseo, f.ov, "send_to_agent", { agentId: "a1", text: "Is the retry safe?", question: true }) as { requestId: string; origin: string };
   assert.deepEqual(parseRelay(f.sent.at(-1)!.text), { requestId: asked.requestId, origin: null });
   assert.equal(asked.origin, "paseo");
@@ -841,7 +842,7 @@ test("a question typed to the Assistant in Paseo is a request with no channel; a
 
 test("an agent that can't answer with context_reply gets a plain forward, and the Assistant is told so", async t => {
   const f = await relayFixture(t, [row("a1", { workspaceId: "w1" }), row("a2", { workspaceId: "w2" })]);
-  f.tails[f.ov] = [{ type: "user_message", text: channelInput({ channel: "telegram", name: "Dana", items: [{ kind: "text", text: "ask export", at: 0 }] }) }];
+  f.tails[f.ov] = [{ type: "user_message", messageId: typedId(), text: channelInput({ channel: "telegram", name: "Dana", items: [{ kind: "text", text: "ask export", at: 0 }] }) }];
   const out = await f.overseer.act(f.paseo, f.ov, "send_to_agent", { agentId: "a2", text: "How is the export?" }) as { answersBack: boolean; next: string; requestId?: string };
   assert.equal(out.answersBack, false); assert.equal(out.requestId, undefined);
   assert.match(out.next, /can't answer with context_reply/);
@@ -857,7 +858,7 @@ test("agent_digest lists the workspace's open tasks, so a status question is ans
 
 test("the Assistant's own task forward from Paseo stays a plain forward: no request, no row, its message unchanged", async t => {
   const f = await relayFixture(t, [row("a1", { workspaceId: "w1" })]);
-  f.tails[f.ov] = [{ type: "user_message", text: "tell Moss to bump the page size to 500" }];
+  f.tails[f.ov] = [{ type: "user_message", messageId: typedId(), text: "tell Moss to bump the page size to 500" }];
   const out = await f.overseer.act(f.paseo, f.ov, "send_to_agent", { agentId: "a1", text: "Bump the page size to 500." }) as Record<string, unknown>;
   assert.equal(f.sent.at(-1)!.text, "From the developer via the Assistant: Bump the page size to 500.");
   assert.equal(parseRelay(f.sent.at(-1)!.text), null);

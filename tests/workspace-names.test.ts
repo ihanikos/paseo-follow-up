@@ -10,6 +10,7 @@ import type { State } from "../shared/model";
 import type { Ledger, Sources } from "../server/inbox-classifier";
 import type { LinearIssue } from "../shared/linear-issues";
 import { NAME_FROM_MAX, paseoNamesFrom, workspaceName } from "../shared/workspace-name";
+import { typedId } from "./support/typed";
 
 // Invariant 458 (workspaces-get-paseo-s-name): a workspace Follow-up opens for work that is only the developer's words
 // gets the AI name Paseo's own New workspace button gives (no title, the words as firstAgentContext); a title that
@@ -86,7 +87,7 @@ async function assistant(t: TestContext) {
   const sources: Sources = { ledger: async () => ledger, defer: async () => false, session: async () => false, schedule: async () => false };
   const creates: Record<string, unknown>[] = [];
   let n = 0;
-  const tail = [{ type: "user_message", text: "Start a workspace for the charge retries." }];
+  const tail = [{ type: "user_message", messageId: typedId(), text: "Start a workspace for the charge retries." }];
   const paseo = {
     workspaces: {
       async create(o: Record<string, unknown>) { creates.push(o); const id = `w${++n}`; return { id, agents: { async create() { return { id: `a${n}` }; } } }; },

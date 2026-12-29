@@ -1,3 +1,4 @@
+import { typedId } from "./support/typed";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { join } from "node:path";
@@ -65,7 +66,7 @@ test("classifier: one category per sender", () => {
   assert.equal(developerWords(AGENT_MESSAGE), null);
 });
 
-const user = (text: string) => ({ type: "user_message", text });
+const user = (text: string) => ({ type: "user_message", messageId: typedId(), text });
 const claudeLine = (text: string) => JSON.stringify({ type: "user", message: { role: "user", content: text } });
 const codexLine = (text: string) => JSON.stringify({ type: "response_item", payload: { type: "message", role: "user", content: [{ type: "input_text", text }] } });
 

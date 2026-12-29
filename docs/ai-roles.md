@@ -503,6 +503,11 @@ it answers itself, bigger work goes to a new workspace.
     message, a forwarded one, an answer another agent gave and anything quoted are not their words. An option they
     picked on a card isn't either, but one that says no takes back what they said before it; what they type under
     Something else counts, about what the card asked.
+  - *Whose words they are* (`theirOwn`, `only-their-message-counts`): a message counts as theirs when they typed it in Paseo's app or
+    Follow-up delivered it for them (a line, an answer). In an agent started from New the words they typed there count, and
+    with Dictation the words they sent with its Send. Anything else, a message sent from a terminal too, asks first. So does
+    everything while a record it needs can't be read (`server/sent-records.ts`). Every permission uses this one check: this
+    one, a pull request step, a workspace they asked for. Flags keep their own (`classify`).
   - *What counts* (`coveredBy` in `server/their-word.ts`): an instruction with the act's own verb and the name of what it is about
     ("merge #12 and #13", "archive Refunds export"). Every part of the sentence has to be readable: an instruction, a yes, thanks
     or "looks good". One other part ("ask Dana and merge #12") and the whole sentence allows nothing. A message that also says or asks

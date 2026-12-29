@@ -11,7 +11,8 @@ import { approvalCovers, linearKeys, startAsk, workAsked, type AskTurn } from ".
 import { NO_PROJECT_ID } from "../shared/settings";
 import type { DispatchInput, DispatchPlan } from "./dispatch";
 import type { ChatTail } from "./chat-tail";
-import { classify, ledgerSender, type Sources } from "./inbox-classifier";
+import { ledgerSender, type Sources } from "./inbox-classifier";
+import { isTheirs } from "./sent-records";
 
 /**
  * start_workspace for any followed main agent (any-agent-starts-a-workspace, docs/dispatch.md): the developer asks an
@@ -34,15 +35,21 @@ const SAME_START_MS = 60 * 60_000;
 
 
 export type PromptItem = { type: "user_message"; text: string; messageId?: string; clientMessageId?: string };
-/** The developer's own words in one prompt of an agent's chat, or null when it is anyone else's or holds none of theirs. */
+/**
+ * The developer's own words in one prompt of an agent's chat, or null when it is anyone else's or holds none of theirs.
+ * Every permission reads them here, and anything but a message of theirs asks first (only-their-message-counts).
+ */
 export async function theirOwn(item: PromptItem, at: number, agentId: string, sources: Sources): Promise<string | null> {
+  // What they typed in New (not the template or the issue around it), or spoke and sent with Dictation.
+  const typed = await sources.typed?.(agentId, item.text, at).catch(() => null);
+  if (typed) return ownWords(typed) || null;
   const sender = messageSender(item.text), message = { text: item.text, messageId: item.messageId ?? null, clientMessageId: item.clientMessageId ?? null };
   // The developer's own message, or their click on an answer (the ledger says whose click it was).
   const theirs = sender.kind === "follow-up" && sender.what === "answer" ? await ledgerSender(message, agentId, at, sources) === "tom"
     // Their words forwarded by the Assistant: only when Follow-up's own record shows it sent them.
     : sender.kind === "overseer-forward" ? await ledgerSender(message, agentId, at, sources) !== null
-    : sender.kind === "developer" && await classify(message, agentId, at, sources) === "tom";
-  return theirs ? ownWords(sender.text) || null : null;
+    : sender.kind === "developer";
+  return theirs && await isTheirs(message, agentId, sources) ? ownWords(sender.text) || null : null;
 }
 
 /** The developer's last messages in an agent's chat, newest first, each with what the agent said before it. */

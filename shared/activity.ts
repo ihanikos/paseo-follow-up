@@ -36,6 +36,8 @@ export function duration(from: string | null | undefined, to: string | null | un
  */
 export const activityQuestions = <Q extends { need?: string }>(questions: readonly Q[]): Q[] => questions.filter(q => q.need !== "action");
 
+/** How a stopped merge begins that an agent took back, so its reason shows (a-pr-step-needs-permission). */
+export const BY_AGENT = "By an agent: ";
 /**
  * What happened in this workspace, newest first, from what Follow-up already stores: repairs sent
  * and finished (with how long they took), PR merges, merge and reviewer actions, questions, finished tasks and Done.
@@ -70,7 +72,7 @@ export function activity(w: Workspace): Activity[] {
     const toggle = forgeMerges(w.prs.find(p => p.key === a.prs[0])?.snapshot) ? "Auto-merge" : "Merge when ready";
     // The same outcome the button and toast said (mergeWords): Merged only when GitHub merged.
     const what = a.kind === "merge" ? a.merge === "merged" ? `Merged ${numbers}` : a.merge === "queued" ? `Queued ${numbers.split(", ")[0]} to merge` : `Merge requested for ${numbers}` : a.kind === "request_reviewers" ? `Reviewers requested on ${numbers}` : a.kind === "enable_mwr" ? `${toggle} on for ${numbers}` : `${toggle} off for ${numbers}`;
-    rows.push({ key: `action:${a.id}`, at: a.createdAt, icon: a.kind === "request_reviewers" ? "UserPlus" : "GitMerge", tone: a.state === "failed" ? "danger" : a.state === "uncertain" ? "warning" : "muted", text: what, detail: a.state === "submitted" ? null : a.result || null, took: null });
+    rows.push({ key: `action:${a.id}`, at: a.createdAt, icon: a.kind === "request_reviewers" ? "UserPlus" : "GitMerge", tone: a.state === "failed" ? "danger" : a.state === "uncertain" ? "warning" : "muted", text: what, detail: a.state === "submitted" && !a.result.startsWith(BY_AGENT) ? null : a.result || null, took: null });
   }
   for (const q of w.questions ?? []) {
     // An action card ("tell me when you've done it") never shows a question id, so its rows don't either. A question's
