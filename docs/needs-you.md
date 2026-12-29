@@ -699,7 +699,7 @@ about a card (`cardKey`), a free question has `cardKey: null`. Design: `DESIGN.m
   contributor, every provider), ≈194 tokens a session (tool 151, line 43; `tests/tool-budget.test.ts`). Main agents
   and contributors list it; untracked roots and recovery sessions have no board and don't. The row is delivered at
   once (it is in that chat) and owed by the caller, so the turn's end settles it. No doubles (`ContextRequests.note`):
-  a question delivered to the agent and still asking in the same words (`/ask`, the field, More context) is returned instead
+  a question delivered to the agent and still asking in the same words, or of four words or more inside a longer one (`/ask`, the field, More context) is returned instead
   (`already: true`), and a second call in the turn returns the first, with sharper words if given. The chat shows one
   quiet moment row, "Added to Your questions" (`TOOL_PRESENTATION`, the recorded words on expand); a refusal stays
   Paseo's failed tool call. The card reads "Asking · in chat · just now", then "Answered · in chat · just now"

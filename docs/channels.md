@@ -286,7 +286,8 @@ Your-questions request (`via: "assistant"`), and its message follows one contrac
   ask the agent again if it is unclear, and say what matters in its own words.
 - **The real answer always arrives.** A `context_reply` that comes after the request had settled (`late`: its chat was taken
   for the answer, the ask failed, or the agent corrects itself) is one more notice, key `answer:<id>:<n>`, marked as a
-  correction. It goes however long after, as long as the request is kept. The same text again isn't told.
+  correction. It goes however long after, as long as the request is kept. The same text again
+  isn't told, nor is any reply to a question the developer withdrew.
 - **Why there is none, too.** An ask that failed, or was answered in a chat that couldn't be read, comes back the same
   way. A withdrawn one says nothing.
 - **Never silence.** Ten minutes after the agent got the question without an answer, the Assistant hears so once

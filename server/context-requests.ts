@@ -226,6 +226,7 @@ export class ContextRequests {
    * The asked agent's answer (context_reply). Only the agent it was asked of may answer it (ownership comes from the
    * daemon, invariant 5). One to a request that had settled replaces what stood there: another text is news again
    * (`late`, unread), to the developer here and to the Assistant when it asked (server/answers-back.ts); the same text isn't.
+   * One the developer withdrew takes its replies for the history only, however many come.
    */
   async reply(id: string, caller: string, text: string): Promise<ContextRequest> {
     const r = (await this.list()).find(x => x.id === id);
@@ -235,7 +236,8 @@ export class ContextRequests {
     if (!answer) throw new Error("context_reply: give text, the explanation for the developer.");
     const at = new Date(this.now()).toISOString();
     return (await this.update(id, x => {
-      if (x.state === "asking" || x.state === "withdrawn") return { ...x, state: "answered", answer, error: null, settledAt: at };
+      if (x.state === "asking") return { ...x, state: "answered", answer, error: null, settledAt: at };
+      if (x.state === "withdrawn" || x.withdrawn) return { ...x, state: "answered", answer, error: null, settledAt: at, withdrawn: true };
       if (x.answer === answer) return x.state === "answered" ? x : { ...x, state: "answered", error: null };
       return { ...x, state: "answered", answer, error: null, settledAt: at, late: (x.late ?? 0) + 1, readAt: null, done: null };
     }))!;

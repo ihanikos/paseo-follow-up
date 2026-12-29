@@ -56,6 +56,9 @@ async function harbour(t: { after(f: () => unknown): void }) {
       await store.turnEnded("pilot", await timeline.ended(client, "pilot", turnId), { turnId, at: x.now, startedAt: startedAt === null ? null : T0 + startedAt * 1e3, ...how });
       await swept();
     },
+    withdraw: async (at: number) => { x.now = T0 + at * 1e3; await store.withdraw(id, "developer"); await swept(); },
+    /** Withdrawn and answered before the Assistant's side looked at either. */
+    withdrawnAndReplied: async (at: number, text: string) => { x.now = T0 + at * 1e3; await store.withdraw(id, "developer"); await store.reply(id, "pilot", text); await swept(); },
     reply: async (at: number, text: string) => { x.now = T0 + at * 1e3; await store.reply(id, "pilot", text); await swept(); },
     restart: async () => { await store.flush(); start(); await swept(); },
     sweep: async (at: number) => { x.now = T0 + at * 1e3; await swept(); },
@@ -157,6 +160,35 @@ test("it reaches them after a worker restart, and weeks after the first answer",
     await h.restart(); await h.sweep(at + 8 * DAY);
     assert.equal(h.told.length, 2, "once");
   }
+});
+
+test("a withdrawn question stays quiet: no reply to it goes out, not the first, not a different one, over restarts", async t => {
+  for (const restarts of [false, true]) {
+    const h = await harbour(t), restart = async () => { if (restarts) await h.restart(); };
+    await h.store.delivered(h.id, iso(1));
+    await h.withdraw(10); await restart();
+    for (const [at, text] of [[60, REPORT], [61, REAL], [62, "At five past eleven."]] as const) {
+      await h.reply(at, text); await restart();
+      const r = await h.get();
+      assert.deepEqual([h.told, r.state, r.answer, unreadAnswer(r), !!r.done], [[], "answered", text, false, true], `${text} (restarts: ${restarts})`);
+    }
+    await h.sweep(20 * DAY);
+    assert.deepEqual(h.told, []);
+  }
+  const quick = await harbour(t);
+  await quick.store.delivered(quick.id, iso(1));
+  await quick.withdrawnAndReplied(10, REPORT); await quick.reply(60, REAL);
+  assert.deepEqual(quick.told, [], "answered before the withdrawal was looked at");
+});
+
+test("an answer that went out can't be withdrawn any more, so a later correction still reaches the asker", async t => {
+  const h = await harbour(t);
+  await h.store.delivered(h.id, iso(1));
+  await h.reply(10, REPORT);
+  await assert.rejects(h.withdraw(20), /still asking/);
+  await h.restart();
+  await h.reply(60, REAL);
+  assert.deepEqual([h.told.length, h.told[1]?.text.includes(CORRECTION), h.told[1]?.text.includes(REAL)], [2, true, true]);
 });
 
 test("saved but not told when the worker stopped, or no Assistant to tell: it goes when it can, and stays unread until then", async t => {

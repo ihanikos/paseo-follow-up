@@ -2,7 +2,8 @@
    an agent for the developer (a request with `via: "assistant"`) never goes to Slack or Telegram by itself. Its
    answer, a failed ask, and ten minutes without an answer (which says so when the agent's turn was stopped or failed) each reach the live Assistant once. A `context_reply` that comes after
    the request had settled always reaches it too, once, marked as a correction, over restarts and as long as the request
-   is kept (30 days); in Your questions it is unread again. The same text twice is told once. Each is a notice with the
+   is kept (30 days); in Your questions it is unread again. The same text twice is told once. A question the
+   developer withdrew is told to nobody, however often its agent still replies. Each is a notice with the
    developer's question, the workspace and agent, and where they asked, Slack's thread included; the Assistant tells
    them there, in its own words. The same for a question from its chat in Paseo (Your questions keeps its row). What it
    asks an agent next from that turn keeps the same place, and a message from another line steered into the turn doesn't

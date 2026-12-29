@@ -11,14 +11,14 @@ import { RELAY_FILE, type RelayRequest } from "./relay-return";
  * developer comes back to the Assistant as a message, wherever they asked (Slack, Telegram, its chat in Paseo), and the
  * Assistant tells them. One when the request settles (the answer, or why there is none), and one when an agent has had
  * it for ten minutes, which says so when its turn was stopped or failed; one stopped after that is told once more, ten
- * minutes after it stopped. A withdrawn request says nothing. An answer that comes after that (`late`) is told as a
+ * minutes after it stopped. A withdrawn request says nothing, whatever its agent still replies. An answer that comes after that (`late`) is told as a
  * correction, once for each, however long after: what the Assistant said before may be wrong.
  *
  * Only a request seen while it was asking is told: `answers.json` keeps the ids, so an old answer is never told again.
  * Without a request through the Assistant nothing is read, written or timed.
  */
 
-export type AnswerRequest = Omit<RelayRequest, "origin"> & { ask: string; via?: string; origin?: RelayOrigin | null; late?: number };
+export type AnswerRequest = Omit<RelayRequest, "origin"> & { ask: string; via?: string; origin?: RelayOrigin | null; late?: number; withdrawn?: boolean };
 
 /** `ended`: its agent's last turn was cut short, and whether that was told (an-agent-that-stopped-says-so). */
 type Asked = { id: string; at: number; told: number | null; slow: number | null; ended?: { how: "stopped" | "failed"; at: number; told: boolean } | null; /** The last correction it was told (AnswerRequest.late). */ late?: number };
@@ -153,6 +153,7 @@ const json = async <T>(path: string): Promise<T | null> => { try { return JSON.p
 /** What the Assistant hears about a request as it is now; null once the developer withdrew it. */
 function settled(r: AnswerRequest): AnswerEvent | "asking" | null {
   if (r.state === "asking") return "asking";
+  if (r.withdrawn) return null;
   if (r.state === "failed") return { kind: "failed", why: r.error };
   if (r.state !== "answered" && r.state !== "chat") return null;
   return r.answer?.trim() ? { kind: "answered", answer: r.answer } : { kind: "unread" };
