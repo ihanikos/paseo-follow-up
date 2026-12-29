@@ -319,8 +319,6 @@ export default texts(() => ({
         "Home workspace list. Button label; pressing marks every displayed update read."],
       "collapse": ["Collapse",
         "Home workspace list. Accessible action word on an expanded group; pressing hides its rows."],
-      "showThem": ["Show them",
-        "Home workspace list. Accessible action word on a collapsed repairs backlog; pressing reveals its workspaces."],
       "expand": ["Expand",
         "Home workspace list. Accessible action word on a collapsed group; pressing reveals its rows."],
       "archiveAll": ["Archive {{count}}",

@@ -1,4 +1,4 @@
-// Vendored from paseo-plugin-kit v0.5.1-beta.4.2 (report-issue/index.ts). Do not edit; change the kit and run `paseo-kit vendor report-issue <dir>`.
+// Vendored from paseo-plugin-kit v0.5.1-beta.4.3 (report-issue/index.ts). Do not edit; change the kit and run `paseo-kit vendor report-issue <dir>`.
 import { createHash, randomUUID } from "node:crypto";
 import { readFile, stat } from "node:fs/promises";
 import { homedir, hostname } from "node:os";
@@ -38,7 +38,10 @@ export type ReportPluginConfig = {
   github: ReportGithub;
   /** The plugin's diagnostics (versions, settings, counts, health), already free of tokens. Redacted again here. */
   diagnostics: () => Promise<Diagnostics>;
-  /** What to redact: repository names and titles the plugin knows. Hostname and home are added here. */
+  /**
+   * What to redact: repository names and titles the plugin knows. Hostname and home are added here. Throw when they
+   * can't be read: then nothing is planned, filed or linked (invariant `no-report-without-the-names-to-hide`).
+   */
   redaction?: () => Promise<RedactionContext>;
   /**
    * Optional: what the report is about (a workspace, a document), passed by the agent as `param` (e.g. "workspace_id").
@@ -164,6 +167,16 @@ type Seen = { found: Filed | null; known: boolean };
 const recordKey = (p: { title: string; fingerprint: string; comment: { number: number } | null }) => p.comment ? `comment:${p.comment.number}:${p.fingerprint}` : `issue:${p.title.trim().toLowerCase()}`;
 const withMarker = (body: string, fingerprint: string) => `${body}\n${reportMarker(fingerprint)}\n`;
 
+/** Why a read failed, in one line without its full stop. */
+const reason = (error: unknown) => String(error instanceof Error ? error.message : error ?? "").replace(/\s+/g, " ").trim().replace(/\.$/, "").slice(0, 300) || "no answer";
+/** The names to hide. No hook: the plugin has none. A hook that fails or answers nothing: no report, since nobody knows what to hide. */
+async function namesToHide(c: Pick<ReportPluginConfig, "name" | "redaction">): Promise<RedactionContext> {
+  if (!c.redaction) return {};
+  let why = "no answer";
+  try { const names = await c.redaction(); if (names) return names; } catch (error) { why = reason(error); }
+  throw new Error(`${c.name} couldn't read which names to hide, so nothing was filed: ${why}`);
+}
+
 export class Reporter {
   private plans = new Map<string, Plan>();
   /** What this worker filed, by `recordKey`: a repeat is caught even before GitHub lists it. */
@@ -279,7 +292,7 @@ export class Reporter {
   }
 
   private async subject(id: string) {
-    const got = await this.c.subject!.read(id);
+    const got = await this.c.subject!.read(id).catch((error: unknown) => { throw new Error(`${this.c.toolName}: couldn't read ${this.c.subject!.param}=${id}, so nothing was filed: ${reason(error)}`); });
     if (!got) throw new Error(`${this.c.toolName}: ${this.c.name} knows nothing as ${this.c.subject!.param}=${id}. Check the id, or leave ${this.c.subject!.param} out to report without it.`);
     return { id, ...got };
   }
@@ -338,7 +351,7 @@ export class Reporter {
   }
 
   private async redactor(allow: string[], extraTitles: readonly string[] = []): Promise<Redactor> {
-    const base = await this.c.redaction?.().catch(() => ({} as RedactionContext)) ?? {};
+    const base = await namesToHide(this.c);
     const candidates = [...new Set([...(base.privateRepos ?? []), ...(base.publicRepos ?? [])])].filter(r => r.toLowerCase() !== this.c.repo.toLowerCase());
     const pub = await publicRepos(this.c.github, candidates, this.visibility, this.now()).catch(() => new Set<string>());
     const host = hostname();
@@ -530,10 +543,10 @@ function describe(list: Replacement[]): string {
 
 /**
  * A prefilled new-issue link for a developer filing by hand (no agent to send to), with the basic versions block,
- * redacted. `text` is what they typed in the sheet.
+ * redacted. `text` is what they typed in the sheet. Throws, with no link, when the names to hide can't be read.
  */
 export async function manualIssueLink(c: Pick<ReportPluginConfig, "name" | "repo" | "diagnostics" | "redaction">, kindIn: ReportKind, typed: string): Promise<{ url: string; trimmed: boolean }> {
-  const base = await c.redaction?.().catch(() => ({} as RedactionContext)) ?? {};
+  const base = await namesToHide(c);
   // No GitHub call here: every repository the plugin knows counts as private.
   const r = new Redactor({ ...base, hostnames: [...(base.hostnames ?? []), hostname()], home: base.home ?? homedir(), privateRepos: [...(base.privateRepos ?? []), ...(base.publicRepos ?? [])].filter(x => x.toLowerCase() !== c.repo.toLowerCase()), publicRepos: [c.repo] });
   const d = await c.diagnostics().catch((): Diagnostics => ({ sections: [] }));

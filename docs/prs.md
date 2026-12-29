@@ -1010,12 +1010,13 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
   Conversation leaves these out.
 
   **Commenting on lines of code** (invariant 1465.6; `client/line-notes.tsx`, `client/line-press.ts`, `client/open-words.ts`, `shared/line-notes.ts`), in All on an
-  open GitHub pull request, in a review session and on the PR's own page alike. Press a line, or drag over line numbers for several;
-  dragging over the code selects its text, and a small Comment button stands at the end of it (`client/code-selection.tsx`; C presses it, in a session too): it
+  open GitHub pull request, in a review session and on the PR's own page alike. The code is for reading: a press, a double press or a drag on it
+  opens nothing. The plus beside the line under the mouse opens the box, on it or on the number beside it; a drag from there takes several lines and opens once, on release, and Shift
+  takes them from the last one. Dragging over the code selects its text, and a small Comment button stands at the end of it (`client/code-selection.tsx`; C presses it, in a session too): it
   takes the whole lines selected, on their side, but not a last one reached only at its very start; over two files or both sides there is none.
-  Words waiting in an open box stay kept on their lines. In a session ↑ ↓ walk the lines, ⇧ takes several and Enter writes there; N and ⇧N stop at
-  the developer's own comments too, where Enter edits. The box stands under the lines (a sheet on a phone, after a long press, where + and −
-  take a line more or less). Suggest a change (⌘G, Ctrl G) fills the lines in to edit and is sent as GitHub's own suggestion. Each
+  Words waiting in an open box stay kept on their lines, and code selected beside a box neither moves nor closes it. In a session ↑ ↓ walk the lines, ⇧ takes several and Enter writes there; N and ⇧N stop at
+  the developer's own comments too, where Enter edits. The box stands under the lines (one line high at first, as tall as its words later). On a phone a line held down is marked, with a Comment button under it that opens a sheet, where + and −
+  take a line more or less. Suggest a change (⌘G, Ctrl G) fills the lines in to edit and is sent as GitHub's own suggestion. Each
   comment waits in the worker with the rest of the review and says so; replies in the code wait too, but on the developer's own PR
   they go at once, as in Conversation. After a Save whose answer was lost the page asks what became of the comment, which only reads (`asking-changes-nothing`):
   words that aren't the saved ones stay an unsaved change in their box, and the verdict stops there. Esc puts the box away with its words, Cancel forgets them.
@@ -1250,7 +1251,7 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
   the app loses none of it (invariant 1465.7, `words-survive-closing`; on a phone `client/kept-device.ts`): opened again the words are in the box, a verdict nobody
   answered is asked about and never sent again by itself, and one too old for the worker to remember reads **Maybe sent already** with a link to the PR. A Summary typed on the PR's own page that nobody has yet
   opens the session's box by itself, once a visit, as Comment and without taking the keyboard (`a-kept-summary-opens-its-box`, invariant 1465.7): the words are seen
-  and go with whichever verdict is given. Showing it writes nothing; typing or a verdict takes it over. Over words of its own the session shows both, one under the other. One a
+  and go with whichever verdict is given. Showing it writes nothing; typing or a verdict takes it over. Its copy on the device goes once the new words are written there, so with a full storage it stays, and only the new ones show. Changed in another window while the worker is asked about it, it is asked about again. Over words of its own the session shows both, one under the other. One a
   press sent without an answer is asked about first, and stays closed only when the worker knows a review with exactly those words went on this commit. A read that began before a save is dropped, and while a
   review is held or on its way nothing is saved, only asked about. A verdict given here is in that store from before it is sent until the worker says what became of it, so every view
   asks about it and none saves its words; one the worker doesn't know is taken back by its id, and the PR is free again

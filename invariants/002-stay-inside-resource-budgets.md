@@ -2,7 +2,7 @@
    - One worker process, and no process per agent or per job.
    - No polling while the app is hidden.
    - Background work (scans, auto-sends, AI jobs) waits while the governor reports the VM constrained
-     (Paseo's cgroup working set ≥ 75 %, or pressure). A read the developer starts is not background work (invariant 106).
+     (Paseo's cgroup working set ≥ 75 %, file cache not counted: invariant 1583; or pressure). A read the developer starts is not background work (invariant 106).
      A reminder that is due goes at constrained to an agent already loaded, one at a time, never at critical (invariant 121).
    - Extras stop at critical (≥ 85 %).
    - `test:scale` budgets (the gate in `verify`), on the realistic seed (`--realistic`: 140 workspaces, ~280 agents,
@@ -223,10 +223,24 @@
      connection; `openDaemon` in `server/daemon.ts` is the only place a `DaemonClient` is built. 2026-11-13 live copy
      under live load: a client per call opened 41 WebSockets a minute while native memory climbed. Guarded by
      `tests/daemon-connection.test.ts` (a sweep of the worker's `.ts` files).
-   - **A send lists agents at most once per tick** (`a-send-lists-agents-at-most-once-per-tick`): sends read the tick's
-     agent list (patched by events); no `fetch_agents` or `fetch_agent` per send or per turn event, and subagents at
-     most once per agent per tick. Guarded by `tests/daemon-load.test.ts` and `test:scale`
-     ([docs/architecture.md](docs/architecture.md)).
+   - **A send lists agents at most once per tick** (`a-send-lists-agents-at-most-once-per-tick`): a send never lists every
+     agent. It reads its workspace's own agents (Paseo's workspace filter) and, by id, the main agent when it isn't among
+     them, each at most once per tick and patched by events; a whole list this tick already has answers instead. No
+     `fetch_agents` or `fetch_agent` per turn event, and subagents at most once per agent per tick. A part that fails, or
+     stays incomplete, is no answer: nothing is sent and it is tried again. An empty answer never says that nobody works:
+     agents Follow-up knows there are asked about by id. Changed 2026-12-29 (before, a send read one whole list per tick):
+     Paseo 0.23 builds every agent for each page of an unsorted whole list. Guarded by `tests/daemon-load.test.ts`,
+     `tests/send-reads-its-workspace.test.ts` and `test:scale` ([docs/architecture.md](docs/architecture.md)).
+   - **A part read never replaces the whole list** (`a-part-read-never-replaces-the-whole-list`): a read of one workspace or
+     one agent changes only the rows it brought. The other rows stay, none is dropped, and "seen in the last list" (joins,
+     contributors, the histories' clean-up) goes by whole lists only. Rows are as new as when they were asked for: a whole
+     list asked for earlier that lands later keeps them. An agent that closes, or whose turn starts, while a read runs keeps
+     that. 2026-12-29, with the rule above. Guarded by `tests/send-reads-its-workspace.test.ts`.
+   - **A whole list is asked for by date** (`a-whole-list-is-asked-for-by-date`): in Paseo's largest pages, sorted by creation,
+     with no `filter` key at all, not even an empty one. Only so does Paseo 0.23 build just the page's agents; the directory puts
+     the rows back in the order of their last update. Archived agents come from the history request
+     (`server/agent-records.ts`), at most every ten minutes, except for a report, which needs their names now. 2026-12-29.
+     Guarded by `tests/daemon-load.test.ts` and `tests/paseo-records.test.ts`.
    - **Concurrent readers share one request** (`concurrent-readers-share-one-request`): readers of the same daemon
      list join the read in flight (`DaemonDirectory`: the full read, the agent list unless `force`, the project list),
      and a list's age is its own (`projectsAt`), so a re-read of one list counts as fresh. A PR-workflow detect pass

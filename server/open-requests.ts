@@ -2,10 +2,9 @@ import { join } from "node:path";
 import { z } from "zod";
 import { JsonFileStore } from "./json-file-store";
 import { textHash } from "../shared/dispatch";
-import { linearKeyMatches } from "../shared/about";
 import { ownWords } from "../shared/agent-text.mjs";
 import {
-  answeredDecisions, approvalCovers, asksForWork, clauses, decisionStart, endsRequest, holds, offers, offersWorkspace, plainlyAsks, sameStart, saysNo,
+  answeredDecisions, approvalCovers, asksForWork, clauses, decisionStart, endsRequest, holds, offers, offersWorkspace, otherScript, plainlyAsks, sameStart, saysNo,
   startApproval, startKeyOf, type AskTurn, type PressCard, type Since, type Teams,
 } from "../shared/overseer";
 
@@ -28,25 +27,13 @@ export function workWords(text: string): string[] {
 /** "Workspaces for these", "one for the docs and another for the tests": one message that asks for more than one start. */
 const SEVERAL = /\bwork(?:space|tree)s\b|\bagents\b|\b(?:both|each)\b|\band (?:another|a (?:second|separate|new)|one (?:for|to))\b/i;
 const several = (message: string) => SEVERAL.test(message) || clauses(message).filter(plainlyAsks).length > 1;
-/** Letters alone tell a language apart: links, code, issues, digits and emoji have none that count. */
-const NO_LANGUAGE = /```[\s\S]*?(?:```|$)|`[^`\n]*`|<?\bhttps?:\/\/\S+/g;
-/**
- * Whether a message is written in another script (Hebrew, Cyrillic): most of its letters aren't Latin, or it begins that
- * way with English terms in it. The grammar here reads English, so nobody can tell whether it takes a request back. One
- * in another language with Latin letters isn't seen.
- */
-function otherScript(message: string): boolean {
-  const said = message.replace(NO_LANGUAGE, " "), plain = linearKeyMatches(said).reduce((text, m) => text.slice(0, m.at) + " ".repeat(m.length) + text.slice(m.at + m.length), said);
-  const letters = plain.match(/\p{L}/gu) ?? [], other = letters.filter(l => !/\p{Script=Latin}/u.test(l)).length;
-  return other > 0 && (other * 2 > letters.length || !/\p{Script=Latin}/u.test(letters[0]!));
-}
 /** The Assistant's last question before a "yes": what the yes is about. */
 const lastQuestion = (proposal: string) => proposal.match(/[^.?!\n]+\?/g)?.at(-1) ?? "";
 
 /** What one start took from a message: the issue ("" without one), and the message's words it was about. */
 export type Took = { key: string; words: readonly string[]; /** When that start was made. */ at: number };
 export type Asked =
-  | { kind: "open"; turn: AskTurn; index: number; /** It names this issue itself. */ named: boolean; words: string[]; /** It asks for one start. */ alone: boolean }
+  | { kind: "open"; turn: AskTurn; index: number; /** It names this issue itself. */ named: boolean; words: string[]; /** It asks for one start. */ alone: boolean; /** It won only by being the newest, so its words may be about other work. */ guess?: true }
   | { kind: "used" } | { kind: "unclear"; /** They wrote something since that can't be read here. */ unread?: true } | { kind: "ended"; since: Since };
 export type AskedFor = {
   /** The task and title of this start. Never the developer's note: their own words would always fit. */
@@ -121,7 +108,11 @@ export function requestFor(turns: readonly AskTurn[], key: string | null, o: Ask
       // Somebody else wrote since, maybe about work of their own: theirs has to say that it is this one.
       if (newest.turn.followed) return used.some(s => s.fits && before(newest, s)) ? { kind: "used" } : { kind: "unclear" };
       if (used.some(s => s.fits && before(newest, s))) return { kind: "used" };
-      return open.some(s => s.index && s.plain && s.shared >= newest.shared) ? { kind: "unclear" } : it(newest);
+      const older = open.filter(s => s.index && s.plain);
+      if (older.some(s => s.shared && s.shared >= newest.shared)) return { kind: "unclear" };
+      // Neither says a word about this work: the newest counts as it does alone. One that can't be read may be a no to the older.
+      if (older.length && otherScript(ownWords(newest.turn.message.trim()))) return { kind: "unclear", unread: true };
+      return older.length && !newest.shared ? { ...it(newest) as Extract<Asked, { kind: "open" }>, guess: true } : it(newest);
     }
     return used.some(s => !s.index || s.fits) ? { kind: "used" } : since ? { kind: "ended", since } : null;
   }

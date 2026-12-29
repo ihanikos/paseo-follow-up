@@ -314,10 +314,14 @@ it answers itself, bigger work goes to a new workspace.
   from Slack, Telegram or a voice note), so an agent's message, a notification or a schedule after a request never hides it.
   - *Their newest message* counts as it always did while nobody else wrote after it. Once an agent, a notification or a
     schedule did (`AskTurn.followed`), it has to fit the start like an older one, so another agent's own work never
-    starts on words that were about something else.
+    starts on words that were about something else. It also wins over an older plain request when neither shares a word
+    with the work. Which one is meant is a guess then, so its words don't go to the new agent. In another script it may take the older one
+    back, so that start goes on a card.
+    When their newest message is in another script and nothing else covers the start, the refusal says that Follow-up can't read it,
+    so the start needs a press.
   - *An older one* counts only for the work it asked for: it names the issue, or it shares its words with the start's
     task and title (`workWords`: two of them, or its only one). Never with their note, which would always fit. When the
-    start fits several alike, or none of several plain requests, it is a dry run whose plan goes on a card.
+    start fits several alike, it is a dry run whose plan goes on a card.
   - *What ends it:* a plain no, "not yet", "never mind" and the like in any clause of a later message (`endsRequest`), a no to
     that issue, or a card about the same work that they declined or dismissed. A no about other issues alone doesn't,
     and neither does naming the issue. A "cancel" or "don't" that names no issue ends it, also when it was about something
@@ -413,6 +417,9 @@ it answers itself, bigger work goes to a new workspace.
       its start, or a card that offered the same start where they picked something else or that they dismissed
       (`saysNo`, `noSince`, read from the questions' record). In one message, a no wins over a yes. An answer about a
       detail of the issue ends nothing. The refusal quotes what ended it (`endedLine`).
+    - *What can't be read:* a later message, or a later note on another card, in another script (`otherScript`) may take the
+      press back, so the start goes on a card and the refusal says why. A note in the same message as the press doesn't count
+      here: the pick beside it is clear.
     - *Used:* what was started on it is kept on the question (`used`), so it never starts the same issue twice. The list is
       written with the answer: one from before that has none, and never counts. A start on another host has no record
       here (`unrecorded`): when a restart cuts it off, the press stays used and the Assistant is told to look for it.
@@ -528,7 +535,8 @@ it answers itself, bigger work goes to a new workspace.
   `overseer.json` and daily messages stay) and skip the one-host jobs: the periodic recreation, the morning round
   (Linear queue, sources, Compass), the daily message, the ranker, PR statistics and the Pull requests page's warm
   read. The app routes those surfaces' RPCs to the Assistant's host from any route (`ONE_HOST_RPCS`,
-  `useRoutedRpc`), and carries the other hosts' rows to it while open, so `workstreams`, `route_candidates` and the
+  `useRoutedRpc`), opens its chat on that host whichever host's copy drew the row, the card or Open full
+  (`client/open-assistant.ts`), and carries the other hosts' rows to it while open, so `workstreams`, `route_candidates` and the
   ranker see every host (rows name their `host`; another host's say `asOf`). `send_to_agent` to an agent on another
   host is queued ("Queued for laptop") and goes onto that host's own message queue the next time the app sees both;
   one older than a day is dropped and `assistant_host` lists it. The panel's header says "on dev-box"; Settings'

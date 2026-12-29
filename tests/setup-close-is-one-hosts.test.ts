@@ -11,6 +11,7 @@ import { act, create, createElement, theme } from "./support/render";
 import type { OnboardingView } from "../shared/onboarding";
 
 const { rpc, rpcCalls } = await import("./support/native/plugin-client.mjs" as string) as { rpc: { reply: (name: string, input: unknown) => unknown }; rpcCalls: { name: string; input: unknown }[] };
+(await import("../client/joined-reads")).setAppStarted(true);
 const { SetupGate, resetSetupSession } = await import("../client/setup-gate");
 const { useOnboarding } = await import("../client/onboarding");
 const { useHostOverlayClear } = await import("../client/layer");
