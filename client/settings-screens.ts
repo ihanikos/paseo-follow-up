@@ -53,6 +53,9 @@ function TabReveal({ screen: Screen, tab, ...props }: PluginSurfaceProps & { cat
   return createElement(Screen, props);
 }
 
+/** The same from a surface that was given no way there (a toast). Set when the screens are. */
+export let openSettingsAt: (category?: string) => void = () => {};
+
 export function createSettings(client: Pick<PluginClientContext, "addSettingsScreen" | "openSettings">, Screen: SettingsScreenComponent, store: KeyValue = deviceStorage, tr: Tr = english) {
   const native = hasNativeSettingsTabs(client);
   const removers = native
@@ -65,5 +68,6 @@ export function createSettings(client: Pick<PluginClientContext, "addSettingsScr
     if (known) writeCategory(known, store);
     client.openSettings(native ? screenId(readCategory(store)) : SETTINGS_SCREEN);
   };
+  openSettingsAt = open;
   return { native, open, remove: () => { for (const r of removers) r(); } };
 }

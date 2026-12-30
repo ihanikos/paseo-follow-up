@@ -355,7 +355,7 @@ become one Agent merges). Every repository, and every new one, ships exactly as 
 `from` with changes), `edit` (rename or change a setting; every repository on it follows), `delete` (its repositories go
 to `moveTo` or back to the rule; one the rule uses needs `moveTo`; the last one stays), `repo` + `workflow` (null: back
 on the rule) and `rule`. The older per-repository fields still work (`setting`, `mergeMethod`, `review`,
-`reviewComments`, `reviewFix` with `repo`; null is the rule's value): the repository moves to a workflow equal to its
+`reviewComments`, `reviewFix`, `steps` with `repo`; null is the rule's value): the repository moves to a workflow equal to its
 own with that change, an existing one or a new one named after the difference, and back to the rule when that equals
 the rule's. Setup's shipping step and the Needs-you "Let the agent merge" link use them. Without `repo`, `default`,
 `reviewComments` and `reviewFix` edit the rule's workflow for other repositories.
@@ -429,15 +429,37 @@ rerunning checks, and turning off a merge or leaving a queue, which needs a `rea
   "It", with no pull request named, counts only when it can be just one: a second one open now, or one that was still open when they wrote it, is a card. A branch counts exactly as they wrote it, a label in any case but with its punctuation. A register_pr
   `agentMerges` answer is no permission.
 - **The card** ("Mark acme/shop#12 ready for review?") says the step and the pull request in the worker's words, with
-  **Do it** and **Not now**. The press runs exactly that once and the agent hears how it went. A pull request that was
+  **Do it** and **Not now** (and Always, below). The press runs exactly that once and the agent hears how it went. A pull request that was
   merged or closed since says so and nothing runs. A new commit ends a card that merges; any other step still runs, since agents often push while a card waits. On several pull requests the card names each one's own people. Asked twice it is one card; after Not now it takes the
   developer's own words. A call that names no reviewers never runs by the setting alone: without their own word for it, it is a card with the saved or last asked people as a suggestion. No agent can answer, close or imitate it. An agent Follow-up doesn't follow gets a plain no.
+- **What is saved.** A workflow's `steps` holds only what the developer set, each step `agent` or `ask` (`ready`,
+  `reviewers`, `comment`, `labels`, `retarget`, `close`, `reply`). A missing step, or a word or step this version doesn't
+  know, asks. A change names only its own steps. For `reply`, missing also means nobody chose yet (`replyChoice`): neither a
+  saved Fix and reply nor a saved review command counts as a choice. A version from before `steps` keeps the file's other
+  settings, but drops `steps` on its next save.
+- **Replies for one start.** Starting an agent on a pull request from New can also allow replies on it: `reply` on
+  `follow.dispatch`, which no tool takes. The worker reads the open threads right then (`server/open-threads.ts`: each one's
+  newest comment, all of them or an error) and keeps them as the record's `allows`. It covers that agent, that pull request
+  and those threads, one reply and one resolve each, while nobody wrote since (`DispatchService.allowedFor`). An agent's
+  start, a held plan and one another host handed over never get it. When the threads can't be read the agent starts
+  without it, and the answer says so (`replyAsks`). The first message says it may reply, except with Send as is, which adds nothing. In New it is the switch **Reply to them too**, off whenever the form
+  opens. The preview offers it (`mayReply`) only for the developer's own pull request with open comments, where agents ask first.
+- **In Settings** (Pull requests → How they ship → one workflow) **Agents on their own** is one closed row that names
+  the steps that are on, with a switch for each inside. What No review brings is on and locked there; it brings labels but not assignees, so that switch stays free, and off takes the setting away again (`null`). **Review comments**
+  says "Not chosen yet" until somebody picks. The view always carries `steps`, so for a host without it none of this is shown
+  or written. Beside the row stands what the guard can't see, and Codex's unreviewed hook while the host says so (`codexUnguarded`).
+- **Always in this repository**, the card's third and quieter button, saves the step's switch for that repository and then
+  takes the step (`alwaysChange`). If the setting can't be saved, the step isn't taken. It is offered only where a setting
+  could have allowed the step: one repository, the developer's own pull request, saved reviewers the call named, never a merge. The repository moves to a workflow
+  with that switch, an existing one when it fits; a new one keeps the repositories it was said in (`answered`), and the next Always there changes that same one.
 - **Settings that let agents do more** (`set_pr_workflow`, `use_host_settings`) take the same press when an agent
   changes them.
 - **The agent** gets its answer at once: it ran, or which card asks. The shell (`gh`, `gt`, `glab`) doesn't pass the gate; the
   instructions say not to use it for these steps.
 
-Tests: `tests/pr-steps-gate.test.ts`, `tests/pr-steps-words.test.ts`, `tests/only-their-message-counts.test.ts`, `tests/a-card-is-sent-as-it-can-be-pressed.test.ts`; the card pressed in the real app: `npm run shots -- --only step-card`.
+Tests: `tests/pr-steps-gate.test.ts`, `tests/pr-steps-words.test.ts`, `tests/pr-step-settings.test.ts`, `tests/pr-step-switches.test.ts`,
+`tests/reply-tick.test.ts`, `tests/only-their-message-counts.test.ts`, `tests/a-card-is-sent-as-it-can-be-pressed.test.ts`; the card pressed in the
+real app: `npm run shots -- --only step-card`, "Always" there: `--only pr-steps`.
 
 ## Who merges
 

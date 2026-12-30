@@ -49,6 +49,8 @@ import { QuestionTitle } from "./question-title";
 import { AskRefs, useAskPrs } from "./ask-refs";
 import { questionSpoken } from "../shared/question-title";
 import { notice, openQuestion, runAction } from "./toasts";
+import { pushToast } from "./toast-store";
+import { openSettingsAt } from "./settings-screens";
 import { DismissX, useDismiss } from "./dismiss";
 import { putInChatOrCopy } from "../shared/put-in-chat";
 import { useChatComposer } from "./put-in-chat";
@@ -115,13 +117,13 @@ function deliveryLine(w: ListWorkspace, q: ListQuestion, now: number): { icon: s
  * row tints and `children` (the note, or Something else's answer) opens inside it, so the block has one text field
  * and it sits where the choice is. Setup's Updates choice uses it with no letter.
  */
-export function OptionCard({ theme, letter, label, consequence, recommended, selected, disabled, onPress, compact, dense = false, own = false, textRole, clamp, reader = false, children }: { theme: Theme; letter?: string; own?: boolean;
+export function OptionCard({ theme, letter, quiet, label, consequence, recommended, selected, disabled, onPress, compact, dense = false, own = false, textRole, clamp, reader = false, children }: { theme: Theme; letter?: string; own?: boolean;
   /** Follow-up's own choices (setup's Updates step) pass `ui`; an agent's option leaves it unset (OptionRow). */ textRole?: TextRoleName;
   /** The new view's reader: every consequence reads whole (consequenceLines). */ reader?: boolean;
   /** Lines of the consequence while not picked (an option: 2, so the pill still shows what sets it apart); picked, it reads in full. */ clamp?: number; label: string; consequence?: string; recommended: boolean; selected: boolean; disabled: boolean; onPress: () => void; compact: boolean; dense?: boolean;
   /** Opens inside the row while it is picked: the note on a letter, the answer on Something else. */
-  children?: ReactNode }) {
-  return <OptionRow c={theme.colors} letter={letter} own={own} textRole={textRole} label={label} consequence={consequence} consequenceLines={consequenceLines({ selected, reader, badge: !!(letter || own), clamp })}
+  children?: ReactNode; /** The lighter one: it does more than was asked. */ quiet?: boolean }) {
+  return <OptionRow c={theme.colors} muted={quiet && !selected} letter={letter} own={own} textRole={textRole} label={label} consequence={consequence} consequenceLines={consequenceLines({ selected, reader, badge: !!(letter || own), clamp })}
     recommended={recommended} selected={selected} disabled={disabled} onPress={onPress} compact={compact} dense={dense}>{children}</OptionRow>;
 }
 
@@ -365,6 +367,9 @@ function QuestionBodyBody({ workspace: w, question: q, theme, compact, now = Dat
         recorded => ({ question: recorded }) as unknown as Awaited<ReturnType<typeof answerRpc>>); },
       success: result => {
         const d = result.question.answer?.delivery;
+        const always = q.options.find(o => o.letter === chosen)?.always;
+        // Said with the way back to it (a-pr-step-needs-permission). When it can't be saved, a new card says so.
+        if (always && d?.state !== "failed" && d?.state !== "cancelled") { pushToast("success", always, [{ kind: "open", label: tr("app.alertRows.openSettings"), onPress: () => openSettingsAt("reviewers") }]); return null; }
         if (d?.state === "sent") return { message: `Sent to ${agent}` };
         if (d?.state === "failed" || d?.state === "cancelled") return { tone: "warning", message: deliveryStatus({ state: d.state, reason: d.reason }).detail };
         // Recorded and queued: Follow-up sends it within seconds and retries on its own.
@@ -450,7 +455,7 @@ function QuestionBodyBody({ workspace: w, question: q, theme, compact, now = Dat
   // Split (the new view's wide reader): the form stands beside the text only in the newspaper (see its return below).
   const twoCols = !!paper;
   const options = !!q.options.length && !doneOnly && <OptionList c={c} radio label={`Options for ${q.id}`}>
-    {q.options.map(o => <OptionCard key={o.letter} theme={theme} compact={compact} dense={dense || twoCols} reader={split || footSticky} letter={o.letter} label={o.label} consequence={isDoneOnly(q) ? TASK_DONE.consequence : o.consequence} recommended={q.recommend === o.letter}
+    {q.options.map(o => <OptionCard key={o.letter} theme={theme} compact={compact} dense={dense || twoCols} reader={split || footSticky || !!o.always} letter={o.letter} quiet={!!o.always} label={o.label} consequence={isDoneOnly(q) ? TASK_DONE.consequence : o.consequence} recommended={q.recommend === o.letter}
       selected={(open ? choice : q.answer?.choice) === o.letter} disabled={!open || run.isPending} onPress={() => setChoice(o.letter)}>{open && choice === o.letter ? <>{!!o.sends && <View style={{ marginBottom: 8 }}><CopyText unfolded text={o.sends.text} theme={theme} compact={compact} /></View>}{draft.field === "note" ? input : null}</> : null}</OptionCard>)}
     {/* Built in on every question with options, after the agent's own: the developer's own answer, written in place. */}
     {(open || isOther(q.answer?.choice)) && <OptionCard theme={theme} compact={compact} dense={dense || twoCols} reader={split || footSticky} own label={OTHER_LABEL} recommended={false}

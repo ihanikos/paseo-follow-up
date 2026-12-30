@@ -259,6 +259,11 @@ export function repeatedValues(used: readonly string[], value: (name: string) =>
   }
   return out;
 }
+/** An open review thread and its newest comment, by their ids on the forge. */
+export const openThreadSchema = lazySchema(() => z.object({ id: z.string().min(1).max(200), last: z.string().min(1).max(200) }));
+export type OpenThread = z.infer<typeof openThreadSchema>;
+/** Said to the agent when the person who pressed Start also allowed replies on the pull request's open review comments. */
+export const REPLY_LINE = "You may answer the review comments that are open on this pull request now: pr_reply to each one you handled, then pr_resolve.";
 /** What stands before the note in the first message. */
 export const NOTE_LEAD = "Note from the developer: ";
 const BLANKS = /\n{3,}/g;
@@ -635,6 +640,11 @@ export const dispatchRecordSchema = lazySchema(() => z.object({
    * Absent: nobody typed any (an agent's dispatch, words that were filled in, an issue's text), so it allows nothing.
    */
   typed: z.object({ length: z.number().int().nonnegative(), parts: z.array(z.tuple([z.number().int().nonnegative(), z.number().int().nonnegative()])).max(TYPED_PARTS_MAX) }).optional(),
+  /**
+   * What the developer allowed for this agent when they pressed Start in New: replies on these review threads of `pr`, one
+   * reply and one resolve each, while `last` is still a thread's newest comment (a-pr-step-needs-permission). Absent: nothing.
+   */
+  allows: z.object({ step: z.literal("reply"), pr: z.string().max(300), threads: z.array(openThreadSchema).max(2000) }).optional(),
   /** The agent's first message, kept only until it is sent (a queued dispatch resends it after a restart). */
   prompt: z.string().max(INSTRUCTIONS_MAX + BODY_MAX_BYTES * 2 + 4096).nullable(),
   /** Pasted images (server/image-store.ts refs), kept with the prompt until the agent is created or the dispatch fails. */
@@ -717,6 +727,8 @@ export type DispatchPlan = {
   existing: ExistingWorkspace | null;
   /** The other issues it starts with (DispatchInput.also). */
   also?: string[];
+  /** Their own pull request, where agents ask before they reply to its open review comments: New offers the tick that allows it (`reply`). Absent from an older host. */
+  mayReply?: true;
   /** The issues it starts with that a live workspace already has, by key. */
   taken?: { key: string; workspaceId: string; title: string }[];
   blockers: string[];
