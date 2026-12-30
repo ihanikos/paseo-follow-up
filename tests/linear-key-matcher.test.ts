@@ -9,6 +9,7 @@ import { approvalCovers, startApproval, startRefusal, workspaceTitleFor } from "
 import { Overseer, type OverseerPaseo } from "../server/overseer";
 import type { State } from "../shared/model";
 import type { Ledger, Sources } from "../server/inbox-classifier";
+import { chatRows, typedId } from "./support/typed";
 
 // Invariant 365: one Linear key matcher for free text. A model name, a piece of a UUID or a version is never a Linear
 // key, and once Follow-up knows the Linear teams, only their keys count. Keyless work the developer asked for is
@@ -93,7 +94,7 @@ test("start_workspace end to end: approved keyless work plans, with teams from t
     agents: { ref: (id: string) => ({
       refresh: async () => agents[id] ? { agent: { id, workspaceId: agents[id].workspaceId, status: "idle", archivedAt: null, title: "Assistant", activeTurn: null } } : null,
       send: async () => undefined,
-      timeline: { refetch: async () => ({ entries: tail.map((item, i) => ({ seqStart: i, item })) }) },
+      timeline: { refetch: async () => ({ entries: chatRows(tail, Date.parse("2026-11-23T09:00:00.000Z")) }) },
     }) },
     projects: { list: async () => ({ entries: [{ projectId: "p", projectName: "acme-app" }] }) },
   } as unknown as OverseerPaseo;
@@ -105,13 +106,13 @@ test("start_workspace end to end: approved keyless work plans, with teams from t
   const ov = (await overseer.state()).agentId!;
   const start = async (args: Record<string, string>) => await overseer.act(paseo, ov, "start_workspace", { project: "acme-app", ...args }) as { planId: string | null; blockers: string[]; plan: { title: string } };
 
-  tail = [{ type: "user_message", text: `Start a new workspace for the export retry. Run it like agent ${ID} did, on ROUND-2 settings with Sonnet-5.5.` }];
+  tail = [{ type: "user_message", messageId: typedId(), text: `Start a new workspace for the export retry. Run it like agent ${ID} did, on ROUND-2 settings with Sonnet-5.5.` }];
   const keyless = await start({ task: "the export retry on Sonnet-5.5" });
   assert.deepEqual(keyless.blockers, []);
   assert.ok(keyless.planId);
   assert.doesNotMatch(keyless.plan.title, /^SONNET/);
 
-  tail = [{ type: "user_message", text: "start acme-12" }];
+  tail = [{ type: "user_message", messageId: typedId(), text: "start acme-12" }];
   assert.ok((await start({ task: "acme-12" })).planId, "a lower-case key of a known team");
   const other = await start({ task: "the export retry" });
   assert.equal(other.planId, null, "keyless work when only ACME-12 was approved");

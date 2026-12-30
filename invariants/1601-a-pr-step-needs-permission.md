@@ -1,0 +1,13 @@
+1601. **A pull request step needs permission** (`a-pr-step-needs-permission`). An agent takes a step others can see on a
+   pull request (ready or back to draft, reviewers, labels, assignees, base branch, merging) only when the repository's PR
+   workflow says so, when the developer asked that agent for it in a message of their own, or when they press the card
+   that asks. One table says which step is which (`shared/pr-steps.ts`), one gate stands right before the act
+   (`StepGate` in `server/pr-steps-gate.ts`), and the bridge refuses an agent's write that didn't pass it
+   (`PR_WRITES`). What can't be read counts as no. A message allows one step on a pull request once, also after a
+   restart; a subagent has none, and a register_pr `agentMerges` answer is no permission. The card is the worker's:
+   it names the step and the pull request, a press runs only that, once, asked twice is one card, and one whose
+   pull request was merged or closed since runs nothing and says so; a new commit ends a merge's card, other steps still run.
+   "It" allows a step only when one pull request can be meant. After Not now it isn't asked again by itself. A setting
+   that would let agents do more takes the same press when an agent changes it. Stopping a merge is free and says why.
+   2026-12-29, the developer: "if the PR workflow allows the agent to do it himself, sure, but if not, he needs the user
+   to explicitly allow him to". Guarded by `tests/pr-steps-gate.test.ts` and `tests/pr-steps-words.test.ts`.

@@ -28,9 +28,9 @@ test("a-workspace-keeps-each-repos-own-rule: mixed review rules name each reposi
   assert.deepEqual(fromA, fromB, "the workspace's rule doesn't depend on which repository's PR was registered last");
   for (const text of [...texts(fromA)]) {
     assert.match(text, /example\/app-a/, "the No review repository is named");
-    assert.match(text, /merge your own PRs there once CI is green/);
+    assert.match(text, /mark your own PRs there ready and merge them once CI is green/);
     assert.doesNotMatch(text, /This repository has no review/, "never the one-repository wording for a mixed workspace");
-    assert.doesNotMatch(text, /(?:Leave merging and archiving to the developer|Merging and archiving remain the developer's actions)/, "never the all-team wording either");
+    assert.doesNotMatch(text, /(?<!Elsewhere: )Marking a PR ready, its reviewers/, "never the all-team wording either");
   }
   // One rule across the repositories: today's text, byte for byte.
   await store.mutate(c => applyChange(c, { repo: "example/app-b", review: "none" }));
@@ -76,9 +76,9 @@ test("a-workspace-keeps-each-repos-own-rule: registering a PR in a repository wi
   for (const primary of repos) {
     const wf = store.agentWorkflow(primary, repos);
     for (const text of texts(wf)) {
-      assert.match(text, /No review in example\/app: merge your own PRs there once CI is green/, `${primary} first: example/app keeps Agent merges`);
+      assert.match(text, /No review in example\/app: mark your own PRs there ready and merge them once CI is green/, `${primary} first: example/app keeps Agent merges`);
       assert.doesNotMatch(text, /No review in [^:]*example\/parcel-sdk/, `${primary} first: the unnamed repository isn't Agent merges`);
-      assert.doesNotMatch(text, /(?:Leave merging and archiving to the developer|Merging and archiving remain the developer's actions)/, `${primary} first: never "the developer merges" for the whole workspace`);
+      assert.doesNotMatch(text, /(?<!Elsewhere: )Marking a PR ready, its reviewers/, `${primary} first: never "the developer merges" for the whole workspace`);
     }
   }
 });

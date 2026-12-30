@@ -32,7 +32,7 @@ async function fixture(t: any, w: Workspace) {
   const engine = new Engine(store, github, gateway, () => now);
   await queueEngine(engine, gateway, root);
   const get = async () => (await store.snapshot()).workspaces[0];
-  return { engine, sends, get, advance: (ms: number) => { now += ms; }, now: () => now, observe: (s: Snapshot) => observations.set("example/app#1", s) };
+  return { engine, sends, get, busy: (v: boolean) => { state.busy = v; }, advance: (ms: number) => { now += ms; }, now: () => now, observe: (s: Snapshot) => observations.set("example/app#1", s) };
 }
 type F = Awaited<ReturnType<typeof fixture>>;
 
@@ -157,4 +157,47 @@ test("the developer's Retry hands an answered change request back to the agent o
   await f.engine.acknowledge("main-agent", again.id, "completed", "Nothing to fix.");
   await rechecks(f);
   assert.equal(f.sends.length, 2, "its answer settles the review again");
+});
+
+// Invariant 383 since 2026-12-28: a reply from before the request doesn't answer it. A repair that already went out for
+// that very request must not go out a second time for it, whether its agent is still at it, answered it, or ended without a word.
+for (const how of ["still running", "acknowledged", "over without a word"] as const) test(`a repair ${how} for a change request doesn't start again when only older replies are left`, async t => {
+  const old = { id: "T1", updatedAt: "2026-01-01T08:00:00Z", by: "acme-reviewer", answered: true, answeredAt: "2026-01-01T08:00:00Z" };
+  const s: Snapshot = { ...requested("first-head"), changesRequested: { at: REVIEW_AT, commit: "first-head", by: "acme-reviewer" }, threads: [old, { id: "T2", updatedAt: REVIEW_AT, by: "acme-reviewer" }] };
+  const f = await fixture(t, workspace({ enable_auto_sends: true, prs: [pr({ snapshot: s })] }));
+  const id = await sendOne(f);
+  assert.equal(f.sends.length, 1);
+  // The agent resolves the open thread, with no reply and no push.
+  f.observe({ ...s, threads: [old] });
+  if (how === "acknowledged") await f.engine.acknowledge("main-agent", id!, "completed", "Already in; resolved the thread.");
+  f.busy(how === "still running");
+  await rechecks(f);
+  assert.equal(f.sends.length, 1);
+  assert.deepEqual(violations(await f.get(), f.now()), []);
+  f.busy(false);
+  // A newer request is new work, though the old thread is answered.
+  f.observe({ ...s, threads: [old], changesRequested: { at: new Date(f.now()).toISOString(), commit: "first-head", by: "acme-reviewer" } });
+  await rechecks(f, 1);
+  assert.equal(f.sends.length, 2);
+});
+
+test("a new thread after a repair for the same change request goes out, though the first reply is older than it", async t => {
+  const old = { id: "T1", updatedAt: "2026-01-01T08:00:00Z", by: "acme-reviewer", answered: true, answeredAt: "2026-01-01T08:00:00Z" };
+  const s: Snapshot = { ...requested("first-head"), changesRequested: { at: REVIEW_AT, commit: "first-head", by: "acme-reviewer" }, threads: [old, { id: "T2", updatedAt: REVIEW_AT, by: "acme-reviewer" }] };
+  const f = await fixture(t, workspace({ enable_auto_sends: true, prs: [pr({ snapshot: s })] }));
+  const id = await sendOne(f);
+  f.observe({ ...s, threads: [old] });
+  await f.engine.acknowledge("main-agent", id!, "completed", "Already in; resolved the thread.");
+  await rechecks(f);
+  assert.equal(f.sends.length, 1);
+  const added = { id: "T3", updatedAt: new Date(f.now()).toISOString(), by: "acme-reviewer" };
+  f.observe({ ...s, threads: [old, added] });
+  await rechecks(f, 1);
+  assert.equal(f.sends.length, 2);
+  // The agent replies there: that reply is newer than the request, so the request is answered.
+  const replied = new Date(f.now()).toISOString();
+  f.observe({ ...s, threads: [old, { ...added, updatedAt: replied, answered: true, answeredAt: replied }] });
+  await f.engine.acknowledge("main-agent", (await f.get()).batches.find(b => b.state === "sent")!.id, "completed", "Replied on the thread.");
+  await rechecks(f);
+  assert.equal(f.sends.length, 2);
 });

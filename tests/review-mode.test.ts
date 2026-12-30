@@ -134,15 +134,16 @@ test("set_pr_workflow review: none and team move the repository to a workflow wi
   assert.ok(!setPrWorkflowInputSchema.safeParse({ repo: "example/app", review: "solo" }).success);
 });
 
-test("agent text: a No review repository tells the agent to merge its own PR once CI is green; team wording is unchanged", () => {
-  assert.equal(hook.mergeLine({ mode: "github", reviewFix: null }), "Merging and archiving remain the developer's actions.");
-  assert.equal(hook.mergeLine(undefined), "Merging and archiving remain the developer's actions.");
-  assert.match(hook.mergeLine({ mode: "github", reviewFix: null, noReview: true }), /merge your own PR once CI is green/);
+test("agent text: a No review repository tells the agent to merge its own PR once CI is green; elsewhere the steps are the developer's", () => {
+  const asks = agentText.STEPS_ASK;
+  assert.equal(hook.mergeLine({ mode: "github", reviewFix: null }), asks);
+  assert.equal(hook.mergeLine(undefined), asks);
+  assert.match(hook.mergeLine({ mode: "github", reviewFix: null, noReview: true }), /mark your own PR ready and merge it once CI is green/);
   for (const wf of [{ mode: "github", reviewFix: null }, { mode: "graphite", reviewFix: "/fix-pr" }]) {
-    assert.match(agentText.batchInstructions(wf as never), /Leave merging and archiving to the developer\.$/);
+    assert.match(agentText.batchInstructions(wf as never), /Marking a PR ready, its reviewers, [^]*which asks them\.$/);
     const own = agentText.batchInstructions({ ...wf, noReview: true } as never);
-    assert.match(own, /merge your own PR once CI is green/);
-    assert.doesNotMatch(own, /Leave merging and archiving to the developer/);
+    assert.match(own, /mark your own PR ready and merge it once CI is green/);
+    assert.doesNotMatch(own, /Marking a PR ready, its reviewers/);
   }
 });
 

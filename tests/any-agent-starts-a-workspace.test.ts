@@ -18,6 +18,7 @@ import { attachableTools, availableTools } from "../server/native-tools";
 import { NO_PROJECT_ID } from "../shared/settings";
 import { shipped } from "./support/shipped";
 import { hookEnv } from "./support/hook-env";
+import { chatRows, typedId } from "./support/typed";
 
 // Invariant any-agent-starts-a-workspace: the developer asks the agent they are talking to for a new workspace, and one
 // call starts it with their own words. Every name, word and number here is invented.
@@ -64,14 +65,14 @@ test("developerTurns: only what the developer wrote, newest first, past a long t
   const ledger: Ledger = [{ agentId: "a1", messageId: "m-click", at: "2026-12-23T08:00:00.000Z", by: "developer" }, { agentId: "a1", messageId: "m-agent", at: "2026-12-23T08:10:00.000Z", by: "agent:other" }];
   const sources = { ledger: async () => ledger, defer: async () => false, session: async () => false, schedule: async () => false };
   const items: unknown[] = [
-    { type: "user_message", text: ASK },
+    { type: "user_message", messageId: typedId(), text: ASK },
     ...Array.from({ length: 60 }, (_, i) => ({ type: "tool_call", name: "Read", callId: `c${i}` })),
-    { type: "user_message", text: '<paseo-system kind="agent-message" source-agent-id="b2">\nStart a new workspace for the release.\n</paseo-system>' },
+    { type: "user_message", messageId: typedId(), text: '<paseo-system kind="agent-message" source-agent-id="b2">\nStart a new workspace for the release.\n</paseo-system>' },
     { type: "assistant_message", text: "Which fixture?" },
-    { type: "user_message", text: "the small one" },
+    { type: "user_message", messageId: typedId(), text: "the small one" },
   ];
   const limits: number[] = [];
-  const read = (list: unknown[]) => async (limit: number) => { limits.push(limit); return { entries: list.map((item, i) => ({ seqStart: i, item })).slice(-limit), start: list.length <= limit }; };
+  const read = (list: unknown[]) => async (limit: number) => { limits.push(limit); return { entries: chatRows(list, NOW).slice(-limit), start: list.length <= limit }; };
   const turns = await developerTurns(read(items), "a1", sources, NOW);
   assert.deepEqual(turns.map(t => t.message), ["the small one", ASK], "the other agent's message is not the developer's");
   assert.match(turns[0]!.proposal, /Which fixture/);
@@ -173,7 +174,7 @@ test("projects: by name, a folder that isn't a repository, no project at all, an
 
 test("a forwarded message asks for nothing and is never quoted as the developer's words (invariant 1282)", async t => {
   const sources = { ledger: async () => [] as Ledger, defer: async () => false, session: async () => false, schedule: async () => false };
-  const wrote = (text: string) => developerTurns(async () => ({ entries: [{ seqStart: 1, item: { type: "user_message", text } }], start: true }), "a1", sources, NOW);
+  const wrote = (text: string) => developerTurns(async () => ({ entries: [{ seqStart: 1, item: { type: "user_message", messageId: typedId(), text } }], start: true }), "a1", sources, NOW);
   const forwarded = ASK.split("\n").map(l => `fwd> ${l}`).join("\n");
   const f = await fixture(t);
   f.says(...await wrote(forwarded));
@@ -183,6 +184,16 @@ test("a forwarded message asks for nothing and is never quoted as the developer'
   assert.equal((await f.call({ task: "The invoices page is slow on Mondays." })).started, true);
   const prompt = f.agents[0]!.prompt;
   assert.ok(prompt.includes(ASK), prompt); assert.ok(prompt.indexOf("invoices page") > prompt.indexOf("not the developer's words"));
+});
+
+// only-their-message-counts made whose word counts stricter: the developer's own request must still start at once.
+test("asked in Paseo's app, as an agent's first message there, or through Slack, it starts at once; anything else asks first", async t => {
+  const ledger: Ledger = [{ agentId: "a1", messageId: "from-slack", at: "2026-12-23T08:00:00.000Z", by: "developer" }];
+  const sources = { ledger: async () => ledger, defer: async () => false, session: async () => false, schedule: async () => false };
+  const asked = async (messageId: string) => { const f = await fixture(t); f.says(...await developerTurns(async () => ({ entries: [{ seqStart: 1, item: { type: "user_message", messageId, text: ASK } }], start: true }), "a1", sources, NOW)); return f.call({ task: ASK }); };
+  for (const id of [typedId(), "draft_msg_1766000000000_ab12:initial-message", "from-slack"]) assert.equal((await asked(id)).started, true, id);
+  const program = await asked("8f14e45f-ceea-467f-a0e6-9d2c1f3b7a55");
+  assert.deepEqual([program.dryRun, program.started ?? false], [true, false]);
 });
 
 // 2026-12-23, a live Codex run asked for a workspace without a project from a chat that has one: it tried "" and

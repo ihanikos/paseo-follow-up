@@ -13,11 +13,11 @@ import { PrInbox, detailsQuery, threadsByIdQuery, THREADS_CHUNK, type PrInboxDep
 
 const START = Date.parse("2026-05-06T10:00:00Z"), MIN = 60_000;
 const REPO = "birch-co/web", ME = "fern-dev", OTHER = "moss-dev";
-type Thread = { id: string; isResolved: boolean; by: string; last: string };
+type Thread = { id: string; isResolved: boolean; by: string; last: string; /** When the last comment was written, if GitHub says. */ at?: string };
 type Pr = { author: string; decision: string; threads: Thread[]; total?: number; head?: string; draft?: boolean; on?: number; /** When the change request was sent. */ asked?: string; /** Whose review is asked. */ review?: string };
 type Fake = { login: string; remaining?: number; prs: Map<number, Pr>; points: number; asked: { threads: string[][]; searches: number; prs: number[][] }; threadReply?: (ids: string[]) => Record<string, any>; /** Runs once GitHub has its answer to a read of PRs by id, before it sends it. */ onPrs?: () => Promise<void>; onSearch?: () => Promise<void> };
 
-const author = (login: string) => ({ nodes: [{ author: { login } }] });
+const author = (login: string, createdAt?: string) => ({ nodes: [{ author: { login }, ...(createdAt ? { createdAt } : {}) }] });
 const node = (n: number, p: Pr) => ({
   id: `PR_${n}`, number: n, title: `Change ${n}`, url: `https://github.com/${REPO}/pull/${n}`, state: "OPEN", isDraft: !!p.draft, updatedAt: "2026-05-06T08:00:00Z",
   additions: 1, deletions: 1, changedFiles: 1, baseRefName: p.on ? `b${p.on}` : "main", headRefName: `b${n}`, headRefOid: p.head ?? "abc1234", author: { login: p.author, name: "Invented" },
@@ -40,7 +40,7 @@ function github(fakes: Fake[]) {
         f.asked.threads.push(ids!);
         if (f.threadReply) return f.threadReply(ids!);
         const all = new Map([...f.prs.values()].flatMap(p => p.threads).map(t => [t.id, t]));
-        return { data: { rateLimit, nodes: ids!.map(id => { const t = all.get(id); return t ? { id, first: author(t.by), comments: author(t.last) } : null; }) } };
+        return { data: { rateLimit, nodes: ids!.map(id => { const t = all.get(id); return t ? { id, first: author(t.by), comments: author(t.last, t.at) } : null; }) } };
       }
       if (ids) f.asked.prs.push(ids.map(id => Number(id.slice(3))).sort((a, b) => a - b));
       if (ids) { const nodes = ids.map(id => { const n = Number(id.slice(3)), p = f.prs.get(n); return p ? node(n, p) : null; }); await f.onPrs?.(); return { data: { rateLimit, nodes } }; }
@@ -350,6 +350,21 @@ test("the page's reserve counts the threads' authors too, and a list it holds sa
   f.remaining = 510; f.points = 0;
   assert.ok((await minute(inbox, clock)).v.waitUntil);
   assert.ok(510 - f.points >= 500, `${510 - f.points} left`);
+});
+
+test("a reply from before the change request that stands now doesn't answer it, read well or not", async t => {
+  const f = fake(ME, new Map([
+    [740, mine([thread("L1", { last: ME, at: "2026-05-06T08:00:00Z" })], "CHANGES_REQUESTED")],
+    // One thread of each request, both with the developer's last word: the newer reply answers the newer request.
+    [741, mine([thread("L2", { last: ME, at: "2026-05-06T08:00:00Z" }), thread("L3", { last: ME, at: "2026-05-06T09:30:00Z" })], "CHANGES_REQUESTED")],
+    [742, mine([thread("L4", { last: ME })], "CHANGES_REQUESTED")],
+  ]));
+  const inbox = page(await tempDir(t, "prs-points-"), github([f])), answers = async () => { const { row } = await fresh(inbox); return [740, 741, 742].map(n => row(n).answered); };
+  assert.deepEqual(await answers(), ["replied", "replied", "replied"]);
+  for (const p of f.prs.values()) p.asked = "2026-05-06T09:00:00Z";
+  assert.deepEqual(await answers(), [undefined, "replied", "replied"], "742: GitHub gave no time, so as before");
+  f.threadReply = () => { throw new Error("GitHub HTTP 502"); };
+  assert.deepEqual(await answers(), [undefined, "replied", "replied"], "the last read's replies");
 });
 
 const refusing = (f: Fake[], refuse: (account: string | null) => Error | null) => { const inner = github(f); return checkedApi({ ...inner, graphqlAs: async (account: string | null, query: string, variables: Record<string, unknown>) => { const e = refuse(account); if (e) throw e; return inner.graphqlAs(account, query, variables); } }, { ownNodes: true }); };
