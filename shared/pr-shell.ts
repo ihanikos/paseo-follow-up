@@ -919,10 +919,18 @@ function loopSets(items: readonly Item[], from: number): { names: Set<string>; m
   }
   return { names, moves: moved };
 }
+/**
+ * The text of a heredoc without quotes: the outer shell fills in its variables before the new one starts. One that the new
+ * shell is given (`own`), or that the text itself sets, gets a name nobody sets, so what stands there counts as unknown.
+ */
+function filledBefore(text: string, own: Iterable<string>): string {
+  const names = new Set([...own, ...[...text.matchAll(/\b(?:(\w+)\+?=|for\s+(\w+))/g)].map(m => m[1] ?? m[2]!)]);
+  return names.size ? text.replace(/\\[\s\S]|\$(\{?)(\w+)/g, (all, brace: string | undefined, name: string) => name && names.has(name) ? `$${brace}__outer_${name}` : all) : text;
+}
 /** What a shell runs of its arguments: the text behind -c, or the heredoc it reads when it has no script. `filled`: the shell before it fills in this one's variables. */
 function shellTexts(call: Call, docs: Docs): { text: string; filled: boolean }[] {
   const plain = (text: string) => ({ text, filled: false });
-  const heredocs = () => call.args.flatMap(a => [...a.matchAll(/\u0003(\d+)\u0003/g)]).flatMap(m => { const n = Number(m[1]), text = docs[n]; return text === undefined ? [] : [{ text, filled: !docs.asIs?.has(n) }]; });
+  const heredocs = () => call.args.flatMap(a => [...a.matchAll(/\u0003(\d+)\u0003/g)]).flatMap(m => { const n = Number(m[1]), text = docs[n], filled = !docs.asIs?.has(n); return text === undefined ? [] : [{ text: filled ? filledBefore(text, call.env.keys()) : text, filled }]; });
   if (call.program === "eval") return [plain(call.args.join(" "))];
   if (!LOCAL_SHELLS.has(call.program)) return [...call.args.filter(a => /\s/.test(a) && !a.startsWith(DOC)).map(plain), ...heredocs()];
   let text = false, stdin = false;

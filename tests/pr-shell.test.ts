@@ -191,6 +191,15 @@ const more: [string, string[]][] = [
   ["GH_REPO=other/app bash -c 'gh pr merge 12'; gh pr close 12", ["merge 12 other/app", "close 12 folder"]],
   ["N=12; bash <<E\ngh pr merge $N\nE", ["merge 12 folder"]],
   ["N=12; bash <<'E'\ngh pr merge $N\nE", ["merge unknown folder"]],
+  // A heredoc without quotes is filled in before the new shell starts, so what that one is given or sets itself says nothing.
+  ["V=merge; V=view bash <<E\ngh pr $V 12\nE", ["unread unknown folder"]],
+  ["bash <<E\nV=view\ngh pr ${V} 12\nE", ["unread unknown folder"]],
+  ["N=12; N=13 bash <<E\ngh pr merge $N\nE", ["merge unknown folder"]],
+  ["bash <<E\nfor n in 12 13; do gh pr merge $n; done\nE", ["merge unknown folder"]],
+  ["ssh dev-box <<E\nN=12\ngh pr merge $N -R acme/app\nE", ["merge unknown acme/app"]],
+  ["V=merge; V=view bash <<'E'\ngh pr $V 12\nE", []],
+  ["GH_REPO=other/app N=13 bash <<E\ngh pr merge 12\nE", ["merge 12 other/app"]],
+  ["N=12; bash <<E\nM=13\ngh pr merge $N\nE", ["merge 12 folder"]],
   ["N=12; eval 'gh pr merge $N'", ["merge 12 folder"]],
   // On another computer nothing of this one is known.
   ["ssh dev-box 'gh pr merge 12 -R acme/app'", ["merge 12 acme/app"]],
