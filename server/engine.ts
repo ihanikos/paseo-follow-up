@@ -1088,16 +1088,20 @@ export class Engine {
   }
   /**
    * Every start: a batch its record shows as going out (sending, uncertain) with no queue item joins the queue as
-   * `uncertain`, so the chat is read before it goes again (the upgrade from 2.0's sender, or a lost queue.json).
+   * `uncertain`, so the chat is read before it goes again (the upgrade from 2.0's sender, or a lost queue.json). A repair
+   * on its way to a PR's own agent too (OwnerRepairs.missing).
    */
   async adoptBatches(): Promise<void> {
     if (!this.queue) return;
     const queue = this.queue;
     const inputs: QueueItemInput[] = [];
     const at = new Date(this.now()).toISOString();
-    for (const w of (await this.store.snapshot()).workspaces) for (const b of w.batches) {
-      if (!["sending", "uncertain"].includes(b.state) || queue.get(repairItemId(w.id, b.id))) continue;
-      inputs.push({ ...this.repairItem(w, b, false), state: "uncertain", nextAt: at, envelope: { messageId: b.messageId, to: b.recipientAgentId, at: b.sentAt ?? b.createdAt }, createdAt: b.createdAt });
+    for (const w of (await this.store.snapshot()).workspaces) {
+      for (const b of w.batches) {
+        if (!["sending", "uncertain"].includes(b.state) || queue.get(repairItemId(w.id, b.id))) continue;
+        inputs.push({ ...this.repairItem(w, b, false), state: "uncertain", nextAt: at, envelope: { messageId: b.messageId, to: b.recipientAgentId, at: b.sentAt ?? b.createdAt }, createdAt: b.createdAt });
+      }
+      inputs.push(...this.ownerRepairs.missing(w, at));
     }
     await queue.adopt("batches-v1", inputs);
   }

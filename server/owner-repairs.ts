@@ -1,5 +1,5 @@
 import type { OwnerRepair, State, Workspace } from "../shared/model";
-import type { QueueItem } from "../shared/queue";
+import type { QueueItem, QueueItemInput } from "../shared/queue";
 import { ownerMoved, ownerRepairMessage, type RepairAgent } from "../shared/owner-repairs";
 import { conditionId, personHeld } from "../shared/send-decision";
 import type { MessageQueue, Resolution } from "./message-queue";
@@ -40,9 +40,18 @@ export class OwnerRepairs {
     if (!this.queue) return;
     const w = await this.workspace(workspaceId), r = w?.ownerRepairs?.find(r => r.id === id);
     if (!w || r?.state !== "queued") return;
-    this.queue.enqueue({ id: itemId(workspaceId, id), kind: "pr-repair", key: workspaceId, ref: { workspaceId, repairId: id, agentId: r.agentId },
-      messageId: `pr-repair-${id}`, text: this.text(w, r), priority: "idle", state: "queued" });
+    this.queue.enqueue({ ...this.item(w, r), state: "queued" });
     await this.deps.mutate(workspaceId, w => { const r = w.ownerRepairs?.find(r => r.id === id); if (r?.state === "queued") r.state = "sending"; });
+  }
+
+  /**
+   * At a start: repairs on their way whose message isn't on the queue (the worker stopped before it was saved, or
+   * queue.json was lost). Whether one went out only the chat knows, so it is read before anything goes again, as for the
+   * main agent's (Engine.adoptBatches). Until then nobody else gets it.
+   */
+  missing(w: Workspace, at: string): QueueItemInput[] {
+    return (w.ownerRepairs ?? []).filter(r => r.state === "sending" && !this.queue?.get(itemId(w.id, r.id)))
+      .map(r => ({ ...this.item(w, r), state: "uncertain", nextAt: at, envelope: { messageId: `pr-repair-${r.id}`, to: r.agentId, at: r.createdAt }, createdAt: r.createdAt }));
   }
 
   attachQueue(queue: MessageQueue): void {
@@ -51,6 +60,9 @@ export class OwnerRepairs {
   }
 
   private async workspace(id: string): Promise<Workspace | undefined> { return (await this.deps.snapshot()).workspaces.find(w => w.id === id); }
+  private item(w: Workspace, r: OwnerRepair) {
+    return { id: itemId(w.id, r.id), kind: "pr-repair" as const, key: w.id, ref: { workspaceId: w.id, repairId: r.id, agentId: r.agentId }, messageId: `pr-repair-${r.id}`, text: this.text(w, r), priority: "idle" as const };
+  }
   private text(w: Workspace, r: Pick<OwnerRepair, "agentId" | "tasks" | "from">): string { return ownerRepairMessage(w, r, messageText(w, { tasks: r.tasks })); }
 
   /** The chat shows it never arrived: it goes again as it would the first time, never into the agent's running turn. */

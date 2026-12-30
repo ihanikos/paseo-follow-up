@@ -35,7 +35,7 @@ const failing = (patch: Partial<Snapshot> = {}) => snapshot({ failedChecks: ["li
 const lead = (patch: Partial<Workspace> = {}) => workspace({ id: "lead", mainAgentId: "lead-agent", enable_auto_sends: true, obligations: [task()],
   prs: [pr({ key: KEY, number: 40, registeredAgentId: "docs-agent", snapshot: failing() })], ...patch });
 
-async function fixture(t: { after: (f: () => Promise<void>) => void }, ws: Workspace[], max?: number, deliver?: () => void) {
+async function fixture(t: { after: (f: () => Promise<void>) => void }, ws: Workspace[], max?: number, deliver?: () => void, arrived?: (agentId: string, messageId: string) => boolean | null) {
   const root = await tempDir(t, "follow-owner-repairs-");
   const store = testStore(Store, root);
   await store.mutate(s => { s.workspaces.push(...ws); s.migrations = [ACTIVE_SCOPE_MIGRATION]; if (max) s.maxAutoSends = max; });
@@ -53,7 +53,7 @@ async function fixture(t: { after: (f: () => Promise<void>) => void }, ws: Works
   const parents = new Map<string, string>();
   gateway.parentOf = async id => parents.get(id) ?? null;
   const engine = new Engine(store, github as never, gateway, () => now);
-  const q = await queueEngine(engine, gateway, root, { deliver: async (target, text) => { deliver?.(); sent.push({ to: target.recipients[0]!, workspaceId: target.workspaceId, text }); return target.recipients[0]!; } });
+  const q = await queueEngine(engine, gateway, root, { deliver: async (target, text) => { deliver?.(); sent.push({ to: target.recipients[0]!, workspaceId: target.workspaceId, text }); return target.recipients[0]!; }, ...(arrived ? { arrived: async (agentId: string, id: string) => arrived(agentId, id) } : {}) });
   const get = async (id = "lead") => (await store.snapshot()).workspaces.find(w => w.id === id)!;
   const tick = async (ms = 61_000) => { now += ms; await engine.tick(); await engine.idle(); await engine.idle(); };
   /** Its turn ended and an hour passed in which nothing moved, then the next message's settle minute. */
@@ -273,6 +273,25 @@ test("a message the queue sent a moment before the record says so isn't lost, an
   assert.equal(o.onQueue("lead", "r"), true);
   state = null;
   assert.equal(o.onQueue("lead", "r"), false);
+});
+
+test("a repair whose message is missing from the queue after a start: the chat says whether it went out, and the opener keeps its one try", async t => {
+  // What a worker leaves that stopped before queue.json had the message, or whose file was lost.
+  const before = await fixture(t, [lead()]); await before.tick(1000);
+  const planned = (await before.get()).ownerRepairs![0]!, lost = () => lead({ ownerRepairs: [{ ...structuredClone(planned), state: "sending" as const }] });
+  for (const there of [true, false]) {
+    const asked: string[][] = [], f = await fixture(t, [lost()], undefined, undefined, (...a) => { asked.push(a); return there; });
+    await f.tick(); await f.tick(1000);
+    assert.deepEqual(asked[0], ["docs-agent", `pr-repair-${planned.id}`]);
+    assert.deepEqual([f.sent.map(s => s.to), f.main.length], [there ? [] : ["docs-agent"], 0]);
+    const all = (await f.get()).ownerRepairs!;
+    assert.deepEqual(all.map(r => [r.agentId, r.state]), [["docs-agent", "sent"]]);
+    await f.tick(); assert.equal(f.sent.length + f.main.length, there ? 0 : 1, "and once only");
+  }
+  // The chat can't be read now: it isn't given to anyone else meanwhile, and nobody hears that nothing moved.
+  let reads: boolean | null = null;
+  const f = await fixture(t, [lost()], undefined, undefined, () => reads);
+  await f.tick(); await f.tick(); assert.deepEqual([f.sent.length, f.main.length, (await f.get()).ownerRepairs![0]!.state], [0, 0, "sending"]);
 });
 
 test("it counts like every Auto-send: turns at once", async t => {
