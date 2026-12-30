@@ -1384,7 +1384,7 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
     newest 20 to 60 and the ones near what is read). `withPrPanel` gives each chat row a host, and also what outlives the
     rows: the composer's item (Paseo 0.20+) and Follow-up's sidebar rows. `openPanel` takes the nearest of those to draw
     it (`drawerFor`), so nothing in it starts over; when what draws it goes while the chat is still on screen, `handOn`
-    gives it to another, else it closes (a phone's app has no DOM to find another row by: there only what outlives the rows draws it on). `Open.beside` is the chat's scroller: once that is hidden or gone, so is the panel.
+    gives it to another, else it closes (a phone's app has no DOM to find a chat by: `openPanel` gives the sheet to what outlives the rows at the press, else to the row, and it closes when that goes). `Open.beside` is the chat's scroller: once that is hidden or gone, so is the panel.
     A workspace's PR that a brief opens is such a panel too (`openWorkspacePr`): the panel alone knows it is open, and it
     reads its workspace itself, again each time the list's copy changes (`chatSource`'s `revisionOf`, invariant 290), so it
     says what is true now while the brief's row is gone, and a row that comes back neither opens it again nor takes another

@@ -16,7 +16,7 @@ import { maintainersLine, reviewersMissing, whoMerges } from "../shared/pr-workf
 import { askedFor, type ReviewerEntry } from "../shared/reviewers";
 import { ReviewerPicker, reviewerSettingsKey, useReviewerSettings, willAsk } from "./reviewers";
 import { runAction } from "./toasts";
-import { PressTurn } from "./pr-panel";
+import { Press } from "./pr-panel";
 import { useMergeButtons } from "./merge-button";
 import { mergeScope } from "../shared/merge-click";
 import { refOf, prRef } from "../shared/forge";
@@ -73,12 +73,13 @@ export function PrControls({ pr, workspace, theme, compact, browserReady: compan
   const act = (scope: "target" | "downstack") => { if (plan) submit.mutate({ planId: plan.id, scope }); };
   // Merge is one click (a-click-on-merge-merges, client/merge-button.tsx). Only a PR whose scope can't be known when the
   // button draws opens here with intent "merge": that starts the read-only check, and the plan below asks to confirm.
-  // The same action pressed again in the view beside it starts it again; a plan still on screen stays.
-  const turn = useContext(PressTurn), started = useRef(-1);
-  useEffect(() => { if (intent === "merge" && canMerge && !disabled && started.current !== turn) { started.current = turn; if (!plan) begin("merge"); } }, [intent, canMerge, turn]);
+  // The same action pressed again in the view beside it starts it again, once for each press: also one that found a check
+  // running or a plan on screen is used by then, so nothing starts later without a press.
+  const alone = useRef<{ used?: boolean }>({}), press = useContext(Press) ?? alone.current;
+  useEffect(() => { if (intent === "merge" && canMerge && !press.used) { press.used = true; if (!plan && !disabled) begin("merge"); } }, [intent, canMerge, press]);
   // Opening from "Add reviewers" with nobody set goes straight to the picker instead of an error.
   const loaded = !!reviewerSettings.data;
-  useEffect(() => { if (intent === "reviewers" && loaded && missingReviewers && !pr.snapshot?.draft && !reviewers.length) setPicking(true); }, [intent, loaded, turn]);
+  useEffect(() => { if (intent === "reviewers" && loaded && missingReviewers && !pr.snapshot?.draft && !reviewers.length && !press.used) { press.used = true; setPicking(true); } }, [intent, loaded, press]);
   if (pr.snapshot?.state !== "OPEN") return null;
   // Only the repository's maintainers can merge it: no Merge, no auto-merge switch, one line saying who it waits on.
   if (whoMerges(pr) === "maintainers") return <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>

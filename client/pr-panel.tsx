@@ -43,7 +43,7 @@ type Win = {
 /** `chat`: a chat row, which Paseo drops while its chat stays. `stays`: one that outlives the rows and only draws for them. */
 type Host = { frame: () => El | null; room: boolean; kind?: "chat" | "stays" };
 /** `id`: the box it is drawn in; `spot`: where that was placed; `turn`: the press that showed this PR, which takes the focus. */
-type Open = { id: number; spot: number; turn: number; content: PanelContent; host: Host; /** What it is beside, and goes with: its host's surface, or the chat its row is in. */ beside: () => El | null; opener: El | null; /** What the opener says, to find it again. */ says: string; sheet: boolean; scrolls: Scroll[] };
+type Open = { id: number; spot: number; turn: number; press: { used?: boolean }; content: PanelContent; host: Host; /** What it is beside, and goes with: its host's surface, or the chat its row is in. */ beside: () => El | null; opener: El | null; /** What the opener says, to find it again. */ says: string; sheet: boolean; scrolls: Scroll[] };
 /** A scroller's place before the panel, and (`at`) where the panel's own layout left it. */
 type Scroll = { node: El; top: number; left: number; at?: { top: number; left: number } };
 
@@ -159,7 +159,7 @@ export function openPanel(content: PanelContent): boolean {
   const host = row ? drawerFor(chat, at)! : at, beside = inside ? was.beside : chat ? () => chat : at.frame;
   // An owner settled its own as its PR opened: the open one pressed again in a smaller window stays as it is.
   const sheet = content.own ?? sheetWindow();
-  const from = { content, sheet, turn: ++turns, ...(inside ? { opener: was.opener, says: was.says } : { opener, says: saysOf(opener) }) };
+  const from = { content, sheet, turn: ++turns, press: {}, ...(inside ? { opener: was.opener, says: was.says } : { opener, says: saysOf(opener) }) };
   const box = !!was && was.host === host && was.sheet === sheet && !was.content.own === !content.own;
   if (box && inside) set({ ...was, ...from });
   else set({ ...from, id: box ? was.id : ++ids, spot: ++ids, host, beside, scrolls: was?.host === host ? was.scrolls.filter(s => !moved(s)).map(s => ({ ...s, at: undefined })) : scrollsIn(host.frame()) });
@@ -172,8 +172,8 @@ export function openPanel(content: PanelContent): boolean {
 export const prOpen = () => !!open;
 /** Whether a PR is on screen beside something, whichever host's copy drew it: Esc is for it. One hidden with its view takes no key. */
 export const prShown = () => !!page().open?.shown();
-/** Which press the PR in the panel is shown for: its action (Merge, Add reviewers) starts once for each. */
-export const PressTurn = createContext(0);
+/** The press the PR in the panel is shown for: its action (Merge, Add reviewers) starts once for it, whichever view draws the PR by then. */
+export const Press = createContext<{ used?: boolean } | null>(null);
 
 /** Draws the same content again (a sheet's owner rendered): never opens one that closed. */
 function updatePanel(from: PanelContent, to: PanelContent): boolean {
@@ -522,7 +522,7 @@ function PanelBox({ theme, open: o, width, layered = false, style }: { theme: Th
   const keys = (e: { key: string; metaKey?: boolean; ctrlKey?: boolean; nativeEvent?: unknown; stopPropagation(): void }) => { if (e.key === "Escape" ? e.nativeEvent === kept : !e.metaKey && !e.ctrlKey) e.stopPropagation(); };
   return <View ref={setBox as never} testID="follow-up-pr-panel" role={"dialog" as never} aria-label={o.content.label}
     {...({ tabIndex: -1, onKeyDown: keys, dataSet: { followPrPanel: "1" } } as object)} style={[{ outlineStyle: "none" } as object, style]}>
-    <PressTurn.Provider value={o.turn}><PrLinkTheme theme={theme}>{o.content.draw({ width, sheet: false, onClose: close })}</PrLinkTheme></PressTurn.Provider>
+    <Press.Provider value={o.press}><PrLinkTheme theme={theme}>{o.content.draw({ width, sheet: false, onClose: close })}</PrLinkTheme></Press.Provider>
   </View>;
 }
 
