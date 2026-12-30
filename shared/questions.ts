@@ -14,6 +14,7 @@ import { defineSettings } from "@getpaseo/plugin";
 import { lazySchema } from "./lazy-schema";
 import { optionWords } from "./option-label";
 import { imageRefSchema, wordsOrImages } from "./images";
+import { wordsIn } from "./words";
 
 export const QUESTION_MODES = ["stop", "work-around", "keep-building"] as const;
 export type QuestionMode = (typeof QUESTION_MODES)[number];
@@ -497,9 +498,9 @@ const stem = (t: string) => t.length > 4 ? t.replace(/(ations|ation|ings|ing|ed|
 export function questionTokens(text: string, keepStop = false): Set<string> {
   return tokensOf(wordsOf(text), keepStop);
 }
-const wordsOf = (text: string) => text.toLowerCase().replace(/^[a-z][:.)]\s+/, "").replace(/['\u2019]s\b/g, "").split(/[^\p{L}\p{M}\p{N}]+/u).filter(Boolean);
+const wordsOf = (text: string) => wordsIn(text.replace(/^[a-z][:.)]\s+/i, "").replace(/['\u2019]s\b/gi, ""));
 const tokensOf = (words: string[], keepStop: boolean) => new Set(words.filter(w => keepStop || !STOP.has(w)).map(stem));
-const jaccard = (a: Set<string>, b: Set<string>) => { if (!a.size && !b.size) return 1; let n = 0; for (const t of a) if (b.has(t)) n++; return n / (a.size + b.size - n); };
+const jaccard = (a: Set<string>, b: Set<string>) => { if (!a.size && !b.size) return 0; let n = 0; for (const t of a) if (b.has(t)) n++; return n / (a.size + b.size - n); };
 const contained = (a: Set<string>, b: Set<string>) => { const [small, big] = a.size <= b.size ? [a, b] : [b, a]; if (!small.size) return 0; let n = 0; for (const t of small) if (big.has(t)) n++; return n / small.size; };
 
 /**
@@ -543,7 +544,8 @@ function featuresOf(x: QuestionShape): Features {
 /** How alike two questions read: 0-1 over the title, the question and both together. */
 export function textSimilarity(a: QuestionShape, b: QuestionShape): number {
   const fa = featuresOf(a), fb = featuresOf(b);
-  const both = jaccard(fa.both, fb.both);
+  // Without a word on either side ("🚀?") nothing is known: only the very same text is the same question.
+  const both = fa.both.size || fb.both.size ? jaccard(fa.both, fb.both) : a.title === b.title && a.question === b.question ? 1 : 0;
   // A title of a word or two ("Merge it?") says nothing about which ask it is, so it never carries a match by itself.
   const title = Math.min(fa.t.size, fb.t.size) >= 3 ? jaccard(fa.t, fb.t) : 0;
   // Nor does the same body ("OK to go ahead?") under titles that share nothing with the other ask.
@@ -810,7 +812,7 @@ export function pointedQuestions<Q extends Pick<Question, "id" | "answer" | "clo
   if (!call.ask || call.kind === "done" || call.decisions?.length || call.questions?.length) return [];
   const open = questionRefs(call.ask).flatMap(id => questions.filter(q => q.id === id && isOpen(q)));
   if (!open.length) return [];
-  const rest = call.ask.replace(/\bQ\d+\b/g, " ").replace(new RegExp(REF_SOURCE, "g"), " ").toLowerCase().replace(/[\u2019']/g, "").split(/[^a-z0-9]+/).filter(Boolean);
+  const rest = wordsIn(call.ask.replace(/\bQ\d+\b/g, " ").replace(new RegExp(REF_SOURCE, "g"), " ").replace(/[\u2019']/g, ""));
   return rest.every(w => POINTER_WORDS.has(w)) ? open : [];
 }
 

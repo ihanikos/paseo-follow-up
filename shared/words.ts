@@ -1,0 +1,12 @@
+// a-word-is-a-word-in-any-script (#1641): the one way to split people's text into words. A split on [^a-z0-9] finds
+// none in Hebrew, Korean or Russian, so whatever compared them lost or mixed them up.
+// Chinese, Japanese and Thai put no spaces between words: a clause is one word there, so it matches only when equal.
+
+/** Lower-cased words. One starts with a letter or number: marks belong to it (Hindi's vowel signs), never to an emoji. */
+export const wordsIn = (text: string): string[] => text.normalize("NFC").toLowerCase().match(/[\p{L}\p{N}][\p{L}\p{M}\p{N}]*/gu) ?? [];
+/** The text as its words with single spaces, "#" kept ("#12"): the same for any case, spacing and punctuation. */
+export const plainWords = (text: string): string => (text.normalize("NFC").toLowerCase().match(/[\p{L}\p{N}#][\p{L}\p{M}\p{N}#]*/gu) ?? []).join(" ");
+/** Long enough to say something: `min` letters, or two in Chinese, Japanese and Korean, whose words are shorter. */
+export const longEnough = (word: string, min = 3): boolean => word.length >= (/[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]/.test(word) ? 2 : min);
+/** Whether what is left of a text still says something, unlike "KEY=": two Latin words, or any in another script. */
+export const saysMore = (text: string): boolean => /[a-z]{2,}\s+\S|(?![a-z])\p{L}[\p{L}\p{M}]/iu.test(text);
