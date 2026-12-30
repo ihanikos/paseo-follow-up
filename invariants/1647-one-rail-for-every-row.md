@@ -1,4 +1,4 @@
-1642. **One rail for every row** (`one-rail-for-every-row`, `RowsCard` and `SettingsSection` in `client/settings-rows.tsx`).
+1647. **One rail for every row** (`one-rail-for-every-row`, `RowsCard` and `SettingsSection` in `client/settings-rows.tsx`).
    Every row of a settings page begins 16 px from its card's edge (another row's option 56, or 24 on a phone), every card
    begins at the same place, and the groups are 24 px apart with 8 px under each name, on a computer that knows one host or
    several. Paseo 0.23 draws a plugin's settings inside a card per host once it knows two, and there it pulls its own rows

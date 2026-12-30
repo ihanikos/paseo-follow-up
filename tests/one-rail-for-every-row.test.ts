@@ -1,4 +1,4 @@
-// one-rail-for-every-row (invariant 1642): a settings page looks the same whether Paseo draws it alone or inside a host's card.
+// one-rail-for-every-row (invariant 1647): a settings page looks the same whether Paseo draws it alone or inside a host's card.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
