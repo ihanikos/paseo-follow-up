@@ -1,5 +1,7 @@
 import { readFileSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
+import { dirname } from "node:path";
+import { untilLock, type BeforeLock } from "./write-behind";
 import { blockedTools, isAcp, openCapabilities, toolsOffWhy, type OpenCapabilities, type ToolsOffWhy } from "../shared/provider-support";
 import { toolsOffKey, type ToolsOffRow } from "../shared/tools-off";
 
@@ -19,12 +21,25 @@ export class SessionCapabilities {
   private seen: Record<string, SeenCapabilities> = {};
   constructor(private file: string | null, private now: () => number = Date.now) {
     if (!file) return;
+    this.seen = this.read(file);
+    const before = this.seen;
+    // A session that opened before the lock was held said it once: it joins what the previous worker saved last.
+    this.lock = untilLock(dirname(file), () => {
+      const mine = Object.entries(this.seen).filter(([id, v]) => before[id] !== v), saved = this.read(file);
+      this.seen = { ...saved, ...Object.fromEntries(mine.filter(([id, v]) => !saved[id] || saved[id].at <= v.at)) };
+      if (mine.length) this.save();
+    });
+  }
+  private lock: BeforeLock | null = null;
+  private read(file: string): Record<string, SeenCapabilities> {
+    const seen: Record<string, SeenCapabilities> = {};
     try {
       const raw = JSON.parse(readFileSync(file, "utf8")) as { providers?: Record<string, SeenCapabilities> };
       for (const [id, v] of Object.entries(raw.providers ?? {})) {
-        if (v && typeof v.appendSystemPrompt === "boolean" && (v.blockedTools === "all" || Array.isArray(v.blockedTools))) this.seen[id] = v;
+        if (v && typeof v.appendSystemPrompt === "boolean" && (v.blockedTools === "all" || Array.isArray(v.blockedTools))) seen[id] = v;
       }
     } catch { /* none yet */ }
+    return seen;
   }
 
   /**
@@ -56,8 +71,11 @@ export class SessionCapabilities {
     if (same && (!observed || before.agentId === next.agentId)) return;
     this.seen = { ...this.seen, [provider]: next };
     // One write at a time, each the latest value: overlapping writes to one file could land out of order.
+    this.save();
+  }
+  private save(): void {
     const file = this.file;
-    if (file) this.writing = this.writing.then(() => writeFile(file, JSON.stringify({ providers: this.seen }), { mode: 0o600 })).catch(() => undefined);
+    if (file && !this.lock?.waiting) this.writing = this.writing.then(() => writeFile(file, JSON.stringify({ providers: this.seen }), { mode: 0o600 })).catch(() => undefined);
   }
   private writing: Promise<void> = Promise.resolve();
   /** Waits for the last write (tests, before removing the directory). */
