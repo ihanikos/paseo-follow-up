@@ -13,14 +13,21 @@ export const COMMAND_MAX = 500;
 /** The tool's refusal for a command it can't type as one line, telling the agent what to send instead. */
 export const COMMAND_LINES_ERROR = "command must be one line: Open in terminal types it without pressing Enter, so a newline would run part of it. Join the steps with && or put them in a script and pass its path.";
 
-/** Why a command can't be taken, or null when it can. */
+/**
+ * What a command can't hold (`the-card-shows-what-runs`): Run presses Enter, so nothing in it may act in the terminal, be
+ * invisible on the card or change the order its words are drawn in. Control characters (a tab, an escape), direction
+ * marks, zero-width and other invisible characters, line separators. Letters of any language are fine. Spelled out,
+ * since the phones' engine may not know \p{…}.
+ */
+const HIDDEN = /[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u2028-\u202e\u2060-\u206f\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb]|\ud82f[\udca0-\udca3]|\ud834[\udd73-\udd7a]|[\udb40-\udb43][\udc00-\udfff]/;
+
+/** Why a command can't be taken, or null when it can. Asked at the tool, and again right before it is typed. */
 export function commandError(command: string): string | null {
   if (/[\r\n]/.test(command.trim())) return COMMAND_LINES_ERROR;
   const t = command.trim();
   if (!t) return "command is empty: give the one line the developer runs, or leave command out.";
   if (t.length > COMMAND_MAX) return `Keep command to ${COMMAND_MAX} characters, or put the steps in a script and pass its path.`;
-  // Other control characters (escape sequences, a bell, a tab) would act in the terminal instead of being read.
-  if (/[\u0000-\u0008\u000b-\u001f\u007f]/.test(t)) return "command has control characters; give it as plain text.";
+  if (HIDDEN.test(t)) return "command has control characters or ones nobody can see (a tab, an escape, a direction mark, a zero-width space): what the card shows must be what runs. Give it as plain text, with spaces.";
   return null;
 }
 
