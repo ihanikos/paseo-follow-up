@@ -1054,6 +1054,12 @@ export class Inbox {
   async commandIs(agentId: string, briefId: string, now: Pick<Brief, "ran" | "running">): Promise<void> {
     await this.store.mutate(s => { const b = s.entries[agentId]?.brief; if (b?.id === briefId && b.state === "open") { b.ran = now.ran; b.running = now.running; } });
   }
+  /** No brief says this terminal's command runs any more, whatever became of the brief (`running-means-heard`). */
+  async notRunning(terminal: string): Promise<boolean> {
+    const has = (b: Brief | null | undefined) => b?.running?.terminal === terminal;
+    if (!Object.values((await this.store.snapshot()).entries).some(e => has(e.brief))) return false;
+    await this.store.mutate(s => { for (const e of Object.values(s.entries)) if (has(e.brief)) delete e.brief!.running; }); return true;
+  }
 
   /** Background work after an RPC replied; failures are kept on the record, never thrown at nobody. Tests await `idle()`. */
   private running = new Set<Promise<unknown>>();
