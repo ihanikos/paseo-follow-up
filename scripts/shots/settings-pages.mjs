@@ -72,13 +72,15 @@ async function settingsPages({ shoot, out }) {
       await openSettingsAt(page, "general", vp);
       const tip = page.getByRole("button", { name: "About Keys", exact: true }).filter({ visible: true }).last();
       await tip.waitFor({ timeout: 60_000 });
+      await tip.evaluate(el => el.scrollIntoView({ block: "center" }));
       await tip.click();
       await page.waitForTimeout(400);
       const covered = await page.evaluate(() => {
         const icon = [...document.querySelectorAll('[aria-label="About Keys"]')].at(-1), head = icon.parentElement.parentElement.parentElement.parentElement, bubble = [...head.children].at(-1), r = bubble.getBoundingClientRect();
-        bubble.style.pointerEvents = "auto";
+        // The bubble lets clicks through with an !important rule, so a plain style would leave it out of elementFromPoint.
+        bubble.style.setProperty("pointer-events", "auto", "important");
         const at = [[r.left + 4, r.top + 4], [r.right - 4, r.bottom - 4]].map(([x, y]) => bubble.contains(document.elementFromPoint(x, y)));
-        bubble.style.pointerEvents = "";
+        bubble.style.removeProperty("pointer-events");
         return { at, height: r.height, left: r.left, right: innerWidth - r.right };
       });
       if (covered.at.includes(false) || covered.height < 20 || covered.right < 0) throw new Error(`${shot}: the tip is cut or covered: ${JSON.stringify(covered)}`);
