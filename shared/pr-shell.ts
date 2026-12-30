@@ -51,16 +51,18 @@ const SPLIT = "\u0008";
 const MARKS = /[\u0001-\u0008]/g;
 const HOLE = /\u0001([^\u0002]*)\u0002/g;
 const unread = (w: string) => w.includes(OPEN);
-/** `$(gh pr view --json number -q .number)`: the number of the current branch's pull request, or of the one it names. */
-const ITS_NUMBER = /^\s*(?:\w+=\S*\s+)*gh\s+pr\s+view(?:\s+([\w./#-]*[\w/]))?(?:\s+(?:-R|--repo)[ =]\S+)?\s+--json[ =]number(?:\s+(?:-R|--repo)[ =]\S+)?\s+(?:-q|--jq)[ =]['"]?\.number['"]?(?:\s+(?:-R|--repo)[ =]\S+)?(?:\s+2>\s*\S+)?\s*$/;
+/** `$(gh pr view --json number -q .number)`: the number of the current branch's pull request, or of the one it names. In a repository that is named it is any number. */
+const ITS_NUMBER = /^\s*(?:(?!GH_(?:REPO|HOST)=)\w+=\S*\s+)*gh\s+pr\s+view(?:\s+([\w./#-]*[\w/]))?\s+--json[ =]number\s+(?:-q|--jq)[ =]['"]?\.number['"]?(?:\s+2>\s*\S+)?\s*$/;
 const ITS_TOP = /^\s*git\s+rev-parse\s+--show-toplevel(?:\s+2>\s*\S+)?\s*$/;
 const inPlace = (body: string): string => { if (ITS_TOP.test(body)) return TOP; const m = ITS_NUMBER.exec(body); return m && !m[1]?.startsWith("-") ? SAME + (m[1] ?? "") : OPEN + CLOSE; };
 
 type Command = readonly string[];
-/** Between the commands: brackets (a shell of its own), and what decides whether the next one runs. */
-type Op = "(" | ")" | ";" | ";;" | "&&" | "||";
+/** Between the commands: brackets (a shell of its own), what decides whether the next one runs, and a pipe. */
+type Op = "(" | ")" | ";" | ";;" | "&&" | "||" | "|";
 type Item = Command | Op;
-type Read = { items: Item[]; docs: string[] };
+/** The heredocs' texts. `asIs`: those with quotes around their word, where the shell fills nothing in. */
+type Docs = string[] & { asIs?: Set<number> };
+type Read = { items: Item[]; docs: Docs };
 /** What of a command wasn't read although it may hold a step, and how many characters were looked at: a text that needs too many looks isn't read on. */
 type Lost = { why: Set<Because>; looked: number };
 const LOOKED_MAX = 60 * MAX_RAW;
@@ -151,7 +153,7 @@ const HEREDOC = /<<(-?)[ \t]*((?:\\[\s\S]|'[^']*'|"(?:\\[\s\S]|[^"\\])*"|[^\s;&|
 function withoutHeredocs(text: string, docs: string[], lost: Lost): string {
   return text.includes("<<") ? lift(text, 0, null, { lines: null }, docs, lost, 0)[0] : text;
 }
-function lift(text: string, from: number, first: "(" | "sum" | "`" | null, index: { lines: Lines | null }, docs: string[], lost: Lost, depth: number): [text: string, end: number, torn: boolean] {
+function lift(text: string, from: number, first: "(" | "sum" | "`" | null, index: { lines: Lines | null }, docs: Docs, lost: Lost, depth: number): [text: string, end: number, torn: boolean] {
   const out: string[] = [];
   let torn = false;
   let done = from, waiting: { at: number; doc: number; word: string; dash: boolean; quoted: boolean; kind: Kind | undefined }[] = [];
@@ -178,6 +180,7 @@ function lift(text: string, from: number, first: "(" | "sum" | "`" | null, index
         // Without an end it stays part of the commands.
         if (to === null) continue;
         const body = docs[w.doc] = text.slice(done, Math.max(done, to - 1));
+        if (w.quoted) (docs.asIs ??= new Set()).add(w.doc);
         out[w.at] = ` ${DOC}${w.doc}${DOC} ${w.quoted ? "" : runIn(body, docs, lost, depth)}`;
         // What follows the closing word on its line ( `)"` of a `$(cat <<EOF`) still belongs to the command.
         done = to;
@@ -209,6 +212,8 @@ function runIn(body: string, docs: string[], lost: Lost, depth: number): string 
   return out.length ? `>"${out.join("")}" ` : "";
 }
 
+/** The letter with this number, unless it is one of our own marks. */
+const letter = (n: number): string => n > 0x10ffff ? "" : String.fromCodePoint(n).replace(MARKS, "");
 /** The simple commands of a shell text in order; the ones inside `$(...)` come right before the command they are part of, in brackets. */
 function split(text: string, docs: string[], depth: number, lost: Lost): Item[] {
   const out: Item[] = [], n = text.length;
@@ -275,7 +280,7 @@ function split(text: string, docs: string[], depth: number, lost: Lost): Item[] 
     if (c === "$" && text[i + 1] === "'") {
       const from = i + 2;
       for (i = from; i < n && text[i] !== "'";) i += text[i] === "\\" ? 2 : 1;
-      w = (w ?? "") + text.slice(from, i++).replace(/\\([\s\S])/g, (_, e: string) => e === "n" ? "\n" : e === "t" ? "\t" : /[\\'"?]/.test(e) ? e : `\\${e}`); continue;
+      w = (w ?? "") + text.slice(from, i++).replace(/\\(x[\da-fA-F]{1,2}|u[\da-fA-F]{1,4}|U[\da-fA-F]{1,6}|[0-7]{1,3}|[\s\S])/g, (_, e: string) => e === "n" ? "\n" : e === "t" ? "\t" : /[\\'"?]/.test(e) ? e : /^(?:[xuU].|\d)/.test(e) ? letter(/^\d/.test(e) ? parseInt(e, 8) : parseInt(e.slice(1), 16)) : `\\${e}`); continue;
     }
     if (c === "$" && text[i + 1] === '"') { i++; continue; }
     if (c === "$" || c === "`") { const f = fill(false); if (w === null && /^\u0001\w+\u0002$/.test(f)) bare = f; w = (w ?? "") + f; continue; }
@@ -294,11 +299,11 @@ function split(text: string, docs: string[], depth: number, lost: Lost): Item[] 
     }
     if (/[;\n|()&]/.test(c)) {
       command();
-      const two = text.slice(i, i + 2), op: Op | null = two === "&&" || two === "||" ? two : c === "|" ? null : c === ";" && /^;[;&]/.test(two) ? ";;" : c === "(" ? "(" : c === ")" ? ")" : ";";
-      i += op && op.length === 2 ? 2 : 1;
+      const two = text.slice(i, i + 2), op: Op = two === "&&" || two === "||" ? two : c === "|" ? "|" : c === ";" && /^;[;&]/.test(two) ? ";;" : c === "(" ? "(" : c === ")" ? ")" : ";";
+      i += op.length;
       if (op === "(") open.push("(");
       if (op === ")") { if (open.at(-1) !== "(") continue; open.pop(); }
-      if (op) out.push(op);
+      out.push(op);
       continue;
     }
     if (c === " " || c === "\t" || c === "\r") { word(); i++; continue; }
@@ -309,7 +314,7 @@ function split(text: string, docs: string[], depth: number, lost: Lost): Item[] 
 }
 
 function read(text: string, lost: Lost): Read {
-  const docs: string[] = [], plain = withoutHeredocs(text, docs, lost);
+  const docs: Docs = [], plain = withoutHeredocs(text, docs, lost);
   if (Math.min(plain.length, text.length) <= MAX_TEXT) return { items: split(plain, docs, 0, lost), docs };
   if (SHELL_WORDS.test(plain)) lost.why.add("size");
   return { items: [], docs };
@@ -331,11 +336,11 @@ const KEYWORDS = new Set(["do", "then", "else", "elif", "if", "while", "until", 
 const WRAPPERS = new Set(["sudo", "env", "timeout", "nice", "ionice", "stdbuf", "xargs", "setsid", "flock", "retry", "parallel", "watch", "script", "chronic", "doas", "npx", "pnpm", "mise", "direnv"]);
 const ASSIGN = /^(\w+)\+?=([\s\S]*)$/;
 
-type Call = { program: string; args: string[]; env: Map<string, string>; /** xargs puts more arguments behind these. */ more: boolean };
+type Call = { program: string; args: string[]; env: Map<string, string>; /** xargs puts more arguments behind these. */ more: boolean; /** `env -C`: the folder it runs in. */ dir?: string };
 /** The program a simple command runs, behind keywords, assignments and wrappers. */
 function callOf(words: Command): Call | null {
   const env = new Map<string, string>();
-  let more = false;
+  let more = false, dir: string | undefined;
   for (let i = 0; i < words.length; i++) {
     const word = words[i]!, name = base(word);
     if (KEYWORDS.has(word)) continue;
@@ -344,15 +349,21 @@ function callOf(words: Command): Call | null {
     if (WRAPPERS.has(name)) {
       more ||= name === "xargs" || name === "parallel";
       let j = i + 1;
-      while (j < words.length && !PROGRAMS.has(base(words[j]!)) && !SHELLS.has(base(words[j]!)) && !WRAPPERS.has(base(words[j]!))) { const s = ASSIGN.exec(words[j]!); if (s) env.set(s[1]!, s[2]!); j++; }
+      while (j < words.length && !PROGRAMS.has(base(words[j]!)) && !SHELLS.has(base(words[j]!)) && !WRAPPERS.has(base(words[j]!))) {
+        const w = words[j]!, s = ASSIGN.exec(w), to = name === "env" ? /^(?:-C|--chdir=)([\s\S]+)$/.exec(w)?.[1] ?? (w === "-C" || w === "--chdir" ? words[++j] ?? "" : undefined) : undefined;
+        if (to !== undefined) dir = to; else if (s) env.set(s[1]!, s[2]!);
+        j++;
+      }
       i = j - 1; continue;
     }
     if (word.startsWith("-") && i) continue;
-    return { program: name, args: words.slice(i + 1), env, more };
+    return { program: name, args: words.slice(i + 1), env, more, ...(dir === undefined ? {} : { dir }) };
   }
   return null;
 }
 
+/** An option without a value of its own, said to be off. */
+const OFF = /^(?:0|f|F|false|False|FALSE)$/;
 type Flags = { /** Each value of these options, in order. */ all(...names: string[]): string[]; has(...names: string[]): boolean; rest: string[] };
 /** Options and what stands by itself. `takes`: the options that have a value; the short ones may have it attached. */
 function flagsOf(args: readonly string[], takes: ReadonlySet<string>): Flags {
@@ -370,12 +381,12 @@ function flagsOf(args: readonly string[], takes: ReadonlySet<string>): Flags {
     // -R acme/app, -Racme/app, and several in one: -dw.
     for (let k = 1; k < a.length; k++) {
       const name = `-${a[k]}`;
-      if (!takes.has(name)) { found.push([name, ""]); continue; }
+      if (!takes.has(name)) { if (a[k + 1] === "=") { found.push([name, a.slice(k + 2)]); break; } found.push([name, ""]); continue; }
       const attached = a.slice(k + 1).replace(/^=/, "");
       found.push([name, attached || (args[++i] ?? "")]); break;
     }
   }
-  return { rest, has: (...names) => found.some(([n, v]) => names.includes(n) && v !== "false"), all: (...names) => found.filter(([n]) => names.includes(n)).map(([, v]) => v) };
+  return { rest, has: (...names) => found.some(([n, v]) => names.includes(n) && (takes.has(n) || !OFF.test(v))), all: (...names) => found.filter(([n]) => names.includes(n)).map(([, v]) => v) };
 }
 const listed = (values: readonly string[]) => values.flatMap(v => v.split(",")).map(v => v.trim().replace(/^@(?!me$|copilot$)/, "")).filter(Boolean);
 const namesOf = (values: readonly string[]): Pick<ShellStep, "names" | "namesUnread"> => { const all = listed(values); return { names: all.filter(n => !unread(n)), ...(all.some(unread) ? { namesUnread: true as const } : {}) }; };
@@ -449,7 +460,8 @@ function json(text: string): unknown {
   try { return JSON.parse(text.replace(MARKS, c => String.fromCharCode(0xe000 + c.charCodeAt(0))), (_, v: unknown) => typeof v === "string" ? v.replace(/[\ue001-\ue008]/g, c => String.fromCharCode(c.charCodeAt(0) - 0xe000)) : v) as unknown; } catch { return undefined; }
 }
 function graphql(texts: readonly string[]): Found[] {
-  const text = texts.join("\n");
+  // As it is written, and as GitHub reads it out of a JSON text.
+  const text = texts.flatMap(t => [t, queryOf(t)]).join("\n").replace(/\\[nrt]/g, " ");
   if (!/\bmutation\b/.test(text)) return [];
   const out: Found[] = [], add = (name: string, verb: ShellVerb, more: Partial<Found> = {}) => { if (!out.some(o => o.verb === verb)) out.push({ verb, pr: verb === "open" || verb === "open-draft" ? "current" : "unknown", repo: "folder", names: NO_NAMES, ...more, ...(ANY_SUBJECT.has(name) ? { maybeIssue: true as const } : {}) }); };
   for (const [name, verb] of MUTATIONS) {
@@ -637,6 +649,7 @@ function gh(call: Call, docs: readonly string[], whole: () => readonly Found[]):
 const HUB_TAKES = set("-m", "--message", "-F", "--file", "-b", "--base", "-h", "--head", "-r", "--reviewer", "-a", "--assign", "-M", "--milestone", "-l", "--labels", "-i", "--issue");
 function hub(call: Call, docs: readonly string[], whole: () => readonly Found[]): Found[] {
   if (call.args[0] === "api") return ghApi(call.args.slice(1), docs, whole, HUB_API_TAKES);
+  if (unread(call.args[0] ?? "")) return [UNREAD];
   if (call.args[0] !== "pull-request") return [];
   const f = flagsOf(call.args.slice(1), HUB_TAKES), at = (verb: ShellVerb, flags: string[] = []): Found => ({ verb, pr: "current", repo: "folder", ...namesOf(f.all(...flags)) });
   return [at(f.has("-d", "--draft") ? "open-draft" : "open"), ...(f.has("-r", "--reviewer") ? [at("ask-review", ["-r", "--reviewer"])] : []), ...(f.has("-l", "--labels") ? [at("label", ["-l", "--labels"])] : []), ...(f.has("-a", "--assign") ? [at("assign", ["-a", "--assign"])] : [])];
@@ -716,8 +729,10 @@ function glabApi(args: readonly string[], docs: readonly string[]): Found[] {
   if (/^unapprove$/.test(tail)) return one("unapprove");
   if (unread(tail) || unread(method)) return [UNREAD];
   if (tail) return tail === "rebase" ? one("update") : [];
-  const state = get("state_event");
-  return state === "close" || unread(state ?? "") ? one("close") : state === "reopen" ? one("reopen") : get("reviewer_ids") !== undefined || body.list("reviewer_ids").length ? one("ask-review") : get("target_branch") !== undefined ? one("retarget") : get("add_labels") !== undefined || get("labels") !== undefined ? one("label") : one("update");
+  const state = get("state_event"), given = (...names: string[]) => names.some(n => get(n) !== undefined || body.list(n).length);
+  // One call can change several things, and each is a step.
+  const steps = [...(state === "close" || unread(state ?? "") ? one("close") : state === "reopen" ? one("reopen") : []), ...(given("reviewer_ids") ? one("ask-review") : []), ...(given("target_branch") ? one("retarget") : []), ...(given("add_labels", "labels") ? one("label") : [])];
+  return steps.length ? steps : one("update");
 }
 
 // ---- which branch a command leaves the folder on
@@ -785,7 +800,8 @@ const same = (dir: string | null): string => (dir ?? "").replace(/(?:^|\/)\u0006
 const apart = (a: string, b: string) => !(a + b).includes(TOP) && /^[/~]/.test(a) && a[0] === b[0] && !/(^|\/)\.\.(\/|$)/.test(a + "/" + b) && !`${a}/`.startsWith(`${b}/`) && !`${b}/`.startsWith(`${a}/`);
 const EVERYWHERE = "*", MOVED_MAX = 20;
 class Place {
-  dir: string | null = null;
+  dir: string | null;
+  /** `away`: on another computer, whose folders nobody here knows. */ constructor(readonly away = false) { this.dir = away ? "unknown" : null; }
   /** The branch a folder is on after what ran before, by folder; "": where the command starts. */ private moved = new Map<string, ShellPr>();
   /** Goes up with every change of a branch. */ moves = 0;
   /** The current branch in a folder, as the text says it; "current": the one the folder is on now. */
@@ -812,23 +828,27 @@ class Place {
 // ---- what a variable can be, where only some commands run
 type Value = readonly string[] | null | undefined;
 /** Commands that run together, or not at all, or again and again. */
-type Frame = { kind: "sub" | "group" | "loop" | "if" | "case" | "and" | "or"; dir: string | null; moves: number; moved: ReadonlyMap<string, ShellPr>; /** What each variable set in here was before. */ before: Map<string, Value>; /** What the finished branches of an `if` or a `case` left. */ outs: Map<string, Value[]>; dirs: (string | null)[]; /** How many branches ended, and whether one of them surely runs (`else`). */ ended: number; whole: boolean; /** Of `&&`: nothing so far is there to say no, and what was set until then. */ sure: boolean; given: Set<string> };
+type Frame = { kind: "sub" | "group" | "loop" | "if" | "case" | "and" | "or"; dir: string | null; moves: number; moved: ReadonlyMap<string, ShellPr>; /** What each variable set in here was before. */ before: Map<string, Value>; /** What the finished branches of an `if` or a `case` left. */ outs: Map<string, Value[]>; dirs: (string | null)[]; /** How many branches ended, and whether one of them surely runs (`else`). */ ended: number; whole: boolean; /** The body of a function: nobody follows whether it is called. */ maybe: boolean; /** Of `&&`: only `cd` and the like stand before, and what was set behind them. */ sure: boolean; given: Set<string> };
 class Scope {
   private frames: Frame[] = [];
   /** How many of each kind are open, so an end without its beginning needs no search. */ private count = new Map<Frame["kind"], number>();
   private counted(kind: Frame["kind"], by: number) { this.count.set(kind, (this.count.get(kind) ?? 0) + by); }
-  /** The variables every command gets. */ readonly exported = new Set<string>();
-  /** The functions that pass their words on to a program: `g() { gh "$@"; }`. */ readonly functions = new Map<string, Call>();
+  /** The variables every command gets. */ exported = new Set<string>();
+  /** Set behind a `cd app &&`, and used later: not there when that failed. */ private shaky = new Set<string>();
   /** Whether the last command is one nobody asks a question with. */ sure = false;
+  /** The functions that pass their words on to a program: `g() { gh "$@"; }`. */ readonly functions = new Map<string, Call>();
   constructor(readonly vars: Vars, readonly place: Place) {}
   set(name: string, value: Value) {
     const top = this.frames.at(-1);
     if (top && !top.before.has(name)) top.before.set(name, this.vars.get(name));
     if (top?.kind === "and" && top.sure) top.given.add(name);
+    this.shaky.delete(name);
     this.put(name, value);
   }
   private put(name: string, value: Value) { if (value === undefined) this.vars.delete(name); else this.vars.set(name, value); }
-  open(kind: Frame["kind"]) { this.counted(kind, 1); this.frames.push({ kind, dir: this.place.dir, moves: this.place.moves, moved: this.place.folders(), before: new Map(), outs: new Map(), dirs: [], ended: 0, whole: false, sure: true, given: new Set() }); }
+  /** A number that may not be there: without it, a command is about the current branch's pull request. */
+  gone(word: string): boolean { const name = /^\u0001(\w+)\u0002\u0008?$/.exec(word)?.[1]; return !!name && this.shaky.has(name) && /^#?\d+$/.test(this.vars.get(name)?.[0] ?? ""); }
+  open(kind: Frame["kind"], maybe = false) { this.counted(kind, 1); this.frames.push({ kind, dir: this.place.dir, moves: this.place.moves, moved: this.place.folders(), before: new Map(), outs: new Map(), dirs: [], ended: 0, whole: false, maybe, sure: true, given: new Set() }); }
   /** The next branch starts where the first one did. */
   next(kind: "if" | "case", last = false) {
     this.line();
@@ -845,14 +865,15 @@ class Scope {
     for (const [name, was] of top.before) {
       if (top.kind === "sub") { this.put(name, was); continue; }
       if (up && !up.before.has(name)) up.before.set(name, was);
-      if (top.kind === "group") continue;
+      if (top.kind === "group" && !top.maybe) continue;
       // It may be any of these now: known only when they are the same. Not set at all is one of them.
-      const outs = top.outs.get(name) ?? [], stays = !(top.whole && outs.length === top.ended) && !(top.given.has(name) && was === undefined);
+      const outs = top.outs.get(name) ?? [], given = top.given.has(name) && was === undefined, stays = !(top.whole && outs.length === top.ended) && !given;
       const now: Value[] = [...(stays ? [was] : []), ...outs, this.vars.get(name)];
+      if (given) this.shaky.add(name);
       this.put(name, now.every(v => v !== null && JSON.stringify(v) === JSON.stringify(now[0])) ? now[0] : null);
     }
     if (top.kind === "sub") { this.place.dir = top.dir; return; }
-    if (top.kind === "group") return;
+    if (top.kind === "group" && !top.maybe) return;
     // `cd app && x` on a line of its own: the next line is taken to be in app.
     if (top.kind !== "and" && [...top.dirs, this.place.dir].some(d => d !== top.dir)) this.place.dir = "unknown";
     if (this.place.moves !== top.moves) this.place.since(top.moved);
@@ -863,7 +884,7 @@ class Scope {
   /** Loops in loops, deeper than anybody writes. */
   get deep() { return this.frames.length > 40; }
   op(op: Op) {
-    if (op === "(") this.open("sub"); else if (op === ")") this.close("sub"); else if (op === ";") this.line(); else if (op === ";;") this.next("case");
+    if (op === "(") this.open("sub"); else if (op === ")") this.close("sub"); else if (op === ";") this.line(); else if (op === ";;") this.next("case"); else if (op === "|") return;
     else if (op === "&&") { if (this.frames.at(-1)?.kind === "or") this.pop(); if (this.frames.at(-1)?.kind !== "and") this.open("and"); this.frames.at(-1)!.sure &&= this.sure; }
     else { if (this.frames.at(-1)?.kind === "and" || this.frames.at(-1)?.kind === "or") this.pop(); this.open("or"); }
   }
@@ -898,11 +919,12 @@ function loopSets(items: readonly Item[], from: number): { names: Set<string>; m
   }
   return { names, moves: moved };
 }
-/** What a shell runs of its arguments: the text behind -c, or the heredoc it reads when it has no script. */
-function shellTexts(call: Call, docs: readonly string[]): string[] {
-  const heredocs = () => call.args.flatMap(a => docOf(a, docs));
-  if (call.program === "eval") return [call.args.join(" ")];
-  if (!LOCAL_SHELLS.has(call.program)) return [...call.args.filter(a => /\s/.test(a) && !a.startsWith(DOC)), ...heredocs()];
+/** What a shell runs of its arguments: the text behind -c, or the heredoc it reads when it has no script. `filled`: the shell before it fills in this one's variables. */
+function shellTexts(call: Call, docs: Docs): { text: string; filled: boolean }[] {
+  const plain = (text: string) => ({ text, filled: false });
+  const heredocs = () => call.args.flatMap(a => [...a.matchAll(/\u0003(\d+)\u0003/g)]).flatMap(m => { const n = Number(m[1]), text = docs[n]; return text === undefined ? [] : [{ text, filled: !docs.asIs?.has(n) }]; });
+  if (call.program === "eval") return [plain(call.args.join(" "))];
+  if (!LOCAL_SHELLS.has(call.program)) return [...call.args.filter(a => /\s/.test(a) && !a.startsWith(DOC)).map(plain), ...heredocs()];
   let text = false, stdin = false;
   for (let i = 0; i < call.args.length; i++) {
     const a = call.args[i]!;
@@ -912,7 +934,7 @@ function shellTexts(call: Call, docs: readonly string[]): string[] {
       if (/^-\w*c/.test(a)) text = true; else if (/^-\w*s/.test(a)) stdin = true;
       continue;
     }
-    return text ? [a] : stdin ? heredocs() : [];
+    return text ? [plain(a)] : stdin ? heredocs() : [];
   }
   return heredocs();
 }
@@ -923,7 +945,11 @@ export function shellSteps(command: string): ShellStep[] {
   const lost = (because: Because): ShellStep => ({ ...UNREAD, because, by: "", dir: null });
   if (command.length > MAX_RAW) return [lost("size")];
   const left: Lost = { why: new Set(), looked: 0 };
-  try { return [...walk(command.replace(MARKS, ""), new Scope(new Map([["HOME", ["~"]], ["PWD", [START]]]), new Place()), 0, left).slice(0, MAX_STEPS), ...[...left.why].map(lost)]; } catch { return STEP_LIKE.test(command) ? [lost("depth")] : []; }
+  try {
+    const steps = walk(command.replace(MARKS, ""), new Scope(new Map([["HOME", ["~"]], ["PWD", [START]]]), new Place()), 0, left);
+    if (steps.length > MAX_STEPS) left.why.add("count");
+    return [...steps.slice(0, MAX_STEPS), ...[...left.why].map(lost)];
+  } catch { return STEP_LIKE.test(command) ? [lost("depth")] : []; }
 }
 /** What a function hands on to a program with all of its own words, when that program's step is among those. */
 function passesOn(items: readonly Item[], from: number): Call | null {
@@ -941,16 +967,19 @@ function walk(text: string, scope: Scope, depth: number, lost: Lost): ShellStep[
   // The query of a call to GitHub's API can stand anywhere in the text: read once.
   let all: Found[] | null = null;
   const whole = () => all ??= graphql([...items.filter(x => typeof x !== "string").flat(), ...docs, ...outside.flatMap(v => v ?? [])]);
-  const go = (to: string | null) => { place.dir = to; scope.set("PWD", [place.written()]); };
+  const go = (to: string | null) => { place.dir = place.away ? "unknown" : to; scope.set("PWD", [place.written()]); };
   /** What `$(gh pr view ...)` was asked for holds only while the folder and its branch are the same. */
   const fresh = (w: string) => w.replace(/\u0004([^\u0007]*)(\u0007[^|]*\|\d+)/g, (_, arg: string, when: string) => when === place.now() ? SAME + arg : OPEN + CLOSE);
   const keep = (v: string) => { const here = place.written(), at = v.replace(/(?<!\/)\u0006/g, here.endsWith(TOP) ? here : `${here}/${TOP}`); return at.startsWith(SAME) && !at.includes(WHEN) ? at + place.now() : at; };
+  /** What comes next is a function's body. */ let body = false;
   for (const [at, item] of items.entries()) {
     if (out.length >= MAX_STEPS) { lost.why.add("count"); break; }
     if (typeof item === "string") { scope.op(item); continue; }
     scope.sure = false;
     const called = item[0] === "function" ? item[1] : item.length === 1 && items[at + 1] === "(" && items[at + 2] === ")" ? item[0] : undefined;
-    if (called) { const on = passesOn(items, at); if (on) scope.functions.set(called, on); }
+    if (called) { const on = passesOn(items, at); if (on) scope.functions.set(called, on); body = true; if (item[0] !== "function") continue; }
+    // The parts of a pipe are shells of their own; only the last one is this shell, and not in every one.
+    const passes = items[at + 1] === "|", last = !passes && items[at - 1] === "|";
     let words: Command = item;
     for (let k = 0; ; k++) {
       const lead = item[k]!;
@@ -970,43 +999,55 @@ function walk(text: string, scope: Scope, depth: number, lost: Lost): ShellStep[
         break;
       }
       if (lead === "if") scope.open("if"); else if (lead === "else" || lead === "elif") scope.next("if", lead === "else"); else if (lead === "fi") scope.close("if"); else if (lead === "done") scope.close("loop"); else if (lead === "esac") scope.close("case");
-      else if (lead === "{") scope.open("group"); else if (lead === "}") scope.close("group");
+      else if (lead === "{") { scope.open("group", body); body = false; } else if (lead === "}") scope.close("group");
     }
+    body &&= !words.length;
     if (!words.length || words[0] === "case" || words[0] === "for" || words[0] === "select") continue;
     const declares = DECLARES.has(words[0]!), plain = declares ? words.slice(1) : words;
     if (declares || plain.every(w => ASSIGN.test(w))) {
       scope.sure = true;
+      if (passes) continue;
       if (words[0] === "export" || plain.length < words.length && words.includes("-x")) for (const w of plain) scope.exported.add(ASSIGN.exec(w)?.[1] ?? w);
       for (const w of plain) {
         const [, name, value] = ASSIGN.exec(w) ?? [];
         if (!name) continue;
         const values = w[name.length] === "+" ? [OPEN + CLOSE] : fillIn(value!, vars).map(keep);
-        scope.set(name, values.some(unread) ? null : values);
+        scope.set(name, last || values.some(unread) ? null : values);
       }
       continue;
     }
-    let call = callOf(words.flatMap(w => several(fresh(single(w, vars)))));
+    let call = callOf(words.flatMap(w => scope.gone(w) ? [OPEN + CLOSE] : several(fresh(single(w, vars)))));
     if (!call) continue;
     scope.sure = SURE.has(call.program);
     const passed = scope.functions.get(call.program);
     if (passed) call = { program: passed.program, args: [...passed.args, ...call.args], env: new Map([...call.env, ...passed.env]), more: call.more };
-    for (const n of setsUnknown(call)) scope.set(n, null);
-    if (call.program === "cd" || call.program === "pushd") { const to = call.args.find(a => a === "-" || !/^-/.test(a)) ?? (call.program === "cd" ? "~" : "-"); go(into(place.dir, call.program === "pushd" && /^\+\d+$/.test(to) ? "-" : to)); continue; }
-    if (call.program === "popd") { go("unknown"); continue; }
+    if (!passes) for (const n of setsUnknown(call)) scope.set(n, null);
+    if (call.program === "cd" || call.program === "pushd") { const to = call.args.find(a => a === "-" || !/^-/.test(a)) ?? (call.program === "cd" ? "~" : "-"); if (!passes) go(last ? "unknown" : into(place.dir, call.program === "pushd" && /^\+\d+$/.test(to) ? "-" : to)); continue; }
+    if (call.program === "popd") { if (!passes) go("unknown"); continue; }
+    const stands = call.dir === undefined ? place.dir : into(place.dir, call.dir);
     if (SHELLS.has(call.program) || call.program === "eval") {
-      for (const t of shellTexts(call, docs)) {
+      // What stands in the words is filled in before the new shell reads them.
+      const texts = new Map(forms(call.args, vars).flatMap(args => shellTexts({ ...call!, args }, docs)).map(t => [t.text, t]));
+      for (const { text: t, filled } of texts.values()) {
         if (depth >= MAX_DEPTH) { if (SHELL_WORDS.test(t)) lost.why.add("depth"); continue; }
-        // A shell of its own keeps its folder and its variables to itself; a branch it changes stays changed.
-        if (call.program !== "eval") scope.open("sub");
+        if (call.program === "eval") { out.push(...walk(t, scope, depth + 1, lost)); continue; }
+        const own = call.program === "ssh" ? new Scope(new Map(filled ? vars : []), new Place(true)) : scope;
+        if (own !== scope) { out.push(...walk(t, own, depth + 1, lost)); continue; }
+        // A shell of its own keeps its folder and its variables to itself, and has only what it is given; a branch it changes stays changed.
+        const exported = scope.exported;
+        scope.open("sub"); scope.exported = new Set(exported);
+        if (!filled) for (const name of [...vars.keys()]) if (!exported.has(name) && name !== "HOME" && name !== "PWD") scope.set(name, undefined);
+        for (const [name, value] of call.env) { scope.set(name, unread(value) ? null : [value]); scope.exported.add(name); }
+        if (call.dir !== undefined) go(stands);
         out.push(...walk(t, scope, depth + 1, lost));
-        if (call.program !== "eval") scope.close("sub");
+        scope.close("sub"); scope.exported = exported;
       }
       continue;
     }
     // A program in a variable that isn't known ("$GH pr merge 12") is gh when what follows is.
     const program = unread(call.program) && /^(?:pr|api)$/.test(call.args[0] ?? "") ? "gh" : call.program;
     if (PROGRAMS.has(program)) {
-      const cwd = program === "gt" ? flagsOf(call.args, GT_TAKES).all("--cwd").at(-1) : undefined, dir = cwd === undefined ? place.dir : into(place.dir, cwd), on = place.on(dir);
+      const cwd = program === "gt" ? flagsOf(call.args, GT_TAKES).all("--cwd").at(-1) : undefined, dir = cwd === undefined ? stands : into(stands, cwd), on = place.on(dir);
       // Each value a loop or a variable gives is a command of its own.
       for (const given of forms(call.args, vars)) {
         const args = given.flatMap(several).map(fresh), one: Call = { ...call, args };
@@ -1014,7 +1055,7 @@ function walk(text: string, scope: Scope, depth: number, lost: Lost): ShellStep[
         const told = (name: string) => call!.env.get(name) ?? (scope.exported.has(name) ? vars.get(name)?.length === 1 ? vars.get(name)![0]! : OPEN + CLOSE : undefined), host = program === "gh" ? told("GH_HOST") : undefined, repo = program === "gh" ? told("GH_REPO") : undefined;
         // What a function passes on is read where it is called.
         const steps = (found.includes(UNREAD) && args.some(a => a === `${OPEN}@${CLOSE}`) && [...scope.functions.values()].some(p => p.program === program) ? found.filter(s => s !== UNREAD) : found)
-          .map(s => s.repo !== "folder" ? s : host && !GITHUB.test(host) ? { ...s, repo: "unknown" as const } : repo ? { ...s, repo: repoOf(repo) } : s);
+          .map(s => s.repo !== "folder" ? s : place.away && !repo ? { ...s, repo: "unknown" as const } : host && !GITHUB.test(host) ? { ...s, repo: "unknown" as const } : repo ? { ...s, repo: repoOf(repo) } : s);
         for (const s of steps) {
           const step: ShellStep = { ...s, ...(s.pr === "current" ? { pr: on } : {}), by: program, dir }, key = JSON.stringify(step);
           if (!seen.has(key)) { seen.add(key); out.push(step); }
@@ -1022,7 +1063,7 @@ function walk(text: string, scope: Scope, depth: number, lost: Lost): ShellStep[
       }
     }
     const to = moves({ ...call, program });
-    if (to) place.move(to.dir === undefined ? place.dir : into(place.dir, to.dir), to.to);
+    if (to) place.move(to.dir === undefined ? stands : into(stands, to.dir), to.to);
   }
   return out;
 }
