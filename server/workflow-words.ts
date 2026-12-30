@@ -4,7 +4,7 @@ import { PR_WORKFLOW_LABELS } from "../shared/pr-workflow";
 import { SETTABLE_STEPS, stepAllowed, STEP_CAN, type SettableStep, type StepSettings } from "../shared/pr-steps";
 import { repoKey } from "../shared/reviewers";
 import { workflowInput } from "./saved-parts";
-import { applyChange, findWorkflow, sameSettings, workflowById, workflowFor, type PrWorkflowConfig, type SetPrWorkflowInput, type Workflow, type WorkflowSettings } from "../shared/workflows";
+import { applyChange, copyWith, findWorkflow, sameSettings, workflowById, workflowFor, type PrWorkflowConfig, type SetPrWorkflowInput, type Workflow, type WorkflowSettings } from "../shared/workflows";
 
 /**
  * What a change of how pull requests ship does, in words, for a press on the Assistant's card (a-press-runs-any-plan,
@@ -29,9 +29,9 @@ const commentsOf = (w: Workflow): keyof typeof comments => w.reviewComments === 
 export const SWITCH_CAN: typeof STEP_CAN = { ...STEP_CAN, ready: "mark ready for review and back to draft", labels: "change labels and assignees" };
 /** What a workflow lets agents do with this switch: No review brings some steps without the one beside it. */
 const switchCan = (w: StepSettings, s: Exclude<SettableStep, "reply">): string => (stepAllowed(w, s === "ready" ? "draft" : s === "labels" ? "assignees" : s) ? SWITCH_CAN : STEP_CAN)[s];
-/** What the workflow itself sets for each step (shared/pr-steps.ts): what No review brings with it is Review's, and `reply` is said under Review comments. */
+/** What the workflow itself sets for each step (shared/pr-steps.ts): what No review brings with it is Review's, and `reply` is said under Review comments. `replies`: what was chosen there, which can change while what agents may do stays. */
 const STEPS = SETTABLE_STEPS.filter(s => s !== "reply"), stepOf = (field: string) => STEPS.find(s => field === `step ${s}`);
-const settingsOf = (w: Workflow): Record<string, unknown> => ({ ...Object.fromEntries(FIELDS.map(([f]) => [f, f === "reviewComments" ? commentsOf(w) : w[f]])), ...Object.fromEntries(STEPS.map(s => [`step ${s}`, w.steps?.[s]])) });
+const settingsOf = (w: Workflow): Record<string, unknown> => ({ ...Object.fromEntries(FIELDS.map(([f]) => [f, f === "reviewComments" ? commentsOf(w) : w[f]])), ...Object.fromEntries(STEPS.map(s => [`step ${s}`, w.steps?.[s]])), replies: w.steps?.reply });
 const alone = (w: Workflow) => { const can = STEPS.filter(s => stepAllowed(w, s)); return can.length ? `agents may ${andList(can.map(s => switchCan(w, s)))} by themselves` : "agents ask before any other step"; };
 /** Everything a workflow holds, for a change that names it. */
 const holds = (w: Workflow) => `${w.review === "none" ? "agents merge their own pull requests without a review" : words.review(w.review)}; ${words.reviewComments(commentsOf(w))}; merge method ${words.mergeMethod(w.mergeMethod)}; shipping tool ${words.ship(w.ship)}; review fixes with ${words.reviewFix(w.reviewFix)}; ${alone(w)}`;
@@ -52,7 +52,7 @@ function leftOf(change: SetPrWorkflowInput, config: PrWorkflowConfig): SetPrWork
     // The name `defineWorkflow` gives one without.
     const from = given.define.from ? findWorkflow(config, given.define.from) : workflowById(config, config.rule.other), there = from && findWorkflow(config, given.define.name ?? `${from.name} copy`);
     const { name: _n, from: _f, ...patch } = given.define;
-    if (there && from && sameSettings(there, { ...from, ...Object.fromEntries(Object.entries(patch).filter(([, v]) => v !== undefined)) })) delete given.define;
+    if (there && from && sameSettings(there, copyWith(from, patch))) delete given.define;
   }
   return given;
 }
@@ -72,6 +72,8 @@ export function workflowWords(change: SetPrWorkflowInput, { config, logins }: Wo
   for (const p of places) for (const field of new Set([...Object.keys(p.was), ...Object.keys(p.now)])) {
     const id = JSON.stringify([field, p.was[field] ?? null, p.now[field] ?? null]);
     if (JSON.stringify(p.was[field]) === JSON.stringify(p.now[field])) continue;
+    // Said already, by what it does.
+    if (field === "replies" && p.was.reviewComments !== p.now.reviewComments) continue;
     groups.set(id, { field, was: p.was[field], now: p.now[field], where: [...groups.get(id)?.where ?? [], p.name] });
   }
   const steps = new Map<string, SettableStep[]>();
@@ -81,6 +83,7 @@ export function workflowWords(change: SetPrWorkflowInput, { config, logins }: Wo
     if (g.field === "review" && g.now === "none") lets.unshift({ label: `let agents merge their own pull requests in ${where} without a review`, was: "Now a person reviews and merges them." });
     else if (g.field === "reviewComments" && g.now === "reply") lets.push({ label: `let agents reply and close review threads on GitHub in ${where} by themselves`, was: g.was === "off" ? "Now they are sent no review comments." : g.was === "prepare" ? "Now they prepare the replies and you send them." : "Now they only push the fix, and people write the comments." });
     else if (g.field === "deploy" || g.field === "mergeQueue") for (const text of parts(g.was, g.now, g.field === "deploy" ? "Deploy check" : "Merge queue")) rest.push({ text, where });
+    else if (g.field === "replies") { const is = (v?: string) => v === "agent" ? "by themselves" : v ? "after asking" : "not chosen yet"; rest.push({ text: `Replies to review comments: ${is(g.now)} (now ${is(g.was)})`, where }); }
     else if (stepOf(g.field)) { const id = JSON.stringify([g.was ?? null, g.now ?? null, where]); steps.set(id, [...steps.get(id) ?? [], stepOf(g.field)!]); }
     else { const f = g.field as keyof typeof words; rest.push({ text: `${FIELDS.find(([k]) => k === f)![1]}: ${words[f](g.now)} (now ${words[f](g.was)})`, where }); }
   }
