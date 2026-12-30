@@ -32,7 +32,7 @@ import { holderOf, issueLink, issueOrg, issueWorkspaces, sourceHolder, type Issu
 import { placeNote, settleNotes } from "../shared/compass";
 import { applyCheck, classifyLink, dueChecks, emptyLinkedFile, excludeItem, linkedFileSchema, linkedView, noteCandidate, noteRefs, prIssueLinks, setTeams, unexcludeItem, upsertItem } from "../shared/linked";
 import { itemRef, pasteToAdd } from "../shared/linked-display";
-import { bundleCounts, exportBundle } from "../shared/workspace-transfer";
+import { bundleCounts, exportBundle, parseBundle } from "../shared/workspace-transfer";
 import { learnedTeams } from "../shared/dispatch";
 import { notStartedFrom, rankPrompt, reasonInputs, stableInputs, workspaceInputs, type RankInputs, type RankWorkstream } from "../shared/ranker";
 import { workspaceRefs } from "../shared/linked-extract";
@@ -2885,6 +2885,44 @@ test("every-linear-server-feeds-the-queue: a link that waits for Linear moves wi
   await to.s.drain(); assert.deepEqual((await to.ws()).items.map(i => i.title), ["acme-b"]);
   // An older host's bundle has none.
   assert.equal(await to.store.mutate(f => importLinks(f, "ws-1", { ...bundle, links: { items: [], excluded: [] } })), 0);
+});
+
+test("every-linear-server-feeds-the-queue: links that wait for Linear, and nothing else, arrive where the workspace has no links yet, and beside the ones it has", async t => {
+  const from = await twoUp(t); from.down.add("acme-b"); await from.add("acme-b");
+  const bundle = parseBundle(JSON.parse(JSON.stringify(exportBundle(undefined, await from.ws(), "copy", "Work"))));
+  assert.deepEqual([bundle.links.items, bundle.links.asked?.map(a => a.url)], [[], [link("acme-b")]]);
+  for (const has of ["no entry", "an empty one", "another issue"]) {
+    const to = await twoUp(t);
+    if (has === "no entry") await to.store.mutate(f => { delete f.workspaces["ws-1"]; });
+    if (has === "another issue") await to.store.mutate(f => { upsertItem(f.workspaces["ws-1"]!, { key: "OPS-7", kind: "linear", url: link("acme-a", "OPS-7"), title: "Here", origin: "manual", byLink: true }, TUE); });
+    const here = (await to.store.read()).workspaces["ws-1"]?.items.map(i => i.key) ?? [];
+    assert.equal(await to.store.mutate(f => importLinks(f, "ws-1", bundle)), 1, has);
+    assert.deepEqual((await to.ws()).asked?.map(a => [a.key, a.url, a.failures]), [["ENG-42", link("acme-b"), 0]], has);
+    await to.s.drain();
+    assert.deepEqual([(await to.ws()).items.map(i => i.key), (await to.ws()).asked], [[...here, "ENG-42"], undefined], has);
+  }
+});
+
+test("every-linear-server-feeds-the-queue: a workspace has one Linear issue for a key, so the map says whose it is; a tracker's page beside it is found by its own link", async t => {
+  // Every way in keeps one item for a key: linked again as another organization's, it takes the first one's place.
+  const w = await twoUp(t); await w.add("acme-a"); await w.add("acme-b");
+  const { items } = await w.ws();
+  assert.deepEqual(items.map(i => [i.key, issueOrg(i.url)]), [["ENG-42", "acme-b"]]);
+  const page = classifyLink(at("tracker.example", "acme/issue"), true)!;
+  const both = [...items.map(i => ({ key: i.key, url: i.byLink ? i.url : null })), page];
+  for (const links of [both, [...both].reverse()]) {
+    const map = issueWorkspaces({ links: [["ws-1", links]], workspaces: [{ id: "ws-1", title: "Work", archived: false, prs: [{ snapshot: { title: "ENG-42: Retry" } }] }] });
+    assert.deepEqual([link("acme-b"), page.url, null, link("acme-a")].map(url => held(map, url)), ["ws-1", "ws-1", "ws-1", null]);
+  }
+});
+
+test("every-linear-server-feeds-the-queue: Remove on a Nobody's-on-it row dismisses its raise also when the rows can't be built", async t => {
+  const source = await readFile(new URL("../index.server.ts", import.meta.url), "utf8"), at = source.indexOf("its Remove takes the queue's raise and every Compass ask on it.");
+  assert.match(source.slice(at, source.indexOf("dismissRaise(issue", at)), /nobodyOnIt\(\)\.catch\(\(\) => undefined\)/);
+  // Without the rows, the asks of the organization the item names go, and another one's stay.
+  const { compass, removed } = await compassOn(t, [ask("n-a", "acme-a"), ask("n-b", "acme-b")]);
+  assert.equal(await compass.removeIssue("acme-b/ENG-42", false, undefined), 1);
+  assert.deepEqual(await removed(), ["n-b"]);
 });
 
 // A tracker's own address, in each form an issue's link has there.

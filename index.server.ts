@@ -2336,7 +2336,9 @@ export default function contribute(host: PluginServerContext) {
     }
     // "Nobody's on it" is one row per issue: its Remove takes the queue's raise and every Compass ask on it.
     if (issue) {
-      const asks = await compass?.removeIssue(issue, !!undo, undo || !issue.includes("/") ? [] : (await nobodyOnIt())?.needs).catch(() => 0) ?? 0;
+      // Without the rows it goes by the organization the item names, and the raise is dismissed all the same.
+      const rows = undo || !issue.includes("/") ? undefined : (await nobodyOnIt().catch(() => undefined))?.needs;
+      const asks = await compass?.removeIssue(issue, !!undo, rows).catch(() => 0) ?? 0;
       try { return await linearQueue!.dismissRaise(issue, !!undo); }
       catch (error) { if (asks) return { name: keyOfRef(issue).toUpperCase() }; throw error; }
     }
