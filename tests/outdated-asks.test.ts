@@ -38,31 +38,31 @@ test("asks that look outdated and aren't stay, marked doubtful", () => {
 
 test("an ask to get people to approve closes too, also with words beside it about nothing but that", () => {
   const two = facts({ "acme/app#12": merged(), "acme/app#14": merged(1) });
-  for (const title of ["Get dana or lee to approve #12 and #14", "Ask dana to review #12", "Please get dana, lee or rin to approve #12", "Get one of dana or lee to approve and merge #12", "Remind @dana to approve #12", "Get an approval from dana or lee on #12",
-    "Ask dana for a review of #12", "Get a second approval on #12", "Get dana or lee to approve #12: it needs one approval", "Ask a code owner to approve #12"]) closes({ title }, two);
+  for (const title of ["Get Dana or Lee to approve #12 and #14", "Ask dana to review #12", "Please get Dana, Lee or Rin to approve #12", "Get one of Dana or Lee to approve and merge #12", "Remind @dana to approve #12", "Get an approval from dana or lee on #12",
+    "Ask dana for a review of #12", "Get a second approval on #12", "Get Dana or Lee to approve #12: it needs one approval", "Ask a code owner to approve #12", "Get @dana to approve #12", "Get a code owner to approve #12", "Get somebody to review #12", "Get Dana Reed to approve #12", "Have a reviewer approve #12", "Have Dana review #12"]) closes({ title }, two);
   for (const body of ["Each one needs an approval from dana or lee.", "Both need one approval. #14 goes in after #12.", "Checks are green. Reply here when it's done.", "They can't merge before that. Tell me once they're merged.", "#14 is on top of #12, so merge #12 first."])
-    closes({ kind: "action", title: "Get dana or lee to approve #12 and #14", body: [body] }, two);
+    closes({ kind: "action", title: "Get Dana or Lee to approve #12 and #14", body: [body] }, two);
 });
 
 test("another thing to do beside it, for whoever it is, keeps the ask", () => {
   for (const title of ["Get dana to approve #12 and rotate the sandbox key", "Get dana or lee to deploy #12", "Ask dana whether #12 fixed the lookup", "Ask dana to approve #12, then deploy it", "Tell dana to stop, #12 merged", "Ask dana for the numbers from #12", "Get dana to approve the budget in #12", "Ask dana or publish #12"])
     assert.equal(stays({ title }).doubt, true, title);
   for (const body of ["Reply here with the deploy time.", "Then ask lee for the sandbox key.", "Tell me once it's merged and which flag you want.", "It needs a new token after that.", "After #12 merges, run the backfill.", "It needs an approval and a new name.", "Reply when it's done, or pick another reviewer for the rest."])
-    assert.equal(stays({ title: "Get dana or lee to approve #12", body: [body] }).doubt, true, body);
+    assert.equal(stays({ title: "Get Dana or Lee to approve #12", body: [body] }).doubt, true, body);
 });
 
 test("whatever the words beside it ask for, in no list of theirs, keeps the ask", () => {
   const beside = ["Paste the sandbox key here.", "Give me the token.", "Grant lee access to the repo.", "Log in to the registry.", "Your sandbox key is missing. Put it in the vault.", "Share the numbers with me.", "Install the app on the org.", "Restart the worker.",
     "Fill in the form at the registry.", "Review the contract.", "Merge the other one too.", "Merge the other one.", "It needs another PR.", "It needs one more PR.", "It needs one from the vault.", "Approve the budget.", "Review the code.", "I can't approve it: my seat is missing.",
     "It needs an approval from dana and access.", "Retry the parcel lookup on the new host."];
-  for (const title of ["Get dana or lee to approve #12", "Merge #12"]) for (const body of beside) assert.equal(stays({ title, body: [body] }).doubt, true, `${title} / ${body}`);
+  for (const title of ["Get Dana or Lee to approve #12", "Merge #12"]) for (const body of beside) assert.equal(stays({ title, body: [body] }).doubt, true, `${title} / ${body}`);
   for (const title of ["Get dana to approve #12: paste the key here", "Get dana to approve #12. Paste the key here", "Get dana to approve #12 (grant lee access)", "Merge #12: paste the key here", "Merge #12.Paste the key here", "Merge #12 (grant lee access)", "Merge #12 (Retry the parcel lookup). Paste the key here",
     "Merge #12 to unblock lee and grant them access"]) assert.equal(stays({ title }).doubt, true, title);
 });
 
 test("a PR's own title beside it asks for nothing, whatever its words; another text there does", () => {
   const named = (title: string) => facts({ "acme/app#12": { ...merged(), title } });
-  for (const title of ["Merge #12 (Add a retry, then log it)", "Get dana to approve #12: Add a retry, then log it", "Review #12: add a retry, then log it"]) for (const own of ["Add a retry, then log it", "fix(parcels): Add a retry, then log it"]) closes({ title }, named(own));
+  for (const title of ["Merge #12 (Add a retry, then log it)", "Get Dana to approve #12: Add a retry, then log it", "Review #12: add a retry, then log it"]) for (const own of ["Add a retry, then log it", "fix(parcels): Add a retry, then log it"]) closes({ title }, named(own));
   closes({ title: "Merge #12", body: ["Add a retry, then log it. Checks are green."] }, named("Add a retry, then log it"));
   assert.equal(stays({ title: "Merge #12 (Add a retry, then log it)" }, named("Drop the cache")).doubt, true);
   assert.equal(stays({ title: "Merge #12 (Retry the parcel lookup)" }, facts({ "acme/app#12": { ...merged(), title: null } })).doubt, true, "its title wasn't read");
@@ -76,6 +76,24 @@ test("a PR closed without merging settles the ask like a merge, and the reason s
   assert.match(stays({ title: "Merge #12 and #13" }, facts({ "acme/app#12": ended, "acme/app#13": { state: "OPEN", endedAt: null, openedAt: null } })).reason, /#13 is open/);
   assert.equal(stays({ title: "Merge #12" }, facts({ "acme/app#12": { ...ended, endedAt: ago(8) } })).doubt, true, "it had closed before the ask");
   const more = stays({ title: "Merge #12, then deploy it" }, facts({ "acme/app#12": ended })); assert.equal(more.doubt, true); assert.match(more.reason, /#12 closed without merging, but it may ask for more/);
+});
+
+test("getting something, whatever it is called, is no person: only a sure person or role settles with the PR", () => {
+  for (const title of ["Get dana access to review #12", "Get a token to approve #12", "Get access to approve #12", "Get Access to approve #12", "Get production access to merge #12", "Get Dana access to approve #12", "Get Production Access to merge #12", "Have a seat to review #12",
+    "Get the sandbox key to review #12", "Get CI to approve #12", "Get Dana or a token to approve #12", "Get permission to merge #12", "Get Time to review #12", "Get dana to approve #12"]) assert.equal(stays({ title }).doubt, true, title);
+});
+
+test("a sentence beside it that asks for something else, or for after the merge, keeps the ask, though every word is about PRs", () => {
+  for (const body of ["Review the CI checks after merge.", "Then review the checks", "Once merged, approve the first two", "Rebase the stack when it lands", "Review CI.", "After merge review the checks.", "It needs a review after it lands.", "Checks need a review once it's merged.", "Approve the first two.",
+    "It needs one approval and review the checks.", "It needs two people to review the checks.", "It needs an approval, then the checks need a review.", "When #12 is merged, review it.", "It's to review after.", "Merge it, then review."])
+    for (const title of ["Merge #12", "Get Dana to approve #12"]) assert.equal(stays({ title, body: [body] }).doubt, true, `${title} / ${body}`);
+  assert.equal(stays({ title: "Merge #12 (review the checks after merge)" }).doubt, true);
+  for (const body of ["Checks are green.", "It needs one more approval.", "It can merge once it's approved.", "It needs two people to approve it.", "They can't merge before that.", "CI is green and two people approved it.", "Approve it.", "Checks are green, so merge #12 first."]) closes({ title: "Merge #12", body: [body] });
+});
+
+test("a PR closed when it was last read, and not read again since, closes nothing: it can be open again", () => {
+  const stale = { ...merged(), state: "CLOSED" as const, stale: true as const };
+  for (const a of [{ title: "Merge #12" }, { title: "Merge #12", step: ["acme/app#12"] }]) { const v = stays(a, facts({ "acme/app#12": stale })); assert.equal(v.rule, "pr-unread"); assert.match(v.reason, /read again/); }
 });
 
 test("reading a long ask takes no longer than its length", () => {

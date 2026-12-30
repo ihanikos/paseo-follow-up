@@ -6,7 +6,7 @@ import { compareQuestions, normWords } from "./questions";
  * it closes nothing. An ask closes only on a fact that settles all of it. When in doubt it stays, since a lost ask costs
  * more than an old row, so words are read by what they may be, never by what they mustn't hold.
  */
-export type PrFact = { state: "OPEN" | "MERGED" | "CLOSED"; /** The forge's own time, never Follow-up's. */ endedAt: string | null; openedAt: string | null; /** Its title there: an ask that quotes it asks for nothing more. */ title?: string | null };
+export type PrFact = { state: "OPEN" | "MERGED" | "CLOSED"; /** The forge's own time, never Follow-up's. */ endedAt: string | null; openedAt: string | null; /** Its title there: an ask that quotes it asks for nothing more. */ title?: string | null; /** Closed when it was last read, which wasn't now: it can be open again. */ stale?: true };
 export type OpenAsk = {
   /** `<workspaceId>/<question id>` or the brief's, for the row that says why. */
   id: string;
@@ -95,11 +95,21 @@ const TODO = "then|after|afterwards|once|before|until|unless|when|while|also|plu
 const NAME = `(?!(?:${TODO}|to|for|from|on|of|and|a|an|the|${VERB})\\b)@?[\\p{L}][\\p{L}\\p{N}_.'\u2019-]{0,39}`;
 const WHO = `(?:(?:either|both|one|any)\\s+(?:of\\s+)?|(?:a|an|the|another)\\s+)?${NAME}(?:\\s+${NAME})?(?:\\s*(?:,\\s*(?:or|and)\\s+|,\\s*|\\s(?:or|and)\\s+)${NAME}(?:\\s+${NAME})?){0,7}`;
 const OK = "(?:(?:a|an|one|two|another|the|the last)\\s+)?(?:(?:second|first|third|new|approving|last)\\s+)?(?:approvals?|reviews?|sign-offs?)";
+/**
+ * Whoever is surely a person: a login, a name written as one, or a role. One can also get or have an access, a token or a
+ * seat "to approve #12", and those aren't settled by the merge.
+ */
+const THING = "access|permission|right|token|key|secret|password|credential|login|account|seat|license|licence|time|approval|link|invite|budget|help".split("|").map(w => `[${w[0]}${w[0]!.toUpperCase()}]${w.slice(1)}`).join("|");
+const CALLED = `(?!(?:${THING})s?\\b)\\p{Lu}\\p{Ll}[\\p{L}'\u2019-]{0,38}`;
+const PERSON = `(?:@[\\p{L}\\p{N}][\\p{L}\\p{N}_.-]{0,38}|${CALLED}(?:\\s+${CALLED})?|(?:(?:an?|the|another|one)\\s+)?(?:code owner|owner|reviewer|maintainer|teammate|colleague)|some(?:body|one)|any(?:body|one)|someone else)`;
+const PEOPLE = `(?:(?:either|both|one|any)\\s+(?:of\\s+)?)?${PERSON}(?:\\s*(?:,\\s*(?:or|and)\\s+|,\\s*|\\s(?:or|and)\\s+)${PERSON}){0,7}`;
 /** To get it from somebody: no more than the approval itself. */
 const FROM_THEM = [
-  `^(?:please\\s+)?(?:get|ask|have|remind|nudge|ping)\\s+${WHO}\\s+(?:to\\s+)?(?=${VERB}\\b)`,
+  `^(?:please\\s+)?(?:ask|remind|nudge|ping)\\s+${WHO}\\s+(?:to\\s+)?(?=${VERB}\\b)`,
   `^(?:please\\s+)?(?:get|ask(?:\\s+${WHO})?\\s+for)\\s+${OK}(?:\\s+from\\s+${WHO})?\\s+(?:on|for|of)\\s+(?=(?:${FILL}\\s+)*${TOKEN})`,
 ].map(x => new RegExp(x, "iu"));
+/** The same of one it gets or has do it. Upper and lower case count here. */
+FROM_THEM.push(new RegExp(`^(?:[Pp]lease\\s+)?(?:[Gg]et\\s+${PEOPLE}\\s+to|[Hh]ave\\s+${PEOPLE}(?:\\s+to)?)\\s+(?=${VERB}\\b)`, "u"));
 /** An ask's first line is short; a longer one is no shape of these. */
 const LINE_MAX = 600;
 /** "#12 is green;", before what it asks. */
@@ -132,13 +142,35 @@ const FROM = /\b(?:approvals?|reviews?)\s+from\s+(.+)$/i;
 /** "Reply here when it's done", with nothing to bring along: over with the PRs. */
 const REPORT = /^(?:please\s+)?(?:reply|say so|tell me|let me know|ping me)(?:\s+here)?(?:\s+(?:when|once)\s+(?:you(?:'ve| have)|it(?:'s| is| has)|they(?:'re| are| have)|both(?: are| have)?|that(?:'s| is))\s+(?:been\s+)?(?:done|asked|approved|merged|reviewed|landed|in))?$/i;
 const wordsIn = (x: string) => x.toLowerCase().split(/[\s,()]+/).filter(Boolean);
+const TO = new Set(["to", "can", "can't", "cannot", "could"]), DOES = new Set(["approve", "review", "merge", "land"]);
+/** Before "review" or "merge" these make it a thing or say who does it: "a review", "before merge", "they merge". */
+const NO_ORDER = new Set("a an the this that its another more one two three first second third approving need needs needed require requires required for of by with after before until they people reviewers".split(" "));
+const ITS_DO = new RegExp(`^${VERBS}\\s+(?:${PRS}|${THEM})(?:\\s+(?:first|now))?$`, "i");
+/** What is reviewed or approved isn't the PRs: their checks, "the first two", "one of them". */
+const OTHER_OBJECT = /\b(?:approve|review|merge|land)\s+(?:(?:the|this|these|those|that|all|both|each|another|more|an?)\s+)+(?:checks|ci|head|top|first|second|third|one|two|three|reviews?|approvals?|reviewers?|people)\b|\b(?:approve|review|merge|land)\s+(?:checks|ci|head|one|two|three|reviews|approvals)\b|\b(?:reviews?|approvals?)\s+(?:of|on|for|to)\s+(?:the\s+)?(?:checks|ci|head)\b|\b(?:checks|ci|head)\s+(?:(?:still|only|just)\s+)*(?:needs?|requires?)\b/;
+const WORK = /\b(?:review|approv|need|requir|checks|ci\b|green)/;
+/** A sentence of ABOUT_THEM's words that asks all the same: to do something to anything but the PRs, or once they are in. */
+function orders(line: string): boolean {
+  const s = line.toLowerCase(), all = s.replace(/,/g, " , ").split(/\s+/).filter(Boolean);
+  if (OTHER_OBJECT.test(s)) return true;
+  if (s.split(/\bthen\b/).slice(1).some(x => WORK.test(x)) || /\bafter$/.test(s) && WORK.test(s)) return true;
+  const after = /\b(?:after|once|when)\s+([^,]*)/.exec(s);
+  if (after && (after[1]!.trim() === TOKEN || /merg|land|that|this|\bin\b/.test(after[1]!)) && WORK.test(s.replace(after[0], ""))) return true;
+  let may = false;
+  return all.some((w, i) => {
+    if (w === ",") may = false; else if (TO.has(w)) may = true;
+    const was = all[i - 1] ?? "";
+    if (!DOES.has(w) || TO.has(was) || NO_ORDER.has(was) || (was === "and" || was === "or") && may) return false;
+    return !ITS_DO.test(all.slice(i).join(" ").replace(/ , /g, ", "));
+  });
+}
 /** Whether something beside the ask may be a second thing to do, sentence by sentence. `asked`: the words of whom it asks. */
 const asksMore = (text: string, asked: ReadonlySet<string>) => text.replace(/\u2019/g, "'").split(/[!;:\n]+|\.(?=\s|$)/).some(raw => {
   const line = raw.replace(/\s+/g, " ").trim();
   if (!line || REPORT.test(line)) return false;
   if (line.length > LINE_MAX || ONE_MORE.test(line)) return true;
   const from = FROM.exec(line)?.[1], whose = !!from && wordsIn(from).every(w => asked.has(w) || w === "or" || w === "and");
-  return wordsIn((whose ? line.slice(0, -from!.length) : line).replace(/\bcode owners?\b/gi, "reviewer")).some(w => !ABOUT_THEM.has(w));
+  return wordsIn((whose ? line.slice(0, -from!.length) : line).replace(/\bcode owners?\b/gi, "reviewer")).some(w => !ABOUT_THEM.has(w)) || orders(whose ? line.slice(0, -from!.length) : line);
 });
 /** A text without the PRs' own titles, where one stands by itself: in parentheses, after a colon, as its own sentence. */
 function withoutTitles(text: string, titles: readonly string[]): string {
@@ -155,7 +187,7 @@ function onlyAboutPrs(a: OpenAsk, titles: readonly string[]): boolean {
   const plain = (text: string) => withoutTitles(readRefs(text, a.repos).text, titles);
   const whole = plain(a.title).replace(/\(\s*\)|[:;]\s*$/g, "").replace(/\s+/g, " ").trim(); if (whole.length > LINE_MAX) return false;
   const asked = new Set(FROM_THEM.flatMap(x => wordsIn(x.exec(whole)?.[0] ?? "")));
-  const title = FROM_THEM.reduce((t, x, i) => t.replace(x, i ? "approve " : ""), whole);
+  const title = FROM_THEM.reduce((t, x, i) => t.replace(x, i === 1 ? "approve " : ""), whole);
   // "then" between its own verbs, a closing "?" and a "please" are part of the shape.
   const said = title.replace(/\?+$/, "").replace(/\bplease\b/gi, "").replace(new RegExp(`\\bthen(?=\\s+${VERB}\\b)`, "gi"), "");
   // What stands behind the shape, after a stop or in parentheses, is read like the words beside it.
@@ -174,7 +206,9 @@ function judgePrs(a: OpenAsk, f: AskFacts): AskVerdict | null {
   const refs = (of: typeof read) => of.map(p => p.ref).join(", ");
   const unread = read.filter(p => !p.fact); if (unread.length) return keep("pr-unread", `${refs(unread)} isn't read.`);
   const open = read.filter(p => p.fact!.state === "OPEN"); if (open.length) return keep("pr-open", `${refs(open)} is open.`);
+  const again = read.filter(p => p.fact!.stale), unsureStill = () => keep("pr-unread", `${refs(again)} was closed when it was last read, and has to be read again.`);
   if (a.step) {
+    if (again.length) return unsureStill();
     // Its card promises this. One asked for after that knew it: reopening it, or a last comment.
     const after = read.every(p => Date.parse(p.fact!.endedAt ?? "") > Date.parse(a.askedAt)), how = (s: PrFact["state"]) => refs(read.filter(p => p.fact!.state === s));
     if (!after) return keep("pr-doubt", `${refs(read)} was over before this was asked, as far as its times say.`, true);
@@ -187,6 +221,7 @@ function judgePrs(a: OpenAsk, f: AskFacts): AskVerdict | null {
   if (!onlyAboutPrs(a, read.flatMap(p => p.fact!.title ?? []))) return keep("pr-doubt", `${over}, but it may ask for more than that.`, true);
   // An ask made after that knew about it.
   if (!read.every(p => Number.isFinite(time(p.fact!.endedAt))) || !read.some(p => time(p.fact!.endedAt) > asked)) return keep("pr-doubt", `${refs(read)} wasn't over after the ask, as far as its times say.`, true);
+  if (again.length) return unsureStill();
   return { verdict: "close", rule: closed.length ? "pr-closed" : "pr-merged", reason: `${over}.`, doubt: false };
 }
 

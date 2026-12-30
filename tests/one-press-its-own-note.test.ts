@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { withNotes } from "../server/dispatch";
 import { heldFixture } from "./support/held-plans";
 
 // a-press-is-remembered: a start on an earlier press takes the note of that press along, and of every press it stands
@@ -81,3 +82,12 @@ for (const words of ["looks good, no notes", "thanks, but don't start ACME-14"])
   assert.ok(d.planId, d.blockers.join(" "));
 });
 
+
+test("a note that repeats one of theirs keeps its place: what they said stays in the order they said it", () => {
+  const said = ["keep the old export", "start with the small fixture"];
+  assert.equal(withNotes("keep the old export", "", said), said.join("\n\n"));
+  assert.equal(withNotes("start with the small fixture", "", said), said.join("\n\n"));
+  assert.equal(withNotes("name it harbor", "", said), [...said, "name it harbor"].join("\n\n"));
+  assert.equal(withNotes("keep the old export", "Move it, keep the old export", said), "start with the small fixture\n\nkeep the old export", "the source has it: only the note given is repeated");
+  assert.equal(withNotes(undefined, "", said), said.join("\n\n")); assert.equal(withNotes(undefined, ""), undefined);
+});

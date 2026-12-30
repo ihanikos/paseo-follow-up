@@ -118,7 +118,7 @@ export function askQuestion(w: Workspace, agentId: string, input: AskInput, mode
   let replace: Question | null = null;
   /** The open question this one repeats with another text: the new card takes everything else the ask left out from it. */
   let corrected: Question | null = null;
-  /** The open question whose place this one takes with other facts: what the call has no field for comes along. */
+  /** The question whose place this one takes with other facts, or which it asks again after a dismissal: what the call has no field for comes along. */
   let renewed: Question | null = null;
   const replaced = replacedBy(w, typeof opts.supersedes === "string" ? [opts.supersedes] : opts.supersedes);
   if (replaced.length) replace = replaced[0]!;
@@ -127,7 +127,7 @@ export function askQuestion(w: Workspace, agentId: string, input: AskInput, mode
     const dismissed = findDismissedMatch(others, shape, agentId, opts.taken), match = findOpenMatch(others, shape, agentId, opts.taken);
     if (dismissed && !match) {
       if (!opts.renews?.named.includes(dismissed.id)) return { question: dismissed, outcome: "dismissed", of: dismissed.id, instruction: dismissedInstruction(dismissed) };
-      replace = dismissed;
+      replace = renewed = dismissed;
     }
     const left = match?.verdict === "same" ? saysOtherwise(match.question, input) : [];
     // a-card-shows-what-was-asked-last: it takes the card's place whole, as one ask_question replaces does.
@@ -163,9 +163,10 @@ export function askQuestion(w: Workspace, agentId: string, input: AskInput, mode
   const links = [...own, ...find(own).links].slice(0, 10);
   // Never what a start says of its plan (a-press-runs-its-plan): that is the worker's, of that one plan.
   const starting = (plans: readonly unknown[] | undefined, letter: string) => !!plans?.some(p => (p as HeldPlan).letter === letter);
-  if (corrected) for (const o of options) if (!o.consequence && !starting([...input.plans ?? [], ...input.acts ?? []], o.letter)) { const was = corrected.options.find(x => x.label === o.label); if (was?.consequence && !starting([...corrected.plans ?? [], ...corrected.acts ?? []], was.letter)) o.consequence = was.consequence; }
+  const before = corrected ?? renewed;
+  if (before) for (const o of options) if (!o.consequence && !starting([...input.plans ?? [], ...input.acts ?? []], o.letter)) { const was = before.options.find(x => x.label === o.label); if (was?.consequence && !starting([...before.plans ?? [], ...before.acts ?? []], was.letter)) o.consequence = was.consequence; }
   // What the worker wrote there was about the replaced card's plans (a-press-runs-its-plan).
-  const background = input.background?.trim() || (corrected && !input.plans?.length && ownWords(corrected)) || null;
+  const background = input.background?.trim() || (before && !input.plans?.length && ownWords(before)) || null;
   const question: Question = {
     id: nextQuestionId(w.questions), title: questionTitle(input.title), question: input.question.trim(), options, recommend,
     big: input.big?.trim() || (corrected ?? renewed)?.big || null, background, links,
@@ -637,7 +638,7 @@ export function needsYouQuestions(w: Workspace, agentId: string, call: { kind?: 
   if (opts.actionCard && call.kind === "action" && call.ask?.trim() && !questionIds.length && !asksOpenSecret(w, agentId, call.ask, now)) {
     const ask = call.ask.replace(/\s+/g, " ").trim();
     const title = questionTitle(clipText(ask, QUESTION_ASK_TITLE_MAX));
-    const same = w.questions.find(q => q.need === "action" && q.title === title && (isOpen(q) || isDismissed(q)));
+    const alike = w.questions.filter(q => q.need === "action" && q.title === title), same = alike.find(isOpen) ?? alike.find(isDismissed);
     // Asked again without its context: the open card's stays, as everything a repeat leaves out does.
     const question = call.context?.trim() || (same && isOpen(same) ? same.question : ask);
     // Its text to send too, as a decision's (an-ask-carries-its-text): only "" takes it off.

@@ -1396,9 +1396,10 @@ Invariant `an-ask-closes-only-on-a-fact` (1450). Follow-up closes an open ask by
 `judgeAsk` (`shared/outdated-asks.ts`) decides, always with the reason: close, move to Still needed?, or keep. It closes only on a fact that
 settles the whole ask: every PR it names merged or closed, one of them after it was asked; for a card about an agent's step
 (`OpenAsk.step`), its pull request merged or was closed after it was asked, whatever its words; its task dropped as not needed; or the
-very same question answered in another workspace. "Get dana or lee to approve #12" is such an ask too, and so are words beside it
+very same question answered in another workspace. "Get Dana or Lee to approve #12" is such an ask too (a login, a name written as one or a role; "get access to approve #12" isn't), and so are words beside it
 that only say how the PRs go in ("Both need one approval", "Reply here when it's done") and a PR's own title, read with its state.
-A sentence with any other word may ask for more ("Paste the key here"), so the ask stays. In doubt it keeps: "Check production after
+A sentence with any other word may ask for more ("Paste the key here"), and so may one that asks for something but the PRs or for after
+the merge ("Review the checks after merge"), so the ask stays. In doubt it keeps: "Check production after
 #12 merged", a number two repositories could mean, a PR nobody read, a question whose task was marked done. Age alone moves an
 ask to Still needed?, and never one marked important or about something running.
 
@@ -1406,7 +1407,7 @@ ask to Still needed?, and never one marked important or about something running.
   flagged Action, Review and decision cards. A blocked task's own question closes and moves only with its task, an archived workspace's with the
   workspace, and a card whose PRs are linked still expires first (`pr-linked-asks-expire`, 210).
 - **Reads.** `OutdatedAsks` (`server/outdated-asks.ts`) runs after an engine pass, at most every 5 minutes. A PR an ask names is read
-  once, in one query per GitHub account; one that was open again after a day, and none a workspace already tracks as open.
+  once, in one query per GitHub account; one that was open or closed again after a day (a closed one can be opened again, so only a fresh read closes an ask over it), and none a workspace already tracks as open.
   When an account can't be read, only its PRs wait an hour; what the others answered counts. No agent is loaded or told.
 - **After a done.** A finish never closes an older ask. The reply to `needs_you` kind=done names the agent's card that is still
   open, with the reason when the check is in doubt, and `withdraw_question` with id `"card"` takes it back

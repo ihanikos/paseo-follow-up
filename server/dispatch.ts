@@ -215,9 +215,11 @@ export const checked = <T>(check: Promise<T>, ms: number): Promise<T> => withDea
 /** The action with this dispatch's own agent pick laid over its own. */
 const withAgent = (action: DispatchAction, pick: ActionAgent | null | undefined): DispatchAction => pick ? { ...action, agent: pick } : action;
 
-/** The note with what the developer said for this start before it: each once, and none that the note or the source holds already. */
-export const withNotes = (note: string | undefined, source: string, said: readonly string[] = []): string | undefined =>
-  [...said.filter(s => !note?.includes(s) && !source.includes(s)), note].filter(Boolean).join("\n\n") || undefined;
+/** The note with what the developer said for this start before it, in the order they said it: each once, and none that the note or the source holds already. */
+export const withNotes = (note: string | undefined, source: string, said: readonly string[] = []): string | undefined => {
+  const kept = said.filter(s => (s === note || !note?.includes(s)) && !source.includes(s));
+  return [...kept, ...note && !kept.includes(note) ? [note] : []].join("\n\n") || undefined;
+};
 
 /** The source's key of either kind (a Linear key, or a GitHub issue's or PR's owner/repo#N, invariant 417) with a start's other issues. */
 export const askedKeys = (source: DispatchSource, also: readonly string[]): string | readonly string[] | null => {
