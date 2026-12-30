@@ -86,9 +86,9 @@ export function userTexts(items: unknown[]): string[] {
   for (const item of items) {
     const i = item as { type?: string; text?: unknown } | null;
     if (i && i.type === "user_message" && typeof i.text === "string") {
-      // heard-words-allow-nothing: words that were only heard pick nothing, also beside typed ones in one prompt.
-      const text = isHeard(i.text) ? partsOf(i.text).filter(p => !isHeard(p.text)).map(p => p.text).join("\n\n") : i.text;
-      const s = messageSender(text), words = s.kind === "developer" || s.kind === "overseer-forward" || s.kind === "follow-up" && s.what === "answer" ? wordsIn(text) : "";
+      // heard-words-allow-nothing: words that were only heard pick nothing, nor does a prompt that holds several messages.
+      if (isHeard(i.text) || partsOf(i.text).length > 1) continue;
+      const s = messageSender(i.text), words = s.kind === "developer" || s.kind === "overseer-forward" || s.kind === "follow-up" && s.what === "answer" ? wordsIn(i.text) : "";
       if (words) texts.push(words);
     }
   }

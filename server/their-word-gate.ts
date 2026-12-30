@@ -98,10 +98,13 @@ export async function theirMessages(read: (limit: number) => Promise<ChatTail>, 
  */
 export const lastUnproven = async (read: (limit: number) => Promise<ChatTail>, agentId: string, sources: Sources, now: number): Promise<boolean> =>
   !!(await theirMessages(read, agentId, sources, null, now, undefined, true).catch(() => [])).findLast(m => !m.maybe || m.unproven)?.unproven;
-/** Joined messages one by one, and what the Assistant passed on of words that were heard: never more than a no. */
+/**
+ * Joined messages one by one, and what the Assistant passed on of words that were heard: never more than a no. Only a
+ * row's own id says whose it is, so a part has none.
+ */
 function apart(e: Entry): Entry[] {
   const note = forwardNote(e.item), item = (note && isHeard(note.text) ? note : e.item) as { type?: string; text?: unknown } | null, parts = item?.type === "user_message" && typeof item.text === "string" ? partsOf(item.text) : [];
-  return parts.length > 1 ? parts.map(p => ({ ...e, item: { type: "user_message", ...p } })) : [item === e.item ? e : { ...e, item }];
+  return parts.length > 1 ? parts.map(p => ({ ...e, item: { type: "user_message", text: p.text } })) : [item === e.item ? e : { ...e, item }];
 }
 /**
  * heard-words-allow-nothing: whether all the developer said to this agent after `since` was only heard, so no answer can be

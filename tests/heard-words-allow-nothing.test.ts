@@ -59,10 +59,30 @@ test("heard words allow nothing with any message id, and a no in them takes back
   assert.deepEqual([await quote([{ user: spoken("open a place for the pastry list") }]), await quote([{ user: "open a place for the pastry list" }])], ["unsure", "found"]);
 });
 
-test("a spoken answer line picks nothing; a typed one beside it in the same prompt does", () => {
+test("a part of a joined message is judged with its row", async () => {
+  const merge: Act = { verb: "merge", targets: [{ kind: "pr", key: "acme/app#12", name: "acme/app#12", url: "" }] }, known = { workspaces: [], prs: ["acme/app#12"] };
+  const said = (lines: Line[], sources = sourcesOf()) => theirMessages(reader(lines), ME, sources, { id: "t1", at: null }, NOW);
+  const allowed = async (lines: Line[], sources = sourcesOf()) => !!coveredBy(await said(lines, sources), merge, known as never)[0]!.by;
+  const first: Line = { user: "merge #12", id: APP }, no: Line = { user: "no wait, don't merge it" }, ledger: Ledger = [{ agentId: ME, messageId: "sent-1", by: "developer", at: new Date(at(1)).toISOString() }];
+  assert.equal(await allowed([first]), true);
+  for (const id of [APP, "sent-1", `${UUID}1`]) for (const row of [`${UUID}2`, APP]) {
+    const again: Line = { user: joined(["hello", `msg_${at(1)}_b`], ["merge #12", id]), id: row }, sources = sourcesOf(ledger);
+    assert.deepEqual((await said([again], sources)).map(m => [m.text, m.maybe]), [["hello", true], ["merge #12", true]], `${id} in ${row}`);
+    assert.equal(await allowed([again], sources), false); assert.equal(await allowed([first, no, again], sources), false, "nor after a no");
+  }
+  assert.equal(await allowed([{ user: joined(["merge #12", APP]), id: `${UUID}2` }]), false, "one alone goes by its row too");
+  assert.equal(await allowed([first, { user: joined(["hello", APP], [no.user!, APP]), id: `${UUID}2` }]), false, "a no in it takes back");
+  const work = "open a place for the pastry list", pasted: Line = { user: joined([work, APP], ["thanks", APP]), id: `${UUID}2` };
+  assert.deepEqual(await developerTurns(reader([pasted]), ME, sourcesOf(), NOW), []);
+  assert.notEqual((await findQuote(work, [{ agentId: ME, pages: async function* () { yield { entries: rows([pasted]), start: true }; } }], sourcesOf(), NOW)).kind, "found");
+});
+
+test("an answer line picks nothing when it was spoken, or when it stands in a prompt with several messages", () => {
   const line = "Follow-up answer Q1 (Which plates?): B \u2014 Green", raw = `${MARK}\n${line}`, item = (text: string) => ({ type: "user_message", text });
   assert.deepEqual(userTexts([item(raw)]), []);
-  for (const parts of [[[line, APP], [raw, `${UUID}1`]], [[raw, `${UUID}1`], [line, APP]]] as [string, string][][]) assert.deepEqual(userTexts([item(joined(...parts))]), [line]);
+  for (const parts of [[[line, APP], [raw, `${UUID}1`]], [[raw, `${UUID}1`], [line, APP]]] as [string, string][][]) assert.deepEqual(userTexts([item(joined(...parts))]), []);
+  assert.deepEqual(userTexts([item(joined([line, APP], ["thanks", `msg_${at(2)}_b`]))]), []);
+  assert.deepEqual(userTexts([item(line)]), [line], "typed, by itself, it does");
 });
 
 test("record_answer: only heard since it was asked is no answer; a typed word, or nothing said, is as before", async () => {
@@ -76,7 +96,7 @@ test("record_answer: only heard since it was asked is no answer; a typed word, o
   assert.equal(await only([asked]), false, "nothing said here: the agent has it from elsewhere, as before");
   assert.equal(await only([asked, TYPED]), false);
   assert.equal(await only([asked, SPOKEN, { user: "Follow-up answer Q7 (Which cups?): A", id: "ans" }], at(0), [{ agentId: ME, messageId: "ans", by: "developer", at: new Date(NOW).toISOString() }]), false, "a press since then");
-  for (const parts of [[[TYPED.user!, APP], [SPOKEN.user!, `${UUID}1`]], [[SPOKEN.user!, `${UUID}1`], [TYPED.user!, APP]]] as [string, string][][]) assert.equal(await only([asked, { user: joined(...parts), id: parts[0]![1] }]), false, "typed and spoken in one prompt");
+  for (const parts of [[[TYPED.user!, APP], [SPOKEN.user!, `${UUID}1`]], [[SPOKEN.user!, `${UUID}1`], [TYPED.user!, APP]]] as [string, string][][]) assert.equal(await only([asked, { user: joined(...parts), id: parts[0]![1] }]), true, "typed and spoken in one prompt");
   // The typed word stands behind a long turn.
   assert.equal(await only([asked, TYPED, ...Array.from({ length: 80 }, (): Line => ({ tool: true })), SPOKEN]), false);
   await assert.rejects(requireAnswerNotHeard(reader([asked, SPOKEN]), ME, sourcesOf(), at(0), NOW, "Q1"), /Q1 is still open.*in one line.*press it on the card or type it/);
