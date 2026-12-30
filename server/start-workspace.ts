@@ -6,7 +6,7 @@ import { resolveDispatchHost } from "../shared/dispatch-host";
 import type { FleetRecord, OutboxItem } from "../shared/assistant-host";
 import { modeRank, unpickedMode, type LaunchMode } from "../shared/launch-mode";
 import { ownWords } from "../shared/agent-text.mjs";
-import { forwardNote, isDelivered, messageSender, isHeard, unmarked } from "../shared/message-sender";
+import { forwardNote, isDelivered, messageSender, isHeard, partsOf, unmarked } from "../shared/message-sender";
 import { approvalCovers, linearKeys, startAsk, workAsked, type AskTurn } from "../shared/overseer";
 import { NO_PROJECT_ID } from "../shared/settings";
 import type { DispatchInput, DispatchPlan } from "./dispatch";
@@ -46,7 +46,8 @@ export type PromptItem = { type: "user_message"; text: string; messageId?: strin
  * Every permission reads them here, and anything but a message of theirs asks first (only-their-message-counts).
  */
 export async function theirOwn(item: PromptItem, at: number, agentId: string, sources: Sources, /** Whether an earlier message had the words of New (`saidInNew`). */ again: (() => Promise<boolean>) | null = null): Promise<string | null> {
-  if (isHeard(item.text)) return null;
+  // Paseo gives each message its own row, so one that holds several is nobody's to vouch for.
+  if (isHeard(item.text) || partsOf(item.text).length > 1) return null;
   // What they typed in New (not the template or the issue around it), or spoke and sent with Dictation.
   let typed = await sources.typed?.(agentId, item.text, at).catch(() => null);
   if (typed && await again?.()) typed = await sources.typed?.(agentId, item.text, at, true).catch(() => null);
