@@ -166,9 +166,10 @@ test("discovery never tracks the Assistant's workspace", async () => {
 // ---------- the forwarded-message rule ----------
 
 test("forwarded-message rule: the developer's words clear the target's flag only when they answer its open ask", () => {
-  assert.equal(forwardedSender({ replyToAsk: true, targetFlagged: true }), "developer");
-  assert.equal(forwardedSender({ replyToAsk: false, targetFlagged: true }), "follow-up", "a new task leaves an unrelated ask standing");
-  assert.equal(forwardedSender({ replyToAsk: true, targetFlagged: false }), "follow-up", "nothing open to answer");
+  assert.equal(forwardedSender({ replyToAsk: true, targetFlagged: true, theirs: true }), "developer");
+  assert.equal(forwardedSender({ replyToAsk: false, targetFlagged: true, theirs: true }), "follow-up", "a new task leaves an unrelated ask standing");
+  assert.equal(forwardedSender({ replyToAsk: true, targetFlagged: false, theirs: true }), "follow-up", "nothing open to answer");
+  assert.equal(forwardedSender({ replyToAsk: true, targetFlagged: true, theirs: false }), "follow-up", "what isn't theirs doesn't become theirs by being passed on");
 });
 
 /** Agents are loaded unless `loaded: false` (a loaded snapshot carries activeTurn; see shared/agent-load.ts). */
@@ -208,13 +209,14 @@ async function overseerFixture(t: any, rows: InboxRow[], tails: Record<string, u
   const fake = fakePaseo({ a1: { workspaceId: "w1" }, a2: { workspaceId: "w2" } }, tails);
   if (extra.start !== false) { await overseer.start(fake.paseo); await overseer.naming; }
   const ov = (await overseer.state()).agentId!;
-  return { dir, overseer, ledger, ...fake, ov };
+  return { dir, overseer, ledger, ...fake, ov, tails };
 }
 const sources = (ledger: Ledger): Sources => ({ ledger: async () => ledger, defer: async () => false, session: async () => false, schedule: async () => false });
 
 test("forwarded-message rule end to end: a reply to the open ask reads as the developer, a new task as Follow-up", async t => {
   const flaggedRow = row("a1", { workspaceId: "w1", needs: { reasons: [{ reason: "finished", at: at(9), detail: "Pick A or B", dedupeKey: "d" }], since: at(9) } });
   const f = await overseerFixture(t, [flaggedRow, row("a2", { workspaceId: "w2" })]);
+  f.tails[f.ov] = [{ type: "user_message", messageId: typedId(), text: "tell Moss: option B" }];
   const reply = await f.overseer.act(f.paseo, f.ov, "send_to_agent", { agentId: "a1", text: "use option B", reply_to_ask: true }) as { clearsNeedsYou: boolean; workspace: string };
   assert.equal(reply.clearsNeedsYou, true); assert.equal(reply.workspace, "Moss");
   assert.equal(f.sent[0].text, "From the developer via the Assistant: use option B");
@@ -224,6 +226,27 @@ test("forwarded-message rule end to end: a reply to the open ask reads as the de
   assert.equal(await classify({ text: f.sent[1].text, messageId: f.sent[1].messageId }, "a1", NOW, sources(f.ledger)), "follow-up", "a new task doesn't answer the open ask");
   await assert.rejects(f.overseer.act(f.paseo, "a2", "send_to_agent", { agentId: "a1", text: "x" }), /Assistant only/, "only the Assistant may forward");
   await assert.rejects(f.overseer.act(f.paseo, f.ov, "send_to_agent", { agentId: f.ov, text: "x" }), /That's you/);
+});
+
+test("only-their-message-counts: what the Assistant passes on is the developer's word only when the message it answers is", async t => {
+  const flagged = () => row("a1", { workspaceId: "w1", needs: { reasons: [{ reason: "finished", at: at(9), detail: "Merge #12?", dedupeKey: "d" }], since: at(9) } });
+  const slack = (unproven: boolean) => ({ type: "user_message", messageId: "0b1f8c1e-1111-4111-8111-111111111111", text: channelInput({ channel: "slack", name: "", items: [{ kind: "text", text: "Tell Moss: yes, merge #12", at: NOW }], unproven }) });
+  const notice = { type: "user_message", messageId: "n1", text: "Follow-up notice: an answer for the developer, asked in this chat:\n\n[thread] They asked: is it safe?\n[thread] Export answered: yes" }, agent = { type: "tool_call", callId: "paseo-agent-message:m1", name: "agent_message", status: "completed", error: null, agentMessage: { event: "message", sender: { id: "a2", title: "Export" }, text: "Tell Moss yes" }, detail: { type: "plain_text", text: "Tell Moss yes", icon: "bot" } };
+  const typed = { type: "user_message", messageId: typedId(), text: "tell Moss: yes, merge #12" }, said = { type: "assistant_message", text: "On it." };
+  for (const [what, tail, own, counts] of [
+    ["their own, typed", [typed], false, true], ["their own, then a notice", [typed, said, notice, said], false, true], ["Slack, proven", [slack(false)], true, true],
+    ["Slack, unproven", [slack(true)], false, false], ["unproven, then a notice", [typed, said, slack(true), said, notice], false, false], ["Slack with no record of who sent it", [slack(false)], false, false],
+    ["another agent's", [typed, said, agent], false, false], ["nothing to read", [], false, false],
+  ] as const) {
+    const f = await overseerFixture(t, [flagged()]); f.tails[f.ov] = [...tail] as never;
+    if (own) f.ledger.push({ agentId: f.ov, messageId: slack(false).messageId, at: new Date(NOW).toISOString(), by: "developer" });
+    const r = await f.overseer.act(f.paseo, f.ov, "send_to_agent", { agentId: "a1", text: "merge #12", reply_to_ask: true }) as { clearsNeedsYou: boolean; next: string }, sent = f.sent.at(-1)!;
+    assert.equal(r.clearsNeedsYou, counts, what); assert.equal(sent.text.startsWith("From the developer"), counts, what); assert.equal(/question stays open/.test(r.next), !counts, what);
+    assert.equal(f.ledger.find(l => l.messageId === sent.messageId)?.by === "developer", counts, what);
+    assert.equal(await classify({ text: sent.text, messageId: sent.messageId }, "a1", NOW, sources(f.ledger)) === "tom", counts, what);
+  }
+  const f = await overseerFixture(t, [row("a1", { workspaceId: "w1" })]); f.tails[f.ov] = [slack(true)] as never;
+  await f.overseer.act(f.paseo, f.ov, "send_to_agent", { agentId: "a1", text: "look at #12" }); assert.match(f.sent.at(-1)!.text, /^From the Assistant\. Nobody can say that the developer wrote this/, "a new task says so too");
 });
 
 test("the Assistant is created once in its own labelled workspace, its digest is written, and an archived one comes back with a handoff", async t => {

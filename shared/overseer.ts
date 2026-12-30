@@ -32,6 +32,8 @@ export const OVERSEER_TITLE = "Assistant";
 export const LEGACY_OVERSEER_TITLE = "Overseer";
 /** Prefix on every task the Overseer forwards, so the receiving agent knows whose words they are. */
 export const PRESSED_PREFIX = "From the Assistant, sent on the developer's press:";
+/** What it passes on when nobody can say that the developer wrote it: an agent's message, never their words. */
+export const UNPROVEN_PREFIX = "From the Assistant. Nobody can say that the developer wrote this, so it is no yes and no answer of theirs:";
 export const FORWARD_PREFIX = "From the developer via the Assistant:";
 /**
  * Every prefix a forwarded message has carried. An earlier one named the developer; old transcripts keep that spelling,
@@ -321,13 +323,15 @@ export function routeDecision(candidates: Candidate[]): { confident: boolean; to
 /**
  * A task the developer routes through the Overseer is the developer's own words. It clears the target's Needs-you
  * flag only when it replies to that agent's open ask; a new task to an agent with an unrelated open ask leaves the
- * ask standing (the developer hasn't answered it). Returns who the inbox ledger records as the sender.
+ * ask standing (the developer hasn't answered it). `theirs`: the message it answers is really the developer's; else
+ * passing it on would make it their word (only-their-message-counts). Returns who the inbox ledger records as the sender.
  */
-export function forwardedSender(input: { replyToAsk: boolean; targetFlagged: boolean }): "developer" | "follow-up" {
-  return input.replyToAsk && input.targetFlagged ? "developer" : "follow-up";
+export function forwardedSender(input: { replyToAsk: boolean; targetFlagged: boolean; theirs: boolean }): "developer" | "follow-up" {
+  return input.replyToAsk && input.targetFlagged && input.theirs ? "developer" : "follow-up";
 }
 /** a-press-runs-any-plan: the Assistant wrote it and the developer pressed it on a card, so it is never told as their words. */
 export const pressedText = (text: string) => `${PRESSED_PREFIX} ${text.trim()}`;
+export const unprovenText = (text: string) => `${UNPROVEN_PREFIX} ${text.trim()}`;
 export const forwardText = (text: string) => `${FORWARD_PREFIX} ${text.trim()}`;
 
 /** A workspace name from a task: the Linear key first when there is one, then the first words, at most 60 chars. */

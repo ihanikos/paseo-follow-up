@@ -6,6 +6,8 @@ import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { mkdir, readdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { ownWords } from "../shared/agent-text.mjs";
+import { isUnproven } from "../shared/channel";
 import type { PluginCallResult } from "../server/call-plugin/index";
 import { LineOwner } from "../server/line-owner";
 import { SlackChannel, type SlackMessage } from "../server/slack";
@@ -400,6 +402,8 @@ test("slack moved: an unproven message goes on as one, and never in one batch wi
   const r = await rig(t); await r.move();
   await Promise.all([passed("merge it", { unproven: true }), passed("and thanks")].map(d => r.handover.passedOn(d))); await until(() => r.got.length === 2, "two batches");
   assert.deepEqual(r.delivered.map(d => [d.text.includes("merge it"), d.unproven]).sort(), [[false, false], [true, true]]);
+  for (const d of r.delivered) assert.equal(isUnproven(d.text), d.unproven, "the message says so itself");
+  assert.equal(ownWords(r.delivered.find(d => d.unproven)!.text), "merge it", "and that line is never read as theirs");
 });
 test("slack moved: a letter that comes long after it was written answers no decision and goes on as words", async t => {
   const r = await rig(t); await r.move(); const thread = "1700000001.000001", written = (ago: number) => `${Math.floor((Date.now() - ago) / 1000)}.${String(++n).padStart(6, "0")}`;

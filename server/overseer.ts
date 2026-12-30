@@ -24,9 +24,9 @@ import { latestPrompt, ledgerSender, type Sources } from "./inbox-classifier";
 import { isTheirs } from "./sent-records";
 import type { ChannelId } from "../shared/channel-id";
 import { NO_WAY_BACK, answerThere, noticeOrigin, noticeThreads, relayPrompt, type RelayOrigin } from "../shared/relay";
-import { channelOf, threadOf, threadsOf } from "../shared/channel";
+import { channelOf, isUnproven, threadOf, threadsOf } from "../shared/channel";
 import {
-  EMPTY_OVERSEER, OVERSEER_LABEL, OVERSEER_TITLE, LEGACY_OVERSEER_TITLE, approvalCovers, endedLine, endedSince, otherScript, rememberedPress, startKeyOf, type AskTurn, type PressCard, notesFor, startApproval, workRefs, startRefusal, branchFor, digestFile, forwardText, pressedText, forwardedSender, linearKeys,
+  EMPTY_OVERSEER, OVERSEER_LABEL, OVERSEER_TITLE, LEGACY_OVERSEER_TITLE, approvalCovers, unprovenText, endedLine, endedSince, otherScript, rememberedPress, startKeyOf, type AskTurn, type PressCard, notesFor, startApproval, workRefs, startRefusal, branchFor, digestFile, forwardText, pressedText, forwardedSender, linearKeys,
   overseerStateSchema, pageRows, type DigestFile, routeDecision, scoreCandidates, workspaceTitleFor, workstreams, type OverseerState, type WorkstreamRow,
 } from "../shared/overseer";
 import { overseerPrompt } from "./overseer-prompt-source";
@@ -679,16 +679,35 @@ export class Overseer {
     return this.send(paseo, await this.known(), rest, { origin: origin ?? null, began });
   }
 
+  /**
+   * Whose message the Assistant is answering: what it passes on is the developer's word only when that one is
+   * (only-their-message-counts). Follow-up's own notices in between change nothing; another agent's message, or a chat that can't be read, is not theirs.
+   */
+  private async whose(paseo: OverseerPaseo, agentId: string): Promise<"theirs" | "unproven" | "unknown"> {
+    const rows = await this.chatTail(paseo, agentId, 200).then(p => [...p.entries].sort((a, b) => b.seqStart - a.seqStart), () => []), sources = this.d.sources ?? NO_SOURCES;
+    for (const row of rows) {
+      const prompt = latestPrompt([row.item]);
+      if (!prompt) continue;
+      if (!prompt.message) return "unknown";
+      const { message, sender } = prompt;
+      if (isUnproven(message.text)) return "unproven";
+      if (await sources.typed?.(agentId, message.text, Date.parse(row.timestamp ?? "") || this.now()).catch(() => null)) return "theirs";
+      if (sender.kind === "follow-up") { if (sender.what !== "answer") continue; return await ledgerSender(message, agentId, this.now(), sources) === "tom" ? "theirs" : "unknown"; }
+      return sender.kind === "developer" && await isTheirs(message, agentId, sources) ? "theirs" : "unknown";
+    }
+    return "unknown";
+  }
   /** Forward the developer's words. The inbox ledger records who sent it (the forwarded-message rule). */
   private async send(paseo: OverseerPaseo, s: OverseerState, args: SendArgs, /** From a card: where it was asked, kept with the card. */ pressed?: { origin: RelayOrigin | null; began: () => void }) {
-    const words = pressed ? pressedText : forwardText;
     if (args.agentId === s.agentId) throw new Error("That's you. Pick the agent that owns the work.");
+    const whose = pressed ? "theirs" : await this.whose(paseo, s.agentId!), theirs = whose === "theirs", unproven = whose === "unproven" || !!args.reply_to_ask && !theirs;
+    const words = pressed ? pressedText : unproven ? unprovenText : forwardText;
     const agent = (await paseo.agents.ref(args.agentId).refresh().catch(() => null))?.agent;
     // An agent on another host (the app's rows say so): queued, delivered through that host's copy the next time the
     // app sees both (one-assistant-on-one-host). Its Needs-you row there clears when the developer's words arrive.
     const away = agent ? null : this.d.fleet?.hostOfAgent(args.agentId);
     if (away) {
-      const sender = forwardedSender({ replyToAsk: !!args.reply_to_ask, targetFlagged: !!away.rows?.find(r => r.agentId === args.agentId)?.ask });
+      const sender = forwardedSender({ replyToAsk: !!args.reply_to_ask, targetFlagged: !!away.rows?.find(r => r.agentId === args.agentId)?.ask, theirs });
       pressed?.began();
       await this.d.fleet!.queue(away, args.agentId, words(args.text), !pressed && sender === "developer" ? "developer" : undefined);
       // Queued isn't sent: it can still expire or be refused there, so a card that offers the same stays. Its answer has no way back.
@@ -698,7 +717,7 @@ export class Overseer {
     }
     if (!agent || agent.archivedAt) throw new Error(`Agent ${args.agentId} is gone or archived. Read workstreams again.`);
     const row = (await this.d.inbox.list()).rows.find(r => r.agentId === args.agentId);
-    const sender = pressed ? "follow-up" : forwardedSender({ replyToAsk: !!args.reply_to_ask, targetFlagged: !!row?.needs && !row.snooze });
+    const sender = pressed ? "follow-up" : forwardedSender({ replyToAsk: !!args.reply_to_ask, targetFlagged: !!row?.needs && !row.snooze, theirs });
     // a-relay-carries-its-id-and-how-to-answer: what the developer asked (anything from a channel, or a question typed
     // to the Assistant, `question`) is a request with an id, and the message names it and the call that answers it, so
     // the answer comes back to the Assistant with where it was asked (answers-come-back-to-the-assistant). Where it was
@@ -709,7 +728,7 @@ export class Overseer {
     const developerAsked = !args.reply_to_ask && (!!origin || !!args.question);
     const relay = developerAsked && this.d.relay ? await this.d.relay({ agentId: args.agentId, ask: args.text, origin }) : null;
     const request = relay && "id" in relay ? relay.id : null;
-    const text = request ? relayPrompt({ id: request, ask: args.text, origin, ...(pressed ? { pressed: true } : {}) }) : words(args.text);
+    const text = request ? relayPrompt({ id: request, ask: args.text, origin, ...(pressed ? { pressed: true } : unproven ? { unproven: true } : {}) }) : words(args.text);
     const messageId = request ?? randomUUID();
     try {
       pressed?.began();
@@ -737,7 +756,7 @@ export class Overseer {
     // A question's answer comes back as a message, and only then is there something to say. Handed-over work gets its one line.
     if (!pressed) void this.onSent?.(args.agentId, args.text);
     const later = `on't say where it went: when ${where} answers, Follow-up sends you the answer, and you tell them what matters ${answerThere(origin)}. Say now only what you already know about it, if anything.`;
-    const next = !request ? `Tell the developer in one line: "Sent to ${where}${woke ? ` (waking ${who})` : ""}."`
+    const next = !request ? `Tell the developer in one line: "Sent to ${where}${woke ? ` (waking ${who})` : ""}."${args.reply_to_ask && !theirs ? ` ${where}'s question stays open: nobody can say that the developer wrote the answer. They answer it in Paseo.` : ""}`
       : args.question ? `D${later}` : `If this hands over work, tell the developer ${answerThere(origin)} in one line that ${where} is on it. If they asked a question, d${later}`;
     return {
       sent: true, queued: !!this.d.enqueue, agentId: args.agentId, workspace: where, woke, clearsNeedsYou: sender === "developer",

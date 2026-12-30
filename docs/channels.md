@@ -650,6 +650,8 @@ there and back (invariant 1424, `slack-app-moves-whole`); without that plugin no
   merge, no start, no step on a pull request, typed or as a voice clip. An unproven press, or a letter for a decision,
   answers nothing, and the thread says why. While the plugin says `counts: false`, a decision goes out without buttons and with a link to its
   workspace in Paseo, or to the Assistant's chat for its own (`server/slack-asks.ts`). An agent can't call `follow.slack-in`.
+  The message says so under its header (`UNPROVEN_INPUT`), and what the Assistant passes on from it opens with that too: its
+  forward answers no open ask, since `send_to_agent` counts one as the developer's only when the message it answers is theirs.
 - **A typed answer that comes late** (`late`, over 10 minutes after it was written) answers no decision: it could be for an
   earlier one in that thread. It goes on as words, with its own time.
 - **Answers go out through the plugin** (`slack.send`, `slack.edit`, `SlackChannel.via`), with one key for every try, so a
