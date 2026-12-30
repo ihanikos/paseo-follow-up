@@ -53,7 +53,7 @@ test("vouched for, it allows a step, answers a question, asks for work and can b
   assert.equal(await allows([step, no], plugin([step, no]).sources()), false, "and a no takes back, as typed");
 });
 
-test("a spoken yes is about what they had heard, never about what came while they spoke", async () => {
+test("a spoken yes is about what stood in the chat five seconds before, never about what came while they spoke", async () => {
   const ask = { assistant: "Shall I merge #12?" }, yes = (i: number) => say("yes, merge it", i);
   const turn = async (lines: Line[]) => (await theirMessages(reader(lines), ME, plugin(lines.filter(l => l.user)).sources(), { id: "t1", at: null }, NOW)).at(-1)!;
   assert.deepEqual([(await turn([ask, yes(1)])).before, (await turn([ask, yes(1)])).maybe], ["Shall I merge #12?", undefined]);
@@ -81,15 +81,18 @@ test("nobody else gets there: a copied text, another agent, another id, the swit
   assert.equal((await theirMessages(reader([card]), ME, plugin([card]).sources(), { id: "t1", at: null }, NOW)).some(m => !m.maybe), false, "a card's answer line is never spoken");
 });
 
-test("joined in one prompt, each is judged by itself, and work needs all of them", async () => {
-  const a = say("merge #12", 0), b = say("start a place for the soups", 1), typed: [string, string] = ["and be quick", `msg_${at(1)}_t`];
-  const row = (...parts: [string, string][]): Line => ({ user: joined(...parts), id: parts[0]![1] }), both = row([a.user!, a.id!], [b.user!, b.id!]);
-  const heard = async (line: Line, v: ReturnType<typeof plugin>) => (await theirMessages(reader([line]), ME, v.sources(), { id: "t1", at: null }, NOW)).map(m => !!m.heard);
-  assert.deepEqual(await heard(both, plugin([a, b])), [false, false]); assert.deepEqual(await heard(both, plugin([a])), [false, true]); assert.deepEqual(await heard(both, plugin([b])), [true, false]);
-  const asked = async (line: Line, v: ReturnType<typeof plugin>) => (await developerTurns(reader([line]), ME, v.sources(), NOW)).map(t => t.message);
-  assert.deepEqual(await asked(both, plugin([a, b])), ["merge #12\n\nstart a place for the soups"]); assert.deepEqual(await asked(both, plugin([a])), []);
-  assert.deepEqual(await asked(row([a.user!, a.id!], typed), plugin([a])), ["merge #12\n\nand be quick"]);
-  assert.deepEqual(await asked(row([a.user!, a.id!], ["and be quick", `${ID}8`]), plugin([a])), [], "beside one a program sent");
+test("only the row's own id is vouched for: a prompt with several messages, or an id in the text, allows nothing", async () => {
+  const a = say("merge #12", 0), b = say("start a place for the soups", 1), no = say("no wait, don't merge it", 1), v = () => plugin([a, b, no]).sources();
+  const row = (id: string, ...parts: [string, string][]): Line => ({ user: joined(...parts), id }), of = (l: Line): [string, string] => [l.user!, l.id!];
+  assert.equal(await allows([a], v()), true);
+  for (const id of [`${ID}7`, a.id!, `msg_${at(1)}_a`]) for (const parts of [[of(a), of(b)], [["hello", `msg_${at(1)}_t`], of(a)], [of(a), ["and be quick", `msg_${at(1)}_t`]]] as [string, string][][]) {
+    const line = row(id, ...parts);
+    assert.equal(await allows([line], v()), false, id); assert.equal(await allows([a, no, line], v()), false, "nor after a no");
+    assert.ok((await theirMessages(reader([line]), ME, v(), { id: "t1", at: null }, NOW)).every(m => m.maybe));
+    assert.deepEqual(await developerTurns(reader([line]), ME, v(), NOW), []);
+  }
+  assert.equal(await allows([row(`${ID}7`, of(a))], v()), false, "one alone, sent again under another id");
+  assert.equal(await allows([a, row(`${ID}7`, ["hello", `${ID}8`], of(no))], v()), false, "a no in it takes back");
 });
 
 test("the plugin is asked again after a restart and once its switch changes, not for every reader at once", async () => {
@@ -135,13 +138,13 @@ test("a turn that a vouched message began has the developer's words, as a typed 
   const line = say("the blue one", 1), typed = "and be quick";
   for (const [name, user, id, sent, counts] of [
     ["vouched", line.user!, line.id!, [line], true], ["not vouched", line.user!, line.id!, [], false],
-    ["joined with a typed one", joined([line.user!, line.id!], [typed, `msg_${at(1)}_t`]), line.id!, [line], true], ["joined, not vouched", joined([line.user!, line.id!], [typed, `msg_${at(1)}_t`]), line.id!, [], false],
+    ["joined with a typed one", joined([line.user!, line.id!], [typed, `msg_${at(1)}_t`]), line.id!, [line], false], ["joined, not vouched", joined([line.user!, line.id!], [typed, `msg_${at(1)}_t`]), line.id!, [], false],
   ] as const) {
     const picks: string[] = [], agent = { id: ME, workspaceId: "w1", title: "Moss", parentAgentId: null, status: "running" };
     const box = new Inbox(await tempDir(t, "spoken-inbox-"), { now: () => at(1) + 200, enabled: async () => ({ enable_inbox: true, enable_finish_flags: true }), sources: plugin([...sent]).sources(),
       directory: { agent: async () => agent, agents: async () => [agent], tail: async () => [{ type: "user_message", text: user, messageId: id }], workspaces: async () => new Map() },
       briefs: { sentByDeveloper: async (_a: string, text: string) => { picks.push(text); } } } as never);
     await box.turnStarted(agent as never, "t1");
-    assert.deepEqual(picks, counts ? [user === line.user ? "the blue one" : "the blue one\n\nand be quick"] : [], name);
+    assert.deepEqual(picks, counts ? ["the blue one"] : [], name);
   }
 });

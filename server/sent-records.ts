@@ -49,7 +49,10 @@ export async function programSent(message: Message, agentId: string, sources: So
 
 /** How the voice plugin's messages begin. Only a reason to ask it: anybody can write this. */
 const VOICE = /^\[Paseo by voice, a plugin, wrote this message at (\S+)\. /;
-/** What they answered was there this long before the plugin got their words: they were still speaking then. */
+/**
+ * What they answered stood in the chat this long before the plugin got their words: they were still speaking then. Known
+ * limit: it says nothing about whether it was read out to them.
+ */
 const SPEAKING_MS = 5_000;
 /**
  * spoken-counts-as-typed: what they said in one message of the voice plugin, when that plugin vouches for this very
@@ -61,7 +64,8 @@ export async function vouchedFor(message: Message, agentId: string, sources: Pic
   const words = heardWords(text)?.trim(), at = Date.parse(mark[1]!) - SPEAKING_MS;
   // Words in the shape of a program's message, a card's answer included, are never what somebody typed either.
   if (!words || !Number.isFinite(at) || messageSender(words).kind !== "developer") return null;
-  for (const id of new Set(idsOf({ messageId: parts[0]!.messageId ?? message.messageId, clientMessageId: message.clientMessageId }))) if (await sources.vouched!(agentId, id, text).catch(() => false)) return { words, at };
+  // Only the row's own ids, never one in its text.
+  for (const id of new Set(idsOf(message))) if (await sources.vouched!(agentId, id, text).catch(() => false)) return { words, at };
   return null;
 }
 /** One read of a chat asks about the same message several times. Short, because their switch counts at once. */

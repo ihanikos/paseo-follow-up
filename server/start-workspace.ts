@@ -46,13 +46,10 @@ export type PromptItem = { type: "user_message"; text: string; messageId?: strin
  * Every permission reads them here, and anything but a message of theirs asks first (only-their-message-counts).
  */
 export async function theirOwn(item: PromptItem, at: number, agentId: string, sources: Sources, /** Whether an earlier message had the words of New (`saidInNew`). */ again: (() => Promise<boolean>) | null = null): Promise<string | null> {
-  if (isHeard(item.text)) {
-    // spoken-counts-as-typed: each message of a joined prompt by itself, and one that doesn't count takes the others along.
-    const parts = partsOf(item.text), said: string[] = [];
-    if (parts.length === 1) return ownWords((await vouchedFor(item, agentId, sources))?.words ?? "") || null;
-    for (const p of parts) { const own = await theirOwn({ type: "user_message", text: p.text, ...(p.messageId ? { messageId: p.messageId } : {}) }, at, agentId, sources, again); if (!own) return null; said.push(own); }
-    return said.join("\n\n");
-  }
+  // Paseo gives each message its own row, so one that holds several is nobody's to vouch for.
+  if (partsOf(item.text).length > 1) return null;
+  // spoken-counts-as-typed.
+  if (isHeard(item.text)) return ownWords((await vouchedFor(item, agentId, sources))?.words ?? "") || null;
   // What they typed in New (not the template or the issue around it), or spoke and sent with Dictation.
   let typed = await sources.typed?.(agentId, item.text, at).catch(() => null);
   if (typed && await again?.()) typed = await sources.typed?.(agentId, item.text, at, true).catch(() => null);

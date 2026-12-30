@@ -499,7 +499,8 @@ it answers itself, bigger work goes to a new workspace.
     that plugin about each such message (`voice.vouch {v: 1, agent, message, text}`, answer `{v: 1, counts}`, `vouchedFor`): yes only when it sent this very
     text to this agent under this id and its switch "What I say counts like what I type" is on. Anything else is no, a plugin that doesn't
     answer or doesn't know the call too, and then the next rule holds. For what a spoken "yes" is about, the time in its first line counts, less 5
-    seconds. The hook can't ask, so it goes by that line to remind an agent of its open ask; `record_answer` asks. Known limit: a picked option's
+    seconds. Known limit: that says what stood in the chat by then, not what was read out to them. A prompt that holds several messages counts
+    for nothing here either. The hook can't ask, so it goes by that line to remind an agent of its open ask; `record_answer` asks. Another known limit: a picked option's
     own answer line has to be sent by the card, never spoken.
     *Words that were heard* (`heard-words-allow-nothing`) by any other plugin, or without that yes: a plugin that writes what a person said into a chat can have misheard it, so it marks
     the message by how its first line begins: `[<name>, a plugin, wrote this message at <ISO time>. The person spoke`. For example
