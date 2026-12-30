@@ -603,8 +603,10 @@ export function NewDialog({ request, theme, layout, navigation, onClose, openSet
   useEffect(() => {
     if (rowId === null) return;
     if (firstRow.current === null) { firstRow.current = rowId; return; }
-    setOverrides({}); setReply(false); setMore(false); setReopen(null);
+    setOverrides({}); setMore(false); setReopen(null);
   }, [rowId]);
+  // Whatever else stays while they type: this one was allowed for that very pull request, and a pasted one keeps its row.
+  useEffect(() => { setReply(false); }, [source]);
   useEffect(() => { setPicked(null); }, [query]);
 
   // One preview per selection or change, the newest winning.
