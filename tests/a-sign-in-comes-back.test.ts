@@ -50,6 +50,16 @@ test("one request, no redirect followed, and a command that is gone or silent is
   assert.equal(await answerLocally(`http://127.0.0.1:${port}/?code=made-up`, `localhost:${port}`), false);
 });
 
+test("an address the command refuses didn't come back: the card keeps asking, and the right one still works", async t => {
+  let status = 400; const cmd = await waits(t, () => ({ status })), client = { async captureTerminal() { return { lines: ["$ acme login", page(cmd.port)] }; } }, events: ScreenEvent[] = [];
+  const screens = new TerminalScreens((async work => work(client as never)) as Connect, async () => null); t.after(() => screens.stop());
+  screens.serve("t1", async e => { events.push(e); }); await until(() => events.length > 0, "drawn");
+  const last = (code: string) => `http://127.0.0.1:${cmd.port}/?code=${code}`;
+  for (status of [400, 404, 500]) assert.equal(await screens.answer("t1", last("cut-off")), null, `${status}`);
+  assert.equal(events.at(-1)!.back, `localhost:${cmd.port}`, "it still asks"); assert.ok(events.at(-1)!.site, "and its button is still there");
+  status = 200; assert.equal(await screens.answer("t1", last("whole")), page(cmd.port)); assert.equal(cmd.heard().length, 4);
+});
+
 test("the worker asks only for a terminal a card shows, and the card stops asking once it came back", async t => {
   const cmd = await waits(t), over = new Set<string>(); let lines = ["$ acme login", page(cmd.port)];
   const client = { async captureTerminal() { return { lines }; } }, screens = new TerminalScreens((async work => work(client as never)) as Connect, async () => null, undefined, (_id, address) => over.has(address)); t.after(() => screens.stop());
