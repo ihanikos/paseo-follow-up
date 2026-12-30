@@ -87,9 +87,10 @@ test("Always in this repository is only being saved when the press comes back, s
   rpc.reply = (name, input) => name === "follow.answer-question"
     ? { question: { ...step, answer: { choice: "C", at: new Date(clock).toISOString(), by: "developer", delivery: { state: "queued", to: "main-agent", messageId: null, at: null, reason: null } } } } : before(name, input);
   const c = await card({ question: step });
-  await c.press(/Always in this repository/);
-  await c.press(/^Send your Q5 answer/);
-  await c.settle();
-  assert.deepEqual(toastsNow().filter(x => !seen.includes(x.id)).map(x => [x.tone, x.message, x.actions.map(a => a.label)]), [["info", always, ["Open Settings"]]]);
-  c.unmount();
+  try {
+    await c.press(/Always in this repository/);
+    await c.press(/^Send your Q5 answer/);
+    await c.settle();
+    assert.deepEqual(toastsNow().filter(x => !seen.includes(x.id)).map(x => [x.tone, x.message, x.actions.map(a => a.label)]), [["info", always, ["Open Settings"]]]);
+  } finally { c.unmount(); }
 });
