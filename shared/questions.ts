@@ -157,6 +157,10 @@ export const questionSchema = lazySchema(() => z.object({
   follows: z.string().optional(),
   /** A Done card's command, from its task (`ask-to-run-shows-the-command`): drawn with Copy and Open in terminal. */
   command: z.string().max(2000).optional(),
+  /** Its command ran in the tab Open in terminal opened and failed (`a-typed-command-reports-its-end`). */
+  ran: z.object({ code: z.number().nullable(), ms: z.number(), at: z.string(), signIn: z.boolean().optional() }).optional(),
+  /** Its command runs now, from the card's Run (`run-on-the-card`). */
+  running: z.object({ terminal: z.string(), at: z.string(), asks: z.boolean().optional() }).optional(),
   /** What the developer sends or pastes, whole (an-ask-carries-its-text): drawn with Copy. */
   text: z.string().max(TEXT_MAX).optional(),
   /** the-assistant-acts-on-their-word: what a card of the Assistant's waits for the developer to do, so it closes once that happened (server/their-word-gate.ts). */
@@ -177,9 +181,20 @@ export type Question = z.infer<typeof questionSchema>;
 export type Answer = z.infer<typeof answerSchema>;
 
 export const isOpen = (q: Pick<Question, "answer" | "closed">) => !q.answer && !q.closed;
-/** parked-names-its-wake: a question answered "later" (shared/question-later.ts) whose time is still ahead: open, out of Needs you. */
+/**
+ * a-running-command-needs-nobody: the ask's command runs and asks nothing, so the ask is out of Needs you and every count
+ * until it asks, fails or stops. The one rule, read off a question, a brief, or a row's copy of its brief.
+ */
+export const runsNow = (of: object | null | undefined): boolean => { const x = of as { running?: boolean | { asks?: boolean }; asks?: boolean } | null | undefined; return !!x?.running && !x.asks && !(x.running as { asks?: boolean }).asks; };
+/** What such a workspace says while nothing else moves in it. */
+export const runningLine = (command: string) => `Running ${clipText(command.replace(/\s+/g, " "), 80)}`;
+/** The first of a workspace's own asks whose command runs, as that line. */
+export const commandRunning = (questions: readonly Pick<Question, "answer" | "closed" | "running" | "command">[] | undefined): string | null => {
+  const q = questions?.find(q => isOpen(q) && runsNow(q)); return q ? runningLine(q.command ?? "a command") : null;
+};
+/** An open question that is out of Needs you: answered "later" (parked-names-its-wake, shared/question-later.ts) with its time still ahead, or its command runs (runsNow). */
 export const deferredNow = (q: { later?: { until: string } | null; answer?: unknown; closed?: unknown }, now: number) =>
-  !!q.later && !q.answer && !q.closed && Date.parse(q.later.until) > now;
+  !q.answer && !q.closed && (runsNow(q) || !!q.later && Date.parse(q.later.until) > now);
 /**
  * A task blocked on the developer: blocked with a real question for them (`ask`). Only these become questions, flag
  * Needs you or count as the developer's. A task blocked on a PR or another agent has no ask (agents use waiting).

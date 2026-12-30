@@ -19,7 +19,7 @@ import { AnswerImages } from "./answer-images";
 import type { Workspace } from "../shared/model";
 import type { ListQuestion, ListWorkspace } from "../shared/list";
 import { ASSISTANT_KEY } from "../shared/assistant-key";
-import { CommandRow } from "./command-row";
+import { CommandRow, useLeadsWithRun } from "./command-row";
 import { useText } from "./i18n";
 import { CopyText } from "./copy-text";
 import { OTHER, OTHER_LABEL, answerMarker, closedLine, isArchivedAsk, isDismissed, answerDraft, answerHeading, answerLabel, answerStatus, answerHasActions, resendTitle, isOpen, isOther, isDoneOnly, questionState, questionText, repeatsTitle, underTitle, TASK_DONE, type Question, deferredNow } from "../shared/questions";
@@ -288,6 +288,8 @@ function QuestionBodyBody({ workspace: w, question: q, theme, compact, now = Dat
   // one-request-one-item: another plugin's item this card carries. On a Done card its button and Done share one row: the
   // plugin's button is primary (what the developer does next), Done beside it secondary (they say it's done after).
   const carried = useMemo(() => open ? alertsOnCards(w, now).get(q.id) ?? [] : [], [open, w, now, q.id]);
+  /** Its command runs on the card: no Done until it ended (run-on-the-card). */
+  const waits = doneOnly && !!q.running;
   const carriedRow = doneOnly && carried.some(a => a.action);
   // Done keeps its ⌘↵ hint where the row fits Done, the hint and Reply on one line, plus the carried plugin button when
   // there is one; a narrower row drops the hint so Reply doesn't wrap. Ctrl+Enter sends Done either way.
@@ -296,7 +298,8 @@ function QuestionBodyBody({ workspace: w, question: q, theme, compact, now = Dat
   const [carriedWidth, setCarriedWidth] = useState(0);
   // Done goes alone: a Done card shows no field, so words or images left in a closed Reply never go along unseen
   // (what-you-typed-is-what-gets-sent), and an image still loading there never holds Done back.
-  const done = () => quick("send", { choice: TASK_DONE.letter });
+  const done = () => waits ? undefined : quick("send", { choice: TASK_DONE.letter });
+  const runs = useLeadsWithRun(w.id, q.command);
   const run = useMutation({
     mutationFn: async (action: "send" | "resend") => {
       return answerRpc({ workspaceId: w.id, questionId: q.id, choice: q.answer?.choice ?? answer!, words: q.answer?.words ?? sentWords, action });
@@ -395,7 +398,7 @@ function QuestionBodyBody({ workspace: w, question: q, theme, compact, now = Dat
   // The footer's Send calls the latest quick through a ref, so it never sends a stale choice or words.
   // On an action card the form's Send is Done (one-done-button), wherever it is pressed from.
   const quickRef = useRef(quick); quickRef.current = doneOnly ? () => done() : quick;
-  const canSend = open && (doneOnly || !!answer && !img.blocked && !img.reading);
+  const canSend = open && !waits && (doneOnly || !!answer && !img.blocked && !img.reading);
   useEffect(() => { onSendReady?.(canSend ? { send: () => quickRef.current("send"), busy: run.isPending } : null); }, [canSend, run.isPending]);
   useEffect(() => () => onSendReady?.(null), []);
   // What the agent does meanwhile, only when it isn't the usual "keeps working on the rest" (one-question-block).
@@ -470,7 +473,7 @@ function QuestionBodyBody({ workspace: w, question: q, theme, compact, now = Dat
   // terminal, while it's open.
   // an-ask-carries-its-text: what they send or paste, whole, with Copy, in the same place.
   const commandRow = open && (q.command || q.text) ? <View style={{ gap: 10 }}>
-    {!!q.command && <CommandRow command={q.command} workspaceId={w.id} theme={theme} compact={compact} />}
+    {!!q.command && <CommandRow command={q.command} ran={q.ran} running={q.running} workspaceId={w.id} theme={theme} compact={compact} />}
     {!!q.text && <CopyText text={q.text} theme={theme} compact={compact} />}
   </View> : null;
   // The newspaper's lead is drawn above both columns, so the left column starts with the rest of the question.
@@ -542,7 +545,7 @@ function QuestionBodyBody({ workspace: w, question: q, theme, compact, now = Dat
   const actions = (open || q.answer && answerHasActions(q.answer.delivery)) && <View style={{ gap: 6 }}>
     <View onLayout={doneOnly ? e => setRowWidth(e.nativeEvent.layout.width) : undefined} style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
       {carriedRow && <View onLayout={e => setCarriedWidth(e.nativeEvent.layout.width)}><CardAlert workspace={w} questionId={q.id} theme={theme} compact={compact} now={now} part="buttons" /></View>}
-      {doneOnly && <Button shortcut={rowWidth >= DONE_HINT_MIN_WIDTH + (carriedRow ? carriedWidth + 8 : 0)} theme={theme} compact={compact} grow={compact && !carriedRow} kind={carriedRow ? "secondary" : "primary"} icon="Check" title="Done" accessibilityLabel={`Done: tell the agent you did ${q.id}`} accessibilityHint="Sends Done to the agent at once" disabled={run.isPending} onPress={done} />}
+      {doneOnly && !waits && <Button shortcut={rowWidth >= DONE_HINT_MIN_WIDTH + (carriedRow ? carriedWidth + 8 : 0)} theme={theme} compact={compact} grow={compact && !carriedRow} kind={carriedRow || runs ? "secondary" : "primary"} icon="Check" title="Done" accessibilityLabel={`Done: tell the agent you did ${q.id}`} accessibilityHint="Sends Done to the agent at once" disabled={run.isPending} onPress={done} />}
       {doneOnly && <NoteLink icon="Reply" label="Reply" a11y={`Reply to ${q.id}`} disabled={run.isPending} c={c} compact={compact} onPress={() => { setKept({ ...base, choice: OTHER, noteOpen: false }); }} />}
       {open && !doneOnly && <WhyDisabled why={sendWhy} onWhy={() => sendWhy && toast.show(sendWhy, { variant: "info" })} grow={compact}><Button shortcut testID={ASK_SEND} theme={theme} compact={compact} grow={compact} kind="primary" icon={starts ? "Play" : "Send"} title={starts ? startLabel : "Send to agent"} accessibilityLabel={starts ? tr(does ? "needsYou.doItLabel" : "needsYou.startItLabel", { question: q.id }) : `Send your ${q.id} answer to the agent`} accessibilityHint={sendWhy ?? (compact ? `Puts your answer straight into the asking agent's chat, even mid-turn. Follow-up keeps it under ${q.id}.` : undefined)} disabled={!answer || run.isPending || !!img.blocked} onPress={() => quick("send")} /></WhyDisabled>}
       {/* More context and the quiet ways out (Put in chat, Copy) are icons at the row's end, never rows of their own. */}

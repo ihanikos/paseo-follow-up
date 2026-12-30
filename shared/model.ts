@@ -13,7 +13,7 @@ import { followUpObligations, deployState, recoveryBatch } from "./follow-up";
 import { communicationSchema, replyRecorded } from "./communication";
 import { taskTriggerSchema } from "./task-trigger";
 import { queueCheckSchema, queueEntrySchema, queueEventSchema, repoQueueSchema } from "./merge-queue";
-import { blockedOnDeveloper, deferredNow, isOpen as questionOpen, questionLinkSchema, questionSchema, waitsOnDeveloper, type Question } from "./questions";
+import { blockedOnDeveloper, deferredNow, isOpen as questionOpen, questionLinkSchema, questionSchema, commandRunning, runsNow, taskQuestion, waitsOnDeveloper, type Question } from "./questions";
 /** The most conditions an Auto-send baseline keeps (invariant 203); past it, the rest count as new. */
 export const AUTO_BASELINE_MAX = 2000;
 /**
@@ -697,9 +697,9 @@ export function summary(w: ListWorkspace, now = Date.now()): { status: Status; l
   if (w.hold) return quotaHold(w) ? { status: "waiting", label: "Waiting", reason: w.hold } : { status: "needs-you", label: "Needs you", reason: w.hold };
   const blocked = w.batches.find(b => !recoveryBatch(b) && ["blocked", "uncertain"].includes(b.state) && !b.movedOn && !(w.completion && completionCheck(b)));
   if (blocked) return { status: "needs-you", label: "Needs you", reason: blocked.result || "Follow-up needs a decision" };
-  const question = (w.questions ?? []).find(questionOpen);
+  const question = (w.questions ?? []).find(q => questionOpen(q) && !runsNow(q));
   if (question) return { status: "needs-you", label: "Needs you", reason: `${question.id}: ${question.title}` };
-  const obligation = obligations.find(o => waitsOnDeveloper(o, w.questions ?? []));
+  const obligation = obligations.find(o => waitsOnDeveloper(o, w.questions ?? []) && !runsNow(taskQuestion(o, w.questions ?? [])));
   if (obligation) return { status: "needs-you", label: "Needs you", reason: obligation.title };
   if (w.completion && completionBlockers(w, now).length === 0) return { status: "done", label: "Done", reason: w.completion.summary };
   if (w.runtimeReason) return { status: "waiting", label: "Waiting", reason: w.runtimeReason };
@@ -710,6 +710,8 @@ export function summary(w: ListWorkspace, now = Date.now()): { status: Status; l
   if (batch) return { status: batch.state === "pending" ? "active" : "handling", label: batch.state === "pending" ? w.enable_auto_sends ? "Auto queued" : "Ready to send" : "Agent handling", reason: `${sendItems(batch.tasks)} ${batch.state === "pending" ? "queued" : batch.recipientAgentId && batch.recipientAgentId !== w.mainAgentId ? "sent to the recovery agent" : "sent to the main agent"}` };
   const live = liveWorkingTask(w);
   if (w.runtimeBusy || live) return { status: "handling", label: "Agent handling", reason: live?.title ?? (w.mainBusy === null ? "Agents in this workspace are working" : "The main agent is working") };
+  const runs = commandRunning(w.questions);
+  if (runs) return { status: "handling", label: "Running", reason: runs };
   if (w.prs.some(pr => !statusKnown(pr) && !recordedSettled(pr))) return { status: "waiting", label: "Waiting", reason: "PR status unavailable; refresh will retry" };
   const pending = obligations.find(o => !finishedTask(o));
   if (pending) return { status: pending.status === "waiting" ? "waiting" : "active", label: pending.status === "waiting" ? "Waiting" : "Active", reason: pending.title };
