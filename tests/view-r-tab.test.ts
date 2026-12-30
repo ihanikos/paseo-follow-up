@@ -203,6 +203,26 @@ test("343: the Overview's Needs-you card browses its asks in place; the index's 
   } finally { await v.done(); }
 });
 
+test("a-running-command-needs-nobody: Run leaves its card on the Overview, with Stop and no count; on a phone and in the panel too", { timeout: 240_000 }, async () => {
+  const running = { terminal: "t1", at: "2026-01-05T10:00:00.000Z" }, command = "npm run dev";
+  for (const [width, place, compact] of [[1440, "tab", false], [390, "tab", true], [380, "panel", false]] as const) {
+    const name = `${place} ${width}`;
+    const alone = await renderView(width, place, `view-r-tab-runs-${place}-${width}`, w => { w.questions = [{ ...w.questions[0]!, need: "action", command, running }]; return w; }, compact);
+    try {
+      assert.match(alone.words(), /"Running","Where should retry state live/, `${name}: its card stays, titled Running`);
+      assert.ok(alone.probe.presses.some(p => /^Stop/.test(p.label ?? "")), `${name}: Stop is on it: ${[...new Set(alone.probe.presses.map(p => p.label))].join(" | ").slice(0, 900)}`);
+      assert.doesNotMatch(alone.words(), /"Needs you"," \d/, `${name}: nothing is counted`);
+    } finally { await alone.done(); }
+  }
+  const v = await renderView(1440, "tab", "view-r-tab-runs-beside", w => { w.questions = w.questions.map((q, i) => i ? q : { ...q, need: "action", command, running }); return w; });
+  try {
+    assert.match(v.words(), /"1"," of ","2"/, "two asks are left, and the first one shows");
+    await v.press(/^Running: /);
+    assert.ok(v.probe.presses.some(p => /^Stop/.test(p.label ?? "")), "the running card is one press away");
+    assert.doesNotMatch(v.words(), /"\d"," of ","\d"/, "and has no place among the asks");
+  } finally { await v.done(); }
+});
+
 test("270: the side panel's tile list and reader share the one plain Back", { timeout: 240_000 }, async () => {
   const v = await renderView(440, "panel", "view-r-tab-back-panel");
   try {

@@ -186,9 +186,10 @@ export type Answer = z.infer<typeof answerSchema>;
 export const isOpen = (q: Pick<Question, "answer" | "closed">) => !q.answer && !q.closed;
 /**
  * a-running-command-needs-nobody: the ask's command runs and asks nothing, so the ask is out of Needs you and every count
- * until it asks, fails or stops. The one rule, read off a question, a brief, or a row's copy of its brief.
+ * until it asks, fails or stops. The one rule, read off a question, a brief, or a row's copy of its brief. A settled one
+ * never runs, though its mark stays until the worker's next look.
  */
-export const runsNow = (of: object | null | undefined): boolean => { const x = of as { running?: boolean | { asks?: boolean }; asks?: boolean } | null | undefined; return !!x?.running && !x.asks && !(x.running as { asks?: boolean }).asks; };
+export const runsNow = (of: object | null | undefined): boolean => { const x = of as { running?: boolean | { asks?: boolean }; asks?: boolean; state?: string; answer?: unknown; closed?: unknown } | null | undefined; return !!x?.running && (x.state ?? "open") === "open" && !x.answer && !x.closed && !x.asks && !(x.running as { asks?: boolean }).asks; };
 /** What such a workspace says while nothing else moves in it. */
 export const runningLine = (command: string) => `Running ${clipText(command.replace(/\s+/g, " "), 80)}`;
 /** The first of a workspace's own asks whose command runs, as that line. */
