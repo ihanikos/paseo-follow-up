@@ -153,3 +153,11 @@ test("a-click-draws-in-its-frame: with several hosts the list is kept under this
   const decoded = decodeLastKnown(hosted, (await import("zod")).z.object({ hosts: (await import("zod")).z.string().nullable() }).passthrough(), Date.now(), undefined, "host-a");
   assert.equal(decoded?.hosts, "host-a|host-b", "with the hosts it merged");
 });
+
+for (const phone of [false, true]) test(`a merge an agent stopped says why on the row (${phone ? "a phone" : "a wide page"})`, async t => {
+  await withReviewers(t); withStorage(t);
+  const why = "By an agent: the base branch moved.", base = { ...await baseView(t), at: Date.now() };
+  const { r, client, release } = await slowPage(t, { ...base, outcomes: { [KEY]: { action: "auto_merge_off", state: "submitted", result: why, why, at: Date.now() } } }, phone ? { compact: true } : {});
+  await act(async () => { release(); await until(() => !client.isFetching(), "the page's read"); });
+  assert.match(pageText(r), /Auto-merge off/); assert.ok(pageText(r).includes(why), pageText(r).slice(0, 400));
+});

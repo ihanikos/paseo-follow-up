@@ -50,6 +50,7 @@ const prTarget = (key: string): Target => ({ kind: "pr", key, name: key, ...(prK
 export type StepContext = ActContext & {
   /** Whom the developer saved for the repository: never who was only asked last. */ saved(repo: string): readonly { login: string; name: string | null }[];
   /** The branch a retarget would move it to; null when that isn't known. */ into(key: string): Promise<string | null>;
+  /** The branch its undo would move it back to; null when there is nothing to undo. */ back?(key: string): Promise<string | null>;
 };
 type Built = { act: Act | null; input?: unknown } | { stop: string };
 
@@ -74,8 +75,13 @@ export async function stepAct(tool: AgentTool, args: any, at: StepContext): Prom
   if (verb === "ask-review" || verb === "unask-review") return { act: { ...named(verb, keys.map(key => ({ key, logins: (args.reviewers as string[] | undefined) ?? plan.runs.filter(r => r.key === key).flatMap(r => r.reviewers ?? []) })), at), ...(args.reviewers ? {} : { filled: true as const }) }, input };
   if (verb === "retarget") {
     // It only ever goes to one branch, so "retarget it" says enough, and another branch's name says something else.
-    const to = args.action === "retarget" ? await Promise.all(keys.map(k => at.into(k).catch(() => null))) : [null];
+    const to = await Promise.all(keys.map(async k => await (args.action === "retarget" ? at.into(k) : at.back?.(k))?.catch(() => null) ?? null));
     return { act: { verb, targets: keys.map(prTarget), ...(to.includes(null) ? {} : { names: [...new Set(to as string[])].map(is => ({ is })), saved: true as const }) }, input };
+  }
+  if ((verb === "assign" || verb === "unassign") && args.reviewers?.length) {
+    // The people saved for a repository are its reviewers: they tell who a name means, never whom to assign when none is named.
+    const { saved: _saved, ...act } = named(verb, keys.map(key => ({ key, logins: args.reviewers as string[] })), at);
+    return { act, input };
   }
   return { act: { verb, targets: keys.map(prTarget), ...(args.reviewers?.length ? { names: (args.reviewers as string[]).map(is => ({ is })) } : {}) }, input };
 }
@@ -228,8 +234,16 @@ function stepCard(w: Workspace, act: FrozenAct, caller: string, mode: QuestionMo
   };
 }
 
+/** An agent stopped a merge and says why: on the record of that stop, or on a new one. An older stop that failed keeps its own words. */
+export function noteStopped(w: Workspace, keys: readonly string[], why: string, now: number, id: string): void {
+  const is = (a: string) => keys.some(k => k.toLowerCase() === a.toLowerCase()), prs = w.prs.filter(p => is(p.key));
+  const last = w.prActions.findLast(a => a.kind === "disable_mwr" && a.state === "submitted" && a.prs.length === prs.length && a.prs.every(is) && now - Date.parse(a.createdAt) < 60_000);
+  if (last) last.result = why;
+  else w.prActions.push({ id, kind: "disable_mwr", prs: prs.map(p => p.key), heads: Object.fromEntries(prs.map(p => [p.key, p.snapshot?.head ?? ""])), createdAt: new Date(now).toISOString(), state: "submitted", result: why });
+}
+
 /** What `AgentActions` needs of the gate (index.server.ts puts it together). */
-export type PrSteps = Pick<StepGate, "run" | "loosen"> & Pick<StepContext, "saved" | "into"> & {
+export type PrSteps = Pick<StepGate, "run" | "loosen"> & Pick<StepContext, "saved" | "into" | "back"> & {
   /** What a change of the settings lets agents do that they can't now, one line each. */ more(tool: AgentTool, args: unknown): Promise<readonly string[]>;
 };
 
