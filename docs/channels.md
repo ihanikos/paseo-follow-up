@@ -643,7 +643,7 @@ there and back (invariant 1424, `slack-app-moves-whole`); without that plugin no
 - **An app that several people share** has no move: the plugin writes the record when this computer joins and removes it when
   it leaves. So Follow-up offers itself (`slack.take`) only to a plugin whose `slack.status` says `shared: true`, at its start
   and whenever the plugin looks. An older plugin is offered nothing
-  and given no app, so Follow-up can't be chosen there.
+  and given no app (nor is one that doesn't say), so Follow-up can't be chosen there.
 - **Answers go out through the plugin** (`slack.send`, `slack.edit`, `SlackChannel.via`), with one key for every try, so a
   try whose answer got lost is never posted twice. A message sent before the move is still changed with the kept bot
   token. A picture or voice clip is read from the copy the plugin made (`slack.file`), only inside its own folder.

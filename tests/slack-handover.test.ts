@@ -32,7 +32,7 @@ async function rig(t: T, o: { connect?: boolean } = {}) {
   await writeFile(app_token_file, fake.appToken); await writeFile(bot_token_file, fake.botToken);
   const got: string[] = [], delivered: { text: string; at: number }[] = [], messages: SlackMessage[] = [], asked: { rpc: string; input: any }[] = [], logs: string[] = [];
   /** What the plugin answers, by RPC; one that isn't here is a plugin that isn't there. */
-  const answers: Record<string, (input: any) => unknown> = {};
+  const answers: Record<string, (input: any) => unknown> = { "slack.status": () => HERE };
   const call = async (rpc: string, input: unknown): Promise<PluginCallResult> => { asked.push({ rpc, input }); const value = answers[rpc]?.(input); return value === undefined ? ABSENT : value === OLD || value === SLOW ? value as PluginCallResult : { status: "ok", value }; };
   const make = () => {
     let handover!: SlackHandover;
@@ -129,7 +129,7 @@ test("slack moved: once confirmed the keys are put aside, also after a restart, 
 });
 
 test("slack moved: the status says who gets the messages, and a plugin that couldn't be asked is never called gone", async t => {
-  const r = await rig(t); await r.move();
+  const r = await rig(t); await r.move(); delete r.answers["slack.status"];
   const said = async () => { const s = await r.line.status(); return [s.moved!.state, s.connected]; };
   assert.deepEqual(await said(), ["gone", false]);
   for (const [answer, want] of [[HERE, ["on", true]], [{ ...HERE, chat: "acme-notes" }, ["other", false]], [{ ...HERE, connected: false }, ["off", false]], [{ ...HERE, app: "A0ELSE0001" }, ["off", false]], [{ odd: 1 }, ["unknown", true]], [SLOW, ["unknown", true]], [OLD, ["unknown", true]]] as const) {
@@ -346,7 +346,7 @@ const { shared: _shared, ...BEFORE } = HERE;
 const offers = (r: { asked: { rpc: string }[] }) => r.asked.filter(a => a.rpc === "slack.take").length;
 
 test("slack moved: Follow-up offers itself to a plugin that is there, and gives up on one that isn't", async t => {
-  const r = await rig(t);
+  const r = await rig(t); delete r.answers["slack.status"];
   await r.handover.offer(); assert.deepEqual([r.asked.length, offers(r)], [4, 0]);
   r.answers["slack.status"] = () => HERE; r.answers["slack.take"] = () => ({ ok: true });
   await r.handover.offer();
@@ -360,9 +360,16 @@ test("slack moved: an older Slack plugin is offered nothing, so it can't choose 
     r.answers["slack.status"] = () => old; const before = r.asked.length;
     await r.handover.offer(); assert.deepEqual([r.asked.length - before, offers(r)], [1, 0], "asked once, and that is it");
   }
-  r.answers["slack.status"] = () => BEFORE;
-  await assert.rejects(r.handover.answer({ ask: "give", to: "slack", ms: 60_000 }), /Update Paseo for Slack first/);
-  assert.equal(existsSync(r.record), false); assert.equal(r.fake.open(), 1, "still connected");
+});
+
+test("slack moved: a Slack plugin that is too old, or doesn't say, is given nothing; a move that runs already goes on", async t => {
+  const r = await rig(t), give = () => r.handover.answer({ ask: "give", to: "slack", ms: 60_000 });
+  for (const [answer, words] of [[BEFORE, /Update Paseo for Slack first/], [SLOW, /Try again in a moment/], [undefined, /Try again in a moment/]] as const) {
+    r.answers["slack.status"] = () => answer; await assert.rejects(give(), words);
+    assert.equal(existsSync(r.record), false); assert.equal(r.fake.open(), 1, "still connected");
+  }
+  r.answers["slack.status"] = () => HERE; const first = await give();
+  r.answers["slack.status"] = () => SLOW; assert.equal((await give()).given!.until, first.given!.until);
 });
 
 test("slack moved: a plugin that was updated later is offered it when it looks", async t => {

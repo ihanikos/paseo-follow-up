@@ -60,7 +60,8 @@ export class SlackHandover {
     let until = now.state === "trial" && now.owner === i.to ? now.until : null;
     if (until === null) {
       // It would choose Follow-up for a shared app later on, and those messages would reach nobody (`offer`).
-      if (await this.able() === false) throw new Error("Update Paseo for Slack first. Then it can take this app.");
+      const able = await this.able();
+      if (!able) throw new Error(able === null ? "Paseo for Slack didn't say whether it can take this app. Try again in a moment." : "Update Paseo for Slack first. Then it can take this app.");
       if (!await this.mine()) return NOTHING;
       this.round++; // nothing is read back for a connection that is over
       until = await line.give(i.to, i.ms);
