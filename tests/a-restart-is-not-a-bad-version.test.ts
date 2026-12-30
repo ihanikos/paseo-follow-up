@@ -8,7 +8,10 @@ import { join } from "node:path";
 import { tempDir } from "./support/store-temp-dir";
 import * as watchdog from "../server/update-watchdog.mjs";
 import { access } from "node:fs/promises";
-import { Updater } from "../server/updater";
+import { Updater, type InstallJob } from "../server/updater";
+import { CATALOG_HOME, dropCatalogHome, readCatalogHome } from "../server/catalog-home";
+import { PluginMove } from "../server/plugin-move";
+import { PLUGIN_ID } from "../shared/legacy";
 import { EMPTY_SNAPSHOT } from "../server/update-registry";
 import { until } from "./support/until";
 
@@ -18,8 +21,11 @@ type Script = {
   /** After each time away: minutes Paseo lists nothing yet, then minutes until the worker reports in. */ missing?: number; loading?: number;
   /** The new version never reports in, or fails from this minute on. */ neverStarts?: boolean; failsAt?: number;
 };
+/** `return`: a copy on npm for now goes back to the plugin list. `to-npm`: Move to npm. Both remove and reinstall. */
+type Way = "npm" | "catalog" | "return" | "to-npm" | "move";
+const LIST = { url: "http://127.0.0.1:9", id: "example/follow-up" };
 /** One watch on a made-up clock. `move` runs the id move, else the update by its route. */
-async function watch(t: TestContext, way: "npm" | "catalog" | "move", s: Script) {
+async function watch(t: TestContext, way: Way, s: Script) {
   const directory = await tempDir(t, "watch-"), start = Date.parse("2026-05-04T09:00:00Z");
   let now = start, version = way === "move" ? null as string | null : FROM, applied = 0, beat: number | null = null;
   const minute = () => (now - applied) / MIN;
@@ -32,7 +38,7 @@ async function watch(t: TestContext, way: "npm" | "catalog" | "move", s: Script)
     if (!applied || isAway() || s.neverStarts || failed() || version === FROM || up() < (back() ? (s.missing ?? 0) + (s.loading ?? 0) : 0.2)) return;
     beat = now; await writeFile(join(directory, "heartbeat.json"), JSON.stringify({ version: TO, at: beat, error: null }));
   };
-  const row = (id: string, v: string, status = "running") => ({ id, status, error: status === "failed" ? "It broke." : null, installation: { currentRevision: v, identity: { kind: "npm" } } });
+  const row = (id: string, v: string, status = "running") => ({ id, status, error: status === "failed" ? "It broke." : null, installation: { currentRevision: v, identity: { kind: "npm", ...(way === "catalog" || (way === "return" && v === TO) || (way === "to-npm" && v === FROM) ? { registry: LIST } : {}) } } });
   const answer = <T,>(f: () => T) => async () => { if (isAway()) throw new Error("Unexpected server response: 503"); return f(); };
   let enabled = "";
   const ask = <A,>(f: (a: A) => void) => async (a: A) => { if (isAway()) throw new Error("Unexpected server response: 503"); f(a); };
@@ -47,14 +53,32 @@ async function watch(t: TestContext, way: "npm" | "catalog" | "move", s: Script)
     integrityOf: async () => version === FROM ? "sha512-old" : "sha512-new", npmIntegrity: async () => "sha512-old", saveSettings: async () => {}, restoreSettings: async () => {}, copySettings: async () => {} };
   const base = { directory, pluginId: ID, packageName: "paseo-follow-up", from: FROM, to: TO, integrity: "sha512-new", tarball: "tar", clientEntry: "", daemon: {}, npmRegistry: "http://127.0.0.1:9/" };
   await writeFile(join(directory, "update-watchdog.lock"), JSON.stringify({ pid: 1, to: TO }));
+  // The copy on npm for now has its mark; Move to npm gets an old one that was left behind.
+  if (way === "return" || way === "to-npm") await writeFile(join(directory, CATALOG_HOME), JSON.stringify({ registry: LIST, version: FROM, integrity: "sha512-old", refused: null, at: start }));
   const result = await (way === "move"
     ? watchdog.runMove({ kind: "move", directory, oldId: OLD, newId: ID, packageName: "paseo-follow-up", version: TO, settingsRoot: directory, clientEntry: "", daemon: {} } as never, io as never)
-    : watchdog.run({ ...base, ...(way === "catalog" ? { route: "catalog", registry: { url: "http://127.0.0.1:9", id: "example/follow-up" }, pin: TO } : {}) } as never, io as never));
+    : watchdog.run({ ...base, ...(way === "npm" ? {} : { route: way === "to-npm" ? "npm" : way, registry: LIST, pin: way === "to-npm" ? FROM : TO, ...(way === "return" ? { fromIntegrity: "sha512-old" } : {}) }) } as never, io as never));
   const events = (await readFile(join(directory, "updates.jsonl"), "utf8")).trim().split("\n").map(l => JSON.parse(l) as { event: string; at: number; reason?: string });
   return { directory, now, result, version, enabled, events: events.map(e => e.event), last: events.at(-1)!, minutes: (now - applied) / MIN, backAt: ((events.find(e => /rolling-back/.test(e.event))?.at ?? NaN) - applied) / MIN };
 }
-const WAYS = ["npm", "catalog", "move"] as const;
-const GOOD = { npm: "updated", catalog: "updated", move: "moved" } as const;
+const NEXT = "2.2.0";
+/** Follow-up after the watch, on the files it left; `release` puts the next version out, `quiet` lets the wait pass. */
+function nextUpdate(r: { directory: string; now: number }, installKind: "npm" | "registry") {
+  const integrity = "sha512-next"; let latest = TO, now = r.now + 60 * MIN, file: object = { mode: "auto" };
+  const spawned: InstallJob[] = [], timers: { fn: () => void; at: number }[] = [];
+  const snap = () => ({ ...EMPTY_SNAPSHOT, checkedAt: now, okAt: now, tags: { latest }, versions: [FROM, TO, NEXT], pin: { version: latest, integrity } });
+  const updater = new Updater({
+    directory: r.directory, read: async () => file, write: async next => { file = next; }, home: { read: () => readCatalogHome(r.directory), drop: () => dropCatalogHome(r.directory) },
+    self: async () => ({ path: "/x", version: TO, installKind, status: "running", error: null, registry: installKind === "registry" ? LIST : null }) as never,
+    registry: { check: async () => snap(), snapshot: async () => snap() }, provenance: async v => ({ ok: true, version: v, integrity, tarball: "tar", workflow: "w@t", publishedAt: null }),
+    busy: async () => [], spawn: async job => { spawned.push(job); return true; }, installerAlive: () => access(join(r.directory, "update-watchdog.lock")).then(() => true, () => false),
+    now: () => now, setTimer: (fn, ms) => { const at = { fn, at: now + ms }; timers.push(at); return at; }, clearTimer: h => { const i = timers.indexOf(h as never); if (i >= 0) timers.splice(i, 1); },
+  });
+  return { updater, release: async () => { latest = NEXT; await updater.check("manual"); },
+    quiet: async () => { now += 6 * MIN; for (const x of timers.splice(0).filter(x => x.at <= now)) x.fn(); await until(() => spawned.length > 0, "the next update to start"); updater.stop(); return spawned[0]!; } };
+}
+const WAYS = ["npm", "catalog", "return", "to-npm", "move"] as const;
+const GOOD = { npm: "updated", catalog: "updated", return: "updated", "to-npm": "updated", move: "moved" } as const;
 
 for (const way of WAYS) {
   test(`${way}: no restart, the new version stays after ten minutes`, async t => {
@@ -102,28 +126,37 @@ for (const way of WAYS) {
   });
 }
 
-for (const way of ["npm", "catalog"] as const) test(`${way}: the watch that ended with Paseo away leaves a last step, and Settings goes on to the next update`, async t => {
+for (const way of ["npm", "catalog", "return", "to-npm"] as const) for (const restarted of [true, false]) test(`${way}: the watch that ended with Paseo away leaves a last step, and ${restarted ? "the next start" : "Settings"} goes on to the next update from the right source`, async t => {
   const r = await watch(t, way, { away: [[5, 1e9]] });
   assert.deepEqual(r.events, ["installing", "applied", "failed"]);
   assert.match(r.last.reason!, /stopped answering before the watch ended, so Follow-up changed nothing more/);
   await assert.rejects(access(join(r.directory, "update-watchdog.lock")), "the installer says it is gone");
   // Paseo is back, the new version runs, and Follow-up reads the very files the watch left.
-  const NEXT = "2.2.0", integrity = "sha512-next"; let latest = TO, now = r.now + 60 * MIN, file: object = { mode: "auto" };
-  const spawned: { to: string }[] = [], timers: { fn: () => void; at: number }[] = [];
-  const snap = () => ({ ...EMPTY_SNAPSHOT, checkedAt: now, okAt: now, tags: { latest }, versions: [FROM, TO, NEXT], pin: { version: latest, integrity } });
-  const updater = new Updater({
-    directory: r.directory, read: async () => file, write: async next => { file = next; },
-    self: async () => ({ path: "/x", version: TO, installKind: way === "catalog" ? "registry" : "npm", status: "running", error: null, registry: null }) as never,
-    registry: { check: async () => snap(), snapshot: async () => snap() }, provenance: async v => ({ ok: true, version: v, integrity, tarball: "tar", workflow: "w@t", publishedAt: null }),
-    busy: async () => [], spawn: async job => { spawned.push(job); return true; }, installerAlive: () => access(join(r.directory, "update-watchdog.lock")).then(() => true, () => false),
-    now: () => now, setTimer: (fn, ms) => { const at = { fn, at: now + ms }; timers.push(at); return at; }, clearTimer: h => { const i = timers.indexOf(h as never); if (i >= 0) timers.splice(i, 1); },
-  });
-  const view = await updater.view();
+  const list = way === "catalog" || way === "return", home = join(r.directory, CATALOG_HOME);
+  if (way === "return" || way === "to-npm") await access(home); // the mark of the version before is still there
+  const n = nextUpdate(r, list ? "registry" : "npm");
+  if (restarted) { await n.updater.start(); await assert.rejects(access(home), "the next start drops the old mark"); }
+  const view = await n.updater.view();
   assert.equal(view.phase.kind, "current", "not installing, not settling, not rolled back"); assert.equal(view.notice, null);
+  assert.deepEqual(view.catalog && { parked: view.catalog.parked }, list ? { parked: false } : null, "Settings names the source it is installed from");
   assert.equal(view.history[0]?.reason, r.last.reason, "the history says what happened");
-  latest = NEXT; await updater.check("manual");
-  assert.equal((await updater.view()).phase.kind, "waiting", "the next version waits for a quiet moment as always");
-  now += 6 * MIN; for (const x of timers.splice(0)) x.fn();
-  await until(() => spawned.length > 0, "the next update to start");
-  assert.equal(spawned[0]!.to, NEXT);
+  await n.release();
+  assert.equal((await n.updater.view()).phase.kind, "waiting", "the next version waits for a quiet moment as always");
+  const job = await n.quiet();
+  assert.equal(job.to, NEXT); assert.equal(job.route, list ? "catalog" : undefined); assert.deepEqual(job.registry ?? null, list ? LIST : null);
+});
+
+test("move: the watch that ended with Paseo away: the new id goes on as normal, and nothing starts a second move", async t => {
+  const r = await watch(t, "move", { away: [[5, 1e9]] });
+  assert.equal(r.last.event, "move-failed"); assert.equal(r.version, TO); assert.equal(r.enabled, "", "the old id stays disabled");
+  let moves = 0;
+  const move = new PluginMove({ directory: r.directory, self: async () => ({ id: PLUGIN_ID, path: "/x", version: TO, installKind: "npm", status: "running", error: null }) as never,
+    busy: async () => [], installerAlive: async () => false, spawn: async () => { moves++; return true; }, now: () => r.now + 60 * MIN, setTimer: () => null, clearTimer: () => {}, quietMs: 0 });
+  assert.equal((await move.view()).phase, "none", "Settings has no line, so no Retry");
+  await assert.rejects(move.retry(), /already runs under its new plugin id/);
+  await move.evaluate(); assert.equal(moves, 0);
+  // Its updates go on too.
+  const n = nextUpdate(r, "npm");
+  assert.equal((await n.updater.view()).phase.kind, "current");
+  await n.release(); assert.equal((await n.quiet()).to, NEXT);
 });
