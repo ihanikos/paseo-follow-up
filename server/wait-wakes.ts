@@ -181,6 +181,7 @@ export class WaitWakes {
   }
   private async project(item: QueueItem): Promise<void> {
     if (!["sent", "failed", "cancelled"].includes(item.state)) return;
+    await this.load().catch(() => undefined); // the queue goes on without it
     const mine = Object.entries(this.book.said).filter(([, s]) => s.item === item.id);
     if (item.state === "sent") { await this.log({ dryRun: false, how: item.ref.forMain ? "to-main" : "own", agentId: item.ref.agentId!, keys: mine.map(([k]) => k), text: item.text }); return; }
     for (const [k, s] of mine) {
@@ -193,6 +194,7 @@ export class WaitWakes {
   }
   /** Messages that reached their agent and were stopped before they ran (server/stopped-prompts.ts): said again. */
   async neverRan(items: readonly { id: string }[]): Promise<void> {
+    await this.load(); // start-up's read may have failed: a book that isn't read would keep the fact as said
     for (const [k, s] of Object.entries(this.book.said)) if (s.item && items.some(i => i.id === s.item)) { if (s.main) this.book.said[k] = { at: s.at, main: true }; else delete this.book.said[k]; }
     await this.save();
   }

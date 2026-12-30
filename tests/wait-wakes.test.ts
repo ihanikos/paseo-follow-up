@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { z } from "zod";
-import { mkdir, readFile, rmdir } from "node:fs/promises";
+import { mkdir, readFile, rename, rmdir } from "node:fs/promises";
 import { join } from "node:path";
 import { ConversationGone } from "../server/delivery";
 import { PrReleases, PR_RELEASE_GAP_MS } from "../server/pr-releases";
@@ -88,7 +88,7 @@ async function studio(t: { after(f: () => unknown): void }, w: Workspace | Works
   let wakes = make();
   await wakes.load();
   return {
-    state, agents, x, queue, delivered, directory, get wakes() { return wakes; },
+    state, agents, x, queue, timers, delivered, directory, get wakes() { return wakes; },
     /** One pass a minute until `until`, as the engine does, with whatever the queue holds sent. */
     async run(ms: number) { for (const end = x.now + ms; x.now < end;) {
       x.now += WAKE_PASS_GAP_MS; await wakes.evaluate(); await queue.idle();
@@ -226,6 +226,20 @@ test("a message stopped before it ran is said again", async t => {
   await s.run(7 * MIN); assert.equal(s.delivered.length, 1);
   await s.wakes.neverRan(s.queue.list().recent.filter(i => i.kind === "waited"));
   await s.run(2 * MIN); assert.equal(s.delivered.length, 2);
+});
+
+test("a start that couldn't read the book: a message stopped or dropped after it is still said again", async t => {
+  for (const how of ["stopped", "dropped"] as const) {
+    const s = await studio(t, kiln([task()], [onPr(1, merged(clock + MIN))])), book = join(s.directory, WAKE_BOOK);
+    if (how === "stopped") { await s.run(7 * MIN); assert.equal(s.delivered.length, 1); }
+    else { s.x.now += 7 * MIN; await s.wakes.pass(); assert.equal(s.queue.list().items.length, 1, "queued, not sent yet"); }
+    await rename(book, `${book}.aside`); await mkdir(book);
+    await assert.rejects(s.restart(), { code: "EISDIR" });
+    await rmdir(book); await rename(`${book}.aside`, book);
+    if (how === "stopped") await s.wakes.neverRan(s.queue.list().recent.filter(i => i.kind === "waited"));
+    else { await s.timers.fire(); await s.queue.idle(); assert.equal(s.delivered.length, 0, "nobody knows yet since when wakes are on"); }
+    await s.run(5 * MIN); assert.equal(s.delivered.length, how === "stopped" ? 2 : 1, how);
+  }
 });
 
 test("one channel per agent: the main agent's message has its own tasks' facts, never another agent's", () => {
