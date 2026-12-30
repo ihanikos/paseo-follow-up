@@ -121,7 +121,7 @@ test("start_workspace end to end: approved keyless work plans, with teams from t
 const EXACT_PARSERS: Record<string, number> = {
   "shared/about.ts": 3, // the matcher itself, a linear.app URL path, branch words
   "shared/linked.ts": 2, // linearKey (one pasted key) and knownTeams (keys Linear confirmed)
-  "shared/issue-workspace.ts": 1, // issueLink: the key at the start of one issue link's last path segment
+  "shared/issue-workspace.ts": 1, // issueLink: the key at the start of one issue link's last path segment. LINKS_IN beside it, a string this count doesn't see, finds whole issue links, never free keys
   "shared/rename.ts": 1, // one token of a name
   "shared/compass.ts": 1, // issueRef: is this whole ref an issue key
   "shared/contracts.ts": 1, // an RPC field holding one key

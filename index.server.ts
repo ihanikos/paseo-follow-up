@@ -4084,8 +4084,8 @@ export default function contribute(host: PluginServerContext) {
     afterCreate: async (record, source) => {
       if (!record.workspaceId) return;
       // Its link, so the workspace holds that organization's issue and no other one's with the same key.
-      const ref = linkRef(source);
-      if (ref) await linked.link(record.workspaceId, ref, { origin: "manual", by: record.by, title: source.title || null }).catch(() => undefined);
+      const { ref, key } = linkRef(source);
+      if (ref) await linked.link(record.workspaceId, ref, { origin: "manual", by: record.by, title: source.title || null, key }).catch(() => undefined);
       for (const key of record.also ?? []) await linked.link(record.workspaceId, key, { origin: "manual", by: record.by, title: null }).catch(() => undefined);
       // any-agent-starts-a-workspace: followed whatever the project's default (the developer asked for this one), with the
       // developer's words as its goal, not the first line of its instructions.

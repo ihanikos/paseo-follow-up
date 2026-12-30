@@ -2929,7 +2929,7 @@ test("every-linear-server-feeds-the-queue: a tracker's issue starts from its lin
     for (const text of [url, "https://tracker.example/acme/issue/ENG-42", `${url}/`, `${url}#comment-1`, `${url}.`]) {
       const s = await dispatch.readSource(text);
       assert.deepEqual([s.kind, s.key, s.team, s.title, s.read], ["linear", "ENG-42", "ENG", "acme ENG-42", true], text);
-      assert.equal(dispatchWords.linkRef(s), "ENG-42", "its workspace holds the issue, not a web page");
+      assert.deepEqual(dispatchWords.linkRef(s), { ref: s.url, key: "ENG-42" }, "its workspace holds that issue, not a web page");
       assert.equal((await dispatch.readSource(dispatchWords.againSource(s))).kind, "linear", "and Try again starts the same");
     }
   };
@@ -2938,6 +2938,74 @@ test("every-linear-server-feeds-the-queue: a tracker's issue starts from its lin
   await kinds();
   assert.equal((await dispatch.readSource("https://tracker.example/acme/issue/ENG-8")).title, "acme ENG-8", "one the sweep didn't list");
   for (const page of ["https://tracker.example/acme/wiki/ENG-42", "https://jira.example/browse/ENG-42"]) assert.deepEqual([(await dispatch.readSource(page)).kind, (await dispatch.readSource(page)).key], ["link", page], "a page, or a tracker no server here reads, stays a link");
+});
+
+/** Two servers with an ENG-42 each, one of them a tracker on its own address, and the workspaces that link them. */
+async function twoTrackers(t: TestContext, order: string[]) {
+  const servers: Record<string, Server> = { "linear-a": { issues: [{ key: "ENG-42", org: "acme" }] }, "tracker-b": { issues: [{ key: "ENG-42", org: "acme" }] } };
+  const host = proxy(servers, order), run = host.run;
+  host.run = async (c, args) => { const out = await run(c, args); return args.some(a => a.startsWith("--tool-name=tracker-b")) ? out.replaceAll("linear.app", "tracker.example") : out; };
+  const { queue, linear } = await setup(t, host), store = testStore(LinkedStore, await tempDir(t, "linear-sources-started-"));
+  await store.mutate(f => { setTeams(f, ["ENG"], TUE); });
+  const byLink = { serverOf: (key: string, url: string) => queue.serverOf(key, url), get: (key: string, server: string | null) => linear.get(key, server) };
+  const linked = new LinkedService({ store, now: () => TUE, sources: { teams: async () => ["ENG"], reads: async (key, url) => !!await queue.serverOf(key, url),
+    issue: async (key, url) => { const i = await linear.get(key, url ? await queue.serverOf(key, url) : null); return i && { title: i.title, state: i.state, url: i.url }; } } });
+  const taken = async () => { const file = await store.read(), ids = Object.keys(file.workspaces); return issueWorkspaces({ workspaces: ids.map(id => ({ id, title: id, archived: false, prs: [] })), links: ids.map(id => [id, file.workspaces[id]!.items.map(i => ({ key: i.key, url: i.byLink ? i.url : null }))] as const) }); };
+  const dispatch = dispatchOn({ taken, existing: async (s: dispatchWords.DispatchSource) => sourceHolder(s, await taken()), linear: { list: (o: object) => linear.list(o), search: (q: string) => linear.search(q), get: async (key: string, url?: string | null) => linear.get(key, url ? await byLink.serverOf(key, url) : null), reads: async (key: string, url: string) => !!await byLink.serverOf(key, url) } });
+  // What the worker's `afterCreate` links.
+  const start = async (id: string, source: dispatchWords.DispatchSource) => { const { ref, key } = dispatchWords.linkRef(source); return linked.link(id, ref!, { origin: "manual", by: "developer", title: source.title, key }); };
+  return { host, servers, store, linked, dispatch, taken, start, items: async (id: string) => (await store.read()).workspaces[id]?.items.map(i => [i.kind, i.key, i.url]) ?? [] };
+}
+const HERE = "https://linear.app/acme/issue/ENG-42/some-title", THERE = "https://tracker.example/acme/issue/ENG-42/some-title";
+
+test("every-linear-server-feeds-the-queue: a workspace started from a tracker's issue holds that issue, whichever server is first", async t => {
+  for (const order of [["linear-a", "tracker-b"], ["tracker-b", "linear-a"]]) {
+    const w = await twoTrackers(t, order), source = await w.dispatch.readSource(`${THERE}#c1`);
+    assert.equal(source.kind, "linear");
+    assert.equal((await w.start("ws-b", source)).ok, true);
+    assert.deepEqual(await w.items("ws-b"), [["linear", "ENG-42", THERE]], order[0]);
+    const has = async (url: string | null) => sourceHolder({ kind: "linear", key: "ENG-42", url }, await w.taken())?.workspaceId ?? null;
+    assert.deepEqual([await has(THERE), await has("https://tracker.example/acme/issue/ENG-42"), await has(link("acme"))], ["ws-b", "ws-b", null], "found by its link; the other organization's is free");
+    // Try again: from the record's own link, alone and beside other issues.
+    const record = { source: { kind: "linear" as const, key: source.key, title: source.title, url: source.url } };
+    for (const also of [undefined, ["ENG-43"]]) {
+      const typed = retryOf({ ...record, also } as never).split(/[\s,]+/).at(-1)!, again = await w.dispatch.readSource(typed);
+      assert.deepEqual([again.kind, again.key, again.url], ["linear", "ENG-42", source.url], typed);
+      assert.equal(sourceHolder(again, await w.taken())?.workspaceId, "ws-b");
+    }
+    // Its server down when the workspace is made: it waits with its link, and is that issue once it answers.
+    w.servers["tracker-b"]!.fail = true;
+    const late = await w.start("ws-late", source);
+    assert.ok(late.ok && late.pending);
+    w.servers["tracker-b"]!.fail = false; await w.linked.drain();
+    assert.deepEqual(await w.items("ws-late"), [["linear", "ENG-42", THERE]]);
+    // The row names it by its key, and Remove and Undo take that one.
+    const view = (await w.linked.view("ws-b", { spec: null, artifacts: [] } as never)).items[0]!;
+    assert.equal((await w.linked.unlink("ws-b", itemRef(view), "developer", null)).removed?.url, THERE);
+    assert.equal(await w.linked.undo("ws-b", itemRef(view)), true);
+    assert.deepEqual(await w.items("ws-b"), [["linear", "ENG-42", THERE]]);
+  }
+});
+
+test("every-linear-server-feeds-the-queue: New's routes are one server's issues, so each key's route is the listed issue's own", async t => {
+  for (const order of [["linear-a", "tracker-b"], ["tracker-b", "linear-a"]]) for (const holds of ["listed", "other", "both"]) {
+    const w = await twoTrackers(t, order), urls = order[0] === "linear-a" ? [HERE, THERE] : [THERE, HERE];
+    for (const [i, id] of ["listed", "other"].entries()) if (holds === id || holds === "both") await w.linked.link(`ws-${id}`, urls[i]!, { origin: "manual", by: "developer", key: "ENG-42" });
+    const pick = { note: "n", key: "ENG-42", title: "Asked", url: urls[1]!, reason: "Dana asked", source: "Dana", urgent: false };
+    const dispatch = Object.assign(w.dispatch, { d: { ...(w.dispatch as never as { d: object }).d, compass: async () => holds === "listed" ? [pick] : [] } }) as DispatchService;
+    w.host.calls.length = 0;
+    for (const query of [undefined, "Fix"]) {
+      const s = await dispatch.sources({ query, fresh: true });
+      assert.deepEqual(s.linear.issues.map(i => i.url), [urls[0]], "one server's list, never two put together");
+      assert.deepEqual(Object.keys(s.routes), ["ENG-42"]);
+      const mine = holds === "other" ? null : "ws-listed";
+      assert.deepEqual([s.routes["ENG-42"]!.existing?.workspaceId ?? null, s.taken], [mine, mine ? ["ENG-42"] : []], `${order[0]} ${holds} ${query}`);
+      const rows = newRows(s as never, "", TUE, true).rows.flatMap(r => r.kind === "issue" ? [[rowSource(r), r.taken, r.route.text]] : []);
+      const own = [urls[0], !!mine, mine ? "ws-listed · open" : "→ which project?"];
+      assert.deepEqual(rows, s.compass!.length ? [[urls[1], false, "→ which project?"], own] : [own], "the other organization's is a row of its own, with no route of this one's");
+    }
+    assert.deepEqual([...new Set(w.host.calls.filter(c => c.tool === "list_issues").map(c => c.server))], [order[0]]);
+  }
 });
 
 test("every-linear-server-feeds-the-queue: a workspace that holds a tracker's issue as a web link has that issue, however the link is written", () => {

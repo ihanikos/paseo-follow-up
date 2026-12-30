@@ -147,10 +147,11 @@ export class LinkedService {
    * issue's organization: it is read on a server that lists it, whose word is final. With none here, the first server's
    * answer counts only when it is that organization's: else the link is kept as given, the reply says it wasn't checked,
    * and it never takes the place of an issue linked here with its key. It is
-   * always read: what an earlier check of its key, or a passing sighting of it, came to doesn't refuse it.
+   * always read: what an earlier check of its key, or a passing sighting of it, came to doesn't refuse it. `key`: the
+   * Linear issue this link was already read as, so a link at a tracker's own address is that issue and no web page.
    */
-  async link(workspaceId: string, raw: string, opts: { origin: "registered" | "manual"; by: string; why?: string | null; title?: string | null }): Promise<LinkResult> {
-    const c = classifyLink(raw, true);
+  async link(workspaceId: string, raw: string, opts: { origin: "registered" | "manual"; by: string; why?: string | null; title?: string | null; key?: string }): Promise<LinkResult> {
+    const read = classifyLink(raw, true), c = read?.kind === "link" && opts.key ? { kind: "linear" as const, key: opts.key, url: read.url } : read;
     if (!c) return { ok: false, reason: "Not a link or a Linear key. Give an http(s) URL or a key like ACME-2468." };
     if (c.kind === "pr") return { ok: false, reason: `${c.key} is a pull request, not a linked item. Register it with register_pr.` };
     const ask = { origin: opts.origin, by: opts.by, why: opts.why?.slice(0, 140) ?? null, title: opts.title?.slice(0, 200) ?? null, at: new Date(this.now()).toISOString() };

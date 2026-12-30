@@ -397,9 +397,9 @@ export function linearSource(issue: LinearIssue): DispatchSource {
 /** What starts a dispatch's source again: its own link (`startOf`'s rule), else its key, else the developer's words. */
 export const againSource = (s: { key: string | null; url: string | null; title: string }): string => s.url ?? s.key ?? s.title;
 
-/** What a workspace links for its source: a Linear issue's link, or its key when a tracker on its own address made the link. */
-export const linkRef = (s: Pick<DispatchSource, "kind" | "key" | "url">): string | null =>
-  s.kind !== "linear" || s.url && classifyLink(s.url)?.kind === "linear" ? s.url : s.key;
+/** What a workspace links for its source: its link, which says whose issue it is (`key`: an issue's, which a tracker's own address doesn't say by itself), or a Linear issue's key when it has no link. */
+export const linkRef = (s: Pick<DispatchSource, "kind" | "key" | "url">): { ref: string | null; key?: string } =>
+  s.kind === "linear" && s.key ? { ref: s.url ?? s.key, key: s.key } : { ref: s.url };
 
 // ---------- title and branch ----------
 
