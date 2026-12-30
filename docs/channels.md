@@ -26,6 +26,10 @@ transport files and nothing else, so another channel fits later without new conc
 - **Backoff.** A failed request waits 1 s, doubling up to 60 s with jitter. Telegram's 429 `retry_after` wins when
   it is longer. A 409 (another poller or a webhook holds the bot) is `conflict` and waits the maximum. A 401/404
   (the token is wrong or revoked) is `unauthorized`: polling stops until the token changes.
+- **A failed read.** Only a missing token file means no bot. One that can't be read now is a `backoff` too: said in the
+  log and in `lastError` by its kind, and read again. The same holds for every file of both lines (who is paired, what
+  waits, the redaction rules): nothing is sent unchecked, set aside or saved over meanwhile (invariant 1633,
+  `server/kept-file.ts`).
 - **Every call has a limit.** 15 s, plus the long-poll wait for `getUpdates` and time for an upload's size. It covers
   the answer's body, so an answer that stalls after its headers ends too and counts as a network failure.
 - **The token never leaves the API module.** It is part of every request URL (`/bot<token>/...`), so every error,
@@ -599,7 +603,7 @@ member stay while off.
   per worker; with no token nothing runs.
 - **States.** `connected` once Slack says hello, `backoff` while (re)connecting after a failure (1 s doubling to 60 s
   with jitter, Slack's Retry-After when longer), `unauthorized` when Slack refuses the token (nothing runs until it
-  changes), `off` with no token. Slack's `disconnect` (it refreshes connections every few hours) reconnects at once
+  changes), `off` with no token (one that can't be read now is `backoff`, read again). Slack's `disconnect` (it refreshes connections every few hours) reconnects at once
   and isn't a failure. A socket that doesn't say hello within 15 s counts as failed.
 - **Why it reconnects.** A backoff carries `reason`, a short code: Slack's error code, `server_error` for a 5xx,
   `network` for no answer, `closed` or `no_hello` for the socket. `slackBackoffReason` (`shared/slack.ts`) names the

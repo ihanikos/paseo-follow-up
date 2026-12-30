@@ -1,6 +1,6 @@
-import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { writeFileAtomic } from "./atomic-write";
+import { jsonIfThere, NotRead } from "./kept-file";
 import { backoffMs, channelInput, firstWords, threadPost, toldPost, type ChannelAuthor, type Forward, type ThreadContext, type ThreadPost } from "../shared/channel";
 import { LineNotes } from "./line-notes";
 import { failedLines, imageNames, imagesFit, inOrder, ITEM_IMAGES, LineImages, type LineImage, type LineImagesOptions, type Picture } from "./line-images";
@@ -198,14 +198,29 @@ export class SlackInbound {
 
   /** Resume after a start: frozen batches go again, collected ones wait out their quiet. */
   async start(): Promise<void> {
-    const s = await this.read();
+    let s: State;
+    try { s = await this.read(); } catch (error) { this.startLater(error); return; }
+    this.unread = 0;
     for (const item of s.items) { if (item.transcribing) this.clip(item.key); if (item.fetching) this.fetch(item.key); }
     if (s.batches.length) void this.flush(false); else this.schedule();
     if (s.notes?.length) this.notes.kick();
   }
 
+  /** What was kept can't be read now: said, and started again soon (a-failed-read-is-not-nothing). */
+  private startLater(error: unknown): void {
+    if (this.stopped || this.restart) return;
+    const wait = backoffMs(++this.unread, { min: this.retryMs, max: 60_000 });
+    this.o.log?.(`slack: ${String((error as Error)?.message ?? error)}; retrying in ${Math.round(wait / 1000)} s`);
+    this.restart = setTimeout(() => { this.restart = null; void this.start(); }, wait);
+    (this.restart as { unref?: () => void }).unref?.();
+  }
+  private restart: ReturnType<typeof setTimeout> | null = null;
+  private unread = 0;
+
   stop(): void {
     this.stopped = true;
+    if (this.restart) clearTimeout(this.restart);
+    this.restart = null;
     this.stopping.abort();
     if (this.timer) clearTimeout(this.timer);
     if (this.retryTimer) clearTimeout(this.retryTimer);
@@ -341,14 +356,14 @@ export class SlackInbound {
   private sendFor(member: string | null): string | null | undefined { return this.o.member ? member : undefined; }
   private async stillMember(member: string | null): Promise<boolean> {
     if (!this.o.member) return true;
-    const now = await this.o.member().catch(() => null);
+    const now = await this.o.member(); // one that can't be read now throws: never "someone else"
     if (now !== null && now === member) return true;
     this.o.log?.("slack: the line's member changed: a message meant for the member before wasn't sent");
     return false;
   }
   private async isMember(user: string): Promise<boolean> {
     if (!this.o.member) return true;
-    const member = await this.o.member().catch(() => null);
+    const member = await this.o.member();
     if (member === user) return true;
     this.o.log?.("slack: ignored a message from someone other than the line's member");
     return false;
@@ -404,7 +419,7 @@ export class SlackInbound {
     if (this.stopped || !this.o.transcribe || this.clipping.has(key)) return;
     this.clipping.add(key);
     void this.transcribeItem(key)
-      .catch(error => this.o.log?.(`slack: a clip's transcription stopped: ${String((error as Error)?.message ?? error).slice(0, 200)}`))
+      .catch(error => { if (error instanceof NotRead) this.startLater(error); else this.o.log?.(`slack: a clip's transcription stopped: ${String((error as Error)?.message ?? error).slice(0, 200)}`); })
       .finally(() => this.clipping.delete(key));
   }
 
@@ -468,7 +483,7 @@ export class SlackInbound {
     if (this.stopped || !this.pictures || this.fetches.has(key)) return;
     this.fetches.add(key);
     void this.fetchItem(key, this.pictures)
-      .catch(error => this.o.log?.(`slack: fetching images stopped: ${String((error as Error)?.message ?? error).slice(0, 200)}`))
+      .catch(error => { if (error instanceof NotRead) this.startLater(error); else this.o.log?.(`slack: fetching images stopped: ${String((error as Error)?.message ?? error).slice(0, 200)}`); })
       .finally(() => this.fetches.delete(key));
   }
   /** The item with its images stored; one that couldn't be fetched is named in the thread with why, and to the agent. */
@@ -615,9 +630,10 @@ export class SlackInbound {
    * nothing meant for the one before.
    */
   private async post(dm: string, text: string, root: string | null, member: string | null): Promise<void> {
-    const kept = this.o.filter ? await this.o.filter(text) : text;
-    if (kept === null || !await this.stillMember(member)) return;
-    try { await this.o.withApi(api => api.postMessage({ channel: dm, text: kept, ...(root ? { thread_ts: root } : {}) }), this.sendFor(member)); }
+    try {
+      const kept = this.o.filter ? await this.o.filter(text) : text;
+      if (kept === null || !await this.stillMember(member)) return;
+      await this.o.withApi(api => api.postMessage({ channel: dm, text: kept, ...(root ? { thread_ts: root } : {}) }), this.sendFor(member)); }
     catch (error) { this.o.log?.(`slack: sending failed: ${String((error as Error)?.message ?? error)}`); }
   }
 
@@ -632,11 +648,8 @@ export class SlackInbound {
     return this.reading ??= this.load().finally(() => { this.reading = null; });
   }
   private async load(): Promise<State> {
-    let loaded = EMPTY();
-    try {
-      const s = JSON.parse(await readFile(join(this.o.directory, "inbound.json"), "utf8")) as State;
-      if (s?.version === 1 && Array.isArray(s.items)) loaded = { ...EMPTY(), ...s };
-    } catch { /* none yet */ }
+    const s = await jsonIfThere<State>(join(this.o.directory, "inbound.json"));
+    const loaded = s?.version === 1 && Array.isArray(s.items) ? { ...EMPTY(), ...s } : EMPTY();
     if (this.state) return this.state;
     loaded.threads = loaded.threads.flatMap(fromOld);
     // A file from before 2.11.0: what waited for an agent goes to the Assistant, naming the agent it answers.
@@ -653,11 +666,11 @@ export class SlackInbound {
   /** The state for this app: another app's (or workspace's) ts, threads and keys mean nothing here. */
   private async current(): Promise<State> {
     const s = await this.read();
-    const app = await this.o.app().catch(() => null);
+    const app = await this.o.app();
     if (app !== null && (s.app ?? null) !== app) { s.seen = []; s.threads = []; s.delivered = []; s.sent = []; s.dm = null; s.last = null; s.app = app; s.member = null; }
     if (this.o.member) {
       // The DM answers go to belongs to the member who wrote it: another member set since means none until they write.
-      const member = await this.o.member().catch(() => null);
+      const member = await this.o.member();
       if ((s.member ?? null) !== member) { if ((s.member ?? null) !== null || member === null) { s.dm = null; s.last = null; s.threads = []; } s.member = member; }
     }
     return s;

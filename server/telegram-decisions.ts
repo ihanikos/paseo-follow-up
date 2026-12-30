@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { readFile } from "node:fs/promises";
+import { jsonIfThere } from "./kept-file";
 import { join } from "node:path";
 import { writeFileAtomic } from "./atomic-write";
 import { OTHER, cameBack, questionText, replacedBy, underTitle } from "../shared/questions";
@@ -674,11 +674,8 @@ export class TelegramDecisions<C extends number | string = number> {
   }
   private async read(): Promise<State<C>> {
     if (this.state) return this.state;
-    try {
-      const s = JSON.parse(await readFile(join(this.o.directory, DECISIONS_FILE), "utf8")) as State<C>;
-      this.state = s?.version === 1 && Array.isArray(s.open) ? s : { version: 1, open: [] };
-    } catch { this.state = { version: 1, open: [] }; }
-    return this.state;
+    const s = await jsonIfThere<State<C>>(join(this.o.directory, DECISIONS_FILE));
+    return this.state ??= s?.version === 1 && Array.isArray(s.open) ? s : { version: 1, open: [] };
   }
   /** The last save failed: what is known here isn't all on disk yet. */
   private unsaved = false;
