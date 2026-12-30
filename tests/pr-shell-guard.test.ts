@@ -27,7 +27,7 @@ type Config = ReturnType<typeof emptyPrWorkflowConfig>;
 const config = (change: Record<string, unknown> = {}): Config => { const c = emptyPrWorkflowConfig(); applyChange(c, { repo: REPO, ...change } as never, ["sam"]); return c; };
 type Steps = Record<string, "agent" | "ask">;
 
-async function world(t: TestContext, o: { people?: { login: string; name: string }[]; config?: Config; steps?: Steps; mine?: (key: string) => boolean | null; followed?: boolean; git?: FactDeps["git"] } = {}) {
+async function world(t: TestContext, o: { people?: { login: string; name: string }[]; config?: Config; steps?: Steps; mine?: (key: string) => boolean | null; followed?: boolean; git?: FactDeps["git"]; mergeLabels?: string[] } = {}) {
   const dir = await tempDir(t, "pr-shell-guard-"), store = testStore(Store, dir);
   await store.mutate(s => { s.workspaces = [workspace({ prs: [pr()], ...(o.followed === false ? { enable_tracking: false } : {}) })]; });
   const w = { now: clock, chat: [] as { text: string; id: string }[], config: o.config ?? config(), steps: o.steps, prs: [] as PrFact[], reads: [] as string[], branch: "login" as string | null, down: false, issues: [] as number[], pressed: [] as string[], sent: [] as string[], logs: [] as string[], saved: [] as unknown[] };
@@ -38,7 +38,7 @@ async function world(t: TestContext, o: { people?: { login: string; name: string
     read: async (_id, limit) => ({ entries: w.chat.map((l, i) => ({ seqStart: i, timestamp: new Date(clock - 60_000 + i).toISOString(), turnId: "t1", item: { type: "user_message", text: l.text, messageId: l.id } })).slice(-limit), start: true }) as never,
     known: async () => ({ workspaces: [], prs: w.prs.map(p => p.key) }), holder: async () => { throw new Error("unused"); }, store, mode: async () => "work-around", over: async () => new Map(), now: () => w.now,
   });
-  const context: StepContext = { call: async (_m, i: any) => ({ runs: i.keys.map((k: string) => ({ key: k })) }), workspace: async id => ({ title: id, url: null }), mergeLabels: async () => ({ merge: ["land-it"], fast: [] }), saved: () => o.people ?? [{ login: "dana-k", name: "Dana Kim" }], into: async () => "main" };
+  const context: StepContext = { call: async (_m, i: any) => ({ runs: i.keys.map((k: string) => ({ key: k })) }), workspace: async id => ({ title: id, url: null }), mergeLabels: async () => ({ merge: o.mergeLabels ?? ["land-it"], fast: [] }), saved: () => o.people ?? [{ login: "dana-k", name: "Dana Kim" }], into: async () => "main" };
   const facts = new ShellFacts({ known: async () => w.prs, origin: async f => f.startsWith(CWD) ? REPO : null, now: () => w.now,
     rest: async (_repo, path) => { w.reads.push(path); if (w.down) throw new Error("HTTP 502"); const n = Number(/issues\/(\d+)$/.exec(path)?.[1]); return n ? w.issues.includes(n) ? { state: "open" } : { state: "open", draft: true, pull_request: {} } : []; },
     git: o.git ?? (async (f, args) => args[0] === "symbolic-ref" ? w.branch : args[0] === "rev-parse" && args[1] === "--show-toplevel" && f.startsWith(CWD) ? `${CWD}\n` : null) });
@@ -103,15 +103,31 @@ test("their own word allows it once, and one call asked about twice is one", asy
   assert.ok(await f.run("gh pr ready 1 && echo done", ME, CWD, { id: "call-1" }), "and so is another command");
 });
 
-test("Allow once: a step that changes nothing the second time may run again for ten minutes from its first run; a comment runs once", async t => {
+test("Allow once: one press is one run, and the same command again has a card by itself", async t => {
+  // The pull request is as it was before each time: the developer took the step back, or it failed.
+  for (const c of ["gh pr close 1", "gh pr reopen 1", "gh pr edit 1 --base release", "gh pr edit 1 --add-assignee @me"]) {
+    const f = await world(t);
+    for (const time of [1, 2]) {
+      assert.match((await f.run(c))!, new RegExp(`the developer has the card \\(Q${time}\\)`), c);
+      assert.equal((await f.questions()).length, time, c);
+      await f.press(`Q${time}`);
+      assert.equal(await f.run(c), null, `a press is all it takes: ${c}`);
+    }
+    assert.ok(await f.run(c), c);
+  }
+});
+
+test("a step the page can do is done by the press, so its command never runs on it", async t => {
+  for (const [c, action] of [["gh pr ready 1", "ready"], ["gh pr ready 1 --undo", "draft"], ["gh pr edit 1 --base main", "retarget"], ["gh pr merge 1 --squash", "merge"], ["gh pr merge 1 --auto", "auto_merge"], ["gh pr edit 1 --add-label land-it", "add_labels"], ["gh pr edit 1 --add-label @land", "add_labels"]] as const) {
+    const f = await world(t, { mergeLabels: ["land-it", "@land"] });
+    assert.ok(await f.run(c), c); await f.press("Q1");
+    assert.deepEqual(f.w.pressed.map(p => (JSON.parse(p) as { action: string }).action), [action], c);
+    assert.match((await f.run(c))!, /the developer has the card \(Q2\)/, c);
+  }
+});
+
+test("Allow once: a comment is one run, also when one call is asked about twice", async t => {
   const f = await world(t);
-  await f.run("gh pr close 1"); await f.press("Q1");
-  assert.equal(await f.run("gh pr close 1"), null);
-  f.w.now += 6 * 60_000;
-  assert.equal(await f.run("gh pr close 1"), null, "it may have failed");
-  assert.ok(await f.run("gh pr close 1 && echo done"));
-  f.w.now += 6 * 60_000;
-  assert.ok(await f.run("gh pr close 1"), "ten minutes from the first run, not from the last one");
   await f.run("gh pr comment 1 -b x"); await f.press((await f.questions()).at(-1)!.id);
   assert.equal(await f.run("gh pr comment 1 -b x", ME, CWD, { id: "call-1" }), null);
   assert.equal(await f.run("gh pr comment 1 -b x", ME, CWD, { id: "call-1" }), null, "one call, asked about twice");
@@ -151,16 +167,16 @@ test("Allow once: steps in one command that undo each other are one run, in eith
   await f.run(both);
   for (const q of await f.questions()) await f.press(q.id);
   assert.equal(await f.run(both), null);
-  assert.equal(await f.run(both), null, "closing twice changes nothing");
+  assert.ok(await f.run(both), "one press for each is one run");
 });
 
-test("Allow once: running it again ends with the permission's 7 days", async t => {
-  const f = await world(t);
-  await f.run("gh pr close 1"); await f.press("Q1");
-  f.w.now += 7 * 86_400_000 - 60_000;
-  assert.equal(await f.run("gh pr close 1"), null);
-  f.w.now += 2 * 60_000;
-  assert.ok(await f.run("gh pr close 1"));
+test("Allow once: a permission that wasn't used ends after 7 days", async t => {
+  for (const [ms, runs] of [[-60_000, true], [60_000, false]] as const) {
+    const f = await world(t);
+    await f.run("gh pr close 1"); await f.press("Q1");
+    f.w.now += 7 * 86_400_000 + ms;
+    assert.equal(await f.run("gh pr close 1") === null, runs);
+  }
 });
 
 test("a base branch counts letter for letter, a login doesn't", async t => {

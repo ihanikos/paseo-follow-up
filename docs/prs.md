@@ -509,10 +509,8 @@ step in it passes the same gate, with the same settings, words and cards.
   pull request have no tool that can do them. Their card says **Allow once**: it covers that step, that pull request and the
   people or names it shows, for that agent, not the command's text. The agent then runs its command again. It is kept in
   `step-permissions.json` (`server/step-permissions.ts`, mode 0600) until it is used, 7 days at most, and then leaves the file.
-  One permission is one run. Only a step that changes nothing the second time, such as closing, may run again with the very
-  same command for 10 minutes after its first run, for one that failed, and within the 7 days; a comment may not, nor two steps
-  of one command that undo each other, such as closing and reopening. A branch's name counts letter for letter. One tool call that is asked about
-  twice (its own id says so) is one run. With **Always in this repository** the press saves the setting too. A command that is stopped for something else in it uses nothing up, and two at the
+  One press is one run: the same command again, also after one that failed, has a new card. A branch's name counts letter
+  for letter. One tool call that is asked about twice (its own id says so) is one run. With **Always in this repository** the press saves the setting too. A command that is stopped for something else in it uses nothing up, and two at the
   same time never run on one permission. Their own words are never saved as a permission.
 - **When nobody answers.** A command that takes no step always runs. When Follow-up can't answer, it says so in
   `pr-guard.log`, without the command.
