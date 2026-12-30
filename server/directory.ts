@@ -131,6 +131,9 @@ export class DaemonDirectory {
   /** Paseo hasn't answered for a followed workspace its plain list leaves out, and nothing is known of it: what these rows lack may still be there. */
   unanswered(): boolean { return [...this.asides].some(([id, a]) => !a.read && !this.isAside(id)); }
   private isAside(workspaceId: string | null | undefined): boolean { return !!this.rows?.background?.some(w => w.id === workspaceId); }
+  /** An agent was archived (when), or its turn started (null), which unarchived it. The rows hold no helper but a
+   * followed workspace's own main agent, so whoever keeps one patches its own copy. */
+  onArchiveMoved: (agentId: string, archivedAt: string | null) => void = () => {};
   private rows: (DirectoryRows & { at: number; projectsAt: number }) | null = null;
   /**
    * In-flight reads, joined by every concurrent caller (concurrent-readers-share-one-request): one request per list,
@@ -667,6 +670,7 @@ export class DaemonDirectory {
     this.archived.delete(agent.id);
     // Newer than whatever a read in flight answers, and than a close before it (loaded again since).
     this.sinceReads(agent.id, () => ({ turn: { id: turnId }, archivedAt: null }));
+    this.onArchiveMoved(agent.id, null);
     this.patch(agent.id, a => { a.status = "running"; a.activeTurn = { id: turnId }; a.archivedAt = null; if (agent.title) a.title = agent.title; });
     this.dirty = true;
   }
@@ -685,6 +689,7 @@ export class DaemonDirectory {
   agentArchived(agentId: string, at: string): void {
     this.joins.delete(agentId);
     this.sinceReads(agentId, since => ({ ...since, archivedAt: at }));
+    this.onArchiveMoved(agentId, at);
     this.patch(agentId, a => { a.archivedAt = at; this.remember(a); });
   }
   agentClosed(agentId: string): void {
