@@ -425,7 +425,9 @@ rerunning checks, and turning off a merge or leaving a queue, which needs a `rea
 - **The developer's word** is a message of theirs to this very agent, read as for the Assistant
   ([ai-roles.md](ai-roles.md#the-assistant-beta)) with the words in `server/step-words.ts`. It is one to the agents that
   agent started too, by Paseo's parent link, for 7 days (`StepGateDeps.family`): their messages to all of them are read in the order
-  they were written, so a later no takes back what was allowed, and what one of them used is used. A chat is read 400
+  they were written, so a later no takes back what was allowed, and what one of them used is used. The prompt an agent started another one with takes nothing back, so a word
+  given before that start counts for the new agent too. That holds for the very first message only, when the chat was read from its start,
+  they didn't type it themselves and Paseo joined no other message to it. A no in that prompt is the other agent's, and isn't read. A chat is read 400
   rows back, and 1,200 when that isn't enough. In a chat that was cut there, a permission from another one counts only when it is
   newer than the oldest row read. "It" is the pull request
   of the agent it was said to, and the child's when that one has none. An agent above that isn't loaded, and whatever is above it, allows
@@ -433,6 +435,9 @@ rerunning checks, and turning off a merge or leaving a queue, which needs a `rea
   asks. What an agent says they said counts for nothing. A message counts as theirs when they typed it in Paseo's app or Follow-up delivered it for them;
   anything else, a message sent from a terminal too, asks first (`only-their-message-counts`). That holds for every box Follow-up draws too (`tests/what-they-type-in-follow-up-counts.test.ts`). A message allows a step on a pull request once, also after a restart. It is
   read from Paseo's chat, which keeps it through a compaction, so nothing else keeps their words.
+  What a program sends the chat takes none of it back: a request to compact (`/compact`, with instructions too), Follow-up's own
+  checks, scheduled tasks and repairs, and Paseo's "Resume working." (`tests/a-compaction-takes-nothing-back.test.ts`). A no typed
+  behind `/compact` in the app does.
   "It", with no pull request named, counts only when it can be just one: a second one open now, or one that was still open when they wrote it, is a card. A branch counts exactly as they wrote it, a label in any case but with its punctuation. A register_pr
   `agentMerges` answer is no permission.
 - **The card** ("Mark acme/shop#12 ready for review?") says the step and the pull request in the worker's words, with

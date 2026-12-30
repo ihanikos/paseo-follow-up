@@ -114,7 +114,8 @@ follows the record:
   workspace just created is archived again (`a-failed-dispatch-leaves-nothing-behind`). The record says what was left.
 - **queued** again while Paseo can't be reached, or didn't answer, retried after 15 s, 1 min, then every 5 min. Undo on
   a queued dispatch cancels it, unless Paseo was already asked and hasn't answered: then it may be there, and Undo comes
-  once it answers. A list of projects, a model or a mode that couldn't be read because Paseo was away waits too, with the
+  once it answers. Undo in the moment a try is just ending, or hasn't said yet whether it starts anything, waits for it
+  (5 seconds at most) and reads the record again; a start that really began is never cancelled. A list of projects, a model or a mode that couldn't be read because Paseo was away waits too, with the
   workspace it already has: only a list that was read can say the project is gone.
 
 Each create goes out under one key, with the workspace's and the agent's id picked before Paseo is asked, both kept on

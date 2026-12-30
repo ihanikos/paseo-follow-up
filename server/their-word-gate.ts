@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { messageSender } from "../shared/message-sender";
+import { isDelivered, markedMessages, messageSender } from "../shared/message-sender";
 import { clipText } from "../shared/clip-text";
 import { ASSISTANT_KEY, type Workspace } from "../shared/model";
 import { answersOf } from "../shared/overseer";
@@ -11,7 +11,7 @@ import { TEXT_MAX } from "../shared/ask-text";
 import { writeFileAtomic } from "./atomic-write";
 import { agentDid, idsOf, type Sources } from "./inbox-classifier";
 import type { ChatTail, TailRow } from "./chat-tail";
-import { judgedAt, maybeTheirs, replyWords, saidInNew, seenBefore, sentAt, shownBefore, theirOwn, type PromptItem } from "./start-workspace";
+import { BARE_COMPACT, judgedAt, maybeTheirs, replyWords, saidInNew, seenBefore, sentAt, shownBefore, theirOwn, type PromptItem } from "./start-workspace";
 import { coveredBy, type Act, type Cover, type Known, type Said, type Target, type Verb } from "./their-word";
 
 /**
@@ -40,11 +40,13 @@ export type Above = { agent: string; own: readonly string[]; /** Known.ended */ 
 /** An agent that isn't the Assistant (a-pr-step-needs-permission): `own` is its workspace's open pull requests, and its words count until it is done. */
 export type WordAs = { own: readonly string[] | null; /** Known.ended */ ended?: Known["ended"]; /** The agents above it, by Paseo's parent link: a word to them is one to it, about their own pull requests. */ family?: readonly Above[]; refuse(covers: readonly Cover[]): Promise<unknown> };
 
+/** `first`: nobody can say they wrote it, and nothing stands before it in the whole chat. */
+export type Read = Said & { first?: true };
 /**
  * The developer's messages since the Assistant's last finished answer, oldest first: every one of this turn, and the ones
  * still unanswered when it began. Not knowing when the turn began, only the chat's newest prompt can count.
  */
-export async function theirMessages(read: (limit: number) => Promise<ChatTail>, agentId: string, sources: Sources, turn: TurnNow, now: number, questionOf: (id: string) => string | null = () => null, /** Not only this turn's: what an agent was asked for holds until it is done. */ all: boolean | number = false): Promise<Said[]> {
+export async function theirMessages(read: (limit: number) => Promise<ChatTail>, agentId: string, sources: Sources, turn: TurnNow, now: number, questionOf: (id: string) => string | null = () => null, /** Not only this turn's: what an agent was asked for holds until it is done. */ all: boolean | number = false): Promise<Read[]> {
   let entries: Entry[] = [], from = 0, start = false;
   for (const limit of typeof all === "number" ? [all] : all ? TAILS.slice(-1) : TAILS) {
     const tail = await read(limit);
@@ -57,18 +59,20 @@ export async function theirMessages(read: (limit: number) => Promise<ChatTail>, 
   // A prompt of this turn can stand before the last line of the answer before it. The id is this turn's only while the
   // chat's newest entry has it: a turn that began without one leaves the last turn's here.
   const running = turn?.id && entries.at(-1)?.turnId === turn.id ? turn.id : null;
-  const out: Said[] = [], again = new Set<number>();
+  const out: Read[] = [], again = new Set<number>();
   // One Smart Session sent again speaks from its first row, with what stood before it there.
   // When nobody can tell the order of their words any more it allows nothing, and a no in it still counts.
   const speaks = async (i: number): Promise<boolean | "maybe"> => { if (again.has(i)) return true; if (all && shownBefore(entries, i)) return false; const at = await judgedAt({ entries, start }, i, agentId, sources); return at === null ? "maybe" : at === i; };
   if (!all) for (const [i, e] of entries.entries()) if (isPrompt(e.item) && (i >= from || running && e.turnId === running)) { const at = await judgedAt({ entries, start }, i, agentId, sources); if (at !== null && at !== i) again.add(at); }
+  // A row Paseo joined from several messages can hold one of theirs, so it isn't only the prompt it was started with.
+  const opens = (i: number, text: string) => start && (markedMessages(text.trim())?.length ?? 1) === 1 && !entries.slice(0, i).some(e => isDelivered(e.item) || agentDid(e.item));
   let said = "", talking = false, lines: number[] = [];
   for (const [i, e] of entries.entries()) {
     const item = e.item as { type?: string; text?: unknown; messageId?: string; clientMessageId?: string } | null;
     if (item?.type === "assistant_message" && typeof item.text === "string") { said = talking ? `${said}\n${item.text}` : item.text; lines = talking ? [...lines, i] : [i]; talking = true; continue; }
     talking = false;
     // A bare /compact is for the program, and says nothing about what they asked for.
-    if (!isPrompt(item) || COMPACT.test(String(item!.text)) || i < from && !(running && e.turnId === running) && !again.has(i)) continue;
+    if (!isPrompt(item) || BARE_COMPACT.test(String(item!.text)) || i < from && !(running && e.turnId === running) && !again.has(i)) continue;
     const how = await speaks(i);
     if (!how) continue;
     const arrived = Date.parse(e.timestamp ?? "") || undefined, sent = await sentAt(entries, i, agentId, sources), at = sent ?? arrived;
@@ -82,7 +86,7 @@ export async function theirMessages(read: (limit: number) => Promise<ChatTail>, 
     const id = idsOf(item!)[0] ?? `seq-${e.seqStart}`, answers = own ? answersOf(own) : null;
     if (!answers) {
       const about = reply || aboutAnother(raw) ? "" : said, seen = !about || lines.every(await seenBefore(entries, i, agentId, sources));
-      out.push({ id, text: text.replace(/^\[voice \d+:\d\d\] /gm, ""), before: seen ? about : "", ...(seen ? {} : { unseen: about }), ...(own && !unsure ? {} : { maybe: true as const }), ...when });
+      out.push({ id, text: text.replace(/^\[voice \d+:\d\d\] /gm, ""), before: seen ? about : "", ...(seen ? {} : { unseen: about }), ...(own && !unsure ? {} : { maybe: true as const }), ...(!own && opens(i, String(item!.text)) ? { first: true as const } : {}), ...when });
       continue;
     }
     // A pick isn't their words, so it allows nothing; one that says no still takes back what they said before it.
@@ -92,7 +96,6 @@ export async function theirMessages(read: (limit: number) => Promise<ChatTail>, 
 }
 /** On a line, under another agent's message or quoting an older one: "yes" and "it" are about that, not the Assistant's last message. */
 export const aboutAnother = (raw: string): boolean => raw.split("\n").some(l => l.startsWith(THREAD_MARK) && /^A reply to: |\(agent [^)]*\) sent the developer this/.test(l.slice(THREAD_MARK.length)));
-const COMPACT = /^\s*\/compact\s*$/;
 const isPrompt = (item: unknown): boolean => {
   const i = item as { type?: string; text?: unknown } | null;
   if (i?.type !== "user_message" || typeof i.text !== "string") return false;
@@ -208,8 +211,10 @@ export class TheirWord {
   private async messages(caller: string, asked: (id: string) => string | null, all: boolean | number, family: readonly Above[]): Promise<{ said: Said[]; cut: ReadonlyMap<string, number> }> {
     const cut = new Map<string, number>();
     const of = (agent: string) => theirMessages(async limit => { const tail = await this.d.read(agent, limit); const from = Date.parse(tail.entries[0]?.timestamp ?? ""); if (tail.start) cut.delete(agent); else cut.set(agent, Number.isFinite(from) ? from : Infinity); return tail; }, agent, this.d.sources, this.d.turn(agent), this.now(), asked, all);
-    const own = await of(caller), since = this.now() - PASSED_ON_MS;
-    const above = await Promise.all(family.map(async f => (await of(f.agent)).map((m): Said => ({ ...m, chat: f.agent, ...(f.own.length ? { own: f.own } : {}), ...(f.ended?.length ? { ended: f.ended } : {}),
+    // What another agent started one with isn't the developer's: it takes nothing back that they allowed the agents above.
+    const started = (said: readonly Read[], by: Above | undefined): Said[] => said.map(({ first, ...m }) => first && by ? { ...m, brief: true as const } : m);
+    const own = started(await of(caller), family[0]), since = this.now() - PASSED_ON_MS;
+    const above = await Promise.all(family.map(async (f, i) => started(await of(f.agent), family[i + 1]).map((m): Said => ({ ...m, chat: f.agent, ...(f.own.length ? { own: f.own } : {}), ...(f.ended?.length ? { ended: f.ended } : {}),
       // Without its own id it can't be used up for both of them, and without a time, or after so long, nobody knows that it still holds: it only takes back.
       ...(m.id.startsWith("seq-") || m.at === undefined || m.at < since ? { maybe: true as const } : {}) }))));
     if (!above.some(a => a.length)) return { cut, said: own };
