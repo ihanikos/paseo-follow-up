@@ -7,7 +7,7 @@ import { isStepCard } from "../server/card-acts";
 import { FREE, HELD } from "../server/held-acts";
 import { LOOSENS, moreAllowed, noteStopped, PR_WRITES, stepAct, StepGate, stepPlan, stepSaid, TOOL_STEP, type StepArgs, type StepContext } from "../server/pr-steps-gate";
 import { RPC_TOOLS } from "../server/agent-parity";
-import { developerAnswer, dismissQuestion, recordAnswer, replacedBy, withdrawQuestion } from "../server/questions";
+import { developerAnswer, dismissQuestion, recordAnswer, replacedBy, undoDismiss, withdrawQuestion } from "../server/questions";
 import { rpcBridge } from "../server/rpc-bridge";
 import { Store } from "../server/store";
 import { coveredBy, type Act } from "../server/their-word";
@@ -19,7 +19,7 @@ import { listRpc } from "../shared/contracts";
 import { chipActs, rowChips } from "../shared/row-chips";
 import { BATCH_ACTIONS } from "../shared/pr-inbox";
 import { BATCH_STEP, SETTABLE_STEPS, stepAllowed } from "../shared/pr-steps";
-import { isOpen, underTitle, type Question } from "../shared/questions";
+import { closeAsk, isOpen, underTitle, type Question } from "../shared/questions";
 import { needsYou } from "../shared/attention";
 import { deckCards } from "../shared/catch-up";
 import { rowLine, workspaceHeadline } from "../shared/headline";
@@ -275,6 +275,38 @@ test("Not now isn't asked again by itself, and their word afterwards still count
   f.say("Ok, mark it ready now");
   await f.act("pr_batch", batch("ready"));
   assert.deepEqual(f.w.ran, ["batch ready"]);
+});
+
+test("a card the developer removed isn't asked again by itself: Undo brings it back, and their word afterwards still counts", async t => {
+  const f = await world(t), ready = () => f.act("pr_batch", batch("ready"));
+  const change = (work: (w: Workspace) => unknown) => f.store.mutateWorkspace("workspace", w => { work(w); });
+  await ready();
+  await change(w => dismissQuestion(w, "Q1", DEVELOPER, clock));
+  const again = await ready();
+  assert.deepEqual([again.ran, again.card, again.why], [false, "Q1", "The developer removed the card for this (Q1)."]);
+  assert.match(again.next!, /It isn't asked again by itself: it takes their own words to you/);
+  assert.equal((await f.act("merge", { pr: KEY })).card, "Q2", "another step has its own card");
+  await change(w => undoDismiss(w, "Q1"));
+  assert.equal((await ready()).card, "Q1");
+  assert.deepEqual((await f.questions()).map(q => isOpen(q)), [true, true], "the same card, open again");
+  await change(w => dismissQuestion(w, "Q1", DEVELOPER, clock));
+  f.say("Ok, mark it ready now");
+  await ready();
+  assert.deepEqual(f.w.ran, ["batch ready"]);
+});
+
+test("the newest thing the developer decided about a step counts, and a card that closed by itself decided nothing", async t => {
+  const f = await world(t), ready = async () => (await f.act("pr_batch", batch("ready")));
+  const change = (work: (w: Workspace) => unknown) => f.store.mutateWorkspace("workspace", w => { work(w); });
+  await ready();
+  await change(w => closeAsk(w.questions[0]!, { at: clock, reason: "The pull request was closed.", by: null }));
+  assert.equal((await ready()).card, "Q2", "closed by itself: a new card");
+  await f.answer("Q2", "A");
+  assert.equal((await ready()).card, "Q3", "a yes was for once");
+  await change(w => dismissQuestion(w, "Q3", DEVELOPER, clock + 1_000));
+  assert.match((await ready()).why!, /removed the card for this \(Q3\)/, "removed after the yes");
+  await change(w => { w.questions[2]!.closed!.at = new Date(clock - 1_000).toISOString(); });
+  assert.equal((await ready()).card, "Q4", "the yes came later");
 });
 
 test("only the developer's press counts on the card: no agent answers, records, closes, dismisses or replaces it", async t => {

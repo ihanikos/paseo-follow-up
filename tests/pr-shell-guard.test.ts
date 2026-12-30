@@ -526,6 +526,18 @@ test("Not now holds for the shell too, and Allow once says when the pull request
   assert.ok(await f.run("gh pr comment 1 -b x"));
 });
 
+test("a removed card holds for the shell too, until Undo", async t => {
+  const f = await world(t);
+  await f.run("gh pr close 1");
+  await f.store.mutateWorkspace("workspace", w => { dismissQuestion(w, "Q1", DEVELOPER, f.w.now); });
+  assert.match((await f.run("gh pr close 1"))!, /The developer removed the card for this \(Q1\)/);
+  await f.store.mutateWorkspace("workspace", w => { undoDismiss(w, "Q1"); });
+  assert.ok(await f.run("gh pr close 1"));
+  assert.equal((await f.questions()).length, 1);
+  await f.press("Q1");
+  assert.equal(await f.run("gh pr close 1"), null);
+});
+
 test("opening: a draft is free, one that is ready says how", async t => {
   const f = await world(t);
   f.w.branch = "new-branch";

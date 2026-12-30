@@ -437,8 +437,8 @@ rerunning checks, and turning off a merge or leaving a queue, which needs a `rea
   `agentMerges` answer is no permission.
 - **The card** ("Mark acme/shop#12 ready for review?") says the step and the pull request in the worker's words, with
   **Do it** and **Not now** (and Always, below). The press runs exactly that once and the agent hears how it went. A pull request that was
-  merged or closed since says so and nothing runs. A new commit ends a card that merges; any other step still runs, since agents often push while a card waits. On several pull requests the card names each one's own people. Asked twice it is one card; after Not now it takes the
-  developer's own words. A call that names no reviewers never runs by the setting alone: without their own word for it, it is a card with the saved or last asked people as a suggestion. No agent can answer, close or imitate it. An agent Follow-up doesn't follow gets a plain no.
+  merged or closed since says so and nothing runs. A new commit ends a card that merges; any other step still runs, since agents often push while a card waits. On several pull requests the card names each one's own people. Asked twice it is one card; after Not now, or once the developer removed the card, it takes the
+  developer's own words (the newest of their decisions counts, and Undo brings a removed card back). A card that closed by itself is no answer: the step is asked again. A call that names no reviewers never runs by the setting alone: without their own word for it, it is a card with the saved or last asked people as a suggestion. No agent can answer, close or imitate it. An agent Follow-up doesn't follow gets a plain no.
 - **What is saved.** A workflow's `steps` holds only what the developer set, each step `agent` or `ask` (`ready`,
   `reviewers`, `comment`, `labels`, `retarget`, `close`, `reply`). A missing step, or a word or step this version doesn't
   know, asks. A change names only its own steps. For `reply`, missing also means nobody chose yet (`replyChoice`): neither a

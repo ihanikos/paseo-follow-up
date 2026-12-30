@@ -6,7 +6,7 @@ import { parsePrKey, prKeyUrl } from "../shared/forge";
 import type { Pr, Workspace } from "../shared/model";
 import type { BatchKind } from "../shared/pr-inbox";
 import { alwaysStep, BATCH_STEP, stepAllowed, STEP_CAN as CAN, type PrStep, type SettableStep, type StepSettings } from "../shared/pr-steps";
-import { isOpen, nextQuestionId, QUESTION_ASK_TITLE_MAX, questionTitle, type Question, type QuestionMode } from "../shared/questions";
+import { isDismissed, isOpen, nextQuestionId, QUESTION_ASK_TITLE_MAX, questionTitle, type Question, type QuestionMode } from "../shared/questions";
 import { workflowById, workflowFor, type PrWorkflowConfig } from "../shared/workflows";
 import { repoKey } from "../shared/reviewers";
 import type { AgentTool } from "./agent-actions";
@@ -333,14 +333,17 @@ export class StepGate {
     const made = await this.d.store.mutateWorkspace(holder.id, w => {
       const cards = w.questions.filter(q => isStepCard(q) && actsOf(q).some(a => sameStep(a, frozen))), open = cards.find(isOpen);
       if (open) return { id: open.id, open: true };
-      const last = cards.findLast(q => q.answer);
-      if (last?.answer && last.answer.choice !== "A" && !(last.answer.choice === "C" && last.options.some(o => o.always))) return { id: last.id, declined: true };
+      // The newest thing the developer decided. A card that closed by itself (the pull request is over, another took its place) decided nothing.
+      const when = (q: Question) => q.answer ? Date.parse(q.answer.at) : isDismissed(q) ? Date.parse(q.closed!.at) : null;
+      const last = cards.filter(q => when(q) !== null).reduce<Question | null>((a, q) => a && when(a)! > when(q)! ? a : q, null);
+      if (last && !last.answer) return { id: last.id, declined: "removed the card for this" };
+      if (last?.answer && last.answer.choice !== "A" && !(last.answer.choice === "C" && last.options.some(o => o.always))) return { id: last.id, declined: "already said not now to this" };
       const q = stepCard(w, frozen, caller, mode, at, always);
       w.questions.push(q);
       return { id: q.id, q: structuredClone(q) };
     });
     if (made.q) this.d.asked(caller, holder.id, made.q);
-    if (made.declined) return { ran: false, card: made.id, why: `The developer already said not now to this (${made.id}).`, next: `${NOTHING_RAN} It isn't asked again by itself: it takes their own words to you. ${NO_OTHER_WAY}` };
+    if (made.declined) return { ran: false, card: made.id, why: `The developer ${made.declined} (${made.id}).`, next: `${NOTHING_RAN} It isn't asked again by itself: it takes their own words to you. ${NO_OTHER_WAY}` };
     return { ran: false, card: made.id, why, next: `Prepared, and nothing ran: the developer has the card (${made.id}). ${CARD_IS_THE_ASK} Go on with your other work; you hear in this chat when they press${args.tool === SHELL_STEP ? ", and then you run the command again" : ""}. Another command (gh, gt, glab, the API) isn't allowed to do it either.` };
   }
 }
