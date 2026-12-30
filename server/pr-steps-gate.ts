@@ -16,7 +16,7 @@ import { BATCH_VERB, HELD, type ActContext } from "./held-acts";
 import { HeldBack, type PrAnswers, type SeenThread } from "./pr-answers";
 import { foldName, namesOn, type Act, type Cover, type Known, type Target, type Verb } from "./their-word";
 import type { Above } from "./their-word-gate";
-import { SWITCH_CAN } from "./workflow-words";
+import { SWITCH_CAN, type WorkflowWords } from "./workflow-words";
 
 /**
  * a-pr-step-needs-permission (docs/prs.md#agents-ask-first): the one gate every agent's step on a pull request passes
@@ -214,6 +214,8 @@ const NOTHING_RAN = "Nothing ran.";
 /** Said whenever a step didn't run: the shell is no way around it. */
 const NO_OTHER_WAY = "Another command (gh, gt, glab, the API) isn't allowed to do it either. Go on with your other work.";
 export const DO_IT = "Do it", ALLOW_ONCE = "Allow once", NOT_NOW = "Not now", ALWAYS = "Always in this repository";
+/** A setting is no single step: it holds until somebody changes it. Said first, since a phone cuts the end, which the title has too. */
+const STAYS = "Stays until you change it in Settings.";
 const WHY = "The PR workflow doesn't let agents do this by themselves, and you haven't asked for it.";
 
 export class StepGate {
@@ -357,7 +359,7 @@ function stepCard(w: Workspace, act: FrozenAct, caller: string, mode: QuestionMo
   return {
     // What every row and message shows beside the buttons is what the press does; why it asks stands under it (`background`).
     id: nextQuestionId(w.questions), title, question: title,
-    options: [{ letter: "A", label: once ? ALLOW_ONCE : DO_IT, consequence: clipText(`${once ? again : `${act.label}.`} Only this, once.`, 600) }, { letter: "B", label: NOT_NOW, consequence: "Nothing happens, and it isn't asked again by itself." },
+    options: [{ letter: "A", label: once ? ALLOW_ONCE : DO_IT, consequence: clipText(LOOSENS.includes((act.args as Partial<StepArgs>).tool as AgentTool) ? `${STAYS} ${act.label}.` : `${once ? again : `${act.label}.`} Only this, once.`, 600) }, { letter: "B", label: NOT_NOW, consequence: "Nothing happens, and it isn't asked again by itself." },
       ...(always ? [{ letter: "C", label: ALWAYS, consequence: clipText(`${once ? again : "Does it now."} ${alwaysWords(always)}`, 600), always: alwaysSaid(always) }] : [])],
     recommend: null, big: null, background: clipText([about ? `"${about}".` : null, act.detail || null, `An agent would like to do this. ${WHY}`].filter(Boolean).join("\n"), 1900), links: keys.flatMap(k => prKeyUrl(k) ? [{ url: prKeyUrl(k)!, label: clipText(`Open ${k}`, 200) }] : []).slice(0, 10),
     prKey: pr?.key ?? null, taskId: null, taskRevision: null, askedBy: caller, askedAt: at, mode, answer: null, closed: null, via: "ask",
@@ -381,16 +383,41 @@ export type PrSteps = Pick<StepGate, "run" | "loosen" | "held"> & Pick<StepConte
   /** What a change of the settings lets agents do that they can't now, one line each. */ more(tool: AgentTool, args: unknown): Promise<readonly string[]>;
 };
 
+export type Gain = { place: string; steps: (keyof typeof CAN)[] };
 /** What agents could do after a change of the workflows and can't now: per known repository, and for the ones nobody picked. */
-export function moreAllowed(before: PrWorkflowConfig, after: PrWorkflowConfig, repos: Iterable<string>, logins: readonly string[]): string[] {
+export function gains(before: PrWorkflowConfig, after: PrWorkflowConfig, repos: Iterable<string>, logins: readonly string[]): Gain[] {
   const places: [string, StepSettings, StepSettings][] = [
     ...[...new Set([...repos, ...Object.keys(before.repos), ...Object.keys(after.repos)].map(repoKey))].map((r): [string, StepSettings, StepSettings] => [r, workflowFor(before, r, logins).workflow, workflowFor(after, r, logins).workflow]),
     ["your own repositories", workflowById(before, before.rule.own), workflowById(after, after.rule.own)], ["every other repository", workflowById(before, before.rule.other), workflowById(after, after.rule.other)],
   ];
-  return places.flatMap(([name, was, now]) => {
-    const more = (Object.keys(CAN) as (keyof typeof CAN)[]).filter(s => stepAllowed(now, s) && !stepAllowed(was, s));
-    return more.length ? [`In ${name}, agents may then ${andList(more.map(s => CAN[s]))} by themselves.`] : [];
+  return places.flatMap(([place, was, now]) => {
+    const steps = (Object.keys(CAN) as (keyof typeof CAN)[]).filter(s => stepAllowed(now, s) && !stepAllowed(was, s));
+    return steps.length ? [{ place, steps }] : [];
   });
+}
+/** Each gain as a whole sentence, for the card's text. */
+export const gainLines = (all: readonly Gain[]): string[] => all.map(g => `In ${g.place}, agents may then ${andList(g.steps.map(s => CAN[s]))} by themselves.`);
+
+/** Each step in a word or two, for a title that names several. */
+const SHORT: Readonly<Record<keyof typeof CAN, string>> = { merge: "merge", ready: "mark ready", draft: "turn back into a draft", reviewers: "ask for reviews", comment: "comment", labels: "label", assignees: "assign", retarget: "change the base", close: "close", reply: "answer reviews" };
+/** One switch of Settings sets both, so the title says the first. */
+const WITH: Partial<Record<keyof typeof CAN, keyof typeof CAN>> = { draft: "ready", assignees: "labels" };
+/**
+ * The title of a card that lets agents do more: every step in a word or two, and where. One that would be cut says how
+ * many instead, merging always by name; the card's text has each in full (`gainLines`).
+ */
+export function gainsTitle(all: readonly Gain[], other: boolean): string {
+  const has = new Set(all.flatMap(g => g.steps)), steps = (Object.keys(SHORT) as (keyof typeof CAN)[]).filter(s => has.has(s) && !(WITH[s] && has.has(WITH[s]!))).map(s => SHORT[s]);
+  const same = all.every(g => g.steps.join() === all[0]!.steps.join()), many = `${all.length} places`, named = andList(all.map(g => g.place)), too = other ? ", and change other settings" : "";
+  const merges = has.has("merge"), counted = steps.length < 3 ? andList(steps) : merges ? `merge and take ${steps.length - 1} other steps` : `take ${steps.length} steps`;
+  const wheres = same ? [named, ...(all.length > 1 ? [many] : [])] : [many], room = QUESTION_ASK_TITLE_MAX - 1;
+  for (const can of new Set([andList(steps), counted])) for (const where of wheres) for (const end of new Set([too, ""])) { const title = `Let agents ${can} in ${where}${end}`; if (title.length <= room && (end === too || can === counted)) return title; }
+  // Only a very long name gets here: it is shortened, never what the press allows.
+  return `Let agents ${counted} in ${clipText(wheres.at(-1)!, room - `Let agents ${counted} in `.length)}`;
+}
+/** What the card of a changed workflow says: the title in short, then every step in full, and what else changes. */
+export function gainsSaid(said: Said, all: readonly Gain[], words: Pick<WorkflowWords, "besides" | "other">): Said {
+  return { ...said, label: gainsTitle(all, words.other), detail: [...gainLines(all), words.besides && `${words.besides}.`, said.detail].filter(Boolean).join(" ") };
 }
 
 type Dry = { reply: Record<string, any>; run(began: () => void): Promise<unknown> };

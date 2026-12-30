@@ -189,7 +189,7 @@ import { mineOf, readFailedEmpty, type PrInboxView } from "./shared/pr-inbox";
 import { TheirWord } from "./server/their-word-gate";
 import { BY_AGENT } from "./shared/activity";
 import { PrAnswers } from "./server/pr-answers";
-import { agentsAbove, moreAllowed, noteStopped, SHELL_STEP, startAllows, StepGate, stepPlan, type StepArgs, type StepContext } from "./server/pr-steps-gate";
+import { agentsAbove, gainLines, gains, gainsSaid, noteStopped, SHELL_STEP, startAllows, StepGate, stepPlan, type StepArgs, type StepContext } from "./server/pr-steps-gate";
 import { askPrReader, OutdatedAsks } from "./server/outdated-asks";
 import { FinishGitReader, restoreMcpConfig, writeFinishGit } from "./server/finish-git";
 import { agentsNow, stopAndCheck, type UndoClient } from "./server/started-undo";
@@ -221,7 +221,7 @@ import { LabelQueues } from "./server/label-queues";
 import { QueueNext } from "./server/queue-next";
 import { QueueReads } from "./server/queue-reads";
 import { anyNoReview, commandName, handsMergeBack, mayLabel, reviewRules } from "./shared/pr-workflow";
-import { saveWorkflow } from "./server/workflow-words";
+import { saveWorkflow, workflowWords } from "./server/workflow-words";
 import { replyChoice, stepAllowed } from "./shared/pr-steps";
 import { configReviewRules, emptyPrWorkflowConfig, mergeMethodFor, noReviewRepos, workflowFor, type SetPrWorkflowInput } from "./shared/workflows";
 import { gitProjectRepo } from "./server/daemon";
@@ -5006,13 +5006,17 @@ export default function contribute(host: PluginServerContext) {
     freeze: (workspaceId, args) => (workspaceId === ASSISTANT_KEY ? cardActs! : stepCards!.of(workspaceId)).freeze(randomUUID(), "pr_step", args),
     asked: (caller, workspaceId, question) => { void decisionsOpened(caller, workspaceId, [question]).catch(() => undefined); feeds.home(); },
   });
+  /** What a change of how pull requests ship lets agents do that they can't now. */
+  const workflowGains = async (change: SetPrWorkflowInput) => {
+    const now = await prWorkflow.read(), next = structuredClone(now);
+    saveWorkflow(next, change, reviewRules().logins, true);
+    return gains(now, next, knownRepos(await store.snapshot()), reviewRules().logins);
+  };
   agentActionDeps.prSteps = {
     run: (...a) => stepGate.run(...a), loosen: (...a) => stepGate.loosen(...a), held: (...a) => stepGate.held(...a), saved: stepContext.saved, into: stepContext.into, back: stepContext.back,
     more: async (tool, args) => {
       if (tool === "use_host_settings") return ["Agents may then do on pull requests what that host's settings allow."];
-      const now = await prWorkflow.read(), next = structuredClone(now);
-      saveWorkflow(next, args as SetPrWorkflowInput, reviewRules().logins, true);
-      return moreAllowed(now, next, knownRepos(await store.snapshot()), reviewRules().logins);
+      return gainLines(await workflowGains(args as SetPrWorkflowInput));
     },
   };
   agentActionDeps.stoppedMerge = async (keys, reason) => {
@@ -5031,10 +5035,12 @@ export default function contribute(host: PluginServerContext) {
     dry: (by, tool, given) => cardActions.dry(by, tool, given), context: stepContext,
     heads: async () => new Map((await store.snapshot()).workspaces.flatMap(w => w.prs.map(p => [p.key, p.snapshot?.head ?? null] as const))),
     setting: async (tool, given, reply) => {
-      const more = (await agentActionDeps.prSteps!.more(tool, reply.change)).join(" ");
-      if (tool === "use_host_settings") return { label: `Use ${String(given.host)}'s settings on every host`, detail: more, items: [{ key: "settings", name: `using ${String(given.host)}'s settings on every host`, exact: JSON.stringify(given.host) }] };
-      const said = ON_A_CARD.set_pr_workflow!.say(reply, given, await cardWorld());
-      return typeof said === "string" ? said : { ...said, detail: [more, said.detail].filter(Boolean).join(" ") };
+      if (tool === "use_host_settings") return { label: `Use ${String(given.host)}'s settings on every host`, detail: (await agentActionDeps.prSteps!.more(tool, reply.change)).join(" "), items: [{ key: "settings", name: `using ${String(given.host)}'s settings on every host`, exact: JSON.stringify(given.host) }] };
+      const world = await cardWorld(), said = ON_A_CARD.set_pr_workflow!.say(reply, given, world), { shown: _shown, ...to } = reply.change ?? {};
+      if (typeof said === "string") return said;
+      const words = workflowWords(to as SetPrWorkflowInput, world.workflows!), all = await workflowGains(to as SetPrWorkflowInput);
+      // It lets them do no more by now: the card says the change itself.
+      return !words || typeof words === "string" || !all.length ? said : gainsSaid(said, all, words);
     },
   });
   const stepPermissions = new StepPermissions(directory);

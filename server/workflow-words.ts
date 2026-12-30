@@ -42,7 +42,7 @@ const parts = (was: unknown, now: unknown, path: string): string[] => isRecord(w
   ? [...new Set([...Object.keys(isRecord(was) ? was : {}), ...Object.keys(isRecord(now) ? now : {})])].flatMap(k => parts(isRecord(was) ? was[k] : undefined, isRecord(now) ? now[k] : undefined, `${path} ${k.replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase()}`))
   : JSON.stringify(was) === JSON.stringify(now) ? [] : [`${path}: ${plain(now)} (now ${plain(was)})`];
 
-export type WorkflowWords = { label: string; detail: string; exact: unknown };
+export type WorkflowWords = { label: string; detail: string; exact: unknown; /** What of the label isn't about letting agents do more. */ besides: string; /** Something besides that changes too, not only the way it is set. */ other: boolean };
 /** What is still to do of a change, with the saved parts it doesn't name: what the card says, and what its press saves. */
 function leftOf(change: SetPrWorkflowInput, config: PrWorkflowConfig): SetPrWorkflowInput {
   const given = { ...workflowInput(config, change) };
@@ -77,7 +77,7 @@ export function workflowWords(change: SetPrWorkflowInput, { config, logins }: Wo
     groups.set(id, { field, was: p.was[field], now: p.now[field], where: [...groups.get(id)?.where ?? [], p.name] });
   }
   const steps = new Map<string, SettableStep[]>();
-  const lets: { label: string; was: string }[] = [], rest: { text: string; where: string }[] = [];
+  const lets: { label: string; was: string }[] = [], rest: { text: string; where: string; /** No setting of its own any more: Review decides it. */ freed?: true }[] = [];
   for (const g of groups.values()) {
     const where = andList(g.where);
     if (g.field === "review" && g.now === "none") lets.unshift({ label: `let agents merge their own pull requests in ${where} without a review`, was: "Now a person reviews and merges them." });
@@ -91,7 +91,7 @@ export function workflowWords(change: SetPrWorkflowInput, { config, logins }: Wo
   for (const [id, of] of steps) {
     const [was, now, where] = JSON.parse(id) as [string | null, string | null, string], can = andList(of.map(s => SWITCH_CAN[s])), is = (v: string | null) => v === "agent" ? "by themselves" : v === null ? "as Review says" : "after asking";
     if (now === "agent") lets.push({ label: `let agents ${can} in ${where} by themselves`, was: was === null ? "Now that isn't set, so they ask first unless Review says No review." : "Now they ask first." });
-    else rest.push({ text: `Agents ${can} ${is(now)} (now ${is(was)})`, where });
+    else rest.push({ text: `Agents ${can} ${is(now)} (now ${is(was)})`, where, ...(now === null ? { freed: true as const } : {}) });
   }
 
   // The workflows it names: what each holds, and what goes away.
@@ -118,10 +118,11 @@ export function workflowWords(change: SetPrWorkflowInput, { config, logins }: Wo
   const one = rest.length && rest.every(r => r.where === rest[0]!.where) ? ` for ${rest[0]!.where}` : "";
   const alone = !lets.length && !does.length && rest.length === 1 && rest[0]!.text.length <= 90;
   // Under a workflow's own words its single settings are said below, not counted.
-  const label = [...lets.map(l => l.label), ...does, ...(rest.length && !does.length ? [alone ? `change a setting${one}: ${rest[0]!.text}` : `change ${rest.length} ${lets.length ? "more " : ""}setting${rest.length === 1 ? "" : "s"}${one}`] : [])];
+  const besides = [...does, ...(rest.length && !does.length ? [alone ? `change a setting${one}: ${rest[0]!.text}` : `change ${rest.length} ${lets.length ? "more " : ""}setting${rest.length === 1 ? "" : "s"}${one}`] : [])];
+  const label = [...lets.map(l => l.label), ...besides], sentence = (of: string[]) => of.length ? `${of[0]![0]!.toUpperCase()}${of.join(", and ").slice(1)}` : "";
   // Where stands on each line, unless the label says that very place.
   const lines = alone ? [] : [...now, ...new Set(lets.map(l => l.was)), ...rest.map(r => `${r.text}${one && !does.length ? "" : ` for ${r.where}`}.`), ...held];
-  return { label: `${label[0]![0]!.toUpperCase()}${label.join(", and ").slice(1)}`, detail: lines.join(" "),
+  return { label: sentence(label), detail: lines.join(" "), besides: sentence(besides), other: rest.some(r => !r.freed),
     exact: { places: places.map(p => [p.name, p.was, p.now]), flows: flows.map(({ id: _id, ...w }) => w), was, gone: gone ?? null, ...(pick ? { pick: [picks(config), picks(next)] } : {}) } };
 }
 

@@ -460,13 +460,14 @@ rerunning checks, and turning off a merge or leaving a queue, which needs a `rea
   could have allowed the step: one repository, the developer's own pull request, saved reviewers the call named, never a merge. The repository moves to a workflow
   with that switch, an existing one when it fits; a new one keeps the repositories it was said in (`answered`), and the next Always there changes that same one.
 - **Settings that let agents do more** (`set_pr_workflow`, `use_host_settings`) take the same press when an agent
-  changes them.
+  changes them. The card's title names the steps in a word or two and where (`gainsTitle`); where that doesn't fit it counts them, merging always by
+  name. Its text says each in full, and the press that it stays until they change it in Settings, not "Only this, once".
 - **The agent** gets its answer at once: it ran, or which card asks. A step in a shell command passes the same gate,
   right below.
 
 Tests: `tests/pr-steps-gate.test.ts`, `tests/pr-steps-words.test.ts`, `tests/pr-step-settings.test.ts`, `tests/pr-step-switches.test.ts`,
 `tests/reply-tick.test.ts`, `tests/only-their-message-counts.test.ts`, `tests/a-card-is-sent-as-it-can-be-pressed.test.ts`; the card pressed in the
-real app: `npm run shots -- --only step-card`, "Always" there: `--only pr-steps`.
+real app: `npm run shots -- --only step-card`, a setting's card: `--only step-setting`, "Always" there: `--only pr-steps`.
 
 ### Answers on review comments
 
