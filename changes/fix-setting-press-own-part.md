@@ -1,2 +1,2 @@
 - Two cards about one repository's pull request settings can both be pressed: each changes only what it names. Follow-up asks once more only when that part changed meanwhile, or would let agents do more than the card said.
-- The card that lets agents merge says what really changes: they no longer ask you first. What the repository asks for before a merge, like an approval, still holds.
+- The card that lets agents merge says what changes: they no longer ask you first. What the repository asks for before a merge, like an approval, still holds.
