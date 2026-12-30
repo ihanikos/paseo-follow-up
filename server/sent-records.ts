@@ -2,7 +2,7 @@ import { readdir, readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { messageSender, SESSION_NOTICES } from "../shared/message-sender";
 import { ENVELOPE_SEPARATOR } from "../shared/queue";
-import type { Message, Sources } from "./inbox-classifier";
+import { idsOf, type Message, type Sources } from "./inbox-classifier";
 
 /**
  * only-their-message-counts (docs/ai-roles.md): whose message this is, for a permission. It counts as the developer's when
@@ -18,7 +18,6 @@ const SHORT = 40;
 
 const flat = (t: string) => t.replace(/\s+/g, " ").trim();
 const lines = (t: string) => `\n${t.split("\n").map(flat).filter(Boolean).join("\n")}\n`;
-const idsOf = (m: Message) => [m.messageId, m.clientMessageId].filter((id): id is string => !!id);
 /** Whether a message is, or holds as one part, a recorded text. */
 export function isSent(message: Message, sent: Sent): boolean {
   if (idsOf(message).some(id => sent.ids.includes(id))) return true;

@@ -21,7 +21,7 @@ const root = await fs.mkdtemp(join(tmpdir(), "follow-who-sent-")), out = resolve
 for (const dir of [home, bin, work, out]) await fs.mkdir(dir, { recursive: true });
 const log = (event, data = {}) => console.log(JSON.stringify({ event, ...data }));
 let daemon, client;
-const stop = async () => { await client?.close().catch(() => {}); if (daemon && daemon.exitCode === null) { daemon.kill("SIGTERM"); for (let i = 0; i < 80 && daemon.exitCode === null; i++) await new Promise(r => setTimeout(r, 250)); if (daemon.exitCode === null) daemon.kill("SIGKILL"); } };
+const stop = async () => { await client?.close().catch(() => {}); const over = () => !daemon || daemon.exitCode !== null || daemon.signalCode !== null; if (!over()) { daemon.kill("SIGTERM"); await waitUntil("the daemon stopping", over, { baseMs: 20_000 }).catch(() => daemon.kill("SIGKILL")); } };
 onShutdown(stop);
 const report = { version: null, before: null, after: null };
 

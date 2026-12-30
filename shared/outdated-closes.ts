@@ -66,6 +66,11 @@ const text = (list: readonly (string | null | undefined)[]) => list.filter((x): 
 const reposOf = (w: Workspace | undefined) => [...new Set(text([...(w?.prs ?? []).map(p => p.repo), w?.repo]).map(r => r.toLowerCase()))];
 const heldOf = (w: Workspace | undefined, running: ReadonlySet<string>): OpenAsk["held"] => w?.important ? "important" : w && (w.runtimeBusy || running.has(w.id)) ? "running" : null;
 const linkOf = (l: { pr?: string | null; url?: string | null; path?: string | null; card?: string | null }) => text([l.pr, l.url, l.path, l.card]).slice(0, 1);
+/** The pull requests a step's card is about (server/pr-steps-gate.ts); undefined for any other question. */
+const stepOf = (q: Question): string[] | undefined => {
+  const items = (q.acts ?? []).flatMap(a => { const act = a as { tool?: unknown; items?: { key?: unknown }[] } | null; return act?.tool === "pr_step" ? act.items ?? [] : []; });
+  return items.length ? text(items.map(i => typeof i.key === "string" && parsePrKey(i.key) ? i.key : null)) : undefined;
+};
 const questionWords = (q: Question) => ({ title: q.title, body: text([q.question, q.background, q.big, q.text, ...q.options.map(o => o.consequence)]), options: q.options.map(o => o.label), links: [...q.links.flatMap(linkOf), ...(q.prKey ? [q.prKey] : [])] });
 
 /**
@@ -83,7 +88,7 @@ export function openAsks(workspaces: readonly Workspace[], cards: readonly AskCa
       if (!isOpen(q)) continue;
       const task = q.taskId ? w.obligations.find(o => o.id === q.taskId) : undefined;
       const asker = q.askedBy ?? w.mainAgentId;
-      out.push({ id: `${w.id}/${q.id}`, workspaceId: w.id, agentId: asker ?? null, questionId: q.id, briefId: null, kind: "question", ...questionWords(q), askedAt: q.askedAt,
+      out.push({ id: `${w.id}/${q.id}`, workspaceId: w.id, agentId: asker ?? null, questionId: q.id, briefId: null, kind: "question", ...questionWords(q), step: stepOf(q), askedAt: q.askedAt,
         agentLoaded: !!asker && loaded(asker), held: heldOf(w, running), repos: reposOf(w), archived: false,
         later: off || later.has(asker ?? "") || deferredNow(q, now), taskId: q.taskId ?? null, mirror: q.taskRevision != null, quiet: !!q.quiet,
         // A task marked done may leave its question standing ("then which name?"); one dropped as not needed takes it along.
