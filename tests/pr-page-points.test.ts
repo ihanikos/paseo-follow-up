@@ -8,7 +8,7 @@ import { checkedApi } from "./support/checked-graphql";
 import { graphqlCost } from "./support/graphql-cost";
 import { httpApi } from "../server/github-api";
 import { GithubUsage, withGithub } from "../server/github-usage";
-import { githubHeld, olderView, type PrInboxView } from "../shared/pr-inbox";
+import { githubHeld, olderView, type InboxPr, type PrInboxView } from "../shared/pr-inbox";
 import { mergeInboxViews } from "../shared/prs-fleet";
 import { PrInbox, detailsQuery, threadsByIdQuery, THREADS_CHUNK, type PrInboxDeps } from "../server/pr-inbox";
 
@@ -215,6 +215,54 @@ test("a-merge-status-says-what-is-known: a read of an action's own PRs, also whi
   f.remaining = 4900; clock.now += 61 * MIN;
   const whole = await inbox.read(); assert.equal(whole.reading, true); assert.equal(whole.readingKeys, undefined);
   await inbox.read({ wait: true });
+});
+
+test("a-merge-status-says-what-is-known: every read that is out names the rows it brings, a reread with a search queued behind it too", async t => {
+  const GL = "gitlab.example.com/birch-co/web", key = (n: number) => `${REPO}#${n}`, keys = [key(460), key(461), `${GL}#7`];
+  const gated = () => { let open!: () => void, reach!: () => void; const gate = new Promise<void>(r => { open = r; }), reached = new Promise<void>(r => { reach = r; }); return { open, reached, wait: async () => { reach(); await gate; } }; };
+  const setup = async (remaining: number, gitlab = true) => {
+    const f = fake(ME, plain([460, 461])), clock = { now: START }; let gl: ReturnType<typeof gated> | null = null, mr: InboxPr | null = null;
+    const inbox = page(await tempDir(t, "prs-points-"), github([f]), clock, gitlab ? { gitlab: { hosts: () => ["gitlab.example.com"], list: async () => { await gl?.wait(); return { login: ME, prs: mr ? [mr] : [], bodies: {} }; } } } : {});
+    const { row } = await fresh(inbox); mr = { ...row(460), repo: GL, number: 7, url: `https://${GL}/-/merge_requests/7` };
+    f.remaining = remaining; await minute(inbox, clock);
+    /** An action on 460, its own read held at GitHub, and GitLab's answer held as well. */
+    const act = () => { const own = gated(); gl = gated(); f.onPrs = async () => { delete f.onPrs; await own.wait(); }; inbox.reviewSent(key(460), "comment"); clock.now += 1_000; return { own, gl }; };
+    /** Which rows the page says it is checking: 460, 461 and GitLab's, alone, beside an idle host and beside one that reads every row. */
+    const checking = (v: PrInboxView) => {
+      const said = (x: PrInboxView) => keys.map(k => !githubHeld(x, k, clock.now) && !!x.reading && (!x.readingKeys || x.readingKeys.includes(k)));
+      const idle = { ...v, prs: [], reading: false, readingKeys: undefined, waitUntil: null };
+      const shown = said(v).map((on, i) => on && v.prs.some(p => `${p.repo}#${p.number}` === keys[i]));
+      for (const other of [idle, { ...idle, reading: true }]) assert.deepEqual(said(mergeInboxViews([{ hostId: "a", view: v }, { hostId: "b", view: other }], "a").view), shown, "the same over two hosts");
+      return shown;
+    };
+    return { inbox, clock, act, checking, holdGitlab: () => gl = gated() };
+  };
+  const held = await setup(300);
+  const { own, gl } = held.act();
+  const both = await held.inbox.read({ fresh: true }); await own.reached;
+  assert.ok(both.waitUntil); assert.deepEqual(held.checking(both), [true, false, true], "held: the reread's PR, and GitLab's from the search behind it");
+  own.open(); await gl.reached;
+  assert.deepEqual(held.checking(await held.inbox.read()), [false, false, true], "held: GitLab's search alone");
+  gl.open(); await held.inbox.read({ wait: true });
+  assert.deepEqual(held.checking(await held.inbox.read()), [false, false, false], "nothing is out");
+
+  const alone = await setup(300, false), only = alone.act();
+  assert.deepEqual(alone.checking(await alone.inbox.read({ fresh: true })), [true, false, false], "held without GitLab: the reread alone");
+  only.own.open(); await alone.inbox.read({ wait: true });
+
+  const free = await setup(4900), a = free.act();
+  assert.deepEqual(free.checking(await free.inbox.read()), [true, false, false], "the reread alone");
+  assert.deepEqual(free.checking(await free.inbox.read({ fresh: true })), [true, true, true], "the search queued behind it brings every row");
+  a.own.open(); a.gl.open(); await free.inbox.read({ wait: true });
+
+  // Under a fifth left only background reads stop: the page's own search brings every row, a background one GitLab's.
+  const low = await setup(700); low.clock.now += 11 * MIN; await low.inbox.warm(); low.clock.now += 11 * MIN;
+  const back = low.holdGitlab(), warm = low.inbox.warm(); await back.reached;
+  const during = await low.inbox.read();
+  assert.equal(during.waitUntil, null); assert.deepEqual(low.checking(during), [false, false, true], "a background search GitHub's reserve holds");
+  back.open(); await warm;
+  const paged = low.holdGitlab(); assert.deepEqual(low.checking(await low.inbox.read({ fresh: true })), [true, true, true], "the page's own");
+  paged.open(); await low.inbox.read({ wait: true });
 });
 
 test("when a PR can't be read on its own, the whole list is read instead", async t => {

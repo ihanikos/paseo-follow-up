@@ -205,7 +205,7 @@ export const prInboxViewSchema = lazySchema(() => z.object({
     /** Why an agent stopped this merge, for the row (a-pr-step-needs-permission). */ why: z.string().optional() })),
   /** A search is running: the page reads again shortly instead of waiting for it (the reply never waits on GitHub). */
   reading: z.boolean().optional(),
-  /** While a read is out that brings only some rows, those PRs: the worker reads an action's own PRs again (invariant 1533), or, merged over several hosts, not every host reads (mergeInboxViews). */
+  /** While the reads that are out bring only some rows, those PRs: the worker reads an action's own PRs again (invariant 1533), GitHub's limit leaves a search GitLab alone, or, merged over several hosts, not every host reads (mergeInboxViews). */
   readingKeys: z.array(z.string()).optional(),
   /** Merged over several hosts: each GitHub PR whose row's host waits for GitHub's limit, and until when (`githubHeld`). */
   waits: z.record(z.string(), z.number()).optional(),
@@ -948,7 +948,7 @@ export const mergeUnknown = (p: InboxPr) => p.mergeable === "blocked" && !blocke
  * so, before running checks (an update runs them again), a reviewer nobody requires and who may merge.
  */
 const behindOnly = (p: InboxPr) => p.mergeable === "behind" && (p.decision === "approved" || p.decision === "none");
-/** GitHub's limit holds this PR's row until the reset: a read that is out asks GitLab only and brings nothing new for it, unless the worker names it (`readingKeys`: the open PR is read all the same, invariant 1533). */
+/** GitHub's limit holds this PR's row until the reset: a read that is out asks GitLab only and brings nothing new for it, unless the worker names it (`readingKeys`: the open PR is read all the same, invariant 1533, also with that read queued behind). */
 export function githubHeld(v: Pick<PrInboxView, "waitUntil" | "waits" | "readingKeys">, key: string, now: number): boolean {
   const until = v.waits ? v.waits[key] : v.readingKeys?.includes(key) ? null : isGithubRepo(repoOfKey(key)) ? v.waitUntil : null;
   return !!until && until > now;
