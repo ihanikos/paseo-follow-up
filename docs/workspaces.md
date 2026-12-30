@@ -40,12 +40,14 @@
   `background: true` is missing from Paseo's plain lists with its agents, which doesn't make it archived. After each full
   read the directory asks for the followed ones the plain list left out (`follows`, `askAsides`; `withFollowed` for one
   followed since), only when Paseo's `features.backgroundWorkspaces` says it knows `includeBackground`. Up to three are
-  asked by id, two requests each; more cost one list of every background workspace and agent. Nobody pays for one that
-  isn't followed. The answers stay apart in `DirectoryRows.background` and `backgroundAgents`: `followedRow` and
+  asked by id, two requests each; more are found in one list of the background workspaces, and only when more than three
+  are there do their agents come from one list of every agent. Nobody pays for one that isn't followed. One Paseo has no
+  workspace for (often a record whose main agent was never archived) isn't asked about again on full reads: only when
+  its agent's turn, its tool call or an event names it (`heardOf`), or a look at it ten minutes later. The answers stay apart in `DirectoryRows.background` and `backgroundAgents`: `followedRow` and
   `allAgents` read them for that workspace's own look, its Needs you row and an agent named by its id; no list, count,
   search or discovery does, so Follow-up finds no PRs in such a workspace's chats by itself (`register_pr` works). A
   request that fails keeps what was known and is asked again: it never reads as archived. Tests:
-  `tests/followed-background-workspace.test.ts` and, on a real Paseo, `scripts/check-followed-background.mjs`. Reopening also clears the main agent's
+  `tests/followed-background-workspace.test.ts`, `tests/background-agent-gets-its-message.test.ts` and, on a real Paseo, `scripts/check-followed-background.mjs`. Reopening also clears the main agent's
   Needs-you row (`Inbox.reopen`). While Paseo still has the workspace archived, every write tool (`agentWorkspace`
   with `write`: `ask_question`, `update_obligation`, `register_pr`, ...) refuses with why and what to call
   (`archivedAskError`: `needs_you` kind=decision, and ask the developer to unarchive it), never an ok that records an

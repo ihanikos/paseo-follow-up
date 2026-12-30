@@ -1678,6 +1678,7 @@ export default function contribute(host: PluginServerContext) {
    * did it). True when the workspace is (now) followed; false when Paseo still has it archived.
    */
   const reopenForCaller = async (agent: { id: string; workspaceId?: string | null; archivedAt?: string | null }): Promise<boolean> => {
+    gateway.directory.heardOf(agent.workspaceId);
     const record = (await store.snapshot()).workspaces.find(w => w.id === agent.workspaceId);
     if (!record?.archived || !record.enable_tracking || record.mainAgentId !== agent.id) return !record?.archived;
     const rows = await gateway.directory.read().catch(() => null);

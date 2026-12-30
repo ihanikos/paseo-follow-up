@@ -50,7 +50,7 @@ const BY_CREATION = [{ key: "created_at", direction: "desc" }];
 /** The order Paseo gives a list nobody sorted, for whoever takes the first agent of some kind. Stable where it isn't said. */
 const updatedOf = (agent: Agent) => (agent as Agent & { updatedAt?: string | null }).updatedAt ?? "";
 const latestFirst = (a: { agent: Agent }, b: { agent: Agent }) => { const x = updatedOf(a.agent), y = updatedOf(b.agent); return x === y ? 0 : x < y ? 1 : -1; };
-/** Up to this many followed background workspaces are asked for by id, two requests each. More: one list of every background one. */
+/** Up to this many followed workspaces are asked for by id, and up to this many of those there for their agents. More: one list of all. */
 const ASIDE_BY_ID = 3;
 /** One followed background workspace as Paseo answered (asked as number `ask`). `row` null: Paseo has none, so it is archived. */
 type Aside = { ask: number; row: WorkspaceRow | null; agents: { agent: Agent }[] };
@@ -117,6 +117,14 @@ export class DaemonDirectory {
   follows: () => Promise<readonly Followed[]> = async () => [];
   /** The followed workspaces the plain list left out, by id: their main agent, and the read that asked since the last full one. */
   private asides = new Map<string, { mainAgentId: string; read: Promise<void> | null }>();
+  /**
+   * The followed ones Paseo has no workspace for, by when it said so: often a record whose main agent was never archived.
+   * No full read asks about them again; a look at one does past the backstop, or once it is heard of (`heardOf`).
+   */
+  private none = new Map<string, number>();
+  private knownGone(id: string): boolean { return cacheAge(this.now(), this.none.get(id) ?? -Infinity) < BACKSTOP_REFRESH_MS; }
+  /** Something says this workspace is there (its agent's turn or tool call, its event): the next look and full read ask again. */
+  heardOf(workspaceId: string | null | undefined): void { if (workspaceId && this.none.delete(workspaceId)) this.asides.delete(workspaceId); }
   private isAside(workspaceId: string | null | undefined): boolean { return !!this.rows?.background?.some(w => w.id === workspaceId); }
   private rows: (DirectoryRows & { at: number; projectsAt: number }) | null = null;
   /**
@@ -296,26 +304,28 @@ export class DaemonDirectory {
 
   /**
    * Followed workspaces that Paseo's plain list leaves out, each with its agents: by id, which Paseo answers without
-   * building any other, or past ASIDE_BY_ID from one list of every background one. A Paseo that doesn't know
+   * building any other. More than ASIDE_BY_ID are found in one list of the background workspaces, and only when more
+   * than that are there do their agents come from one list of every agent. A Paseo that doesn't know
    * `includeBackground` refuses it, and has no such workspace.
    */
   private askAsides(client: Daemon, followed: readonly Followed[]): Promise<Aside>[] {
     const ask = ++this.asks;
     if (client.getLastServerInfoMessage?.()?.features?.backgroundWorkspaces !== true) return followed.map(async () => ({ ask, row: null, agents: [] }));
-    if (followed.length <= ASIDE_BY_ID) return followed.map(async w => {
-      const row = (await this.workspacesOf(client, { query: w.id, includeBackground: true })).find(row => row.id === w.id) ?? null;
-      return { ask, row, agents: row ? await this.agentsOf(client, { filter: { workspaceId: w.id }, includeBackground: true }) : [] };
+    const all = followed.length > ASIDE_BY_ID ? this.workspacesOf(client, { includeBackground: true }) : null;
+    const found = followed.map(async ({ id }) => (await (all ?? this.workspacesOf(client, { query: id, includeBackground: true }))).find(row => row.id === id) ?? null);
+    const there = Promise.allSettled(found).then(rows => rows.filter(row => row.status === "fulfilled" && row.value).length);
+    let everyAgent: Promise<{ agent: Agent }[]> | null = null;
+    return followed.map(async ({ id }, i) => {
+      const row = await found[i]!;
+      if (!row) return { ask, row, agents: [] };
+      if (await there <= ASIDE_BY_ID) return { ask, row, agents: await this.agentsOf(client, { filter: { workspaceId: id }, includeBackground: true }) };
+      return { ask, row, agents: (await (everyAgent ??= this.agentsOf(client, { includeBackground: true }))).filter(({ agent }) => agent.workspaceId === id) };
     });
-    const lists = Promise.all([this.workspacesOf(client, { includeBackground: true }), this.agentsOf(client, { includeBackground: true })]).then(([rows, agents]) => {
-      const there = new Map<string, { agent: Agent }[]>();
-      for (const row of agents) if (row.agent.workspaceId) { const group = there.get(row.agent.workspaceId); if (group) group.push(row); else there.set(row.agent.workspaceId, [row]); }
-      return { rows: new Map(rows.map(row => [row.id, row])), there };
-    });
-    return followed.map(async ({ id }) => { const { rows, there } = await lists; const row = rows.get(id) ?? null; return { ask, row, agents: row ? there.get(id) ?? [] : [] }; });
   }
   /** Puts one's answer into the rows. `was`: the rows before a full read, whose agents asked about later than this stay. */
   private place(id: string, { ask, row, agents }: Aside, was: DirectoryRows = this.rows!): void {
     const rows = this.rows!;
+    if (row) this.none.delete(id); else this.none.set(id, this.now());
     rows.background = [...(rows.background ?? []).filter(w => w.id !== id), ...(row ? [row] : [])];
     const later = row ? (was.backgroundAgents ?? []).filter(({ agent }) => agent.workspaceId === id && (this.asked.get(agent.id) ?? 0) > ask) : [];
     rows.backgroundAgents = [...(rows.backgroundAgents ?? []).filter(({ agent }) => agent.workspaceId !== id), ...later];
@@ -331,7 +341,7 @@ export class DaemonDirectory {
   async withFollowed(w: Followed, rows?: DirectoryRows): Promise<DirectoryRows> {
     const { id, mainAgentId } = w;
     rows ??= await this.read();
-    if (rows.workspaces.some(w => w.id === id)) return rows;
+    if (rows.workspaces.some(w => w.id === id) || this.knownGone(id)) return rows;
     let aside = this.asides.get(id);
     if (aside) aside.mainAgentId = mainAgentId; else this.asides.set(id, aside = { mainAgentId, read: null });
     const entry = aside;
@@ -388,7 +398,9 @@ export class DaemonDirectory {
         Promise.resolve().then(() => { this.count("project.list.request"); return client.listProjects(); }).then(c => c.projects, () => { failedProjects = true; return this.rows?.projects ?? []; }),
       ]);
       const plain = new Set(workspaces.map(w => w.id));
-      const followed = (await this.follows().catch(() => [...this.asides].map(([id, { mainAgentId }]) => ({ id, mainAgentId })))).filter(w => !plain.has(w.id));
+      const follows = await this.follows().catch(() => null), ids = follows && new Set(follows.map(w => w.id));
+      for (const id of [...this.none.keys()]) if (plain.has(id) || ids && !ids.has(id)) this.none.delete(id);
+      const followed = (follows ?? [...this.asides].map(([id, { mainAgentId }]) => ({ id, mainAgentId }))).filter(w => !plain.has(w.id) && !this.none.has(w.id));
       return { agents, workspaces, projects: catalog, list, followed, answers: await Promise.allSettled(this.askAsides(client, followed)) };
     });
     this.loading = loading;
@@ -641,6 +653,7 @@ export class DaemonDirectory {
   // Lifecycle events. Each patches what it knows; anything it can't know (titles, message times) waits for the
   // next due re-read.
   turnStarted(agent: HookAgent, turnId: string | null): void {
+    this.heardOf(agent.workspaceId);
     // A turn runs only on an agent Paseo unarchived (a prompt unarchives it, with no event of its own).
     this.archived.delete(agent.id);
     // Newer than whatever a read in flight answers, and than a close before it (loaded again since).
@@ -671,10 +684,12 @@ export class DaemonDirectory {
   }
   /** A new agent: its full snapshot (labels, parent) comes from one fetch_agent, so discovery can place it. */
   async agentCreated(agent: HookAgent): Promise<void> {
+    this.heardOf(agent.workspaceId);
     if (!this.rows) return;
     await this.connect(client => this.live(client, agent.id)).catch(() => { this.dirty = true; });
   }
   workspaceCreated(workspace: { id: string; projectId: string | null; name: string | null }): void {
+    this.heardOf(workspace.id);
     if (!this.rows) return;
     if (!this.rows.workspaces.some(w => w.id === workspace.id)) this.rows.workspaces.push({ id: workspace.id, name: workspace.name ?? "", projectId: workspace.projectId, labels: [] });
     if (workspace.projectId && !this.rows.projects.some(p => p.projectId === workspace.projectId)) this.projectsStale = true;
