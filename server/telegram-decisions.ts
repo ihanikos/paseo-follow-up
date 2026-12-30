@@ -122,8 +122,13 @@ export type PutDecision = { workspaceId: string; questionId: string; question: D
  * `sent`: something is out, the opening line too. `notSent`: which didn't go, and why.
  */
 export type Put<C> = { id: C | null; sent: boolean; messages: string[]; duplicate?: true; before?: string[]; notSent?: string[] };
-/** A message that is out: its id, and with pictures how many went and the notes about the others. `before`: it went earlier, under the same key. */
-export type Out<C> = { id: C; pictures?: number; notes?: readonly string[]; before?: boolean };
+/**
+ * What a send put on the line, as its redaction left it then: the words, the captions in their order, and the labels of
+ * the buttons that went. The read-back shows these; filtering again could give what later rules make of them.
+ */
+export type SentWords = { text: string; captions?: readonly string[]; labels?: readonly { text: string; data: string }[] };
+/** A message that is out: its id, what went (`read`), and with pictures how many went and the notes about the others. `before`: it went earlier, under the same key. */
+export type Out<C> = { id: C; pictures?: number; notes?: readonly string[]; before?: boolean; read?: SentWords };
 /** Some of it went out and the rest didn't: the same key sends only the rest. */
 export class PartlySent extends Error {}
 /** What became of a message for the line itself. */
@@ -341,7 +346,7 @@ export class TelegramDecisions<C extends number | string = number> {
       if (several && text.trim() && !had.length) {
         const out = o.dry ? null : await this.out(route, text.trim(), `${key}:opening`, by, [], []);
         if (!o.dry) { if (out === null) return null; went = true; }
-        if (!out?.before) messages.push(await this.asRead(text.trim()));
+        if (!out?.before) messages.push(await this.asRead(text.trim(), [], null, 0, [], out?.read));
       }
       const out: string[] = [], before = had.map(y => `${y.questionId} in ${y.workspaceId}`);
       for (const x of each) {
@@ -350,14 +355,14 @@ export class TelegramDecisions<C extends number | string = number> {
         const next = ready.find(y => y.open.workspaceId === x.workspaceId && y.open.questionId === x.questionId);
         if (!next) continue;
         const { open, pictures, buttons } = next;
-        const words = (pictures: number, notes: readonly string[] = []) => this.asRead(open.text.trimEnd(), buttons, x.question, pictures, notes);
+        const words = (pictures: number, notes: readonly string[] = [], went?: SentWords) => this.asRead(open.text.trimEnd(), buttons, x.question, pictures, notes, went);
         if (o.dry) { const note = missingNote(pictures); messages.push(await words(pictures.filter(p => "bytes" in p).length, note ? [note] : [])); continue; }
         try {
           const gone = await this.withAlbum(pictures, with_ => this.out(route, open.text.trimEnd(), x.key, by, buttons, with_));
           if (gone === null) { notSent.push(`${name} was held back by this line's redaction.`); continue; }
           open.messageId = gone.id; if (this.o.threadOf) open.thread = this.o.threadOf(route, gone.id);
           went = true; id ??= gone.id; out.push(name);
-          if (gone.before) before.push(name); else messages.push(await words(gone.pictures ?? 0, gone.notes));
+          if (gone.before) before.push(name); else messages.push(await words(gone.pictures ?? 0, gone.notes, gone.read));
           await this.keep(s, [open]);
         } catch (error) {
           if (!went || !several) throw error;
@@ -394,16 +399,16 @@ export class TelegramDecisions<C extends number | string = number> {
       ...sideBySide(shows.map((w): Button => ({ text: w === TEXT ? this.text.showText : this.text.showTold(starting > 1 ? w : null), data: `qs:${token}:${w}` }))),
     ];
   }
-  /** A message for the one who sends it: as the developer reads it, then its buttons and what each of the others shows. */
-  private async asRead(text: string, buttons: readonly (readonly Button[])[] = [], q: DecisionQuestion | null = null, pictures = 0, notes: readonly string[] = []): Promise<string> {
-    const seen = this.o.shown ? await this.o.shown(text).catch(() => null) : text;
+  /** A message for the one who sends it: as the developer reads it, then its buttons and what each of the others shows. `went`: what the send says went; without it (a dry run) the line's redaction as it is now. */
+  private async asRead(text: string, buttons: readonly (readonly Button[])[] = [], q: DecisionQuestion | null = null, pictures = 0, notes: readonly string[] = [], went?: SentWords): Promise<string> {
+    const seen = went ? went.text : this.o.shown ? await this.o.shown(text).catch(() => null) : text;
     if (seen === null) return "(This line's redaction holds this message back.)";
     // A label and a note pass the line's redaction on their own, as they do when they go out: one it drops isn't there.
     const plain = async (t: string) => this.o.shown ? this.o.shown(t, true).catch(() => null) : t;
-    const rows = (await Promise.all(buttons.map(async row => (await Promise.all(row.map(async b => { const label = await plain(b.text); return label === null ? "" : `[${label}${b.primary && this.text.highlights ? " (highlighted)" : ""}]`; }))).filter(Boolean).join(" ")))).filter(Boolean).join("\n");
+    const rows = (await Promise.all(buttons.map(async row => (await Promise.all(row.map(async b => { const label = went ? went.labels?.find(l => l.data === b.data)?.text ?? null : await plain(b.text); return label === null ? "" : `[${label}${b.primary && this.text.highlights ? " (highlighted)" : ""}]`; }))).filter(Boolean).join(" ")))).filter(Boolean).join("\n");
     const behind = [];
     if (q) for (const b of buttons.flat()) if (b.data.startsWith("qs:")) { const it = await this.behind(q, b.data.slice(b.data.lastIndexOf(":") + 1)); if (it) behind.push(`[${b.text}] shows:\n${"refused" in it ? this.text.showRefused : it.messages.map(m => m.text).join("\n")}`); }
-    return [pictures ? `(${pictures} ${pictures === 1 ? "picture" : "pictures"} just before it)` : "", ...(await Promise.all(notes.map(plain))).map(n => n ?? ""), this.text.read(seen).trimEnd(), rows, ...behind].filter(Boolean).join("\n\n");
+    return [pictures ? `(${pictures} ${pictures === 1 ? "picture" : "pictures"} just before it)` : "", ...(went ? notes : await Promise.all(notes.map(plain))).map(n => n ?? ""), this.text.read(seen).trimEnd(), rows, ...behind].filter(Boolean).join("\n\n");
   }
   /**
    * What a button shows of a card, whole, as the messages it goes in (unescaped; `plain`: every character stays as it is),

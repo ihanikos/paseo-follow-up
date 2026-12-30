@@ -469,8 +469,8 @@ The Assistant's message with its buttons (`buttons-under-the-assistants-message`
 - **Several go one after the other**, in order, in the same thread, each kept in `decisions.json` as soon as it is out
   under a key of its own. When one fails, or Paseo stops in between, what went out stays answerable, the error says
   which that is, and the same call again sends only the rest. One that closed meanwhile is then left out and named (`notSent`).
-- **The sender sees what went out.** The answer's `messages` are the messages as the developer reads them, after redaction,
-  with their buttons and what stands behind them: the pictures that really went, and the note about one that didn't.
+- **The sender sees what went out.** The answer's `messages` are the messages as the developer reads them, as redaction left
+  them when they went (a dry run: as it is now), with their buttons and what stands behind them: the pictures that really went, and the note about one that didn't.
   The same key again answers `duplicate` without them, and after a send that broke off `before` names what was out
   already. `sent` is true as soon as anything went, the opening line too. `dry_run: true` gives the messages and sends
   nothing, for any message.

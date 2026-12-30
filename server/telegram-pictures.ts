@@ -2,6 +2,7 @@ import { open } from "node:fs/promises";
 import { sniffImageType } from "../shared/images";
 import { resolveInside } from "./cards";
 import type { TgUpload } from "./telegram-api";
+import type { SentWords } from "./telegram-decisions";
 import { untag } from "./telegram-html";
 import { botText } from "./telegram-text";
 
@@ -20,19 +21,18 @@ export function missingNote(pictures: readonly OutPicture[]): string | null {
   return missing.length ? botText.picturesFailed(missing.length, missing.join("; ")) : null;
 }
 
-/**
- * A message without decisions as the developer reads it, once the line's redaction (`outgoing`) is done with it: its
- * words, the captions, how many pictures, and the notes about the others. `went`: what became of it; without it, what
- * would go. Null: held back.
- */
-export async function asReadThere(outgoing: (text: string, mode: "html" | "plain") => Promise<string | null>, text: string | undefined, pictures: readonly OutPicture[], went?: { pictures?: number; notes?: readonly string[] }): Promise<string[] | null> {
-  const seen = await Promise.all([text, ...pictures.map(p => p.caption)].flatMap(t => t?.trim() ? [outgoing(t, "html")] : []));
-  if (seen.includes(null)) return null;
-  const count = went ? went.pictures ?? 0 : pictures.filter(p => "bytes" in p).length, note = missingNote(pictures);
-  // Those of a message that went passed the filter then.
-  const notes = went ? went.notes ?? [] : note ? [await outgoing(note, "plain")].filter(n => n !== null) : [];
-  return [...seen.map(t => untag(t!)), ...(count ? [`(${count} ${count === 1 ? "picture" : "pictures"})`] : []), ...notes];
+/** A message's lines for its sender: the words and captions without their markup, how many pictures, and the notes about the others. */
+const lines = (words: readonly string[], pictures: number, notes: readonly string[]) => [...words.map(untag), ...(pictures ? [`(${pictures} ${pictures === 1 ? "picture" : "pictures"})`] : []), ...notes];
+
+/** A message without decisions as the developer would read it (a dry run), once the line's redaction (`outgoing`) is done with it. Null: held back. */
+export async function asReadThere(outgoing: (text: string, mode: "html" | "plain") => Promise<string | null>, text: string | undefined, pictures: readonly OutPicture[]): Promise<string[] | null> {
+  const seen = await Promise.all([text, ...pictures.map(p => p.caption)].flatMap(t => t?.trim() ? [outgoing(t, "html")] : [])), words = seen.filter(t => t !== null);
+  if (words.length < seen.length) return null;
+  const note = missingNote(pictures), told = note && await outgoing(note, "plain");
+  return lines(words, pictures.filter(p => "bytes" in p).length, told ? [told] : []);
 }
+/** One that went, from what its send says went: filtering it again could show what later rules make of it. */
+export const asItWent = (went: { read: SentWords; pictures?: number; notes?: readonly string[] }) => lines([went.read.text, ...went.read.captions ?? []].filter(Boolean), went.pictures ?? 0, went.notes ?? []);
 
 /** Telegram's limit for a photo upload. */
 export const PHOTO_BYTES = 10 * 1024 * 1024;

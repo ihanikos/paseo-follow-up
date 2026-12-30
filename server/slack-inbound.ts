@@ -4,6 +4,7 @@ import { writeFileAtomic } from "./atomic-write";
 import { backoffMs, channelInput, firstWords, threadPost, toldPost, type ChannelAuthor, type Forward, type ThreadContext, type ThreadPost } from "../shared/channel";
 import { LineNotes } from "./line-notes";
 import { failedLines, imageNames, imagesFit, inOrder, ITEM_IMAGES, LineImages, type LineImage, type LineImagesOptions, type Picture } from "./line-images";
+import type { SentWords } from "./telegram-decisions";
 import type { ImageRef } from "../shared/images";
 import { MemberChanged, MissingFilesScope, NoFileAccess, NotSlackFile, type SlackClip, type SlackMessage, type SlackPress } from "./slack";
 import { NeedsFfmpeg } from "./slack-voice";
@@ -90,7 +91,8 @@ type State = {
   last: { ts: string; root: string } | null;
   seen: string[]; delivered: string[]; threads: Thread[]; sent: Sent[]; notes?: Note[];
 };
-export type SlackReplyResult = { sent: boolean; ts: string | null; duplicate?: true; filtered?: true };
+/** `read`: what went, as the filter left it; only of a send that went now. */
+export type SlackReplyResult = { sent: boolean; ts: string | null; duplicate?: true; filtered?: true; read?: SentWords };
 /** `primary`: the option the agent recommends, in Slack's own style for it. */
 export type SlackButton = { text: string; data: string; primary?: true };
 /** A decision's button: an option, or something it shows (server/telegram-decisions.ts `press`). */
@@ -379,7 +381,7 @@ export class SlackInbound {
       this.keep(s, { ...t, posts: post ? [...t.posts, post].slice(-POSTS_KEPT) : t.posts });
       // Slack took it: it stays sent here even when the save fails (the next save writes it), so a retry never posts twice.
       await this.save().catch(error => this.o.log?.(`slack: a sent message couldn't be saved yet: ${String((error as Error)?.message ?? error).slice(0, 200)}`));
-      return { sent: true, ts: posted.ts };
+      return { sent: true, ts: posted.ts, read: { text: kept, labels: labels.map(({ text, data }) => ({ text, data })) } };
     });
   }
 

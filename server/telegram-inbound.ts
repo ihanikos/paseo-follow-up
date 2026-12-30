@@ -13,6 +13,7 @@ import type { ImageRef } from "../shared/images";
 import { forwardOrigin, pictureOf, undeliveredParts, type ForwardOrigin } from "./telegram-content";
 import { untag } from "./telegram-html";
 import { missingNote, type OutPicture } from "./telegram-pictures";
+import type { SentWords } from "./telegram-decisions";
 import { botText } from "./telegram-text";
 
 /**
@@ -120,6 +121,8 @@ export type ReplyResult = {
   pictures?: number; fallback?: true;
   /** The notes sent about pictures that didn't go (the developer read them too). */
   notes?: string[];
+  /** What went, as the filter left it: only of a send that went now. */
+  read?: SentWords;
 };
 
 export const QUIET_MS = 30_000;
@@ -367,6 +370,7 @@ export class TelegramInbound {
       const quote = replyTo !== null ? { reply_parameters: { message_id: replyTo, allow_sending_without_reply: true } } : {};
       const rows = await this.keyboard(buttons);
       const markup = rows.length ? { reply_markup: { inline_keyboard: rows } } : {};
+      const read: SentWords = { text: kept, captions: captions.filter(c => !!c) as string[], labels: rows.flat().map(b => ({ text: b.text, data: b.callback_data })) };
       const ids: number[] = [];
       let plain = false;
       /**
@@ -454,13 +458,13 @@ export class TelegramInbound {
         if (!ids.length) throw new Error("Nothing to send.");
         s.sent = [...s.sent, { key, chatId, messageId: first }].slice(-SENT_KEPT);
         await this.save();
-        return { sent: true, messageId: first, pictures: sent, ...(refused !== null || missing.length ? { fallback: true as const } : {}), ...(told.length ? { notes: told } : {}), ...(plain ? { plain: true as const } : {}) };
+        return { sent: true, messageId: first, read, pictures: sent, ...(refused !== null || missing.length ? { fallback: true as const } : {}), ...(told.length ? { notes: told } : {}), ...(plain ? { plain: true as const } : {}) };
       }
       const messageId = ids[0];
       s.sent = [...s.sent, { key, chatId, messageId }].slice(-SENT_KEPT);
       this.keep(s, chatId, [messageId], by, untag(kept));
       await this.save();
-      return { sent: true, messageId, ...(plain ? { plain: true as const } : {}) };
+      return { sent: true, messageId, read, ...(plain ? { plain: true as const } : {}) };
     });
   }
 
