@@ -145,6 +145,8 @@ export class PrAnswers {
       if (was.last !== null && was.last !== last.id) return no(`${after ? `${after}. ` : ""}Somebody wrote in this thread since you read it.`, "Read pr_detail again, then answer what it says now.");
       const wrong = noLongerFits({ thread: a.thread, last: last.id, body: a.body ?? null, resolve: !!a.resolve }, now);
       if (wrong) return no(wrong);
+      // A Dismiss whose minute ended meanwhile is a not now, and its timer may still be behind this in the queue.
+      await this.settle(workspaceId);
       const g = await this.group(workspaceId, a.key), kept = g?.answers.find(x => x.thread === a.thread);
       // The same mark as withHeld's (server/deployment-anchor.ts): an edit after it is something new, as a comment is.
       const down = g?.no.find(x => x.thread === a.thread && x.last === last.id && (last.edited ?? last.at) <= Date.parse(x.at));

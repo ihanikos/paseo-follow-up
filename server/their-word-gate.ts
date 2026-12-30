@@ -236,7 +236,8 @@ export class TheirWord {
       const key = (c: Cover) => act.part ? `${c.target.key} ${act.part}` : c.target.key;
       const now = this.now(), used = (await this.load()).filter(u => now - Date.parse(u.at) < USED_KEPT_MS);
       // A part is one act by itself, whichever of its words allowed it: "answer them" and "resolve them" resolve a thread once.
-      const taken = (c: Cover) => used.some(u => u.message === c.by && (act.part ? u.target === key(c) : u.verb === act.verb && (c.loose || u.loose || u.target === key(c))));
+      // Before 2.12 beta 13 "resolve them" was kept under the thread alone, without " resolve".
+      const taken = (c: Cover) => used.some(u => u.message === c.by && (act.part ? u.target === key(c) || u.verb === "resolve" && `${u.target} resolve` === key(c) : u.verb === act.verb && (c.loose || u.loose || u.target === key(c))));
       if (covers.some(taken)) return covers.map(c => taken(c) ? { ...c, by: null, why: "You said it once, and it was done then." } : c);
       await this.save([...used, ...covers.map(c => ({ message: c.by!, verb: act.verb, target: key(c), at: new Date(now).toISOString(), ...(c.loose ? { loose: true as const } : {}) }))]);
       return [...covers];

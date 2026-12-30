@@ -1927,6 +1927,13 @@ export class PrInbox {
    * when any of it couldn't be read; one that is gone is left out.
    */
   async threadTails(key: string, ids: readonly string[]): Promise<Tails> {
+    const written = new Set<string>();
+    this.tailReads.add(written);
+    try { return await this.readTails(key, ids, written); } finally { this.tailReads.delete(written); }
+  }
+  /** The reads of threads on their way, each with the threads a write went to meanwhile: what it says of those may be older. */
+  private tailReads = new Set<Set<string>>();
+  private async readTails(key: string, ids: readonly string[], written: ReadonlySet<string>): Promise<Tails> {
     const { repo, number } = parsePrKey(key)!;
     if (forgeOf(repo) !== "github") throw new Error("Follow-up can't answer review comments on GitLab.");
     const [owner, name] = repo.split("/"), threads: [string, ThreadTail][] = [];
@@ -1941,7 +1948,7 @@ export class PrInbox {
     }
     // What the kept read says of them follows, so a write after this one goes by the thread as it is now.
     const kept = this.details.get(key), fresh = new Map(threads);
-    if (kept) kept.value = { ...kept.value, threads: kept.value.threads.map(t => { const now = fresh.get(t.id); return now ? { ...t, resolved: now.resolved, canReply: now.canReply, canResolve: now.canResolve } : t; }) };
+    if (kept) kept.value = { ...kept.value, threads: kept.value.threads.map(t => { const now = written.has(t.id) ? undefined : fresh.get(t.id); return now ? { ...t, resolved: now.resolved, canReply: now.canReply, canResolve: now.canResolve } : t; }) };
     return { open: open === true, threads: fresh };
   }
   /** Why an agent can't take this action here, by the repository's Review comments setting; null for the developer. */
@@ -1971,7 +1978,8 @@ export class PrInbox {
    */
   async threadAct(key: string, id: string, action: ThreadAction, body: string | undefined, actor: Actor): Promise<ReviewThread> {
     let out = false;
-    try { return await this.threadWrite(key, id, action, body, actor, () => { out = true; }); }
+    const wrote = () => { for (const read of this.tailReads) read.add(id); };
+    try { return await this.threadWrite(key, id, action, body, actor, () => { out = true; wrote(); }); }
     catch (error) { throw !out || error instanceof UnsettledError ? Object.assign(error as Error, { posted: false }) : error; }
   }
   private async threadWrite(key: string, id: string, action: ThreadAction, body: string | undefined, actor: Actor, goesOut: () => void): Promise<ReviewThread> {
@@ -2003,6 +2011,8 @@ export class PrInbox {
       if (!th || typeof th.isResolved !== "boolean") throw notTaken(reply, `${changeNoun([repo]).site} didn't confirm it.`);
       next = { ...t, resolved: th.isResolved };
     }
+    // Again: a read that began after the write went out may still have the state before it.
+    goesOut();
     const kept = this.details.get(key);
     if (kept) kept.value = { ...kept.value, threads: kept.value.threads.map(x => x.id === id ? next : x) };
     // Its row is read again on the next ask (its threads column); the rest of the list keeps its own time.

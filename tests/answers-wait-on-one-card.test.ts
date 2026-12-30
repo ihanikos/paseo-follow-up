@@ -15,7 +15,7 @@ import { developerAnswer, dismissQuestion, undoDismiss } from "../server/questio
 import { rpcBridge } from "../server/rpc-bridge";
 import { Store } from "../server/store";
 import { tasksFor } from "../server/tasks";
-import { TheirWord } from "../server/their-word-gate";
+import { TheirWord, WORDS_FILE } from "../server/their-word-gate";
 import { ASSISTANT_KEY, holderOf } from "../shared/model";
 import { DEVELOPER } from "../shared/actor";
 import { prWait } from "../shared/overview-waits";
@@ -25,6 +25,7 @@ import { isOpen, type Question } from "../shared/questions";
 import { emptyPrWorkflowConfig, prWorkflowConfigSchema, workflowFor } from "../shared/workflows";
 import { clock, pr, snapshot, workspace } from "./fixtures";
 import { tempDir, testStore } from "./support/store-temp-dir";
+import { until } from "./support/until";
 
 // answers-wait-on-one-card: what an agent answers on review comments goes out by the setting, on the developer's word or on their press. Invented data only.
 
@@ -489,12 +490,11 @@ test("what they allowed at the start is held against the thread as it is when it
   assert.equal(await covered, false, "somebody wrote there before anything was sent");
 });
 
-const until = async (done: () => Promise<boolean>) => { for (let i = 0; i < 2000 && !await done(); i++) await new Promise(r => setImmediate(r)); };
 test("a press that a restart cut off before it began says at once what didn't go, on the next card", async t => {
   const f = await world(t); await f.reply("T1"); await f.reply("T2"); await f.end(); const q = await f.card();
   await f.store.mutateWorkspace("workspace", x => { developerAnswer(x, q.id, "A", undefined, "send", f.w.now, DEVELOPER, { shown: { starts: startsOf(q, "A"), whole: true } }); });
   f.writes("T1"); await f.restart();
-  await until(async () => (await f.open()).length > 0);
+  await until(async () => (await f.open()).length > 0, "the next card");
   assert.deepEqual(f.w.sent, ["T2: Renamed T2."]);
   assert.match((await f.card()).background!, /src\/part1\.ts:1: Not sent\. Somebody wrote in the thread/);
 });
@@ -523,6 +523,24 @@ test("\"answer the comments and resolve them\" resolves a thread once, also when
   const f = await world(t); f.says("answer the comments and resolve them"); f.w.now += 5_000;
   await f.resolve("T1"); f.w.threads.get("T1")!.resolved = false;
   assert.equal((await f.resolve("T1")).prepared, true); assert.deepEqual(f.w.sent, ["T1 resolved"]);
+});
+
+test("a message that resolved a thread before the update isn't used for it again after it", async t => {
+  for (const said of ["resolve the comments", "answer the comments and resolve them"]) {
+    const f = await world(t); f.says(said); f.w.now += 5_000;
+    await f.resolve("T1"); assert.deepEqual(f.w.sent, ["T1 resolved"], said);
+    // As the version before wrote it: under the thread alone.
+    const file = join(f.dir, WORDS_FILE), kept = JSON.parse(await readFile(file, "utf8")); kept.used[0].target = kept.used[0].target.replace(/ resolve$/, ""); assert.equal(kept.used[0].verb, "resolve"); await writeFile(file, JSON.stringify(kept));
+    await f.restart(); f.w.threads.get("T1")!.resolved = false;
+    assert.equal((await f.resolve("T1")).prepared, true, said); assert.deepEqual(f.w.sent, ["T1 resolved"], said);
+  }
+});
+
+test("a Dismiss whose minute ends while the thread is read is a not now, not a new card", async t => {
+  const f = await world(t); await f.reply("T1"); await f.end(); const q = await f.card();
+  await f.store.mutateWorkspace("workspace", x => { dismissQuestion(x, q.id, DEVELOPER, f.w.now); }); f.w.now += UNDO_MS;
+  assert.match((await f.reply("T1", "Again.")).why!, /already said not now/);
+  await f.end(); assert.deepEqual(await f.open(), []);
 });
 
 test("after a not now, a comment that was edited asks again, as a new one does", async t => {
