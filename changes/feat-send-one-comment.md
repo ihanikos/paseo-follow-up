@@ -1,2 +1,3 @@
 - Send one comment right away: Send now, beside Add to review, puts just that comment or reply on GitHub, with a few seconds to undo.
 - A bar at the bottom of a pull request says how many of your comments aren't sent yet, takes you to each, and sends them all.
+- If a review breaks off halfway and you finish it on github.com, comments that never got there stay in Follow-up, and Submit says which ones.

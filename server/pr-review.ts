@@ -23,7 +23,7 @@ import { actorBy, type Actor } from "../shared/actor";
 import { forgeOf, parsePrKey, isGithubRepo, prRef } from "../shared/forge";
 import { REPLY_MAX } from "../shared/pr-inbox";
 import {
-  ALREADY, APPROVED_ALREADY, GONE, GITHUB_EVENT, NEW_COMMITS, OPEN_THERE, REVIEW_COMMENTS_MAX, heldKey, QUOTE_MAX, areaWords, foundWaiting, linesOf, oldCode, onBase, outThreads, type CodeLine, type DiffFile, type OutThread, type WaitingComment, descriptionImages, descriptionText, fitBox, gitlabPlanBody, locateQuote, quoteOf, reviewBody, reviewDraftSchema, reviewRefusal, reviewView, heldView, fold,
+  ALREADY, APPROVED_ALREADY, GONE, GITHUB_EVENT, NEW_COMMITS, OPEN_THERE, REVIEW_COMMENTS_MAX, heldKey, QUOTE_MAX, areaWords, commentWhere, foundWaiting, linesOf, oldCode, onBase, outThreads, type CodeLine, type DiffFile, type OutThread, type WaitingComment, descriptionImages, descriptionText, fitBox, gitlabPlanBody, locateQuote, quoteOf, reviewBody, reviewDraftSchema, reviewRefusal, reviewView, heldView, fold,
   REVIEW_STATE, type HeldReview, type PendingReview, type ReviewAct, type ReviewDraft, type ReviewDrafts, type ReviewEvent, type ReviewPlan, type ReviewResult, type ReviewView,
   REVIEW_EVENTS,
 } from "../shared/pr-review";
@@ -117,6 +117,9 @@ const wordsHash = (body: string) => createHash("sha256").update(body.replace(/\r
 const SENT_ALREADY = "These very words were sent already. Press again to send them once more.";
 const SENT_PART = "Part of this was sent already. Take it out, or press again to send all of it.";
 const ARRIVED = "Your review is on GitHub: it arrived on the first try. What you wrote since is still here.";
+/** A review went with some of its comments: how many, and which are still here. */
+const partly = (went: number, rest: ReviewDraft["comments"]) => `Your review is on GitHub with ${went === 1 ? "1 comment" : `${went} comments`} from here. ${rest.length === 1 ? "1 comment isn't there and still waits" : `${rest.length} comments aren't there and still wait`} here: ${rest.slice(0, 3).map(commentWhere).join(", ")}${rest.length > 3 ? ` and ${rest.length - 3} more` : ""}. Submit again to send ${rest.length === 1 ? "it" : "them"}.`;
+const TOO_MANY_SENT = "Your review on GitHub has too many comments to read them all, so it isn't clear which of yours went with it. All of them are still here. Look there before you send them again.";
 const TOO_MANY = "Your unsent review on GitHub has too many comments to read them all, so it isn't clear which of yours are there. Send or discard that one on GitHub first.";
 /** An edit made from words that aren't there any more: both stay, and the developer picks. */
 const OTHERS = "That comment was changed meanwhile, so yours wasn't saved over it.", NOT_DELETED = "That comment was changed meanwhile, so it wasn't deleted.", NOT_SENT = "That comment was changed meanwhile, so it wasn't sent.";
@@ -362,7 +365,7 @@ export class PrReviews {
       first = String(out.data.node?.comments?.nodes?.[0]?.id ?? "");
     }
     const out = settled(d, on?.p, id => !!on?.waiting.some(w => w.id === id && w.replyTo === first && (first !== null || w.path === a.path && (a.line === undefined || w.line === a.line))));
-    if (on && (on.p.there?.length ?? 0) < on.p.comments && out.comments === d.comments && out.stale === d.stale) unsure();
+    if (on && (on.p.there?.length ?? 0) < on.p.comments && out.comments === d.comments && out.stale === d.stale) { if (on.p !== p) throw new Error(TOO_MANY_SENT); unsure(); }
     // Not there yet says nothing as long as GitHub may still be working on it.
     if (on && out.comments === d.comments && out.stale === d.stale && cacheAge(this.now(), a.at ?? 0) < LANDING_MS) throw new Error(LANDING);
     return out;
@@ -484,7 +487,9 @@ export class PrReviews {
   private async earlier(a: ReviewAct): Promise<ReviewResult | null> {
     const t = this.tries.get(a.key); if (!t) return null;
     await withGithub({ path: "pr-actions" }, () => this.d.settle?.(parsePrKey(a.key)!.repo));
-    const there = foundAmong(t.h, (await this.read(a.key, true)).reviews);
+    const pr = await this.read(a.key, true), there = foundAmong(t.h, pr.reviews), mine = ((await this.all())[a.key]?.comments ?? []).filter(c => t.had.has(c.id + c.body));
+    // Every comment on a line is marked before Submit sends its review. One that isn't: that review broke off, and whoever finished it on GitHub sent only what was there. Submit looks up which those are (`a-review-that-broke-off-keeps-the-rest`).
+    if (t.h.review && (there.sent || there.why) && outThreads(mine, pr.body, pr.files).some(({ c }) => c.sent !== t.h.review)) { this.tries.delete(a.key); return null; }
     if (!there.sent && !there.why && cacheAge(this.now(), t.at) < LANDING_MS) throw new Error(LANDING);
     this.tries.delete(a.key);
     if (!there.sent) { if (there.why) throw new Error(there.why); return null; }
@@ -682,7 +687,7 @@ export class PrReviews {
     if (gone.length) {
       this.patch(a.key, { comments: all(draft.comments.filter(c => !gone.includes(c))) }); this.d.sent?.(a.key, one ? undefined : event);
       if (one) return { review: await this.view(a.key) };
-      throw new Refused(ARRIVED);
+      const rest = draft.comments.filter(c => !gone.includes(c)); throw new Refused(rest.length ? partly(gone.length, rest) : ARRIVED);
     }
     if (one && this.openThere(pr, draft)) throw new Error(OPEN_THERE);
     // Started by another send nobody saw the end of: still open, so that one didn't go. Its request may take a moment to land.
