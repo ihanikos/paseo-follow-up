@@ -68,18 +68,19 @@ export async function theirMessages(read: (limit: number) => Promise<ChatTail>, 
     const arrived = Date.parse(e.timestamp ?? "") || undefined, at = await sentAt(entries, i, agentId, sources) ?? arrived;
     // Past what `claim` remembers: it may have been used already.
     if (at !== undefined && now - at >= USED_KEPT_MS) continue;
-    // Nobody knows how old it is, so it may have been used too: it allows nothing, and a no in it still takes back.
-    const own = how === "maybe" || arrived === undefined ? null : await theirOwn(item as PromptItem, arrived, agentId, sources, saidInNew({ entries, start }, i, agentId, sources)), text = own ?? await maybeTheirs(item as PromptItem, agentId, sources), when = at === undefined ? {} : { at };
+    // Nobody knows how old it is, so it may have been used too: it allows nothing, and a no in it, or on a card, still takes back.
+    const unsure = how === "maybe" || arrived === undefined;
+    const own = await theirOwn(item as PromptItem, arrived ?? now, agentId, sources, saidInNew({ entries, start }, i, agentId, sources)), text = own ?? await maybeTheirs(item as PromptItem, agentId, sources), when = at === undefined ? {} : { at };
     if (!text) continue;
     const raw = (item as { text: string }).text, reply = replyWords(raw) !== raw;
     const id = idsOf(item!)[0] ?? `seq-${e.seqStart}`, answers = own ? answersOf(own) : null;
     if (!answers) {
       const about = reply || aboutAnother(raw) ? "" : said, seen = !about || lines.every(await seenBefore(entries, i, agentId, sources));
-      out.push({ id, text: text.replace(/^\[voice \d+:\d\d\] /gm, ""), before: seen ? about : "", ...(seen ? {} : { unseen: about }), ...(own ? {} : { maybe: true as const }), ...when });
+      out.push({ id, text: text.replace(/^\[voice \d+:\d\d\] /gm, ""), before: seen ? about : "", ...(seen ? {} : { unseen: about }), ...(own && !unsure ? {} : { maybe: true as const }), ...when });
       continue;
     }
     // A pick isn't their words, so it allows nothing; one that says no still takes back what they said before it.
-    for (const a of answers) out.push(a.typed ? { id: `${id}:${a.id}`, text: a.typed, before: questionOf(a.id) ?? a.question, ...when } : { id: `${id}:${a.id}`, text: a.picked, before: "", picked: true, ...when });
+    for (const a of answers) out.push(a.typed ? { id: `${id}:${a.id}`, text: a.typed, before: questionOf(a.id) ?? a.question, ...(unsure ? { maybe: true as const } : {}), ...when } : { id: `${id}:${a.id}`, text: a.picked, before: "", picked: true, ...when });
   }
   return out;
 }

@@ -53,6 +53,10 @@ export function reactNativeBypasses(source: string): string[] {
   return found;
 }
 
+test("why an agent stopped a merge can be copied out of its pull request's row, which is a control", async () => {
+  assert.match(await readFile("client/prs.tsx", "utf8"), /function WhyLine\([\s\S]{0,200}?return <RichText selectable=\{copyable\}/);
+});
+
 test("reactNativeBypasses catches every import shape, not just the one-line named import", () => {
   assert.deepEqual(reactNativeBypasses(`import { Platform, Text, View } from "react-native";`), ["Text"]);
   assert.deepEqual(reactNativeBypasses(`import {\n  Platform,\n  Text,\n  Pressable,\n} from "react-native";`), ["Text", "Pressable"]);
