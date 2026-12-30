@@ -33,7 +33,7 @@ import { realpathNearest } from "./server/write-through";
 import { pluginCaller } from "./server/call-plugin/index";
 import { EngineLink, engineSocketPath, relayDictation } from "./server/dictation-engine";
 import { ALERT_TTL, parseAlertId } from "./shared/alerts";
-import { WriteHealth } from "./server/write-behind";
+import { awaitLock, WriteHealth } from "./server/write-behind";
 import { actorBy, actorOf, ledgerBy, DEVELOPER, type Actor } from "./shared/actor";
 import { TICK_MS } from "./shared/poll";
 import { PluginMove } from "./server/plugin-move";
@@ -78,7 +78,7 @@ import type { ZodType, output as zOutput } from "zod";
 import { mkdir, writeFile } from "node:fs/promises";
 import { agentRunning, DISMISSED_ASK_NOTE, sameAsk } from "./shared/inbox";
 import { DeviceZoneStore } from "./server/device-zone";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { hostname } from "node:os";
@@ -364,6 +364,7 @@ export default function contribute(host: PluginServerContext) {
   try { dataMove = moveData(paseoHome); if (dataMove.status === "moved") console.warn(`[follow-up] moved data from ${dataMove.from} to ${dataMove.to}`); }
   catch (error) { console.error("[follow-up] couldn't move 1.x's data; starting on whatever the new directory holds", error); }
   const directory = dataDirs(paseoHome).directory;
+  awaitLock(directory); // before the first store is made: the previous worker may still be saving, and `ready` takes the lock
   const deviceZone = new DeviceZoneStore(directory);
   // Resolved, as the agent hook names it (its own import.meta.url): the workspace text in the system prompt and the
   // hook's must be the same words, or every session start says it all again under a symlinked Paseo home.
@@ -371,11 +372,8 @@ export default function contribute(host: PluginServerContext) {
   // Which worker's native tools a session has, for the agent hook. Its file is written once this worker holds
   // the lock, which every session it opens waits for (`ready`).
   const toolsInstance = new ToolsInstance(directory);
-  // Invariant 439: the GitHub request counts live beside the rest of the data; agents' gh commands come in from the
+  // Invariant 439: the GitHub request counts live beside the rest of the data (read by `ready`, with the lock held); agents' gh commands come in from the
   // provider hook's file every 10 minutes (and on each read), so the file stays small.
-  void githubUsage().attach(directory).catch(() => undefined);
-  // The job register (server/job-runs.ts): each loop reports to it where it already starts, finishes and fails.
-  void jobRuns().attach(directory).catch(() => undefined);
   const ghCommandsTimer = setInterval(() => void ingestCommands(join(directory, "hook-state"), githubUsage()).catch(() => 0), 10 * 60_000); ghCommandsTimer.unref?.();
   // Every RPC handler, also callable in-process: native agent tools run the same handlers the stdio bridge reaches.
   const handlers = new Map<string, { input: { parseAsync(value: unknown): Promise<unknown> }; run: (input: any, context: Omit<PluginHandlerContext, "paseo"> & { paseo: LastingApi }) => unknown }>();
@@ -1433,12 +1431,16 @@ export default function contribute(host: PluginServerContext) {
     await copyFile(join(directory, "state.json"), join(directory, "state.before-active-scope.json.bak"), 1).catch(error => { if (!["ENOENT", "EEXIST"].includes((error as NodeJS.ErrnoException).code ?? "")) throw error; });
   };
   const ready = (async () => {
-    // Getting started: fresh or existing is decided from what's on disk before anything below writes state.
-    await onboarding.init().catch(() => undefined);
+    // Which host runs the one-host jobs is known during the wait too; the lock reads it anew.
     await fleet.load();
     // The store releases its own claim (invariant 380); stop never reads a release start-up may not have handed back yet.
     await store.lock({ onWait: pid => { waiting = `Waiting for the previous Follow-up worker to exit${pid ? ` (pid ${pid})` : ""}.`; } });
     waiting = null; lockHeld = true; toolsInstance.hold();
+    // Getting started: fresh or existing is decided from what's on disk before anything below writes state.
+    await onboarding.init().catch(() => undefined);
+    // The GitHub request counts, and the job register (server/job-runs.ts: each loop reports to it where it already
+    // starts, finishes and fails). Added to what was counted since this worker started.
+    await Promise.allSettled([githubUsage().attach(directory), jobRuns().attach(directory)]);
     // Before anything ticks: which repositories are No review (agentMerges), so the first tick after a restart is already quiet.
     await prWorkflow.read();
     // And whose repositories are the developer's own (the default's "No review in your own repos"): gh's local
@@ -2506,10 +2508,10 @@ export default function contribute(host: PluginServerContext) {
   let decisionsMade: Promise<import("./server/telegram-decisions").TelegramDecisions> | null = null;
   const telegramDecisions = (): Promise<import("./server/telegram-decisions").TelegramDecisions> => decisionsMade ??= import("./server/telegram-decisions").then(({ TelegramDecisions }) => new TelegramDecisions({
     directory: join(directory, "telegram"), log: telegramLog,
-    bot: () => telegram.botId(), shown: text => telegram.outgoing(text, "html"), question: decisionNow, longest: 4096, piece: 4096, // Telegram's most in one message
+    bot: () => telegram.botId(), shown: (text, plain) => telegram.outgoing(text, plain ? "plain" : "html"), question: decisionNow, longest: 4096, piece: 4096, // Telegram's most in one message
     send: async (route, text, key, agentId, buttons, pictures) => {
       const r = await (await telegramInbound()).reply(route.chatId, text, key, await lineAuthor(agentId), route.replyTo ?? null, buttons, pictures); // a decision goes only to a chat someone is paired in
-      return r.sent ? r.messageId : null;
+      return r.sent && r.messageId !== null ? { id: r.messageId, pictures: r.pictures ?? 0, notes: r.notes ?? [], before: !!r.duplicate } : null;
     },
     edit: async (chatId, messageId, text, buttons) => (await telegramInbound()).edit(chatId, messageId, text, buttons), // a sent decision: someone is paired
     // Exactly as the card's send: the developer's answer, through the message queue to the agent that asked.
@@ -2593,18 +2595,13 @@ export default function contribute(host: PluginServerContext) {
     return Promise.all(decisions.map(async d => ({ ...d, question: await decisionNow(d.workspaceId, d.questionId) })));
   };
   /** The Assistant spoke on a line once anything went out, also when the rest of it failed. */
-  const spokeIfSent = async <P extends { id: unknown }>(put: Promise<P | null>, dry: boolean | undefined, spoke: () => void): Promise<P | null> => {
+  const spokeIfSent = async <P extends { sent: boolean }>(put: Promise<P | null>, dry: boolean | undefined, spoke: () => void): Promise<P | null> => {
     const r = await put.catch(async error => { if (error instanceof (await import("./server/telegram-decisions")).PartlySent) spoke(); throw error; });
-    if (r && r.id !== null && !dry) spoke();
+    if (r?.sent) spoke();
     return r;
   };
-  /** What a send answers about its decisions: every message as the developer reads it. */
-  const wentOut = (put: import("./server/telegram-decisions").Put<unknown>, dry: boolean | undefined) => ({ sent: !dry && put.id !== null, messages: put.messages, ...(dry ? { dryRun: true as const } : {}), ...(put.duplicate ? { duplicate: put.duplicate } : {}), ...(put.notSent ? { notSent: put.notSent } : {}) });
-  /** What a message without decisions says once this line's redaction is done with it, its captions after its words; null: held back. */
-  const telegramReads = async (texts: readonly (string | undefined)[], pictures: number): Promise<string[] | null> => {
-    const { untag } = await import("./server/telegram-html"), seen = await Promise.all(texts.flatMap(t => t?.trim() ? [telegram.outgoing(t, "html")] : []));
-    return seen.includes(null) ? null : [...seen.map(t => untag(t!)), ...(pictures ? [`(${pictures} ${pictures === 1 ? "picture" : "pictures"})`] : [])];
-  };
+  /** What a send answers about its decisions: every message that goes with it, as the developer reads it; one that went out before is only named. */
+  const wentOut = (put: import("./server/telegram-decisions").Put<unknown>, dry: boolean | undefined) => ({ sent: put.sent, ...(put.messages.length ? { messages: put.messages } : {}), ...(dry ? { dryRun: true as const } : {}), ...(put.duplicate ? { duplicate: put.duplicate } : {}), ...(put.before ? { before: put.before } : {}), ...(put.notSent ? { notSent: put.notSent } : {}) });
   // telegram_send (docs/channels.md#outbound): to a paired person (by name, else the only one; several
   // and no name: refused, a-line-answers-the-person-who-asked), once per key. A reply to it goes to the Assistant, with what it answers.
   handle(rpc.telegramTokenRpc, async ({ text }) => { await requireReady(); await lineGoesHere(telegram); return { paste: await telegram.paste(text), status: await telegram.status() }; });
@@ -2630,9 +2627,12 @@ export default function contribute(host: PluginServerContext) {
       const { loadPictures } = await import("./server/telegram-pictures");
       pictures = await loadPictures(images, { root, cardFile: hash => cards.pictureFile(hash) });
     }
-    const messages = await telegramReads([text, ...pictures.map(p => p.caption)], pictures.length);
+    const { asReadThere } = await import("./server/telegram-pictures"), read = (went?: Parameters<typeof asReadThere>[3]) => asReadThere((t, mode) => telegram.outgoing(t, mode), text, pictures, went);
+    const messages = dry ? await read() : null;
     if (dry) return messages ? { sent: false, messageId: null, dryRun: true as const, messages } : { sent: false, messageId: null, dryRun: true as const, filtered: true as const };
-    const result = { ...await inbound.reply(chatId, text ?? "", `${actorBy(actor)}:${key}`, by, null, [], pictures), ...(messages ? { messages } : {}) };
+    const went = await inbound.reply(chatId, text ?? "", `${actorBy(actor)}:${key}`, by, null, [], pictures);
+    // What really went. The same key again sent nothing now, so there is nothing to show (`duplicate` says so).
+    const seen = went.sent && !went.duplicate ? await read(went) : null, result = { ...went, ...(seen ? { messages: seen } : {}) };
     if (result.sent && actor.kind === "agent" && by.kind === "assistant") void owedKept?.spoke("telegram", String(chatId), null);
     return result; // its notes name every picture that didn't go (unreadable or refused), as the developer read them
   });
@@ -2709,7 +2709,7 @@ export default function contribute(host: PluginServerContext) {
     threadOf: (route, ts) => route.replyTo ?? ts,
     send: async (route, text, key, agentId, buttons, _pictures, plain) => {
       const r = await (await slackInbound()).reply(text, key, await lineAuthor(agentId), route.replyTo ?? null, buttons.flat(), plain);
-      return r.sent ? r.ts : null;
+      return r.sent && r.ts !== null ? { id: r.ts, before: !!r.duplicate } : null;
     },
     edit: async (dm, ts, text, buttons) => (await slackInbound()).edit(dm, ts, text, buttons?.flat()),
     newest: async root => (await slackInbound()).newest(root),
@@ -2875,7 +2875,7 @@ export default function contribute(host: PluginServerContext) {
     }
     const messages = [(await import("./server/slack-text")).slackText.read(await line.outgoing(text!))];
     if (dry) return { sent: false, ts: null, dryRun: true as const, messages };
-    const result = { ...await inbound.reply(text!, `${actorBy(actor)}:${key}`, by, thread), messages };
+    const went = await inbound.reply(text!, `${actorBy(actor)}:${key}`, by, thread), result = { ...went, ...(went.sent && !went.duplicate ? { messages } : {}) };
     if (result.sent && actor.kind === "agent" && by.kind === "assistant") void owedKept?.spoke("slack", await inbound.dm(), thread ?? null);
     return result;
   });
@@ -3574,7 +3574,8 @@ export default function contribute(host: PluginServerContext) {
     return { ...row, version, name: pkg.name, notes: pkg.notes, releases: pkg.releases };
   }).catch(error => { self = null; throw error; });
   // Record the version at start (in the background), so "Updated to X 2h ago" counts from the reload, not first view.
-  void ready.then(() => selfInstall()).catch(() => undefined);
+  // Asked before the lock was held, the version read then wasn't recorded: `started` does nothing the second time.
+  void ready.then(async () => { const { version } = await selfInstall(); await versions.started(version, (await onboarding.init()).install === "existing"); }).catch(() => undefined);
   const releaseNotesView = async (): Promise<ReleaseNotesView> => {
     const [me, file, updates] = await Promise.all([selfInstall(), versions.read(), updatesStore.read()]);
     return demoOverride(directory, "release-notes", releaseNotesViewSchema, { version: me.version, name: me.name ?? PLUGIN_NAME, installKind: me.installKind, previous: file.previous ?? null, updatedAt: file.startedAt ?? null, hostSeen: file.hostSeen ?? null, enable_whats_new: updates.enable_whats_new !== false, notes: me.notes, releases: me.releases });
@@ -3621,7 +3622,7 @@ export default function contribute(host: PluginServerContext) {
     await writeFile(watchdogLock, JSON.stringify({ pid: child.pid, to }), { mode: 0o600 });
   };
   const updater = new Updater({
-    directory, read: () => updatesStore.read(), write: next => updatesStore.write(next), self: () => selfInstall(), registry,
+    directory, read: () => updatesStore.read(), write: next => updatesStore.write(next), check: () => updatesStore.check(), self: () => selfInstall(), registry,
     home: { read: () => readCatalogHome(directory), drop: () => dropCatalogHome(directory), follow: me => followCatalog(directory, me) },
     changelog: (tarball, integrity) => tarballChangelog({ fetch: (url, init) => fetch(url, init), tarball, integrity }),
     provenance: version => checkProvenance({ fetch: (url, init) => fetch(url, init), registry: registryUrl(), name: "paseo-follow-up", version }),
@@ -5537,8 +5538,7 @@ export default function contribute(host: PluginServerContext) {
   // Stop-hook nudge. The flag is only in the agent snapshot, so session open reads it once per agent.
   let saveBackground: () => Promise<void> = async () => {};
   const background = new BackgroundAgents(() => saveBackground());
-  saveBackground = backgroundAgentsFile(directory, () => background.ids);
-  try { background.seed(JSON.parse(readFileSync(join(directory, "background-agents.json"), "utf8"))?.agents); } catch { /* none yet */ }
+  saveBackground = backgroundAgentsFile(directory, background);
   const isBackground = (agentId: string, paseo: PluginHandlerContext["paseo"]) => background.check(agentId, async id => {
     const agent = (await paseo.agents.ref(id).refresh())?.agent as { background?: unknown; workspaceId?: string | null; labels?: Record<string, string> } | undefined;
     // The snapshot also tells the helper-workspace memo this agent's workspace and kind.

@@ -4,7 +4,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { DEVELOPER } from "../shared/actor";
 import { ASSISTANT_KEY } from "../shared/model";
-import { slackSendInputSchema, telegramSendInputSchema } from "../shared/contracts";
+import { slackSendInputSchema, slackSendRpc, telegramSendInputSchema, telegramSendRpc } from "../shared/contracts";
 import { decisionReport } from "../shared/decision-report";
 import { ChannelDecisions, DECISIONS_FILE, type Button, type DecisionQuestion, type DecisionText } from "../server/telegram-decisions";
 import { BUTTON_MAX, buttonLabels, namesOption, parts, recommendedIn, SENT_TEXT_MAX, sendRefused, sideBySide, startsWithTitle } from "../server/line-decision";
@@ -37,7 +37,7 @@ async function line(t: T, channel: string, text: DecisionText, over: { shown?: (
     question: async (ws, id) => f.world.get(`${ws}/${id}`) ?? null,
     send: async (route, words, key, _by, buttons, _pictures, plain) => {
       f.send?.(key);
-      if (ids.has(key)) return ids.get(key)!;
+      if (ids.has(key)) return { id: ids.get(key)!, before: true };
       if (await f.shown(words) === null) return null;
       sent.push({ text: words, key, to: route.replyTo, buttons, plain: !!plain }); ids.set(key, `m${sent.length}`); f.newest = `m${sent.length}`;
       return `m${sent.length}`;
@@ -51,10 +51,12 @@ async function line(t: T, channel: string, text: DecisionText, over: { shown?: (
 const route = { chatId: "c1", bot: "bot", replyTo: "root" };
 const labels = (s: Sent) => s.buttons.map(row => row.map(b => b.text));
 const button = (s: Sent, label: RegExp) => s.buttons.flat().find(b => label.test(b.text))!.data;
+/** An empty line between what explains and the options, as it goes out. */
+const apart = (words: string) => words.replace("\nA.", "\n\nA.");
 const THREE = ["The export can go out in two formats.\nA. CSV\nB. JSON", "The March invoices didn't arrive.\nA. Now\nB. Tonight", "The old logo is still on the login page.\nA. Keep it\nB. Take it out"] as const;
 
 /** The three as they are read there: what each asks on top, in bold, and the pick in words. */
-const said = (text: DecisionText) => [`${text.asks(EXPORT.title)}\n\n${THREE[0]} (Recommended)`, `${text.asks(INVOICES.title)}\n\n${THREE[1]}`, `${text.asks(LOGO.title)}\n\n${THREE[2]}`] as const;
+const said = (text: DecisionText) => [`${text.asks(EXPORT.title)}\n\n${apart(THREE[0])} (Recommended)`, `${text.asks(INVOICES.title)}\n\n${apart(THREE[1])}`, `${text.asks(LOGO.title)}\n\n${apart(THREE[2])}`] as const;
 
 // ---------- the words, the letters and the buttons ----------
 
@@ -81,8 +83,8 @@ test("the title is left out only when the words start with it", () => {
 });
 
 test("an option counts as named only where the words clearly say its letter", () => {
-  for (const words of ["A. CSV", "x\nA) CSV", "*A.* CSV", "<b>A.</b> CSV", "- A: CSV", "> A. CSV", "A - CSV", "CSV (A) or JSON (B)", "`A.` CSV", "\u2022 A. CSV"]) assert.equal(namesOption(words, "A"), true, words);
-  for (const words of ["A new export", "Plan A is CSV", "CSV or JSON?", "B. JSON", "A.", "A-team decides", "Vitamin A. Or not", "KA) x"]) assert.equal(namesOption(words, "A"), false, words);
+  for (const words of ["A. CSV", "x\nA) CSV", "*A.* CSV", "<b>A.</b> CSV", "- A: CSV", "> A. CSV", "A - CSV", "CSV (A) or JSON (B)", "`A.` CSV", "\u2022 A. CSV", "Keep it (A)\nor not (B)", "A) CSV B)"]) assert.equal(namesOption(words, "A"), true, words);
+  for (const words of ["A new export", "Plan A is CSV", "CSV or JSON?", "B. JSON", "A.", "A-team decides", "Vitamin A. Or not", "KA) x", "A)\nB)", "(A) (B)", "Pick:\n(A)\n(B)", "A) B) JSON"]) assert.equal(namesOption(words, "A"), false, words);
 });
 
 test("short buttons stand side by side, long ones under each other, and none is lost", () => {
@@ -123,10 +125,10 @@ for (const [channel, text] of LINES) {
     const { d, sent, edits, item } = await line(t, channel, text), q = { ...EXPORT, title: "Send *.csv\nor <json>?" };
     await d.put(route, "a1", "Two ways.\nA. CSV\nB. JSON", "k1", [item("ws-a", q)]);
     const top = channel === "slack" ? "*Send \u2217.csv or &lt;json&gt;?*" : "<b>Send *.csv or &lt;json&gt;?</b>";
-    assert.equal(sent[0]!.text, `${top}\n\nTwo ways.\nA. CSV\nB. JSON (Recommended)`);
+    assert.equal(sent[0]!.text, `${top}\n\nTwo ways.\n\nA. CSV\nB. JSON (Recommended)`);
     await d.press("c1", button(sent[0]!, /^A/)); assert.ok(edits[0]!.text.startsWith(`${top}\n\nTwo ways.`));
     await d.put(route, "a1", "Which export format?\nA. CSV\nB. JSON", "k2", [item("ws-b", EXPORT)]);
-    assert.equal(sent[1]!.text, "Which export format?\nA. CSV\nB. JSON (Recommended)");
+    assert.equal(sent[1]!.text, "Which export format?\n\nA. CSV\nB. JSON (Recommended)");
   });
 
   test(`${channel}: one label too long for a button makes all of that decision's buttons letters`, async t => {
@@ -154,7 +156,7 @@ for (const [channel, text] of LINES) {
     const again = await d.put(route, "a1", "Three things from today.", "k1", [item("ws-a", EXPORT, THREE[0]), item("ws-b", INVOICES, THREE[1]), item("ws-c", LOGO, THREE[2])]);
     assert.equal(sent.length, 4); assert.equal(again!.duplicate, true);
     assert.equal((await d.put(route, "a1", THREE[2], "k1", [item("ws-c", LOGO)]))!.duplicate, true, "one of them alone under that key too"); assert.equal(sent.length, 4);
-    assert.match(again!.messages[1]!, /You chose .*B\. Tonight/, "a repeat says how each stands");
+    assert.deepEqual([again!.messages, again!.sent, again!.id], [[], true, "m2"], "it went before, and nothing is said to have gone now");
   });
 
   test(`${channel}: the second message fails: the first stays answerable, the error says so, and the same key sends only the rest`, async t => {
@@ -168,6 +170,12 @@ for (const [channel, text] of LINES) {
     const r = await l.make().put(route, "a1", "Three things.", "k1", [{ ...items[0]!, question: { ...EXPORT, answer: { choice: "A" } } }, items[1]!, { ...items[2]!, question: { ...LOGO, closed: { reason: "gone" } } }]);
     assert.deepEqual(l.sent.map(s => s.text), ["Three things.", said(text)[0], said(text)[1]], "after a restart too, and nothing twice");
     assert.deepEqual([r!.duplicate, r!.notSent], [undefined, ["Q4 in ws-c is closed."]], "one that closed meanwhile is said, not sent");
+    assert.deepEqual([r!.before, r!.messages], [["Q1 in ws-a"], [`${text.read(said(text)[1])}\n\n[A. Now] [B. Tonight]`]], "what went before is named, and only what goes now is shown");
+  });
+
+  test(`${channel}: the contract names everything a send answers`, () => {
+    const went = { sent: true, ...(channel === "slack" ? { ts: null } : { messageId: null }), messages: ["Three things."], before: ["Q1 in ws-a"], notSent: ["Q4 in ws-c is closed."] };
+    assert.deepEqual((channel === "slack" ? slackSendRpc : telegramSendRpc).output.parse(went), went);
   });
 
   test(`${channel}: Paseo dies between two sends, before the first was saved: the next try sends each once`, async t => {
@@ -185,6 +193,21 @@ for (const [channel, text] of LINES) {
     await assert.rejects(d.put(route, "a1", "Two.", "k1", [item("ws-a", EXPORT, THREE[0]), item("ws-b", { ...INVOICES, closed: {} }, THREE[1])]), /Nothing was sent: Q1 in ws-b is closed/);
     await assert.rejects(d.put(route, "a1", "Two.", "k1", [item("ws-a", EXPORT, THREE[0]), item("ws-b", INVOICES, "word ".repeat(130))]), /Nothing was sent: the message for Q1 in ws-b is longer than this line takes/);
     assert.equal(sent.length, 0);
+  });
+
+  test(`${channel}: the opening line went and the redaction holds every decision back: something was sent`, async t => {
+    const l = await line(t, channel, text, { shown: async words => /export|March/.test(words) ? null : words });
+    const items = [l.item("ws-a", EXPORT, THREE[0]), l.item("ws-b", INVOICES, THREE[1])];
+    const dry = await l.d.put(route, "a1", "Two things.", "k1", items, { dry: true }), r = await l.d.put(route, "a1", "Two things.", "k1", items);
+    assert.deepEqual([dry!.sent, r!.sent, r!.id, r!.messages, r!.notSent!.length], [false, true, null, ["Two things."], 2]);
+    const again = await l.make().put(route, "a1", "Two things.", "k1", items);
+    assert.deepEqual([l.sent.length, again!.sent, again!.messages], [1, true, []], "the same key doesn't say it again");
+  });
+
+  test(`${channel}: the sender sees the buttons as they went out: a label the redaction changed, and none it dropped`, async t => {
+    const l = await line(t, channel, text, { shown: async words => words === "B. Tonight" ? null : words.replaceAll("Now", "[hidden]") });
+    const r = await l.d.put(route, "a1", "When?", "k1", [l.item("ws-b", INVOICES)]);
+    assert.match(r!.messages[0]!, /\n\n\[A\. \[hidden\]\]$/);
   });
 
   test(`${channel}: a dry run gives the same messages, and sends and keeps nothing`, async t => {

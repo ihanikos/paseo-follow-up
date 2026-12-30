@@ -1,5 +1,4 @@
 import { LOAD } from "../shared/coordination";
-import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { WriteBehind } from "./write-behind";
 import {
@@ -22,7 +21,7 @@ export class AgentSettingsStore {
   readonly persist: WriteBehind<AgentSettingsFile>;
   /** `delayMs`: WriteBehind's window (0: right after the reply). A test that asserts a save is still pending passes a
    * long one, so only flush() or the worker's stop writes it (a 0 ms timer would race the test's next await). */
-  constructor(readonly directory: string, { delayMs = 0 }: { delayMs?: number } = {}) { this.persist = new WriteBehind({ path: this.path, encode: file => JSON.stringify(file, null, 2), delayMs }); }
+  constructor(readonly directory: string, { delayMs = 0 }: { delayMs?: number } = {}) { this.persist = new WriteBehind({ path: this.path, encode: file => JSON.stringify(file, null, 2), forget: () => { this.cached = null; }, delayMs }); }
   private get path() { return join(this.directory, "agents.json"); }
   /** Waits for the changes in flight, then writes what is pending; the worker's stop calls it. */
   async flush(): Promise<void> { await this.tail; await this.persist.flush(); }
@@ -30,7 +29,7 @@ export class AgentSettingsStore {
   async load(): Promise<{ file: AgentSettingsFile; invalid: AgentRole[] }> {
     if (this.cached) return this.cached;
     let raw: unknown = null;
-    try { raw = JSON.parse(await readFile(this.path, "utf8")); } catch { /* missing or unreadable: defaults */ }
+    try { raw = JSON.parse(await this.persist.read()); } catch { /* missing or unreadable: defaults */ }
     this.cached = raw === null ? { file: structuredClone(EMPTY_AGENT_SETTINGS), invalid: [] } : parseAgentSettings(raw);
     return this.cached;
   }
