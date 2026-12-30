@@ -36,7 +36,11 @@
   `server/turn-events.ts`, which also ends a Done, so new scope makes the workspace working again), any of its tool
   calls (`reopenForCaller` in `index.server.ts`, before `callerWorkspaceId` and `needs_you`), and the engine's pass over
   archived workspaces each tick (`Engine.reopenArchived` through `PaseoGateway.reopenable`, from the directory's rows
-  only). `observe` reads such a workspace as live, so it isn't archived again. Reopening also clears the main agent's
+  only). `observe` reads such a workspace as live, so it isn't archived again. A workspace another plugin made with
+  `background: true` is missing from Paseo's plain list, which doesn't make it archived: the directory asks for those
+  too (`includeBackground`, only when Paseo's `features.backgroundWorkspaces` says it knows it) and keeps them apart in
+  `DirectoryRows.background`. Only `followedRow` reads them, for a workspace Follow-up already follows; no list and no
+  discovery does. Tests: `tests/followed-background-workspace.test.ts`. Reopening also clears the main agent's
   Needs-you row (`Inbox.reopen`). While Paseo still has the workspace archived, every write tool (`agentWorkspace`
   with `write`: `ask_question`, `update_obligation`, `register_pr`, ...) refuses with why and what to call
   (`archivedAskError`: `needs_you` kind=decision, and ask the developer to unarchive it), never an ok that records an

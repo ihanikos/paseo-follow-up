@@ -1,0 +1,1 @@
+- An agent that another plugin runs in a background workspace keeps its open questions. Before, Follow-up took the workspace for archived and closed them a few minutes after they were asked.

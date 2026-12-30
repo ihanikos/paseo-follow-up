@@ -8,8 +8,14 @@ import { cacheAge } from "../shared/cache-age";
 import { TICK_MS } from "../shared/poll";
 
 /** A row of Paseo's workspace list. fetch_workspaces carries more (git and GitHub runtime) for the Overseer. */
-export type WorkspaceRow = { id: string; name: string; projectId?: string | null; labels?: string[]; archivingAt?: string | null; workspaceKind?: string; gitRuntime?: { isPaseoOwnedWorktree?: boolean } | null; [key: string]: unknown };
-export type DirectoryRows = { agents: { agent: Agent }[]; workspaces: WorkspaceRow[]; projects: Project[] };
+export type WorkspaceRow = { id: string; name: string; projectId?: string | null; labels?: string[]; archivingAt?: string | null; workspaceKind?: string; gitRuntime?: { isPaseoOwnedWorktree?: boolean } | null; background?: boolean; [key: string]: unknown };
+/** `background`: the workspaces Paseo keeps out of its plain list, apart so no list shows them. Only `followedRow` reads them. */
+export type DirectoryRows = { agents: { agent: Agent }[]; workspaces: WorkspaceRow[]; projects: Project[]; background?: WorkspaceRow[] };
+/**
+ * Paseo's row for a workspace Follow-up already follows, a background one too: "not in Paseo's plain list" is not
+ * "archived" (invariant 111). Never for listing or discovery (background-only-workspaces-never-list).
+ */
+export const followedRow = (rows: DirectoryRows | null | undefined, id: string): WorkspaceRow | undefined => rows?.workspaces.find(w => w.id === id) ?? rows?.background?.find(w => w.id === id);
 type HookAgent = { id: string; workspaceId: string | null; parentAgentId?: string | null; provider: string; cwd: string; title: string | null };
 
 /** How often the directory may go back to Paseo: a dirty directory at most once a minute, a clean one every 10 min. */
@@ -283,13 +289,15 @@ export class DaemonDirectory {
     const now = this.now();
     let failedProjects = false;
     const loading = this.connect(async client => {
-      const [{ agents, list }, workspaces, catalog] = await Promise.all([
+      // An older Paseo refuses the filter, and has no background workspaces.
+      const filter = client.getLastServerInfoMessage?.()?.features?.backgroundWorkspaces === true ? { filter: { includeBackground: true } } : {};
+      const [{ agents, list }, all, catalog] = await Promise.all([
         this.listed(client),
-        this.list("fetch_workspaces_request", cursor => client.fetchWorkspaces({ page: { limit: 100, ...(cursor ? { cursor } : {}) } }) as Promise<{ entries: WorkspaceRow[]; pageInfo: { hasMore: boolean; nextCursor: string | null } }>),
+        this.list("fetch_workspaces_request", cursor => client.fetchWorkspaces({ ...filter, page: { limit: 100, ...(cursor ? { cursor } : {}) } }) as Promise<{ entries: WorkspaceRow[]; pageInfo: { hasMore: boolean; nextCursor: string | null } }>),
         // Projects only matter to discovery's defaults; a failed read keeps the last list and retries next time.
         Promise.resolve().then(() => { this.count("project.list.request"); return client.listProjects(); }).then(c => c.projects, () => { failedProjects = true; return this.rows?.projects ?? []; }),
       ]);
-      return { agents, workspaces, projects: catalog, list };
+      return { agents, workspaces: all.filter(w => w.background !== true), background: all.filter(w => w.background === true), projects: catalog, list };
     });
     this.loading = loading;
     this.dirty = false; this.projectsStale = false;
@@ -572,7 +580,7 @@ export class DaemonDirectory {
     this.dirty = true;
   }
   workspaceArchived(workspaceId: string): void {
-    const row = this.rows?.workspaces.find(w => w.id === workspaceId);
+    const row = followedRow(this.rows, workspaceId);
     if (row) row.archivingAt = row.archivingAt ?? new Date(this.now()).toISOString();
   }
 }

@@ -341,6 +341,7 @@ import { PLUGIN_NAME, releaseNotesViewSchema, versionsOnly, type ReleaseNote, ty
 import { BRIEF_KIND, BRIEF_VERSION, cardHoldsRow, closedByFollowUp, prState, prStates, validateNeedsYou, type NeedsYouRecord } from "./shared/brief";
 import { POINTER_FOLD_MIGRATION, foldedAsk } from "./shared/needs-block";
 import { cardItemKeys } from "./shared/card-items";
+import { followedRow } from "./server/directory";
 import { ARCHIVED_NEEDS_YOU_NOTE, paseoShowsLive } from "./shared/reopen";
 import { ImageStore, lineImageIds, readAttachmentImage } from "./server/image-store";
 import type { ImageRef, ImageUpload } from "./shared/images";
@@ -1677,7 +1678,7 @@ export default function contribute(host: PluginServerContext) {
     const record = (await store.snapshot()).workspaces.find(w => w.id === agent.workspaceId);
     if (!record?.archived || !record.enable_tracking || record.mainAgentId !== agent.id) return !record?.archived;
     const rows = await gateway.directory.read().catch(() => null);
-    if (!paseoShowsLive(record.id, rows?.workspaces.find(row => row.id === record.id), agent)) return false;
+    if (!paseoShowsLive(record.id, followedRow(rows, record.id), agent)) return false;
     await store.mutateWorkspace(record.id, w => { if (w.archived) { w.archived = false; w.updatedAt = new Date().toISOString(); } });
     await inbox.reopen(agent.id).catch(() => false);
     feeds.inbox();
