@@ -41,7 +41,7 @@ export type DecisionQuestion = {
   links?: readonly { card?: string; url?: string; label?: string }[];
   /** The starts its options run (a-press-runs-its-plan): said in the message. */
   plans?: unknown[];
-  /** Not on a line, but for why a card came back when that stands there (`cameBack`). */
+  /** Not on a line, but for why it asks when the question only says its title again, and why a card came back (`cameBack`). */
   background?: string | null;
 };
 
@@ -59,6 +59,8 @@ export type DecisionText = {
   copied: (text: string) => string;
   /** What a decision asks, as a line of its own above its words. */
   asks: (title: string) => string;
+  /** How many characters the line takes in one message, less room for the line added once it is answered. */
+  max?: number;
   /** The line has a style for the recommended option's button. */
   highlights?: boolean;
   /** A message as the developer reads it. */
@@ -219,11 +221,16 @@ export class TelegramDecisions<C extends number | string = number> {
     // an-ask-shows-its-links: what the words name is a link in them; every other page the question links stands under it.
     const known = askPrs(this.o.prs ? await this.o.prs(workspaceId).catch(() => []) : [], q.links ?? []);
     // a-card-that-came-back says why above its question, and the question only when it says more than the title.
-    const back = cameBack(q), said = underTitle(q.question, q.title);
+    // Why it asks stands under a title that says it all; without one, nothing does.
+    const back = cameBack(q), under = underTitle(q.question, q.title), said = back ? under : under || q.background || "";
     const question = back && !said.startsWith(back) ? [back, said].filter(Boolean).join("\n") : said;
     const links = questionText(question, q.links ?? [], false, known.changes).below.flatMap(l => l.url ? [{ url: l.url, label: l.label?.trim() || l.url }] : []);
     const name = await this.o.name(workspaceId);
-    const text = (marked ? `${this.text.straight(name)}\n` : "") + this.text.decision(name, { title: q.title, question, options: q.options.map(o => { const { label, under } = onALine(q, o); return { letter: o.letter, label, under }; }), recommend: q.recommend ?? null, cards, asked: linkify(question, known), links, ...(again ? { again: true } : {}) });
+    const written = (question: string) => (marked ? `${this.text.straight(name)}\n` : "") + this.text.decision(name, { title: q.title, question, options: q.options.map(o => { const { label, under } = onALine(q, o); return { letter: o.letter, label, under }; }), recommend: q.recommend ?? null, cards, asked: linkify(question, known), links, ...(again ? { again: true } : {}) });
+    // Too long for the line: what stands under the title gets shorter, never the title, the options or how to answer.
+    let text = written(question);
+    const over = () => this.text.read(text).length - (this.text.max ?? Infinity);
+    for (let keep = question.length; keep && over() > 0;) { keep = Math.max(0, keep - over()); text = written(keep > 1 ? clipText(question, keep) : ""); }
     const buttons = this.buttons(token, options, q), shows = showsOf(q);
     await this.hide(options, text, q);
     const messageId = await this.withAlbum(album.pictures, with_ => this.o.send(route, text, key, agentId, buttons, with_));

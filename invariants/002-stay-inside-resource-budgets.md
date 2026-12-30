@@ -236,6 +236,10 @@
      contributors, the histories' clean-up) goes by whole lists only. Rows are as new as when they were asked for: a whole
      list asked for earlier that lands later keeps them. An agent that closes, or whose turn starts, while a read runs keeps
      that. 2026-12-29, with the rule above. Guarded by `tests/send-reads-its-workspace.test.ts`.
+   - **An archive outlives a read** (`an-archive-outlives-a-read`): an agent archived while a read of agents runs stays archived
+     when the answer lands, whether it closes or its turn ends around that; only a turn that starts unarchives it. An answer
+     asked for before the newest whole list adds no agent that list no longer has. Before 2026-12-29 such an agent was back as a
+     live one until the next whole list. Guarded by `tests/send-reads-its-workspace.test.ts`.
    - **A whole list is asked for by date** (`a-whole-list-is-asked-for-by-date`): in Paseo's largest pages, sorted by creation,
      with no `filter` key at all, not even an empty one. Only so does Paseo 0.23 build just the page's agents; the directory puts
      the rows back in the order of their last update. Archived agents come from the history request

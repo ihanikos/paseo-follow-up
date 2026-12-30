@@ -4,10 +4,11 @@ import { join } from "node:path";
 import { randomBytes } from "node:crypto";
 import type { LookBack, LookedBack } from "./turn-timeline";
 import { WriteBehind } from "./write-behind";
-import { agentDid, compactionOnly } from "./inbox-classifier";
-import { compactionFailed, isErrorRow } from "../shared/full-conversation";
+import { compactionOnly } from "./inbox-classifier";
+import { answerInChat, answerInTurn, type TurnAnswer } from "./turn-answer";
+import { compactionFailed } from "../shared/full-conversation";
 import { CONTEXT_ANSWER_MAX, CONTEXT_KEEP_MS, CONTEXT_MAX, CONTEXT_VERSION, contextFileSchema, plainAnswer, pruneContext, sameCard, type ContextFile, type ContextRequest, type ContextTarget, type ContextVia, type SentNote } from "../shared/catch-up";
-import { capturedAnswer, capturedChatAnswer, plainQuestion, questionAt, developerWrote, migrateContext, newQuestionId } from "../shared/your-questions";
+import { capturedChatAnswer, plainQuestion, questionAt, developerWrote, migrateContext, newQuestionId } from "../shared/your-questions";
 
 export const CONTEXT_FILE = "context.json";
 export const ASKED_ARCHIVED = "The agent was archived before it answered.", ASKED_DELETED = "The agent was deleted before it answered.";
@@ -67,10 +68,17 @@ export function questionRecipient(workspaces: readonly TrackedLite[], input: { w
   return { agentId: w.mainAgentId, workspaceId: w.id };
 }
 
-/** Whether these items hold the question's message with something the agent did after it; an error, or failing to compact, is nothing. */
-function workedOn(items: readonly unknown[], id: string): boolean {
-  const at = questionAt(items, id);
-  return at >= 0 && items.slice(at + 1).some(i => agentDid(i) && !isErrorRow(i as Parameters<typeof isErrorRow>[0]));
+/** Turns that were stopped or failed while a question was owed, kept in memory: this many. */
+const CUT_KEPT = 50;
+/** A question this short ("Why?") stands inside too many others to be one of them. */
+const SAME_WORDS_MIN = 4;
+/** The same question in other punctuation or case, or, from SAME_WORDS_MIN words on, one said with more around it. */
+function sameWords(a: string, b: string): boolean {
+  const words = (t: string): string[] => t.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+  const x = words(a), y = words(b), [short, long] = x.length <= y.length ? [x, y] : [y, x];
+  if (!short.length) return false;
+  const inside = ` ${long.join(" ")} `.includes(` ${short.join(" ")} `);
+  return inside && (short.length === long.length || short.length >= SAME_WORDS_MIN);
 }
 
 /**
@@ -86,6 +94,7 @@ export class ContextRequests {
   private lastTurnEnd = new Map<string, number>();
   /** Open questions that weren't in the chat when it was looked at, and when that was: the next look goes back no further. */
   private notBefore = new Map<string, number>();
+  private cut: string[] = [];
   /** Reads an agent's chat back to these questions (server/turn-timeline.ts); null when it can't be read. */
   look: ((agentId: string, o: LookBack) => Promise<LookedBack | null>) | null = null;
   readonly persist: WriteBehind<ContextFile>;
@@ -174,8 +183,8 @@ export class ContextRequests {
   /**
    * The developer's chat question, recorded by the agent they asked (note_question; your-question-always-gets-its-answer).
    * It is in that agent's chat already, so it is delivered now and the turn's end settles it. No doubles: a question
-   * delivered to the agent and still asking (`/ask`, the field, More context, or this tool earlier in the turn) is
-   * returned instead (`already`); a second call in the turn may sharpen the chat row's words. With `answer` (given at the
+   * delivered to the agent and still asking in the same words (`/ask`, the field, More context), or this tool's own from
+   * earlier in the turn, is returned instead (`already`), and never one about something else: its answer isn't this one; a second call in the turn may sharpen the chat row's words. With `answer` (given at the
    * turn's end, with the question) it is answered at once, as context_reply would: one call per chat question
    * (note-question-takes-the-answer), and the turn-end capture leaves an answered request alone.
    */
@@ -188,7 +197,7 @@ export class ContextRequests {
     const ask = clipText(plainQuestion(input.question), 2000);
     if (!ask) throw new Error("note_question: give question, the developer's words.");
     const { requests } = await this.load();
-    const open = requests.findLast(r => r.state === "asking" && r.askedOf === input.agentId && (r.via === "chat" || !!r.deliveredAt));
+    const open = requests.findLast(r => r.state === "asking" && r.askedOf === input.agentId && (r.via === "chat" || !!r.deliveredAt && sameWords(r.ask, ask)));
     if (open) {
       if (open.via !== "chat" || open.ask === ask) return { request: open, already: true };
       return { request: (await this.update(open.id, r => ({ ...r, ask })))!, already: true };
@@ -215,7 +224,9 @@ export class ContextRequests {
 
   /**
    * The asked agent's answer (context_reply). Only the agent it was asked of may answer it (ownership comes from the
-   * daemon, invariant 5); an answer to a settled request replaces it, so a corrected reply wins.
+   * daemon, invariant 5). One to a request that had settled replaces what stood there: another text is news again
+   * (`late`, unread), to the developer here and to the Assistant when it asked (server/answers-back.ts); the same text isn't.
+   * One the developer withdrew takes its replies for the history only, however many come.
    */
   async reply(id: string, caller: string, text: string): Promise<ContextRequest> {
     const r = (await this.list()).find(x => x.id === id);
@@ -223,7 +234,13 @@ export class ContextRequests {
     if (r.askedOf !== caller) throw new Error("This context request was asked of another agent.");
     const answer = plainAnswer(text).slice(0, CONTEXT_ANSWER_MAX);
     if (!answer) throw new Error("context_reply: give text, the explanation for the developer.");
-    return (await this.update(id, x => ({ ...x, state: "answered", answer, error: null, settledAt: new Date(this.now()).toISOString() })))!;
+    const at = new Date(this.now()).toISOString();
+    return (await this.update(id, x => {
+      if (x.state === "asking") return { ...x, state: "answered", answer, error: null, settledAt: at };
+      if (x.state === "withdrawn" || x.withdrawn) return { ...x, state: "answered", answer, error: null, settledAt: at, withdrawn: true };
+      if (x.answer === answer) return x.state === "answered" ? x : { ...x, state: "answered", error: null };
+      return { ...x, state: "answered", answer, error: null, settledAt: at, late: (x.late ?? 0) + 1, readAt: null, done: null };
+    }))!;
   }
 
   /** The send failed for good (the agent is gone): the card comes back saying so. */
@@ -263,14 +280,17 @@ export class ContextRequests {
    * the worker already read for this end (a-turn-s-timeline-is-read-once; any provider, no hook), or a function that
    * reads them, called only when a question is owed.
    *
-   * a-turn-answers-only-what-it-had: a question settles only when the chat shows its message with something the agent did
-   * after it, by a turn that finished. Where this turn's items don't show the message, `look` reads the chat back to it.
+   * a-turn-answers-only-what-it-had: a question settles only by a turn that finished and that began with it, or that went
+   * on working once it had joined (server/turn-answer.ts). `startedAt` tells which: the items start at the last message, so
+   * one that joined looks like the prompt. Where the start isn't known, or the items don't show the message, `look` reads
+   * the chat back to it.
    * Anything else (a compaction, a turn stopped or failed, one that never had the question, one that can't be read) leaves
    * it open: the next turn that finishes is looked at the same way, and whoever asked hears after ten minutes that it waits.
    * A question recorded in the agent's own chat was typed there in this very turn, so its end is enough.
    */
-  async turnEnded(agentId: string, turn: readonly unknown[] | null | (() => Promise<readonly unknown[] | null>) = null, end: { turnId?: string | null; finished?: boolean; at?: number } = {}): Promise<void> {
+  async turnEnded(agentId: string, turn: readonly unknown[] | null | (() => Promise<readonly unknown[] | null>) = null, end: { turnId?: string | null; finished?: boolean; at?: number; startedAt?: number | null } = {}): Promise<void> {
     const owed = await this.owedBy(agentId, end.at ?? this.now()), sent = end.finished === false ? [] : owed.filter(r => r.via !== "chat");
+    if (end.finished === false && end.turnId && owed.length) this.cut = [...this.cut, end.turnId].slice(-CUT_KEPT);
     const items = typeof turn !== "function" ? turn : sent.length ? await turn().catch(() => null) : null;
     // a-compaction-is-not-a-finish: a turn that only compacted, or tried to, answered nothing.
     if (items && (compactionOnly(items) || compactionFailed(items))) return;
@@ -283,10 +303,11 @@ export class ContextRequests {
     }
     const settle = (id: string, answer: string | null) => this.update(id, x => x.state !== "asking" ? x : { ...x, state: "chat", answer, settledAt: new Date(this.now()).toISOString() });
     for (const r of owed) if (r.via === "chat") await settle(r.id, capturedChatAnswer(items));
-    const elsewhere: ContextRequest[] = [];
+    const elsewhere: ContextRequest[] = [], take = async (id: string, got: TurnAnswer | null) => { if (got) await settle(id, got.answer); };
+    const startedAt = end.startedAt ?? null;
     for (const r of sent) {
-      if (!items || questionAt(items, r.id) < 0) elsewhere.push(r);
-      else if (workedOn(items, r.id)) await settle(r.id, capturedAnswer(items, r.id));
+      if (!items || questionAt(items, r.id) < 0 || startedAt === null && this.look) elsewhere.push(r);
+      else await take(r.id, answerInTurn(items, r.id, startedAt !== null && startedAt >= Date.parse(r.deliveredAt!)));
     }
     if (!elsewhere.length || !this.look) return;
     const from = this.now(), since = Math.min(...elsewhere.map(r => this.notBefore.get(r.id) ?? Date.parse(r.deliveredAt!)));
@@ -294,7 +315,7 @@ export class ContextRequests {
     if (!seen) return;
     for (const r of elsewhere) {
       if (seen.missing.includes(r.id)) this.notBefore.set(r.id, from);
-      else if (workedOn(seen.items, r.id)) await settle(r.id, capturedAnswer(seen.items, r.id));
+      else await take(r.id, answerInChat(seen, r.id, end.turnId ?? null, t => this.cut.includes(t)));
     }
   }
 

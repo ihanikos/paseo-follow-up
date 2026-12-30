@@ -1197,12 +1197,14 @@ export const INVARIANTS: Invariant[] = [
   },
   {
     id: "a-checks-action-names-its-own-pr",
-    why: "2026-12-17, the developer: an action card asking them to renew a login (a task with no PR) showed \"Rerun failed checks\", because the card fell back to its workspace's only failing PR. A card's checks actions speak only for the PR the card names; a card naming none gets them only when it states no ask of its own (cardChecksPr).",
+    why: "2026-12-17, the developer: an action card asking them to renew a login (a task with no PR) showed \"Rerun failed checks\", because the card fell back to its workspace's only failing PR. A card's checks actions speak only for the PR the card names; a card naming none gets them only when it states no ask of its own (cardChecksPr). Asked for open PRs only.",
     check(w) {
+      // The PRs somebody can still act on: every kind times every PR a big workspace ever had was the check's largest cost.
+      const open = w.prs.filter(p => p.snapshot?.state !== "MERGED" && p.snapshot?.state !== "CLOSED");
       for (const kind of BRIEF_KINDS) {
         const own = cardChecksPr({ kind, factsPr: null, moves: [], links: [] }, w.prs);
         if (own && kind !== "unknown") return `a ${kind} card naming no PR offers checks actions for ${own.key}`;
-        for (const named of w.prs) {
+        for (const named of open) {
           const got = cardChecksPr({ kind, factsPr: null, moves: [], links: [{ pr: named.key }] }, w.prs);
           if (got && got.key !== named.key) return `a ${kind} card about ${named.key} offers checks actions for ${got.key}`;
         }

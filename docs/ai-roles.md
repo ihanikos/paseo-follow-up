@@ -344,7 +344,7 @@ it answers itself, bigger work goes to a new workspace.
   can hold whole offers Plan it again). That part is made anew from the plans
   still on an open card whenever they change, after the Assistant's own words; a closed card keeps the text it had. The line names only what
   isn't the usual (`view.own`): a name that isn't made from the issue, a base that isn't the project's default, an agent
-  that isn't New's default. The app gets no plan, only `starts` on such an option (`withoutPlans`: which plans, by short ids): while it is picked
+  that isn't New's default. The app gets no plan, only `starts` on such an option (`withoutPlans`: which plans, by short ids; every answer and feed goes through `leaving`): while it is picked
   with no note, the card's button says "Start it" instead of "Send to agent".
   - **At most what was shown.** A press gives `starts` back, from the app and from a message on a chat line
     ([channels.md](channels.md)). When the option holds a plan that wasn't there, or the press doesn't say (an older
@@ -503,6 +503,13 @@ it answers itself, bigger work goes to a new workspace.
     message, a forwarded one, an answer another agent gave and anything quoted are not their words. An option they
     picked on a card isn't either, but one that says no takes back what they said before it; what they type under
     Something else counts, about what the card asked.
+  - *Whose words they are* (`theirOwn`, `only-their-message-counts`): a message counts as theirs when they typed it in Paseo's app or
+    Follow-up delivered it for them (a line, an answer). In an agent started from New the words they typed there count, and
+    with Dictation the words they sent with its Send, when those are the whole message. Anything else, a message sent from a terminal too, asks first. It allows
+    nothing and answers nothing, but taking back needs no proof of who wrote it (`maybeTheirs`): a no in it still takes back what they
+    asked for before, and no older request for a workspace stands behind it. Only a message that a program is known to have sent says nothing at all.
+    Everything asks first while a record it needs can't be read (`server/sent-records.ts`). Follow-up's own boxes in the app send with a typed message's id, and the worker's sends refuse to go without one (`server/worker-send.ts`). In a Reply only the words below the line about its row count. Every permission uses this one check: this
+    one, a pull request step, a workspace they asked for. Flags keep their own (`classify`).
   - *What counts* (`coveredBy` in `server/their-word.ts`): an instruction with the act's own verb and the name of what it is about
     ("merge #12 and #13", "archive Refunds export"). Every part of the sentence has to be readable: an instruction, a yes, thanks
     or "looks good". One other part ("ask Dana and merge #12") and the whole sentence allows nothing. A message that also says or asks
@@ -510,7 +517,10 @@ it answers itself, bigger work goes to a new workspace.
     "When it's ready" goes with a merge only. After a question about what to write, the message is the text.
   - *"It", "them" and a yes* are about what they named themselves since the Assistant last wrote, else about what its last message
     named. A yes also needs that message to ask one question that is itself that instruction ("Shall I merge #12?"). Under another
-    agent's message on a line, neither counts.
+    agent's message on a line, neither counts. That message had to be finished before they sent theirs (`seenBefore` in
+    `server/start-workspace.ts`): what was still being written, or came while theirs waited, is no message to say yes to.
+    The time of theirs is when they pressed Send. With Dictation it is when the recording began, the latest moment its record is sure of.
+    A name that fits two of the people saved for the repository names neither.
   - *What doesn't:* a question, a condition, a name that fits two things, and what follows a colon ("Dana: merge #12"), which is
     somebody else's words or the text to post. A stack goes along when they said "and its stack". A text that gets posted is theirs or
     was shown to them whole, and a review goes as the kind they said. A report with

@@ -189,7 +189,7 @@ function OptionRow({ option, recommended, sending, disabled, tight, open, onTogg
   const words = optionWords(option.label);
   const label = noted ? tr("home.optionRow.sendWithYourNote", { letter: option.letter, option: words, recommendation: recommended ? tr("home.optionRow.recommended") : "" }) : other ? `${words}${readonly ? `: ${optionWords(option.consequence)}` : tr("home.optionRow.writeYourOwnAnswer")}` : mode === "select" ? `${option.letter}: ${words}${recommended ? tr("home.optionRow.recommended") : ""}` : readonly ? `${option.letter}: ${words}${selected ? tr("home.optionRow.yourAnswer2") : ""}` : tr("home.optionRow.answer", { letter: option.letter, option: words, recommendation: recommended ? tr("home.optionRow.recommended") : "" });
   const radio = mode === "select" || other && !readonly;
-  return <SharedOptionRow c={c} letter={other ? undefined : option.letter} own={other} label={option.label} consequence={showDetail ? option.consequence : null}
+  return <SharedOptionRow c={c} letter={other ? undefined : option.letter} own={other} label={option.label} consequence={showDetail ? option.consequence : null} whole={option.consequence}
     recommended={recommended && !readonly} selected={marked} check disabled={disabled} still={readonly} muted={muted} dim={dim} compact={compact}
     tag={sending ? tr("home.optionRow.sending") : readonly && selected ? answerLabel : undefined} tagBusy={sending}
     role={radio ? "radio" : readonly ? "text" : "button"} a11yLabel={label} a11yHint={mode === "select" && selected ? tr("home.optionRow.tapAgainToClear") : option.consequence ?? undefined}
