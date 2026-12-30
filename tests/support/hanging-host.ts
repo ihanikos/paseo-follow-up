@@ -6,6 +6,7 @@ import { dirname, join } from "node:path";
 import { performance } from "node:perf_hooks";
 // @ts-expect-error: plain ESM helper without types.
 import { harnessEnv } from "../../scripts/harness-env.mjs";
+import { calmMachine } from "./calm-machine";
 import { fileTempDir } from "./store-temp-dir";
 
 /**
@@ -89,6 +90,7 @@ export async function hangingHost(): Promise<HangingHost> {
 
 /** A fake PluginServerContext: collects handlers; hooks and events are accepted and never fire. */
 export function fakeServer() {
+  calmMachine();
   const handlers = new Map<string, Registered>();
   const server = {
     handle(contract: { name: string; input: Registered["input"] }, run: Registered["run"]) { handlers.set(contract.name, { name: contract.name, input: contract.input, run }); },

@@ -1,4 +1,6 @@
+import { stopReason, WHY_STOPPED } from "./pr-steps-gate";
 import { randomUUID } from "node:crypto";
+import { archiveAllConfirm } from "../shared/finish";
 import { REVIEW_ACTIONS, archiveReviewSettingSchema, type ReviewView } from "../shared/archive-review";
 import { SCALE } from "../shared/scale";
 import { treeForAgent } from "../shared/agent-tree";
@@ -84,6 +86,8 @@ export type RpcTool = {
   view?: (out: any, args: Record<string, any>) => unknown;
   /** What an agent never gets, taken out of every answer: the read, the dry run's `before` and the confirm's result. */
   seen?: (out: any) => unknown;
+  /** What the developer is asked for this change, from the arguments and the `before` read's answer (null: it failed): the dry run's `question`. Undefined only when there is nothing to ask. */
+  asks?: (args: Record<string, any>, before: any) => string | undefined;
   /** Every value the change makes other than it is now, for the dry run: the ones its arguments don't name too. Throws why it can't be done. */
   changes?: (change: any, before: any) => Changed[] | undefined;
   /** Its RPC does one thing once however often it runs with one input (a reply id): a failed confirm keeps its plan, so the same planId tries again. */
@@ -132,7 +136,14 @@ export const RPC_TOOLS: readonly RpcTool[] = [
       ready: (out.workspaces ?? []).filter(w => w.readyToArchive).slice(0, 200).map(w => ({ workspaceId: w.workspaceId, title: w.title, ...(w.done ? { done: true } : {}) })),
       stays: (out.workspaces ?? []).filter(w => !w.readyToArchive).slice(0, 200).map(w => ({ workspaceId: w.workspaceId, title: w.title, why: w.line })) }) },
   { name: "archive_finished", rpc: "follow.archive-finished", kind: "planned", before: { rpc: "follow.finish-status" },
-    input: z.strictObject({ workspaceIds: z.array(id).min(1).max(SCALE.workspaces).optional(), ...confirm }), toRpc: a => a.workspaceIds ? { workspaceIds: a.workspaceIds } : {} },
+    input: z.strictObject({ workspaceIds: z.array(id).min(1).max(SCALE.workspaces).optional(), ...confirm }), toRpc: a => a.workspaceIds ? { workspaceIds: a.workspaceIds } : {},
+    // archive-questions-name-what-is-lost: Archive N's own confirm, for the ready ones this call names.
+    asks: (a, before: { workspaces?: { workspaceId: string; readyToArchive: boolean }[] } | null) => {
+      // Which ones isn't known: the warning stays, without a count.
+      if (!before?.workspaces) return ["Archive the finished workspaces? Follow-up couldn't read which ones are ready.", ...archiveAllConfirm(2).split("\n").slice(1)].join("\n");
+      const n = before.workspaces.filter(w => w.readyToArchive && (!a.workspaceIds || a.workspaceIds.includes(w.workspaceId))).length;
+      return n ? archiveAllConfirm(n) : undefined;
+    } },
   // The weekly archive review (shared/archive-review.ts): read, and what an agent may do. No tool records a pick.
   { name: "archive_review", rpc: "follow.archive-review", kind: "read", input: none,
     view: (out: { review: ReviewView | null; evidence: Record<string, string[]> }) => out.review ? { ...out.review, rows: out.review.rows.map(r => ({ ...r, evidence: out.evidence[r.workspaceId] ?? [] })) } : { review: null } },
@@ -166,7 +177,7 @@ export const RPC_TOOLS: readonly RpcTool[] = [
   { name: "pr_resolve", rpc: "follow.pr-thread", kind: "planned", before: { rpc: "follow.pr-thread-plan", input: a => ({ key: a.key, thread: a.thread, action: a.resolved === false ? "unresolve" : "resolve" }) },
     input: z.strictObject({ key: prKeySchema("Use owner/repo#number keys from pr_inbox."), thread: id, resolved: z.boolean().default(true), ...confirm }), toRpc: a => ({ key: a.key, thread: a.thread, action: a.resolved === false ? "unresolve" : "resolve" }) },
   // pr_review writes and sends the review on a PR's description (invariants 384, 385), the pane's own path, planned.
-  { name: "pr_review", rpc: "follow.pr-review-act", kind: "planned", before: { rpc: "follow.pr-review-plan", input: a => reviewArgs(a) }, pin: out => typeof out?.was === "string" ? out.op === "edit" ? { was: out.was } : { seen: [out.was] } : {},
+  { name: "pr_review", rpc: "follow.pr-review-act", kind: "planned", before: { rpc: "follow.pr-review-plan", input: a => reviewArgs(a) }, pin: out => typeof out?.was === "string" ? out.op === "edit" || out.op === "remove" ? { was: out.was } : { seen: [out.was] } : {},
     input: z.strictObject({ key: prKeySchema("Use owner/repo#number keys from pr_inbox."), op: z.enum(REVIEW_OPS), quote: z.string().trim().min(1).max(QUOTE_MAX).optional(),
       image: z.number().int().min(1).max(REVIEW_IMAGES_MAX).optional(), box: boxSchema.strict().optional(), path: z.string().min(1).max(1000).optional(), line: z.number().int().min(1).optional(), from: z.number().int().min(1).optional(), side: z.enum(["old", "new"]).optional(), thread: id.optional(), body: z.string().trim().min(1).max(REPLY_MAX).optional(),
       id: z.string().min(1).max(64).optional(), event: z.enum(REVIEW_EVENTS).optional(), summary: z.string().max(REPLY_MAX).optional(), head: z.string().trim().min(1).max(200).optional(), ...confirm })
@@ -174,7 +185,8 @@ export const RPC_TOOLS: readonly RpcTool[] = [
   { name: "pr_batch", rpc: "follow.pr-batch", kind: "planned", before: { rpc: "follow.pr-batch-plan", input: a => ({ action: a.action, keys: a.keys, ...batchNames(a), by: "agent" }) },
     toRpc: a => ({ action: a.action, keys: a.keys, ...batchNames(a), by: "agent" }),
     input: z.strictObject({ action: z.enum(BATCH_ACTIONS), keys: z.array(prKeySchema("Use owner/repo#number keys from pr_inbox.")).min(1).max(BATCH_KEYS_MAX), reviewers: z.array(reviewerLoginSchema).min(1).max(MAX_REVIEWERS).optional(),
-      labels: z.array(z.string().trim().min(1).max(100)).min(1).max(MAX_REVIEWERS).optional(), assignees: z.array(reviewerLoginSchema).min(1).max(MAX_REVIEWERS).optional(), ...confirm })
+      labels: z.array(z.string().trim().min(1).max(100)).min(1).max(MAX_REVIEWERS).optional(), assignees: z.array(reviewerLoginSchema).min(1).max(MAX_REVIEWERS).optional(), reason: stopReason, ...confirm })
+      .refine(a => !["auto_merge_off", "dequeue"].includes(a.action) || !!a.reason, { message: WHY_STOPPED })
       .refine(a => !!a.labels === a.action.endsWith("_labels") && !!a.assignees === a.action.endsWith("_assignees"), { message: "labels goes with add_labels and remove_labels (and is needed there), assignees with add_assignees and remove_assignees." })
       .refine(a => !a.reviewers || a.action === "add_reviewers" || a.action === "remove_reviewers", { message: "reviewers goes only with add_reviewers (Pick reviewers…) or remove_reviewers." })
       .refine(a => a.action !== "remove_reviewers" || !!a.reviewers?.length, { message: "remove_reviewers needs reviewers: the logins whose review request to take back." }) },
@@ -543,6 +555,7 @@ export const PARITY: Record<string, { tools: readonly string[]; note?: string } 
   "follow.slack-token": { exempt: "A Slack token typed into Settings' masked box goes to the worker only, and Change there drops it again (invariant 930: no secret passes through an agent). An agent connects with slack_act connect and the files request_secrets wrote." },
   "follow.secret-reveal": { exempt: "A given secret's eye and Copy return its value to the developer's screen only (invariant 1020, and invariant 930: no value reaches an agent). The agent that gave it has its store path from show_card's reply; any agent reads that path with workspace_cards and uses the file by path." },
   "follow.card-act": { tools: ["card_action", "show_card"], note: "The card's ⋯ menu: Remove (with Undo) and Keep are card_action's remove, undo, keep and unkeep; the card's own agent removes it with show_card remove: true and keeps it current by showing it again." },
+  "follow.reads": { exempt: "Several of the app's own reads in one call (client/joined-reads.ts), each listed here by its own name; an agent calls the one it wants." },
   "follow.card-media": { exempt: "The image and video bytes a card draws. An agent reads the card with workspace_cards and has the source files it showed." },
   "follow.linked-index": { tools: ["link_items"], note: "Home's search over every workspace's links; an agent reads them per workspace with link_items." },
   "follow.workspace-spec": { tools: ["set_workspace_spec"] },

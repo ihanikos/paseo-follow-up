@@ -56,7 +56,7 @@ const CASES: Record<string, Case[]> = {
     { saved: [{ repo: REPO, deploy: DEPLOY, mergeQueue: LABELS }], read: "follow.pr-workflow", at: repoRow, change: [
       [{ repo: REPO, mergeQueue: { kind: "label", label: "merge it" } }, /queue.*label$/i],
       ...Object.entries({ check: "queue / door", needsYou: "wait", fast: "first", every: false }).map(([k, v]): [Args, RegExp] => [{ repo: REPO, mergeQueue: { kind: "label", label: "merge it", [k]: v } }, new RegExp(`queue.*${k}$`, "i")]),
-      [{ repo: REPO, deploy: { ...NO_ENV, roles: ["web", "jobs"] } }, /^deploy\.roles/], [{ repo: REPO, deploy: { ...DEPLOY, roles: ["web", "jobs"], buildShaEnv: "MADE_FROM" } }, /^deploy\.buildShaEnv$/], [{ repo: REPO, mergeMethod: "rebase" }, SHIPS], [{ repo: REPO, setting: "github" }, SHIPS], [{ repo: REPO, review: "none" }, SHIPS], [{ repo: REPO, reviewComments: "off" }, SHIPS]] },
+      [{ repo: REPO, deploy: { ...NO_ENV, roles: ["web", "jobs"] } }, /^deploy\.roles/], [{ repo: REPO, deploy: { ...DEPLOY, roles: ["web", "jobs"], buildShaEnv: "MADE_FROM" } }, /^deploy\.buildShaEnv$/], [{ repo: REPO, mergeMethod: "rebase" }, SHIPS], [{ repo: REPO, setting: "github" }, SHIPS], [{ repo: REPO, reviewComments: "off" }, SHIPS]] },
     { saved: [{ define: { name: "Mine", ship: "github" } }, { define: { name: "Theirs", ship: "github" } }, { rule: { own: "Mine", other: "Theirs" } }], read: "follow.pr-workflow", at: v => v.rule, change: [[{ rule: { own: "Theirs" } }, /^own$/], [{ rule: { other: "Mine" } }, /^other$/]] },
     { saved: [{ define: { name: "Slow", ship: "github", mergeMethod: "merge", review: "team", reviewComments: "off", reviewFix: { kind: "builtin" } } }], read: "follow.pr-workflow", at: v => v.workflows.map(({ line: _l, repos: _r, ...w }: Args) => w), change: [
       [{ edit: { workflow: "Slow", mergeMethod: "squash" } }, /\.mergeMethod$/], [{ edit: { workflow: "Slow", review: "none" } }, /\.review$/], [{ edit: { workflow: "Slow", reviewComments: "reply" } }, /\.reviewComments$/]] },
@@ -108,7 +108,7 @@ test("a change keeps every saved field it doesn't name, in every settings tool",
   const agent = { id: "fen", workspaceId: "wa", provider: "claude", cwd: host.root, title: "Fen", labels: {}, status: "idle", createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), archivedAt: null };
   class DaemonClient { constructor() { return new Proxy(daemon, { get: (of, key) => key === "then" || typeof key === "symbol" ? undefined : key in of ? of[key] : () => Promise.reject(new Error(`no ${key} here`)) }) as never; } }
   const g = globalThis as { require?: NodeJS.Require }, load = g.require!;
-  g.require = Object.assign((name: string) => name === "@getpaseo/client/internal/daemon-client" ? { DaemonClient } : load(name), load); t.after(() => { g.require = load; });
+  g.require = Object.assign((name: string) => name === "@getpaseo/client/internal/daemon-client" ? { DaemonClient } : name === "@getpaseo/client" ? { createPaseoApi: () => paseo } : load(name), load); t.after(() => { g.require = load; });
   let providers: unknown[] | null = null;
   const paseo = { providers: { snapshot: async () => { if (!providers) throw new Error("no providers here"); return { entries: providers }; } }, workspaces: { ref: () => ({ refresh: async () => null }) }, projects: { list: async () => ({ entries: [] }) }, agents: { ref: () => ({ refresh: async () => ({ agent }) }) } };
   const { default: contribute } = await import("../index.server");
@@ -362,6 +362,7 @@ const has = (args: unknown, path: string) => path.split(".").reduce<any>((v, k) 
 const ALONE: Record<string, string> = {
   ...Object.fromEntries(["name", "ship", "mergeMethod", "review", "reviewComments", "reviewFix.kind", "reviewFix.command", "from"].map(f => [`set_pr_workflow.define.${f}`, "a new workflow"])),
   ...Object.fromEntries(["workflow", "edit.workflow", "edit.name", "edit.ship", "edit.reviewFix.kind", "edit.reviewFix.command", "delete.workflow", "delete.moveTo", "reviewFix.kind", "reviewFix.command", "default"].map(f => [`set_pr_workflow.${f}`, "a workflow's name or one more of its fields, all through editWorkflow and changeRepo, as the ones above"])),
+  "set_pr_workflow.review": "\"none\" lets agents merge, so an agent's call of it takes the press (tests/pr-steps-gate.test.ts)",
   "set_dispatch_actions.change.id": "which one", "set_dispatch_actions.change.to": "its place in the list",
   ...Object.fromEntries(["set_pr_stats.team.logins", "set_pr_stats.team.team", "set_compass.source.who.person.id", "set_compass.source.who.person.name", "set_compass.source.who.people"].map(f => [f, "whose: one value, said whole"])),
   "set_pr_stats.repo": "which one", "set_pr_stats.enable": "saved to begin with", "set_pr_stats.delete": "deletes, as it says", ...Object.fromEntries(["days", "from", "to"].map(f => [`set_pr_stats.hours.${f}`, "one value: a call without all three is refused"])),

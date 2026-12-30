@@ -75,13 +75,13 @@ export class HeldReviews {
   private gone = new Set<string>();
   constructor(private d: HeldReviewsDeps) {
     this.timers = d.timers ?? realTimers;
-    this.store = new WriteBehind<HeldFile>({ path: this.path, encode: v => JSON.stringify({ ...v, [IDS]: { taken: [...this.taken], went: [...this.wentOut], gone: [...this.gone] } }) });
+    this.store = new WriteBehind<HeldFile>({ path: this.path, encode: v => JSON.stringify({ ...v, [IDS]: { taken: [...this.taken], went: [...this.wentOut], gone: [...this.gone] } }), forget: () => { this.value = null; this.loading = null; } });
   }
 
   private get path() { return join(this.d.dir, "pr-review-held.json"); }
   private async load(): Promise<HeldFile> {
     await (this.loading ??= (async () => {
-      const { records: file, rest, found } = await readRecords<HeldReview>(this.path, heldReviewSchema as never, { also: IDS });
+      const { records: file, rest, found } = await this.store.reading(readRecords<HeldReview>(this.path, heldReviewSchema as never, { also: IDS }));
       const ids = rest as { taken?: unknown; went?: unknown; gone?: unknown } | undefined;
       for (const [to, from] of [[this.taken, ids?.taken], [this.wentOut, ids?.went], [this.gone, ids?.gone]] as const) if (Array.isArray(from)) for (const id of from) if (typeof id === "string") remember(to, id);
       // Without `before` nothing was asked of GitHub yet: it still waits.
@@ -126,6 +126,7 @@ export class HeldReviews {
 
   /** The hash of the words a comment of this PR had when it was deleted or sent; null: it wasn't. */
   async goneWords(key: string, id: string): Promise<string | null> { await this.load(); const of = `${key} ${id} `; return [...this.gone].find(x => x.startsWith(of))?.slice(of.length) ?? null; }
+  async isGone(id: string): Promise<boolean> { await this.load(); return this.gone.has(id); }
   async forgo(comments: readonly string[]): Promise<void> { await this.load(); for (const id of comments) remember(this.gone, id); this.store.set({ ...this.value }); }
   /** Whether an Undo already took this hold back. */
   isTaken(id: string): boolean { return this.taken.has(id); }
@@ -138,6 +139,8 @@ export class HeldReviews {
     this.put(r.key, { ...r, id, state: "held", at, sendAt: at + UNDO_MS });
     this.arm();
   }
+  /** One that is on GitHub before it was held: it has gone, under its own name. */
+  async found(h: HeldReview): Promise<void> { await this.load(); this.put(h.key, { ...h, state: "sent", at: this.d.now() }); }
   /**
    * Undo: the review never went, and its words stay the PR's unsent review. With `id` it takes back that very hold and
    * never another one that waits there now (a second window's): false when that one went, is going or came back.

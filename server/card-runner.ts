@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { clipText } from "../shared/clip-text";
 import { andList } from "../shared/dispatch";
-import { ASSISTANT_KEY, type State, type Workspace } from "../shared/model";
+import { ASSISTANT_KEY, holderOf, type State, type Workspace } from "../shared/model";
 import { isOpen, closeAsk, nextQuestionId, QUESTION_ASK_TITLE_MAX, questionTitle, type Question } from "../shared/questions";
 import { actOption, actsOf, clash, isActing, ON_A_CARD, OFF_CARD, shownBy, type ActItem, type CardAct, type CardTool, type CardWorld, type FrozenAct, type Said } from "./card-acts";
 
@@ -22,6 +22,7 @@ type Dry = { reply: Record<string, any>; run(began: () => void): Promise<unknown
 /** `done`: the items that are done. `left`: the ones that aren't, and why. `lost`: nobody can tell, because of `cause`. */
 type End = { done: string[]; left: { key: string; why: string }[]; lost: string[]; cause?: string; /** What else the Assistant has to know. */ also?: string };
 export type CardActsDeps = {
+  /** Whose cards: the Assistant's, or a workspace's with its agents' steps on pull requests (a-pr-step-needs-permission). */ at?: string;
   store: { snapshot(): Promise<State>; mutateWorkspace<T>(id: string, work: (w: Workspace) => T): Promise<T>; /** Writes what is pending to disk now. */ flush(): Promise<void> };
   /** The same dry run as the Assistant's tool, whole, and how to run exactly it. */
   dry(tool: CardTool, args: Args, carries: Args): Promise<Dry>;
@@ -55,7 +56,9 @@ export class CardActs {
   private mine = new Set<string>();
   constructor(private d: CardActsDeps) {}
   private now() { return this.d.now?.() ?? Date.now(); }
-  private async question(id: string) { return (await this.d.store.snapshot()).assistant?.questions.find(q => q.id === id); }
+  private get at() { return this.d.at ?? ASSISTANT_KEY; }
+  private async questions() { return holderOf(await this.d.store.snapshot(), this.at)?.questions ?? []; }
+  private async question(id: string) { return (await this.questions()).find(q => q.id === id); }
 
   /** What a dry run does, in the worker's words, for a card's option. Throws why it can't be on one. */
   async freeze(plan: string, tool: string, args: Args): Promise<FrozenAct> {
@@ -83,8 +86,10 @@ export class CardActs {
   }
 
   /** After a start: what was pressed before it goes on. */
-  async open(): Promise<void> { for (const q of (await this.d.store.snapshot()).assistant?.questions ?? []) if (isActing(q)) void this.run(q.id); }
+  async open(): Promise<void> { for (const q of await this.questions()) if (isActing(q)) void this.run(q.id); }
   stop() { this.stopped = true; for (const t of this.timers.values()) clearTimeout(t); this.timers.clear(); }
+  /** Nothing pressed is running, waits to be tried again or has an end that isn't written yet. */
+  get idle() { return !this.running.size && !this.timers.size && !this.ends.size; }
   /** Tests: every run in flight. */
   async settle(): Promise<void> { while (this.running.size) await Promise.all(this.running.values()); }
 
@@ -109,7 +114,7 @@ export class CardActs {
     this.timers.set(id, t);
   }
   private patch(id: string, act: string, change: Partial<CardAct>): Promise<void> {
-    return this.d.store.mutateWorkspace(ASSISTANT_KEY, w => { const q = w.questions.find(q => q.id === id); if (q?.acts) q.acts = actsOf(q).map(a => a.id === act ? { ...a, ...change } : a); });
+    return this.d.store.mutateWorkspace(this.at, w => { const q = w.questions.find(q => q.id === id); if (q?.acts) q.acts = actsOf(q).map(a => a.id === act ? { ...a, ...change } : a); });
   }
 
   private async step(id: string): Promise<void> {
@@ -183,7 +188,7 @@ export class CardActs {
 
   private async wait(id: string, reason: string) {
     if ((await this.question(id))?.answer?.delivery.reason === reason) return;
-    await this.d.store.mutateWorkspace(ASSISTANT_KEY, w => { const a = w.questions.find(q => q.id === id)?.answer; if (a) { a.delivery.state = "queued"; a.delivery.reason = reason; } });
+    await this.d.store.mutateWorkspace(this.at, w => { const a = w.questions.find(q => q.id === id)?.answer; if (a) { a.delivery.state = "queued"; a.delivery.reason = reason; } });
   }
   /** What became of each, and a card for what didn't happen, in one write; then the answer goes. */
   private async finish(id: string, acts: readonly CardAct[]): Promise<void> {
@@ -194,10 +199,10 @@ export class CardActs {
       const keys = [...end.left.map(l => l.key), ...end.lost], on = ON_A_CARD[a.tool as CardTool]!;
       return keys.length ? [{ fresh: await this.within(this.freeze(randomUUID(), a.tool, on.only ? on.only(a.args, keys) : a.args)).catch(() => null) }] : [];
     }))).flat();
-    const made = await this.d.store.mutateWorkspace(ASSISTANT_KEY, w => {
+    const made = await this.d.store.mutateWorkspace(this.at, w => {
       const q = w.questions.find(q => q.id === id);
       if (!q?.answer || !isActing(q)) return null;
-      const at = new Date(this.now()).toISOString(), lost = over.some(o => o.end.lost.length), next = again.length ? retryCard(w, q, over, again.flatMap(x => x.fresh ? [x.fresh] : []), again.every(x => x.fresh), lost, at) : null;
+      const at = new Date(this.now()).toISOString(), lost = over.some(o => o.end.lost.length), next = again.length ? retryCard(w, q, over, again.flatMap(x => x.fresh ? [x.fresh] : []), again.every(x => x.fresh), lost, at, over.some(o => o.a.tool === "pr_step")) : null;
       if (next) w.questions.push(next);
       const card = next ? ` The developer has a new card about it, ${next.id}.` : "";
       q.acts = actsOf(q).map(a => {
@@ -224,6 +229,20 @@ export class CardActs {
   }
 }
 
+/** One worker per workspace for its agents' cards, so each workspace's presses go one after another. */
+export class CardWorkers {
+  private workers = new Map<string, CardActs>();
+  constructor(private make: (workspaceId: string) => CardActs) {}
+  of(workspaceId: string): CardActs {
+    let mine = this.workers.get(workspaceId);
+    if (!mine) this.workers.set(workspaceId, mine = this.make(workspaceId));
+    return mine;
+  }
+  /** Drops those of workspaces that are archived or gone. One that still runs something stays until it is over. */
+  forget(live: ReadonlySet<string>) { for (const [id, worker] of this.workers) if (!live.has(id) && worker.idle) { worker.stop(); this.workers.delete(id); } }
+  stop() { for (const worker of this.workers.values()) worker.stop(); }
+}
+
 /** The arguments of the dry run itself: a confirm's belong to that call. */
 const strip = ({ planId: _p, confirm: _c, dry_run: _d, ...args }: Args): Args => args;
 /** Why each part of it didn't happen, one sentence a reason. */
@@ -231,8 +250,9 @@ function whys(a: CardAct, end: End): string[] {
   const reasons = [...new Set(end.left.map(l => l.why))];
   return [...reasons.map(why => `Not done: ${named(a.items, end.left.filter(l => l.why === why).map(l => l.key))}. ${why}`), ...(end.lost.length ? [`Nobody knows whether this was done: ${named(a.items, end.lost)}. ${end.cause ?? RESTARTED} Look before anything else.`] : [])];
 }
+const base = (w: Workspace, of: Question, at: string) => ({ id: nextQuestionId(w.questions), big: null, background: null, links: [], prKey: null, taskId: null, taskRevision: null, askedBy: of.askedBy, askedAt: at, mode: of.mode, answer: null, closed: null, via: "needs_you" as const, follows: of.id });
 /** The card for what didn't happen, or for what nobody can tell of: the same again, only if they want it. */
-function retryCard(w: Workspace, of: Question, over: readonly { a: CardAct; end: End }[], fresh: readonly FrozenAct[], whole: boolean, lost: boolean, at: string): Question {
+function retryCard(w: Workspace, of: Question, over: readonly { a: CardAct; end: End }[], fresh: readonly FrozenAct[], whole: boolean, lost: boolean, at: string, /** An agent's step: nobody plans it again, so without an "again" there is only the news. */ step = false): Question {
   const option = whole ? actOption(fresh) : "", again = typeof option === "string" ? null : option;
   const done = over.flatMap(o => o.end.done.length ? [`Done: ${named(o.a.items, o.end.done)}.`] : []), what = over.filter(o => o.end.left.length || o.end.lost.length).flatMap(o => o.a.items.filter(i => !o.end.done.includes(i.key)));
   const title = lost ? `Nobody knows whether this was done: ${what[0]!.name}` : `${what.length === 1 ? what[0]!.name[0]!.toUpperCase() + what[0]!.name.slice(1) : `${what.length} things`} didn't happen`;
@@ -240,11 +260,12 @@ function retryCard(w: Workspace, of: Question, over: readonly { a: CardAct; end:
   // One thing alone: the title names it, so the text only says why.
   const why = what.length === 1 && !done.length ? [lost ? `${cause} ${LOOK}` : over.flatMap(o => o.end.left)[0]!.why] : over.flatMap(o => whys(o.a, o.end)).map(t => t.replace("Look before anything else.", LOOK));
   const plan = { label: "Plan it again", consequence: "The Assistant makes a new plan and shows it to you." };
+  const head = questionTitle(clipText(title, QUESTION_ASK_TITLE_MAX)), said = clipText([...done, ...why].join("\n"), 1900);
+  // Beside its buttons a card says what they are about, and why under it (stepCard, server/pr-steps-gate.ts).
+  if (step && !again) return { ...base(w, of, at), title: head, question: head, background: said, options: [{ letter: "A", label: "OK" }], recommend: null };
   return {
-    id: nextQuestionId(w.questions), title: questionTitle(clipText(title, QUESTION_ASK_TITLE_MAX)),
-    question: `${clipText([...done, ...why].join("\n"), 1900)}\nWhat now?`,
-    options: [{ letter: "A", ...(again ? { ...again, ...(lost ? { label: clipText(`Again: ${again.label}`, 200) } : {}) } : plan) }, { letter: "B", label: "Leave it" }], recommend: lost ? "B" : "A", big: null, background: null, links: [], prKey: null, taskId: null, taskRevision: null,
-    askedBy: of.askedBy, askedAt: at, mode: of.mode, answer: null, closed: null, via: "needs_you", follows: of.id, ...(again ? { acts: fresh.map((a): CardAct => ({ ...a, letter: "A", state: "held" })) } : {}),
+    ...base(w, of, at), title: head, question: head, background: said,
+    options: [{ letter: "A", ...(again ? { ...again, ...(lost ? { label: clipText(`Again: ${again.label}`, 200) } : {}) } : plan) }, { letter: "B", label: "Leave it" }], recommend: lost ? "B" : "A", ...(again ? { acts: fresh.map((a): CardAct => ({ ...a, letter: "A", state: "held" })) } : {}),
   };
 }
 

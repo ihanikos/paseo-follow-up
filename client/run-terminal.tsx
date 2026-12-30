@@ -1,6 +1,6 @@
 // The terminal on the card (`run-on-the-card`): it paints the rows the worker draws (server/terminal-screens.ts) and sends
-// keys straight to Paseo. No terminal of its own: no parser, no buffer, nothing read while it is off screen or after
-// the command ended. A phone's keyboard needs a real text field, so one sits under the rows, out of sight.
+// keys straight to Paseo. No terminal of its own: no parser, no buffer, nothing read while it is off screen. Once the
+// command ended its last screen is read one more time, when the card is on screen, and then nothing. A phone's keyboard needs a real text field, so one sits under the rows, out of sight.
 import { memo, useEffect, useRef, useState } from "react";
 import * as PluginClient from "@getpaseo/plugin/client";
 import { AppState, Platform, View, useWindowDimensions, type ScrollView as NativeScrollView, type TextInput as NativeTextInput } from "react-native";
@@ -25,6 +25,8 @@ export const hasTerminalFeed = typeof useFeed === "function";
 export type Painted = { rows: Row[]; cursor: ScreenEvent["cursor"]; site: string | null; code: string | null; back: string | null; /** How many rows stay once it ended, and whether a sign-in was seen (the worker's words). */ keep: number; sign: boolean };
 /** The last picture of each terminal, for this app session: what a failed command's card still shows. */
 const PICTURES = new Map<string, Painted>();
+/** How long an ended command's last screen may take. */
+const LAST_READ_MS = 2_000;
 const EMPTY: Painted = { rows: [], cursor: null, site: null, code: null, back: null, keep: 0, sign: false };
 /** Whether an ended command's card still has rows to show. */
 export const hasPicture = (terminal: string) => !!PICTURES.get(terminal)?.keep;
@@ -48,7 +50,7 @@ const PaintedRow = memo(function PaintedRow({ row, cursor, look, onLink }: { row
   return <Text selectable style={base}>{bits.length ? bits : " "}</Text>;
 });
 
-/** Mounted only while the command runs and the card is on screen: subscribed is read, unsubscribed is not. */
+/** Mounted only while there is something to read (the command runs, or its last screen) and the card is on screen: subscribed is read, unsubscribed is not. */
 function Feed({ terminal, onEvent }: { terminal: string; onEvent: (e: ScreenEvent) => void }) { useFeed!(terminalFeed, { terminal }, onEvent as never); return null; }
 
 /** Always in the field, so a phone's Backspace has something to delete and is heard. */
@@ -59,21 +61,30 @@ export function RunTerminal({ terminal, palettes, live, write, theme, compact, w
   /** Where Ctrl+Enter puts the keyboard. */ leaveTo: string; /** Run was pressed here, and the keyboard hasn't gone elsewhere since. */ takeFocus: () => boolean; onPicture: (p: Painted) => void }) {
   const t = useText(), c = theme.colors, light = isLight(c);
   const look: Look = { palette: palettes?.[light ? 1 : 0] ?? [], ink: light ? "#24292f" : "#d0d3d6", back: light ? "#f4f5f4" : "#0f1110", link: light ? "#1f5fb0" : "#90bff5", size: 12, line: 18 };
-  const [shot, setShot] = useState(() => PICTURES.get(terminal) ?? EMPTY), [on, setOn] = useState(false), [shown, setShown] = useState(false);
+  const [shot, setShot] = useState(() => PICTURES.get(terminal) ?? EMPTY), [on, setOn] = useState(false), [shown, setShown] = useState(false), [read, setRead] = useState(false), reads = live || !read;
   const box = useRef<View | null>(null), field = useRef<NativeTextInput | null>(null), scroll = useRef<NativeScrollView | null>(null), stuck = useRef(true);
   const windowHeight = useWindowDimensions().height;
   useEffect(() => {
     if (Platform.OS === "web") return watchShown(box.current as never, setShown);
-    // A phone app can't be told when a view scrolls away, so it is asked once a second, only while the command runs.
-    if (!live) return;
+    // A phone app can't be told when a view scrolls away, so it is asked once a second, only while there is something to read.
+    if (!reads) return;
     const look = () => { if (AppState.currentState !== "active") return setShown(false); box.current?.measureInWindow((_x, y, w, h) => setShown(w > 0 && y < windowHeight && y + h > 0)); };
     look(); const timer = setInterval(look, 1_000); return () => clearInterval(timer);
-  }, [live, windowHeight]);
+  }, [reads, windowHeight]);
+  // The picture may miss the end: the card was off screen, or the last rows were still on their way.
+  const missed = useRef(false);
+  useEffect(() => { if (live) setRead(false); else missed.current = !shown; }, [live]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (live || read || !shown) return;
+    const timer = setTimeout(() => { setRead(true); if (missed.current) { PICTURES.delete(terminal); setShot(EMPTY); } }, LAST_READ_MS); return () => clearTimeout(timer);
+  }, [live, read, shown]); // eslint-disable-line react-hooks/exhaustive-deps
   const got = (e: ScreenEvent) => setShot(was => {
     // A card shown again starts from the whole picture (drop 0 and every row), so the old one is never mixed in.
     // A sign-in seen before that this picture no longer holds: whatever is left came after it.
     const now = { ...e, rows: applyChange(was.rows, e), keep: was.sign && !e.sign ? 0 : e.keep, sign: was.sign || e.sign };
-    PICTURES.set(terminal, now); return now;
+    if (!live) missed.current = false;
+    // Ended: what isn't shown any more isn't kept either. The state holds every row, which the next change counts from.
+    PICTURES.set(terminal, live ? now : { ...now, rows: now.rows.slice(0, now.keep) }); return now;
   });
   useEffect(() => { onPicture(shot); }, [shot]); // eslint-disable-line react-hooks/exhaustive-deps
   const rows = live ? shot.rows : shot.rows.slice(0, shot.keep);
@@ -102,7 +113,7 @@ export function RunTerminal({ terminal, palettes, live, write, theme, compact, w
   const quiet = { color: c.foregroundMuted, fontSize: 12, lineHeight: 16 };
   // Paseo's own terminal follows its Code size too.
   return <TextRole role="code"><View style={{ gap: 6 }}>
-    {live && shown && <Feed terminal={terminal} onEvent={got} />}
+    {reads && shown && <Feed terminal={terminal} onEvent={got} />}
     <View ref={box} collapsable={false} style={{ borderRadius: 8, borderWidth: 2, borderColor: live && on ? c.accent : c.border, backgroundColor: look.back, overflow: "hidden" }}>
       <ScrollView ref={scroll} nestedScrollEnabled keyboardShouldPersistTaps="handled" style={[STABLE_GUTTER, { height: compact ? 198 : 234 }]} scrollEventThrottle={50}
         onScroll={e => { const n = e.nativeEvent; stuck.current = n.contentOffset.y + n.layoutMeasurement.height > n.contentSize.height - 24; }}

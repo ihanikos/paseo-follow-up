@@ -7,7 +7,7 @@ import { agentActor } from "../shared/actor";
 import { isOpen, type Question } from "../shared/questions";
 import { ASSISTANT_KEY } from "../shared/model";
 import { newCards, recordAnswer, undoDismiss, dismissQuestion } from "../server/questions";
-import { startLines, startsOf, startUnder, withoutPlans } from "../server/held-plans";
+import { onALine, startsOf, withoutPlans } from "../server/held-plans";
 import { actsOf, ON_A_CARD, wholeInChat, type CardTool } from "../server/card-acts";
 import { chipActs, rowChips } from "../shared/row-chips";
 import { ChannelDecisions, type DecisionText } from "../server/telegram-decisions";
@@ -85,7 +85,7 @@ test("a plan that would do something else now doesn't run, and the new card says
   assert.deepEqual(f.tools.ran, []);
   const next = f.asked.at(-1)!;
   assert.equal(next.options[0]!.label, "Ask dana and sam to review 3 PRs");
-  assert.match(next.question, /It would do something else now/);
+  assert.match(next.background!, /It would do something else now/);
   assert.match(f.told().at(-1)!, new RegExp(`Not done: .* The developer has a new card about it, ${next.id}\\.`));
   // a-new-card-is-in-the-chat: the turn that hears of it draws it there.
   assert.deepEqual(newCards((await f.parts.store.snapshot()).assistant!, f.parts.assistant, [f.told().at(-1)!]).map(q => q.id), [next.id]);
@@ -110,7 +110,7 @@ test("a set that goes partly says which, and the new card holds only the rest", 
   assert.match(said, /done: asking dana and lee to review acme\/app#12 and asking dana and lee to review acme\/app#14\./);
   assert.match(said, /Not done: asking dana and lee to review acme\/app#13\. GitHub said no\./);
   assert.equal(next.options[0]!.label, "Ask dana and lee to review acme/app#13");
-  assert.match(next.question, /^Done: .*acme\/app#12.*\nNot done: .*acme\/app#13/);
+  assert.match(next.background!, /^Done: .*acme\/app#12.*\nNot done: .*acme\/app#13/);
   r.failing.clear();
   await f.press(next.id); await f.settle();
   assert.deepEqual(f.tools.ran.at(-1)!.args, { prs: [PRS[1]] });
@@ -164,7 +164,7 @@ test("a message cut off by a restart may have gone, so it is never sent again by
   assert.equal(f.tools.ran.length, 1);
   const next = f.asked.at(-1)!;
   assert.match(next.title, /^Nobody knows whether this was done/);
-  assert.equal(next.question, "Follow-up restarted in the middle of it. Look there first.\nWhat now?", "the title says the rest");
+  assert.deepEqual([next.question, next.background], [next.title, "Follow-up restarted in the middle of it. Look there first."], "beside its buttons it says what they are about");
   assert.deepEqual([next.recommend, next.options.map(o => o.label)], ["B", ["Again: Send this to Login page (Page agent)", "Leave it"]]);
   assert.match(f.told().at(-1)!, /Nobody knows whether this was done: sending the message to Login page .* Look before anything else\./);
 });
@@ -194,7 +194,7 @@ test("a message that throws after it started may have gone; one refused before t
   assert.match(said, /Nobody knows whether this was done: sending the message to Login page/);
   assert.doesNotMatch(said, /Not done/);
   assert.match(next.title, /^Nobody knows whether this was done/);
-  assert.match(next.question, /^It broke off: socket closed\. Look there first\./);
+  assert.match(next.background!, /^It broke off: socket closed\. Look there first\./);
   assert.equal(next.recommend, "B");
   f.tools.refuses = "Agent a-9 is gone or archived.";
   await pressWhole(f, await f.card("And the menu?", [{ label: "Yes", approves: [planned(f, "send_to_agent", { agentId: "a-9", text: "Fix the menu." })] }, SKIP])); await f.settle();
@@ -223,7 +223,7 @@ test("one that never answers lets the next press through, and isn't run again by
   await f.press(one); await f.press(two); await f.settle();
   assert.deepEqual(f.tools.ran.map(r => r.args.workspaceId), ["w1", "w2"]);
   assert.match(f.told()[0]!, /Nobody knows whether this was done: pin "Menu w1"/);
-  assert.match(f.asked.at(-1)!.question, /^It didn't answer in time\. Look there first\./);
+  assert.match(f.asked.at(-1)!.background!, /^It didn't answer in time\. Look there first\./);
   const cards = f.asked.length, told = f.told().length;
   late(); await f.settle(); await f.restart(); await f.settle();
   assert.deepEqual([f.tools.ran.length, f.asked.length, f.told().length], [2, cards, told]);
@@ -277,7 +277,7 @@ test("a card that answers a question shows its own words and the whole answer", 
   const q = await f.question(await answerCard(f, "A", "Keep it short.")), shown = withoutPlans(q);
   assert.equal(q.options[0]!.consequence, 'It asks: "Should the banner stay on the refunds page?" With the text: "The banner says: refunds take 3 days."');
   assert.equal(shown.options[0]!.sends!.text, "A. Yes\nKeep it short.");
-  assert.match(startUnder(q, "A")!, /^It asks: "Should the banner stay on the refunds page\?".*\nA\. Yes\nKeep it short\.$/, "a chat line shows both");
+  assert.match(onALine(q, q.options[0]!).under!, /^It asks: "Should the banner stay on the refunds page\?".*\nA\. Yes\nKeep it short\.$/, "a chat line shows both");
   await pressWhole(f, q.id); await f.settle();
   assert.deepEqual(f.tools.carried, [{ asked: "Should the banner stay on the refunds page?", askedText: "The banner says: refunds take 3 days." }], "and the worker's own check of both comes along");
   asks(f, `Which one? ${"The wide banner or the tall one. ".repeat(30)}`);
@@ -351,12 +351,12 @@ test("a message is only sent from where all of it was shown", async t => {
   for (const shown of [undefined, { starts }, { label: q.options[0]!.label }, { starts, whole: false }]) await assert.rejects(f.press(id, "A", undefined, undefined, [], shown), /longer than fits there\. Open its card in Paseo/);
   assert.equal(isOpen(await f.question(id)), true);
   assert.equal(wholeInChat(q, "A"), false);
-  assert.match(startUnder(q, "A")!, /…\nThe message is longer than fits here, so this button doesn't send it\. Open its card in Paseo\.$/);
+  assert.match(onALine(q, q.options[0]!).under!, /…\nThe message is longer than fits here, so this button doesn't send it\. Open its card in Paseo\.$/);
   await f.press(id, "A", undefined, undefined, [], { starts, whole: true }); await f.settle();
   assert.deepEqual(f.tools.ran.map(r => r.args.text), [long]);
   const short = await f.question(await sendCard(f, "Please fix the login page.\nIt is urgent."));
   assert.equal(wholeInChat(short, "A"), true);
-  assert.deepEqual(startLines(short), ["A. Send this to Login page (Page agent) (Recommended)\nPlease fix the login page.\nIt is urgent."]);
+  assert.deepEqual(onALine(short, short.options[0]!), { label: "Send this to Login page (Page agent)", under: "Please fix the login page.\nIt is urgent.", brief: null, whole: true });
   await assert.rejects(sendCard(f, "x".repeat(4100)), /too long for a card/);
 });
 

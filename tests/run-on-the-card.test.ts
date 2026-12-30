@@ -9,7 +9,8 @@ import { appendFile, readFile, writeFile } from "node:fs/promises";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { act, create, createElement, theme, type Rendered, type TestNode } from "./support/render";
-import { CLOSE_AFTER_MS, lastingTerminals, TerminalRuns, type RunTerminals } from "../server/terminal-runs";
+import { lastingApi } from "../server/lasting-api";
+import { CLOSE_AFTER_MS, STARTED_WITHIN_MS, TerminalRuns, type RunTerminals } from "../server/terminal-runs";
 import { lostMessage, SECRET_WORD } from "../shared/terminal-run";
 import { rowChips } from "../shared/row-chips";
 import { shortFolder } from "../shared/terminal-command";
@@ -25,18 +26,18 @@ const b64 = (s: string) => Buffer.from(s).toString("base64");
 const ask = { workspaceId: "ws-1", command: "make deploy" };
 
 /** A Paseo whose shell is ready at once, and writes what the test says. */
-async function worker(t: { after(f: () => unknown): void }, over: { ready?: boolean } = {}) {
-  const dir = join(await tempDir(t as never, "run-on-the-card-"), "terminal-runs"), heard: string[] = [], made: { args: string[]; size: { cols: number } }[] = [], writes: string[] = [], killed: string[] = [];
-  const at = { now: 100_000, up: true, asked: true };
+async function worker(t: { after(f: () => unknown): void }, over: { ready?: boolean; writes?: () => boolean; born?: () => string | null; dir?: string } = {}) {
+  const dir = over.dir ?? join(await tempDir(t as never, "run-on-the-card-"), "terminal-runs"), heard: string[] = [], made: { args: string[]; size: { cols: number } }[] = [], writes: string[] = [], killed: string[] = [];
+  let settled = 0; const at = { now: 100_000, up: true, asked: true, saves: true };
   const terminals: RunTerminals = {
     async create(o) { made.push(o); if (over.ready !== false) await writeFile(join(o.args[1]!, "events"), "ready 1 42\n"); return { id: `t${made.length}` }; },
-    ref: id => ({ async write(d) { writes.push(`${id} ${JSON.stringify(d)}`); return d.length; }, async kill() { killed.push(id); } }),
+    ref: id => ({ async write(d) { if (over.writes?.() === false) throw new Error("terminal is gone"); writes.push(`${id} ${JSON.stringify(d)}`); return d.length; }, async kill() { killed.push(id); } }),
   };
   const runs = new TerminalRuns(dir, { shell: () => "/bin/bash", asked: async () => at.asked, now: () => at.now, alive: () => at.up, terminals: () => terminals,
-    worked: async (_r, e) => { heard.push(`worked ${e.code}`); }, failed: async (_r, e) => { heard.push(`failed ${e.code}`); }, started: async r => { heard.push(`started ${r.terminal}`); }, lost: async () => { heard.push("lost"); } });
+    worked: async (_r, e) => { heard.push(`worked ${e.code}`); }, failed: async (_r, e) => { heard.push(`failed ${e.code}`); }, started: async r => { heard.push(`started ${r.terminal}`); }, lost: async () => { heard.push("lost"); }, settled: async () => { if (!at.saves) throw new Error("can't save"); settled++; const end = heard.at(-1); if (/^started/.test(end ?? "started")) heard.push("unstarted"); }, born: async () => over.born?.() ?? "this one" });
   t.after(() => runs.stop());
   const shell = (text: string, n = 0) => appendFile(join(made[n]!.args[1]!, "events"), text);
-  return { runs, heard, made, writes, killed, at, shell, folder: (n = 0) => made[n]!.args[1]! };
+  return { runs, dir, get settled() { return settled; }, heard, made, writes, killed, at, shell, folder: (n = 0) => made[n]!.args[1]! };
 }
 
 test("Run types the ask's own words and Enter once, however often and from wherever it is pressed", async t => {
@@ -52,15 +53,15 @@ test("Run types the ask's own words and Enter once, however often and from where
 test("a run's terminal is reached over the worker's own connection, never over a request's client", async () => {
   // Paseo 0.23 ends a request's client with its answer; a run is read and its tab closed long after.
   const did: string[] = []; let made = 0;
-  const lasting = lastingTerminals(work => work(++made as never), n => ({ terminals: {
+  const lasting = lastingApi(work => work({ n: ++made } as never), client => { const { n } = client as unknown as { n: number }; return { terminals: {
     create: async () => ({ id: `t${n}` }), ref: (id: string) => ({ write: (d: string) => { did.push(`${n} ${id} ${d}`); return 1; }, kill: async () => { did.push(`${n} ${id} closed`); }, capture: async (o: { start: number }) => { did.push(`${n} ${id} read ${o.start}`); return { lines: ["done"] }; } }),
-  } }));
+  } }; }).terminals;
   const { id } = await lasting.create({ workspaceId: "ws-1", name: "deploy", command: "bash", args: [], size: { rows: 24, cols: 80 } }), tab = lasting.ref(id);
   await tab.write("y"); assert.deepEqual(await tab.capture!({ start: 0 }), { lines: ["done"] }); await tab.kill();
   assert.deepEqual(did, ["2 t1 y", "3 t1 read 0", "4 t1 closed"], "the connection is taken anew each time, also for a tab kept from before");
-  const old = lastingTerminals(work => work({} as never), () => ({}));
+  const old = lastingApi(work => work({} as never), () => ({})).terminals;
   await assert.rejects(old.ref("t1").kill(), /can't run commands from a card/, "a Paseo without terminals");
-  assert.match(await readFile(new URL("../index.server.ts", import.meta.url), "utf8"), /= lastingTerminals\(\);/);
+  assert.match(await readFile(new URL("../index.server.ts", import.meta.url), "utf8"), /terminals: \(\) => api\.terminals,/);
 });
 
 test("a failure is told at once, and Run again uses the same tab unless the developer went on in it", async t => {
@@ -76,7 +77,7 @@ test("a failure is told at once, and Run again uses the same tab unless the deve
 test("a run that worked settles its ask, and its tab closes a little later, never while it is used", async t => {
   const w = await worker(t); await w.runs.run({ ...ask, cols: 80 });
   await w.shell(`start 100000 ${b64("make deploy")}\nend 101000 0\n`); w.at.now = 101_000;
-  await w.runs.read(); assert.deepEqual(w.heard, ["started t1", "worked 0"]); w.at.asked = false;
+  await w.runs.read(); assert.deepEqual(w.heard, ["started t1", "worked 0"]); assert.equal(w.settled, 1, "its settled ask doesn't go on saying Running"); w.at.asked = false;
   await w.runs.read(); assert.deepEqual(w.killed, [], "its last lines can be read");
   w.at.now += CLOSE_AFTER_MS; await w.runs.read(); assert.deepEqual(w.killed, ["t1"]); assert.ok(!existsSync(w.folder()));
   const used = await worker(t); await used.runs.run({ ...ask, cols: 80 });
@@ -102,6 +103,54 @@ test("after a sign-in, Run again gets a new tab, so its rows never come back", a
 test("a run whose files are gone is told as lost, so its ask never says Running for good", async t => {
   const w = await worker(t); await w.runs.run({ ...ask, cols: 80 }); await rm(w.folder(), { recursive: true }); await w.runs.read();
   assert.deepEqual(w.heard, ["started t1", "lost"]); assert.equal(w.runs.open, 0);
+});
+
+// running-means-heard: an ask says Running only while a run is here that will hear its end.
+test("running-means-heard: a tab closed before the command started, and words that couldn't be typed, bring Run back", async t => {
+  const closed = await worker(t); await closed.runs.run({ ...ask, cols: 80 }); closed.at.up = false; await closed.runs.read();
+  assert.deepEqual(closed.heard, ["started t1", "unstarted"]); assert.equal(closed.runs.open, 0);
+  let up = false; const first = await worker(t, { writes: () => up });
+  await assert.rejects(first.runs.run({ ...ask, cols: 80 }), /terminal is gone/); assert.deepEqual(first.heard, ["started t1", "unstarted"]); assert.equal(first.runs.open, 0);
+  up = true; const again = await worker(t, { writes: () => up }); await again.runs.run({ ...ask, cols: 80 });
+  await again.shell(`start 100000 ${b64("make deploy")}\nend 101000 3\n`); await again.runs.read(); up = false;
+  await assert.rejects(again.runs.run({ ...ask, cols: 80 }), /terminal is gone/); assert.deepEqual(again.heard, ["started t1", "failed 3", "started t1", "unstarted"]); assert.ok(!again.runs.hears("t1"));
+});
+
+test("running-means-heard: another command reported, or none at all, takes Running back after a few seconds; a late start brings it on", async t => {
+  for (const lines of ["", `start 100100 ${b64("git old")}\nend 100200 0\n`, "other 100100\n"]) {
+    const w = await worker(t); await w.runs.run({ ...ask, cols: 80 }); assert.ok(existsSync(join(w.folder(), "typed")), "the shell can tell the line is Run's"); if (lines) await w.shell(lines);
+    await w.runs.read(); assert.deepEqual(w.heard, ["started t1"], "it may still come"); assert.equal(await w.runs.run({ ...ask, cols: 80 }), "t1", "and is never typed twice"); assert.equal(w.writes.length, 1);
+    w.at.now += STARTED_WITHIN_MS; await w.runs.read(); await w.runs.read(); assert.deepEqual(w.heard, ["started t1", "unstarted"], "once"); assert.ok(!w.runs.hears("t1"));
+    assert.ok(!existsSync(join(w.folder(), "typed")), "a line typed there later is never taken for Run's");
+    await w.shell(`start 106000 ${b64("make deploy")}\n`); await w.runs.read(); assert.deepEqual(w.heard.slice(2), ["started t1"], "a slow shell"); assert.ok(w.runs.hears("t1"));
+    await w.shell("end 107000 0\n"); await w.runs.read(); assert.deepEqual(w.heard.slice(3), ["worked 0"]);
+  }
+  const stuck = await worker(t); await stuck.runs.run({ ...ask, cols: 80 }); stuck.at.now += STARTED_WITHIN_MS; await stuck.runs.read();
+  assert.equal(await stuck.runs.run({ ...ask, cols: 80 }), "t2"); assert.deepEqual(stuck.killed, ["t1"], "words that still stand there never run beside the new ones");
+});
+
+test("running-means-heard: an ask that couldn't be saved is settled on the next look, and a later worker settles what the last one left", async t => {
+  const w = await worker(t); await w.runs.run({ ...ask, cols: 80 }); w.at.up = false; w.at.saves = false; await w.runs.read(); assert.equal(w.runs.open, 1, "not forgotten");
+  w.at.saves = true; await w.runs.read(); assert.deepEqual(w.heard, ["started t1", "unstarted"]); assert.equal(w.runs.open, 0);
+  const old = await worker(t); await old.runs.run({ ...ask, cols: 80 }); await old.runs.stop();
+  const next = await worker(t, { dir: old.dir }); await next.runs.restore(); assert.ok(next.runs.hears("t1")); next.at.now += STARTED_WITHIN_MS; await next.runs.read(); assert.deepEqual(next.heard, ["unstarted"]);
+});
+
+test("running-means-heard: an ask closed while its command runs has the mark taken off too", async t => {
+  const w = await worker(t); await w.runs.run({ ...ask, cols: 80 }); await w.shell(`start 100000 ${b64("make deploy")}\n`); await w.runs.read(); w.at.asked = false; await w.runs.read();
+  assert.deepEqual([w.settled, w.runs.open], [1, 0]);
+});
+
+test("running-means-heard: after a computer restart another program with the shell's number isn't the shell", async t => {
+  for (const [born, heard, open] of [["another one", ["lost"], 0], ["this one", [], 1], [null, [], 1]] as const) {
+    const old = await worker(t); await old.runs.run({ ...ask, cols: 80 }); await old.shell(`start 100000 ${b64("make deploy")}\n`); await old.runs.read(); await old.runs.stop();
+    const next = await worker(t, { dir: old.dir, born: () => born ?? "" }); await next.runs.restore(); await next.runs.read(); assert.deepEqual([next.heard, next.runs.open], [heard, open], String(born));
+  }
+});
+
+test("an ask stored with characters the card can't show is never typed, and no terminal opens for it", async t => {
+  const w = await worker(t); await assert.rejects(w.runs.run({ ...ask, command: "make deploy \u202egnp.sh", cols: 80 }), /what the card shows must be what runs/);
+  assert.deepEqual([w.made.length, w.writes, w.heard], [0, [], []]);
 });
 
 test("Home's row offers no Done while the command runs, and has it back after", () => {
@@ -166,6 +215,8 @@ test("the card: the output is shared unless switched off, Run again remembers it
   assert.match(text((await failed({ signIn: true })).root), /It asked for a sign-in, so the agent didn't get the output\./); assert.doesNotMatch(text((await failed({})).root), /asked for a sign-in/);
   // A command that names a secret starts unshared, and the developer can still share it.
   const token = await draw(t, { command: "make deploy-token" }); assert.equal(toggle(token)!.props["aria-checked"], false);
+  // What can still reach the agent stands under the switch before it goes on, and while it is on.
+  const limit = /a password in plain words or a short code reaches the agent too/; assert.match(text(token.root), limit); assert.match(text(r.root), limit); assert.doesNotMatch(text(login.root), limit);
   await act(async () => { toggle(token)!.props.onPress(); }); assert.equal(toggle(token)!.props["aria-checked"], true);
 });
 
@@ -181,13 +232,28 @@ test("the card: a sign-in that ends on localhost takes its last address where on
   await paste(`${last}\n`); assert.deepEqual([sent(), typed.splice(0)], [[{ terminal: "t7", address: last }], []], "the code never goes into the terminal");
 });
 
-test("the card reads the terminal only while the command runs and it is on screen, and says when it ended", async t => {
+const drawnUntil = (what: string, done: () => boolean) => until(async () => { await act(async () => { await new Promise(f => setImmediate(f)); }); return done(); }, what, 5_000);
+test("the card reads the terminal only while the command runs and it is on screen, once more when it ended, and says how it ended", async t => {
   const r = await draw(t, { running }) as Rendered & { props(p: object): Promise<void> };
   assert.ok(subscribed.has("t1")); await act(async () => { subscribed.get("t1")!(screen()); }); assert.match(text(r.root), /Apply\? \(y\/N\)/);
-  seen.y = 5_000; await until(async () => { await act(async () => { await new Promise(f => setImmediate(f)); }); return !subscribed.size; }, "scrolled away: not read", 5_000);
-  seen.y = 100; await until(async () => { await act(async () => { await new Promise(f => setImmediate(f)); }); return subscribed.size === 1; }, "and back", 5_000);
+  seen.y = 5_000; await drawnUntil("scrolled away: not read", () => !subscribed.size);
+  seen.y = 100; await drawnUntil("and back", () => subscribed.size === 1);
   await r.props({ ran: { code: 3, ms: 900, at: new Date().toISOString() } });
-  assert.equal(subscribed.size, 0, "ended: not read"); assert.match(text(r.root), /Apply\? \(y\/N\)/, "its last picture stays"); assert.match(text(r.root), /exit code 3/); assert.ok(button(r, /^Run again$/));
+  assert.match(text(r.root), /Apply\? \(y\/N\)/, "its last picture stays"); assert.match(text(r.root), /exit code 3/); assert.ok(button(r, /^Run again$/));
+  await act(async () => { subscribed.get("t1")!(screen({ set: [[0, [{ t: "Not applied" }]]] })); }); assert.match(text(r.root), /Not applied/, "the last screen");
+  await drawnUntil("read once more, then nothing", () => !subscribed.size); assert.match(text(r.root), /Not applied/);
+});
+
+test("a command that ended while its card was off screen: the end never stands under a picture that misses it", async t => {
+  const ran = { code: 1, ms: 900, at: new Date().toISOString() }, away = async (terminal: string) => {
+    seen.y = 100; const r = await draw(t, { running: { ...running, terminal } }) as Rendered & { props(p: object): Promise<void> };
+    await act(async () => { subscribed.get(terminal)!(screen()); }); seen.y = 5_000; await drawnUntil("away", () => !subscribed.has(terminal));
+    await r.props({ ran }); assert.ok(!subscribed.has(terminal), "off screen: not read"); seen.y = 100; await drawnUntil("back on screen", () => subscribed.has(terminal)); return r;
+  };
+  t.after(() => { seen.y = 100; });
+  const r = await away("t21"); await act(async () => { subscribed.get("t21")!(screen({ set: [[0, [{ t: "All applied" }]]] })); });
+  await drawnUntil("read once", () => !subscribed.has("t21")); assert.match(text(r.root), /All applied/); assert.doesNotMatch(text(r.root), /Apply\?/);
+  const gone = await away("t22"); await drawnUntil("its terminal is gone", () => !subscribed.has("t22")); assert.doesNotMatch(text(gone.root), /Apply\?/); assert.match(text(gone.root), /exit code 1/);
 });
 
 test("the card says it asks, in place of Running, and Running again once it goes on", async t => {

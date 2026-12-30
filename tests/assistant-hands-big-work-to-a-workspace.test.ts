@@ -1,3 +1,4 @@
+import { chatRows, typedId } from "./support/typed";
 import { rm, tempDir } from "./support/store-temp-dir";
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -60,7 +61,7 @@ async function fixture(t: { after(fn: () => unknown): void }, over: Record<strin
     agents: { ref: (id: string) => ({
       refresh: async () => agents[id] ? { agent: { id, workspaceId: agents[id].workspaceId, status: "idle", archivedAt: null, title: "Assistant", activeTurn: null } } : null,
       send: async () => undefined,
-      timeline: { refetch: async () => ({ entries: tail.map((item, i) => ({ seqStart: i, item })) }) },
+      timeline: { refetch: async () => ({ entries: chatRows(tail, NOW) }) },
     }) },
     projects: { list: async () => ({ entries: [{ projectId: "p", projectName: "acme-app" }] }) },
   } as unknown as OverseerPaseo;
@@ -70,7 +71,7 @@ async function fixture(t: { after(fn: () => unknown): void }, over: Record<strin
     provider: "demo/claude", now: () => NOW, tight: async () => false, workspaces: async () => [], handoffs: { started: async (x: unknown) => { started.push(x); } }, ...over } as never);
   await overseer.start(paseo);
   const ov = (await overseer.state()).agentId!;
-  const typed = (text: string) => { tail = [{ type: "user_message", text }]; };
+  const typed = (text: string) => { tail = [{ type: "user_message", messageId: typedId(), text }]; };
   const start = async (args: Record<string, unknown>) => await overseer.act(paseo, ov, "start_workspace", { project: "acme-app", ...args }) as { planId: string | null; blockers: string[]; plan: { firstMessage: string } };
   const confirm = async (planId: string) => await overseer.act(paseo, ov, "start_workspace", { confirm: true, planId }) as { started: boolean; note?: string };
   return { typed, start, confirm, started, created };
@@ -92,7 +93,7 @@ test("the developer's request is the go-ahead for a handoff, and only for one", 
   assert.deepEqual(f.started, [{ workspaceId: "w2", agentId: "a2", title: (f.started[0] as { title: string }).title, origin: null }]);
   // A question is not a request: nothing is handed over.
   f.typed("what needs me?");
-  assert.match((await f.start({ ...job, pr: false })).blockers.join(" "), /doesn't ask for this work/);
+  assert.match((await f.start({ ...job, pr: false })).blockers.join(" "), /Nothing the developer asked for covers this work/);
 });
 
 test("a handoff asked on Slack is told on Slack", async t => {

@@ -13,7 +13,7 @@ import type { BatchKind } from "../shared/pr-inbox";
 // a-press-runs-any-plan: every tool is sorted, every field of a settings tool too, and the words say what would be done. Invented data only.
 
 test("a new tool is put on the list once: on a card, or why not", () => {
-  const on = Object.keys(ON_A_CARD), all = [...on, ...Object.keys(OFF_CARD), ...READ_ONLY_TOOLS], known = [...AGENT_TOOLS, "send_to_agent"];
+  const on = Object.keys(ON_A_CARD), all = [...on, ...Object.keys(OFF_CARD), ...READ_ONLY_TOOLS], known = [...AGENT_TOOLS, "send_to_agent", "pr_step"];
   assert.deepEqual(known.filter(t => !all.includes(t)), [], "put it in ON_A_CARD with the worker's words for it, or in OFF_CARD with why (server/card-acts.ts)");
   assert.deepEqual(all.filter((t, i) => all.indexOf(t) !== i), [], "on the list once");
   assert.deepEqual(all.filter(t => !known.includes(t)), [], "a tool that is gone");

@@ -31,12 +31,13 @@ import { execFile, execFileSync } from "node:child_process";
 import { promisify } from "node:util";
 import { openSync, existsSync, readFileSync as readFileNow } from "node:fs";
 import * as fs from "node:fs/promises";
-import { basename, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { tmpdir } from "node:os";
 import { assertNoRealNames } from "./real-names.mjs";
 import { freePort } from "./free-port.mjs";
+import { installedPaseoServer, paseoPictureMarkdown } from "./paseo-picture.mjs";
 import { createRequire } from "node:module";
 import { tsImport } from "tsx/esm/api";
 import { DaemonClient } from "@getpaseo/client/internal/daemon-client";
@@ -62,6 +63,7 @@ import { numberedLine } from "./numbered-line.mjs";
 
 import { linkRuntimeDeps } from "./plugin-deps.mjs";
 import { packLock } from "./pack-lock.mjs";
+import { composer, composerSettled } from "./composer.mjs";
 const exec = promisify(execFile);
 const argv = process.argv.slice(2);
 const arg = (name, fallback) => { const i = argv.indexOf(name); return i >= 0 ? argv[i + 1] : fallback; };
@@ -475,7 +477,7 @@ else if (process.argv[2] === "api" && process.argv.some(a => /\\/issues\\/\\d+(\
   const [, n, what, one] = /\\/issues\\/(\\d+)(?:\\/(labels|assignees)(?:\\/(.+))?)?$/.exec(process.argv.find(a => /\\/issues\\/\\d+/.test(a)));
   const now = JSON.parse(require("fs").readFileSync(${JSON.stringify(file)}, "utf8")); const p = now[n] ?? {};
   const names = one ? [decodeURIComponent(one)] : process.argv.filter(a => /^(labels|assignees)\\[\\]=/.test(a)).map(a => a.slice(a.indexOf("=") + 1));
-  if (what) { const rest = (p[what] ?? []).filter(x => !names.includes(x)); p[what] = process.argv.includes("DELETE") ? rest : [...rest, ...names.filter(x => x !== "out-sider")]; require("fs").writeFileSync(${JSON.stringify(file)}, JSON.stringify(now)); }
+  if (what) { const rest = (p[what] ?? []).filter(x => !names.includes(x)); p[what] = process.argv.includes("DELETE") ? rest : [...rest, ...names.filter(x => x !== "out-sider")]; p.writes = (p.writes ?? 0) + 1; require("fs").writeFileSync(${JSON.stringify(file)}, JSON.stringify(now)); }
   setTimeout(() => { console.log(process.argv.includes("--jq") ? JSON.stringify(p.assignees ?? []) : "[]"); process.exit(0); }, what ? 700 : 90);
 }
 // merged-fold: production is behind every merge the deploy check asks about.
@@ -1578,14 +1580,18 @@ const MD_LIST_STATES = [
 /**
  * Images in agent text (`--only chat-images`, an-image-in-text-is-never-its-link): the developer's message carries an
  * attached screenshot as Paseo writes it (`![Image](file://…/paseo-attachments-…/<sha256>.png)`, a real PNG the run
- * writes where Paseo would, in the OS temp dir, and removes at the end: `writeAttachmentFixture`), and the agent's reply names a remote image and an attachment
- * Paseo already cleared, so the shots show the thumbnail and both chips. `{{ATTACH}}` and `{{GONE}}` are filled in once
+ * has Paseo save where it keeps them, and removes at the end: `writeAttachmentFixture`), and the agent's reply shows it too,
+ * a remote image and an attachment no longer on disk, so the shots show the thumbnails and both chips. `{{ATTACH}}` and `{{GONE}}` are filled in once
  * the root exists. Fictional data only.
  */
 const CHAT_IMG_STATES = [
   { key: "img-msg", project: "app", title: "Checkout button overlap", minute: 164, prompt: "APP-231: the Pay button overlaps the total on narrow screens, see the screenshot.\n\n![Image]({{ATTACH}})",
     steps: [rpc("follow.enroll", { goal: "APP-231 Pay button overlaps the total" }), bash("pnpm test checkout-layout", "pass 9"), msg([
-      "Fixed: the total now wraps above **Pay** below 380 px. Here is the design note it follows:",
+      "Fixed: the total now wraps above **Pay** below 380 px. This is the overlap I reproduced first:",
+      "",
+      "![Image]({{ATTACH}})",
+      "",
+      "Here is the design note it follows:",
       "",
       "![the checkout spacing spec](https://example.com/acme/checkout-spacing.png)",
       "",
@@ -3452,16 +3458,6 @@ async function offSidebarRow(page, row) {
   await row.evaluate(el => { const a = document.activeElement; if (a instanceof HTMLElement && (a === el || a.contains(el) || el.contains(a))) a.blur(); }).catch(() => {});
   const card = page.getByText(/follow-up-shots-fixture/).filter({ visible: true });
   for (let i = 0; i < 8 && await card.count(); i++) await page.waitForTimeout(250);
-}
-
-// Paseo focuses an agent's composer on open and retries until it holds focus or 1.5 s pass by Date.now(); the scenes
-// pin the clock, so those 1.5 s never pass and the composer takes focus back from any field a scene clicks first (a
-// note's caret "lost on refresh" was this). A scene that opens a chat lets the composer take its focus first.
-async function composerSettled(page) {
-  for (let i = 0; i < 30; i++) {
-    if (await page.evaluate(() => { const a = document.activeElement; return a?.tagName === "TEXTAREA" && /^Message/.test(a.getAttribute("aria-label") ?? a.getAttribute("placeholder") ?? ""); }).catch(() => false)) return;
-    await page.waitForTimeout(100);
-  }
 }
 
 async function shootAll({ shoot, seeded, plugin, home, cli, call }) {
@@ -5959,7 +5955,7 @@ async function searchFocusChecks({ shoot, out, billing }) {
     return s;
   };
   // A chat opened inside the app (Paseo's stack keeps what was before it mounted), the caret in its composer.
-  const composer = async (page, keep = false) => { await openChat(page, billing.title, billing.prompt); if (vp !== DESKTOP && !keep) { await page.setViewportSize(vp); await page.waitForTimeout(300); } const c = page.locator("textarea").filter({ visible: true }).last(); await c.click(); await c.fill("draft"); if (vp !== DESKTOP && !keep) await page.setViewportSize(DESKTOP); };
+  const inComposer = async (page, keep = false) => { await openChat(page, billing.title, billing.prompt); if (vp !== DESKTOP && !keep) { await page.setViewportSize(vp); await page.waitForTimeout(300); } const c = composer(page); await c.click(); await c.fill("draft"); if (vp !== DESKTOP && !keep) await page.setViewportSize(DESKTOP); };
   // Home opened inside the app: the sidebar's Follow-up row, never a page load.
   const appHome = async page => { await clickTop(page.getByText("Follow-up", { exact: true })); await page.getByRole("toolbar", { name: "Status", exact: true }).filter({ visible: true }).first().waitFor(); };
   for (const [device, size] of [["desktop", DESKTOP], ["phone", PHONE]]) {
@@ -5967,7 +5963,7 @@ async function searchFocusChecks({ shoot, out, billing }) {
       vp = size;
       // 1. Home closed: a fresh app, the caret in a chat's composer.
       await page.goto(ORIGIN); await page.getByText("Follow-up", { exact: true }).first().waitFor();
-      await composer(page);
+      await inComposer(page);
       await press(page, `${device}: from a chat with Home never opened`);
       // The caret in Home's search after the key from a chat, at the device's size (focus kept for the frame).
       if (vp !== DESKTOP) { await page.setViewportSize(vp); await page.waitForTimeout(400); }
@@ -5977,10 +5973,10 @@ async function searchFocusChecks({ shoot, out, billing }) {
       await page.evaluate(() => document.activeElement?.blur?.());
       await press(page, `${device}: a second press on Home`);
       // 3. Home in the back history: Home and a chat, both opened inside the app.
-      await appHome(page); await composer(page);
+      await appHome(page); await inComposer(page);
       await press(page, `${device}: from a chat with Home in the history`);
       // 4. Home twice in the history.
-      await appHome(page); await composer(page);
+      await appHome(page); await inComposer(page);
       await press(page, `${device}: from a chat after Home was opened twice`);
       // 5. Home open, a row selected.
       await appHome(page);
@@ -6006,7 +6002,7 @@ async function searchFocusChecks({ shoot, out, billing }) {
       await page.getByText("Follow-up", { exact: true }).first().waitFor({ state: "attached" });
       await press(page, `${device}: while Home is loading`);
       // 10. ⌘K "Follow-up: Search" from a chat with Home in the history, then `/` on Home.
-      await composer(page);
+      await inComposer(page);
       await press(page, `${device}: ⌘K Follow-up: Search from a chat`, "cmdk");
       await page.evaluate(() => document.activeElement?.blur?.());
       await press(page, `${device}: / on Home`, "slash");
@@ -6020,9 +6016,9 @@ async function searchFocusChecks({ shoot, out, billing }) {
     await page.getByText("Default view", { exact: true }).first().click();
     await page.getByText("Follow-up: Needs you", { exact: true }).last().click();
     await page.goto(ORIGIN); await page.waitForTimeout(1500);
-    await composer(page);
+    await inComposer(page);
     await press(page, "sidebar view: from a chat");
-    await composer(page);
+    await inComposer(page);
     await press(page, "sidebar view: from a chat with Home in the history");
     return null;
   });
@@ -6039,13 +6035,13 @@ async function searchFocusChecks({ shoot, out, billing }) {
     };
     const held = async name => { await hold(); const s = await landed(page); check(name, s.focusedShown, s); };
     await page.goto(ORIGIN); await page.getByText("Follow-up", { exact: true }).first().waitFor();
-    await composer(page);
+    await inComposer(page);
     await held(`${os}: the key held (auto-repeat) from a chat with Home never opened`);
     await shoot.now(`search-focus-caret-held-${os}`, page, "dark");
-    await appHome(page); await composer(page);
+    await appHome(page); await inComposer(page);
     await held(`${os}: the key held from a chat with Home in the history`);
     // Type-ahead: the chord, then a query typed at once (before Home has drawn).
-    for (const [where, before] of [["a chat with Home never opened", async () => { await page.goto(ORIGIN); await page.getByText("Follow-up", { exact: true }).first().waitFor(); await composer(page); }], ["a chat with Home in the history", async () => { await appHome(page); await composer(page); }]]) {
+    for (const [where, before] of [["a chat with Home never opened", async () => { await page.goto(ORIGIN); await page.getByText("Follow-up", { exact: true }).first().waitFor(); await inComposer(page); }], ["a chat with Home in the history", async () => { await appHome(page); await inComposer(page); }]]) {
       await before();
       await page.keyboard.press(`${mod}+Shift+K`); await page.keyboard.type("acme");
       const s = await landed(page);
@@ -6057,7 +6053,7 @@ async function searchFocusChecks({ shoot, out, billing }) {
     const busy = WORKSPACES.find(w => w.key === "audit");
     for (const [what, act] of [["held", hold], ["typed at once", async () => { await page.keyboard.press(`${mod}+Shift+K`); await page.keyboard.type("acme"); }]]) {
       await openChat(page, busy.title, busy.prompt);
-      const c = page.locator("textarea").filter({ visible: true }).last(); await c.click(); await c.fill("draft");
+      const c = composer(page); await c.click(); await c.fill("draft");
       await act();
       const s = await landed(page);
       check(`${os}: the key ${what} from a running agent's chat composer`, s.focusedShown && (what === "held" || s.value === "acme"), s);
@@ -8374,8 +8370,8 @@ const home = join(root, "home"); const plugin = join(root, "plugin"); const fixt
 const clockFile = join(root, "clock-offset");
 const attachDir = only.includes("chat-images") ? await writeAttachmentFixture() : null;
 /**
- * A real attached screenshot for `--only chat-images`, where Paseo keeps one: a `paseo-attachments-<random>` folder in
- * the OS temp dir (follow.attachment-image reads nothing else), `<sha256>.png`
+ * A real attached screenshot for `--only chat-images`, saved by the installed Paseo itself where that version keeps one
+ * (scripts/paseo-picture.mjs; follow.attachment-image reads nothing else): the run's own Paseo home, or its temp dir
  * (a small drawn PNG: a fictional checkout card whose Pay button overlaps its total), filled into CHAT_IMG_STATES.
  */
 async function writeAttachmentFixture() {
@@ -8391,14 +8387,12 @@ async function writeAttachmentFixture() {
   const chunk = (type, data) => { const len = Buffer.alloc(4); len.writeUInt32BE(data.length); const td = Buffer.concat([Buffer.from(type), data]); const c = Buffer.alloc(4); c.writeUInt32BE(crc(td)); return Buffer.concat([len, td, c]); };
   const ihdr = Buffer.alloc(13); ihdr.writeUInt32BE(W, 0); ihdr.writeUInt32BE(H, 4); ihdr[8] = 8; ihdr[9] = 6;
   const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk("IHDR", ihdr), chunk("IDAT", deflateSync(px)), chunk("IEND", Buffer.alloc(0))]);
-  const folder = await fs.mkdtemp(join(tmpdir(), "paseo-attachments-"));
-  await fs.chmod(folder, 0o700);
-  const file = join(folder, `${createHash("sha256").update(png).digest("hex")}.png`);
-  await fs.writeFile(file, png, { mode: 0o600 });
+  await fs.mkdir(home, { recursive: true });
+  const file = fileURLToPath(paseoPictureMarkdown(installedPaseoServer(), { home, temp: tmpdir(), png }).match(/\((file:[^)]+)\)/)[1]), folder = dirname(file);
   const gone = join(folder, `${createHash("sha256").update("cleared").digest("hex")}.png`);
   for (const s of CHAT_IMG_STATES) {
     s.prompt = s.prompt.replace("{{ATTACH}}", `file://${file}`);
-    for (const step of s.steps) if (step.item?.text) step.item.text = step.item.text.replace("{{GONE}}", `file://${gone}`);
+    for (const step of s.steps) if (step.item?.text) step.item.text = step.item.text.replace("{{ATTACH}}", `file://${file}`).replace("{{GONE}}", `file://${gone}`);
   }
   return folder;
 }

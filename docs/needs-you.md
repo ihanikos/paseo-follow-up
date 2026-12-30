@@ -726,7 +726,7 @@ about a card (`cardKey`), a free question has `cardKey: null`. Design: `DESIGN.m
   contributor, every provider), ≈194 tokens a session (tool 151, line 43; `tests/tool-budget.test.ts`). Main agents
   and contributors list it; untracked roots and recovery sessions have no board and don't. The row is delivered at
   once (it is in that chat) and owed by the caller, so the turn's end settles it. No doubles (`ContextRequests.note`):
-  a question delivered to the agent and still asking (`/ask`, the field, More context) is returned instead
+  a question delivered to the agent and still asking in the same words, or of four words or more inside a longer one (`/ask`, the field, More context) is returned instead
   (`already: true`), and a second call in the turn returns the first, with sharper words if given. The chat shows one
   quiet moment row, "Added to Your questions" (`TOOL_PRESENTATION`, the recorded words on expand); a refusal stays
   Paseo's failed tool call. The card reads "Asking · in chat · just now", then "Answered · in chat · just now"
@@ -748,7 +748,9 @@ about a card (`cardKey`), a free question has `cardKey: null`. Design: `DESIGN.m
   folds it; the link shows only when the text is clipped (measured, not guessed). No backstop guesses unrecorded
   questions (the harness measures recall, docs/testing.md).
 - **The answer, reliably** (`your-question-always-gets-its-answer`): `context_reply {requestId, text}` first (≤4000
-  chars, a corrected reply wins). Else **turn-end capture**: the end of the first turn that had it takes the agent's final
+  chars, a corrected reply wins, and one with another text than what the question had settled with is unread again: "Answered ·
+  corrected", `late`). Else **turn-end capture**: the end of the first turn that had it (`server/turn-answer.ts`: it began with
+  the question, or made a tool call after the question joined it; a report that was already being written doesn't count) takes the agent's final
   message after the question's own message in that turn (`capturedAnswer`; `questionAt` finds it, an agent's question too): its last assistant message, joined with
   the Codex pieces right before it (Codex sends one reply as several messages, each after the first led by a `---`
   line Paseo adds), each without that line (`finalMessage`); a chat question's capture does the same, from the items the worker already
@@ -1164,7 +1166,7 @@ fields. Code: `shared/item-reply.ts` (who gets the words and what they read), `s
 | Alike rows in one | The main agent, about all of them; each row inside has its own | No |
 | Still needed? | Per task: that workspace's main agent. An ask is answered on its own card | No: Keep or Drop |
 | Nobody's on it, the sources invite | The Assistant, told which issue: its key, or `<organization>/<key>` where two organizations' issues share it (`issueRef`) | No |
-| The weekly archive review | The Assistant | No: only a pick on the card archives |
+| The weekly archive review | The Assistant | No: only a pick on its row archives |
 | A shown card | The agent that made it, else the main agent; the Assistant's own cards, the Assistant | Nothing to settle |
 
 - **Nobody to read it.** A Home row that names no live agent has no Reply while the Assistant is off (`canReply`):
@@ -1362,7 +1364,7 @@ An agent that needs a secret the developer has (an API key, a token, a password,
 Invariants `one-row-for-old-tasks` (1165) and `tasks-are-never-dropped-silently` (1165.2). Every follow-up task with no
 change for the setting's days (Settings → Agents → Ask about tasks nobody touched for, 2 weeks by
 default; Never turns the row off, reads no task and leaves tasks alone) joins one Home-level row at the head of Needs you, with the approvals and other plugins' rows: "3 tasks:
-still needed?", a line saying how long and in how many workspaces, and **Review**. Review opens the list: each task's
+still needed?" and a line saying how long and in how many workspaces. A press opens the list under the row, and another closes it: each task's
 title, its workspace and "no change for 3 weeks", with **Keep** (it stays open and asks again after another period)
 and **Drop** (waived with a note, kept in Activity). An answered task leaves the list at once; the row goes with the
 last one. The row counts once in every Needs-you count however many tasks it holds. A task leaves it only by an answer
@@ -1392,7 +1394,8 @@ list, each ask with all it says, with `still_needed` and answer with `keep_or_dr
 
 Invariant `an-ask-closes-only-on-a-fact` (1450). Follow-up closes an open ask by itself once what it asked for happened.
 `judgeAsk` (`shared/outdated-asks.ts`) decides, always with the reason: close, move to Still needed?, or keep. It closes only on a fact that
-settles the whole ask: every PR it names merged, one of them after it was asked; its task dropped as not needed; or the
+settles the whole ask: every PR it names merged, one of them after it was asked; for a card about an agent's step (`OpenAsk.step`), its pull request
+merged or was closed after it was asked; its task dropped as not needed; or the
 very same question answered in another workspace. In doubt it keeps: "Check production after #12 merged", a PR closed without
 merging, a number two repositories could mean, a PR nobody read, a question whose task was marked done. Age alone moves an
 ask to Still needed?, and never one marked important or about something running.
@@ -1414,25 +1417,38 @@ ask to Still needed?, and never one marked important or about something running.
   `would-ask`), and what had moved is back in Needs you. It counts from the next pass, with no restart; what already closed keeps its Undo. `agent_settings`
   shows it as `outdatedAsks` with the log's path.
 
+## Every row stays small until you open it
+
+Invariant `nothing-opens-itself-in-needs-you` (1539). Whatever Needs you holds, closed it is at most two workspace rows tall, in the
+sidebar view, on Home and on a phone. A list is one row that a press opens in place (`NeedsRow`, `client/needs-row.tsx`: an
+icon, a title, one line, a chevron): the archive review, Still needed?, a fresh install's backlog. A single ask with no workspace
+(another plugin's item, a secret, a raised issue) is `NeedsAsk` in the same file. In it a long reason is cut, and a press on the words shows
+them whole. `tests/needs-you-rows-stay-small.test.ts` measures each of them with its longest words, and fails when something new is drawn
+there without being measured.
+
 ## The weekly archive review
 
-Off by default; [workspaces.md](workspaces.md#the-weekly-archive-review) has the run and the rules. The card is a
-Home-level row of its own (source `follow-up`, key `archive-review`), with three groups: **Proven safe**, **Loose ends** and
-**Can't prove**, each row with the reviewer's one line. A group shows three rows and "N more"; a row that stayed is never
-under the fold.
+Off by default; [workspaces.md](workspaces.md#the-weekly-archive-review) has the run and the rules. It is one Home-level
+row (source `follow-up`, key `archive-review`), "Archive review" with "8 can be archived, 3 have loose ends", and it comes last in
+Needs you, after every question and task (`review-comes-last`, 1539.2). A press opens it in place and another closes it. Which review is open is kept on the host
+(`view_choices.archive_review_open`, the review's id), so it is open again after a reload, and next week's starts closed.
 
-- **Archive N proven** opens a confirm with every one of those rows in view, and archives exactly them.
-- A **Can't prove** row has its own Archive. A **loose end** has Open and Keep, no Archive.
-- **Keep** takes a row off the card until its workspace changes. The **x** hides the card; its open rows come back with
-  the next review.
-- While a run is at work the card says how many it has read, and why it waits when it does. When it ends, the footer says how
-  many workspaces wait for the next review.
-- Its **Reply** goes to the Assistant, about the whole review, and archives nothing. The row's title holds the review's
+Open, it has three groups: **Proven safe**, **Loose ends** and **Can't prove**, each workspace with the reviewer's one line,
+**Archive** and **Keep**. A press on its title opens its chat. A group shows three workspaces and "N more"; one that stayed is never under
+the fold.
+
+- **Archive N proven** opens a confirm with every one of those in view, and archives exactly them.
+- A workspace's own **Archive** archives that one. On a **loose end** it first says what is still open and asks "Archive anyway?".
+  The question says that files only in the worktree's folder are gone for good (`a-loose-end-says-what-is-lost`, 1539.3).
+- **Keep** takes a workspace off the review until it changes. The **x** takes the row away; the toast says when the next review
+  comes and has Undo. What was still open comes back with that review.
+- While a run is at work nothing is in Needs you. One that failed is the same row, "Didn't finish", with **Try again**; why is inside.
+- Its **Reply**, inside, goes to the Assistant, about the whole review, and archives nothing. The row's title for a reply holds the review's
   date, so the next review starts without "You replied".
-- After a pick each row reads Archiving…, then Archived, or why it stayed, with Archive to try again.
+- After a pick a workspace reads Archiving…, then Archived, or why it stayed, with Archive to try again. The row leaves with the
+  last open one.
 
-It counts once in every Needs-you count while it asks something. A run at work and a card with nothing left to decide
-are drawn and count nowhere. It stays on its card (`review-stays-on-its-card`, 1223.7): the daily message, the
+It counts once in every Needs-you count while it asks something. It stays on its card (`review-stays-on-its-card`, 1223.7): the daily message, the
 Assistant's brief, Telegram and Slack never carry it.
 
 ## An agent's request to install or start code

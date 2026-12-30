@@ -15,7 +15,7 @@ import { useFeatureOn } from "./features";
 import { Pressable, Text } from "./text";
 import { RepoMenu, type RepoChoice } from "./repo-menu";
 import type { StatsRepoLink } from "./pr-stats";
-import { Button, errorText, IconButton, Segmented, SubmitScope, bottomInset, text, focusRing, rowDomId, useNow, type Theme } from "./kit";
+import { Button, errorText, IconButton, Segmented, SubmitScope, bottomInset, text, focusRing, rowDomId, useNow, type Theme, hovered, focused } from "./kit";
 import { focusRow, useListKeys } from "./list-keys";
 import { KeysSheet } from "./catch-up";
 import { keyLabel } from "../shared/catch-up";
@@ -60,7 +60,7 @@ import type { Workstream } from "../shared/home";
 import { useKept } from "./kept";
 import { useViewChoice } from "./view-choice";
 import { PrSites } from "./pr-sites";
-import { GroupToggle, RailMark, StackCaption, StackPlace } from "./prs-stacks";
+import { GroupToggle, RailMark, railLine, StackCaption, StackPlace } from "./prs-stacks";
 import { GROUP_STACK, connectStacks, railLinks, stackCounts, stackElsewhere } from "../shared/pr-stacks";
 import { ANCHOR_GAP, ANCHOR_H, AnchorLine, Disc, Facts, PrHeadline, Threads, openInCode, GLYPH_ICON, MONO, PrDetailBody, PaneRerun, scrollToView, SmallButton, toneInk, warnInk, useDescription, type FactsCtx, type Anchor, type DetailAnchors, type Measured } from "./pr-detail";
 import { subjectOfInbox, type PrSubject } from "../shared/pr-subject";
@@ -69,6 +69,7 @@ import { canGoBack, goBack, issues } from "./pr-link";
 import type { Description } from "./pr-detail";
 import { useFilesView } from "./pr-detail";
 import { ReviewButton, RevealContext, reviewKey, useQuoting } from "./pr-review";
+import { RichText } from "./rich-text";
 import { openBox } from "./open-words";
 import { askDone, askLine, FIRST_OPEN, useAsked } from "./thread-keys";
 import { AfterDelay, Skeleton, Spinner, skeletonColor } from "./motion";
@@ -135,8 +136,6 @@ export const QUEUED_POLL_MS = 15_000;
 export const prsRefetchMs = (v: PrInboxView | undefined, now = Date.now()) => v?.reading || Object.values(v?.outcomes ?? {}).some(o => o.state === "running") ? READING_MS
   : queueMoving(v?.prs ?? [], now) ? QUEUED_POLL_MS : POLL_MS;
 
-const hovered = (s: unknown) => !!(s as { hovered?: boolean }).hovered;
-const focused = (s: unknown) => (s as { focused?: boolean }).focused;
 
 /** The page's outcome words: every action a batch runs, Undo's runs included, reads on its row while it runs and after (a-click-draws-in-its-frame). */
 /** How long a queued batch waits for an outcome that is missing from a same-boot read: past the server's 10-minute keep. */
@@ -146,7 +145,7 @@ export function toOutcome(key: string, o: PrInboxView["outcomes"][string]): Outc
   const action = OUTCOME_ACTION[o.action];
   if (!action) return null;
   if (o.state === "running") return { action, phase: "running" };
-  if (o.state === "submitted") return { action, phase: "done", ...(o.queued ? { queued: true } : {}), ...(o.requested ? { requested: true } : {}) };
+  if (o.state === "submitted") return { action, phase: "done", ...(o.queued ? { queued: true } : {}), ...(o.requested ? { requested: true } : {}), ...(o.why ? { why: o.why } : {}) };
   return { action, phase: "failed", reason: o.result || (o.state === "uncertain" ? `${changeNoun([parsePrKey(key)?.repo ?? ""]).site} didn't confirm it` : undefined), ...(o.state === "uncertain" ? { unconfirmed: true } : {}) };
 }
 
@@ -1314,6 +1313,12 @@ function NextLine({ theme, compact, text }: { theme: Theme; compact: boolean; te
   return <Text numberOfLines={3} style={{ color: theme.colors.foreground, fontSize: compact ? 13 : 12, lineHeight: compact ? 18 : 16 }}>{text}</Text>;
 }
 
+/** Why an agent stopped a merge, in its own words: up to three lines, so it can be read whole on a phone too. */
+function WhyLine({ theme, compact, children }: { theme: Theme; compact: boolean; children: string }) {
+  const c = theme.colors;
+  return <RichText numberOfLines={3} tooltip={children} linkColor={c.foreground} style={{ color: c.foreground, fontSize: compact ? 13 : 12, lineHeight: compact ? 18 : 16 }}>{children}</RichText>;
+}
+
 function WideRow({ ctx, row, first, grid, section, rail, }: { ctx: RowCtx; row: Row; first: boolean; grid: Grid; section: string;
   /** Its place on its stack's rail (shared/pr-stacks.ts `railLinks`), when it is in a stack. */ rail?: { up: boolean; down: boolean } }) {
   const { cols, widths, hoverAction } = grid;
@@ -1377,6 +1382,7 @@ function WideRow({ ctx, row, first, grid, section, rail, }: { ctx: RowCtx; row: 
           <Text numberOfLines={1} style={{ flexShrink: 1, minWidth: 0, color: c.foregroundMuted, fontSize: 12, lineHeight: 16 }}>{rowSubLine(row, inbox.oneRepo || grid.repo, inbox.matchedBy?.get(row.key))}</Text>
         </View>
         {!!row.next && <NextLine theme={theme} compact={false} text={row.next} />}
+        {!!o?.why && <WhyLine theme={theme} compact={false}>{o.why}</WhyLine>}
         {failed && <FailLine ctx={ctx} row={row} />}
       </View>
       {grid.repo && <Text numberOfLines={1} style={{ width: grid.widths.repo, color: c.foregroundMuted, fontSize: 12 }}>{p.repo}</Text>}
@@ -1437,6 +1443,7 @@ function NarrowRow({ ctx, row, first, section, rail }: { ctx: RowCtx; row: Row; 
         <Text numberOfLines={compact ? 2 : 1} style={{ color: merged ? c.foregroundMuted : c.foreground, fontSize: compact ? 15 : 13, lineHeight: compact ? 20 : 18, fontWeight: row.unread ? "600" : "500" }}>{p.title}</Text>
         <MetaLine ctx={ctx} row={row} section={section} />
         {!!row.next && <NextLine theme={theme} compact={compact} text={row.next} />}
+        {!!ctx.outcomes[row.key]?.why && <WhyLine theme={theme} compact={compact}>{ctx.outcomes[row.key]!.why!}</WhyLine>}
         {ctx.outcomes[row.key]?.phase === "failed" && <FailLine ctx={ctx} row={row} />}
         {/* A phone's button goes under the text: beside it, it took the width the approval and the status need. */}
         {under && <View style={{ flexDirection: "row", marginTop: 4 }}><ActionCell ctx={ctx} row={row} show /></View>}
@@ -1845,9 +1852,9 @@ function StackRail({ ctx, row, prs, compact, onSwitch }: { ctx: RowCtx; row: Row
         accessibilityLabel={tr(item.expanded ? "prs.stack.hideMergedLabel" : "prs.stack.mergedLabel", { count: item.count })} onPress={() => setShowMerged(v => !v)}
         style={state => ({ ...focusRing(focused(state), c, true), flexDirection: "row", alignItems: "stretch", gap: 8, marginHorizontal: 6, paddingHorizontal: 6, minHeight: compact ? 44 : 30, borderRadius: 6, backgroundColor: hovered(state) ? c.surface1 : "transparent" })}>
         <View style={{ width: 14, alignItems: "center" }}>
-          <View style={{ width: 2, flex: 1, backgroundColor: i === 0 ? "transparent" : c.border }} />
+          <View style={{ flex: 1, ...(i > 0 && railLine(c)) }} />
           <Icon name="Layers" size={12} color={toneInk(c, "merged")} />
-          <View style={{ width: 2, flex: 1, backgroundColor: c.border }} />
+          <View style={{ flex: 1, ...railLine(c) }} />
         </View>
         <View style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 4 }}>
           <Text numberOfLines={1} style={{ color: c.foregroundMuted, fontSize: compact ? 14 : 13 }}>{tr(item.expanded ? "prs.stack.hideMerged" : "prs.stack.merged", { count: item.count })}</Text>
@@ -1864,9 +1871,9 @@ function StackRail({ ctx, row, prs, compact, onSwitch }: { ctx: RowCtx; row: Row
       return <Pressable key={key} accessibilityRole="button" aria-selected={cur} disabled={!inList} accessibilityLabel={`${refOf(p.repo, p.number)} ${p.title}, ${pill.text}`} onPress={() => onSwitch(key)}
         style={state => ({ ...focusRing(focused(state), c, true), flexDirection: "row", alignItems: "stretch", gap: 8, marginHorizontal: 6, paddingHorizontal: 6, minHeight: compact ? 44 : 30, borderRadius: 6, backgroundColor: cur ? c.surface2 : hovered(state) && inList ? c.surface1 : "transparent" })}>
         <View style={{ width: 14, alignItems: "center" }}>
-          <View style={{ width: 2, flex: 1, backgroundColor: i === 0 ? "transparent" : c.border }} />
+          <View style={{ flex: 1, ...(i > 0 && railLine(c)) }} />
           <View style={{ width: 10, height: 10, borderRadius: 5, borderWidth: 2, borderColor: ink, backgroundColor: m ? ink : c.surface0 }} />
-          <View style={{ width: 2, flex: 1, backgroundColor: c.border }} />
+          <View style={{ flex: 1, ...railLine(c) }} />
         </View>
         <View style={stacked ? { flex: 1, minWidth: 0, alignItems: "flex-start", gap: 3, paddingVertical: 6 } : { flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 8 }}>
           <Text numberOfLines={stacked ? 2 : 1} style={{ ...(stacked ? { alignSelf: "stretch" } : { flex: 1 }), minWidth: 0, color: m ? c.foregroundMuted : c.foreground, fontSize: compact ? 14 : 13, lineHeight: compact ? 19 : 18, fontWeight: cur ? "600" : "400" }}>

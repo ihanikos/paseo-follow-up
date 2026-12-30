@@ -11,7 +11,7 @@ import { activeNeeds, liveLine, workspaceNeeds, needsYou, sendAsk, stackOrder, w
 import { prTone, type PrTone } from "./pr-tone";
 import { activity, type Activity } from "./activity";
 import { followUpObligations, recoveryBatch } from "./follow-up";
-import { rowLine, rowWord, flagAt, flagHeadline, FYI_KEYS, isNewsOnly, HEADLINE_ICON, HEADLINE_TONE, HEADLINE_WORD, workspaceHeadline, withoutBriefQuestions, type Headline, type HeadlineKey, type HeadlineTone } from "./headline";
+import { rowLine, rowWord, rowHeadline, flagAt, flagHeadline, FYI_KEYS, isNewsOnly, HEADLINE_ICON, HEADLINE_TONE, HEADLINE_WORD, workspaceHeadline, withoutBriefQuestions, type Headline, type HeadlineKey, type HeadlineTone } from "./headline";
 import { agentRunning, flagFate, quietFinish, rowTitle, sectionOf, withoutQuietAsk, type InboxRow } from "./inbox";
 import { settled, summary } from "./model";
 import { prTotal } from "./lite-list";
@@ -728,7 +728,7 @@ export function buildHome(input: { rows: InboxRow[]; tracked: Workspace[]; paseo
       // Another root agent's ask never carries the workspace's: with a live item the workspace's own row shows it.
       if (row.workspaceId && (main || !(w && eligible(w).length))) covered.add(row.workspaceId);
     } else if (section === "later") {
-      const h = flagHeadline({ ...row, snooze: null }, now);
+      const h = rowHeadline(row, now);
       out.push(make({ ...base, group: "later", tier: null, icon: "AlarmClock", tone: "muted", word: h ? rowWord(h) : null,
         line: h && rowLine(h, { chip: prChip(w)?.label }) !== rowWord(h) ? rowLine(h, { chip: prChip(w)?.label }) : "", badges: [], pr: prChip(w), at: row.needs?.since ?? null, wakeAt: row.snooze?.until ?? null }));
       // #570: an agent's Later puts off only what it carries (eligibleNeeds); a question it doesn't keeps the

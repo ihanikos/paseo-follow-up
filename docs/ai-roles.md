@@ -296,7 +296,8 @@ it answers itself, bigger work goes to a new workspace.
   a short brief pointing at what the Assistant found. Its own main agent runs it, never parented to the Assistant, so
   the work has a sidebar, tasks, PR tracking, cards and Needs you like any other. The developer's request is the
   go-ahead for a job with no issue key (`asksForWork`: an instruction, not a question or a "don't", read from their
-  words without a channel's envelope, `ownWords`); a key still needs its own approval (invariant 105). The start
+  words without a channel's envelope, `ownWords`), [until it is done](#a-request-counts-until-it-is-done); a key still
+  needs its own approval (invariant 105). The start
   is kept in `handoffs.json` with where it was asked (this chat, Telegram, Slack); once the workspace exists, each new
   question its agent opens (`ask_question`, `needs_you` decisions) and each Done that holds, Follow-up queues the
   Assistant one message (once per key, to the live Assistant only, never one it starts for this) with the workspace's
@@ -307,6 +308,32 @@ it answers itself, bigger work goes to a new workspace.
   queued for another host isn't reported back. If the Assistant starts a subagent anyway (Claude Code's Agent, Paseo's
   `create_agent`, `paseo run`), the hook's PostToolUse adds one plain line pointing at `start_workspace` pr=false, at
   most once in 10 minutes (`assistantSubagentNudge`); nothing is blocked.
+- <a id="a-request-counts-until-it-is-done"></a>**A request counts until it is done** (invariant 1561, `a-request-counts-until-it-is-done`,
+  `requestFor` and `AskedStarts` in `server/open-requests.ts`). The start gate goes through the developer's last 20
+  messages in the chat, newest first (`developerTurns`: theirs alone, whether typed, steered into a running turn, or
+  from Slack, Telegram or a voice note), so an agent's message, a notification or a schedule after a request never hides it.
+  - *Their newest message* counts as it always did while nobody else wrote after it. Once an agent, a notification or a
+    schedule did (`AskTurn.followed`), it has to fit the start like an older one, so another agent's own work never
+    starts on words that were about something else. It also wins over an older plain request when neither shares a word
+    with the work. Which one is meant is a guess then, so its words don't go to the new agent. In another script it may take the older one
+    back, so that start goes on a card.
+    When their newest message is in another script and nothing else covers the start, the refusal says that Follow-up can't read it,
+    so the start needs a press.
+  - *An older one* counts only for the work it asked for: it names the issue, or it shares its words with the start's
+    task and title (`workWords`: two of them, or its only one). Never with their note, which would always fit. When the
+    start fits several alike, it is a dry run whose plan goes on a card.
+  - *What ends it:* a plain no, "not yet", "never mind" and the like in any clause of a later message (`endsRequest`), a no to
+    that issue, or a card about the same work that they declined or dismissed. A no about other issues alone doesn't,
+    and neither does naming the issue. A "cancel" or "don't" that names no issue ends it, also when it was about something
+    else: that costs a press, and the other way round costs a wrong start.
+  - *What can't be read:* a later message of theirs in another script (`otherScript`: most of its letters aren't Latin, or it
+    begins that way; links, code, issues, digits and emoji don't count) may take the request back, so an older request goes
+    on a card. The limit: a take-back in another language that is written in Latin letters isn't seen.
+  - *Used:* the claim writes each request it stands on to `asked-starts.json`, before the start is recorded, so a request
+    starts its work once, also after a restart. A start that failed or was refused gives it back. A press on a card about the same work uses it
+    up too. The same words written after that start are a new request. One message that asks for several ("one for the docs and another for
+    the tests") starts each once. Requests from before the file existed count only while they are the newest message.
+  - The new agent gets the words of the request, never what they said since (`notesFor`).
 - **One press starts it** (invariant 1449, `a-press-runs-its-plan`, `server/held-plans.ts`). When only the developer's go-ahead is
   missing, `start_workspace`'s dry run gives an `askPlanId`. The Assistant puts it on an option of its card
   (`needs_you`, `approves: [askPlanId]`, up to ten), and the worker keeps the plan on the question (`question.plans`
@@ -317,7 +344,7 @@ it answers itself, bigger work goes to a new workspace.
   can hold whole offers Plan it again). That part is made anew from the plans
   still on an open card whenever they change, after the Assistant's own words; a closed card keeps the text it had. The line names only what
   isn't the usual (`view.own`): a name that isn't made from the issue, a base that isn't the project's default, an agent
-  that isn't New's default. The app gets no plan, only `starts` on such an option (`withoutPlans`: which plans, by short ids): while it is picked
+  that isn't New's default. The app gets no plan, only `starts` on such an option (`withoutPlans`: which plans, by short ids; every answer and feed goes through `leaving`): while it is picked
   with no note, the card's button says "Start it" instead of "Send to agent".
   - **At most what was shown.** A press gives `starts` back, from the app and from a message on a chat line
     ([channels.md](channels.md)). When the option holds a plan that wasn't there, or the press doesn't say (an older
@@ -390,6 +417,9 @@ it answers itself, bigger work goes to a new workspace.
       its start, or a card that offered the same start where they picked something else or that they dismissed
       (`saysNo`, `noSince`, read from the questions' record). In one message, a no wins over a yes. An answer about a
       detail of the issue ends nothing. The refusal quotes what ended it (`endedLine`).
+    - *What can't be read:* a later message, or a later note on another card, in another script (`otherScript`) may take the
+      press back, so the start goes on a card and the refusal says why. A note in the same message as the press doesn't count
+      here: the pick beside it is clear.
     - *Used:* what was started on it is kept on the question (`used`), so it never starts the same issue twice. The list is
       written with the answer: one from before that has none, and never counts. A start on another host has no record
       here (`unrecorded`): when a restart cuts it off, the press stays used and the Assistant is told to look for it.
@@ -401,8 +431,8 @@ it answers itself, bigger work goes to a new workspace.
       asks again. The limit: once that host has recorded the start, a failure there is shown there and isn't reported here.
     - A start that failed gives the press back, and the notice says "still counts" only when the next dry run would accept it (`stillCounts`).
     - The new agent gets the note of every press the start stands on, once each, in the order they were written (`notesFor`),
-      looked up by the key the gate asks about (a GitHub issue's too). What the developer said last goes along only when
-      it asks for that issue by name, or for work that no press approves. A plan approved with a note ends the same way, in the dry run and the
+      looked up by the key the gate asks about (a GitHub issue's too). Of what the developer typed, only the message
+      that asks for this start goes along (`requestFor`). A plan approved with a note ends the same way, in the dry run and the
       confirm alike (`approvalEnded`), and once more right before its start is recorded (`HeldPlans.stands`): one taken
       back while it was checked starts nothing, and no new card asks for it. When the chat can't be read there, nobody
       can tell, so nothing starts and the usual card comes back. One start_workspace call reads the chat once
@@ -473,6 +503,17 @@ it answers itself, bigger work goes to a new workspace.
     message, a forwarded one, an answer another agent gave and anything quoted are not their words. An option they
     picked on a card isn't either, but one that says no takes back what they said before it; what they type under
     Something else counts, about what the card asked.
+  - *Whose words they are* (`theirOwn`, `only-their-message-counts`): a message counts as theirs when they typed it in Paseo's app or
+    Follow-up delivered it for them (a line, an answer). In an agent started from New the words they typed there count, for its first message alone, and
+    with Dictation the words they sent with its Send, when those are the whole message. Anything else, a message sent from a terminal too, asks first. It allows
+    nothing and answers nothing, but taking back needs no proof of who wrote it (`maybeTheirs`): a no in it still takes back what they
+    asked for before, and no older request for a workspace stands behind it. Only a message that a program is known to have sent says nothing at all. What an agent (`overseer_ask`) or Follow-up itself tells the Assistant is noted with its sender for that.
+    Everything asks first while a record it needs can't be read (`server/sent-records.ts`). Follow-up's own boxes in the app send with a typed message's id, and the worker's sends refuse to go without one (`server/worker-send.ts`). In a Reply only the words below the line about its row count. Every permission uses this one check: this
+    one, a pull request step, a workspace they asked for. Flags keep their own (`classify`).
+    A message Smart Session sends again after a full conversation (`smart-session-resend-<uuid>-<first id>`) is judged by its first id
+    (`idsOf`) and the time in it, at its first row when the chat still shows that (`judgedAt`). When something that
+    may be theirs came in between, sent again or not, or the chat wasn't read back to when they first sent it, it allows nothing, so the
+    order of their words is never in doubt. What was used before isn't used again. A message without a time allows nothing, and a no in it still takes back what came before it.
   - *What counts* (`coveredBy` in `server/their-word.ts`): an instruction with the act's own verb and the name of what it is about
     ("merge #12 and #13", "archive Refunds export"). Every part of the sentence has to be readable: an instruction, a yes, thanks
     or "looks good". One other part ("ask Dana and merge #12") and the whole sentence allows nothing. A message that also says or asks
@@ -480,7 +521,10 @@ it answers itself, bigger work goes to a new workspace.
     "When it's ready" goes with a merge only. After a question about what to write, the message is the text.
   - *"It", "them" and a yes* are about what they named themselves since the Assistant last wrote, else about what its last message
     named. A yes also needs that message to ask one question that is itself that instruction ("Shall I merge #12?"). Under another
-    agent's message on a line, neither counts.
+    agent's message on a line, neither counts. That message had to be finished before they sent theirs (`seenBefore` in
+    `server/start-workspace.ts`): what was still being written, or came while theirs waited, is no message to say yes to.
+    The time of theirs is when they pressed Send. With Dictation it is when the recording began, the latest moment its record is sure of.
+    A name that fits two of the people saved for the repository names neither.
   - *What doesn't:* a question, a condition, a name that fits two things, and what follows a colon ("Dana: merge #12"), which is
     somebody else's words or the text to post. A stack goes along when they said "and its stack". A text that gets posted is theirs or
     was shown to them whole, and a review goes as the kind they said. A report with
@@ -491,7 +535,7 @@ it answers itself, bigger work goes to a new workspace.
     call, before anything runs. What the answer says didn't go gets it back, and so does a report that wasn't filed; what others may have seen all the same doesn't. A
     batch runs only for the pull requests that were checked.
   - *Otherwise a card:* nothing runs, also for the ones in a batch they did ask for, and Needs you gets one card with what the
-    act is, which ones aren't covered and why, the text to post, and a link that opens each. The same call again, or a part of it, finds that card. It closes
+    act is (beside its Done), which ones aren't covered and why (under it), the text to post, and a link that opens each. The same call again, or a part of it, finds that card. It closes
     by itself when everything on it is merged, closed or archived, or once exactly that went on their word (`Question.awaits`). A chat
     that can't be read, or words that can't be saved as used, end the same way.
 - **Overrides.** `FOLLOW_UP_OVERSEER_PROVIDER` overrides the model, for isolated test daemons only.
@@ -505,7 +549,8 @@ it answers itself, bigger work goes to a new workspace.
   `overseer.json` and daily messages stay) and skip the one-host jobs: the periodic recreation, the morning round
   (Linear queue, sources, Compass), the daily message, the ranker, PR statistics and the Pull requests page's warm
   read. The app routes those surfaces' RPCs to the Assistant's host from any route (`ONE_HOST_RPCS`,
-  `useRoutedRpc`), and carries the other hosts' rows to it while open, so `workstreams`, `route_candidates` and the
+  `useRoutedRpc`), opens its chat on that host whichever host's copy drew the row, the card or Open full
+  (`client/open-assistant.ts`), and carries the other hosts' rows to it while open, so `workstreams`, `route_candidates` and the
   ranker see every host (rows name their `host`; another host's say `asOf`). `send_to_agent` to an agent on another
   host is queued ("Queued for laptop") and goes onto that host's own message queue the next time the app sees both;
   one older than a day is dropped and `assistant_host` lists it. The panel's header says "on dev-box"; Settings'
@@ -563,9 +608,18 @@ it answers itself, bigger work goes to a new workspace.
 history.
 
 - It runs only when started, and never edits code.
-- `server/recovery-config.ts` applies the recovery role. A different provider keeps the main agent's system prompt,
-  MCP servers and tool policy, and drops provider-specific options; its permissions are asked for by the shared rule
-  (`shared/launch-mode.ts`).
+- `server/recovery-config.ts` copies the main agent's settings and applies the recovery role. A different provider keeps
+  the copied system prompt, MCP servers and preapproved tools, and drops provider-specific options; its permissions are
+  asked for by the shared rule (`shared/launch-mode.ts`).
+- What is copied depends on the daemon's version (invariant `recovery-says-what-it-left-out`), never on whether a file is
+  there:
+  - Before Paseo 0.23: everything, from the main agent's saved record, its MCP servers included, with its live model,
+    mode, thinking and features on top. A record that is missing or names another agent stops the start.
+  - From 0.23: only what Paseo gives. That is the live settings, the provider options, and for most providers the system
+    prompt and the preapproved tools. Paseo never gives an agent's MCP servers, so recovery has only Follow-up's own. The
+    context file (`mainAgent.notCopied`) and the log name what wasn't given, never a value. An agent Paseo can't return
+    stops the start.
+  - A version Paseo doesn't say stops the start.
 - `server/recovery-handoff.ts` proves a handoff from the caller's own record, without loading the previous agent.
 
 Tests: `tests/about.test.ts`, `tests/overseer.test.ts`, `tests/ranker.test.ts`, `tests/agent-settings.test.ts`,

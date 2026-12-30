@@ -197,7 +197,8 @@ export const prInboxViewSchema = lazySchema(() => z.object({
     /** The page's batch this outcome belongs to (a-page-batch-replies-once-queued), and whom an add asked. */
     batch: z.string().optional(), reviewers: z.array(z.string()).optional(), /** People GitHub wouldn't assign. */ left: z.array(z.string()).optional(), queued: z.boolean().optional(),
     /** A merge Graphite took but hasn't made yet: said as "Merge requested", never "Merged". */ requested: z.boolean().optional(),
-    /** A merge that put a label queue's label on this PR: Undo takes it off here. */ undo: z.boolean().optional() })),
+    /** A merge that put a label queue's label on this PR: Undo takes it off here. */ undo: z.boolean().optional(),
+    /** Why an agent stopped this merge, for the row (a-pr-step-needs-permission). */ why: z.string().optional() })),
   /** A search is running: the page reads again shortly instead of waiting for it (the reply never waits on GitHub). */
   reading: z.boolean().optional(),
   /** The worker's boot (PrInbox.boot): a page batch queued under another boot settles as unconfirmed (invariant 871). */
@@ -339,7 +340,7 @@ export type ThreadPlan = z.infer<typeof threadPlanSchema>;
 
 /** What an action on a row is doing or did (drawn on the row; rows keep their place: keepInPlace). */
 /** `unconfirmed`: a failed phase whose write may have gone through (the forge never answered): no Retry, a Check instead. */
-export type Outcome = { action: Action; phase: "running" | "done" | "failed"; reason?: string; unconfirmed?: boolean; queued?: boolean; requested?: boolean;
+export type Outcome = { action: Action; phase: "running" | "done" | "failed"; reason?: string; unconfirmed?: boolean; queued?: boolean; requested?: boolean; /** Why an agent stopped the merge. */ why?: string;
   /** Pressed on the kept list (client/prs.tsx): it waits for the server's read, and nothing was sent yet. */ held?: boolean };
 
 /** The row's and the pane's button once review comments are written (invariant 385): "Submit review - 2". */
@@ -971,14 +972,8 @@ export function reviewersBesideWords(p: InboxPr): InboxPr["reviewers"] {
   const named = namedState(p);
   return p.reviewers.filter(r => r.state !== named);
 }
-/**
- * A reviewer's state word in the pane's Reviewers block, written in full ("Changes requested"), or null when the
- * review decision already says it with who (`reviewWords`): the person stays listed, their state is said once.
- */
-export function reviewerStateWord(r: InboxPr["reviewers"][number], p: InboxPr): string | null {
-  if (r.state === namedState(p)) return null;
-  return r.state === "approved" ? "Approved" : r.state === "changes" ? "Changes requested" : r.state === "commented" ? "Commented" : "Requested";
-}
+/** A reviewer's state word in the pane's Reviewers block, written in full; everyone has one, also whom Status names. */
+export const reviewerStateWord = (r: InboxPr["reviewers"][number]) => r.state === "approved" ? "Approved" : r.state === "changes" ? "Changes requested" : r.state === "commented" ? "Commented" : "Requested";
 export const threadsTone = (p: InboxPr): Tone => p.threads.total > p.threads.resolved && p.threads.fromOthers ? "warning" : "muted";
 /** A PR's comment threads in words, the same on every row, head and in Conversation: "3 of 4 comments resolved". */
 export const threadsWords = ({ threads: t }: Pick<InboxPr, "threads">) => `${t.resolved} of ${t.total} ${t.total === 1 ? "comment" : "comments"} resolved`;
@@ -1601,9 +1596,8 @@ export type FoldedFact = { id: "checks" | "reviewers" | "linked" | "assignees" |
 export function foldedFacts(p: InboxPr, d: (Pick<PrDetail, "linked"> & Partial<Pick<PrDetail, "assignees">>) | undefined, me: readonly string[] = [], edit = false): FoldedFact[] {
   const out: FoldedFact[] = [];
   if (p.checks.state !== "none") out.push({ id: "checks", label: "Checks", text: checksWords(p.checks) });
-  // The decision's reviewers by name alone (Status says their state, `reviewWords`), the rest with theirs.
-  const first = (r: InboxPr["reviewers"][number]) => reviewerName(r, me).split(" ")[0];
-  const who = p.reviewers.map(r => reviewerStateWord(r, p) === null ? first(r) : `${first(r)} ${reviewerWord(r.state)}`);
+  // "Dana requested" would say Dana asked: who is still awaited is their name alone.
+  const who = p.reviewers.map(r => reviewerName(r, me).split(" ")[0] + (r.state === "waiting" ? "" : ` ${reviewerWord(r.state)}`));
   out.push({ id: "reviewers", label: "Reviewers", text: who.join(" · ") || "Nobody asked yet" });
   const linked = d?.linked ?? [];
   const lead = linked[0];

@@ -1,0 +1,1 @@
+- Paseo's sidebar no longer says "Finished" on a workspace while an agent there still asks you something.

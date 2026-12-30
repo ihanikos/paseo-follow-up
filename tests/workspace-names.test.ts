@@ -1,3 +1,4 @@
+import { noneThere } from "./support/keyed-paseo";
 import test, { type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync, statSync } from "node:fs";
@@ -9,6 +10,7 @@ import type { State } from "../shared/model";
 import type { Ledger, Sources } from "../server/inbox-classifier";
 import type { LinearIssue } from "../shared/linear-issues";
 import { NAME_FROM_MAX, paseoNamesFrom, workspaceName } from "../shared/workspace-name";
+import { chatRows, typedId } from "./support/typed";
 
 // Invariant 458 (workspaces-get-paseo-s-name): a workspace Follow-up opens for work that is only the developer's words
 // gets the AI name Paseo's own New workspace button gives (no title, the words as firstAgentContext); a title that
@@ -29,8 +31,9 @@ async function dispatcher(t: TestContext) {
   const paseo: DispatchPaseo = {
     workspaces: {
       create: async o => { creates.push(o); return { id: `ws-${creates.length}`, agents: { create: async () => ({ id: `agent-${creates.length}` }) } } as never; },
-      archive: async () => undefined,
+      archive: async () => undefined, ref: noneThere.workspaces.ref,
     },
+    agents: noneThere.agents,
   };
   const deps: DispatchDeps = {
     store: testStore(DispatchStore, await tempDir(t, "workspace-names-")),
@@ -84,7 +87,7 @@ async function assistant(t: TestContext) {
   const sources: Sources = { ledger: async () => ledger, defer: async () => false, session: async () => false, schedule: async () => false };
   const creates: Record<string, unknown>[] = [];
   let n = 0;
-  const tail = [{ type: "user_message", text: "Start a workspace for the charge retries." }];
+  const tail = [{ type: "user_message", messageId: typedId(), text: "Start a workspace for the charge retries." }];
   const paseo = {
     workspaces: {
       async create(o: Record<string, unknown>) { creates.push(o); const id = `w${++n}`; return { id, agents: { async create() { return { id: `a${n}` }; } } }; },
@@ -93,7 +96,7 @@ async function assistant(t: TestContext) {
     agents: { ref: (id: string) => ({
       refresh: async () => ({ agent: { id, workspaceId: "w1", status: "idle", archivedAt: null, title: "Assistant", activeTurn: null } }),
       send: async () => undefined,
-      timeline: { refetch: async () => ({ entries: tail.map((item, i) => ({ seqStart: i, item })) }) },
+      timeline: { refetch: async () => ({ entries: chatRows(tail, T0) }) },
     }) },
     projects: { list: async () => ({ entries: [{ projectId: "p", projectName: "acme-web" }] }) },
   } as unknown as OverseerPaseo;
@@ -138,6 +141,7 @@ test("458: the rule", () => {
 // own with a fixed name that says what it is for.
 const FIXED: Record<string, string> = {
   "server/whole-paseo.ts:?": "passes on the options its caller named, on the worker's connection (a workspace without a project)",
+  "server/lasting-api.ts:?": "passes on the options its caller named, on the worker's connection (an-rpc-s-client-ends-with-it)",
   "server/overseer.ts:OVERSEER_TITLE": "the Assistant's own home workspace: its name is the Assistant's",
   "server/job-agent.ts:JOBS_TITLE": "Follow-up's background jobs workspace",
   "server/report-issue/session.ts:title": "Report an issue's workspace: \"Bug: …\" says it is a report about Follow-up, tracked by id",

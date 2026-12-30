@@ -1,7 +1,7 @@
 {
   "name": "paseo-follow-up",
   "private": false,
-  "version": "2.12.0-beta.7",
+  "version": "2.12.0-beta.12",
   "description": "Every agent, one inbox. Follows every workspace your coding agents work in until it's done: one list of what needs you.",
   "type": "module",
   "files": [
@@ -31,6 +31,7 @@
     "test": "tsx --test --test-timeout=180000 --import ./tests/hermetic-env.mjs tests/*.test.ts",
     "verify": "npm run typecheck && npm run check:notes && npm test && node --test button-visibility.test.mjs && npm run test:scale && npm run test:native && npm run test:trust",
     "verify:quick": "npm run typecheck && npm run check:notes && npm test && node --test button-visibility.test.mjs && npm run test:native && npm run test:trust",
+    "test:words": "tsx --test --test-timeout=1700000 --import ./tests/hermetic-env.mjs tests/no-word-is-lost.test.ts",
     "test:trust": "node scripts/check-trust-bypass.mjs",
     "check:client-cap": "node scripts/check-client-cap.mjs",
     "preview": "node scripts/check-install.mjs --keep",
