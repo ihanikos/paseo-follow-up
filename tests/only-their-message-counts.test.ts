@@ -101,7 +101,7 @@ test("only what they typed in the app, or Follow-up delivered for them, counts; 
 
 test("the first message of an agent they started in Paseo's app is theirs; anything else asks first", async t => {
   const f = await home(t), user = "Fix the login test, then mark example/app#1 ready for review";
-  assert.deepEqual(await f.theirs({ user, id: "draft_msg_1766000000000_ab12cd:initial-message" }), [user]);
+  assert.deepEqual(await f.theirs({ user, id: `draft_msg_${AT - 5_000}_ab12cd:initial-message` }), [user]);
   for (const id of ["8f14e45f-ceea-467f-a0e6-9d2c1f3b7a55", "8f14e45f-ceea-467f-a0e6-9d2c1f3b7a55:initial-message", "draft_msg_1766000000000_ab12cd", "msg_1766000000000_ab:initial-message"]) assert.deepEqual(await f.theirs({ user, id }), [], id);
 });
 

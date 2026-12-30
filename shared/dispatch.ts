@@ -261,6 +261,10 @@ export function repeatedValues(used: readonly string[], value: (name: string) =>
 }
 /** What stands before the note in the first message. */
 export const NOTE_LEAD = "Note from the developer: ";
+const BLANKS = /\n{3,}/g;
+const tidied = (s: string) => s.replace(/\(\s*\)|\u201c\s*\u201d|"\s*"/g, "").replace(/[ \t]{2,}/g, " ").replace(/ +([.,;:])/g, "$1").trimEnd();
+/** Words as `renderAction` writes them into a message: how to find them there again. */
+export const asRendered = (words: string): string => tidied(words).replace(BLANKS, "\n\n").trim();
 /**
  * The agent's first message: the action's template with each placeholder filled (`{body}` clipped to BODY_MAX_BYTES),
  * plus the developer's note. An empty placeholder renders as nothing; a line whose every placeholder is empty is
@@ -308,9 +312,9 @@ export function renderAction(action: Pick<DispatchAction, "instructions">, value
     // A line whose every placeholder is empty is about a value this source doesn't have: "Read {key} yourself..."
     // goes for typed words, which have no key.
     if (!pointer && names.length > 0 && known.length === names.length && known.every(n => !value(n))) continue;
-    lines.push(rendered.replace(/\(\s*\)|\u201c\s*\u201d|"\s*"/g, "").replace(/[ \t]{2,}/g, " ").replace(/ +([.,;:])/g, "$1").trimEnd());
+    lines.push(tidied(rendered));
   }
-  let text = lines.join("\n").replace(/\n{3,}/g, "\n\n").trim();
+  let text = lines.join("\n").replace(BLANKS, "\n\n").trim();
   const n = note?.trim();
   if (n) text += `\n\n${NOTE_LEAD}${n}`;
   return text;
