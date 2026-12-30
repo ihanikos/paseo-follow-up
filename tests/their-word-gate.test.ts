@@ -508,7 +508,7 @@ test("a message Smart Session sends again is judged by its first id, with the ti
   }
   const turns = (entries: object[]) => developerTurns(async () => ({ entries: entries.map((e, seqStart) => ({ seqStart, ...e })) as never, start: true }), ME, { ledger: async () => [], defer: async () => false, session: async () => false, schedule: async () => false }, NOW, 9, () => false);
   const row = (r: Row) => ({ timestamp: new Date(r.at).toISOString(), item: r.user === undefined ? { type: "assistant_message", text: r.say } : { type: "user_message", text: r.user, messageId: r.id } });
-  assert.deepEqual((await turns([offer, first("yes"), full, again("yes")].map(row))).map(x => [x.message, x.proposal.trim(), x.id, x.at]), [["yes", ASK, FIRST, T + 5_000]], "a start: once, with its offer and its time");
+  assert.deepEqual((await turns([offer, first("yes"), full, again("yes")].map(row))).map(x => [x.message, x.proposal.trim()]), [["yes", ASK]], "a start: once, with its offer");
   assert.deepEqual((await turns([other("forget it"), again("start one for the docs")].map(row))).map(x => x.message), [], "a start: nobody can tell the order of their words, so nothing older counts");
 });
 

@@ -21,7 +21,7 @@ import { meters as usageMeters } from "./shared/usage";
 import { writeFileAtomic } from "./server/atomic-write";
 import { pathToFileURL } from "node:url";
 import { newestActivity } from "./shared/home-arrange";
-import { handedOver, notStarted, plainError } from "./shared/errors";
+import { notStarted, plainError } from "./shared/errors";
 import { TranscriptTitleLookup, TranscriptTitleStore, trackedTitleTranscripts } from "./server/transcript-titles";
 import { fillLinkedTitles, fillWorkspaceTitles, localTitles, workspaceNeedsTitles, type TitleIndex } from "./shared/local-titles";
 import { settleWithin, stopWorker } from "./server/teardown";
@@ -192,6 +192,7 @@ import { PrAnswers } from "./server/pr-answers";
 import { agentsAbove, moreAllowed, noteStopped, SHELL_STEP, startAllows, StepGate, stepPlan, type StepArgs, type StepContext } from "./server/pr-steps-gate";
 import { askPrReader, OutdatedAsks } from "./server/outdated-asks";
 import { FinishGitReader, restoreMcpConfig, writeFinishGit } from "./server/finish-git";
+import { agentsNow, stopAndCheck, type UndoClient } from "./server/started-undo";
 import { foldersOf, knowsFolder } from "./server/proven-folder";
 import { archiveFinished, type ArchiveResult } from "./server/finish-archive";
 import { archiveAllConfirm, archiveResultLine, finished, FINISHED_WORD } from "./shared/finish";
@@ -238,7 +239,7 @@ import { mayAct } from "./server/may-act";
 import { withDaemon } from "./server/daemon";
 import { AgentCommands, CommandsStore } from "./server/agent-commands";
 import { RenameService, RenameStore, renameDaemon } from "./server/rename";
-import { DispatchService, DispatchStore, type ActionChange, paseoAway, type DispatchPaseo, type DispatchProject } from "./server/dispatch";
+import { DispatchService, DispatchStore, handedInput, type ActionChange, paseoAway, type DispatchPaseo, type DispatchProject } from "./server/dispatch";
 import { LinearIssues } from "./server/linear-issues";
 import { LinearQueue, LinearQueueStore } from "./server/linear-queue";
 import { HANDOFF_ACTION, learnedTeams } from "./shared/dispatch";
@@ -252,7 +253,7 @@ import { issueWorkspaces, sourceHolder } from "./shared/issue-workspace";
 import { accountHold, jobAccount } from "./server/account-room";
 import { currentSummary } from "./shared/about";
 import { RpcTiming } from "./server/rpc-timing";
-import { hostAtLeast, hostFeature, hostVersionAtLeast, ROW_BADGES_SINCE, TOOLS_REATTACH_SINCE, type ServerInfo } from "./server/host-features";
+import { hostAtLeast, hostFeature, hostVersionAtLeast, ROW_BADGES_SINCE, STORED_CHATS_SINCE, TOOLS_REATTACH_SINCE, type ServerInfo } from "./server/host-features";
 import { ToolsInstance } from "./server/tools-instance";
 import { WorkspaceStatePublisher } from "./server/workspace-state";
 import { workspaceStates as statesOf, WORKSPACE_STATE_KEY } from "./shared/workspace-state";
@@ -2575,7 +2576,7 @@ export default function contribute(host: PluginServerContext) {
       },
       // Decisions sent here (a-decision-asked-on-telegram-is-answered-there): only once one was, never a read before.
       decide: {
-        press: async (chatId, data) => decisionsMade ? (await telegramDecisions()).press(chatId, data) : null,
+        press: async (chatId, data) => data.startsWith("undo:") ? undoStarted(String(chatId), data.slice(5)) : decisionsMade ? (await telegramDecisions()).press(chatId, data) : null,
         claims: async (chatId, replyTo, text) => !!decisionsMade && (await telegramDecisions()).claims(chatId, replyTo, text),
         typed: async (chatId, replyTo, text) => (await telegramDecisions()).typed(chatId, replyTo, text),
       },
@@ -2585,6 +2586,11 @@ export default function contribute(host: PluginServerContext) {
   });
   const telegram = new TelegramChannel({ mine: () => lockHeld, directory: join(directory, "telegram"), secretsDirectory: join(paseoHome, "secrets"), log: telegramLog,
     onMessage: async m => (await telegramInbound()).message(m), onPress: async p => (await telegramInbound()).press(p) });
+  /** Undo under the line that says what started: null when it is done, for then the line itself says so. */
+  const undoStarted = async (chat: string, dispatchId: string): Promise<string | null> => {
+    if (!await handoffs?.pressedIn(chat, dispatchId)) return "That can't be undone from here. Look in Paseo.";
+    return dispatcher.undo(dispatchId).then(() => null, error => String((error as Error)?.message ?? error).slice(0, 190));
+  };
   /** Who says something on a line, for the Assistant when the developer replies to it (everything-goes-to-the-assistant). Null, or its own id: the Assistant. */
   const lineAuthor = async (agentId: string | null, title?: string | null): Promise<ChannelAuthor> => {
     if (!agentId || agentId === (overseer ? (await overseer.state()).agentId : null)) return { kind: "assistant" };
@@ -2767,7 +2773,7 @@ export default function contribute(host: PluginServerContext) {
   let slackInboundMade: Promise<import("./server/slack-inbound").SlackInbound> | null = null;
   /** Bumped each time the switch turns the line off: a build that started before never starts after. */
   let slackGeneration = 0;
-  const slackInbound = (): Promise<import("./server/slack-inbound").SlackInbound> => slackInboundMade ??= (() => {
+  const slackInbound = (): Promise<import("./server/slack-inbound").SlackInbound> => !slackKept ? Promise.reject(new Error("The Slack line isn't on.")) : slackInboundMade ??= (() => {
     const generation = slackGeneration;
     return import("./server/slack-inbound").then(async ({ SlackInbound }) => {
     const line = slackBuilt(); // the line exists: inbound is built only from it, or behind its switch
@@ -2786,7 +2792,7 @@ export default function contribute(host: PluginServerContext) {
       },
       deliver: (text, key, images, at) => deliverLine({ kind: "assistant" }, text, key, images, at),
       decide: {
-        press: async (dm, value) => slackDecisionsMade ? (await slackDecisions()).press(dm, value) : null,
+        press: async (dm, value) => value.startsWith("undo:") ? undoStarted(dm, value.slice(5)) : slackDecisionsMade ? (await slackDecisions()).press(dm, value) : null,
         claims: async (dm, threadTs, text) => !!slackDecisionsMade && (await slackDecisions()).claims(dm, threadTs, text),
         typed: async (dm, threadTs, text) => (await slackDecisions()).typed(dm, threadTs, text),
       },
@@ -3371,9 +3377,27 @@ export default function contribute(host: PluginServerContext) {
     tell: (text, key, chat) => tellAssistant(text, key, async () => chat),
     link: async workspaceId => workspaceLink(await serverIdFrom(paseoHome)(), workspaceId),
     name: async workspaceId => (await paseoWorkspaces()).find(w => w.id === workspaceId)?.name ?? "",
+    // the-start-is-said-where-they-asked: Follow-up's own line, with Undo.
+    say: async (origin, { name, link, undo }, key) => {
+      if (origin.channel === "slack") {
+        if (!slackKept || !await gate("slack:run")) return null;
+        const line = await slackInbound(), { slackText } = await import("./server/slack-text");
+        const r = await line.reply(slackText.started(name, link), key, { kind: "assistant" }, origin.thread ?? null, [{ text: "Undo", data: `undo:${undo}` }]), dm = (await line.lastMessage())?.dm;
+        return r.sent && r.ts && dm ? { chat: dm, message: r.ts } : null;
+      }
+      const chatId = (await import("./server/telegram-people")).askersChat(origin.chat, await telegram.chats());
+      if (chatId === null) return null;
+      const r = await (await telegramInbound()).reply(chatId, (await import("./server/telegram-text")).botText.started(name, link), key, { kind: "assistant" }, null, [[{ text: "Undo", data: `undo:${undo}` }]]); // the chat they asked in: someone is paired
+      return r.sent && r.messageId ? { chat: String(chatId), message: String(r.messageId) } : null;
+    },
+    resay: async (origin, line, { name, kept }) => {
+      if (origin.channel === "slack") await (await slackInbound()).edit(line.chat, line.message, (await import("./server/slack-text")).slackText.undone(name, kept));
+      else await (await telegramInbound()).edit(Number(line.chat), Number(line.message), (await import("./server/telegram-text")).botText.undone(name, kept)); // a line that was sent: someone is paired
+    },
     log: line => console.warn(`[follow-up] ${line}`),
   });
-  overseer = new Overseer({ directory, store, launch: helperLaunch, inbox, handoffs, turnStart: id => turnsSeen.open(id) ? turnStartedAt.get(id) ?? null : null,
+  const storedChats = hostAtLeast(STORED_CHATS_SINCE, () => withDaemon(async client => (client as ServerInfoClient).getLastServerInfoMessage?.()));
+  overseer = new Overseer({ directory, store, storedChats, ownIdeas: async () => { const s = await questionSettings.read(); return s.status === "ready" ? s.values.own_ideas : "ask"; }, launch: helperLaunch, inbox, handoffs, turnStart: id => turnsSeen.open(id) ? turnStartedAt.get(id) ?? null : null,
     fleet: { elsewhere: () => oneHost() ? null : fleet.record()?.assistantLabel || fleet.record()?.assistantHost || null, merged: rows => fleet.merged(rows), hostOfAgent: id => fleet.hostOfAgent(id) as never, queue: (host, agentId, text, by) => fleet.queue(host, agentId, text, by), record: () => fleet.record(), queueDispatch: (host, input, text, start) => fleet.queueDispatch(host, input, text, start) }, titles: renameDaemon(withDaemon as never, () => gateway.directory.markDirty()), agentTitle: async id => (await api.agents.ref(id).refresh())?.agent.title ?? null, renameAgent: (agentId, name) => withDaemon(c => c.updateAgent(agentId, { name })), renameProject: async (projectId, name) => { if (await withDaemon(async c => { if (typeof c.renameProject !== "function") return false; await c.renameProject(projectId, name); return true; })) gateway.directory.markDirty(); }, enqueue: (agentId, text, messageId, by, from) => enqueueMessage(agentId, text, messageId, by, [], from),
     // A relayed request (shared/relay.ts): recorded as a Your-questions request of an agent that has context_reply
     // (an-ask-goes-only-to-an-agent-that-can-answer-it); the Assistant enqueues the relay with the request's id.
@@ -3953,12 +3977,12 @@ export default function contribute(host: PluginServerContext) {
     multiplicity: () => hostMultiplicity(),
     paseo: async () => api,
     // The Overseer's own dispatch needs the developer's ask or approval, as start_workspace always did.
-    gate: async (actor, key, actionId, work) => {
+    gate: async (actor, key, asked, work) => {
       if (!overseer || !await overseer.isAssistant(actor)) return null;
-      return overseer.newWorkspaceGate(api, key, actionId === HANDOFF_ACTION, work);
+      return overseer.newWorkspaceGate(api, key, asked, work);
     },
     claim: async (actor, start) => {
-      if (!overseer || !await overseer.isAssistant(actor)) return heldPlans.stands(start.id);
+      if (!overseer || !await overseer.isAssistant(actor)) return null;
       return overseer.claimStart(api, start);
     },
     afterCreate: async (record, source) => {
@@ -3969,8 +3993,15 @@ export default function contribute(host: PluginServerContext) {
       // any-agent-starts-a-workspace: followed whatever the project's default (the developer asked for this one), with the
       // developer's words as its goal, not the first line of its instructions.
       if (record.start) await engine.activate(record.workspaceId).then(() => store.mutateWorkspace(record.workspaceId!, w => { w.goal = record.start!.goal; })).catch(error => console.warn(`[follow-up] following a started workspace: ${(error as Error).message}`));
-      if (record.actionId === HANDOFF_ACTION) await handoffs?.created({ dispatchId: record.id, workspaceId: record.workspaceId, agentId: record.agentId }).catch(() => undefined);
+      await handoffs?.created({ dispatchId: record.id, workspaceId: record.workspaceId, agentId: record.agentId }).catch(() => undefined);
     },
+    undone: async r => { await handoffs?.undone(r.id, r.leftBehind ?? null); },
+    stopAndCheck: r => stopAndCheck(r, {
+      stop: id => withDaemon(client => (client as unknown as UndoClient).cancelAgent(id)),
+      agents: id => withDaemon(client => agentsNow(client as unknown as UndoClient, id)),
+      terminals: async id => (await withDaemon(client => (client as unknown as UndoClient).listTerminals(undefined, undefined, { workspaceId: id }))).terminals.length,
+      cwds: id => gateway.workspaceCwds.get(id) ?? [],
+    }),
     onChange: () => { feeds.home(); heldPlans.changed(); },
     log: line => console.warn(`[follow-up] ${line}`),
   });
@@ -3979,8 +4010,6 @@ export default function contribute(host: PluginServerContext) {
     store, dispatch: dispatcher, requests: new AskedStarts({ directory }), handoffs: { started: h => handoffs?.started(h) ?? Promise.resolve() },
     elsewhere: async () => { await fleet.load(); return fleet.outbox(); },
     send: questionId => engine.sendAnswer(ASSISTANT_KEY, questionId),
-    counts: async (questionId, key) => overseer!.stillCounts(api, questionId, key),
-    ended: async (questionId, keys) => overseer!.approvalGone(api, questionId, keys),
     arrived: async d => arrival({ to: d.to, assistant: (await overseer!.state()).agentId, sentAt: Date.parse(d.at), inChat: d.to && d.messageId ? await gateway.arrivedMessage(d.to, d.messageId, d.at, d.messageId) : null,
       turnStart: turnStartedAt.get(d.to ?? "") ?? null, endedTurn: endedTurnStart.get(d.to ?? "") ?? null, inTurn: d.to && turnsSeen.known(d.to) ? turnsSeen.open(d.to) : null }),
     tell: text => { void overseer?.state().then(s => { if (s.agentId) enqueueMessage(s.agentId, text, randomUUID()); }).catch(() => undefined); },
@@ -4091,7 +4120,7 @@ export default function contribute(host: PluginServerContext) {
   handle(rpc.dispatchSourcesRpc, async ({ fresh, query }) => { await requireReady(); return dispatcher.sources({ fresh, query }); });
   handle(rpc.dispatchPreviewRpc, async (input, context) => { await requireReady(); seen(); return dispatcher.preview(input, actorOf(context)); });
   // What it refuses says that nothing started: the app carries it to the host that asked (server/fleet.ts).
-  handle(rpc.dispatchRpc, async ({ handed, ...input }, context) => { try { await requireReady(); seen(); return await dispatcher.dispatch(handed ? { ...input, id: handedOver(handed) } : input, actorOf(context)); } catch (error) { throw notStarted(error); } });
+  handle(rpc.dispatchRpc, async ({ handed, ...input }, context) => { try { await requireReady(); seen(); return await dispatcher.dispatch(handed ? handedInput(input, handed) : input, actorOf(context)); } catch (error) { throw notStarted(error); } });
   handle(rpc.dispatchRecordsRpc, async () => { await requireReady(); return { records: await dispatcher.records() }; });
   handle(rpc.dispatchUndoRpc, async ({ dispatchId, queued }, context) => { await requireReady(); seen(); return queued ? dispatcher.cancel(dispatchId) : dispatcher.undo(dispatchId); });
   handle(rpc.dispatchActionsRpc, async () => { await requireReady(); return dispatcher.actions(); });
@@ -4102,6 +4131,7 @@ export default function contribute(host: PluginServerContext) {
     preview: (input, actor) => dispatcher.preview(input as never, actor),
     dispatch: (input, actor) => dispatcher.dispatch(input as never, actor),
     projects: dispatchProjects,
+    record: id => dispatcher.record(id),
   };
   // Summary: small model jobs through the shared runner, cached per workspace in about.json.
   // Every model call lands in the usage record (usage.jsonl, invariant 203); background jobs stop at the hourly
@@ -4906,7 +4936,7 @@ export default function contribute(host: PluginServerContext) {
     fleet: { record: () => fleet.record(), queueDispatch: (host, input, text) => fleet.queueDispatch(host, input, text) },
     link: async workspaceId => workspaceLink(await serverIdFrom(paseoHome)(), workspaceId),
   });
-  const agentActionDeps: AgentActionDeps = { startWorkspace,
+  const agentActionDeps: AgentActionDeps = { startWorkspace, assistantElsewhere: async (caller, target, asked, input) => await overseer?.dispatchElsewhere(api, caller, target, asked, input) ?? null,
     theirWord: { applies: caller => theirWord.applies(caller), run: (caller, act, work) => theirWord.run(caller, act, work),
       workspace: async id => { const w = (await gateway.directory.read()).workspaces.find(w => w.id === id) as { title?: string | null; name?: string | null } | undefined; return { title: w?.title || w?.name || id, url: workspaceLink(await serverIdFrom(paseoHome)(), id) }; },
       mergeLabels: async repo => {

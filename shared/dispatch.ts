@@ -24,6 +24,8 @@ import { NO_PROJECT_ID } from "./settings";
 
 /** How long Undo (archive what the dispatch created) is offered. Q139: 10 minutes. */
 export const UNDO_WINDOW_MS = 10 * 60_000;
+/** The same for a start of the Assistant's (an-undo-loses-nothing): the developer may not be looking when it starts. */
+export const ASSISTANT_UNDO_MS = 60 * 60_000;
 /** A source's text in the instructions (`{body}`) is clipped to this many UTF-8 bytes. */
 export const BODY_MAX_BYTES = 4096;
 /** An action's instructions template. */
@@ -662,6 +664,8 @@ export const dispatchRecordSchema = lazySchema(() => z.object({
   attempts: z.number().int().min(0),
   nextTryAt: z.string().max(40).nullable(),
   undoUntil: z.string().max(40).nullable(),
+  /** How long Undo is offered once it started, when that isn't UNDO_WINDOW_MS. */
+  undoMs: z.number().int().positive().optional(),
   /** Started for the developer by the agent they asked (any-agent-starts-a-workspace); absent for every other dispatch. */
   start: z.object({
     /** The new workspace's goal: the developer's words, or the issue's key and title. */
@@ -734,7 +738,12 @@ export type DispatchPlan = {
   blockers: string[];
   /** The blocker that is only this caller's missing go-ahead (the Assistant's gate); it is in `blockers` too. */
   gate?: string;
+  /** The Assistant starts it. */
+  assistant?: true;
+  said?: Said;
 };
+/** The whole message of the developer's that the Assistant quoted from, and when they wrote it: it reads there whether they still want it. */
+export type Said = { text: string; at: string | null };
 /** What New lists when it opens (follow.dispatch-sources). */
 /**
  * What New lists. `taken`: the listed keys a live workspace already has (their `routes[key].existing`); New folds them
@@ -759,6 +768,8 @@ export const dispatchInputSchema = lazySchema(() => z.strictObject({
   title: z.string().trim().min(1).max(200).optional(),
   workspace: z.enum(["worktree", "local"]).optional(),
   note: z.string().max(4000).optional(),
+  /** The developer's own words the Assistant starts this on, quoted (a-true-quote-starts-it). Nobody else needs them. */
+  asked: z.string().trim().min(1).max(4000).optional(),
   /** This dispatch's agent, over the action's own and New's default (the dialog's Agent chip). */
   agent: actionAgentSchema.optional(),
   /** Pasted images (shared/images.ts): they go with the new agent's first message. */

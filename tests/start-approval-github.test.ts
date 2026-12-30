@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { approvalCovers, startApproval, startRefusal, workRefs } from "../shared/overseer";
+import { approvalCovers, startApproval, workRefs } from "../shared/overseer";
 
 // Invariant 417 an-approval-covers-what-was-proposed: "start them" approves the work the Assistant just proposed, of
 // either kind. Work from a GitHub issue has no Linear key, so an approval that held only Linear-shaped words (from
@@ -40,7 +40,6 @@ test("417: the developer naming a GitHub issue approves it, and 'not' declines i
   assert.ok(a);
   assert.ok(approvalCovers(a!, "example/app#31"));
   assert.ok(!approvalCovers(a!, "example/app#32"));
-  assert.match(startRefusal(a, "example/app#32"), /said no to example\/app#32/);
 });
 
 test("417: Linear keys work as before", () => {

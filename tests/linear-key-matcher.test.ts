@@ -5,7 +5,7 @@ import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import { extractLinks, keysFromBranch, linearKeyMatches, linearKeysIn } from "../shared/about";
 import { knownTeams, emptyLinkedFile } from "../shared/linked";
-import { approvalCovers, startApproval, startRefusal, workspaceTitleFor } from "../shared/overseer";
+import { approvalCovers, startApproval, workspaceTitleFor } from "../shared/overseer";
 import { Overseer, type OverseerPaseo } from "../server/overseer";
 import type { State } from "../shared/model";
 import type { Ledger, Sources } from "../server/inbox-classifier";
@@ -68,7 +68,6 @@ test("the start gate: keyless work the developer approved isn't refused over key
   const typed = startApproval("start acme-12", "", ["ACME"])!;
   assert.deepEqual(typed.keys, ["ACME-12"]);
   assert.ok(!approvalCovers(typed, null));
-  assert.match(startRefusal(typed, null), /approved ACME-12/);
   // "not acme-14" declines it with teams known, as "not ACME-14" does without.
   assert.deepEqual(startApproval("start ACME-12 but not ACME-14")!.declined, ["ACME-14"]);
   assert.deepEqual(startApproval("start acme-12 but not acme-14", "", ["ACME"])!.declined, ["ACME-14"]);
@@ -104,7 +103,7 @@ test("start_workspace end to end: approved keyless work plans, with teams from t
     linearTeams: async () => ["ACME"] } as never);
   await overseer.start(paseo);
   const ov = (await overseer.state()).agentId!;
-  const start = async (args: Record<string, string>) => await overseer.act(paseo, ov, "start_workspace", { project: "acme-app", ...args }) as { planId: string | null; blockers: string[]; plan: { title: string } };
+  const start = async (args: Record<string, string>) => await overseer.act(paseo, ov, "start_workspace", { project: "acme-app", asked: (tail[0] as { text: string }).text, ...args }) as { planId: string | null; blockers: string[]; plan: { title: string } };
 
   tail = [{ type: "user_message", messageId: typedId(), text: `Start a new workspace for the export retry. Run it like agent ${ID} did, on ROUND-2 settings with Sonnet-5.5.` }];
   const keyless = await start({ task: "the export retry on Sonnet-5.5" });

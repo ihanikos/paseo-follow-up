@@ -39,7 +39,7 @@ test("that host refused it: the press counts again, and the Assistant hears why"
   const f = await heldFixture(t), id = await queued(f);
   await refuses(f, "No project named acme/app on this host.");
   assert.equal(f.noticed.length, 1);
-  assert.match(f.noticed[0]!, new RegExp(`didn't start: laptop refused it: No project named acme/app on this host\\. Their answer to ${id} still counts for it\\.`));
+  assert.match(f.noticed[0]!, new RegExp(`didn't start: laptop refused it: No project named acme/app on this host\\. Their answer to ${id} counts for it again, unless they answered about it since\\.`));
   await f.confirm((await here(f)).planId!); await f.settle();
   assert.equal(f.made.length, 1);
   assert.equal((await there(f)).planId, null, "once");
@@ -61,7 +61,7 @@ test("a day without that host gives the press back", async t => {
   f.world.laterBy = 23 * 3600_000; assert.equal((await f.parts.fleet.due()).length, 1);
   assert.deepEqual(f.noticed, []);
   f.world.laterBy = 25 * 3600_000; assert.equal((await f.parts.fleet.due()).length, 0);
-  assert.match(f.noticed[0]!, new RegExp(`waited a day for laptop and never got there\\. Their answer to ${id} still counts`));
+  assert.match(f.noticed[0]!, new RegExp(`waited a day for laptop and never got there\\. Their answer to ${id} counts for it again`));
   assert.ok((await here(f)).planId);
 });
 
@@ -69,7 +69,7 @@ test("still queued after a restart is on its way: no second start, and its end i
   const f = await heldFixture(t); await queued(f);
   await f.restart(); await f.settle();
   assert.deepEqual(f.noticed, []);
-  f.typed("start ACME-12 in a new workspace");
+  f.asks("start ACME-12 in a new workspace");
   await assert.rejects(f.confirm((await here(f)).planId!), /Nothing started: ACME-12 waits for laptop already/);
   await refuses(f, "Pick a project.");
   assert.match(f.noticed[0]!, /laptop refused it: Pick a project\./);
@@ -80,7 +80,7 @@ test("still queued after a restart is on its way: no second start, and its end i
 test("a card that closed for it comes back with the reason", async t => {
   const f = await heldFixture(t), plan = await here(f);
   const id = await f.card("One is free", [{ label: "Yes", approves: [plan.askPlanId!] }, { label: "Skip" }]);
-  f.typed("start ACME-12 on the laptop");
+  f.asks("start ACME-12 on the laptop");
   await f.confirm((await there(f)).planId!);
   assert.equal((await f.question(id)).closed?.reason, "Started in chat.");
   await refuses(f, "Pick a project.");
@@ -92,7 +92,7 @@ test("a card that closed for it comes back with the reason", async t => {
 
 test("one the developer asked for in chat, with nothing to give back: its failure is still told", async t => {
   const f = await heldFixture(t);
-  f.typed("start ACME-12 on the laptop");
+  f.asks("start ACME-12 on the laptop");
   await f.confirm((await there(f)).planId!);
   await refuses(f, "Pick a project.");
   assert.deepEqual(f.noticed, ["Follow-up notice: ACME-12 didn't start: laptop refused it: Pick a project. If the developer still wants it, run start_workspace's dry run again."]);

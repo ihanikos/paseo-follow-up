@@ -24,7 +24,6 @@ import { branchFor, parseSource, titleFor } from "../shared/dispatch";
 import { paseoNamesFrom } from "../shared/workspace-name";
 import { agentActor, DEVELOPER } from "../shared/actor";
 import { allQuestions, outsideRunSchema } from "../shared/outside-run";
-import { developerNote } from "../shared/overseer";
 import { Inbox, type AgentInfo, type Directory } from "../server/inbox";
 import { Engine } from "../server/engine";
 import { Store } from "../server/store";
@@ -311,11 +310,6 @@ test("an answer that is only an image says who gave it: the developer, or the ag
   }
 });
 
-test("a pick's note that is only an image is not passed on as words: the new agent doesn't get the image", () => {
-  const start = { id: "Q1", title: "Start a new workspace for ACME-12?", options: [{ letter: "A", label: "New workspace" }] } as never;
-  assert.equal(developerNote(answerMessage(start, "A", imageLine("note", 1)), "ACME-12"), null);
-  assert.equal(developerNote(answerMessage(start, "A", "use the small model"), "ACME-12"), "use the small model");
-});
 
 test("a recorded answer's picture outlives its delivery, is read by id only, and the store stays bounded", async t => {
   const dir = fileTempDir("follow-answer-images-"); t.after(() => rm(dir, { recursive: true, force: true }));
