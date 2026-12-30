@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { View } from "react-native";
 import { useSettings } from "@getpaseo/plugin/client";
-import { SettingsAction, SettingsSection, SettingsSelect, useToast } from "@getpaseo/plugin/client/ui";
+import { SettingsAction, SettingsSelect, useToast } from "@getpaseo/plugin/client/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { REVIEW_DAYS, REVIEW_FIRST, type ArchiveReviewSetting } from "../shared/archive-review";
 import { agentSettingsRpc, followSettingsRpc, projectSettingsRpc, setFeatureRpc, setFollowSettingsRpc, setProjectTrackingRpc } from "../shared/contracts";
@@ -28,7 +28,7 @@ import { useOnboarding } from "./onboarding-read";
 import { openLink } from "./open-link";
 import { useOptimisticSetting } from "./optimistic-setting";
 import { usePagedList } from "./paged-list";
-import { Lined, MoreRow, OpenRow, RowsCard, SubBody, SubRow, SwitchRow } from "./settings-rows";
+import { Lined, MoreRow, OpenRow, RowsCard, SettingsSection, SubBody, SubRow, SwitchRow } from "./settings-rows";
 import { SettingsSkeleton } from "./settings-skeleton";
 import { Text } from "./text";
 import { outsideRunsKey } from "./updates";
@@ -70,7 +70,7 @@ function DoesSection({ theme, compact }: Look) {
   const display = useSettings(displayPreferences), install = useOnboarding().data?.install ?? null;
   const questions = useSettings(questionPreferences);
   const saveError = (display.status === "ready" && display.saveError) || (questions.status === "ready" && questions.saveError) || null;
-  return <SettingsSection title={tr("settings.agents.does")} info={tr("settings.following.followUpFollowsEveryWorkspaceSPR")}>
+  return <SettingsSection title={tr("settings.agents.does")} info={tr("settings.following.followUpFollowsEveryWorkspaceSPR")} theme={theme} compact={compact}>
     {follow.query.isPending && <SettingsSkeleton rows={6} c={theme.colors} label={tr("settings.following.loadingFollowingSettings")} />}
     {!follow.query.isPending && <RowsCard theme={theme}>
       {follow.query.error && !data && <Lined {...look}><SettingsAction label={tr("settings.following.couldnTLoadFollowingSettings")} hint={errorText(follow.query.error)} actionLabel={tr("settings.following.retry")} onPress={() => void follow.query.refetch()} /></Lined>}

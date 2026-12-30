@@ -1,13 +1,13 @@
 import { SettingsSkeleton } from "./settings-skeleton";
 import { useText } from "./i18n";
 import { FeatureSwitch, useFeatureOn } from "./features";
-import { AddRow, Lined, MoreRow, OpenRow, Row, RowsCard, SubBody, SubRow } from "./settings-rows";
+import { AddRow, Lined, MoreRow, OpenRow, Row, RowsCard, SettingsSection, SubBody, SubRow } from "./settings-rows";
 import { RepoAdd } from "./repo-add";
 import { useRef, useState } from "react";
 import { PagedRows } from "./paged-list";
 import { View } from "react-native";
 import { useRoutedRpc as useRpc } from "./fleet";
-import { Icon, SettingsAction, SettingsCard, SettingsSection, SettingsSelect, useToast } from "@getpaseo/plugin/client/ui";
+import { Icon, SettingsAction, SettingsCard, SettingsSelect, useToast } from "@getpaseo/plugin/client/ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Text } from "./text";
 import { Button, IconButton, SubmitScope, Switch, errorText, type Theme } from "./kit";
@@ -76,7 +76,7 @@ function ActionsSection({ theme, compact }: { theme: Theme; compact: boolean }) 
   const look = { theme, compact };
   const view = (row: ActionRowModel, i: number) => <ActionRowView key={row.id} {...look} row={row} at={i} count={shown.length} up={i > 0 ? placeOf(i - 1) : null} down={i >= 0 ? placeOf(i + 1) : null} busy={change.isPending}
     confirming={confirm === row.id} onConfirm={v => setConfirm(v ? row.id : null)} drop={by => drop(i, by)} measured={h => { heights.current[row.id] = h; }} onChange={op => { setConfirm(null); change.mutate(op); }} />;
-  return <SettingsSection title={tr("settings.actions.actions")} info={info}>
+  return <SettingsSection title={tr("settings.actions.actions")} info={info} theme={theme} compact={compact}>
     {query.isPending && <SettingsSkeleton rows={2} control="none" c={c} label={tr("settings.actions.loadingActions", { dispatchPossessive: NEW_OF })} />}
     {query.error && <SettingsCard><SettingsAction label={tr("settings.actions.couldnTLoadActions", { dispatchPossessive: NEW_OF })} hint={errorText(query.error)} actionLabel={tr("settings.actions.retry")} onPress={() => void query.refetch()} /></SettingsCard>}
     {query.data && <RowsCard theme={theme}>
@@ -172,7 +172,7 @@ function WhereSection({ theme, compact }: { theme: Theme; compact: boolean }) {
   // The fields clear only once the rule is saved: a failed save keeps what was typed.
   const add = (done: () => void) => change.mutate({ rules: { [key]: project } }, { onSuccess: () => { setTeam(""); setProject(PICK); done(); } });
   const look = { theme, compact };
-  return <SettingsSection title={tr("settings.routing.whereWorkGoes")} info={info}>
+  return <SettingsSection title={tr("settings.routing.whereWorkGoes")} info={info} theme={theme} compact={compact}>
     {query.isPending && <SettingsSkeleton rows={2} control="select" c={c} label={tr("settings.routing.loadingWhereStartsWork", { dispatch: NEW_NAME })} />}
     {query.error && <SettingsCard><SettingsAction label={tr("settings.routing.couldnTLoadRules", { dispatchPossessive: NEW_OF })} hint={errorText(query.error)} actionLabel={tr("settings.routing.retry")} onPress={() => void query.refetch()} /></SettingsCard>}
     {view && <RowsCard theme={theme}>
@@ -227,7 +227,7 @@ function BasesSection({ theme, compact }: { theme: Theme; compact: boolean }) {
   const worktrees = view.projects.filter(p => p.worktree);
   const labels = projectLabels(worktrees), called = (p: (typeof worktrees)[number]) => labels.get(p.id)!;
   const own = worktrees.filter(p => baseOf(p.id) || added.includes(p.id));
-  return <SettingsSection title={tr("settings.bases.bases")} info={tr("settings.bases.theBranchANewWorktreeStartsFrom")}>
+  return <SettingsSection title={tr("settings.bases.bases")} info={tr("settings.bases.theBranchANewWorktreeStartsFrom")} theme={theme} compact={compact}>
     <RowsCard theme={theme}>
       <PagedRows items={own} theme={theme} compact={compact} noun="projects" row={p => <BaseRow key={p.id} theme={theme} compact={compact} name={called(p)} saved={baseOf(p.id)} busy={change.isPending}
         onSave={(base, done) => { if (!base) setAdded(old => [...old, p.id]); change.mutate({ bases: { [p.id]: base || null } }, { onSuccess: done }); }} />} />

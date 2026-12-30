@@ -199,7 +199,8 @@
   new, the notes and past updates); Keys (Language and keys once there is a language to pick); Help (setup again, Report a
   problem, what Follow-up reads and
   changes, and one fold for where reports go).
-- **Rows** (`client/settings-rows.tsx`): `RowsCard` (`none`: what it says while no row draws anything), `Row`, `OpenRow` (opens in place, kept per device by its `id`),
+- **Rows** (`client/settings-rows.tsx`): `SettingsSection` (a group's name and tip; the page parts the groups), `RowsCard` (Paseo's own card, so a page inside a
+  host's card keeps one rail and one frame, invariant 1642; `none`: what it says while no row draws anything), `Row`, `OpenRow` (opens in place, kept per device by its `id`),
   `SubRow` (one option of it), `SwitchRow` (one that is on or off) and `MoreRow` (the fold that names what is inside and counts what was changed; `flat` draws its rows without it). Settings
   search reads them as folds and settings (`scripts/settings-index.mjs`): a row whose title is data goes in `UNREAD_OK`,
   an option under it names its fold (`fold`), and `unlisted` keeps one thing's own row out of the index.

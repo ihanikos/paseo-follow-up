@@ -22,7 +22,7 @@ test("categories: six, General first, in order (Pull requests keeps the id revie
   for (const p of FEATURES.filter(f => f.part === "tasks")) assert.ok(agents.includes(`<FeatureSwitch id="${p.id}" look={part} />`), `${p.id} is inside Keep tasks moving`);
   // Connections: one list. Each service is drawn whatever Sources says, in Connected and in Add, whichever is so.
   const connections = await readFile("client/connections.tsx", "utf8");
-  assert.match(connections, /connections\.connected"\)\} info=[\s\S]*?<GithubSignIn [\s\S]*?\n        <SlackSettings [\s\S]*?\n        <TelegramSettings [\s\S]*?<CompassRows [\s\S]*?<InputRows [\s\S]*?connections\.add"\)\}>[\s\S]*?<GithubSignIn [\s\S]*?\n        <SlackSettings [\s\S]*?\n        <TelegramSettings [\s\S]*?\n        <OpenRow [\s\S]*?connections\.decides"\)\}>[\s\S]*?<SendToPaseoRow [\s\S]*?<WorksWellRows /);
+  assert.match(connections, /connections\.connected"\)\} info=[\s\S]*?<GithubSignIn [\s\S]*?\n        <SlackSettings [\s\S]*?\n        <TelegramSettings [\s\S]*?<CompassRows [\s\S]*?<InputRows [\s\S]*?connections\.add"\)\}[^>]*>[\s\S]*?<GithubSignIn [\s\S]*?\n        <SlackSettings [\s\S]*?\n        <TelegramSettings [\s\S]*?\n        <OpenRow [\s\S]*?connections\.decides"\)\}[^>]*>[\s\S]*?<SendToPaseoRow [\s\S]*?<WorksWellRows /);
   assert.ok(/function PullRequestsCategory[\s\S]*<PrsSettings[\s\S]*<ShippingSettings[\s\S]*title=\{tr\("settings\.reviewers\.reviewerLists"\)\}[\s\S]*<PrStatsSettings/.test(source), "Pull requests holds them, in that order");
   // The Overseer's and AI priority's switches sit in their job rows, as feature switches (invariant 242).
   assert.ok(/overseer: "overseer", ranker: "ranker"/.test(source), "the Assistant and AI priority switches sit in their job rows");
