@@ -22,13 +22,13 @@ type Look = { theme: Theme; compact: boolean };
  * where it stands, so this one brings no outer distance at all: the page parts its groups (client/settings-search.tsx).
  */
 export function SettingsSection({ theme, compact, title, info, children }: Look & { title: string; info?: string; children: ReactNode }) {
-  const hint = useHint();
+  const hint = useHint(); const tr = useText();
   return <View style={{ gap: 8 }}>
     <View style={{ zIndex: hint.open ? 30 : undefined }}>
       <View style={{ flexDirection: "row", alignItems: "center", gap: 8, minHeight: 20 }}>
         <Text accessibilityRole="header" style={{ color: theme.colors.foregroundMuted, fontSize: compact ? 13 : 12, lineHeight: compact ? 18 : 17 }}>{title}</Text>
         {/* On a phone the tip's 44 px box reaches past the line and takes no room of its own. */}
-        {!!info && <View style={{ marginVertical: compact ? -12 : 0 }}><HintIcon hint={hint} text={info} theme={theme} compact={compact} icon="Info" label={`About ${title}`} /></View>}
+        {!!info && <View style={{ marginVertical: compact ? -12 : 0 }}><HintIcon hint={hint} text={info} theme={theme} compact={compact} icon="Info" label={tr("settings.rows.about", { title })} /></View>}
       </View>
       {!!info && <HintBubble hint={hint} text={info} theme={theme} />}
     </View>
