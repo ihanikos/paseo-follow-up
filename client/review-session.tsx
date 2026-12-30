@@ -402,7 +402,7 @@ export function ReviewSessionScreen({ theme, compact, now, rows, stacks, all, pr
         if (all!.back && tooOld(all!)) { unsure(key, m.verdict, all!.text ?? m.words); save(key); return; }
         // Its words are the newest unless the worker has others by now, written on the PR's own page or elsewhere.
         const has = allMine()[key];
-        if (v.summary && !has?.told?.includes(v.summary)) also(key, v); else if (m.words && has?.text === undefined) keep(key, { ...has, text: m.words });
+        if (v.summary && !has?.told?.includes(v.summary)) also(key, v); else if (m.words && has?.text === undefined) keep(key, { ...has, text: m.words, base: v.summary });
         sign(x => m.undo && m.why === undefined ? undone(x, key) : settled(x, key, { kind: "failed", verdict: m.verdict, ...words, why: m.why ?? tr("prs.session.lost") }));
         // Another window's verdict waits there: that one is left alone, and shown.
         if (going(v)) learn(key, v); else if (!gone.current && m.undo && m.words && atNow.current === key) setBox(m.verdict);

@@ -256,6 +256,14 @@ test("a verdict is refused as another window's waits; an Undo that comes too lat
   assert.deepEqual(run.bad, []);
 });
 
+// A verdict that never went puts its words back as typed. They say what the worker had then (client/review-session.tsx `follow`): their
+// save may have to wait for another window's verdict, and by then the worker has that window's newer words, which nobody here has seen.
+test("a verdict never went, and another window's waits: the words put back never go over what that window typed meanwhile", async t => {
+  const run = await replay(t, [["open", 1, "session"], ["open", 0, "session"], ["press", 0, "Comment", 0], ["type", 0, 0, "add"], ["press", 0, "Comment", -1], ["open", 0, "page"], ["press", 0, "More ways to review", 0], ["press", 0, "Comment…", -1], ["press", 0, "Approve", -1], ["type", 0, 0, "clear"],
+    ["press", 0, "Submit", 0], ["press", 1, "Approve", -1], ["pass", 4000], ["press", 1, "Undo", -1], ["press", 1, "Comment", -1], ["type", 1, 0, "new"]]);
+  assert.deepEqual(run.bad, []);
+});
+
 // The storage takes no more just as words that an earlier load of this page left are changed here, and the net is gone, so the
 // worker hasn't got them either. What is on disk is then all there is of them, so it stays until the new ones are
 // (client/review-words.ts `keep`). Deleted first, they were gone with the app.
