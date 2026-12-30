@@ -89,6 +89,7 @@ background ones are held. `tests/store-agent-lane.test.ts`.
 **Nothing from before the lock is kept** (`nothing-from-before-the-lock-is-kept`). A new worker waits for the previous
 one's lock, and that one saves once more as it stops. Until the lock is held, reads are answered from the files, a
 change is refused ("Follow-up is waiting for its previous worker to exit; nothing was saved."), and nothing is written.
+A file in an older form is answered in the new one, and written by the first read after the lock (`WriteBehind.waiting`).
 Once it is held, everything read before is dropped and read anew; what is read at once (`forget` returns that read) is
 there before `ready` goes on. Settings sync starts no round before it (`held`), as a value read earlier would be stamped as
 a change made now. `Store` does this for `state.json`; every other store

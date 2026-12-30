@@ -34,6 +34,21 @@ test("an ask is recorded at once, pushes the feed, and saves behind the reply", 
   assert.equal((await again.list())[0].id, request.id);
 });
 
+test("two changes in the same moment both stay, and the same card asked twice at once is one question", async t => {
+  const { directory, store, clock } = await fixture(t);
+  const [one, two] = (await Promise.all(["agent:a1|Q1", "agent:a1|Q2"].map(cardKey => store.ask({ ...input, cardKey }, "developer", "a1")))).map(r => r.request.id);
+  const [first, again] = await Promise.all([1, 2].map(() => store.ask({ ...input, cardKey: "agent:a1|Q3" }, "developer", "a1")));
+  assert.deepEqual([first!.fresh, again!.fresh, again!.request.id], [true, false, first!.request.id]);
+  const at = new Date(clock()).toISOString(), note = (words: string) => store.sendNote({ workspaceId: "w1", agentId: "a1", cardKey: "agent:a1|Q1", words }, "developer");
+  await Promise.all([store.delivered(one!, at), store.fail(two!, "The agent is gone."), note("Use the short one"), note("And the blue one")]);
+  const [a, b] = await store.notes();
+  await Promise.all([store.noteDelivered(a!.id, at), store.noteFailed(b!.id, "The agent is gone."), store.reply(one!, "a1", "The second policy.")]);
+  await store.flush();
+  const saved = JSON.parse(await readFile(join(directory, CONTEXT_FILE), "utf8")) as { requests: { state: string; deliveredAt: string | null }[]; notes: { state: string }[] };
+  assert.deepEqual(saved.requests.map(r => [r.state, r.deliveredAt]), [["answered", at], ["failed", null], ["asking", null]]);
+  assert.deepEqual(saved.notes.map(n => n.state), ["sent", "failed"]);
+});
+
 test("one open ask per card: asking again returns the open one", async t => {
   const { store } = await fixture(t);
   const first = await store.ask(input, "developer", "a1");

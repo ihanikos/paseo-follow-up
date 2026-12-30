@@ -8,6 +8,7 @@ import { tempDir, testStore, trackPersistence } from "./support/store-temp-dir";
 import { until } from "./support/until";
 import { AgentSettingsStore } from "../server/agent-settings";
 import { BackgroundAgents, backgroundAgentsFile } from "../server/background-agents";
+import { ContextRequests, CONTEXT_FILE } from "../server/context-requests";
 import { FleetStore } from "../server/fleet";
 import { HelperWorkspaces } from "../server/helper-workspaces";
 import { SettingsSync, type SyncAdapter } from "../server/settings-sync";
@@ -85,6 +86,27 @@ test("a helper agent found before the lock joins the previous worker's last save
   const release = await state.lock();
   assert.deepEqual(JSON.parse(await text(dir, file)).agents, ["agent-one", "agent-last", "agent-new"]);
   assert.deepEqual(agents.ids, ["agent-one", "agent-last", "agent-new"]);
+  await release();
+});
+
+test("questions in an older version's file are answered during the wait, and written in the new form once the lock is held", async t => {
+  const { dir, state } = await shared(t), at = "2026-11-17T09:00:00.000Z";
+  const row = (id: string, target: "overseer" | "agent") => ({ id, workspaceId: "w1", agentId: "a1", cardKey: `k-${id}`, card: "Q1", target, ask: "Why this one?", askedOf: target === "overseer" ? "o1" : "a1",
+    state: "asking", answer: null, error: null, askedAt: at, settledAt: null, deliveredAt: at, by: "developer" });
+  const put = (...requests: unknown[]) => writeFile(join(dir, CONTEXT_FILE), JSON.stringify({ requests }));
+  const states = (list: { id: string; state: string }[]) => list.map(r => [r.id, r.state]);
+  await put(row("one", "overseer"), row("two", "agent"));
+  const before = await text(dir, CONTEXT_FILE), next = trackPersistence(dir, new ContextRequests(dir, () => Date.parse("2026-11-17T10:00:00.000Z")));
+  for (let i = 0; i < 2; i++) assert.deepEqual(states(await next.list()), [["one", "chat"], ["two", "asking"]], "a read never fails for the wait");
+  const refused = await Promise.allSettled(["one", "two"].map(id => next.fail(id, "The agent is gone.")).concat(next.delivered("two", at)));
+  assert.deepEqual(refused.map(r => r.status === "rejected" && /waiting for its previous worker to exit; nothing was saved/.test(String(r.reason))), [false, true, true], "each change says why");
+  assert.equal(await text(dir, CONTEXT_FILE), before, "nothing is written yet");
+  await put(row("one", "overseer"), row("two", "agent"), row("last", "agent"));
+  const release = await state.lock();
+  assert.deepEqual(states(await next.list()), [["one", "chat"], ["two", "asking"], ["last", "asking"]]);
+  await next.flush();
+  const saved = JSON.parse(await text(dir, CONTEXT_FILE));
+  assert.equal(typeof saved.version, "number"); assert.deepEqual(states(saved.requests), [["one", "chat"], ["two", "asking"], ["last", "asking"]]);
   await release();
 });
 
