@@ -335,6 +335,7 @@ export type ThreadAction = typeof THREAD_ACTIONS[number];
 export const threadPlanSchema = lazySchema(() => z.object({
   key: z.string(), thread: z.string(), where: z.string(), action: z.enum(THREAD_ACTIONS), resolved: z.boolean(),
   last: z.object({ author: z.string(), text: z.string() }).nullable(), body: z.string().optional(), refused: z.string().nullable(),
+  /** The id of the newest comment, as the caller could see it; missing when it couldn't be read. The confirm goes by it (an-answer-goes-out-once). */ newest: z.string().optional(),
 }));
 export type ThreadPlan = z.infer<typeof threadPlanSchema>;
 

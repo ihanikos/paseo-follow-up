@@ -13,7 +13,7 @@ import type { AgentTool } from "./agent-actions";
 import { actsOf, CARD_IS_THE_ASK, isStepCard, sameStep, SHELL_STEP, type FrozenAct, type Said } from "./card-acts";
 import { markTogether } from "./step-cards-together";
 import { BATCH_VERB, HELD, type ActContext } from "./held-acts";
-import type { PrAnswers } from "./pr-answers";
+import { HeldBack, type PrAnswers, type SeenThread } from "./pr-answers";
 import { foldName, namesOn, type Act, type Cover, type Known, type Target, type Verb } from "./their-word";
 import type { Above } from "./their-word-gate";
 import { SWITCH_CAN } from "./workflow-words";
@@ -190,7 +190,7 @@ export type StepGateDeps = {
   /** The agents that started this one, nearest first, by Paseo's parent link (never what the agent says), each with the workspace that holds its cards. */ family?(caller: string): Promise<readonly { agent: string; holder: Workspace | null }[]>;
   /** The saved workflow of a repository. */ workflow(repo: string): Promise<StepSettings | null>;
   /** Answers on review comments that wait for the developer's press (server/pr-answers.ts). */
-  answers: Pick<PrAnswers, "prepare" | "use" | "sent" | "done" | "newest">;
+  answers: Pick<PrAnswers, "prepare" | "use" | "direct" | "done" | "newest">;
   /** What the developer allowed this agent for single threads of a pull request when they started it: `id` is that permission's own. */
   allows?(caller: string, key: string): Promise<Allowed | null>;
   /** Whether the developer opened it, from any of their accounts; null: not known. */ mine(key: string): Promise<boolean | null>;
@@ -243,7 +243,7 @@ export class StepGate {
     return { repo, step: set };
   }
 
-  async run(caller: string, act: Act, call: Omit<StepArgs, "by">, work: (saw?: (answer: unknown) => void) => Promise<unknown>): Promise<unknown> {
+  async run(caller: string, act: Act, call: Omit<StepArgs, "by"> & { /** A review thread as the agent's dry run showed it. */ saw?: SeenThread }, work: (saw?: (answer: unknown) => void) => Promise<unknown>): Promise<unknown> {
     const step = stepOf(act);
     if (!step) return work();
     if (step === "reply") return this.reply(caller, act, call, work);
@@ -258,19 +258,18 @@ export class StepGate {
    * An answer on a review thread, or that thread resolved. By the setting, by what they allowed for this thread, on their
    * word (each thread once, and none that somebody wrote in since); else it is prepared for the card of its pull request.
    */
-  private async reply(caller: string, act: Act, call: Omit<StepArgs, "by">, work: (saw?: (answer: unknown) => void) => Promise<unknown>): Promise<unknown> {
+  private async reply(caller: string, act: Act, call: Omit<StepArgs, "by"> & { saw?: SeenThread }, work: (saw?: (answer: unknown) => void) => Promise<unknown>): Promise<unknown> {
     const key = act.targets[0]!.key, repo = parsePrKey(key)?.repo, thread = String(call.args.thread ?? ""), resolve = act.verb === "resolve", what = resolve ? "resolve" as const : "reply" as const;
+    const reopens = resolve && call.args.resolved === false, noting = (by: string) => this.noting(by, act, thread, reopens ? null : { ...call.saw }, String(call.args.body ?? ""), work);
     // Fix only and Off leave comments to people: the tool's own handler says so (server/pr-inbox.ts).
     const flow = repo ? await this.d.workflow(repo).catch(() => null) : null;
     if (flow?.reviewComments && flow.reviewComments !== "reply") return work();
-    if (await this.allowed(act, "reply").catch(() => false)) return this.noting("setting", act, thread, work)();
-    const noting = (by: string) => this.noting(by, act, thread, work);
-    const reopens = resolve && call.args.resolved === false;
+    if (await this.allowed(act, "reply").catch(() => false)) return heard(noting("setting"));
     const given = reopens ? null : await this.d.allows?.(caller, key).catch(() => null), on = given?.threads.find(t => t.id === thread);
-    if (given && on && await this.d.answers.use(given.id, key, thread, what, on.last).catch(() => false)) return noting(given.id)();
+    if (given && on && await this.d.answers.use(given.id, key, thread, what, on.last).catch(() => false)) return heard(noting(given.id));
     const assistant = await this.d.assistant(caller), holder = await this.d.holder(caller).catch(() => null);
     const since = await this.d.answers.newest(key, thread).catch(() => null) ?? Infinity;
-    const its = await this.itsPrs(caller, holder, assistant), said = (as: Act, refuse: () => Promise<unknown>) => this.d.word(caller, as, noting("word"), { ...its, refuse });
+    const its = await this.itsPrs(caller, holder, assistant), said = (as: Act, refuse: () => Promise<unknown>) => heard(() => this.d.word(caller, as, noting("word"), { ...its, refuse }));
     const no = (why: string, next = "") => Promise.resolve({ ran: false, why, next: [NOTHING_RAN, next, NO_OTHER_WAY].filter(Boolean).join(" ") });
     const prepare = async () => {
       if (reopens) return no("Only the developer reopens a review thread.");
@@ -287,26 +286,30 @@ export class StepGate {
    * The Assistant's reply: on the developer's word for this very text, as before; else on the card with every answer when
    * the pull request is the developer's own. Null from `prepares`: the card that only opens it (server/their-word-gate.ts).
    */
-  held(caller: string, act: Act, args: Record<string, unknown>, work: (saw?: (answer: unknown) => void) => Promise<unknown>): Promise<unknown> {
+  held(caller: string, act: Act, args: Record<string, unknown>, saw: SeenThread, work: (saw?: (answer: unknown) => void) => Promise<unknown>): Promise<unknown> {
     const key = act.targets[0]!.key, thread = String(args.thread ?? "");
     const prepares = async () => {
       if (await this.d.mine(key).catch(() => null) !== true) return null;
       const holder = await this.d.holder(caller).catch(() => null);
       return holder ? this.d.answers.prepare(caller, holder.id, { key, thread, body: String(args.body ?? "") }) : null;
     };
-    return this.d.word(caller, act, this.noting("word", act, thread, work), { own: null, refuse: prepares });
+    return heard(() => this.d.word(caller, act, this.noting("word", act, thread, saw, String(args.body ?? ""), work), { own: null, refuse: prepares }));
   }
 
   /**
-   * Which comment a reply became is kept, so that resolving the thread afterwards isn't taken for somebody else's comment;
-   * and an answer still kept for that thread goes.
+   * It goes out where the presses send too, one at a time, and only while the thread is as the agent saw it (null: reopening
+   * a thread, which answers nothing). Then an answer still kept for that thread goes.
    */
-  private noting(by: string, act: Act, thread: string, work: (saw?: (answer: unknown) => void) => Promise<unknown>) {
+  private noting(by: string, act: Act, thread: string, seen: SeenThread | null, body: string, work: (saw?: (answer: unknown) => void) => Promise<unknown>) {
     return async (saw?: (answer: unknown) => void) => {
-      let sent: string | undefined;
-      const out = await work(answer => { saw?.(answer); sent = (answer as { thread?: { comments?: { id: string }[] } } | null)?.thread?.comments?.at(-1)?.id; });
-      if (act.verb === "reply" && sent) await this.d.answers.sent(by, thread, sent).catch(() => undefined);
-      await this.d.answers.done(act.targets[0]!.key, thread).catch(() => undefined);
+      const key = act.targets[0]!.key, reply = act.verb === "reply";
+      const write = async () => {
+        let comment: string | undefined;
+        const out = await work(answer => { saw?.(answer); if (reply) comment = (answer as { thread?: { comments?: { id: string }[] } } | null)?.thread?.comments?.at(-1)?.id; });
+        return { out, ...(comment ? { comment } : {}) };
+      };
+      const out = seen ? await this.d.answers.direct(key, thread, { act: reply ? "reply" : "resolve", ...(reply ? { body } : {}), by, saw: seen }, write) : (await write()).out;
+      await this.d.answers.done(key, thread).catch(() => undefined);
       return out;
     };
   }
@@ -369,6 +372,9 @@ export function noteStopped(w: Workspace, keys: readonly string[], why: string, 
   const rest = prs.filter(p => { const own = stops.findLast(a => a.prs.some(k => same(k, p.key))); if (own) own.result = why; return !own; });
   if (rest.length) w.prActions.push({ id, kind: "disable_mwr", prs: rest.map(p => p.key), heads: Object.fromEntries(rest.map(p => [p.key, p.snapshot?.head ?? ""])), createdAt: new Date(now).toISOString(), state: "submitted", result: why });
 }
+
+/** What an answer that was held back tells the agent, where the permission for it was given back. */
+const heard = (run: () => Promise<unknown>): Promise<unknown> => run().catch(error => { if (error instanceof HeldBack) return error.reply; throw error; });
 
 /** What `AgentActions` needs of the gate (index.server.ts puts it together). */
 export type PrSteps = Pick<StepGate, "run" | "loosen" | "held"> & Pick<StepContext, "saved" | "into" | "back"> & {

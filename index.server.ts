@@ -222,7 +222,7 @@ import { QueueNext } from "./server/queue-next";
 import { QueueReads } from "./server/queue-reads";
 import { anyNoReview, commandName, handsMergeBack, mayLabel, reviewRules } from "./shared/pr-workflow";
 import { saveWorkflow } from "./server/workflow-words";
-import { replyChoice } from "./shared/pr-steps";
+import { replyChoice, stepAllowed } from "./shared/pr-steps";
 import { configReviewRules, emptyPrWorkflowConfig, mergeMethodFor, noReviewRepos, workflowFor, type SetPrWorkflowInput } from "./shared/workflows";
 import { gitProjectRepo } from "./server/daemon";
 import { gitlabHosts, glabSetupStatus } from "./server/gitlab-hosts";
@@ -347,7 +347,7 @@ import { ImageStore, lineImageIds, readAttachmentImage } from "./server/image-st
 import type { ImageRef, ImageUpload } from "./shared/images";
 import { imageSupport, trustHarnessImageProviders } from "./server/image-support";
 import { TRIAGE_DEFAULTS, triageSettingsOf } from "./shared/issue-triage";
-import { findPr, forgeOf, gitlabParts, mergedKey, prOfUrl, repoOfKey, prKeyOf, refOf, samePrKey } from "./shared/forge";
+import { findPr, forgeOf, gitlabParts, mergedKey, prOfUrl, repoOfKey, prKeyOf, refOf, samePrKey, parsePrKey } from "./shared/forge";
 import { ALREADY_MERGED, alreadyMergedText } from "./shared/merge-click";
 
 /** Why the queue lets a message go whose agent was archived meanwhile. */
@@ -4026,11 +4026,15 @@ export default function contribute(host: PluginServerContext) {
   const prAnswers = new PrAnswers({
     directory, store, mode: questionMode, log: said => console.warn(`[follow-up] ${said}`),
     read: async (key, thread) => (await prInbox()).threadRead(key, thread), tails: async (key, threads) => (await prInbox()).threadTails(key, threads),
+    allowed: async key => { const repo = parsePrKey(key)?.repo; return !!repo && stepAllowed(workflowFor(await prWorkflow.read(), repo, reviewRules().logins).workflow, "reply") && await minePr(key) === true; },
     reply: async (key, thread, body) => (await prInbox()).threadAct(key, thread, "reply", body, DEVELOPER), resolve: async (key, thread) => (await prInbox()).threadAct(key, thread, "resolve", undefined, DEVELOPER),
     asked: (caller, workspaceId, question) => { if (caller) void decisionsOpened(caller, workspaceId, [question]).catch(() => undefined); feeds.home(); },
   });
   const answersFailed = (error: unknown) => console.warn(`[follow-up] prepared answers: ${error instanceof Error ? error.message : String(error)}`);
   engine.turnedDown = workspaceId => prAnswers.answered(workspaceId).catch(answersFailed);
+  // The setting that lets agents answer was turned on: what waited goes out now, not on the next pass.
+  const workflowChanged = prWorkflow.onChanged;
+  prWorkflow.onChanged = () => { workflowChanged(); if (!stopped && !loadError) void ready.then(() => prAnswers.evaluate(), () => undefined); };
   overseer!.held = heldPlans;
   fleet.onEnd = (item, end) => heldPlans.landed(item, end);
   void ready.then(async () => {

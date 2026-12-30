@@ -495,6 +495,14 @@ instructions say the same whatever the setting (invariant `answers-wait-on-one-c
   (`posted: false`, `PrInbox.threadAct`); after a timeout or "something went wrong" the card says that nobody knows, and
   the answer is never sent again by itself. From two minutes after the press the agent may prepare another for that thread,
   and the thread, read then, says whether the first one went.
+- **Each goes out once** (invariant `an-answer-goes-out-once`): one queue in `PrAnswers` sends for the press and for the
+  tool, one after another (`send`, `direct`), and reads the thread right before each post, since a worker that is being
+  replaced may still be sending. Its very text there already as the newest comment: nothing is posted, the agent hears that
+  and goes on to the resolve. A `pr_reply` or `pr_resolve` goes by the thread as its dry run showed it (`newest`): when somebody wrote
+  since, or another answer went out there, nothing is sent and the agent reads again. Follow-up's own answer in between doesn't stop a
+  resolve. A read that fails posts nothing. An answer an agent writes with `gh`, where the setting allows it, doesn't pass here.
+- **Agents may answer by now**: once the developer turns that on, the answers that wait go out by themselves, those that
+  still fit their thread, and the card closes. Never the Assistant's, nor those of a card they pressed, turned down or dismissed.
 - **Not now**, or Dismiss: the texts are deleted, and the thread isn't asked about again until somebody writes in it or edits
   its newest comment. Dismiss keeps them for one minute, so Undo brings the card back whole, also when the comment was edited meanwhile and a newer answer stands beside it; after that Undo says that they
   are gone. Words or a picture added to the press send nothing: the agent reads them and prepares its answers again.

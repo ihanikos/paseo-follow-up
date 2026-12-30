@@ -19,6 +19,7 @@ import { TheirWord, WORDS_FILE } from "../server/their-word-gate";
 import { ASSISTANT_KEY, holderOf } from "../shared/model";
 import { DEVELOPER } from "../shared/actor";
 import { prWait } from "../shared/overview-waits";
+import { stepAllowed } from "../shared/pr-steps";
 import { reviewAsks, threadsToCount, threadsToFix, waitsOnReviewer } from "../shared/pr-ownership";
 import { prTone } from "../shared/pr-tone";
 import { isOpen, type Question } from "../shared/questions";
@@ -36,7 +37,7 @@ type Thread = { resolved: boolean; comments: Comment[]; gone?: boolean; long?: b
 async function world(t: TestContext, o: { threads?: number; config?: ReturnType<typeof emptyPrWorkflowConfig>; mine?: boolean; assistant?: boolean } = {}) {
   const dir = await tempDir(t, "pr-answers-"), store = testStore(Store, dir);
   const w = {
-    now: clock, open: true, down: false, lose: null as null | "posted" | "not", /** What the lost answer said, and which of the two it was. */ error: "socket hang up", on: null as null | "reply" | "resolve", refuse: null as string | null, mine: o.mine ?? true, chat: [] as { user: string; id: string; at: number; to?: string }[], above: [] as string[], sent: [] as string[], /** The next read of the threads ends with this. */ wait: null as Promise<void> | null, waits: 0, heard: [] as string[], asked: [] as string[], reads: 0, /** Reads of the threads that still work. */ downAfter: null as number | null,
+    now: clock, open: true, down: false, /** Runs inside the next write, before it lands. */ during: null as null | (() => Promise<unknown>), lose: null as null | "posted" | "not", /** What the lost answer said, and which of the two it was. */ error: "socket hang up", on: null as null | "reply" | "resolve", refuse: null as string | null, mine: o.mine ?? true, chat: [] as { user: string; id: string; at: number; to?: string }[], above: [] as string[], sent: [] as string[], /** The next read of the threads ends with this. */ wait: null as Promise<void> | null, waits: 0, heard: [] as string[], asked: [] as string[], reads: 0, /** Reads of the threads that still work. */ downAfter: null as number | null,
     threads: new Map<string, Thread>(Array.from({ length: o.threads ?? 4 }, (_, i) => [`T${i + 1}`, { resolved: false, comments: [{ id: `c${i + 1}`, author: "dana", body: `Please rename value ${i + 1}`, at: clock - 60_000 }] }])),
     config: o.config ?? emptyPrWorkflowConfig(), allows: null as null | { id: string; threads: { id: string; last: string }[] },
   };
@@ -45,10 +46,11 @@ async function world(t: TestContext, o: { threads?: number; config?: ReturnType<
   const observe = () => store.mutateWorkspace("workspace", x => { recordSnapshot(x.prs[0]!, snapshot({ mine: true, observedAt: new Date(w.now).toISOString(), state: w.open ? "OPEN" : "CLOSED", threads: threadsNow() }), w.now); });
   let ids = 0;
   const act = async (thread: string, what: "reply" | "resolve", body?: string) => {
+    const during = w.during; if (during) { w.during = null; await during(); }
     if (w.refuse && w.lose !== "posted") throw Object.assign(new Error(w.refuse), { posted: false });
     const x = w.threads.get(thread)!, lose = w.on === null || w.on === what ? w.lose : null, gone = () => w.refuse ? Object.assign(new Error(w.refuse), { posted: false }) : new Error(w.error);
     if (lose === "not") throw gone();
-    if (what === "resolve") x.resolved = true; else x.comments.push({ id: `sent${++ids}`, author: "sam", body: body!, at: w.now });
+    if (what === "resolve") x.resolved = true; else { x.comments.push({ id: `sent${++ids}`, author: "sam", body: body!, at: w.now }); if (!lose) seen.set(thread, `sent${ids}`); }
     w.sent.push(what === "reply" ? `${thread}: ${body}` : `${thread} resolved`);
     if (lose) throw gone();
     return { thread: { id: thread, comments: x.comments } };
@@ -61,7 +63,8 @@ async function world(t: TestContext, o: { threads?: number; config?: ReturnType<
   const seen = new Map<string, string>([...w.threads].map(([id, x]) => [id, x.comments.at(-1)!.id]));
   const make = () => new PrAnswers({ directory: dir, store, now: () => w.now, mode: async () => "work-around", asked: (_c, _w, q) => { w.asked.push(q.id); }, log: l => { throw new Error(l); },
     read: async (_k, id) => { if (!w.threads.has(id)) throw new Error("That thread isn't on #1 any more."); return { where: `src/part${id.slice(1)}.ts:${id.slice(1)}`, last: w.threads.get(id)!.long ? null : seen.get(id)! }; }, tails,
-    reply: (_k, id, body) => act(id, "reply", body), resolve: (_k, id) => act(id, "resolve") });
+    allowed: async () => stepAllowed(workflowFor(w.config, "example/app", ["sam"]).workflow, "reply"),
+    reply: async (_k, id, body) => (await act(id, "reply", body)).thread, resolve: (_k, id) => act(id, "resolve") });
   let answers = make();
   const at = o.assistant ? ASSISTANT_KEY : "workspace";
   const runners = () => new CardActs({ at: o.assistant ? ASSISTANT_KEY : "workspace", store, reachable: async () => true, asked: () => undefined, send: async id => { w.heard.push(id); }, retryMs: 5, over: () => answers.answered(at), dry: (_tool, args) => answers.plan(args as never), world: async () => ({ state: await store.snapshot(), rows: [], now: w.now, timeZone: null, workflows: null }) });
@@ -69,15 +72,17 @@ async function world(t: TestContext, o: { threads?: number; config?: ReturnType<
   const words = () => new TheirWord({ directory: dir, applies: async () => !!o.assistant, turn: () => ({ id: "t1", at: null }), sources: { ledger: async () => [], defer: async () => false, session: async () => false, schedule: async () => false }, known: async () => ({ workspaces: [], prs: [KEY] }), holder: async () => { if (!o.assistant) throw new Error("unused"); return (await store.snapshot()).assistant!; }, store, mode: async () => "work-around", over: async () => new Map(), now: () => w.now,
     read: async (agent: string) => ({ entries: w.chat.filter(l => (l.to ?? ME) === agent).map((l, i) => ({ seqStart: i, timestamp: new Date(l.at).toISOString(), turnId: "t1", item: { type: "user_message", text: l.user, messageId: l.id } })), start: true }) as never });
   let word = words();
-  const any = z.any(), bridge = rpcBridge(new Map<string, any>([["follow.pr-thread-plan", { input: any, run: (i: any) => ({ where: `on ${i.thread}`, action: i.action }) }], ["follow.pr-thread", { input: any, run: (i: any) => act(i.thread, i.action, i.body) }]]), () => ({}));
-  const gate = new StepGate({ assistant: async () => !!o.assistant, holder: async () => o.assistant ? (await store.snapshot()).assistant! : (await store.snapshot()).workspaces.find(x => x.enable_tracking) ?? null, workflow: async repo => workflowFor(w.config, repo, ["sam"]).workflow, mine: async () => w.mine, answers: { prepare: (...a) => answers.prepare(...a), use: (...a) => answers.use(...a), sent: (...a) => answers.sent(...a), done: (...a) => answers.done(...a), newest: (...a) => answers.newest(...a) }, allows: async () => w.allows,
+  const any = z.any(), bridge = rpcBridge(new Map<string, any>([["follow.pr-thread-plan", { input: any, run: (i: any) => ({ where: `on ${i.thread}`, action: i.action, newest: w.threads.get(i.thread)?.long ? w.threads.get(i.thread)!.comments.at(-1)!.id : seen.get(i.thread), resolved: !!w.threads.get(i.thread)?.resolved }) }], ["follow.pr-thread", { input: any, run: (i: any) => act(i.thread, i.action, i.body) }]]), () => ({}));
+  const gate = new StepGate({ assistant: async () => !!o.assistant, holder: async () => o.assistant ? (await store.snapshot()).assistant! : (await store.snapshot()).workspaces.find(x => x.enable_tracking) ?? null, workflow: async repo => workflowFor(w.config, repo, ["sam"]).workflow, mine: async () => w.mine, answers: { prepare: (...a) => answers.prepare(...a), use: (...a) => answers.use(...a), direct: (...a) => answers.direct(...a), done: (...a) => answers.done(...a), newest: (...a) => answers.newest(...a) }, allows: async () => w.allows,
     family: async () => { const holder = (await store.snapshot()).workspaces[0]!; return w.above.map(agent => ({ agent, holder })); },
     word: (c, a, work, as) => word.run(c, a, work, as), freeze: async () => { throw new Error("unused"); }, store, mode: async () => "work-around", asked: () => undefined, now: () => w.now });
   const context: Pick<StepContext, "saved" | "into"> = { saved: () => [], into: async () => null };
   const agent = new AgentActions({ store, rpc: bridge, now: () => w.now, prActions: {} as never, engine: {} as never, inbox: { list: async () => ({ enabled: true, rows: [] }), act: async () => ({ results: [] }), noteAction: async () => undefined },
     ...(o.assistant ? { theirWord: { applies: async () => true, run: (...a: Parameters<TheirWord["run"]>) => word.run(...a), workspace: async (id: string) => ({ title: id, url: null }), mergeLabels: async () => null } } : {}),
     prSteps: { run: gate.run.bind(gate), loosen: gate.loosen.bind(gate), held: gate.held.bind(gate), ...context, more: async () => [] } } as unknown as AgentActionDeps);
-  const tool = async (name: AgentTool, args: Record<string, unknown>, by = ME) => { const dry = await agent.run(by, name, args) as { planId: string }; assert.ok(dry.planId, JSON.stringify(dry)); return await agent.run(by, name, { ...args, confirm: true, planId: dry.planId }) as { ran?: boolean; prepared?: boolean; why?: string; next?: string; newest?: string }; };
+  const tool = async (name: AgentTool, args: Record<string, unknown>, by = ME) => { const dry = await agent.run(by, name, args) as { planId: string }; assert.ok(dry.planId, JSON.stringify(dry)); return await agent.run(by, name, { ...args, confirm: true, planId: dry.planId }) as { ran?: boolean; prepared?: boolean; already?: boolean; why?: string; next?: string; newest?: string }; };
+  /** The dry run alone, and its confirm for later. */
+  const plans = async (name: AgentTool, args: Record<string, unknown>) => { const dry = await agent.run(ME, name, args) as { planId: string }; return () => agent.run(ME, name, { ...args, confirm: true, planId: dry.planId }) as Promise<{ ran?: boolean; already?: boolean; prepared?: boolean; why?: string; next?: string }>; };
   const reply = (id: string, body = `Renamed ${id}.`) => tool("pr_reply", { key: KEY, thread: id, body }), resolve = (id: string, resolved = true) => tool("pr_resolve", { key: KEY, thread: id, resolved });
   const questions = async () => holderOf(await store.snapshot(), at)!.questions as Question[], open = async () => (await questions()).filter(isOpen);
   const card = async () => { const all = await open(); assert.equal(all.length, 1, `one card, not ${all.map(q => q.title).join(" / ")}`); return all[0]!; };
@@ -87,7 +92,7 @@ async function world(t: TestContext, o: { threads?: number; config?: ReturnType<
     await answers.answered(at);
   };
   t.after(() => answers.stop());
-  return { w, dir, store, reply, resolve, questions, open, card, press, observe, seen, end: () => answers.turnEnded(ME), answers: () => answers, runner: () => runner,
+  return { w, dir, store, plans, reply, resolve, questions, open, card, press, observe, seen, end: () => answers.turnEnded(ME), answers: () => answers, runner: () => runner,
     /** A worker that has read nothing yet. */ fresh: () => { answers.stop(); return answers = make(); },
     restart: async () => { answers.stop(); answers = make(); runner = runners(); word = words(); await runner.open(); await runner.settle(); await answers.open(); },
     /** `pressed`: when they pressed Send by their device's clock, for one that arrived later. `to`: another agent. */
@@ -463,7 +468,7 @@ test("an agent answers what it read: a newer comment sends it back to read, a lo
 
 test("a file that can't be read is never an empty one", async t => {
   const f = await world(t); await f.reply("T1"); await writeFile(join(f.dir, ANSWERS_FILE), "{"); 
-  const g = new PrAnswers({ directory: f.dir, store: f.store, read: async () => ({ where: "a", last: "c2" }), tails: async () => ({ open: true, threads: new Map() }), reply: async () => { throw new Error("unused"); }, resolve: async () => undefined, mode: async () => "work-around", asked: () => undefined });
+  const g = new PrAnswers({ directory: f.dir, store: f.store, read: async () => ({ where: "a", last: "c2" }), tails: async () => ({ open: true, threads: new Map() }), reply: async () => { throw new Error("unused"); }, resolve: async () => undefined, allowed: async () => false, mode: async () => "work-around", asked: () => undefined });
   await assert.rejects(g.open()); await assert.rejects(g.use("start-1", KEY, "T1", "reply", "c1"));
   assert.equal(await f.file(), "{");
 });
@@ -607,4 +612,112 @@ test("the Assistant's own reply waits on the same card; on somebody else's pull 
   assert.equal((await g.reply("T1")).prepared, undefined);
   const only = await g.card();
   assert.ok(only.awaits && !isStepCard(only)); assert.deepEqual(g.w.sent, []);
+});
+
+// ---- an-answer-goes-out-once: the press and the agent's own call are one place that sends, one after another. ----
+
+const held = () => { let go = () => {}, there = () => {}; const open = new Promise<void>(r => { go = r; }), reached = new Promise<void>(r => { there = r; }); return { go: () => go(), reached, wait: () => { there(); return open; } }; };
+
+test("an agent sends the same answers again while the press on their card sends them: each is in its thread once", async t => {
+  const f = await world(t, { threads: 3 });
+  for (const id of ["T1", "T2", "T3"]) { await f.reply(id); await f.resolve(id); }
+  await f.end(); const q = await f.card();
+  const again = await Promise.all(["T1", "T2", "T3"].map(id => f.plans("pr_reply", { key: KEY, thread: id, body: `Renamed ${id}.` })));
+  // Allowed by now, and the press is in the middle of its first answer.
+  f.w.config = picked("agent"); const first = held(); f.w.during = first.wait;
+  const press = f.press(q.id); await first.reached;
+  const outs = Promise.all(again.map(confirm => confirm())); await new Promise(r => setImmediate(r)); first.go();
+  await press;
+  assert.deepEqual((await outs).map(o => [o.ran, o.already]), [[false, true], [false, true], [false, true]]);
+  assert.match((await outs)[0]!.why!, /there already/);
+  assert.deepEqual(f.w.sent, ["T1: Renamed T1.", "T1 resolved", "T2: Renamed T2.", "T2 resolved", "T3: Renamed T3.", "T3 resolved"]);
+  assert.deepEqual(await f.open(), []);
+});
+
+test("the other way round: a press while the agent's own answer goes out writes nothing twice, and still resolves", async t => {
+  const f = await world(t, { threads: 1 });
+  await f.reply("T1"); await f.resolve("T1"); await f.end(); const q = await f.card(), again = await f.plans("pr_reply", { key: KEY, thread: "T1", body: "Renamed T1." });
+  f.w.config = picked("agent"); const first = held(); f.w.during = first.wait;
+  const out = again(); await first.reached; const press = f.press(q.id); await new Promise(r => setImmediate(r)); first.go();
+  await out; await press;
+  assert.equal(f.w.sent.filter(x => x.startsWith("T1: ")).length, 1, f.w.sent.join()); assert.deepEqual(await f.open(), []);
+});
+
+test("each answer of a press is held against its thread right before it goes, not as it was when the press began", async t => {
+  const f = await world(t, { threads: 4 });
+  for (const id of ["T1", "T2", "T3", "T4"]) await f.reply(id);
+  await f.resolve("T2"); await f.end(); const q = await f.card();
+  f.w.during = async () => { f.w.threads.get("T2")!.comments.push({ id: "other", author: "sam", body: "Renamed T2.\r\n", at: f.w.now }); f.writes("T3"); };
+  await f.press(q.id);
+  assert.deepEqual(f.w.sent, ["T1: Renamed T1.", "T2 resolved", "T4: Renamed T4."], "T2's was there from another worker; somebody wrote in T3");
+  assert.match((await f.card()).background!, /part3\.ts:3: Not sent\. Somebody wrote in the thread/);
+  // From where the threads can't be read any more, nothing goes out, and those answers are asked about again.
+  const g = await world(t, { threads: 3 });
+  for (const id of ["T1", "T2", "T3"]) await g.reply(id);
+  await g.end(); const first = await g.card(); g.w.during = async () => { g.w.down = true; };
+  await g.press(first.id); g.w.down = false;
+  assert.deepEqual(g.w.sent, ["T1: Renamed T1."]);
+  const next = await g.card(); assert.equal(next.title, "2 answers are ready on example/app#1"); assert.match(next.background!, /The other threads couldn't be read, so nothing was sent there/);
+  await g.press(next.id); assert.deepEqual(g.w.sent, ["T1: Renamed T1.", "T2: Renamed T2.", "T3: Renamed T3."]);
+});
+
+test("a dry run from before something else went into the thread is out of date, and a read that fails sends nothing", async t => {
+  const f = await world(t, { config: picked("agent") }), say = (thread: string, body: string) => f.plans("pr_reply", { key: KEY, thread, body });
+  const one = await say("T1", "Renamed it."), other = await say("T1", "Renamed it, and the test too."), late = await say("T2", "Done."), closed = await say("T3", "Done."), unread = await say("T4", "Done.");
+  await one(); f.writes("T2"); f.w.threads.get("T3")!.resolved = true;
+  const sent = [...f.w.sent];
+  for (const confirm of [other, late, closed]) { const out = await confirm(); assert.deepEqual([out.ran, out.already], [false, undefined]); assert.match(out.next!, /^Nothing was sent\. Read pr_detail again/); }
+  f.w.down = true; const out = await unread(); f.w.down = false;
+  assert.equal(out.ran, false); assert.match(out.why!, /couldn't be read just now/); assert.deepEqual(f.w.sent, sent);
+  // A reply and its resolve planned together still both go: the only new comment is the agent's own.
+  const both = [await say("T4", "Done."), await f.plans("pr_resolve", { key: KEY, thread: "T4" })];
+  for (const confirm of both) await confirm();
+  assert.deepEqual(f.w.sent.slice(sent.length), ["T4: Done.", "T4 resolved"]);
+  // But not when somebody wrote between the two.
+  const g = await world(t, { config: picked("agent") }), r = await g.plans("pr_reply", { key: KEY, thread: "T1", body: "Done." }), x = await g.plans("pr_resolve", { key: KEY, thread: "T1" });
+  await r(); g.writes("T1"); assert.equal((await x()).ran, false); assert.deepEqual(g.w.sent, ["T1: Done."]);
+});
+
+test("their word isn't used up by an answer that couldn't go out", async t => {
+  const f = await world(t, { threads: 1 }); f.w.now += 2_000; f.says("answer the comments"); f.w.now += 2_000;
+  // Its first read says how new the thread is, the second is the one right before the write.
+  f.w.downAfter = 1; const no = await f.reply("T1"); f.w.down = false; f.w.downAfter = null;
+  assert.deepEqual([no.ran, no.prepared, f.w.sent], [false, undefined, []]);
+  await f.reply("T1"); assert.deepEqual(f.w.sent, ["T1: Renamed T1."]);
+});
+
+test("an answer that a press sent isn't kept for another card", async t => {
+  const f = await world(t, { threads: 1 });
+  await f.reply("T1"); await f.end(); await f.press((await f.card()).id);
+  const out = await f.reply("T1");
+  assert.deepEqual([out.ran, out.already, out.prepared], [false, true, undefined]);
+  await f.end(); assert.deepEqual([await f.open(), f.w.sent], [[], ["T1: Renamed T1."]]);
+});
+
+test("once agents may answer there, what waited goes out by itself and its card closes; only what still fits", async t => {
+  const f = await world(t);
+  for (const id of ["T1", "T2", "T3"]) await f.reply(id);
+  await f.resolve("T1"); await f.end(); const q = await f.card();
+  await f.answers().pass(); assert.deepEqual([f.w.sent, (await f.card()).id], [[], q.id], "not before they allow it");
+  f.writes("T2"); f.w.config = picked("agent");
+  f.w.down = true; await f.answers().pass(); f.w.down = false;
+  assert.deepEqual([f.w.sent, (await f.card()).id], [[], q.id], "unread, the card stays");
+  await Promise.all([f.answers().pass(), f.answers().pass()]);
+  assert.deepEqual(f.w.sent, ["T1: Renamed T1.", "T1 resolved", "T3: Renamed T3."]);
+  assert.deepEqual(await f.open(), [], "nothing to press, also not about T2");
+  assert.match((await f.questions()).find(x => x.id === q.id)!.closed!.reason!, /Agents may answer review comments here by themselves now/);
+  assert.equal((await f.pull()).answering?.T2, undefined, "T2 is the agent's again");
+  assert.deepEqual(JSON.parse(await f.file()).groups, [], "and nothing of it is kept");
+});
+
+test("allowing agents to answer sends nothing the developer turned down, and never the Assistant's", async t => {
+  const f = await world(t);
+  await f.reply("T1"); await f.end(); await f.press((await f.card()).id, "B");
+  await f.reply("T2"); await f.end(); const q = await f.card();
+  await f.store.mutateWorkspace("workspace", x => { dismissQuestion(x, q.id, DEVELOPER, f.w.now); });
+  f.w.config = picked("agent"); await f.answers().pass(); f.w.now += UNDO_MS + 1; await f.answers().pass();
+  assert.deepEqual(f.w.sent, []);
+  const a = await world(t, { assistant: true }); await a.reply("T1"); await a.end(); const its = await a.card();
+  a.w.config = picked("agent"); await a.answers().pass();
+  assert.deepEqual([a.w.sent, (await a.card()).id], [[], its.id], "its answers take their word for the very text");
 });
