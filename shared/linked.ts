@@ -128,7 +128,7 @@ export function classifyLink(raw: string, explicit = false): Classified | null {
  */
 export function classifyHere(raw: string, ws: Partial<Pick<WorkspaceLinks, "items" | "asked" | "excluded">> | undefined): Classified | null {
   const c = classifyLink(raw, true), at = c?.kind === "link" && !ws?.items?.some(i => i.key === c.key) ? issueLink(c.url) : null;
-  const known = at && [...ws?.items ?? [], ...ws?.asked ?? [], ...ws?.excluded ?? []].some(x => x.key === at.key && issueOrg(x.url) === at.org);
+  const known = at && [...ws?.items ?? [], ...ws?.asked ?? [], ...(ws?.excluded ?? []).map(e => ({ key: e.key, url: e.url ?? e.item?.url }))].some(x => x.key === at.key && issueOrg(x.url) === at.org);
   return known ? { kind: "linear", key: at.key, url: c!.url } : c;
 }
 

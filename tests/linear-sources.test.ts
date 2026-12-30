@@ -3042,6 +3042,13 @@ test("every-linear-server-feeds-the-queue: a tracker's link given to Add, link_i
     assert.deepEqual(await issues(), []);
     assert.equal(await w.linked.undo("ws-b", THERE), true);
     assert.deepEqual(await issues(), [["linear", "ENG-42"]]);
+    // One found by its key, so only Linear's answer has the link: removed, the link still names it.
+    await w.store.mutate(f => { upsertItem(f.workspaces["ws-found"] = { items: [], excluded: [], candidates: [] }, { key: "ENG-42", kind: "linear", url: THERE, title: "Found", origin: "extracted" }, TUE); });
+    assert.equal((await w.linked.unlink("ws-found", "ENG-42", "developer", null)).removed?.url, THERE);
+    assert.equal((await w.linked.link("ws-found", bare, { origin: "registered", by: "agent-1" })).ok, false);
+    assert.deepEqual(await w.items("ws-found"), []);
+    assert.equal(await w.linked.undo("ws-found", bare), true);
+    assert.deepEqual(await w.items("ws-found"), [["linear", "ENG-42", THERE]]);
     // Another address's page with the key is a page, and its removal leaves the issue.
     assert.equal((await w.linked.link("ws-b", other, { origin: "registered", by: "agent-1" })).ok, true);
     assert.deepEqual(await issues(), [["linear", "ENG-42"], ["link", other]]);
