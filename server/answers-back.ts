@@ -1,9 +1,9 @@
-import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { answerReport, type AnswerEvent } from "../shared/answer-report";
 import type { RelayOrigin } from "../shared/relay";
 import { cacheAge } from "../shared/cache-age";
 import { writeFileAtomic } from "./atomic-write";
+import { jsonIfThere as json } from "./kept-file";
 import { RELAY_FILE, type RelayRequest } from "./relay-return";
 
 /**
@@ -85,7 +85,7 @@ export class AnswersBack {
   }
 
   private async sweep(requests: readonly AnswerRequest[]): Promise<void> {
-    const s = await this.read();
+    const s = await this.read().catch(error => { this.lookIn(this.retryMs(++this.failures)); throw error; }); // unreadable isn't "nothing asked": again later
     const now = this.now();
     let dirty = false, due = Infinity, failed = false;
     // Every open one is on disk before anything is told, so a restart in between still knows it was open.
@@ -116,10 +116,14 @@ export class AnswersBack {
       await this.save(s);
     }
     this.failures = failed ? this.failures + 1 : 0;
-    if (failed) due = Math.min(due, now + Math.min(RETRY_MAX_MS, ANSWER_RETRY_MS * 2 ** (this.failures - 1)));
+    if (failed) due = Math.min(due, now + this.retryMs(this.failures));
+    this.lookIn(due - now);
+  }
+  private retryMs(failures: number): number { return Math.min(RETRY_MAX_MS, ANSWER_RETRY_MS * 2 ** (failures - 1)); }
+  private lookIn(ms: number): void {
     if (this.timer) { clearTimeout(this.timer); this.timer = null; }
-    if (this.stopped || due === Infinity) return;
-    this.timer = setTimeout(() => { this.timer = null; void this.changed(this.latest).catch(error => this.o.log?.(`an answer for the Assistant waits: ${why(error)}`)); }, Math.max(0, due - now));
+    if (this.stopped || ms === Infinity) return;
+    this.timer = setTimeout(() => { this.timer = null; void this.changed(this.latest).catch(error => this.o.log?.(`an answer for the Assistant waits: ${why(error)}`)); }, Math.max(0, ms));
     (this.timer as { unref?: () => void }).unref?.();
   }
 
@@ -148,7 +152,6 @@ export class AnswersBack {
 }
 
 const why = (error: unknown) => String((error as Error)?.message ?? error).slice(0, 200);
-const json = async <T>(path: string): Promise<T | null> => { try { return JSON.parse(await readFile(path, "utf8")) as T; } catch { return null; } };
 
 /** What the Assistant hears about a request as it is now; null once the developer withdrew it. */
 function settled(r: AnswerRequest): AnswerEvent | "asking" | null {

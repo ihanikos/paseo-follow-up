@@ -1,8 +1,8 @@
 import { clipText } from "../shared/clip-text";
 import { createHash } from "node:crypto";
-import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { writeFileAtomic } from "./atomic-write";
+import { jsonIfThere, NotRead } from "./kept-file";
 import { backoffMs, channelInput, firstWords, threadPost, toldPost, type ChannelAuthor, type ChannelItem, type ChannelTarget, type ThreadContext, type ThreadPost } from "../shared/channel";
 import { UnreadableVoice, type VoiceResult } from "./telegram-voice";
 import type { InboundMessage, InboundPress } from "./telegram";
@@ -13,6 +13,7 @@ import type { ImageRef } from "../shared/images";
 import { forwardOrigin, pictureOf, undeliveredParts, type ForwardOrigin } from "./telegram-content";
 import { untag } from "./telegram-html";
 import { missingNote, type OutPicture } from "./telegram-pictures";
+import type { SentWords } from "./telegram-decisions";
 import { botText } from "./telegram-text";
 
 /**
@@ -120,6 +121,8 @@ export type ReplyResult = {
   pictures?: number; fallback?: true;
   /** The notes sent about pictures that didn't go (the developer read them too). */
   notes?: string[];
+  /** What went, as the filter left it: only of a send that went now. */
+  read?: SentWords;
 };
 
 export const QUIET_MS = 30_000;
@@ -231,15 +234,31 @@ export class TelegramInbound {
 
   /** Resume after a start: transcriptions in flight and every chat's timer. */
   async start(): Promise<void> {
-    const s = await this.read();
+    let s: State;
+    try { s = await this.read(); } catch (error) { this.startLater(error); return; }
+    if (!s.chats.some(c => c.items.some(i => i.state === "transcribing" || i.state === "fetching"))) this.unread = 0;
     for (const chat of s.chats) { if (chat.batches?.length) void this.flush(chat.chatId, false); else this.schedule(chat.chatId); }
     this.pump();
     this.fetchAll(s);
     if (s.notes?.length) this.notes.kick();
   }
 
+  /** What was kept can't be read now: said, and started again soon (a-failed-read-is-not-nothing). */
+  private startLater(error: unknown): void {
+    if (this.stopped || this.restart) return;
+    const wait = backoffMs(++this.unread, { min: this.retryMs, max: 60_000 });
+    this.o.log?.(`telegram: ${String((error as Error)?.message ?? error)}; retrying in ${Math.round(wait / 1000)} s`);
+    this.restart = setTimeout(() => { this.restart = null; void this.start(); }, wait);
+    (this.restart as { unref?: () => void }).unref?.();
+  }
+  private restart: ReturnType<typeof setTimeout> | null = null;
+  /** Failed reads in a row. A start alone doesn't end them while a clip or a picture waits: what it reads can come from memory, and only one that settles says the files can be read. */
+  private unread = 0;
+
   stop(): void {
     this.stopped = true;
+    if (this.restart) clearTimeout(this.restart);
+    this.restart = null;
     for (const timer of [...this.timers.values(), ...this.retries.values()]) clearTimeout(timer);
     this.timers.clear();
     this.retries.clear();
@@ -367,6 +386,7 @@ export class TelegramInbound {
       const quote = replyTo !== null ? { reply_parameters: { message_id: replyTo, allow_sending_without_reply: true } } : {};
       const rows = await this.keyboard(buttons);
       const markup = rows.length ? { reply_markup: { inline_keyboard: rows } } : {};
+      const read: SentWords = { text: kept, captions: captions.filter(c => !!c) as string[], labels: rows.flat().map(b => ({ text: b.text, data: b.callback_data })) };
       const ids: number[] = [];
       let plain = false;
       /**
@@ -454,13 +474,13 @@ export class TelegramInbound {
         if (!ids.length) throw new Error("Nothing to send.");
         s.sent = [...s.sent, { key, chatId, messageId: first }].slice(-SENT_KEPT);
         await this.save();
-        return { sent: true, messageId: first, pictures: sent, ...(refused !== null || missing.length ? { fallback: true as const } : {}), ...(told.length ? { notes: told } : {}), ...(plain ? { plain: true as const } : {}) };
+        return { sent: true, messageId: first, read, pictures: sent, ...(refused !== null || missing.length ? { fallback: true as const } : {}), ...(told.length ? { notes: told } : {}), ...(plain ? { plain: true as const } : {}) };
       }
       const messageId = ids[0];
       s.sent = [...s.sent, { key, chatId, messageId }].slice(-SENT_KEPT);
       this.keep(s, chatId, [messageId], by, untag(kept));
       await this.save();
-      return { sent: true, messageId, ...(plain ? { plain: true as const } : {}) };
+      return { sent: true, messageId, read, ...(plain ? { plain: true as const } : {}) };
     });
   }
 
@@ -578,6 +598,7 @@ export class TelegramInbound {
             const voice = await this.o.transcribe(item.fileId!);
             await this.locked(async () => { item.text = voice.text; item.seconds = voice.seconds; item.heard = !!voice.text; await this.save(); });
           } catch (error) {
+            if (error instanceof NotRead) throw error; // no try of this note: it waits until the line's files can be read
             const unreadable = error instanceof UnreadableVoice;
             const tries = (item.tries ?? 0) + 1;
             this.o.log?.(`telegram: voice note ${item.updateId}: ${String((error as Error)?.message ?? error)}`);
@@ -616,9 +637,10 @@ export class TelegramInbound {
           // Its caption still goes: only the recording couldn't be read.
           if (settled !== "ready" && item.caption) { item.kind = "text"; item.text = item.caption; delete item.caption; item.undelivered = [...(item.undelivered ?? []), item.origin ? "a forwarded voice note" : "a voice note"]; item.state = "ready"; }
           await this.save(); });
+        this.unread = 0;
         this.schedule(chat.chatId);
       }
-    })().catch(error => this.o.log?.(`telegram: transcribing stopped: ${String((error as Error)?.message ?? error)}`)).finally(() => { this.pumping = null; });
+    })().catch(error => { if (error instanceof NotRead) this.startLater(error); else this.o.log?.(`telegram: transcribing stopped: ${String((error as Error)?.message ?? error)}`); }).finally(() => { this.pumping = null; });
   }
 
   private fetchAll(s: State): void { for (const c of s.chats) for (const i of c.items) if (i.state === "fetching") this.fetch(i.updateId); }
@@ -627,7 +649,7 @@ export class TelegramInbound {
     if (this.stopped || !this.pictures || this.fetches.has(updateId)) return;
     this.fetches.add(updateId);
     void this.fetchItem(updateId, this.pictures)
-      .catch(error => this.o.log?.(`telegram: fetching an image stopped: ${String((error as Error)?.message ?? error).slice(0, 200)}`))
+      .then(() => { this.unread = 0; }, error => { if (error instanceof NotRead) this.startLater(error); else this.o.log?.(`telegram: fetching an image stopped: ${String((error as Error)?.message ?? error).slice(0, 200)}`); })
       .finally(() => this.fetches.delete(updateId));
   }
   private async fetchItem(updateId: number, pictures: LineImages): Promise<void> {
@@ -784,9 +806,9 @@ export class TelegramInbound {
 
   /** Send through the filter hook; the sent message's id, or null (dropped, not connected or failed). */
   private async send(chatId: number, text: string, options: SendOptions = {}): Promise<number | null> {
-    const kept = this.o.filter ? await this.o.filter(text, "html") : text;
-    if (kept === null) return null;
     try {
+      const kept = this.o.filter ? await this.o.filter(text, "html") : text;
+      if (kept === null) return null;
       const sent = await this.o.withApi(api => api.sendMessage(chatId, kept, { parse_mode: "HTML", link_preview_options: { is_disabled: true }, ...options }));
       return sent?.message_id ?? null;
     } catch (error) { this.o.log?.(`telegram: sending failed: ${String((error as Error)?.message ?? error)}`); return null; }
@@ -832,19 +854,18 @@ export class TelegramInbound {
   }
   private async read(): Promise<State> {
     if (this.state) return this.state;
-    try {
-      const s = JSON.parse(await readFile(join(this.o.directory, "inbound.json"), "utf8")) as State;
-      if (s?.version === 1 && Array.isArray(s.chats)) {
-        const { threads, ...rest } = s as State & { threads?: OldThread[] };
-        this.state = { ...rest, seen: s.seen ?? [], delivered: s.delivered ?? [], posts: s.posts ?? (threads ?? []).flatMap(fromOld), sent: s.sent ?? [] };
-        // A file from before 2.11.0: what waits for an agent only because it answered that agent goes to the Assistant.
-        if (threads) for (const chat of s.chats) for (const x of [...chat.items, ...(chat.batches ?? []), ...(chat.batches ?? []).flatMap(b => b.items)]) if (x.target.kind === "agent" && !(chat.to && sameTarget(chat.to, x.target))) {
-          if ("messageId" in x) x.thread ??= { id: null, words: "", posts: [{ agentId: x.target.agentId, label: x.target.label, text: null }] };
-          x.target = ASSISTANT;
-        }
-        return this.state;
+    const s = await jsonIfThere<State>(join(this.o.directory, "inbound.json"));
+    if (this.state) return this.state; // another read landed meanwhile: never two objects
+    if (s?.version === 1 && Array.isArray(s.chats)) {
+      const { threads, ...rest } = s as State & { threads?: OldThread[] };
+      this.state = { ...rest, seen: s.seen ?? [], delivered: s.delivered ?? [], posts: s.posts ?? (threads ?? []).flatMap(fromOld), sent: s.sent ?? [] };
+      // A file from before 2.11.0: what waits for an agent only because it answered that agent goes to the Assistant.
+      if (threads) for (const chat of s.chats) for (const x of [...chat.items, ...(chat.batches ?? []), ...(chat.batches ?? []).flatMap(b => b.items)]) if (x.target.kind === "agent" && !(chat.to && sameTarget(chat.to, x.target))) {
+        if ("messageId" in x) x.thread ??= { id: null, words: "", posts: [{ agentId: x.target.agentId, label: x.target.label, text: null }] };
+        x.target = ASSISTANT;
       }
-    } catch { /* none yet */ }
+      return this.state;
+    }
     this.state = { version: 1, chats: [], seen: [], delivered: [], posts: [], sent: [] };
     return this.state;
   }
@@ -853,7 +874,7 @@ export class TelegramInbound {
    *  delivered keys and sent messages go (collected items stay: they're the developer's words, still to be delivered). */
   private async current(): Promise<State> {
     const s = await this.read();
-    const bot = this.o.bot ? await this.o.bot().catch(() => null) : null;
+    const bot = this.o.bot ? await this.o.bot() : null; // one that can't be read now throws: this is tried again
     if (bot !== null && (s.bot ?? null) !== bot) { s.seen = []; s.posts = []; s.delivered = []; s.sent = []; s.albums = []; s.bot = bot; }
     return s;
   }

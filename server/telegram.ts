@@ -5,6 +5,7 @@ import { lstat, readFile, realpath, rm } from "node:fs/promises";
 import { join, resolve, sep } from "node:path";
 import { writeFileAtomic } from "./atomic-write";
 import { botKey, TelegramPoller } from "./telegram-poller";
+import { jsonIfThere, textIfThere } from "./kept-file";
 import { redact, telegramApi, TELEGRAM_API, withRetries, worthRetry, type TelegramApi, type TgMessage, type TgUpdate, type TgUser } from "./telegram-api";
 import { REDACTION_OFF, redactionSchema, type Redaction, type TelegramCode, type TelegramPaste, type TelegramStatus } from "../shared/channel";
 import { cacheAge } from "../shared/cache-age";
@@ -158,9 +159,10 @@ export class TelegramChannel {
   /** The Bot API for `token`. Only this module and the poller hold a token. */
   api(token: string): TelegramApi { return telegramApi({ token, base: this.o.base ?? process.env.FOLLOW_UP_TELEGRAM_API ?? TELEGRAM_API, fetch: this.o.fetch }); }
 
-  /** The kept token, or null. Never leaves the worker. */
+  /** The kept token, or null when there is none; throws when that can't be known now. Never leaves the worker. */
   async token(): Promise<string | null> {
-    try { const t = (await readFile(join(this.o.directory, TOKEN_FILE), "utf8")).trim(); return TOKEN_SHAPE.test(t) ? t : null; } catch { return null; }
+    const t = (await textIfThere(join(this.o.directory, TOKEN_FILE)))?.trim();
+    return t && TOKEN_SHAPE.test(t) ? t : null;
   }
 
   /** Run `fn` on the kept token and API; null when not connected. For the send tool and acks. */
@@ -179,7 +181,7 @@ export class TelegramChannel {
 
   async status(): Promise<TelegramStatus> {
     const p = await this.read();
-    const connected = !!await this.token() && !!p.bot;
+    const connected = await this.token().then(t => !!t, () => true) && !!p.bot; // unreadable for a moment is still connected
     const code = p.code && p.code.expiresAt > this.now() && p.code.tries < CODE_TRIES ? this.shown : null;
     return {
       connected, bot: connected ? `@${p.bot!.username}` : null,
@@ -213,8 +215,8 @@ export class TelegramChannel {
   private async settings(): Promise<TelegramSettings> {
     if (this.settingsKept) return this.settingsKept;
     const keep = this.o.mine?.() ?? true; // as the read starts: one that lands after the lock may still be old
-    let saved: { redaction?: unknown; reactions?: unknown; questions?: unknown } = {};
-    try { saved = JSON.parse(await readFile(join(this.o.directory, SETTINGS_FILE), "utf8")) ?? {}; } catch { /* none yet */ }
+    // Throws when it can't be read: redaction that is on is never taken for off.
+    const saved = await jsonIfThere<{ redaction?: unknown; reactions?: unknown; questions?: unknown }>(join(this.o.directory, SETTINGS_FILE)) ?? {};
     const parsed = redactionSchema.safeParse(saved.redaction);
     // A change that landed while this read was out wins: a cold read never puts the old value back.
     const read = { redaction: parsed.success ? parsed.data as Redaction : REDACTION_OFF, reactions: saved.reactions !== false, questions: saved.questions === true };
@@ -254,12 +256,13 @@ export class TelegramChannel {
   /**
    * Every text the line sends, last (the inbound path's `filter`): the bot token is always cut out, and the rules
    * apply while redaction is on. What the Assistant says otherwise goes as written (Q315: everywhere, no exclusions).
+   * Throws when the token or the rules can't be read now: it isn't sent unchecked, and whoever sends it tries again.
    */
   async outgoing(text: string, mode: SendMode): Promise<string | null> {
-    const token = await this.token();
+    const token = await this.token(), redaction = await this.redaction();
     try {
       const cut = token ? cutToken(text, token, mode) : text;
-      return redactWithin(cut, await this.redaction(), RULE_TIMEOUT_MS, mode);
+      return redactWithin(cut, redaction, RULE_TIMEOUT_MS, mode);
     } catch (error) {
       // Fail closed: a rule that ran too long (or threw) means the words weren't checked, so they aren't sent.
       this.o.log?.(`telegram: a redaction rule failed (${String((error as Error)?.message ?? error).slice(0, 120)}); that message wasn't sent`);
@@ -341,10 +344,11 @@ export class TelegramChannel {
   async disconnect(): Promise<TelegramStatus> {
     this.settled = ++this.checks; // before the lock: a token still being checked is no longer wanted
     await this.locked(async () => {
+      const { dropped } = await this.read();
       await rm(join(this.o.directory, TOKEN_FILE), { force: true });
       await this.forgetUpdates();
       this.shown = null;
-      await this.save({ ...EMPTY, dropped: (await this.read()).dropped });
+      await this.save({ ...EMPTY, dropped });
     });
     this.poller.wake();
     return this.status();
@@ -429,7 +433,7 @@ export class TelegramChannel {
 
   /** "Paired." and what works now; the reactions' meaning only while they're on. */
   private async pairedText(): Promise<string> {
-    return [botText.paired, ...(await this.reactions() ? [botText.marks] : []), botText.pairedTo].join(" ");
+    return [botText.paired, ...(await this.reactions().catch(() => false) ? [botText.marks] : []), botText.pairedTo].join(" ");
   }
 
   /** The bot answers someone not paired only while pairing is possible: a code is open, or nobody is paired yet. */
@@ -539,11 +543,10 @@ export class TelegramChannel {
   }
   private async read(): Promise<Pairing> {
     if (this.pairing) return this.pairing;
-    const keep = this.o.mine?.() ?? true; let read: Pairing = { ...EMPTY };
-    try {
-      const p = JSON.parse(await readFile(join(this.o.directory, PAIRING_FILE), "utf8")) as Pairing;
-      if (p?.version === 1) read = { ...EMPTY, ...p, dropped: p.dropped ?? EMPTY.dropped, paired: Array.isArray(p.paired) ? p.paired : [], consumed: Array.isArray(p.consumed) ? p.consumed : [] };
-    } catch { /* none yet */ }
+    const keep = this.o.mine?.() ?? true;
+    // Throws when it can't be read: that is never "nobody is paired".
+    const p = await jsonIfThere<Pairing>(join(this.o.directory, PAIRING_FILE));
+    const read: Pairing = p?.version === 1 ? { ...EMPTY, ...p, dropped: p.dropped ?? EMPTY.dropped, paired: Array.isArray(p.paired) ? p.paired : [], consumed: Array.isArray(p.consumed) ? p.consumed : [] } : { ...EMPTY };
     return keep ? this.pairing ??= read : read; // a save that landed meanwhile wins, as in settings()
   }
   /** Disk first, then memory: a failed write never leaves someone paired (or an update consumed) in memory only. */

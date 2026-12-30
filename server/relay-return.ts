@@ -1,6 +1,6 @@
-import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { writeFileAtomic } from "./atomic-write";
+import { jsonIfThere } from "./kept-file";
 
 /**
  * a-request-ends-where-it-started: where on a line a question was asked, for the decisions an agent opens while it
@@ -144,7 +144,7 @@ export class RelayReturn<C extends number | string = number> {
   }
 
   private read(): Promise<State<C>> {
-    return this.state ??= readFile(join(this.o.directory, RELAY_FILE), "utf8").then(text => JSON.parse(text) as State<C>).then(s => s?.version === 1 && Array.isArray(s.bound) ? s : null, () => null).then(s => s ?? { version: 1, bound: [] });
+    return this.state ??= jsonIfThere<State<C>>(join(this.o.directory, RELAY_FILE)).then(s => s?.version === 1 && Array.isArray(s.bound) ? s : { version: 1, bound: [] }, error => { this.state = null; throw error; });
   }
   private saving: Promise<void> = Promise.resolve();
   /** One write at a time, each with everything known by then. */

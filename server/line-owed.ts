@@ -1,4 +1,4 @@
-import { readFile } from "node:fs/promises";
+import { jsonIfThere } from "./kept-file";
 import { join } from "node:path";
 import type { ChannelId } from "../shared/channel-id";
 import type { ImageRef } from "../shared/images";
@@ -212,7 +212,7 @@ export class LineOwed {
     return chats.size === 1 ? [...chats][0]! : null;
   }
   /** Whether an image is still needed: the queue lets go of its images once they're sent. */
-  holds(imageId: string): boolean { return !!this.state?.owed.some(o => o.images.some(i => i.id === imageId)); }
+  holds(imageId: string): boolean { return this.unread || !!this.state?.owed.some(o => o.images.some(i => i.id === imageId)); }
 
   /** One change at a time: what the queue knows first, then the change, what follows from it, one save and one timer. */
   private change(fn: (s: State) => void, strict = false): Promise<void> {
@@ -230,7 +230,7 @@ export class LineOwed {
 
   private later(error: unknown): void {
     this.o.log?.(`a message on a line still waits: ${why(error)}`);
-    if (this.state?.owed.length || this.state?.lines.length) this.arm(this.now() + MINUTE * this.scale);
+    if (!this.state || this.state.owed.length || this.state.lines.length) this.arm(this.now() + MINUTE * this.scale);
   }
 
   /** Where each message that hasn't reached the chat is in the queue. */
@@ -423,10 +423,11 @@ export class LineOwed {
     (this.timer as { unref?: () => void }).unref?.();
   }
   private reading: Promise<State> | null = null;
-  private read(): Promise<State> { return this.reading ??= this.load(); }
+  /** owed.json couldn't be read: what is owed isn't known until it can (a-failed-read-is-not-nothing). */
+  private unread = false;
+  private read(): Promise<State> { return this.reading ??= this.load().then(s => { this.unread = false; return s; }, error => { this.reading = null; this.unread = true; throw error; }); }
   private async load(): Promise<State> {
-    let saved: State | null = null;
-    try { saved = JSON.parse(await readFile(join(this.o.directory, OWED_FILE), "utf8")) as State; } catch { /* none yet */ }
+    const saved = await jsonIfThere<State>(join(this.o.directory, OWED_FILE));
     this.state = saved?.version === 1 && Array.isArray(saved.owed) ? saved : { version: 1, owed: [], outage: null, busy: [], done: [], lines: [] };
     this.written = JSON.stringify(this.state); // nothing owed yet: nothing written
     return this.state;
