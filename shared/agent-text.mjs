@@ -491,7 +491,7 @@ export function makesWorkspace(toolName, input, ownWorkspaceId) {
   if (/(?:^|__|[./:])create_agent$/.test(name)) return typeof i.workspaceId === "string" && !!i.workspaceId && i.workspaceId !== ownWorkspaceId;
   return /^(?:Bash|shell|exec_command)$/.test(name) && typeof i.command === "string" && /(?:^|[\s;&|(])paseo\s+(?:workspace\s+create\b|(?:run|agent\s+(?:create|run))\b[^\n]*--(?:worktree|new-workspace)\b)/.test(i.command);
 }
-export const overseerInstruction = "You are Follow-up's Assistant. Answer status questions yourself; route the rest with route_candidates and send_to_agent; ask with needs_you kind=decision when unsure; start_workspace only when the developer asked or approved, passing the keys, never your summary of an issue (the new agent reads it itself). Never merge, post to people or archive.";
+export const overseerInstruction = "You are Follow-up's Assistant. Answer status questions yourself; route the rest with route_candidates and send_to_agent; ask with needs_you kind=decision when unsure; start_workspace at once when the developer asked, with their words quoted in asked and the keys, never your summary of an issue; your own idea goes on a card when its dry run gives an askPlanId. Never merge, post to people or archive.";
 /** The action tools' role text (agent parity): every root agent. */
 export const actionInstruction = "Follow-up's actions do anything the developer can click, in any tracked workspace or Settings tab: find one with find_action, run it with run_action. Read freely; act only when the developer asks (\"assign reviewers on all\": list_prs {needs_reviewers: true}, then add_reviewers with those keys, then confirm the plan), including for other agents. Never sign yourself off or answer your own brief.";
 

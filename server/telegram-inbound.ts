@@ -314,7 +314,7 @@ export class TelegramInbound {
     });
     if (!fresh) return;
     await this.once(p.updateId, async () => {
-      if (/^q[as]:/.test(p.data) && this.o.decide) {
+      if (/^(?:q[as]|undo):/.test(p.data) && this.o.decide) {
         const toast = await this.o.decide.press(p.chatId, p.data);
         await this.o.withApi(api => api.answerCallbackQuery(p.id, toast ?? undefined)).catch(() => undefined);
         return;

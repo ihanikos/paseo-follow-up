@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { lazySchema } from "../shared/lazy-schema";
+import { assistantStart } from "../shared/errors";
 import { fleetRecordSchema, OUTBOX_MAX, outboxItemSchema, RETIRED_LINE_MS, retiredLine, runsOneHostJobs, splitOutbox, withHostRows, type FleetRecord, type HostRows, type OutboxEnd, type OutboxItem } from "../shared/assistant-host";
 import type { WorkstreamRow } from "../shared/overseer";
 import { atomic } from "./overseer";
@@ -148,7 +149,8 @@ export class FleetStore {
   async queueDispatch(host: { hostId: string; label: string }, input: NonNullable<OutboxItem["dispatch"]>, text: string, start?: OutboxItem["start"]): Promise<OutboxItem> {
     await this.load();
     if (this.file.outbox.length >= OUTBOX_MAX) throw new Error(`${OUTBOX_MAX} items already wait for other hosts; open ${host.label} so they go, then try again.`);
-    const item: OutboxItem = { id: randomUUID(), hostId: host.hostId, hostLabel: host.label, agentId: "", text, at: this.now(), dispatch: input, ...(start ? { start } : {}) };
+    // `start`: the Assistant made it. The id says so to that host, since an older copy refuses a field it doesn't know.
+    const item: OutboxItem = { id: start ? assistantStart(randomUUID()) : randomUUID(), hostId: host.hostId, hostLabel: host.label, agentId: "", text, at: this.now(), dispatch: input, ...(start ? { start } : {}) };
     this.file = { ...this.file, outbox: [...this.file.outbox, item] };
     this.save();
     return item;
