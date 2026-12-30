@@ -36,8 +36,8 @@ export interface TerminalRunsDeps {
   /** Run on the card: it started, and its terminal closed before it ended. */
   started?(run: TerminalRun, at: number): Promise<void>;
   lost?(run: TerminalRun, startedAt: number): Promise<void>;
-  /** Nobody saw it start: its ask says Run again, and claims nothing. */
-  unstarted?(run: TerminalRun): Promise<void>;
+  /** No ask says it runs any more, open or closed (one closed meanwhile can come back). How it ended was told before, if anybody knows. */
+  settled?(run: TerminalRun): Promise<void>;
   /** The developer stopped it: Stop on the card, or Ctrl+C in its terminal. */
   stopped?(run: TerminalRun, startedAt: number, output: SavedOutput | null): Promise<void>;
   /** It waits for the developer now, or no longer does (`run.asks`). */
@@ -149,14 +149,14 @@ export class TerminalRuns {
   }
   /**
    * `running-means-heard`: an ask says Running only while a run is here that will hear its end. The run remembers it said
-   * so (`marked`) before the ask does, and only how it ended, or `settle`, takes it back: `drop` can't forget a run whose
+   * so (`marked`) before the ask does, and only `settle` takes it back, after every end: `drop` can't forget a run whose
    * ask still says Running, and `look` settles one whose start never came.
    */
   private async mark(id: string, run: TerminalRun, seen: number, at: number): Promise<void> { run.marked = seen; run.at = at; delete run.asks; await this.save(id, run); await this.o.started?.(run, at); }
   private async settle(id: string, run: TerminalRun): Promise<void> {
     if (run.marked === undefined) return;
     await rm(join(this.dir, id, "typed"), { force: true });
-    if (await this.o.asked(run)) await this.o.unstarted?.(run);
+    await this.o.settled?.(run);
     delete run.marked;
   }
   /** Before the words are typed: whether this run's output is the agent's, and where it will begin. Nothing is read when it isn't. */
@@ -236,7 +236,7 @@ export class TerminalRuns {
   }
   private async look(id: string, run: TerminalRun): Promise<void> {
     const events = await this.events(id);
-    if (events === null) { if (run.marked !== undefined && await this.o.asked(run)) { await this.o.lost?.(run, run.at!); delete run.marked; } return this.drop(id); }
+    if (events === null) { if (run.marked !== undefined && await this.o.asked(run)) await this.o.lost?.(run, run.at!); return this.drop(id); }
     const ends = terminalEnds(events).filter(e => isTheCommand(run.command, e.command));
     const ready = events.find(e => e.kind === "ready");
     const gone = ready ? !await this.up(id, run, ready.pid) : this.now() - run.createdAt > READY_WITHIN_MS;
@@ -251,19 +251,19 @@ export class TerminalRuns {
       const again = starts(run, last);
       if (run.terminal && !again && (run.halted || end.code === CTRL_C)) {
         if (await this.o.asked(run)) await this.o.stopped?.(run, end.startedAt, await this.output(id, run, end));
-        run.worked = true; delete run.marked; return this.save(id, run);
+        run.worked = true; await this.settle(id, run); return this.save(id, run);
       }
       // Only the newest run counts: an earlier one was run again since.
-      if (end.code === 0) { if (await this.o.asked(run)) await this.o.worked(run, end, await this.output(id, run, end)); if (!run.terminal) return this.drop(id); run.worked = true; delete run.marked; return this.save(id, run); }
+      if (end.code === 0) { if (await this.o.asked(run)) await this.o.worked(run, end, await this.output(id, run, end)); if (!run.terminal) return this.drop(id); run.worked = true; await this.settle(id, run); return this.save(id, run); }
       // A Run is run again from its card, which says it failed at once.
       if (!again && (gone || run.terminal || this.now() - end.endedAt >= RETRY_WAIT_MS)) {
         if (await this.o.asked(run)) await this.o.failed(run, end, await this.output(id, run, end));
-        run.told = ends.length; delete run.marked; await this.save(id, run);
+        run.told = ends.length; await this.settle(id, run); await this.save(id, run);
       }
       if (!gone || run.told < ends.length) return;
     }
     const runs = !!run.terminal && starts(run, last);
-    if (gone && runs && await this.o.asked(run)) { await (run.halted ? this.o.stopped?.(run, last.at, null) : this.o.lost?.(run, last.at)); delete run.marked; }
+    if (gone && runs && await this.o.asked(run)) await (run.halted ? this.o.stopped?.(run, last.at, null) : this.o.lost?.(run, last.at));
     if (gone || !await this.o.asked(run)) return this.drop(id);
     if (runs) { if (run.marked === undefined) await this.mark(id, run, events.length - 1, last.at); await this.runsOn(id, run, ready!, last); }
     else if (run.marked !== undefined && this.now() - run.at! >= STARTED_WITHIN_MS) { await this.settle(id, run); await this.save(id, run); }

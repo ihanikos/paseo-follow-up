@@ -28,16 +28,16 @@ const ask = { workspaceId: "ws-1", command: "make deploy" };
 /** A Paseo whose shell is ready at once, and writes what the test says. */
 async function worker(t: { after(f: () => unknown): void }, over: { ready?: boolean; writes?: () => boolean; born?: () => string | null; dir?: string } = {}) {
   const dir = over.dir ?? join(await tempDir(t as never, "run-on-the-card-"), "terminal-runs"), heard: string[] = [], made: { args: string[]; size: { cols: number } }[] = [], writes: string[] = [], killed: string[] = [];
-  const at = { now: 100_000, up: true, asked: true, saves: true };
+  let settled = 0; const at = { now: 100_000, up: true, asked: true, saves: true };
   const terminals: RunTerminals = {
     async create(o) { made.push(o); if (over.ready !== false) await writeFile(join(o.args[1]!, "events"), "ready 1 42\n"); return { id: `t${made.length}` }; },
     ref: id => ({ async write(d) { if (over.writes?.() === false) throw new Error("terminal is gone"); writes.push(`${id} ${JSON.stringify(d)}`); return d.length; }, async kill() { killed.push(id); } }),
   };
   const runs = new TerminalRuns(dir, { shell: () => "/bin/bash", asked: async () => at.asked, now: () => at.now, alive: () => at.up, terminals: () => terminals,
-    worked: async (_r, e) => { heard.push(`worked ${e.code}`); }, failed: async (_r, e) => { heard.push(`failed ${e.code}`); }, started: async r => { heard.push(`started ${r.terminal}`); }, lost: async () => { heard.push("lost"); }, unstarted: async () => { if (at.saves) heard.push("unstarted"); else throw new Error("can't save"); }, born: async () => over.born?.() ?? "this one" });
+    worked: async (_r, e) => { heard.push(`worked ${e.code}`); }, failed: async (_r, e) => { heard.push(`failed ${e.code}`); }, started: async r => { heard.push(`started ${r.terminal}`); }, lost: async () => { heard.push("lost"); }, settled: async () => { if (!at.saves) throw new Error("can't save"); settled++; const end = heard.at(-1); if (/^started/.test(end ?? "started")) heard.push("unstarted"); }, born: async () => over.born?.() ?? "this one" });
   t.after(() => runs.stop());
   const shell = (text: string, n = 0) => appendFile(join(made[n]!.args[1]!, "events"), text);
-  return { runs, dir, heard, made, writes, killed, at, shell, folder: (n = 0) => made[n]!.args[1]! };
+  return { runs, dir, get settled() { return settled; }, heard, made, writes, killed, at, shell, folder: (n = 0) => made[n]!.args[1]! };
 }
 
 test("Run types the ask's own words and Enter once, however often and from wherever it is pressed", async t => {
@@ -77,7 +77,7 @@ test("a failure is told at once, and Run again uses the same tab unless the deve
 test("a run that worked settles its ask, and its tab closes a little later, never while it is used", async t => {
   const w = await worker(t); await w.runs.run({ ...ask, cols: 80 });
   await w.shell(`start 100000 ${b64("make deploy")}\nend 101000 0\n`); w.at.now = 101_000;
-  await w.runs.read(); assert.deepEqual(w.heard, ["started t1", "worked 0"]); w.at.asked = false;
+  await w.runs.read(); assert.deepEqual(w.heard, ["started t1", "worked 0"]); assert.equal(w.settled, 1, "its settled ask doesn't go on saying Running"); w.at.asked = false;
   await w.runs.read(); assert.deepEqual(w.killed, [], "its last lines can be read");
   w.at.now += CLOSE_AFTER_MS; await w.runs.read(); assert.deepEqual(w.killed, ["t1"]); assert.ok(!existsSync(w.folder()));
   const used = await worker(t); await used.runs.run({ ...ask, cols: 80 });
@@ -134,6 +134,11 @@ test("running-means-heard: an ask that couldn't be saved is settled on the next 
   w.at.saves = true; await w.runs.read(); assert.deepEqual(w.heard, ["started t1", "unstarted"]); assert.equal(w.runs.open, 0);
   const old = await worker(t); await old.runs.run({ ...ask, cols: 80 }); await old.runs.stop();
   const next = await worker(t, { dir: old.dir }); await next.runs.restore(); assert.ok(next.runs.hears("t1")); next.at.now += STARTED_WITHIN_MS; await next.runs.read(); assert.deepEqual(next.heard, ["unstarted"]);
+});
+
+test("running-means-heard: an ask closed while its command runs has the mark taken off too", async t => {
+  const w = await worker(t); await w.runs.run({ ...ask, cols: 80 }); await w.shell(`start 100000 ${b64("make deploy")}\n`); await w.runs.read(); w.at.asked = false; await w.runs.read();
+  assert.deepEqual([w.settled, w.runs.open], [1, 0]);
 });
 
 test("running-means-heard: after a computer restart another program with the shell's number isn't the shell", async t => {

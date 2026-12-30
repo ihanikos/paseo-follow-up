@@ -11,7 +11,8 @@
      (`commandError`). It is checked again before anything is typed: an ask stored earlier has no Run, and Open in
      terminal types nothing. Copy stays. Letters of any language are fine.
    - **An ask says Running only while somebody will hear its end** (`running-means-heard`). The run remembers that its ask
-     says so. A run is never forgotten without settling that, and one whose start the shell hasn't told within five
+     says so. Every end takes that back, on a closed ask too (dismissed while it ran, then brought back; an answered one on
+     its row). A run is never forgotten without that, and one whose start the shell hasn't told within five
      seconds gives Run back. So does a tab closed before the command started, words that couldn't be typed, and another
      command reported instead: nothing is claimed about the command then. A start that comes later is Running again. The
      tab's shell is known by when it started, not only by its number, so after a computer restart another program with
