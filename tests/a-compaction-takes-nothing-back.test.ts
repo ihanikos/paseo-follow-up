@@ -8,6 +8,7 @@ import { stableMessageId } from "../server/delivery";
 import { startAsk } from "../shared/overseer";
 import { verdictText } from "../shared/check-watch";
 import { BATCH_PREFIX } from "../shared/legacy";
+import { ownerRepairText } from "../shared/agent-text.mjs";
 import { envelopeText } from "../shared/queue";
 import { scheduledText } from "../shared/task-trigger";
 
@@ -85,8 +86,9 @@ test("Follow-up's own messages joined in one row are skipped part by part, in th
   const watched = { repo: "acme/app", number: 12, snapshot: null } as never, NO = `Don't merge ${KEY}`;
   const checks = (["merged", "closed", "conflict", "expired", "gone", "queue-out"] as const).map(kind => verdictText(kind, watched, {})), task = scheduledText({ id: "o-1", title: "Don't merge before the build is read", evidence: "Not merged yet.\nStop when it fails." }, iso(T), NOW);
   const batch = `${BATCH_PREFIX} b-7\n\n1. Look at the build. Don't merge before it passed.`;
+  const repair = ownerRepairText({ lines: `${KEY}: the build failed.\n\nDon't merge it yet.`, task: "0a1b2c3d" });
   const joined = stableMessageId("envelope:checks-w1|scheduled-o1");
-  for (const parts of [checks, [task], [checks[0]!, task], [task, ...checks], [checks[0]!, batch]]) {
+  for (const parts of [checks, [task], [checks[0]!, task], [task, ...checks], [checks[0]!, batch], [checks[0]!, repair], [repair, task]]) {
     const row = { user: envelopeText(parts), id: joined };
     assert.equal(await merges([typed(MERGE), row]), true, row.user);
     assert.equal(await starts([typed(WORK), row]), true, row.user);
@@ -96,7 +98,7 @@ test("Follow-up's own messages joined in one row are skipped part by part, in th
 });
 
 test("what only looks like one still takes back when nobody can say who wrote it", async () => {
-  for (const [text, id] of [[`Resume working. Don't merge ${KEY}`, UUID], ["Follow-up checks it: don't merge", UUID], [`Follow-up scheduled task: don't merge ${KEY}`, UUID], ["/compactor says don't merge", UUID], ["Before /compact: don't merge", UUID], [`Don't merge ${KEY}`, "my-checks-1"], [`Don't merge ${KEY}`, stableMessageId("envelope:checks-w1|answer-1")]] as const) {
+  for (const [text, id] of [[`Resume working. Don't merge ${KEY}`, UUID], ["Follow-up checks it: don't merge", UUID], [`Follow-up scheduled task: don't merge ${KEY}`, UUID], ["/compactor says don't merge", UUID], ["Follow-up: your PR needs work, so don't merge", UUID], ["Before /compact: don't merge", UUID], [`Don't merge ${KEY}`, "my-checks-1"], [`Don't merge ${KEY}`, stableMessageId("envelope:checks-w1|answer-1")]] as const) {
     assert.equal(await merges([typed(MERGE), { user: text, id }]), false, text);
     assert.ok(await maybeTheirs({ type: "user_message", text, messageId: id } as PromptItem, ME, sources), text);
   }

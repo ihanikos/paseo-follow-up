@@ -5,7 +5,7 @@ import { GOAL_MAX, HANDOFF_ACTION, slugify, textHash, type DispatchRecord } from
 import { resolveDispatchHost } from "../shared/dispatch-host";
 import type { FleetRecord, OutboxItem } from "../shared/assistant-host";
 import { modeRank, unpickedMode, type LaunchMode } from "../shared/launch-mode";
-import { ownWords } from "../shared/agent-text.mjs";
+import { ownWords, ownerRepairText } from "../shared/agent-text.mjs";
 import { forwardNote, isDelivered, markedMessages, messageSender } from "../shared/message-sender";
 import { approvalCovers, linearKeys, startAsk, workAsked, type AskTurn } from "../shared/overseer";
 import { NO_PROJECT_ID } from "../shared/settings";
@@ -82,8 +82,9 @@ const COMPACT_REQUEST = /^\s*\/compact(?:\s|$)/;
 export const BARE_COMPACT = /^\s*\/compact\s*$/;
 /** The ids of Follow-up's own checks, scheduled tasks and repairs, on a message that went out alone: one that is joined with others gets another id (message-queue.ts). */
 const OWN_ID = /^(?:checks|scheduled|pr-repair)-/;
-/** How a checks message, a scheduled task and a batch open (verdictText, scheduledText, tasks.ts): joined with others they have no id of their own to tell them by. */
-const OWN_TEXT = new RegExp(`^(?:${WATCH_HEADER} \\S+[#!]\\d+: |${SCHEDULED_HEADER} \\S+, set for \\d{4}-\\d\\d-\\d\\dT[\\d:.]+Z|${BATCH_PREFIX} \\S+\\n\\n)`);
+const REPAIR_HEADER = ownerRepairText({ lines: "", task: null }).split("\n", 1)[0]!.replaceAll(".", "\\.");
+/** How a checks message, a scheduled task, a batch and a repair open (verdictText, scheduledText, tasks.ts, ownerRepairText): joined with others they have no id of their own to tell them by. */
+const OWN_TEXT = new RegExp(`^(?:${WATCH_HEADER} \\S+[#!]\\d+: |${SCHEDULED_HEADER} \\S+, set for \\d{4}-\\d\\d-\\d\\dT[\\d:.]+Z|${BATCH_PREFIX} \\S+\\n\\n|${REPAIR_HEADER}\\n\\n)`);
 /** What Paseo itself sends an agent to go on after a restart. */
 const RESUMED = "Resume working.";
 /**
