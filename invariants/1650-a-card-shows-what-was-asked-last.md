@@ -1,4 +1,4 @@
-1625. **A card shows what was asked last** (`a-card-shows-what-was-asked-last`, `saysOtherwise` in `server/questions.ts`). The
+1650. **A card shows what was asked last** (`a-card-shows-what-was-asked-last`, `saysOtherwise` in `server/questions.ts`). The
    developer never decides on facts the agent has replaced. A question that reads like an open one is that one, and what it
    says otherwise (its text, options, what they lead to, the recommendation, the background) is never dropped unsaid:
    - **With `replaces` naming that card**, on `needs_you` as on `ask_question`, the old card closes and one with the new
