@@ -24,7 +24,7 @@ import { fileTempDir } from "./store-temp-dir";
  * Call `hangingHost()` before anything imports index.server.ts or server/daemon.ts: both read PASEO_HOME at import.
  */
 export const HUNG_TOOLS = ["gh", "gt", "mcpproxy", "claude", "codex", "paseo", "npm", "npx"];
-export type Registered = { name: string; input: { parseAsync(value: unknown): Promise<unknown> }; run: (input: unknown, context: { paseo: unknown }) => unknown };
+export type Registered = { name: string; input: { parseAsync(value: unknown): Promise<unknown>; safeParseAsync(value: unknown): Promise<{ success: true; data: unknown } | { success: false; error: { issues: { message: string }[] } }> }; run: (input: unknown, context: { paseo: unknown }) => unknown };
 
 /** A value that is every API at once and never settles: any property is it, any call returns it, awaiting it hangs. */
 export function hanging(): unknown {
