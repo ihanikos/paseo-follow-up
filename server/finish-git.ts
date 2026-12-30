@@ -2,6 +2,7 @@ import { execFile } from "node:child_process";
 import { stat } from "node:fs/promises";
 import { FINISH_GIT_EVERY_MS, MCP_CONFIG, finished, type FinishGit } from "../shared/finish";
 import type { Workspace } from "../shared/model";
+import type { Store } from "./store";
 
 /**
  * The git part of `finished` (shared/finish.ts): one cheap read of a workspace's checkout, taken by the worker on its
@@ -19,7 +20,7 @@ import type { Workspace } from "../shared/model";
  */
 export type GitRun = (cwd: string, args: string[]) => Promise<string>;
 const GIT_TIMEOUT_MS = 5_000;
-export const runGit: GitRun = (cwd, args) => new Promise((resolve, reject) => execFile("git", ["-C", cwd, ...args], { timeout: GIT_TIMEOUT_MS, maxBuffer: 4 << 20, env: { ...process.env, GIT_OPTIONAL_LOCKS: "0", GIT_TERMINAL_PROMPT: "0" } },
+export const runGit: GitRun = (cwd, args) => new Promise((resolve, reject) => execFile("git", ["-C", cwd, ...args], { timeout: GIT_TIMEOUT_MS, maxBuffer: 4 << 20, env: { ...process.env, GIT_OPTIONAL_LOCKS: "0", GIT_TERMINAL_PROMPT: "0", LC_ALL: "C" } },
   (error, stdout) => error ? reject(error) : resolve(String(stdout))));
 
 /** Merged PRs of a workspace as the git read needs them: the branch each came from and when it merged. */
@@ -98,6 +99,11 @@ export type FinishGitDeps = {
 
 /** Reads at most this many checkouts per pass, one at a time. */
 export const FINISH_GIT_PER_PASS = 6;
+
+/** Stores one read. It hands nothing back: a mutation's return value is copied for its caller, so returning the state would copy all of it. */
+export const writeFinishGit = (store: Pick<Store, "mutate">) => async (id: string, git: FinishGit): Promise<void> => {
+  await store.mutate(state => { const w = state.workspaces.find(x => x.id === id); if (w) w.finishGit = git; });
+};
 
 export class FinishGitReader {
   private last = new Map<string, number>();

@@ -1,0 +1,1 @@
+- When a command of an agent waits on two cards, your first press tells it to wait for the other one. If you refuse or remove that one, it hears that the command can't run whole.

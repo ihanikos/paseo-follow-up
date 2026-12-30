@@ -18,7 +18,7 @@ import { addedChecks, changeRequestOnly, conditionId, inProgressHolds, isCapped,
 import { onlyOlderReplies } from "../shared/pr-ownership";
 import { prQueueState, queueProblem, queueStuck } from "../shared/merge-queue";
 import { FIX_ONLY_LINE, type ReviewComments } from "../shared/pr-workflow";
-import { fullRefOf } from "../shared/forge";
+import { forgeOf, fullRefOf } from "../shared/forge";
 import { parkedNote } from "../shared/person-wait";
 
 function fingerprint(value: unknown): string { return createHash("sha256").update(JSON.stringify(value)).digest("hex"); }
@@ -28,7 +28,8 @@ function fingerprint(value: unknown): string { return createHash("sha256").updat
  */
 export type TaskWording = { reviewFix?: (repo: string) => string | null; github?: (repo: string) => boolean;
   /** The repository's Review comments setting (shared/pr-workflow.ts REVIEW_COMMENTS). Undefined: "reply". */
-  reviewComments?: (repo: string) => ReviewComments };
+  reviewComments?: (repo: string) => ReviewComments;
+  /** Whether agents answer on this GitLab project themselves (server/pr-workflow.ts). Undefined: no. */ gitlabReplies?: (repo: string) => boolean };
 /** What the main agent's messages may carry: every open task but the repairs a PR's own agent has (shared/owner-repairs.ts). */
 export function tasksFor(w: Workspace, now = Date.now(), wording: TaskWording = {}): Task[] {
   const tasks = openTasks(w, now, wording);
@@ -99,7 +100,7 @@ export function openTasks(w: Workspace, now = Date.now(), wording: TaskWording =
       // Fix only: the title asks for the fix and says people own every comment; no word of a reply reaches the agent.
       const title = comments === "fix"
         ? (fix ? `Use ${fix} for ${fullRefOf(pr.repo, pr.number)} (${reason}): ${FIX_ONLY_LINE}` : `Address review comments on ${fullRefOf(pr.repo, pr.number)} (${reason}): read the open threads, fix, then ${FIX_ONLY_LINE}`)
-        : fix ? `Use ${fix} for ${fullRefOf(pr.repo, pr.number)} (${reason})` : `Address review comments on ${fullRefOf(pr.repo, pr.number)} (${reason}): read the unresolved threads, fix, push, then reply and resolve`;
+        : fix ? `Use ${fix} for ${fullRefOf(pr.repo, pr.number)} (${reason})` : `Address review comments on ${fullRefOf(pr.repo, pr.number)} (${reason}): read the unresolved threads, fix, push, then ${forgeOf(pr.repo) !== "gitlab" ? "answer with pr_reply and pr_resolve" : wording.gitlabReplies?.(pr.repo) ? "reply and resolve" : "put your answers in your last message"}`;
       // Invariant 305: a change request with no open thread is the review itself, never the head, so the agent's own push
       // doesn't make the same review new work; a newer review is. Without the review's identity (older snapshots) the head stands in.
       const identity = !threads.length && s.changesRequested ? ["changes-requested", s.changesRequested.at] : s.head;
@@ -119,7 +120,7 @@ export function openTasks(w: Workspace, now = Date.now(), wording: TaskWording =
     // (that may be another merged PR's branch, its copy not re-read after a retarget): the default branch or an
     // integration branch (invariant 419).
     const onto = (parent && stackRoot(w.prs, pr.key)?.snapshot?.base) || s.trunk;
-    if (parent?.snapshot) add("restack", pr.key, s.prWorkflow === "gitlab" ? `Restack ${fullRefOf(pr.repo, pr.number)} onto ${onto} after ${fullRefOf(parent.repo, parent.number)} merged: rebase, push with --force-with-lease, and retarget with glab mr update --target-branch ${onto} if GitLab didn't` : wording.github?.(pr.repo) || s.prWorkflow === "github" ? `Restack ${fullRefOf(pr.repo, pr.number)} onto ${onto} after ${fullRefOf(parent.repo, parent.number)} merged: rebase, push with --force-with-lease, and retarget with gh pr edit --base ${onto} if GitHub didn't` : `Reconcile stack parent after ${fullRefOf(parent.repo, parent.number)} merged`, [parent.key, parent.snapshot.head]);
+    if (parent?.snapshot) add("restack", pr.key, s.prWorkflow === "gitlab" ? `Restack ${fullRefOf(pr.repo, pr.number)} onto ${onto} after ${fullRefOf(parent.repo, parent.number)} merged: rebase, push with --force-with-lease, and tell the developer if GitLab didn't retarget it` : wording.github?.(pr.repo) || s.prWorkflow === "github" ? `Restack ${fullRefOf(pr.repo, pr.number)} onto ${onto} after ${fullRefOf(parent.repo, parent.number)} merged: rebase, push with --force-with-lease, and use pr_batch retarget if GitHub didn't retarget it` : `Reconcile stack parent after ${fullRefOf(parent.repo, parent.number)} merged`, [parent.key, parent.snapshot.head]);
   }
   for (const o of followUpObligations(w)) {
     if (!o.enable_follow_up || !["pending", "waiting"].includes(o.status) || !communicationReady(o.communication)) continue;

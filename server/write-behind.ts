@@ -1,6 +1,81 @@
-import { mkdir, open, rename, unlink, type FileHandle } from "node:fs/promises";
-import { basename, dirname, join } from "node:path";
+import { mkdir, open, readFile, rename, unlink, type FileHandle } from "node:fs/promises";
+import { basename, dirname, join, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
+
+/**
+ * nothing-from-before-the-lock-is-kept, for every file beside state.json (server/store.ts has it for that one). A new
+ * worker waits for the previous one's lock, and that one saves once more as it stops. Until the lock is held, a store
+ * that keeps what it read takes no change (`check` throws the same answer as Store), and once it is held everything read
+ * before is dropped, so the next read is of the file as the previous worker left it. 2026-12-24: what was read during
+ * the wait stayed in memory, and the next change wrote that older copy back over the previous worker's last save.
+ *
+ * A store joins as it is made (`untilLock`; a WriteBehind does it itself), for a folder a worker said it will lock
+ * (Store.awaitLock). A folder nobody locks (tools, tests) is never held back.
+ */
+/** Drops what is kept; a store that reads the file again at once returns that read, and the lock waits for it. */
+type Forget = () => void | Promise<unknown>;
+class Gate {
+  open = false;
+  settle!: () => void;
+  readonly held = new Promise<void>(done => { this.settle = done; });
+  readonly forget = new Set<Forget>();
+  readonly reads = new Set<Promise<unknown>>();
+}
+const gates = new Map<string, Gate>();
+/** The gate of the folder a file is in, or of one above it (stats/<repo>.json). */
+function gateOf(directory: string): Gate | null {
+  for (let at = resolve(directory); ; at = dirname(at)) {
+    const gate = gates.get(at);
+    if (gate || dirname(at) === at) return gate ?? null;
+  }
+}
+export const unlocked = () => new Error("Follow-up is waiting for its previous worker to exit; nothing was saved.");
+/** The worker will lock `directory`: until lockHeld() another worker may still save its files. */
+export function awaitLock(directory: string): void { const at = resolve(directory); if (!gates.has(at)) gates.set(at, new Gate()); }
+/**
+ * The lock is held. Reads begun before it land first, so none of them is kept either; the reads that replace them are done
+ * when this returns. `stopping`: the worker stopped meanwhile and may have given the lock back, so nothing opens or saves,
+ * and what waits for the lock (`held`) never runs.
+ */
+export async function lockHeld(directory: string, stopping: () => boolean = () => false): Promise<void> {
+  const at = resolve(directory), gate = gates.get(at);
+  if (!gate) return;
+  do {
+    await Promise.allSettled([...gate.reads]);
+    await new Promise<void>(done => setImmediate(done)); // what those reads' callers keep, they keep by now
+  } while (gate.reads.size && !stopping()); // and a read one of them went on to
+  if (stopping()) return;
+  gates.delete(at); gate.open = true;
+  const again = [...gate.forget].map(async forget => forget());
+  gate.forget.clear();
+  await Promise.allSettled(again);
+  if (stopping()) { gate.open = false; return; }
+  gate.settle();
+}
+export interface BeforeLock {
+  /** Another worker may still save: nothing is written yet. */
+  readonly waiting: boolean;
+  /** Before a change is saved: throws while another worker may still save, and what the store keeps is dropped. */
+  check(): void;
+  /** Resolves once the lock is held and everything is read anew (at once in a folder nobody locks); never when it isn't taken. */
+  held(): Promise<void>;
+  /** A read whose result is kept: the lock waits for it, then drops it. */
+  reading<R>(read: Promise<R>): Promise<R>;
+}
+/** `forget` drops all a store keeps of its file, so that its next read is of the file. */
+export function untilLock(directory: string, forget: Forget): BeforeLock {
+  const gate = gateOf(directory);
+  gate?.forget.add(forget);
+  return {
+    get waiting() { return !!gate && !gate.open; },
+    check() { if (gate && !gate.open) { void forget(); throw unlocked(); } },
+    held() { return gate?.held ?? Promise.resolve(); },
+    reading(read) {
+      if (gate && !gate.open) { const mine = read.catch(() => undefined).finally(() => gate.reads.delete(mine)); gate.reads.add(mine); }
+      return read;
+    },
+  };
+}
 
 /**
  * an-ack-never-waits-on-the-disk: a small JSON file that is saved behind the reply. 2026-11-14 (CI, rpc-ack):
@@ -13,12 +88,15 @@ import { randomUUID } from "node:crypto";
  * attempt it reports to `WriteHealth`, which the worker shows as its error line until the write lands. flush() (the
  * worker's stop) writes what is pending and waits for it.
  *
- * Durability: a crash before the write lands loses that value, as it does for state.json and inbox.json.
+ * Durability: a crash before the write lands loses that value, as it does for state.json and inbox.json; the file keeps
+ * the one before it, whole.
  */
 export type Encoded = string | Buffer[];
 export interface WriteBehindOptions<T> {
   path: string;
   encode: (value: T) => Encoded;
+  /** Drops all the owner keeps of the file (nothing-from-before-the-lock-is-kept): its next read is of the file. */
+  forget: Forget;
   /** 0: as soon as the reply is out. More: at most one write per window (the inbox). */
   delayMs?: number;
   /** The wait before retry `attempt` (1-based) after a failure. */
@@ -44,10 +122,21 @@ export class WriteBehind<T> {
   lastError: string | null = null;
   /** Where a failure that keeps failing is reported; the worker sets its own. */
   health: WriteHealth | undefined;
-  constructor(private o: WriteBehindOptions<T>) { this.health = o.health; }
+  private lock: BeforeLock;
+  constructor(private o: WriteBehindOptions<T>) { this.health = o.health; this.lock = untilLock(dirname(o.path), o.forget); }
 
-  /** Saves `value` behind the caller: it returns at once. A newer set() before the write starts replaces it. */
+  /** The file's text, for an owner that keeps what it says. */
+  read(): Promise<string> { return this.reading(readFile(this.o.path, "utf8")); }
+  /** The same for an owner that reads the file its own way. */
+  reading<R>(read: Promise<R>): Promise<R> { return this.lock.reading(read); }
+  /** Throws while another worker may still save the file, for an owner that answers without a save. */
+  check(): void { this.lock.check(); }
+  /**
+   * Saves `value` behind the caller: it returns at once. A newer set() before the write starts replaces it. Throws while
+   * another worker may still save the file (`untilLock`).
+   */
   set(value: T): void {
+    this.lock.check();
     if (this.inflight?.value === value && !this.pending) return;
     if (this.written?.value === value && !this.pending && !this.inflight) return;
     this.pending = { value };

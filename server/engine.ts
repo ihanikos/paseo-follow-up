@@ -377,7 +377,7 @@ export class Engine {
       const rerouted = (original.prRoutes || routed) ? JSON.stringify(original.prRoutes ?? {}) !== JSON.stringify(routed ?? {}) : false;
       const waited = (waitsFor.get(original.id) ?? []).map(p => ({ key: p.key, snapshot: observations.get(p.key)?.snapshot ?? null }));
       const untouched = !rerouted && !(waited.length && endedWaits(original, waited, this.now()).length) && (original.githubWait?.until ?? null) === githubWait && (original.githubOff ?? null) === githubOff && !!last && last.w === original && last.runtime === runtimeKey && cacheAge(this.now(), last.at) < OBSERVE_FULL_MS && this.now() < last.dueAt && o.workspaceId !== original.id &&
-        original.prs.every(p => { const seen = observations.get(p.key); return !seen || seen.error === p.error && sameSnapshot(seen.snapshot, p.snapshot, !isHot(original) && !awaitsRead(original)); });
+        sameReads(original, observations);
       if (!untouched) this.observationWrites++;
       if (!untouched) await this.store.mutateWorkspace(original.id, w => {
         w.runtimeBusy = runtime.busy; w.runtimeReason = runtime.reason; w.taskAgents = runtime.taskAgents; if (runtime.taskMovers === false) w.taskMovers = false; else if (runtime.taskMovers === true) delete w.taskMovers; if (runtime.parkedWakes === false) w.parkedWakes = false; else delete w.parkedWakes;
@@ -704,7 +704,8 @@ export class Engine {
     // before sending, retries what never left, and reads the chat before resending what may have.
     const recorded = findWorkspace(await this.store.snapshot(), workspaceId).questions.find(q => q.id === questionId)!;
     // a-press-runs-its-plan: the starts it approved run first, and the answer then says what became of them.
-    if (isDue(recorded)) void this.pressed?.(questionId);
+    if (!isDue(recorded) && recorded.acts) void this.turnedDown?.(workspaceId);
+    if (isDue(recorded)) void this.pressed?.(workspaceId, questionId);
     // Kept for later: no answer, so nothing goes to the agent.
     else if (this.queue && (action === "send" && recorded.answer || action === "resend")) {
       const id = answerItemId(workspaceId, recorded);
@@ -798,7 +799,9 @@ export class Engine {
     await this.store.mutateWorkspace(w.id, x => { comebacks(x, agentId, startedAt); });
   }
   /** Runs the starts a press made due (server/held-plans.ts; index.server.ts sets it). */
-  pressed?: (questionId: string) => Promise<void>;
+  pressed?: (workspaceId: string, questionId: string) => Promise<void>;
+  /** A card that does something was answered with something else, so nothing of it runs. */
+  turnedDown?: (workspaceId: string) => Promise<void>;
   /** The recorded answer to a card whose starts have run goes to the Assistant. */
   async sendAnswer(workspaceId: string, questionId: string): Promise<void> {
     const q = holderOf(await this.store.snapshot(), workspaceId)?.questions.find(q => q.id === questionId);
@@ -1270,6 +1273,11 @@ export class Engine {
 function awaitsRead(w: Workspace): boolean {
   return w.batches.some(b => b.state === "completed" && !b.unacknowledged && !!b.settledAt &&
     b.tasks.some(t => isRepair(t) && !!w.prs.find(p => p.key === t.target)?.snapshot && !readSince(w, t, b.settledAt)));
+}
+/** No PR read that says something new. What decides whether a moved read time counts is asked once, not per PR. */
+function sameReads(w: Workspace, observations: ReadonlyMap<string, { snapshot: object | null; error: string | null }>): boolean {
+  const ignoreReadTimes = !isHot(w) && !awaitsRead(w);
+  return w.prs.every(p => { const seen = observations.get(p.key); return !seen || seen.error === p.error && sameSnapshot(seen.snapshot, p.snapshot, ignoreReadTimes); });
 }
 /** The earliest scheduled task due after `now` (Infinity when none): the untouched-pass skip ends there. */
 function nextDue(w: Workspace, now: number): number {

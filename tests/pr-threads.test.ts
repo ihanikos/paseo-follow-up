@@ -1,10 +1,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { tempDir, trackPersistence, fileTempDir } from "./support/store-temp-dir";
+import { until } from "./support/until";
 import { PrInbox, detailQuery, threadsOf, type PrInboxDeps } from "../server/pr-inbox";
 import { conversation, threadWhere, threadRefusal, threadsForAgent, prDetailSchema, type ReviewThread } from "../shared/pr-inbox";
 import { DEVELOPER, agentActor } from "../shared/actor";
 import { checkedApi } from "./support/checked-graphql";
+import { UnsettledError } from "../server/github-api";
 /** PrInbox saves under its data dir; never the working directory (invariant 498). */
 const DIR = fileTempDir("pr-threads-");
 
@@ -82,6 +84,22 @@ test("pr-threads-ride-the-description-read: past 50 threads pages on ask, never 
   assert.deepEqual(page.threads.map(t => t.id), ["PRRT_page2"]);
 });
 
+test("only GitHub's own refusal says that a reply wasn't posted; something that went wrong or timed out doesn't", async t => {
+  const posted = async (answer: () => unknown, thread = "PRRT_one") => {
+    const dir = await tempDir(t, "pr-threads-"), calls: Call[] = [], d = deps({ dir, calls }), api = d.repoApi;
+    const inbox = trackPersistence(dir, new PrInbox({ ...d, repoApi: checkedApi({ ...api, graphql: async (repo: string, query: string, variables: never) => /^\s*mutation/.test(query) ? answer() : api.graphql(repo, query, variables) } as typeof api) }));
+    return await inbox.threadAct(KEY, thread, "reply", "Done.", DEVELOPER).then(() => "went", (e: { posted?: boolean }) => e.posted);
+  };
+  const says = (error: object) => () => ({ data: { addPullRequestReviewThreadReply: null }, errors: [error] });
+  assert.equal(await posted(says({ type: "FORBIDDEN", message: "You are blocked." })), false);
+  assert.equal(await posted(says({ type: "UNPROCESSABLE", message: "Body is too long" })), false);
+  assert.equal(await posted(() => { throw new UnsettledError("None of the accounts can see it. Nothing was sent."); }), false);
+  assert.equal(await posted(() => assert.fail("nothing is written"), "PRRT_elsewhere"), false);
+  assert.equal(await posted(says({ message: "Something went wrong while executing your query. This may be the result of a timeout, or it could be a GitHub bug." })), undefined);
+  assert.equal(await posted(says({ type: "SERVICE_UNAVAILABLE", message: "Timeout" })), undefined);
+  assert.equal(await posted(() => { throw new Error("socket hang up"); }), undefined);
+});
+
 test("a-thread-write-names-a-thread-it-read: reply, resolve and unresolve act on a thread the read returned", async t => {
   const dir = await tempDir(t, "pr-threads-");
   const calls: Call[] = [];
@@ -113,6 +131,31 @@ test("a-thread-write-names-a-thread-it-read: a resolve that changes nothing writ
   const same = await inbox.threadAct(KEY, "PRRT_two", "resolve", undefined, DEVELOPER);
   assert.equal(same.resolved, true);
   assert.equal(calls.length, n);
+});
+
+test("a thread that was reopened on GitHub is resolved again, also when the kept read still says resolved", async t => {
+  const dir = await tempDir(t, "pr-threads-"), calls: Call[] = [], d = deps({ dir, calls }), kept = d.repoApi.graphql;
+  d.repoApi = checkedApi({ ...d.repoApi, graphql: async (...a) => a[1].includes("nodes(ids:")
+    ? (calls.push({ query: a[1], variables: {} }), { data: { repository: { pullRequest: { state: "OPEN" } }, nodes: [{ id: "PRRT_two", isResolved: false, viewerCanReply: true, viewerCanResolve: true, comments: { nodes: [comment("c3", "rin-q", "Rename this.", "2026-03-08T09:00:00Z")] } }] } }) : kept(...a) } as typeof d.repoApi);
+  const inbox = trackPersistence(dir, new PrInbox(d));
+  await inbox.detail(KEY);
+  assert.equal((await inbox.threadTails(KEY, ["PRRT_two"])).threads.get("PRRT_two")!.resolved, false);
+  assert.equal((await inbox.threadAct(KEY, "PRRT_two", "resolve", undefined, DEVELOPER)).resolved, true);
+  assert.match(calls.at(-1)!.query, /resolveReviewThread/, "GitHub was told");
+});
+
+test("a read of a thread that ends after a write on it doesn't bring the older state back", async t => {
+  const dir = await tempDir(t, "pr-threads-"), d = deps({ dir, calls: [] }), kept = d.repoApi.graphql;
+  let go = () => {}, reading = false; const held = new Promise<void>(r => { go = r; });
+  d.repoApi = checkedApi({ ...d.repoApi, graphql: async (...a: Parameters<typeof kept>) => {
+    if (!a[1].includes("nodes(ids:")) return kept(...a);
+    reading = true; await held;
+    return { data: { repository: { pullRequest: { state: "OPEN" } }, nodes: [{ id: "PRRT_one", isResolved: false, viewerCanReply: true, viewerCanResolve: true, comments: { nodes: [] } }] } };
+  } } as typeof d.repoApi);
+  const inbox = trackPersistence(dir, new PrInbox(d)); await inbox.detail(KEY);
+  const read = inbox.threadTails(KEY, ["PRRT_one"]); await until(() => reading, "the read is on its way");
+  await inbox.threadAct(KEY, "PRRT_one", "resolve", undefined, DEVELOPER); go(); await read;
+  assert.equal((await inbox.detail(KEY)).threads.find(x => x.id === "PRRT_one")!.resolved, true);
 });
 
 test("a-thread-write-names-a-thread-it-read: an agent's write is planned first and follows Review comments", async t => {

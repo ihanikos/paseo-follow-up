@@ -14,6 +14,8 @@ import { isGithubOff } from "../shared/github-setup";
 import { MAX_IMAGE_BYTES } from "../shared/images";
 import { GITHUB_IMAGE_HOSTS, PrImages, SIGNED_FRESH_MS, SIGNED_HOSTS, IMAGE_LIMIT_MS, fetchPublicImage, imageDataUrl, pairImages } from "./pr-images";
 import { linkbacksOf, prTextLinks } from "./pr-text-links";
+import { UnsettledError } from "./github-api";
+import type { Tails, ThreadTail } from "./pr-answers";
 import { mergedKey, samePrKey, changeNoun, forgeOf, gitlabUpload, gitlabUploadOfUrl, githubIssueUrl, isGithubRepo, NOT_ARCHIVED, parsePrKey, prKeyOf, refOf, prRef } from "../shared/forge";
 import type { Pr } from "../shared/model";
 import { checkSections, filtersChanged } from "../shared/pr-sections";
@@ -553,6 +555,10 @@ export class PrInbox {
    */
   private asks = 0;
   private outcomeAsks = new Map<string, number>();
+  /** The branch this worker's own Retarget moved it off, which Undo goes back to; null without one. */
+  undoBase(key: string): string | null { const w = this.writes.get(`${key}|base`); return w?.action === "retarget" ? w.from ?? null : null; }
+  /** An agent took a merge back and says why (a-pr-step-needs-permission): kept with its outcome. */
+  noteStop(key: string, why: string): void { const o = this.outcomes.get(key); if (o) this.setOutcome(key, { ...o, result: why, why }); }
   private setOutcome(key: string, o: Outcome) { this.outcomes.set(key, o); this.outcomeAsks.set(key, this.asks); }
   /** Whether these rows come from a search asked after the row's outcome was written. */
   private readSince(key: string, c: Pick<Cache, "ask" | "reused"> | null): boolean { const ask = c?.reused?.get(key) ?? c?.ask; return ask !== undefined && ask > (this.outcomeAsks.get(key) ?? 0); }
@@ -607,14 +613,14 @@ export class PrInbox {
 
   private async seen(): Promise<Record<string, number>> {
     if (this.seenValue) return this.seenValue;
-    this.seenValue = await readJson(join(this.d.dir, "pr-seen.json"), z.record(z.string(), z.number()), {});
-    this.seenStore ??= new WriteBehind<Record<string, number>>({ path: join(this.d.dir, "pr-seen.json"), encode: v => JSON.stringify(v) });
+    this.seenStore ??= new WriteBehind<Record<string, number>>({ path: join(this.d.dir, "pr-seen.json"), encode: v => JSON.stringify(v), forget: () => { this.seenValue = null; } });
+    this.seenValue = await this.seenStore.reading(readJson(join(this.d.dir, "pr-seen.json"), z.record(z.string(), z.number()), {}));
     return this.seenValue;
   }
   async sections(): Promise<PrSections> {
     if (this.sectionsValue) return this.sectionsValue;
-    this.sectionsValue = await readJson(join(this.d.dir, "pr-sections.json"), prSectionsSchema, EMPTY_SECTIONS);
-    this.sectionsStore ??= new WriteBehind<PrSections>({ path: join(this.d.dir, "pr-sections.json"), encode: v => JSON.stringify(v) });
+    this.sectionsStore ??= new WriteBehind<PrSections>({ path: join(this.d.dir, "pr-sections.json"), encode: v => JSON.stringify(v), forget: () => { this.sectionsValue = null; } });
+    this.sectionsValue = await this.sectionsStore.reading(readJson(join(this.d.dir, "pr-sections.json"), prSectionsSchema, EMPTY_SECTIONS));
     return this.sectionsValue;
   }
 
@@ -658,7 +664,7 @@ export class PrInbox {
   private async persist(c: Cache) {
     if (c.partial) return;
     const { githubFailure: _f, partial: _p, ask: _a, reused: _r, ...rest } = c;
-    this.savedStore ??= new WriteBehind<Saved>({ path: join(this.d.dir, SAVED_FILE), encode: v => JSON.stringify(v) });
+    this.savedStore ??= new WriteBehind<Saved>({ path: join(this.d.dir, SAVED_FILE), encode: v => JSON.stringify(v), forget: () => undefined /* a copy of the last search: the next one replaces it */ });
     const sig = savedSig(this.searched, (await this.sections()).custom);
     // Every merge known by now is saved with it (merged-stays-merged): a restart opens on this copy.
     this.savedStore.set({ v: 1, sig, cache: { ...rest, prs: this.keepMerged(rest.prs) } as Record<string, unknown>, replies: Object.fromEntries(this.lastReplies) });
@@ -1450,7 +1456,7 @@ export class PrInbox {
       const logins = action === "add_reviewers" ? run.reviewers : reviewers;
       const picked = logins?.length ? [logins] as const : [] as const;
       // Retarget's Undo goes back to the branch this worker's own Retarget moved it off; without that record, nothing to undo.
-      const back = action === "unretarget" ? (() => { const w = this.writes.get(`${run.key}|base`); return w?.action === "retarget" ? w.from : undefined; })() : undefined;
+      const back = action === "unretarget" ? this.undoBase(run.key) ?? undefined : undefined;
       const out: { state: "submitted" | "failed" | "uncertain"; result: string; asked?: string[]; left?: string[]; merge?: string; merged?: string[]; from?: string } = action === "unretarget" && !back
         ? { state: "failed", result: "Nothing to undo: Follow-up has no Retarget of this PR from the last few minutes." }
         : await (by ? this.d.act(action, prs, heads, workspace, picked[0], back, by) : back ? this.d.act(action, prs, heads, workspace, undefined, back) : this.d.act(action, prs, heads, workspace, ...picked)).catch((e: unknown) => ({ state: "failed" as const, result: e instanceof Error ? e.message : String(e) }));
@@ -1910,6 +1916,41 @@ export class PrInbox {
     if (!found) throw new Error(`That thread isn't on ${prRef(key)} any more. Read the ${changeNoun([parsePrKey(key)?.repo ?? ""]).short} again.`);
     return found;
   }
+  /** A thread as an agent's own read of it has it: `last` is the newest comment it could see, null when the thread has more. */
+  async threadRead(key: string, id: string): Promise<{ where: string; last: string | null }> {
+    const t = await this.threadOf(key, id);
+    return { where: threadWhere(t), last: t.more ? null : t.comments.at(-1)?.id ?? null };
+  }
+  /**
+   * These threads as GitHub has them now, with their newest comments, in one request: what is looked at right before a
+   * prepared answer goes out (server/pr-answers.ts). The pane's read holds only the first comments of a thread. Throws
+   * when any of it couldn't be read; one that is gone is left out.
+   */
+  async threadTails(key: string, ids: readonly string[]): Promise<Tails> {
+    const written = new Set<string>();
+    this.tailReads.add(written);
+    try { return await this.readTails(key, ids, written); } finally { this.tailReads.delete(written); }
+  }
+  /** The reads of threads on their way, each with the threads a write went to meanwhile: what it says of those may be older. */
+  private tailReads = new Set<Set<string>>();
+  private async readTails(key: string, ids: readonly string[], written: ReadonlySet<string>): Promise<Tails> {
+    const { repo, number } = parsePrKey(key)!;
+    if (forgeOf(repo) !== "github") throw new Error("Follow-up can't answer review comments on GitLab.");
+    const [owner, name] = repo.split("/"), threads: [string, ThreadTail][] = [];
+    let open: boolean | null = null;
+    for (let i = 0; i < ids.length; i += THREADS_CHUNK) {
+      const reply = await withGithub({ path: "pr-actions" }, () => this.d.repoApi.graphql(repo, tailsQuery(number, ids.slice(i, i + THREADS_CHUNK)), { owner: owner!, name: name! }));
+      const state = reply?.data?.repository?.pullRequest?.state;
+      // A thread that is gone comes back as null with an error of its own; anything else that failed is no answer.
+      if (typeof state !== "string" || !Array.isArray(reply.data.nodes) || (reply.errors ?? []).some((e: Node) => e?.type !== "NOT_FOUND")) throw new Error(firstError(reply) ?? "GitHub didn't return the threads.");
+      open = state === "OPEN" && open !== false;
+      for (const t of reply.data.nodes as Node[]) if (typeof t?.id === "string") threads.push([t.id, { resolved: !!t.isResolved, canReply: !!t.viewerCanReply, canResolve: !!t.viewerCanResolve, comments: (t.comments?.nodes ?? []).map((c: Node) => ({ ...commentOf(c), edited: ms(c.updatedAt) || ms(c.createdAt) })) }]);
+    }
+    // What the kept read says of them follows, so a write after this one goes by the thread as it is now.
+    const kept = this.details.get(key), fresh = new Map(threads);
+    if (kept) kept.value = { ...kept.value, threads: kept.value.threads.map(t => { const now = written.has(t.id) ? undefined : fresh.get(t.id); return now ? { ...t, resolved: now.resolved, canReply: now.canReply, canResolve: now.canResolve } : t; }) };
+    return { open: open === true, threads: fresh };
+  }
   /** Why an agent can't take this action here, by the repository's Review comments setting; null for the developer. */
   private agentBlocked(key: string, actor: Actor): string | null {
     if (actor.kind !== "agent") return null;
@@ -1932,9 +1973,16 @@ export class PrInbox {
   /**
    * Replies to, resolves or unresolves one thread (the pane's buttons, and pr_reply / pr_resolve once confirmed). A
    * resolve that changes nothing writes nothing. The kept read takes the result, so the pane redraws without a read,
-   * and the list reads again on its next ask (the row's threads column).
+   * and the list reads again on its next ask (the row's threads column). `posted: false` on an error says that nothing
+   * was written: it never went out, or GitHub refused it.
    */
   async threadAct(key: string, id: string, action: ThreadAction, body: string | undefined, actor: Actor): Promise<ReviewThread> {
+    let out = false;
+    const wrote = () => { for (const read of this.tailReads) read.add(id); };
+    try { return await this.threadWrite(key, id, action, body, actor, () => { out = true; wrote(); }); }
+    catch (error) { throw !out || error instanceof UnsettledError ? Object.assign(error as Error, { posted: false }) : error; }
+  }
+  private async threadWrite(key: string, id: string, action: ThreadAction, body: string | undefined, actor: Actor, goesOut: () => void): Promise<ReviewThread> {
     const blocked = this.agentBlocked(key, actor);
     if (blocked) throw new Error(blocked);
     const text = (body ?? "").trim();
@@ -1946,10 +1994,11 @@ export class PrInbox {
     if ((action === "resolve" && t.resolved) || (action === "unresolve" && !t.resolved)) return t;
     const repo = parsePrKey(key)!.repo;
     let next: ReviewThread;
+    goesOut();
     if (action === "reply") {
       const reply = await withGithub({ path: "pr-actions" }, () => this.d.repoApi.graphql(repo, REPLY_MUTATION, { thread: id, body: text }));
       const c = reply?.data?.addPullRequestReviewThreadReply?.comment;
-      if (!c) throw new Error(firstError(reply) ?? `${changeNoun([repo]).site} didn't take the reply.`);
+      if (!c) throw notTaken(reply, `${changeNoun([repo]).site} didn't take the reply.`);
       next = { ...t, comments: [...t.comments, commentOf(c)] };
       const images = pairImages(String(c.body ?? ""), String(c.bodyHTML ?? ""));
       this.images.learn(images);
@@ -1959,9 +2008,11 @@ export class PrInbox {
       const field = action === "resolve" ? "resolveReviewThread" : "unresolveReviewThread";
       const reply = await withGithub({ path: "pr-actions" }, () => this.d.repoApi.graphql(repo, action === "resolve" ? RESOLVE_MUTATION : UNRESOLVE_MUTATION, { thread: id }));
       const th = reply?.data?.[field]?.thread;
-      if (!th || typeof th.isResolved !== "boolean") throw new Error(firstError(reply) ?? `${changeNoun([repo]).site} didn't confirm it.`);
+      if (!th || typeof th.isResolved !== "boolean") throw notTaken(reply, `${changeNoun([repo]).site} didn't confirm it.`);
       next = { ...t, resolved: th.isResolved };
     }
+    // Again: a read that began after the write went out may still have the state before it.
+    goesOut();
     const kept = this.details.get(key);
     if (kept) kept.value = { ...kept.value, threads: kept.value.threads.map(x => x.id === id ? next : x) };
     // Its row is read again on the next ask (its threads column); the rest of the list keeps its own time.
@@ -2029,7 +2080,14 @@ const REPLY_MUTATION = `mutation($thread: ID!, $body: String!) { addPullRequestR
 const RESOLVE_MUTATION = "mutation($thread: ID!) { resolveReviewThread(input: { threadId: $thread }) { thread { id isResolved } } }";
 const UNRESOLVE_MUTATION = "mutation($thread: ID!) { unresolveReviewThread(input: { threadId: $thread }) { thread { id isResolved } } }";
 
+/** The newest comments of some threads: enough to see whether one stands after another. The ids are in the query, as a list can't be a variable here (`RepoApi.graphql`). */
+export const tailsQuery = (number: number, ids: readonly string[]) => `query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { pullRequest(number: ${Math.trunc(number)}) { state } }
+  nodes(ids: ${JSON.stringify(ids)}) { ... on PullRequestReviewThread { id isResolved viewerCanReply viewerCanResolve comments(last: 10) { nodes { id body createdAt updatedAt url author { login } } } } } }`;
+
 const firstError = (reply: Node): string | null => { const m = reply?.errors?.[0]?.message; return typeof m === "string" && m ? m : null; };
+/** The kinds of error with which GitHub says that it refused a write. "Something went wrong" and a timeout have none: it may be there. */
+const REFUSED = new Set(["FORBIDDEN", "NOT_FOUND", "UNPROCESSABLE", "RATE_LIMITED", "INSUFFICIENT_SCOPES"]);
+const notTaken = (reply: Node, otherwise: string) => Object.assign(new Error(firstError(reply) ?? otherwise), REFUSED.has(reply?.errors?.[0]?.type) ? { posted: false } : {});
 function commentOf(c: Node): ReviewThread["comments"][number] {
   const login = c.author?.login ?? "ghost";
   return { id: String(c.id ?? ""), author: login, ...(c.author?.name ? { name: String(c.author.name) } : {}), body: String(c.body ?? ""), at: ms(c.createdAt), url: String(c.url ?? "") };

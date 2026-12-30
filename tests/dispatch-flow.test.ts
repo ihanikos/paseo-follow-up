@@ -1,11 +1,11 @@
-import { retryOf } from "../shared/new-view";
+import { newRows, retryOf, rowSource } from "../shared/new-view";
 import test, { type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { rm, testStore, tempDir } from "./support/store-temp-dir";
 import { noneThere } from "./support/keyed-paseo";
 import { DispatchService, DispatchStore, type DispatchDeps, type DispatchPaseo, type DispatchProject } from "../server/dispatch";
-import { RETRY_MS, UNDO_WINDOW_MS, builtinAction } from "../shared/dispatch";
+import { AS_IS, RETRY_MS, UNDO_WINDOW_MS, builtinAction } from "../shared/dispatch";
 import { isEdited } from "../shared/new-settings";
 import type { LinearIssue } from "../shared/linear-issues";
 import { AgentActions } from "../server/agent-actions";
@@ -256,7 +256,7 @@ test("a project that isn't a Git repository defaults to its folder, so the plan 
 });
 
 test("the Assistant's gate blocks its dispatch with the gate's reason", async t => {
-  const { service, fake } = await setup(t, { gate: async actor => actor.kind === "agent" ? "Ask the developer first." : null });
+  const { service, fake } = await setup(t, { gate: async actor => ({ refusal: actor.kind === "agent" ? "Ask the developer first." : null }) });
   await assert.rejects(service.dispatch({ source: "ACME-142", projectId: "web" }, { kind: "agent", agentId: "overseer-1", title: null }), /Ask the developer first/);
   await service.settle();
   assert.equal(fake.creates.length, 0);
@@ -292,7 +292,7 @@ test("a saved built-in with the old pasted-body text reads as the current built-
 
 test("the gate sees the source's Linear key, so the Assistant's dispatch is scoped to what the developer approved", async t => {
   const seen: (string | null)[] = [];
-  const { service } = await setup(t, { gate: async (actor, keys) => { const key = keys as string | null; seen.push(key); return actor.kind === "agent" && key !== "ACME-142" ? `The developer approved ACME-142, not ${key ?? "this"}.` : null; } });
+  const { service } = await setup(t, { gate: async (actor, keys) => { const key = keys as string | null; seen.push(key); return { refusal: actor.kind === "agent" && key !== "ACME-142" ? `The developer approved ACME-142, not ${key ?? "this"}.` : null }; } });
   const overseer = { kind: "agent" as const, agentId: "overseer-1", title: null };
   assert.deepEqual((await service.preview({ source: "ACME-142", projectId: "web" }, overseer)).blockers, []);
   assert.match((await service.preview({ source: "fix the flaky login test", projectId: "web" }, overseer)).blockers.join(), /not this/);
@@ -301,7 +301,7 @@ test("the gate sees the source's Linear key, so the Assistant's dispatch is scop
 
 test("417: the gate sees a GitHub issue's owner/repo#N, so the Assistant can start an issue the developer approved", async t => {
   const seen: (string | null)[] = [];
-  const { service } = await setup(t, { gate: async (actor, keys) => { const key = keys as string | null; seen.push(key); return actor.kind === "agent" && key?.toLowerCase() !== "example/app#12" ? `Not approved: ${key ?? "this"}.` : null; } });
+  const { service } = await setup(t, { gate: async (actor, keys) => { const key = keys as string | null; seen.push(key); return { refusal: actor.kind === "agent" && key?.toLowerCase() !== "example/app#12" ? `Not approved: ${key ?? "this"}.` : null }; } });
   const overseer = { kind: "agent" as const, agentId: "overseer-1", title: null };
   assert.deepEqual((await service.preview({ source: "https://github.com/example/app/issues/12", projectId: "web" }, overseer)).blockers.filter(b => /approved/.test(b)), []);
   assert.deepEqual(seen.map(k => k?.toLowerCase() ?? null), ["example/app#12"]);
@@ -317,6 +317,30 @@ test("actions: a written action is validated; a built-in hides but isn't deleted
   assert.equal((await service.preview({ source: "ACME-142", projectId: "web" })).action?.id, "triage");
   await service.setActions({ op: "reset-all" });
   assert.equal((await service.actions()).edited, false);
+});
+
+test("Send as is: the agent's first message is what is in the box, byte for byte, then the note's words", async t => {
+  // Paseo drops spaces and empty lines around any first message itself, so the preview shows none either.
+  const { service, fake } = await setup(t);
+  const boxes = ["  Fix the export.\n\n\n- keep  two spaces\n\tand a tab  \n", "/review the last commit", "https://example.com/notes?a=1&b=2 is what I mean", "\u05ea\u05e7\u05df \u05d0\u05ea \u05d4\u05d9\u05d9\u05e6\u05d5\u05d0 \ud83d\ude80",
+    "Use `{title}` and \u201c\u201d () here:\n```ts\nconst a = { b: 1 };\n```", "Fix it\r\nand say so ,now", "https://example.com/notes", "ACME-142"];
+  for (const source of boxes) {
+    const { rows, selected } = newRows(null, source, T0); assert.equal(rowSource(rows.find(r => r.id === selected)), source.trim(), "what the dialog sends");
+    const plan = await service.preview({ source, actionId: AS_IS, projectId: "web" }); assert.equal(plan.instructions, source.trim(), "the preview is what goes out"); assert.deepEqual(plan.blockers, []);
+    await service.dispatch({ source, actionId: AS_IS, projectId: "web" }); await service.settle();
+    assert.equal(fake.agents.at(-1)!.prompt, source.trim());
+  }
+  await service.dispatch({ source: "/fix it\n", note: " Fix review comments. ", actionId: AS_IS, projectId: "web" }); await service.settle();
+  assert.equal(fake.agents.at(-1)!.prompt, "/fix it\n\nFix review comments.");
+  // Whatever else starts with it is told nowhere in the message.
+  assert.equal((await service.preview({ source: "Both of them.", also: ["ACME-150"], context: "A brief.", actionId: AS_IS, projectId: "web" })).instructions, "Both of them.");
+});
+
+test("Send as is: what Enter starts for typed words; an agent names it, and gets Create PR when it names nothing", async t => {
+  const { service } = await setup(t), words = { source: "Export invoices as CSV", projectId: "web" }, agent = { kind: "agent" as const, agentId: "a1", title: null };
+  const mine = await service.preview(words); assert.deepEqual([mine.action?.id, mine.actions.slice(0, 2).map(a => a.name), mine.instructions], [AS_IS, ["Send as is", "Create PR"], words.source]);
+  assert.equal((await service.preview({ source: "ACME-142", projectId: "web" })).action?.id, "pr");
+  assert.equal((await service.preview(words, agent)).action?.id, "pr"); assert.equal((await service.preview({ ...words, actionId: AS_IS }, agent)).instructions, words.source);
 });
 
 test("the dispatch tool: the dry run creates nothing, confirm starts exactly that, and a changed action refuses the plan", async t => {

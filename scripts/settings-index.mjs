@@ -398,7 +398,8 @@ export function buildSettingsIndex(root = ROOT) {
       return;
     }
     // A fold named after what is in it is no setting of its own: its rows keep the section they are in.
-    if (tag === "MoreRow") { const inner = { ...ctx, folds: [...ctx.folds, strings(file, attr(el, "id"), ctx.env)[0]] }; for (const c of children) walk(file, c, inner, stack); return; }
+    // One whose id is data can't be opened from a pick, which then lands on that section.
+    if (tag === "MoreRow") { const id = strings(file, attr(el, "id"), ctx.env)?.[0], inner = id ? { ...ctx, folds: [...ctx.folds, id] } : ctx; for (const c of children) walk(file, c, inner, stack); return; }
     if (attr(el, "unlisted") !== undefined) { walkAttrs(ctx); for (const c of children) walk(file, c, ctx, stack); return; }
     if (tag && ROWS[tag]) {
       const labelExpr = attr(el, "label");

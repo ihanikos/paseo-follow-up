@@ -1,3 +1,4 @@
+import { chatRows, typedId } from "./support/typed";
 import { rm, tempDir } from "./support/store-temp-dir";
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -7,13 +8,12 @@ import { spawn } from "node:child_process";
 import { Overseer, type OverseerPaseo } from "../server/overseer";
 import { askersChat, keptChat } from "../server/telegram-people";
 import { Handoffs, HANDOFFS_FILE } from "../server/handoffs";
-import { asksForWork } from "../shared/overseer";
 import { channelInput } from "../shared/channel";
 import { BUILTIN_ACTIONS, HANDOFF_ACTION, HANDOFF_LINE, actionsFor, renderAction } from "../shared/dispatch";
 import { handoffReport, workspaceLink } from "../shared/handoff";
 import { messageSender } from "../shared/message-sender";
 import { noticeOrigin } from "../shared/relay";
-import { assistantSubagentNudge, startsSubagent } from "../shared/agent-text.mjs";
+import { assistantSubagentNudge, ownWords, startsSubagent } from "../shared/agent-text.mjs";
 import { shipped } from "./support/shipped";
 import { hookEnv } from "./support/hook-env";
 import type { State } from "../shared/model";
@@ -24,18 +24,6 @@ import type { State } from "../shared/model";
 
 const NOW = Date.parse("2026-11-23T09:00:00.000Z");
 
-test("asksForWork: an instruction is a request; a question, a no and the channel's envelope aren't", () => {
-  assert.equal(asksForWork("Go over all my workspaces and archive the finished ones"), true);
-  assert.equal(asksForWork("can you clean up the stale branches in acme-app?"), true);
-  assert.equal(asksForWork("what needs me?"), false);
-  assert.equal(asksForWork("is the export done?"), false);
-  assert.equal(asksForWork("don't touch the release workspaces"), false);
-  assert.equal(asksForWork("thanks"), false);
-  assert.equal(asksForWork("ok"), false);
-  // A Telegram message: the developer's words count, never the header or the reply line Follow-up wraps them in.
-  assert.equal(asksForWork(channelInput({ channel: "telegram", name: "", items: [{ kind: "text", text: "what needs me?", at: NOW }] })), false);
-  assert.equal(asksForWork(channelInput({ channel: "slack", name: "", items: [{ kind: "text", text: "sort out every workspace that waits on review", at: NOW }] })), true);
-});
 
 test("New's hidden Do the work action: no PR line, the handoff's line, offered only when picked", () => {
   const task = BUILTIN_ACTIONS.find(a => a.id === HANDOFF_ACTION)!;
@@ -60,7 +48,7 @@ async function fixture(t: { after(fn: () => unknown): void }, over: Record<strin
     agents: { ref: (id: string) => ({
       refresh: async () => agents[id] ? { agent: { id, workspaceId: agents[id].workspaceId, status: "idle", archivedAt: null, title: "Assistant", activeTurn: null } } : null,
       send: async () => undefined,
-      timeline: { refetch: async () => ({ entries: tail.map((item, i) => ({ seqStart: i, item })) }) },
+      timeline: { refetch: async () => ({ entries: chatRows(tail, NOW) }) },
     }) },
     projects: { list: async () => ({ entries: [{ projectId: "p", projectName: "acme-app" }] }) },
   } as unknown as OverseerPaseo;
@@ -70,18 +58,18 @@ async function fixture(t: { after(fn: () => unknown): void }, over: Record<strin
     provider: "demo/claude", now: () => NOW, tight: async () => false, workspaces: async () => [], handoffs: { started: async (x: unknown) => { started.push(x); } }, ...over } as never);
   await overseer.start(paseo);
   const ov = (await overseer.state()).agentId!;
-  const typed = (text: string) => { tail = [{ type: "user_message", text }]; };
-  const start = async (args: Record<string, unknown>) => await overseer.act(paseo, ov, "start_workspace", { project: "acme-app", ...args }) as { planId: string | null; blockers: string[]; plan: { firstMessage: string } };
+  // What the developer wrote is what the Assistant quotes.
+  let asked: string | undefined;
+  const typed = (text: string) => { asked = ownWords(text); tail = [{ type: "user_message", messageId: typedId(), text }]; };
+  const start = async (args: Record<string, unknown>) => await overseer.act(paseo, ov, "start_workspace", { project: "acme-app", asked, ...args }) as { planId: string | null; blockers: string[]; plan: { firstMessage: string } };
   const confirm = async (planId: string) => await overseer.act(paseo, ov, "start_workspace", { confirm: true, planId }) as { started: boolean; note?: string };
   return { typed, start, confirm, started, created };
 }
 
-test("the developer's request is the go-ahead for a handoff, and only for one", async t => {
+test("the developer's words are the go-ahead for a handoff", async t => {
   const f = await fixture(t);
   f.typed("Clean up all my workspaces and archive the finished ones");
   const job = { task: "Go over every workspace; archive the finished ones. Found 3 candidates in workstreams (group quiet)." };
-  // As Create PR, work with no key still needs a start request ("start a workspace for it").
-  assert.ok((await f.start(job)).blockers.length, "a PR start isn't approved by a request for the job alone");
   const plan = await f.start({ ...job, pr: false });
   assert.deepEqual(plan.blockers, []);
   assert.ok(plan.plan.firstMessage.includes(HANDOFF_LINE), "the new main agent is told how to run the job");
@@ -90,9 +78,8 @@ test("the developer's request is the go-ahead for a handoff, and only for one", 
   assert.match(out.note!, /in this chat/);
   assert.match(out.note!, /Don't start subagents/);
   assert.deepEqual(f.started, [{ workspaceId: "w2", agentId: "a2", title: (f.started[0] as { title: string }).title, origin: null }]);
-  // A question is not a request: nothing is handed over.
-  f.typed("what needs me?");
-  assert.match((await f.start({ ...job, pr: false })).blockers.join(" "), /Nothing the developer asked for covers this work/);
+  // Without their words it is the Assistant's own idea.
+  assert.match((await f.start({ ...job, pr: false, asked: undefined })).blockers.join(" "), /put it on a card/);
 });
 
 test("a handoff asked on Slack is told on Slack", async t => {

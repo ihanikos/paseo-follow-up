@@ -154,7 +154,7 @@ test("the card: Dismiss is the card's x (no link in the quiet row), sends only t
   rpcCalls.length = 0;
   let moved = 0;
   const c = await card(question, { onAnswered: () => { moved++; } });
-  assert.equal(c.labelled(/^Remove Q1: it no longer needs you, and the agent isn't messaged$/).length > 0, true, "one x, labelled with what it does");
+  assert.equal(c.labelled(/^Remove Q1: it no longer needs you$/).length > 0, true, "one x, labelled with what it does");
   assert.doesNotMatch(c.texts(), /^Dismiss$/m, "the quiet row's old Dismiss link is gone");
   // Two clicks in place (dismiss-takes-two-clicks-in-place): the first arms the x, the second dismisses.
   await act(async () => { c.labelled(/^Remove Q1/)[0].props.onPress(); await new Promise(res => setTimeout(res, 20)); });
@@ -176,4 +176,9 @@ test("the card in Catch up has Dismiss too, and a dismissed card says Removed, n
   assert.doesNotMatch(done.texts(), /Withdrawn/);
   assert.equal(done.labelled(/^Remove Q1/).length, 0, "nothing to dismiss on a closed card");
   done.unmount();
+  const waited = await card({ ...closed, closed: { ...closed.closed!, told: true } });
+  try {
+    assert.match(waited.texts(), /Removed by you /);
+    assert.doesNotMatch(waited.texts(), /wasn't messaged/, "an agent that waited for it hears that it is gone");
+  } finally { waited.unmount(); }
 });

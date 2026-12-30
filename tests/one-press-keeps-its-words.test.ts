@@ -17,7 +17,7 @@ const SHORT = "Move it in one go.", LONG = "Move the old settings page.\n" + Arr
 const plan = async (f: F, task: string) => { const d = await f.plan({ task, title: TITLE, project: "acme/app" }); return d.askPlanId ?? d.planId!; };
 const ask = async (f: F, task: string, context?: string, question = "Move the settings page?") => f.card(question, [{ label: "Yes", approves: [await plan(f, task)] }, SKIP], context ? { context } : {});
 async function fails(f: F, task: string, error = "no space left") {
-  f.typed("yes, start a new workspace for it"); f.world.creating = () => { f.world.creating = null; throw new Error(error); };
+  f.asks("yes, start a new workspace for it"); f.world.creating = () => { f.world.creating = null; throw new Error(error); };
   await f.confirm(await plan(f, task)); await f.settle();
 }
 

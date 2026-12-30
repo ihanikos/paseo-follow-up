@@ -316,6 +316,21 @@ test("the server records what the card held as its ask closes, and an Undo drops
   } finally { await quiesce(inbox); await rm(dir, { recursive: true, force: true }); }
 });
 
+test("a command that runs as the card's ask closes stays on it, with what it still asks", async () => {
+  const q = (id: string, patch: object) => question(id, `Start ${id}`, { askedBy: "main-agent", ...patch });
+  const w = ws({ questions: [q("Q3", { need: "action", command: "npm run dev", options: [{ letter: "A", label: "Done" }], recommend: null, running: { terminal: "t1", at: T0 } }), q("Q4", {})] });
+  const beside = cardItemKeys(w, "main-agent", brief(), Date.parse(T2));
+  assert.deepEqual([...beside].sort(), ["question:Q3", "question:Q4"]);
+  assert.deepEqual(cardItemKeys({ ...w, mainAgentId: "other" } as never, "main-agent", brief(), Date.parse(T2)), [], "another agent's stays out");
+  const c = await chat({ live: brief(), w });
+  try {
+    await c.ready(() => c.has("Start Q3") && c.has("Start Q4"), "both");
+    await c.settle({ row: brief({ state: "answered", outcome: "You replied", outcomeAt: T1, beside } as never) });
+    await c.ready(() => !c.has(ASK) || c.has("You replied"), "its ask closed");
+    c.order("Needs you", "Start Q4"); assert.ok(c.has("Start Q3"), c.text());
+  } finally { await c.done(); }
+});
+
 test("a card that settles before the server's copy says so keeps every item, and an alike group is one line", () => {
   assert.equal(cardHolds(null, "anything"), true);
   assert.equal(cardHolds(["question:Q4"], "answer:Q4"), true, "a failed answer's row belongs with its question");

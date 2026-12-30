@@ -1,0 +1,1 @@
+- Agents now ask first, with a card in Needs you, before they mark a pull request ready, add reviewers, labels or assignees, change its base branch or merge it, unless your PR workflow lets them or you asked for it.

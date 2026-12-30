@@ -12,7 +12,7 @@ import { collect, failedLines, imageNames, imagesFit, inOrder, LineImages, type 
 import type { ImageRef } from "../shared/images";
 import { forwardOrigin, pictureOf, undeliveredParts, type ForwardOrigin } from "./telegram-content";
 import { untag } from "./telegram-html";
-import type { OutPicture } from "./telegram-pictures";
+import { missingNote, type OutPicture } from "./telegram-pictures";
 import { botText } from "./telegram-text";
 
 /**
@@ -52,7 +52,7 @@ export type InboundOptions = {
   /** A voice note's file to text (download + `server/telegram-voice.ts`). Throws `UnreadableVoice` for a bad file. */
   transcribe: (fileId: string) => Promise<VoiceResult>;
   /** One batch to its target, idempotent by `key`. */
-  deliver: (target: DeliverTarget, text: string, key: string, images: ImageRef[]) => Promise<{ noImages: string } | void>;
+  deliver: (target: DeliverTarget, text: string, key: string, images: ImageRef[], /** When the first of it was written. */ at: number) => Promise<{ noImages: string } | void>;
   /** Where fetched images are kept; absent, an image is named as not delivered. `deliver` answers `noImages`, who can't take them, when the words went alone. */
   images?: Pick<LineImagesOptions, "store" | "ms">;
   /** Where `/to` can send: live workspaces' main agents, best match first. */
@@ -314,7 +314,7 @@ export class TelegramInbound {
     });
     if (!fresh) return;
     await this.once(p.updateId, async () => {
-      if (/^q[as]:/.test(p.data) && this.o.decide) {
+      if (/^(?:q[as]|undo):/.test(p.data) && this.o.decide) {
         const toast = await this.o.decide.press(p.chatId, p.data);
         await this.o.withApi(api => api.answerCallbackQuery(p.id, toast ?? undefined)).catch(() => undefined);
         return;
@@ -443,7 +443,8 @@ export class TelegramInbound {
         after.push(...pictures.flatMap((p, i) => "missing" in p && captions[i] ? [captions[i]!] : []));
         const notes: string[] = [];
         if (refused !== null) notes.push(botText.picturesFailed(upload.length, refused));
-        if (missing.length) notes.push(botText.picturesFailed(missing.length, missing.map(m => m.missing).join("; ")));
+        const unread = missingNote(pictures);
+        if (unread) notes.push(unread);
         const told: string[] = [];
         for (const n of notes) { const k = await filter(n, "plain"); if (k !== null) { after.push(escape(k)); told.push(k); } }
         const chunks = chunk(after.filter(Boolean), TEXT_MAX);
@@ -731,7 +732,7 @@ export class TelegramInbound {
       const images = batch.items.flatMap(i => inOrder(i.images));
       if (!(await this.read()).delivered.includes(batch.key)) {
         try {
-          const done = await this.o.deliver(batch.target, channelInput({ channel: "telegram", name: batch.name, items: batch.items.map(channelItem), to: batch.target.kind }), batch.key, images.map(({ forward: _, ...ref }) => ref));
+          const done = await this.o.deliver(batch.target, channelInput({ channel: "telegram", name: batch.name, items: batch.items.map(channelItem), to: batch.target.kind }), batch.key, images.map(({ forward: _, ...ref }) => ref), Math.min(...batch.items.map(i => i.at)));
           noImages = done?.noImages ?? null;
         } catch (error) {
           this.o.log?.(`telegram: delivering ${batch.key} failed: ${String((error as Error)?.message ?? error)}`);

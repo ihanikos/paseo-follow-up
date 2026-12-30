@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { mkdir, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { cardAlbum, loadPictures, PHOTO_BYTES } from "../server/telegram-pictures";
+import { asReadThere, cardAlbum, loadPictures, PHOTO_BYTES } from "../server/telegram-pictures";
 import { tempDir } from "./support/store-temp-dir";
 
 // telegram_send's images (1077, #1076): a path in the sender's folder, or a card picture by its hash. Invented files.
@@ -94,4 +94,13 @@ test("pictures (1077, #1076): a card's before image goes even when its after is 
   const img = (hash: string) => ({ hash, mime: "image/png", bytes: 10, name: `${hash}.png` });
   const card = { blocks: [{ type: "media", id: "b1", items: [{ src: { missing: "after.png: no such file", name: "after.png" }, before: img("bb01"), label: "Header", caption: "old look" }] }] };
   assert.deepEqual(cardAlbum(card, 10).pictures, [{ hash: "bb01", caption: "<b>Header</b> before: old look" }]);
+});
+
+test("what the sender is shown of a message is what went: the pictures that arrived, and the note about the others", async () => {
+  const pictures = [{ bytes: Buffer.from("x"), name: "round.png", mime: "image/png", caption: "<b>A</b>" }, { missing: "gone.png can't be read", name: "gone.png" }], note = "(1 picture couldn't be sent: gone.png can't be read)";
+  const outgoing = async (t: string) => t.replaceAll("Hello", "[hidden]");
+  assert.deepEqual(await asReadThere(outgoing, "<i>Hello</i>", pictures), ["[hidden]", "A", "(1 picture)", note], "before it goes");
+  assert.deepEqual(await asReadThere(outgoing, "Hi", pictures, { pictures: 0, notes: ["(2 pictures couldn't be sent: too large)"] }), ["Hi", "A", "(2 pictures couldn't be sent: too large)"], "Telegram refused them");
+  assert.deepEqual(await asReadThere(outgoing, "Hi", [], {}), ["Hi"]);
+  assert.equal(await asReadThere(async () => null, "Hi", pictures), null, "held back");
 });

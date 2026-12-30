@@ -1,16 +1,23 @@
 import { readFile, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { earlierCompactWords } from "../shared/full-conversation";
+import { dictated, dictatedAfter, sentReader, type Sent } from "./sent-records";
 import { forwardNote, isAgentNote, isDelivered, messageSender, workItems, type MessageSender } from "../shared/message-sender";
 
 /**
  * Who sent the message that started a turn (design §2.4). Paseo's hooks carry no origin yet, so
  * this checks known senders in order and falls back to the developer. Every reader is read-only and
  * fails open: an unknown or unreadable format means "the developer wrote it", which clears a flag
- * rather than leaving noise.
+ * rather than leaving noise. A permission can't fail open: it asks `isTheirs` (server/sent-records.ts) as well.
  */
 export type Sender = "agent" | "follow-up" | "defer" | "session" | "schedule" | "system" | "tom" | "unknown";
 export type Message = { text: string; messageId?: string | null; clientMessageId?: string | null };
+/** Smart Session sends a message again that a full conversation refused: its first id stands behind this. */
+const RESENT = /^smart-session-resend-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}-/;
+export const isResent = (m: Ids): boolean => [m.messageId, m.clientMessageId].some(id => !!id && RESENT.test(id));
+type Ids = Pick<Message, "messageId" | "clientMessageId">;
+/** A message's ids; for one sent again, the ids it had the first time (only-their-message-counts). */
+export const idsOf = (m: Ids): string[] => [m.messageId, m.clientMessageId].filter((id): id is string => !!id).map(id => id.replace(RESENT, ""));
 export type Ledger = { agentId: string; messageId: string | null; at: string; by?: string; action?: string }[];
 export type Sources = {
   /** Follow-up's own delivery ledger, written before each send. */
@@ -18,6 +25,12 @@ export type Sources = {
   defer: (agentId: string, at: number) => Promise<boolean>;
   session: (agentId: string, at: number) => Promise<boolean>;
   schedule: (agentId: string, at: number) => Promise<boolean>;
+  /** What is recorded as sent to this agent, for a permission (server/sent-records.ts). Throws when a record can't be read. */
+  sent?: (agentId: string) => Promise<Sent>;
+  /** The words the developer typed in New (server/dispatch.ts typedFor) or sent with Dictation. `again`: an earlier message had New's already, so only Dictation's count. */
+  typed?: (agentId: string, text: string, at: number, again?: boolean) => Promise<string | null>;
+  /** For a message sent with Dictation: a time, in ms, before which they hadn't sent it. */
+  notBefore?: (agentId: string, text: string, at: number) => Promise<number | null>;
 };
 export const WINDOW_MS = 10_000;
 
@@ -33,6 +46,7 @@ export async function classify(message: Message | null, agentId: string, at: num
   const text = message ? messageSender(message.text) : null;
   if (text?.kind === "agent") return "agent";
   if (text?.kind === "system" && text.source === "paseo") return "system";
+  if (text?.kind === "system" && text.source === "session") return "session";
   const safe = async (check: () => Promise<boolean>) => { try { return await check(); } catch { return false; } };
   const own = await ledgerSender(message, agentId, at, sources);
   if (own) return own;
@@ -52,7 +66,7 @@ export async function classify(message: Message | null, agentId: string, at: num
 export async function ledgerSender(message: Message | null, agentId: string, at: number, sources: Pick<Sources, "ledger">): Promise<"tom" | "follow-up" | null> {
   try {
     const ledger = (await sources.ledger()).filter(l => l.agentId === agentId && !l.action);
-    const ids = [message?.messageId, message?.clientMessageId].filter((id): id is string => !!id);
+    const ids = message ? idsOf(message) : [];
     const exact = ledger.find(l => l.messageId && ids.includes(l.messageId));
     if (exact) return exact.by === "developer" ? "tom" : "follow-up";
     const near = ledger.filter(l => Math.abs(Date.parse(l.at) - at) <= WINDOW_MS);
@@ -102,7 +116,7 @@ export function compactionOnly(items: readonly unknown[]): boolean {
 export function fileSources(paseoHome: string, ledger: () => Promise<Ledger>): Sources {
   const data = (...p: string[]) => join(paseoHome, "plugin-data", ...p);
   return {
-    ledger,
+    ledger, sent: sentReader(paseoHome), typed: dictated(paseoHome), notBefore: dictatedAfter(paseoHome),
     async defer(agentId, at) {
       const queue = await json(data("defer", "queue.json"));
       if (queue?.version !== 1 || !Array.isArray(queue.items)) return false;
