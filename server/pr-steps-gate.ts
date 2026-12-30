@@ -235,12 +235,12 @@ function stepCard(w: Workspace, act: FrozenAct, caller: string, mode: QuestionMo
   };
 }
 
-/** An agent stopped a merge and says why: on the record of that stop, or on a new one. An older stop that failed keeps its own words. */
+/** An agent stopped merges and says why: on each one's own record of that stop, or on a new one for those without. An older stop, or one that failed, keeps its own words. */
 export function noteStopped(w: Workspace, keys: readonly string[], why: string, now: number, id: string): void {
-  const is = (a: string) => keys.some(k => k.toLowerCase() === a.toLowerCase()), prs = w.prs.filter(p => is(p.key));
-  const last = w.prActions.findLast(a => a.kind === "disable_mwr" && a.state === "submitted" && a.prs.length === prs.length && a.prs.every(is) && now - Date.parse(a.createdAt) < 60_000);
-  if (last) last.result = why;
-  else w.prActions.push({ id, kind: "disable_mwr", prs: prs.map(p => p.key), heads: Object.fromEntries(prs.map(p => [p.key, p.snapshot?.head ?? ""])), createdAt: new Date(now).toISOString(), state: "submitted", result: why });
+  const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase(), is = (a: string) => keys.some(k => same(k, a)), prs = w.prs.filter(p => is(p.key));
+  const stops = w.prActions.filter(a => a.kind === "disable_mwr" && a.state === "submitted" && a.prs.every(is) && now - Date.parse(a.createdAt) < 60_000);
+  const rest = prs.filter(p => { const own = stops.findLast(a => a.prs.some(k => same(k, p.key))); if (own) own.result = why; return !own; });
+  if (rest.length) w.prActions.push({ id, kind: "disable_mwr", prs: rest.map(p => p.key), heads: Object.fromEntries(rest.map(p => [p.key, p.snapshot?.head ?? ""])), createdAt: new Date(now).toISOString(), state: "submitted", result: why });
 }
 
 /** What `AgentActions` needs of the gate (index.server.ts puts it together). */
