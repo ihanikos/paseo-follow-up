@@ -217,6 +217,7 @@ test("a-running-command-needs-nobody: Run leaves its card on the Overview, with 
   const v = await renderView(1440, "tab", "view-r-tab-runs-beside", w => { w.questions = w.questions.map((q, i) => i ? q : { ...q, need: "action", command, running }); return w; });
   try {
     assert.match(v.words(), /"1"," of ","2"/, "two asks are left, and the first one shows");
+    assert.ok(["Ask 1 of 2: ", "Ask 2 of 2: "].every(l => v.probe.presses.some(p => p.label?.startsWith(l))), "its steps are numbered among the asks");
     await v.press(/^Running: /);
     assert.ok(v.probe.presses.some(p => /^Stop/.test(p.label ?? "")), "the running card is one press away");
     assert.doesNotMatch(v.words(), /"\d"," of ","\d"/, "and has no place among the asks");
