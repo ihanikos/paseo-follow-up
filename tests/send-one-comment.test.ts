@@ -10,6 +10,7 @@ import { BODY, HEAD, KEY, NEXT, hub } from "./support/review-hub";
 import { PrReviews } from "../server/pr-review";
 import { LANDING_MS } from "../server/held-reviews";
 import { UNDO_MS } from "../shared/pr-undo";
+import { awaitLock, lockHeld } from "../server/write-behind";
 import { DEVELOPER, agentActor } from "../shared/actor";
 import { OPEN_THERE, descriptionText, quoteOf, reviewForAgent, unsent, type ReviewAct } from "../shared/pr-review";
 
@@ -55,6 +56,20 @@ test("Undo keeps the words; a kept comment, an edit and a reply can be sent the 
   await w.act({ key: KEY, op: "add", id: "c", reply: "PRRT_9", body: "Yes, please.", now: true }); await w.pass();
   assert.deepEqual(out(g).map(x => x[2]), [["Why twelve?"], ["Better words."], ["Yes, please."]]); assert.equal(g.sent[2]!.comments[0]!.reply, "PRRT_9");
   assert.deepEqual(await w.words(), {});
+});
+
+test("the previous worker holds a comment while the new one waits for its lock: the new one sends it, once", async t => {
+  for (const undone of [false, true]) {
+    const { h, g, dir, w } = await start(t); await w.act(add("a", "Why twelve?")); await w.r.flush();
+    // The next worker begins and an open app reads the review from it. It may not write yet.
+    awaitLock(dir); const next = worker(dir, h, 1_000); assert.deepEqual(await next.words(), { "Why twelve?": "waits" });
+    await assert.rejects(next.act({ key: KEY, op: "send", id: "a" }), /waiting for its previous worker/);
+    await w.act({ key: KEY, op: "send", id: "a" }); if (undone) await w.act({ key: KEY, op: "undo", id: "a" }); await w.r.close();
+    assert.deepEqual(next.timers.pending, [], "nothing goes before the lock is held"); await lockHeld(dir); await next.r.held.start();
+    assert.deepEqual(await next.words(), { "Why twelve?": undone ? "waits" : "held" });
+    while (next.timers.pending.length) await next.pass();
+    assert.deepEqual(out(g), undone ? [] : [["COMMENT", "", ["Why twelve?"]]]); assert.deepEqual(await next.words(), undone ? { "Why twelve?": "waits" } : {});
+  }
 });
 
 test("on the description: its own thread, or the quote itself where no file changed", async t => {
