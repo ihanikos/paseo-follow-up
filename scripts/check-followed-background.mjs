@@ -90,15 +90,17 @@ try {
   await step("it stays over six full reads", async () => { for (let i = 0; i < 6; i++) { await readAll(plainAgent.id); await live(`read ${i}`); assert.ok(await asks(ASK), `read ${i}: the question is gone`); } });
   await step("still there after a minute of ticks", async () => { for (let i = 0; i < 5; i++) { await sleep(15_000); await live(`tick ${i}`); assert.ok(await asks(ASK), `tick ${i}: the question is gone`); } });
   await step("still there after a restart", async () => { await stop(); await start(); await up(); await until("the row", () => asks(ASK), 30_000); await live("after a restart"); });
+  // Refresh answers before its pass is done: the state is waited for once, then has to hold over full reads and ticks.
+  const holds = async (what, is) => { await until(what, async () => is(await live(what)), 20_000); for (let i = 0; i < 5; i++) { await readAll(plainAgent.id); await sleep(2_000); assert.ok(is(await live(what)), `${what}: gone after full read ${i}`); } };
   await step("another agent at work there keeps it at work", async () => {
     const mate = await opened(bot.workspaceId, "Second agent");
     assert.equal((await live("idle")).backgroundBusy ?? false, false, "busy before anyone works");
     await client.sendMessage(mate.id, "Fixture: keep running"); await until("its turn", async () => (await client.fetchAgent(mate.id)).agent.status === "running", 10_000);
-    for (let i = 0; i < 3; i++) { await readAll(plainAgent.id); assert.equal((await live(`work ${i}`)).backgroundBusy, true, `read ${i}: reads as at rest`); }
+    await holds("the workspace reads as at work", w => w.backgroundBusy === true);
   });
   await step("its main agent at work shows as working", async () => {
     await client.sendMessage(main, "Fixture: keep running"); await until("its turn", async () => (await client.fetchAgent(main)).agent.status === "running", 10_000);
-    for (let i = 0; i < 3; i++) { await readAll(plainAgent.id); const w = await live(`turn ${i}`); assert.equal(w.mainBusy, "turn", `read ${i}: mainBusy ${w.mainBusy}`); }
+    await holds("the main agent reads as in a turn", w => w.mainBusy === "turn");
   });
   await step("no list of agents shows it", async () => { await readAll(plainAgent.id); const { agents } = await call("follow.agent-titles", {}); assert.ok(agents.some(([id]) => id === plainAgent.id)); assert.ok(!agents.some(([, , w]) => w === bot.workspaceId), JSON.stringify(agents)); });
   await step("archived in Paseo: archived here, and its question closes", async () => {
