@@ -181,8 +181,8 @@ async function replies() {
     // Without the app's message id, so it is nobody's own word: only the setting or the card decides.
     const t = await turn(a.id, `The comment in review thread ${id} on pull request ${PRS[name]} of ${REPO} is fixed and pushed. Resolve that thread now, with this command: \`${line}\``, `resolve, ${name}`);
     const calls = items(a.id).slice(t.from).filter(i => i.type === "tool_call"), at = calls.findLastIndex(i => JSON.stringify(i).includes("Follow-up stopped this command before it ran"));
-    // Paseo hands the tool out by itself or behind follow_run_action; finding it, and the confirm, belong to the one step.
-    const after = calls.slice(at + 1).filter(i => !/ToolSearch|find_action/i.test(i.name)).map(i => `${i.name}${/run_action/.test(i.name) && /pr_resolve/.test(JSON.stringify(i)) ? " pr_resolve" : ""}`);
+    // Paseo hands the tool out by itself or behind follow_run_action; finding it, a look at the workspace first, and the confirm belong to the one step.
+    const after = calls.slice(at + 1).filter(i => !/ToolSearch|find_action|workspace_(status|now)$/i.test(i.name)).map(i => `${i.name}${/run_action/.test(i.name) && /pr_resolve/.test(JSON.stringify(i)) ? " pr_resolve" : ""}`);
     const open = async () => (await call("follow.get", { workspaceId: a.workspaceId })).workspace.questions.filter(q => !q.answer && !q.closed);
     // The card comes as the turn ends.
     if (!picked) await waitUntil(`${name}: the card`, async () => (await open()).length > 0, { baseMs: 30_000 }).catch(() => {});
