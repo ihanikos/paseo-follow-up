@@ -1400,7 +1400,7 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
   beside what it was pressed in, in the same box. The open one pressed again in the same view keeps its tab, scroll and
   draft, and closing then returns to that press (`press` of `PrSheet`: its owner's state, new for each press). Pressed in
   another view (a second chat card, whose panel is elsewhere in the document) it starts over there; only its unsent words
-  are kept. Beside the view or a sheet is settled at the press and holds whatever width the window gets. Across 768 px
+  are kept. Beside the view or a sheet is settled at the press and holds whatever width the window gets. In a window as narrow as a phone
   Paseo builds the view anew, and a PR open there closes. The owner of a workspace's PR sheet keeps its state in `useKept`
   (invariant 184), so each press (`PrSheet`'s `press`, an object) opens a PR once: `usePanelSlot` remembers it (`presses`), and one
   found in a view that is back draws nothing and is cleared. With the setting off nothing of this runs. In a chat, which Paseo keeps, every PR stays. One followed in a sheet whose window has room by then opens beside the view. Each

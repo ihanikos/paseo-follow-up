@@ -736,7 +736,7 @@ test("without PRs beside the view, the composer pill's PR dialog lives in the se
       ["flagged", ["undo", false, 1], ["flagged", true, 2]],
       ["plain", ["reopened", true, 2]],
     ] as [string, ...[string, boolean, number][]][]) for (const width of [1440, 700]) for (const intent of ["merge", null] as const) await onPage(async () => {
-      (globalThis as { innerWidth?: number }).innerWidth = width; let at = `${from}, ${width}, ${intent}`;
+      const g = globalThis as { innerWidth?: number; __nativeWindowWidth?: number }; g.innerWidth = g.__nativeWindowWidth = width; let at = `${from}, ${width}, ${intent}`;
       pill.fresh(); await pill.show(from); await pill.open(); await pill.press(intent);
       assert.deepEqual([pill.dialog(), pill.checks()], [true, intent ? 1 : 0], `${at}: a press opens it`);
       for (const [step, shown, checks] of steps) {
@@ -746,14 +746,14 @@ test("without PRs beside the view, the composer pill's PR dialog lives in the se
       }
       await pill.close();
     });
-  } finally { pill.end(); publishDisplay({ ...displayValues(), enable_pr_beside: true } as never); }
+  } finally { delete (globalThis as { __nativeWindowWidth?: number }).__nativeWindowWidth; pill.end(); publishDisplay({ ...displayValues(), enable_pr_beside: true } as never); }
 });
 
 test("turning PRs beside the view on moves the composer pill's open PR beside it; turning it off closes the panel, and the next press opens the dialog", async () => {
   const pill = await pillPopover(), set = (on: boolean) => act(async () => { publishDisplay({ ...displayValues(), enable_pr_beside: on } as never); });
   try {
     for (const on of [true, false]) for (const from of ["plain", "flagged"]) for (const intent of ["merge", null] as const) await onPage(async () => {
-      (globalThis as { innerWidth?: number }).innerWidth = 1440; const at = `${on ? "on" : "off"} first, ${from}, ${intent}`;
+      const g = globalThis as { innerWidth?: number; __nativeWindowWidth?: number }; g.innerWidth = g.__nativeWindowWidth = 1440; const at = `${on ? "on" : "off"} first, ${from}, ${intent}`;
       await set(on); pill.fresh(); await pill.show(from); await pill.open(); await pill.press(intent);
       assert.deepEqual([pill.plain.prOpen(), pill.dialog()], [on, !on], `${at}: a press opens it`);
       await set(!on); await tick(60);
@@ -761,7 +761,7 @@ test("turning PRs beside the view on moves the composer pill's open PR beside it
       if (on) { await pill.press(intent); assert.deepEqual([pill.plain.prOpen(), pill.dialog()], [false, true], `${at}: a press opens the dialog`); }
       await pill.close();
     });
-  } finally { await pill.close(); pill.end(); await set(true); }
+  } finally { delete (globalThis as { __nativeWindowWidth?: number }).__nativeWindowWidth; await pill.close(); pill.end(); await set(true); }
 });
 
 test("a press opens a PR whose sheet mounts with it, in a development build too", async () => {
