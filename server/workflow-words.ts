@@ -160,6 +160,17 @@ export function stillExact(card: string, now: string): boolean {
 /** What a change of one repository's own fields names, and nothing that comes with a whole workflow. */
 const OF_ONE_REPO: ReadonlySet<string> = new Set(["repo", "setting", "mergeMethod", "reviewFix", "reviewComments", "review", "steps", "deploy", "mergeQueue"]);
 /**
+ * What a card about one repository's fields changes, each to what. Without what it was, so a no still counts once
+ * something else moved. Null: it names more than such fields, or what the card kept can't be read.
+ */
+export function changesTo(change: SetPrWorkflowInput, card: string): [place: string, field: string, to: unknown][] | null {
+  if (!change.repo || Object.entries(change).some(([k, v]) => v !== undefined && !OF_ONE_REPO.has(k))) return null;
+  try {
+    const rows = (JSON.parse(card) as { places: [string, Row, Row][] }).places.flatMap(([name, was, to]) => [...new Set([...Object.keys(was), ...Object.keys(to)])].filter(f => !equal(was[f], to[f])).sort().map((f): [string, string, unknown] => [repoKey(name), f, to[f] ?? null]));
+    return rows.length ? rows : null;
+  } catch { return null; }
+}
+/**
  * Whether the press of a card about one repository's fields still does what the card said, on the settings as they are
  * now (a-press-changes-its-own-part): each field it names is as it was then, or already as it says. A third value holds
  * all of it back. What else changed meanwhile is neither compared nor written, but it can give the same change more

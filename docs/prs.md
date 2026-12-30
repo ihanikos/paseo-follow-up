@@ -477,6 +477,8 @@ rerunning checks, and turning off a merge or leaving a queue, which needs a `rea
   - The save compares inside its own write (`shown`), so two presses at the same moment are safe too.
   - Otherwise one new card takes its place and says what changed. When the same press fails again for the same reason, it
     isn't offered once more and the card points to Settings.
+  - The same change asked for in other words is the same step (`sameStep`, by what the card changes to what), so it gets no
+    second card, and Not now on it holds.
 - **The agent** gets its answer at once: it ran, or which card asks. A step in a shell command passes the same gate,
   right below.
 

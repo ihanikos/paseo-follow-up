@@ -155,8 +155,9 @@ async function shop(t: TestContext) {
   const ask = async (at: string, change: Change) => (await gate(at).loosen(`agent-${at === "one" ? 1 : 2}`, { tool: "set_pr_workflow", args: change as never }, async () => ["more"], async () => { throw new Error("it lets agents do more"); }) as { card: string }).card;
   const questions = async (at: string) => (await store.snapshot()).workspaces.find(w => w.id === at)!.questions as Question[];
   const pressed = async (at: string, id: string) => { await store.mutateWorkspace(at, w => { developerAnswer(w, id, "A", undefined, "send", clock, DEVELOPER, {}); }); await runners.get(at)!.run(id); await runners.get(at)!.settle(); };
+  const declined = (at: string, id: string) => store.mutateWorkspace(at, w => { developerAnswer(w, id, "B", undefined, "send", clock, DEVELOPER, {}); });
   const outcome = async (at: string, id: string) => actsOf((await questions(at)).find(q => q.id === id)!)[0]!;
-  return { ships, ask, pressed, questions, outcome, between, sent, open: async (at: string) => (await questions(at)).filter(isOpen), save: (c: Change) => ships.mutate(x => applyChange(x, c, L)), now: async () => of(await ships.read()) };
+  return { ships, ask, pressed, declined, questions, outcome, between, sent, open: async (at: string) => (await questions(at)).filter(isOpen), save: (c: Change) => ships.mutate(x => applyChange(x, c, L)), now: async () => of(await ships.read()) };
 }
 const REVIEW: Change = { repo: R, review: "none" }, COMMENT: Change = { repo: R, steps: { comment: "agent" } };
 
@@ -220,4 +221,20 @@ test("a second click of the same press answers nothing else: the new card has it
   await assert.rejects(f.pressed("one", a));
   const [again] = await f.open("one");
   assert.notEqual(again!.id, a); assert.deepEqual([again!.answer, again!.recommend], [null, "A"]); assert.equal((await f.now()).review, "team");
+});
+
+test("the same change in other words is the same step: one card while it is open, and a no holds after another setting moved", async t => {
+  const f = await shop(t), a = await f.ask("one", REVIEW);
+  assert.equal(await f.ask("one", { ...REVIEW, mergeMethod: null }), a, "a word that changes nothing makes no second card");
+  await f.declined("one", a);
+  assert.equal(await f.ask("one", { ...REVIEW, mergeMethod: null }), a, "the no holds");
+  await f.save({ repo: R, mergeMethod: "merge" });
+  assert.equal(await f.ask("one", { ...REVIEW, mergeMethod: "merge" }), a, "also when something else changed since");
+  assert.equal(await f.ask("one", REVIEW), a);
+  assert.equal((await f.open("one")).length, 0);
+  const more = await f.ask("one", { ...REVIEW, mergeMethod: "rebase" });
+  assert.notEqual(more, a, "a change of more is another question");
+  // The very same call stays the same step, also when part of it is so already by now.
+  await f.declined("one", more); await f.save({ repo: R, mergeMethod: "rebase" });
+  assert.equal(await f.ask("one", { ...REVIEW, mergeMethod: "rebase" }), more);
 });

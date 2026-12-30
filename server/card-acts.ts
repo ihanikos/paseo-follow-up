@@ -15,7 +15,7 @@ import type { SetPrWorkflowInput } from "../shared/workflows";
 import type { AgentTool } from "./agent-actions";
 import { speaksOfActing } from "./their-word";
 import { NO_WAY_BACK } from "../shared/relay";
-import { workflowWords, type Workflows } from "./workflow-words";
+import { changesTo, workflowWords, type Workflows } from "./workflow-words";
 
 /**
  * a-press-runs-any-plan (docs/ai-roles.md#one-press-does-it): what a press on the Assistant's card can do besides
@@ -56,9 +56,10 @@ export const actsOf = (q: Pick<Question, "acts">): CardAct[] => (q.acts ?? []).f
 export const isStepCard = (q: Pick<Question, "acts">): boolean => !!q.acts?.some(a => ["pr_step", "pr_answers"].includes(String((a as { tool?: unknown } | null)?.tool)));
 /** The same things done in the same way, whatever the card that offers them. */
 export const sameStep = (a: Pick<FrozenAct, "items" | "tool" | "args">, b: Pick<FrozenAct, "items" | "tool" | "args">) => {
-  // Every change of how pull requests ship has the same name, so there it is what the call asks for.
+  // Every change of how pull requests ship has the same name, so there it is what the call asks for, or what its card says it changes.
   const of = (x: Pick<FrozenAct, "items" | "tool" | "args">) => { const change = workflowChangeOf(x); return JSON.stringify(change ? sorted({ ...change, ...(change.repo ? { repo: repoKey(change.repo) } : {}) }) : x.items.map(i => [i.key.toLowerCase(), i.name]).sort()); };
-  return of(a) === of(b);
+  const rows = (x: Pick<FrozenAct, "items" | "tool" | "args">) => { const change = workflowChangeOf(x), to = change && x.items[0] ? changesTo(change, x.items[0].exact) : null; return to && JSON.stringify(sorted(to)); };
+  return of(a) === of(b) || (rows(a) !== null && rows(a) === rows(b));
 };
 const sorted = (v: unknown): unknown => Array.isArray(v) ? v.map(sorted) : v && typeof v === "object" ? Object.entries(v).filter(([, x]) => x !== undefined).sort(([a], [b]) => a < b ? -1 : 1).map(([k, x]) => [k, sorted(x)]) : v;
 /** The change of how pull requests ship that an act makes, the Assistant's own or an agent's on a step's card. */
