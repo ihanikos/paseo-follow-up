@@ -1,7 +1,7 @@
 import type { TreeCounts } from "./agent-tree";
 import { realPrError } from "./pr-error";
 import { z } from "zod";
-import { briefAsks, briefSchema, cardHoldsRow, closedByFollowUp, BRIEF_KINDS, BRIEF_SOURCES, BRIEF_STATES, reviewersBriefPr, reviewersBriefWithdrawn } from "./brief";
+import { type Brief, briefAsks, briefSchema, cardHoldsRow, closedByFollowUp, BRIEF_KINDS, BRIEF_SOURCES, BRIEF_STATES, reviewersBriefPr, reviewersBriefWithdrawn } from "./brief";
 import { dateFormat, dateText } from "./kept-intl";
 export { reviewersBriefPr, reviewersBriefWithdrawn };
 import { agentMergesKey, developerMerges } from "./pr-workflow";
@@ -42,7 +42,10 @@ export const reasonEntrySchema = lazySchema(() => z.object({ reason: z.enum(REAS
   prKey: z.string().optional(),
   /** pr_closed and pr_merged: the PR's title. The headline reads it rather than `detail` ("#240 merged"), which only repeats
    * the PR chip beside it (say-it-once). Flags stored before it existed have none. */
-  title: z.string().optional() }));
+  title: z.string().optional(),
+  /** Follow-up's PR facts (FACT_REASONS): the dedupe key of every one this flag stands for, the one it names last. Once that
+   * one ends the flag names another of them, or goes (a-flag-names-a-pr-that-still-asks). Older flags have none. */
+  keys: z.array(z.string()).optional() }));
 export type ReasonEntry = z.infer<typeof reasonEntrySchema>;
 export const needsSchema = lazySchema(() => z.object({ reasons: z.array(reasonEntrySchema), since: isoSchema }));
 export type Needs = z.infer<typeof needsSchema>;
@@ -183,7 +186,8 @@ export type InboxEvent =
   | { type: "pr_closed"; dedupeKey: string; detail: string; prKey: string; merged?: boolean; quiet?: boolean; title?: string }
   /** The outside facts (FACT_REASONS) that still hold for this agent's PRs: a flag whose fact ended is withdrawn. */
   | { type: "facts_live"; live: Reason[]; /** PRs with a review request sent or in flight: their reviewers card was answered, not moved on. */ requested?: string[];
-      /** The agent's PRs on workspaces the developer stopped following: a flag withdrawn for that may come back on following again (invariant 1142). */ unfollowed?: string[] }
+      /** The agent's PRs on workspaces the developer stopped following: a flag withdrawn for that may come back on following again (invariant 1142). */ unfollowed?: string[];
+      /** Each fact behind `live`, in the order the PRs are read: a flag that names another PR's ended fact moves to one of these. */ still?: StandingFact[] }
   /** The agent's open ask whose linked PRs all ended (shared/brief.ts askExpired): its finish stops asking. */
   | { type: "ask_ended"; briefId: string; why?: string; /** Its agent took it back, and why. */ withdrawn?: string }
   /** Undo on an ask Follow-up closed on a fact (server/outdated-asks.ts): its card and its flag are back. */
@@ -226,9 +230,11 @@ export class StaleSignOff extends Error {
   constructor() { super("This agent changed since you looked. Its newest flag is still showing."); }
 }
 
-function add(e: Entry, reason: Reason, detail: string, dedupeKey: string, at: string, extra: { prKey?: string; title?: string } = {}) {
+function add(e: Entry, reason: Reason, detail: string, dedupeKey: string, at: string, extra: { prKey?: string; title?: string; key?: string } = {}) {
+  const had = e.needs?.reasons.find(r => r.dedupeKey === dedupeKey);
   const reasons = (e.needs?.reasons ?? []).filter(r => r.dedupeKey !== dedupeKey);
-  reasons.push({ reason, at, detail, dedupeKey, ...(extra.prKey ? { prKey: extra.prKey } : {}), ...(extra.title ? { title: extra.title } : {}) });
+  const keys = extra.key ? [...(had ? factKeys(had) : []).filter(k => k !== extra.key), extra.key].slice(-FACT_KEYS_MAX) : null;
+  reasons.push({ reason, at, detail, dedupeKey, ...(extra.prKey ? { prKey: extra.prKey } : {}), ...(extra.title ? { title: extra.title } : {}), ...(keys ? { keys } : {}) });
   e.needs = { reasons, since: e.needs?.since ?? at };
 }
 /** A PR flag's dedupe key ("owner/repo#7:<head>:checks", "...#7:MERGED"), split into its PR, flag kind and state. */
@@ -283,6 +289,34 @@ export const RUN_STATE_REASONS: readonly Reason[] = ["error", "paused"];
  * withdrawn (`facts_live`), so a merged PR never leaves "Add reviewers" behind. Status invariant outside-fact-is-live.
  */
 export const FACT_REASONS: readonly Reason[] = ["ci", "review", "reviewers"];
+/** One PR fact that holds now: its flag kind, its event's dedupe key and what the flag says about it. */
+export type StandingFact = { reason: Reason; key: string; detail: string; prKey?: string };
+/** A flag stands for the newest facts only; more than a row could ever name. */
+const FACT_KEYS_MAX = 50;
+/** The facts a flag stands for. An add-reviewers flag stored before `keys` names its one PR. */
+const factKeys = (r: Pick<ReasonEntry, "keys" | "reason" | "prKey">): string[] => r.keys ?? (r.reason === "reviewers" && r.prKey ? [`${r.prKey}:reviewers`] : []);
+const needsOf = (reasons: ReasonEntry[]): Needs | null => reasons.length ? { reasons, since: reasons.map(r => r.at).sort()[0]! } : null;
+/**
+ * A flag against the facts that hold now (a-flag-names-a-pr-that-still-asks): the same object while the fact it names
+ * holds, one that names another of its facts once that one ended, or null when none of them holds. A flag stored
+ * before `keys` can't say what else it stood for, so it moves to any fact of its kind: a lost ask costs more.
+ */
+export function standingFlag(r: ReasonEntry, still: readonly StandingFact[]): ReasonEntry | null {
+  if (!FACT_REASONS.includes(r.reason)) return r;
+  const facts = still.filter(f => f.reason === r.reason);
+  const keys = factKeys(r); const named = keys.at(-1);
+  if (named ? facts.some(f => f.key === named) : facts.some(f => f.detail === r.detail)) return r;
+  const kept = r.keys ? keys.flatMap(k => facts.find(f => f.key === k) ?? []) : facts;
+  const next = kept.at(-1);
+  if (!next) return null;
+  const { prKey: _, ...rest } = r;
+  return { ...rest, detail: next.detail, ...(next.prKey ? { prKey: next.prKey } : {}), keys: kept.map(f => f.key).slice(-FACT_KEYS_MAX) };
+}
+/** Which of Follow-up's own PR cards ended: the PR it is about has no such fact any more, whatever its agent's other PRs show. */
+export function endedCardKinds(b: Pick<Brief, "kind" | "moves" | "factsPr"> | null | undefined, live: readonly Reason[], still?: readonly StandingFact[]): ("reviewers" | "review")[] {
+  const holds = (pr: string | null | undefined, kinds: readonly Reason[]) => live.some(r => kinds.includes(r)) && (!still || !pr || still.some(f => kinds.includes(f.reason) && prNotice(f.key)?.pr === pr));
+  return [...holds(b?.kind === "reviewers" ? reviewersBriefPr(b) : null, ["reviewers"]) ? [] : ["reviewers" as const], ...holds(b?.kind === "review" ? b.factsPr : null, ["ci", "review"]) ? [] : ["review" as const]];
+}
 /**
  * What a row shows for an agent: a running agent has outlived its last turn's run-state flags and the card that only
  * reported them (`running-is-not-stale`). A card with open questions stays: only the developer closes it.
@@ -398,7 +432,7 @@ const plainCopy = <T>(v: T): T => { try { return structuredClone(v); } catch { r
 export function reduce(prev: Entry, event: InboxEvent, now: string): Entry {
   const e: Entry = plainCopy(prev);
   const before = JSON.stringify(e);
-  const flag = (reason: Reason, detail: string, dedupeKey: string, extra: { prKey?: string; title?: string } = {}) => {
+  const flag = (reason: Reason, detail: string, dedupeKey: string, extra: { prKey?: string; title?: string; key?: string } = {}) => {
     if (e.goneAt) return;
     add(e, reason, detail, dedupeKey, now, extra);
     e.lastEventAt = now;
@@ -452,9 +486,9 @@ export function reduce(prev: Entry, event: InboxEvent, now: string): Entry {
       break;
     case "crash": flag("error", event.detail, "error"); break; // #6
     case "paused": if (!seen(e, `paused:${event.pauseId}`)) flag("paused", event.detail, "paused"); break; // #7
-    case "ci": if (!seen(e, event.dedupeKey) && !event.suppressed) flag("ci", event.detail, "ci"); break; // #8
-    case "review": if (!seen(e, event.dedupeKey) && !event.suppressed) flag("review", event.detail, "review"); break; // #9
-    case "reviewers": if (!seen(e, event.dedupeKey)) flag("reviewers", event.detail, "reviewers", { prKey: event.prKey }); break;
+    case "ci": if (!seen(e, event.dedupeKey) && !event.suppressed) flag("ci", event.detail, "ci", { key: event.dedupeKey }); break; // #8
+    case "review": if (!seen(e, event.dedupeKey) && !event.suppressed) flag("review", event.detail, "review", { key: event.dedupeKey }); break; // #9
+    case "reviewers": if (!seen(e, event.dedupeKey)) flag("reviewers", event.detail, "reviewers", { prKey: event.prKey, key: event.dedupeKey }); break;
     case "facts_live":
       if (e.needs) {
         const dead = FACT_REASONS.filter(r => !event.live.includes(r));
@@ -468,7 +502,14 @@ export function reduce(prev: Entry, event: InboxEvent, now: string): Entry {
         const forget = [...dead.includes("ci") && e.needs.reasons.some(r => r.reason === "ci") ? ["checks"] : [], ...dead.includes("review") && e.needs.reasons.some(r => r.reason === "review") ? ["threads", "conflict"] : []];
         if (forget.length && event.unfollowed?.some(pr => e.notified?.[pr]))
           e.notified = Object.fromEntries(Object.entries(e.notified ?? {}).map(([pr, kinds]) => [pr, event.unfollowed!.includes(pr) ? Object.fromEntries(Object.entries(kinds).filter(([k]) => !forget.includes(k))) : kinds]));
-        e.needs = withoutReasons(e.needs, dead); if (!e.needs) e.snooze = null;
+        if (event.still) {
+          // An answered PR's record goes too, so it asks again if its reviewers are removed.
+          const asking = new Set(event.still.filter(f => f.reason === "reviewers").map(f => prNotice(f.key)?.pr));
+          if (e.needs.reasons.some(r => r.reason === "reviewers"))
+            e.notified = Object.fromEntries(Object.entries(e.notified ?? {}).map(([pr, kinds]) => { if (asking.has(pr) || !("reviewers" in kinds)) return [pr, kinds]; const { reviewers: _, ...rest } = kinds; return [pr, rest]; }));
+          e.needs = needsOf(e.needs.reasons.flatMap(r => standingFlag(r, event.still!) ?? []));
+        } else e.needs = withoutReasons(e.needs, dead);
+        if (!e.needs) e.snooze = null;
       }
       break;
     case "ask_ended": {
