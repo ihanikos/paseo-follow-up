@@ -741,6 +741,7 @@ export class PrInbox {
       || !o.page && !c.stale && !c.partial && cacheAge(this.now(), this.gitlabAt) < BADGE_MS)) return Promise.resolve(c);
     const go = () => this.searchNow(o.gitlab ?? true, !!o.page);
     // After a reread that is on its way, never beside it: the older of the two would land last.
+    if (!this.inflight) this.inflightPage = !!o.page;
     return this.inflight ??= (this.rereading ? this.rereading.then(go) : go()).finally(() => { this.inflight = null; });
   }
   /** When the GitLab hosts were last asked, whatever they said. */
@@ -755,6 +756,13 @@ export class PrInbox {
   private rereading: Promise<void> | null = null;
   /** The PRs the reread that is out brings (`readingKeys`). */
   private rereadKeys: string[] = [];
+  /** Whether the search that is out, or queued behind a reread, is the open page's (`waiting`). */
+  private inflightPage = false;
+  /** The PRs the reads that are out bring, or undefined when that is every row: a search GitHub's reserve holds brings GitLab's alone, a reread its own. */
+  private readingKeys(): string[] | undefined {
+    if (!this.inflight && !this.rereading || this.inflight && !this.waiting(this.cache, this.inflightPage)) return undefined;
+    return [...this.rereading ? this.rereadKeys : [], ...this.inflight ? (this.cache?.prs ?? []).filter(p => !isGithubRepo(p.repo)).map(prKey) : []];
+  }
   /** The PRs the pane read last, and when they were last read on their own while the list waited. */
   private looked = new Map<string, number>();
   private lookedAt = 0;
@@ -1265,7 +1273,8 @@ export class PrInbox {
     // A merge the forge never confirmed is settled by the read: the PR merged means it went through, never "failed".
     // In the merge queue (invariant 829) settles it the same way: the merge is going ahead.
     this.settleOutcomes(c?.prs ?? []);
-    return { prs: c?.prs ?? [], logins: c?.logins ?? [], seen, sections, customKeys: c?.customKeys ?? {}, customErrors: c?.customErrors ?? {}, at: c?.at ?? null, error: c?.error ?? null, waitUntil: c?.waitBackground ? null : c?.waitUntil ?? null, outcomes: Object.fromEntries(this.outcomes), reading: !!this.inflight || !!this.rereading, ...(this.rereading && !this.inflight ? { readingKeys: [...this.rereadKeys] } : {}), boot: this.boot };
+    const readingKeys = this.readingKeys();
+    return { prs: c?.prs ?? [], logins: c?.logins ?? [], seen, sections, customKeys: c?.customKeys ?? {}, customErrors: c?.customErrors ?? {}, at: c?.at ?? null, error: c?.error ?? null, waitUntil: c?.waitBackground ? null : c?.waitUntil ?? null, outcomes: Object.fromEntries(this.outcomes), reading: !!this.inflight || !!this.rereading, ...(readingKeys ? { readingKeys } : {}), boot: this.boot };
   }
 
   /** A row as the developer's sent review left it, until GitHub's search shows a review as new (or WRITE_KEEP_MS). */
