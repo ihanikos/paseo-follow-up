@@ -143,7 +143,7 @@ import { ListedPlugin } from "./server/listed-plugin";
 import { PluginList, type DaemonPluginRow } from "./server/plugin-list";
 import { Forgejo, forgejoInstalled, FORGEJO_DETAIL_RPC, FORGEJO_PLUGIN_ID, FORGEJO_TIMEOUT_MS } from "./server/forgejo";
 import type { PluginRow } from "./shared/send-to-paseo";
-import { PaseoGateway, paseoHome, clientEntry, daemonOptions, closeConnections, sessionGuardHolds, sessionGuardOwnsInterruption, compactionJustDelivered } from "./server/daemon";
+import { PaseoGateway, checkoutRepo, paseoHome, clientEntry, daemonOptions, closeConnections, sessionGuardHolds, sessionGuardOwnsInterruption, compactionJustDelivered } from "./server/daemon";
 import { mcpSource } from "./server/mcp-source";
 import * as agentText from "./shared/agent-text.mjs";
 import { excludeStack } from "./server/exclusions";
@@ -152,7 +152,10 @@ import { lifecycleWrite, recoveryBatch } from "./shared/follow-up";
 import { Deployments } from "./server/deployments";
 import { DeployHealth, DeployHealthStore } from "./server/deploy-health";
 import { DEPLOY_CHECK_KEY, deployWaits } from "./shared/deploy-wait";
-import { AgentHooks } from "./server/agent-hooks";
+import { AgentHooks, guardOff } from "./server/agent-hooks";
+import { PrGuardSocket } from "./server/pr-guard-socket";
+import { PrShellGuard, ShellFacts, takesSteps } from "./server/pr-shell-guard";
+import { StepPermissions } from "./server/step-permissions";
 import { CodexHooks } from "./server/codex-hooks";
 import { NO_SESSION, withSessionMcp } from "./server/session-mcp";
 import { attachableTools, nativeTools, nativeToolsAvailable, PREFIX, toolDelivery, type Invoke, type Live } from "./server/native-tools";
@@ -184,7 +187,7 @@ import { LandedCloses, releaseReader } from "./server/landed-closes";
 import { mineOf, readFailedEmpty, type PrInboxView } from "./shared/pr-inbox";
 import { TheirWord } from "./server/their-word-gate";
 import { BY_AGENT } from "./shared/activity";
-import { moreAllowed, noteStopped, StepGate, stepPlan, type StepArgs, type StepContext } from "./server/pr-steps-gate";
+import { agentsAbove, moreAllowed, noteStopped, SHELL_STEP, StepGate, stepPlan, type StepArgs, type StepContext } from "./server/pr-steps-gate";
 import { askPrReader, OutdatedAsks } from "./server/outdated-asks";
 import { FinishGitReader, restoreMcpConfig, writeFinishGit } from "./server/finish-git";
 import { foldersOf, knowsFolder } from "./server/proven-folder";
@@ -4918,13 +4921,25 @@ export default function contribute(host: PluginServerContext) {
     back: async key => (await prInbox()).undoBase(key),
   };
   const prPage = () => rpcBridge.call("follow.pr-inbox", {}) as Promise<PrInboxView>;
+  // The shell's steps pass the same gate (docs/prs.md#the-shell): the agents' hook asks over a socket before a command runs.
+  const shellFacts = new ShellFacts({
+    known: async () => {
+      const page = await prPage().catch(() => null);
+      return [...(await store.snapshot()).workspaces.flatMap(w => w.prs.flatMap(p => p.snapshot ? [{ key: p.key, open: p.snapshot.state === "OPEN", draft: p.snapshot.draft, headBranch: p.snapshot.headBranch }] : [])),
+        ...(page?.prs ?? []).map(p => ({ key: prKeyOf(p.repo, p.number), open: p.state === "OPEN", draft: p.draft, headBranch: p.headRef }))];
+    },
+    rest: (repo, path) => withGithub({ path: "pr-actions", priority: "agent" }, () => githubApi().rest(repo, path)), origin: folder => checkoutRepo(folder),
+  });
   /** Whether the developer opened it, from any of their accounts; null: not known. */
   const minePr = async (key: string): Promise<boolean | null> => {
     const at = (await store.snapshot()).workspaces.flatMap(w => w.prs).find(p => p.key.toLowerCase() === key.toLowerCase())?.snapshot, author = at?.reviewers?.author;
     if (at?.mine !== undefined) return at.mine;
     if (author) return reviewRules().logins.some(l => l.toLowerCase() === author.toLowerCase());
     const page = await prPage(), row = page.prs.find(p => prKeyOf(p.repo, p.number).toLowerCase() === key.toLowerCase());
-    return row ? mineOf(row, page.logins) : null;
+    if (row) return mineOf(row, page.logins);
+    // Opened a moment ago, so nothing here follows it yet.
+    const by = await shellFacts.author(key);
+    return by ? reviewRules().logins.some(l => l.toLowerCase() === by.toLowerCase()) : null;
   };
   const stepGate = new StepGate({
     assistant: caller => theirWord.applies(caller), store, mode: questionMode,
@@ -4932,6 +4947,11 @@ export default function contribute(host: PluginServerContext) {
       if (await theirWord.applies(caller)) return await assistantHolder(await wordAgent(caller), currentAssistant, store) ?? null;
       const id = (await wordAgent(caller) as { workspaceId?: string | null }).workspaceId;
       return (await store.snapshot()).workspaces.find(w => w.id === id && w.enable_tracking && !w.archived) ?? null;
+    },
+    family: async caller => {
+      const { agents } = await gateway.directory.read(), state = await store.snapshot();
+      const above = await agentsAbove(caller, id => agents.find(r => r.agent.id === id)?.agent, { loaded: id => isLoaded(gateway.directory.cached(id)), assistant: a => assistantCaller(a, currentAssistant) });
+      return above.map(a => ({ agent: a.id, holder: state.workspaces.find(w => w.id === a.workspaceId && w.enable_tracking && !w.archived) ?? null }));
     },
     workflow: async repo => workflowFor(await prWorkflow.read(), repo, reviewRules().logins).workflow,
     mine: minePr,
@@ -4959,7 +4979,7 @@ export default function contribute(host: PluginServerContext) {
   const cardActions = new AgentActions({ ...agentActionDeps, theirWord: undefined, prSteps: undefined, approvals: undefined, inbox: { list: () => inbox.list(), act: input => inbox.act(input), noteAction: async () => undefined },
     rpc: { validate: (method, input) => agentActionDeps.rpc!.validate(method, input), call: (method, input, actor) => agentActionDeps.rpc!.call(method, input, method === "follow.answer-question" ? actor : DEVELOPER) } });
   const cardWorld = async (): Promise<CardWorld> => ({ state: await store.snapshot(), rows: (await inbox.list()).rows, now: Date.now(), timeZone: deviceZone.value, workflows: await prWorkflow.read().then(config => ({ config, logins: reviewRules().logins }), () => null) });
-  const stepDry = (args: StepArgs) => stepPlan(args, {
+  const stepDry = (args: StepArgs) => args.tool === SHELL_STEP ? shellGuard.plan(args) : stepPlan(args, {
     always: change => rpcBridge.call("follow.set-pr-workflow", change),
     dry: (by, tool, given) => cardActions.dry(by, tool, given), context: stepContext,
     heads: async () => new Map((await store.snapshot()).workspaces.flatMap(w => w.prs.map(p => [p.key, p.snapshot?.head ?? null] as const))),
@@ -4970,6 +4990,15 @@ export default function contribute(host: PluginServerContext) {
       return typeof said === "string" ? said : { ...said, detail: [more, said.detail].filter(Boolean).join(" ") };
     },
   });
+  const stepPermissions = new StepPermissions(directory);
+  void ready.then(() => stopped || loadError ? undefined : stepPermissions.start()).catch(() => undefined);
+  const shellGuard = new PrShellGuard({
+    always: change => rpcBridge.call("follow.set-pr-workflow", change),
+    facts: shellFacts, gate: stepGate, context: stepContext, permissions: stepPermissions, log: line => console.warn(`[follow-up] ${line}`),
+    workflow: async repo => workflowFor(await prWorkflow.read(), repo, reviewRules().logins).workflow, mine: key => minePr(key),
+  });
+  const guardSocket = new PrGuardSocket(directory, { takes: takesSteps, check: call => ready.then(() => shellGuard.check(call)) });
+  void ready.then(() => stopped || loadError ? undefined : guardSocket.start()).catch(error => console.warn(`[follow-up] the shell guard isn't running: ${error instanceof Error ? error.message : String(error)}`));
   stepCards = new CardWorkers(workspaceId => new CardActs({
     at: workspaceId, store, reachable: () => dispatcher.reachable(), dry: (_tool, args) => stepDry(args as StepArgs), world: cardWorld,
     send: questionId => engine.sendAnswer(workspaceId, questionId), asked: () => feeds.home(), log: line => console.warn(`[follow-up] ${line}`),
@@ -5622,7 +5651,7 @@ export default function contribute(host: PluginServerContext) {
     // Paseo has off is never run.
     tools: async () => {
       if ((await providerCatalog.read().catch(() => null))?.providers.some(p => p.id === "codex" && p.available)) await askCodex().catch(() => undefined);
-      return { config: await paseoConfig(), nativeAgents: await nativeAgentCount(directory), hookError, codexHooksOff: codexHooks.notRunning() };
+      return { config: await paseoConfig(), nativeAgents: await nativeAgentCount(directory), hookError, codexHooksOff: codexHooks.notRunning(), guardOff: await guardOff(directory) };
     },
   });
   handle(rpc.onboardingChecksRpc, async ({ fresh }, { paseo }) => { await requireReady(); seen(); return readiness.run(!!fresh); });
@@ -5964,7 +5993,7 @@ export default function contribute(host: PluginServerContext) {
     gateway.directory.onAgentsChanged = () => {};
     gateway.directory.onWorkspacesRead = () => {}; workspaceStates.stop();
     clearInterval(reviewTimer); archiveReview.stop();
-    stopped = true; cardActs?.stop(); stepCards?.stop(); void terminalRuns.stop(); terminalOutput.stop(); terminalScreens.stop(); void prReviewsMade?.then(r => r.held.stop(), () => undefined); signInMade?.stop(); wait.close(); updater.stop(); pluginMove.stop(); governor.stop(); if (timer) clearTimeout(timer); if (aboutTimer) clearTimeout(aboutTimer); if (linkedTimer) clearTimeout(linkedTimer); if (titleTimer) clearTimeout(titleTimer); if (reportTimer) clearTimeout(reportTimer); aiJobs.stop(); inboundKept?.stop(); relayKept?.stop(); answersKept?.stop(); bundleKept?.stop(); owedKept?.stop(); void telegram.stop(); void slackKept?.stop(); slackInboundKept?.stop(); slackRelayKept?.stop(); slackVoicePool?.close(); voicePoolKept?.close(); dispatcher.stop(); heldPlans.stop(); ranker = null; if (inboxTimer) clearTimeout(inboxTimer); inbox.stop(); fullConversations.stop(); queue.stop(); rpcTiming.stop(); if (hookTimer) clearInterval(hookTimer); clearInterval(ghCommandsTimer); if (dueTimer) clearInterval(dueTimer); if (prsWarmTimer) clearTimeout(prsWarmTimer); memoryWatch?.stop(); displayOff?.(); usageWatch?.close(); removers.forEach(remove => remove());
+    stopped = true; void guardSocket.stop(); stepPermissions.stop(); cardActs?.stop(); stepCards?.stop(); void terminalRuns.stop(); terminalOutput.stop(); terminalScreens.stop(); void prReviewsMade?.then(r => r.held.stop(), () => undefined); signInMade?.stop(); wait.close(); updater.stop(); pluginMove.stop(); governor.stop(); if (timer) clearTimeout(timer); if (aboutTimer) clearTimeout(aboutTimer); if (linkedTimer) clearTimeout(linkedTimer); if (titleTimer) clearTimeout(titleTimer); if (reportTimer) clearTimeout(reportTimer); aiJobs.stop(); inboundKept?.stop(); relayKept?.stop(); answersKept?.stop(); bundleKept?.stop(); owedKept?.stop(); void telegram.stop(); void slackKept?.stop(); slackInboundKept?.stop(); slackRelayKept?.stop(); slackVoicePool?.close(); voicePoolKept?.close(); dispatcher.stop(); heldPlans.stop(); ranker = null; if (inboxTimer) clearTimeout(inboxTimer); inbox.stop(); fullConversations.stop(); queue.stop(); rpcTiming.stop(); if (hookTimer) clearInterval(hookTimer); clearInterval(ghCommandsTimer); if (dueTimer) clearInterval(dueTimer); if (prsWarmTimer) clearTimeout(prsWarmTimer); memoryWatch?.stop(); displayOff?.(); usageWatch?.close(); removers.forEach(remove => remove());
     // One deadline for every wait (worker-stop-never-waits-on-a-stuck-pass, server/teardown.ts): start-up and the work
     // in flight may be stuck on a daemon or CLI that never answers. Work that ends inside the deadline is saved; what
     // outlives it can't write, because the store closes before the lock is released. Nothing is awaited before

@@ -25,22 +25,28 @@ const USED_KEPT_MS = 30 * 86_400_000;
 const PASS_GAP_MS = 5 * 60_000;
 /** A small read of the chat first, and a longer one when the turn began before it. */
 const TAILS = [60, 400] as const;
+/** What an agent was asked for counts until it is done, so only a chat whose newest rows don't allow it is read this far back. */
+const FAR = 1_200;
+/** How long a word to an agent counts for the agents it started. */
+const PASSED_ON_MS = 7 * 86_400_000;
 const CARDS_LINKS_MAX = 10;
 
 type Entry = TailRow;
 /** The turn an agent is in; null when this worker hasn't seen it start. */
 export type TurnNow = { id: string | null; at: number | null } | null;
 type Used = { message: string; verb: Verb; target: string; at: string; /** It named no pull request: used up for all of them. */ loose?: true };
+/** An agent above another one. `own`: its workspace's open pull requests. */
+export type Above = { agent: string; own: readonly string[]; /** Known.ended */ ended?: Known["ended"] };
 /** An agent that isn't the Assistant (a-pr-step-needs-permission): `own` is its workspace's open pull requests, and its words count until it is done. */
-export type WordAs = { own: readonly string[] | null; /** Known.ended */ ended?: Known["ended"]; refuse(covers: readonly Cover[]): Promise<unknown> };
+export type WordAs = { own: readonly string[] | null; /** Known.ended */ ended?: Known["ended"]; /** The agents above it, by Paseo's parent link: a word to them is one to it, about their own pull requests. */ family?: readonly Above[]; refuse(covers: readonly Cover[]): Promise<unknown> };
 
 /**
  * The developer's messages since the Assistant's last finished answer, oldest first: every one of this turn, and the ones
  * still unanswered when it began. Not knowing when the turn began, only the chat's newest prompt can count.
  */
-export async function theirMessages(read: (limit: number) => Promise<ChatTail>, agentId: string, sources: Sources, turn: TurnNow, now: number, questionOf: (id: string) => string | null = () => null, /** Not only this turn's: what an agent was asked for holds until it is done. */ all = false): Promise<Said[]> {
+export async function theirMessages(read: (limit: number) => Promise<ChatTail>, agentId: string, sources: Sources, turn: TurnNow, now: number, questionOf: (id: string) => string | null = () => null, /** Not only this turn's: what an agent was asked for holds until it is done. */ all: boolean | number = false): Promise<Said[]> {
   let entries: Entry[] = [], from = 0, start = false;
-  for (const limit of all ? TAILS.slice(-1) : TAILS) {
+  for (const limit of typeof all === "number" ? [all] : all ? TAILS.slice(-1) : TAILS) {
     const tail = await read(limit);
     entries = tail.entries; start = tail.start;
     if (all) break;
@@ -95,7 +101,7 @@ const isPrompt = (item: unknown): boolean => {
 };
 
 const DO: Record<Verb, string> = { merge: "Merge", "merge-when-ready": "Merge when ready:", "fast-track": "Fast-track", approve: "Approve", unapprove: "Take back your approval of", review: "Send your review of", "request-changes": "Request changes on", reply: "Reply on", close: "Close", archive: "Archive", report: "File",
-  open: "Open", ready: "Mark ready for review:", draft: "Turn back into a draft:", "ask-review": "Ask for a review on", "unask-review": "Take back a review request on", label: "Add a label to", unlabel: "Remove a label from", assign: "Assign", unassign: "Unassign", retarget: "Change the base branch of", resolve: "Resolve a thread on" };
+  open: "Open", ready: "Mark ready for review:", draft: "Turn back into a draft:", "ask-review": "Ask for a review on", "unask-review": "Take back a review request on", label: "Add a label to", unlabel: "Remove a label from", assign: "Assign", unassign: "Unassign", retarget: "Change the base branch of", resolve: "Resolve a thread on", reopen: "Reopen", comment: "Comment on", update: "Update" };
 const WHAT: Record<Target["kind"], [string, string]> = { pr: ["pull request", "pull requests"], issue: ["issue", "issues"], workspace: ["workspace", "workspaces"], report: ["report", "reports"] };
 const REASON = { completed: "as completed", not_planned: "as not planned", duplicate: "as a duplicate" } as const;
 /** "Merge acme/app#12", "Archive 3 workspaces". */
@@ -168,8 +174,14 @@ export class TheirWord {
     try {
       const questions = (await this.d.store.snapshot()).assistant?.questions ?? [];
       const asked = (id: string) => { const q = questions.find(q => q.id === id); return q ? [q.title, q.question, q.text].filter(Boolean).join("\n") : null; };
-      const [messages, known] = await Promise.all([theirMessages(limit => this.d.read(caller, limit), caller, this.d.sources, this.d.turn(caller), this.now(), asked, !!as?.own), this.d.known()]);
-      covers = coveredBy(messages, act, as?.own ? { ...known, own: as.own, ended: as.ended ?? [] } : known);
+      const known = await this.d.known(), judge = async (all: boolean | number) => {
+        const { said, cut } = await this.messages(caller, asked, all, as?.family ?? []), covers = coveredBy(said, act, as?.own ? { ...known, own: as.own, ended: as.ended ?? [] } : known);
+        // A later no can stand in the rows of another chat that weren't read, unless their word is newer than all of those.
+        const sure = (id: string) => said.filter(m => m.id === id).every(m => [...cut].every(([chat, from]) => chat === (m.chat ?? caller) || (m.at !== undefined && m.at > from)));
+        return { cut: cut.size > 0, covers: as?.own ? covers.map(c => c.by && !sure(c.by) ? { ...c, by: null, why: "Follow-up couldn't read the whole chat to see whether you took it back." } : c) : covers };
+      };
+      const near = await judge(!!as?.own);
+      covers = as?.own && near.cut && near.covers.some(c => !c.by) ? (await judge(FAR)).covers : near.covers;
     } catch (error) {
       console.warn(`[follow-up] couldn't read what the developer said before ${act.verb}: ${messageOf(error)}`);
       return refuse(act.targets.map(target => ({ target, by: null, why: "Follow-up couldn't read the chat just now to see whether you said so." })));
@@ -192,6 +204,19 @@ export class TheirWord {
     return out;
   }
 
+  /** Theirs to this agent, and with `family` to the agents above it, in the order they wrote them: a later no takes back what an earlier one allowed. `cut`: the chats with rows before these that weren't read, and when the oldest one that was is from. */
+  private async messages(caller: string, asked: (id: string) => string | null, all: boolean | number, family: readonly Above[]): Promise<{ said: Said[]; cut: ReadonlyMap<string, number> }> {
+    const cut = new Map<string, number>();
+    const of = (agent: string) => theirMessages(async limit => { const tail = await this.d.read(agent, limit); const from = Date.parse(tail.entries[0]?.timestamp ?? ""); if (tail.start) cut.delete(agent); else cut.set(agent, Number.isFinite(from) ? from : Infinity); return tail; }, agent, this.d.sources, this.d.turn(agent), this.now(), asked, all);
+    const own = await of(caller), since = this.now() - PASSED_ON_MS;
+    const above = await Promise.all(family.map(async f => (await of(f.agent)).map((m): Said => ({ ...m, chat: f.agent, ...(f.own.length ? { own: f.own } : {}), ...(f.ended?.length ? { ended: f.ended } : {}),
+      // Without its own id it can't be used up for both of them, and without a time, or after so long, nobody knows that it still holds: it only takes back.
+      ...(m.id.startsWith("seq-") || m.at === undefined || m.at < since ? { maybe: true as const } : {}) }))));
+    if (!above.some(a => a.length)) return { cut, said: own };
+    // One without a time stands as late as it can: just before the next one of its own chat, else last.
+    const placed = [...above, own].flatMap(chat => { let next = Infinity; return [...chat].reverse().map(m => ({ m, at: next = m.at ?? next })).reverse(); });
+    return { cut, said: placed.map((x, i) => ({ ...x, i })).sort((a, b) => a.at === b.at ? a.i - b.i : a.at - b.at).map(x => x.m) };
+  }
   private turnOf<T>(work: () => Promise<T>): Promise<T> { const next = this.tail.then(work); this.tail = next.catch(() => undefined); return next; }
   private async load(): Promise<Used[]> {
     if (this.used) return this.used;
