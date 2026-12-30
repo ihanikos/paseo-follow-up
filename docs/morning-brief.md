@@ -355,9 +355,16 @@ sits last in Needs you (Home and the sidebar view) and no number counts it (`cou
 strip, the sidebar badge and the message's Catch up all count the rows that need the developer. While it shows, it is
 the one call to action, so the message's footer has no Connect button; after Remove the footer offers it.
 
-**Nothing runs unset**: a fresh install's Sources switch (`enable_compass`) starts off, written once at its first start
-(`freshDefault`); turning a source on (Settings, the Ready card, `set_compass`) turns it on while that default still
-holds it. Existing installs keep their switch.
+**Nothing runs unset**: a new install's Sources switch (`enable_compass`) starts off, written once at the first start of
+an install where no earlier version ran (`freshDefault`, `onboarding.json` `sourcesDefault`); turning a source on
+(Settings, the Ready card, `set_compass`) turns it on while that default still holds it. An install that began before,
+or whose history can't be read, keeps its switch.
+
+**Sources is off** (`offRow`): versions 2.8.0 to 2.11.x wrote that default at the update too, on an install that began
+before 2.8.0. What was there before isn't saved, so nothing turns it back on by itself. Such an install, with sources
+and the switch untouched since, gets one row in the invite's place: "Sources is off" · Turn on · the two-click Remove.
+Remove is recorded in `source-setup.json` (`follow.dismiss` `{alert: "follow-up/sources-off"}`, with Undo). Turned on
+once, by whatever way (`switchSet`, `displaySaved`), the row is over: an "off" after that is by hand.
 
 ## The day line
 

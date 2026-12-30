@@ -1,0 +1,2 @@
+- Follow-up now reads Hebrew, Korean, Russian and every other script as well as English: a second request in an agent's message is no longer lost, similar issues are found, and the Assistant finds a workspace by its name.
+- Two tasks or two questions with nothing but emoji in them are no longer taken for the same one.

@@ -1,5 +1,6 @@
 import { forgeOf, NAMED_REF_IN_TEXT, parsePrKey, prKeyOf, prOfUrl, prRef } from "./forge";
 import { compareQuestions, normWords } from "./questions";
+import { otherScript } from "./words";
 
 /**
  * Whether an open ask is outdated (docs/needs-you.md "No outdated asks"). Pure: it reads facts and says what it found;
@@ -123,7 +124,7 @@ const ONLY_PRS = [
   `^(?:please\\s+)?get\\s+${PRS}\\s+${DONE}(?:\\s*(?:,\\s*(?:and|then)|,|and|then|&)\\s*(?:${DONE}|${VERBS}\\s+${THEM}))*${TAIL}`,
   `${GREEN.source}(?:please\\s+)?${VERBS}(?:\\s+${THEM})?${TAIL}`,
 ].map(x => new RegExp(x, "i"));
-/** Any of these beside it may be a second thing to do, or one that waits for the merge. */
+/** Any of these beside it may be a second thing to do, or one that waits for the merge. English only, so a purpose in another script is never read as nothing more (`otherScript`). */
 const MORE = new RegExp(`\\?|\\b(?:${TODO})\\b`, "i");
 /** Answers a merge settles, whichever was meant. */
 const SETTLED_OPTION = /^(?:yes|no|(?:merge|approve|review)(?:d)?(?: it| them| now)?|not (?:yet|now)|wait|hold|later|skip|done)$/i;
@@ -192,7 +193,7 @@ function onlyAboutPrs(a: OpenAsk, titles: readonly string[]): boolean {
   const said = title.replace(/\?+$/, "").replace(/\bplease\b/gi, "").replace(new RegExp(`\\bthen(?=\\s+${VERB}\\b)`, "gi"), "");
   // What stands behind the shape, after a stop or in parentheses, is read like the words beside it.
   const [, line = "", rest = ""] = /^([^:;.(]*)(.*)$/.exec(said.replace(GREEN, "")) ?? [];
-  if (!ONLY_PRS.some(shape => shape.test(title)) || MORE.test(line) || asksMore(rest.replace(/[()]/g, "\n"), asked)) return false;
+  if (!ONLY_PRS.some(shape => shape.test(title)) || MORE.test(line) || otherScript(line) || asksMore(rest.replace(/[()]/g, "\n"), asked)) return false;
   if (a.links.length !== linkedPrs(a.links).length) return false;
   return !a.body.some(b => normWords(b) !== normWords(a.title) && asksMore(plain(b).replace(/[()]/g, "\n"), asked)) && a.options.every(o => SETTLED_OPTION.test(normWords(o)));
 }

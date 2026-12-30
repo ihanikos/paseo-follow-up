@@ -777,6 +777,9 @@ waiting one, and a waiting one says what moves it ("Check alert emails in stagin
   agent's exact whole title updates its task (a repeated write); a similar one (0.5 or more) is refused with up to 3 lines,
   `Similar open task: <id> "<title>" (<status>). Update it by id, or pass new=true for a separate task.`, and `new: true`
   adds it anyway. Clean writes add nothing. Renames keep the id and are never checked.
+- **Words of people's text** (invariant 1649, `a-word-is-a-word-in-any-script`) are split in one place, `shared/words.ts`,
+  for every script: questions, tasks, asks, look-alike issues, the Assistant's routing and agent names. Never split
+  them on `[^a-z0-9]`; `tests/words.test.ts` lists the places that may.
 - **Task ids** (invariant `a-task-id-resolves-or-names-the-open-tasks`, `resolveTask` in `shared/task-dup.ts`). A unique
   prefix of 8 or more characters names a task (`update_obligation` `id`, `ask_question` `task`). An unknown id is
   refused with the open tasks' full ids, titles and status, so the agent can retry with the right one.

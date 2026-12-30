@@ -9,6 +9,7 @@ import { parsePrKey, refOf, prRef, KEY_PREFIX_SOURCE } from "./forge";
 import { lazySchema } from "./lazy-schema";
 import { runsNow, type Quiet } from "./questions";
 import { LOAD_TURNS_MAX } from "./coordination";
+import { plainWords } from "./words";
 
 /**
  * The "Needs you" inbox: one flag per root agent that only the developer clears, by signing it off or
@@ -852,8 +853,7 @@ export function endedPrs(workspaces: readonly { enable_tracking: boolean; archiv
  * the same words once case, punctuation and spacing are set aside. A different ask is news and flags as usual.
  */
 export function sameAsk(a: string, b: string): boolean {
-  const norm = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}#]+/gu, " ").trim();
-  return !!norm(a) && norm(a) === norm(b);
+  return !!plainWords(a) && plainWords(a) === plainWords(b);
 }
 /** What needs_you tells an agent whose restated ask the developer had dismissed. */
 export const DISMISSED_ASK_NOTE = "The developer dismissed this ask: it no longer needs them, so it wasn't flagged again and nothing was sent. Don't raise it again; if something really changed, say what changed in a new ask.";
