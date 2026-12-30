@@ -178,8 +178,8 @@ export type StepArgs = { by: string; tool: AgentTool | typeof SHELL_STEP; args: 
 export const alwaysChange = ({ repo, step }: Always) => ({ repo, steps: { [step]: "agent" as const }, ...(step === "reply" ? { reviewComments: "reply" as const } : {}), answered: true as const });
 const alwaysDo = ({ repo, step }: Always) => `agents ${step === "reviewers" ? "ask people you saved for reviews" : SWITCH_CAN[step]} by themselves in ${repo}`;
 export const alwaysWords = (a: Always): string => `From then on ${alwaysDo(a)}, on your own pull requests.`;
-/** The same once it was pressed. */
-export const alwaysSaid = (a: Always): string => `From now on ${alwaysDo(a)}.`;
+/** The same right after the press, when it is still being saved. */
+export const alwaysSaid = (a: Always): string => `Saving it: ${alwaysDo(a)} from now on.`;
 type Allowed = { id: string; threads: readonly { id: string; last: string }[] };
 /** What the developer ticked in New (a start's `allows`), for a call on `key`: that agent, that pull request and the threads open then; else null. */
 export const startAllows = (caller: string, key: string, a: DispatchRecord["allows"] | null): Allowed | null =>

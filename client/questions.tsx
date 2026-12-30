@@ -368,8 +368,8 @@ function QuestionBodyBody({ workspace: w, question: q, theme, compact, now = Dat
       success: result => {
         const d = result.question.answer?.delivery;
         const always = q.options.find(o => o.letter === chosen)?.always;
-        // Said with the way back to it (a-pr-step-needs-permission). When it can't be saved, a new card says so.
-        if (always && d?.state !== "failed" && d?.state !== "cancelled") { pushToast("success", always, [{ kind: "open", label: tr("app.alertRows.openSettings"), onPress: () => openSettingsAt("reviewers") }]); return null; }
+        // Said with the way back to it (a-pr-step-needs-permission). It is only being saved now; when it can't be, a new card says so.
+        if (always && d?.state !== "failed" && d?.state !== "cancelled") { pushToast("info", always, [{ kind: "open", label: tr("app.alertRows.openSettings"), onPress: () => openSettingsAt("reviewers") }]); return null; }
         if (d?.state === "sent") return { message: `Sent to ${agent}` };
         if (d?.state === "failed" || d?.state === "cancelled") return { tone: "warning", message: deliveryStatus({ state: d.state, reason: d.reason }).detail };
         // Recorded and queued: Follow-up sends it within seconds and retries on its own.

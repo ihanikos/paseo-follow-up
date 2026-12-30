@@ -134,7 +134,7 @@ test("Always in this repository does the step, and from then on agents take it a
   const f = await world(t), ask = () => f.act("add_reviewers", { prs: [KEY], reviewers: ["dana-k"] });
   await ask();
   const [q] = await f.questions(), always = q!.options[2]!;
-  assert.deepEqual([q!.options.map(o => o.label), always.always], [["Do it", "Not now", "Always in this repository"], "From now on agents ask people you saved for reviews by themselves in example/app."]);
+  assert.deepEqual([q!.options.map(o => o.label), always.always], [["Do it", "Not now", "Always in this repository"], "Saving it: agents ask people you saved for reviews by themselves in example/app from now on."]);
   assert.equal(always.consequence, "Does it now. From then on agents ask people you saved for reviews by themselves in example/app, on your own pull requests.");
   await f.answer("Q1", "C");
   assert.deepEqual(f.w.ran, ["ask dana-k on example/app#1"], "once");
@@ -158,7 +158,7 @@ test("Always is taken as the app presses it: from the list, from the workspace's
     const f = await world(t);
     await f.act("add_reviewers", { prs: [KEY], reviewers: ["dana-k"] });
     const sent = await read(await f.store.snapshot()), always = sent.options[2]! as Question["options"][number] & { starts?: string };
-    assert.match(always.always!, /by themselves in example\/app\.$/, name); assert.match(always.starts!, /^do:/, name); assert.ok(!("acts" in sent), name);
+    assert.match(always.always!, /by themselves in example\/app from now on\.$/, name); assert.match(always.starts!, /^do:/, name); assert.ok(!("acts" in sent), name);
     const doIt = (sent.options[0] as { starts?: string }).starts;
     assert.notEqual(always.starts, doIt, "each option says its own");
     await assert.rejects(f.answer(sent.id, "C", false, { starts: doIt, whole: true }), /changed since you saw it/, "another option's press isn't this one's");
