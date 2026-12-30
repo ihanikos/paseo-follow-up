@@ -43,7 +43,7 @@ import { WORKS_WELL_IDS, worksWellViewSchema } from "./works-well";
 import { z } from "zod";
 import { HISTORY_KINDS, pageInput } from "./paged";
 import { batchGlanceSchema, prGlanceSchema, questionGlanceSchema, taskGlanceSchema, prActionGlanceSchema } from "./history";
-import { actionChangeSchema, dispatchActionSchema, dispatchInputSchema, dispatchRecordSchema, settingsChangeSchema } from "./dispatch";
+import { actionChangeSchema, dispatchActionSchema, dispatchInputSchema, dispatchRecordSchema, settingsChangeSchema, TYPED_PARTS, TYPED_PARTS_MAX } from "./dispatch";
 import { agentTreeNodeSchema, inboxRowSchema, subagentCountsSchema } from "./inbox";
 import { briefSchema } from "./brief";
 import { batchSchema, excludedStackSchema, idSchema, prSchema, textSchema, workspaceSchema } from "./model";
@@ -837,7 +837,7 @@ const followLineSchema = lazySchema(() => z.object({ question: z.object({ id: z.
 const dispatchIdInput = lazySchema(() => z.strictObject({ dispatchId: idSchema }));
 export const dispatchSourcesRpc = defineRpc({ name: "follow.dispatch-sources", input: lazySchema(() => z.strictObject({ fresh: z.boolean().optional(), query: z.string().trim().min(1).max(200).optional() })), output: lazySchema(() => z.unknown()) });
 export const dispatchPreviewRpc = defineRpc({ name: "follow.dispatch-preview", input: dispatchInputSchema, output: lazySchema(() => z.unknown()) });
-export const dispatchRpc = defineRpc({ name: "follow.dispatch", input: lazySchema(() => dispatchInputSchema.extend({ expectHash: z.string().max(40).optional(), /** The outbox item another host queued it under (facts `startsOnce`): the same one again starts nothing more. */ handed: z.string().min(1).max(70).optional() })), output: lazySchema(() => z.unknown()) });
+export const dispatchRpc = defineRpc({ name: "follow.dispatch", input: lazySchema(() => dispatchInputSchema.extend({ expectHash: z.string().max(40).optional(), /** The outbox item another host queued it under (facts `startsOnce`): the same one again starts nothing more. */ handed: z.string().min(1).max(70).optional(), /** Which of these words the person typed themselves, not filled in for them: only those count as theirs (only-their-message-counts). No tool takes it. */ typed: z.array(z.enum(TYPED_PARTS)).max(TYPED_PARTS_MAX).optional() })), output: lazySchema(() => z.unknown()) });
 export const dispatchRecordsRpc = defineRpc({ name: "follow.dispatch-records", input: lazySchema(() => z.strictObject({})), output: lazySchema(() => z.object({ records: z.array(dispatchRecordSchema) })) });
 export const dispatchUndoRpc = defineRpc({ name: "follow.dispatch-undo", input: lazySchema(() => z.strictObject({ dispatchId: idSchema, /** Only cancel it, while it still waits to start. */ queued: z.literal(true).optional() })), output: dispatchRecordSchema });
 export const dispatchActionsRpc = defineRpc({ name: "follow.dispatch-actions", input: lazySchema(() => z.strictObject({})), output: lazySchema(() => z.object({ actions: z.array(dispatchActionSchema), edited: z.boolean() })) });
