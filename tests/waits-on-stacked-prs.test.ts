@@ -8,10 +8,12 @@ import { parsePr } from "../server/github";
 import { checksOf } from "../server/gitlab";
 import { sameSnapshot } from "../server/engine";
 import { CheckWatches } from "../server/check-watches";
+import type { Channel } from "../server/message-queue";
+import type { QueueItem } from "../shared/queue";
 import { waitForChecksAnswer } from "../server/wait-for-checks";
 import { mergeBlockers } from "../shared/pr-actions";
 import { checksState } from "../shared/pr-status";
-import { WATCH_NO_CHECKS_MS, WATCH_SETTLE_MS, watchVerdict, type CheckWatch, type WatchedPr } from "../shared/check-watch";
+import { WATCH_NO_CHECKS_MS, WATCH_SETTLE_MS, checkWatchFileSchema, watchVerdict, type CheckWatch, type WatchedPr } from "../shared/check-watch";
 
 /**
  * a-wait-ends-when-only-the-stack-is-left (invariant 876.5): on a PR stacked on an open one, Graphite's own check stays in progress
@@ -109,17 +111,18 @@ test("GitLab's jobs are named too", () => {
   assert.deepEqual(checksOf({ sha: HEAD, head_pipeline: { sha: HEAD, status: "running" } }, [{ id: 1, name: "unit", status: "running" }, { id: 2, name: "lint", status: "success" }]).runningChecks, ["unit"]);
 });
 
-async function bench(t: { after: (f: () => Promise<void>) => void }, over: Record<string, unknown> = {}) {
+const channelOf = (store: CheckWatches): Channel => { let channel!: Channel; store.attachQueue({ register: (_: string, c: Channel) => { channel = c; } } as never); return channel; };
+async function bench(t: { after: (f: () => Promise<void>) => void }, over: Record<string, unknown> = {}, deliver?: () => Promise<void>) {
   const directory = await tempDir(t, "stacked-waits-");
   const w = { id: "ws1", mainAgentId: "a1", contributorAgentIds: [], enable_tracking: true, archived: false, enable_auto_sends: false, batches: [] as unknown[], prs: [pr([])], ...over };
-  const at = { now: T0 };
-  const store = trackPersistence(directory, new CheckWatches(directory, { snapshot: async () => ({ workspaces: [w] }) as never, agent: async () => ({ status: "idle", archived: false, workspaceId: "ws1" }), quietSince: () => T0 - 60 * minute, now: () => at.now }));
-  const q = await testQueue(directory); store.attachQueue(q.queue); q.queue.start();
+  const at = { now: T0, status: "idle" };
+  const store = trackPersistence(directory, new CheckWatches(directory, { snapshot: async () => ({ workspaces: [w] }) as never, agent: async () => ({ status: at.status, archived: false, workspaceId: "ws1" }), quietSince: () => T0 - 60 * minute, now: () => at.now }));
+  const q = await testQueue(directory, deliver && { deliver: async target => { await deliver(); return target.recipients[0]!; } }); store.attachQueue(q.queue); q.queue.start();
   t.after(async () => { q.queue.stop(); });
   const read = (runs: Run[], head?: string) => { w.prs = [pr(runs, { at: at.now, head })]; };
   const pass = async (runs: Run[], head?: string) => { at.now += minute; read(runs, head); await store.evaluate(); await q.queue.idle(); };
-  const call = async (runs: Run[] | null, head?: string) => { at.now += minute; return waitForChecksAnswer({ agentId: "a1", prs: ["#31"] }, { state: async () => ({ workspaces: [w] }) as never, watches: store, nudge: async () => { if (runs) read(runs, head); }, hostVersion: async () => "0.23.0" }); };
-  return { directory, store, w, at, pass, call, texts: () => q.delivered.map(d => d.text) };
+  const call = async (runs: Run[] | null, head?: string, watches: CheckWatches = store) => { at.now += minute; return waitForChecksAnswer({ agentId: "a1", prs: ["#31"] }, { state: async () => ({ workspaces: [w] }) as never, watches, nudge: async () => { if (runs) read(runs, head); }, hostVersion: async () => "0.23.0" }); };
+  return { directory, store, w, at, read, pass, call, queue: q.queue, texts: () => q.delivered.map(d => d.text) };
 }
 
 test("one failure is told once per head: a new wait is about the rest", async t => {
@@ -214,4 +217,79 @@ test("after the stack's result: silence on the same head, and passed once the PR
   assert.equal(saved.watches[0].heard, undefined, "a version that doesn't know this result still reads the waits");
   await b.pass([run("unit", "SUCCESS"), graphite({ status: "COMPLETED", conclusion: "SUCCESS", title: "Mergeable" })]);
   assert.equal(b.texts().length, 2); assert.match(b.texts()[1]!, /all checks passed on 5a4b3c2\./);
+});
+
+// What the failure left out of a new wait may never hide something the agent wasn't told.
+const lintFailed = [run("unit", null), run("lint", "FAILURE", 2), run("docs", null, 3), graphite()];
+const lintAgain = [run("unit", null), run("lint", null, 5), run("docs", null, 3), graphite()];
+const lintFailedAgain = [run("unit", null), run("lint", "FAILURE", 5), run("docs", null, 3), graphite()];
+
+test("a failure that waits while another is being sent goes too when it says more", async t => {
+  for (const [why, then, said] of [
+    ["another check failed", [run("unit", null), run("lint", "FAILURE", 2), run("docs", "FAILURE", 3), graphite()], /2 checks failed on 5a4b3c2: lint, docs\. Still running: unit\./],
+    ["the same check, and the others finished", [run("unit", "SUCCESS"), run("lint", "FAILURE", 2), run("docs", "SUCCESS", 3), graphite()], /1 check failed on 5a4b3c2: lint\./],
+  ] as const) {
+    let sends = 0;
+    const b: Awaited<ReturnType<typeof bench>> = await bench(t, {}, async () => {
+      if (sends++) return;
+      await b.call(null); b.at.now += minute; b.read([...then]); await b.store.evaluate();
+      assert.deepEqual(await b.store.list(), [], `${why}: no wait is left to say it`);
+    });
+    await b.call([run("unit", null), run("lint", null, 2), run("docs", null, 3), graphite()]);
+    await b.pass(lintFailed); await b.queue.idle();
+    assert.equal(b.texts().length, 2, why); assert.match(b.texts()[1]!, said);
+    assert.doesNotMatch(why.startsWith("the same") ? b.texts()[1]! : "", /still running/i);
+  }
+});
+
+test("a failure held for a busy turn is dropped when the turn's own call said as much, and one that doesn't name its checks is sent", async t => {
+  for (const reply of [lintFailed, [run("unit", "SUCCESS"), run("lint", "FAILURE", 2), run("docs", "SUCCESS", 3), graphite()]]) {
+    const b = await bench(t);
+    await b.call([run("unit", null), run("lint", null, 2), run("docs", null, 3), graphite()]);
+    b.at.status = "running"; await b.pass(lintFailed); assert.deepEqual(b.texts(), []);
+    assert.equal((await b.call(reply)).done[0]?.result, "failed");
+    b.at.status = "idle";
+    const [held] = [...(b.queue as unknown as { items: Map<string, QueueItem> }).items.values()].filter(i => i.state === "queued"), channel = channelOf(b.store);
+    assert.ok("cancel" in await channel.resolve(held!), "the reply said it");
+    assert.ok("target" in await channel.resolve({ ...held!, ref: { ...held!.ref, failed: '["docs"]' } }), "the reply didn't name that one");
+    const { failed: _, ...older } = held!.ref;
+    assert.ok("target" in await channel.resolve({ ...held!, ref: older as typeof held.ref }), "queued without its checks: a repeat is better than a lost message");
+  }
+});
+
+test("waiting again keeps it known that a failed check was run again", async t => {
+  const b = await bench(t);
+  await b.call(lintFailed); await b.call(lintFailed);
+  await b.pass(lintAgain); await b.call(null);
+  await b.pass(lintFailedAgain);
+  assert.equal(b.texts().length, 1); assert.match(b.texts()[0]!, /1 check failed on 5a4b3c2: lint\. Still running: unit, docs\./);
+});
+
+test("a rerun only the tool call's own read saw counts too", async t => {
+  const b = await bench(t);
+  await b.call(lintFailed); await b.call(lintAgain);
+  await b.pass(lintFailedAgain);
+  assert.equal(b.texts().length, 1); assert.match(b.texts()[0]!, /1 check failed on 5a4b3c2: lint\./);
+  // An older version kept a failure without saying whether the rest had finished: it still reads.
+  await b.store.flush();
+  const path = join(b.directory, "check-watches.json"), saved = JSON.parse(await readFile(path, "utf8"));
+  assert.deepEqual(saved.told[0].result.checks, ["lint"]); assert.equal(typeof saved.told[0].result.finished, "boolean");
+  delete saved.told[0].result.finished;
+  assert.deepEqual(checkWatchFileSchema.parse(saved).told[0]!.result, saved.told[0].result);
+});
+
+test("only the failures the reply named count as heard", async t => {
+  const b = await bench(t);
+  const both = [run("unit", null), run("lint", "FAILURE", 2), run("docs", "FAILURE", 3), graphite()];
+  // Another read lands between the verdict and the reply.
+  const late = Object.assign(Object.create(b.store) as CheckWatches, { replied: async (...args: Parameters<CheckWatches["replied"]>) => { b.read(both); return b.store.replied(...args); } });
+  const first = await b.call(lintFailed, undefined, late);
+  assert.match(first.done[0]!.text, /1 check failed on 5a4b3c2: lint\./);
+  assert.match((await b.call(both)).done[0]?.text ?? "nothing", /2 checks failed on 5a4b3c2: lint, docs\./);
+});
+
+test("a cancelled job is named as the reason when only the stack's check still runs", () => {
+  const fire = judge(pr([run("unit", "SUCCESS"), run("long round", "CANCELLED", 2), graphite()], { required: ["unit", "gate"] })).fire!;
+  assert.equal(fire.kind, "cancelled"); assert.match(fire.text, /1 check cancelled on 5a4b3c2: long round/); assert.match(fire.text, /Required check gate hasn't reported, so GitHub still blocks the merge/);
+  assert.equal(judge(pr([run("unit", "SUCCESS"), run("long round", "CANCELLED", 2), run("docs", null, 3), graphite()], { required: ["unit", "gate"] })).fire, null, "a job still runs");
 });

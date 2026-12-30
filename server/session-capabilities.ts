@@ -65,7 +65,7 @@ export class SessionCapabilities {
     // Follow-up's tools whatever the host is), so it is still recorded, with the prompt state left as it was.
     if (!caps && !how.off) return false;
     const before = this.seen[provider];
-    const { off = false, stdio = false, openedAt } = how;
+    const { off = false, stdio = false, openedAt } = how, opened = openedAt ?? at;
     // Recorded late (a session without tools waits to be confirmed the developer's, server/tools-off-open.ts): a
     // session that opened after it already said what the provider gives now.
     if (openedAt !== undefined && before && before.at > openedAt) return false;
@@ -75,11 +75,11 @@ export class SessionCapabilities {
     const toolsWhy = blocked !== "all" ? undefined : observed ? toolsOffWhy(provider, caps, config) : before?.toolsWhy;
     const agentId = !toolsWhy ? undefined : observed ? str((request as { agentId?: unknown }).agentId) : before?.agentId;
     const prompt = caps ? caps.appendSystemPrompt : before?.appendSystemPrompt;
-    const next: SeenCapabilities = { ...(prompt === undefined ? {} : { appendSystemPrompt: prompt }), blockedTools: blocked, ...(toolsWhy ? { toolsWhy } : {}), ...(agentId ? { agentId } : {}), at };
+    const next: SeenCapabilities = { ...(prompt === undefined ? {} : { appendSystemPrompt: prompt }), blockedTools: blocked, ...(toolsWhy ? { toolsWhy } : {}), ...(agentId ? { agentId } : {}), at: opened };
     const same = before && before.appendSystemPrompt === next.appendSystemPrompt && JSON.stringify(before.blockedTools) === JSON.stringify(next.blockedTools) && JSON.stringify(before.toolsWhy) === JSON.stringify(next.toolsWhy);
     if (same && (!observed || before.agentId === next.agentId)) {
       // No news, so nothing to save, but the provider's newest: one that opened before it and is recorded later says nothing.
-      if (observed) this.seen = { ...this.seen, [provider]: { ...before, at } };
+      if (observed) this.seen = { ...this.seen, [provider]: { ...before, at: opened } };
       return false;
     }
     this.seen = { ...this.seen, [provider]: next };

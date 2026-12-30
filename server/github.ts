@@ -129,7 +129,7 @@ export function parsePr(pr: Node, trunk: string, observedAt: string, required: s
     // when a newer run of the same workflow is on the head (a draft's run cancelled by the ready PR's): that one decides.
     const newest = new Map<number, number>();
     for (const c of checks) { const r = runOf(c); if (r) newest.set(r.workflow, Math.max(newest.get(r.workflow) ?? 0, r.run)); }
-    if (!checksRunning) cancelledChecks.push(...new Set(optionalCancelled.filter(c => { const r = runOf(c); return !r || r.run >= newest.get(r.workflow)!; }).map(c => c.name ?? c.context)));
+    if (!runningChecks.size) cancelledChecks.push(...new Set(optionalCancelled.filter(c => { const r = runOf(c); return !r || r.run >= newest.get(r.workflow)!; }).map(c => c.name ?? c.context)));
   }
   if (foreign) { checksPending = true; checksRunning = true; }
   const cancelled = cancelledChecks.filter(name => !failedChecks.includes(name));

@@ -56,7 +56,7 @@ export const WATCHES_PER_AGENT = SCALE.perWorkspace;
  * stands and its checks don't run again, a new wait on the PR doesn't say a green one again. A failure (`checks`: what
  * failed) isn't said again while the rest runs (invariant 876.5).
  */
-const heardSchema = lazySchema(() => z.object({ kind: z.enum(["passed", "queue-waits", "stack-waits", "failed"]), head: z.string().max(200), text: z.string().max(2000), checks: z.array(z.string()).optional() }));
+const heardSchema = lazySchema(() => z.object({ kind: z.enum(["passed", "queue-waits", "stack-waits", "failed"]), head: z.string().max(200), text: z.string().max(2000), checks: z.array(z.string()).optional(), /** With `checks`: nothing else ran any more. */ finished: z.boolean().optional() }));
 export type HeardResult = z.infer<typeof heardSchema>;
 /** How long, and how many, heard results are kept. */
 export const HEARD_KEEP = { ms: 3 * 24 * 60 * 60_000, max: 300 } as const;
@@ -99,7 +99,7 @@ export type WatchedPr = {
   } & Partial<Pick<Snapshot, "queue" | "labels" | "queueCheck" | "queueAbove" | "queueNext" | "queueEvents" | "reviewDecision">> | null;
 };
 export type VerdictKind = "passed" | "failed" | "cancelled" | "unreported" | "merged" | "closed" | "conflict" | "unread" | "expired" | "gone" | "stack-waits" | "queue-waits" | "queue-out" | "queue-stuck";
-export type Verdict = { kind: VerdictKind; prKey: string; head: string | null; failed: string[]; text: string; /** The wait ends and nothing is said: its limit passed with no news since the result the agent already had. */ quiet?: true };
+export type Verdict = { kind: VerdictKind; prKey: string; head: string | null; failed: string[]; text: string; /** Failed, and other checks still ran. */ running?: true; /** The wait ends and nothing is said: its limit passed with no news since the result the agent already had. */ quiet?: true };
 
 const short = (sha: string | null | undefined) => sha ? sha.slice(0, 7) : "unknown";
 const checksUrl = (pr: WatchedPr) => pr.snapshot?.url ? `${pr.snapshot.url.replace(/\/$/, "")}/checks` : null;
@@ -193,7 +193,7 @@ export const heardText = (result: HeardResult, ms: number): string => `${result.
 export function watchVerdict(watch: CheckWatch, pr: WatchedPr | undefined, now: number, quietSince: number | null = null, unreadSince: number | null = null, readAt: number | null = null, repairer?: () => string | null): { fire: Verdict | null; next: CheckWatch; /** Failures of this head the agent knows of, while the rest runs. */ known?: string[] } {
   const keep = (next: CheckWatch = watch) => ({ fire: null, next });
   const end = (kind: VerdictKind, p: WatchedPr, extra: Parameters<typeof verdictText>[2] = {}) =>
-    ({ fire: { kind, prKey: watch.prKey, head: p.snapshot?.head ?? null, failed: extra.failed ?? [], text: verdictText(kind, p, extra) }, next: watch });
+    ({ fire: { kind, prKey: watch.prKey, head: p.snapshot?.head ?? null, failed: extra.failed ?? [], text: verdictText(kind, p, extra), ...(kind === "failed" && extra.running ? { running: true as const } : {}) }, next: watch });
   if (!pr) return { fire: { kind: "gone", prKey: watch.prKey, head: null, failed: [], text: verdictText("gone", { key: watch.prKey, repo: repoOfKey(watch.prKey), number: Number(numberOfKey(watch.prKey)) || 0, error: null, snapshot: null }) }, next: watch };
   const s = pr.snapshot;
   const queue = labelQueue(s?.queue) ? prQueueState(pr as Parameters<typeof prQueueState>[0], now) : null;

@@ -133,7 +133,7 @@ export const NUDGE_MS = 2_000;
  * `ignoreReadTimes` (a workspace that isn't hot): a read that only moved observedAt is no change; the full pass every
  * OBSERVE_FULL_MS records the read time (store-writes-only-real-changes treats it as volatile too).
  */
-export function sameSnapshot(a: object | null | undefined, b: object | null | undefined, ignoreReadTimes = false): boolean {
+export function sameSnapshot(a: object | null | undefined, b: object | null | undefined, ignoreReadTimes = false, waited = false): boolean {
   if (a === b) return true;
   if (!a || !b) return false;
   const x = a as Record<string, unknown>, y = b as Record<string, unknown>;
@@ -141,8 +141,8 @@ export function sameSnapshot(a: object | null | undefined, b: object | null | un
   if (keys.length !== Object.keys(y).length) return false;
   for (const k of keys) {
     const u = x[k], v = y[k];
-    // Which checks still run is only said by a wait: one of several finishing is no change by itself.
-    if (u === v || ignoreReadTimes && (k === "observedAt" || k === "runningChecks")) continue;
+    // Which checks still run is only said by a wait: without one (`waited`), one of several finishing is no change by itself.
+    if (u === v || ignoreReadTimes && (k === "observedAt" || k === "runningChecks" && !waited)) continue;
     if (!u || !v || typeof u !== "object" || typeof v !== "object") return false;
     if (ignoreReadTimes && k === "deployment") { if (JSON.stringify({ ...u, observedAt: null }) !== JSON.stringify({ ...v, observedAt: null })) return false; continue; }
     if (JSON.stringify(u) !== JSON.stringify(v)) return false;
@@ -355,7 +355,8 @@ export class Engine {
     const read = o.affected ? active.filter(w => o.affected!.has(w.id)) : active;
     // GitHub off (works-without-github) is one fact for the host; observe reads nothing then.
     const off = (await this.github.off?.().catch(() => null)) ?? null;
-    const observations = await this.github.observe(read.flatMap(w => [...w.prs, ...waitsFor.get(w.id) ?? []]), o.background || o.workspaceId ? { background: true, hot, fresh: keys(active.filter(w => w.id === o.workspaceId)), watched: this.checkWatches?.watched() } : {});
+    const watched = this.checkWatches?.watched();
+    const observations = await this.github.observe(read.flatMap(w => [...w.prs, ...waitsFor.get(w.id) ?? []]), o.background || o.workspaceId ? { background: true, hot, fresh: keys(active.filter(w => w.id === o.workspaceId)), watched } : {});
     // A nudge observes only its workspaces (a-nudge-costs-its-workspace); the timer's tick observes every active one.
     for (const original of o.affected ? read : active) {
       if (this.stopped) return;
@@ -377,7 +378,7 @@ export class Engine {
       const rerouted = (original.prRoutes || routed) ? JSON.stringify(original.prRoutes ?? {}) !== JSON.stringify(routed ?? {}) : false;
       const waited = (waitsFor.get(original.id) ?? []).map(p => ({ key: p.key, snapshot: observations.get(p.key)?.snapshot ?? null }));
       const untouched = !rerouted && !(waited.length && endedWaits(original, waited, this.now()).length) && (original.githubWait?.until ?? null) === githubWait && (original.githubOff ?? null) === githubOff && !!last && last.w === original && last.runtime === runtimeKey && cacheAge(this.now(), last.at) < OBSERVE_FULL_MS && this.now() < last.dueAt && o.workspaceId !== original.id &&
-        sameReads(original, observations);
+        sameReads(original, observations, watched);
       if (!untouched) this.observationWrites++;
       if (!untouched) await this.store.mutateWorkspace(original.id, w => {
         w.runtimeBusy = runtime.busy; w.runtimeReason = runtime.reason; w.taskAgents = runtime.taskAgents; if (runtime.taskMovers === false) w.taskMovers = false; else if (runtime.taskMovers === true) delete w.taskMovers; if (runtime.parkedWakes === false) w.parkedWakes = false; else delete w.parkedWakes;
@@ -1275,9 +1276,9 @@ function awaitsRead(w: Workspace): boolean {
     b.tasks.some(t => isRepair(t) && !!w.prs.find(p => p.key === t.target)?.snapshot && !readSince(w, t, b.settledAt)));
 }
 /** No PR read that says something new. What decides whether a moved read time counts is asked once, not per PR. */
-function sameReads(w: Workspace, observations: ReadonlyMap<string, { snapshot: object | null; error: string | null }>): boolean {
+function sameReads(w: Workspace, observations: ReadonlyMap<string, { snapshot: object | null; error: string | null }>, watched?: ReadonlyMap<string, number>): boolean {
   const ignoreReadTimes = !isHot(w) && !awaitsRead(w);
-  return w.prs.every(p => { const seen = observations.get(p.key); return !seen || seen.error === p.error && sameSnapshot(seen.snapshot, p.snapshot, ignoreReadTimes); });
+  return w.prs.every(p => { const seen = observations.get(p.key); return !seen || seen.error === p.error && sameSnapshot(seen.snapshot, p.snapshot, ignoreReadTimes, watched?.has(p.key)); });
 }
 /** The earliest scheduled task due after `now` (Infinity when none): the untouched-pass skip ends there. */
 function nextDue(w: Workspace, now: number): number {
