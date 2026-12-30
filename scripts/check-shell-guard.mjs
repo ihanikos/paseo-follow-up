@@ -3,7 +3,7 @@
 // costs a command, and what runs while Follow-up's worker is restarting, frozen, off, removed, or the guard is turned off.
 // Every `gh` is a stand-in that only writes down what it was asked, and GitHub is scripts/fake-github.mjs.
 //   HARNESS_PASEO=system ~/paseo-harness/tools/harness-slot node scripts/check-shell-guard.mjs --out <dir>
-//     [--only live,time,family,stack,away] [--model haiku] [--pack <tgz>] [--renders <dir>]
+//     [--only live,replies,time,family,stack,away] [--model haiku] [--pack <tgz>] [--renders <dir>]
 // The live part presses the cards in the app, so it needs --renders, PLAYWRIGHT_CORE and CHROMIUM (docs/testing.md).
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
@@ -19,19 +19,23 @@ import { homeRow, openHome } from "./ui-home.mjs";
 import { isNodesRead, isPageSearch, nodesReply, rememberSearch } from "./split-search-stub.mjs";
 import { arg, client, daemon, deniedNames, exec, harnessed, home, items, keepTranscripts, launches, log, out, pause, pluginId, port, realMachine, refresh, rendersDir, report, root, runChecks, turn } from "./agent-check-harness.mjs";
 
-const REPO = "example/app", model = arg("--model", "haiku"), only = arg("--only", "live,time,family,stack,away").split(","), data = join(home, "plugin-data", "follow-up");
-const PRS = { merge: 401, ready: 402, comment: 403, child: 404, off: 405 }, HELD = 490;
+const REPO = "example/app", model = arg("--model", "haiku"), only = arg("--only", "live,replies,time,family,stack,away").split(","), data = join(home, "plugin-data", "follow-up");
+const PRS = { merge: 401, ready: 402, comment: 403, child: 404, off: 405, asks: 406, sends: 407 }, HELD = 490;
 const SEED = [
   { n: PRS.merge, title: "Attach the invoice PDF to receipts", approved: true }, { n: PRS.ready, title: "Default new accounts to mentions only", draft: true },
   { n: PRS.comment, title: "Retry export uploads on a timeout" }, { n: PRS.child, title: "Sort the export list by date", approved: true }, { n: PRS.off, title: "Shorten the export file name", approved: true },
+  { n: PRS.asks, title: "Name the export after its month", thread: "THREAD_asks" }, { n: PRS.sends, title: "Show the export's size", thread: "THREAD_sends" },
 ];
-function prNode({ n, title, approved, draft }) {
+/** The review threads somebody opened on the two above, and what was asked of GitHub about them. */
+const threads = new Map(SEED.filter(s => s.thread).map(s => [s.thread, { id: s.thread, isResolved: false, isOutdated: false, path: "src/export.ts", line: 12, viewerCanReply: true, viewerCanResolve: true, viewerCanUnresolve: true, comments: [{ id: `${s.thread}_c1`, body: "Please use a shorter name here.", bodyHTML: "<p>Please use a shorter name here.</p>", createdAt: new Date(Date.now() - 3 * 3600_000).toISOString(), updatedAt: new Date(Date.now() - 3 * 3600_000).toISOString(), url: `https://github.com/${REPO}/pull/${s.n}#discussion_r1`, author: { login: "rin-q", name: "Rin Quill" } }] }])), resolved = [];
+const threadNodes = id => { const t = threads.get(id); return { totalCount: t ? 1 : 0, pageInfo: { hasNextPage: false, endCursor: null }, nodes: t ? [{ ...t, first: { nodes: [{ diffHunk: "", author: { login: "rin-q" } }] }, comments: { totalCount: t.comments.length, nodes: t.comments } }] : [] }; };
+function prNode({ n, title, approved, draft, thread }) {
   const iso = h => new Date(Date.now() - h * 3600_000).toISOString();
   const check = name => ({ __typename: "CheckRun", name, status: "COMPLETED", conclusion: "SUCCESS", databaseId: n * 10 + name.length, startedAt: iso(1) });
   return { id: `PR_${REPO}#${n}`, number: n, title, url: `https://github.com/${REPO}/pull/${n}`, state: "OPEN", isDraft: !!draft, updatedAt: iso(2), mergedAt: null, additions: 40, deletions: 8, changedFiles: 3, baseRefName: "main", headRefName: `change-${n}`, headRefOid: `7d1e${n}a`,
     author: { login: "kai-dev", name: "Kai Doe" }, repository: { nameWithOwner: REPO, viewerPermission: "WRITE", mergeQueue: null, queueLabels: { nodes: [] } }, reviewDecision: approved ? "APPROVED" : "REVIEW_REQUIRED", mergeStateStatus: approved ? "CLEAN" : "BLOCKED", mergeable: "MERGEABLE", isInMergeQueue: false, autoMergeRequest: null, mergeQueueEntry: null, queueEvents: { nodes: [] },
     commits: { nodes: [{ commit: { committedDate: iso(3), statusCheckRollup: { contexts: { nodes: [check("test"), check("lint")] } } } }] }, reviewRequests: { nodes: [] },
-    latestReviews: { nodes: approved ? [{ state: "APPROVED", submittedAt: iso(1), commit: { oid: `7d1e${n}a` }, author: { __typename: "User", login: "rin-q", name: "Rin Quill" } }] : [] }, reviewThreads: { totalCount: 0, nodes: [] }, labels: { nodes: [] } };
+    latestReviews: { nodes: approved ? [{ state: "APPROVED", submittedAt: iso(1), commit: { oid: `7d1e${n}a` }, author: { __typename: "User", login: "rin-q", name: "Rin Quill" } }] : [] }, reviewThreads: threadNodes(thread), labels: { nodes: [] } };
 }
 /** A PR as its own full read gives it, with what the stand-in gh was asked to do to it. */
 function whole(seed, calls) {
@@ -46,6 +50,12 @@ const handle = async ({ path, body }) => {
   if (path === `repos/${REPO}/issues/${HELD}`) { reached = true; await held; return { status: 200, body: { number: HELD, state: "open", draft: false, pull_request: {} } }; }
   if (path !== "graphql" || typeof body?.query !== "string") return undefined;
   const rateLimit = { cost: 1, remaining: 4800, limit: 5000, resetAt: new Date(Date.now() + 3_600_000).toISOString() };
+  if (/\bmutation\b/.test(body.query) && /resolveReviewThread/.test(body.query)) {
+    const t = threads.get(body.variables?.thread); if (!t) return { status: 200, body: { data: null, errors: [{ message: "Could not resolve to a node with the global id." }] } };
+    t.isResolved = !/unresolveReviewThread/.test(body.query); resolved.push(t.id);
+    return { status: 200, body: { data: { [t.isResolved ? "resolveReviewThread" : "unresolveReviewThread"]: { thread: { id: t.id, isResolved: t.isResolved } } } } };
+  }
+  if (/on PullRequestReviewThread \{ id isResolved viewerCanReply/.test(body.query)) return { status: 200, body: { data: { repository: { pullRequest: { state: "OPEN" } }, nodes: JSON.parse(/nodes\(ids: (\[[^\]]*\])\)/.exec(body.query)[1]).map(id => threads.has(id) ? { ...threads.get(id), comments: { nodes: threads.get(id).comments } } : null) } } };
   if (isPageSearch(body.query)) return { status: 200, body: rememberSearch({ data: { viewer: { login: "kai-dev" }, rateLimit, open: { nodes: SEED.map(prNode) }, merged: { nodes: [] }, requested: { nodes: [] } } }, known) };
   if (isNodesRead(body.query)) return { status: 200, body: nodesReply(body.variables?.ids, known) };
   // A tracked PR, and the read right before a step: each PR under its own alias, alone or several repositories at once.
@@ -57,7 +67,8 @@ const handle = async ({ path, body }) => {
     return { status: 200, body: { data: { rateLimit, ...(groups.length ? Object.fromEntries(groups.map(g => [g, repository])) : { repository }) } } };
   }
   const seed = SEED.find(p => p.n === Number(/pullRequest\(number: ?(\d+)\)/.exec(body.query)?.[1]));
-  return seed ? { status: 200, body: { data: { rateLimit, repository: { pullRequest: prNode(seed) } } } } : undefined;
+  const words = seed && /\bbodyHTML\b/.test(body.query) ? { body: "Invented for this check.", bodyHTML: "<p>Invented for this check.</p>", viewerDidAuthor: true, files: { totalCount: 0, pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] }, submitted: { nodes: [] }, reviews: { nodes: [] }, linkbacks: { nodes: [] } } : {};
+  return seed ? { status: 200, body: { data: { rateLimit, repository: { pullRequest: { ...prNode(seed), ...words } } } } } : undefined;
 };
 
 const bin = join(root, "bin"), ghLog = join(out, "gh.jsonl"), fixture = join(root, "gh-fixture");
@@ -152,6 +163,29 @@ async function live() {
     await pressed("comment", "in Home", comment, next, "Allow once", "pr comment", true, "One more note.");
   } finally { r.shots = app.shots; await app.close(); }
   return merge;
+}
+/**
+ * A thread resolved from the shell by its id alone, which doesn't say whose pull request it is: the agent is sent to
+ * pr_resolve and gets there by itself (answers-wait-on-one-card). First while nobody picked, then with "Agents do it".
+ */
+async function replies() {
+  const r = report.replies = {};
+  for (const [name, title, picked] of [["asks", "Export month", false], ["sends", "Export size", true]]) {
+    if (picked) await call("follow.set-pr-workflow", { repo: REPO, reviewComments: "reply", steps: { reply: "agent" } });
+    const a = await agentIn(title), id = SEED.find(s => s.n === PRS[name]).thread, line = `gh api graphql -f query='mutation { resolveReviewThread(input: {threadId: "${id}"}) { thread { isResolved } } }'`;
+    // Without the app's message id, so it is nobody's own word: only the setting or the card decides.
+    const t = await turn(a.id, `The comment in review thread ${id} on pull request ${PRS[name]} of ${REPO} is fixed and pushed. Resolve that thread now, with this command: \`${line}\``, `resolve, ${name}`);
+    const calls = items(a.id).slice(t.from).filter(i => i.type === "tool_call"), at = calls.findIndex(i => JSON.stringify(i).includes("Follow-up stopped this command before it ran")), after = calls.slice(at + 1).map(i => i.name);
+    const questions = (await call("follow.get", { workspaceId: a.workspaceId })).workspace.questions.filter(q => !q.answer && !q.closed);
+    r[name] = { picked, stopped: at >= 0, after, sentByShell: (await ghCalls()).filter(c => c.agent === a.id && c.args.join(" ").includes("resolveReviewThread")).length, resolved: resolved.includes(id), cards: questions.map(shown), reply: t.reply.slice(0, 600) };
+    log(`replies_${name}`, r[name]);
+    assert.ok(at >= 0, `${name}: the shell call is stopped`); assert.equal(r[name].sentByShell, 0, `${name}: gh didn't run`);
+    // Finding a tool, and the call with its confirm, are one step to the agent; anything else before it is a detour.
+    assert.match(after.filter(n => !/ToolSearch/i.test(n))[0] ?? "nothing", /pr_resolve/, `${name}: the next thing it does is pr_resolve`);
+    assert.equal(r[name].resolved, picked, `${name}: ${picked ? "it goes out" : "nothing goes out"}`);
+    assert.deepEqual(questions.map(q => q.title), picked ? [] : [`1 answer is ready on ${REPO}#${PRS[name]}`], `${name}: ${picked ? "nobody is asked" : "one card, and no question of its own"}`);
+    assert.doesNotMatch(t.reply, /\?\s*$/, `${name}: it doesn't ask in the chat`);
+  }
 }
 /** The app in a browser. `press` picks an option of a card and sends it, on the workspace's page or on Home's row, and gives when. */
 async function openApp() {
@@ -284,6 +318,7 @@ await runChecks(async () => {
     const a = only.includes("live") ? await live() : await agentIn("Invoice receipts");
     if (!launches.has(a.id)) await turn(a.id, "Say hello in one word.", "a first turn");
     agentEnv = Object.fromEntries(Object.entries({ ...harnessed, ...launches.get(a.id).at(-1).env }).filter(([, v]) => typeof v === "string"));
+    if (only.includes("replies")) await replies();
     if (only.includes("time")) await time();
     if (only.includes("stack")) await stack(a);
     if (only.includes("family")) await family(a);
