@@ -1,4 +1,4 @@
-1653. **A restart is not a bad version.** (`a-restart-is-not-a-bad-version`) After an update, and after the move to a new plugin
+1655. **A restart is not a bad version.** (`a-restart-is-not-a-bad-version`) After an update, and after the move to a new plugin
    id, the watch (`server/update-watchdog.mjs`) counts Paseo's silence from its last answer (`silence`) and the time a
    plugin has to be listed and report in from when Paseo came back (`probation`'s `backAt`), never from the update.
    Going back needs Paseo, so one long silence only waits: back again, its answer decides; gone for good, the watch ends
