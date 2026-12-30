@@ -66,10 +66,11 @@ async function shots({ shoot, call, home, seeded }) {
   }, { noWide: true, init });
   const both = [["2560", { width: 2560, height: 1440 }], ["phone", PHONE]], centre = l => l.evaluate(el => el.scrollIntoView({ block: "center" }));
   const asked = async (agentId, args) => { const act = more => call("follow.agent-act", { agentId, tool: "pr_batch", args: { ...args, ...more } }), dry = await act({}); return await act({ confirm: true, planId: dry.planId }); };
-  const merge = await asked((await call("follow.overseer-start", {})).agentId, { action: "merge", keys: [KEY] });
+  const GREEN = "example/app#2205"; // approved and green, so only their word is missing
+  const merge = await asked((await call("follow.overseer-start", {})).agentId, { action: "merge", keys: [GREEN] });
   if (merge.ran !== false || !merge.card) throw new Error(`step-card: the Assistant's merge made no card: ${JSON.stringify(merge)}`);
   for (const [size, viewport] of both) await shoot(`step-card-merge-${size}`, viewport, "light", async page => {
-    await page.setViewportSize(viewport); await openHome(page); const says = visible(page.getByText(`Merge ${KEY}`, { exact: false })); await says.waitFor({ timeout: 30_000 }); await centre(says); await page.waitForTimeout(1500);
+    await page.setViewportSize(viewport); await openHome(page); const says = visible(page.getByText(`Merge ${GREEN}`, { exact: false })); await says.waitFor({ timeout: 30_000 }); await centre(says); await page.waitForTimeout(1500);
     log(`step-card: merge ${size}: ${JSON.stringify(await says.boundingBox())}`);
   }, { noWide: true, init });
   // An agent may always stop a merge, and says why.
