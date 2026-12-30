@@ -53,14 +53,14 @@ export class CheckWatches {
     ended?: (watch: CheckWatch) => Promise<void>;
     now?: () => number;
   }) {
-    this.persist = new WriteBehind({ path: join(directory, WATCH_FILE), encode: v => JSON.stringify(v) });
+    this.persist = new WriteBehind({ path: join(directory, WATCH_FILE), encode: v => JSON.stringify(v), forget: () => { this.value = null; } });
   }
   private now(): number { return (this.deps.now ?? Date.now)(); }
   async flush(): Promise<void> { await this.persist.flush(); }
   private async load(): Promise<CheckWatch[]> {
     if (this.value) return this.value;
     let file: { watches: CheckWatch[]; told: ToldResult[] };
-    try { file = checkWatchFileSchema.parse(JSON.parse(await readFile(join(this.directory, WATCH_FILE), "utf8"))); }
+    try { file = checkWatchFileSchema.parse(JSON.parse(await this.persist.read())); }
     catch { file = { watches: [], told: [] }; } // A lost file costs the agent a call again, never a broken worker.
     // A worker that stopped mid-answer left the flag on: the call it belonged to is gone, so the watch messages now.
     if (!this.value) { this.heard = file.told; this.value = file.watches.map(w => w.answering ? { ...w, answering: false } : w); }

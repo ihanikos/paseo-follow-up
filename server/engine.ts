@@ -376,7 +376,7 @@ export class Engine {
       const rerouted = (original.prRoutes || routed) ? JSON.stringify(original.prRoutes ?? {}) !== JSON.stringify(routed ?? {}) : false;
       const waited = (waitsFor.get(original.id) ?? []).map(p => ({ key: p.key, snapshot: observations.get(p.key)?.snapshot ?? null }));
       const untouched = !rerouted && !(waited.length && endedWaits(original, waited, this.now()).length) && (original.githubWait?.until ?? null) === githubWait && (original.githubOff ?? null) === githubOff && !!last && last.w === original && last.runtime === runtimeKey && cacheAge(this.now(), last.at) < OBSERVE_FULL_MS && this.now() < last.dueAt && o.workspaceId !== original.id &&
-        original.prs.every(p => { const seen = observations.get(p.key); return !seen || seen.error === p.error && sameSnapshot(seen.snapshot, p.snapshot, !isHot(original) && !awaitsRead(original)); });
+        sameReads(original, observations);
       if (!untouched) this.observationWrites++;
       if (!untouched) await this.store.mutateWorkspace(original.id, w => {
         w.runtimeBusy = runtime.busy; w.runtimeReason = runtime.reason; w.taskAgents = runtime.taskAgents; if (runtime.taskMovers === false) w.taskMovers = false; else if (runtime.taskMovers === true) delete w.taskMovers; if (runtime.parkedWakes === false) w.parkedWakes = false; else delete w.parkedWakes;
@@ -1269,6 +1269,11 @@ export class Engine {
 function awaitsRead(w: Workspace): boolean {
   return w.batches.some(b => b.state === "completed" && !b.unacknowledged && !!b.settledAt &&
     b.tasks.some(t => isRepair(t) && !!w.prs.find(p => p.key === t.target)?.snapshot && !readSince(w, t, b.settledAt)));
+}
+/** No PR read that says something new. What decides whether a moved read time counts is asked once, not per PR. */
+function sameReads(w: Workspace, observations: ReadonlyMap<string, { snapshot: object | null; error: string | null }>): boolean {
+  const ignoreReadTimes = !isHot(w) && !awaitsRead(w);
+  return w.prs.every(p => { const seen = observations.get(p.key); return !seen || seen.error === p.error && sameSnapshot(seen.snapshot, p.snapshot, ignoreReadTimes); });
 }
 /** The earliest scheduled task due after `now` (Infinity when none): the untouched-pass skip ends there. */
 function nextDue(w: Workspace, now: number): number {
