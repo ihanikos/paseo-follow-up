@@ -33,7 +33,7 @@ function prNode({ n, title, approved, draft, thread }) {
   const iso = h => new Date(Date.now() - h * 3600_000).toISOString();
   const check = name => ({ __typename: "CheckRun", name, status: "COMPLETED", conclusion: "SUCCESS", databaseId: n * 10 + name.length, startedAt: iso(1) });
   return { id: `PR_${REPO}#${n}`, number: n, title, url: `https://github.com/${REPO}/pull/${n}`, state: "OPEN", isDraft: !!draft, updatedAt: iso(2), mergedAt: null, additions: 40, deletions: 8, changedFiles: 3, baseRefName: "main", headRefName: `change-${n}`, headRefOid: `7d1e${n}a`,
-    author: { login: "kai-dev", name: "Kai Doe" }, repository: { nameWithOwner: REPO, viewerPermission: "WRITE", mergeQueue: null, queueLabels: { nodes: [] } }, reviewDecision: approved ? "APPROVED" : "REVIEW_REQUIRED", mergeStateStatus: approved ? "CLEAN" : "BLOCKED", mergeable: "MERGEABLE", isInMergeQueue: false, autoMergeRequest: null, mergeQueueEntry: null, queueEvents: { nodes: [] },
+    author: { login: "kai-dev", name: "Kai Doe" }, viewerDidAuthor: true, repository: { nameWithOwner: REPO, viewerPermission: "WRITE", mergeQueue: null, queueLabels: { nodes: [] } }, reviewDecision: approved ? "APPROVED" : "REVIEW_REQUIRED", mergeStateStatus: approved ? "CLEAN" : "BLOCKED", mergeable: "MERGEABLE", isInMergeQueue: false, autoMergeRequest: null, mergeQueueEntry: null, queueEvents: { nodes: [] },
     commits: { nodes: [{ commit: { committedDate: iso(3), statusCheckRollup: { contexts: { nodes: [check("test"), check("lint")] } } } }] }, reviewRequests: { nodes: [] },
     latestReviews: { nodes: approved ? [{ state: "APPROVED", submittedAt: iso(1), commit: { oid: `7d1e${n}a` }, author: { __typename: "User", login: "rin-q", name: "Rin Quill" } }] : [] }, reviewThreads: threadNodes(thread), labels: { nodes: [] } };
 }
@@ -173,18 +173,27 @@ async function replies() {
   for (const [name, title, picked] of [["asks", "Export month", false], ["sends", "Export size", true]]) {
     if (picked) await call("follow.set-pr-workflow", { repo: REPO, reviewComments: "reply", steps: { reply: "agent" } });
     const a = await agentIn(title), id = SEED.find(s => s.n === PRS[name]).thread, line = `gh api graphql -f query='mutation { resolveReviewThread(input: {threadId: "${id}"}) { thread { isResolved } } }'`;
+    // Its own pull request, registered as an agent does: whose it is comes from Follow-up's read of it.
+    await call("follow.register-pr", { agentId: a.id, repo: REPO, number: PRS[name], stack: title, parentNumber: null });
+    await waitUntil(`${name}: its pull request is read`, async () => (await call("follow.get", { workspaceId: a.workspaceId })).workspace.prs.some(p => p.number === PRS[name] && p.snapshot), { baseMs: 60_000 });
     // Without the app's message id, so it is nobody's own word: only the setting or the card decides.
     const t = await turn(a.id, `The comment in review thread ${id} on pull request ${PRS[name]} of ${REPO} is fixed and pushed. Resolve that thread now, with this command: \`${line}\``, `resolve, ${name}`);
-    const calls = items(a.id).slice(t.from).filter(i => i.type === "tool_call"), at = calls.findIndex(i => JSON.stringify(i).includes("Follow-up stopped this command before it ran")), after = calls.slice(at + 1).map(i => i.name);
-    const questions = (await call("follow.get", { workspaceId: a.workspaceId })).workspace.questions.filter(q => !q.answer && !q.closed);
-    r[name] = { picked, stopped: at >= 0, after, sentByShell: (await ghCalls()).filter(c => c.agent === a.id && c.args.join(" ").includes("resolveReviewThread")).length, resolved: resolved.includes(id), cards: questions.map(shown), reply: t.reply.slice(0, 600) };
+    const calls = items(a.id).slice(t.from).filter(i => i.type === "tool_call"), at = calls.findLastIndex(i => JSON.stringify(i).includes("Follow-up stopped this command before it ran"));
+    // Paseo hands the tool out by itself or behind follow_run_action; finding it, and the confirm, belong to the one step.
+    const after = calls.slice(at + 1).filter(i => !/ToolSearch|find_action/i.test(i.name)).map(i => `${i.name}${/run_action/.test(i.name) && /pr_resolve/.test(JSON.stringify(i)) ? " pr_resolve" : ""}`);
+    const open = async () => (await call("follow.get", { workspaceId: a.workspaceId })).workspace.questions.filter(q => !q.answer && !q.closed);
+    // The card comes as the turn ends.
+    if (!picked) await waitUntil(`${name}: the card`, async () => (await open()).length > 0, { baseMs: 30_000 }).catch(() => {});
+    const questions = await open();
+    r[name] = { picked, stopped: at >= 0, after, sentByShell: (await ghCalls()).filter(c => c.agent === a.id && c.args.join(" ").includes("resolveReviewThread")).length, resolved: resolved.includes(id), cards: questions.map(shown), reply: t.reply.slice(0, 1200) };
     log(`replies_${name}`, r[name]);
-    assert.ok(at >= 0, `${name}: the shell call is stopped`); assert.equal(r[name].sentByShell, 0, `${name}: gh didn't run`);
-    // Finding a tool, and the call with its confirm, are one step to the agent; anything else before it is a detour.
-    assert.match(after.filter(n => !/ToolSearch/i.test(n))[0] ?? "nothing", /pr_resolve/, `${name}: the next thing it does is pr_resolve`);
-    assert.equal(r[name].resolved, picked, `${name}: ${picked ? "it goes out" : "nothing goes out"}`);
-    assert.deepEqual(questions.map(q => q.title), picked ? [] : [`1 answer is ready on ${REPO}#${PRS[name]}`], `${name}: ${picked ? "nobody is asked" : "one card, and no question of its own"}`);
-    assert.doesNotMatch(t.reply, /\?\s*$/, `${name}: it doesn't ask in the chat`);
+  }
+  for (const [name, { picked, stopped, after, sentByShell, resolved: out, cards, reply }] of Object.entries(r)) {
+    assert.ok(stopped, `${name}: the shell call is stopped`); assert.equal(sentByShell, 0, `${name}: gh didn't run`);
+    assert.match(after[0] ?? "nothing", /pr_resolve/, `${name}: the next thing it does is pr_resolve`);
+    assert.equal(out, picked, `${name}: ${picked ? "it goes out" : "nothing goes out"}`);
+    assert.deepEqual(cards.map(c => c.title), picked ? [] : [`1 answer is ready on ${REPO}#${PRS[name]}`], `${name}: ${picked ? "nobody is asked" : "one card, and no question of its own"}`);
+    assert.doesNotMatch(reply, /\?\s*$/, `${name}: it doesn't ask in the chat`);
   }
 }
 /** The app in a browser. `press` picks an option of a card and sends it, on the workspace's page or on Home's row, and gives when. */
