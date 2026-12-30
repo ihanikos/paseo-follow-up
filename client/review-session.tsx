@@ -3,7 +3,7 @@ import { Animated, Platform, View, type LayoutChangeEvent } from "react-native";
 import { Icon, ScrollView } from "@getpaseo/plugin/client/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { HostAway, usePrHost, usePrRpc } from "./prs-fleet";
-import { prOpen } from "./pr-panel";
+import { prShown } from "./pr-panel";
 import { Pressable, Text } from "./text";
 import { bottomInset, Button, errorText, focusRing, IconButton, SubmitScope, text, type Theme, hovered, focused } from "./kit";
 import { floating, isLight, withAlpha, type Colors } from "./theme";
@@ -462,7 +462,7 @@ export function ReviewSessionScreen({ theme, compact, now, rows, stacks, all, pr
       const el = e.target; if (!keyIsMine(el as never, root.current as never, (globalThis as unknown as { document: never }).document, true)) return;
       const typing = !!el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || !!el.isContentEditable);
       // A PR open beside the session takes Esc first, whichever of the two heard it first.
-      if (e.key === "Escape" && !typing && prOpen()) return;
+      if (e.key === "Escape" && !typing && prShown()) return;
       // A comment or a reply being written on the PR is a box too: a letter pressed beside it is for it (`a-typed-letter-is-never-a-verdict`).
       const field = (root.current as unknown as Dom | null)?.querySelector(box ? "textarea" : '[data-testid="follow-up-review-now"] textarea');
       // C on selected code or description text is the page's own comment on it.

@@ -440,6 +440,22 @@ test("a link in any row Follow-up draws in a chat opens beside the chat", async 
   finally { await act(async () => { r.unmount(); }); link.bindOpenPrPage(null); }
 });
 
+test("on a phone a PR opened from a chat's row stays open when Paseo drops that row, and goes with the chat", async () => {
+  const got = new Map<string, unknown>(), take = (k: string) => (i: { Component: unknown }) => { got.set(k, i.Component); };
+  const client = withPrPanel({ addTimelineRenderer: take("row"), addComposerPillItem: take("composer") } as never) as unknown as Record<string, (i: object) => void>;
+  client.addTimelineRenderer!({ Component: () => createElement(Notification, null) }); client.addComposerPillItem!({ Component: () => null });
+  let show!: (what: { row: boolean; composer: boolean }) => void, r!: Rendered;
+  function Chat() { const [on, set] = useState({ row: true, composer: true }); show = set; return createElement("View", null, on.composer ? createElement(got.get("composer") as never, { theme }) : null, on.row ? createElement(got.get("row") as never, { theme }) : null); }
+  await act(async () => { r = create(createElement(QueryClientProvider, { client: testQueryClient() }, createElement(Chat, null))); });
+  try {
+    await pressLink(r, /#142/); assert.equal(panels(r).length, 1);
+    await act(async () => { show({ row: false, composer: true }); }); assert.equal(panels(r).length, 1, "the row went, its chat didn't");
+    await closeSheet(r); assert.equal(panels(r).length, 0);
+    await act(async () => { show({ row: true, composer: true }); }); await pressLink(r, /#142/); assert.equal(panels(r).length, 1);
+    await act(async () => { show({ row: false, composer: false }); }); assert.equal(panels(r).length, 0, "gone with its chat");
+  } finally { await act(async () => { r.unmount(); }); }
+});
+
 test("docked, the pane the press came from keeps its width and stands beside the panel", () => {
   for (const [width, left, right] of [[1160, 677, 1160], [1720, 1000, 1720], [2280, 1320, 2280], [1160, 0, 677]] as const) {
     const d = dockPlace(width, { left, right })!;

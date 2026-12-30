@@ -66,7 +66,7 @@ import { AnchorLine, Disc, Facts, PrHeadline, Threads, GLYPH_ICON, MONO, PrDetai
 import { subjectOfInbox, type PrSubject } from "../shared/pr-subject";
 import { fallbackShown, FALLBACK_MS, keyCopyLinks, PR_FROM_LINK, prLinkOf, type PrLinkTarget } from "../shared/pr-link";
 import { canGoBack, goBack, issues } from "./pr-link";
-import { prOpen, setPrPane, usePaneTrail } from "./pr-panel";
+import { prShown, setPrPane, usePaneTrail } from "./pr-panel";
 import type { Description } from "./pr-detail";
 import { useFilesView } from "./pr-detail";
 import { ReviewButton, Unsent, UNSENT_ROOM, useReview, RevealContext, reviewKey, useQuoting } from "./pr-review";
@@ -211,7 +211,7 @@ function PrsPageBody({ theme, compact, params, deps, stats, fleet, sidebar, onSe
   // Esc on the Stats view goes back to the list where it was (web).
   useEffect(() => {
     if (view !== "stats" || Platform.OS !== "web") return;
-    const onKey = (e: { key: string }) => { if (e.key === "Escape" && !prOpen()) deps.onView?.("list"); };
+    const onKey = (e: { key: string }) => { if (e.key === "Escape" && !prShown()) deps.onView?.("list"); };
     const d = (globalThis as { document?: { addEventListener(t: string, f: (e: { key: string }) => void): void; removeEventListener(t: string, f: (e: { key: string }) => void): void } }).document;
     d?.addEventListener("keydown", onKey); return () => d?.removeEventListener("keydown", onKey);
   }, [view, deps]);
@@ -450,8 +450,9 @@ function PrsPageBody({ theme, compact, params, deps, stats, fleet, sidebar, onSe
     setSelected(next); setCursor(key); range.current = { anchor: key, base: next };
   };
   const clearSelection = () => { setSelected([]); range.current = null; };
+  // While the pane is drawn: also for a PR the list doesn't hold, before the list is read or with none to show.
   useEffect(() => {
-    if (!listOn || compact || !open) return;
+    if (session || !on || view !== "list" || compact || !open) return;
     setPrPane(key => { if (samePrKey(key, open)) return; markSeen(key); follow(key); });
     return () => setPrPane(null);
   });

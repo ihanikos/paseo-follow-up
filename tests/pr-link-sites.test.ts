@@ -64,7 +64,7 @@ test("a PR link in the Pull requests page's own pane opens in that pane, and Clo
 });
 
 test("Esc on Statistics goes back to the list only with no PR open over it", () => {
-  assert.match(src("client/prs.tsx"), /if \(e\.key === "Escape" && !prOpen\(\)\) deps\.onView\?\.\("list"\)/);
+  assert.match(src("client/prs.tsx"), /if \(e\.key === "Escape" && !prShown\(\)\) deps\.onView\?\.\("list"\)/);
 });
 
 test("every owner of a PR sheet hands it each press, so the open PR pressed again is heard", () => {

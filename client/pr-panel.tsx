@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore, type ComponentType, type ReactNode } from "react";
+import { createContext, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore, type ComponentType, type ReactNode } from "react";
 import type { PluginClientContext } from "@getpaseo/plugin/client";
 import { Platform, View, useWindowDimensions } from "react-native";
 import { Layer, layerRoot, type LayerNode } from "./layer";
@@ -154,8 +154,9 @@ export function openPanel(content: PanelContent): boolean {
   const inside = !!was && (was.sheet || !!was.content.own || (!!opener && !!node?.contains(opener)));
   const at = inside ? was.host : (opener && live.find(h => h.frame()?.contains(opener))) || live.at(-1);
   if (!at) return false;
-  const chat = !inside && at.kind === "chat" ? chatOf(at.frame()) : null;
-  const host = chat ? drawerFor(chat, at)! : at, beside = inside ? was.beside : chat ? () => chat : at.frame;
+  // A phone's row has no box to find its chat by, but what outlives it draws the sheet there too.
+  const row = !inside && at.kind === "chat", chat = row ? chatOf(at.frame()) : null;
+  const host = row ? drawerFor(chat, at)! : at, beside = inside ? was.beside : chat ? () => chat : at.frame;
   // An owner settled its own as its PR opened: the open one pressed again in a smaller window stays as it is.
   const sheet = content.own ?? sheetWindow();
   const from = { content, sheet, turn: ++turns, ...(inside ? { opener: was.opener, says: was.says } : { opener, says: saysOf(opener) }) };
@@ -169,6 +170,10 @@ export function openPanel(content: PanelContent): boolean {
 
 /** Whether a PR is open here: closing it tells its owner, who has nothing left to close. */
 export const prOpen = () => !!open;
+/** Whether a PR is on screen beside something, whichever host's copy drew it: Esc is for it. One hidden with its view takes no key. */
+export const prShown = () => !!page().open?.shown();
+/** Which press the PR in the panel is shown for: its action (Merge, Add reviewers) starts once for each. */
+export const PressTurn = createContext(0);
 
 /** Draws the same content again (a sheet's owner rendered): never opens one that closed. */
 function updatePanel(from: PanelContent, to: PanelContent): boolean {
@@ -517,7 +522,7 @@ function PanelBox({ theme, open: o, width, layered = false, style }: { theme: Th
   const keys = (e: { key: string; metaKey?: boolean; ctrlKey?: boolean; nativeEvent?: unknown; stopPropagation(): void }) => { if (e.key === "Escape" ? e.nativeEvent === kept : !e.metaKey && !e.ctrlKey) e.stopPropagation(); };
   return <View ref={setBox as never} testID="follow-up-pr-panel" role={"dialog" as never} aria-label={o.content.label}
     {...({ tabIndex: -1, onKeyDown: keys, dataSet: { followPrPanel: "1" } } as object)} style={[{ outlineStyle: "none" } as object, style]}>
-    <PrLinkTheme theme={theme}>{o.content.draw({ width, sheet: false, onClose: close })}</PrLinkTheme>
+    <PressTurn.Provider value={o.turn}><PrLinkTheme theme={theme}>{o.content.draw({ width, sheet: false, onClose: close })}</PrLinkTheme></PressTurn.Provider>
   </View>;
 }
 
