@@ -79,7 +79,7 @@ export type NeedEntry = { kind: "permissions"; count: number } | { kind: "brief"
   | { kind: "item"; item: NeedItem; /** This row carries Follow-up's own PR brief's words: the Send or reviewers row it folded into. Never a question (one-needs-you-item-per-ask). */ withBrief?: boolean }
   /** An answer to the developer's own question they haven't opened (Your questions; Home's ANSWER_TIER row): last, never a blocker. */
   | { kind: "answer"; id: string; ask: string };
-export type EntriesExtra = { permissions: number; brief: BlockBrief | boolean | null; questions?: readonly (Pick<Question, "id" | "answer" | "closed"> & { taskId?: string | null })[];
+export type EntriesExtra = { permissions: number; brief: BlockBrief | boolean | null; questions?: readonly (Pick<Question, "id" | "answer" | "closed" | "running"> & { taskId?: string | null })[];
   /** The copy's lite marks (liteMarks): on the view's first frame a brief's question in neither list is on its way. */
   lite?: Pick<AskCopy, "settled" | "settledQuestions">;
   /** This workspace's questions (Your questions, oldest first, as the store keeps them): the unread answers become rows. */
@@ -99,14 +99,16 @@ export function needSubs(items: readonly NeedItem[]): Map<string, string> {
   }
   return out;
 }
-export function needsEntries(items: readonly NeedItem[], extra: EntriesExtra): NeedEntry[] {
+/** `runs`: instead, the cards whose command runs (over `runningItems`): the view lists them quietly and counts none. */
+export function needsEntries(items: readonly NeedItem[], extra: EntriesExtra, runs = false): NeedEntry[] {
   const brief: BlockBrief | null = extra.brief === true ? { questionIds: [] } : extra.brief || null;
   const block = needsYouBlock(items, brief, { questions: extra.questions ?? [], ...extra.lite });
-  const asks: NeedEntry[] = block.cards.flatMap((c): NeedEntry[] => {
+  const asks: NeedEntry[] = block.cards.filter(c => !!c.runs === runs).flatMap((c): NeedEntry[] => {
     if (c.kind === "brief") return [{ kind: "brief", briefKind: (brief?.kind as BriefKind | undefined) ?? null }];
     const item = items.find(i => i.kind === "question" && i.questionId === c.questionId);
     return item ? [{ kind: "item", item }] : [];
   });
+  if (runs) return asks;
   // An unread answer is an update (updateEntry, invariant 281), never a Needs-you entry or count.
   return [...(extra.permissions ? [{ kind: "permissions" as const, count: extra.permissions }] : []), ...asks, ...block.rows.map(item => ({ kind: "item" as const, item, ...(item.key === block.foldedInto ? { withBrief: true } : {}) }))];
 }
@@ -132,7 +134,7 @@ type WalkRow = { key: string; section: string; open: { kind: string } };
 /** What the reader walks through Needs you (Previous/Next, the ask that takes a gone one's place): the asks, never the update. */
 export const readerAsks = <R extends WalkRow>(rows: readonly R[]): R[] => rows.filter(r => r.section === "needs" && r.open.kind !== "overview" && !quietNeedsRow(r) && !isUpdateRow(r));
 /** Needs you's quiet rows, never an ask or a count: Your questions, and what waits on others (alike-asks-are-one-row). */
-export const quietNeedsRow = (r: { open: { kind: string } }): boolean => r.open.kind === "questions" || r.open.kind === "waiting";
+export const quietNeedsRow = (r: { open: { kind: string }; quiet?: boolean }): boolean => !!r.quiet || r.open.kind === "questions" || r.open.kind === "waiting";
 /**
  * The reader's "Needs you · 2 of 3": the rows of the open row's section, an update counted apart from the asks and
  * named "Updates" (invariant 281), so the header never counts news as a Needs-you item.

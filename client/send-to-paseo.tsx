@@ -13,6 +13,7 @@ import { openFold } from "./fold";
 import { InstallCommand } from "./works-well";
 import { OpenRow, SubBody } from "./settings-rows";
 import { isLight, raised, type Colors } from "./theme";
+import { monoFamily } from "./rich-text";
 
 /**
  * Send to Paseo on the pull request (invariant 260, shared/send-to-paseo.ts): one card, the same in setup's last group
@@ -36,7 +37,6 @@ export function useSendToPaseo({ cachedOnly = false }: { cachedOnly?: boolean } 
   });
 }
 
-const mono = Platform.OS === "ios" ? "Menlo" : "ui-monospace, SFMono-Regular, Menlo, monospace";
 
 /** The status line: a dot, or a spinner while something is under way, and the words. */
 export function SendToPaseoStatus({ theme, view, busy }: { theme: Theme; view: SendToPaseoView | undefined; busy?: boolean }) {
@@ -117,7 +117,7 @@ export function SendToPaseoCard({ theme, compact, quiet = false, picture = true,
             <Button theme={theme} compact={compact} kind="ghost" icon="ExternalLink" title="Source" accessibilityLabel="Send to Paseo's source on GitHub" onPress={() => open(SEND_TO_PASEO_REPO_URL)} />
           </View>
           : <InstallCommand theme={theme} compact={compact} command={SEND_TO_PASEO_COMMAND} />)}
-        {view?.state === "absent" && view.canInstall && <Text style={t.meta}>Or run <Text style={{ fontFamily: mono, color: c.foreground }}>{SEND_TO_PASEO_COMMAND}</Text> on the computer running Paseo.</Text>}
+        {view?.state === "absent" && view.canInstall && <Text style={t.meta}>Or run <Text style={{ fontFamily: monoFamily, color: c.foreground }}>{SEND_TO_PASEO_COMMAND}</Text> on the computer running Paseo.</Text>}
         {view?.state === "off" && view.disabled && <View style={{ flexDirection: "row" }}><Button theme={theme} compact={compact} kind="primary" icon="Power" title="Turn on" loading={run.isPending} onPress={() => run.mutate("turn-on")} /></View>}
       </Step>
       <Step theme={theme} compact={compact} n={2} mark={steps.extension} title="Chrome extension, paired" line={steps.extension === "done" ? "Paired. Open a pull request on GitHub or Graphite and press Send to Paseo." : "Then pair it with this Paseo:"}>

@@ -1,4 +1,6 @@
+import { runsNow } from "./questions";
 import { memberItems } from "./needs-group";
+import { COMMAND_ASKS } from "./terminal-run";
 import { answeredThereText, isOutsideId, runOpen, runWork, type OutsideRun } from "./outside-run";
 import { questionMetaLine } from "./question-title";
 import { sendButton } from "./send-words";
@@ -120,7 +122,7 @@ export function flagHeadline(row: Pick<InboxRow, "needs" | "snooze" | "brief">, 
   if (!top) return null;
   let key = REASON_KEY[top.reason];
   // a-done-brief-is-never-an-ask: "Nothing needed" never speaks for a flag raised by something else (a merged PR).
-  const brief = row.brief?.state === "open" && (row.brief.kind !== "done" || top.reason === "finished") ? row.brief : null;
+  const brief = row.brief?.state === "open" && !runsNow(row.brief) && (row.brief.kind !== "done" || top.reason === "finished") ? row.brief : null;
   // pr-label-matches-state: a flag stored before pr_merged existed ("#37 merged" under pr_closed) still reads Merged.
   if (key === "pr_closed" && / merged$/.test(top.detail)) key = "pr_merged";
   if (brief && (top.reason === "finished" || briefKey(brief.kind) === key)) key = briefKey(brief.kind);
@@ -177,7 +179,7 @@ export function flagHeadline(row: Pick<InboxRow, "needs" | "snooze" | "brief">, 
   const line = key === "finished" && doneLine && !items.length && (!brief || brief.source === "none") ? doneLine
     // A turn that stated nothing reads the agent's own last line (the finish flag's detail), else NO_ASK_LINE. Follow-up's
     // own offline note is not the agent's line.
-    : speaks ? (brief!.source === "none" ? (key === "finished" && fact && fact !== OFFLINE_FINISH ? fact : NO_ASK_LINE) : brief!.ask)
+    : speaks ? (brief!.source === "none" ? (key === "finished" && fact && fact !== OFFLINE_FINISH ? fact : NO_ASK_LINE) : `${brief!.asks ? COMMAND_ASKS : ""}${brief!.ask}`)
     : brief && items.length ? items[0].title
     : flagFact(key, fact) || HEADLINE_WORD[key];
   const own = line !== doneLine && (speaks ? brief!.source !== "none" || line === fact : !!brief && items.length > 0 && items[0].kind === "question");
