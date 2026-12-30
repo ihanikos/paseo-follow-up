@@ -200,8 +200,7 @@ class Stopped extends Error { readonly posted = false; }
 const CALL_MS = 10 * 60_000, CALLS_MAX = 200;
 /** The steps in a command, for the hook's first answer: something here has to be checked. */
 export const takesSteps = (command: string): boolean => shellSteps(command).some(held);
-/** The same command again: what a permission that was used just now still covers. */
-export const commandId = (command: string) => createHash("sha256").update(command.trim()).digest("hex").slice(0, 16);
+const commandId = (command: string) => createHash("sha256").update(command.trim()).digest("hex").slice(0, 16);
 
 export class PrShellGuard {
   private answers = new Map<string, { at: number; answer: Promise<ShellAnswer> }>();
@@ -235,13 +234,13 @@ export class PrShellGuard {
     }
     // What can't be asked about as it is written: said first, so nobody's word is used up for a command that can't run.
     if (stops.size) return no([...stops]);
-    const id = commandId(call.command), acts = together(found), taken: { back(): Promise<void> }[] = [], refused: string[] = [];
+    const acts = together(found), taken: { back(): Promise<void> }[] = [], refused: string[] = [];
     // Each step runs the ones after it, so their words count as used only when the whole command passes. Every step is
     // looked at also after a refusal, so each has its card.
     const go = async (i: number): Promise<unknown> => {
       const one = acts[i];
       if (!one) { if (refused.length) throw new Stopped(); return PASSED; }
-      const once = await this.d.permissions.take(call.agent, one.act, id, !undone(one.act.verb, steps));
+      const once = await this.d.permissions.take(call.agent, one.act);
       if (once) { taken.push(once); return go(i + 1); }
       let passed = false;
       const out = await this.d.gate.run(call.agent, one.act, one.args, () => { passed = true; return go(i + 1); });
@@ -393,8 +392,8 @@ export class PrShellGuard {
     if (verb === "retarget") {
       const into = await this.d.context.into(key).catch(() => null);
       if (into && into === names[0]) { act.saved = true; args = { tool: "pr_batch", args: { action: "retarget", keys: [key] } }; }
-    } else if (names.some(n => n.startsWith("@"))) { /* "@me" is whoever runs the command, so only the command can do it. */ }
-    else if (step === "merge" && s.verb === "label") args = { tool: "pr_batch", args: { action: "add_labels", keys: [key], labels: [...names] } };
+    } else if (step === "merge" && s.verb === "label") args = { tool: "pr_batch", args: { action: "add_labels", keys: [key], labels: [...names] } };
+    else if (names.some(n => n.startsWith("@"))) { /* "@me" is whoever runs the command, so only the command can do it. */ }
     else if (tool) args = { tool: "pr_batch", args: { action: tool[0], keys: [key], ...(tool[1] ? { [tool[1]]: [...names] } : {}) } };
     // A label that merges is a merge to the gate, and the card says so.
     if (s.verb === "label" && verb !== "label") delete act.names;
@@ -420,12 +419,6 @@ export function allowSaid(act: Act): Said {
     items: act.targets.map(t => ({ key: t.key, name: stepWords({ ...act, targets: [t] }, true).replace(/^./, c => c.toLowerCase()), exact: JSON.stringify([act.verb, namesOf(act)]) })) };
 }
 
-const UNDOES: Partial<Record<Verb, ShellVerb>> = { close: "reopen", reopen: "close", ready: "draft", draft: "ready", label: "unlabel", unlabel: "label", assign: "unassign", unassign: "assign" };
-/** Another step of the same command undoes this one, before or after it: then each run of the command changes something. */
-function undone(verb: Verb, steps: readonly ShellStep[]): boolean {
-  if (verb === "retarget") return new Set(steps.filter(s => s.verb === "retarget").flatMap(s => s.names)).size > 1;
-  return !!UNDOES[verb] && steps.some(s => s.verb === UNDOES[verb]);
-}
 /** One step with the same names on several pull requests is one act, so one card. */
 function together(found: readonly Found[]): Found[] {
   const out = new Map<string, Found>();
