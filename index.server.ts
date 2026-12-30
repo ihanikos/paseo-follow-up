@@ -238,7 +238,7 @@ import { LinearIssues } from "./server/linear-issues";
 import { LinearQueue, LinearQueueStore } from "./server/linear-queue";
 import { HANDOFF_ACTION, learnedTeams } from "./shared/dispatch";
 import { Handoffs } from "./server/handoffs";
-import { workspaceLink } from "./shared/handoff";
+import { agentLink, workspaceLink } from "./shared/handoff";
 import type { ChannelId } from "./shared/channel-id";
 import type { Went } from "./server/telegram-decisions";
 import type { BundleRoute, DecisionRow } from "./server/decision-bundle";
@@ -2421,26 +2421,28 @@ export default function contribute(host: PluginServerContext) {
    * keeps the batch in inbound.json (docs/channels.md#inbound, issue #998). Its images ride it under invariant 97; an
    * agent known not to take them gets the words, and the line tells the developer (invariant 1282).
    */
-  const deliverLine = async (target: ChannelTarget, text: string, key: string, images: ImageRef[], at?: number): Promise<{ noImages: string } | void> => {
+  const deliverLine = async (target: ChannelTarget, text: string, key: string, images: ImageRef[], at?: number, /** Whoever runs the app could have written it (shared/slack-line.ts). */ unproven = false): Promise<{ noImages: string } | void> => {
     if (target.kind === "agent") return handLine(target.agentId, text, key, images, false, at);
     const line = key.startsWith("slack:") ? "slack" as const : "telegram" as const, [{ chatOfKey }, { threadsOf }] = await Promise.all([import("./server/line-owed"), import("./shared/channel")]);
     // Kept first: whatever happens to the hand-over or the turn, it's answered or said (a-line-message-is-kept-until-answered).
     await (await lineOwed()).took({ key, line, chat: chatOfKey(key), thread: line === "slack" ? threadsOf(text).at(-1) ?? null : null, text, images });
-    return handToAssistant(text, key, images, false, at);
+    return handToAssistant(text, key, images, false, at, unproven);
   };
   /** One message to the Assistant, started first when it isn't running. A `notice` is Follow-up's, never the developer's words. */
-  const handToAssistant = async (text: string, key: string, images: ImageRef[], notice = false, at?: number): Promise<{ noImages: string } | void> => {
+  const handToAssistant = async (text: string, key: string, images: ImageRef[], notice = false, at?: number, unproven = false): Promise<{ noImages: string } | void> => {
     if (!overseer) throw new Error("The Assistant isn't ready yet.");
     // A line's message can be the first thing after a start, before any event brought Paseo's API: the worker's own connection has it too.
     const agentId = (await overseer.begin(api)).agentId!;
-    return notice ? noticeToAssistant(agentId, text, key) : handLine(agentId, text, key, images, true, at);
+    return notice ? noticeToAssistant(agentId, text, key) : handLine(agentId, text, key, images, true, at, unproven);
   };
-  const handLine = async (agentId: string, text: string, key: string, images: ImageRef[], assistant = false, /** When they wrote it. */ at?: number): Promise<{ noImages: string } | void> => {
+  const handLine = async (agentId: string, text: string, key: string, images: ImageRef[], assistant = false, /** When they wrote it. */ at?: number, unproven = false): Promise<{ noImages: string } | void> => {
     const agent = !images.length ? null : await gateway.directory.find(agentId).catch(() => null)
       ?? (assistant ? { provider: (await overseer!.agentInfo()).configured.provider } : null);
     const { batchFor } = await import("./server/line-images");
     const batch = batchFor(agent, text, images);
-    await queue.enqueueOnce(key, { ...messageItem(agentId, batch.text, key, "developer", batch.images), ...(at ? { createdAt: new Date(at).toISOString() } : {}) });
+    // Never sent as theirs, and never in one envelope with a message that is: so it allows nothing (only-their-message-counts).
+    const item = messageItem(agentId, batch.text, key, unproven ? undefined : "developer", batch.images);
+    await queue.enqueueOnce(key, { ...item, ...(unproven ? { ref: { ...item.ref, alone: "1" } } : {}), ...(at ? { createdAt: new Date(at).toISOString() } : {}) });
     if (batch.noImages) return { noImages: batch.noImages };
   };
   // Built on first use (telegram-stays-off-start-up): a paired bot's first update, or saved inbound work at start. With
@@ -2687,7 +2689,7 @@ export default function contribute(host: PluginServerContext) {
         const pool = slackVoicePool ??= new voice.DecoderPool();
         return transcribeClip(line.download(clip, CLIP_MAX_BYTES, signal), { pool, engine: abortableEngine(voice.engineTranscriber(engineLink, "follow-up-slack", { signal }), signal), ffmpeg: await slackFfmpeg(), directory: join(directory, "slack") });
       },
-      deliver: (text, key, images, at) => deliverLine({ kind: "assistant" }, text, key, images, at),
+      deliver: (text, key, images, at, unproven) => deliverLine({ kind: "assistant" }, text, key, images, at, unproven),
       decide: {
         press: async (dm, value) => slackDecisionsMade ? (await slackDecisions()).press(dm, value) : null,
         claims: async (dm, threadTs, text) => !!slackDecisionsMade && (await slackDecisions()).claims(dm, threadTs, text),
@@ -2702,18 +2704,19 @@ export default function contribute(host: PluginServerContext) {
     });
   })();
   // Decisions asked while handling a question from Slack go there with a button per option (decisions.json in slack/).
+  type SlackAsk = import("./server/slack-asks").SlackAsk;
   const slackDecisionsFile = join(directory, "slack", "decisions.json");
   let slackDecisionsMade: Promise<import("./server/telegram-decisions").ChannelDecisions<string>> | null = null;
-  const slackDecisions = (): Promise<import("./server/telegram-decisions").ChannelDecisions<string>> => slackDecisionsMade ??= Promise.all([import("./server/telegram-decisions"), import("./server/slack-text")]).then(([{ ChannelDecisions }, { slackText }]) => new ChannelDecisions<string>({
+  const slackDecisions = (): Promise<import("./server/telegram-decisions").ChannelDecisions<string>> => slackDecisionsMade ??= Promise.all([import("./server/telegram-decisions"), import("./server/slack-text"), import("./server/slack-asks")]).then(([{ ChannelDecisions }, { slackText }, { slackAsks }]) => new ChannelDecisions<string>({
     directory: join(directory, "slack"), log: telegramLog, channel: "slack", text: slackText, cards: decisionCards, prs: decisionPrs,
     bot: async () => slackKept ? slackKept.appKey() : null, shown: async text => slackKept ? slackKept.outgoing(text) : null, question: decisionNow,
     // Posted in the request's thread: a reply there carries the thread's root.
     threadOf: (route, ts) => route.replyTo ?? ts,
-    send: async (route, text, key, agentId, buttons, _pictures, plain) => {
-      const r = await (await slackInbound()).reply(text, key, await lineAuthor(agentId), route.replyTo ?? null, buttons.flat(), plain);
-      return r.sent ? r.ts : null;
-    },
-    edit: async (dm, ts, text, buttons) => (await slackInbound()).edit(dm, ts, text, buttons?.flat()),
+    ...slackAsks({
+      answersCount: () => slackBuilt().answersCount(), link: async id => { const server = await serverIdFrom(paseoHome)(); return id === ASSISTANT_KEY ? agentLink(server, (await overseer?.state())?.agentId) : workspaceLink(server, id); },
+      reply: async (text, key, agentId, root, buttons, plain) => (await slackInbound()).reply(text, key, await lineAuthor(agentId), root, buttons, plain),
+      edit: async (dm, ts, text, buttons) => (await slackInbound()).edit(dm, ts, text, buttons),
+    }),
     newest: async root => (await slackInbound()).newest(root),
     answer: async (workspaceId, questionId, choice, words, shown) => { await engine.answer(workspaceId, questionId, choice, words, "send", DEVELOPER, [], undefined, undefined, shown); },
     name: workspaceName,
@@ -2777,7 +2780,7 @@ export default function contribute(host: PluginServerContext) {
    * Throws when it can't go now. With several people on Telegram and nobody known to have asked, it stays in Needs you.
    */
   const decisionDirect = async (line: ChannelId, route: BundleRoute, agentId: string, workspaceId: string, q: DecisionRow, again?: boolean): Promise<void> => {
-    if (line === "slack") { if (await gate("slack:run")) await (await slackDecisions()).forward(route as { chatId: string; bot: string; replyTo?: string | null }, agentId, workspaceId, q as Question, again); }
+    if (line === "slack") { if (await gate("slack:run")) await (await slackDecisions()).forward({ ...route as { chatId: string; bot: string; replyTo?: string | null }, asks: [{ workspaceId, questionId: q.id }] } as SlackAsk, agentId, workspaceId, q as Question, again); }
     else if (await telegram.botId() === route.bot) {
       const chatId = (await import("./server/telegram-people")).askersChat(route.chatId, await telegram.chats());
       if (chatId !== null) await (await telegramDecisions()).forward({ chatId, bot: route.bot, replyTo: route.replyTo as number | null | undefined }, agentId, workspaceId, q as Question, again);
@@ -2815,7 +2818,7 @@ export default function contribute(host: PluginServerContext) {
       const q = holders.find(w => w.id === d.workspaceId)?.questions?.find(q => q.id === d.questionId);
       if (!q || q.answer || q.closed || deferredNow(q, Date.now())) continue;
       const by = q.askedBy ?? "";
-      went.push(line === "slack" ? await (await slackDecisions()).straight({ chatId: chat!, bot, replyTo: d.thread ?? thread }, by, d.workspaceId, q) : await (await telegramDecisions()).straight({ chatId: Number(chat), bot }, by, d.workspaceId, q));
+      went.push(line === "slack" ? await (await slackDecisions()).straight({ chatId: chat!, bot, replyTo: d.thread ?? thread, asks: [d] } as SlackAsk, by, d.workspaceId, q) : await (await telegramDecisions()).straight({ chatId: Number(chat), bot }, by, d.workspaceId, q));
     }
     return went.includes("refused") ? "refused" : went.includes("sent") ? "sent" : "nothing"; // one of them that did go isn't put twice: `put` turns it down
   };
@@ -2854,7 +2857,7 @@ export default function contribute(host: PluginServerContext) {
   };
   // The Slack plugin's calls. With the line off there is nothing to move, and nothing of it is loaded.
   handle(slackHandoverRpc, async input => { await requireReady(); if (await gate("slack:run")) { await slackOn(); return (await slackHandover()).answer(input); } return { has: false, app: null, team: null, given: null }; });
-  handle(slackInRpc, async input => { await requireReady(); await slackOn(); return (await slackHandover()).passedOn(input); });
+  handle(slackInRpc, async (input, context) => { if (actorOf(context).kind === "agent") throw new Error("Only the Slack plugin passes messages on."); await requireReady(); await slackOn(); return (await slackHandover()).passedOn(input); });
   handle(rpc.slackStatusRpc, async () => (await slackOn()).status());
   handle(rpc.slackActRpc, async ({ action, app_token_file, bot_token_file, user, name }) => {
     await requireReady(); const line = await slackOn();
@@ -2883,7 +2886,8 @@ export default function contribute(host: PluginServerContext) {
     if (decisions) {
       const items = await putDecisions(decisions, by), app = await line.appKey(), last = await inbound.lastMessage();
       if (!app || !last) throw new Error("The developer hasn't written to the Slack app yet: once they DM it, answers can go there.");
-      const put = await spokeIfSent((await slackDecisions()).put({ chatId: last.dm, bot: app, replyTo: thread ?? last.root }, (await overseer?.state())?.agentId ?? "", text ?? "", `${actorBy(actor)}:${key}:decisions`, items, { dry }), dry, () => { if (actor.kind === "agent") void owedKept?.spoke("slack", last.dm, thread ?? null); });
+      const put = await spokeIfSent((await slackDecisions()).put({ chatId: last.dm, bot: app, replyTo: thread ?? last.root, asks: items } as SlackAsk, (await overseer?.state())?.agentId ?? "", text ?? "", `${actorBy(actor)}:${key}:decisions`, items, { dry }), dry, () => { if (actor.kind === "agent") void owedKept?.spoke("slack", last.dm, thread ?? null); });
+      if (put && !await line.answersCount()) put.messages.push("(Without the buttons: answers in Slack don't count on this app yet, so each decision has a link to Paseo instead.)");
       return put ? { ts: put.id, ...wentOut(put, dry) } : { sent: false, ts: null, filtered: true as const };
     }
     const messages = [(await import("./server/slack-text")).slackText.read(await line.outgoing(text!))];

@@ -17,6 +17,9 @@ const optionLine = (o: { letter: string; label: string }, recommend?: string | n
 /** A quote block: each line behind `>`. */
 const quote = (t: string) => t.split("\n").map(l => `>${l}`).join("\n");
 
+/** How to answer a decision from here: always its last line. */
+const HOW = { press: "Press an option.", either: "Press an option, or reply in this thread with its letter or your own answer.", reply: "Reply in this thread with your answer." };
+
 const straight = (name: string) => `Straight from *${esc(name)}*, because the Assistant can't answer now.`;
 
 /**
@@ -65,7 +68,7 @@ export const slackText = {
   /** A decision an agent opened: its question and lettered options, and how to answer from here. */
   decision: (name: string, q: { title: string; question: string; options: readonly { letter: string; label: string; under?: string | null }[]; recommend?: string | null; /** Linked cards it can't send: named, to open in Paseo. */ cards?: readonly string[]; /** The question with its links (an-ask-shows-its-links), and the pages it links without naming them. */ asked?: readonly TextRun[]; links?: readonly { url: string; label: string }[]; /** Sent again: a letter in the thread may be for the older message, so only a press counts. */ again?: boolean }) =>
     [`*${esc(name)}* needs a decision: *${esc(q.title)}*`, ...(q.question ? ["", q.asked ? q.asked.map(r => r.url && r.url !== r.text ? link(r.url, r.text) : esc(r.text)).join("") : esc(q.question)] : []), ...(q.links?.length ? ["", ...q.links.map(l => link(l.url, l.label))] : []), ...(q.cards?.length ? ["", ...q.cards.map(c => `In Paseo: *${esc(c)}*`)] : []), ...(q.options.length ? ["", ...q.options.flatMap(o => [esc(optionLine(o, q.recommend)), ...(o.under ? [esc(o.under)] : [])])] : []), "",
-      q.options.length ? q.again ? "Press an option." : "Press an option, or reply in this thread with its letter or your own answer." : "Reply in this thread with your answer."].join("\n"),
+      q.options.length ? q.again ? HOW.press : HOW.either : HOW.reply].join("\n"),
   /** A text a press shows, as it is: it goes as plain text (`reply`'s `plain`), so its `*`, `_` and backticks stay characters. */
   decisionCopy: (text: string) => text,
   copied: (text: string) => text,
@@ -95,6 +98,13 @@ export const slackText = {
   decisionStaleUnsent: "That card has changed since, so nothing was done. It couldn't be sent again: open it in Paseo.",
   decisionStaleElsewhere: "That card has changed since, so nothing was done. Open it in Paseo.",
   decisionWhich: (open: number) => `${open === 2 ? "Two" : open} decisions are open here. Tap the option you mean on the one you're answering.`,
+  /** On an app that somebody else runs, before the person said that their answers count (docs/channels.md#slack-moved). */
+  unproven: "Answers here don't count yet, because somebody else runs this app. Answer it in Paseo, or switch on \"My answers in Slack count\" there, in Settings, Slack.",
+  /** The same decision there: to read, with a link to where it can be answered. */
+  answerInPaseo: (decision: string, url: string | null) => {
+    const at = decision.lastIndexOf("\n"), asks = Object.values(HOW).includes(decision.slice(at + 1)) ? decision.slice(0, at + 1) : `${decision}\n\n`;
+    return `${asks}${url ? link(url, "Answer it in Paseo") : "Answer it in Paseo"}. Answers here don't count yet.`;
+  },
   decisionChanged: "That question has changed since. Tap the option you mean on the new one.",
   decisionNoSuchOption: (letters: readonly string[]) => `That isn't one of its options (${letters.join(", ")}). Reply with one of them, or with your own answer.`,
   quote,

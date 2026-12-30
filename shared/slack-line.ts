@@ -40,7 +40,9 @@ export type SlackHandoverInput = { ask: "look" } | { ask: "done" } | { ask: "bac
 export type SlackHandoverAnswer = { has: boolean; app: string | null; team: { id: string; name: string } | null;
   given: { directory: string; until: number; bot: string; name: string | null; person: { user: string; dm: string | null } | null; handled: Handled; chat: { rpc: string; label: string } } | null };
 
-const common = () => ({ v: V, id: z.string().max(300), app: z.string().max(40), person: z.object({ id: z.string(), user: z.string(), team: z.string() }), dm: z.string().max(40), ts, at: z.number() });
+const common = () => ({ v: V, id: z.string().max(300), app: z.string().max(40), person: z.object({ id: z.string(), user: z.string(), team: z.string() }), dm: z.string().max(40), ts, at: z.number(),
+  /** Whoever runs the app could have written it in their name (shared by a team, run by somebody else), and they didn't say that it counts all the same: words, never their OK. */
+  unproven: z.literal(true).optional() });
 const sources = lazySchema(() => z.array(z.object({ at: z.string().max(4000), smaller: z.literal(true).optional() })));
 /** A message or a press the plugin passes on: answered once it is saved. The same one can come twice. */
 export const slackInRpc = defineRpc({
@@ -62,5 +64,6 @@ export const slackSentSchema = lazySchema(() => z.object({ sent: z.boolean(), ts
 export const slackEditedSchema = lazySchema(() => z.object({ edited: z.boolean(), refused }));
 export const slackFileSchema = lazySchema(() => z.object({ state: z.enum(["ready", "loading", "refused"]), path: z.string().nullable(), refused }));
 export const slackPluginStatusSchema = lazySchema(() => z.object({ connected: z.boolean(), state: z.string(), app: z.string().nullable(),
-  person: z.object({ user: z.string(), team: z.string() }).nullable(), chat: z.string().nullable() }));
-export type SlackPluginStatus = { connected: boolean; state: string; app: string | null; person: { user: string; team: string } | null; chat: string | null };
+  person: z.object({ user: z.string(), team: z.string() }).nullable(), chat: z.string().nullable(),
+  /** False: what comes from there is `unproven`. An older plugin leaves it out, and has no such app. */ counts: z.boolean().optional() }));
+export type SlackPluginStatus = { connected: boolean; state: string; app: string | null; person: { user: string; team: string } | null; chat: string | null; counts?: boolean };

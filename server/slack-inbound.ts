@@ -1,3 +1,4 @@
+import { cacheAge } from "../shared/cache-age";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { writeFileAtomic } from "./atomic-write";
@@ -45,7 +46,7 @@ export type SlackInboundOptions = {
   /** `member`: who a send is for, checked by the line under its own lock right before the request goes. */
   withApi: <T>(fn: (api: SlackApi) => Promise<T>, member?: string | null) => Promise<T | null>;
   /** One batch to the Assistant, idempotent by `key`, with its images. `noImages`: who can't take them, so the words went alone. */
-  deliver: (text: string, key: string, images: ImageRef[], /** When the first of it was written. */ at: number) => Promise<{ noImages: string } | void>;
+  deliver: (text: string, key: string, images: ImageRef[], /** When the first of it was written. */ at: number, /** SlackMessage.unproven */ unproven: boolean) => Promise<{ noImages: string } | void>;
   /** Where fetched images are kept, and one's bytes from Slack; absent, an image is named as not delivered. */
   images?: Pick<LineImagesOptions, "store" | "load" | "ms">;
   /** The hook every outgoing text passes through (the tokens always cut out). Null drops it. */
@@ -75,7 +76,7 @@ export type SlackInboundOptions = {
 type Target = { kind: "assistant" };
 const ASSISTANT: Target = { kind: "assistant" };
 /** `app` and `dm`: the conversation it came from, so a batch never mixes two apps' messages. */
-type Item = { target: Target; key: string; ts: string; root: string; text: string; at: number; thread?: ThreadContext; kind?: "text" | "voice"; seconds?: number; transcribing?: SlackClip; app?: string | null; dm?: string; forwards?: Forward[]; undelivered?: string[]; /** Its images: still to fetch, then stored. */ fetching?: Picture[]; images?: LineImage[] };
+type Item = { target: Target; key: string; ts: string; root: string; text: string; at: number; thread?: ThreadContext; kind?: "text" | "voice"; seconds?: number; transcribing?: SlackClip; app?: string | null; dm?: string; forwards?: Forward[]; undelivered?: string[]; /** Its images: still to fetch, then stored. */ fetching?: Picture[]; images?: LineImage[]; /** SlackMessage.unproven */ unproven?: true };
 /** A line to the developer that must not get lost: for this member, in this DM, on this app only. */
 type Note = { key: string; dm: string; root: string; text: string; member: string | null; app: string | null };
 type Batch = { key: string; target: Target; items: Item[] };
@@ -106,6 +107,8 @@ const DECIDES = /^q[as]:/;
 
 export const QUIET_MS = 30_000;
 export const FIRST_MS = 3_000;
+/** A typed answer brought after a gap still answers a decision this long after it was written. */
+const ANSWER_MS = 10 * 60_000;
 /** One clip end to end (download, decode, the engine): past this it fails, so a stuck engine never holds the batches. */
 export const TRANSCRIBE_MAX_MS = 10 * 60_000;
 const SEEN_KEPT = 1000, DELIVERED_KEPT = 200, THREADS_KEPT = 500, SENT_KEPT = 500, STAMPS_KEPT = 1000;
@@ -236,7 +239,9 @@ export class SlackInbound {
     const missing = slackText.undelivered(undelivered, m.cut);
     const root = m.threadTs ?? m.ts;
     // Words with a forward, a clip or an image beside them go on whole: only words on their own are an answer to a decision.
-    const decides = !!text && !forwards.length && !clip && !pictures.length && !!this.o.decide && await this.o.decide.claims(m.dm, m.threadTs, text);
+    // One that comes long after it was written could be for a question of that time: it goes on as words.
+    const old = !!m.late && cacheAge(this.now(), m.at) > ANSWER_MS;
+    const decides = !old && !!text && !forwards.length && !clip && !pictures.length && !!this.o.decide && await this.o.decide.claims(m.dm, m.threadTs, text);
     const clipKey = `${m.key}:clip`;
     // One item holds as many images as always fit one message to an agent; the rest follow as items of their own, a
     // forwarded one still under its forward.
@@ -258,11 +263,12 @@ export class SlackInbound {
       s.seen = [...s.seen, m.key].slice(-SEEN_KEPT);
       this.stamp(s, m.ts);
       s.dm = m.dm;
+      if (decides && m.unproven) { this.note(s, m.key, m.dm, root, slackText.unproven); await this.save(); return { kind: "nothing" as const }; }
       if (decides) { this.begin(s, m.key); await this.save(); return { kind: "letter" as const }; }
       if (missing) this.note(s, m.key, m.dm, root, missing);
       if (!text && !clip && !forwards.length && !pictures.length) { await this.save(); return { kind: "nothing" as const }; }
       const thread = this.replyTo(s, root, m.threadTs ? null : text || forwards[0]?.text || "");
-      const item = { ts: m.ts, root, at: m.at, target: ASSISTANT, thread, app: s.app ?? null, dm: m.dm };
+      const item = { ts: m.ts, root, at: m.at, target: ASSISTANT, thread, app: s.app ?? null, dm: m.dm, ...(m.unproven ? { unproven: true as const } : {}) };
       const extra = undelivered.length ? { undelivered } : {};
       const words = !!text || forwards.length > 0 || pictures.length > 0;
       if (words) for (const [i, p] of parts.entries()) s.items.push({ ...item, key: p.key, text: i ? "" : text, ...(p.forwards.length ? { forwards: p.forwards } : {}), ...(p.fetching ? { fetching: p.fetching } : {}), ...(i ? {} : extra) });
@@ -323,10 +329,12 @@ export class SlackInbound {
       if (s.seen.includes(p.key) && !resumed) return false;
       if (resumed) { this.running.add(p.key); return true; }
       s.seen = [...s.seen, p.key].slice(-SEEN_KEPT);
+      if (p.unproven) { if (DECIDES.test(p.value)) this.note(s, p.key, p.dm, p.ts, slackText.unproven); await this.save(); return false; }
       if (this.o.decide && DECIDES.test(p.value)) this.begin(s, p.key);
       await this.save();
       return true;
     });
+    if (p.unproven) this.notes.kick();
     if (!fresh || !this.o.decide || !DECIDES.test(p.value)) return;
     await this.once(p.key, async () => {
       const say = await this.o.decide!.press(p.dm, p.value);
@@ -610,7 +618,7 @@ export class SlackInbound {
         for (const item of s.items) {
           const last = out[out.length - 1];
           // One batch is one conversation: the same app and DM (an app switched meanwhile never merges).
-          if (last && from(last.items[0]) === from(item) && imagesFit(last.items, item)) last.items.push(item);
+          if (last && from(last.items[0]) === from(item) && last.items[0].unproven === item.unproven && imagesFit(last.items, item)) last.items.push(item);
           else out.push({ key: "", target: ASSISTANT, items: [item] });
         }
         for (const b of out) b.key = `slack:${from(b.items[0])}:${b.items[0].ts}-${b.items[b.items.length - 1].ts}`;
@@ -627,7 +635,7 @@ export class SlackInbound {
       const images = batch.items.flatMap(i => inOrder(i.images));
       if (!(await this.read()).delivered.includes(batch.key)) {
         try {
-          const done = await this.o.deliver(channelInput({ channel: "slack", name: "", items: batch.items.map(i => ({ kind: i.kind ?? "text", text: i.text, at: i.at, ...(i.seconds !== undefined ? { seconds: i.seconds } : {}), ...imageNames(i), ...(i.undelivered ? { undelivered: i.undelivered } : {}), ...(i.thread ? { thread: i.thread } : {}) })) }), batch.key, images.map(({ forward: _, ...ref }) => ref), Math.min(...batch.items.map(i => i.at)));
+          const done = await this.o.deliver(channelInput({ channel: "slack", name: "", items: batch.items.map(i => ({ kind: i.kind ?? "text", text: i.text, at: i.at, ...(i.seconds !== undefined ? { seconds: i.seconds } : {}), ...imageNames(i), ...(i.undelivered ? { undelivered: i.undelivered } : {}), ...(i.thread ? { thread: i.thread } : {}) })) }), batch.key, images.map(({ forward: _, ...ref }) => ref), Math.min(...batch.items.map(i => i.at)), !!batch.items[0]?.unproven);
           noImages = done?.noImages ?? null;
         } catch (error) {
           this.o.log?.(`slack: delivering a batch failed: ${String((error as Error)?.message ?? error)}`);

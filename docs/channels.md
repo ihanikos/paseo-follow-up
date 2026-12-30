@@ -644,6 +644,14 @@ there and back (invariant 1424, `slack-app-moves-whole`); without that plugin no
   it leaves. So Follow-up offers itself (`slack.take`) only to a plugin whose `slack.status` says `shared: true`, at its start
   and whenever the plugin looks. An older plugin is offered nothing
   and given no app (nor is one that doesn't say), so Follow-up can't be chosen there.
+- **Answers that don't count yet.** Whoever runs a shared app could write or press in somebody's name. So on an app that
+  somebody else runs, the plugin marks what it passes on `unproven`, until the person switches on "My answers in Slack count"
+  in its settings. An unproven message reaches the Assistant alone and as nobody's own words, so it allows nothing: no
+  merge, no start, no step on a pull request, typed or as a voice clip. An unproven press, or a letter for a decision,
+  answers nothing, and the thread says why. While the plugin says `counts: false`, a decision goes out without buttons and with a link to its
+  workspace in Paseo, or to the Assistant's chat for its own (`server/slack-asks.ts`). An agent can't call `follow.slack-in`.
+- **A typed answer that comes late** (`late`, over 10 minutes after it was written) answers no decision: it could be for an
+  earlier one in that thread. It goes on as words, with its own time.
 - **Answers go out through the plugin** (`slack.send`, `slack.edit`, `SlackChannel.via`), with one key for every try, so a
   try whose answer got lost is never posted twice. A message sent before the move is still changed with the kept bot
   token. A picture or voice clip is read from the copy the plugin made (`slack.file`), only inside its own folder.

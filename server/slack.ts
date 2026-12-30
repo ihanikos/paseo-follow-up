@@ -80,7 +80,7 @@ type Line = {
 const EMPTY: Line = { version: 1, team: null, bot: null, app: null, user: null, name: null, code: null, used: null, dropped: { count: 0, lastAt: null } };
 
 /** A DM from the developer, as the rest of Follow-up sees it. */
-export type SlackMessage = { channel: "slack"; key: string; dm: string; ts: string; threadTs: string | null; user: string; text: string; at: number; clip?: SlackClip | null } & Partial<Omit<SlackContent, "text">>;
+export type SlackMessage = { channel: "slack"; key: string; dm: string; ts: string; threadTs: string | null; user: string; text: string; at: number; clip?: SlackClip | null; /** Brought only now, after a gap. */ late?: true; /** Nobody can say that they wrote it (shared/slack-line.ts): it allows and answers nothing. */ unproven?: true } & Partial<Omit<SlackContent, "text">>;
 /** A voice clip attached to the developer's DM: where Slack serves it (with the bot token) and its declared size. */
 export type SlackClip = { id: string; url: string; size: number; mimetype: string; /** Someone else recorded it: its words are theirs, a forwarded message's. */ theirs?: true };
 /**
@@ -97,7 +97,7 @@ export function clipOf(files: unknown, sender: string): SlackClip | null {
   return null;
 }
 /** A button the developer pressed under one of the app's messages. */
-export type SlackPress = { channel: "slack"; key: string; dm: string; ts: string; user: string; value: string };
+export type SlackPress = { channel: "slack"; key: string; dm: string; ts: string; user: string; value: string; unproven?: true };
 
 export type SlackChannelOptions = {
   /** `plugin-data/follow-up/slack`. */
@@ -249,6 +249,16 @@ export class SlackChannel {
     const s = slackPluginStatusSchema.safeParse(r.value);
     return s.success ? s.data : "unknown";
   }
+  /**
+   * Whether an answer given in Slack counts as theirs. Not on an app that somebody else runs, before they said so in
+   * Settings. Throws while the plugin doesn't say: the message goes when it does.
+   */
+  async answersCount(): Promise<boolean> {
+    if (await this.appToken()) return true;
+    const s = await this.plugin();
+    if (s === "unknown") throw new Error(`${PLUGIN_NAME} didn't say whether answers there count. Try again in a moment.`);
+    return s === "gone" || s.counts !== false;
+  }
   private async moved(l: Line): Promise<NonNullable<SlackStatus["moved"]>> {
     const s = await this.plugin(), back = !!await this.kept(APP_TOKEN_FILE + MOVED, APP_TOKEN_SHAPE);
     if (typeof s === "string") return { state: s, back };
@@ -309,9 +319,10 @@ export class SlackChannel {
         await this.save({ ...(mine ? now : { ...EMPTY, name: now.name, dropped: now.dropped, team: { id: team, name: now.team?.id === team ? now.team.name : "Slack" }, app: d.app, bot: { userId: "", key: appKey(d.app) } }), user, code: null });
       });
     }
-    if (d.kind === "press") return { press: { channel: "slack", key: d.id, dm: d.dm, ts: d.ts, user, value: d.value } };
+    const unproven = d.unproven ? { unproven: true as const } : {};
+    if (d.kind === "press") return { press: { channel: "slack", key: d.id, dm: d.dm, ts: d.ts, user, value: d.value, ...unproven } };
     const clip = d.clip?.sources[0] ? { id: d.clip.sources[0].at, url: d.clip.sources[0].at, size: d.clip.bytes, mimetype: d.clip.type, ...(d.clip.theirs ? { theirs: true as const } : {}) } : null;
-    return { message: { channel: "slack", key: `ts:${d.ts}`, dm: d.dm, ts: d.ts, threadTs: d.thread, user, text: d.text, at: Math.round(Number(d.ts) * 1000), forwards: d.forwards, undelivered: d.undelivered, cut: d.cut, pictures: d.pictures, clip } };
+    return { message: { channel: "slack", key: `ts:${d.ts}`, dm: d.dm, ts: d.ts, threadTs: d.thread, user, text: d.text, at: Math.round(Number(d.ts) * 1000), forwards: d.forwards, undelivered: d.undelivered, cut: d.cut, pictures: d.pictures, clip, ...(d.late ? { late: true as const } : {}), ...unproven } };
   }
 
   /** The Web API as far as the Slack plugin does it: this line's messages, sent and rewritten there. */
@@ -749,7 +760,7 @@ export class SlackChannel {
       }
       if (edit || slackSenderIs(sender, line) !== "developer") return this.drop();
       await this.o.onMessage?.({ channel: "slack", key: String(p.event_id ?? e.ts), dm: String(e.channel), ts: String(e.ts), threadTs: e.thread_ts ? String(e.thread_ts) : null,
-        user: String(e.user), ...slackContent(e), at: Math.round(Number(e.ts) * 1000) || this.now(), clip: clipOf(e.files, String(e.user)) });
+        user: String(e.user), ...slackContent(e), at: Math.round(Number(e.ts) * 1000) || this.now(), clip: clipOf(e.files, String(e.user)), ...(readBack ? { late: true as const } : {}) });
       return;
     }
     if (envelope.type === "interactive" && p.type === "block_actions") {

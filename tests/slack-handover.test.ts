@@ -9,8 +9,11 @@ import { join } from "node:path";
 import type { PluginCallResult } from "../server/call-plugin/index";
 import { LineOwner } from "../server/line-owner";
 import { SlackChannel, type SlackMessage } from "../server/slack";
+import { slackAsks, type SlackAsk } from "../server/slack-asks";
 import { SlackHandover } from "../server/slack-handover";
 import { SlackInbound } from "../server/slack-inbound";
+import { slackText } from "../server/slack-text";
+import { ChannelDecisions } from "../server/telegram-decisions";
 import { coveredBy, type Act } from "../server/their-word";
 import { theirMessages } from "../server/their-word-gate";
 import { slackHandoverRpc, slackInRpc, type SlackDelivery, type SlackPluginStatus } from "../shared/slack-line";
@@ -30,7 +33,7 @@ async function rig(t: T, o: { connect?: boolean } = {}) {
   await mkdir(secrets, { recursive: true });
   const app_token_file = join(secrets, "SLACK_APP_TOKEN"), bot_token_file = join(secrets, "SLACK_BOT_TOKEN");
   await writeFile(app_token_file, fake.appToken); await writeFile(bot_token_file, fake.botToken);
-  const got: string[] = [], delivered: { text: string; at: number }[] = [], messages: SlackMessage[] = [], asked: { rpc: string; input: any }[] = [], logs: string[] = [];
+  const got: string[] = [], delivered: { text: string; at: number; unproven: boolean }[] = [], messages: SlackMessage[] = [], asked: { rpc: string; input: any }[] = [], logs: string[] = [], decided: string[] = [];
   /** What the plugin answers, by RPC; one that isn't here is a plugin that isn't there. */
   const answers: Record<string, (input: any) => unknown> = { "slack.status": () => HERE };
   const call = async (rpc: string, input: unknown): Promise<PluginCallResult> => { asked.push({ rpc, input }); const value = answers[rpc]?.(input); return value === undefined ? ABSENT : value === OLD || value === SLOW ? value as PluginCallResult : { status: "ok", value }; };
@@ -39,7 +42,8 @@ async function rig(t: T, o: { connect?: boolean } = {}) {
     const line = new SlackChannel({ directory, secretsDirectory: secrets, ownerDirectory: record, base: fake.base, log: l => logs.push(l), call: (rpc, input) => call(rpc, input),
       onMessage: async m => { messages.push(m); await inbound.message(m); }, onPress: p => inbound.press(p), onPaired: m => inbound.greet(m), onGap: () => handover.connected(), socket: { backoff: { min: 20, max: 100 }, helloMs: 2_000 } });
     const inbound = new SlackInbound({ directory, app: () => line.appKey(), member: async () => (await line.developer())?.user ?? null, withApi: (fn, member) => line.withApi(fn, member), quietMs: 20, firstMs: 10, retryMs: 20,
-      deliver: async (text, key, _images, at) => { if (!got.some(g => g.startsWith(`${key}\n`))) { got.push(`${key}\n${text}`); delivered.push({ text, at }); } } });
+      deliver: async (text, key, _images, at, unproven) => { if (!got.some(g => g.startsWith(`${key}\n`))) { got.push(`${key}\n${text}`); delivered.push({ text, at, unproven }); } },
+      decide: { press: async (_dm, value) => { decided.push(value); return null; }, claims: async (_dm, thread, text) => !!thread && /^[a-z]$/i.test(text), typed: async (_dm, _thread, text) => { decided.push(text); return null; } } });
     handover = new SlackHandover({ line, inbound: async () => inbound, call: (_plugin, rpc, input) => call(rpc, input), retryMs: 20 });
     t.after(async () => { handover.stop(); inbound.stop(); await line.stop(); });
     return { line, inbound, handover };
@@ -57,7 +61,7 @@ async function rig(t: T, o: { connect?: boolean } = {}) {
     await until(() => existsSync(join(directory, "app-token.moved")) && existsSync(join(directory, "bot-token.moved")), "the keys put aside");
     return r;
   };
-  return { fake, dir, directory, record, ...side, make, plugin, answers, asked, got, delivered, heard, messages, logs, up, move, connect: () => side.line.connect({ app_token_file, bot_token_file }) };
+  return { fake, dir, directory, record, ...side, make, plugin, answers, asked, got, delivered, heard, messages, logs, decided, up, move, connect: () => side.line.connect({ app_token_file, bot_token_file }) };
 }
 let n = 0;
 const passed = (text: string, over: Record<string, unknown> = {}): SlackDelivery => {
@@ -162,7 +166,7 @@ test("slack moved: \"merge it\" passed on counts like one that came in here, wit
   await r.move();
   const hourAgo = Date.now() - 3_600_000, ts = `${Math.floor(hourAgo / 1000)}.250000`;
   await r.handover.passedOn(passed("merge it", { ts, at: Date.now() })); await until(() => r.delivered.length === 2, "delivered too");
-  const [first, second] = r.delivered as [{ text: string; at: number }, { text: string; at: number }];
+  const [first, second] = r.delivered as [(typeof r.delivered)[number], (typeof r.delivered)[number]];
   assert.equal(first.at, Math.round(Number(direct) * 1000)); assert.equal(second.at, Math.round(Number(ts) * 1000));
   assert.deepEqual([await allowsMerge(first), await allowsMerge(second)], [true, true]);
   // Another pull request closed half an hour ago: an hour ago "it" could have meant that one.
@@ -377,4 +381,52 @@ test("slack moved: a plugin that was updated later is offered it when it looks",
   await r.handover.offer(); await r.handover.answer({ ask: "look" }); await until(() => r.asked.length === 2, "asked again"); assert.equal(offers(r), 0);
   r.answers["slack.status"] = () => HERE;
   await r.handover.answer({ ask: "look" }); await until(() => offers(r) === 1, "offered");
+});
+
+const pressed = (value: string, over: Record<string, unknown> = {}): SlackDelivery => { const { thread, text, cut, undelivered, forwards, pictures, clip, ...common } = passed("") as Extract<SlackDelivery, { kind: "message" }>; return slackInRpc.input.parse({ ...common, id: `press:${++n}`, kind: "press", value, action: "follow-up-0", ...over }); };
+/** What the thread is told while answers there don't count. */
+const NOT_YET = /Answers here don't count yet/;
+test("slack moved: on somebody else's app a press and a letter answer nothing before the person says so, and the thread says why", async t => {
+  const r = await rig(t); await r.move(); const posts: string[] = [];
+  r.answers["slack.send"] = i => { posts.push(JSON.stringify(i)); return { sent: true, ts: `1700000500.${String(posts.length).padStart(6, "0")}`, dm: FAKE_DM }; };
+  await r.handover.passedOn(passed("What needs me?", { unproven: true })); await until(() => r.got.length === 1, "the DM is known");
+  await r.handover.passedOn(pressed("qa:tok1:A", { unproven: true })); await until(() => posts.filter(p => NOT_YET.test(p)).length === 1, "said why");
+  await r.handover.passedOn(passed("a", { thread: "1700000001.000001", unproven: true })); await until(() => posts.filter(p => NOT_YET.test(p)).length === 2, "said again");
+  assert.deepEqual([r.decided, r.got.length], [[], 1]);
+  await r.handover.passedOn(pressed("qa:tok1:A")); await r.handover.passedOn(passed("b", { thread: "1700000001.000001" })); await until(() => r.decided.length === 2, "both count");
+  assert.deepEqual(r.decided, ["qa:tok1:A", "b"]);
+});
+test("slack moved: an unproven message goes on as one, and never in one batch with a proven one", async t => {
+  const r = await rig(t); await r.move();
+  await Promise.all([passed("merge it", { unproven: true }), passed("and thanks")].map(d => r.handover.passedOn(d))); await until(() => r.got.length === 2, "two batches");
+  assert.deepEqual(r.delivered.map(d => [d.text.includes("merge it"), d.unproven]).sort(), [[false, false], [true, true]]);
+});
+test("slack moved: a letter that comes long after it was written answers no decision and goes on as words", async t => {
+  const r = await rig(t); await r.move(); const thread = "1700000001.000001", written = (ago: number) => `${Math.floor((Date.now() - ago) / 1000)}.${String(++n).padStart(6, "0")}`;
+  await r.handover.passedOn(passed("b", { thread, late: true, ts: written(3 * 3_600_000) })); await until(() => r.got.length === 1, "as words");
+  assert.deepEqual(r.decided, []);
+  await r.handover.passedOn(passed("a", { thread, late: true, ts: written(60_000) })); await until(() => r.decided.length === 1, "a minute is no gap");
+});
+test("slack moved: whether answers count is the plugin's word; its own connection needs none, and no answer is no yes", async t => {
+  const r = await rig(t); assert.equal(await r.line.answersCount(), true); assert.deepEqual(r.asked, []);
+  await r.move();
+  for (const [answer, want] of [[HERE, true], [{ ...HERE, counts: true }, true], [{ ...HERE, counts: false }, false]] as const) { r.answers["slack.status"] = () => answer; assert.equal(await r.line.answersCount(), want); }
+  for (const answer of [SLOW, OLD, { odd: 1 }]) { r.answers["slack.status"] = () => answer; await assert.rejects(r.line.answersCount(), /didn't say whether/); }
+});
+test("slack moved: while answers don't count a decision has no buttons and a link to its workspace, and says so in place of how to answer", async t => {
+  const replies: { text: string; buttons: string[] }[] = [], edits: number[] = []; let counts = false;
+  const d = new ChannelDecisions<string>({ directory: await tempDir(t as never, "slack-asks-"), channel: "slack", text: slackText, bot: async () => "app1", name: async () => "acme", cards: async () => [], shown: async x => x, answer: async () => undefined, threadOf: (route, ts) => route.replyTo ?? ts,
+    ...slackAsks({ answersCount: async () => counts, link: async id => `https://app.example.com/${id}`, reply: async (text, _key, _by, _root, buttons) => { replies.push({ text, buttons: buttons.map(b => b.text) }); return { sent: true, ts: `1700000600.00000${replies.length}` }; }, edit: async (_dm, _ts, _text, buttons) => { edits.push(buttons.length); } }) });
+  const q = (id: string, options = ["Ship it", "Changes first"]) => ({ id, title: `Ship page ${id}?`, question: `Page ${id} is ready.`, options: options.map((label, i) => ({ letter: "AB"[i]!, label })) }) as never;
+  const at = (...ids: string[]): SlackAsk => ({ chatId: FAKE_DM, bot: "app1", replyTo: null, asks: ids.map(questionId => ({ workspaceId: `ws-${questionId}`, questionId })) });
+  await d.forward(at("Q1"), "a1", "ws-Q1", q("Q1")); await d.straight(at("Q2"), "a1", "ws-Q2", q("Q2", []));
+  await d.put(at("Q3"), "a1", "Page three is ready.", "k1", [{ workspaceId: "ws-Q3", questionId: "Q3", question: q("Q3") }]);
+  await d.put(at("Q4", "Q5"), "a1", "Two more.", "k2", ["Q4", "Q5"].map(id => ({ workspaceId: `ws-${id}`, questionId: id, question: q(id), text: `Page ${id} is ready.` })));
+  const asks = replies.filter(r => r.text !== "Two more.");
+  assert.deepEqual(asks.map(r => [/<https:\/\/app\.example\.com\/(.*?)\|Answer it in Paseo>\. Answers here don't count yet\.$/.exec(r.text)?.[1], r.buttons.length]), ["Q1", "Q2", "Q3", "Q4", "Q5"].map(id => [`ws-${id}`, 0]));
+  assert.equal(replies.some(r => /Press an option|Reply in this thread/i.test(r.text)), false);
+  assert.match(asks[0]!.text, /A\. Ship it\nB\. Changes first/, "it can still be read whole");
+  assert.equal(replies.find(r => r.text === "Two more.")!.text, "Two more.", "the opening line asks nothing");
+  counts = true;
+  await d.forward(at("Q6"), "a1", "ws-Q6", q("Q6")); assert.deepEqual(replies.at(-1)!.buttons, ["A. Ship it", "B. Changes first"]); assert.match(replies.at(-1)!.text, /Press an option, or reply in this thread/);
 });
