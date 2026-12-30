@@ -426,8 +426,8 @@ rerunning checks, and turning off a merge or leaving a queue, which needs a `rea
   ([ai-roles.md](ai-roles.md#the-assistant-beta)) with the words in `server/step-words.ts`. It is one to the agents that
   agent started too, by Paseo's parent link, for 7 days (`StepGateDeps.family`): their messages to all of them are read in the order
   they were written, so a later no takes back what was allowed, and what one of them used is used. The prompt an agent started another one with takes nothing back, so a word
-  given before that start counts for the new agent too. That holds for the very first message only, when the chat was read from its start and
-  they didn't type it themselves. A no in that prompt is the other agent's, and isn't read. A chat is read 400
+  given before that start counts for the new agent too. That holds for the very first message only, when the chat was read from its start,
+  they didn't type it themselves and Paseo joined no other message to it. A no in that prompt is the other agent's, and isn't read. A chat is read 400
   rows back, and 1,200 when that isn't enough. In a chat that was cut there, a permission from another one counts only when it is
   newer than the oldest row read. "It" is the pull request
   of the agent it was said to, and the child's when that one has none. An agent above that isn't loaded, and whatever is above it, allows

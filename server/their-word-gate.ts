@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { isDelivered, messageSender } from "../shared/message-sender";
+import { isDelivered, markedMessages, messageSender } from "../shared/message-sender";
 import { clipText } from "../shared/clip-text";
 import { ASSISTANT_KEY, type Workspace } from "../shared/model";
 import { answersOf } from "../shared/overseer";
@@ -64,7 +64,8 @@ export async function theirMessages(read: (limit: number) => Promise<ChatTail>, 
   // When nobody can tell the order of their words any more it allows nothing, and a no in it still counts.
   const speaks = async (i: number): Promise<boolean | "maybe"> => { if (again.has(i)) return true; if (all && shownBefore(entries, i)) return false; const at = await judgedAt({ entries, start }, i, agentId, sources); return at === null ? "maybe" : at === i; };
   if (!all) for (const [i, e] of entries.entries()) if (isPrompt(e.item) && (i >= from || running && e.turnId === running)) { const at = await judgedAt({ entries, start }, i, agentId, sources); if (at !== null && at !== i) again.add(at); }
-  const opens = (i: number) => start && !entries.slice(0, i).some(e => isDelivered(e.item) || agentDid(e.item));
+  // A row Paseo joined from several messages can hold one of theirs, so it isn't only the prompt it was started with.
+  const opens = (i: number, text: string) => start && (markedMessages(text.trim())?.length ?? 1) === 1 && !entries.slice(0, i).some(e => isDelivered(e.item) || agentDid(e.item));
   let said = "", talking = false, lines: number[] = [];
   for (const [i, e] of entries.entries()) {
     const item = e.item as { type?: string; text?: unknown; messageId?: string; clientMessageId?: string } | null;
@@ -85,7 +86,7 @@ export async function theirMessages(read: (limit: number) => Promise<ChatTail>, 
     const id = idsOf(item!)[0] ?? `seq-${e.seqStart}`, answers = own ? answersOf(own) : null;
     if (!answers) {
       const about = reply || aboutAnother(raw) ? "" : said, seen = !about || lines.every(await seenBefore(entries, i, agentId, sources));
-      out.push({ id, text: text.replace(/^\[voice \d+:\d\d\] /gm, ""), before: seen ? about : "", ...(seen ? {} : { unseen: about }), ...(own && !unsure ? {} : { maybe: true as const }), ...(opens(i) && !own ? { first: true as const } : {}), ...when });
+      out.push({ id, text: text.replace(/^\[voice \d+:\d\d\] /gm, ""), before: seen ? about : "", ...(seen ? {} : { unseen: about }), ...(own && !unsure ? {} : { maybe: true as const }), ...(!own && opens(i, String(item!.text)) ? { first: true as const } : {}), ...when });
       continue;
     }
     // A pick isn't their words, so it allows nothing; one that says no still takes back what they said before it.

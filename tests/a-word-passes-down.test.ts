@@ -177,6 +177,10 @@ test("a word given before an agent was started is one to it: the prompt it was s
   assert.equal(await (await make({}, [{ assistant: "Hello.", at: clock - 50 * SEC }])).may("child"), false, "something stands before it");
   const long = await make(); long.chats.child!.push(...Array.from({ length: 1_500 }, (_, i) => ({ tool: true as const, at: clock - 30 * SEC + i })));
   assert.equal(await long.may("child"), false, "its start wasn't read");
+  // Several messages Paseo joined in the first row: one of them can be theirs.
+  const row = (...bodies: string[]) => bodies.map((b, i) => `${b}\n\n<paseo-message kind="user-message" message-id="m${i}" length="${b.length}"/>`).join("\n");
+  assert.equal(await (await make({ user: row(BRIEF) })).may("child"), true, "one marked message is still the start");
+  assert.equal(await (await make({ user: row(BRIEF, "Don't mark #1 ready") })).may("child"), false, "a no joined to it counts");
   // It allows nothing, and in a chat nobody started from another agent everything is as before.
   const asks = await world(t); asks.chats.child = [{ user: "Mark #1 ready", id: ID, at: clock - 40 * SEC }];
   assert.equal(await asks.may("child"), false);
