@@ -81,7 +81,8 @@ try {
   await rests();
 
   // Asked on Slack, buried, a restart, then started: said in that thread, undone from there.
-  const ts = "1700000900.000100", QUOTE = "sort the winter soups by season";
+  // Written now: who sent a message is kept for 30 days from when it was written (server/inbox.ts, THEIRS_MS).
+  const ts = (Date.now() / 1e3).toFixed(6), QUOTE = "sort the winter soups by season";
   slack.push("events_api", dmEvent(`Could you ${QUOTE}? In its own place please`, { ts })); await until("the Assistant has it", async () => (await fs.readFile(join(out, "agent.jsonl"), "utf8")).includes(QUOTE)); await rests();
   await agentIs({ rows: 20 }); for (const text of ["what needs me?", "is the glossary done?", "ok thanks", "and tomorrow?"]) await types(text);
   await agentIs({}); await restart();
