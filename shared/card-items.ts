@@ -7,7 +7,7 @@
  * once it closes, the keys the server recorded at that moment (`Brief.beside`), so an item that arrives later belongs
  * to the agent's next card and an old card never opens again for it.
  */
-import { allNeeds, ungroupedNeeds, type NeedItem } from "./attention";
+import { allNeeds, runningItems, ungroupedNeeds, type NeedItem } from "./attention";
 import { answeredOutcome, type Brief, type BriefDecision } from "./brief";
 import type { ListWorkspace as Workspace } from "./list";
 import { groupNeeds, memberItems } from "./needs-group";
@@ -67,11 +67,11 @@ export function settledRows(w: Workspace, card: CardScope, rows: readonly NeedIt
   return new Map(groupNeeds(rows).map(i => { const at = dismissed.get(memberItems([i])[0]!.key); return [i, { id: `settled:${i.key}`, line: `${at ? "Removed" : "Done"} · ${i.title}`, at, done: !at }]; }));
 }
 
-/** Every item of the card as its brief closes, open or already settled (an Undo brings one back): `Brief.beside`. */
+/** Every item of the card as its brief closes, open, with a command that runs, or already settled (an Undo brings one back): `Brief.beside`. */
 export function cardItemKeys(w: Workspace, agentId: string, brief: Pick<Brief, "at" | "questionIds">, now: number): string[] {
   const card = { at: brief.at, questionIds: brief.questionIds, keys: null }, own = ownNeed(w, agentId);
   const open = ungroupedNeeds(w, now).filter(own);
-  return [...new Set([...open, ...cardRows([], w, card, open, own, now)].map(i => i.key).concat(settledQuestions(w, agentId, card).map(q => `question:${q.id}`)))].slice(0, 50);
+  return [...new Set([...open, ...runningItems(w).filter(own), ...cardRows([], w, card, open, own, now)].map(i => i.key).concat(settledQuestions(w, agentId, card).map(q => `question:${q.id}`)))].slice(0, 50);
 }
 
 /** Where a question stands on its card: the ones the brief asks first, in its order, then the rest as they were asked. */

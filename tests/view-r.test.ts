@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { displayPreferences, DISPLAY_KEYS, newViewOn } from "../shared/display";
 import { readFileSync } from "node:fs";
-import { foundWords, indexSections, MACHINERY, resourceRows, startsOpen, keyIntent, needsCount, needsEntries, needsHeading, isUpdateRow, readerAsks, readerPlace, updateEntry, queuedWords, readerFor, rowSelect, sectionSummary, stackRows } from "../shared/view-r";
+import { foundWords, indexSections, MACHINERY, resourceRows, startsOpen, keyIntent, needsCount, needsEntries, needsHeading, isUpdateRow, readerAsks, boardAsks, readerPlace, updateEntry, queuedWords, readerFor, rowSelect, sectionSummary, stackRows } from "../shared/view-r";
 import { headline, needsYou } from "../shared/attention";
 import { agentTree, childrenOf, descendants, subagentCounts, type AgentInfo } from "../server/inbox";
 import { tasksFor } from "../server/tasks";
@@ -306,4 +306,13 @@ test("news-is-not-an-ask (281): the reader walks the asks and counts an update a
   assert.deepEqual(readerAsks([update]), [], "with no ask left, nothing takes the gone one's place");
   assert.deepEqual(readerPlace(update, [update]), { updates: true, at: 1, of: 1 }, "the update reads Updates · 1 of 1");
   assert.deepEqual(readerPlace(ask, [ask, update]), { updates: false, at: 1, of: 1 }, "the ask isn't counted with the update");
+});
+
+test("a-running-command-needs-nobody: the reader's place counts asks alone, and the Overview keeps the running card, last", () => {
+  const runs = { key: "need:question:Q2", section: "needs", open: { kind: "need" }, quiet: true }, ask = { key: "need:question:Q1", section: "needs", open: { kind: "need" } };
+  const folded = { key: "questions", section: "needs", open: { kind: "questions" } }, rows = [runs, ask, folded];
+  assert.deepEqual(readerPlace(ask, rows), { updates: false, at: 1, of: 1 }, "never 1 of 2");
+  assert.deepEqual(readerPlace(runs, rows), { updates: false, at: 0, of: 1 }, "a running card has no place among them");
+  assert.deepEqual(readerAsks(rows).map(r => r.key), [ask.key]);
+  assert.deepEqual(boardAsks(rows).map(r => r.key), [ask.key, runs.key]);
 });

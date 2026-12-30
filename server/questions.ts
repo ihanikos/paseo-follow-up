@@ -8,7 +8,8 @@ type NeedsYouLink = { label?: string; url?: string; path?: string; pr?: string; 
 import { DEVELOPER, actorBy, type Actor } from "../shared/actor";
 import { randomUUID } from "node:crypto";
 import { onePlanOneCard, keepOwnWords, onlyWhatItShowed, otherPlans, ownWords, pressPlans, recordedPlans, type Arrived, type FrozenPlan, type HeldPlan, type Shown } from "./held-plans";
-import { isStepCard, ONLY_THEIR_PRESS, type CardAct, type FrozenAct } from "./card-acts";
+import { actsOf, isStepCard, ONLY_THEIR_PRESS, type CardAct, type FrozenAct } from "./card-acts";
+import { isWaitedFor, refusedLine } from "./step-cards-together";
 import { ASSISTANT_KEY, blockedOnDeveloper, type Workspace } from "../shared/model";
 import { followUpObligations } from "../shared/follow-up";
 import { resolveTask } from "../shared/task-dup";
@@ -272,7 +273,7 @@ export function dismissQuestion(w: Workspace, id: string, actor: Actor, now: num
   if (actor.kind === "agent" && isStepCard(q)) throw new Error(ONLY_THEIR_PRESS(id));
   if (actor.kind === "agent" && (actor.agentId === q.askedBy || actor.agentId === w.mainAgentId))
     throw new Error(`${id} is your own question: use withdraw_question with a reason. dismiss_question dismisses another agent's question for the developer.`);
-  closeAsk(q, { at: now, reason: DISMISS_REASON, by: actorBy(actor), dismissed: true });
+  closeAsk(q, { at: now, reason: DISMISS_REASON, by: actorBy(actor), dismissed: true, told: isWaitedFor(w, id) });
   return q;
 }
 
@@ -281,6 +282,8 @@ export function undoDismiss(w: Workspace, id: string): Question {
   const q = w.questions.find(q => q.id === id);
   if (!q) throw new Error(`No question ${id} in this workspace.`);
   if (!isDismissed(q) && !(q.closed?.auto && !q.answer)) throw new Error(`${id} isn't dismissed, so there is nothing to undo.`);
+  // answers-wait-on-one-card: a minute after Dismiss its texts go (server/pr-answers.ts).
+  if (actsOf(q).some(a => a.tool === "pr_answers" && a.args.over)) throw new Error(`${id} can't come back: the answers on it are deleted. Ask the agent to answer the comments if you want them after all.`);
   reopenAsk(q);
   return q;
 }
@@ -343,6 +346,8 @@ export function developerAnswer(w: Workspace, id: string, choice: string, words:
   // a-press-is-remembered: from here on, what is started on this answer is kept; one without it can't be remembered.
   if (w.id === ASSISTANT_KEY && actor.kind === "developer") q.used = [];
   if (q.plans || q.acts) pressPlans(w, q, actor, bare, !!opts.shown?.whole);
+  const refused = refusedLine(w, q);
+  if (refused) q.together = { cards: [], ...q.together, said: refused };
   return q;
 }
 

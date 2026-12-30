@@ -61,7 +61,10 @@ test("a command that worked settles its ask; one that failed leaves it open and 
   await until(async () => !!(await question("Q1")).answer && (await brief()).state !== "open", "both that worked are settled", 30_000);
   assert.match(JSON.stringify((await question("Q1")).answer), /worked \(exit code 0, 12 s\)/);
   // a-done-nobody-pressed-allows-nothing: both go out under Follow-up's name, never the developer's.
-  const sent = ((await json(at("queue.json"))).items as { kind: string; by?: string; text: string }[]).filter(i => i.kind === "answer" || i.kind === "brief");
+  type Row = { kind: string; by?: string; text: string };
+  let sent: Row[] = [];
+  // The answer is saved first and its message is queued right after.
+  await until(async () => { sent = ((await json(at("queue.json"))).items as Row[]).filter(i => i.kind === "answer" || i.kind === "brief"); return ["answer", "brief"].every(kind => sent.some(i => i.kind === kind)); }, "both messages are queued", 30_000);
   assert.deepEqual(sent.map(i => [i.kind, i.by]).sort(), [["answer", "agent:follow-up"], ["brief", "agent:follow-up"]]);
   for (const i of sent) assert.match(i.text, /\nAnswered by Follow-up \(agent follow-up\) for the developer\.$/);
   await until(() => !existsSync(deploy.args[1]!) && !existsSync(docs.args[1]!), "their folders are gone");

@@ -44,7 +44,8 @@ test("a-running-command-needs-nobody: the card's kind is amber while it asks, qu
   const amber = async (over: object) => {
     let r!: Rendered; const data = { ...b, flagged: true, command: "npm run dev", ...over }; rpc.reply = name => name === "follow.inbox-brief" ? { brief: data } : null;
     await act(async () => { r = create(createElement(QueryClientProvider, { client: clients[clients.push(testQueryClient({ defaultOptions: { queries: { retry: false } } })) - 1] }, createElement(BriefCard, { item: { data }, theme: { colors: hues }, layout: { compact: false }, agentId: "main-agent", deps, bare: true }))); });
-    const kind = r.root.findAll(n => n.type === "Text" && n.props.children === "Action")[0]!, style = Object.assign({}, ...[n(kind)].flat(3)) as { color: string }; await act(() => r.unmount()); return style.color === hues.statusWarning;
+    try { const kind = r.root.findAll(n => n.type === "Text" && n.props.children === "Action")[0]!, style = Object.assign({}, ...[n(kind)].flat(3)) as { color: string }; return style.color === hues.statusWarning; }
+    finally { await act(() => r.unmount()); }
   };
   const hues = new Proxy(colors as Record<string, string>, { get: (t, k) => k === "statusWarning" ? "#c08a2b" : t[k as string] });
   const n = (x: Node) => x.props.style as object, running = { terminal: "t1", at };

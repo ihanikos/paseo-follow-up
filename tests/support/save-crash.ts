@@ -7,7 +7,9 @@ import { AgentSettingsStore } from "../../server/agent-settings";
 
 const dir = process.env.SAVE_DIR!, point = process.env.SAVE_CRASH!;
 const say = (line: string) => process.stdout.write(`${line}\n`);
-setInterval(() => undefined, 60_000); // stays until it is killed
+// Stays until it is killed, or the test that started it is gone (killed too, it can't end this one).
+const parent = process.ppid;
+setInterval(() => { if (process.ppid !== parent) process.exit(); }, 500);
 const store = new AgentSettingsStore(dir, { delayMs: point === "answered" ? 3_600_000 : 0 });
 if (point === "syncing") {
   const probe = await open(join(dir, "probe"), "w"); const proto = Object.getPrototypeOf(probe); await probe.close();

@@ -752,7 +752,7 @@ function computeLiveLine(w: Workspace, now: number): { icon: LiveIcon; text: str
     return { icon: "done", text: unconfirmed.length ? `Ready to archive once you've checked ${unconfirmed.length === 1 ? `${unconfirmedRefs(unconfirmed)}'s deploy` : `the deploys of ${unconfirmedRefs(unconfirmed)}`}` : "Ready to archive", since: w.completion?.declaredAt ?? null };
   }
   if (w.hold) return { icon: "paused", text: "Paused until you resume", since: w.interruption?.at ?? null };
-  const stopped = (w.questions ?? []).filter(questionOpen).find(q => questionState(q) === "stopped");
+  const stopped = (w.questions ?? []).find(q => questionOpen(q) && !runsNow(q) && questionState(q) === "stopped");
   if (stopped) return { icon: "paused", text: `Main agent stopped until you answer ${stopped.id}`, since: stopped.askedAt };
   const view = batchView(w, now);
   if (view?.phase === "sent" && view.kind !== "recovery") return { icon: "sent", text: view.line, since: view.batch.activityAt ?? view.batch.sentAt };

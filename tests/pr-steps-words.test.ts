@@ -95,3 +95,11 @@ test("a branch counts exactly as they wrote it; a label in any case, with its pu
   assert.ok(ok([{ id: "m0", text: "yes", before: "Shall I retarget acme/app#12 to Release?" }], act("retarget", 12, { names: [{ is: "Release" }] })));
   assert.ok(!ok([{ id: "m0", text: "yes", before: "Shall I retarget acme/app#12 to Release?" }], act("retarget", 12, { names: [{ is: "release" }] })));
 });
+
+test("a review's own words count only once they saw them; a reply to the comments they pointed at needs no quote", () => {
+  const text = "The empty case still fails.", own = (verb: Verb) => act(verb, 12, { texts: [text] });
+  assert.ok(ok(said("Approve #12"), act("approve"))); assert.ok(!ok(said("Approve #12"), own("approve")), "a text they never saw");
+  assert.ok(ok(said(`Approve #12: ${text}`), own("approve"))); assert.ok(ok(said(["yes", `I would write "${text}" there. Shall I approve acme/app#12?`]), own("approve")));
+  assert.equal(coveredBy(said("Approve #12"), own("approve"), WORK)[0]!.why, "You haven't seen this text.");
+  assert.ok(ok(said("answer the comments"), own("reply")));
+});
