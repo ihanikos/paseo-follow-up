@@ -274,6 +274,8 @@ test("a-pr-step-needs-permission: heredocs take time with the length of the text
     ["cat <<A\n" + "$(date) ".repeat(n / 8) + "\nA\ngh pr merge 1", ["merge 1 folder"]],
     ["cat <<A\n" + "$(".repeat(n / 2) + "\nA\ngh pr merge 1", ["merge 1 folder"]],
     ["cat <<A\n".repeat(n / 8) + "gh pr merge 1", ["merge 1 folder"]],
+    ["V=1 bash <<A\n" + "x=$V \\\\".repeat(n / 7) + "\nA\ngh pr merge 1", ["merge 1 folder"]],
+    ["V=1 bash <<A\n" + "for".repeat(n / 3) + " ".repeat(n) + "\nA\ngh pr merge 1", ["merge 1 folder"]],
     ["echo ${X:-$(date)} ".repeat(n / 19) + "; gh pr merge 1", ["merge 1 folder"]],
   ];
   for (const [command, want] of rows) {
