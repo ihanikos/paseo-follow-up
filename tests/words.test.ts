@@ -13,6 +13,7 @@ import { updateObligation } from "../server/obligations";
 import { sameAsk } from "../shared/inbox";
 import { resolveAgentPick, type Catalog } from "../shared/agent-settings";
 import { quoteSaysMore } from "../shared/daily-message";
+import { judgeAsk, type OpenAsk } from "../shared/outdated-asks";
 import { longEnough, saysMore, wordsIn } from "../shared/words";
 import { clock, workspace } from "./fixtures";
 
@@ -130,6 +131,16 @@ test("what is left beside a moved secret stays when it says something", () => {
 test("a quote that differs only in its vowel signs says more than the title", () => {
   assert.equal(quoteSaysMore("दिन की सूची", "दान की सूची"), true);
   assert.equal(quoteSaysMore("למזג את השינוי", "את השינוי"), false);
+});
+
+test("a merged PR doesn't close an ask that wants more in another script", () => {
+  const verdict = (patch: Partial<OpenAsk>) => judgeAsk({ id: "ws/Q1", kind: "question", title: "Merge #12", body: [], options: [], links: [], askedAt: "2026-05-04T09:00:00Z", agentLoaded: true, held: null, repos: ["acme/app"], archived: false, taskDropped: false, ...patch },
+    { now: Date.parse("2026-05-04T12:00:00Z"), prs: new Map([["acme/app#12", { state: "MERGED", endedAt: "2026-05-04T10:00:00Z", openedAt: "2026-05-04T08:00:00Z", title: "תיקון מסך הכניסה" }]]), answered: [], quietDays: null }).verdict;
+  for (const more of ["ואז לפרסם את הגרסה", "그리고 배포해 주세요", "затем выпустите релиз", "फिर रिलीज़ करें", "然后发布版本", "その後リリースして", "แล้วปล่อยเวอร์ชัน"]) {
+    for (const title of [`Merge #12 ${more}`, `Merge #12 to fix the login ${more}`, `Get #12 approved to unblock the login ${more}`, `#12 is green; merge it to fix the login ${more}`, `Merge #12: ${more}`, `Merge #12 (${more})`]) assert.equal(verdict({ title }), "keep", title);
+    assert.equal(verdict({ body: [more] }), "keep", more); assert.equal(verdict({ options: [more, "Wait"] }), "keep", more);
+  }
+  for (const title of ["Merge #12 to fix the login", "Merge #12 to fix the café page", "Ask דנה to approve #12", "Merge #12: תיקון מסך הכניסה", "Merge #12 (תיקון מסך הכניסה)"]) assert.equal(verdict({ title }), "close", title);
 });
 
 /**

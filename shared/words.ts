@@ -10,3 +10,5 @@ export const plainWords = (text: string): string => (text.normalize("NFC").toLow
 export const longEnough = (word: string, min = 3): boolean => word.length >= (/[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]/.test(word) ? 2 : min);
 /** Whether what is left of a text still says something, unlike "KEY=": two Latin words, or any in another script. */
 export const saysMore = (text: string): boolean => /[a-z]{2,}\s+\S|(?![a-z])\p{L}[\p{L}\p{M}]/iu.test(text);
+/** Whether a letter of another script than Latin is in it: beside a list of English words, what it says isn't known. */
+export const otherScript = (text: string): boolean => /(?!\p{Script=Latin})\p{L}/u.test(text);
