@@ -132,6 +132,17 @@ test("a-thread-write-names-a-thread-it-read: a resolve that changes nothing writ
   assert.equal(calls.length, n);
 });
 
+test("a thread that was reopened on GitHub is resolved again, also when the kept read still says resolved", async t => {
+  const dir = await tempDir(t, "pr-threads-"), calls: Call[] = [], d = deps({ dir, calls }), kept = d.repoApi.graphql;
+  d.repoApi = { ...d.repoApi, graphql: async (...a) => a[1].includes("nodes(ids:")
+    ? (calls.push({ query: a[1], variables: {} }), { data: { repository: { pullRequest: { state: "OPEN" } }, nodes: [{ id: "PRRT_two", isResolved: false, viewerCanReply: true, viewerCanResolve: true, comments: { nodes: [comment("c3", "rin-q", "Rename this.", "2026-03-08T09:00:00Z")] } }] } }) : kept(...a) } as typeof d.repoApi;
+  const inbox = trackPersistence(dir, new PrInbox(d));
+  await inbox.detail(KEY);
+  assert.equal((await inbox.threadTails(KEY, ["PRRT_two"])).threads.get("PRRT_two")!.resolved, false);
+  assert.equal((await inbox.threadAct(KEY, "PRRT_two", "resolve", undefined, DEVELOPER)).resolved, true);
+  assert.match(calls.at(-1)!.query, /resolveReviewThread/, "GitHub was told");
+});
+
 test("a-thread-write-names-a-thread-it-read: an agent's write is planned first and follows Review comments", async t => {
   const dir = await tempDir(t, "pr-threads-");
   const calls: Call[] = [];

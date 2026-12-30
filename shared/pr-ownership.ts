@@ -73,6 +73,8 @@ export function changeRequestAnswer(s: ReviewFacts): Answer | null {
 }
 /** The open threads of whoever asked for the changes, or of everyone else when the forge doesn't say who. */
 const askersThreads = (s: ReviewFacts): Thread[] => { const by = s.changesRequested?.by; return (s.threads ?? []).filter(t => by ? !!t.by && same(t.by, by) : !t.own); };
+/** Answers to whoever asked for the changes wait for the developer's press. Nobody knows who asked: to everyone else's open threads. */
+const requestHeld = (s: ReviewFacts): boolean => { const theirs = askersThreads(s); return s.changesRequested?.by ? theirs.some(t => t.held) : theirs.length > 0 && theirs.every(t => t.held); };
 const repliedLast = (s: ReviewFacts): boolean => { const theirs = askersThreads(s); return theirs.length > 0 && theirs.every(t => t.answered); };
 /** Every thread has the developer's reply last, and each of those was written before the change request that stands now. */
 export function onlyOlderReplies(s: ReviewFacts): boolean {
@@ -85,7 +87,7 @@ export function onlyOlderReplies(s: ReviewFacts): boolean {
  * answered. Never on someone else's PR.
  */
 export const reviewAsks = (s: ReviewFacts): boolean =>
-  developersPr(s) && (threadsToFix(s).length > 0 || s.reviewDecision === "CHANGES_REQUESTED" && !answersWait(s) && !changeRequestAnswer(s));
+  developersPr(s) && (threadsToFix(s).length > 0 || s.reviewDecision === "CHANGES_REQUESTED" && !requestHeld(s) && !changeRequestAnswer(s));
 
 /**
  * The developer's PR has review left open that waits on the reviewer, not on them: threads all answered and a change

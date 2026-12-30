@@ -498,7 +498,8 @@ instructions say the same whatever the setting (invariant `answers-wait-on-one-c
   added to the press send nothing: the agent reads them and prepares its answers again.
 - **No repair, and not finished** (invariant `a-prepared-answer-is-no-repair`): a thread whose answer waits or was turned
   down is no repair for the agent until somebody writes in it (`held`, `shared/pr-ownership.ts`). The pull request still
-  counts it as open, and its row says "its answers wait for you".
+  counts it as open, and its row says "its answers wait for you". It hides no changes that another
+  reviewer asked for; when nobody knows who asked, only answers on every open thread do.
 - **The Assistant** needs the developer's word for its very text, whatever the setting
   ([ai-roles.md](ai-roles.md#the-assistant-beta)). Without it, its answer waits on the same card when the pull request is the
   developer's own; on anybody else's the card only opens it.

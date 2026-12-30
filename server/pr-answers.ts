@@ -105,7 +105,8 @@ export class PrAnswers {
     const text = await readFile(this.path, "utf8").catch(e => { if ((e as NodeJS.ErrnoException).code === "ENOENT") return null; throw e; });
     const file = text === null ? { version: 1, groups: [], used: [] } : JSON.parse(text) as Partial<File>;
     if (file.version !== 1 || !Array.isArray(file.groups) || !Array.isArray(file.used)) throw new Error(`${ANSWERS_FILE} isn't in the expected form`);
-    return this.file = file as File;
+    // Another read may have ended first, and a change been saved since.
+    return this.file ??= file as File;
   }
   /** One change of the file: on disk before anything goes on, or not made at all. */
   private async change<T>(work: (f: File) => T): Promise<T> {
@@ -170,8 +171,8 @@ export class PrAnswers {
    * `last` is still its newest comment, or the one sent for it. Written down before it is sent. False: it doesn't cover this.
    */
   async use(by: string, key: string, thread: string, act: Used["act"], last: string): Promise<boolean> {
-    const now = await this.d.tails(key, [thread]), newest = now.threads.get(thread)?.comments.at(-1)?.id;
     return this.turn(async () => {
+      const now = await this.d.tails(key, [thread]), newest = now.threads.get(thread)?.comments.at(-1)?.id;
       const mine = (await this.load()).used.filter(u => u.by === by && u.thread === thread);
       if (!now.open || !newest || mine.some(u => u.act === act) || (newest !== last && !mine.some(u => u.comment === newest))) return false;
       await this.change(f => { f.used.push({ by, thread, act, at: this.iso() }); });

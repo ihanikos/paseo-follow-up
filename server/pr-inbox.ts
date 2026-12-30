@@ -1939,7 +1939,10 @@ export class PrInbox {
       open = state === "OPEN" && open !== false;
       for (const t of reply.data.nodes as Node[]) if (typeof t?.id === "string") threads.push([t.id, { resolved: !!t.isResolved, canReply: !!t.viewerCanReply, canResolve: !!t.viewerCanResolve, comments: (t.comments?.nodes ?? []).map(commentOf) }]);
     }
-    return { open: open === true, threads: new Map(threads) };
+    // What the kept read says of them follows, so a write after this one goes by the thread as it is now.
+    const kept = this.details.get(key), fresh = new Map(threads);
+    if (kept) kept.value = { ...kept.value, threads: kept.value.threads.map(t => { const now = fresh.get(t.id); return now ? { ...t, resolved: now.resolved, canReply: now.canReply, canResolve: now.canResolve } : t; }) };
+    return { open: open === true, threads: fresh };
   }
   /** Why an agent can't take this action here, by the repository's Review comments setting; null for the developer. */
   private agentBlocked(key: string, actor: Actor): string | null {

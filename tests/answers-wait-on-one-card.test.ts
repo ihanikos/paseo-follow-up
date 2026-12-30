@@ -1,6 +1,7 @@
 import test, { type TestContext } from "node:test";
 import assert from "node:assert/strict";
-import { readFile, stat, writeFile } from "node:fs/promises";
+import fsp, { readFile, stat, writeFile } from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
 import { z } from "zod";
 import { AgentActions, type AgentActionDeps, type AgentTool } from "../server/agent-actions";
@@ -13,6 +14,7 @@ import { startAllows, StepGate, type StepContext } from "../server/pr-steps-gate
 import { developerAnswer, dismissQuestion } from "../server/questions";
 import { rpcBridge } from "../server/rpc-bridge";
 import { Store } from "../server/store";
+import { tasksFor } from "../server/tasks";
 import { TheirWord } from "../server/their-word-gate";
 import { ASSISTANT_KEY, holderOf } from "../shared/model";
 import { DEVELOPER } from "../shared/actor";
@@ -33,7 +35,7 @@ type Thread = { resolved: boolean; comments: Comment[]; gone?: boolean; long?: b
 async function world(t: TestContext, o: { threads?: number; config?: ReturnType<typeof emptyPrWorkflowConfig>; mine?: boolean; assistant?: boolean } = {}) {
   const dir = await tempDir(t, "pr-answers-"), store = testStore(Store, dir);
   const w = {
-    now: clock, open: true, down: false, lose: null as null | "posted" | "not", /** What the lost answer said, and which of the two it was. */ error: "socket hang up", on: null as null | "reply" | "resolve", refuse: null as string | null, mine: o.mine ?? true, chat: [] as { user: string; id: string; at: number; to?: string }[], above: [] as string[], sent: [] as string[], heard: [] as string[], asked: [] as string[], reads: 0, /** Reads of the threads that still work. */ downAfter: null as number | null,
+    now: clock, open: true, down: false, lose: null as null | "posted" | "not", /** What the lost answer said, and which of the two it was. */ error: "socket hang up", on: null as null | "reply" | "resolve", refuse: null as string | null, mine: o.mine ?? true, chat: [] as { user: string; id: string; at: number; to?: string }[], above: [] as string[], sent: [] as string[], /** The next read of the threads ends with this. */ wait: null as Promise<void> | null, waits: 0, heard: [] as string[], asked: [] as string[], reads: 0, /** Reads of the threads that still work. */ downAfter: null as number | null,
     threads: new Map<string, Thread>(Array.from({ length: o.threads ?? 4 }, (_, i) => [`T${i + 1}`, { resolved: false, comments: [{ id: `c${i + 1}`, author: "dana", body: `Please rename value ${i + 1}`, at: clock - 60_000 }] }])),
     config: o.config ?? emptyPrWorkflowConfig(), allows: null as null | { id: string; threads: { id: string; last: string }[] },
   };
@@ -51,6 +53,7 @@ async function world(t: TestContext, o: { threads?: number; config?: ReturnType<
     return { thread: { id: thread, comments: x.comments } };
   };
   const tails = async (_key: string, want: readonly string[]): Promise<Tails> => {
+    const wait = w.wait; if (wait) { w.wait = null; w.waits++; await wait; }
     w.reads++; if (w.downAfter !== null && w.downAfter-- <= 0) { w.down = true; w.downAfter = null; } if (w.down) throw new Error("GitHub is down");
     return { open: w.open, threads: new Map(want.flatMap(id => { const x = w.threads.get(id); return x && !x.gone ? [[id, { resolved: x.resolved, canReply: true, canResolve: true, comments: structuredClone(x.comments) }] as const] : []; })) };
   };
@@ -83,6 +86,7 @@ async function world(t: TestContext, o: { threads?: number; config?: ReturnType<
   };
   t.after(() => answers.stop());
   return { w, dir, store, reply, resolve, questions, open, card, press, observe, seen, end: () => answers.turnEnded(ME), answers: () => answers, runner: () => runner,
+    /** A worker that has read nothing yet. */ fresh: () => { answers.stop(); return answers = make(); },
     restart: async () => { answers.stop(); answers = make(); runner = runners(); word = words(); await runner.open(); await runner.settle(); await answers.open(); },
     /** `pressed`: when they pressed Send by their device's clock, for one that arrived later. `to`: another agent. */
     says: (user: string, o: { pressed?: number; to?: string } = {}) => { w.chat.push({ user, id: `msg_${o.pressed ?? w.now}_l${w.chat.length}`, at: w.now, ...(o.to ? { to: o.to } : {}) }); }, writes: (id: string, author = "dana") => { w.threads.get(id)!.comments.push({ id: `new-${id}-${w.threads.get(id)!.comments.length}`, author, body: "One more thing.", at: ++w.now }); },
@@ -290,6 +294,20 @@ test("changes requested with only prepared answers left is no repair either", as
   assert.deepEqual([reviewAsks(s), waitsOnReviewer(s)], [false, null]);
 });
 
+test("an answer prepared for one reviewer doesn't hide what another one asked for", async t => {
+  const f = await world(t, { threads: 2 });
+  f.w.threads.get("T2")!.resolved = true; await f.observe(); await f.reply("T1");
+  const asked = async (by: string | null, more: object[] = []) => {
+    const p = await f.pull(), s = { ...p.snapshot!, reviewDecision: "CHANGES_REQUESTED", changesRequested: { at: "2026-01-01T00:00:00Z", commit: "h", by }, head: "h", threads: [...p.snapshot!.threads, ...more] } as typeof p.snapshot & {};
+    return [reviewAsks(s), tasksFor(workspace({ prs: [pr({ snapshot: s })] })).some(t => t.kind === "review")];
+  };
+  assert.deepEqual(await asked("dana"), [false, false], "all that dana asked for waits on the card");
+  assert.deepEqual(await asked("lee"), [true, true], "lee's request has no thread, and nothing was prepared for it");
+  // Nobody knows who asked (an older snapshot): only when every open thread of somebody else waits on the card.
+  assert.deepEqual(await asked(null), [false, false]);
+  assert.deepEqual(await asked(null, [{ id: "T9", updatedAt: "2025-12-31T00:00:00Z", by: "lee", answered: true, answeredAt: "2025-12-31T00:00:00Z" }]), [true, true]);
+});
+
 test("more answers than a card holds: whole ones, how many of how many, and the rest on the next card after any press", async t => {
   const long = (id: string) => `${id} ${"word ".repeat(200)}end of ${id}`;
   for (const choice of ["A", "B"]) {
@@ -446,6 +464,28 @@ test("a file that can't be read is never an empty one", async t => {
   const g = new PrAnswers({ directory: f.dir, store: f.store, read: async () => ({ where: "a", last: "c2" }), tails: async () => ({ open: true, threads: new Map() }), reply: async () => { throw new Error("unused"); }, resolve: async () => undefined, mode: async () => "work-around", asked: () => undefined });
   await assert.rejects(g.open()); await assert.rejects(g.use("start-1", KEY, "T1", "reply", "c1"));
   assert.equal(await f.file(), "{");
+});
+
+test("a first read of the file that comes back late never undoes what was kept meanwhile", async t => {
+  const f = await world(t); await f.reply("T1");
+  // Two reads of the file at once; the slower one comes back after the other's change was saved.
+  const real = fsp.readFile; let go = () => {}, reading = false; const held = new Promise<void>(r => { go = r; });
+  fsp.readFile = (async (...a: Parameters<typeof real>) => { const out = await real(...a); if (!reading && String(a[0]).endsWith(ANSWERS_FILE)) { reading = true; await held; } return out; }) as typeof real;
+  syncBuiltinESMExports(); t.after(() => { fsp.readFile = real; syncBuiltinESMExports(); });
+  const late = f.fresh().newest(KEY, "T1"); while (!reading) await new Promise(r => setImmediate(r));
+  await f.reply("T2"); go(); await late;
+  await f.end();
+  assert.equal((await f.card()).title, "2 answers are ready on example/app#1");
+});
+
+test("what they allowed at the start is held against the thread as it is when its turn comes, not as it was when it was asked", async t => {
+  const f = await world(t); f.w.allows = { id: "start-1", threads: [{ id: "T1", last: "c1" }] };
+  let go = () => {}; f.w.wait = new Promise<void>(r => { go = r; });
+  const other = f.answers().prepare(ME, "workspace", { key: KEY, thread: "T2", body: "Renamed T2." }); while (!f.w.waits) await new Promise(r => setImmediate(r));
+  const covered = f.answers().use("start-1", KEY, "T1", "reply", "c1");
+  await new Promise(r => setImmediate(r)); f.writes("T1"); go();
+  await other;
+  assert.equal(await covered, false, "somebody wrote there before anything was sent");
 });
 
 test("answered another way meanwhile: its answer goes from the card, and the card with it when it was the only one", async t => {
