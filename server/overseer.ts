@@ -4,6 +4,7 @@ import { isImageLine } from "../shared/images";
 import { picksOwnMode, withoutFacts, type HelperLaunch } from "../shared/launch-mode";
 import { workspaceName } from "../shared/workspace-name";
 import { writeFileAtomic } from "./atomic-write";
+import { jsonIfThere, NotRead } from "./kept-file";
 import { CARD_CLICKS_MAX, clickLine, type CardClick } from "../shared/card-prs";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
@@ -286,26 +287,44 @@ export class Overseer {
    * the ones the current turn carried (`sentAt`, its build), kept until the next turn starts so a rebuild before the hook
    * reads (another press, the backstop) never drops them.
    */
-  async cardClicks(): Promise<(CardClick & { sentAt?: string })[]> {
-    try { const v = JSON.parse(await readFile(this.clicksPath, "utf8")); return Array.isArray(v?.clicks) ? v.clicks as CardClick[] : []; } catch { return []; }
+  async cardClicks(): Promise<(CardClick & { sentAt?: string })[]> { return this.keptClicks().catch(() => this.unsavedClicks); }
+  /** Presses not in the file yet: it couldn't be read, so nothing was saved over it. */
+  private unsavedClicks: CardClick[] = [];
+  /** The same for whoever saves them: throws when the file can't be read (a-failed-read-is-not-nothing). */
+  private async keptClicks(): Promise<(CardClick & { sentAt?: string })[]> {
+    const v = await jsonIfThere<{ clicks?: CardClick[] }>(this.clicksPath);
+    return [...Array.isArray(v?.clicks) ? v.clicks : [], ...this.unsavedClicks];
   }
   /** Keeps one press for the next turn's digest (the newest CARD_CLICKS_MAX) and rebuilds the digest so the hook sees it. */
   async recordCardClick(click: CardClick): Promise<void> {
-    await this.withClicks(async () => atomic(this.clicksPath, { version: 1, clicks: [...await this.cardClicks(), { ...click, id: click.id ?? randomUUID() }].slice(-CARD_CLICKS_MAX) }));
+    await this.withClicks(async () => {
+      this.unsavedClicks = [...this.unsavedClicks, { ...click, id: click.id ?? randomUUID() }].slice(-CARD_CLICKS_MAX);
+      await atomic(this.clicksPath, { version: 1, clicks: (await this.keptClicks()).slice(-CARD_CLICKS_MAX) });
+      this.unsavedClicks = [];
+    }).catch(error => { if (!(error instanceof NotRead)) throw error; }); // kept here: the next press or turn saves it
     await this.writeDigest().catch(() => undefined);
   }
   /** A turn's build: drops what the previous turn carried, marks what this one carries. Other builds read as is. */
   private turnClicks(builtAt: string): Promise<CardClick[]> {
     return this.withClicks(async () => {
-      const all = await this.cardClicks();
+      const all = await this.keptClicks().catch(error => { if (error instanceof NotRead) return null; throw error; });
+      if (!all) return []; // none is used up: the next turn carries them
       const kept = all.filter(c => !c.sentAt).map(c => ({ ...c, sentAt: builtAt }));
       if (kept.length || all.length) await atomic(this.clicksPath, { version: 1, clicks: kept });
+      this.unsavedClicks = [];
       return kept;
     });
   }
 
+  /** Who the Assistant is, to show or compare: the last known while the file can't be read. Never known yet: that throws, it isn't "none". */
   async state(): Promise<OverseerState> {
-    try { return overseerStateSchema.parse(JSON.parse(await readFile(this.path, "utf8"))); } catch { return { ...EMPTY_OVERSEER }; }
+    return this.kept().catch(error => { if (this.last) return { ...this.last }; throw error; });
+  }
+  private last: OverseerState | null = null;
+  /** The same for whoever starts, recreates, archives or saves one: throws when the file can't be read now (a-failed-read-is-not-nothing). */
+  async kept(): Promise<OverseerState> {
+    const read = overseerStateSchema.safeParse(await jsonIfThere(this.path));
+    return { ...this.last = read.success ? read.data : { ...EMPTY_OVERSEER } };
   }
   /** `state` for a start's checks: no file is no Assistant yet, but one that can't be read throws and never reads as none. */
   private async known(): Promise<OverseerState> {
@@ -327,7 +346,7 @@ export class Overseer {
       if (!await this.d.enabled()) throw new Error("The Assistant is off. Turn it on in Follow-up settings.");
       const away = this.d.fleet?.elsewhere();
       if (away) throw new Error(`The Assistant runs on ${away}. Open it there.`);
-      const current = await this.state();
+      const current = await this.kept();
       if (current.agentId && !handoff && await this.alive(paseo, current)) return current;
       const home = this.home;
       await mkdir(home, { recursive: true, mode: 0o700 });
@@ -349,8 +368,8 @@ export class Overseer {
       this.nameLater(workspace.id, agent.id);
       return next;
     })().catch(async error => {
-      const s = await this.state();
-      if (s.agentId) await this.save({ ...s, error: error instanceof Error ? error.message : String(error) }).catch(() => undefined);
+      const s = await this.kept().catch(() => null);
+      if (s?.agentId) await this.save({ ...s, error: error instanceof Error ? error.message : String(error) }).catch(() => undefined);
       throw error;
     }).finally(() => { this.starting = null; });
     return this.starting;
@@ -386,9 +405,9 @@ export class Overseer {
   async begin(paseo: OverseerPaseo): Promise<OverseerState> {
     const away = await this.away();
     if (away) throw new Error(away);
-    let s = await this.state();
+    let s = await this.kept();
     if (!s.agentId) s = await this.start(paseo);
-    else if (!await this.alive(paseo, s)) { await this.ensure(paseo); s = await this.state(); }
+    else if (!await this.alive(paseo, s)) { await this.ensure(paseo); s = await this.kept(); }
     return s;
   }
 
@@ -421,7 +440,7 @@ export class Overseer {
    * steps the same way a recreation is (never a timeline read of an unloaded agent). The old agent is left as it is.
    */
   async restart(paseo: OverseerPaseo): Promise<OverseerState> {
-    const s = await this.state();
+    const s = await this.kept();
     if (!s.agentId) return this.start(paseo);
     const read = await this.steps(paseo, s.agentId, 12).catch(() => null);
     const configured = await this.setting();
@@ -447,7 +466,7 @@ export class Overseer {
    * the fleet says it lives elsewhere, so the archive event recreates nothing.
    */
   async stepAside(paseo: OverseerPaseo): Promise<boolean> {
-    const s = await this.state();
+    const s = await this.kept();
     if (!s.workspaceId || !paseo.workspaces.archive) return false;
     return paseo.workspaces.archive(s.workspaceId).then(() => true, () => false);
   }
@@ -456,7 +475,7 @@ export class Overseer {
   async ensure(paseo: OverseerPaseo, { periodic = false } = {}): Promise<"absent" | "alive" | "recreated" | "off" | "later"> {
     // The archive events recreate it at once; the periodic check is only a backstop, every 10 minutes.
     if (periodic) { if (this.now() - this.checkedAt < ENSURE_EVERY_MS) return "later"; this.checkedAt = this.now(); }
-    const s = await this.state();
+    const s = await this.kept().catch(error => { this.checkedAt = 0; throw error; }); // not known: the next tick looks again
     if (!s.agentId) return "absent";
     if (!await this.d.enabled() || this.d.fleet?.elsewhere()) return "off";
     // A worker's first check, before any ask changed: an install from before the file existed gets one.

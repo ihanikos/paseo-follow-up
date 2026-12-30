@@ -1,0 +1,73 @@
+// a-failed-read-is-not-nothing, for who the Assistant is (overseer.json), the presses on its cards, and which host it lives
+// on (fleet.json): a read that failed for a moment never starts a second Assistant, and nothing is saved over the file.
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFile, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { Overseer, type OverseerPaseo } from "../server/overseer";
+import type { CardClick } from "../shared/card-prs";
+import { tempDir } from "./support/store-temp-dir";
+import { unreadable } from "./support/unreadable";
+
+const NOW = Date.parse("2026-12-30T09:00:00.000Z");
+const json = async (path: string) => JSON.parse(await readFile(path, "utf8"));
+
+/** An Assistant that runs already, in a Paseo that counts what is made. */
+async function assistant(t: test.TestContext, more: object = {}) {
+  const dir = await tempDir(t, "read-assistant-"), path = join(dir, "overseer.json"), made: string[] = [], archived = new Set<string>(), closed: string[] = [];
+  const saved = { version: 1, agentId: "ov-1", workspaceId: "ws-1", startedAt: "2026-12-30T08:00:00.000Z", generation: 1, error: null };
+  await writeFile(path, JSON.stringify(saved));
+  const paseo = {
+    agents: { ref: (id: string) => ({ refresh: async () => ({ agent: { id, title: "Assistant", archivedAt: archived.has(id) ? "2026-12-30T08:30:00.000Z" : null } }), timeline: { refetch: async () => ({ entries: [] }) } }) },
+    workspaces: { ref: (id: string) => ({ refresh: async () => ({ id, archivedAt: null }) }), archive: async (id: string) => { closed.push(id); },
+      create: async () => { made.push("workspace"); return { id: "ws-2", agents: { create: async () => { made.push("agent"); return { id: "ov-2" }; } } }; } },
+  } as unknown as OverseerPaseo;
+  const make = () => new Overseer({ directory: dir, store: { snapshot: async () => ({ version: 1, workspaces: [] }) }, inbox: { async list() { return { rows: [] }; }, async brief() { return null; }, async noteDelivery() {} },
+    priorities: { read: async () => [] }, enabled: async () => true, provider: "demo/claude", now: () => NOW, tight: async () => false, workspaces: async () => [], ...more } as never);
+  return { dir, path, saved, made, archived, closed, paseo, make, overseer: make() };
+}
+
+test("while who the Assistant is can't be read, nothing starts, restarts or brings back another one, and nothing is saved over it", async t => {
+  const f = await assistant(t), back = await unreadable(f.path);
+  for (const [what, run] of Object.entries({ start: () => f.overseer.start(f.paseo), begin: () => f.overseer.begin(f.paseo), restart: () => f.overseer.restart(f.paseo), ensure: () => f.overseer.ensure(f.paseo), "step aside": () => f.overseer.stepAside(f.paseo) }))
+    await assert.rejects(run(), /couldn't read overseer\.json \(EISDIR\)/, what);
+  assert.deepEqual([f.made, f.closed], [[], []]);
+  await back();
+  assert.deepEqual(await json(f.path), f.saved);
+  assert.equal((await f.overseer.begin(f.paseo)).agentId, "ov-1"); assert.deepEqual(f.made, []);
+});
+
+test("what shows the Assistant keeps the last one known, and one never known is said as an error, not as none", async t => {
+  const f = await assistant(t); assert.equal((await f.overseer.state()).agentId, "ov-1");
+  const back = await unreadable(f.path);
+  assert.equal((await f.overseer.state()).agentId, "ov-1", "known from before");
+  await assert.rejects(f.make().state(), /couldn't read overseer\.json/, "a new worker doesn't know it yet");
+  // Known from before is no reason to act: a start fails here for its own reason, and its error isn't saved over the file.
+  await assert.rejects(f.overseer.start(f.paseo, "handoff"), /couldn't read overseer\.json/);
+  await back(); assert.deepEqual(await json(f.path), f.saved);
+  const none = await assistant(t); await (await import("node:fs/promises")).rm(none.path);
+  assert.equal((await none.overseer.state()).agentId, null, "no file is no Assistant yet"); assert.equal((await none.overseer.begin(none.paseo)).agentId, "ov-2");
+});
+
+test("an archived Assistant whose file can't be read comes back on the next check, not ten minutes later", async t => {
+  const f = await assistant(t); f.archived.add("ov-1");
+  const back = await unreadable(f.path);
+  await assert.rejects(f.overseer.ensure(f.paseo, { periodic: true })); await back();
+  assert.equal(await f.overseer.ensure(f.paseo, { periodic: true }), "recreated"); assert.deepEqual(f.made, ["workspace", "agent"]);
+  assert.equal(await f.overseer.ensure(f.paseo, { periodic: true }), "later");
+});
+
+test("a press on a card while the presses can't be read keeps the earlier ones and reaches the next turn", async t => {
+  const f = await assistant(t), press = (card: string): CardClick => ({ card, at: "2026-12-30T08:59:00.000Z", action: "merge", keys: ["acme/api#1"], results: [{ key: "acme/api#1", state: "done", result: "done" }] }) as CardClick;
+  const cards = async () => (await json(f.overseer.digestPath) as { cards?: string[] }).cards?.length ?? 0;
+  await f.overseer.recordCardClick(press("one"));
+  const path = join(f.dir, "overseer-card-clicks.json"), back = await unreadable(path);
+  await f.overseer.recordCardClick(press("two"));
+  assert.deepEqual((await f.overseer.cardClicks()).map(c => c.card), ["two"], "known here, though not saved yet");
+  await f.overseer.turnStarted("ov-1"); // nothing is used up by a turn that couldn't read them
+  await back();
+  assert.deepEqual((await f.overseer.cardClicks()).map(c => c.card), ["one", "two"]);
+  await f.overseer.turnStarted("ov-1"); assert.equal(await cards(), 2);
+  assert.deepEqual((await json(path)).clicks.map((c: CardClick) => c.card), ["one", "two"]);
+  await f.overseer.turnStarted("ov-1"); assert.equal(await cards(), 0, "each once");
+});

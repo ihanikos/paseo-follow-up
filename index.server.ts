@@ -4328,6 +4328,7 @@ export default function contribute(host: PluginServerContext) {
   });
   handle(rpc.setFleetRpc, async (input, { paseo }) => {
     await requireReady(); seen();
+    await overseer!.kept(); // stepping aside needs it: not readable now, nothing changes and the app tells again
     const before = oneHost();
     const { runsHere } = await fleet.set(input);
     let retired = false;

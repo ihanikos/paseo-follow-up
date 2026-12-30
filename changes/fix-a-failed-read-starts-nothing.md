@@ -1,0 +1,1 @@
+- The Assistant isn't started a second time when Follow-up couldn't read for a moment who it is.
