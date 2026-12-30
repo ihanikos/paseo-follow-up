@@ -10,7 +10,7 @@ import { labelQueue } from "../shared/merge-queue";
 import { useRoutedRpc as useRpc } from "./fleet";
 import { Icon, ScrollView, useToast } from "@getpaseo/plugin/client/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { markPrsShown, newestPrs, notePrsNoun, PRS_KEY } from "./prs-entry";
+import { BADGE_KEY, markPrsShown, newestPrs, notePrsNoun, PRS_KEY } from "./prs-entry";
 import { useFeatureOn } from "./features";
 import { copyable, Pressable, Text } from "./text";
 import { RepoMenu, type RepoChoice } from "./repo-menu";
@@ -416,7 +416,8 @@ function PrsPageBody({ theme, compact, params, deps, stats, fleet, sidebar, onSe
     if (kept) return setHeldOps(o => [...o, ...ops]);
     setView({ ...v, sections: next });
     // A new or changed filter is searched on the next read, so read now: its section shows its count in seconds.
-    saveSections(next).then(saved => { const now = cache.getQueryData<PrInboxView>(pageKey); if (now) setView({ ...now, sections: saved }); if (filtersChanged(v.sections, saved)) void cache.invalidateQueries({ queryKey: pageKey }); },
+    // The sidebar counts by its own copy once the page is closed or merged over hosts: it reads the saved value now.
+    saveSections(next).then(saved => { void cache.invalidateQueries({ queryKey: BADGE_KEY }); const now = cache.getQueryData<PrInboxView>(pageKey); if (now) setView({ ...now, sections: saved }); if (filtersChanged(v.sections, saved)) void cache.invalidateQueries({ queryKey: pageKey }); },
       e => { toast.error(errorText(e)); void cache.invalidateQueries({ queryKey: pageKey }); });
   };
   // The server's read landed (or failed): what was pressed on the kept list runs now, once, or says why it didn't.

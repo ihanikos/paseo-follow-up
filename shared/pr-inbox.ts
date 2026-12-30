@@ -1332,9 +1332,9 @@ export function railPill(p: InboxPr, parent: InboxPr | null, now = Date.now()): 
   return { text: "In review", tone: "muted" };
 }
 
-/** Needs your review's count for the sidebar row and Home's icon: muted, amber once one has waited over a day. */
+/** Needs your review's count for the sidebar: muted, amber once one has waited over a day. Hidden on the page, it counts nothing. */
 export function reviewCount(inbox: Pick<Inbox, "sections">, now: number): { count: number; overDay: boolean } {
-  const rows = inbox.sections.find(s => s.id === "review")?.rows ?? [];
+  const rows = inbox.sections.find(s => s.id === "review" && !s.hidden)?.rows ?? [];
   return { count: rows.length, overDay: rows.some(r => now - r.pr.pushedAt > RECENT_MS) };
 }
 

@@ -1573,7 +1573,7 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
   developer's open PRs that match, as a card after the built-in ones. It searches GitHub only: GitLab merge requests
   never show in one, the form says so on a page that lists GitLab, and a GitLab-only page offers no Add section. Each
   card's gear holds Sort (the four orders, the current one checked), Start folded or Start open, and Hide (the sections
-  column brings it back); a custom one adds Rename…, Edit filter…, Move up and Move down, and Delete (with a confirm).
+  column brings it back; a hidden Needs your review has no number in the sidebar either); a custom one adds Rename…, Edit filter…, Move up and Move down, and Delete (with a confirm).
   Every item sends the whole sections value through `follow.set-pr-sections`, as `set_pr_sections` does. A filter
   GitHub refuses (a login or repository that doesn't exist, say) comes back as an error on its alias: that card says
   "GitHub couldn't search this filter" with GitHub's words and an Edit filter button, and `pr_inbox` carries it as the
