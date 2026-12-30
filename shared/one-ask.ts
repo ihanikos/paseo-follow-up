@@ -73,6 +73,8 @@ export function foldedLinksNote(shown: readonly { id: string; taskId?: string | 
   return `Shown as the question's own card, which shows only that question's ${names}: your ${names} ${names === "text" ? "isn't" : "aren't"} on it. Put ${them} ${how.join(", or ")}.`;
 }
 
+/** What needs_you kind=done says of the agent's older card that still asks (an-ask-can-be-taken-back). `doubt`: why Follow-up didn't close it by itself. */
+export const standingCardNote = (ask: string, doubt: string | null): string => `Your earlier ask is still open in Needs you: "${ask}".${doubt ? ` Follow-up can't tell whether it is settled: ${doubt}` : ""} If it is done or no longer matters, call withdraw_question with id "card" and the reason; if they answered it in chat, record_answer with id "card". Else it stays.`;
 /** What needs_you says when it folded the call into question cards it found itself (a pointer, a task card) and its context isn't shown. */
 export const FOLDED_CONTEXT_NOTE = "Shown as the question's own card, which shows only that question: your context isn't on it. "
   + "If the context names something else the developer must do, make that its own task (update_obligation status=blocked need=action).";

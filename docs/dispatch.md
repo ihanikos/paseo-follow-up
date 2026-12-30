@@ -107,8 +107,9 @@ follows the record:
 - **starting**: the agent, with the rendered instructions as its first message.
 - **created**: Undo is offered for `UNDO_WINDOW_MS` (10 minutes) and archives the workspace. A start of the Assistant's
   has an hour (`ASSISTANT_UNDO_MS`, `undoMs` on the record), and its Undo loses nothing (`stopAndCheck`, `server/started-undo.ts`): it stops the agent, then keeps
-  the workspace when git shows work that isn't committed or pushed, when another agent or a terminal is in it, or when any of that can't be read, and
-  the record says which (`leftBehind`). The source is linked to it.
+  the workspace when git shows work that isn't committed or pushed, when it holds a file git ignores that the project's own checkout doesn't have
+  with the same content (packages, build output, caches and links don't count), when another agent or a terminal is in it, or when any of that can't be
+  read, and the record says which (`leftBehind`). The source is linked to it.
 - **failed**: Paseo refused the workspace (nothing was created), or the agent couldn't start, in which case the
   workspace just created is archived again (`a-failed-dispatch-leaves-nothing-behind`). The record says what was left.
 - **queued** again while Paseo can't be reached, or didn't answer, retried after 15 s, 1 min, then every 5 min. Undo on

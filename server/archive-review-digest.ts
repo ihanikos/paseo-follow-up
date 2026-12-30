@@ -12,6 +12,7 @@ import type { Agent } from "./daemon";
 import { providerKind, baseProvider } from "../shared/provider-support";
 import { parseLine, transcriptFile, type AgentRecordLite } from "./transcript";
 import { runGit, type GitRun } from "./finish-git";
+import { PACKAGES, saysMadeAgain } from "./made-again";
 
 /**
  * What the weekly archive review's job reads: one text per workspace, made by Follow-up from disk and never written to
@@ -221,13 +222,6 @@ export async function gitFacts(cwds: readonly string[], opts: { git?: GitRun; li
 /** For one ignored folder's names, and for all of a workspace's folders together (server CPU and disk are shared). */
 export type IgnoredLimits = { names: number; ms: number };
 export const IGNORED_LIMITS: IgnoredLimits = { names: 50_000, ms: 4_000 };
-/** Folders that only hold installed packages: an install brings them back, and one can be a million files. */
-const PACKAGES = new Set(["node_modules", "bower_components", "jspm_packages", "site-packages", "__pypackages__", ".pnpm-store", "Pods", ".tox", ".nox"]);
-/** Files that say the same of their folder: a Python environment, and Composer's and Go's `vendor`. */
-const PACKAGE_MARKS: Record<string, RegExp> = { "pyvenv.cfg": /./, "autoload.php": /^vendor$/, "modules.txt": /^vendor$/ };
-/** The first bytes of a CACHEDIR.TAG (bford.info/cachedir): its folder is a cache its tool makes again (Cargo's target, pytest's). */
-const CACHE_TAG = "Signature: 8a477f597d28d172789f06886806bc55";
-
 /**
  * The names git ignores in a checkout, folders walked: git lists a wholly ignored folder as one entry, so a report written
  * into one would be deleted unseen. Names only, no contents: a build that writes the same files again changes nothing.
@@ -257,7 +251,7 @@ async function walkNames(root: string, most: number, until: number): Promise<str
       if (--left < 0) return null;
       (e.isDirectory() ? folders : files).push(e.name);
     }
-    if (files.some(f => PACKAGE_MARKS[f]?.test(name)) || files.includes("CACHEDIR.TAG") && (await readFile(join(dir, "CACHEDIR.TAG"), "utf8")).startsWith(CACHE_TAG)) { out.update(`${dir.slice(root.length)}\0=\0`); continue; }
+    if (await saysMadeAgain(dir, files)) { out.update(`${dir.slice(root.length)}\0=\0`); continue; }
     out.update(`${dir.slice(root.length)}\0${files.sort().join("\0")}\0/${folders.sort().join("\0")}\0`);
     // A repository inside: its files count, not git's own.
     for (const f of folders) if (f !== ".git") todo.push(join(dir, f));

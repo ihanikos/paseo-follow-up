@@ -19,7 +19,7 @@ export const UNDONE_KEPT_MS = 90 * 86_400_000;
 /** A PR that was open when read is read again after this; a merged or closed one never. */
 export const PR_REREAD_MS = 86_400_000;
 
-const readSchema = lazySchema(() => z.object({ state: z.enum(["OPEN", "MERGED", "CLOSED", "MISSING"]), endedAt: z.string().nullable(), openedAt: z.string().nullable(), readAt: z.number() }));
+const readSchema = lazySchema(() => z.object({ state: z.enum(["OPEN", "MERGED", "CLOSED", "MISSING"]), endedAt: z.string().nullable(), openedAt: z.string().nullable(), title: z.string().nullish(), readAt: z.number() }));
 export type PrRead = z.infer<typeof readSchema>;
 const closeSchema = lazySchema(() => z.object({
   id: z.string(), workspaceId: z.string().nullable(), agentId: z.string().nullable(), questionId: z.string().nullable(), briefId: z.string().nullable(),
@@ -116,7 +116,7 @@ export function prsToRead(asks: readonly FoundAsk[], book: OutdatedBook, tracked
   const keys = new Set(asks.filter(a => !a.mirror && !book.undone[a.id]).flatMap(a => namedPrs(a).keys));
   return [...keys].filter(k => {
     const repo = parsePrKey(k)?.repo; if (!repo || forgeOf(repo) !== "github" || trackedOpen.has(k)) return false;
-    const had = book.prs[k]; return !had || (had.state === "OPEN" || had.state === "MISSING") && now - had.readAt >= PR_REREAD_MS;
+    const had = book.prs[k]; return !had || had.state !== "MERGED" && now - had.readAt >= PR_REREAD_MS;
   }).slice(0, max);
 }
 
@@ -127,12 +127,12 @@ export type AskLine = { at: string; event: "close" | "would-close" | "old" | "wo
  * moved in a dry run), and a log line for each verdict that is new. `quietTasks` (`<workspace>/<task>`): the old tasks, so
  * a blocked task's own question moves with its task. A card made of questions moves with all of them or not at all.
  */
-export function planOutdated(asks: readonly FoundAsk[], answered: readonly AnsweredAsk[], prior: OutdatedBook, trackedOpen: ReadonlySet<string>, o: { now: number; quietDays: number | null; dryRun: boolean; quietTasks?: ReadonlySet<string>; /** The row is hidden for its two weeks: no ask leaves Needs you for it, and those in it stay. */ hidden?: boolean; cards?: readonly AskCard[] }): { book: OutdatedBook; closes: AskClose[]; marks: AskMark[]; lines: AskLine[] } {
+export function planOutdated(asks: readonly FoundAsk[], answered: readonly AnsweredAsk[], prior: OutdatedBook, trackedOpen: ReadonlySet<string>, o: { now: number; quietDays: number | null; dryRun: boolean; quietTasks?: ReadonlySet<string>; /** The row is hidden for its two weeks: no ask leaves Needs you for it, and those in it stay. */ hidden?: boolean; cards?: readonly AskCard[] }): { book: OutdatedBook; closes: AskClose[]; marks: AskMark[]; lines: AskLine[]; /** Why something it names is over and that doesn't settle the ask, by ask. */ doubts: ReadonlyMap<string, string> } {
   const at = new Date(o.now).toISOString();
   const open = new Set(asks.map(a => a.id));
   const named = new Set(asks.filter(a => !a.mirror).flatMap(a => namedPrs(a).keys));
   const prs = new Map<string, PrFact>();
-  for (const k of named) { const r = prior.prs[k]; if (trackedOpen.has(k)) prs.set(k, { state: "OPEN", endedAt: null, openedAt: null }); else if (r && r.state !== "MISSING") prs.set(k, { state: r.state, endedAt: r.endedAt, openedAt: r.openedAt }); }
+  for (const k of named) { const r = prior.prs[k]; if (trackedOpen.has(k)) prs.set(k, { state: "OPEN", endedAt: null, openedAt: null }); else if (r && r.state !== "MISSING") prs.set(k, { state: r.state, endedAt: r.endedAt, openedAt: r.openedAt, title: r.title, ...(r.state === "CLOSED" && r.readAt !== o.now ? { stale: true as const } : {}) }); }
   // One that is open again was brought back, wherever its Undo was pressed.
   const back = prior.closes.filter(c => open.has(c.id));
   // Kept whether or not this pass sees the ask: a short list, or a workspace unfollowed for a while, must not close it again.
@@ -166,5 +166,5 @@ export function planOutdated(asks: readonly FoundAsk[], answered: readonly Answe
     const quiet = !o.dryRun && ids.length > 0 && ids.every(id => old.has(id));
     if (quiet !== !!b.quiet) marks.push({ id: `card:${agentId}/${b.id}`, workspaceId: b.workspaceId, agentId, questionId: null, briefId: b.id, quiet: quiet ? { at } : null });
   }
-  return { book, closes, marks, lines };
+  return { book, closes, marks, lines, doubts: new Map([...verdicts].flatMap(([id, v]) => v.doubt ? [[id, v.reason] as const] : [])) };
 }

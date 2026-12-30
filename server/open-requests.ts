@@ -71,7 +71,10 @@ type Stretch = { text: string; /** The question on the card these words answer. 
 function stretches(raw: string): Stretch[] {
   const text = messageSender(raw).text.trim();
   // An answer to a card holds the card's words too: only what they typed on it is theirs.
-  if (text.startsWith(ANSWER_PREFIX)) return (answersOf(text) ?? []).flatMap(a => a.typed ?? a.note ? [{ text: (a.typed ?? a.note)!, asked: a.question }] : []);
+  if (text.startsWith(ANSWER_PREFIX)) return (answersOf(text) ?? []).flatMap(a => ownStretches(a.typed ?? a.note ?? "").map(s => ({ ...s, asked: a.question })));
+  return ownStretches(text);
+}
+function ownStretches(text: string): Stretch[] {
   const out: string[][] = [[]];
   for (const line of withoutPasted(text).split("\n")) {
     if (line.trim() && (QUOTED.test(line) || !ownWords(line).trim())) out.push([]);
@@ -82,14 +85,30 @@ function stretches(raw: string): Stretch[] {
 
 type Hit = { /** The quote as they wrote it. */ said: string; /** All of their own words in that message. */ text: string; from: number; to: number; /** The quote is all they wrote. */ whole: boolean; asked?: string; /** What stands in quote marks around it: maybe not theirs. */ inMarks: string | null };
 const MARKS = /"[^"\n]+"|\u201c[^\u201d\n]+\u201d|`[^`\n]+`|\u00ab[^\u00bb\n]+\u00bb/g;
+const LETTER = /[\p{L}\p{N}]/u;
+/**
+ * What stands in quote marks: where, and its text. A single mark can be an apostrophe: it opens only before a word and
+ * closes only after one ("don't" does neither). "agents\u2019" can still be either, so a stretch goes on past it. One walk.
+ */
+function* inQuotes(text: string): Generator<[number, number]> {
+  for (const m of text.matchAll(MARKS)) yield [m.index, m.index + m[0].length];
+  let open = -1;
+  for (const { 0: mark, index: i } of text.matchAll(/['\u2018\u2019\n]/g)) {
+    if (mark === "\n") { open = -1; continue; }
+    const before = text[i - 1] ?? " ", after = text[i + 1] ?? " ";
+    if (LETTER.test(after)) { if (mark !== "\u2019" && !LETTER.test(before)) open = i; }
+    else if (open >= 0 && mark !== "\u2018" && /\S/.test(before)) yield [open, i + 1];
+  }
+}
 function* hitsIn(raw: string, quote: readonly Word[]): Generator<Hit> {
   const all = stretches(raw).map(s => ({ ...s, words: wordsIn(s.text) })), total = all.reduce((n, s) => n + s.words.length, 0), text = all.map(s => s.text).join("\n\n");
   let before = 0;
   for (const s of all) {
+    const marks = [...inQuotes(s.text)];
     for (const i of places(s.words, quote)) {
       const from = s.words[i]!.from, to = s.words[i + quote.length - 1]!.to;
       yield { said: s.text.slice(from, to), text, from: before + i, to: before + i + quote.length, whole: quote.length === total, ...(s.asked ? { asked: s.asked } : {}),
-        inMarks: [...s.text.matchAll(MARKS)].find(m => m.index < from && to < m.index + m[0].length)?.[0] ?? null };
+        inMarks: s.text.slice(...marks.find(([a, b]) => a <= from && to <= b) ?? [0, 0]) || null };
     }
     before += s.words.length;
   }
