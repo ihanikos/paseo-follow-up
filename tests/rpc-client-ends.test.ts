@@ -141,7 +141,15 @@ test("work that outlives its RPC keeps a client that lasts", { timeout: 240_000 
   await t.test("a message on a line reaches the Assistant", async () => {
     await call("follow.telegram-status", {}); await call("follow.overseer-status", {});
     tg.push({ message: { message_id: 5, date: Math.floor(Date.now() / 1e3), chat: { id: 7, type: "private" }, from: { id: 7, is_bot: false, first_name: "Dana" }, text: "How far is the refunds page?" } as never });
-    await until(() => chats.get(me)!.some(m => /How far is the refunds page/.test(m.text)), "the Assistant has it", 15_000);
+    const sent = calls.length, began = Date.now(), kept = async (f: string): Promise<Args> => { try { return JSON.parse(await readFile(join(host.directory, f), "utf8")); } catch (e) { return { unread: (e as { code?: string }).code ?? "no JSON" }; } };
+    // On a red, where the message was: with the poll, on the line, in the queue (why, and its next try) or with the Assistant.
+    const where = async () => {
+      const inbox = await kept("telegram/inbox.json"), line = await kept("telegram/inbound.json"), queue = await kept("queue.json"), a = agents.get(me)!;
+      return JSON.stringify({ polls: tg.calls.filter(c => c.method === "getUpdates").length, open: tg.open(), state: (await call("follow.telegram-status", {})).transport,
+        journal: inbox.unread ?? inbox.entries.map((e: Args) => [e.state, e.tries, e.error]), line: line.unread ?? line.chats.map((c: Args) => ({ collecting: c.items.length, handingOver: c.batches?.length ?? 0, for: Date.now() - c.lastAt })), delivered: line.delivered?.length,
+        queue: queue.unread ?? queue.items.map((i: Args) => ({ kind: i.kind, state: i.state, attempts: i.attempts, reason: i.reason, nextInMs: i.nextAt && Date.parse(i.nextAt) - Date.now() })), assistant: [a.status, a.activeTurn], sends: calls.slice(sent).filter(c => /send/i.test(c.name)).length, afterMs: Date.now() - began });
+    };
+    await until(() => chats.get(me)!.some(m => /How far is the refunds page/.test(m.text)), "the Assistant has it", 15_000).catch(async error => { throw new Error(`${(error as Error).message}; the message: ${await where()}`); });
   });
 
   await t.test("a pressed card starts what it holds", async () => {
