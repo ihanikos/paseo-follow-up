@@ -203,29 +203,30 @@ export const takesSteps = (command: string): boolean => shellSteps(command).some
 const commandId = (command: string) => createHash("sha256").update(command.trim()).digest("hex").slice(0, 16);
 
 export class PrShellGuard {
-  private answers = new Map<string, { at: number; answer: Promise<ShellAnswer> }>();
+  /** `gone`: whether each one that asked has stopped waiting. */
+  private answers = new Map<string, { at: number; answer: Promise<ShellAnswer>; gone: (() => boolean)[] }>();
   constructor(private d: GuardDeps) {}
 
-  /** One tool call has one answer, also when it is asked about twice. */
-  check(call: ShellCall): Promise<ShellAnswer> {
-    if (!call.id) return this.answer(call);
+  /** One tool call has one answer, also when it is asked about twice. One that nobody waits for any more uses nothing up, and its call can be asked again. */
+  check(call: ShellCall, gone: () => boolean = () => false): Promise<ShellAnswer> {
+    if (!call.id) return this.answer(call, gone);
     const now = this.d.now?.() ?? Date.now(), id = JSON.stringify([call.agent, call.id, call.cwd, commandId(call.command)]), was = this.answers.get(id);
-    if (was && cacheAge(now, was.at) < CALL_MS) return was.answer;
-    const answer = this.answer(call);
-    this.answers.delete(id); this.answers.set(id, { at: now, answer });
+    if (was && cacheAge(now, was.at) < CALL_MS) { was.gone.push(gone); return was.answer; }
+    const asked = [gone], left = () => { if (!asked.every(g => g())) return false; if (this.answers.get(id)?.gone === asked) this.answers.delete(id); return true; }, answer = this.answer(call, left);
+    this.answers.delete(id); this.answers.set(id, { at: now, answer, gone: asked });
     if (this.answers.size > CALLS_MAX) this.answers.delete(this.answers.keys().next().value!);
     return answer;
   }
-  private async answer(call: ShellCall): Promise<ShellAnswer> {
+  private async answer(call: ShellCall, gone: () => boolean): Promise<ShellAnswer> {
     const steps = shellSteps(call.command).filter(held);
     if (!steps.length) return { allow: true };
-    try { return await this.judge(call, steps); } catch (error) {
+    try { return await this.judge(call, steps, gone); } catch (error) {
       this.d.log?.(`a command with a step on a pull request couldn't be checked: ${error instanceof Error ? error.message.split("\n")[0] : String(error)}`);
       return no([`This command ${andList([...new Set(steps.map(s => STEP[s.verb]))])}, and Follow-up couldn't check just now whether it may. Try again in a minute.`]);
     }
   }
 
-  private async judge(call: ShellCall, steps: readonly ShellStep[]): Promise<ShellAnswer> {
+  private async judge(call: ShellCall, steps: readonly ShellStep[], gone: () => boolean): Promise<ShellAnswer> {
     const found: Found[] = [], stops = new Set<string>(), opens = shellSteps(call.command).some(s => s.verb === "open" || s.verb === "open-draft" || s.verb === "submit");
     for (const s of steps) {
       const each = s.stack && !s.submit ? await this.spread(call, s) : [s];
@@ -240,7 +241,7 @@ export class PrShellGuard {
     // looked at also after a refusal, so each has its card.
     const go = async (i: number): Promise<unknown> => {
       const one = acts[i];
-      if (!one) { if (refused.length) throw new Stopped(); return PASSED; }
+      if (!one) { if (refused.length || gone()) throw new Stopped(); return PASSED; }
       const once = await this.d.permissions.take(call.agent, one.act);
       if (once) { taken.push(once); return go(i + 1); }
       let passed = false;
@@ -254,6 +255,7 @@ export class PrShellGuard {
     try { await go(0); } catch (error) {
       for (const t of taken) await t.back();
       if (!(error instanceof Stopped)) throw error;
+      if (!refused.length) return no(["Nobody waited for the answer any more, so nothing was used up."]);
       // Only what a press says depends on it, so the answer never does.
       await this.d.gate.together(call.agent, [...cards], stuck).catch(e => this.d.log?.(`the cards of one command weren't kept together: ${e instanceof Error ? e.message.split("\n")[0] : String(e)}`));
       return no(refused);
@@ -329,14 +331,16 @@ export class PrShellGuard {
     if (at && !at.open && s.stack) at = null;
     if (at === null) {
       // Nothing there: an issue, or the pull request this very command opens.
-      if (s.maybeIssue || (step === "reviewers" ? may && !unread && this.saved(repo!, names) : may) || s.verb === "update") return [];
+      if (s.maybeIssue || s.verb === "update" || (opens && (step === "reviewers" ? may && !unread && this.saved(repo!, names) : may))) return [];
       if (!opens) return `${what}, and Follow-up finds no pull request for this branch. Write it with the plain number, and run it again.`;
       return `${what} together with opening it. Open the draft first, without that, and then do it with ${s.verb === "ask-review" ? "add_reviewers" : "pr_batch"}: that runs if you may, or asks the developer.`;
     }
     if (at === undefined) {
       if (s.maybeIssue && repo && typeof s.pr === "object" && "number" in s.pr) return `Follow-up couldn't read whether ${refOf(repo, s.pr.number)} is a pull request just now. Run it again.`;
-      if (s.verb === "update" || (may && step !== "reviewers")) return [];
+      // A setting is for the developer's own pull requests, so it says nothing about one that can't be told.
+      if (s.verb === "update") return [];
       if (opens && s.pr === "unknown") return `${what} together with opening one. Open the draft first, without that, and then do it with ${s.verb === "ask-review" ? "add_reviewers" : "pr_batch"} and the plain number: that runs if you may, or asks the developer.`;
+      if (repo && s.pr !== "unknown") return `${what}, but Follow-up couldn't read just now which pull request this branch has. Write it with the plain number, and run it again.`;
       return `${what}, but not which one can be told from the text. Write it with the plain number${repo ? "" : " and the repository (-R owner/repo)"} instead of a variable, and run it again.`;
     }
     if (verb === "update" && await this.mine(at.key) !== false) return [];

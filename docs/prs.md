@@ -544,7 +544,7 @@ step in it passes the same gate, with the same settings, words and cards.
   pull request. `gt submit` without `--publish` opens drafts when an agent runs
   it: Graphite asks a person, and has no setting that makes new ones ready. Opening one that is ready for review is stopped with the way to do it: open a draft, then `pr_batch`.
 - **Can't tell which one.** A number, a repository, a label or a name in a variable that the text doesn't fill: the
-  command runs where the workflow allows the step anyway, and otherwise the agent is asked to write it out. Whether a number
+  command stops, and the agent is asked to write it out: what the workflow allows is for the developer's own pull requests. Whether a number
   is an issue's or a pull request's couldn't be read just now: the command stops, and says to run it again.
 - **Can't be read.** A command over 70,000 characters without its heredocs, one with commands nested deeper than four, and one
   with more than 200 steps stop when one of the programs is in the part that wasn't read. So do one whose deciding word is in a
@@ -560,8 +560,9 @@ step in it passes the same gate, with the same settings, words and cards.
   whole; that is the one message a dismissed card sends, 10 seconds later so Undo comes first, once, and only to an agent that was told to wait.
   When a press comes to nothing, its new card takes its place in the command, and that of a card the agent got meanwhile by running the command again: one card for a step, with what is known about the press. A step the press did itself is left out. With **Always in this repository** the press saves the setting too. A command that is stopped for something else in it uses nothing up, and two at the
   same time never run on one permission. Their own words are never saved as a permission.
-- **When nobody answers.** A command that takes no step always runs. When Follow-up can't answer, it says so in
-  `pr-guard.log`, without the command.
+- **When nobody answers.** A command that takes no step always runs. One with a step runs unchecked when Follow-up isn't
+  running or gives no first answer within three seconds; `pr-guard.log` says so, without the command. Once Follow-up
+  said that the command takes a step, a missing answer stops it, and nothing is used up for it.
 - **Turned off on this computer**, the checks step (Settings, and setup) says so in a "Shell commands aren't checked" row,
   with the fix that turns it on again (`toolsCheck`, `shared/onboarding.ts`).
 - **Codex** runs the hook only after the developer approves it in `/hooks`, and skips it silently until then; setup says so. A

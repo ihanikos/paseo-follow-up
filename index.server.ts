@@ -5016,7 +5016,7 @@ export default function contribute(host: PluginServerContext) {
   const changedBeforeCards = store.onChanged;
   store.onChanged = async state => { await changedBeforeCards(state); void waitedCards.look(state); };
   void ready.then(() => stopped || loadError ? undefined : waitedCards.start(), () => undefined);
-  const guardSocket = new PrGuardSocket(directory, { takes: takesSteps, check: call => ready.then(() => shellGuard.check(call)) });
+  const guardSocket = new PrGuardSocket(directory, { takes: takesSteps, check: (call, gone) => ready.then(() => agentWrite(() => shellGuard.check(call, gone))) });
   void ready.then(() => stopped || loadError ? undefined : guardSocket.start()).catch(error => console.warn(`[follow-up] the shell guard isn't running: ${error instanceof Error ? error.message : String(error)}`));
   stepCards = new CardWorkers(workspaceId => new CardActs({
     at: workspaceId, store, reachable: () => dispatcher.reachable(), dry: (tool, args) => tool === "pr_answers" ? prAnswers.plan(args as never) : stepDry(args as StepArgs), world: cardWorld,

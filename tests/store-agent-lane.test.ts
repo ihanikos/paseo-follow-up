@@ -57,6 +57,7 @@ test("an-agent-write-never-waits-on-a-tick: both ways an agent's call reaches a 
   const agentCalls = source.split("\n").filter(line => /withGithub\(\{ priority: "agent" \}/.test(line));
   assert.ok(agentCalls.length >= 2, "the bridge's RPCs and the native tools");
   for (const line of agentCalls) assert.match(line, /agentWrite\(\(\) => withGithub/, line.trim());
+  assert.match(source, /agentWrite\(\(\) => shellGuard\.check\(/, "and so does a shell command's check, which can make a card");
 });
 
 test("an-agent-write-never-waits-on-a-tick: only whole writes are seen mid-tick, and neither side loses the other's change", async t => {

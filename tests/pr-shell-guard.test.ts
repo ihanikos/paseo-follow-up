@@ -58,7 +58,7 @@ async function world(t: TestContext, o: { people?: { login: string; name: string
       return { reply: { said: stepSaid(built.act, new Map()) }, run: async (began: () => void) => { began(); w.pressed.push(JSON.stringify(args.args)); await w.during?.(); return { results: (args.args.keys as string[]).map(k => ({ key: k, state: "submitted" })) }; } };
     },
     world: async () => ({ state: await store.snapshot(), rows: [], now: clock, timeZone: null, workflows: null }) });
-  const run = async (command: string, agent = ME, cwd = CWD, more: { id?: string; repo?: string } = {}) => { const a = await guard.check({ agent, command, cwd, ...more }); return a.allow ? null : a.reason; };
+  const run = async (command: string, agent = ME, cwd = CWD, more: { id?: string; repo?: string } = {}, gone?: () => boolean) => { const a = await guard.check({ agent, command, cwd, ...more }, gone); return a.allow ? null : a.reason; };
   const questions = async () => (await store.snapshot()).workspaces[0]!.questions as Question[];
   const press = async (id: string, choice = "A") => { await store.mutateWorkspace("workspace", x => { developerAnswer(x, id, choice, undefined, "send", clock); }); await cards.run(id); await cards.settle(); };
   return { dir, w, store, workspace: async () => (await store.snapshot()).workspaces[0]!, facts, add, run, questions, press, say: (text: string) => { w.chat.push({ text, id: `msg_1766000000000_line${w.chat.length}` }); }, restart: () => { guard = made(); }, outcome: async (id: string) => ((await questions()).find(q => q.id === id)!.acts as { outcome?: string }[])[0]!.outcome };
@@ -87,8 +87,41 @@ test("the current branch, a branch's name and a number in a variable", async t =
   assert.equal((await f.questions()).length, 1, "one card for all of them");
   assert.match((await f.run("gh pr ready $PR"))!, /marks a pull request ready for review, but not which one can be told from the text\. Write it with the plain number instead of a variable, and run it again\./);
   assert.match((await f.run("gh pr ready $PR", ME, "/elsewhere"))!, /plain number and the repository \(-R owner\/repo\)/);
-  f.w.config = config({ review: "none" });
-  assert.equal(await f.run("gh pr ready $PR"), null, "where it is allowed anyway, the number doesn't matter");
+});
+
+test("a setting holds for the developer's own pull requests, so one that can't be told stops there too", async t => {
+  const f = await world(t, { config: config({ review: "none" }), mine: k => k !== key(2) });
+  f.w.issues = [30];
+  for (const c of ["gh pr ready $PR", "read -r N; gh pr merge \"$N\"", "gh pr edit $PR --add-label docs"]) assert.match((await f.run(c))!, /not which one can be told from the text\. Write it with the plain number instead of a variable/, c);
+  f.w.branch = "nobody-knows";
+  assert.match((await f.run("gh pr merge"))!, /finds no pull request for this branch\. Write it with the plain number/);
+  f.w.branch = "login";
+  assert.equal(await f.run("gh pr merge"), null);
+  f.w.down = true;
+  assert.match((await f.run("gh pr merge other-branch"))!, /couldn't read just now which pull request/);
+  f.w.down = false;
+  for (const c of ["gh pr view $PR", "gh pr merge $PR --disable-auto", "gh issue close 30", "gh issue edit 30 --add-label docs", "gh pr create --draft --fill && gh pr edit --add-label docs"]) assert.equal(await f.run(c), null, c);
+  assert.deepEqual(await f.questions(), []);
+});
+
+test("a check nobody waits for any more uses nothing up", async t => {
+  const f = await world(t);
+  await f.run("gh pr close 1"); await f.press("Q1");
+  let gone = false;
+  const left = await f.run("gh pr close 1", ME, CWD, { id: "call-1" }, () => gone = true);
+  assert.ok(left, "it says no to nobody");
+  assert.equal(await f.run("gh pr close 1", ME, CWD, { id: "call-1" }), null, "asked again, the permission is there");
+  assert.ok(await f.run("gh pr close 1"), "once");
+  f.say("Mark #1 ready");
+  assert.ok(await f.run("gh pr ready 1", ME, CWD, {}, () => true));
+  assert.equal(await f.run("gh pr ready 1"), null, "and so are their words");
+});
+
+test("one call asked about twice counts while one of the two still waits", async t => {
+  const f = await world(t);
+  await f.run("gh pr close 1"); await f.press("Q1");
+  const [a, b] = await Promise.all([f.run("gh pr close 1", ME, CWD, { id: "call-1" }, () => true), f.run("gh pr close 1", ME, CWD, { id: "call-1" })]);
+  assert.deepEqual([a, b], [null, null]);
 });
 
 test("No review: its own pull requests go through, somebody else's never", async t => {
