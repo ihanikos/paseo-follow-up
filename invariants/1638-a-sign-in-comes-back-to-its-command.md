@@ -1,4 +1,4 @@
-1599. **A sign-in comes back to its command** (`a-sign-in-comes-back-to-its-command`). Some tools end a sign-in on
+1638. **A sign-in comes back to its command** (`a-sign-in-comes-back-to-its-command`). Some tools end a sign-in on
    `http://localhost:<port>`, where they wait. The developer signs in in a browser on another computer, so that last page
    fails to load. The card says to copy its address and paste it into the terminal, and the worker asks for it on the
    computer that runs the command (`server/local-answer.ts`).
