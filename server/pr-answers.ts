@@ -20,13 +20,15 @@ export const ANSWERS_FILE = "pr-answers.json";
 export const ANSWERS_WAIT_MS = 10 * 60_000;
 /** How long an answer nobody knows the fate of holds its thread: GitHub may only be slow to show it. */
 export const UNKNOWN_MS = 2 * 60_000;
+/** How long a dismissed card keeps its answers, so that Undo brings them back whole. */
+export const UNDO_MS = 60_000;
 const USED_KEPT_MS = 60 * 86_400_000;
 /** A pull request nobody follows any more: what was kept about it goes. */
 const LOST_MS = 30 * 86_400_000;
 export const SEND_THEM = "Send them", SEND_IT = "Send it", NOT_NOW = "Not now";
 
 /** One thread as it is now: its newest comments, oldest first, never a kept read. */
-export type ThreadTail = { resolved: boolean; canReply: boolean; canResolve: boolean; comments: readonly { id: string; author: string; body: string; at: number }[] };
+export type ThreadTail = { resolved: boolean; canReply: boolean; canResolve: boolean; comments: readonly { id: string; author: string; body: string; at: number; /** Its last edit. */ edited?: number }[] };
 export type Tails = { /** The pull request is open. */ open: boolean; threads: ReadonlyMap<string, ThreadTail> };
 /** A thread as the agent read it. `last`: the newest comment it could see; null when the thread has more than were read. */
 export type ReadThread = { where: string; last: string | null };
@@ -143,9 +145,12 @@ export class PrAnswers {
       if (was.last !== null && was.last !== last.id) return no(`${after ? `${after}. ` : ""}Somebody wrote in this thread since you read it.`, "Read pr_detail again, then answer what it says now.");
       const wrong = noLongerFits({ thread: a.thread, last: last.id, body: a.body ?? null, resolve: !!a.resolve }, now);
       if (wrong) return no(wrong);
-      const g = await this.group(workspaceId, a.key), kept = g?.answers.find(x => x.thread === a.thread), down = g?.no.find(x => x.thread === a.thread && x.last === last.id);
+      const g = await this.group(workspaceId, a.key), kept = g?.answers.find(x => x.thread === a.thread);
+      // The same mark as withHeld's (server/deployment-anchor.ts): an edit after it is something new, as a comment is.
+      const down = g?.no.find(x => x.thread === a.thread && x.last === last.id && (last.edited ?? last.at) <= Date.parse(x.at));
       if (kept?.state === "sending") return no("An answer on this thread is being sent right now.");
-      if (down && !down.words) return no("The developer already said not now to an answer on this thread.", "It isn't asked again until somebody writes there: it takes their own words to you.");
+      const removed = kept?.last === last.id && this.onDismissed(holderOf(await this.d.store.snapshot(), workspaceId)).has(kept.id);
+      if (removed || down && !down.words) return no("The developer already said not now to an answer on this thread.", "It isn't asked again until somebody writes there: it takes their own words to you.");
       const next: Answer = { id: randomUUID(), thread: a.thread, where: was.where, body: a.body !== undefined ? flat(a.body) : kept?.last === last.id ? kept.body : null, resolve: !!a.resolve || (kept?.last === last.id && kept.resolve),
         last: last.id, to: `on "${clipText(last.body.replace(/\s+/g, " ").trim(), 90)}" (${last.author})`, at: this.iso(), by, state: "waiting" };
       const over = block(next).length - MESSAGE_MAX;
@@ -213,11 +218,11 @@ export class PrAnswers {
 
   // ---------- the card ----------
 
-  private later(workspaceId: string, key: string, ms: number) {
-    const id = `${workspaceId} ${key.toLowerCase()}`;
+  private later(workspaceId: string, key: string, ms: number) { this.wake(`${workspaceId} ${key.toLowerCase()}`, ms, () => this.ask(workspaceId, key)); }
+  private wake(id: string, ms: number, work: () => Promise<void>) {
     clearTimeout(this.timers.get(id));
     if (this.stopped) return;
-    const t = setTimeout(() => { this.timers.delete(id); void this.ask(workspaceId, key).catch(error => this.failed(error)); }, Math.max(0, ms));
+    const t = setTimeout(() => { this.timers.delete(id); void work().catch(error => this.failed(error)); }, Math.max(0, ms));
     t.unref?.();
     this.timers.set(id, t);
   }
@@ -236,7 +241,8 @@ export class PrAnswers {
   ask(workspaceId: string, key: string): Promise<void> {
     return this.turn(async () => {
       await this.settle(workspaceId);
-      const g = await this.group(workspaceId, key), waiting = g?.answers.filter(a => a.state === "waiting") ?? [];
+      const removed = this.onDismissed(holderOf(await this.d.store.snapshot(), workspaceId));
+      const g = await this.group(workspaceId, key), waiting = g?.answers.filter(a => a.state === "waiting" && !removed.has(a.id)) ?? [];
       if (!g || (!waiting.length && !g.told.length)) return;
       const mode = await this.d.mode(), at = this.iso(), told = [...g.told];
       const on: Answer[] = [];
@@ -273,6 +279,8 @@ export class PrAnswers {
       await patch(g => { g.told.push(`${UNREAD}: ${line(error)}`); });
       throw new Error(`${UNREAD}: ${line(error)}`);
     }
+    // Between the press and its turn here the agent may have prepared another in its place.
+    const waits = new Set((await this.group(workspaceId, key))?.answers.flatMap(a => a.state === "waiting" ? [a.id] : []));
     const results: { key: string; state: string; result?: string }[] = [];
     const end = async (a: Answer, why: string | null, state: "sent" | "gone" | "unknown") => {
       await patch(g => {
@@ -286,6 +294,7 @@ export class PrAnswers {
     for (const a of on) {
       const why = noLongerFits(a, now);
       if (why) { await end(a, `Not sent. ${why}`, "gone"); continue; }
+      if (!waits.has(a.id)) { await end(a, "Not sent. The agent changed this answer after you pressed.", "gone"); continue; }
       this.mine.add(a.id);
       try {
         await patch(g => { const kept = g.answers.find(x => x.id === a.id); if (kept) { kept.state = "sending"; kept.sent = this.iso(); } });
@@ -336,9 +345,11 @@ export class PrAnswers {
 
   /** Cards that were answered or closed: what they turned down is noted, and their texts go. */
   private async settle(workspaceId: string): Promise<void> {
-    const w = holderOf(await this.d.store.snapshot(), workspaceId), over = (w?.questions ?? []).filter(q => cardOf(q) && !isOpen(q) && !isActing(q));
+    const w = holderOf(await this.d.store.snapshot(), workspaceId), over = (w?.questions ?? []).filter(q => cardOf(q) && !isOpen(q) && !isActing(q) && !this.undoable(q));
+    const undo = (w?.questions ?? []).filter(q => this.undoable(q)).map(q => Date.parse(q.closed!.at));
+    if (undo.length) this.wake(`${workspaceId} undo`, Math.min(...undo) + UNDO_MS - this.now(), () => this.answered(workspaceId));
     for (const q of over) {
-      const { key, ids } = cardOf(q)!, letter = actsOf(q)[0]?.letter, words = !!q.answer?.words?.trim();
+      const { key, ids } = cardOf(q)!, letter = actsOf(q)[0]?.letter, words = !!(q.answer?.words?.trim() || q.answer?.images?.length);
       await this.lookUp(workspaceId, key);
       // Their press is told by `send`. A card this replaced, or one whose pull request is over, turned nothing down.
       const down = q.answer ? q.answer.choice !== letter || words : !!q.closed?.dismissed;
@@ -352,6 +363,9 @@ export class PrAnswers {
     }
     if (over.length) await this.hold();
   }
+  /** A card they dismissed a moment ago: its answers are kept as they are, and nobody asks about them. */
+  private undoable(q: Question): boolean { return !!cardOf(q) && !!q.closed?.dismissed && this.now() - Date.parse(q.closed.at) < UNDO_MS; }
+  private onDismissed(w: Workspace | undefined): Set<string> { return new Set((w?.questions ?? []).filter(q => this.undoable(q)).flatMap(q => cardOf(q)!.ids)); }
   /** Something was answered: the rest that didn't fit on that card comes on the next one. */
   async answered(workspaceId: string): Promise<void> {
     await this.turn(() => this.settle(workspaceId));

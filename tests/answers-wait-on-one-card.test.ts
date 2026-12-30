@@ -9,9 +9,9 @@ import { actsOf, isStepCard, sendsOf } from "../server/card-acts";
 import { CardActs } from "../server/card-runner";
 import { recordSnapshot } from "../server/deployment-anchor";
 import { startsOf } from "../server/held-plans";
-import { ANSWERS_FILE, ANSWERS_WAIT_MS, PrAnswers, type Tails } from "../server/pr-answers";
+import { ANSWERS_FILE, ANSWERS_WAIT_MS, cardOf, PrAnswers, UNDO_MS, type Tails } from "../server/pr-answers";
 import { startAllows, StepGate, type StepContext } from "../server/pr-steps-gate";
-import { developerAnswer, dismissQuestion } from "../server/questions";
+import { developerAnswer, dismissQuestion, undoDismiss } from "../server/questions";
 import { rpcBridge } from "../server/rpc-bridge";
 import { Store } from "../server/store";
 import { tasksFor } from "../server/tasks";
@@ -29,7 +29,7 @@ import { tempDir, testStore } from "./support/store-temp-dir";
 // answers-wait-on-one-card: what an agent answers on review comments goes out by the setting, on the developer's word or on their press. Invented data only.
 
 const KEY = "example/app#1", ME = "main-agent";
-type Comment = { id: string; author: string; body: string; at: number };
+type Comment = { id: string; author: string; body: string; at: number; edited?: number };
 type Thread = { resolved: boolean; comments: Comment[]; gone?: boolean; long?: boolean };
 
 async function world(t: TestContext, o: { threads?: number; config?: ReturnType<typeof emptyPrWorkflowConfig>; mine?: boolean; assistant?: boolean } = {}) {
@@ -39,7 +39,7 @@ async function world(t: TestContext, o: { threads?: number; config?: ReturnType<
     threads: new Map<string, Thread>(Array.from({ length: o.threads ?? 4 }, (_, i) => [`T${i + 1}`, { resolved: false, comments: [{ id: `c${i + 1}`, author: "dana", body: `Please rename value ${i + 1}`, at: clock - 60_000 }] }])),
     config: o.config ?? emptyPrWorkflowConfig(), allows: null as null | { id: string; threads: { id: string; last: string }[] },
   };
-  const threadsNow = () => [...w.threads].filter(([, x]) => !x.resolved && !x.gone).map(([id, x]) => ({ id, updatedAt: new Date(x.comments.at(-1)!.at).toISOString(), by: x.comments[0]!.author }));
+  const threadsNow = () => [...w.threads].filter(([, x]) => !x.resolved && !x.gone).map(([id, x]) => ({ id, updatedAt: new Date(x.comments.at(-1)!.edited ?? x.comments.at(-1)!.at).toISOString(), by: x.comments[0]!.author }));
   await store.mutate(s => { s.workspaces = [workspace({ prs: [pr({ snapshot: snapshot({ mine: true, threads: threadsNow() }) })] })]; if (o.assistant) s.assistant = workspace({ id: ASSISTANT_KEY, prs: [] }); });
   const observe = () => store.mutateWorkspace("workspace", x => { recordSnapshot(x.prs[0]!, snapshot({ mine: true, observedAt: new Date(w.now).toISOString(), state: w.open ? "OPEN" : "CLOSED", threads: threadsNow() }), w.now); });
   let ids = 0;
@@ -62,7 +62,8 @@ async function world(t: TestContext, o: { threads?: number; config?: ReturnType<
     read: async (_k, id) => { if (!w.threads.has(id)) throw new Error("That thread isn't on #1 any more."); return { where: `src/part${id.slice(1)}.ts:${id.slice(1)}`, last: w.threads.get(id)!.long ? null : seen.get(id)! }; }, tails,
     reply: (_k, id, body) => act(id, "reply", body), resolve: (_k, id) => act(id, "resolve") });
   let answers = make();
-  const runners = () => new CardActs({ at: o.assistant ? ASSISTANT_KEY : "workspace", store, reachable: async () => true, asked: () => undefined, send: async id => { w.heard.push(id); }, retryMs: 5, dry: (_tool, args) => answers.plan(args as never), world: async () => ({ state: await store.snapshot(), rows: [], now: w.now, timeZone: null, workflows: null }) });
+  const at = o.assistant ? ASSISTANT_KEY : "workspace";
+  const runners = () => new CardActs({ at: o.assistant ? ASSISTANT_KEY : "workspace", store, reachable: async () => true, asked: () => undefined, send: async id => { w.heard.push(id); }, retryMs: 5, over: () => answers.answered(at), dry: (_tool, args) => answers.plan(args as never), world: async () => ({ state: await store.snapshot(), rows: [], now: w.now, timeZone: null, workflows: null }) });
   let runner = runners();
   const words = () => new TheirWord({ directory: dir, applies: async () => !!o.assistant, turn: () => ({ id: "t1", at: null }), sources: { ledger: async () => [], defer: async () => false, session: async () => false, schedule: async () => false }, known: async () => ({ workspaces: [], prs: [KEY] }), holder: async () => { if (!o.assistant) throw new Error("unused"); return (await store.snapshot()).assistant!; }, store, mode: async () => "work-around", over: async () => new Map(), now: () => w.now,
     read: async (agent: string) => ({ entries: w.chat.filter(l => (l.to ?? ME) === agent).map((l, i) => ({ seqStart: i, timestamp: new Date(l.at).toISOString(), turnId: "t1", item: { type: "user_message", text: l.user, messageId: l.id } })), start: true }) as never });
@@ -77,10 +78,10 @@ async function world(t: TestContext, o: { threads?: number; config?: ReturnType<
     prSteps: { run: gate.run.bind(gate), loosen: gate.loosen.bind(gate), held: gate.held.bind(gate), ...context, more: async () => [] } } as unknown as AgentActionDeps);
   const tool = async (name: AgentTool, args: Record<string, unknown>, by = ME) => { const dry = await agent.run(by, name, args) as { planId: string }; assert.ok(dry.planId, JSON.stringify(dry)); return await agent.run(by, name, { ...args, confirm: true, planId: dry.planId }) as { ran?: boolean; prepared?: boolean; why?: string; next?: string; newest?: string }; };
   const reply = (id: string, body = `Renamed ${id}.`) => tool("pr_reply", { key: KEY, thread: id, body }), resolve = (id: string, resolved = true) => tool("pr_resolve", { key: KEY, thread: id, resolved });
-  const at = o.assistant ? ASSISTANT_KEY : "workspace", questions = async () => holderOf(await store.snapshot(), at)!.questions as Question[], open = async () => (await questions()).filter(isOpen);
+  const questions = async () => holderOf(await store.snapshot(), at)!.questions as Question[], open = async () => (await questions()).filter(isOpen);
   const card = async () => { const all = await open(); assert.equal(all.length, 1, `one card, not ${all.map(q => q.title).join(" / ")}`); return all[0]!; };
-  const press = async (id: string, choice = "A", more?: string) => {
-    const due = await store.mutateWorkspace(at, x => { developerAnswer(x, id, choice, more, "send", w.now, DEVELOPER, { shown: { starts: startsOf(x.questions.find(q => q.id === id)!, choice), whole: true } }); return actsOf(x.questions.find(q => q.id === id)!).some(a => a.state === "due"); });
+  const press = async (id: string, choice = "A", more?: string, images = 0) => {
+    const due = await store.mutateWorkspace(at, x => { developerAnswer(x, id, choice, more, "send", w.now, DEVELOPER, { ...(images ? { images } : {}), shown: { starts: startsOf(x.questions.find(q => q.id === id)!, choice), whole: true } }); if (images) x.questions.find(q => q.id === id)!.answer!.images = [{ id: "picture-1", mimeType: "image/png", bytes: 1, name: "a.png" }]; return actsOf(x.questions.find(q => q.id === id)!).some(a => a.state === "due"); });
     if (due) { await runner.run(id); await runner.settle(); }
     await answers.answered(at);
   };
@@ -363,7 +364,7 @@ test("words added to the press send nothing: the agent reads them and prepares a
   assert.match(actsOf((await f.questions())[0]!)[0]!.outcome!, /nothing was sent, because the developer added something/);
   assert.equal((await f.reply("T1", "Shorter.")).prepared, true);
   await f.end(); const q = await f.card();
-  await f.store.mutateWorkspace("workspace", x => { dismissQuestion(x, q.id, DEVELOPER, f.w.now); }); await f.answers().pass(); await f.end();
+  await f.store.mutateWorkspace("workspace", x => { dismissQuestion(x, q.id, DEVELOPER, f.w.now); }); f.w.now += UNDO_MS; await f.answers().pass(); await f.end();
   assert.deepEqual([f.w.sent, await f.open()], [[], []]);
   assert.match((await f.reply("T1", "Again.")).why!, /already said not now/);
 });
@@ -486,6 +487,58 @@ test("what they allowed at the start is held against the thread as it is when it
   await new Promise(r => setImmediate(r)); f.writes("T1"); go();
   await other;
   assert.equal(await covered, false, "somebody wrote there before anything was sent");
+});
+
+const until = async (done: () => Promise<boolean>) => { for (let i = 0; i < 2000 && !await done(); i++) await new Promise(r => setImmediate(r)); };
+test("a press that a restart cut off before it began says at once what didn't go, on the next card", async t => {
+  const f = await world(t); await f.reply("T1"); await f.reply("T2"); await f.end(); const q = await f.card();
+  await f.store.mutateWorkspace("workspace", x => { developerAnswer(x, q.id, "A", undefined, "send", f.w.now, DEVELOPER, { shown: { starts: startsOf(q, "A"), whole: true } }); });
+  f.writes("T1"); await f.restart();
+  await until(async () => (await f.open()).length > 0);
+  assert.deepEqual(f.w.sent, ["T2: Renamed T2."]);
+  assert.match((await f.card()).background!, /src\/part1\.ts:1: Not sent\. Somebody wrote in the thread/);
+});
+
+test("a picture added to the press is something to say too: the agent may prepare another", async t => {
+  const f = await world(t); await f.reply("T1"); await f.end(); await f.press((await f.card()).id, "A", undefined, 1);
+  assert.deepEqual(f.w.sent, []);
+  assert.equal((await f.reply("T1", "As in the picture.")).prepared, true);
+});
+
+test("Dismiss can be undone for a minute with its answers whole; after that they are gone, and it says so", async t => {
+  const f = await world(t), remove = async (id: string) => { await f.store.mutateWorkspace("workspace", x => { dismissQuestion(x, id, DEVELOPER, f.w.now); }); }, undo = (id: string) => f.store.mutateWorkspace("workspace", x => { undoDismiss(x, id); });
+  await f.reply("T1"); await f.end(); const q = await f.card();
+  await remove(q.id); await f.answers().pass(); await f.end(); await f.restart();
+  assert.deepEqual(await f.open(), [], "it isn't asked again meanwhile");
+  assert.match((await f.reply("T1", "Again.")).why!, /already said not now/);
+  await f.reply("T2"); await f.end(); assert.equal((await f.card()).title, "1 answer is ready on example/app#1", "the others come without it"); await f.press((await f.card()).id);
+  f.w.now += UNDO_MS - 1; await undo(q.id); await f.press(q.id);
+  assert.deepEqual(f.w.sent, ["T2: Renamed T2.", "T1: Renamed T1."]);
+  await f.reply("T3"); await f.end(); const gone = await f.card(); await remove(gone.id); f.w.now += UNDO_MS; await f.answers().pass();
+  assert.doesNotMatch(await f.file() + JSON.stringify(await f.store.snapshot()), /Renamed T3/);
+  await assert.rejects(undo(gone.id), /answers on it are deleted/);
+});
+
+test("\"answer the comments and resolve them\" resolves a thread once, also when somebody reopened it", async t => {
+  const f = await world(t); f.says("answer the comments and resolve them"); f.w.now += 5_000;
+  await f.resolve("T1"); f.w.threads.get("T1")!.resolved = false;
+  assert.equal((await f.resolve("T1")).prepared, true); assert.deepEqual(f.w.sent, ["T1 resolved"]);
+});
+
+test("after a not now, a comment that was edited asks again, as a new one does", async t => {
+  const f = await world(t, { threads: 1 }); await f.reply("T1"); await f.end(); await f.press((await f.card()).id, "B");
+  const c = f.w.threads.get("T1")!.comments[0]!; f.w.now += 5_000; c.edited = f.w.now; await f.observe();
+  assert.equal(reviewAsks((await f.pull()).snapshot!), true, "it is the agent's again");
+  assert.equal((await f.reply("T1", "That too.")).prepared, true, "so it may answer it");
+});
+
+test("an answer the agent changed between the press and its turn isn't sent, and the new one comes on a card", async t => {
+  const f = await world(t); await f.reply("T1", "First wording."); await f.reply("T2"); await f.end();
+  const plan = await f.answers().plan(cardOf(await f.card())!);
+  await f.reply("T1", "Second wording."); await plan.run(() => undefined); await f.answers().answered("workspace");
+  assert.deepEqual(f.w.sent, ["T2: Renamed T2."]);
+  const q = await f.card(); assert.match(text(q), /Second wording/);
+  assert.match(q.background!, /src\/part1\.ts:1: Not sent\. The agent changed this answer after you pressed\./);
 });
 
 test("answered another way meanwhile: its answer goes from the card, and the card with it when it was the only one", async t => {

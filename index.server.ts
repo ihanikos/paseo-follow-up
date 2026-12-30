@@ -5020,10 +5020,10 @@ export default function contribute(host: PluginServerContext) {
   void ready.then(() => stopped || loadError ? undefined : guardSocket.start()).catch(error => console.warn(`[follow-up] the shell guard isn't running: ${error instanceof Error ? error.message : String(error)}`));
   stepCards = new CardWorkers(workspaceId => new CardActs({
     at: workspaceId, store, reachable: () => dispatcher.reachable(), dry: (tool, args) => tool === "pr_answers" ? prAnswers.plan(args as never) : stepDry(args as StepArgs), world: cardWorld,
-    send: questionId => engine.sendAnswer(workspaceId, questionId), asked: () => feeds.home(), log: line => console.warn(`[follow-up] ${line}`),
+    send: questionId => engine.sendAnswer(workspaceId, questionId), asked: () => feeds.home(), over: () => engine.turnedDown?.(workspaceId), log: line => console.warn(`[follow-up] ${line}`),
   }));
   cardActs = new CardActs({
-    store, reachable: () => dispatcher.reachable(),
+    store, over: () => engine.turnedDown?.(ASSISTANT_KEY), reachable: () => dispatcher.reachable(),
     dry: async (tool, args, carries) => {
       if (tool === "pr_step") return stepDry(args as StepArgs);
       if (tool === "pr_answers") return prAnswers.plan(args as never);

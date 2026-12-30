@@ -489,13 +489,15 @@ instructions say the same whatever the setting (invariant `answers-wait-on-one-c
   refused, to be made shorter. Its row and every message about it say for which pull request and how many. Another answer, or a changed one, makes a new card, and the old one sends nothing.
 - **The press** reads all its threads again in one request (`PrInbox.threadTails`) and sends those that still fit, the reply
   first and then the resolve. Not sent: a thread that is resolved or gone, one somebody wrote in since (the developer
-  too), and all of them when the pull request is closed or the threads can't be read. The next card says how many, which and why. After
+  too), an answer the agent changed after the press,
+  and all of them when the pull request is closed or the threads can't be read. The next card says how many, which and why. After
   any error the thread is read for the text first. "Not sent" is said only when it isn't there and GitHub refused it
   (`posted: false`, `PrInbox.threadAct`); after a timeout or "something went wrong" the card says that nobody knows, and
   the answer is never sent again by itself. From two minutes after the press the agent may prepare another for that thread,
   and the thread, read then, says whether the first one went.
-- **Not now**, or Dismiss: the texts are deleted, and the thread isn't asked about again until somebody writes in it. Words
-  added to the press send nothing: the agent reads them and prepares its answers again.
+- **Not now**, or Dismiss: the texts are deleted, and the thread isn't asked about again until somebody writes in it or edits
+  its newest comment. Dismiss keeps them for one minute, so Undo brings the card back whole; after that Undo says that they
+  are gone. Words or a picture added to the press send nothing: the agent reads them and prepares its answers again.
 - **No repair, and not finished** (invariant `a-prepared-answer-is-no-repair`): a thread whose answer waits or was turned
   down is no repair for the agent until somebody writes in it (`held`, `shared/pr-ownership.ts`). The pull request still
   counts it as open, and its row says "its answers wait for you". It hides no changes that another

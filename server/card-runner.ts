@@ -33,6 +33,7 @@ export type CardActsDeps = {
   send(questionId: string): Promise<void>;
   /** The worker asked something itself. */
   asked(questions: readonly Question[]): void;
+  /** After every look at a pressed card, also one that a restart or a retry goes on with. */ over?(): unknown;
   now?(): number;
   log?(line: string): void;
   retryMs?: number;
@@ -105,6 +106,8 @@ export class CardActs {
     }).finally(() => this.running.delete(id));
     this.turn = run;
     this.running.set(id, run);
+    // Beside the presses after it, so that what hangs there holds none of them.
+    void run.then(() => this.stopped ? undefined : this.d.over?.()).catch(error => this.d.log?.(`after a pressed card (${id}): ${line(error)}`));
     return run;
   }
   private later(id: string) {

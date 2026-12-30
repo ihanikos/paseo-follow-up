@@ -8,7 +8,7 @@ type NeedsYouLink = { label?: string; url?: string; path?: string; pr?: string; 
 import { DEVELOPER, actorBy, type Actor } from "../shared/actor";
 import { randomUUID } from "node:crypto";
 import { onePlanOneCard, keepOwnWords, onlyWhatItShowed, otherPlans, ownWords, pressPlans, recordedPlans, type Arrived, type FrozenPlan, type HeldPlan, type Shown } from "./held-plans";
-import { isStepCard, ONLY_THEIR_PRESS, type CardAct, type FrozenAct } from "./card-acts";
+import { actsOf, isStepCard, ONLY_THEIR_PRESS, type CardAct, type FrozenAct } from "./card-acts";
 import { isWaitedFor, refusedLine } from "./step-cards-together";
 import { ASSISTANT_KEY, blockedOnDeveloper, type Workspace } from "../shared/model";
 import { followUpObligations } from "../shared/follow-up";
@@ -248,6 +248,8 @@ export function undoDismiss(w: Workspace, id: string): Question {
   const q = w.questions.find(q => q.id === id);
   if (!q) throw new Error(`No question ${id} in this workspace.`);
   if (!isDismissed(q) && !(q.closed?.auto && !q.answer)) throw new Error(`${id} isn't dismissed, so there is nothing to undo.`);
+  // answers-wait-on-one-card: a minute after Dismiss its texts go (server/pr-answers.ts).
+  if (actsOf(q).some(a => a.tool === "pr_answers" && a.args.over)) throw new Error(`${id} can't come back: the answers on it are deleted. Ask the agent to answer the comments if you want them after all.`);
   reopenAsk(q);
   return q;
 }

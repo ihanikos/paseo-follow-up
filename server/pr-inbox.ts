@@ -1937,7 +1937,7 @@ export class PrInbox {
       // A thread that is gone comes back as null with an error of its own; anything else that failed is no answer.
       if (typeof state !== "string" || !Array.isArray(reply.data.nodes) || (reply.errors ?? []).some((e: Node) => e?.type !== "NOT_FOUND")) throw new Error(firstError(reply) ?? "GitHub didn't return the threads.");
       open = state === "OPEN" && open !== false;
-      for (const t of reply.data.nodes as Node[]) if (typeof t?.id === "string") threads.push([t.id, { resolved: !!t.isResolved, canReply: !!t.viewerCanReply, canResolve: !!t.viewerCanResolve, comments: (t.comments?.nodes ?? []).map(commentOf) }]);
+      for (const t of reply.data.nodes as Node[]) if (typeof t?.id === "string") threads.push([t.id, { resolved: !!t.isResolved, canReply: !!t.viewerCanReply, canResolve: !!t.viewerCanResolve, comments: (t.comments?.nodes ?? []).map((c: Node) => ({ ...commentOf(c), edited: ms(c.updatedAt) || ms(c.createdAt) })) }]);
     }
     // What the kept read says of them follows, so a write after this one goes by the thread as it is now.
     const kept = this.details.get(key), fresh = new Map(threads);
@@ -2072,7 +2072,7 @@ const UNRESOLVE_MUTATION = "mutation($thread: ID!) { unresolveReviewThread(input
 
 /** The newest comments of some threads: enough to see whether one stands after another. The ids are in the query, as a list can't be a variable here (`RepoApi.graphql`). */
 export const tailsQuery = (number: number, ids: readonly string[]) => `query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { pullRequest(number: ${Math.trunc(number)}) { state } }
-  nodes(ids: ${JSON.stringify(ids)}) { ... on PullRequestReviewThread { id isResolved viewerCanReply viewerCanResolve comments(last: 10) { nodes { id body createdAt url author { login } } } } } }`;
+  nodes(ids: ${JSON.stringify(ids)}) { ... on PullRequestReviewThread { id isResolved viewerCanReply viewerCanResolve comments(last: 10) { nodes { id body createdAt updatedAt url author { login } } } } } }`;
 
 const firstError = (reply: Node): string | null => { const m = reply?.errors?.[0]?.message; return typeof m === "string" && m ? m : null; };
 /** The kinds of error with which GitHub says that it refused a write. "Something went wrong" and a timeout have none: it may be there. */

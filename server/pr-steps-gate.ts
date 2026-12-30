@@ -280,7 +280,7 @@ export class StepGate {
     };
     if (reopens) return said(act, prepare);
     // "Answer the comments" is also about resolving what was answered.
-    return said({ ...act, part: thread, since }, () => resolve ? said({ ...act, verb: "reply", part: `${thread} resolve`, since }, prepare) : prepare());
+    return said({ ...act, part: resolve ? `${thread} resolve` : thread, since }, () => resolve ? said({ ...act, verb: "reply", part: `${thread} resolve`, since }, prepare) : prepare());
   }
 
   /**
