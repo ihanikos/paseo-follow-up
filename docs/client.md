@@ -1390,7 +1390,7 @@ menu and Settings → Sidebar list one Follow-up item instead of four.
   that is on, in the four rows' order (Catch up, Dispatch, Pull requests), then Settings (`oneRowButtons`). Each row's switch and feature still decide: Dispatch
   off, or the Pull requests page not offered, takes its button. Each keeps its row's icon (`ROW_ICONS`).
 - **Counts** sit on the button's corner, so the row never changes width: Catch up's Needs-you count (amber) and Pull
-  requests' Needs your review (muted, amber once one waited over a day). With no Catch up button the count sits on the
+  requests' Needs your review (muted, amber once one waited over a day; none while that section is hidden on the page). With no Catch up button the count sits on the
   row, as in four rows (invariant 333).
 - **What's open is lit** (`oneRowLit`): Dispatch while it is open, Pull requests while its page is on screen, Catch up
   for Home's Catch up view, else the row for Home. Settings is Paseo's screen, which a plugin is never told about, so

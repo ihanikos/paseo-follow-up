@@ -122,20 +122,37 @@ export function stackRules(nodes: readonly Node[]): (n: Node) => ApprovalRule | 
     return rules.get(at(low, baseOpenPr(low) === null ? low.baseRefName : low.repository.defaultBranchRef.name)) ?? null;
   };
 }
+/** `queueEvents` reads the review requests and the pushes too (`waitingSince`): GitHub charges per list, and one more of them made a full page cost a point more. */
+const TIMELINE_READ = 90;
 const PR_FIELDS = `
-  number title url state isDraft updatedAt mergedAt additions deletions changedFiles baseRefName headRefName headRefOid
+  number title url state isDraft createdAt updatedAt mergedAt additions deletions changedFiles baseRefName headRefName headRefOid
   author { login ... on User { name } }
   repository { nameWithOwner viewerPermission defaultBranchRef { name } mergeQueue { id } queueLabels: labels(first: 10, query: "queue") { nodes { name description } } }
   baseRef { ${APPROVAL_RULES} associatedPullRequests(first: 5, states: [OPEN]) { nodes { number state } } ${MERGED_BASE_FIELDS} }
   reviewDecision mergeStateStatus mergeable isInMergeQueue autoMergeRequest { enabledAt }
   mergeQueueEntry { position state }
-  queueEvents: timelineItems(last: 6, itemTypes: [ADDED_TO_MERGE_QUEUE_EVENT, REMOVED_FROM_MERGE_QUEUE_EVENT, LABELED_EVENT, UNLABELED_EVENT]) { nodes { __typename ... on AddedToMergeQueueEvent { createdAt } ... on RemovedFromMergeQueueEvent { createdAt reason } ... on LabeledEvent { createdAt label { name } actor { __typename } } ... on UnlabeledEvent { createdAt label { name } actor { __typename } } } }
+  queueEvents: timelineItems(last: ${TIMELINE_READ}, itemTypes: [PULL_REQUEST_COMMIT, REVIEW_REQUESTED_EVENT, READY_FOR_REVIEW_EVENT, ADDED_TO_MERGE_QUEUE_EVENT, REMOVED_FROM_MERGE_QUEUE_EVENT, LABELED_EVENT, UNLABELED_EVENT]) { nodes { __typename ... on ReviewRequestedEvent { createdAt requestedReviewer { ... on User { login } ... on Team { combinedSlug } } } ... on ReadyForReviewEvent { createdAt } ... on PullRequestCommit { commit { committedDate } } ... on AddedToMergeQueueEvent { createdAt } ... on RemovedFromMergeQueueEvent { createdAt reason } ... on LabeledEvent { createdAt label { name } actor { __typename } } ... on UnlabeledEvent { createdAt label { name } actor { __typename } } } }
   commits(last: 1) { nodes { commit { committedDate statusCheckRollup { contexts(first: 50) { ${CHECK_COUNTS} nodes {
     __typename ... on CheckRun { name status conclusion title detailsUrl databaseId startedAt ${CHECK_SOURCE} } ... on StatusContext { context state description targetUrl } } } } } } }
   reviewRequests(first: 20) { nodes { requestedReviewer { __typename ... on User { login name } ... on Team { combinedSlug } ... on Bot { login } } } }
   latestReviews(first: 20) { nodes { state authorCanPushToRepository submittedAt commit { oid } author { __typename login ... on User { name } } } }
   reviewThreads(first: 50) { totalCount pageInfo { hasNextPage endCursor } nodes { id isResolved } }
   labels(first: 20) { nodes { name } }`;
+
+/**
+ * Since when a PR waits for the developer's review: the newest request to them, or to `team`. Without one GitHub tells,
+ * since it opened or left draft. Once they reviewed, since what came first after that: a new request, or the author's
+ * next push; before either, it doesn't wait. A push alone never starts the wait again.
+ */
+export function waitingSince(n: Node, me: (login: unknown) => boolean, team: string | null, reviewedAt: number | null): number | null {
+  const events: Node[] = n.queueEvents?.nodes ?? [], newest = (at: number[]) => at.length ? Math.max(...at) : null;
+  const asked = newest(events.filter(e => e?.__typename === "ReviewRequestedEvent" && (me(e.requestedReviewer?.login) || !!team && `@${e.requestedReviewer?.combinedSlug}` === team)).map(e => ms(e.createdAt)));
+  // Its earlier events weren't read: a request may be among them, so no start is made up.
+  if (asked === null && events.length >= TIMELINE_READ && reviewedAt === null) return null;
+  if (reviewedAt === null) return asked ?? newest([n.createdAt, ...events.filter(e => e?.__typename === "ReadyForReviewEvent").map(e => e.createdAt)].map(ms).filter(Boolean));
+  const after = [asked ?? 0, ...events.map(e => ms(e?.commit?.committedDate))].filter(at => at > reviewedAt);
+  return after.length ? Math.min(...after) : null;
+}
 
 const KEY_FIELDS = "nodes { ... on PullRequest { number repository { nameWithOwner } } }";
 const ID_FIELDS = "nodes { ... on PullRequest { id number repository { nameWithOwner } } }";
@@ -365,6 +382,8 @@ export function parsePrNode(n: Node, logins: readonly string[], requested: Reado
   const mine = me(author);
   const ownRequest = (n.reviewRequests?.nodes ?? []).some((r: Node) => me(r.requestedReviewer?.login));
   const team = reviewers.find(r => r.team)?.login ?? null;
+  const queueEvents = queueEventsOf(n.queueEvents?.nodes ?? []);
+  const waits = !mine && (ownRequest || requested.has(key)) ? waitingSince(n, me, ownRequest ? null : team, (yourReview as InboxPr["yourReview"])?.at ?? null) : null;
   const merge = n.mergeStateStatus;
   // Invariant 383: whether the developer answered the change request, by the same rule the repairs read.
   const asks = (n.latestReviews?.nodes ?? []).filter((r: Node) => r.state === "CHANGES_REQUESTED" && typeof r.submittedAt === "string").sort((a: Node, b: Node) => ms(b.submittedAt) - ms(a.submittedAt));
@@ -396,7 +415,7 @@ export function parsePrNode(n: Node, logins: readonly string[], requested: Reado
     additions: Number(n.additions) || 0, deletions: Number(n.deletions) || 0, files: Number(n.changedFiles) || 0,
     threads: { resolved, total: Number(n.reviewThreads?.totalCount) || threads.length, fromOthers },
     reviewers, requested: mine ? null : ownRequest ? "you" : requested.has(key) ? team ?? "you" : null,
-    yourReview: mine ? null : yourReview,
+    yourReview: mine ? null : yourReview, ...(waits ? { waitsSince: waits } : {}),
     decision, ...(needs ? { needs } : {}), ...(answered ? { answered } : {}),
     checks: { state: failed ? "failed" : running ? "running" : passed ? "passed" : "none", passed, failed, running, failedNames, ...(cancelledRuns.length ? { cancelledRuns: cancelledRuns.slice(0, 50) } : {}) },
     mergeable: n.mergeable === "CONFLICTING" || merge === "DIRTY" ? "conflicts" : merge === "BEHIND" ? "behind" : merge === "CLEAN" || merge === "HAS_HOOKS" || merge === "UNSTABLE" ? "clean" : "blocked",
@@ -410,7 +429,7 @@ export function parsePrNode(n: Node, logins: readonly string[], requested: Reado
     queue: resolveQueue({ githubQueue: !!n.repository?.mergeQueue?.id, labels: n.repository?.queueLabels?.nodes ?? null, graphite: true, found: queue }),
     ...(queueCheck ? { queueCheck } : {}),
     ...(n.mergeQueueEntry && typeof n.mergeQueueEntry.position === "number" ? { queueEntry: { position: n.mergeQueueEntry.position, state: String(n.mergeQueueEntry.state ?? "") } } : {}),
-    ...(Array.isArray(n.queueEvents?.nodes) && n.queueEvents.nodes.length ? { queueEvents: queueEventsOf(n.queueEvents.nodes) } : {}),
+    ...(queueEvents.length ? { queueEvents } : {}),
   };
 }
 

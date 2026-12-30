@@ -2,7 +2,7 @@
 // another: the pictures, then a whole session by keyboard and one by mouse with presses and waits counted.
 import * as fs from "node:fs/promises";
 import { join } from "node:path";
-import { MET, PUSH, PUSHED } from "../review-session-fixture.mjs";
+import { MET, PUSH, PUSHED, STARTED } from "../review-session-fixture.mjs";
 let kit;
 export default { names: ["review-session"], review: true, traits: ["prs-api"], init: k => { kit = k; }, run: ({ shoot, call }) => shots({ shoot, call }) };
 
@@ -50,7 +50,7 @@ async function shots({ shoot, call }) {
     if (vp === PHONE) { await vis(page.getByRole("button", { name: /\d+ of \d+ done$/ })).click(); await page.waitForTimeout(700); }
     await goTo(page, "Limit login"); await vis(page.getByText(/^Maybe sent already/)).waitFor({ timeout: 20_000 }); await page.waitForTimeout(500);
   };
-  let sent = null; const SENDS = /^(stack|undo|marks|returned|sent|end|walk|phone-undo|phone-list)-/;
+  let sent = null; const SENDS = /^(stack|undo|marks|returned|sent|end|walk|now|phone-undo|phone-list|phone-now)-/;
   const add = (name, vp, theme, drive, o = {}) => shoot(`review-session-${name}`, vp, theme, !SENDS.test(name) ? drive : page => { if (sent) throw new Error(`${sent} sent reviews in this run already: render ${name} in one of its own`); sent = name; return drive(page); }, { noWide: true, ...o });
   /** One word of the frames changed on the way, as long as before: what an older worker leaves out, or a save it refuses. */
   const swap = (side, from, to) => ws => {
@@ -195,6 +195,31 @@ async function shots({ shoot, call }) {
       await vis(page.getByRole("button", { name: /^Go to src\/billing\/totals\.ts/ })).click(); await page.waitForTimeout(1200); await page.keyboard.press("n"); await page.waitForTimeout(700); await page.keyboard.press("n"); await page.waitForTimeout(700); await page.keyboard.press("Enter"); await page.waitForTimeout(400); await page.keyboard.type("Then a test with two currencies too?"); await page.keyboard.press("Control+Enter"); await page.waitForTimeout(1200); await say("replied"); await step("4-waits");
       await key(page, "r"); await page.getByTestId("follow-up-review-together").waitFor(); await page.keyboard.type("Two things about the limits."); page.keepFocus = true;
     });
+    // One comment sent by itself, one that GitHub refuses beside an open review, and what isn't sent, in a session and on the PR's own page.
+    await add(`now-${size}-${theme}`, vp, theme, async page => {
+      await start(page, vp); await goTo(page, "One invoice"); const step = async name => { await page.mouse.move(5, 5); await page.waitForTimeout(700); await page.screenshot({ path: join(out, `now-${size}-${theme}-${name}.png`) }); };
+      await vis(page.getByRole("button", { name: /^Go to src\/billing\/types\.ts/ })).click(); await page.waitForTimeout(1500);
+      const line = text => vis(page.locator('[data-path="src/billing/types.ts"] [data-ln^="new"]').filter({ hasText: text })), box = page.getByTestId("follow-up-line-box");
+      const write = async (on, words) => { await line(on).locator("[data-no]").click(); await box.waitFor(); await page.keyboard.type(words); }, gone = () => box.waitFor({ state: "detached" });
+      await write("private readonly max", "Can this limit come from the settings?"); await page.keyboard.press("Control+Enter"); await gone();
+      await write("return false; // the caller", "What does the caller show here?"); await step("1-box"); await page.keyboard.press("Control+Shift+Enter"); await gone(); await vis(page.getByText("Sending", { exact: true })).waitFor(); await step("2-sending");
+      await vis(page.getByText("Sending", { exact: true })).waitFor({ state: "detached", timeout: 30_000 }); await page.waitForTimeout(2500); await step("2-sent");
+      const there = await page.evaluate(() => [...document.querySelectorAll("*")].filter(e => !e.children.length && e.textContent.includes("What does the caller show here?") && e.getBoundingClientRect().height > 0).map(e => { const q = [], b = e.getBoundingClientRect(); for (let x = e; x; x = x.parentElement) if (x.dataset.testid) q.push(x.dataset.testid); return `${e.tagName} ${Math.round(b.x)},${Math.round(b.y)} in ${q.join(" < ")}`; }));
+      console.log(`[now] sent, and on screen once: ${there.length === 1 ? "ok" : `NOT OK: ${there.join(" | ")}`}`);
+      try {
+        STARTED.add(6126); await write("this.pending.set", "Does anything clear this map?"); await box.getByRole("button", { name: "Send now" }).click(); await gone();
+        await vis(page.getByText(/^Not sent\. You have a review open on GitHub/)).waitFor({ timeout: 30_000 }); await page.waitForTimeout(1500); await step("3-refused");
+        const turn = async (n, name) => { await page.mouse.move(vp.width * 0.6, 600); await page.mouse.wheel(0, n); await page.waitForTimeout(900); await step(name); };
+        /** Scrolled to its end, nothing of the page stands under the bar. */
+        const end = async (name, file) => { for (let i = 0; i < 12; i++) { await page.mouse.move(vp.width * 0.6, 600); await page.mouse.wheel(0, 1e5); await page.waitForTimeout(400); } await step(name);
+          console.log(`[now] ${name}: room over the bar: ${await page.evaluate(() => { const seen = q => [...document.querySelectorAll(q)].filter(e => e.getBoundingClientRect().height > 0).at(-1)?.getBoundingClientRect(); const bar = seen('[data-testid="follow-up-unsent"]'), last = seen('[data-testid="follow-up-review-now"] [data-testid="follow-up-pr-file"]') ?? seen('[data-testid="follow-up-pr-file"]') ?? seen('[data-testid="follow-up-pr-files-list"]'); return bar && last ? `${Math.round(bar.top - last.bottom)} px ${bar.top - last.bottom >= 8 ? "ok" : "NOT OK"}` : "NOT OK"; })}`); };
+        await turn(-700, "6-green"); await end("7-end");
+        await page.getByTestId("follow-up-unsent").getByRole("button", { name: "Send all" }).click(); await page.getByTestId("follow-up-review-together").waitFor(); await step("8-both"); await page.keyboard.press("Escape"); await page.waitForTimeout(500);
+        await vis(page.getByRole("button", { name: /^Go to src\/billing\/totals\.ts/ })).click(); await vis(page.getByText(/Adding floats/)).waitFor({ timeout: 20_000 }); await page.waitForTimeout(1200);
+        await vis(page.getByRole("button", { name: "Reply", exact: true })).click(); await page.waitForTimeout(400); await page.keyboard.type("Yes, the guide is the better place for it."); await step("4-reply");
+        await list(page, vp); await page.goto(`${url()}&param.item=${encodeURIComponent("example/app#6126")}`); await page.getByTestId("follow-up-unsent").filter({ visible: true }).first().waitFor({ timeout: 60_000 }); await page.waitForTimeout(1500); await step("5-page"); await end("9-page-end");
+      } finally { STARTED.delete(6126); }
+    });
     // Code selected with the mouse, in a session and on the PR's own page: a Comment button at its end. Each step says when it isn't as it should be.
     for (const where of ["session", "page"]) await add(`select-${where}-${size}-${theme}`, vp, theme, async page => {
       if (where === "session") { await start(page, vp); await goTo(page, "One invoice"); }
@@ -272,6 +297,16 @@ async function shots({ shoot, call }) {
       const low = join(out, `phone-code-low-${theme}.png`); await page.setViewportSize({ width: PHONE.width, height: 400 }); await vis(page.getByRole("button", { name: /^Suggest a change/ })).click(); await page.waitForTimeout(500); await page.screenshot({ path: low });
       console.log("[code] low", await page.evaluate(() => { const b = document.querySelector('[data-testid="follow-up-line-box"]').getBoundingClientRect(); return JSON.stringify({ top: b.top, bottom: b.bottom, high: innerHeight }); }));
       await vis(page.getByRole("button", { name: /^Just a comment/ })).click(); await page.setViewportSize(PHONE); await page.waitForTimeout(500); page.keepFocus = true; });
+    await add(`phone-now-${theme}`, PHONE, theme, async page => { await start(page, PHONE); await tap(page, /\d+ of \d+ done$/); await goTo(page, "Limit login"); await page.mouse.move(195, 500);
+      const step = async name => { await page.waitForTimeout(700); await page.screenshot({ path: join(out, `phone-now-${theme}-${name}.png`) }); }, line = page.locator('[data-ln]:has-text("+")').filter({ visible: true }); for (let i = 0; i < 20 && !await line.count(); i++) { await page.mouse.wheel(0, 300); await page.waitForTimeout(150); }
+      const press = async n => { await line.nth(n).evaluate(e => e.scrollIntoView({ block: "center" })); await page.waitForTimeout(500); const at = await line.nth(n).boundingBox(); await page.mouse.move(at.x + 90, at.y + 8); await page.mouse.down(); await page.waitForTimeout(600); await page.mouse.up(); await page.waitForTimeout(500); await page.getByTestId("follow-up-pr-files-all").getByRole("button", { name: "Comment", exact: true }).click(); await page.waitForTimeout(900); };
+      await press(3); await page.keyboard.type("Who clears this map?"); await step("1-box"); await vis(page.getByRole("button", { name: "Add to review" })).click(); await page.waitForTimeout(1200); await step("2-bar");
+      await press(5); await page.keyboard.type("Is ten enough here?"); await page.getByTestId("follow-up-line-box").getByRole("button", { name: "Send now" }).click(); await page.waitForTimeout(1200); await step("3-sending");
+      await vis(page.getByText("Sending", { exact: true })).waitFor({ state: "detached", timeout: 30_000 }); await page.waitForTimeout(2500); await step("3-sent"); console.log(`[now] phone: sent, and on screen once: ${await page.getByText("Is ten enough here?").filter({ visible: true }).count() === 1 ? "ok" : "NOT OK"}`);
+      try { STARTED.add(6131); await press(7); await page.keyboard.type("Should this be a setting?"); await page.getByTestId("follow-up-line-box").getByRole("button", { name: "Send now" }).click(); await vis(page.getByText(/^Not sent\. You have a review open on GitHub/)).waitFor({ timeout: 30_000 }); await page.waitForTimeout(1500); await step("5-refused");
+        console.log(`[now] phone: the reason is whole: ${await vis(page.getByText(/^Not sent\. You have a review open/)).evaluate(e => { const b = e.getBoundingClientRect(); return b.right <= innerWidth && b.height > 20 ? "ok" : `NOT OK ${Math.round(b.right)} of ${innerWidth}`; })}`);
+      } finally { STARTED.delete(6131); }
+      await list(page, PHONE); await page.goto(`${url()}&param.item=${encodeURIComponent("example/app#6131")}`); await page.getByTestId("follow-up-unsent").filter({ visible: true }).first().waitFor({ timeout: 60_000 }); await page.waitForTimeout(1500); await step("4-page"); });
     await add(`phone-strays-${theme}`, PHONE, theme, async page => { await start(page, PHONE); await strays(page, PHONE); });
     await add(`phone-maybe-${theme}`, PHONE, theme, async page => { await start(page, PHONE); await maybe(page, PHONE); });
     await add(`phone-maybe-over-${theme}`, PHONE, theme, async page => { await start(page, PHONE); await maybe(page, PHONE, true); });
