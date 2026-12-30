@@ -437,8 +437,8 @@ rerunning checks, and turning off a merge or leaving a queue, which needs a `rea
   `agentMerges` answer is no permission.
 - **The card** ("Mark acme/shop#12 ready for review?") says the step and the pull request in the worker's words, with
   **Do it** and **Not now** (and Always, below). The press runs exactly that once and the agent hears how it went. A pull request that was
-  merged or closed since says so and nothing runs. A new commit ends a card that merges; any other step still runs, since agents often push while a card waits. On several pull requests the card names each one's own people. Asked twice it is one card; after Not now it takes the
-  developer's own words. A call that names no reviewers never runs by the setting alone: without their own word for it, it is a card with the saved or last asked people as a suggestion. No agent can answer, close or imitate it. An agent Follow-up doesn't follow gets a plain no.
+  merged or closed since says so and nothing runs. A new commit ends a card that merges; any other step still runs, since agents often push while a card waits. On several pull requests the card names each one's own people. Asked twice it is one card; after Not now, or once the developer removed the card, it takes the
+  developer's own words (the newest of their decisions counts, and Undo brings a removed card back). A card that closed by itself is no answer: the step is asked again. A call that names no reviewers never runs by the setting alone: without their own word for it, it is a card with the saved or last asked people as a suggestion. No agent can answer, close or imitate it. An agent Follow-up doesn't follow gets a plain no.
 - **What is saved.** A workflow's `steps` holds only what the developer set, each step `agent` or `ask` (`ready`,
   `reviewers`, `comment`, `labels`, `retarget`, `close`, `reply`). A missing step, or a word or step this version doesn't
   know, asks. A change names only its own steps. For `reply`, missing also means nobody chose yet (`replyChoice`): neither a
@@ -489,16 +489,19 @@ instructions say the same whatever the setting (invariant `answers-wait-on-one-c
   refused, to be made shorter. Its row and every message about it say for which pull request and how many. Another answer, or a changed one, makes a new card, and the old one sends nothing.
 - **The press** reads all its threads again in one request (`PrInbox.threadTails`) and sends those that still fit, the reply
   first and then the resolve. Not sent: a thread that is resolved or gone, one somebody wrote in since (the developer
-  too), and all of them when the pull request is closed or the threads can't be read. The next card says how many, which and why. After
+  too), an answer the agent changed after the press,
+  and all of them when the pull request is closed or the threads can't be read. The next card says how many, which and why. After
   any error the thread is read for the text first. "Not sent" is said only when it isn't there and GitHub refused it
   (`posted: false`, `PrInbox.threadAct`); after a timeout or "something went wrong" the card says that nobody knows, and
   the answer is never sent again by itself. From two minutes after the press the agent may prepare another for that thread,
   and the thread, read then, says whether the first one went.
-- **Not now**, or Dismiss: the texts are deleted, and the thread isn't asked about again until somebody writes in it. Words
-  added to the press send nothing: the agent reads them and prepares its answers again.
+- **Not now**, or Dismiss: the texts are deleted, and the thread isn't asked about again until somebody writes in it or edits
+  its newest comment. Dismiss keeps them for one minute, so Undo brings the card back whole; after that Undo says that they
+  are gone. Words or a picture added to the press send nothing: the agent reads them and prepares its answers again.
 - **No repair, and not finished** (invariant `a-prepared-answer-is-no-repair`): a thread whose answer waits or was turned
   down is no repair for the agent until somebody writes in it (`held`, `shared/pr-ownership.ts`). The pull request still
-  counts it as open, and its row says "its answers wait for you".
+  counts it as open, and its row says "its answers wait for you". It hides no changes that another
+  reviewer asked for; when nobody knows who asked, only answers on every open thread do.
 - **The Assistant** needs the developer's word for its very text, whatever the setting
   ([ai-roles.md](ai-roles.md#the-assistant-beta)). Without it, its answer waits on the same card when the pull request is the
   developer's own; on anybody else's the card only opens it.
@@ -544,7 +547,7 @@ step in it passes the same gate, with the same settings, words and cards.
   pull request. `gt submit` without `--publish` opens drafts when an agent runs
   it: Graphite asks a person, and has no setting that makes new ones ready. Opening one that is ready for review is stopped with the way to do it: open a draft, then `pr_batch`.
 - **Can't tell which one.** A number, a repository, a label or a name in a variable that the text doesn't fill: the
-  command runs where the workflow allows the step anyway, and otherwise the agent is asked to write it out. Whether a number
+  command stops, and the agent is asked to write it out: what the workflow allows is for the developer's own pull requests. Whether a number
   is an issue's or a pull request's couldn't be read just now: the command stops, and says to run it again.
 - **Can't be read.** A command over 70,000 characters without its heredocs, one with commands nested deeper than four, and one
   with more than 200 steps stop when one of the programs is in the part that wasn't read. So do one whose deciding word is in a
@@ -554,10 +557,15 @@ step in it passes the same gate, with the same settings, words and cards.
   people or names it shows, for that agent, not the command's text. The agent then runs its command again. It is kept in
   `step-permissions.json` (`server/step-permissions.ts`, mode 0600) until it is used, 7 days at most, and then leaves the file.
   One press is one run: the same command again, also after one that failed, has a new card. A branch's name counts letter
-  for letter. One tool call that is asked about twice (its own id says so) is one run. With **Always in this repository** the press saves the setting too. A command that is stopped for something else in it uses nothing up, and two at the
+  for letter. One tool call that is asked about twice (its own id says so) is one run. When one command waits on several
+  cards (`Question.together`, `server/step-cards-together.ts`), a press says so: "Still waiting for Q3. Run your command
+  again when that is allowed too." When one of them is refused, dismissed or closed, the agent hears that its command can't run
+  whole; that is the one message a dismissed card sends, 10 seconds later so Undo comes first, once, and only to an agent that was told to wait.
+  When a press comes to nothing, its new card takes its place in the command, and that of a card the agent got meanwhile by running the command again: one card for a step, with what is known about the press. A step the press did itself is left out. With **Always in this repository** the press saves the setting too. A command that is stopped for something else in it uses nothing up, and two at the
   same time never run on one permission. Their own words are never saved as a permission.
-- **When nobody answers.** A command that takes no step always runs. When Follow-up can't answer, it says so in
-  `pr-guard.log`, without the command.
+- **When nobody answers.** A command that takes no step always runs. One with a step runs unchecked when Follow-up isn't
+  running or gives no first answer within three seconds; `pr-guard.log` says so, without the command. Once Follow-up
+  said that the command takes a step, a missing answer stops it, and nothing is used up for it.
 - **Turned off on this computer**, the checks step (Settings, and setup) says so in a "Shell commands aren't checked" row,
   with the fix that turns it on again (`toolsCheck`, `shared/onboarding.ts`).
 - **Codex** runs the hook only after the developer approves it in `/hooks`, and skips it silently until then; setup says so. A

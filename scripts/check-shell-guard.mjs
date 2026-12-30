@@ -318,9 +318,9 @@ async function away() {
   try { assert.equal((await all("worker frozen")).step, "runs"); } finally { process.kill(pid, "SIGCONT"); }
   await client.disablePlugin(pluginId); await pause(1500);
   r.settingsAfterOff = JSON.parse(await readFile(join(process.env.CLAUDE_CONFIG_DIR, "settings.json"), "utf8")).hooks?.PreToolUse ?? null;
-  assert.equal(r.settingsAfterOff, null, "turned off, new sessions have no guard"); await all("Follow-up turned off, session still open");
-  await client.removePlugin(pluginId); await pause(1000); await all("Follow-up removed, session still open");
-  await rm(data, { recursive: true, force: true }); await all("its data folder deleted too");
+  assert.equal(r.settingsAfterOff, null, "turned off, new sessions have no guard"); assert.equal((await all("Follow-up turned off, session still open")).step, "runs");
+  await client.removePlugin(pluginId); await pause(1000); assert.equal((await all("Follow-up removed, session still open")).step, "runs");
+  await rm(data, { recursive: true, force: true }); assert.equal((await all("its data folder deleted too")).step, "runs");
 }
 
 await runChecks(async () => {

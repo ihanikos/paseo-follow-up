@@ -210,12 +210,13 @@ type StepsPatch = Readonly<Record<string, string | null | undefined>>;
 export type WorkflowPatch = Partial<Omit<WorkflowSettings, "steps">> & { name?: string; steps?: StepsPatch };
 /** A change names only the steps it changes; the others stay as they are. */
 const withSteps = (was: WorkflowSettings["steps"], patch: StepsPatch = {}) => stepsOf({ ...was, ...defined(patch) as Record<string, string> }).steps;
+/** What a copy of `from` with these changes holds. */
+export const copyWith = (from: WorkflowSettings, patch: WorkflowPatch): WorkflowSettings => ({ ...settingsOf(from), ...defined(patch), steps: withSteps(from.steps, patch.steps) }) as WorkflowSettings;
 /** A new workflow, a copy of `from` (default: the rule's for other repositories) with the changes. Returns its id. */
 export function defineWorkflow(config: PrWorkflowConfig, input: WorkflowPatch & { from?: string }): string {
   const from = input.from ? need(config, input.from) : workflowById(config, config.rule.other);
   const { from: _f, name, ...patch } = input;
-  const s = { ...settingsOf(from), ...defined(patch), steps: withSteps(from.steps, patch.steps) } as WorkflowSettings;
-  return add(config, name ?? `${from.name} copy`, s).id;
+  return add(config, name ?? `${from.name} copy`, copyWith(from, patch)).id;
 }
 const defined = <T extends object>(o: T): Partial<T> => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined)) as Partial<T>;
 export function editWorkflow(config: PrWorkflowConfig, ref: string, patch: WorkflowPatch): void {

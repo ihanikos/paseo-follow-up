@@ -368,8 +368,8 @@ function QuestionBodyBody({ workspace: w, question: q, theme, compact, now = Dat
       success: result => {
         const d = result.question.answer?.delivery;
         const always = q.options.find(o => o.letter === chosen)?.always;
-        // Said with the way back to it (a-pr-step-needs-permission). When it can't be saved, a new card says so.
-        if (always && d?.state !== "failed" && d?.state !== "cancelled") { pushToast("success", always, [{ kind: "open", label: tr("app.alertRows.openSettings"), onPress: () => openSettingsAt("reviewers") }]); return null; }
+        // Said with the way back to it (a-pr-step-needs-permission). It is only being saved now; when it can't be, a new card says so.
+        if (always && d?.state !== "failed" && d?.state !== "cancelled") { pushToast("info", always, [{ kind: "open", label: tr("app.alertRows.openSettings"), onPress: () => openSettingsAt("reviewers") }]); return null; }
         if (d?.state === "sent") return { message: `Sent to ${agent}` };
         if (d?.state === "failed" || d?.state === "cancelled") return { tone: "warning", message: deliveryStatus({ state: d.state, reason: d.reason }).detail };
         // Recorded and queued: Follow-up sends it within seconds and retries on its own.
@@ -496,7 +496,7 @@ function QuestionBodyBody({ workspace: w, question: q, theme, compact, now = Dat
     {open && <CardAlert workspace={w} questionId={q.id} theme={theme} compact={compact} now={now} part={carriedRow ? "notes" : "all"} />}
     {q.closed && <View style={{ flexDirection: "row", gap: 6 }}>
       <View style={{ paddingTop: 2 }}><Icon name={isDismissed(q) ? "X" : "MessageCircleOff"} size={12} color={c.foregroundMuted} /></View>
-      <Text style={[t.meta, { flex: 1 }]}>{isDismissed(q) ? `${closedLine(q)} ${ago(q.closed.at, now)}. The agent wasn't messaged.` : isArchivedAsk(q) ? `The workspace was archived ${ago(q.closed.at, now)}, so this question closed. Unarchive it in Paseo to answer.` : `Withdrawn ${ago(q.closed.at, now)}: ${q.closed.reason}`}</Text>
+      <Text style={[t.meta, { flex: 1 }]}>{isDismissed(q) ? `${closedLine(q)} ${ago(q.closed.at, now)}.${q.closed.told ? "" : " The agent wasn't messaged."}` : isArchivedAsk(q) ? `The workspace was archived ${ago(q.closed.at, now)}, so this question closed. Unarchive it in Paseo to answer.` : `Withdrawn ${ago(q.closed.at, now)}: ${q.closed.reason}`}</Text>
     </View>}
     {/* The question's own context (its note, links, PR, task), then More context: one block on every surface that
         shows a question, the brief card in the chat included (one-answer-flow-for-every-question). */}

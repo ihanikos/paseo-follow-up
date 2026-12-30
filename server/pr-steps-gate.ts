@@ -6,11 +6,12 @@ import { parsePrKey, prKeyUrl } from "../shared/forge";
 import type { Pr, Workspace } from "../shared/model";
 import type { BatchKind } from "../shared/pr-inbox";
 import { alwaysStep, BATCH_STEP, stepAllowed, STEP_CAN as CAN, type PrStep, type SettableStep, type StepSettings } from "../shared/pr-steps";
-import { isOpen, nextQuestionId, QUESTION_ASK_TITLE_MAX, questionTitle, type Question, type QuestionMode } from "../shared/questions";
+import { isDismissed, isOpen, nextQuestionId, QUESTION_ASK_TITLE_MAX, questionTitle, type Question, type QuestionMode } from "../shared/questions";
 import { workflowById, workflowFor, type PrWorkflowConfig } from "../shared/workflows";
 import { repoKey } from "../shared/reviewers";
 import type { AgentTool } from "./agent-actions";
-import { actsOf, CARD_IS_THE_ASK, isStepCard, type FrozenAct, type Said } from "./card-acts";
+import { actsOf, CARD_IS_THE_ASK, isStepCard, sameStep, SHELL_STEP, type FrozenAct, type Said } from "./card-acts";
+import { markTogether } from "./step-cards-together";
 import { BATCH_VERB, HELD, type ActContext } from "./held-acts";
 import type { PrAnswers } from "./pr-answers";
 import { foldName, namesOn, type Act, type Cover, type Known, type Target, type Verb } from "./their-word";
@@ -32,8 +33,7 @@ export const VERB_STEP: Readonly<Record<Verb, PrStep | null>> = {
 };
 /** "Close" is an issue's in the tools, and a pull request's in the shell (server/pr-shell-guard.ts). */
 export const stepOf = (act: Pick<Act, "verb" | "targets">): PrStep | null => act.verb === "close" && act.targets.length > 0 && act.targets.every(t => t.kind === "pr") ? "close" : VERB_STEP[act.verb];
-/** Not a tool of an agent: the step of a shell command that no tool can do, whose press allows the command once. */
-export const SHELL_STEP = "shell_step";
+export { SHELL_STEP };
 /** The RPCs that change a pull request on its forge. An agent's call reaches one only through this gate (server/rpc-bridge.ts). */
 export const PR_WRITES: ReadonlySet<string> = new Set(["follow.pr-batch", "follow.pr-thread", "follow.pr-review-act", "follow.confirm-pr-action", "follow.request-reviewers", "follow.rerun-checks"]);
 /** Every tool that writes on a pull request, and what its steps are: "batch" by its action, "review" by its op. */
@@ -178,8 +178,8 @@ export type StepArgs = { by: string; tool: AgentTool | typeof SHELL_STEP; args: 
 export const alwaysChange = ({ repo, step }: Always) => ({ repo, steps: { [step]: "agent" as const }, ...(step === "reply" ? { reviewComments: "reply" as const } : {}), answered: true as const });
 const alwaysDo = ({ repo, step }: Always) => `agents ${step === "reviewers" ? "ask people you saved for reviews" : SWITCH_CAN[step]} by themselves in ${repo}`;
 export const alwaysWords = (a: Always): string => `From then on ${alwaysDo(a)}, on your own pull requests.`;
-/** The same once it was pressed. */
-export const alwaysSaid = (a: Always): string => `From now on ${alwaysDo(a)}.`;
+/** The same right after the press, when it is still being saved. */
+export const alwaysSaid = (a: Always): string => `Saving it: ${alwaysDo(a)} from now on.`;
 type Allowed = { id: string; threads: readonly { id: string; last: string }[] };
 /** What the developer ticked in New (a start's `allows`), for a call on `key`: that agent, that pull request and the threads open then; else null. */
 export const startAllows = (caller: string, key: string, a: DispatchRecord["allows"] | null): Allowed | null =>
@@ -215,10 +215,6 @@ const NOTHING_RAN = "Nothing ran.";
 const NO_OTHER_WAY = "Another command (gh, gt, glab, the API) isn't allowed to do it either. Go on with your other work.";
 export const DO_IT = "Do it", ALLOW_ONCE = "Allow once", NOT_NOW = "Not now", ALWAYS = "Always in this repository";
 const WHY = "The PR workflow doesn't let agents do this by themselves, and you haven't asked for it.";
-const sameStep = (a: Pick<FrozenAct, "items">, b: Pick<FrozenAct, "items">) => {
-  const of = (x: Pick<FrozenAct, "items">) => JSON.stringify(x.items.map(i => [i.key.toLowerCase(), i.name]).sort());
-  return of(a) === of(b);
-};
 
 export class StepGate {
   constructor(private d: StepGateDeps) {}
@@ -284,7 +280,7 @@ export class StepGate {
     };
     if (reopens) return said(act, prepare);
     // "Answer the comments" is also about resolving what was answered.
-    return said({ ...act, part: thread, since }, () => resolve ? said({ ...act, verb: "reply", part: `${thread} resolve`, since }, prepare) : prepare());
+    return said({ ...act, part: resolve ? `${thread} resolve` : thread, since }, () => resolve ? said({ ...act, verb: "reply", part: `${thread} resolve`, since }, prepare) : prepare());
   }
 
   /**
@@ -322,6 +318,12 @@ export class StepGate {
     return what.length ? this.card(caller, await this.d.holder(caller).catch(() => null), { by: caller, ...call }) : work();
   }
 
+  /** The cards one stopped command waits on, for what each press says (server/step-cards-together.ts). */
+  async together(caller: string, cards: readonly string[], stuck: boolean): Promise<void> {
+    const holder = await this.d.holder(caller).catch(() => null);
+    if (holder && cards.some(id => { const q = holder.questions.find(q => q.id === id); return cards.length > 1 || stuck || q?.together; })) await this.d.store.mutateWorkspace(holder.id, w => markTogether(w, cards, stuck));
+  }
+
   private async card(caller: string, holder: Workspace | null, args: StepArgs, always: Always | null = null): Promise<Record<string, unknown>> {
     const why = "The PR workflow doesn't let agents do this by themselves, and the developer hasn't asked for it.";
     if (!holder) return { ran: false, why, next: `${NOTHING_RAN} Follow-up doesn't follow this workspace, so there is no card for it. Tell the developer once, at the end of your turn, what you would do. ${NO_OTHER_WAY}` };
@@ -331,14 +333,17 @@ export class StepGate {
     const made = await this.d.store.mutateWorkspace(holder.id, w => {
       const cards = w.questions.filter(q => isStepCard(q) && actsOf(q).some(a => sameStep(a, frozen))), open = cards.find(isOpen);
       if (open) return { id: open.id, open: true };
-      const last = cards.findLast(q => q.answer);
-      if (last?.answer && last.answer.choice !== "A" && !(last.answer.choice === "C" && last.options.some(o => o.always))) return { id: last.id, declined: true };
+      // The newest thing the developer decided. A card that closed by itself (the pull request is over, another took its place) decided nothing.
+      const when = (q: Question) => q.answer ? Date.parse(q.answer.at) : isDismissed(q) ? Date.parse(q.closed!.at) : null;
+      const last = cards.filter(q => when(q) !== null).reduce<Question | null>((a, q) => a && when(a)! > when(q)! ? a : q, null);
+      if (last && !last.answer) return { id: last.id, declined: "removed the card for this" };
+      if (last?.answer && last.answer.choice !== "A" && !(last.answer.choice === "C" && last.options.some(o => o.always))) return { id: last.id, declined: "already said not now to this" };
       const q = stepCard(w, frozen, caller, mode, at, always);
       w.questions.push(q);
       return { id: q.id, q: structuredClone(q) };
     });
     if (made.q) this.d.asked(caller, holder.id, made.q);
-    if (made.declined) return { ran: false, card: made.id, why: `The developer already said not now to this (${made.id}).`, next: `${NOTHING_RAN} It isn't asked again by itself: it takes their own words to you. ${NO_OTHER_WAY}` };
+    if (made.declined) return { ran: false, card: made.id, why: `The developer ${made.declined} (${made.id}).`, next: `${NOTHING_RAN} It isn't asked again by itself: it takes their own words to you. ${NO_OTHER_WAY}` };
     return { ran: false, card: made.id, why, next: `Prepared, and nothing ran: the developer has the card (${made.id}). ${CARD_IS_THE_ASK} Go on with your other work; you hear in this chat when they press${args.tool === SHELL_STEP ? ", and then you run the command again" : ""}. Another command (gh, gt, glab, the API) isn't allowed to do it either.` };
   }
 }
