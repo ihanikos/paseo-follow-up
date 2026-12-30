@@ -424,7 +424,7 @@ export function usePrRoom(frame: { current: unknown }, theme: Theme | undefined)
   const { mine, place, measuring, onLayout } = useHost(frame, true, usePrsBeside() && !!theme);
   if (!theme) return { onLayout };
   if (!mine || mine.content.own) return { onLayout };
-  if (mine.sheet) return { onLayout, panel: <PrLinkTheme theme={theme}>{mine.content.draw({ width: 390, sheet: true, onClose: close })}</PrLinkTheme> };
+  if (mine.sheet) return { onLayout, panel: <Sheet theme={theme} open={mine} /> };
   if (!place) return { onLayout };
   if (place.layer && "float" in place) return { onLayout, panel: <Floating theme={theme} open={mine} place={place.float} /> };
   // Docked or floating in the surface, it is the same element, so a resize across the two keeps all it holds.
@@ -445,7 +445,7 @@ function BesideHost({ theme, kind }: { theme: Theme; kind?: Host["kind"] }) {
   return <>
     <View ref={setFrame} style={{ display: "none" }} />
     {!mine || mine.content.own ? null
-      : mine.sheet ? <PrLinkTheme theme={theme}>{mine.content.draw({ width: 390, sheet: true, onClose: close })}</PrLinkTheme>
+      : mine.sheet ? <Sheet theme={theme} open={mine} />
       : place && "float" in place ? <Floating theme={theme} open={mine} place={place.float} /> : null}
   </>;
 }
@@ -491,11 +491,19 @@ export function usePanelSlot(key: string | null, press: unknown, label: string, 
     if (ok) mine.current = c; else if (was) dropPanel(was);
     setStranded(!ok);
   }, [key, press]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => () => { const was = mine.current; mine.current = null; if (was) dropPanel(was); }, []);
+  // Its owner went (another row, a card that settled). Still open by then, its surface stayed: the PR is closed for good, so
+  // its owner's kept value goes too, unless a new owner opened it again in the same go. A view that goes whole took the
+  // panel first, and keeps its PR for the one built anew (invariant 184).
+  useEffect(() => () => {
+    const was = mine.current; mine.current = null; if (!was) return;
+    const stayed = open?.content === was; dropPanel(was);
+    if (stayed) queueMicrotask(() => { if (open?.content.label !== was.label) closed.current(); });
+  }, []);
   useEffect(() => { if (!mine.current || own) return; const next = content(); if (updatePanel(mine.current, next)) mine.current = next; });
   return { beside: !!key && !own && !stranded, own, close: () => { if (mine.current) closePanel(mine.current); else closed.current(); } };
 }
 
+function Sheet({ theme, open: o }: { theme: Theme; open: Open }) { return <Press.Provider value={o.press}><PrLinkTheme theme={theme}>{o.content.draw({ width: 390, sheet: true, onClose: close })}</PrLinkTheme></Press.Provider>; }
 function Floating({ theme, open: o, place }: { theme: Theme; open: Open; place: Float }) {
   const inset = useTopInset();
   return <Layer animationType="none"><PanelBox theme={theme} open={o} width={place.width} layered style={[floating(theme, place), { top: 8 + inset }]} /></Layer>;

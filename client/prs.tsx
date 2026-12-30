@@ -72,7 +72,7 @@ import { useFilesView } from "./pr-detail";
 import { ReviewButton, Unsent, UNSENT_ROOM, useReview, RevealContext, reviewKey, useQuoting } from "./pr-review";
 import { RichText } from "./rich-text";
 import { openBox } from "./open-words";
-import { askDone, askLine, FIRST_OPEN, useAsked } from "./thread-keys";
+import { askLine, FIRST_OPEN } from "./thread-keys";
 import { AfterDelay, Skeleton, Spinner, skeletonColor } from "./motion";
 import { DescriptionSkeleton, ListSkeleton, PaneHeadSkeleton, PhoneListSkeleton } from "./prs-skeleton";
 import { startEvent, type ReviewEvent, type ReviewView } from "../shared/pr-review";

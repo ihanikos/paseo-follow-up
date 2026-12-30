@@ -385,7 +385,7 @@ test("a PR link on screen says where a press goes as the setting is now", async 
   const files = createElement(Card, { block: { type: "files", items: [{ url: URL_OF(142), label: "The change" }] }, ctx: { theme, compact: false, width: 600, workspaceId: w.id } } as never);
   await surface(async r => {
     const hints = () => ["Open #142", "The change"].map(l => r.root.findAll(n => typeof n.type === "string" && n.props.accessibilityLabel === l)[0]?.props.accessibilityHint);
-    const beside = "Opens it beside this view";
+    const beside = "Opens its details here";
     assert.deepEqual(hints(), [beside, beside]);
     await act(async () => { choose(false); });
     assert.equal(hints()[0], "Opens it in Pull requests; hover to preview"); assert.match(String(hints()[1]), /in your browser$/);

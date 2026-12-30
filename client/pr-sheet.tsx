@@ -7,7 +7,7 @@ import { useText } from "./i18n";
 import { Icon, Modal, ScrollView, useToast } from "@getpaseo/plugin/client/ui";
 import type { Pr, Workspace } from "../shared/model";
 import { useRoutedRpc as useRpc } from "./fleet";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { browserStatusRpc, controlRpc } from "../shared/contracts";
 import { compactPrStatus, graphitePrUrl, prLink, staleHint } from "../shared/presentation";
 import { viaGraphite } from "../shared/pr-actions";
@@ -134,13 +134,16 @@ function PrLinks({ workspace: w, pr, theme, compact, onLeave }: { workspace: Wor
   </>;
 }
 
+type PrSheetProps = { workspace: Workspace; prKey: string | null; intent: "merge" | "reviewers" | null; /** The owner's state, new for each press on the PR. */ press?: unknown; theme: Theme; compact: boolean; browserReady: boolean; onClose: () => void };
 /**
  * Everything about one PR of a workspace, with its merge and reviewer controls. A sheet on phones, a dialog on desktop, or
  * there the panel beside the view when the developer chose it (`a-pr-opens-beside-its-context`, client/pr-panel.tsx). Its body is the Pull requests page's PR
  * detail (invariant 377, `one-pr-detail`): the workspace's facts and controls in the facts slot, then the description,
  * conversation and files, read only while it is open and the Pull requests feature is on.
+ * One workspace's: another one shown in the same view is another owner, so the PR of the first closes with it.
  */
-export function PrSheet({ workspace: w, prKey, intent, press, theme, compact, browserReady, onClose }: { workspace: Workspace; prKey: string | null; intent: "merge" | "reviewers" | null; /** The owner's state, new for each press on the PR. */ press?: unknown; theme: Theme; compact: boolean; browserReady: boolean; onClose: () => void }) {
+export const PrSheet = (props: PrSheetProps) => <WorkspacePrSheet key={props.workspace.id} {...props} />;
+function WorkspacePrSheet({ workspace: w, prKey, intent, press, theme, compact, browserReady, onClose }: PrSheetProps) {
   const pr = w.prs.find(p => p.key === prKey) ?? null;
   const view = { workspace: w, pr, title: titleOf(pr), intent, theme, browserReady };
   const slot = usePanelSlot(usePrsBeside() ? pr?.key ?? null : null, press, view.title, ({ onClose: close }) => pr && <LinkWorkspaceProvider workspaceId={w.id}><BesideView {...view} of={pr} onClose={close} /></LinkWorkspaceProvider>, onClose);

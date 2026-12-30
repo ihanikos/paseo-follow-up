@@ -480,7 +480,7 @@ test("a link in the review session's PR, or on the narrow page's own PR screen, 
         if (compact) { await tick(); assert.equal(await taken(), false, "the narrow page"); return; }
         const start = () => r.root.findAll(n => typeof n.props.onPress === "function" && n.props.title === "Review 1")[0];
         await act(async () => { await until(() => !!start(), "Needs your review"); });
-        await act(async () => { start()!.props.onPress(); }); assert.equal(start(), undefined, "the session is on");
+        await act(async () => { start()!.props.onPress(); }); assert.ok(!start(), "the session is on");
         assert.equal(await taken(), false, "the session");
       } finally { await act(async () => { r.unmount(); }); client.clear(); }
     });
@@ -507,9 +507,9 @@ test("Merge pressed again on the PR open beside the view checks it again, and a 
         await answered();
         assert.equal(plain.prOpen(), true); assert.ok(cancel(), "its plan"); assert.equal(checks, 1);
         await again(); await tick(); assert.ok(cancel()); assert.equal(checks, 1, "the plan on screen stays");
-        await act(async () => { cancel()!.props.onPress(); }); await tick(); assert.deepEqual([cancel(), checks], [undefined, 1]);
+        await act(async () => { cancel()!.props.onPress(); }); await tick(); assert.deepEqual([!!cancel(), checks], [false, 1]);
         await again(); await again(); await answered(); assert.ok(cancel(), "asked again"); assert.equal(checks, 2, "pressed twice while it is checked: one check");
-        await act(async () => { cancel()!.props.onPress(); }); await decide("CHANGES_REQUESTED"); await decide("APPROVED"); await tick(); assert.deepEqual([cancel(), checks], [undefined, 2], "ready again, and nobody pressed");
+        await act(async () => { cancel()!.props.onPress(); }); await decide("CHANGES_REQUESTED"); await decide("APPROVED"); await tick(); assert.deepEqual([!!cancel(), checks], [false, 2], "ready again, and nobody pressed");
       } finally { await act(async () => { plain.closePanel(); }); await tick(); await act(async () => { r.unmount(); }); client.clear(); }
     });
   } finally { rpc.reply = was; }
@@ -529,7 +529,7 @@ test("Add reviewers pressed again on the PR open beside the view opens its picke
       const cancel = () => r.root.findAll(n => typeof n.props.onPress === "function" && n.props.title === "Cancel")[0];
       try {
         assert.ok(cancel(), "the picker");
-        await act(async () => { cancel()!.props.onPress(); }); await tick(); assert.equal(cancel(), undefined);
+        await act(async () => { cancel()!.props.onPress(); }); await tick(); assert.ok(!cancel());
         await again(); await tick(); assert.ok(cancel(), "the picker again");
       } finally { await act(async () => { plain.closePanel(); }); await tick(); await act(async () => { r.unmount(); }); client.clear(); }
     });
@@ -627,6 +627,34 @@ test("a workspace's PR sheet in a small window: closing takes its history entry 
       await act(async () => { r.unmount(); });
     } finally { delete g.__nativeWindowWidth; }
   });
+});
+
+test("another row or workspace shown in the same view closes a workspace's PR for good: back on the first, nothing opens and nothing starts", async () => {
+  const [{ PrSheet }, plain, { useKept, readKept }, { QueryClientProvider }, { testQueryClient }, { rpc }] = await Promise.all([import("../client/pr-sheet"), import("../client/pr-panel"), import("../client/kept"), import("@tanstack/react-query"), import("./support/query-client"), import("./support/native/plugin-client.mjs" as string)]);
+  const client = testQueryClient(), was = rpc.reply; let checks = 0; rpc.reply = (name: string) => { if (name === "follow.prepare-pr-action") checks++; return new Promise(() => undefined); };
+  const all = { a: await tracked("Retry declined cards"), b: { ...await tracked("Refund limits", [7]), id: "other" } };
+  for (const w of Object.values(all)) for (const p of w.prs) p.snapshot!.reviewDecision = "APPROVED";
+  try {
+    for (const how of ["Home's pane, built for each row", "the side panel, the same for each workspace"]) await onPage(async page => {
+      let press!: () => void, go!: (row: "a" | "b") => Promise<void>, again!: () => Promise<void>; checks = 0;
+      const at = (row: string) => `${how}:${row}:sheet`;
+      function Pane({ row }: { row: "a" | "b" }) {
+        const [sheet, set] = useKept<{ key: string; intent: "merge" } | null>(at(row), null), w = all[row]; press = () => set({ key: w.prs[0]!.key, intent: "merge" });
+        return createElement(PrSheet, { workspace: w, prKey: sheet?.key ?? null, intent: sheet?.intent ?? null, press: sheet, theme, compact: false, browserReady: false, onClose: () => set(null) });
+      }
+      function View() { const [row, set] = useState<"a" | "b">("a"), [n, renew] = useState(0); go = r => act(async () => { set(r); }); again = () => act(async () => { renew(x => x + 1); }); return createElement(Pane, { row, key: how.startsWith("Home") ? `${row}:${n}` : "one" }); }
+      const view = createElement(View, null);
+      function Room() { const room = plain.usePrRoom(useRef(rootOf([])), theme); return createElement("View", null, room.panel as never, view); }
+      let r!: Rendered; await act(async () => { r = create(createElement(QueryClientProvider, { client }, createElement(Room, null))); });
+      try {
+        await act(async () => { press(); }); assert.deepEqual([plain.prOpen(), checks], [true, 1], how);
+        if (how.startsWith("Home")) { await again(); await tick(); assert.deepEqual([plain.prOpen(), !!readKept(at("a"), null)], [true, true], "the same row built anew in the view keeps it"); checks = 1; }
+        await go("b"); await tick(450); assert.deepEqual([plain.prOpen(), readKept(at("a"), null), page.at], [false, null, 0], `${how}: closed for good`);
+        await go("a"); await tick(); assert.deepEqual([plain.prOpen(), checks], [false, 1], `${how}: nobody pressed`);
+        await act(async () => { press(); }); assert.deepEqual([plain.prOpen(), checks], [true, 2], `${how}: a press opens it`);
+      } finally { await act(async () => { plain.closePanel(); }); await tick(); await act(async () => { r.unmount(); }); }
+    });
+  } finally { rpc.reply = was; client.clear(); }
 });
 
 test("a link to the developer's own machine in the PR's words opens in its workspace, in the sheet and in the panel beside the view", async () => {
@@ -788,20 +816,22 @@ async function briefs(page: Page, panel: typeof import("../client/pr-panel")) {
     says: (words: string) => chat.composer!.root().findAll(n => n.type === "Text" && [n.props.children].flat().join("") === words).length,
     end: async () => { await act(async () => { panel.closePanel(); }); await tick(); await chat.composer!.unmount(); stop?.(); client.clear(); rpc.reply = was; delete (globalThis as { getComputedStyle?: unknown }).getComputedStyle; } };
 }
-test("a merge check cancelled in a chat's panel stays cancelled when another row draws the panel on", async () => {
-  const [{ PrControls }, plain, { QueryClientProvider }, { testQueryClient }, { rpc }, { pr, snapshot, workspace }] = await Promise.all([import("../client/pr-controls"), import("../client/pr-panel"), import("@tanstack/react-query"), import("./support/query-client"), import("./support/native/plugin-client.mjs" as string), import("./fixtures")]);
-  const it = pr({ key: "example/app#142", repo: "example/app", number: 142, snapshot: snapshot({ reviewDecision: "APPROVED" }) }), w = workspace({ prs: [it] }), part = { key: it.key, repo: it.repo, number: 142, title: "Retry declined cards", url: it.snapshot!.url, head: "first-head", blockers: [] };
+test("a merge check or a reviewer picker cancelled in a chat's panel or sheet stays cancelled when another row draws it on", async () => {
+  const [{ PrControls }, plain, { QueryClientProvider }, { testQueryClient }, { rpc }, { pr, snapshot, workspace }, { emptyReviewerConfig }] = await Promise.all([import("../client/pr-controls"), import("../client/pr-panel"), import("@tanstack/react-query"), import("./support/query-client"), import("./support/native/plugin-client.mjs" as string), import("./fixtures"), import("../shared/reviewers")]);
+  const it = pr({ key: "example/app#142", repo: "example/app", number: 142, snapshot: snapshot({ reviewDecision: "APPROVED", reviewers: { author: "noa-dev", requested: [], teams: [], reviewed: [], complete: true } } as never) }), w = workspace({ prs: [it] }), part = { key: it.key, repo: it.repo, number: 142, title: "Retry declined cards", url: it.snapshot!.url, head: "first-head", blockers: [] };
   const was = rpc.reply, client = testQueryClient(); let checks = 0;
-  rpc.reply = (name: string) => name === "follow.prepare-pr-action" ? Promise.resolve({ id: `plan-${++checks}`, kind: "merge", workspaceId: w.id, prs: [part, part], blockers: [], via: "graphite" }) : new Promise(() => undefined);
+  rpc.reply = (name: string) => name === "follow.prepare-pr-action" ? Promise.resolve({ id: `plan-${++checks}`, kind: "merge", workspaceId: w.id, prs: [part, part], blockers: [], via: "graphite" })
+    : name === "follow.reviewer-settings" ? Promise.resolve({ config: emptyReviewerConfig(), repos: ["example/app"] }) : new Promise(() => undefined);
   try {
-    await onPage(async page => {
+    for (const width of [1440, 700]) for (const intent of ["merge", "reviewers"] as const) await onPage(async page => {
+      const cell = `${intent}, ${width}`; (globalThis as { innerWidth?: number }).innerWidth = width; checks = 0;
       const { row } = await longChat(page, plain, false, el => createElement(QueryClientProvider, { client }, el as never));
       const card = await row(), later = await row(), named = (c: typeof card, title: RegExp) => c.root().findAll(n => typeof n.props.onPress === "function" && title.test(String(n.props.title)))[0];
       page.fire("pointerdown", { target: card.link });
-      await act(async () => { plain.openPanel({ label: "Pull request #142", draw: () => createElement(PrControls, { pr: it, workspace: w, theme, compact: false, browserReady: false, intent: "merge" }) as never }); }); await tick();
-      assert.equal(checks, 1); await act(async () => { named(card, /^Cancel$/)!.props.onPress(); });
+      await act(async () => { plain.openPanel({ label: "Pull request #142", draw: () => createElement(PrControls, { pr: it, workspace: w, theme, compact: false, browserReady: false, intent }) as never }); }); await tick();
+      assert.ok(named(card, /^Cancel$/), `${cell}: open`); await act(async () => { named(card, /^Cancel$/)!.props.onPress(); });
       card.link.isConnected = false; await card.unmount(); await tick();
-      assert.ok(named(later, /^Merge/), "the other row draws it"); assert.equal(checks, 1, "nobody pressed");
+      assert.ok(named(later, /^Merge/), `${cell}: the other row draws it`); assert.deepEqual([!!named(later, /^Cancel$/), checks], [false, intent === "merge" ? 1 : 0], `${cell}: nobody pressed`);
       await act(async () => { plain.closePanel(); }); await tick(); await later.unmount();
     });
   } finally { rpc.reply = was; client.clear(); delete (globalThis as { getComputedStyle?: unknown }).getComputedStyle; }
