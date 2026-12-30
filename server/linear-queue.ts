@@ -426,14 +426,16 @@ export class LinearQueue {
     const file = await this.read();
     const last = file.sweeps.find(s => s.complete) ?? null;
     // A server that failed in the last sweep is as old as its own last whole read, not as the others'.
-    const reads = Object.values(file.sources).map(s => s.at ?? "1970");
+    // One turned off is read by no sweep: its age says nothing. With every one off there is nothing to read, once the queue is empty.
+    const [on, allowed] = await Promise.all([this.d.linear.lastServers?.() ?? [], this.d.allowed?.()]);
+    const known = Object.keys(file.sources), readable = known.filter(s => !allowed || allowed(s)), off = !!known.length && !readable.length && !file.sweeps.length;
+    const reads = readable.map(s => file.sources[s]!.at ?? "1970");
     const oldest = last && [last.at, ...reads].sort()[0]!;
     // One it can't read whole stays that old: the last try counts too, or every open would sweep.
     const tried = !!current(file) && !!file.last && cacheAge(now, Date.parse(file.last.at)) < QUEUE.retryMs;
     // One turned on since then is in no file yet; a failed sweep may not have reached it, so that one's try counts.
-    const [on, allowed] = await Promise.all([this.d.linear.lastServers?.() ?? [], this.d.allowed?.()]);
-    const added = reads.length > 0 && on.some(s => !file.sources[s] && (!allowed || allowed(s))) && (!tried || !!file.last?.ok);
-    if (!this.running && (added || !tried && (!oldest || now - Date.parse(oldest) >= QUEUE.staleMs))) void this.sweep("open").catch(() => undefined);
+    const added = known.length > 0 && on.some(s => !file.sources[s] && (!allowed || allowed(s))) && (!tried || !!file.last?.ok);
+    if (!this.running && (added || !off && !tried && (!oldest || now - Date.parse(oldest) >= QUEUE.staleMs))) void this.sweep("open").catch(() => undefined);
     await this.d.store.mutate(f => { f.seen = markSeen(f.seen, now); });
     return this.view({});
   }

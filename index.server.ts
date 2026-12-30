@@ -4002,8 +4002,7 @@ export default function contribute(host: PluginServerContext) {
       return openThreads(key, (repo, query, variables) => withGithub({ path: "pr-details" }, () => githubApi().graphql(repo, query, variables)));
     },
     // An issue started from the queue is read on the server that listed it (its link says which); a typed key as before.
-    linear: { list: o => linearIssues.list(o), search: q => linearIssues.search(q), get: async (key, url) => linearIssues.get(key, url ? await linearQueue?.serverOf(key, url) : null), reads: async (key, url) => !!await linearQueue?.serverOf(key, url),
-      keyOf: async url => (await linearQueue?.snapshotIssues())?.find(i => i.url === url)?.key ?? null },
+    linear: { list: o => linearIssues.list(o), search: q => linearIssues.search(q), get: async (key, url) => linearIssues.get(key, url ? await linearQueue?.serverOf(key, url) : null), reads: async (key, url) => !!await linearQueue?.serverOf(key, url) },
     github: async (kind, repo, number) => {
       const j = await withGithub({ path: "linked" }, () => githubApi().rest(repo, `repos/${repo}/${kind === "pr" ? "pulls" : "issues"}/${number}`)) as { title?: unknown; body?: unknown; state?: unknown; merged_at?: unknown } | null;
       if (!j || typeof j.title !== "string") return null;

@@ -5,7 +5,7 @@ import { JsonFileStore } from "./json-file-store";
 import { liveSources } from "./about";
 import { sourceDirectory, type SourceDirectory } from "./source-tools";
 import { answersLink, issueOrg, mayBeSame } from "../shared/issue-workspace";
-import { LIMITS, LINKED_FULL, TEAMS_TTL_MS, applyCheck, classifyLink, emptyWorkspaceLinks, excludeItem, keepsOut, linkedView, noteAsked, noteRefs, askedFailed, dropAsked, sameAsked, waitsOn, waitingFor, outcomeId, type Asked, setTeams, dueChecks, emptyLinkedFile, linkedFileSchema, workspaceLinksSchema, linkedSearchIndex, migrateAboutLinks, takeBudget, teamOf, toneOf, unexcludeItem, upsertItem, type LinearIssueFacts, type LinkedFile, type LinkedItem, type LinkRef, type LinkedView, type WorkspaceLinks } from "../shared/linked";
+import { LIMITS, LINKED_FULL, TEAMS_TTL_MS, applyCheck, classifyLink, emptyWorkspaceLinks, excludeItem, keepsOut, lessTrusted, linkedView, noteAsked, noteRefs, askedFailed, dropAsked, sameAsked, waitsOn, waitingFor, outcomeId, type Asked, setTeams, dueChecks, emptyLinkedFile, linkedFileSchema, workspaceLinksSchema, linkedSearchIndex, migrateAboutLinks, takeBudget, teamOf, toneOf, unexcludeItem, upsertItem, type LinearIssueFacts, type LinkedFile, type LinkedItem, type LinkRef, type LinkedView, type WorkspaceLinks } from "../shared/linked";
 
 /**
  * linked.json beside state.json (see shared/linked.ts). Read from disk on each use and never held whole in the worker:
@@ -217,7 +217,9 @@ export class LinkedService {
       // Nothing is known of it yet, whichever servers are: it waits and is tried again.
       if ("error" in result) return "failed";
       if (!about && c.url && !link) {
+        // Nor does an agent's take the place of one the developer linked by its key: nothing says that it is the same issue.
         if (items.length && !mine) return { ok: false, reason: `This link couldn't be checked, and ${otherStays(c.key)}` };
+        if (mine && lessTrusted(ask.origin, mine.origin)) return { ok: false, reason: `This link couldn't be checked, and the developer linked ${c.key} by its key, so that one stays. They can add this link in the Linked items list.` };
         if (others.length) return { ok: false, reason: `This link couldn't be checked, and another ${c.key} linked here before it waits for Linear, so that one stays. Once it shows, the developer can remove it in the Linked items list and add this link there.` };
         note = "It couldn't be checked: no Linear connection here is known to have its organization.";
       } else if (!about) { await this.deps.store.mutate(f => applyCheck(f, c.key, result, now, link, c.url)); return { ok: false, reason: `Linear has no issue ${c.key}.` }; }

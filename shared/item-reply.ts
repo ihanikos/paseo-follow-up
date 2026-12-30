@@ -9,6 +9,7 @@ import { clipText } from "./clip-text";
 import { isSecretRowKey, SECRET_SOURCE } from "./secret-requests";
 import { groupNeeds } from "./needs-group";
 import { allQuestions } from "./outside-run";
+import { sameRef } from "./linear-queue";
 
 /**
  * A Reply on anything put in front of the developer (everything-in-needs-you-takes-a-reply, docs/needs-you.md#reply-to-anything):
@@ -143,8 +144,8 @@ export function replyRecipient(target: ReplyTarget, x: ReplyWorld): ReplyTo | { 
   }
   if ("issue" in target) {
     // A bare key (an agent's) means a row only while no other organization's row has it.
-    const keyed = x.issues.filter(i => i.key === target.issue);
-    const i = x.issues.find(i => issueRef(i) === target.issue) ?? (keyed.length === 1 ? keyed[0] : undefined);
+    const keyed = x.issues.filter(i => sameRef(i.key, target.issue));
+    const i = x.issues.find(i => sameRef(issueRef(i), target.issue)) ?? (keyed.length === 1 ? keyed[0] : undefined);
     if (!i) return { refusal: GONE };
     if (!x.assistant) return { refusal: NOBODY };
     return { agentId: x.assistant, workspaceId: null, title: i.title, what: `issue ${i.key}, which nobody is working on`, says: i.reasons.map(r => `${r.line} (${r.source})`).join("; "), secret: null };

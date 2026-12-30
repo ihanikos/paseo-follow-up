@@ -3,7 +3,7 @@ import { z } from "zod";
 import { PRIORITY_NAMES, type LinearIssue } from "./linear-issues";
 import { WEEKDAYS, defaultWorkdays, zoned, type Weekday } from "./workweek";
 import { lazySchema } from "./lazy-schema";
-import { answersLink, issueOrg, mayBeSame } from "./issue-workspace";
+import { answersLink, issueLink, issueOrg, issueUrlIn, mayBeSame } from "./issue-workspace";
 
 export { WEEKDAYS, defaultWorkdays, zoned, type Weekday };
 
@@ -94,7 +94,7 @@ export function toQueueIssue(i: LinearIssue, source: string | null = null): Queu
 }
 
 type Identified = { key: string; url: string | null; source?: string | null };
-export { answersLink, issueOrg, mayBeSame };
+export { answersLink, issueLink, issueOrg, issueUrlIn, mayBeSame };
 /**
  * Which issue it is, whichever server listed it: `<organization>/<key>`. Two connections to one organization give one
  * issue; two organizations' ENG-42 are two. An issue with no link is told apart by its server.
@@ -108,9 +108,6 @@ export const orgOfRef = (ref: string): string | null => ofRepo(ref) || !ref.incl
 const ofRepo = (ref: string) => /[#!]\d+$/.test(ref);
 /** Whether two names (`issueId`s, or bare keys) are one: what someone typed or sent back is the same name in any case. */
 export const sameRef = (a: string | null | undefined, b: string): boolean => a?.toUpperCase() === b.toUpperCase();
-/** The link to the issue with this key in a text, if it has one: which organization's it is. */
-export const issueUrlIn = (text: string, key: string): string | null =>
-  text.match(/https?:\/\/[^/\s]+\/[^/\s]+\/issue\/[A-Za-z0-9]+-\d+/gi)?.find(u => u.toUpperCase().endsWith(`/${key.toUpperCase()}`)) ?? null;
 /**
  * What Dispatch takes to start it: its own link, which names its organization. A bare key is read from the first Linear
  * server, so it stands only for an issue with no link.

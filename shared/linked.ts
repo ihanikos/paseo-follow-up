@@ -21,6 +21,7 @@ export const LINKED_ORIGINS = ["registered", "manual", "spec", "published", "ext
 export type LinkedOrigin = typeof LINKED_ORIGINS[number];
 /** Who may overwrite whom when the same key arrives again: a later, more trusted origin upgrades the record. */
 const TRUST: Record<LinkedOrigin, number> = { manual: 4, registered: 3, spec: 2, published: 2, extracted: 1 };
+export const lessTrusted = (a: LinkedOrigin, b: LinkedOrigin): boolean => TRUST[a] < TRUST[b];
 export const STATUS_TONES = ["done", "active", "todo", "cancelled"] as const;
 
 export const LIMITS = { items: 50, excluded: 200, candidates: 40, rejected: 2000, checksPerDrain: 6, dailyChecks: 120 } as const;

@@ -24,6 +24,7 @@ build on Dispatch's dialog and actions; every source the proxy can reach and Ask
   - **One issue, once:** an issue is its organization (from its link, with the address when that isn't linear.app) and key (`issueId`). Two connections to one
     organization count it once; two organizations' ENG-42 are two issues. A "Nobody's on it" row is always named
     that way (`ref`), also when no other row shares its key, so its Remove, its Undo and its Reply touch only its own issue. A name counts in any case (`sameRef`).
+    Every reader of an issue's link goes by one form (`issueLink`, `issueOrg`, `issueUrlIn` in `shared/issue-workspace.ts`).
   - **Its own server:** each issue keeps the server that listed it (`source`). Its pages' cursors, the lookup when it
     leaves and the developer's user id are that server's. Start…, a suggestion in Dispatch and Try again send
     Dispatch the issue's link whenever it has one (`startOf`, `againSource`), which is read on the server that listed it,
@@ -149,7 +150,7 @@ today). An agent's read (`linear_queue`) never moves it.
 - once each workday at the sweep time (07:00 in the developer's zone by default), from the worker's existing 15 s loop
   (`LinearQueue.tick`, no timer of its own), while the governor allows background work. A host that was off at 07:00
   sweeps at its first tick after; a tight governor makes it wait, still due;
-- when the developer opens the brief and any server's last whole read is older than `QUEUE.staleMs` (6 h), or a server
+- when the developer opens the brief and the last whole read of any server that is on is older than `QUEUE.staleMs` (6 h), or a server
   turned on since the last sweep has no read yet, in the background, so the reply doesn't wait on Linear. With a snapshot to show, at most once in `QUEUE.retryMs` (30 min)
   after any sweep, so a server that can't be read whole doesn't cost a full sweep on every open (with no snapshot yet, each open tries);
 - on Sweep now (the queue screen's button, `follow.sweep-queue`), which waits up to 45 s and then answers `running`,

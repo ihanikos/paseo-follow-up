@@ -28,7 +28,7 @@ import * as queueWords from "../shared/linear-queue";
 import * as dispatchWords from "../shared/dispatch";
 import { newRows, retryOf, rowSource } from "../shared/new-view";
 import { buildDailyMessage, sinceLines } from "../shared/daily-message";
-import { holderOf, issueOrg, issueWorkspaces, sourceHolder, type IssueWorkspaceInput } from "../shared/issue-workspace";
+import { holderOf, issueLink, issueOrg, issueWorkspaces, sourceHolder, type IssueWorkspaceInput } from "../shared/issue-workspace";
 import { placeNote, settleNotes } from "../shared/compass";
 import { applyCheck, classifyLink, dueChecks, emptyLinkedFile, excludeItem, linkedFileSchema, linkedView, noteCandidate, noteRefs, prIssueLinks, setTeams, unexcludeItem, upsertItem } from "../shared/linked";
 import { itemRef, pasteToAdd } from "../shared/linked-display";
@@ -2887,13 +2887,92 @@ test("every-linear-server-feeds-the-queue: a link that waits for Linear moves wi
   assert.equal(await to.store.mutate(f => importLinks(f, "ws-1", { ...bundle, links: { items: [], excluded: [] } })), 0);
 });
 
-test("every-linear-server-feeds-the-queue: an issue of a tracker on its own address starts from its link, as that issue", async () => {
-  const at = "https://tracker.example/acme/issue/ENG-42", other = "https://tracker.example/acme/wiki/ENG-42";
-  const asked: (string | null | undefined)[] = [];
-  const dispatch = dispatchOn({ linear: issuesOnly([], { keyOf: async (url: string) => url === at ? "ENG-42" : null, get: async (_: string, url?: string | null) => { asked.push(url); return { ...toLinearIssue(raw({ key: "ENG-42", org: "acme" }), true)!, url: at }; } }) });
-  const s = await dispatch.readSource(at), page = await dispatch.readSource(other);
-  assert.deepEqual([s.kind, s.key, s.url, s.read, page.kind, asked], ["linear", "ENG-42", at, true, "link", [at]]);
-  assert.deepEqual([dispatchWords.linkRef(s), dispatchWords.linkRef({ ...s, url: link("acme-b") }), dispatchWords.linkRef(page)], ["ENG-42", link("acme-b"), other], "its workspace holds the issue, not a web page");
+// A tracker's own address, in each form an issue's link has there.
+const at = (host: string, form: string, key = "ENG-42") => `https://${host}/${form}/${key}`;
+const FORMS = ["acme/issue", "acme/issues", "team/acme/issue", "browse"];
+
+test("every-linear-server-feeds-the-queue: an issue's link is read one way: its organization, its key, and where it is in a text", () => {
+  for (const form of FORMS) {
+    const url = at("tracker.example", form), org = issueOrg(url);
+    for (const more of ["", "/", "/a-title", "?x=1", "#comment-1"]) assert.deepEqual(issueLink(url + more), { org, key: "ENG-42" }, url + more);
+    assert.equal(issueOrg(queueWords.issueUrlIn(`See (${url}/a-title), or ${at("other.example", form, "ENG-421")}.`, "eng-42")), org, url);
+  }
+  assert.deepEqual(["https://linear.app/acme/issue/ENG-42", "HTTPS://Linear.app/Acme/ISSUE/eng-42/x"].map(issueLink), [{ org: "acme", key: "ENG-42" }, { org: "acme", key: "ENG-42" }]);
+  assert.deepEqual(["https://github.com/example/app/issues/42", "https://tracker.example/acme/wiki/ENG-42", "https://tracker.example/acme/issue/new", "ENG-42", null].map(issueLink), [null, null, null, null, null]);
+});
+
+test("every-linear-server-feeds-the-queue: an ask that links a tracker's issue is about that one: why, its place and Remove", async t => {
+  for (const form of FORMS) {
+    const [a, b] = [at("tracker.example", form), at("other.example", form)];
+    const on = (id: string, url: string): CompassNote => ({ ...ask(id, null), link: url });
+    const { compass, removed } = await compassOn(t, [on("n-a", a), on("n-b", b), ask("n-linear", "acme")]);
+    const why = async (issue: string) => (await compass.why({ issue })).notes.map(n => (n as { id: string }).id);
+    assert.deepEqual([await why(a), await why(`${b}/a-title#c1`), await why(link("acme"))], [["n-a"], ["n-b"], ["n-linear"]], form);
+    assert.equal((await compass.why({ issue: a })).needsYou.suggested, true);
+    const rows = nobodyNeeds([], await compass.suggestions());
+    assert.equal(rows.length, 3, "three issues, three rows");
+    assert.equal(await compass.removeIssue(rows.find(r => r.url === b)!.ref!, false, rows), 1);
+    assert.deepEqual(await removed(), ["n-b"]);
+    const placed = placeNote(on("n-a", a), { workspaces: [], glossary: [], issueWorkspace: (_: string, url: string | null) => issueOrg(url) === issueOrg(a) ? "ws-a" : null } as never);
+    assert.equal(placed.workspace, "ws-a");
+  }
+});
+
+test("every-linear-server-feeds-the-queue: a tracker's issue starts from its link as that issue, listed in the queue or not, however the link is written", async t => {
+  const servers: Record<string, Server> = { "tracker-a": { issues: [{ key: "ENG-42", org: "acme" }] } };
+  const host = proxy(servers), listed = host.run;
+  host.run = async (c, args) => (await listed(c, args)).replaceAll("linear.app", "tracker.example");
+  const { queue, linear } = await setup(t, host);
+  const dispatch = dispatchOn({ linear: { list: (o: object) => linear.list(o), search: (q: string) => linear.search(q), get: async (key: string, url?: string | null) => linear.get(key, url ? await queue.serverOf(key, url) : null), reads: async (key: string, url: string) => !!await queue.serverOf(key, url) } });
+  const url = "https://tracker.example/acme/issue/ENG-42/some-title";
+  const kinds = async () => {
+    for (const text of [url, "https://tracker.example/acme/issue/ENG-42", `${url}/`, `${url}#comment-1`, `${url}.`]) {
+      const s = await dispatch.readSource(text);
+      assert.deepEqual([s.kind, s.key, s.team, s.title, s.read], ["linear", "ENG-42", "ENG", "acme ENG-42", true], text);
+      assert.equal(dispatchWords.linkRef(s), "ENG-42", "its workspace holds the issue, not a web page");
+      assert.equal((await dispatch.readSource(dispatchWords.againSource(s))).kind, "linear", "and Try again starts the same");
+    }
+  };
+  await kinds(); // No sweep yet.
+  servers["tracker-a"]!.issues.push({ key: "ENG-7", org: "acme" }); await queue.sweep("morning"); servers["tracker-a"]!.issues.push({ key: "ENG-8", org: "acme" });
+  await kinds();
+  assert.equal((await dispatch.readSource("https://tracker.example/acme/issue/ENG-8")).title, "acme ENG-8", "one the sweep didn't list");
+  for (const page of ["https://tracker.example/acme/wiki/ENG-42", "https://jira.example/browse/ENG-42"]) assert.deepEqual([(await dispatch.readSource(page)).kind, (await dispatch.readSource(page)).key], ["link", page], "a page, or a tracker no server here reads, stays a link");
+});
+
+test("every-linear-server-feeds-the-queue: opening the brief goes by the servers that are on: one that is off never makes it old", async t => {
+  const servers: Record<string, Server> = { "linear-a": { issues: [{ key: "ENG-1", org: "acme-a" }] }, "linear-b": { issues: [{ key: "OPS-1", org: "acme-b" }] } };
+  const { store, time, linear } = await setup(t, proxy(servers)), off = new Set<string>();
+  const queue = new LinearQueue({ store, linear, clock, now: () => time.now, allowed: async () => s => !off.has(s) });
+  const opens = async () => { await queue.open(); const ran = queue.isRunning(); if (ran) await queue.sweep("open"); return ran; };
+  await queue.sweep("morning");
+  off.add("linear-b"); time.now += 7 * H;
+  assert.equal(await opens(), true, "linear-a is old");
+  time.now += H; assert.equal(await opens(), false, "read an hour ago, whatever linear-b's age");
+  time.now += 6 * H; assert.equal(await opens(), true);
+  // Every one off: the first sweep empties the queue, then there is nothing to read.
+  off.add("linear-a"); time.now += H; await queue.sweep("manual");
+  for (let i = 0; i < 3; i++) { time.now += 7 * H; assert.equal(await opens(), false); }
+  // Turned on again: read at the next open.
+  off.delete("linear-b"); assert.equal(await opens(), true);
+  assert.deepEqual(urls(await queue.snapshotIssues()), ["acme-b/OPS-1"]);
+});
+
+test("every-linear-server-feeds-the-queue: an agent's link nobody can check leaves what the developer linked by its key as it is", async t => {
+  for (const waited of [false, true]) {
+    const store = testStore(LinkedStore, await tempDir(t, "linear-sources-trust-")); let down = false, now = TUE;
+    // The first server answers with no link of its own.
+    const s = new LinkedService({ store, now: () => now, sources: { teams: async () => ["ENG"], reads: async () => false, issue: async () => { if (down) throw new Error("down"); return { title: "Billing retries", state: "Todo", url: null }; } } });
+    await store.mutate(f => { setTeams(f, ["ENG"], TUE); });
+    assert.equal((await s.link("ws-1", "ENG-42", { origin: "manual", by: "developer" })).ok, true);
+    const items = async () => (await store.read()).workspaces["ws-1"]!.items, before = await items();
+    const add = (origin: "manual" | "registered", title: string) => s.link("ws-1", link("acme-z"), { origin, by: origin === "manual" ? "developer" : "agent", title });
+    down = waited; const r = await add("registered", "Another one");
+    if (waited) { down = false; now += 2 * H; await s.drain(); } else assert.ok(!r.ok && /the developer linked ENG-42 by its key, so that one stays/.test(r.reason));
+    assert.deepEqual([await items(), (await store.read()).workspaces["ws-1"]!.asked], [before, undefined]);
+    assert.equal((await add("manual", "Mine")).ok, true, "the developer's own link stands");
+    assert.deepEqual((await items()).map(i => [i.title, i.url]), [["Mine", link("acme-z")]]);
+  }
 });
 
 test("every-linear-server-feeds-the-queue: a repository's numbered issue names no organization, so its link and its key are one issue", () => {

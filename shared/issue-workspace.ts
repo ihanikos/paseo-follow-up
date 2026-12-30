@@ -9,17 +9,27 @@ import { prKeyOf } from "./forge";
  */
 
 type Identified = { key: string; url: string | null; source?: string | null };
+/** The one form of an issue's link: `linear.app/<organization>/issue/<key>`, or a tracker's `<address>/…/issue(s)|browse/<key>`. Every reader goes by it. */
+const ISSUE_LINK = "https?://([^/?#\\s]+)/((?:[^/?#\\s]+/)*?)(?:issues?|browse)/(?!\\d+(?:[/?#\\s]|$))";
+const LINK = new RegExp(`^${ISSUE_LINK}([^/?#\\s]*)`, "i"), LINKS_IN = new RegExp(`${ISSUE_LINK}[A-Za-z][A-Za-z0-9]*-\\d+`, "gi");
 /**
- * The organization in an issue's link (`linear.app/<organization>/issue/<key>`), or null. A tracker on its own address
+ * The organization in an issue's link, or null. A tracker on its own address
  * has the address in it (`tracker.example:acme`): two of them can both have an "acme". A repository's numbered issue has
  * none: its key (`owner/repo#42`) names the repository.
  */
 export const issueOrg = (url: string | null | undefined): string | null => {
-  const m = /^https?:\/\/([^/?#]+)\/((?:[^/?#]+\/)*?)(?:issues?|browse)\/(?!\d+(?:[/?#]|$))/i.exec(url ?? "");
+  const m = LINK.exec(url ?? "");
   if (!m) return null;
   const host = m[1].toLowerCase(), path = m[2].split("/").filter(Boolean).join(":").toLowerCase();
   return host === "linear.app" ? path || null : [host, path].filter(Boolean).join(":");
 };
+/** Which issue a link names: its organization and its key, whatever title, query or fragment follows. Null: not an issue's link. */
+export function issueLink(url: string | null | undefined): { org: string; key: string } | null {
+  const org = issueOrg(url), key = org && /^[A-Z][A-Z0-9]*-\d+(?!\w)/i.exec(LINK.exec(url!)![3]!)?.[0].toUpperCase();
+  return org && key ? { org, key } : null;
+}
+/** The link to the issue with this key in a text, if it has one: which organization's it is. */
+export const issueUrlIn = (text: string, key: string): string | null => text.match(LINKS_IN)?.find(u => issueLink(u)?.key === key.toUpperCase()) ?? null;
 /** Whether two mentions can be one issue: the same key, and not two different organizations (a mention with no link names none). */
 export function mayBeSame(a: Identified, b: Identified): boolean {
   const x = issueOrg(a.url), y = issueOrg(b.url);

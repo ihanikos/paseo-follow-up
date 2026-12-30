@@ -9,7 +9,7 @@ import { NoSourceError, type SourceDirectory } from "./source-tools";
 import { askAgainAt, heldBy, HeldError, type AiJobs } from "./ai-jobs";
 import type { MorningBriefStore } from "./morning-brief";
 import { artifactLinks, parseChatRefs } from "../shared/morning-brief";
-import { isWorkday, issueId, issueOrg, keyOfRef, orgOfRef, priorityName, sameRef, zoned, type Clock, type QueueIssue } from "../shared/linear-queue";
+import { isWorkday, issueId, issueLink, issueOrg, keyOfRef, orgOfRef, priorityName, sameRef, zoned, type Clock, type QueueIssue } from "../shared/linear-queue";
 import { chatSearchArgs, parseEvents, rangeArgs } from "../shared/brief-sources";
 import { compassSince, digestLines, suggestions, type CompassSince, type Suggestion } from "../shared/nobody";
 import {
@@ -718,7 +718,7 @@ export class Compass {
   async why(input: { workspace?: string; issue?: string; note?: string }): Promise<{ notes: unknown[]; needsYou: { suggested: boolean; urgent: boolean; why: string } }> {
     const [settings, file] = await Promise.all([this.settings(), this.d.store.read()]);
     const label = new Map([...settings.sources.map(s => [s.id, s.label] as const), [HAND_SOURCE, HAND_LABEL] as const]);
-    const ref = input.issue?.replace(/^https?:\/\/[^/]+\/([^/]+)\/issue\/([^/?#]+).*$/i, "$1/$2");
+    const at = issueLink(input.issue), ref = at ? `${at.org}/${at.key}` : input.issue;
     const key = ref && keyOfRef(ref).toUpperCase(), prefix = ref ? orgOfRef(ref) : null;
     // A ref is one organization's issue: another one's asks aren't about it; one that names only the key is.
     const fits = (url: string | null) => prefix === null || [null, prefix].includes(issueOrg(url));
