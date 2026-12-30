@@ -13,14 +13,21 @@ export const COMMAND_MAX = 500;
 /** The tool's refusal for a command it can't type as one line, telling the agent what to send instead. */
 export const COMMAND_LINES_ERROR = "command must be one line: Open in terminal types it without pressing Enter, so a newline would run part of it. Join the steps with && or put them in a script and pass its path.";
 
-/** Why a command can't be taken, or null when it can. */
+/**
+ * What a command can't hold (`the-card-shows-what-runs`): Run presses Enter, so nothing in it may act in the terminal, be
+ * invisible on the card or change the order its words are drawn in. Control characters (a tab, an escape), direction
+ * marks, zero-width and other invisible characters, line separators. Letters of any language are fine. Spelled out,
+ * since the phones' engine may not know \p{…}.
+ */
+const HIDDEN = /[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u2028-\u202e\u2060-\u206f\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb]|\ud82f[\udca0-\udca3]|\ud834[\udd73-\udd7a]|[\udb40-\udb43][\udc00-\udfff]/;
+
+/** Why a command can't be taken, or null when it can. Asked at the tool, and again right before it is typed. */
 export function commandError(command: string): string | null {
   if (/[\r\n]/.test(command.trim())) return COMMAND_LINES_ERROR;
   const t = command.trim();
   if (!t) return "command is empty: give the one line the developer runs, or leave command out.";
   if (t.length > COMMAND_MAX) return `Keep command to ${COMMAND_MAX} characters, or put the steps in a script and pass its path.`;
-  // Other control characters (escape sequences, a bell, a tab) would act in the terminal instead of being read.
-  if (/[\u0000-\u0008\u000b-\u001f\u007f]/.test(t)) return "command has control characters; give it as plain text.";
+  if (HIDDEN.test(t)) return "command has control characters or ones nobody can see (a tab, an escape, a direction mark, a zero-width space): what the card shows must be what runs. Give it as plain text, with spaces.";
   return null;
 }
 
@@ -57,7 +64,7 @@ export function commandFromContext(context: string | null | undefined): { comman
 /** The slice of Paseo's plugin API Open in terminal uses (`paseo.terminals` on @getpaseo/plugin 0.21). */
 export type TerminalRef = { kind: "terminal"; key: string; hostId: string; id: string };
 export type TerminalApi = {
-  create(options: { workspaceId: string; name?: string }): Promise<{ id: string; write(data: string): number; capture?(options?: { stripAnsi?: boolean }): Promise<{ lines?: readonly string[] }> }>;
+  create(options: { workspaceId: string; name?: string; command?: string; args?: string[] }): Promise<{ id: string; write(data: string): number; capture?(options?: { stripAnsi?: boolean }): Promise<{ lines?: readonly string[] }> }>;
   ref(terminal: TerminalRef): { focus?: () => void };
 };
 
@@ -70,6 +77,12 @@ export function canOpenTerminal(terminals: unknown, hostId: string | null): term
   const t = terminals as Partial<TerminalApi>;
   if (typeof t.create !== "function" || typeof t.ref !== "function") return false;
   try { return typeof t.ref({ kind: "terminal", key: JSON.stringify([hostId, ""]), hostId, id: "" })?.focus === "function"; } catch { return false; }
+}
+
+/** A long folder with its middle left out: `~/work/…/services/checkout`. */
+export function shortFolder(folder: string, max = 44): string {
+  const parts = folder.split("/"); if (folder.length <= max || parts.length < 5) return folder;
+  return `${parts.slice(0, 2).join("/")}/\u2026/${parts.slice(-2).join("/")}`;
 }
 
 /**
@@ -115,7 +128,9 @@ export const commandKey = (workspaceId: string, command: string) => JSON.stringi
  */
 export async function openInTerminal(input: { create: TerminalApi["create"]; focus: (id: string) => void; workspaceId: string; command: string;
   typed: Map<string, string>; alive?: (id: string) => boolean | null; wait?: (ms: number) => Promise<void>;
-  landed?: (id: string) => boolean | null; front?: (id: string) => void }): Promise<OpenedTerminal> {
+  landed?: (id: string) => boolean | null; front?: (id: string) => void;
+  /** The start script that reports the command's end (invariant 1537); null, an error or no answer in time opens a plain terminal. */
+  prepare?: () => Promise<{ command: string; args: string[] } | null> }): Promise<OpenedTerminal> {
   const command = checkedCommand(input.command);
   const key = commandKey(input.workspaceId, command);
   const wait = input.wait ?? (ms => new Promise<void>(done => setTimeout(done, ms)));
@@ -143,7 +158,8 @@ export async function openInTerminal(input: { create: TerminalApi["create"]; foc
     try { await focus(known); return { id: known, reused: true, focused: true, landed: await land(known) }; } catch { /* closed since: type it into a new one */ }
   }
   input.typed.delete(key);
-  const terminal = await input.create({ workspaceId: input.workspaceId, name: terminalName(command) });
+  const start = input.prepare ? await Promise.race([input.prepare().catch(() => null), wait(PREPARE_MS).then(() => null)]) : null;
+  const terminal = await input.create({ workspaceId: input.workspaceId, name: terminalName(command), ...start });
   // Focus first: the tab's pane attaches and sizes the terminal, and the shell redraws its line on that resize. Input
   // typed before the resize would be drawn twice (the old line stays above the redrawn one).
   let focused = true;
@@ -213,5 +229,6 @@ async function tidy(terminal: { write(data: string): number; capture(options?: {
 }
 const CLEAR_SCREEN = "\u000c", TIDY_READS = 20, TIDY_POLL_MS = 500;
 const PROMPT_END = /[$#%>❯»➜]\s*$/;
+const PREPARE_MS = 3_000;
 const LAND_TRIES = 14, LAND_FRONT_AT = 3, LAND_RETRY_MS = 150;
 const FOCUS_TRIES = 100, FOCUS_RETRY_MS = 150, PROMPT_TRIES = 60, PROMPT_POLL_MS = 100, SETTLE_READS = 12;

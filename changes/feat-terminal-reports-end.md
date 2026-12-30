@@ -1,0 +1,1 @@
+- When an agent asks you to run a command and you use Open in terminal, the agent now hears when it ends. If it worked, the ask is done by itself. If it failed, the card says so and the agent is told.

@@ -80,13 +80,13 @@ export class HeldReviews {
   private gone = new Set<string>();
   constructor(private d: HeldReviewsDeps) {
     this.timers = d.timers ?? realTimers;
-    this.store = new WriteBehind<HeldFile>({ path: this.path, encode: v => JSON.stringify({ ...v, [IDS]: { taken: [...this.taken], went: [...this.wentOut], gone: [...this.gone] } }) });
+    this.store = new WriteBehind<HeldFile>({ path: this.path, encode: v => JSON.stringify({ ...v, [IDS]: { taken: [...this.taken], went: [...this.wentOut], gone: [...this.gone] } }), forget: () => { this.value = null; this.loading = null; } });
   }
 
   private get path() { return join(this.d.dir, "pr-review-held.json"); }
   private async load(): Promise<HeldFile> {
     await (this.loading ??= (async () => {
-      const { records: file, rest, found } = await readRecords<HeldReview>(this.path, heldReviewSchema as never, { also: IDS });
+      const { records: file, rest, found } = await this.store.reading(readRecords<HeldReview>(this.path, heldReviewSchema as never, { also: IDS }));
       const ids = rest as { taken?: unknown; went?: unknown; gone?: unknown } | undefined;
       for (const [to, from] of [[this.taken, ids?.taken], [this.wentOut, ids?.went], [this.gone, ids?.gone]] as const) if (Array.isArray(from)) for (const id of from) if (typeof id === "string") remember(to, id);
       // Without `before` nothing was asked of GitHub yet: it still waits.

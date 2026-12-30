@@ -21,7 +21,7 @@ import { workflowShown, workflowWords, type Workflows } from "./workflow-words";
  * starting work: send a message to an agent, help with pull requests, tidy the list, change a setting. The worker plans
  * it, says it in its own words, and `exact` is what is compared again right before it runs.
  */
-export type CardTool = AgentTool | "send_to_agent" | "pr_step";
+export type CardTool = AgentTool | "send_to_agent" | "pr_step" | "pr_answers";
 
 /** One thing an act does. A set that goes partly keeps only the ones that didn't. */
 const itemSchema = lazySchema(() => z.object({ key: z.string(), /** As a sentence names it. */ name: z.string(), /** What would be done, never a fact that moves by itself. */ exact: z.string() }));
@@ -50,8 +50,10 @@ export type FrozenAct = Omit<CardAct, "letter" | "state" | "outcome">;
 export const actsOf = (q: Pick<Question, "acts">): CardAct[] => (q.acts ?? []).flatMap(a => { const r = cardActSchema.safeParse(a); return r.success ? [r.data] : []; });
 
 /** a-pr-step-needs-permission: a card the worker made for an agent's step (server/pr-steps-gate.ts). No agent answers, closes, replaces or makes one. */
-export const isStepCard = (q: Pick<Question, "acts">): boolean => !!q.acts?.some(a => (a as { tool?: unknown } | null)?.tool === "pr_step");
+export const isStepCard = (q: Pick<Question, "acts">): boolean => !!q.acts?.some(a => ["pr_step", "pr_answers"].includes(String((a as { tool?: unknown } | null)?.tool)));
 export const ONLY_THEIR_PRESS = (id: string) => `${id} is Follow-up's own card for a step on a pull request: only the developer's press counts on it, and it closes by itself when the pull request does. Leave it.`;
+/** Said when such a card is made: a second ask beside it would be two for one press. */
+export const CARD_IS_THE_ASK = "That card is the ask: don't ask for the press again, in needs_you or in the chat.";
 
 /** What the words are made from besides the dry run's reply. */
 export type CardWorld = { state: State; rows: readonly InboxRow[]; now: number; timeZone: string | null; /** null: they can't be read now. */ workflows: Workflows | null };
@@ -71,6 +73,7 @@ export type OnCard = {
   shows?(reply: Reply, args: Args, world: CardWorld, /** When it was pressed. */ since: number): (key: string) => string | null | undefined;
   /** What goes along with the call that no agent gives: the worker's own check that it is still what the card showed. */
   carries?(args: Args, world: CardWorld): Args;
+  /** It makes its own next card, with what wasn't done and why, so there are never two at once. */ ownNext?: true;
   /** Said instead of "It would do something else now" when what it is about changed. */
   changed?: string;
   say(reply: Reply, args: Args, world: CardWorld): Said | string;
@@ -81,6 +84,8 @@ export type OnCard = {
   ended?(result: Reply): Ended;
   /** What an item of a setting changes, for `clash`: its key without this. Null: something of its own, which no other act can touch. */
   touches?(key: string): string | null;
+  /** Said of what went instead of "done: ... Don't do it again.", when the press only allowed it. */
+  allowed?(result: Reply): string | null;
   /** What else its result says that the Assistant has to know. */
   tells?(result: Reply): string | null;
 };
@@ -175,7 +180,7 @@ export const SETTING_FIELDS: Partial<Record<AgentTool, { card: readonly string[]
   set_brief_settings: { card: ["states", "sweepAt", "timeZone", "workdays", "since", "chatHours", "calendarDays"], never: [] },
   set_compass: { card: ["source", "remove", "instructions", "glossary", "expiry", "routing", "cadence", "plan", "queue"], never: ["inputs"] },
   save_reviewers: { card: ["repo", "reviewers"], never: [] },
-  set_pr_workflow: { card: ["repo", "workflow", "define", "edit", "delete", "rule", "setting", "mergeMethod", "reviewFix", "reviewComments", "review", "default", "deploy", "mergeQueue"], never: [] },
+  set_pr_workflow: { card: ["repo", "workflow", "define", "edit", "delete", "rule", "setting", "mergeMethod", "reviewFix", "reviewComments", "review", "steps", "default", "deploy", "mergeQueue"], never: [] },
   set_feature: { card: ["id", "on"], never: [] },
 };
 const isRecord = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
@@ -225,10 +230,14 @@ const compassCard = (card: OnCard): OnCard => ({ ...card, touches: key => { cons
 // ---------- the lists ----------
 
 const message = (key: string, to: string, text: string, label = `Send this to ${clipText(to, 90)}`): Said => ({ label, sends: { to, text }, items: [{ key, name: `sending the message to ${to}`, exact: json([key, text]) }] });
+/** Said to the agent after "Allow once" (server/pr-shell-guard.ts): it may, and nothing is done yet. */
+export const RUN_AGAIN = "Nothing ran yet: run your command again now. This allows it once.";
 /** Every tool a card's option can run, with the worker's words for it. A new tool goes here or in `OFF_CARD`. */
 export const ON_A_CARD: Partial<Record<CardTool, OnCard>> = {
   // An agent's step on a pull request, only ever put there by the worker: its dry run already says it (server/pr-steps-gate.ts).
-  pr_step: { readBack: false, ended: prEnds, touches: () => null, changed: "The pull request changed since this card, so nothing was done.", say: reply => reply.why ? String(reply.why) : reply.said as Said },
+  pr_step: { readBack: false, ended: prEnds, allowed: result => result.again ? RUN_AGAIN : null, touches: () => null, changed: "The pull request changed since this card, so nothing was done.", say: reply => reply.why ? String(reply.why) : reply.said as Said },
+  // Prepared answers on review comments (server/pr-answers.ts): what no longer fits is looked at while it runs, one by one.
+  pr_answers: { readBack: true, ownNext: true, ended: prEnds, touches: () => null, changed: "An answer changed since this card, so nothing was sent.", shows: reply => key => reply.ended?.[key], say: reply => reply.why ? String(reply.why) : reply.said as Said },
   // Hand work to an agent, forward an answer.
   send_to_agent: { readBack: false, tells: result => result.answersBack === false ? NO_WAY_BACK : null, say: reply => message(String(reply.agentId), `${reply.to}${reply.host ? ` on ${reply.host}` : ""}`, String(reply.text)) },
   // The question's own words stand beside the answer, so the press says yes to what it asks and not to its title. One that
@@ -360,7 +369,8 @@ export const OFF_CARD: Partial<Record<CardTool, string>> = {
 // ---------- on the card ----------
 
 /** What an option's consequence can hold (shared/questions.ts), a message's text, and a label. */
-const CONSEQUENCE_MAX = 600, MESSAGE_MAX = 4000, LABEL_MAX = 200;
+const CONSEQUENCE_MAX = 600, LABEL_MAX = 200;
+export const MESSAGE_MAX = 4000;
 /** A chat line shows this much of a message under its option. */
 export const CHAT_MESSAGE_MAX = 700;
 /**
@@ -414,7 +424,7 @@ export function pressActs(q: Question, developer: boolean, bare: boolean, /** Th
   if (!q.acts) return;
   q.acts = actsOf(q).map((a): CardAct => a.state !== "held" ? a : a.letter !== q.answer?.choice ? { ...a, state: "spent", outcome: `something else was picked on ${q.id}.` }
     : !developer ? { ...a, state: "spent", outcome: "nothing was done: only the developer's own press does it." }
-    : bare ? { ...a, state: "due" } : a.sends && !whole ? { ...a, state: "spent", outcome: "nothing was sent: the developer added something, and where they pressed they didn't see the whole message. Read what they added. If the message still stands, put it on a card again." }
+    : bare ? { ...a, state: "due" } : a.tool === "pr_answers" ? { ...a, state: "spent", outcome: "nothing was sent, because the developer added something. Read it first. Then prepare the answers again with pr_reply, their words taken in: they come on a new card." } : a.sends && !whole ? { ...a, state: "spent", outcome: "nothing was sent: the developer added something, and where they pressed they didn't see the whole message. Read what they added. If the message still stands, put it on a card again." }
     : { ...a, state: "spent", outcome: `nothing was done, because the developer added something. Read it first. If it still stands, do it yourself now with ${a.tool}, their words taken in, and don't ask again. If it says no or asks for something else, don't.` });
   if (isActing(q)) q.answer!.delivery.state = "queued";
 }

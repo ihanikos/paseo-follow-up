@@ -354,3 +354,11 @@ test("the PR reader keeps what the other accounts answered when one fails, which
     assert.deepEqual([...read.found.keys()], [down === "acme/app" ? "acme/site#4" : "acme/app#4"]);
   }
 });
+
+test("a step's card closes when its pull request is closed without merging; any other ask about it stays", async t => {
+  const act = { id: "a1", plan: "p1", letter: "A", tool: "pr_step", args: {}, label: "Mark acme/app#12 ready for review", detail: "", items: [{ key: "acme/app#12", name: "acme/app#12", exact: "ready" }], state: "held" };
+  const w = ws([ask("Q1", "Mark acme/app#12 ready for review?", { acts: [act], background: "It follows acme/app#7." }), ask("Q2", "Merge #12")]);
+  const f = await worker(t, { workspaces: [w], prs: { "acme/app#12": { ...merged(), state: "CLOSED" } } });
+  await f.asks.pass();
+  assert.deepEqual(w.questions.map(isOpen), [false, true]);
+});

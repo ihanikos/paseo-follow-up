@@ -172,7 +172,7 @@ export function SubmitScope({ enabled, onSubmit, onNow, children, style, accessi
   return <View ref={ref} style={style} accessibilityRole={accessibilityRole} accessibilityLabel={accessibilityLabel}>{children}</View>;
 }
 
-export type ButtonKind = "primary" | "secondary" | "ghost" | "danger";
+export type ButtonKind = "primary" | "secondary" | "ghost" | "danger" | /** A press that is hard to undo: red words in a red line, never a filled button. */ "risk";
 /** A button's key hint shrinks this many times faster than its title, so the words outlast the hint. */
 const KEY_HINT_SHRINK = 1000;
 /**
@@ -206,7 +206,7 @@ export function Button({ title, shortTitle, onPress, theme, kind = "secondary", 
   const c = theme.colors;
   // A disabled primary is neutral (disabledPrimary), not a faded accent; other kinds fade.
   const off = kind === "primary" && disabled && !loading ? disabledPrimary(c) : null;
-  const fg = off ? off.text : kind === "primary" ? c.accentForeground : kind === "danger" ? c.statusDanger : c.foreground;
+  const fg = off ? off.text : kind === "primary" ? c.accentForeground : kind === "danger" || kind === "risk" ? c.statusDanger : c.foreground;
   const inactive = disabled || loading;
   // Paseo 0.20's key badge is hidden from accessibility: read the key it draws into the button's name instead.
   const showBadge = !!keyBadge && !shortcut && !inactive && !compact && Platform.OS === "web";
@@ -234,7 +234,7 @@ export function Button({ title, shortTitle, onPress, theme, kind = "secondary", 
     opacity: disabled && !off ? 0.45 : 1,
     ...(off ? { backgroundColor: off.fill } : kind === "primary" ? { backgroundColor: pressed ? withAlpha(c.accent, 0.85) : hovered ? withAlpha(c.accent, 0.92) : c.accent }
       : kind === "ghost" ? { backgroundColor: pressed ? c.surface2 : hovered ? c.surface1 : "transparent" }
-      : { ...raised(c), backgroundColor: pressed ? c.surface2 : hovered ? c.surface2 : c.surface1 }),
+      : { ...raised(c), backgroundColor: pressed ? c.surface2 : hovered ? c.surface2 : c.surface1, ...(kind === "risk" ? { borderWidth: 1, borderColor: c.statusDanger } : {}) }),
   });
   const glyph = loading ? <View style={{ flexShrink: 0 }}><Spinner color={fg} size={12} /></View> : icon ? <View style={{ flexShrink: 0 }}><Glyph icon={icon} size={compact ? 16 : 14} color={fg} /></View> : null;
   // A measured form never shrinks (flexShrink 0, its natural width), or a narrow clip would measure it short.

@@ -236,7 +236,7 @@ const NO_ROWS: readonly InboxRow[] = [];
 function useMainBrief(w: Workspace, inbox: InboxStore | undefined): Brief | null {
   const row = useInbox(inbox ?? NO_INBOX, () => inbox?.rows().find(r => r.agentId === w.mainAgentId) ?? null);
   const readBrief = useRpc(inboxBriefRpc);
-  const brief = useQuery({ queryKey: ["follow-up", "home-brief", w.mainAgentId, row?.seq ?? 0], queryFn: () => readBrief({ agentId: w.mainAgentId }), enabled: !!inbox && !!row?.needs && !!row?.brief, placeholderData: keepAgentBrief(w.mainAgentId) });
+  const brief = useQuery({ queryKey: ["follow-up", "home-brief", w.mainAgentId, row?.seq ?? 0, row?.brief?.commandAt], queryFn: () => readBrief({ agentId: w.mainAgentId }), enabled: !!inbox && (!!row?.needs || !!row?.brief?.running) && !!row?.brief, placeholderData: keepAgentBrief(w.mainAgentId) });
   const b = liveBrief(brief.data?.brief);
   // Only a real ask (shared briefAsks): not "No ask stated", which repeats the chat, nor a done brief's "Nothing needed".
   return row?.snooze || !briefAsks(b, row) ? null : b;

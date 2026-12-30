@@ -514,13 +514,14 @@ export class AgentActions {
     const held = await build(args, { call: (method, i) => this.d.rpc!.call(method, i, actor), workspace: id => gate.workspace(id), mergeLabels: repo => gate.mergeLabels(repo) });
     if ("stop" in held) return { ran: false, why: held.stop };
     const { act, input } = held;
+    if (act?.verb === "reply" && steps) return steps.held(caller, act, call, saw => work(input, saw));
     return act ? gate.run(caller, act, saw => work(input, saw)) : work(input);
   }
 
   private stepContext(actor: Actor): StepContext {
     const gate = this.d.theirWord, steps = this.d.prSteps;
     return { call: (method, i) => this.d.rpc!.call(method, i, actor), workspace: id => gate!.workspace(id), mergeLabels: repo => gate ? gate.mergeLabels(repo) : Promise.resolve(null),
-      saved: repo => steps?.saved(repo) ?? [], into: key => steps?.into(key) ?? Promise.resolve(null) };
+      saved: repo => steps?.saved(repo) ?? [], into: key => steps?.into(key) ?? Promise.resolve(null), back: key => steps?.back?.(key) ?? Promise.resolve(null) };
   }
 
   /** A tool that is one developer RPC: reads run it; writes run it and are noted; planned writes dry-run first. */
@@ -590,7 +591,7 @@ export class AgentActions {
       ? { ...(checked as Record<string, unknown>), ...Object.fromEntries(t.hidden.filter(k => (checked as Record<string, unknown>)[k] !== undefined).map(k => [k, "(hidden)"])) } : checked;
     const shown = images ? { ...(masked as Record<string, unknown>), images: images.map(i => ({ name: i.name, mimeType: i.mimeType, bytes: base64Bytes(i.data) })) } : masked;
     return { dryRun: true, planId, tool: t.name, change: shown, ...(will ? { changes: will.slice(0, PLAN_CHANGES_MAX).map(c => ({ at: c.at, before: clip(c.before), after: clip(c.after) })), ...(will.length > PLAN_CHANGES_MAX ? { more: will.length - PLAN_CHANGES_MAX } : {}) } : {}), ...(images ? { images: imagesPlanLine(images.map(i => ({ name: i.name, bytes: base64Bytes(i.data) }))) } : {}), ...(before !== undefined ? { before: carries ? before : touchedBefore(before, given) } : {}), ...(asks ? { question: asks } : {}),
-      next: `Only when the developer asked for this: call ${t.name} with confirm=true and planId=${planId} within 5 minutes.` };
+      next: t.rpc === "follow.pr-thread" ? `Call ${t.name} with confirm=true and planId=${planId} within 5 minutes. It is sent if that is allowed, else kept for the developer's card.` : `Only when the developer asked for this: call ${t.name} with confirm=true and planId=${planId} within 5 minutes.` };
   }
 
   /**

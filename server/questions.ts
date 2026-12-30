@@ -362,6 +362,7 @@ export function syncTaskQuestions(w: Workspace, now: number): boolean {
     const command = need === "action" ? o.command : undefined;
     if (open && !cover && open.question === ask && open.command !== command) {
       if (command) open.command = command; else delete open.command;
+      delete open.ran; delete open.running;
       changed = true;
     }
     if (open && (cover || open.question !== ask)) {
