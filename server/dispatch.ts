@@ -234,6 +234,8 @@ const PASEO_UNSURE = /_request_(outcome_unknown|key_conflict)\b/;
 const PASEO_STOPPED = /_request_outcome_unknown\b|is shutting down/;
 const ANEW_MAX = 5;
 const newIds = () => ({ workspaceId: `wks_${randomBytes(8).toString("hex")}`, agentId: randomUUID() });
+/** How long an Undo waits for a run that hasn't said yet whether it starts anything. */
+const UNDO_WAIT_MS = 5_000;
 const ALREADY_STARTING = "It's already starting; use Undo once it's created.";
 const CHECK_SIDEBAR = "Check Paseo's sidebar before starting it again.";
 /** What Paseo answers an archive it didn't do: no date (it warns first about work that isn't saved). */
@@ -258,8 +260,12 @@ function withoutPath(error: unknown): unknown {
 /** What a start is about: its name, an issue's title or the task's words, and the brief. Never the developer's note. */
 const workOf = (title: string, source: DispatchSource, brief: string | undefined) => [title, source.title, source.kind === "text" ? source.body : "", brief ?? ""].filter(Boolean).join("\n");
 
+/** A dispatch being worked on. `begins` resolves once its record says creating or starting; `ending`: it is being put off, so it starts nothing any more. */
+type Run = { over: Promise<void>; begins: Promise<void>; begin(): void; ending: boolean };
+
 export class DispatchService {
-  private running = new Map<string, Promise<void>>();
+  private running = new Map<string, Run>();
+  private cancelling = new Map<string, Promise<DispatchRecord>>();
   private timer: ReturnType<typeof setTimeout> | null = null;
   private stopped = false;
   constructor(private d: DispatchDeps) {}
@@ -501,16 +507,22 @@ export class DispatchService {
 
   private kick(id: string, source: DispatchSource | null, action: DispatchAction | null) {
     if (this.stopped || this.running.has(id)) return;
-    const run = this.run(id, source, action).catch(error => this.d.log?.(`dispatch ${id}: ${errorLine(error)}`)).finally(() => { this.running.delete(id); this.schedule(); });
+    this.hold(id, () => this.run(id, source, action).catch(error => this.d.log?.(`dispatch ${id}: ${errorLine(error)}`)));
+  }
+  /** One piece of work on a dispatch at a time: held until it is over. */
+  private hold(id: string, work: () => Promise<unknown>) {
+    let begin = () => {};
+    const begins = new Promise<void>(done => { begin = done; }), run: Run = { over: Promise.resolve(), begins, begin, ending: false };
     this.running.set(id, run);
+    run.over = work().then(() => undefined, () => undefined).finally(() => { this.running.delete(id); this.schedule(); });
   }
   /** Waits for the dispatches in flight (tests, stop). */
-  async settle(): Promise<void> { while (this.running.size) await Promise.all([...this.running.values()]); }
+  async settle(): Promise<void> { while (this.running.size) await Promise.all([...this.running.values()].map(r => r.over)); }
 
   /** A dispatch's record once it has started its agent, failed or been put off, or as it stands after `ms`. */
   async wait(id: string, ms: number): Promise<DispatchRecord | null> {
     let timer: ReturnType<typeof setTimeout> | undefined;
-    await Promise.race([this.running.get(id), new Promise<void>(done => { timer = setTimeout(done, ms); })]);
+    await Promise.race([this.running.get(id)?.over, new Promise<void>(done => { timer = setTimeout(done, ms); })]);
     clearTimeout(timer);
     const r = (await this.d.store.read()).records[id];
     return r ? this.view(r) : null;
@@ -535,6 +547,7 @@ export class DispatchService {
       for (const [k, v] of Object.entries(change)) if ((r as Record<string, unknown>)[k] !== v) (r as Record<string, unknown>)[k] = v;
       return { ...r };
     });
+    if (change.state === "creating" || change.state === "starting") this.running.get(id)?.begin();
     if (done.length) await this.d.images?.remove(done);
     this.d.onChange?.();
     return next;
@@ -642,7 +655,9 @@ export class DispatchService {
   }
 
   private async retryLater(r: DispatchRecord, why: string) {
-    const attempts = Math.max(r.attempts, 1);
+    const attempts = Math.max(r.attempts, 1), run = this.running.get(r.id);
+    // Before the record says so: whoever reads "queued" from here on knows this run is only ending.
+    if (run) run.ending = true;
     await this.patch(r.id, { state: "queued", step: "Waiting for Paseo", error: why, attempts, nextTryAt: this.iso(this.now() + retryDelay(attempts)) });
   }
 
@@ -685,14 +700,34 @@ export class DispatchService {
   }
   stop() { this.stopped = true; if (this.timer) clearTimeout(this.timer); this.timer = null; }
 
-  /** Cancel a dispatch still waiting for Paseo. */
-  async cancel(dispatchId: string): Promise<DispatchRecord> {
-    this.cancellable((await this.d.store.read()).records[dispatchId]);
-    if (this.running.has(dispatchId)) throw new Error(ALREADY_STARTING);
+  /** Cancel a dispatch still waiting for Paseo. Two presses at once are one cancel. */
+  cancel(dispatchId: string): Promise<DispatchRecord> {
+    const going = this.cancelling.get(dispatchId);
+    if (going) return going;
+    const work = this.cancelWaiting(dispatchId).finally(() => { this.cancelling.delete(dispatchId); });
+    this.cancelling.set(dispatchId, work);
+    return work;
+  }
+  /**
+   * A record can say "queued" while a run still holds it: one that was just put off, or a try that may be. That run is
+   * waited for and the record read again. One that really starts it is never cancelled here.
+   */
+  private async cancelWaiting(dispatchId: string): Promise<DispatchRecord> {
+    let timer: ReturnType<typeof setTimeout> | undefined, late = false;
+    const limit = new Promise<void>(done => { timer = setTimeout(() => { late = true; done(); }, UNDO_WAIT_MS); });
+    try {
+      for (;;) {
+        this.cancellable((await this.d.store.read()).records[dispatchId]);
+        const run = this.running.get(dispatchId);
+        if (!run) break;
+        if (late) throw new Error(ALREADY_STARTING);
+        await Promise.race(run.ending ? [run.over, limit] : [run.over, run.begins, limit]);
+      }
+    } finally { clearTimeout(timer); }
     // Held as a run is while its workspace is archived, so a retry coming due meanwhile doesn't start an agent in it.
     const work = this.cancelNow(dispatchId);
-    this.running.set(dispatchId, work.then(() => undefined, () => undefined));
-    try { return await work; } finally { this.running.delete(dispatchId); this.schedule(); }
+    this.hold(dispatchId, () => work);
+    return work;
   }
   private cancellable(r: StoredRecord | undefined): StoredRecord {
     if (!r) throw new Error("No such dispatch. It may be older than the last 50.");

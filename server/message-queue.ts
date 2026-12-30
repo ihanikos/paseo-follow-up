@@ -468,7 +468,11 @@ export class MessageQueue {
   private async neverLeft(item: QueueItem, reason: string): Promise<void> {
     item.attempts++;
     const unreachable = reason === PASEO_UNREACHABLE && !item.envelope && !!this.courier.probe;
-    if (unreachable) this.outageSince ??= this.now();
+    if (unreachable && this.outageSince === null) {
+      this.outageSince = this.now();
+      // Once per outage: the tries after it are the probe's, and say nothing.
+      console.warn("[follow-up] Paseo can't be reached: a message waits in the queue and goes when Paseo is back");
+    }
     Object.assign(item, { state: item.envelope ? "uncertain" : "queued", reason, nextAt: this.iso(unreachable ? this.probeDelay() : neverLeftDelay(item.attempts) * this.scale) });
     await this.project(item); this.save();
     if (unreachable) this.armProbe();
