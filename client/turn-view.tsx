@@ -7,7 +7,7 @@ import { Icon, Modal } from "@getpaseo/plugin/client/ui";
 import { Pressable, Text } from "./text";
 import { Button, focusRing, type Theme } from "./kit";
 import { Spinner } from "./motion";
-import { RichText } from "./rich-text";
+import { RichText, monoFamily } from "./rich-text";
 import { isLight, raised, runningColor, withAlpha, type Colors } from "./theme";
 import { FloatingSurface } from "./floating-surface";
 import { useMarked, useMarkedOnScreen } from "./on-screen";
@@ -33,7 +33,6 @@ import { SetupCardView } from "./source-setup";
  * transcript through the server (follow.agent-turn), never the daemon's timeline.
  */
 
-const mono = Platform.OS === "ios" ? "Menlo" : "ui-monospace, SFMono-Regular, Menlo, monospace";
 const TAIL = 60;
 /** Live pushes re-read the tail at most this often (a turn streams many events a second). */
 const COALESCE_MS = 400;
@@ -229,7 +228,7 @@ function RowView({ r, c, compact, full = false }: { r: TurnRow; c: Colors; compa
       <View style={{ flexDirection: "row", alignItems: "center", gap: 8, minHeight: size.row }}>
         <View style={{ width: size.slot, alignItems: "center" }}><Icon name="ListChecks" size={size.icon} color={c.foregroundMuted} /></View>
         <Text style={{ color: c.foreground, fontSize: size.verb, fontWeight: "500" }}>Tasks</Text>
-        <Text style={{ color: c.foregroundMuted, fontSize: size.mono, fontFamily: mono }}>{`${r.done} / ${r.total}`}</Text>
+        <Text style={{ color: c.foregroundMuted, fontSize: size.mono, fontFamily: monoFamily }}>{`${r.done} / ${r.total}`}</Text>
         <View style={{ width: 56, height: 3, borderRadius: 2, backgroundColor: withAlpha(c.foregroundMuted, 0.25), overflow: "hidden" }}>
           <View style={{ width: `${r.total ? Math.round(100 * r.done / r.total) : 0}%`, height: 3, backgroundColor: c.foregroundMuted }} />
         </View>
@@ -284,7 +283,7 @@ function StepView({ s, c }: { s: TurnStep; c: Colors }) {
     {/* The running step keeps its icon; its label carries Chat Polish's sweep (its CSS keys on data-cp-running-label). */}
     <View {...(running ? { dataSet: { cpRunningLabel: "" } } as object : {})} accessibilityLabel={running ? `${s.verb} ${s.target ?? ""}, running` : undefined} style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 8 }}>
       <Text style={{ flexShrink: 0, color: s.status === "failed" ? c.statusDanger : c.foreground, fontSize: size.verb, fontWeight: "500" }}>{s.verb}</Text>
-      {!!s.target && <Text numberOfLines={1} ellipsizeMode="middle" style={{ flex: 1, minWidth: 0, color: running ? c.foreground : c.foregroundMuted, fontSize: s.mono ? size.mono : size.verb, fontFamily: s.mono ? mono : undefined }}>{s.target}</Text>}
+      {!!s.target && <Text numberOfLines={1} ellipsizeMode="middle" style={{ flex: 1, minWidth: 0, color: running ? c.foreground : c.foregroundMuted, fontSize: s.mono ? size.mono : size.verb, fontFamily: s.mono ? monoFamily : undefined }}>{s.target}</Text>}
     </View>
   </View>;
 }

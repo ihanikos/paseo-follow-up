@@ -1,5 +1,6 @@
 import { sendToAgent } from "./worker-send";
 import { clipText } from "../shared/clip-text";
+import { isImageLine } from "../shared/images";
 import { picksOwnMode, withoutFacts, type HelperLaunch } from "../shared/launch-mode";
 import { workspaceName } from "../shared/workspace-name";
 import { writeFileAtomic } from "./atomic-write";
@@ -11,7 +12,7 @@ import { randomUUID } from "node:crypto";
 import { resolveDispatchHost } from "../shared/dispatch-host";
 import type { FleetRecord, OutboxItem } from "../shared/assistant-host";
 import { z } from "zod";
-import { agentActor, DEVELOPER, type Actor } from "../shared/actor";
+import { agentActor, DEVELOPER, ledgerBy, type Actor } from "../shared/actor";
 import type { InboxRow } from "../shared/inbox";
 import { assistantAsks, type State } from "../shared/model";
 import { assistantAlerts } from "../shared/attention";
@@ -20,29 +21,29 @@ import type { Brief } from "../shared/brief";
 import { flagHeadline } from "../shared/headline";
 import { rowFlagHeadline, tailSteps, HOME_GROUPS, type PaseoWorkspaceLite, type TailStep } from "../shared/home";
 import { isOpen as questionOpen } from "../shared/questions";
-import { latestPrompt, ledgerSender, type Sources } from "./inbox-classifier";
-import { isTheirs } from "./sent-records";
-import type { ChannelId } from "../shared/channel-id";
+import { classify, latestPrompt, ledgerSender, type Sources } from "./inbox-classifier";
+import { CHANNEL_NAMES, type ChannelId } from "../shared/channel-id";
 import { NO_WAY_BACK, answerThere, noticeOrigin, noticeThreads, relayPrompt, type RelayOrigin } from "../shared/relay";
-import { channelOf, isUnproven, threadOf, threadsOf } from "../shared/channel";
+import { channelOf, threadOf, threadsOf } from "../shared/channel";
 import {
-  EMPTY_OVERSEER, OVERSEER_LABEL, OVERSEER_TITLE, LEGACY_OVERSEER_TITLE, approvalCovers, unprovenText, endedLine, endedSince, otherScript, rememberedPress, startKeyOf, type AskTurn, type PressCard, notesFor, startApproval, workRefs, startRefusal, branchFor, digestFile, forwardText, pressedText, forwardedSender, linearKeys,
+  EMPTY_OVERSEER, OVERSEER_LABEL, OVERSEER_TITLE, LEGACY_OVERSEER_TITLE, answersOf, pressFor, startKeyOf, workRefs, branchFor, digestFile, forwardText, pressedText, unprovenText, forwardedSender, linearKeys,
   overseerStateSchema, pageRows, type DigestFile, routeDecision, scoreCandidates, workspaceTitleFor, workstreams, type OverseerState, type WorkstreamRow,
 } from "../shared/overseer";
 import { overseerPrompt } from "./overseer-prompt-source";
-import { BRIEF_MAX, HANDOFF_ACTION, HANDOFF_LINE, ISSUES_MAX, alsoLine, briefLines, parseSource, titleFor } from "../shared/dispatch";
+import { BRIEF_MAX, HANDOFF_ACTION, HANDOFF_LINE, ISSUES_MAX, alsoLine, briefLines, parseSource, titleFor, type Said } from "../shared/dispatch";
 import { askedKeys } from "./dispatch";
-import { REQUEST_USED, requestFor, useOf, type Asked, type RequestUse, type Took } from "./open-requests";
-import { ownWords } from "../shared/agent-text.mjs";
-import { HANDOFF_REFUSAL, handoffNote, type HandoffOrigin } from "../shared/handoff";
+import { findQuote, noQuoteLine, REQUEST_USED, shortFor, useOf, type Found, type Quote, type RequestUse } from "./open-requests";
+import { handoffNote, type HandoffOrigin } from "../shared/handoff";
 import { isLoaded, type LoadSignals } from "../shared/agent-load";
 import { conversationGone } from "./agent-load";
 import { transcriptTail } from "./transcript";
 import { modelName, resolveAgentPick, type AgentPick, type Catalog } from "../shared/agent-settings";
 import { refOf } from "../shared/forge";
 import { linearKey } from "../shared/linked";
-import { developerTurns, replyWords, seenBefore } from "./start-workspace";
-import { chatTail, type TailPage } from "./chat-tail";
+import { passedOn } from "../shared/message-sender";
+import { lastUnproven, theirMessages } from "./their-word-gate";
+import { developerTurns } from "./start-workspace";
+import { chatPages, chatTail, type TailPage } from "./chat-tail";
 import { recordOf } from "./agent-records";
 import { cardBrief, unrecorded, usedUp, type FrozenPlan, type AskedStart, type HeldPlans, type UsedPress } from "./held-plans";
 
@@ -68,22 +69,23 @@ export type OverseerPaseo = {
 /** The backstop: while an Overseer exists, its digest is built at least this often, so the hook's fallback is bounded. */
 export const DIGEST_BACKSTOP_MS = 10 * 60_000;
 
-type StartArgs = { task?: string; title?: string; project?: string; linear_key?: string; linear_keys?: string[]; base?: string; provider?: string; model?: string; thinking?: string; host?: string; pr?: boolean };
+type StartArgs = { task?: string; title?: string; project?: string; linear_key?: string; linear_keys?: string[]; asked?: string; base?: string; provider?: string; model?: string; thinking?: string; host?: string; pr?: boolean };
 /** start_workspace's own agent pick, or null when it names none (New's default agent). */
 const agentPickOf = (a: StartArgs): AgentPick | null => a.provider || a.model || a.thinking ? { ...(a.provider ? { provider: a.provider } : {}), ...(a.model ? { model: a.model } : {}), ...(a.thinking ? { thinking: a.thinking } : {}) } : null;
 
-const STARTING_NOTE = "Starting in the background; the developer sees it in New's recent list and can Undo for 10 minutes.";
-/** How many of the developer's messages a press on a card is looked for in (a-press-is-remembered). */
-const PRESSES_BACK = 20;
+const STARTING_NOTE = "Starting in the background; the developer sees it in New's recent list and can Undo for an hour.";
 /** The GitHub issue some work names, as the gate asks about it where Dispatch doesn't read the source itself. */
 const taskRef = (task: string) => workRefs([task])[0] ?? null;
 /** Only the developer's yes is missing (a-press-runs-its-plan). */
 const ASK_NEXT = "Only the developer's go-ahead is missing. Ask with needs_you and put approves: [askPlanId] on the option that starts it: the card then says what a press starts, and their press starts it. Don't start it yourself.";
+/** No press and no quote: the Assistant's own idea, as far as anyone can tell. */
+const OWN_IDEA = "Nothing here says the developer asked for this. If they did, pass their own words in asked, quoted exactly as they wrote them. If it is your idea, put it on a card. Nothing started.";
 /** New's dispatch (server/dispatch.ts), which start_workspace runs through as an alias of `dispatch` with Create PR. */
 export type OverseerDispatch = {
-  preview(input: Record<string, unknown>, actor: Actor): Promise<{ blockers: string[]; hash: string; title: string; branch: string | null; base: { name: string } | null; where: { projectName: string | null; projectId: string | null }; instructions: string; agent?: string; gate?: string; workspace?: string; agentPick?: { own?: AgentPick }; taken?: { key: string; workspaceId: string; title: string }[] }>;
-  dispatch(input: Record<string, unknown>, actor: Actor): Promise<{ dispatchId: string; record: { title: string; branch: string | null; projectName: string } }>;
+  preview(input: Record<string, unknown>, actor: Actor): Promise<{ blockers: string[]; hash: string; title: string; branch: string | null; base: { name: string } | null; where: { projectName: string | null; projectId: string | null }; instructions: string; agent?: string; gate?: string; said?: Said; workspace?: string; agentPick?: { own?: AgentPick }; taken?: { key: string; workspaceId: string; title: string }[] }>;
+  dispatch(input: Record<string, unknown>, actor: Actor): Promise<{ dispatchId: string; record: { title: string; branch: string | null; projectName: string }; plan?: { said?: Said } | null }>;
   projects(): Promise<{ id: string; name: string }[]>;
+  record?(id: string): Promise<{ title: string; workspaceId: string | null } | null>;
 };
 
 
@@ -107,9 +109,9 @@ export type OverseerDeps = {
    * The Assistant's handoffs (server/handoffs.ts, assistant-hands-big-work-to-a-workspace): a start with pr=false is
    * recorded with where it was asked, so the workspace's start, Done and asks come back there. Absent (tests): not kept.
    */
-  handoffs?: { started(input: { dispatchId?: string; workspaceId?: string; agentId?: string; title: string; origin: HandoffOrigin }): Promise<void> };
+  handoffs?: { started(input: { dispatchId?: string; workspaceId?: string; agentId?: string; title: string; origin: HandoffOrigin; startOnly?: true }): Promise<void>; saidOn?(dispatchId: string): Promise<HandoffOrigin> };
   store: { snapshot(): Promise<State> };
-  inbox: { list(): Promise<{ rows: InboxRow[] }>; brief(agentId: string): Promise<Brief | null>; noteDelivery(agentId: string, messageId: string | null, by?: "developer", written?: string): Promise<void> };
+  inbox: { list(): Promise<{ rows: InboxRow[] }>; brief(agentId: string): Promise<Brief | null>; noteDelivery(agentId: string, messageId: string | null, by?: "developer" | `agent:${string}`, written?: string): Promise<void> };
   priorities: { read(): Promise<Priority[]> };
   /** Who sent a message (the inbox's ledger and other plugins' files): the new-workspace gate reads the same sources as Needs-you. */
   sources?: Sources;
@@ -117,6 +119,10 @@ export type OverseerDeps = {
   workspaces(fresh?: boolean): Promise<(PaseoWorkspaceLite & { projectId?: string | null })[]>;
   /** Background work waits while this is true: the resource governor's verdict (server/governor.ts). */
   tight?: () => Promise<boolean>;
+  /** Whether Paseo reads a stopped agent's chat without starting the agent (0.22). Absent: no. */
+  storedChats?: () => Promise<boolean>;
+  /** Settings: what happens with work the developer didn't ask for. Absent: "ask". */
+  ownIdeas?: () => Promise<"ask" | "do">;
   /** The active window, for workspaces Follow-up doesn't track. */
   windowMs?: () => Promise<number>;
   enabled(): Promise<boolean>;
@@ -225,6 +231,8 @@ export const OVERSEER_INPUT: Record<OverseerTool, z.ZodType> = {
   start_workspace: z.strictObject({ task: z.string().trim().min(1).max(20_000).optional(), title: z.string().trim().min(1).max(80).optional(), project: id.optional(), linear_key: z.string().trim().max(30).optional(), base: z.string().trim().max(200).optional(), linear_keys: z.array(z.string().trim().min(2).max(30)).min(1).max(ISSUES_MAX).optional(),
     // The new agent (invariant 369), as Dispatch's Agent chip: ids or labels from agent_settings; absent, New's default agent.
     provider: z.string().trim().min(1).max(60).optional(), model: z.string().trim().min(1).max(120).optional(), thinking: z.string().trim().min(1).max(60).optional(),
+    // The developer's own words this stands on, quoted (a-true-quote-starts-it).
+    asked: z.string().trim().min(1).max(4000).optional(),
     // Where it starts (invariant 505): a host's label or id; another host's start is queued and goes through the app.
     host: z.string().trim().min(1).max(200).optional(),
     // false: the Assistant's handoff of a job that needs no PR (assistant-hands-big-work-to-a-workspace), New's hidden
@@ -233,8 +241,12 @@ export const OVERSEER_INPUT: Record<OverseerTool, z.ZodType> = {
     planId: id.optional(), confirm: z.boolean().optional() }),
 };
 
+/** How many of the agents it ran as before are looked in for the developer's words. */
+const BEFORE_MAX = 5;
 /** How long a dry run of send_to_agent can go on a card. */
 const SEND_PLAN_MS = 5 * 60_000;
+/** heard-words-allow-nothing: said with a reply that doesn't settle the ask it is about. */
+const ASK_STANDS = "That agent's ask is still open (askOpenWhy): never tell the developer it is answered. Say in one line that they can press it on its card or type it.";
 type SendArgs = { agentId: string; text: string; reply_to_ask?: boolean; question?: boolean; thread?: string; dry_run?: boolean };
 
 const ENSURE_EVERY_MS = 10 * 60_000;
@@ -247,10 +259,11 @@ const clip = (s: string, n: number) => clipText(s, n);
  * developer's first click, recreated with a handoff summary if it is archived. State lives in overseer.json.
  */
 /** One read of the Assistant's chat: the developer's latest message, theirs newest first, the cards, and what was started on their words. */
-type ChatNow = { turn: { message: string | null; proposal: string }; turns: AskTurn[]; cards: PressCard[]; asked: { since: number | null; took: (t: AskTurn) => readonly Took[] } };
+/** What a start stands on: why it can't go, or what it uses up, and the words it was asked for in. */
+type Grounds = { refusal: string | null; said?: Said; /** The message quoted, as it came. */ prompt?: string; note: string | null; presses: UsedPress[]; requests: RequestUse[] };
 
 export class Overseer {
-  private plans = new Map<string, { expiresAt: number; /** With the confirming call's own client: the dry run's is closed by then (an-rpc-s-client-ends-with-it). */ run: (paseo: OverseerPaseo) => Promise<unknown>; /** What a card's option can hold (server/held-plans.ts). */ frozen?: FrozenPlan }>();
+  private plans = new Map<string, { expiresAt: number; /** With the confirming call's own client: the dry run's is closed by then (an-rpc-s-client-ends-with-it). */ run: (paseo: OverseerPaseo, asked?: string) => Promise<unknown>; /** What a card's option can hold (server/held-plans.ts). */ frozen?: FrozenPlan; /** The developer's words the dry run was given. */ asked?: string }>();
   private starting: Promise<OverseerState> | null = null;
   private written: string | null = null;
   private writtenAt: string | null = null;
@@ -331,6 +344,7 @@ export class Overseer {
         ...(handoff ? { prompt: `Handoff from the previous Assistant, ${why}. Its last steps:\n${handoff}\n\nNothing to do until the developer writes. Reply "Ready." only.` } : {}),
       });
       const next: OverseerState = { version: 1, agentId: agent.id, workspaceId: workspace.id, startedAt: new Date(this.now()).toISOString(), generation: current.generation + 1, error: null,
+        ...(current.agentId ? { before: [current.agentId, ...current.before ?? []].slice(0, BEFORE_MAX) } : {}),
         agent: { key: chosen.key, provider: chosen.provider.split("/")[0], model: chosen.provider.split("/").slice(1).join("/"), thinking: chosen.thinking, mode: chosen.mode } };
       await this.save(next);
       await this.writeAsks().catch(() => undefined);
@@ -350,13 +364,13 @@ export class Overseer {
    * The developer's words from the omnibox: start the Overseer if this is the first use (asking is the click), bring
    * it back if it was archived, then send the text unchanged. Sending may load the Overseer; that's the ask.
    */
-  /** `theirs`: the developer typed it in Follow-up's own box, so it is noted as their message (only-their-message-counts). An agent's overseer_ask comes the same way and never is. */
-  async ask(paseo: OverseerPaseo, text: string, images?: { data: string; mimeType: string }[], theirs = false): Promise<OverseerState> {
+  /** `by`: who wrote it, always noted (only-their-message-counts): the developer in Follow-up's own box, an agent with overseer_ask. Without one it is Follow-up's own text. */
+  async ask(paseo: OverseerPaseo, text: string, images?: { data: string; mimeType: string }[], by?: ReturnType<typeof ledgerBy>): Promise<OverseerState> {
     const ask = text.trim();
     if (!ask) throw new Error("Type what you want the Assistant to do.");
     // When they sent it: starting the Assistant can take a while.
     const written = new Date(this.now()).toISOString(), s = await this.begin(paseo), messageId = randomUUID();
-    if (theirs) await this.d.inbox.noteDelivery(s.agentId!, messageId, "developer", written);
+    await this.d.inbox.noteDelivery(s.agentId!, messageId, by, written);
     await sendToAgent(paseo.agents.ref(s.agentId!), ask, { messageId, ...(images?.length ? { images } : {}) });
     return s;
   }
@@ -614,7 +628,7 @@ export class Overseer {
         return { confident, candidates: top, next: confident ? `Send it with send_to_agent to ${top[0].agentId} (${top[0].title}), then tell the developer in one line.` : "Not sure: ask the developer with needs_you kind=decision, these candidates plus \"New workspace\"." };
       }
       case "send_to_agent": return args.dry_run ? this.drySend(paseo, s, args as SendArgs) : this.send(paseo, s, args as SendArgs);
-      case "start_workspace": return this.call.run(new Map(), async () => args.confirm ? this.confirm(paseo, args.planId) : this.dispatcher ? this.planDispatch(paseo, this.dispatcher, s, args) : this.planWorkspace(paseo, s, args));
+      case "start_workspace": return this.call.run(new Map(), async () => args.confirm ? this.confirm(paseo, args.planId, args.asked) : this.dispatcher ? this.planDispatch(paseo, this.dispatcher, s, args) : this.planWorkspace(paseo, s, args));
       case "rerank": { if (!this.d.rerank) throw new Error("Re-ranking isn't available on this host."); return this.d.rerank(); }
     }
   }
@@ -680,44 +694,40 @@ export class Overseer {
   }
 
   /**
-   * Whose message the Assistant is answering: what it passes on is the developer's word only when that one is
-   * (only-their-message-counts). Follow-up's own notices in between change nothing; another agent's message, or a chat that can't be read, is not theirs.
+   * heard-words-allow-nothing: whose words a message goes out as. An answer to that agent's ask counts as the developer's
+   * only when words of theirs that count are in what the Assistant is answering now, and none that were only heard or that
+   * somebody else could have written (`unproven`).
    */
-  private async whose(paseo: OverseerPaseo, agentId: string): Promise<"theirs" | "unproven" | "unknown"> {
-    const rows = await this.chatTail(paseo, agentId, 200).then(p => [...p.entries].sort((a, b) => b.seqStart - a.seqStart), () => []), sources = this.d.sources ?? NO_SOURCES;
-    for (const row of rows) {
-      const prompt = latestPrompt([row.item]);
-      if (!prompt) continue;
-      if (!prompt.message) return "unknown";
-      const { message, sender } = prompt;
-      if (isUnproven(message.text)) return "unproven";
-      if (await sources.typed?.(agentId, message.text, Date.parse(row.timestamp ?? "") || this.now()).catch(() => null)) return "theirs";
-      if (sender.kind === "follow-up") { if (sender.what !== "answer") continue; return await ledgerSender(message, agentId, this.now(), sources) === "tom" ? "theirs" : "unknown"; }
-      return sender.kind === "developer" && await isTheirs(message, agentId, sources) ? "theirs" : "unknown";
-    }
-    return "unknown";
+  private async whose(paseo: OverseerPaseo, me: string, args: SendArgs, flagged: boolean, pressed: boolean): Promise<{ sender: "developer" | "follow-up"; text: string; unproven?: true; standing: { askOpen?: true; askOpenWhy?: string } }> {
+    if (pressed) return { sender: "follow-up", text: args.text, standing: {} };
+    const at = this.d.turnStart?.(me) ?? null, now = this.now(), sender = forwardedSender({ replyToAsk: !!args.reply_to_ask, targetFlagged: flagged });
+    const read = (limit: number) => chatTail(options => paseo.agents.ref(me).timeline.refetch(options), limit), sources = this.d.sources ?? NO_SOURCES;
+    const said = await theirMessages(read, me, sources, at === null ? null : { id: null, at }, now).catch(() => null);
+    const heard = !!said?.some(m => m.heard), text = heard ? passedOn(args.text, now) : args.text, theirs = !!said?.some(m => !m.maybe);
+    if (said?.some(m => m.unproven) || said && !theirs && await lastUnproven(read, me, sources, now)) return { sender: "follow-up", text, unproven: true, standing: sender === "developer" ? { askOpen: true, askOpenWhy: "Somebody else runs this Slack app, so nobody can say that the developer wrote it. Their answer counts in Paseo." } : {} };
+    if (sender !== "developer" || !heard && theirs) return { sender, text, standing: {} };
+    return { sender: "follow-up", text, standing: { askOpen: true, askOpenWhy: heard ? "The developer spoke it, and spoken words can be misheard." : said ? "No message of the developer's that counts is in what you are answering now." : "Your chat with the developer couldn't be read." } };
   }
   /** Forward the developer's words. The inbox ledger records who sent it (the forwarded-message rule). */
   private async send(paseo: OverseerPaseo, s: OverseerState, args: SendArgs, /** From a card: where it was asked, kept with the card. */ pressed?: { origin: RelayOrigin | null; began: () => void }) {
     if (args.agentId === s.agentId) throw new Error("That's you. Pick the agent that owns the work.");
-    const whose = pressed ? "theirs" : await this.whose(paseo, s.agentId!), theirs = whose === "theirs", unproven = whose === "unproven" || !!args.reply_to_ask && !theirs;
-    const words = pressed ? pressedText : unproven ? unprovenText : forwardText;
+    const words = (text: string, unproven?: true) => pressed ? pressedText(text) : unproven ? unprovenText(text) : forwardText(text);
     const agent = (await paseo.agents.ref(args.agentId).refresh().catch(() => null))?.agent;
     // An agent on another host (the app's rows say so): queued, delivered through that host's copy the next time the
     // app sees both (one-assistant-on-one-host). Its Needs-you row there clears when the developer's words arrive.
     const away = agent ? null : this.d.fleet?.hostOfAgent(args.agentId);
     if (away) {
-      const sender = forwardedSender({ replyToAsk: !!args.reply_to_ask, targetFlagged: !!away.rows?.find(r => r.agentId === args.agentId)?.ask, theirs });
+      const { sender, text: said, unproven, standing } = await this.whose(paseo, s.agentId!, args, !!away.rows?.find(r => r.agentId === args.agentId)?.ask, !!pressed);
       pressed?.began();
-      await this.d.fleet!.queue(away, args.agentId, words(args.text), !pressed && sender === "developer" ? "developer" : undefined);
+      await this.d.fleet!.queue(away, args.agentId, words(said, unproven), !pressed && sender === "developer" ? "developer" : undefined);
       // Queued isn't sent: it can still expire or be refused there, so a card that offers the same stays. Its answer has no way back.
       const asks = !args.reply_to_ask && (!!args.question || !!pressed?.origin);
-      return { sent: false, queued: true, agentId: args.agentId, host: away.label, ...(asks ? { answersBack: false, why: `It runs on ${away.label}.` } : {}),
-        next: `Tell the developer in one line: "Queued for ${away.label}; it goes out the next time the app sees ${away.label}."${asks ? ` ${NO_WAY_BACK}` : ""}` };
+      return { sent: false, queued: true, agentId: args.agentId, host: away.label, ...standing, ...(asks ? { answersBack: false, why: `It runs on ${away.label}.` } : {}),
+        next: `Tell the developer in one line: "Queued for ${away.label}; it goes out the next time the app sees ${away.label}."${standing.askOpen ? ` ${ASK_STANDS}` : ""}${asks ? ` ${NO_WAY_BACK}` : ""}` };
     }
     if (!agent || agent.archivedAt) throw new Error(`Agent ${args.agentId} is gone or archived. Read workstreams again.`);
     const row = (await this.d.inbox.list()).rows.find(r => r.agentId === args.agentId);
-    const sender = pressed ? "follow-up" : forwardedSender({ replyToAsk: !!args.reply_to_ask, targetFlagged: !!row?.needs && !row.snooze, theirs });
+    const { sender, text: said, unproven, standing } = await this.whose(paseo, s.agentId!, args, !!row?.needs && !row.snooze, !!pressed);
     // a-relay-carries-its-id-and-how-to-answer: what the developer asked (anything from a channel, or a question typed
     // to the Assistant, `question`) is a request with an id, and the message names it and the call that answers it, so
     // the answer comes back to the Assistant with where it was asked (answers-come-back-to-the-assistant). Where it was
@@ -728,7 +738,7 @@ export class Overseer {
     const developerAsked = !args.reply_to_ask && (!!origin || !!args.question);
     const relay = developerAsked && this.d.relay ? await this.d.relay({ agentId: args.agentId, ask: args.text, origin }) : null;
     const request = relay && "id" in relay ? relay.id : null;
-    const text = request ? relayPrompt({ id: request, ask: args.text, origin, ...(pressed ? { pressed: true } : unproven ? { unproven: true } : {}) }) : words(args.text);
+    const text = request ? relayPrompt({ id: request, ask: said, origin, ...(pressed ? { pressed: true } : unproven ? { unproven } : {}) }) : words(said, unproven);
     const messageId = request ?? randomUUID();
     try {
       pressed?.began();
@@ -756,13 +766,13 @@ export class Overseer {
     // A question's answer comes back as a message, and only then is there something to say. Handed-over work gets its one line.
     if (!pressed) void this.onSent?.(args.agentId, args.text);
     const later = `on't say where it went: when ${where} answers, Follow-up sends you the answer, and you tell them what matters ${answerThere(origin)}. Say now only what you already know about it, if anything.`;
-    const next = !request ? `Tell the developer in one line: "Sent to ${where}${woke ? ` (waking ${who})` : ""}."${args.reply_to_ask && !theirs ? ` ${where}'s question stays open: nobody can say that the developer wrote the answer. They answer it in Paseo.` : ""}`
+    const next = !request ? `Tell the developer in one line: "Sent to ${where}${woke ? ` (waking ${who})` : ""}."`
       : args.question ? `D${later}` : `If this hands over work, tell the developer ${answerThere(origin)} in one line that ${where} is on it. If they asked a question, d${later}`;
     return {
-      sent: true, queued: !!this.d.enqueue, agentId: args.agentId, workspace: where, woke, clearsNeedsYou: sender === "developer",
+      sent: true, queued: !!this.d.enqueue, agentId: args.agentId, workspace: where, woke, clearsNeedsYou: sender === "developer", ...standing,
       ...(request ? { requestId: request, origin: origin?.channel ?? "paseo" } : {}),
       ...(relay && "refused" in relay ? { answersBack: false, why: relay.refused } : {}),
-      next: `${next}${relay && "refused" in relay ? ` ${NO_WAY_BACK}` : ""}`,
+      next: `${next}${standing.askOpen ? ` ${ASK_STANDS}` : ""}${relay && "refused" in relay ? ` ${NO_WAY_BACK}` : ""}`,
     };
   }
 
@@ -788,6 +798,10 @@ export class Overseer {
       .map(e => latestPrompt([e.item])?.message?.text).filter((t): t is string => !!t);
     const text = promptFor(turn, words) ?? latestPrompt(items)?.message?.text;
     if (!text) return null;
+    return this.askedOn(text);
+  }
+  /** The line a prompt came in on, or the one a notice names; null for Paseo. */
+  private async askedOn(text: string): Promise<RelayOrigin | null> {
     const channel = channelOf(text);
     const from = channel === "slack" ? threadOf(text) : null;
     const origin: RelayOrigin | null = channel ? { channel, ...(from ? { thread: from } : {}) } : noticeOrigin(text);
@@ -795,45 +809,12 @@ export class Overseer {
     return origin && chat !== undefined ? { ...origin, chat } : origin;
   }
 
-  /**
-   * The developer's latest message to the Overseer, or null when the newest prompt is anyone else's (another agent,
-   * a child's notification, a schedule, Follow-up's own send). A "Follow-up answer" counts only when the delivery
-   * ledger shows the developer clicked it; another agent answering the Overseer's card never approves.
-   * The Overseer is mid-turn when it calls a tool, so it is loaded; one that isn't has nothing here, so it asks.
-   * `proposal`: what the Overseer said since their previous one, its reply text and its tool calls (a needs_you card),
-   * which a bare "yes" approves.
-   */
-  private developerTurn(paseo: OverseerPaseo, agentId: string): Promise<{ message: string | null; proposal: string }> { return this.once(`turn:${agentId}`, () => this.readTurn(paseo, agentId)); }
-  private async readTurn(paseo: OverseerPaseo, agentId: string): Promise<{ message: string | null; proposal: string }> {
-    const agent = (await paseo.agents.ref(agentId).refresh().catch(() => null))?.agent ?? null;
-    if (agent && isLoaded(agent)) {
-      const page = await this.chatTail(paseo, agentId, 40).catch(() => null);
-      const rows = page ? [...page.entries].sort((a, b) => a.seqStart - b.seqStart) : [], items = rows.map(e => e.item);
-      const prompt = page ? latestPrompt(items) : null;
-      if (!prompt?.message || typeof prompt.sender === "string") return { message: null, proposal: "" };
-      const sources = this.d.sources ?? NO_SOURCES, asked = items.findLastIndex(i => (i as { type?: string; text?: unknown } | null)?.type === "user_message" && (i as { text?: unknown }).text === prompt.message!.text);
-      const seen = await seenBefore(rows, asked, agentId, sources), from = items.slice(0, asked).findLastIndex(i => (i as { type?: string } | null)?.type === "user_message") + 1;
-      // With a reply still being written, nothing before it is a proposal; a card not yet there isn't one either.
-      const shown = rows.map((_, i) => i < from || i >= asked || seen(i)), cut = items.some((it, i) => !shown[i] && (it as { type?: string } | null)?.type === "assistant_message");
-      const proposal = cut ? "" : proposalBefore(items.filter((_, i) => shown[i]), prompt.message.text);
-      const when = page!.entries.findLast(e => (e.item as { text?: unknown }).text === prompt.message!.text)?.timestamp, said = await sources.typed?.(agentId, prompt.message.text, Date.parse(when ?? "") || this.now()).catch(() => null);
-      if (said) return { message: said, proposal };
-      if (!await isTheirs(prompt.message, agentId, sources)) return { message: null, proposal: "" };
-      if (prompt.sender.kind === "follow-up" && prompt.sender.what === "answer") return { message: await ledgerSender(prompt.message, agentId, this.now(), sources) === "tom" ? prompt.message.text : null, proposal };
-      if (prompt.sender.kind !== "developer") return { message: null, proposal };
-      const words = replyWords(prompt.sender.text);
-      return { message: words, proposal: words === prompt.sender.text ? proposal : "" };
-    }
-    // Not loaded: its transcript has no message ids, so nobody can tell whose message it was (only-their-message-counts).
-    return { message: null, proposal: "" };
-  }
-
   private async teams(): Promise<string[]> { return await this.d.linearTeams?.().catch(() => []) ?? []; }
 
   /** Set by the worker once New's dispatch exists: start_workspace then runs as `dispatch` with Create PR. */
   dispatcher: OverseerDispatch | null = null;
   /** The starts on its cards (server/held-plans.ts), set by the worker: confirm goes there first. */
-  held: Pick<HeldPlans, "asked" | "confirm" | "onCard" | "presses" | "claim" | "begun" | "waits" | "approvedOn"> | null = null;
+  held: Pick<HeldPlans, "asked" | "confirm" | "onCard" | "presses" | "claim" | "begun" | "waits"> | null = null;
   /** A dry run's plan for a card's option (needs_you `approves`), or a refusal that says what to do. */
   frozenPlan(planId: string): FrozenPlan {
     const plan = this.plans.get(planId);
@@ -841,55 +822,63 @@ export class Overseer {
     return plan.frozen;
   }
 
-  /**
-   * The new-workspace gate for the Overseer's own dispatch (the-overseer-starts-what-the-developer-asked): a blocker,
-   * or null when the developer's latest message asked for or approved a workspace for this key, or for every one of
-   * several (null: no key), or when they pressed it on a card before (a-press-is-remembered).
-   */
-  async newWorkspaceGate(paseo: OverseerPaseo, keys: string | readonly string[] | null, handoff = false, /** What the start is about (AskedFor.work). */ work = ""): Promise<string | null> {
+  /** a-true-quote-starts-it: why the Assistant can't start this, and what the developer wrote. `keys` null: work without an issue. */
+  async newWorkspaceGate(paseo: OverseerPaseo, keys: string | readonly string[] | null, asked?: string, /** What the start is about (AskedStart.work). */ work = ""): Promise<Pick<Grounds, "refusal" | "said">> {
     const s = await this.known();
-    return s.agentId ? (await this.grounds(paseo, s.agentId, keys, handoff, work)).refusal : null;
+    return s.agentId ? this.grounds(paseo, s, keys, asked, work) : { refusal: null };
   }
   /**
-   * What a start stands on, read once for the gate and again by the claim: why it can't go, or the presses it uses up.
-   * With `held`, a card's answer counts as a press on its question, so one that was used is never read as a new yes.
+   * Read once for the gate and again by the claim. A start stands on their press on a card, or on their own words, quoted;
+   * both are used up by it, or the other one would start it once more. With neither it is the Assistant's own idea.
    */
-  private async grounds(paseo: OverseerPaseo, agentId: string, keys: string | readonly string[] | null, handoff: boolean, work: string): Promise<{ refusal: string | null; presses: UsedPress[]; requests: RequestUse[] }> {
-    const [chat, teams] = await Promise.all([this.chatNow(paseo, agentId), this.teams()]), { turn, turns, cards } = chat;
-    const approval = startApproval(turn.message, turn.proposal, teams), onCard = approval?.via === "card" && !this.held ? approval : null;
+  private async grounds(paseo: OverseerPaseo, s: OverseerState, keys: string | readonly string[] | null, asked: string | undefined, work: string): Promise<Grounds> {
     const all: (string | null)[] = keys === null || typeof keys === "string" ? [keys] : keys.length ? [...keys] : [null];
-    const found = all.map(k => {
-      const r = rememberedPress(turns, k, cards, teams);
-      return { k, press: r?.kind === "press" ? r : null, no: r && r.kind !== "press" ? r : null, asked: this.askedFor(chat, k, { handoff, work, teams }) };
-    });
-    const missing = found.filter(f => !f.press && f.asked?.kind !== "open" && !(onCard && approvalCovers(onCard, f.k))).map(f => f.k);
-    const presses = found.flatMap(f => f.press ? [{ questionId: f.press.id, key: f.k ? startKeyOf(f.k) : "", once: f.press.once }] : []);
-    // On a press and on their words alike: a start uses up both, or the words would start it once more.
-    const requests = found.flatMap(f => f.asked?.kind === "open" ? [useOf(f.asked, f.k)] : []);
-    if (!missing.length) return { refusal: null, presses, requests };
-    const refuse = (refusal: string) => ({ refusal, presses, requests });
-    // A press of theirs for it that doesn't count: used by the start it was for, ended since, or older than the record.
-    const no = found.find(f => f.no && missing.includes(f.k))?.no;
-    if (no) return refuse(no.kind === "used" ? usedUp(no.id) : no.kind === "ended" ? endedLine(no.id, no.since) : no.kind === "unclear" ? `The question on ${no.id} names several issues, and the developer's pick doesn't say which one, so it starts none of them. Nothing started. If they want this one, put it on a card of its own.` : `The developer's answer to ${no.id} is from before the update that remembers what was started on an answer, so it doesn't count. Nothing started. If it still isn't started, put it on a card.`);
-    const named = missing.filter(k => k !== null);
-    // Several keys: a declined one is named first, else every one that isn't approved.
-    const declined = named.find(k => !!approval && !approvalCovers({ ...approval, keys: null }, k));
-    if (declined) return refuse(startRefusal(approval, declined));
-    // Words of theirs for it that don't count any more, or that nobody can tell apart.
-    const words = found.find(f => missing.includes(f.k) && f.asked)?.asked;
-    if (words?.kind === "used") return refuse(REQUEST_USED);
-    if (words?.kind === "ended") return refuse(endedLine(null, words.since));
-    if (words?.kind === "unclear") return refuse(words.unread ? "The developer wrote something after they asked for this that Follow-up can't read, so whether they still want it can't be told. Nothing started. Put it on a card." : "The developer asked for more than one thing, and which request this start is for can't be told. Nothing started. Put it on a card, or use their own words for the work.");
-    // It may ask for just this: never "nothing they asked for" about words nobody here can read.
-    if (!approval && otherScript(ownWords((turn.message ?? "").trim()))) return refuse("Follow-up can't read the developer's latest message, so this start needs their press. Nothing started. Put it on a card.");
-    // assistant-hands-big-work-to-a-workspace: a job the developer asked for (no issue key) moves to a workspace
-    // on that request alone; the Assistant doesn't ask "start a workspace?" for work it was told to do.
-    if (handoff && !named.length) return refuse(HANDOFF_REFUSAL);
-    return refuse(startRefusal(approval, named.length ? named.join(", ") : null));
+    const [teams, cards, found] = await Promise.all([this.teams(), this.held?.presses() ?? [], asked ? this.quote(paseo, s, asked) : null]);
+    const latest = cards.some(c => c.answer) ? await this.answeredLast(paseo, s.agentId!) : [];
+    const press = all.map(k => ({ k, p: pressFor(k, cards, latest, teams) })), quote = found?.kind === "found" ? found.quote : null;
+    const pressed = press.flatMap(({ k, p }) => p && "id" in p ? [{ k, p }] : []), missing = press.filter(({ p }) => !p || "used" in p);
+    const presses = pressed.map(({ k, p }) => ({ questionId: p.id, key: k ? startKeyOf(k) : "", once: p.once }));
+    const said = quote ? { said: { text: quote.text, at: quote.at === null ? null : new Date(quote.at).toISOString() } } : {};
+    const refuse = (refusal: string): Grounds => ({ refusal, ...said, note: null, presses: [], requests: [] });
+    // The quote covers what no press does; one that is true but short may cover only some of the issues.
+    const short = quote ? all.map(k => ({ k, why: shortFor(quote, k, teams) })) : [], covered = short.filter(x => !x.why).map(x => x.k);
+    if (missing.length) {
+      if (found && !quote) return refuse(noQuoteLine(found as Exclude<Found, { kind: "found" }>));
+      const why = short.find(x => x.why && missing.some(m => m.k === x.k))?.why;
+      if (why) return refuse(`${why} Nothing started. Quote the words that ask for this one, or put it on a card.`);
+      const used = missing.flatMap(({ p }) => p && "used" in p ? [p.used] : [])[0];
+      if (!quote && used) return refuse(usedUp(used));
+      if (!quote && await this.d.ownIdeas?.().catch(() => "ask") !== "do") return refuse(OWN_IDEA);
+    }
+    const requests: RequestUse[] = [];
+    for (const r of (quote ? covered : missing.map(m => m.k)).map(k => useOf(quote, k, work))) {
+      const taken = await this.held?.asked?.taken(r);
+      if (!taken) { requests.push(r); continue; }
+      // Used before, and a press covers this issue: it starts on the press alone.
+      if (!missing.some(m => (m.k ? startKeyOf(m.k) : "") === r.key)) continue;
+      if (taken === "before") return refuse("The developer wrote this before Follow-up began to remember what was started on their words, so it may have been started already. Nothing started. Put it on a card.");
+      const was = await this.dispatcher?.record?.(taken.by).catch(() => null);
+      return refuse(was ? `${REQUEST_USED} It is "${was.title}"${was.workspaceId ? ` (workspace ${was.workspaceId})` : ""}.` : REQUEST_USED);
+    }
+    // The new agent gets what they said for it: the quote as they wrote it, and what they typed beside a pick.
+    const note = [...new Set([...quote && !quote.short ? [quote.said] : [], ...pressed.flatMap(({ p }) => p.note && !isImageLine(p.note) ? [p.note] : [])])].join("\n\n") || null;
+    return { refusal: null, ...said, ...(quote ? { prompt: quote.prompt } : {}), note, presses, requests };
   }
-  /** a-request-counts-until-it-is-done: the message of theirs that asks for this start, or why none does. */
-  private askedFor({ turns, cards, asked }: ChatNow, k: string | null, o: { handoff: boolean; work: string; teams: string[] }): Asked | null {
-    return requestFor(turns, k, { ...o, cards, ...asked });
+  /** Looks for the quote in this chat, then in those of the agents it ran as before, where Paseo has them stored. */
+  private quote(paseo: OverseerPaseo, s: OverseerState, asked: string): Promise<Found> {
+    return this.once(`quote:${asked}`, async () => {
+      const chatOf = (agentId: string) => ({ agentId, pages: (want: () => number) => chatPages(options => paseo.agents.ref(agentId).timeline.refetch(options), want) });
+      const before = s.before ?? [], stored = before.length > 0 && await (this.d.storedChats?.() ?? false);
+      const found = await findQuote(asked, [s.agentId!, ...stored ? before : []].map(chatOf), this.d.sources ?? NO_SOURCES, this.now());
+      return found.kind === "none" && found.back === null && before.length && !stored ? { kind: "unread" } : found;
+    });
+  }
+  /** The questions the developer answered in their newest message here. */
+  private answeredLast(paseo: OverseerPaseo, agentId: string): Promise<string[]> {
+    return this.once("latest", async () => {
+      const [turn] = await developerTurns(limit => chatTail(options => paseo.agents.ref(agentId).timeline.refetch(options), limit), agentId, this.d.sources ?? NO_SOURCES, this.now(), 1);
+      return turn ? answersOf(turn.message)?.map(a => a.id) ?? [] : [];
+    });
   }
   /**
    * Every start the Assistant makes, right before it is recorded (Dispatch's `claim`, and the two starts that don't go
@@ -900,9 +889,13 @@ export class Overseer {
     const s = await this.known();
     if (!this.held || !s.agentId) return null;
     // Read anew: what they said since the gate counts.
-    const { refusal, presses, requests } = await this.call.run(new Map(), () => this.grounds(paseo, s.agentId!, start.ask, !!start.handoff, start.work ?? ""));
+    const { refusal, presses, requests, prompt } = await this.call.run(new Map(), () => this.grounds(paseo, s, start.ask, start.asked, start.work ?? ""));
     if (refusal) throw new Error(refusal);
-    return this.held.claim(start, presses, requests);
+    const giveBack = await this.held.claim(start, presses, requests);
+    // the-start-is-said-where-they-asked: known before anything is created, so no start is too quick for it.
+    const origin = prompt ? await this.askedOn(prompt) : null;
+    if (origin) await this.d.handoffs?.started({ dispatchId: start.id, title: start.title, origin, startOnly: true }).catch(() => undefined);
+    return giveBack;
   }
   /** `work`, on a claimed start; what was claimed is given back when it fails. */
   private async claimed<T>(paseo: OverseerPaseo, start: AskedStart, work: () => Promise<T>, /** Another host's: it waits for that one, and its end says what became of it. */ host?: string): Promise<T> {
@@ -912,31 +905,6 @@ export class Overseer {
     return out;
   }
 
-  /** The developer's messages in this chat, newest first, as far back as a press is remembered. */
-  private turnsHere(paseo: OverseerPaseo, agentId: string): Promise<AskTurn[]> {
-    return this.once(`turns:${agentId}`, () => developerTurns(limit => this.chatTail(paseo, agentId, limit), agentId, this.d.sources ?? NO_SOURCES, this.now(), PRESSES_BACK, () => false, true));
-  }
-  /**
-   * Their latest message and the ones before it, off the same read of the chat: a "not now" that comes in between is in
-   * both or in neither. Whoever wrote after them, it is theirs that counts; with none in the chat, the transcript's.
-   */
-  private chatNow(paseo: OverseerPaseo, agentId: string): Promise<ChatNow> {
-    const read = async (): Promise<ChatNow> => {
-      const [turns, cards, asked] = await Promise.all([this.turnsHere(paseo, agentId), this.held?.presses() ?? [], this.held?.asked?.read() ?? { since: null, took: () => [] }]);
-      const turn = turns[0] ?? await this.developerTurn(paseo, agentId);
-      return { turn, turns: turns.length || !turn.message ? turns : [{ ...turn, message: turn.message }], cards, asked };
-    };
-    return this.call.getStore() ? read() : this.call.run(new Map(), read);
-  }
-  /** The chat's last entries. Within one call, a read at least as long as this one answers it, so there is one snapshot. */
-  private chatTail(paseo: OverseerPaseo, agentId: string, limit: number) {
-    const read = () => chatTail(options => paseo.agents.ref(agentId).timeline.refetch(options), limit), seen = this.call.getStore(), key = `tail:${agentId}`;
-    const had = seen?.get(key) as { limit: number; page: ReturnType<typeof read> } | undefined;
-    if (had && had.limit >= limit) return had.page;
-    const page = read();
-    seen?.set(key, { limit, page });
-    return page;
-  }
   /** What one start_workspace call read of the chat: the gate and the note share it. The claim reads again, and so does the next call. */
   private call = new AsyncLocalStorage<Map<string, unknown>>();
   private once<T>(key: string, read: () => Promise<T>): Promise<T> {
@@ -945,15 +913,6 @@ export class Overseer {
     if (!seen.has(key)) seen.set(key, read());
     return seen.get(key) as Promise<T>;
   }
-  /** Whether the developer's answer to that question still stands for this start, read anew: what a notice says has to hold for the next dry run. */
-  async stillCounts(paseo: OverseerPaseo, questionId: string, key: string | null): Promise<boolean> {
-    const s = await this.known();
-    if (!s.agentId || !this.held) return false;
-    const [turns, teams, cards] = await this.call.exit(() => Promise.all([this.turnsHere(paseo, s.agentId!), this.teams(), this.held!.presses()]));
-    const press = rememberedPress(turns, key, cards, teams);
-    return press?.kind === "press" && press.id === questionId;
-  }
-
   /**
    * start_workspace as an alias of New's `dispatch` (action Create PR) for one release: the same dry run and confirm,
    * and the same records, Undo and failure handling as New. The developer's words go as the source, or as the note
@@ -969,45 +928,40 @@ export class Overseer {
     if (where.kind === "refused") throw new Error(where.message);
     const { key, keys, also, brief, note } = await this.startWords(paseo, s, args, where.kind === "other" ? taskRef : task => askedKeys(parseSource(task), []));
     const source = key ?? args.task!;
-    const input = { source, ...(note && note !== source.trim() ? { note } : {}), actionId: args.pr === false ? HANDOFF_ACTION : "pr", ...(project ? { projectId: project.id } : {}), ...(args.base ? { base: args.base } : {}), ...(args.title ? { title: args.title } : {}), ...(agentPickOf(args) ? { agent: agentPickOf(args) } : {}) };
+    const input = { source, ...(args.asked ? { asked: args.asked } : {}), ...(note && note !== source.trim() ? { note } : {}), actionId: args.pr === false ? HANDOFF_ACTION : "pr", ...(project ? { projectId: project.id } : {}), ...(args.base ? { base: args.base } : {}), ...(args.title ? { title: args.title } : {}), ...(agentPickOf(args) ? { agent: agentPickOf(args) } : {}) };
     const actor = agentActor(s.agentId!, OVERSEER_TITLE);
-    if (where.kind === "other") { const { agent, ...rest } = input; return this.planRemote(paseo, where, { ...rest, ...(agent ? { agent } : {}), ...(args.project ? { projectId: project?.name ?? args.project } : {}) }, keys, [alsoLine(also, input.actionId), brief], project?.id ?? null); }
+    if (where.kind === "other") { const { agent, asked, ...rest } = input; return this.planRemote(paseo, where, asked, { ...rest, ...(agent ? { agent } : {}), ...(args.project ? { projectId: project?.name ?? args.project } : {}) }, keys, [alsoLine(also, input.actionId), brief], project?.id ?? null); }
     const full = { ...input, ...(also.length ? { also } : {}), ...(brief ? { context: brief } : {}) };
     // What it would pick by itself: the card names only what was picked and differs. Unknown, it names each pick.
     const { title: _t, base: _b, agent: _a, ...bare } = full, picked = args.title || args.base || full.agent;
     const [planned, alone] = await Promise.all([dispatcher.preview(full, actor), picked ? dispatcher.preview(bare, DEVELOPER).catch(() => null) : null]);
-    let p = planned, words = note;
-    // Only the developer's yes is missing: a card's press gives it. What they last said was about something else.
-    if (p.gate && full.note) { words = null; delete full.note; p = await dispatcher.preview(full, actor); }
-    // The card asks for the go-ahead, so the gate's own advice to ask in words goes.
-    const blockers = p.blockers.map(b => b === p.gate && p.blockers.length === 1 ? b.replace(/ If they (?:haven't asked|want more), ask once.*$/, "").replace(/; otherwise answer them.*$/, ".") : b);
+    const p = planned, blockers = [...p.blockers];
     const origin = args.pr === false ? await this.relayOrigin(paseo, s.agentId!, args.task ?? "") : null;
     if (wanted && !project) blockers.unshift(`No project "${args.project}".`);
     const plan = { title: p.title, branch: p.branch, base: p.base?.name ?? null, project: p.where.projectName, ...(p.agent ? { agent: p.agent } : {}), firstMessage: p.instructions };
-    const { note: _said, context: _brief, ...rest } = full;
+    const { note: _said, context: _brief, asked: _asked, ...rest } = full;
     const usual = picked ? alone : p;
     const own = [...(args.title && keys.length && usual?.title !== p.title ? ["name" as const] : []), ...(usual?.base?.name !== p.base?.name ? ["base" as const] : []), ...(usual?.agent !== p.agent ? ["agent" as const] : [])];
     // a-press-runs-its-plan: what the card names is picked now, so the press starts that and nothing else.
     const fresh: FrozenPlan = { id: randomUUID(), instructions: p.instructions, agent: p.agent ?? "", taken: p.taken ?? [], ...(args.pr === false ? { origin } : {}),
       input: { ...rest, projectId: p.where.projectId, ...(p.base ? { base: p.base.name } : {}), ...(p.branch ? { branch: p.branch } : {}), ...(p.workspace ? { workspace: p.workspace } : {}), ...(key || args.title ? { title: p.title } : {}), ...(p.agentPick?.own ? { agent: p.agentPick.own } : {}) },
-      view: { title: p.title, project: p.where.projectName, base: p.base?.name ?? null, branch: p.branch, keys, own, brief: cardBrief({ keys, brief, task: args.task ?? "", note: words }) } };
+      view: { title: p.title, project: p.where.projectName, base: p.base?.name ?? null, branch: p.branch, keys, own, brief: cardBrief({ keys, brief, task: args.task ?? "", note }) } };
     // Planned again just as it stands on an open card: that plan, so there is never a second one for the same work.
     const { same = null, near = "" } = await this.held?.onCard(fresh) ?? {};
     // Asked for in chat since a note: this start stands on that, so it doesn't take the note along. The claim uses the approval up.
-    const ended = same?.approved && p.gate ? await this.approvalEnded(paseo, s.agentId!, same.id) : null;
-    const onCard = same?.approved && !p.gate ? null : ended ? { ...same!, approved: false } : same;
+    const onCard = same?.approved && !p.gate ? null : same;
     const frozen = onCard ? { ...fresh, id: onCard.id } : fresh, id = frozen.id;
     // Approved with a note already: only reading that note is missing, which confirm sees to.
-    if (p.gate && (ended || onCard?.approved)) blockers.splice(blockers.indexOf(p.gate), 1, ...ended ? [ended] : []);
+    if (p.gate && onCard?.approved) blockers.splice(blockers.indexOf(p.gate), 1);
     // An approved one can go on a card again instead, when its note says no.
     const planId = blockers.length ? null : id, askPlanId = p.gate && blockers.length <= 1 && (blockers.length || onCard?.approved) ? id : null;
-    if (planId || askPlanId) this.plans.set(id, { expiresAt: this.now() + 10 * 60_000, frozen, run: async () => {
-      const out = await dispatcher.dispatch({ ...full, id, expectHash: p.hash }, actor);
+    if (planId || askPlanId) this.plans.set(id, { expiresAt: this.now() + 10 * 60_000, frozen, ...(args.asked ? { asked: args.asked } : {}), run: async (_paseo, asked) => {
+      const out = await dispatcher.dispatch({ ...full, ...(asked ? { asked } : {}), id, expectHash: p.hash }, actor);
       // A handoff is remembered with where the request came from, so the workspace's Done and asks come back there.
       if (args.pr === false) await this.d.handoffs?.started({ dispatchId: out.dispatchId, title: out.record.title, origin }).catch(() => undefined);
-      return { started: true, dispatchId: out.dispatchId, title: out.record.title, branch: out.record.branch, project: out.record.projectName, note: args.pr === false ? handoffNote(out.record.title, origin) : STARTING_NOTE };
+      return { started: true, dispatchId: out.dispatchId, title: out.record.title, branch: out.record.branch, project: out.record.projectName, note: await this.startNote(out.dispatchId) ?? (args.pr === false ? handoffNote(out.record.title, origin) : STARTING_NOTE), ...(out.plan?.said ? { said: out.plan.said } : {}) };
     } });
-    return { dryRun: true, planId, plan, ...(p.taken?.length ? { existing: p.taken } : {}), blockers, ...(askPlanId ? { askPlanId } : {}), next: planId && onCard?.approved ? `The developer approved this on ${onCard.questionId} already, with a note: read it first. If the note says go, call start_workspace with confirm=true and planId=${planId}, then tell the developer in one line. If it says no and they should be asked again, ask with needs_you and approves: [askPlanId].` : askPlanId ? onCard && !ended ? `This plan is on ${onCard.questionId}'s card already, waiting for the developer's press. Don't ask again.` : ASK_NEXT + near : planId ? `Call start_workspace with confirm=true and planId=${planId}. Then tell the developer in one line.${near}` : "Blocked; resolve the blockers first." };
+    return { dryRun: true, planId, plan, ...(p.taken?.length ? { existing: p.taken } : {}), ...(p.said ? { said: p.said } : {}), blockers, ...(askPlanId ? { askPlanId } : {}), next: planId && onCard?.approved ? `The developer approved this on ${onCard.questionId} already, with a note: read it first. If the note says go, call start_workspace with confirm=true and planId=${planId}, then tell the developer in one line. If it says no and they should be asked again, ask with needs_you and approves: [askPlanId].` : askPlanId ? onCard ? `This plan is on ${onCard.questionId}'s card already, waiting for the developer's press. Don't ask again.` : ASK_NEXT + near : planId ? `Call start_workspace with confirm=true and planId=${planId}. Then tell the developer in one line.${near}` : "Blocked; resolve the blockers first." };
   }
 
   /** What a start works from: its issues (the first is the source), the Assistant's brief and the developer's words. */
@@ -1023,38 +977,39 @@ export class Overseer {
     const [key = null, ...also] = keys;
     const brief = key ? briefLines(args.task, keys) : "";
     if (brief && args.task!.length > BRIEF_MAX) throw new Error(`start_workspace: with ${keys.join(", ")}, task takes at most ${BRIEF_MAX} characters (this one has ${args.task!.length}). The new agent reads the issues itself: keep only what they don't say.`);
-    // Started on an earlier press: the note is that answer's, not whatever they said since. `gateRef`: work without a
-    // Linear key is looked up by the reference that path's gate asks about, so both find the same press.
-    const chat = await this.chatNow(paseo, s.agentId!), { turn, turns, cards } = chat, work = [args.title, args.task].filter(Boolean).join("\n");
-    const note = notesFor(keys.length ? keys : [gateRef(args.task!)].flat(), turn, turns, cards, teams, k => {
-      const a = this.askedFor(chat, k, { handoff: args.pr === false, work, teams });
-      return a?.kind === "open" ? { message: a.guess ? null : a.turn.message, turn: a.index, named: a.named } : null;
-    });
+    // `gateRef`: work without a Linear key is looked up by the reference that path's gate asks about, so both find the same press.
+    const { note } = await this.grounds(paseo, s, keys.length ? keys : gateRef(args.task!), args.asked, [args.title, args.task].filter(Boolean).join("\n"));
     return { key, keys, also, brief, note, teams };
   }
 
+  /** `dispatch` on another host, when the Assistant asks for it: start_workspace's own dry run, and its confirm. */
+  async dispatchElsewhere(paseo: OverseerPaseo, caller: string, target: { hostId: string; label: string }, asked: string | undefined, input: NonNullable<OutboxItem["dispatch"]>): Promise<object | null> {
+    if (!await this.isAssistant(agentActor(caller, null))) return null;
+    const source = parseSource(input.source);
+    return this.planRemote(paseo, target, asked, input, source.kind === "linear" && source.key ? [source.key] : [], [], null);
+  }
   /**
    * start_workspace on another host (invariant 505): the same gate (the developer asked for it), then queued for that
    * host; the app starts it there through its own Dispatch. Its project may be a name (that host's ids aren't known here).
    */
-  private async planRemote(paseo: OverseerPaseo, target: { hostId: string; label: string }, input: NonNullable<OutboxItem["dispatch"]>, keys: readonly string[], more: readonly string[], projectHere: string | null) {
+  private async planRemote(paseo: OverseerPaseo, target: { hostId: string; label: string }, asked: string | undefined, input: NonNullable<OutboxItem["dispatch"]>, keys: readonly string[], more: readonly string[], projectHere: string | null) {
     const blockers: string[] = [], ask = keys.length ? keys : taskRef(input.source);
-    const work = [input.title, input.source].filter(Boolean).join("\n"), gate = await this.newWorkspaceGate(paseo, ask, false, work);
-    if (gate) blockers.push(gate);
+    const work = [input.title, input.source].filter(Boolean).join("\n"), { refusal, said } = await this.newWorkspaceGate(paseo, ask, asked, work);
+    if (refusal) blockers.push(refusal);
     // That host's copy may be older than several issues and the brief: they go after the words, in the same message.
     const extra = more.filter(Boolean).join("\n\n");
     if (extra) input = { ...input, note: [input.note, extra].filter(Boolean).join("\n\n") };
     if (extra && input.note!.length > 4000) blockers.push("The brief is too long to go to another host with the developer's words. Shorten task.");
     if (!this.d.fleet?.queueDispatch) blockers.push("This Follow-up can't queue for another host.");
     const planId = blockers.length ? null : randomUUID();
-    if (planId) this.plans.set(planId, { expiresAt: this.now() + 10 * 60_000, run: async paseo => {
+    if (planId) this.plans.set(planId, { expiresAt: this.now() + 10 * 60_000, ...(asked ? { asked } : {}), run: async (paseo, asked) => {
       const title = clipText((input.title ?? (keys.length > 1 ? keys.join(", ") : input.source)).replace(/\s+/g, " ").trim(), 200);
       const start = { id: unrecorded(planId), keys: [...keys], projectId: projectHere, title: input.title ?? titleFor(parseSource(input.source)) };
-      const item = await this.claimed(paseo, { ...start, branch: null, ask, work }, () => this.d.fleet!.queueDispatch!(target, input, title, start), target.label);
-      return { queued: true, id: item.id, host: target.label, note: `Queued for ${target.label}: it starts there the next time the app is open with both hosts online. Tell the developer in one line. A notice tells you if it doesn't start.` };
+      const item = await this.claimed(paseo, { ...start, branch: null, ask, ...(asked ? { asked } : {}), work }, () => this.d.fleet!.queueDispatch!(target, input, title, start), target.label);
+      return { queued: true, id: item.id, host: target.label, note: `Queued for ${target.label}: it starts there the next time the app is open with both hosts online. Tell the developer in one line. A notice tells you if it doesn't start. No link comes back to where they asked. Undo is in New on ${target.label}, for an hour (10 minutes where Follow-up is older than 2.12, without its check for unsaved work).` };
     } });
     const plan = { host: target.label, title: input.title ?? null, project: input.projectId ?? null, base: input.base ?? null, note: `Starts on ${target.label}; its own Dispatch picks the project, branch and agent there.` };
-    return { dryRun: true, planId, plan, blockers, next: planId ? `Call start_workspace with confirm=true and planId=${planId}. Then tell the developer in one line.` : "Blocked; resolve the blockers first." };
+    return { dryRun: true, planId, plan, ...(said ? { said } : {}), blockers, next: planId ? `Call start_workspace with confirm=true and planId=${planId}. Then tell the developer in one line.` : "Blocked; resolve the blockers first." };
   }
 
   /** Dry run: the workspace Follow-up would start. Runs only after the developer asked for or approved it. */
@@ -1075,8 +1030,8 @@ export class Overseer {
     const blockers: string[] = [];
     if (!project) blockers.push(projects.length ? `Pick a project: ${projects.slice(0, 8).map(p => p.name).join(", ")}.` : "No Paseo project is available.");
     const ask = keys.length ? keys : taskRef(task);
-    const work = `${title}\n${task}`, gate = await this.newWorkspaceGate(paseo, ask, args.pr === false, work);
-    if (gate) blockers.push(gate);
+    const work = `${title}\n${task}`, { refusal, said } = await this.newWorkspaceGate(paseo, ask, args.asked, work);
+    if (refusal) blockers.push(refusal);
     const pickArgs = agentPickOf(args);
     // A partial pick keeps the rest of the agent this path starts without one (the provider below, in bypass on Claude).
     const fallback = this.d.provider?.split("/")[0] ?? "claude";
@@ -1084,7 +1039,7 @@ export class Overseer {
     if (own?.refusal) blockers.push(own.refusal);
     const plan = { title, branch, base, project: project?.name ?? null, ...(own ? { agent: [own.pick.provider, own.pick.model, own.pick.thinking].filter(Boolean).join(" ") } : {}), firstMessage: this.firstMessage(task, words, args.pr === false) };
     const planId = blockers.length ? null : randomUUID();
-    if (planId) this.plans.set(planId, { expiresAt: this.now() + 10 * 60_000, run: paseo => this.claimed(paseo, { id: unrecorded(planId), keys, projectId: project!.id, branch, title, ask, handoff: args.pr === false, work }, async () => {
+    if (planId) this.plans.set(planId, { expiresAt: this.now() + 10 * 60_000, ...(args.asked ? { asked: args.asked } : {}), run: (paseo, asked) => this.claimed(paseo, { id: unrecorded(planId), keys, projectId: project!.id, branch, title, ask, ...(asked ? { asked } : {}), work }, async () => {
       // Work with no issue and no asked-for title gets Paseo's own AI name from the task (invariant 458).
       const w = await paseo.workspaces.create({ ...workspaceName(title, key || args.title ? null : task), source: { kind: "worktree", projectId: project!.id, action: "branch-off", baseBranch: base, branchName: branch } });
       // The developer's default model for the provider, in bypass like his other agents.
@@ -1096,7 +1051,7 @@ export class Overseer {
       if (args.pr === false) await this.d.handoffs?.started({ workspaceId: w.id, agentId: agent.id, title, origin }).catch(() => undefined);
       return { started: true, workspaceId: w.id, agentId: agent.id, title, branch, ...(args.pr === false ? { note: handoffNote(title, origin) } : {}) };
     }) });
-    return { dryRun: true, planId, plan, blockers, next: planId ? `Call start_workspace with confirm=true and planId=${planId}. Then tell the developer in one line.` : "Blocked; resolve the blockers first." };
+    return { dryRun: true, planId, plan, ...(said ? { said } : {}), blockers, next: planId ? `Call start_workspace with confirm=true and planId=${planId}. Then tell the developer in one line.` : "Blocked; resolve the blockers first." };
   }
   /** The fallback's first message: an issue by its key plus the developer's own words; work with no issue, its task. */
   private firstMessage(task: string, { key, also, brief, note }: { key: string | null; also: string[]; brief: string; note: string | null }, handoff = false): string {
@@ -1105,36 +1060,22 @@ export class Overseer {
     if (!key) return forwardText(`${note && note !== task.trim() ? `${task}\n\n${note}` : task}${how}`);
     return forwardText([`Work on ${key}. Read the issue and its comments yourself.${how}`, note, alsoLine(also, handoff ? HANDOFF_ACTION : "pr"), brief].filter(Boolean).join("\n\n"));
   }
-  /** Why a plan the developer approved with a note doesn't stand any more, for the dry run and the confirm alike; null while it does, and for any other plan. */
-  private async approvalEnded(paseo: OverseerPaseo, agentId: string, planId: string): Promise<string | null> {
-    const noted = await this.held?.approvedOn(planId);
-    if (!noted) return null;
-    return (await this.endedOn(paseo, agentId, noted.questionId, noted.keys))?.why ?? null;
+  /** What the Assistant is told when Follow-up says the start itself, or null. */
+  private async startNote(dispatchId: string): Promise<string | null> {
+    const on = await this.d.handoffs?.saidOn?.(dispatchId).catch(() => null);
+    return on ? `Starting in the background. Once it runs, Follow-up tells the developer on ${CHANNEL_NAMES[on.channel]}, where they asked, with its link and Undo for an hour: don't say it there too.` : null;
   }
-  /** The same for a plan that is starting, read anew right before it does. */
-  async approvalGone(paseo: OverseerPaseo, questionId: string, keys: readonly string[]): Promise<{ why: string; lost: boolean } | null> {
-    const s = await this.known();
-    return s.agentId && this.held ? this.call.exit(() => this.endedOn(paseo, s.agentId!, questionId, keys)) : null;
-  }
-  /** `lost`: nobody can tell, which is no "no". */
-  private async endedOn(paseo: OverseerPaseo, agentId: string, questionId: string, keys: readonly string[]): Promise<{ why: string; lost: boolean } | null> {
-    const [turns, teams, cards] = await Promise.all([this.turnsHere(paseo, agentId), this.teams(), this.held!.presses()]);
-    const since = (keys.length ? keys : [null]).map(k => endedSince(turns, questionId, k, cards, teams)).find(Boolean);
-    return !since ? null : { lost: since === "lost", why: since === "lost" ? `The developer's answer to ${questionId} isn't in what can be read of the chat, so nobody can tell whether it still stands. Nothing started. If they still want it, put it on a card.` : endedLine(questionId, since) };
-  }
-  private async confirm(paseo: OverseerPaseo, planId: string | undefined) {
+  private async confirm(paseo: OverseerPaseo, planId: string | undefined, given: string | undefined) {
     if (!planId) throw new Error("start_workspace: confirm needs the planId from the dry run.");
-    const s = await this.state();
-    const ended = await this.approvalEnded(paseo, s.agentId!, planId);
-    if (ended) throw new Error(ended);
-    const onCard = await this.held?.confirm(planId, agentActor(s.agentId!, OVERSEER_TITLE));
+    const s = await this.state(), asked = given ?? this.plans.get(planId)?.asked;
+    const onCard = await this.held?.confirm(planId, agentActor(s.agentId!, OVERSEER_TITLE), asked);
     if (onCard && "waits" in onCard) return { started: false, note: `Approved, and on its way: ${onCard.waits} Don't start it again.` };
-    if (onCard) { this.plans.delete(planId); return { started: true, dispatchId: onCard.dispatchId, title: onCard.record.title, branch: onCard.record.branch, project: onCard.record.projectName, note: STARTING_NOTE }; }
+    if (onCard) { this.plans.delete(planId); return { started: true, dispatchId: onCard.dispatchId, title: onCard.record.title, branch: onCard.record.branch, project: onCard.record.projectName, note: await this.startNote(onCard.dispatchId) ?? STARTING_NOTE }; }
     const plan = this.plans.get(planId);
     if (!plan || plan.expiresAt <= this.now()) throw new Error("This plan expired or was used. Run the dry run again.");
     this.plans.delete(planId);
     // Refused by the gate: the plan can still go on a card.
-    return plan.run(paseo).catch(error => { if (plan.frozen) this.plans.set(planId, plan); throw error; });
+    return plan.run(paseo, asked).catch(error => { if (plan.frozen) this.plans.set(planId, plan); throw error; });
   }
 }
 
@@ -1143,23 +1084,6 @@ export type OverseerAgentSetting = { provider: string; model: string | null; thi
 export const DEFAULT_OVERSEER_AGENT: OverseerAgentSetting = { provider: "claude", model: null, thinking: null, mode: "bypassPermissions" };
 /** Identifies a setting: the default is plain "claude", so older Overseers (no recorded agent) match it. */
 export const settingKey = (s: OverseerAgentSetting) => s.provider === "claude" && !s.model && !s.thinking && s.mode === "bypassPermissions" ? "claude" : [s.provider, s.model ?? "", s.thinking ?? "", s.mode ?? ""].join("|");
-
-/**
- * What the Overseer said between the developer's previous message and `prompt` (newest last): its reply text and
- * its tool calls' input (a needs_you card's ask and decisions), as one text whose keys a bare "yes" approves.
- */
-export function proposalBefore(items: unknown[], prompt: string): string {
-  const at = items.map(i => (i as { type?: string; text?: unknown })?.type === "user_message" && (i as { text?: unknown }).text === prompt).lastIndexOf(true);
-  const out: string[] = [];
-  for (let i = (at < 0 ? items.length : at) - 1; i >= 0; i--) {
-    const it = items[i] as { type?: string; text?: unknown; detail?: unknown; input?: unknown; arguments?: unknown } | null;
-    if (!it || typeof it !== "object") continue;
-    if (it.type === "user_message") break;
-    if (it.type === "assistant_message" && typeof it.text === "string") out.unshift(it.text);
-    else if (it.type === "tool_call") { const body = it.detail ?? it.input ?? it.arguments; if (body) out.unshift(typeof body === "string" ? body : JSON.stringify(body)); }
-  }
-  return out.join("\n");
-}
 
 const NO_SOURCES: Sources = { ledger: async () => [], defer: async () => false, session: async () => false, schedule: async () => false };
 

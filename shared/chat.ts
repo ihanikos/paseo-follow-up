@@ -134,7 +134,7 @@ export function toolRow(tool: FollowTool, status: "running" | "completed" | "fai
     case "note_question": return { ...base, state: "done", line: "Added to Your questions", more: [str(input.question), "The answer is kept when this turn ends."].filter(Boolean).join("\n\n") };
     case "context_reply": return { ...base, state: "done", line: "Answered your question", more: str(input.text) || more };
     case "record_answer": return { ...base, state: "done", line: `${str(input.id)} · answer recorded: ${firstLine(str(input.choice))}`, more: str(input.words) || more };
-    case "withdraw_question": return { ...base, state: "done", line: `${str(input.id)} · withdrawn: ${firstLine(str(input.reason))}`, more };
+    case "withdraw_question": return { ...base, state: "done", line: `${input.id === "card" ? "Its ask" : str(input.id)} · withdrawn: ${firstLine(str(input.reason))}`, more };
     case "set_spec": {
       const kept = result?.applied === false;
       return { ...base, state: "done", line: kept ? "Spec link kept · the developer chose it" : `Spec link: ${firstLine(str(input.title)) || specHost(str(input.url))}`, more: str(result?.message) || more };
@@ -192,6 +192,9 @@ export const TOOL_PRESENTATION: Record<string, "routine" | "moment"> = {
   declare_done: "moment", ask_question: "moment", note_question: "moment", show_card: "moment",
 };
 
+/** The moments of TOOL_PRESENTATION, which is all the app has to know of it: the table itself stays out of its bundle. */
+export const MOMENTS: readonly string[] = ["declare_done", "ask_question", "note_question", "show_card"];
+
 /** The fields of Paseo's tool_call timeline item that the transform reads. */
 export type TimelineToolCall = { type: "tool_call"; callId: string; name: string; status: "running" | "completed" | "failed" | "canceled"; error: unknown; detail: unknown; /** Paseo 0.20.3+ (shared/tool-name.ts). */ mcp?: unknown };
 
@@ -223,7 +226,7 @@ export function followTimelineItem(item: TimelineToolCall, ledger: MomentLedger)
   const call = followCall(item);
   if (!call) return undefined;
   const { tool, input, output } = call;
-  if (TOOL_PRESENTATION[tool] !== "moment" || item.status !== "completed" || call.isError) return undefined;
+  if (!MOMENTS.includes(tool) || item.status !== "completed" || call.isError) return undefined;
   const row = toolRow(tool, "completed", input, output);
   if (tool !== "declare_done") return row;
   if (!row.done) return undefined;

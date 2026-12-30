@@ -1,0 +1,1 @@
+- Words you speak to an agent through a voice plugin no longer count as an answer to its question or as your OK. The question stays open until you press an option or type it.

@@ -13,7 +13,7 @@ import type { BatchKind } from "../shared/pr-inbox";
 // a-press-runs-any-plan: every tool is sorted, every field of a settings tool too, and the words say what would be done. Invented data only.
 
 test("a new tool is put on the list once: on a card, or why not", () => {
-  const on = Object.keys(ON_A_CARD), all = [...on, ...Object.keys(OFF_CARD), ...READ_ONLY_TOOLS], known = [...AGENT_TOOLS, "send_to_agent", "pr_step"];
+  const on = Object.keys(ON_A_CARD), all = [...on, ...Object.keys(OFF_CARD), ...READ_ONLY_TOOLS], known = [...AGENT_TOOLS, "send_to_agent", "pr_step", "pr_answers"];
   assert.deepEqual(known.filter(t => !all.includes(t)), [], "put it in ON_A_CARD with the worker's words for it, or in OFF_CARD with why (server/card-acts.ts)");
   assert.deepEqual(all.filter((t, i) => all.indexOf(t) !== i), [], "on the list once");
   assert.deepEqual(all.filter(t => !known.includes(t)), [], "a tool that is gone");
@@ -108,7 +108,9 @@ test("how pull requests ship: what merges or posts by itself is said in plain wo
   const ship = (change: object, config = flows()) => said("set_pr_workflow", { change }, {}, works(config));
   assert.deepEqual(ship({ repo: "acme/app", mergeMethod: "rebase" }), { label: "Change a setting for acme/app: Merge method: rebase (now squash)" });
   assert.deepEqual(ship({ repo: "acme/app", review: "none" }), { label: "Let agents merge their own pull requests in acme/app without a review", consequence: "Now a person reviews and merges them." });
-  assert.deepEqual(ship({ repo: "acme/app", reviewComments: "reply" }), { label: "Let agents reply and close review threads on GitHub in acme/app by themselves", consequence: "Now they only push the fix, and people write the comments." });
+  // "Fix and reply" alone: agents prepare, the developer sends. Only their own pick of the step lets agents send.
+  assert.deepEqual(ship({ repo: "acme/app", reviewComments: "reply" }), { label: "Change 1 setting for acme/app", consequence: "Review comments: agents prepare their replies, and you send them (now agents only push the fix, and people write the comments)." });
+  assert.deepEqual(ship({ repo: "acme/app", reviewComments: "reply", steps: { reply: "agent" } }), { label: "Let agents reply and close review threads on GitHub in acme/app by themselves", consequence: "Now they only push the fix, and people write the comments." });
   assert.match(ship({ repo: "acme/app", review: "team" }, flows({}, { "acme/app": { workflow: "solo" } })).label, /Review: a person reviews and merges \(now agents merge their own pull requests\)/);
   const pick = ship({ repo: "acme/app", workflow: "Solo" });
   assert.equal(pick.label, "Let agents merge their own pull requests in acme/app without a review, and use the workflow \"Solo\" in acme/app");
@@ -172,6 +174,7 @@ const SHIPS: Record<string, [change: object, config: PrWorkflowConfig, what: Reg
   define: [{ define: { name: "Fast" } }, flows(), /Make the workflow "Fast"/, /merge method squash/, null], edit: [{ edit: { workflow: "team", mergeMethod: "rebase" } }, flows(), /workflow "Team"/, /rebase/, /now squash/], delete: [{ delete: { workflow: "team", moveTo: "solo" } }, flows(), /Delete the workflow "Team"/i, /merge their own pull requests in your own repositories and every other repository/, /Now a person reviews/],
   rule: [{ rule: { other: "solo" } }, flows(), /every other repository/, /workflow "Solo"/, /now "Team"/], setting: [{ repo: "acme/app", setting: "graphite" }, flows(), /acme\/app: Shipping tool/, /Graphite/, /now Auto/], mergeMethod: [{ repo: "acme/app", mergeMethod: "merge" }, flows(), /acme\/app: Merge method/, /merge/, /now squash/],
   reviewFix: [{ repo: "acme/app", reviewFix: { kind: "command", command: "/tidy" } }, flows(), /acme\/app: Review fixes/, /\/tidy/, /now Follow-up's own steps/], reviewComments: [{ repo: "acme/app", reviewComments: "off" }, flows(), /acme\/app/, /sent no review comments/, /now agents only push the fix/], review: [{ repo: "acme/app", review: "none" }, flows(), /acme\/app/, /without a review/, /Now a person reviews/],
+  steps: [{ repo: "acme/app", steps: { reviewers: "agent" } }, flows(), /acme\/app/, /Let agents ask for reviews .* by themselves/, /Now that isn't set, so they ask first/],
   default: [{ default: "github" }, flows(), /for your own repositories and every other repository: Shipping tool/, /GitHub/, /now Auto/], deploy: [{ repo: "acme/app", deploy: { project: "acme-shop" } }, flows(), /acme\/app: Deploy check project/, /acme-shop/, /now not set/], mergeQueue: [{ repo: "acme/app", mergeQueue: { kind: "none" } }, flows({}, { "acme/app": { mergeQueue: { kind: "github" } } }), /acme\/app: Merge queue kind/, /none/, /now github/],
 };
 test("a workflow picked for a repository is a change where the rule picks the same one, and so is the pick going away", () => {

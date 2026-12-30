@@ -55,7 +55,7 @@ for (const [what, system, px] of [["a phone app", "ios", 700], ["a page not show
 });
 
 /** Boxes that draw one layout until they are measured and change it only when they turn out too narrow, or only draw a detail from it. */
-const ROWS = new Set(["alert-rows", "needs-you", "questions", "brief", "field", "your-questions", "label-tip", "catch-up", "archive-review", "row-chips", "copy-text", "kit", "home-list", "pr-review", "source-strip", "shown-cards", "home-chrome", "card-link", "rich-text", "split"]);
+const ROWS = new Set(["alert-rows", "needs-you", "questions", "brief", "field", "your-questions", "label-tip", "catch-up", "archive-review", "row-chips", "copy-text", "kit", "home-list", "pr-review", "source-strip", "shown-cards", "home-chrome", "card-link", "rich-text", "split", "command-row"]);
 test("every page and pane that picks its layout from a measured width reads it first", () => {
   const dir = new URL("../client/", import.meta.url);
   const measures = readdirSync(dir).filter(f => /\.tsx$/.test(f) && /onLayout[\s\S]{0,140}layout\.width/.test(readFileSync(new URL(f, dir), "utf8")));

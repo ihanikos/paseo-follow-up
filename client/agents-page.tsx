@@ -212,9 +212,12 @@ function QuestionRow({ theme, compact, settings }: Look & { settings: Questions 
     <Lined {...look}><SettingsAction label={tr("settings.questions.couldnTLoadTheQuestionMode")} hint={settings.error} actionLabel={tr("settings.questions.retry")} onPress={() => void settings.reload()} /></Lined>
     {settings.status === "invalid" && <Lined {...look}><SettingsAction label={tr("settings.questions.useTheDefaultWorkAround")} actionLabel={tr("settings.questions.reset")} disabled={settings.saving} onPress={() => void settings.reset()} /></Lined>}
   </>;
-  return <Lined {...look}><SettingsSelect<QuestionMode> label={tr("settings.questions.whileAQuestionIsOpen")} hint={QUESTION_MODE_RULES[settings.values.mode].hint} value={settings.values.mode} disabled={settings.saving}
+  return <><Lined {...look}><SettingsSelect<QuestionMode> label={tr("settings.questions.whileAQuestionIsOpen")} hint={QUESTION_MODE_RULES[settings.values.mode].hint} value={settings.values.mode} disabled={settings.saving}
     options={QUESTION_MODES.map(mode => ({ value: mode, label: QUESTION_MODE_RULES[mode].label }))}
-    onValueChange={mode => { void settings.save({ ...settings.values, mode }, settings.revision).then(saved => { if (saved) toast.show(tr("settings.questions.questions", { mode: QUESTION_MODE_RULES[mode].label }), { variant: "success" }); }, () => undefined); }} /></Lined>;
+    onValueChange={mode => { void settings.save({ ...settings.values, mode }, settings.revision).then(saved => { if (saved) toast.show(tr("settings.questions.questions", { mode: QUESTION_MODE_RULES[mode].label }), { variant: "success" }); }, () => undefined); }} /></Lined>
+    <Lined {...look}><SettingsSelect<"ask" | "do"> label={tr("settings.questions.ownIdeas")} hint={tr("settings.questions.ownIdeasHint")} value={settings.values.own_ideas} disabled={settings.saving}
+      options={[{ value: "ask", label: tr("settings.questions.ownIdeasAsk") }, { value: "do", label: tr("settings.questions.ownIdeasDo") }]}
+      onValueChange={own_ideas => void settings.save({ ...settings.values, own_ideas }, settings.revision)} /></Lined></>;
 }
 
 /** What few people change. The fold's words are the values themselves, and it counts the ones that aren't as they came. */

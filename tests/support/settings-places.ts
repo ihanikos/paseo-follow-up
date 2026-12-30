@@ -63,6 +63,7 @@ export const FIELD_PLACE: Record<string, string | string[] | { none: string }> =
   "set_question_mode.mode": "agents.what-follow-up-does-by-itself.while-a-question-waits-for-you",
   "set_question_mode.secret_lifetime": "agents.what-follow-up-does-by-itself.keep-secrets-i-gave-agents",
   "set_question_mode.still_needed_after": "agents.what-follow-up-does-by-itself.ask-about-tasks-nobody-touched-for",
+  "set_question_mode.own_ideas": "agents.what-follow-up-does-by-itself.work-you-didn-t-ask-for",
   "set_question_mode.still_needed_hide": "agents.what-follow-up-does-by-itself.ask-about-tasks-nobody-touched-for",
   // Each feature's one switch (set_feature).
   "feature.dispatch": "new.dispatch",
@@ -123,6 +124,7 @@ export const FIELD_PLACE: Record<string, string | string[] | { none: string }> =
   "set_pr_workflow.review": "reviewers.ways-to-ship.review",
   "set_pr_workflow.reviewComments": "reviewers.ways-to-ship.review-comments",
   "set_pr_workflow.reviewFix": "reviewers.ways-to-ship.fix-with",
+  "set_pr_workflow.steps": ["mark-it-ready-for-review", "ask-for-reviews", "comment-on-it", "change-labels-and-assignees", "change-its-base-branch", "close-or-reopen-it", "review-comments"].map(row => `reviewers.ways-to-ship.${row}`),
   "set_pr_workflow.mergeQueue": ["reviewers.how-they-ship.merge-queue", "reviewers.how-they-ship.label-goes-on"],
   "set_pr_workflow.deploy": { none: "a cloud project's names for one repository on this computer; an agent reads them from its deploy files" },
   "set_pr_sections.custom": { none: "the Pull requests page's own section menu" },

@@ -37,6 +37,9 @@ test("a multi-line command is refused at the tool, never joined or cut", () => {
   assert.match(commandError("echo \u001b[2J") ?? "", /control characters/);
   assert.match(commandError("x".repeat(501)) ?? "", /500/);
   assert.equal(commandError("make deploy && make verify"), null);
+  // the-card-shows-what-runs: nothing that acts in the terminal, can't be seen or turns the words around.
+  for (const c of ["\t", "\u009b31m", "\u0085", "\u202e", "\u2066", "\u200f", "\u061c", "\u200b", "\u200d", "\u2060", "\ufeff", "\u00ad", "\u3164", "\ufe0f", "\u2028", "\u2029", "\u{e0041}"]) assert.match(commandError(`echo a${c}b`) ?? "", /what the card shows must be what runs/, JSON.stringify(c));
+  for (const c of ["echo \u05e9\u05dc\u05d5\u05dd", "echo \u0645\u0631\u062d\u0628\u0627", "echo \u4f60\u597d caf\u00e9 cafe\u0301", "echo \u0928\u092e\u0938\u094d\u0924\u0947", "echo \u{1f680}", "awk '!seen[$0]++' a.txt | sort > \"b c\""]) assert.equal(commandError(c), null, c);
 });
 
 test("back-compat: one one-line sh block in an action's context becomes the command", () => {
@@ -306,4 +309,18 @@ test("a new press clears the card's earlier landing claim, so the line waits for
   const card = await readFile(join(root, "client/command-row.tsx"), "utf8");
   const open = card.slice(card.indexOf("const open = () => {"), card.indexOf("void openInTerminal("));
   assert.match(open, /CLAIM\.delete\(key!?\)/, "the claim is cleared before the new press's check starts");
+});
+
+test("a-typed-command-reports-its-end: the new tab starts what the worker prepared, and a plain terminal without it", async () => {
+  const start = { command: "/bin/sh", args: ["/data/launch.sh", "/data/run", "gh"] };
+  const open = async (prepare: () => Promise<typeof start | null>) => {
+    const made: Record<string, unknown>[] = []; const writes: string[] = [];
+    await openInTerminal({ create: async o => { made.push(o); return { id: "t", write: d => { writes.push(d); return d.length; } }; }, focus: () => undefined, workspaceId: "w", command: RUN, typed: new Map(), prepare, wait: async () => { await new Promise(r => setImmediate(r)); } });
+    assert.deepEqual(writes, [RUN], "typed, never run"); return made[0];
+  };
+  const plain = { workspaceId: "w", name: "gh auth login" };
+  assert.deepEqual(await open(async () => start), { ...plain, ...start });
+  assert.deepEqual(await open(async () => null), plain, "a shell that can't report");
+  assert.deepEqual(await open(async () => { throw new Error("no such RPC"); }), plain, "an older Follow-up on that host");
+  assert.deepEqual(await open(() => new Promise(() => undefined)), plain, "no answer in time");
 });

@@ -39,7 +39,7 @@ test("a card that comes back goes where its last message is: Slack, Telegram, or
   await slack.forward({ chatId: DM, bot: app, replyTo: ROOT }, "a1", ASSISTANT_KEY, cards[0]!);
 
   void f.held.stallNext();
-  for (const work of works) { f.typed(`yes, start a new workspace for ${work.title}`); void f.confirm((await f.plan(work)).planId ?? "").catch(() => undefined); await until(async () => !!(await f.question(ids[works.indexOf(work)]!)).closed, "the start in chat has its card"); }
+  for (const work of works) { f.asks(`yes, start a new workspace for ${work.title}`); void f.confirm((await f.plan(work)).planId ?? "").catch(() => undefined); await until(async () => !!(await f.question(ids[works.indexOf(work)]!)).closed, "the start in chat has its card"); }
   await f.parts.store.flush();
   for (const file of ["state.json", "overseer.json"]) await copyFile(join(f.root, file), join(host.directory, file));
   const saved: Record<string, string> = {

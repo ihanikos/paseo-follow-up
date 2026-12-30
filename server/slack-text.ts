@@ -65,6 +65,9 @@ export const slackText = {
   straight,
   /** An agent's answer that way, with what they asked. */
   straightAnswer: (a: StraightAnswer) => [straight(a.name), `You asked: ${esc(clipText(a.ask, 200))}`, "", a.kind === "answered" ? esc(straightWords(a.text)) : a.kind === "unread" ? `*${esc(a.name)}* answered only in its own chat in Paseo.` : `*${esc(a.name)}* couldn't be asked${a.text ? `: ${esc(a.text)}` : "."}`].join("\n"),
+  /** the-start-is-said-where-they-asked: the Assistant started it, under it an Undo button; then what Undo did. */
+  started: (name: string, url: string | null) => `Started ${url ? link(url, name) : `*${esc(name)}*`}. You can undo it for an hour.`,
+  undone: (name: string, kept: string | null) => `Undone: *${esc(name)}*. ${kept ? esc(kept) : "Its workspace is archived."}`,
   /** A decision an agent opened: its question and lettered options, and how to answer from here. */
   decision: (name: string, q: { title: string; question: string; options: readonly { letter: string; label: string; under?: string | null }[]; recommend?: string | null; /** Linked cards it can't send: named, to open in Paseo. */ cards?: readonly string[]; /** The question with its links (an-ask-shows-its-links), and the pages it links without naming them. */ asked?: readonly TextRun[]; links?: readonly { url: string; label: string }[]; /** Sent again: a letter in the thread may be for the older message, so only a press counts. */ again?: boolean }) =>
     [`*${esc(name)}* needs a decision: *${esc(q.title)}*`, ...(q.question ? ["", q.asked ? q.asked.map(r => r.url && r.url !== r.text ? link(r.url, r.text) : esc(r.text)).join("") : esc(q.question)] : []), ...(q.links?.length ? ["", ...q.links.map(l => link(l.url, l.label))] : []), ...(q.cards?.length ? ["", ...q.cards.map(c => `In Paseo: *${esc(c)}*`)] : []), ...(q.options.length ? ["", ...q.options.flatMap(o => [esc(optionLine(o, q.recommend)), ...(o.under ? [esc(o.under)] : [])])] : []), "",

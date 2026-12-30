@@ -81,6 +81,8 @@ test("slack-off-means-zero: the line is built only behind its switch, and every 
   const off = src.slice(src.indexOf("} else if (slackKept) {"), src.indexOf("}).catch(error => telegramLog(`slack: ${"));
   for (const step of ["slackGeneration++", "slackInboundKept?.stop(); slackInboundKept = null; slackInboundMade = null;", "slackRelayKept?.stop(); slackRelayKept = null; slackRelayMade = null;", "slackKept = null; slackMade = null;", "await line.stop();"]) assert.ok(off.includes(step), `off: ${step}`);
   assert.match(src, /if \(stopped \|\| generation !== slackGeneration\) \{ inbound\.stop\(\); throw/);
+  // Asked for while off, it refuses and keeps nothing: a kept refusal would answer every message after the next on.
+  assert.match(src, /const slackInbound = \(\): Promise<[^\n]*> => !slackKept \? Promise\.reject\(new Error\("The Slack line isn't on\."\)\) : slackInboundMade \?\?=/);
   // The conversation's parts (inbound, decisions, the relay) only reuse the built line, never build it.
   assert.match(src, /const slackBuilt = \(\) => \{ if \(!slackKept\) throw/);
   assert.match(src, /const slackOn = async \(\) => \{\n\s+if \(!await gate\("slack:run"\)\) throw new Error\(featureOffMessage\("slack"\)\);/);

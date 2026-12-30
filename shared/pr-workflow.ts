@@ -58,7 +58,7 @@ export const REVIEW_COMMENTS_LABELS: Record<ReviewComments, { label: string; hin
   off: { label: "Off", hint: "Follow-up sends no review-comment repairs. Threads still show on the PR." },
 };
 /** The words that would have an agent post or close a thread on GitHub; none may reach an agent under "fix". */
-export const THREAD_REPLY_WORDS = /reply\/resolve|reply to each|reply and resolve|resolve (it|the|addressed)|unresolved|replies? to (the |each )?thread/i;
+export const THREAD_REPLY_WORDS = /reply\/resolve|reply to each|reply and resolve|resolve (it|the|addressed)|unresolved|replies? to (the |each )?thread|pr_reply|pr_resolve/i;
 /** What a "fix" agent is told instead, in words that don't name a reply (one home: shared/agent-text.mjs). */
 export { FIX_ONLY_LINE } from "./agent-text.mjs";
 
@@ -249,5 +249,6 @@ export type AgentWorkflow = {
   mode: AgentMode; reviewFix: string | null; noReview?: boolean; noReviewRepos?: string[];
   elsewhere?: { repo: string; mode: AgentMode; reviewFix: string | null }[];
   /** Absent: "reply". */ reviewComments?: ReviewComments;
+  /** GitLab only, where no tool of Follow-up replies: the developer lets agents do it with glab. Absent: they may not. */ gitlabReplies?: true;
 };
 

@@ -1,0 +1,1 @@
+- Agents now keep their answers to review comments for you: one card per pull request shows them all in full, and Send them posts the ones that still fit. An agent you asked to answer the comments still does.

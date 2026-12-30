@@ -1,9 +1,11 @@
 import { writeFileAtomic } from "./atomic-write";
 import { HOOK_MARKER, LEGACY_HOOK_MARKER, withRuntimePrelude } from "../shared/legacy";
-import { readFile, writeFile, rm } from "node:fs/promises";
-import { join, relative, isAbsolute } from "node:path";
+import { readFile, writeFile, rm, stat } from "node:fs/promises";
+import { dirname, join, relative, isAbsolute } from "node:path";
 import { homedir, tmpdir } from "node:os";
 import { hookSource } from "./hook-source";
+import { guardSource } from "./pr-guard-source";
+import { guardHookSource } from "./pr-guard-hook-source";
 import { backupOnce, realpathNearest, writeTarget, writeThrough } from "./write-through";
 import { dueByAgent, pickNudges, type NudgeReceipt } from "../shared/task-due";
 import { dueBlock } from "../shared/turn-checks.mjs";
@@ -11,10 +13,14 @@ import type { Workspace } from "../shared/model";
 
 
 const events = ["SessionStart", "UserPromptSubmit", "PostToolUse", "Stop"];
+/** Before a shell command: the shell guard's own small script, beside the hook's (docs/prs.md#the-shell). Longer than it waits for the worker. */
+const GUARD = "pr-guard.sh", GUARD_HOOK = "pr-guard-hook.mjs", GUARD_ON = "Bash|Monitor", GUARD_TIMEOUT_S = 35;
 type Handler = { command?: string; [key: string]: unknown };
 type Group = { hooks?: Handler[]; [key: string]: unknown };
 type Settings = { hooks?: Record<string, Group[]>; [key: string]: unknown };
 const quote = (value: string) => "'" + value.replaceAll("'", "'\\''") + "'";
+/** The command that turns the shell guard on again while its switch (server/pr-guard.sh) is there, else null: the checks step says it, so it is never off silently. */
+export const guardOff = (directory: string): Promise<string | null> => { const at = join(directory, "pr-guard.off"); return stat(at).then(() => `rm ${quote(at)}`, () => null); };
 /**
  * The script's path as the hook command spells it. Under the home dir it starts from $HOME: settings files are often
  * shared between machines (a dotfiles repo), and an absolute /home/<user> path would run nothing for any other user
@@ -44,6 +50,9 @@ export function reconcileHooks(settings: Settings, script: string | null, home: 
   if (script) {
     const path = shellPath(script, home);
     for (const event of events) (next.hooks[event] ??= []).push({ hooks: [{ type: "command", command: `if [ -f ${path} ]; then node ${path}; fi ${HOOK_MARKER}`, timeout: 10 }] });
+    const guard = shellPath(join(dirname(script), GUARD), home);
+    // `|| :` because sh itself exits with 2 for a script it can't read, and 2 would stop every command.
+    (next.hooks.PreToolUse ??= []).push({ matcher: GUARD_ON, hooks: [{ type: "command", command: `if [ -f ${path} ] && [ -f ${guard} ]; then sh ${guard} || :; fi ${HOOK_MARKER}`, timeout: GUARD_TIMEOUT_S }] });
   }
   return next;
 }
@@ -81,6 +90,8 @@ export class AgentHooks {
   constructor(private directory: string, private clientEntry: string, private paths = [join(process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), ".claude"), "settings.json"), join(process.env.CODEX_HOME ?? join(homedir(), ".codex"), "hooks.json")]) {}
   async start(): Promise<void> {
     await writeFile(join(this.directory, "agent-hook.mjs"), withRuntimePrelude(hookSource), { mode: 0o600 });
+    await writeFile(join(this.directory, GUARD), guardSource, { mode: 0o600 });
+    await writeFile(join(this.directory, GUARD_HOOK), guardHookSource, { mode: 0o600 });
     await this.heartbeat();
     const results = await Promise.allSettled(this.paths.map(path => install(path, join(this.directory, "agent-hook.mjs"), this.directory)));
     const failed = results.flatMap(result => result.status === "rejected" ? [String((result.reason as Error)?.message ?? result.reason)] : []);

@@ -272,7 +272,7 @@ export function dispatchToast(r: DispatchRecord, now: number): DispatchToast {
     return { tone: "warning", message: `${name} didn't start: ${r.error ?? "unknown error"}`, actions: ["retry"], done: true, retry: remedy ? { label: remedy.label, field: remedy.field } : { label: "Try again", field: null } };
   }
   if (r.state === "queued" && r.error) return { tone: "info", message: `${name} is queued: Paseo can't be reached. Follow-up retries and Home shows it.`, actions: [], done: true };
-  if (r.state === "undone" || r.state === "cancelled") return { tone: "info", message: `${name}: ${r.state}`, actions: [], done: true };
+  if (r.state === "undone" || r.state === "cancelled") return { tone: "info", message: `${name}: ${r.state}${r.leftBehind ? `. ${r.leftBehind}` : ""}`, actions: [], done: true };
   // A cut title already ends in "…": never two.
   return { tone: "info", message: `Starting ${name}${name.endsWith("…") ? "" : "…"}`, actions: [], done: false };
 }
@@ -280,14 +280,14 @@ export function dispatchToast(r: DispatchRecord, now: number): DispatchToast {
 /** Home's row and the toast for a record: its one line, and whether Undo is still offered. */
 export function recordLine(r: DispatchRecord, now: number): { title: string; line: string; tone: "busy" | "done" | "failed" | "quiet"; undo: boolean; minutesLeft: number } {
   const undo = undoable(r, now);
-  const minutesLeft = undo ? Math.min(UNDO_WINDOW_MS / 60_000, Math.max(1, Math.ceil((Date.parse(r.undoUntil!) - now) / 60_000))) : 0;
+  const minutesLeft = undo ? Math.min((r.undoMs ?? UNDO_WINDOW_MS) / 60_000, Math.max(1, Math.ceil((Date.parse(r.undoUntil!) - now) / 60_000))) : 0;
   const where = `${r.actionName} · ${r.projectName}`;
   switch (r.state) {
     case "queued": return { title: r.title, line: r.error ? `${where} · waiting for Paseo` : `${where} · starting`, tone: "busy", undo: false, minutesLeft };
     case "creating": case "starting": return { title: r.title, line: `${where} · ${r.step ?? "starting"}`, tone: "busy", undo: false, minutesLeft };
     case "created": return { title: r.title, line: undo ? `${where} · started · Undo for ${minutesLeft} min` : `${where} · started`, tone: "done", undo, minutesLeft };
     case "failed": return { title: r.title, line: `Didn't start: ${r.error ?? "unknown error"} · ${where}`, tone: "failed", undo: false, minutesLeft };
-    case "undone": return { title: r.title, line: `${where} · undone, archived`, tone: "quiet", undo: false, minutesLeft };
+    case "undone": return { title: r.title, line: r.leftBehind ? `${where} · undone. ${r.leftBehind}` : `${where} · undone, archived`, tone: "quiet", undo: false, minutesLeft };
     default: return { title: r.title, line: `${where} · cancelled`, tone: "quiet", undo: false, minutesLeft };
   }
 }

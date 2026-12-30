@@ -4,6 +4,7 @@ import { attachSent, quiesce } from "./support/queue";
 /** The messages that reached agents through the inbox's queue, as { text, messageId }. */
 const sentOf = async (inbox: Inbox, dir: string) => { const sent = await attachSent(inbox, dir); return { get length() { return sent.length; }, map: <T>(f: (m: { text: string; messageId: string }) => T) => sent.map((text, i) => f({ text, messageId: sent.ids[i]! })), at: (i: number) => ({ text: sent[i]!, messageId: sent.ids[i]! }) }; };
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { spawn } from "node:child_process";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
@@ -476,6 +477,23 @@ test("invariant 280, the three paths on an Action card: an unrelated message lea
   assert.equal((await q.entry()).brief?.state, "open");
   await q.done();
 });
+test("a-typed-command-reports-its-end: the row says when the ask's command failed, so an open card reads its brief again", async () => {
+  const s = await service([agent({ id: "main" })], { calls: { main: { at: Date.parse(at(1)), turnId: "t1", call: { ask: "Rotate the staging API key", kind: "action" as const, command: "make rotate" } } } });
+  await s.inbox.turnEnded(main, { kind: "completed" }, "t1");
+  const row = async () => (await s.inbox.list()).rows.find(r => r.agentId === "main")!;
+  assert.equal((await row()).brief?.commandAt, undefined, "nothing ran yet");
+  const id = (await s.entry()).brief!.id;
+  await s.inbox.commandIs("main", id, { running: { at: at(2), terminal: "t1" } });
+  assert.equal((await row()).brief?.commandAt, at(2), "it started");
+  await s.inbox.commandIs("main", id, { ran: { code: 2, ms: 900, at: at(3) } });
+  assert.equal((await row()).brief?.commandAt, at(3), "it failed");
+  await s.done();
+  // The card's own read is every 30 s: found in the real app (2026-12-28), an open card said nothing for that long.
+  const card = readFileSync(new URL("../client/brief.tsx", import.meta.url), "utf8"), body = card.slice(card.indexOf("function BriefCardBody("));
+  assert.ok(body.indexOf("useCommandNow(deps, agentId)") > 0 && body.indexOf("useCommandNow(deps, agentId)") < body.indexOf("  return"), "the one card every surface draws follows it (the chat, Home, Catch up, the panel)");
+  for (const f of ["../index.client.tsx", "../client/home.tsx"]) assert.match(readFileSync(new URL(f, import.meta.url), "utf8"), /row: agentId => inbox\.rows\(\)[^\n]*rows: inbox,/, "and is handed the store its row comes from");
+  assert.match(readFileSync(new URL("../index.server.ts", import.meta.url), "utf8"), /inbox\.commandIs\(agentId, brief\.id, now\);\n\s+if \(briefs\.length\) feeds\.inbox\(\);/, "and the worker pushes the row at once");
+});
 test("invariant 280: an unrelated message while an Action card is open keeps its Needs-you row and the count through the agent's turn", async () => {
   const actionCall = { ask: "Rotate the staging API key", kind: "action" as const };
   const main0 = agent({ id: "main" });
@@ -887,6 +905,27 @@ test("invariant 432: a developer message after a turn that stated nothing notes 
   assert.deepEqual(replied.at(-1), ["main", []], "nothing for the agent to record");
   await assert.rejects(s.inbox.recordReply("main"), /no open card/, "and record_answer agrees there is no card");
   await s.done();
+});
+test("an-ask-can-be-taken-back: after a done the older ask stands, and withdraw_question \"card\" closes it with the reason", async () => {
+  const ask = { ask: "Get dana or lee to approve #12 and #14", kind: "action" as const };
+  const s = await service([agent({ id: "main" })], { calls: { main: { at: Date.parse(at(1)), turnId: "t1", call: ask } } });
+  await s.inbox.turnStarted(main, "t1"); await s.inbox.turnEnded(main, { kind: "completed" }, "t1");
+  const before = await s.entry();
+  // The next turn says nothing is needed.
+  const later = await service([agent({ id: "main" })], { calls: { main: { at: Date.parse(at(1)), turnId: "t2", call: doneCall } } });
+  await later.inbox.store.mutate(st => { st.entries.main = before; });
+  await later.inbox.turnEnded(main, { kind: "completed" }, "t2");
+  assert.equal((await later.inbox.standingCard("main"))?.id, before.brief!.id, "the finish didn't close it, so the reply can name it");
+  assert.equal((await later.inbox.withdrawCard("main", "Both are  merged.")).state, "superseded");
+  const e = await later.entry();
+  assert.equal(e.brief?.outcome, "The agent took this back · Both are merged"); assert.equal(e.needs, null); assert.notEqual(e.brief?.answeredBy, "developer", "never the developer's answer");
+  assert.equal(await later.inbox.standingCard("main"), null);
+  await assert.rejects(later.inbox.withdrawCard("main", "Again."), /no open card to withdraw/);
+  // A card about stored questions closes through them.
+  await later.inbox.store.mutate(st => { st.entries.main = { ...before, brief: { ...before.brief!, questionIds: ["Q4"] } }; });
+  assert.equal(await later.inbox.standingCard("main"), null, "its questions are named on their own");
+  await assert.rejects(later.inbox.withdrawCard("main", "Settled."), /asks Q4: call withdraw_question with that question's id/);
+  await s.done(); await later.done();
 });
 test("invariant 432: record_answer \"card\" takes exactly the cards a developer message notes", async () => {
   for (const [call, takes] of [[{ ask: "Rotate the staging API key", kind: "action" as const }, true], [{ ask: "Nothing needed: the export runs nightly now", kind: "done" as const }, false]] as const) {

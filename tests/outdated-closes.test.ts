@@ -73,6 +73,13 @@ test("a dry run only logs what it would close, once", async t => {
   assert.equal(isOpen(w.questions[1]!), true);
 });
 
+test("an-ask-can-be-taken-back: why an ask is in doubt is known after a pass, for the agent that says it is done", async t => {
+  const f = await worker(t, { workspaces: [ws([])], cards: [card("Merge #12, then deploy it"), card("Pick a name", { id: "brief:t2" })] });
+  assert.equal(f.asks.doubtOf("card:main-agent/brief:t1"), null, "nothing read yet");
+  await f.asks.pass();
+  assert.equal(f.asks.doubtOf("card:main-agent/brief:t1"), "#12 merged, but it may ask for more than that."); assert.equal(f.asks.doubtOf("card:main-agent/brief:t2"), null);
+});
+
 test("a close says why, is listed for a week, and its Undo brings the ask back for good", async t => {
   const w = ws([ask("Q1", "Merge #12")]);
   const f = await worker(t, { workspaces: [w] });
@@ -337,10 +344,10 @@ test("a card closes with its reason and loses its flag; Undo brings both back, u
 
 test("the PR reader asks GitHub once per account and leaves out what it can't see", async () => {
   const queries: string[] = [];
-  const api = checkedApi({ groups: (repos: string[]) => [repos], graphql: async () => { throw new Error("one query is enough"); }, batch: async (_: string[], query: string) => { queries.push(query); return { data: { r0: { p12: { state: "MERGED", createdAt: ago(9), closedAt: ago(2) }, p13: null }, r1: null }, errors: [{ type: "NOT_FOUND" }] }; } });
+  const api = checkedApi({ groups: (repos: string[]) => [repos], graphql: async () => { throw new Error("one query is enough"); }, batch: async (_: string[], query: string) => { queries.push(query); return { data: { r0: { p12: { state: "MERGED", createdAt: ago(9), closedAt: ago(2), title: "Retry the parcel lookup" }, p13: null }, r1: null }, errors: [{ type: "NOT_FOUND" }] }; } });
   const read = await askPrReader(() => api as never)(["acme/app#12", "acme/app#13", "acme/site#4"]);
   assert.equal(queries.length, 1);
-  assert.deepEqual([...read.found], [["acme/app#12", { state: "MERGED", endedAt: ago(2), openedAt: ago(9) }]]);
+  assert.deepEqual([...read.found], [["acme/app#12", { state: "MERGED", endedAt: ago(2), openedAt: ago(9), title: "Retry the parcel lookup" }]]);
   assert.deepEqual(read.failed, []);
   assert.deepEqual((await askPrReader(() => ({ ...api, batch: async () => ({ data: {}, errors: [{ type: "RATE_LIMITED" }] }) }) as never)(["acme/app#12"])).failed, ["acme/app#12"]);
 });
@@ -353,4 +360,13 @@ test("the PR reader keeps what the other accounts answered when one fails, which
     assert.deepEqual(read.failed, [`${down}#4`]);
     assert.deepEqual([...read.found.keys()], [down === "acme/app" ? "acme/site#4" : "acme/app#4"]);
   }
+});
+
+test("a step's card closes when its pull request is closed without merging, whatever its words; another ask about it only when it asks for nothing more", async t => {
+  const act = { id: "a1", plan: "p1", letter: "A", tool: "pr_step", args: {}, label: "Mark acme/app#12 ready for review", detail: "", items: [{ key: "acme/app#12", name: "acme/app#12", exact: "ready" }], state: "held" };
+  const w = ws([ask("Q1", "Mark acme/app#12 ready for review?", { acts: [act], background: "It follows acme/app#7." }), ask("Q2", "Merge #12"), ask("Q3", "Merge #12, then deploy it")]);
+  const f = await worker(t, { workspaces: [w], prs: { "acme/app#12": { ...merged(), state: "CLOSED" } } });
+  await f.asks.pass();
+  assert.deepEqual(w.questions.map(isOpen), [false, false, true]);
+  assert.match(w.questions[0]!.closed!.reason, /#12 was closed/); assert.match(w.questions[1]!.closed!.reason, /#12 closed without merging/);
 });

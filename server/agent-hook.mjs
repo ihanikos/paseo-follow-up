@@ -7,7 +7,7 @@ import { realpathSync } from "node:fs";
 import { createHash, randomUUID } from "node:crypto";
 // One place for Follow-up's words and the one turn-end decision (shared/agent-text.mjs, shared/turn-checks.mjs).
 // scripts/build.mjs inlines both into hook-source.ts, so the copy in the data directory still imports nothing else.
-import { assistantAsksText, shownAsks, touchedAsksLine, ownWorkspaceNudge, mentionsNewWorkspace, makesWorkspace, assistantSubagentNudge, startsSubagent, featuresOff, named, detachedNotice, quietInstruction, stopReason, nudgeReasonFor, syncBookkeeping, syncCall, checksLineFor, pollNudge, pollNudgeGitlab, workspaceText, demotedNotice, needsYouInstruction, actionInstruction, overseerInstruction, waitInstruction, backgroundWorkInstruction, runLineChange, stillOpenLine, openAskLine, unlinkedBriefLine, dispositionLine, taskUpdatesText, onlyForwarded, ownWords } from "../shared/agent-text.mjs";
+import { heardWords, assistantAsksText, shownAsks, touchedAsksLine, ownWorkspaceNudge, mentionsNewWorkspace, makesWorkspace, assistantSubagentNudge, startsSubagent, featuresOff, named, detachedNotice, quietInstruction, stopReason, nudgeReasonFor, syncBookkeeping, syncCall, checksLineFor, pollNudge, pollNudgeGitlab, workspaceText, demotedNotice, needsYouInstruction, actionInstruction, overseerInstruction, waitInstruction, backgroundWorkInstruction, runLineChange, stillOpenLine, openAskLine, unlinkedBriefLine, dispositionLine, taskUpdatesText, onlyForwarded, ownWords } from "../shared/agent-text.mjs";
 import { rollupReceipt, namedUpdates, unlinkedHandoff, isAskInput, isAgentReport, ownerBlock, readOnlyCall, pickNudges, nothingMovingBlock, closedBlock, turnEndDecision, reportCall, answerPrompt, developerPrompt, hasPartTool, sessionToolsFor, restartNoticeFor, dueBlock, bookkeepingTurn, treeFingerprint, runStat, TREE_GIT_TIMEOUT_MS, developerText, developerAsk, turnId, disposingCall, clearedTurn, pickDisposition, openWork, promisesLater, promptDone, freshUpdates, updatesReceipt, touchedAsks, settledAsks, countAsks } from "../shared/turn-checks.mjs";
 import { ProgressLog, progressLines, reduceProgressRun } from "../shared/progress-run.mjs";
 import { toolsUnproven, unprovenLine } from "../shared/turn-checks.mjs";
@@ -237,7 +237,7 @@ export function repliedStillOpen(replied, turn, contributor) {
  * continues the turn after its answer (a continuation's reply is the turn's last message, and Paseo folds the rest).
  */
 export async function openAsk(agentId, prompt, dir = directory) {
-  if (!/^[\w-]+$/.test(String(agentId)) || !developerPrompt(prompt) || onlyForwarded(developerText(prompt))) return null; // a forward answers nothing (invariant 1282)
+  if (!/^[\w-]+$/.test(String(agentId)) || !developerPrompt(prompt) || onlyForwarded(developerText(prompt)) || heardWords(developerText(prompt)) !== null) return null; // a forward answers nothing (invariant 1282), nor words that were only heard
   const note = await json(join(dir, "hook-state", `asks-${agentId}.json`)).catch(() => null);
   const ids = Array.isArray(note?.ids) ? note.ids.filter(id => typeof id === "string" && /^(Q\d+|card)$/.test(id)) : [];
   return ids.length ? say(openAskLine(ids)) : null;

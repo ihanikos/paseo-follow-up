@@ -5,7 +5,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
-  approvesNewWorkspace, branchFor, digestFile, digestLine, forwardedSender, listOverseerRow, overseerAsk, overseerCard, overseerRowState, OVERSEER_LABEL, pageRows, routeDecision, scoreCandidates,
+  branchFor, digestFile, digestLine, forwardedSender, listOverseerRow, overseerAsk, overseerCard, overseerRowState, OVERSEER_LABEL, pageRows, routeDecision, scoreCandidates,
   workspaceTitleFor, workstreams, type WorkstreamRow,
 } from "../shared/overseer";
 import { buildHome } from "../shared/home";
@@ -14,6 +14,7 @@ import type { InboxRow } from "../shared/inbox";
 import { Inbox, type AgentInfo, type Directory } from "../server/inbox";
 import { classify, type Ledger, type Sources } from "../server/inbox-classifier";
 import { PaseoGateway, type Agent, type Daemon, type withDaemon } from "../server/daemon";
+import { theirOwn } from "../server/start-workspace";
 import { Overseer, assistantProjectName, assistantTitle, type OverseerPaseo } from "../server/overseer";
 import type { Obligation, State } from "../shared/model";
 import { pr, snapshot, workspace } from "./fixtures";
@@ -65,11 +66,6 @@ test("routing: an ambiguous ask is not confident and returns the top candidates"
 test("routing: a new workspace gets its name and branch from the task and key", () => {
   assert.equal(workspaceTitleFor("ACME-7000 add Fern moss deprovisioning"), "ACME-7000 Add Fern moss deprovisioning");
   assert.equal(branchFor("ACME-7000 Add Fern moss deprovisioning"), "acme-7000-add-fern-moss-deprovisioning");
-  assert.equal(approvesNewWorkspace("start a new workspace for it"), true);
-  assert.equal(approvesNewWorkspace("Follow-up answer D1 (Which agent should take it?): C — New workspace\nContinue with this choice."), true);
-  assert.equal(approvesNewWorkspace("yes, go ahead"), true);
-  assert.equal(approvesNewWorkspace("tell the export agent to fix it"), false);
-  assert.equal(approvesNewWorkspace(null), false);
 });
 
 // ---------- digest size and paging ----------
@@ -166,10 +162,9 @@ test("discovery never tracks the Assistant's workspace", async () => {
 // ---------- the forwarded-message rule ----------
 
 test("forwarded-message rule: the developer's words clear the target's flag only when they answer its open ask", () => {
-  assert.equal(forwardedSender({ replyToAsk: true, targetFlagged: true, theirs: true }), "developer");
-  assert.equal(forwardedSender({ replyToAsk: false, targetFlagged: true, theirs: true }), "follow-up", "a new task leaves an unrelated ask standing");
-  assert.equal(forwardedSender({ replyToAsk: true, targetFlagged: false, theirs: true }), "follow-up", "nothing open to answer");
-  assert.equal(forwardedSender({ replyToAsk: true, targetFlagged: true, theirs: false }), "follow-up", "what isn't theirs doesn't become theirs by being passed on");
+  assert.equal(forwardedSender({ replyToAsk: true, targetFlagged: true }), "developer");
+  assert.equal(forwardedSender({ replyToAsk: false, targetFlagged: true }), "follow-up", "a new task leaves an unrelated ask standing");
+  assert.equal(forwardedSender({ replyToAsk: true, targetFlagged: false }), "follow-up", "nothing open to answer");
 });
 
 /** Agents are loaded unless `loaded: false` (a loaded snapshot carries activeTurn; see shared/agent-load.ts). */
@@ -215,8 +210,8 @@ const sources = (ledger: Ledger): Sources => ({ ledger: async () => ledger, defe
 
 test("forwarded-message rule end to end: a reply to the open ask reads as the developer, a new task as Follow-up", async t => {
   const flaggedRow = row("a1", { workspaceId: "w1", needs: { reasons: [{ reason: "finished", at: at(9), detail: "Pick A or B", dedupeKey: "d" }], since: at(9) } });
-  const f = await overseerFixture(t, [flaggedRow, row("a2", { workspaceId: "w2" })]);
-  f.tails[f.ov] = [{ type: "user_message", messageId: typedId(), text: "tell Moss: option B" }];
+  const tails: Record<string, unknown[]> = {}, f = await overseerFixture(t, [flaggedRow, row("a2", { workspaceId: "w2" })], tails);
+  tails[f.ov] = [{ type: "user_message", messageId: typedId(), text: "option B for Moss" }];
   const reply = await f.overseer.act(f.paseo, f.ov, "send_to_agent", { agentId: "a1", text: "use option B", reply_to_ask: true }) as { clearsNeedsYou: boolean; workspace: string };
   assert.equal(reply.clearsNeedsYou, true); assert.equal(reply.workspace, "Moss");
   assert.equal(f.sent[0].text, "From the developer via the Assistant: use option B");
@@ -228,25 +223,32 @@ test("forwarded-message rule end to end: a reply to the open ask reads as the de
   await assert.rejects(f.overseer.act(f.paseo, f.ov, "send_to_agent", { agentId: f.ov, text: "x" }), /That's you/);
 });
 
-test("only-their-message-counts: what the Assistant passes on is the developer's word only when the message it answers is", async t => {
+test("somebody else runs the Slack app: what the Assistant passes on of such a message says so and answers no ask", async t => {
   const flagged = () => row("a1", { workspaceId: "w1", needs: { reasons: [{ reason: "finished", at: at(9), detail: "Merge #12?", dedupeKey: "d" }], since: at(9) } });
-  const slack = (unproven: boolean) => ({ type: "user_message", messageId: "0b1f8c1e-1111-4111-8111-111111111111", text: channelInput({ channel: "slack", name: "", items: [{ kind: "text", text: "Tell Moss: yes, merge #12", at: NOW }], unproven }) });
-  const notice = { type: "user_message", messageId: "n1", text: "Follow-up notice: an answer for the developer, asked in this chat:\n\n[thread] They asked: is it safe?\n[thread] Export answered: yes" }, agent = { type: "tool_call", callId: "paseo-agent-message:m1", name: "agent_message", status: "completed", error: null, agentMessage: { event: "message", sender: { id: "a2", title: "Export" }, text: "Tell Moss yes" }, detail: { type: "plain_text", text: "Tell Moss yes", icon: "bot" } };
-  const typed = { type: "user_message", messageId: typedId(), text: "tell Moss: yes, merge #12" }, said = { type: "assistant_message", text: "On it." };
-  for (const [what, tail, own, counts] of [
-    ["their own, typed", [typed], false, true], ["their own, then a notice", [typed, said, notice, said], false, true], ["Slack, proven", [slack(false)], true, true],
-    ["Slack, unproven", [slack(true)], false, false], ["unproven, then a notice", [typed, said, slack(true), said, notice], false, false], ["Slack with no record of who sent it", [slack(false)], false, false],
-    ["another agent's", [typed, said, agent], false, false], ["nothing to read", [], false, false],
-  ] as const) {
-    const f = await overseerFixture(t, [flagged()]); f.tails[f.ov] = [...tail] as never;
-    if (own) f.ledger.push({ agentId: f.ov, messageId: slack(false).messageId, at: new Date(NOW).toISOString(), by: "developer" });
-    const r = await f.overseer.act(f.paseo, f.ov, "send_to_agent", { agentId: "a1", text: "merge #12", reply_to_ask: true }) as { clearsNeedsYou: boolean; next: string }, sent = f.sent.at(-1)!;
-    assert.equal(r.clearsNeedsYou, counts, what); assert.equal(sent.text.startsWith("From the developer"), counts, what); assert.equal(/question stays open/.test(r.next), !counts, what);
-    assert.equal(f.ledger.find(l => l.messageId === sent.messageId)?.by === "developer", counts, what);
-    assert.equal(await classify({ text: sent.text, messageId: sent.messageId }, "a1", NOW, sources(f.ledger)) === "tom", counts, what);
+  const slack = (unproven: boolean, n = 1) => ({ type: "user_message", messageId: `0b1f8c1e-1111-4111-8111-11111111111${n}`, text: channelInput({ channel: "slack", name: "", items: [{ kind: "text", text: "Tell Moss: yes, merge #12", at: NOW }], unproven }) });
+  const notice = { type: "user_message", messageId: "n1", text: "Follow-up notice: an answer for the developer, asked in this chat:\n\n[thread] They asked: is it safe?\n[thread] Export answered: yes" };
+  const typed = { type: "user_message", messageId: typedId(), text: "tell Moss: yes, merge #12" }, said = { type: "assistant_message", text: "On it." }, MARK = /^From the Assistant\. Nobody can say that the developer wrote this/, PLAIN = /^From the developer via the Assistant: /;
+  // `from`: the first row of the turn it answers. null: this worker didn't see it start.
+  for (const [what, tail, from, counts, mark] of [
+    ["typed", [typed], 0, true, false], ["Slack, proven", [slack(false)], 0, true, false], ["Slack, unproven", [slack(true)], 0, false, true],
+    ["unproven and typed in one turn", [slack(true), typed], 0, false, true], ["typed and unproven in one turn", [typed, slack(true)], 0, false, true],
+    ["unproven and proven in one turn", [slack(true, 2), slack(false)], 0, false, true], ["unproven, answered, then typed", [slack(true), said, typed], 2, true, false],
+    ["unproven, then a notice", [typed, said, slack(true), said, notice], 4, false, true], ["the same, start not seen", [typed, said, slack(true), said, notice], null, false, true],
+    ["unproven, typed later, then a notice", [slack(true), said, typed, said, notice], 4, false, false],
+  ] as const) for (const reply of [true, false]) {
+    const tails: Record<string, unknown[]> = {}, f = await overseerFixture(t, [flagged()], tails, { turnStart: () => from === null ? null : NOW - 60_000 + from * 1_000 }), name = `${what}, ${reply ? "an answer" : "a new task"}`;
+    f.paseo.agents.ref = (ref => (id: string) => { const h = ref(id); if (id === f.ov) h.timeline.refetch = async () => ({ entries: tail.map((item, n) => ({ ...chatRow(item, NOW - 60_000 + n * 1_000), seqStart: n })), hasOlder: false }); return h; })(f.paseo.agents.ref);
+    f.ledger.push({ agentId: f.ov, messageId: slack(false).messageId, at: new Date(NOW).toISOString(), by: tail.some(x => x === tail[tail.length - 1] && "text" in x && x.text === slack(false).text) ? "developer" : undefined } as never);
+    const r = await f.overseer.act(f.paseo, f.ov, "send_to_agent", { agentId: "a1", text: "merge #12", ...(reply ? { reply_to_ask: true } : {}) }) as { clearsNeedsYou: boolean; askOpen?: true; askOpenWhy?: string; next: string }, sent = f.sent.at(-1)!;
+    assert.match(sent.text, mark ? MARK : PLAIN, name); assert.equal(r.clearsNeedsYou, reply && counts, name); assert.equal(!!r.askOpen, reply && !counts, name);
+    if (reply && mark) { assert.match(r.askOpenWhy!, /Somebody else runs this Slack app/, name); assert.match(r.next, /still open/, name); }
+    assert.equal(f.ledger.find(l => l.messageId === sent.messageId)?.by === "developer", reply && counts, name);
+    assert.equal(!!await theirOwn({ type: "user_message", text: sent.text, messageId: sent.messageId! }, NOW, "a1", sources(f.ledger)), reply && counts, `${name}: allows a step there`);
   }
-  const f = await overseerFixture(t, [row("a1", { workspaceId: "w1" })]); f.tails[f.ov] = [slack(true)] as never;
-  await f.overseer.act(f.paseo, f.ov, "send_to_agent", { agentId: "a1", text: "look at #12" }); assert.match(f.sent.at(-1)!.text, /^From the Assistant\. Nobody can say that the developer wrote this/, "a new task says so too");
+  // One that comes back with an answer: the same words at its head, and the request still in it.
+  const f = await overseerFixture(t, [flagged()], {}, { relay: async () => ({ id: "ctx-0badc0de" }) } as never); f.paseo.agents.ref = (ref => (id: string) => { const h = ref(id); if (id === f.ov) h.timeline.refetch = async () => ({ entries: chatRows([slack(true)], NOW) }); return h; })(f.paseo.agents.ref);
+  await f.overseer.act(f.paseo, f.ov, "send_to_agent", { agentId: "a1", text: "is #12 safe?", question: true });
+  assert.match(f.sent.at(-1)!.text, MARK); assert.equal(parseRelay(f.sent.at(-1)!.text)?.requestId, "ctx-0badc0de");
 });
 
 test("the Assistant is created once in its own labelled workspace, its digest is written, and an archived one comes back with a handoff", async t => {
@@ -277,7 +279,7 @@ test("route_candidates, workstreams and agent_digest answer from Follow-up's sta
   assert.deepEqual(d.steps.map(s => s.kind), ["you", "tool", "agent"]); assert.equal(d.workspace, "Moss"); assert.equal(d.openAsks.length, 1);
 });
 
-test("a new workspace waits for the developer's approval", async t => {
+test("a new workspace waits for the developer's own words", async t => {
   const f = await overseerFixture(t, [], {});
   // The fake's ref() builds a new handle per call, so swap the Overseer's tail through a map.
   const tails: Record<string, unknown[]> = {};
@@ -285,18 +287,43 @@ test("a new workspace waits for the developer's approval", async t => {
   f.paseo.agents.ref = (id: string) => { const h = original(id); h.timeline.refetch = async () => ({ entries: chatRows(tails[id] ?? [], NOW) }); return h; };
   tails[f.ov] = [{ type: "user_message", messageId: typedId(), text: "the export is broken, someone should look" }];
   const blocked = await f.overseer.act(f.paseo, f.ov, "start_workspace", { task: "ACME-7000 fix the CSV export" }) as { planId: string | null; blockers: string[]; plan: { title: string; branch: string; project: string } };
-  assert.equal(blocked.planId, null); assert.match(blocked.blockers.join(), /Nothing the developer asked for covers a workspace for ACME-7000/);
+  assert.equal(blocked.planId, null); assert.match(blocked.blockers.join(), /Nothing here says the developer asked for this/);
   assert.equal(f.created.filter(c => c.kind === "workspace").length, 1, "nothing but the Assistant's own workspace");
-  // The answer is the developer's click on the Overseer's card: the brief action records it in the ledger first.
-  f.ledger.push({ agentId: f.ov, messageId: "answer-1", at: new Date(NOW).toISOString(), by: "developer" });
-  tails[f.ov] = [{ type: "user_message", text: "Follow-up answer D1 (Which agent?): C — New workspace\nContinue with this choice.", messageId: "answer-1" }];
-  const plan = await f.overseer.act(f.paseo, f.ov, "start_workspace", { task: "ACME-7000 fix the CSV export" }) as { planId: string; plan: { title: string; branch: string; project: string } };
+  const plan = await f.overseer.act(f.paseo, f.ov, "start_workspace", { task: "ACME-7000 fix the CSV export", asked: "The export is broken, someone should look" }) as { planId: string; plan: { title: string; branch: string; project: string } };
   assert.ok(plan.planId); assert.deepEqual(plan.plan, { ...plan.plan, title: "ACME-7000 Fix the CSV export", branch: "acme-7000-fix-the-csv-export", project: "acme-app" });
   const done = await f.overseer.act(f.paseo, f.ov, "start_workspace", { confirm: true, planId: plan.planId }) as { started: boolean };
   assert.equal(done.started, true);
   const w = f.created.filter(c => c.kind === "workspace").at(-1)!;
   assert.deepEqual(w.source, { kind: "worktree", projectId: "p", action: "branch-off", baseBranch: "main", branchName: "acme-7000-fix-the-csv-export" });
   await assert.rejects(f.overseer.act(f.paseo, f.ov, "start_workspace", { confirm: true, planId: plan.planId }), /expired or was used/);
+});
+
+test("a start they asked for in a message Smart Session sent again: only when nothing that may be theirs came since they first sent it", async t => {
+  const sent = NOW - 60_000, again = (text: string, at: number, id: string) => ({ at, item: { type: "user_message", text, messageId: `smart-session-resend-0f1e2d3c-1111-4222-8333-444455556666-${id}` } });
+  const ASK = "Start a new workspace for ACME-7000", ask = again(ASK, NOW - 10_000, `msg_${sent}_ab12`), said = (at: number) => ({ at, item: { type: "assistant_message", text: "Working on it." } });
+  const no = (at: number) => ({ at, item: { type: "user_message", text: "Don't start a workspace for ACME-7000", messageId: "8f14e45f-ceea-467f-a0e6-9d2c1f3b7a55" } });
+  for (const [what, rows, older, starts] of [
+    ["nothing between", [said(sent - 5_000), ask], true, true],
+    ["a no that nobody can say they wrote", [said(sent - 5_000), no(sent + 5_000), ask], false, false],
+    ["a later no, sent again before it", [again("Don't start a workspace for ACME-7000", NOW - 20_000, `msg_${sent + 5_000}_cd34`), ask], false, false],
+    ["the read begins after they first sent it", [said(sent + 5_000), ask], true, false],
+  ] as const) {
+    const f = await overseerFixture(t, [], {}), original = f.paseo.agents.ref;
+    f.paseo.agents.ref = (id: string) => { const h = original(id); if (id === f.ov) h.timeline.refetch = async () => ({ entries: rows.map((r, seqStart) => ({ seqStart, timestamp: new Date(r.at).toISOString(), item: r.item })), hasOlder: older }); return h; };
+    const plan = await f.overseer.act(f.paseo, f.ov, "start_workspace", { task: "ACME-7000 fix the CSV export", asked: "Start a new workspace for ACME-7000" }) as { planId: string | null };
+    assert.equal(!!plan.planId, starts, what);
+  }
+});
+
+test("what an agent or Follow-up itself says to the Assistant leaves the developer's request standing", async t => {
+  for (const by of ["agent:a2", undefined] as const) {
+    const f = await overseerFixture(t, [], {}), original = f.paseo.agents.ref, tail: unknown[] = [{ type: "user_message", messageId: typedId(), text: "Start a new workspace for ACME-7000" }];
+    f.paseo.agents.ref = (id: string) => { const h = original(id); if (id === f.ov) h.timeline.refetch = async () => ({ entries: chatRows(tail, NOW) }); return h; };
+    await f.overseer.ask(f.paseo, "Don't start a workspace for ACME-7001, it is done", undefined, by);
+    tail.push({ type: "user_message", messageId: f.sent.at(-1)!.messageId, text: f.sent.at(-1)!.text });
+    const plan = await f.overseer.act(f.paseo, f.ov, "start_workspace", { task: "ACME-7000 fix the CSV export", asked: "Start a new workspace for ACME-7000" }) as { planId: string | null; blockers: string[] };
+    assert.ok(plan.planId, `${by ?? "Follow-up"}: ${plan.blockers}`);
+  }
 });
 
 test("start_workspace runs as New's Create PR once New's dispatch is wired (an alias of dispatch)", async t => {
@@ -516,7 +543,7 @@ test("asking from the omnibox starts the Assistant on first use and sends the de
   assert.equal(f.created.filter(c => c.kind === "agent").length, 1, "created once");
   assert.deepEqual(f.sent, [{ agentId: s.agentId, text: "the PRs look good, assign reviewers on all", messageId: f.sent[0]!.messageId }], "no \"via the Assistant\" prefix: these are the developer's own words to it");
   assert.ok(!f.ledger.some(l => l.by === "developer"), "nobody said that the developer typed it: an agent's overseer_ask");
-  await f.overseer.ask(f.paseo, "and rebase #45", undefined, true);
+  await f.overseer.ask(f.paseo, "and rebase #45", undefined, "developer");
   assert.deepEqual(f.ledger.filter(l => l.by === "developer").map(l => [l.agentId, l.messageId]), [[s.agentId, f.sent.at(-1)!.messageId]], "typed on Home: noted as theirs, under the id it went with");
   assert.ok(f.sent.at(-1)!.messageId);
   assert.equal(f.created.filter(c => c.kind === "agent").length, 1, "a second ask reuses it");
@@ -935,8 +962,9 @@ test("what they send the Assistant is noted with the time they sent it, also whe
   const overseer = new Overseer({ directory: dir, store: { snapshot: async () => ({ version: 1, workspaces: [] }) }, inbox: { async list() { return { rows: [] }; }, async brief() { return null; }, async noteDelivery(_a: string, id: string | null, by?: string, written?: string) { noted.push([typeof id, by, written]); } },
     sources: sources([]), priorities: { read: async () => [] }, enabled: async () => true, provider: "demo/claude-opus-5-5", now: () => w.now, workspaces: async () => { w.now += 3_000; return []; } } as never);
   const begin = overseer.start.bind(overseer); overseer.start = async p => { w.now += 3_000; return begin(p); };
-  await overseer.ask(f.paseo, "yes", undefined, true);
+  await overseer.ask(f.paseo, "yes", undefined, "developer");
   assert.ok(w.now > NOW, "starting it took a while");
   assert.deepEqual(noted, [["string", "developer", new Date(NOW).toISOString()]]);
-  await overseer.ask(f.paseo, "yes"); assert.equal(noted.length, 1, "an agent's is never noted as theirs");
+  await overseer.ask(f.paseo, "yes", undefined, "agent:a2"); await overseer.ask(f.paseo, "Set up my sources.");
+  assert.deepEqual(noted.slice(1).map(n => n[1]), ["agent:a2", undefined], "an agent's is noted as its own, and Follow-up's as nobody's: never as theirs");
 });

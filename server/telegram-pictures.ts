@@ -2,6 +2,8 @@ import { open } from "node:fs/promises";
 import { sniffImageType } from "../shared/images";
 import { resolveInside } from "./cards";
 import type { TgUpload } from "./telegram-api";
+import { untag } from "./telegram-html";
+import { botText } from "./telegram-text";
 
 /**
  * telegram_send's images (docs/channels.md#outbound, invariant 1077): each a path in the sender's own folder or a
@@ -11,6 +13,26 @@ import type { TgUpload } from "./telegram-api";
 export type PictureInput = { path?: string; hash?: string; caption?: string };
 /** A picture ready to upload, or the reason it can't be. */
 export type OutPicture = (TgUpload & { caption?: string }) | { missing: string; name: string; caption?: string };
+
+/** What the developer is told about pictures that couldn't be read; null when all could. */
+export function missingNote(pictures: readonly OutPicture[]): string | null {
+  const missing = pictures.flatMap(p => "missing" in p ? [p.missing] : []);
+  return missing.length ? botText.picturesFailed(missing.length, missing.join("; ")) : null;
+}
+
+/**
+ * A message without decisions as the developer reads it, once the line's redaction (`outgoing`) is done with it: its
+ * words, the captions, how many pictures, and the notes about the others. `went`: what became of it; without it, what
+ * would go. Null: held back.
+ */
+export async function asReadThere(outgoing: (text: string, mode: "html" | "plain") => Promise<string | null>, text: string | undefined, pictures: readonly OutPicture[], went?: { pictures?: number; notes?: readonly string[] }): Promise<string[] | null> {
+  const seen = await Promise.all([text, ...pictures.map(p => p.caption)].flatMap(t => t?.trim() ? [outgoing(t, "html")] : []));
+  if (seen.includes(null)) return null;
+  const count = went ? went.pictures ?? 0 : pictures.filter(p => "bytes" in p).length, note = missingNote(pictures);
+  // Those of a message that went passed the filter then.
+  const notes = went ? went.notes ?? [] : note ? [await outgoing(note, "plain")].filter(n => n !== null) : [];
+  return [...seen.map(t => untag(t!)), ...(count ? [`(${count} ${count === 1 ? "picture" : "pictures"})`] : []), ...notes];
+}
 
 /** Telegram's limit for a photo upload. */
 export const PHOTO_BYTES = 10 * 1024 * 1024;

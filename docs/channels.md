@@ -436,6 +436,8 @@ Assistant's messages and for those Follow-up posts by itself:
   text. Answered, closed or changed since: it says that, and shows nothing. It answers nothing.
 - **Never cut.** A text to paste that is longer than one message isn't split, because half a command does something else:
   the press says to open the card. Instructions too long for one message go on in further ones, split at line ends.
+  A decision too long for Telegram has less under its title, never part of a link (`clipLinked`). An answer that doesn't fit in
+  its message is shown shorter there; the recorded one is whole.
 - **Hidden parts.** Everything passes the line's redaction. When it hid a part, the line over the text says so. When it hid a
   part of the message, or of what the new agent is told, a press on an option that does something does nothing and says to
   open the card. So does a start whose names don't fit.
@@ -470,7 +472,10 @@ The Assistant's message with its buttons (`buttons-under-the-assistants-message`
   under a key of its own. When one fails, or Paseo stops in between, what went out stays answerable, the error says
   which that is, and the same call again sends only the rest. One that closed meanwhile is then left out and named (`notSent`).
 - **The sender sees what went out.** The answer's `messages` are the messages as the developer reads them, after redaction,
-  with their buttons and what stands behind them. `dry_run: true` gives the same and sends nothing, for any message.
+  with their buttons and what stands behind them: the pictures that really went, and the note about one that didn't.
+  The same key again answers `duplicate` without them, and after a send that broke off `before` names what was out
+  already. `sent` is true as soon as anything went, the opening line too. `dry_run: true` gives the messages and sends
+  nothing, for any message.
 - **A press** records the developer's answer as the card does and starts no Assistant turn. The message then says "You
   chose B. JSON." under the words. The same
   decision put in two messages is settled in both.
@@ -516,6 +521,14 @@ One that goes to the line itself (`a-decision-asked-on-telegram-is-answered-ther
   buttons.
 - **Kept per bot.** `telegram/decisions.json` keeps what was sent; another bot connected since never answers or edits.
 - **Off is zero work.** Nothing loads before the first decision goes, or at start unless `decisions.json` is there.
+
+### A start is said there
+
+`the-start-is-said-where-they-asked` (`server/handoffs.ts`). When the Assistant starts something on words from Slack or Telegram, the claim keeps
+the line and thread of the quoted message before anything is created (`Overseer.claimStart`). Once the workspace is there, Follow-up posts one
+line: what started, as a link to it, and an **Undo** button (`undo:<dispatch id>`). The Assistant's tool reply says so, so it doesn't say it too.
+The button works in the chat its line stands in, for an hour, and does what Undo does in Paseo. After an Undo, from there or from Paseo, the line
+says what became of the workspace. When the line is off, or Follow-up doesn't know whose Telegram chat it was, the Assistant is told instead.
 
 ### Two hosts
 
@@ -650,8 +663,10 @@ there and back (invariant 1424, `slack-app-moves-whole`); without that plugin no
   merge, no start, no step on a pull request, typed or as a voice clip. An unproven press, or a letter for a decision,
   answers nothing, and the thread says why. While the plugin says `counts: false`, a decision goes out without buttons and with a link to its
   workspace in Paseo, or to the Assistant's chat for its own (`server/slack-asks.ts`). An agent can't call `follow.slack-in`.
-  The message says so under its header (`UNPROVEN_INPUT`), and what the Assistant passes on from it opens with that too: its
-  forward answers no open ask, since `send_to_agent` counts one as the developer's only when the message it answers is theirs.
+  The message says so under its header (`UNPROVEN_INPUT`), and what the Assistant passes on opens with that too when such a
+  message is among those it is answering (`theirMessages`, `heard-words-allow-nothing` in [ai-roles.md](ai-roles.md)), or was
+  the last one before a notice that it answers now (`lastUnproven`). It answers no open ask then, also beside a message of
+  theirs that counts, and `record_answer` refuses while that is all they said since the ask. "Started" comes without Undo.
 - **A typed answer that comes late** (`late`, over 10 minutes after it was written) answers no decision: it could be for an
   earlier one in that thread. It goes on as words, with its own time.
 - **Answers go out through the plugin** (`slack.send`, `slack.edit`, `SlackChannel.via`), with one key for every try, so a
@@ -839,7 +854,7 @@ or at start when `slack/inbound.json` is there; with the switch off it never loa
   `[undelivered] `. The line is saved with the message (`notes` in `slack/inbound.json`) and sent again until Slack takes
   it (`server/line-notes.ts`), across restarts too.
 - **Someone else's words.** The checks that ask what the developer asked, approved or answered read one function (`ownWords`,
-  `shared/agent-text.mjs`: `startApproval`, `asksForWork`, `developerNote`, the open card, the hook's turn start, a pick in the chat); it skips the marked
+  `shared/agent-text.mjs`: `startApproval`, `findQuote`, the open card, the hook's turn start, a pick in the chat); it skips the marked
   lines and Paseo's envelope, and a message with a forward never answers a decision.
 
 ### Images on a line

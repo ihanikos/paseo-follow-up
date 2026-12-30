@@ -83,13 +83,14 @@ function shippingView(config: PrWorkflowConfig, repos: string[], logins: string[
 
 test("a-click-draws-in-its-frame: every Shipping PRs pick shows what set_pr_workflow writes", () => {
   const repos = ["alice/site", "example/app", "example/lib"]; const logins = ["alice"];
-  const start = (): PrWorkflowConfig => { const c = emptyPrWorkflowConfig(); applyChange(c, { repo: "example/lib", workflow: "agent-merges" }, logins); return c; };
+  const start = (): PrWorkflowConfig => { const c = emptyPrWorkflowConfig(); applyChange(c, { repo: "example/lib", workflow: "agent-merges" }, logins); applyChange(c, { edit: { workflow: "agent-merges", steps: { comment: "agent", reply: "agent" } } }, logins); return c; };
   const changes: SetPrWorkflowInput[] = [
     { rule: { own: "agent-merges" } }, { rule: { other: "agent-merges" } },
     { repo: "example/app", workflow: "agent-merges" }, { repo: "example/lib", workflow: null }, { repo: "alice/site", workflow: "agent-merges" },
     { repo: "example/app", mergeQueue: { kind: "github" } }, { repo: "example/app", mergeQueue: null },
     { edit: { workflow: "team-review", ship: "graphite" } }, { edit: { workflow: "team-review", name: "Ours" } }, { edit: { workflow: "agent-merges", review: "team", mergeMethod: "rebase" } },
     { edit: { workflow: "team-review", reviewComments: "off", reviewFix: { kind: "command", command: "/fix-pr" } } }, { default: "graphite" },
+    { edit: { workflow: "team-review", steps: { labels: "agent" } } }, { edit: { workflow: "agent-merges", reviewComments: "reply", steps: { reply: "ask", close: "ask" } } },
   ];
   for (const change of changes) {
     const config = start(); const before = shippingView(config, repos, logins);

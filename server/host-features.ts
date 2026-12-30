@@ -46,5 +46,7 @@ export function hostAtLeast(min: string, read: () => Promise<ServerInfo>): () =>
 }
 /** The first Paseo that gives an open session a reloaded plugin's tools at its next tool request (getpaseo/paseo#10106). */
 export const TOOLS_REATTACH_SINCE = "0.17.5";
+/** The first Paseo that reads a stopped agent's chat from its store; an older one starts the agent for it. */
+export const STORED_CHATS_SINCE = "0.22.0";
 /** The first Paseo that draws plugin workspace-row badges. */
 export const ROW_BADGES_SINCE = "0.17.1";

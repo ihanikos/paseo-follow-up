@@ -241,6 +241,29 @@ one-group filter, keyboard walk, Display's filters, search, phones), but its num
   workspace on its own host (`ownerPaseoFor`, `hostIdFor`), writes the command without a newline, and focuses the tab
   through the app (`openInTerminal`). The developer presses Enter. A second press focuses the same tab without typing
   again. Hosts that can't create or focus a terminal hide the button; phones keep it.
+- **A command typed by Open in terminal reports its end** (`a-typed-command-reports-its-end`, invariant 1537). The tab
+  starts the developer's own shell through a start script (`follow.terminal-run`, `server/terminal-runs.ts`,
+  `server/terminal-shell.ts`; the rules in `shared/terminal-run.ts`). Worked: the ask is settled as Done, with a note
+  for the agent. Failed: the ask stays, its card says so (at once on an open card: the row's `commandAt`), and the agent gets one message unless the command is run again
+  within 15 seconds. Exit code and time only, never the output. Other shells get the plain terminal.
+- **An ask's command runs on its card** (`run-on-the-card`, invariant 1551). Run (`follow.command-run`) has the worker
+  create the terminal at the card's width, wait for its shell and type the command (`TerminalRuns.run`); the ask carries
+  `running` until its end. The card's terminal (`client/run-terminal.tsx`) paints rows the worker draws
+  (`server/terminal-screens.ts` with Paseo's own terminal code, `server/terminal-ghostty.ts` from 0.23, feed `follow.terminal-feed`, rows and links in `shared/terminal-screen.ts`) and writes
+  keys to Paseo directly. Only while such a card is on screen; nothing it draws is saved. `shared/hard-to-undo.ts` picks the
+  commands whose Run is a red outline.
+- **The agent gets the output, a sign-in's never** (`the-agent-gets-the-output`, invariant 1553). The switch on the card
+  goes with Run (`share`). At the end the worker reads the terminal once, keeps that command's lines
+  (`shared/terminal-output.ts`) in a private file (`server/terminal-output.ts`) and names it to the agent; a failure's
+  message also carries the last 20 lines. Anything that reads as a key or token is left out (`withoutSecrets`).
+- **A command that asks says so** (`a-command-that-asks-says-so`, invariant 1558). While a Run runs, `AskWatch`
+  (`server/terminal-asks.ts`, Linux) looks once a second whether its program waits for the developer; the rule is
+  `asksNow` (`shared/terminal-asks.ts`), and `SignInWait` there for a sign-in whose page is still to be opened. `running.asks` then says so on the card and the row. A command that doesn't end is
+  told to the agent once (`stillMessage`).
+- **A running command needs nobody** (`a-running-command-needs-nobody`, invariant 1564). While it runs and asks nothing its ask
+  is out of Needs you and every count (`runsNow`, `shared/questions.ts`); the row says "Running ..." under Working and the
+  card keeps its terminal and Stop, uncounted. The worker presses Stop's Ctrl+C (`follow.command-run` with `stop`), so an
+  end after it closes the ask and tells the agent (`stoppedMessage`) instead of coming back as a failure.
 - **Open in terminal lands on the tab it typed into** (`open-in-terminal-lands-on-typed-tab`). A focus call that
   returns is not proof: Paseo's plugin `focus()` returns nothing, and on 2026-12-20 it left an older terminal tab in
   front while the card said "Typed in the terminal". After focusing, `openInTerminal` reads which tab Paseo's
@@ -283,6 +306,9 @@ one-group filter, keyboard walk, Display's filters, search, phones), but its num
   - **Point, don't restate.** To refer to questions already open, pass `questions: ["Qn"]` instead of restating
     them as decisions.
   - **Same turn.** A later call in the same turn replaces only the questions the earlier call created.
+  - **The card shows what was asked last** (`a-card-shows-what-was-asked-last`). The same question with other options,
+    consequences, recommendation or context replaces the open card when `replaces` names it, or when an earlier call of
+    this turn made it. Otherwise the card stays, and the reply says what it still shows and which call changes it.
   - **Superseded briefs.** A superseded brief never closes a question asked with `ask_question`. Dedupe rules are in
     [workspaces.md](workspaces.md#questions). The bridge records it in
   `hook-state/needs-you-<agent>.json`.
@@ -1367,9 +1393,12 @@ list, each ask with all it says, with `still_needed` and answer with `keep_or_dr
 
 Invariant `an-ask-closes-only-on-a-fact` (1450). Follow-up closes an open ask by itself once what it asked for happened.
 `judgeAsk` (`shared/outdated-asks.ts`) decides, always with the reason: close, move to Still needed?, or keep. It closes only on a fact that
-settles the whole ask: every PR it names merged, one of them after it was asked; its task dropped as not needed; or the
-very same question answered in another workspace. In doubt it keeps: "Check production after #12 merged", a PR closed without
-merging, a number two repositories could mean, a PR nobody read, a question whose task was marked done. Age alone moves an
+settles the whole ask: every PR it names merged or closed, one of them after it was asked; for a card about an agent's step
+(`OpenAsk.step`), its pull request merged or was closed after it was asked, whatever its words; its task dropped as not needed; or the
+very same question answered in another workspace. "Get dana or lee to approve #12" is such an ask too, and so are words beside it
+that only say how the PRs go in ("Both need one approval", "Reply here when it's done") and a PR's own title, read with its state.
+A sentence with any other word may ask for more ("Paste the key here"), so the ask stays. In doubt it keeps: "Check production after
+#12 merged", a number two repositories could mean, a PR nobody read, a question whose task was marked done. Age alone moves an
 ask to Still needed?, and never one marked important or about something running.
 
 - **What it looks at** (`openAsks`, `shared/outdated-closes.ts`): the open questions of followed workspaces and the agents'
@@ -1378,6 +1407,9 @@ ask to Still needed?, and never one marked important or about something running.
 - **Reads.** `OutdatedAsks` (`server/outdated-asks.ts`) runs after an engine pass, at most every 5 minutes. A PR an ask names is read
   once, in one query per GitHub account; one that was open again after a day, and none a workspace already tracks as open.
   When an account can't be read, only its PRs wait an hour; what the others answered counts. No agent is loaded or told.
+- **After a done.** A finish never closes an older ask. The reply to `needs_you` kind=done names the agent's card that is still
+  open, with the reason when the check is in doubt, and `withdraw_question` with id `"card"` takes it back
+  (`an-ask-can-be-taken-back`). The card then reads "The agent took this back" with the agent's reason.
 - **Undo.** The question or card reads "Closed by Follow-up · #12 merged". For a week the close is listed in `still_needed`
   (`closed`), and `keep_or_drop_task` with `answer: "undo"` and its id opens it again as it was. An ask brought back is never closed
   by Follow-up again: its id is kept for 90 days after it was last seen open, also while its workspace isn't followed. The same

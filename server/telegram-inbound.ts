@@ -12,7 +12,7 @@ import { collect, failedLines, imageNames, imagesFit, inOrder, LineImages, type 
 import type { ImageRef } from "../shared/images";
 import { forwardOrigin, pictureOf, undeliveredParts, type ForwardOrigin } from "./telegram-content";
 import { untag } from "./telegram-html";
-import type { OutPicture } from "./telegram-pictures";
+import { missingNote, type OutPicture } from "./telegram-pictures";
 import { botText } from "./telegram-text";
 
 /**
@@ -314,7 +314,7 @@ export class TelegramInbound {
     });
     if (!fresh) return;
     await this.once(p.updateId, async () => {
-      if (/^q[as]:/.test(p.data) && this.o.decide) {
+      if (/^(?:q[as]|undo):/.test(p.data) && this.o.decide) {
         const toast = await this.o.decide.press(p.chatId, p.data);
         await this.o.withApi(api => api.answerCallbackQuery(p.id, toast ?? undefined)).catch(() => undefined);
         return;
@@ -443,7 +443,8 @@ export class TelegramInbound {
         after.push(...pictures.flatMap((p, i) => "missing" in p && captions[i] ? [captions[i]!] : []));
         const notes: string[] = [];
         if (refused !== null) notes.push(botText.picturesFailed(upload.length, refused));
-        if (missing.length) notes.push(botText.picturesFailed(missing.length, missing.map(m => m.missing).join("; ")));
+        const unread = missingNote(pictures);
+        if (unread) notes.push(unread);
         const told: string[] = [];
         for (const n of notes) { const k = await filter(n, "plain"); if (k !== null) { after.push(escape(k)); told.push(k); } }
         const chunks = chunk(after.filter(Boolean), TEXT_MAX);
