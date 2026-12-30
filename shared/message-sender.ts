@@ -33,8 +33,21 @@ export type MessageSender =
   | { kind: "follow-up"; what: "batch" | "recovery" | "answer" | "notice" | "hook" | "setup"; text: string }
   /** The developer's words routed by the Overseer. `text` has the "From … via Overseer:" prefix stripped. */
   | { kind: "overseer-forward"; text: string }
-  /** Paseo's own injected prompts (schedule fires, unknown kinds) and the provider harness's wrappers. */
-  | { kind: "system"; source: "paseo" | "harness"; text: string };
+  /** Paseo's own injected prompts (schedule fires, unknown kinds), the provider harness's wrappers, and Smart Session's notices. */
+  | { kind: "system"; source: "paseo" | "harness" | "session"; text: string };
+
+/**
+ * How Smart Session's own notices open, word for word from its source (only-their-message-counts): Paseo shows them as
+ * the developer's messages, and nothing else says who sent them. A continuation an agent worded itself isn't among
+ * them; server/sent-records.ts finds that by its record.
+ */
+export const SESSION_NOTICES: readonly RegExp[] = [
+  /That compaction was the one you asked for\. /, /Smart Compact queued this behind the \/compact you asked for/,
+  /Your previous turn was paused (?:because the provider's session usage limit was reached|at the usage limit, and this session has since moved)/,
+  /You explicitly chose Resume now while Session Guard/, /Your last turn hit a transient API error\. Continue the unfinished task/,
+  /Paseo restarted while background agents or jobs you started were still running/, /This session was moved to another account, which/,
+  /(?:A background job|\d+ background jobs) of yours ended without a result reaching you/,
+];
 
 /**
  * Every prefix an Overseer forward has carried. The first named the developer; old transcripts keep it, so both are
@@ -246,6 +259,7 @@ export function messageSender(raw: string): MessageSender {
   const own = FOLLOW_UP.find(f => f.prefix.test(text));
   if (own) return { kind: "follow-up", what: own.what, text };
   if (HARNESS.test(text)) return { kind: "system", source: "harness", text };
+  if (SESSION_NOTICES.some(n => text.search(n) === 0)) return { kind: "system", source: "session", text };
   return { kind: "developer", text };
 }
 

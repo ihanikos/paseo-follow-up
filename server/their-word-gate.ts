@@ -11,7 +11,7 @@ import { TEXT_MAX } from "../shared/ask-text";
 import { writeFileAtomic } from "./atomic-write";
 import { agentDid, type Sources } from "./inbox-classifier";
 import type { ChatTail, TailRow } from "./chat-tail";
-import { theirOwn, type PromptItem } from "./start-workspace";
+import { maybeTheirs, replyWords, seenBefore, theirOwn, type PromptItem } from "./start-workspace";
 import { coveredBy, type Act, type Cover, type Known, type Said, type Target, type Verb } from "./their-word";
 
 /**
@@ -20,7 +20,7 @@ import { coveredBy, type Act, type Cover, type Known, type Said, type Target, ty
  * for uses their words up and runs. Any other becomes a card in Needs you with the thing to press, and nothing runs.
  */
 export const WORDS_FILE = "assistant-word.json";
-/** Words older than this can't count any more: only this turn's do. */
+/** A used message is remembered this long, and an older message allows nothing, so what was used never counts again. */
 const USED_KEPT_MS = 30 * 86_400_000;
 const PASS_GAP_MS = 5 * 60_000;
 /** A small read of the chat first, and a longer one when the turn began before it. */
@@ -30,17 +30,20 @@ const CARDS_LINKS_MAX = 10;
 type Entry = TailRow;
 /** The turn an agent is in; null when this worker hasn't seen it start. */
 export type TurnNow = { id: string | null; at: number | null } | null;
-type Used = { message: string; verb: Verb; target: string; at: string };
+type Used = { message: string; verb: Verb; target: string; at: string; /** It named no pull request: used up for all of them. */ loose?: true };
+/** An agent that isn't the Assistant (a-pr-step-needs-permission): `own` is its workspace's open pull requests, and its words count until it is done. */
+export type WordAs = { own: readonly string[] | null; /** Known.ended */ ended?: Known["ended"]; refuse(covers: readonly Cover[]): Promise<unknown> };
 
 /**
  * The developer's messages since the Assistant's last finished answer, oldest first: every one of this turn, and the ones
  * still unanswered when it began. Not knowing when the turn began, only the chat's newest prompt can count.
  */
-export async function theirMessages(read: (limit: number) => Promise<ChatTail>, agentId: string, sources: Sources, turn: TurnNow, now: number, questionOf: (id: string) => string | null = () => null): Promise<Said[]> {
+export async function theirMessages(read: (limit: number) => Promise<ChatTail>, agentId: string, sources: Sources, turn: TurnNow, now: number, questionOf: (id: string) => string | null = () => null, /** Not only this turn's: what an agent was asked for holds until it is done. */ all = false): Promise<Said[]> {
   let entries: Entry[] = [], from = 0;
-  for (const limit of TAILS) {
+  for (const limit of all ? TAILS.slice(-1) : TAILS) {
     const tail = await read(limit);
     entries = tail.entries;
+    if (all) break;
     const earlier = (e: Entry) => turn!.id && e.turnId ? e.turnId !== turn!.id : turn!.at === null || !(Date.parse(e.timestamp ?? "") >= turn!.at);
     from = turn && (turn.id || turn.at !== null) ? entries.findLastIndex(e => agentDid(e.item) && earlier(e)) + 1 : entries.findLastIndex(e => isPrompt(e.item));
     if (from > 0 || tail.start) break;
@@ -49,18 +52,26 @@ export async function theirMessages(read: (limit: number) => Promise<ChatTail>, 
   // chat's newest entry has it: a turn that began without one leaves the last turn's here.
   const running = turn?.id && entries.at(-1)?.turnId === turn.id ? turn.id : null;
   const out: Said[] = [];
-  let said = "", talking = false;
+  let said = "", talking = false, lines: number[] = [];
   for (const [i, e] of entries.entries()) {
     const item = e.item as { type?: string; text?: unknown; messageId?: string; clientMessageId?: string } | null;
-    if (item?.type === "assistant_message" && typeof item.text === "string") { said = talking ? `${said}\n${item.text}` : item.text; talking = true; continue; }
+    if (item?.type === "assistant_message" && typeof item.text === "string") { said = talking ? `${said}\n${item.text}` : item.text; lines = talking ? [...lines, i] : [i]; talking = true; continue; }
     talking = false;
     if (!isPrompt(item) || (i < from && !(running && e.turnId === running))) continue;
-    const text = await theirOwn(item as PromptItem, Date.parse(e.timestamp ?? "") || now, agentId, sources);
+    const at = Date.parse(e.timestamp ?? "") || undefined;
+    // Past what `claim` remembers, or nobody knows how old: it may have been used already.
+    if (all && at === undefined || at !== undefined && now - at >= USED_KEPT_MS) continue;
+    const own = await theirOwn(item as PromptItem, at ?? now, agentId, sources), text = own ?? await maybeTheirs(item as PromptItem, agentId, sources), when = at === undefined ? {} : { at };
     if (!text) continue;
-    const id = item!.messageId ?? item!.clientMessageId ?? `seq-${e.seqStart}`, answers = answersOf(text);
-    if (!answers) { out.push({ id, text: text.replace(/^\[voice \d+:\d\d\] /gm, ""), before: aboutAnother((item as { text: string }).text) ? "" : said }); continue; }
+    const raw = (item as { text: string }).text, reply = replyWords(raw) !== raw;
+    const id = item!.messageId ?? item!.clientMessageId ?? `seq-${e.seqStart}`, answers = own ? answersOf(own) : null;
+    if (!answers) {
+      const about = reply || aboutAnother(raw) ? "" : said, seen = !about || lines.every(await seenBefore(entries, i, agentId, sources));
+      out.push({ id, text: text.replace(/^\[voice \d+:\d\d\] /gm, ""), before: seen ? about : "", ...(seen ? {} : { unseen: about }), ...(own ? {} : { maybe: true as const }), ...when });
+      continue;
+    }
     // A pick isn't their words, so it allows nothing; one that says no still takes back what they said before it.
-    for (const a of answers) out.push(a.typed ? { id: `${id}:${a.id}`, text: a.typed, before: questionOf(a.id) ?? a.question } : { id: `${id}:${a.id}`, text: a.picked, before: "", picked: true });
+    for (const a of answers) out.push(a.typed ? { id: `${id}:${a.id}`, text: a.typed, before: questionOf(a.id) ?? a.question, ...when } : { id: `${id}:${a.id}`, text: a.picked, before: "", picked: true, ...when });
   }
   return out;
 }
@@ -73,7 +84,8 @@ const isPrompt = (item: unknown): boolean => {
   return !(sender.kind === "system" && sender.source === "harness");
 };
 
-const DO: Record<Verb, string> = { merge: "Merge", "merge-when-ready": "Merge when ready:", "fast-track": "Fast-track", approve: "Approve", unapprove: "Take back your approval of", review: "Send your review of", "request-changes": "Request changes on", reply: "Reply on", close: "Close", archive: "Archive", report: "File" };
+const DO: Record<Verb, string> = { merge: "Merge", "merge-when-ready": "Merge when ready:", "fast-track": "Fast-track", approve: "Approve", unapprove: "Take back your approval of", review: "Send your review of", "request-changes": "Request changes on", reply: "Reply on", close: "Close", archive: "Archive", report: "File",
+  open: "Open", ready: "Mark ready for review:", draft: "Turn back into a draft:", "ask-review": "Ask for a review on", "unask-review": "Take back a review request on", label: "Add a label to", unlabel: "Remove a label from", assign: "Assign", unassign: "Unassign", retarget: "Change the base branch of", resolve: "Resolve a thread on" };
 const WHAT: Record<Target["kind"], [string, string]> = { pr: ["pull request", "pull requests"], issue: ["issue", "issues"], workspace: ["workspace", "workspaces"], report: ["report", "reports"] };
 const REASON = { completed: "as completed", not_planned: "as not planned", duplicate: "as a duplicate" } as const;
 /** "Merge acme/app#12", "Archive 3 workspaces". */
@@ -140,23 +152,24 @@ export class TheirWord {
    * Runs `work` when the developer said so, each of their messages once per target; otherwise a card, and nothing runs.
    * `saw`: the run's own answer, when what it returns is a shorter one.
    */
-  async run(caller: string, act: Act, work: (saw: (answer: unknown) => void) => Promise<unknown>): Promise<unknown> {
+  async run(caller: string, act: Act, work: (saw: (answer: unknown) => void) => Promise<unknown>, as?: WordAs): Promise<unknown> {
+    const refuse = (covers: readonly Cover[]) => as ? as.refuse(covers) : this.refuse(caller, act, covers);
     let covers: Cover[];
     try {
       const questions = (await this.d.store.snapshot()).assistant?.questions ?? [];
       const asked = (id: string) => { const q = questions.find(q => q.id === id); return q ? [q.title, q.question, q.text].filter(Boolean).join("\n") : null; };
-      const [messages, known] = await Promise.all([theirMessages(limit => this.d.read(caller, limit), caller, this.d.sources, this.d.turn(caller), this.now(), asked), this.d.known()]);
-      covers = coveredBy(messages, act, known);
+      const [messages, known] = await Promise.all([theirMessages(limit => this.d.read(caller, limit), caller, this.d.sources, this.d.turn(caller), this.now(), asked, !!as?.own), this.d.known()]);
+      covers = coveredBy(messages, act, as?.own ? { ...known, own: as.own, ended: as.ended ?? [] } : known);
     } catch (error) {
       console.warn(`[follow-up] couldn't read what the developer said before ${act.verb}: ${messageOf(error)}`);
-      return this.refuse(caller, act, act.targets.map(target => ({ target, by: null, why: "Follow-up couldn't read the chat just now to see whether you said so." })));
+      return refuse(act.targets.map(target => ({ target, by: null, why: "Follow-up couldn't read the chat just now to see whether you said so." })));
     }
-    if (covers.some(c => !c.by)) return this.refuse(caller, act, covers);
+    if (covers.some(c => !c.by)) return refuse(covers);
     const claimed = await this.claim(act, covers).catch((error): Cover[] => {
       console.warn(`[follow-up] couldn't save that the developer's words are used: ${messageOf(error)}`);
       return covers.map(c => ({ ...c, by: null, why: "Follow-up couldn't save just now that this runs once." }));
     });
-    if (claimed.some(c => !c.by)) return this.refuse(caller, act, claimed);
+    if (claimed.some(c => !c.by)) return refuse(claimed);
     let out: unknown, answer: { is: unknown } | null = null;
     try { out = await work(is => { answer = { is }; }); } catch (error) {
       // What was posted may be there all the same, so those words are never used twice, unless it is known that nothing was.
@@ -186,9 +199,9 @@ export class TheirWord {
   private claim(act: Act, covers: readonly Cover[]): Promise<Cover[]> {
     return this.turnOf(async () => {
       const now = this.now(), used = (await this.load()).filter(u => now - Date.parse(u.at) < USED_KEPT_MS);
-      const taken = (c: Cover) => used.some(u => u.message === c.by && u.verb === act.verb && u.target === c.target.key);
+      const taken = (c: Cover) => used.some(u => u.message === c.by && u.verb === act.verb && (c.loose || u.loose || u.target === c.target.key));
       if (covers.some(taken)) return covers.map(c => taken(c) ? { ...c, by: null, why: "You said it once, and it was done then." } : c);
-      await this.save([...used, ...covers.map(c => ({ message: c.by!, verb: act.verb, target: c.target.key, at: new Date(now).toISOString() }))]);
+      await this.save([...used, ...covers.map(c => ({ message: c.by!, verb: act.verb, target: c.target.key, at: new Date(now).toISOString(), ...(c.loose ? { loose: true as const } : {}) }))]);
       return [...covers];
     });
   }

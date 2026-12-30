@@ -11,6 +11,7 @@ import { PaseoGateway, type Agent, type Daemon, type withDaemon } from "../serve
 import { SessionGuard } from "../server/session-guard";
 import { DeliveryDeferred } from "../server/delivery";
 import { clock } from "./fixtures";
+import { APP_MESSAGE_ID } from "../server/sent-records";
 import { tempDir } from "./support/store-temp-dir";
 
 const TOO_OLD = "Update the Paseo host to queue a message behind a running turn without an agent sender.";
@@ -41,7 +42,8 @@ function handle(agent: { status: string; activeTurn?: unknown } | Error, entries
 test("a reply box: queued to an idle or closed agent without a timeline read, steered into a live turn", async () => {
   for (const status of ["idle", "closed"]) {
     const f = handle({ status }, []); await sendToAgent(f.h, "hello", { images: [1] });
-    assert.deepEqual(f.sent, [{ text: "hello", images: [1], activeTurnBehavior: "queue" }]); assert.equal(f.reads(), 0, "never wakes it");
+    const [{ messageId, ...sent }] = f.sent as [Record<string, unknown>];
+    assert.deepEqual([f.sent.length, sent], [1, { text: "hello", images: [1], activeTurnBehavior: "queue" }]); assert.match(String(messageId), APP_MESSAGE_ID, "as typed in the app"); assert.equal(f.reads(), 0, "never wakes it");
   }
   const live = handle({ status: "running", activeTurn: { turnId: "t2" } }, [prompt("t2")]); await sendToAgent(live.h, "hello");
   assert.equal(live.sent[0]!.activeTurnBehavior, "steer");
@@ -99,4 +101,14 @@ test("every agent send in the code goes through it", async () => {
   assert.deepEqual(offenders, [], "use sendToAgent or sendWith (shared/send-behavior.ts)");
   const daemon = await readFile(join(root, "server/daemon.ts"), "utf8");
   assert.equal(daemon.match(/client\.sendMessage\(/g)?.length, daemon.match(/activeTurnBehavior => client\.sendMessage\(/g)?.length);
+});
+
+test("a reply box's message has the time of the press, however long the reads before it take", async t => {
+  t.mock.timers.enable({ apis: ["Date"], now: 1_790_000_000_000 });
+  const slow = (over: Partial<SendHandle>) => { const f = handle({ status: "running", activeTurn: { turnId: "t2" } }, [prompt("t2")]); const { refresh, timeline } = f.h;
+    f.h.refresh = async () => { t.mock.timers.setTime(1_790_000_003_000); return refresh(); }; f.h.timeline = { refetch: async o => { t.mock.timers.setTime(1_790_000_006_000); return timeline.refetch(o); } }; Object.assign(f.h, over); return f; };
+  const f = slow({}); await sendToAgent(f.h, "yes");
+  assert.match(String(f.sent[0]!.messageId), /^msg_1790000000000_/);
+  t.mock.timers.setTime(1_790_000_000_000);
+  const own = slow({}); await sendToAgent(own.h, "yes", { messageId: "line-1" }); assert.equal(own.sent[0]!.messageId, "line-1", "one with an id keeps it");
 });

@@ -14,7 +14,8 @@ import { reportLine } from "./report-local";
 import { stackRoot } from "../shared/pr-actions";
 import { reachedDependency } from "../shared/task-due";
 import { isWorkspaceRoot, type WorkspaceAgent } from "./workspace-agent";
-import { addedChecks, conditionId, inProgressHolds, isCapped, mergedParent, personHeld, personPart, QUEUE_TASK, queueRetrying, queueSameProblem, queueSent, sendDecision, repairable, reviewAsks, taskUpdate, threadsToFix } from "../shared/send-decision";
+import { addedChecks, changeRequestOnly, conditionId, inProgressHolds, isCapped, mergedParent, personHeld, personPart, QUEUE_TASK, queueRetrying, queueSameProblem, queueSent, sendDecision, repairable, reviewAsks, taskUpdate, threadsToFix } from "../shared/send-decision";
+import { onlyOlderReplies } from "../shared/pr-ownership";
 import { prQueueState, queueProblem, queueStuck } from "../shared/merge-queue";
 import { FIX_ONLY_LINE, type ReviewComments } from "../shared/pr-workflow";
 import { fullRefOf } from "../shared/forge";
@@ -61,6 +62,19 @@ export function queueRepairer(workspaces: readonly Workspace[], w: Workspace, pr
   const batch = pending ?? { id: "", messageId: "", state: "pending", tasks: [task], createdAt: new Date(now).toISOString(), sentAt: null, settledAt: null, recipientAgentId: null, attempts: 0 } as unknown as Workspace["batches"][number];
   return sendDecision(home, now, { batch }).waitingOn === "you" ? null : next ? own(next, home.ownerRepairs?.findLast(r => r.agentId === next)?.title ?? null) : main;
 }
+/**
+ * A change request whose only replies are older than it (invariant 383) asks again, but a review repair that went out
+ * for the PR since that request was for this very one: with the thread it named resolved, what is left has a new
+ * fingerprint and would go out a second time. Running or over, that repair is the one, unless a person has to do it or the
+ * developer pressed Retry on it. A repair with this very fingerprint is counted where every other one is (`delivered`).
+ */
+export function sentForThisRequest(w: Pick<Workspace, "prs" | "batches" | "taskRetries" | "ownerRepairs">, t: Pick<Task, "kind" | "parts" | "key" | "target" | "fingerprint">): boolean {
+  const s = changeRequestOnly(t) ? w.prs.find(p => p.key === t.target)?.snapshot : null;
+  if (!s || !onlyOlderReplies(s)) return false;
+  const asked = Date.parse(s.changesRequested!.at), since = (r: { tasks: readonly Pick<Task, "key" | "fingerprint">[]; sentAt: string | null }) => !!r.sentAt && Date.parse(r.sentAt) >= asked && r.tasks.some(x => x.key === t.key && x.fingerprint !== t.fingerprint && !w.taskRetries?.[conditionId(x)]);
+  return w.batches.some(b => ["sending", "sent", "completed", "blocked", "uncertain"].includes(b.state) && !b.humanOnly && b.movedOn?.why !== "retried" && since(b))
+    || (w.ownerRepairs ?? []).some(r => (r.state === "sent" || r.state === "done") && since(r));
+}
 /** Every open task of the workspace, whoever has it. */
 export function openTasks(w: Workspace, now = Date.now(), wording: TaskWording = {}): Task[] {
   const tasks: Task[] = [];
@@ -105,7 +119,7 @@ export function openTasks(w: Workspace, now = Date.now(), wording: TaskWording =
     // (that may be another merged PR's branch, its copy not re-read after a retarget): the default branch or an
     // integration branch (invariant 419).
     const onto = (parent && stackRoot(w.prs, pr.key)?.snapshot?.base) || s.trunk;
-    if (parent?.snapshot) add("restack", pr.key, s.prWorkflow === "gitlab" ? `Restack ${fullRefOf(pr.repo, pr.number)} onto ${onto} after ${fullRefOf(parent.repo, parent.number)} merged: rebase, push with --force-with-lease, and retarget with glab mr update --target-branch ${onto} if GitLab didn't` : wording.github?.(pr.repo) || s.prWorkflow === "github" ? `Restack ${fullRefOf(pr.repo, pr.number)} onto ${onto} after ${fullRefOf(parent.repo, parent.number)} merged: rebase, push with --force-with-lease, and retarget with gh pr edit --base ${onto} if GitHub didn't` : `Reconcile stack parent after ${fullRefOf(parent.repo, parent.number)} merged`, [parent.key, parent.snapshot.head]);
+    if (parent?.snapshot) add("restack", pr.key, s.prWorkflow === "gitlab" ? `Restack ${fullRefOf(pr.repo, pr.number)} onto ${onto} after ${fullRefOf(parent.repo, parent.number)} merged: rebase, push with --force-with-lease, and tell the developer if GitLab didn't retarget it` : wording.github?.(pr.repo) || s.prWorkflow === "github" ? `Restack ${fullRefOf(pr.repo, pr.number)} onto ${onto} after ${fullRefOf(parent.repo, parent.number)} merged: rebase, push with --force-with-lease, and use pr_batch retarget if GitHub didn't retarget it` : `Reconcile stack parent after ${fullRefOf(parent.repo, parent.number)} merged`, [parent.key, parent.snapshot.head]);
   }
   for (const o of followUpObligations(w)) {
     if (!o.enable_follow_up || !["pending", "waiting"].includes(o.status) || !communicationReady(o.communication)) continue;

@@ -54,6 +54,8 @@ test("only the asked agent answers, and the answer settles the ask", async t => 
   assert.ok(answered.settledAt);
 });
 
+/** The turn started with the question. */
+const began = { startedAt: Date.parse("2026-11-17T10:00:03.000Z") };
 /** The question's message, and the agent's work after it. */
 const worked = (id: string) => [{ type: "user_message", text: `Your question (${id})` }, { type: "assistant_message", text: "Three tries, a minute apart." }];
 
@@ -67,17 +69,17 @@ test("the first turn end after delivery without context_reply settles the ask as
   tick(5000);
   await store.turnEnded("someone-else");
   assert.equal((await store.list())[0].state, "asking");
-  await store.turnEnded("a1", worked(request.id));
+  await store.turnEnded("a1", worked(request.id), began);
   const r = (await store.list()).find(x => x.id === request.id)!;
   assert.equal(r.state, "chat");
 });
 
-test("a prompt steered into a turn already running counts: no turn start needed, only the delivery", async t => {
+test("a prompt steered into a turn already running counts once the agent worked on after it: no turn start needed", async t => {
   const { store, tick } = await fixture(t);
   const { request } = await store.ask(input, "developer", "a1");
   await store.delivered(request.id, "2026-11-17T10:00:00.000Z"); // steered into the running turn at once
   tick(30_000);
-  await store.turnEnded("a1", [{ type: "user_message", text: "Tidy the queue" }, ...worked(request.id)]); // the running turn ends: there was never a turn_started after the ask
+  await store.turnEnded("a1", [{ type: "user_message", text: "Tidy the queue" }, worked(request.id)[0], { type: "tool_call", name: "read" }, worked(request.id)[1]]); // the running turn ends: there was never a turn_started after the ask
   assert.equal((await store.list())[0].state, "chat");
 });
 
@@ -91,7 +93,7 @@ test("after a restart an open ask is re-derived: delivered to an idle agent sett
   await store.flush();
   // A new worker: nothing in memory but the file.
   const again = trackPersistence(directory, new ContextRequests(directory, () => Date.parse("2026-11-17T10:05:00.000Z")));
-  again.look = async () => ({ items: worked(a.id), missing: [] });
+  again.look = async () => ({ items: worked(a.id), missing: [], turns: ["t1", "t1"], whole: true });
   await again.reconcile(r => r.id === a.id ? { sent: "2026-11-17T10:00:02.000Z", failed: null, idle: true }
     : r.id === b.id ? { sent: null, failed: "The agent was archived, so the message wasn't sent.", idle: true }
     : r.id === c.id ? { sent: "2026-11-17T10:00:02.000Z", failed: null, idle: false }
@@ -103,7 +105,7 @@ test("after a restart an open ask is re-derived: delivered to an idle agent sett
   assert.equal(by.get(c.id)!.state, "asking", "still in its turn: its turn end settles it");
   assert.equal(by.get(c.id)!.deliveredAt, "2026-11-17T10:00:02.000Z");
   assert.equal(by.get(d.id)!.state, "asking", "not delivered yet: the queue still owns it");
-  await again.turnEnded("a3", worked(c.id));
+  await again.turnEnded("a3", worked(c.id), began);
   assert.equal((await again.list()).find(r => r.id === c.id)!.state, "chat");
 });
 
@@ -162,6 +164,6 @@ test("a /compact that worked answers no waiting question, even with an earlier f
   tick(1_000);
   await store.turnEnded("a1", [{ type: "user_message", text: "/compact" }, { type: "compaction", status: "completed" }, { type: "assistant_message", text: "Compaction failed · conversation could not be reduced below the context limit" }]);
   assert.equal((await store.list())[0]!.state, "asking");
-  await store.turnEnded("a1", worked(request.id));
+  await store.turnEnded("a1", worked(request.id), began);
   assert.equal((await store.list())[0]!.state, "chat");
 });

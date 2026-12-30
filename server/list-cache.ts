@@ -1,10 +1,14 @@
 import { createHash } from "node:crypto";
 import type { State, Workspace } from "../shared/model";
 import { diffEntry, listEntry, splitReadStamps, type EntryPatch, type ListEntry, type ReadStamps } from "../shared/list";
+import { withoutPlans } from "./held-plans";
 import { LIST_FINGERPRINT } from "../shared/list-fingerprint";
 
 /** A patch is sent instead of the whole entry only when it is at most this share of the entry's bytes. */
 export const PATCH_MAX_SHARE = 0.5;
+
+/** The app presses an option by what it was sent: which acts are on it (`starts`) and the text it sends whole, never the acts themselves. */
+const sayingWhatOptionsDo = (w: Workspace): Workspace => w.questions.some(q => q.plans || q.acts) ? { ...w, questions: w.questions.map(withoutPlans) } : w;
 
 /** What tells one version of an entry from the next: its JSON's digest and length. The JSON itself is never kept (~9 KB a workspace). */
 type Print = { digest: string; length: number };
@@ -68,7 +72,7 @@ export class ListCache {
       const held = this.entries.get(w.id);
       if (held && this.objects.get(w.id) === w && Object.isFrozen(w)) { next.push(held); continue; }
       this.objects.set(w.id, w);
-      const { bare: entry, stamps } = splitReadStamps(listEntry(w));
+      const { bare: entry, stamps } = splitReadStamps(listEntry(sayingWhatOptionsDo(w)));
       const print = printOf(JSON.stringify(entry));
       const before = this.entries.get(w.id);
       this.entries.set(w.id, entry);
