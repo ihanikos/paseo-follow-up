@@ -11,7 +11,7 @@ import { TEXT_MAX } from "../shared/ask-text";
 import { writeFileAtomic } from "./atomic-write";
 import { agentDid, idsOf, type Sources } from "./inbox-classifier";
 import type { ChatTail, TailRow } from "./chat-tail";
-import { judgedAt, maybeTheirs, replyWords, saidInNew, seenBefore, sentAt, shownBefore, theirOwn, type PromptItem } from "./start-workspace";
+import { BARE_COMPACT, judgedAt, maybeTheirs, replyWords, saidInNew, seenBefore, sentAt, shownBefore, theirOwn, type PromptItem } from "./start-workspace";
 import { coveredBy, type Act, type Cover, type Known, type Said, type Target, type Verb } from "./their-word";
 
 /**
@@ -68,7 +68,7 @@ export async function theirMessages(read: (limit: number) => Promise<ChatTail>, 
     if (item?.type === "assistant_message" && typeof item.text === "string") { said = talking ? `${said}\n${item.text}` : item.text; lines = talking ? [...lines, i] : [i]; talking = true; continue; }
     talking = false;
     // A bare /compact is for the program, and says nothing about what they asked for.
-    if (!isPrompt(item) || COMPACT.test(String(item!.text)) || i < from && !(running && e.turnId === running) && !again.has(i)) continue;
+    if (!isPrompt(item) || BARE_COMPACT.test(String(item!.text)) || i < from && !(running && e.turnId === running) && !again.has(i)) continue;
     const how = await speaks(i);
     if (!how) continue;
     const arrived = Date.parse(e.timestamp ?? "") || undefined, sent = await sentAt(entries, i, agentId, sources), at = sent ?? arrived;
@@ -92,7 +92,6 @@ export async function theirMessages(read: (limit: number) => Promise<ChatTail>, 
 }
 /** On a line, under another agent's message or quoting an older one: "yes" and "it" are about that, not the Assistant's last message. */
 export const aboutAnother = (raw: string): boolean => raw.split("\n").some(l => l.startsWith(THREAD_MARK) && /^A reply to: |\(agent [^)]*\) sent the developer this/.test(l.slice(THREAD_MARK.length)));
-const COMPACT = /^\s*\/compact\s*$/;
 const isPrompt = (item: unknown): boolean => {
   const i = item as { type?: string; text?: unknown } | null;
   if (i?.type !== "user_message" || typeof i.text !== "string") return false;

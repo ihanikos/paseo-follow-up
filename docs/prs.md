@@ -433,6 +433,9 @@ rerunning checks, and turning off a merge or leaving a queue, which needs a `rea
   asks. What an agent says they said counts for nothing. A message counts as theirs when they typed it in Paseo's app or Follow-up delivered it for them;
   anything else, a message sent from a terminal too, asks first (`only-their-message-counts`). That holds for every box Follow-up draws too (`tests/what-they-type-in-follow-up-counts.test.ts`). A message allows a step on a pull request once, also after a restart. It is
   read from Paseo's chat, which keeps it through a compaction, so nothing else keeps their words.
+  What a program sends the chat takes none of it back: a request to compact (`/compact`, with instructions too), Follow-up's own
+  checks, scheduled tasks and repairs, and Paseo's "Resume working." (`tests/a-compaction-takes-nothing-back.test.ts`). A no typed
+  behind `/compact` in the app does.
   "It", with no pull request named, counts only when it can be just one: a second one open now, or one that was still open when they wrote it, is a card. A branch counts exactly as they wrote it, a label in any case but with its punctuation. A register_pr
   `agentMerges` answer is no permission.
 - **The card** ("Mark acme/shop#12 ready for review?") says the step and the pull request in the worker's words, with
