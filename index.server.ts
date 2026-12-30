@@ -46,7 +46,7 @@ import { moveData, dataDirs, writeLegacyHeartbeat, type DataMove } from "./serve
 import { lastingApi, type LastingApi } from "./server/lasting-api";
 import { pluginCall, pluginCallRpc } from "./server/plugin-call";
 import { isRecovery, withRuntimePrelude, invokeSelf, PLUGIN_ID } from "./shared/legacy";
-import { displayPreferences, followUpRowMigration, rankerEnabled, trustBypassEnabled } from "./shared/display";
+import { displayPreferences, followUpRowMigration, keepInstallDefaults, rankerEnabled, trustBypassEnabled } from "./shared/display";
 import { TASK_DONE, closeAsk, deferredNow, DEFAULT_QUESTION_MODE, QUESTION_DEDUPE_MIGRATION, anyAnsweredInChat, dropUnsentAnswers, collapseDuplicateQuestions, questionPreferences, isOpen as questionOpen, type Question, type QuestionMode } from "./shared/questions";
 import { cardDecisions, CardActs, CardWorkers } from "./server/card-runner";
 import { isStepCard, ON_A_CARD, type CardWorld } from "./server/card-acts";
@@ -305,7 +305,7 @@ import { AgentReader, SourceToolsStore } from "./server/source-hosts";
 import { HttpMcpHost } from "./server/http-mcp";
 import { anySourceOn, SourceSetup, SourceSetupStore } from "./server/source-setup";
 import { connectedNote } from "./shared/connected-note";
-import { countedAlerts, INVITE_KEY } from "./shared/source-setup";
+import { countedAlerts, INVITE_KEY, SOURCES_OFF_KEY } from "./shared/source-setup";
 import { toolName } from "./shared/connect-tools";
 import { ConnectTools } from "./server/connect-tools";
 import { McpProxy } from "./server/mcp-proxy";
@@ -1849,6 +1849,8 @@ export default function contribute(host: PluginServerContext) {
   handle(rpc.alertsRpc, async () => { await requireReady(); return alerts.list(); });
   handle(rpc.alertActRpc, async ({ id, value }) => {
     await requireReady();
+    // Built on each read, not kept with the alerts: its button is the switch itself.
+    if (id === `follow-up/${SOURCES_OFF_KEY}`) { await features.set("compass", true); feeds.home(); return { ok: true, text: "Sources is on." }; }
     const parsed = parseAlertId(id);
     if (!parsed) throw new Error(`${id} isn't an item id (<plugin>/<key>).`);
     return alerts.act(parsed.source, parsed.key, value);
@@ -2269,6 +2271,7 @@ export default function contribute(host: PluginServerContext) {
     if (agentId) return inbox.dismiss(agentId, !!undo, actor);
     if (note) return compass!.removeSuggestion(note, !!undo);
     if (alert === `follow-up/${INVITE_KEY}`) return sourceSetup!.removeInvite(!!undo);
+    if (alert === `follow-up/${SOURCES_OFF_KEY}`) return sourceSetup!.removeOffRow(!!undo);
     if (alert === `follow-up/${DEPLOY_CHECK_KEY}`) return deployHealth.remove(!!undo);
     // Another plugin's row: Remove also tells the plugin when it asked to be told (`dismissRpc`); the note says which.
     if (alert) {
@@ -3844,7 +3847,7 @@ export default function contribute(host: PluginServerContext) {
   features.onSet((id, on) => {
     // Progress runs: the engine's reader holds its own copy of the switch.
     if (id === "progress") { outsideRuns.enabled = on; void engine.nudge(); }
-    if (id === "compass") void sourceSetup?.switchSet().catch(() => undefined);
+    if (id === "compass") void sourceSetup?.switchSet(onboarding).catch(() => undefined);
     if (id === "slack") void slackSync();
     if (id === "task-links") { taskLinksOn = on; void store.snapshot().then(writeScopes).catch(() => undefined); }
     if (id === "coordination" && !on) { howTo.clear(); void store.snapshot().then(writeScopes).catch(() => undefined); }
@@ -4216,8 +4219,9 @@ export default function contribute(host: PluginServerContext) {
     })().catch(error => console.warn(`[follow-up] connect card: ${String((error as Error)?.message ?? error)}`)),
     onChange: () => feeds.home(),
   });
-  // Nothing runs unset: a fresh install's Sources switch starts off (once); turning a source on turns it on.
-  void installKind().then(kind => sourceSetup!.freshDefault(kind, async () => { await features.set("compass", false); })).catch(error => console.warn(`[follow-up] sources default: ${String((error as Error)?.message ?? error)}`));
+  // Nothing runs unset: a new install's Sources switch starts off (once); turning a source on turns it on. An install
+  // that began before that default keeps its switch.
+  void sourceSetup.freshDefault(onboarding, async () => { await features.set("compass", false); }).catch(error => console.warn(`[follow-up] sources default: ${String((error as Error)?.message ?? error)}`));
   // Compass (server/compass.ts, docs/compass.md): its settings beside the brief's, its notes in compass.json. Extraction
   // runs on the Summaries role, only on a provider Follow-up can guard (Claude, Codex).
   compass = new Compass({
@@ -4571,7 +4575,12 @@ export default function contribute(host: PluginServerContext) {
     if (!sourceSetup || !briefSources) return [];
     const [snapshot, file, setupOn] = await Promise.all([store.snapshot(), morningBriefStore.read(), overseerOn()]);
     const row = await sourceSetup.invite({ hasData: snapshot.workspaces.some(w => !w.archived), anyOn: anySourceOn(file.sources.on), defaultsOn: sourceDirectory().host() !== "agent", setupOn });
-    return row ? [row] : [];
+    if (row) return [row];
+    // Sources turned off by an update, on an install that has some: a hub's start on by themselves, an agent's are picked.
+    const host = sourceDirectory().host();
+    const off = await sourceSetup.offRow({ began: () => onboarding.beganBeforeSourcesDefault(), hasSources: anySourceOn(file.sources.on) || host === "mcpproxy" || host === "http",
+      on: async () => (await displayBridge.read()).values.enable_compass !== false });
+    return off ? [off] : [];
   };
   // one-row-for-old-tasks (shared/still-needed.ts): every quiet open task on this host in one row, built on each read
   // from the tasks and Settings -> Agents -> Ask about tasks nobody touched for. Landed work closes itself's tasks are left
@@ -4789,8 +4798,16 @@ export default function contribute(host: PluginServerContext) {
   };
   // 2.9: the Follow-up sidebar row's switch moves from `showSidebar` to `enable_follow_up_sidebar_row`, once per host;
   // the value carries over and readers take either name meanwhile (followUpRowOn).
-  void ready.then(async () => { const doc = await displayBridge.read(); const next = followUpRowMigration(doc.values); if (next) await displayBridge.write(doc.revision, next); })
-    .catch(e => console.warn(`[follow-up] display: couldn't move showSidebar yet (${e instanceof Error ? e.message : e}); readers take either name`));
+  // The same write keeps the switches an install had before their default changed for new ones (keepInstallDefaults).
+  const displayCarried = ready.then(async () => {
+    const install = (await onboarding.init()).install, ran = await versions.read();
+    for (let attempt = 0; ; attempt++) {
+      const doc = await displayBridge.read(), { values, from } = keepInstallDefaults(followUpRowMigration(doc.values) ?? doc.values, install, ran);
+      try { if (values !== doc.values) await displayBridge.write(doc.revision, values); } catch (e) { if (attempt >= 2) throw e; continue; }
+      if (from) await versions.carried(from);
+      return;
+    }
+  }).catch(e => console.warn(`[follow-up] display: couldn't carry the saved switches over yet (${e instanceof Error ? e.message : e}); the next start tries again`));
   // your-settings-are-the-same-on-every-host (invariant 481, server/settings-sync.ts): each store as flat fields with
   // stamps; the app reads them (follow.settings-sync, follow.settings-feed) and writes each field's newest value to
   // the copies that differ (follow.settings-sync-apply). Workers never reach each other.
@@ -4802,7 +4819,8 @@ export default function contribute(host: PluginServerContext) {
     here: () => fleet.record()?.here ?? null,
     tracked: async () => (await store.snapshot()).workspaces.filter(w => w.enable_tracking && !w.archived).length,
     adapters: [
-      documentAdapter("display", displayBridge, displayPreferences.schema.parse({}) as Record<string, unknown>),
+      // Read before the carry above, a switch it keeps would count as changed here now, and win on every other host.
+      documentAdapter("display", { ...displayBridge, read: async () => { await displayCarried; return displayBridge.read(); } }, displayPreferences.schema.parse({}) as Record<string, unknown>),
       documentAdapter("questions", questionsBridge, questionPreferences.schema.parse({}) as Record<string, unknown>),
       followAdapter(store as never, projectRepos, async () => { void engine.nudge(); await archiveReview.synced().catch(e => console.warn(`[follow-up] archive review: ${e instanceof Error ? e.message : String(e)}`)); }),
       agentsAdapter(agentSettings as never, async () => {

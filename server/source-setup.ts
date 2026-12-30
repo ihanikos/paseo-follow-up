@@ -3,7 +3,7 @@ import { z } from "zod";
 import { fitArgs, rangeArgs, sourceId, type RecipeId, type SourcesChange, type SourcesView } from "../shared/brief-sources";
 import type { Alert } from "../shared/alerts";
 import {
-  countRead, INVITE_DETAIL, INVITE_KEY, INVITE_TITLE, inviteShown, scanCard, serverLabel, testLine,
+  countRead, INVITE_DETAIL, INVITE_KEY, INVITE_TITLE, inviteShown, scanCard, serverLabel, SOURCES_OFF_DETAIL, SOURCES_OFF_KEY, SOURCES_OFF_TITLE, testLine,
   type FoundRow, type TestOutcome,
 } from "../shared/source-setup";
 import { JsonFileStore } from "./json-file-store";
@@ -45,9 +45,11 @@ const fileSchema = z.object({
   freshOffAt: z.string().nullable().default(null),
   /** When the invite first showed: its row's age (never a fixed date). */
   inviteAt: z.string().nullable().default(null),
+  /** "Sources is off" (`offRow`) was removed: never shown again (Undo clears it). */
+  offRowRemovedAt: z.string().nullable().default(null),
 });
 type SetupFile = z.infer<typeof fileSchema>;
-const empty = (): SetupFile => ({ version: 1, startedAt: null, finishedAt: null, inviteRemovedAt: null, everOnAt: null, tested: {}, freshOff: false, freshOffAt: null, inviteAt: null });
+const empty = (): SetupFile => ({ version: 1, startedAt: null, finishedAt: null, inviteRemovedAt: null, everOnAt: null, tested: {}, freshOff: false, freshOffAt: null, inviteAt: null, offRowRemovedAt: null });
 export class SourceSetupStore extends JsonFileStore<SetupFile> {
   constructor(directory: string) { super({ path: join(directory, "source-setup.json"), schema: fileSchema as never, empty }); }
 }
@@ -73,6 +75,11 @@ export type SourceSetupDeps = {
   timeZone?: () => string;
   now?: () => number;
 };
+
+/** How long after an install began its own first start may still write the default; later, an update wrote it. */
+const FIRST_START_MS = 10 * 60_000;
+/** Whether a new install's one-time default is still to be written (server/onboarding.ts). */
+type FirstStart = { sourcesDue(): Promise<boolean>; sourcesSettled(): Promise<void> };
 
 const oneLine = (e: unknown) => String((e as Error)?.message ?? e).split("\n")[0].replace(/\s+/g, " ").slice(0, 200);
 /** A failed read's full message for the card's Details (SourceReadError's `detail`), when it says more than the reason. */
@@ -156,18 +163,21 @@ export class SourceSetup {
   /** A source was turned on: the invite never shows again. */
   async noteOn(): Promise<void> { await this.d.store.mutate(f => { f.everOnAt ??= this.iso(); }); }
   /**
-   * Fresh installs start with Sources off (nothing runs unset): written once, on the first start of a fresh install.
-   * `off` writes the switch; the flag stays until anyone sets the switch (`switchSet`).
+   * New installs start with Sources off (nothing runs unset): written once, at the first start of an install where no
+   * earlier version ran (a-new-default-is-for-new-installs, `OnboardingFile.sourcesDefault`). `off` writes the switch;
+   * the flag stays until anyone sets the switch (`switchSet`).
    */
-  async freshDefault(install: "fresh" | "existing" | null, off: () => Promise<void>): Promise<boolean> {
-    if (install !== "fresh" || (await this.d.store.read()).freshOffAt) return false;
+  async freshDefault(first: FirstStart, off: () => Promise<void>): Promise<boolean> {
+    if (!await first.sourcesDue()) return false;
+    if ((await this.d.store.read()).freshOffAt) { await first.sourcesSettled(); return false; }
     this.writingDefault = true;
     try { await off(); } finally { this.writingDefault = false; }
     await this.d.store.mutate(f => { f.freshOff = true; f.freshOffAt = this.iso(); });
+    await first.sourcesSettled();
     return true;
   }
   /** Sources was set by the developer or an agent: the fresh default no longer holds it. */
-  async switchSet(): Promise<void> { if (this.writingDefault) return; if ((await this.d.store.read()).freshOff) await this.d.store.mutate(f => { f.freshOff = false; }); }
+  async switchSet(first: FirstStart): Promise<void> { if (this.writingDefault) return; await first.sourcesSettled(); if ((await this.d.store.read()).freshOff) await this.d.store.mutate(f => { f.freshOff = false; }); }
   /** Whether Sources is off only because of the fresh default (turning a source on then turns it on). */
   async heldOff(): Promise<boolean> { return (await this.d.store.read()).freshOff; }
   /** Each server's last setup test, as its line. */
@@ -186,6 +196,31 @@ export class SourceSetup {
     if (!at) { at = this.iso(); const first = at; await this.d.store.mutate(x => { x.inviteAt ??= first; }); }
     return { source: "follow-up", key: INVITE_KEY, workspaceId: null, agentId: null, title: INVITE_TITLE, detail: INVITE_DETAIL, severity: "warning",
       action: { label: "Set up", plugin: "follow-up", rpc: "follow.source-setup-start" }, since: at, expiresAt: "9999-12-31T00:00:00.000Z", failed: null };
+  }
+  /**
+   * "Sources is off", in the invite's place: only where the one-time default was written long after the install began
+   * (so by an update, never a new install's own), nobody set the switch since, and there are sources to read. `began`:
+   * OnboardingStore.beganBeforeSourcesDefault. `on` throws when the setting can't be read: then there is no row.
+   */
+  async offRow(ctx: { began: () => Promise<string | null>; hasSources: boolean; on: () => Promise<boolean> }): Promise<Alert | null> {
+    // The file first: while the default is being written the switch goes off before `freshOff` is noted.
+    const f = await this.d.store.read();
+    if (!f.freshOff || !f.freshOffAt) return null;
+    // On, whichever way it was set: from here an "off" is somebody's choice.
+    if (await ctx.on()) { await this.d.store.mutate(x => { x.freshOff = false; }); return null; }
+    if (!ctx.hasSources || f.offRowRemovedAt) return null;
+    const began = await ctx.began();
+    if (!began || !(Date.parse(f.freshOffAt) - Date.parse(began) > FIRST_START_MS)) return null;
+    return { source: "follow-up", key: SOURCES_OFF_KEY, workspaceId: null, agentId: null, title: SOURCES_OFF_TITLE, detail: SOURCES_OFF_DETAIL, severity: "warning",
+      action: { label: "Turn on", plugin: "follow-up", rpc: "follow.set-feature", input: { id: "compass", on: true } }, since: f.freshOffAt, expiresAt: "9999-12-31T00:00:00.000Z", failed: null };
+  }
+  /** Its Remove (and Undo): recorded on the host, so it never comes back on any device. */
+  async removeOffRow(undo = false): Promise<{ name: string }> {
+    const f = await this.d.store.read();
+    if (!undo && f.offRowRemovedAt) throw new Error(`"${SOURCES_OFF_TITLE}" is already removed.`);
+    if (undo && !f.offRowRemovedAt) throw new Error(`"${SOURCES_OFF_TITLE}" isn't removed, so there is nothing to undo.`);
+    await this.d.store.mutate(x => { x.offRowRemovedAt = undo ? null : this.iso(); });
+    return { name: `"${SOURCES_OFF_TITLE}"` };
   }
   /** The invite's Remove (and its Undo): recorded on the host, so it never comes back on any device. */
   async removeInvite(undo = false): Promise<{ name: string }> {

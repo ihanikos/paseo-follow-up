@@ -14,7 +14,7 @@ import { PagedRows } from "./paged-list";
 import { Pressable, Text } from "./text";
 import { BarBtn } from "./action-row";
 import { useStartSetup } from "./source-setup";
-import { INVITE_KEY } from "../shared/source-setup";
+import { INVITE_KEY, isInvite } from "../shared/source-setup";
 import { isDeployCheckRow } from "../shared/deploy-wait";
 import { DismissX, useDismiss } from "./dismiss";
 import { runAction } from "./toast-store";
@@ -77,7 +77,7 @@ export function AlertRows({ theme, compact, stacked: stackedList = compact, aler
     const tone = critical ? c.statusDanger : c.statusWarning;
     const when = age(a.since, now);
     // A row already gone (its plugin cleared it; this screen was behind): every list reads whole and the toast says so (invariant 290).
-    const invite = a.source === "follow-up" && a.key === INVITE_KEY;
+    const invite = isInvite(a);
     // A secret an agent asked for (shared/secret-requests.ts): the masked field and Write, with a key glyph.
     const secret = a.source === "follow-up" && isSecretRowKey(a.key);
     // What is missing, and why an agent wants a secret, read whole: the developer decides on it. A long one on a press, with its mark.
@@ -100,13 +100,13 @@ export function AlertRows({ theme, compact, stacked: stackedList = compact, aler
           <BarBtn c={c} compact={compact} small primary={false} disabled={false} b={{ name: tr("app.alertRows.decline"), icon: "X", key: null }} onPress={() => choose("decline")} />
         </View>
       : invite && inviteArmed ? null
-      : a.action && invite
+      : a.action && invite && a.key === INVITE_KEY
       ? <BarBtn c={c} compact={compact} small primary disabled={false} b={{ name: a.action.label, icon: "Plug", key: null }} onPress={run} />
       // Another plugin's button: a link it opens, one input before it (client/alert-press.tsx).
       : a.action
       ? <AlertAction theme={theme} compact={compact} id={id} action={a.action} workspaceId={a.workspaceId}
           after={r => onDismissed(!!r.gone)}
-          button={(press, busy, shape) => <BarBtn c={c} compact={compact} small primary={critical} disabled={busy} b={{ name: shape.label, icon: secret ? "KeyRound" : shape.link ? "ExternalLink" : shape.submits ? "Check" : critical ? "Zap" : "Wrench", key: null }} onPress={press} />} />
+          button={(press, busy, shape) => <BarBtn c={c} compact={compact} small primary={critical || invite} disabled={busy} b={{ name: shape.label, icon: invite ? "Plug" : secret ? "KeyRound" : shape.link ? "ExternalLink" : shape.submits ? "Check" : critical ? "Zap" : "Wrench", key: null }} onPress={press} />} />
       : openShipping && isDeployCheckRow(a)
       ? <BarBtn c={c} compact={compact} small primary={false} disabled={false} b={{ name: tr("app.alertRows.openSettings"), icon: "Settings", key: null }} onPress={openShipping} />
       : a.agentId && openAgent ? <BarBtn c={c} compact={compact} small primary={false} disabled={false} b={{ name: tr("app.alertRows.openChat"), icon: "MessageSquare", key: null }} onPress={() => openAgent(a.agentId!)} /> : null;
