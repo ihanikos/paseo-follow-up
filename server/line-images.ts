@@ -2,6 +2,7 @@ import type { ImageStore } from "./image-store";
 import { imageSupport } from "./image-support";
 import { backoffMs, undeliveredInput, type Forward } from "../shared/channel";
 import { IMAGE_TYPES, MAX_IMAGE_BYTES, MAX_IMAGES, MAX_MESSAGE_IMAGE_BYTES, mb, sniffImageType, WRONG_TYPE, type ImageRef } from "../shared/images";
+import { NotRead } from "./kept-file";
 import { partsList } from "./line-notes";
 
 /**
@@ -100,13 +101,14 @@ export class LineImages {
   stop(): void { this.stopping.abort(); }
   remove(refs: readonly ImageRef[]): Promise<void> { return this.o.store.remove(refs); }
 
-  /** Every picture, stored, or named with why it isn't. It never rejects. */
+  /** Every picture, stored, or named with why it isn't. It rejects only when the line's own files can't be read now (NotRead), and then keeps none: they are all fetched again. */
   async get(pictures: readonly Picture[]): Promise<{ images: LineImage[]; failed: FailedPicture[] }> {
     const images: LineImage[] = [], failed: FailedPicture[] = [];
     for (const p of pictures) {
       const run = this.last.then(() => this.one(p));
       this.last = run.catch(() => undefined);
       try { images.push({ ...await run, ...(p.forward !== undefined ? { forward: p.forward } : {}) }); } catch (error) {
+        if (error instanceof NotRead) { await this.remove(images).catch(() => undefined); throw error; }
         this.o.log?.(`an image couldn't be fetched: ${String((error as Error)?.message ?? error).slice(0, 200)}`);
         failed.push({ words: p.words, why: error instanceof PictureRefused ? error.message : this.o.why(error) });
       }
@@ -143,7 +145,7 @@ export class LineImages {
           return { bytes, smaller: !!source.smaller };
         } catch (error) {
           if (error instanceof PictureRefused) { refused ??= error; break; }
-          if (signal.aborted || attempt >= TRIES || this.o.final(error)) throw error;
+          if (error instanceof NotRead || signal.aborted || attempt >= TRIES || this.o.final(error)) throw error;
           await new Promise<void>(resolve => {
             const done = () => { clearTimeout(t); signal.removeEventListener("abort", done); resolve(); };
             const t = setTimeout(done, backoffMs(attempt, { min: this.o.retryMs, max: 15_000 }));

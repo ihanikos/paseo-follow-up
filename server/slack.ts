@@ -6,6 +6,7 @@ import { writeFileAtomic } from "./atomic-write";
 import { homeScreen } from "./slack-text";
 import { appKey, SlackSocket, type Envelope, type SocketLike } from "./slack-socket";
 import { slackContent, type SlackContent } from "./slack-content";
+import { jsonIfThere, textIfThere } from "./kept-file";
 import { redactAll, SlackError, slackApi, worthRetry, SLACK_API, type SlackApi, type SlackAuth } from "./slack-api";
 import { UnreadableVoice } from "./slack-voice";
 import { collect, PictureRefused } from "./line-images";
@@ -181,8 +182,10 @@ export class SlackChannel {
   /** The Web API for `token`. Only this module and the socket hold a token. */
   api(token: string): SlackApi { return slackApi({ token, base: this.o.base ?? process.env.FOLLOW_UP_SLACK_API ?? SLACK_API, fetch: this.o.fetch }); }
 
+  /** A kept token, or null when there is none; throws when that can't be known now. */
   private async kept(file: string, shape: RegExp): Promise<string | null> {
-    try { const t = (await readFile(join(this.o.directory, file), "utf8")).trim(); return shape.test(t) ? t : null; } catch { return null; }
+    const t = (await textIfThere(join(this.o.directory, file)))?.trim();
+    return t && shape.test(t) ? t : null;
   }
   async appToken(): Promise<string | null> { return this.kept(APP_TOKEN_FILE, APP_TOKEN_SHAPE); }
   async botToken(): Promise<string | null> { return this.kept(BOT_TOKEN_FILE, BOT_TOKEN_SHAPE); }
@@ -196,7 +199,7 @@ export class SlackChannel {
         this.undelivered = null; this.answerBy = 0;
         return posted;
       } catch (error) {
-        if (error instanceof SlackError && !worthRetry(error) && !error.unauthorized && bot === await this.botToken()) { this.undelivered = error.code; this.answerBy = 0; }
+        if (error instanceof SlackError && !worthRetry(error) && !error.unauthorized && bot === await this.botToken().catch(() => null)) { this.undelivered = error.code; this.answerBy = 0; }
         throw error;
       }
     } };
@@ -220,7 +223,7 @@ export class SlackChannel {
       });
       return await sent.request;
     } catch (error) {
-      if (error instanceof SlackError && error.unauthorized && bot === await this.botToken()) this.botRefused = error.code;
+      if (error instanceof SlackError && error.unauthorized && bot === await this.botToken().catch(() => null)) this.botRefused = error.code;
       if (error instanceof Error) { error.message = redactAll(error.message, [bot, app]); if (error.stack) error.stack = redactAll(error.stack, [bot, app]); throw error; }
       throw new Error(redactAll(String(error), [bot, app]));
     }
@@ -305,7 +308,8 @@ export class SlackChannel {
 
   async status(): Promise<SlackStatus> {
     const l = await this.read();
-    const app = await this.appToken(), bot = await this.botToken();
+    // One that can't be read for a moment is still there: the line is connected, and its state says what is wrong.
+    const app = await this.appToken().catch(() => "unread"), bot = await this.botToken().catch(() => "unread");
     const connected = !!app && !!bot && !!l.team;
     const transport = this.socket.status();
     const refused = connected && transport.state === "unauthorized";
@@ -484,10 +488,10 @@ export class SlackChannel {
   async disconnect(): Promise<SlackStatus> {
     this.disconnects++; // before the lock: a token still being checked is no longer wanted
     await this.locked(async () => {
+      const l = await this.read();
       await rm(join(this.o.directory, APP_TOKEN_FILE), { force: true });
       await rm(join(this.o.directory, BOT_TOKEN_FILE), { force: true });
       await rm(join(this.o.directory, JOURNAL_FILE), { force: true });
-      const l = await this.read();
       await this.save({ ...EMPTY, name: l.name, user: l.user, team: l.team, dropped: l.dropped });
       this.pasted = {}; this.botRefused = null; this.shown = null; this.undelivered = null; this.answerBy = 0;
     });
@@ -567,11 +571,10 @@ export class SlackChannel {
   }
   private async read(): Promise<Line> {
     if (this.line) return this.line;
-    const keep = this.o.mine?.() ?? true; let read: Line = { ...EMPTY }; // as the read starts: one that lands after the lock may still be old
-    try {
-      const l = JSON.parse(await readFile(join(this.o.directory, LINE_FILE), "utf8")) as Line;
-      if (l?.version === 1) read = { ...EMPTY, ...l, dropped: l.dropped ?? EMPTY.dropped };
-    } catch { /* none yet */ }
+    const keep = this.o.mine?.() ?? true; // as the read starts: one that lands after the lock may still be old
+    // Throws when it can't be read: that is never "no member".
+    const l = await jsonIfThere<Line>(join(this.o.directory, LINE_FILE));
+    const read: Line = l?.version === 1 ? { ...EMPTY, ...l, dropped: l.dropped ?? EMPTY.dropped } : { ...EMPTY };
     return keep ? this.line ??= read : read; // a save that landed meanwhile wins
   }
   private async save(l: Line): Promise<void> {

@@ -297,7 +297,8 @@ test("a send that fails says so and leaves nothing behind: tried again, the deci
 
 test("a message whose record couldn't be saved is sent again under its key, not taken for one that's there", async t => {
   const { d, sent, directory } = await telegramLine(t);
-  await mkdir(join(directory, DECISIONS_FILE)); // a folder in its place: the save fails
+  await d.claims(CHAT, null, "hi"); // read before: only the save fails
+  await mkdir(join(directory, DECISIONS_FILE)); // a folder in its place
   const put = () => d.put(chat, "assistant-1", "CSV (A) or JSON (B)?", "k1", [{ workspaceId: "ws-export", questionId: "Q1", question: EXPORT }]);
   await assert.rejects(put());
   await rmdir(join(directory, DECISIONS_FILE));
@@ -309,6 +310,7 @@ test("a message whose record couldn't be saved is sent again under its key, not 
 
 test("a press between a save that failed and the next try is still recorded, and the next save keeps the message", async t => {
   const { d, make, sent, answers, directory } = await telegramLine(t);
+  await d.claims(CHAT, null, "hi");
   await mkdir(join(directory, DECISIONS_FILE));
   await assert.rejects(d.put(chat, "assistant-1", "CSV (A) or JSON (B)?", "k1", [exp()]));
   await rmdir(join(directory, DECISIONS_FILE));

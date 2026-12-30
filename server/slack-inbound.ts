@@ -1,9 +1,10 @@
-import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { writeFileAtomic } from "./atomic-write";
+import { jsonIfThere, NotRead, whenReadable } from "./kept-file";
 import { backoffMs, channelInput, firstWords, threadPost, toldPost, type ChannelAuthor, type Forward, type ThreadContext, type ThreadPost } from "../shared/channel";
 import { LineNotes } from "./line-notes";
 import { failedLines, imageNames, imagesFit, inOrder, ITEM_IMAGES, LineImages, type LineImage, type LineImagesOptions, type Picture } from "./line-images";
+import type { SentWords } from "./telegram-decisions";
 import type { ImageRef } from "../shared/images";
 import { MemberChanged, MissingFilesScope, NoFileAccess, NotSlackFile, type SlackClip, type SlackMessage, type SlackPress } from "./slack";
 import { NeedsFfmpeg } from "./slack-voice";
@@ -90,7 +91,8 @@ type State = {
   last: { ts: string; root: string } | null;
   seen: string[]; delivered: string[]; threads: Thread[]; sent: Sent[]; notes?: Note[];
 };
-export type SlackReplyResult = { sent: boolean; ts: string | null; duplicate?: true; filtered?: true };
+/** `read`: what went, as the filter left it; only of a send that went now. */
+export type SlackReplyResult = { sent: boolean; ts: string | null; duplicate?: true; filtered?: true; read?: SentWords };
 /** `primary`: the option the agent recommends, in Slack's own style for it. */
 export type SlackButton = { text: string; data: string; primary?: true };
 /** A decision's button: an option, or something it shows (server/telegram-decisions.ts `press`). */
@@ -196,14 +198,30 @@ export class SlackInbound {
 
   /** Resume after a start: frozen batches go again, collected ones wait out their quiet. */
   async start(): Promise<void> {
-    const s = await this.read();
+    let s: State;
+    try { s = await this.read(); } catch (error) { this.startLater(error); return; }
+    if (!s.items.some(i => i.transcribing || i.fetching)) this.unread = 0;
     for (const item of s.items) { if (item.transcribing) this.clip(item.key); if (item.fetching) this.fetch(item.key); }
     if (s.batches.length) void this.flush(false); else this.schedule();
     if (s.notes?.length) this.notes.kick();
   }
 
+  /** What was kept can't be read now: said, and started again soon (a-failed-read-is-not-nothing). */
+  private startLater(error: unknown): void {
+    if (this.stopped || this.restart) return;
+    const wait = backoffMs(++this.unread, { min: this.retryMs, max: 60_000 });
+    this.o.log?.(`slack: ${String((error as Error)?.message ?? error)}; retrying in ${Math.round(wait / 1000)} s`);
+    this.restart = setTimeout(() => { this.restart = null; void this.start(); }, wait);
+    (this.restart as { unref?: () => void }).unref?.();
+  }
+  private restart: ReturnType<typeof setTimeout> | null = null;
+  /** Failed reads in a row. A start alone doesn't end them while a clip or a picture waits: what it reads can come from memory, and only one that settles says the files can be read. */
+  private unread = 0;
+
   stop(): void {
     this.stopped = true;
+    if (this.restart) clearTimeout(this.restart);
+    this.restart = null;
     this.stopping.abort();
     if (this.timer) clearTimeout(this.timer);
     if (this.retryTimer) clearTimeout(this.retryTimer);
@@ -339,14 +357,14 @@ export class SlackInbound {
   private sendFor(member: string | null): string | null | undefined { return this.o.member ? member : undefined; }
   private async stillMember(member: string | null): Promise<boolean> {
     if (!this.o.member) return true;
-    const now = await this.o.member().catch(() => null);
+    const now = await this.o.member(); // one that can't be read now throws: never "someone else"
     if (now !== null && now === member) return true;
     this.o.log?.("slack: the line's member changed: a message meant for the member before wasn't sent");
     return false;
   }
   private async isMember(user: string): Promise<boolean> {
     if (!this.o.member) return true;
-    const member = await this.o.member().catch(() => null);
+    const member = await this.o.member();
     if (member === user) return true;
     this.o.log?.("slack: ignored a message from someone other than the line's member");
     return false;
@@ -379,7 +397,7 @@ export class SlackInbound {
       this.keep(s, { ...t, posts: post ? [...t.posts, post].slice(-POSTS_KEPT) : t.posts });
       // Slack took it: it stays sent here even when the save fails (the next save writes it), so a retry never posts twice.
       await this.save().catch(error => this.o.log?.(`slack: a sent message couldn't be saved yet: ${String((error as Error)?.message ?? error).slice(0, 200)}`));
-      return { sent: true, ts: posted.ts };
+      return { sent: true, ts: posted.ts, read: { text: kept, labels: labels.map(({ text, data }) => ({ text, data })) } };
     });
   }
 
@@ -402,7 +420,7 @@ export class SlackInbound {
     if (this.stopped || !this.o.transcribe || this.clipping.has(key)) return;
     this.clipping.add(key);
     void this.transcribeItem(key)
-      .catch(error => this.o.log?.(`slack: a clip's transcription stopped: ${String((error as Error)?.message ?? error).slice(0, 200)}`))
+      .then(() => { this.unread = 0; }, error => { if (error instanceof NotRead) this.startLater(error); else this.o.log?.(`slack: a clip's transcription stopped: ${String((error as Error)?.message ?? error).slice(0, 200)}`); })
       .finally(() => this.clipping.delete(key));
   }
 
@@ -425,6 +443,7 @@ export class SlackInbound {
     this.stopping.signal.addEventListener("abort", stop, { once: true });
     try { result = await Promise.race([this.o.transcribe(item.transcribing, abort.signal), over]); } catch (error) {
       if (this.stopped) return; // saved as transcribing: the next start runs it again
+      if (error instanceof NotRead) throw error; // the same, once the line's files can be read
       const message = String((error as Error)?.message ?? error);
       why = error instanceof NeedsFfmpeg ? slackText.clipNeedsFfmpeg : error instanceof MissingFilesScope ? slackText.clipNeedsScope
         : error instanceof UnreadableVoice ? slackText.clipUnreadable(/\((.*)\)\.$/.exec(message)?.[1] ?? message) : slackText.clipFailed(message);
@@ -466,7 +485,7 @@ export class SlackInbound {
     if (this.stopped || !this.pictures || this.fetches.has(key)) return;
     this.fetches.add(key);
     void this.fetchItem(key, this.pictures)
-      .catch(error => this.o.log?.(`slack: fetching images stopped: ${String((error as Error)?.message ?? error).slice(0, 200)}`))
+      .then(() => { this.unread = 0; }, error => { if (error instanceof NotRead) this.startLater(error); else this.o.log?.(`slack: fetching images stopped: ${String((error as Error)?.message ?? error).slice(0, 200)}`); })
       .finally(() => this.fetches.delete(key));
   }
   /** The item with its images stored; one that couldn't be fetched is named in the thread with why, and to the agent. */
@@ -610,13 +629,20 @@ export class SlackInbound {
   /**
    * The line's own short note (a decision's answer, a refusal): through the filter, never twice for the same words in a thread.
    * `member` is who it's for: checked again just before it goes (invariant 1110.2), so a member changed meanwhile gets
-   * nothing meant for the one before.
+   * nothing meant for the one before. When a file it needs can't be read now, it goes by itself once it can: what it
+   * answers is done and never runs again for it.
    */
   private async post(dm: string, text: string, root: string | null, member: string | null): Promise<void> {
-    const kept = this.o.filter ? await this.o.filter(text) : text;
-    if (kept === null || !await this.stillMember(member)) return;
-    try { await this.o.withApi(api => api.postMessage({ channel: dm, text: kept, ...(root ? { thread_ts: root } : {}) }), this.sendFor(member)); }
-    catch (error) { this.o.log?.(`slack: sending failed: ${String((error as Error)?.message ?? error)}`); }
+    const failed = (error: unknown) => this.o.log?.(`slack: sending failed: ${String((error as Error)?.message ?? error)}`);
+    const send = async () => {
+      const kept = this.o.filter ? await this.o.filter(text) : text;
+      if (kept === null || !await this.stillMember(member)) return;
+      await this.o.withApi(api => api.postMessage({ channel: dm, text: kept, ...(root ? { thread_ts: root } : {}) }), this.sendFor(member));
+    };
+    try { await send(); } catch (error) {
+      failed(error);
+      if (error instanceof NotRead) void whenReadable(send, this.stopping.signal, this.retryMs).catch(failed);
+    }
   }
 
   private locked<T>(fn: () => Promise<T>): Promise<T> {
@@ -630,11 +656,8 @@ export class SlackInbound {
     return this.reading ??= this.load().finally(() => { this.reading = null; });
   }
   private async load(): Promise<State> {
-    let loaded = EMPTY();
-    try {
-      const s = JSON.parse(await readFile(join(this.o.directory, "inbound.json"), "utf8")) as State;
-      if (s?.version === 1 && Array.isArray(s.items)) loaded = { ...EMPTY(), ...s };
-    } catch { /* none yet */ }
+    const s = await jsonIfThere<State>(join(this.o.directory, "inbound.json"));
+    const loaded = s?.version === 1 && Array.isArray(s.items) ? { ...EMPTY(), ...s } : EMPTY();
     if (this.state) return this.state;
     loaded.threads = loaded.threads.flatMap(fromOld);
     // A file from before 2.11.0: what waited for an agent goes to the Assistant, naming the agent it answers.
@@ -651,17 +674,18 @@ export class SlackInbound {
   /** The state for this app: another app's (or workspace's) ts, threads and keys mean nothing here. */
   private async current(): Promise<State> {
     const s = await this.read();
-    const app = await this.o.app().catch(() => null);
+    const app = await this.o.app();
     if (app !== null && (s.app ?? null) !== app) { s.seen = []; s.threads = []; s.delivered = []; s.sent = []; s.dm = null; s.last = null; s.app = app; s.member = null; }
     if (this.o.member) {
       // The DM answers go to belongs to the member who wrote it: another member set since means none until they write.
-      const member = await this.o.member().catch(() => null);
+      const member = await this.o.member();
       if ((s.member ?? null) !== member) { if ((s.member ?? null) !== null || member === null) { s.dm = null; s.last = null; s.threads = []; } s.member = member; }
     }
     return s;
   }
   private async save(): Promise<void> {
     if (this.stopped) throw new Error("Slack inbound stopped.");
+    if (!this.state) throw new Error("Slack inbound has nothing loaded to save."); // never "null" over what waits
     const path = join(this.o.directory, "inbound.json");
     const text = JSON.stringify(this.state);
     if (this.o.write) await this.o.write(path, text); else await writeFileAtomic(path, text, { mkdir: true });

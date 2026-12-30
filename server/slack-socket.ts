@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
-import { readFile } from "node:fs/promises";
 import { writeFileAtomic } from "./atomic-write";
+import { jsonIfThere, NotRead } from "./kept-file";
 import { backoffMs, TRANSPORT_OFF, type SlackStatus } from "../shared/channel";
 import { redactAll, SlackError, slackApi, type SlackApi } from "./slack-api";
 
@@ -53,7 +53,7 @@ export const STOP_WAIT_MS = 2_000;
 export const DONE_KEPT = 1000;
 export const HELLO_MS = 15_000;
 
-type Entry = { key: string; envelope: Envelope; tries: number; state: "pending" | "failed"; at: number; error?: string };
+type Entry = { key: string; envelope: Envelope; tries: number; state: "pending" | "failed"; at: number; error?: string; /** Failed reads in a row (NotRead): they only make the wait longer, and are no try of its own. */ unread?: number };
 type Journal = { version: 1; app: string; entries: Entry[]; done: string[] };
 
 /** A short, one-way id for a token: tells apps apart without keeping the token. */
@@ -129,17 +129,31 @@ export class SlackSocket {
 
   private async run(): Promise<void> {
     let lastToken: string | null = null;
+    let unread = 0, before: SlackTransport | null = null;
     while (this.running) {
       this.woken = false;
-      const token = await this.o.token().catch(() => null);
+      let token: string | null, journal: Journal | null = null;
+      try {
+        token = await this.o.token();
+        if (token && token !== lastToken) journal = await this.readJournal(token);
+      } catch (error) {
+        // Not "no app": it can't be known now, so it is asked again (a-failed-read-is-not-nothing).
+        if (!this.running) break;
+        before ??= this.status_;
+        const wait = backoffMs(++unread, { ...this.backoff, random: this.o.random }), lastError = redactAll(String((error as Error)?.message ?? error), [lastToken]);
+        this.status_ = { ...this.status_, state: "backoff", failures: unread, lastError, retryInMs: wait, reason: null };
+        this.o.log?.(`slack: ${lastError}; retrying in ${Math.round(wait / 1000)} s`);
+        if (!this.woken) await this.idle(wait);
+        continue;
+      }
+      if (before) { this.status_ = before.state === "connected" ? { ...before, state: "backoff" } : before; before = null; unread = 0; } // connected again once Slack says hello
       if (this.woken) { lastToken = null; continue; }
       if (!token) { this.status_ = { ...TRANSPORT_OFF, state: "off" }; lastToken = null; this.journal = null; await this.idle(); continue; }
       if (token !== lastToken) {
         lastToken = token;
-        this.journal = await this.readJournal(token);
+        this.journal = journal;
         this.status_ = { ...TRANSPORT_OFF, state: "backoff" };
         this.drain(token);
-        if (this.woken) { lastToken = null; continue; }
       }
       if (this.status_.state === "unauthorized") { await this.idle(); lastToken = null; continue; }
       const api = (this.o.api ?? (t => slackApi({ token: t })))(token);
@@ -260,11 +274,13 @@ export class SlackSocket {
             });
           } catch (error) {
             const message = redactAll(String((error as Error)?.message ?? error), [token]).slice(0, 200);
-            entry.tries++; entry.error = message;
+            // What couldn't be read is no fault of the event's: it is never set aside for that.
+            if (error instanceof NotRead) entry.unread = (entry.unread ?? 0) + 1; else { entry.tries++; delete entry.unread; }
+            entry.error = message;
             if (entry.tries >= MAX_TRIES) entry.state = "failed";
             await this.locked(() => this.saveJournal(j));
-            this.o.log?.(`slack: handling an event failed (try ${entry.tries}): ${message}${entry.state === "failed" ? "; set aside" : ""}`);
-            if (entry.state === "pending") { this.retryLater(token, entry.tries); return; }
+            this.o.log?.(`slack: handling an event failed (try ${entry.unread ?? entry.tries}): ${message}${entry.state === "failed" ? "; set aside" : ""}`);
+            if (entry.state === "pending") { this.retryLater(token, entry.unread ?? entry.tries); return; }
           }
         }
       } while (this.drainAgain && this.running);
@@ -296,11 +312,8 @@ export class SlackSocket {
   private emptyJournal(token: string): Journal { return { version: 1, app: appKey(token), entries: [], done: [] }; }
 
   private async readJournal(token: string): Promise<Journal> {
-    try {
-      const j = JSON.parse(await readFile(this.o.journalFile, "utf8")) as Journal;
-      if (j?.version === 1 && j.app === appKey(token) && Array.isArray(j.entries) && Array.isArray(j.done)) return j;
-    } catch { /* none yet */ }
-    return this.emptyJournal(token);
+    const j = await jsonIfThere<Journal>(this.o.journalFile);
+    return j?.version === 1 && j.app === appKey(token) && Array.isArray(j.entries) && Array.isArray(j.done) ? j : this.emptyJournal(token);
   }
 
   private async saveJournal(j: Journal): Promise<void> {
