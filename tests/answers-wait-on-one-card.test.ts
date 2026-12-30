@@ -710,6 +710,26 @@ test("once agents may answer there, what waited goes out by itself and its card 
   assert.deepEqual(JSON.parse(await f.file()).groups, [], "and nothing of it is kept");
 });
 
+test("the setting is turned on in the same moment as the press on Send them: each thread gets its answer once, whichever comes first", async t => {
+  const all = ["T1: Renamed T1.", "T1 resolved", "T2: Renamed T2.", "T3: Renamed T3."];
+  for (const first of ["press", "setting", "together"]) {
+    const f = await world(t, { threads: 3 });
+    for (const id of ["T1", "T2", "T3"]) await f.reply(id);
+    await f.resolve("T1"); await f.end(); const q = await f.card(), begun = held();
+    // The one that comes second finds the other in the middle of its first answer.
+    if (first !== "together") f.w.during = begun.wait;
+    // A press on a card that has closed by then is told so.
+    const press = () => f.press(q.id).catch(() => undefined), setting = () => { f.w.config = picked("agent"); return f.answers().pass(); };
+    const [one, two] = first === "setting" ? [setting, press] : [press, setting], a = one(); if (first !== "together") await begun.reached;
+    const b = two(); await new Promise(r => setImmediate(r)); begun.go(); await Promise.all([a, b]); await f.answers().pass();
+    assert.deepEqual([f.w.sent, await f.open(), JSON.parse(await f.file()).groups], [all, [], []], first);
+    // A card that is over doesn't stand in the way of the next answers.
+    f.w.config = picked("ask"); f.writes("T2"); f.seen.set("T2", f.w.threads.get("T2")!.comments.at(-1)!.id); await f.reply("T2", "The limit is there too."); await f.end(); await f.card();
+    f.w.config = picked("agent"); await f.answers().pass();
+    assert.deepEqual([f.w.sent.slice(all.length), await f.open()], [["T2: The limit is there too."], []], first);
+  }
+});
+
 test("allowing agents to answer sends nothing the developer turned down, and never the Assistant's", async t => {
   const f = await world(t);
   await f.reply("T1"); await f.end(); await f.press((await f.card()).id, "B");
