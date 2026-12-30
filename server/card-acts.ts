@@ -82,6 +82,8 @@ export type OnCard = {
   ended?(result: Reply): Ended;
   /** What an item of a setting changes, for `clash`: its key without this. Null: something of its own, which no other act can touch. */
   touches?(key: string): string | null;
+  /** Said of what went instead of "done: ... Don't do it again.", when the press only allowed it. */
+  allowed?(result: Reply): string | null;
   /** What else its result says that the Assistant has to know. */
   tells?(result: Reply): string | null;
 };
@@ -226,10 +228,12 @@ const compassCard = (card: OnCard): OnCard => ({ ...card, touches: key => { cons
 // ---------- the lists ----------
 
 const message = (key: string, to: string, text: string, label = `Send this to ${clipText(to, 90)}`): Said => ({ label, sends: { to, text }, items: [{ key, name: `sending the message to ${to}`, exact: json([key, text]) }] });
+/** Said to the agent after "Allow once" (server/pr-shell-guard.ts): it may, and nothing is done yet. */
+export const RUN_AGAIN = "Nothing ran yet: run your command again now. This allows it once.";
 /** Every tool a card's option can run, with the worker's words for it. A new tool goes here or in `OFF_CARD`. */
 export const ON_A_CARD: Partial<Record<CardTool, OnCard>> = {
   // An agent's step on a pull request, only ever put there by the worker: its dry run already says it (server/pr-steps-gate.ts).
-  pr_step: { readBack: false, ended: prEnds, touches: () => null, changed: "The pull request changed since this card, so nothing was done.", say: reply => reply.why ? String(reply.why) : reply.said as Said },
+  pr_step: { readBack: false, ended: prEnds, allowed: result => result.again ? RUN_AGAIN : null, touches: () => null, changed: "The pull request changed since this card, so nothing was done.", say: reply => reply.why ? String(reply.why) : reply.said as Said },
   // Prepared answers on review comments (server/pr-answers.ts): what no longer fits is looked at while it runs, one by one.
   pr_answers: { readBack: true, ownNext: true, ended: prEnds, touches: () => null, changed: "An answer changed since this card, so nothing was sent.", shows: reply => key => reply.ended?.[key], say: reply => reply.why ? String(reply.why) : reply.said as Said },
   // Hand work to an agent, forward an answer.

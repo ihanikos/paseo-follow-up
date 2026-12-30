@@ -699,7 +699,7 @@ about a card (`cardKey`), a free question has `cardKey: null`. Design: `DESIGN.m
   contributor, every provider), ≈194 tokens a session (tool 151, line 43; `tests/tool-budget.test.ts`). Main agents
   and contributors list it; untracked roots and recovery sessions have no board and don't. The row is delivered at
   once (it is in that chat) and owed by the caller, so the turn's end settles it. No doubles (`ContextRequests.note`):
-  a question delivered to the agent and still asking (`/ask`, the field, More context) is returned instead
+  a question delivered to the agent and still asking in the same words, or of four words or more inside a longer one (`/ask`, the field, More context) is returned instead
   (`already: true`), and a second call in the turn returns the first, with sharper words if given. The chat shows one
   quiet moment row, "Added to Your questions" (`TOOL_PRESENTATION`, the recorded words on expand); a refusal stays
   Paseo's failed tool call. The card reads "Asking · in chat · just now", then "Answered · in chat · just now"
@@ -721,7 +721,9 @@ about a card (`cardKey`), a free question has `cardKey: null`. Design: `DESIGN.m
   folds it; the link shows only when the text is clipped (measured, not guessed). No backstop guesses unrecorded
   questions (the harness measures recall, docs/testing.md).
 - **The answer, reliably** (`your-question-always-gets-its-answer`): `context_reply {requestId, text}` first (≤4000
-  chars, a corrected reply wins). Else **turn-end capture**: the end of the first turn that had it takes the agent's final
+  chars, a corrected reply wins, and one with another text than what the question had settled with is unread again: "Answered ·
+  corrected", `late`). Else **turn-end capture**: the end of the first turn that had it (`server/turn-answer.ts`: it began with
+  the question, or made a tool call after the question joined it; a report that was already being written doesn't count) takes the agent's final
   message after the question's own message in that turn (`capturedAnswer`; `questionAt` finds it, an agent's question too): its last assistant message, joined with
   the Codex pieces right before it (Codex sends one reply as several messages, each after the first led by a `---`
   line Paseo adds), each without that line (`finalMessage`); a chat question's capture does the same, from the items the worker already
@@ -1365,7 +1367,8 @@ list, each ask with all it says, with `still_needed` and answer with `keep_or_dr
 
 Invariant `an-ask-closes-only-on-a-fact` (1450). Follow-up closes an open ask by itself once what it asked for happened.
 `judgeAsk` (`shared/outdated-asks.ts`) decides, always with the reason: close, move to Still needed?, or keep. It closes only on a fact that
-settles the whole ask: every PR it names merged, one of them after it was asked; its task dropped as not needed; or the
+settles the whole ask: every PR it names merged, one of them after it was asked; for a card about an agent's step (`OpenAsk.step`), its pull request
+merged or was closed after it was asked; its task dropped as not needed; or the
 very same question answered in another workspace. In doubt it keeps: "Check production after #12 merged", a PR closed without
 merging, a number two repositories could mean, a PR nobody read, a question whose task was marked done. Age alone moves an
 ask to Still needed?, and never one marked important or about something running.

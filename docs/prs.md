@@ -423,9 +423,16 @@ rerunning checks, and turning off a merge or leaving a queue, which needs a `rea
   `TOOL_STEP`. `rpc-bridge.ts` refuses an agent's call of a `PR_WRITES` RPC that didn't come through it. What can't be
   read (the workflow, the chat, whose pull request it is) counts as no.
 - **The developer's word** is a message of theirs to this very agent, read as for the Assistant
-  ([ai-roles.md](ai-roles.md#the-assistant-beta)) with the words in `server/step-words.ts`. A subagent has none, and neither does what
-  an agent says they said. A message counts as theirs when they typed it in Paseo's app or Follow-up delivered it for them;
-  anything else, a message sent from a terminal too, asks first (`only-their-message-counts`). That holds for every box Follow-up draws too (`tests/what-they-type-in-follow-up-counts.test.ts`). A message allows a step on a pull request once, also after a restart, and one older than 30 days allows nothing.
+  ([ai-roles.md](ai-roles.md#the-assistant-beta)) with the words in `server/step-words.ts`. It is one to the agents that
+  agent started too, by Paseo's parent link, for 7 days (`StepGateDeps.family`): their messages to all of them are read in the order
+  they were written, so a later no takes back what was allowed, and what one of them used is used. A chat is read 400
+  rows back, and 1,200 when that isn't enough. In a chat that was cut there, a permission from another one counts only when it is
+  newer than the oldest row read. "It" is the pull request
+  of the agent it was said to, and the child's when that one has none. An agent above that isn't loaded, and whatever is above it, allows
+  nothing: reading its chat could make Paseo start it again (`agentsAbove`). An agent without a parent
+  asks. What an agent says they said counts for nothing. A message counts as theirs when they typed it in Paseo's app or Follow-up delivered it for them;
+  anything else, a message sent from a terminal too, asks first (`only-their-message-counts`). That holds for every box Follow-up draws too (`tests/what-they-type-in-follow-up-counts.test.ts`). A message allows a step on a pull request once, also after a restart. It is
+  read from Paseo's chat, which keeps it through a compaction, so nothing else keeps their words.
   "It", with no pull request named, counts only when it can be just one: a second one open now, or one that was still open when they wrote it, is a card. A branch counts exactly as they wrote it, a label in any case but with its punctuation. A register_pr
   `agentMerges` answer is no permission.
 - **The card** ("Mark acme/shop#12 ready for review?") says the step and the pull request in the worker's words, with
@@ -442,7 +449,7 @@ rerunning checks, and turning off a merge or leaving a queue, which needs a `rea
   newest comment, all of them or an error) and keeps them as the record's `allows`. It covers that agent, that pull request
   and those threads, one reply and one resolve each, while nobody wrote since (`DispatchService.allowedFor`, `startAllows`); any other answer waits on [the card](#answers-on-review-comments). An agent's
   start, a held plan and one another host handed over never get it. When the threads can't be read the agent starts
-  without it, and the answer says so (`replyAsks`). In New it is the switch **Reply to them too**, off whenever the form
+  without it, and the answer says so (`replyAsks`). The first message says it may reply, except with Send as is, which adds nothing. In New it is the switch **Reply to them too**, off whenever the form
   opens. The preview offers it (`mayReply`) only for the developer's own pull request with open comments, where agents ask first.
 - **In Settings** (Pull requests → How they ship → one workflow) **Agents on their own** is one closed row that names
   the steps that are on, with a switch for each inside. What No review brings is on and locked there; it brings labels but not assignees, so that switch stays free, and off takes the setting away again (`null`). **Review comments**
@@ -454,8 +461,8 @@ rerunning checks, and turning off a merge or leaving a queue, which needs a `rea
   with that switch, an existing one when it fits; a new one keeps the repositories it was said in (`answered`), and the next Always there changes that same one.
 - **Settings that let agents do more** (`set_pr_workflow`, `use_host_settings`) take the same press when an agent
   changes them.
-- **The agent** gets its answer at once: it ran, or which card asks. The shell (`gh`, `gt`, `glab`) doesn't pass the gate; the
-  instructions say not to use it for these steps.
+- **The agent** gets its answer at once: it ran, or which card asks. A step in a shell command passes the same gate,
+  right below.
 
 Tests: `tests/pr-steps-gate.test.ts`, `tests/pr-steps-words.test.ts`, `tests/pr-step-settings.test.ts`, `tests/pr-step-switches.test.ts`,
 `tests/reply-tick.test.ts`, `tests/only-their-message-counts.test.ts`, `tests/a-card-is-sent-as-it-can-be-pressed.test.ts`; the card pressed in the
@@ -470,7 +477,7 @@ instructions say the same whatever the setting (invariant `answers-wait-on-one-c
 |---|---|
 | Review comments is Fix only or Off | refused, no card |
 | The developer picked that agents reply (`steps.reply: "agent"`) | sent |
-| The developer's own message asks for it ("answer the comments") | sent: each thread once, and none that somebody wrote in since. "Fix the comments" isn't it |
+| The developer's own message asks for it ("answer the comments") | sent: each thread once, and none that somebody wrote in since. "Fix the comments" isn't it. What counts is when they pressed Send, not when the message arrived; where only the arrival is known, it is kept for the card |
 | Else, also where nobody picked | kept for the card |
 
 - **Kept** (`PrAnswers`, `server/pr-answers.ts`, in `pr-answers.json`): the thread, the whole text, whether it resolves the
@@ -501,6 +508,64 @@ instructions say the same whatever the setting (invariant `answers-wait-on-one-c
   alone and puts its answers in its last message, unless the developer picked that agents reply.
 
 Tests: `tests/answers-wait-on-one-card.test.ts`, `tests/review-comments.test.ts`.
+
+### The shell
+
+An agent's `gh`, `gt`, `glab` or `hub` command, or a call of GitHub's API with `curl`, is read right before it runs. A
+step in it passes the same gate, with the same settings, words and cards.
+
+- **The hook.** `server/pr-guard.sh`, a Claude Code and Codex hook before every shell command, looks only for those
+  words, and without one the command goes on at once. Otherwise `server/pr-guard-hook.mjs` asks the worker over a socket
+  (`server/pr-guard-socket.ts`). Neither holds a rule.
+- **What it reads.** `shared/pr-shell.ts` finds the steps in the text: through quotes, loops over plain numbers,
+  variables, functions, `$(...)`, `bash -c`, and heredocs with the commands the shell runs in them. `server/pr-shell-guard.ts`
+  finds the repository and the pull request (its number, or the branch's; a branch of somebody's fork, `owner:branch`, is
+  asked of GitHub), and asks `StepGate`. Several steps in one command: one that may not run stops the whole command, the
+  answer names it, and nobody's word is used up. Every address of a `curl` command is checked, also behind `--next`.
+- **An answer on a review comment** goes out from the shell only where the developer picked that agents reply, on their own
+  pull request. Any other is sent to `pr_reply` and `pr_resolve`, which send it on the developer's word or keep it for
+  [the card](#answers-on-review-comments).
+- **Which repository.** For `gh` it is the one the command names (`-R`, `GH_REPO`), else the one gh takes in that folder: the
+  remote picked with `gh repo set-default`, and without a pick the first of `upstream`, `github`, `origin` and the rest. For
+  `gt` and `glab` it is `origin`'s. A GitLab host in `-R` is kept.
+- **In order.** What stands before a step counts: `git switch other && gh pr merge` is about `other`, and
+  `gh pr checkout 12 && gh pr merge` about #12. After a command that leaves the folder on a branch the text doesn't say (`gt down`,
+  `git switch -`, `git worktree add`), and where a variable may have another value by then (`read`, a loop, behind `&&`), it is
+  one of those that can't be told. A variable that only some branches of an `if` set is one too. A `cd` ends with its brackets,
+  and `cd "$(git rev-parse --show-toplevel)"` goes to the top of the checkout, which the worker asks git for.
+- **Graphite takes the stack along.** `gt merge` merges every pull request from trunk up to this branch, and `--merge-when-ready`, `--reviewers`,
+  `--rerequest-review` and `--comment` of `gt submit` go to every one it submits, with `--stack` the ones above too. So the
+  card names them all, and a word for one of them isn't enough. Which ones comes from Graphite's own file in the repository
+  (`.graphite_metadata.db`, only read; an older one's `refs/branch-metadata`). A stack that can't be read, or a branch
+  in it without a pull request to be found, stops the command.
+- **What it doesn't see: a step inside a script, a program or a file the command starts.** It is a help against a step
+  taken by mistake, not a lock.
+- **Free**, as with the tools: opening a draft, `gt submit` without `--publish`, stopping a merge, and an update of an own
+  pull request. `gt submit` without `--publish` opens drafts when an agent runs
+  it: Graphite asks a person, and has no setting that makes new ones ready. Opening one that is ready for review is stopped with the way to do it: open a draft, then `pr_batch`.
+- **Can't tell which one.** A number, a repository, a label or a name in a variable that the text doesn't fill: the
+  command runs where the workflow allows the step anyway, and otherwise the agent is asked to write it out. Whether a number
+  is an issue's or a pull request's couldn't be read just now: the command stops, and says to run it again.
+- **Can't be read.** A command over 70,000 characters without its heredocs, one with commands nested deeper than four, and one
+  with more than 200 steps stop when one of the programs is in the part that wasn't read. So do one whose deciding word is in a
+  variable (`gh pr $DO 12`) and an API call that changes a pull request with a body from a file. The answer says how to write it.
+- **Allow once.** A comment, closing, reopening, a base branch the page wouldn't pick and an update of somebody else's
+  pull request have no tool that can do them. Their card says **Allow once**: it covers that step, that pull request and the
+  people or names it shows, for that agent, not the command's text. The agent then runs its command again. It is kept in
+  `step-permissions.json` (`server/step-permissions.ts`, mode 0600) until it is used, 7 days at most, and then leaves the file.
+  One permission is one run. Only a step that changes nothing the second time, such as closing, may run again with the very
+  same command for 10 minutes after its first run, for one that failed, and within the 7 days; a comment may not, nor two steps
+  of one command that undo each other, such as closing and reopening. A branch's name counts letter for letter. One tool call that is asked about
+  twice (its own id says so) is one run. With **Always in this repository** the press saves the setting too. A command that is stopped for something else in it uses nothing up, and two at the
+  same time never run on one permission. Their own words are never saved as a permission.
+- **When nobody answers.** A command that takes no step always runs. When Follow-up can't answer, it says so in
+  `pr-guard.log`, without the command.
+- **Turned off on this computer**, the checks step (Settings, and setup) says so in a "Shell commands aren't checked" row,
+  with the fix that turns it on again (`toolsCheck`, `shared/onboarding.ts`).
+- **Codex** runs the hook only after the developer approves it in `/hooks`, and skips it silently until then; setup says so. A
+  provider without hooks is asked only by Follow-up's own tools.
+
+Tests: `tests/a-word-passes-down.test.ts`, `tests/pr-shell.test.ts`, `tests/pr-shell-order.test.ts`, `tests/pr-shell-guard.test.ts`, `tests/pr-guard-hook.test.ts`, `tests/shell-guard-worker.test.ts`, `tests/pr-steps-gate.test.ts`, `tests/pr-steps-words.test.ts`, `tests/only-their-message-counts.test.ts`, `tests/a-card-is-sent-as-it-can-be-pressed.test.ts`. On real Claude Code sessions: `scripts/check-shell-guard.mjs`; the card pressed in the real app: `npm run shots -- --only step-card`.
 
 ## Who merges
 
@@ -857,7 +922,8 @@ Agents call `rerun_checks` (tracked PRs) or `pr_batch` `rerun_checks` (the page)
   it beside Send only while exactly one open PR in the workspace has failing checks (`onlyFailingPr`). Any other card
   that names no PR (an agent's action, decision or review ask, a permission, an error) never gets it: it is about
   something else (`cardChecksPr`, `shared/rerun-checks.ts`, status invariant `a-checks-action-names-its-own-pr`;
-  2026-12-17, a card asking to renew a login showed Rerun failed checks).
+  2026-12-17, a card asking to renew a login showed Rerun failed checks). The status check asks it for open PRs and PRs
+  not read yet, never for merged or closed ones.
 - **Not offered:** a closed PR, one whose checks pass, a head Follow-up hasn't read, a repository the developer can't
   write to (the page knows from its read).
 - **Add to repairs on the page:** the pane lists a tracked PR's failing optional checks (not required to merge) with

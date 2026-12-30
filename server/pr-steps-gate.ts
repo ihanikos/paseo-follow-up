@@ -13,7 +13,8 @@ import type { AgentTool } from "./agent-actions";
 import { actsOf, isStepCard, type FrozenAct, type Said } from "./card-acts";
 import { BATCH_VERB, HELD, type ActContext } from "./held-acts";
 import type { PrAnswers } from "./pr-answers";
-import type { Act, Cover, Known, Target, Verb } from "./their-word";
+import { foldName, type Act, type Cover, type Known, type Target, type Verb } from "./their-word";
+import type { Above } from "./their-word-gate";
 import { SWITCH_CAN } from "./workflow-words";
 
 /**
@@ -27,8 +28,12 @@ export const VERB_STEP: Readonly<Record<Verb, PrStep | null>> = {
   merge: "merge", "merge-when-ready": "merge", "fast-track": "merge", approve: "review", unapprove: "review", review: "review", "request-changes": "review",
   reply: "reply", resolve: "reply", ready: "ready", draft: "draft", "ask-review": "reviewers", "unask-review": "reviewers",
   label: "labels", unlabel: "labels", assign: "assignees", unassign: "assignees", retarget: "retarget",
-  open: null, close: null, archive: null, report: null,
+  reopen: "close", comment: "comment", update: "update", open: null, close: null, archive: null, report: null,
 };
+/** "Close" is an issue's in the tools, and a pull request's in the shell (server/pr-shell-guard.ts). */
+export const stepOf = (act: Pick<Act, "verb" | "targets">): PrStep | null => act.verb === "close" && act.targets.length > 0 && act.targets.every(t => t.kind === "pr") ? "close" : VERB_STEP[act.verb];
+/** Not a tool of an agent: the step of a shell command that no tool can do, whose press allows the command once. */
+export const SHELL_STEP = "shell_step";
 /** The RPCs that change a pull request on its forge. An agent's call reaches one only through this gate (server/rpc-bridge.ts). */
 export const PR_WRITES: ReadonlySet<string> = new Set(["follow.pr-batch", "follow.pr-thread", "follow.pr-review-act", "follow.confirm-pr-action", "follow.request-reviewers", "follow.rerun-checks"]);
 /** Every tool that writes on a pull request, and what its steps are: "batch" by its action, "review" by its op. */
@@ -49,10 +54,11 @@ const BATCH_ACT: Partial<Record<BatchKind, Verb>> = {
   ready: "ready", draft: "draft", add_reviewers: "ask-review", remove_reviewers: "unask-review", add_labels: "label", remove_labels: "unlabel",
   add_assignees: "assign", remove_assignees: "unassign", retarget: "retarget", unretarget: "retarget",
 };
-const prTarget = (key: string): Target => ({ kind: "pr", key, name: key, ...(prKeyUrl(key) ? { url: prKeyUrl(key)! } : {}) });
+export const prTarget = (key: string): Target => ({ kind: "pr", key, name: key, ...(prKeyUrl(key) ? { url: prKeyUrl(key)! } : {}) });
 export type StepContext = ActContext & {
   /** Whom the developer saved for the repository: never who was only asked last. */ saved(repo: string): readonly { login: string; name: string | null }[];
   /** The branch a retarget would move it to; null when that isn't known. */ into(key: string): Promise<string | null>;
+  /** The branch its undo would move it back to; null when there is nothing to undo. */ back?(key: string): Promise<string | null>;
 };
 type Built = { act: Act | null; input?: unknown } | { stop: string };
 
@@ -77,17 +83,26 @@ export async function stepAct(tool: AgentTool, args: any, at: StepContext): Prom
   if (verb === "ask-review" || verb === "unask-review") return { act: { ...named(verb, keys.map(key => ({ key, logins: (args.reviewers as string[] | undefined) ?? plan.runs.filter(r => r.key === key).flatMap(r => r.reviewers ?? []) })), at), ...(args.reviewers ? {} : { filled: true as const }) }, input };
   if (verb === "retarget") {
     // It only ever goes to one branch, so "retarget it" says enough, and another branch's name says something else.
-    const to = args.action === "retarget" ? await Promise.all(keys.map(k => at.into(k).catch(() => null))) : [null];
+    const to = await Promise.all(keys.map(async k => await (args.action === "retarget" ? at.into(k) : at.back?.(k))?.catch(() => null) ?? null));
     return { act: { verb, targets: keys.map(prTarget), ...(to.includes(null) ? {} : { names: [...new Set(to as string[])].map(is => ({ is })), saved: true as const }) }, input };
+  }
+  if ((verb === "assign" || verb === "unassign") && args.reviewers?.length) {
+    // The people saved for a repository are its reviewers: they tell who a name means, never whom to assign when none is named.
+    const { saved: _saved, ...act } = named(verb, keys.map(key => ({ key, logins: args.reviewers as string[] })), at);
+    return { act, input };
   }
   return { act: { verb, targets: keys.map(prTarget), ...(args.reviewers?.length ? { names: (args.reviewers as string[]).map(is => ({ is })) } : {}) }, input };
 }
 /** Whom a step asks on each pull request: its own people there, never everybody's of the whole call. */
-function named(verb: Verb, rows: readonly { key: string; logins: readonly string[] }[], at: StepContext): Act {
+export function named(verb: Verb, rows: readonly { key: string; logins: readonly string[] }[], at: Pick<StepContext, "saved">): Act {
   const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase(), listOf = (key: string) => { const p = parsePrKey(key); return p ? at.saved(p.repo) : []; };
   const logins = rows.flatMap(r => r.logins).filter((l, i, all) => all.findIndex(x => same(x, l)) === i), of = (r: { logins: readonly string[] }) => JSON.stringify(r.logins.map(l => l.toLowerCase()).sort());
-  return { verb, targets: rows.map(r => prTarget(r.key)),
-    names: logins.map(is => { const name = rows.flatMap(r => listOf(r.key)).find(p => same(p.login, is))?.name; return { is, ...(name ? { also: [name, name.split(" ")[0]!] } : {}) }; }),
+  const lists = rows.flatMap(r => listOf(r.key)), names = logins.map(is => { const name = lists.find(p => same(p.login, is))?.name; return { is, ...(name ? { also: [name, name.split(" ")[0]!] } : {}) }; });
+  // Everybody each word could mean: a login, a whole name, or the start of one.
+  const people = new Map<string, Set<string>>();
+  for (const p of [...lists, ...logins.map(login => ({ login, name: null }))]) { const id = p.login.toLowerCase(), all = people.get(id) ?? new Set<string>(); all.add(foldName(p.login)); if (p.name) all.add(foldName(p.name)); people.set(id, all); }
+  const vague = [...new Set(names.flatMap(n => [n.is, ...n.also ?? []]).map(foldName))].filter(x => [...people.values()].filter(all => [...all].some(a => a === x || a.startsWith(`${x} `))).length > 1);
+  return { verb, targets: rows.map(r => prTarget(r.key)), names, ...(vague.length ? { vague } : {}),
     ...(new Set(rows.map(of)).size > 1 ? { each: Object.fromEntries(rows.map(r => [r.key, r.logins])) } : {}),
     ...(logins.length && rows.every(r => r.logins.every(l => listOf(r.key).some(p => same(p.login, l)))) ? { saved: true as const } : {}) };
 }
@@ -118,6 +133,10 @@ export function stepWords(act: Act, whole = false): string {
     case "merge": return `Merge ${on}`;
     case "merge-when-ready": return `Merge ${on} by itself once it is ready`;
     case "fast-track": return `Fast-track ${on}`;
+    case "close": return `Close ${on}`;
+    case "reopen": return `Reopen ${on}`;
+    case "comment": return `Comment on ${on}`;
+    case "update": return `Update ${on}`;
     default: return `${act.verb} ${on}`;
   }
 }
@@ -126,16 +145,34 @@ export function stepSaid(act: Act, heads: ReadonlyMap<string, string | null>): S
   const merges = VERB_STEP[act.verb] === "merge", groups = new Map<string, string[]>(), one = act.targets.length === 1;
   if (act.each) for (const t of act.targets) { const people = who(onOne(act, t)); groups.set(people, [...groups.get(people) ?? [], t.name]); }
   return { label: stepWords(act), detail: act.each ? [...groups].map(([people, on]) => `${people}: ${on.join(", ")}.`).join(" ") : [counted(act) ? `${who(act)}.` : "", one ? "" : `${act.targets.map(t => t.name).join(", ")}.`].filter(Boolean).join(" "),
-    items: act.targets.map(t => { const one = onOne(act, t); return { key: t.key, name: stepWords(one, true).replace(/^./, c => c.toLowerCase()), exact: JSON.stringify([act.verb, (one.names ?? []).map(n => n.is.toLowerCase()).sort(), merges ? heads.get(t.key) ?? null : null]) }; }) };
+    items: act.targets.map(t => { const one = onOne(act, t); return { key: t.key, name: stepWords(one, true).replace(/^./, c => c.toLowerCase()), exact: JSON.stringify([act.verb, (one.names ?? []).map(n => act.verb === "retarget" ? n.is : n.is.toLowerCase()).sort(), merges ? heads.get(t.key) ?? null : null]) }; }) };
 }
 
 /** The verbs the Assistant's own rule holds already, with its own card (server/their-word-gate.ts). */
 export const HELD_VERBS: ReadonlySet<Verb> = new Set(["merge", "merge-when-ready", "fast-track", "approve", "unapprove", "review", "request-changes", "reply"]);
 export const isStep = (tool: AgentTool): boolean => !!TOOL_STEP[tool] && typeof TOOL_STEP[tool] === "string";
 
+type AgentRow = { id: string; archivedAt?: string | null; parentAgentId?: string | null; labels?: Readonly<Record<string, string>> | null };
+/** Five up is more than anybody nests, and each is a chat to read. */
+const ABOVE_MAX = 5;
+/**
+ * The agents above one, nearest first, up Paseo's parent link: to one nobody started, an archived one or the Assistant.
+ * And to one that isn't loaded: Paseo may start its provider again to read its chat, and what stands above a chat nobody
+ * read can't count either, for a later no may be in it.
+ */
+export async function agentsAbove<R extends AgentRow>(caller: string, row: (id: string) => R | undefined, d: { loaded(id: string): boolean; assistant(row: R): Promise<boolean> }): Promise<R[]> {
+  const out: R[] = [], seen = new Set([caller]), above = (id: string) => { const a = row(id); return a?.parentAgentId ?? a?.labels?.["paseo.parent-agent-id"] ?? null; };
+  for (let id = above(caller); id && !seen.has(id) && out.length < ABOVE_MAX; id = above(id)) {
+    const a = row(id);
+    if (!a || a.archivedAt || !d.loaded(id) || await d.assistant(a)) break;
+    seen.add(id); out.push(a);
+  }
+  return out;
+}
+
 /** `always`: the press also lets agents take this step by themselves from then on, in this one repository. */
 export type Always = { repo: string; step: SettableStep };
-export type StepArgs = { by: string; tool: AgentTool; args: Record<string, unknown>; always?: Always };
+export type StepArgs = { by: string; tool: AgentTool | typeof SHELL_STEP; args: Record<string, unknown>; always?: Always };
 /** What "Always" saves. For replies it is Review comments' "Fix and reply" too. */
 export const alwaysChange = ({ repo, step }: Always) => ({ repo, steps: { [step]: "agent" as const }, ...(step === "reply" ? { reviewComments: "reply" as const } : {}), answered: true as const });
 const alwaysDo = ({ repo, step }: Always) => `agents ${step === "reviewers" ? "ask people you saved for reviews" : SWITCH_CAN[step]} by themselves in ${repo}`;
@@ -149,6 +186,7 @@ export const startAllows = (caller: string, key: string, a: DispatchRecord["allo
 export type StepGateDeps = {
   /** The Assistant that runs now (an earlier one is refused by throwing). */ assistant(caller: string): Promise<boolean>;
   /** The workspace that holds this agent's cards; null when Follow-up doesn't follow it. */ holder(caller: string): Promise<Workspace | null>;
+  /** The agents that started this one, nearest first, by Paseo's parent link (never what the agent says), each with the workspace that holds its cards. */ family?(caller: string): Promise<readonly { agent: string; holder: Workspace | null }[]>;
   /** The saved workflow of a repository. */ workflow(repo: string): Promise<StepSettings | null>;
   /** Answers on review comments that wait for the developer's press (server/pr-answers.ts). */
   answers: Pick<PrAnswers, "prepare" | "use" | "sent" | "done" | "newest">;
@@ -156,7 +194,7 @@ export type StepGateDeps = {
   allows?(caller: string, key: string): Promise<Allowed | null>;
   /** Whether the developer opened it, from any of their accounts; null: not known. */ mine(key: string): Promise<boolean | null>;
   /** Runs `work` on the developer's word, else answers with `refuse` (TheirWord.run). */
-  word(caller: string, act: Act, work: (saw: (answer: unknown) => void) => Promise<unknown>, as: { own: readonly string[] | null; ended?: Known["ended"]; refuse(covers: readonly Cover[]): Promise<unknown> }): Promise<unknown>;
+  word(caller: string, act: Act, work: (saw: (answer: unknown) => void) => Promise<unknown>, as: { own: readonly string[] | null; ended?: Known["ended"]; family?: readonly Above[]; refuse(covers: readonly Cover[]): Promise<unknown> }): Promise<unknown>;
   /** What the card's press will run, in the worker's words. Throws why it can't be done. */ freeze(workspaceId: string, args: StepArgs): Promise<FrozenAct>;
   store: { mutateWorkspace<T>(id: string, work: (w: Workspace) => T): Promise<T> };
   mode(): Promise<QuestionMode>;
@@ -165,16 +203,16 @@ export type StepGateDeps = {
 };
 
 const openPr = (p: Pr) => !p.snapshot?.state || p.snapshot.state === "OPEN";
-/** The pull requests an agent's "it" can be about: its workspace's open ones, and those that were over or taken out, with when. */
-function itsPrs(holder: Workspace | null, assistant: boolean): { own: string[] | null; ended: NonNullable<Known["ended"]> } {
+const ownOf = (w: Workspace | null) => (w?.prs ?? []).filter(openPr).map(p => p.key);
+/** Those that were over or taken out, with when. */
+function endedOf(w: Workspace | null): NonNullable<Known["ended"]> {
   const when = (...at: (string | null | undefined)[]) => { const t = at.map(x => Date.parse(x ?? "")).filter(Number.isFinite); return t.length ? Math.min(...t) : null; };
-  return { own: assistant ? null : (holder?.prs ?? []).filter(openPr).map(p => p.key),
-    ended: [...(holder?.prs ?? []).filter(p => !openPr(p)).map(p => ({ key: p.key, at: when(p.snapshot?.closedAt ?? p.snapshot?.mergedAt) })), ...(holder?.excludedStacks ?? []).flatMap(s => s.prs.map(p => ({ key: p.key, at: when(s.excludedAt, p.snapshot?.closedAt ?? p.snapshot?.mergedAt) })))] };
+  return [...(w?.prs ?? []).filter(p => !openPr(p)).map(p => ({ key: p.key, at: when(p.snapshot?.closedAt ?? p.snapshot?.mergedAt) })), ...(w?.excludedStacks ?? []).flatMap(s => s.prs.map(p => ({ key: p.key, at: when(s.excludedAt, p.snapshot?.closedAt ?? p.snapshot?.mergedAt) })))];
 }
 const NOTHING_RAN = "Nothing ran.";
 /** Said whenever a step didn't run: the shell is no way around it. */
 const NO_OTHER_WAY = "Another command (gh, gt, glab, the API) isn't allowed to do it either. Go on with your other work.";
-export const DO_IT = "Do it", NOT_NOW = "Not now", ALWAYS = "Always in this repository";
+export const DO_IT = "Do it", ALLOW_ONCE = "Allow once", NOT_NOW = "Not now", ALWAYS = "Always in this repository";
 const WHY = "The PR workflow doesn't let agents do this by themselves, and you haven't asked for it.";
 const sameStep = (a: Pick<FrozenAct, "items">, b: Pick<FrozenAct, "items">) => {
   const of = (x: Pick<FrozenAct, "items">) => JSON.stringify(x.items.map(i => [i.key.toLowerCase(), i.name]).sort());
@@ -183,6 +221,12 @@ const sameStep = (a: Pick<FrozenAct, "items">, b: Pick<FrozenAct, "items">) => {
 
 export class StepGate {
   constructor(private d: StepGateDeps) {}
+
+  /** The pull requests an agent's "it" can be about: its workspace's, and those of the agents above it, whose words count for it too. */
+  private async itsPrs(caller: string, holder: Workspace | null, assistant: boolean): Promise<{ own: string[] | null; ended: NonNullable<Known["ended"]>; family?: Above[] }> {
+    const family = assistant ? [] : await this.d.family?.(caller).catch(() => []) ?? [];
+    return { own: assistant ? null : ownOf(holder), ended: endedOf(holder), ...(family.length ? { family: family.map(f => ({ agent: f.agent, own: ownOf(f.holder), ended: endedOf(f.holder) })) } : {}) };
+  }
 
   /** Whether the setting alone allows it: the developer's own pull requests, and for reviewers only people they saved, named by the call. */
   private async allowed(act: Act, step: PrStep): Promise<boolean> {
@@ -203,12 +247,12 @@ export class StepGate {
   }
 
   async run(caller: string, act: Act, call: Omit<StepArgs, "by">, work: (saw?: (answer: unknown) => void) => Promise<unknown>): Promise<unknown> {
-    const step = VERB_STEP[act.verb];
+    const step = stepOf(act);
     if (!step) return work();
     if (step === "reply") return this.reply(caller, act, call, work);
     if (await this.allowed(act, step).catch(() => false)) return work();
     const assistant = await this.d.assistant(caller), holder = await this.d.holder(caller).catch(() => null);
-    return this.d.word(caller, act, work, { ...itsPrs(holder, assistant), refuse: () => step === "review"
+    return this.d.word(caller, act, work, { ...await this.itsPrs(caller, holder, assistant), refuse: () => step === "review"
       ? Promise.resolve({ ran: false, why: "Only the developer reviews a pull request.", next: `${NOTHING_RAN} It takes their own words to you, about this pull request and with this text, or they do it on the Pull requests page. ${NO_OTHER_WAY}` })
       : this.always(act, step).catch(() => null).then(always => this.card(caller, holder, { by: caller, ...call }, always)) });
   }
@@ -229,7 +273,7 @@ export class StepGate {
     if (given && on && await this.d.answers.use(given.id, key, thread, what, on.last).catch(() => false)) return noting(given.id)();
     const assistant = await this.d.assistant(caller), holder = await this.d.holder(caller).catch(() => null);
     const since = await this.d.answers.newest(key, thread).catch(() => null) ?? Infinity;
-    const said = (as: Act, refuse: () => Promise<unknown>) => this.d.word(caller, as, noting("word"), { ...itsPrs(holder, assistant), refuse });
+    const its = await this.itsPrs(caller, holder, assistant), said = (as: Act, refuse: () => Promise<unknown>) => this.d.word(caller, as, noting("word"), { ...its, refuse });
     const no = (why: string, next = "") => Promise.resolve({ ran: false, why, next: [NOTHING_RAN, next, NO_OTHER_WAY].filter(Boolean).join(" ") });
     const prepare = async () => {
       if (reopens) return no("Only the developer reopens a review thread.");
@@ -294,26 +338,34 @@ export class StepGate {
     });
     if (made.q) this.d.asked(caller, holder.id, made.q);
     if (made.declined) return { ran: false, card: made.id, why: `The developer already said not now to this (${made.id}).`, next: `${NOTHING_RAN} It isn't asked again by itself: it takes their own words to you. ${NO_OTHER_WAY}` };
-    return { ran: false, card: made.id, why, next: `Prepared, and nothing ran: the developer has the card (${made.id}). Go on with your other work; you hear in this chat when they press. Another command (gh, gt, glab, the API) isn't allowed to do it either.` };
+    return { ran: false, card: made.id, why, next: `Prepared, and nothing ran: the developer has the card (${made.id}). Go on with your other work; you hear in this chat when they press${args.tool === SHELL_STEP ? ", and then you run the command again" : ""}. Another command (gh, gt, glab, the API) isn't allowed to do it either.` };
   }
 }
 
 function stepCard(w: Workspace, act: FrozenAct, caller: string, mode: QuestionMode, at: string, always: Always | null): Question {
-  const keys = act.items.map(i => i.key), pr = keys.length === 1 ? w.prs.find(p => p.key.toLowerCase() === keys[0]!.toLowerCase()) : undefined;
+  const keys = act.items.map(i => i.key), once = (act.args as Partial<StepArgs>).tool === SHELL_STEP, again = `The agent runs its command again: ${act.label.replace(/^./, c => c.toLowerCase())}.`, pr = keys.length === 1 ? w.prs.find(p => p.key.toLowerCase() === keys[0]!.toLowerCase()) : undefined;
   const title = questionTitle(clipText(`${act.label}?`, QUESTION_ASK_TITLE_MAX)), about = pr?.snapshot?.title;
   return {
     // What every row and message shows beside the buttons is what the press does; why it asks stands under it (`background`).
     id: nextQuestionId(w.questions), title, question: title,
-    options: [{ letter: "A", label: DO_IT, consequence: clipText(`${act.label}. Only this, once.`, 600) }, { letter: "B", label: NOT_NOW, consequence: "Nothing happens, and it isn't asked again by itself." },
-      ...(always ? [{ letter: "C", label: ALWAYS, consequence: `Does it now. ${alwaysWords(always)}`, always: alwaysSaid(always) }] : [])],
+    options: [{ letter: "A", label: once ? ALLOW_ONCE : DO_IT, consequence: clipText(`${once ? again : `${act.label}.`} Only this, once.`, 600) }, { letter: "B", label: NOT_NOW, consequence: "Nothing happens, and it isn't asked again by itself." },
+      ...(always ? [{ letter: "C", label: ALWAYS, consequence: clipText(`${once ? again : "Does it now."} ${alwaysWords(always)}`, 600), always: alwaysSaid(always) }] : [])],
     recommend: null, big: null, background: clipText([about ? `"${about}".` : null, act.detail || null, `An agent would like to do this. ${WHY}`].filter(Boolean).join("\n"), 1900), links: keys.flatMap(k => prKeyUrl(k) ? [{ url: prKeyUrl(k)!, label: clipText(`Open ${k}`, 200) }] : []).slice(0, 10),
     prKey: pr?.key ?? null, taskId: null, taskRevision: null, askedBy: caller, askedAt: at, mode, answer: null, closed: null, via: "ask",
     acts: [{ ...act, letter: "A", state: "held" }, ...(always ? [{ ...act, id: randomUUID(), /* A message in Telegram or Slack says this under the button. */ detail: [act.detail, alwaysWords(always)].filter(Boolean).join(" "), args: { ...act.args, always }, letter: "C", state: "held" as const }] : [])],
   };
 }
 
+/** An agent stopped a merge and says why: on the record of that stop, or on a new one. An older stop that failed keeps its own words. */
+export function noteStopped(w: Workspace, keys: readonly string[], why: string, now: number, id: string): void {
+  const is = (a: string) => keys.some(k => k.toLowerCase() === a.toLowerCase()), prs = w.prs.filter(p => is(p.key));
+  const last = w.prActions.findLast(a => a.kind === "disable_mwr" && a.state === "submitted" && a.prs.length === prs.length && a.prs.every(is) && now - Date.parse(a.createdAt) < 60_000);
+  if (last) last.result = why;
+  else w.prActions.push({ id, kind: "disable_mwr", prs: prs.map(p => p.key), heads: Object.fromEntries(prs.map(p => [p.key, p.snapshot?.head ?? ""])), createdAt: new Date(now).toISOString(), state: "submitted", result: why });
+}
+
 /** What `AgentActions` needs of the gate (index.server.ts puts it together). */
-export type PrSteps = Pick<StepGate, "run" | "loosen" | "held"> & Pick<StepContext, "saved" | "into"> & {
+export type PrSteps = Pick<StepGate, "run" | "loosen" | "held"> & Pick<StepContext, "saved" | "into" | "back"> & {
   /** What a change of the settings lets agents do that they can't now, one line each. */ more(tool: AgentTool, args: unknown): Promise<readonly string[]>;
 };
 
@@ -336,6 +388,7 @@ const reasons = (reply: Record<string, any>): string => {
 };
 /** What the press of a step's card does, planned anew: the same tool as the agent's, in the worker's words. */
 export async function stepPlan({ by, tool, args, always }: StepArgs, d: { /** Saves an "Always". */ always(change: ReturnType<typeof alwaysChange>): Promise<unknown>; dry(by: string, tool: AgentTool, args: Record<string, unknown>): Promise<Dry>; context: StepContext; heads(): Promise<ReadonlyMap<string, string | null>>; setting(tool: AgentTool, args: Record<string, unknown>, reply: Record<string, any>): Promise<Said | string> }): Promise<Dry> {
+  if (tool === SHELL_STEP) throw new Error("A shell step is planned by server/pr-shell-guard.ts.");
   const { reply, run } = await d.dry(by, tool, args), no = (why: string): Dry => ({ reply: { why }, run });
   if (!reply.planId) return no(reasons(reply));
   if (LOOSENS.includes(tool)) {

@@ -521,7 +521,7 @@ export class AgentActions {
   private stepContext(actor: Actor): StepContext {
     const gate = this.d.theirWord, steps = this.d.prSteps;
     return { call: (method, i) => this.d.rpc!.call(method, i, actor), workspace: id => gate!.workspace(id), mergeLabels: repo => gate ? gate.mergeLabels(repo) : Promise.resolve(null),
-      saved: repo => steps?.saved(repo) ?? [], into: key => steps?.into(key) ?? Promise.resolve(null) };
+      saved: repo => steps?.saved(repo) ?? [], into: key => steps?.into(key) ?? Promise.resolve(null), back: key => steps?.back?.(key) ?? Promise.resolve(null) };
   }
 
   /** A tool that is one developer RPC: reads run it; writes run it and are noted; planned writes dry-run first. */

@@ -58,16 +58,26 @@ export const pushedSinceReview = (s: Pick<ReviewFacts, "head" | "changesRequeste
  * - "re-requested": the developer asked that reviewer to review again (GitLab clears its own requested-changes state on
  *   a re-request, so there it shows as no change request at all);
  * - "replied": every open thread of that reviewer has the developer's reply last. When the forge doesn't say who asked
- *   for changes (GitLab, older snapshots), every open thread someone else started, with at least one.
+ *   for changes (GitLab, older snapshots), every open thread someone else started, with at least one. At least one of
+ *   those replies was written after the change request: replies to an earlier one don't answer it. A time the forge
+ *   didn't give counts as after, as before 2026-12-28.
+ * The other two need no time: a push is measured from the newest request's commit, and GitHub takes a re-request back
+ * when that reviewer reviews again.
  */
 export type Answer = "pushed" | "re-requested" | "replied";
 export function changeRequestAnswer(s: ReviewFacts): Answer | null {
   if (pushedSinceReview(s)) return "pushed";
   const by = s.changesRequested?.by ?? null;
   if (by && reRequested(s, by)) return "re-requested";
-  const theirs = (s.threads ?? []).filter(t => by ? !!t.by && same(t.by, by) : !t.own);
-  if (theirs.length && theirs.every(t => t.answered)) return "replied";
-  return null;
+  return repliedLast(s) && !onlyOlderReplies(s) ? "replied" : null;
+}
+/** The open threads of whoever asked for the changes, or of everyone else when the forge doesn't say who. */
+const askersThreads = (s: ReviewFacts): Thread[] => { const by = s.changesRequested?.by; return (s.threads ?? []).filter(t => by ? !!t.by && same(t.by, by) : !t.own); };
+const repliedLast = (s: ReviewFacts): boolean => { const theirs = askersThreads(s); return theirs.length > 0 && theirs.every(t => t.answered); };
+/** Every thread has the developer's reply last, and each of those was written before the change request that stands now. */
+export function onlyOlderReplies(s: ReviewFacts): boolean {
+  const asked = Date.parse(s.changesRequested?.at ?? "");
+  return repliedLast(s) && askersThreads(s).every(t => Date.parse(t.answeredAt ?? "") < asked);
 }
 
 /**

@@ -97,6 +97,8 @@ export const snapshotSchema = lazySchema(() => z.object({
   threads: z.array(z.object({ id: z.string(), updatedAt: z.string(),
     /** Who started the thread (login), `own`: the developer did, `answered`: its newest comment is the developer's (invariant 382). */
     by: z.string().optional(), own: z.boolean().optional(), answered: z.boolean().optional(),
+    /** When that newest comment was written (never when it was edited), where the forge says and it is the developer's (invariant 383). */
+    answeredAt: z.string().optional(),
     /** An agent's answer to it waits for the developer, or they said not now (a-prepared-answer-is-no-repair). */ held: z.boolean().optional() })),
   failedChecks: z.array(z.string()), otherFailedChecks: z.array(z.string()).optional(), checksPending: z.boolean(),
   /**

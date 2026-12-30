@@ -33,7 +33,7 @@ type Thread = { resolved: boolean; comments: Comment[]; gone?: boolean; long?: b
 async function world(t: TestContext, o: { threads?: number; config?: ReturnType<typeof emptyPrWorkflowConfig>; mine?: boolean; assistant?: boolean } = {}) {
   const dir = await tempDir(t, "pr-answers-"), store = testStore(Store, dir);
   const w = {
-    now: clock, open: true, down: false, lose: null as null | "posted" | "not", /** What the lost answer said, and which of the two it was. */ error: "socket hang up", on: null as null | "reply" | "resolve", refuse: null as string | null, mine: o.mine ?? true, chat: [] as { user: string; id: string; at: number }[], sent: [] as string[], heard: [] as string[], asked: [] as string[], reads: 0, /** Reads of the threads that still work. */ downAfter: null as number | null,
+    now: clock, open: true, down: false, lose: null as null | "posted" | "not", /** What the lost answer said, and which of the two it was. */ error: "socket hang up", on: null as null | "reply" | "resolve", refuse: null as string | null, mine: o.mine ?? true, chat: [] as { user: string; id: string; at: number; to?: string }[], above: [] as string[], sent: [] as string[], heard: [] as string[], asked: [] as string[], reads: 0, /** Reads of the threads that still work. */ downAfter: null as number | null,
     threads: new Map<string, Thread>(Array.from({ length: o.threads ?? 4 }, (_, i) => [`T${i + 1}`, { resolved: false, comments: [{ id: `c${i + 1}`, author: "dana", body: `Please rename value ${i + 1}`, at: clock - 60_000 }] }])),
     config: o.config ?? emptyPrWorkflowConfig(), allows: null as null | { id: string; threads: { id: string; last: string }[] },
   };
@@ -62,10 +62,11 @@ async function world(t: TestContext, o: { threads?: number; config?: ReturnType<
   const runners = () => new CardActs({ at: o.assistant ? ASSISTANT_KEY : "workspace", store, reachable: async () => true, asked: () => undefined, send: async id => { w.heard.push(id); }, retryMs: 5, dry: (_tool, args) => answers.plan(args as never), world: async () => ({ state: await store.snapshot(), rows: [], now: w.now, timeZone: null, workflows: null }) });
   let runner = runners();
   const words = () => new TheirWord({ directory: dir, applies: async () => !!o.assistant, turn: () => ({ id: "t1", at: null }), sources: { ledger: async () => [], defer: async () => false, session: async () => false, schedule: async () => false }, known: async () => ({ workspaces: [], prs: [KEY] }), holder: async () => { if (!o.assistant) throw new Error("unused"); return (await store.snapshot()).assistant!; }, store, mode: async () => "work-around", over: async () => new Map(), now: () => w.now,
-    read: async () => ({ entries: w.chat.map((l, i) => ({ seqStart: i, timestamp: new Date(l.at).toISOString(), turnId: "t1", item: { type: "user_message", text: l.user, messageId: l.id } })), start: true }) as never });
+    read: async (agent: string) => ({ entries: w.chat.filter(l => (l.to ?? ME) === agent).map((l, i) => ({ seqStart: i, timestamp: new Date(l.at).toISOString(), turnId: "t1", item: { type: "user_message", text: l.user, messageId: l.id } })), start: true }) as never });
   let word = words();
   const any = z.any(), bridge = rpcBridge(new Map<string, any>([["follow.pr-thread-plan", { input: any, run: (i: any) => ({ where: `on ${i.thread}`, action: i.action }) }], ["follow.pr-thread", { input: any, run: (i: any) => act(i.thread, i.action, i.body) }]]), () => ({}));
   const gate = new StepGate({ assistant: async () => !!o.assistant, holder: async () => o.assistant ? (await store.snapshot()).assistant! : (await store.snapshot()).workspaces.find(x => x.enable_tracking) ?? null, workflow: async repo => workflowFor(w.config, repo, ["sam"]).workflow, mine: async () => w.mine, answers: { prepare: (...a) => answers.prepare(...a), use: (...a) => answers.use(...a), sent: (...a) => answers.sent(...a), done: (...a) => answers.done(...a), newest: (...a) => answers.newest(...a) }, allows: async () => w.allows,
+    family: async () => { const holder = (await store.snapshot()).workspaces[0]!; return w.above.map(agent => ({ agent, holder })); },
     word: (c, a, work, as) => word.run(c, a, work, as), freeze: async () => { throw new Error("unused"); }, store, mode: async () => "work-around", asked: () => undefined, now: () => w.now });
   const context: Pick<StepContext, "saved" | "into"> = { saved: () => [], into: async () => null };
   const agent = new AgentActions({ store, rpc: bridge, now: () => w.now, prActions: {} as never, engine: {} as never, inbox: { list: async () => ({ enabled: true, rows: [] }), act: async () => ({ results: [] }), noteAction: async () => undefined },
@@ -83,7 +84,8 @@ async function world(t: TestContext, o: { threads?: number; config?: ReturnType<
   t.after(() => answers.stop());
   return { w, dir, store, reply, resolve, questions, open, card, press, observe, seen, end: () => answers.turnEnded(ME), answers: () => answers, runner: () => runner,
     restart: async () => { answers.stop(); answers = make(); runner = runners(); word = words(); await runner.open(); await runner.settle(); await answers.open(); },
-    says: (user: string, at = w.now) => { w.chat.push({ user, id: `msg_${at}_l${w.chat.length}`, at }); }, writes: (id: string, author = "dana") => { w.threads.get(id)!.comments.push({ id: `new-${id}-${w.threads.get(id)!.comments.length}`, author, body: "One more thing.", at: ++w.now }); },
+    /** `pressed`: when they pressed Send by their device's clock, for one that arrived later. `to`: another agent. */
+    says: (user: string, o: { pressed?: number; to?: string } = {}) => { w.chat.push({ user, id: `msg_${o.pressed ?? w.now}_l${w.chat.length}`, at: w.now, ...(o.to ? { to: o.to } : {}) }); }, writes: (id: string, author = "dana") => { w.threads.get(id)!.comments.push({ id: `new-${id}-${w.threads.get(id)!.comments.length}`, author, body: "One more thing.", at: ++w.now }); },
     pull: async () => (await store.snapshot()).workspaces[0]!.prs[0]!, file: () => readFile(join(dir, ANSWERS_FILE), "utf8") };
 }
 const text = (q: Question) => sendsOf(q, "A")?.text ?? "";
@@ -386,6 +388,27 @@ test("their own message asks for it: every thread once, not one somebody wrote i
     const f = await world(t); f.says(said); f.w.now += 1000;
     assert.equal((await f.reply("T1")).prepared, true, said); assert.deepEqual(f.w.sent, [], said);
   }
+});
+
+test("a comment that came between their press on Send and the message's arrival isn't one they answered", async t => {
+  for (const [pressed, sent] of [[-1, []], [1, ["T1: Renamed T1."]]] as const) {
+    const f = await world(t); f.writes("T1"); f.seen.set("T1", f.w.threads.get("T1")!.comments.at(-1)!.id);
+    const wrote = f.w.now; f.w.now += 5_000; f.says("answer the comments", { pressed: wrote + pressed }); f.w.now += 1_000;
+    const out = await f.reply("T1");
+    assert.deepEqual([f.w.sent, out.prepared], [[...sent], sent.length ? undefined : true], `pressed ${pressed} ms after the comment, arrived 5 s after it`);
+    await f.reply("T2"); assert.ok(f.w.sent.includes("T2: Renamed T2."), "a thread nobody wrote in goes out either way");
+  }
+  // Their device's clock is wrong, so only the arrival is known: a comment may have come before it, and it waits for the press.
+  const g = await world(t); g.w.now += 5_000; g.says("answer the comments", { pressed: g.w.now + 60_000 }); g.w.now += 1_000;
+  assert.equal((await g.reply("T1")).prepared, true); assert.deepEqual(g.w.sent, []);
+});
+
+test("asked of the agent above: its helper answers each thread once on that word", async t => {
+  const f = await world(t); f.w.above = ["lead-agent"]; f.says("answer the comments", { to: "lead-agent" }); f.w.now += 1_000;
+  await f.reply("T1"); await f.resolve("T1");
+  assert.deepEqual(f.w.sent, ["T1: Renamed T1.", "T1 resolved"]);
+  f.seen.set("T1", f.w.threads.get("T1")!.comments.at(-1)!.id);
+  assert.notEqual((await f.reply("T1", "Twice.")).ran, true); assert.equal(f.w.sent.length, 2);
 });
 
 test("what they allowed at the start covers the threads of then: one reply and one resolve each, also after a restart", async t => {

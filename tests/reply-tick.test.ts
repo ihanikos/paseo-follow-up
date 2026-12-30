@@ -5,7 +5,7 @@ import { openThreads } from "../server/open-threads";
 import { THREADS_CHUNK } from "../server/pr-inbox";
 import { theirOwn } from "../server/start-workspace";
 import type { Actor } from "../shared/actor";
-import { dispatchInputSchema, REPLY_LINE, type OpenThread } from "../shared/dispatch";
+import { AS_IS, dispatchInputSchema, REPLY_LINE, type OpenThread } from "../shared/dispatch";
 import { dispatchRpc } from "../shared/contracts";
 import { noneThere } from "./support/keyed-paseo";
 import { tempDir, testStore } from "./support/store-temp-dir";
@@ -41,6 +41,12 @@ test("a ticked start allows replies on the threads open right then, for its own 
   assert.equal("allows" in (await f.service.records())[0]!, false, "the app and agents read the record without it");
   await f.service.undo(a.dispatchId);
   assert.equal(await f.service.allowedFor(a.agent), null, "undone");
+});
+
+test("Send as is with the tick: it may reply, and its message is only what they wrote", async t => {
+  const f = await setup(t), a = await f.start({ reply: true, actionId: AS_IS, note: "Fix the review comments and reply to them", typed: ["note"] });
+  assert.deepEqual(await f.service.allowedFor(a.agent), { step: "reply", pr: "example/app#318", threads: OPEN });
+  assert.equal(a.prompt, `${PR}\n\nFix the review comments and reply to them`);
 });
 
 test("no tick, no permission, whatever the note says", async t => {

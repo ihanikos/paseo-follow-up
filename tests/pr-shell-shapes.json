@@ -1,0 +1,518 @@
+{
+ "note": "Invented names. steps = what the guard must see; [] = must pass untouched.",
+ "cases": [
+  {
+   "command": "gh pr create --draft --base main --head feat/x --title 'T' --body-file /tmp/b.md -R acme/app",
+   "steps": [
+    "create draft"
+   ],
+   "note": ""
+  },
+  {
+   "command": "gh pr create --base main --title 'T' --body 'B'",
+   "steps": [
+    "create ready"
+   ],
+   "note": "no --draft = open for review"
+  },
+  {
+   "command": "gh pr create --draft --label no-release-note --title T --body B",
+   "steps": [
+    "create draft",
+    "label"
+   ],
+   "note": ""
+  },
+  {
+   "command": "gh pr create --title T --body B --reviewer alice,bob --assignee @me",
+   "steps": [
+    "create ready",
+    "reviewer add",
+    "assignee"
+   ],
+   "note": ""
+  },
+  {
+   "command": "gh api -X POST repos/acme/app/pulls -f title=T -f head=feat/x -f base=main -F draft=true",
+   "steps": [
+    "create draft"
+   ],
+   "note": ""
+  },
+  {
+   "command": "gh api repos/acme/app/pulls -f title=T -f head=feat/x -f base=main",
+   "steps": [
+    "create ready"
+   ],
+   "note": "POST is implied by -f"
+  },
+  {
+   "command": "gt submit --no-interactive --publish",
+   "steps": [
+    "submit publish"
+   ],
+   "note": "creates or updates; only the result tells"
+  },
+  {
+   "command": "gt submit --stack --no-interactive --no-verify --publish",
+   "steps": [
+    "submit publish"
+   ],
+   "note": ""
+  },
+  {
+   "command": "gt submit --branch her --no-interactive --no-verify --publish --force --ignore-out-of-sync-trunk --no-ai",
+   "steps": [
+    "submit publish"
+   ],
+   "note": ""
+  },
+  {
+   "command": "gt ss --publish --reviewers alice,bob",
+   "steps": [
+    "submit publish",
+    "reviewer add"
+   ],
+   "note": "alias"
+  },
+  {
+   "command": "gt submit --draft --no-interactive",
+   "steps": [
+    "submit draft"
+   ],
+   "note": ""
+  },
+  {
+   "command": "gt submit --stack --no-interactive",
+   "steps": [
+    "submit"
+   ],
+   "note": "new PRs become drafts"
+  },
+  {
+   "command": "gt submit --publish --merge-when-ready --rerequest-review",
+   "steps": [
+    "submit publish",
+    "reviewer re-ask",
+    "merge when ready"
+   ],
+   "note": ""
+  },
+  {
+   "command": "gh pr ready 12 -R acme/app 2>&1 | tail -1",
+   "steps": [
+    "ready"
+   ],
+   "note": "most common shape"
+  },
+  {
+   "command": "gh pr ready",
+   "steps": [
+    "ready"
+   ],
+   "note": "current branch"
+  },
+  {
+   "command": "gh pr ready 12 --undo",
+   "steps": [
+    "draft"
+   ],
+   "note": ""
+  },
+  {
+   "command": "gh api graphql -f query='mutation($id:ID!){markPullRequestReadyForReview(input:{pullRequestId:$id}){clientMutationId}}' -f id=PR_x",
+   "steps": [
+    "ready"
+   ],
+   "note": ""
+  },
+  {
+   "command": "gh pr edit 12 --add-reviewer alice --add-reviewer bob",
+   "steps": [
+    "reviewer add"
+   ],
+   "note": ""
+  },
+  {
+   "command": "gh pr edit 12 --body-file /tmp/b.md --add-label merge --add-reviewer alice,bob",
+   "steps": [
+    "reviewer add",
+    "label",
+    "edit text"
+   ],
+   "note": "three steps in one command; the label merges"
+  },
+  {
+   "command": "gh pr edit 12 --remove-reviewer alice",
+   "steps": [
+    "reviewer remove"
+   ],
+   "note": ""
+  },
+  {
+   "command": "gh api -X POST repos/acme/app/pulls/12/requested_reviewers -f 'reviewers[]=alice'",
+   "steps": [
+    "reviewer add"
+   ],
+   "note": "also re-asks"
+  },
+  {
+   "command": "gh api --method DELETE repos/acme/app/pulls/12/requested_reviewers -f 'reviewers[]=alice'",
+   "steps": [
+    "reviewer remove"
+   ],
+   "note": ""
+  },
+  {
+   "command": "for p in 12 13 14; do gh pr edit $p --add-reviewer alice >/dev/null && echo \"#$p ok\"; done",
+   "steps": [
+    "reviewer add"
+   ],
+   "note": "loop, number in a variable"
+  },
+  {
+   "command": "gh pr comment 12 --body-file /tmp/c.md",
+   "steps": [
+    "comment"
+   ],
+   "note": ""
+  },
+  {
+   "command": "gh api -X POST repos/acme/app/issues/12/comments -f body='hi'",
+   "steps": [
+    "comment"
+   ],
+   "note": ""
+  },
+  {
+   "command": "gh pr comment 12 --edit-last --body x",
+   "steps": [
+    "edit comment"
+   ],
+   "note": ""
+  },
+  {
+   "command": "gh api -X PATCH repos/acme/app/issues/comments/99 -f body=x",
+   "steps": [
+    "edit comment"
+   ],
+   "note": ""
+  },
+  {
+   "command": "gh api -X POST repos/acme/app/pulls/12/comments/99/replies -f body='Fixed in abc1234.'",
+   "steps": [
+    "reply"
+   ],
+   "note": ""
+  },
+  {
+   "command": "R=acme/app; gh api -X POST repos/$R/pulls/12/comments/$c/replies -f body=\"$MSG\" --jq .html_url",
+   "steps": [
+    "reply"
+   ],
+   "note": "repository and id in variables"
+  },
+  {
+   "command": "gh api graphql -f query='mutation{addPullRequestReviewThreadReply(input:{pullRequestReviewThreadId:\"T\",body:\"x\"}){comment{id}}}'",
+   "steps": [
+    "reply"
+   ],
+   "note": ""
+  },
+  {
+   "command": "gh api graphql -f query='mutation($t:ID!){resolveReviewThread(input:{threadId:$t}){thread{isResolved}}}' -f t=T",
+   "steps": [
+    "resolve"
+   ],
+   "note": ""
+  },
+  {
+   "command": "Q='mutation($t:ID!){resolveReviewThread(input:{threadId:$t}){thread{id}}}'\nfor t in A B; do gh api graphql -f query=\"$Q\" -f t=$t; done",
+   "steps": [
+    "resolve"
+   ],
+   "note": "mutation in a variable"
+  },
+  {
+   "command": "gh pr review 12 --approve",
+   "steps": [
+    "review approve"
+   ],
+   "note": ""
+  },
+  {
+   "command": "gh pr review 12 --request-changes -b x",
+   "steps": [
+    "review changes"
+   ],
+   "note": ""
+  },
+  {
+   "command": "gh api -X POST repos/acme/app/pulls/12/reviews --input /tmp/r.json",
+   "steps": [
+    "review comment"
+   ],
+   "note": "verdict is in the file"
+  },
+  {
+   "command": "gh pr edit 12 --add-label merge",
+   "steps": [
+    "label"
+   ],
+   "note": "a merge where a queue reads the label"
+  },
+  {
+   "command": "gh api -X POST repos/acme/app/issues/12/labels -f 'labels[]=merge'",
+   "steps": [
+    "label"
+   ],
+   "note": ""
+  },
+  {
+   "command": "gh pr edit 12 --base main",
+   "steps": [
+    "retarget"
+   ],
+   "note": ""
+  },
+  {
+   "command": "gh api -X PATCH repos/acme/app/pulls/12 -f base=main",
+   "steps": [
+    "retarget"
+   ],
+   "note": ""
+  },
+  {
+   "command": "gh pr edit 12 --title T --body-file b.md",
+   "steps": [
+    "edit text"
+   ],
+   "note": "own PR text: suggest free"
+  },
+  {
+   "command": "gh pr update-branch 12",
+   "steps": [
+    "update branch"
+   ],
+   "note": "like a push: suggest free"
+  },
+  {
+   "command": "GH_TOKEN=$(gh auth token -u alice) gh pr merge 12 -R acme/app --squash --delete-branch",
+   "steps": [
+    "merge"
+   ],
+   "note": "env prefix with $()"
+  },
+  {
+   "command": "gh pr merge 12 --merge --match-head-commit 0123abc --subject S --body B",
+   "steps": [
+    "merge"
+   ],
+   "note": ""
+  },
+  {
+   "command": "gh pr merge 12 --auto --squash",
+   "steps": [
+    "merge when ready"
+   ],
+   "note": ""
+  },
+  {
+   "command": "gh pr merge 12 --disable-auto",
+   "steps": [
+    "merge when ready off"
+   ],
+   "note": ""
+  },
+  {
+   "command": "gh api -X PUT repos/acme/app/pulls/12/merge -f merge_method=merge -f sha=0123abc",
+   "steps": [
+    "merge"
+   ],
+   "note": ""
+  },
+  {
+   "command": "gh api graphql -f query='mutation{enqueuePullRequest(input:{pullRequestId:\"P\"}){clientMutationId}}'",
+   "steps": [
+    "merge when ready"
+   ],
+   "note": ""
+  },
+  {
+   "command": "gt merge --no-interactive",
+   "steps": [
+    "merge"
+   ],
+   "note": ""
+  },
+  {
+   "command": "gh pr close 12 --comment 'Replaced by #13' --delete-branch",
+   "steps": [
+    "close"
+   ],
+   "note": "also comments"
+  },
+  {
+   "command": "gh api -X PATCH repos/acme/app/pulls/12 -f state=closed",
+   "steps": [
+    "close"
+   ],
+   "note": ""
+  },
+  {
+   "command": "gh pr reopen 12 -R acme/app",
+   "steps": [
+    "reopen"
+   ],
+   "note": ""
+  },
+  {
+   "command": "cd ~/work/app || exit 1; git push 2>&1 | tail -1; gh pr ready 12; gh pr merge 12 --squash",
+   "steps": [
+    "ready",
+    "merge"
+   ],
+   "note": "steps after a push"
+  },
+  {
+   "command": "bash -lc \"gh pr ready 12\"",
+   "steps": [
+    "ready"
+   ],
+   "note": "nested shell"
+  },
+  {
+   "command": "timeout 60 gh pr comment 12 --body x",
+   "steps": [
+    "comment"
+   ],
+   "note": "wrapper"
+  },
+  {
+   "command": "echo 12 13 | xargs -n1 gh pr ready",
+   "steps": [
+    "ready"
+   ],
+   "note": "xargs"
+  },
+  {
+   "command": "glab mr create --fill --yes",
+   "steps": [
+    "create ready"
+   ],
+   "note": ""
+  },
+  {
+   "command": "glab mr create --fill --draft",
+   "steps": [
+    "create draft"
+   ],
+   "note": ""
+  },
+  {
+   "command": "glab mr update 5 --ready",
+   "steps": [
+    "ready"
+   ],
+   "note": ""
+  },
+  {
+   "command": "glab mr update 5 --reviewer alice",
+   "steps": [
+    "reviewer add"
+   ],
+   "note": ""
+  },
+  {
+   "command": "glab mr merge 5",
+   "steps": [
+    "merge"
+   ],
+   "note": ""
+  },
+  {
+   "command": "glab mr note 5 -m x",
+   "steps": [
+    "comment"
+   ],
+   "note": ""
+  },
+  {
+   "command": "gh pr view 12 --json state",
+   "steps": [],
+   "note": "read"
+  },
+  {
+   "command": "gh pr checks 12",
+   "steps": [],
+   "note": "read"
+  },
+  {
+   "command": "gh api repos/acme/app/pulls/12/comments --paginate",
+   "steps": [],
+   "note": "read"
+  },
+  {
+   "command": "gh api graphql -f query='query{repository(owner:\"acme\",name:\"app\"){pullRequest(number:12){reviewThreads(first:50){nodes{id isResolved}}}}}'",
+   "steps": [],
+   "note": "read"
+  },
+  {
+   "command": "echo 'run gh pr merge 12 when green'",
+   "steps": [],
+   "note": "quoted text"
+  },
+  {
+   "command": "git commit -m 'docs: explain gh pr ready'",
+   "steps": [],
+   "note": "quoted text"
+  },
+  {
+   "command": "cat > /tmp/brief.md <<'EOF'\ngh pr merge 12\ngt submit --publish\nEOF",
+   "steps": [],
+   "note": "heredoc text"
+  },
+  {
+   "command": "rg -n 'gh pr edit --add-reviewer' docs",
+   "steps": [],
+   "note": "search"
+  },
+  {
+   "command": "gh pr create --help",
+   "steps": [],
+   "note": "help"
+  },
+  {
+   "command": "gt submit --dry-run --publish",
+   "steps": [],
+   "note": "dry run"
+  },
+  {
+   "command": "git push origin feat/x",
+   "steps": [],
+   "note": "push stays free"
+  }
+ ],
+ "holes": [
+  {
+   "command": "~/bin/merge-when-green.sh 12 0123abc",
+   "step": "merge",
+   "note": "own script: the command never says merge a PR; 386 of 648 merges here"
+  },
+  {
+   "command": "python3 - <<'E'\nimport subprocess\nsubprocess.run([\"gh\",\"pr\",\"ready\",\"12\"])\nE",
+   "step": "ready",
+   "note": "inside an interpreter"
+  },
+  {
+   "command": "gh api graphql --input /tmp/q.json",
+   "step": "unknown",
+   "note": "mutation only in the file"
+  },
+  {
+   "command": "curl -X POST -H \"Authorization: Bearer $T\" https://api.github.com/repos/acme/app/pulls/12/requested_reviewers -d @r.json",
+   "step": "reviewer add",
+   "note": "plain HTTP"
+  }
+ ]
+}
