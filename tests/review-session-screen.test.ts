@@ -671,3 +671,14 @@ for (const there of [0, 1]) test(`the bar in a session, ${there ? "with a commen
   assert.match(s.texts(), /comment not sent yet/); await s.press("Send");
   assert.deepEqual(holds(s.writes).map(w => [w.key, w.event, w.listed]), there ? [] : [[A, "comment", ["c1"]]]); assert.equal(s.field() !== undefined, !!there, "the box says what goes along first");
 });
+
+test("the bar's Send with saved words out of sight shows them first, and sends both on the next press", async t => {
+  const s = await open(t, { ask: key => view(key, key === A ? { comments: [{ ...comment, id: "c1" }], single: true, summary: "Nearly there." } : {}) });
+  await s.press("Send"); assert.deepEqual(holds(s.writes), [], "nothing goes unseen"); assert.equal(s.field(), "Nearly there.");
+  await s.press("Comment"); assert.deepEqual(holds(s.writes).map(w => [w.key, w.event, w.summary, w.listed]), [[A, "comment", "Nearly there.", ["c1"]]]);
+});
+test("the bar's Send pressed twice, or right as the next PR comes, never sends the next PR's comments", async t => {
+  const s = await open(t, { ask: key => view(key, { comments: [{ ...comment, id: `c-${key}` }], single: true }) });
+  await s.press("Send"); await s.press("Send", "last", 100); assert.deepEqual(holds(s.writes).map(w => w.key), [A], "the second press of a double press");
+  await s.press("Send"); assert.deepEqual(holds(s.writes).map(w => w.key), [A, B]);
+});

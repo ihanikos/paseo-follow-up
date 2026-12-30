@@ -141,9 +141,9 @@ for (const [what, n] of Object.entries({ "a comment on code": null, "a reply": {
   const added = p.wrote.filter(w => w.op === "add").map(w => w.id!); assert.equal(added.length, 1); assert.notEqual(added[0], id); assert.deepEqual(readKept(keyOf(added[0]!), null), typed);
 });
 /** The description with one comment on its picture, and the box the open picture has for it, drawn at the same time: both change the same words. */
-async function pictured(t: TestContext, compact = false) {
+async function pictured(t: TestContext, compact = false, single?: true) {
   forgetKept(); toasts.hosts.push(1); t.after(() => { toasts.hosts.pop(); for (const x of [...toasts.toastsNow()]) toasts.dismissToast(x.id); });
-  const src = "https://img.example/queue.png", cm = { id: "n1@kiln", body: "Why 40?", at: 1, by: "developer", found: true, image: { index: 1, alt: "Queue", src, box: { x: 0.1, y: 0.1, w: 0.2, h: 0.2 } } }, view = { key: KEY, summary: "", head: "", onGithub: 0, onCode: true, host: "kiln", comments: [cm] };
+  const src = "https://img.example/queue.png", cm = { id: "n1@kiln", body: "Why 40?", at: 1, by: "developer", found: true, image: { index: 1, alt: "Queue", src, box: { x: 0.1, y: 0.1, w: 0.2, h: 0.2 } } }, view = { key: KEY, summary: "", head: "", onGithub: 0, onCode: true, single, host: "kiln", comments: [cm] };
   const go = gate(), wrote: ReviewAct[] = [], rest = async () => { for (let i = 0; i < 8; i++) await act(async () => { await new Promise(done => setImmediate(done)); }); };
   host.rpc.reply = async (name, input) => { if (name === "follow.pr-review") return view; assert.equal(name, "follow.pr-review-act"); wrote.push(input); await go.wait; return { review: input.op === "remove" ? { ...view, comments: [] } : { ...view, comments: [{ ...cm, body: input.body }] } }; };
   const client = testQueryClient(), show = async (el: unknown) => { let r!: Rendered; await act(async () => { r = create(createElement(QueryClientProvider, { client }, el), { createNodeMock: () => null } as never); }); await rest(); t.after(() => act(() => r.unmount())); return r; };
@@ -209,4 +209,10 @@ test("a box for one line is a field and its buttons; several lines are named; th
   const p = await page(t, "Never mind."), said = () => p.texts().join("|"), look = () => Object.assign({}, ...[p.fields()[0]!.props.style].flat(5)) as Record<string, unknown>;
   await p.write(3); assert.doesNotMatch(said(), /Line 3/); assert.match(said(), /Suggest a change/); assert.equal(look().borderWidth, 0); assert.equal(p.fields()[0]!.props.placeholderTextColor, (theme as { colors: Record<string, string> }).colors.foregroundMuted); await p.close();
   await p.select(2, 3); assert.match(said(), /Lines 2–3/);
+});
+
+for (const single of [undefined, true] as const) test(`the key for Send now ${single ? "sends from" : "does nothing where the computer can't send one alone, as on GitLab, in"} every box on the description`, async t => {
+  const p = await pictured(t, true, single), now = (r: Rendered) => r.root.findAll(n => n.type?.name === "SubmitScope").map(n => typeof n.props.onNow === "function");
+  assert.deepEqual(now(p.box), [!!single], "the open picture's"); await p.press(p.page, "Edit"); assert.deepEqual(now(p.page), [!!single], "a waiting comment's"); await p.press(p.page, "Cancel");
+  await act(async () => { p.page.root.findAll(n => typeof n.props.onLongPress === "function")[0]!.props.onLongPress(); }); await p.press(p.page, "Comment on this"); assert.deepEqual(now(p.page), [!!single], "a new one's");
 });

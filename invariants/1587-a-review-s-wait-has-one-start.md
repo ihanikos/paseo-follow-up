@@ -5,4 +5,4 @@
    your review show it, their tooltip and screen-reader label say it with the last commit's age, and Waiting longest
    orders by it there, a stack by its longest. Other sections and a forge that doesn't tell keep the last activity, and
    call that order Oldest update. The requests and pushes are read in the queue events' own timeline list, the last 90
-   (more, with no request among them: no wait is shown), since one more list made a full page cost a point more. Guarded by `tests/pr-waits-since.test.ts`.
+   (more, with no request among them, or after a review none that goes back to it: no wait is shown), since one more list made a full page cost a point more. Guarded by `tests/pr-waits-since.test.ts`.

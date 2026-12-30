@@ -417,11 +417,11 @@ export function ReviewSessionScreen({ theme, compact, now, rows, stacks, all, pr
   /** Approve on a commit the developer already approved, with nothing to add: it would only go a second time. A list read since may say it was dismissed. */
   const stands = (verdict: Verdict) => verdict === "approve" && !words.trim() && !comments && review?.held?.state === "sent" && review.held.event === "approve"
     && review.held.head === head && (!newer || newer.pr.yourReview?.state === "approved" || newer.pr.updatedAt <= review.held.at);
-  /** A verdict's button or key: with words or comments waiting out of sight it shows them first, never sends them unseen. */
-  const press = (verdict: Verdict) => {
+  /** A verdict's button or key: with words or comments waiting out of sight it shows them first, never sends them unseen. `bar`: from the bar, which has the comments here in sight and nothing else. */
+  const press = (verdict: Verdict, bar?: true) => {
     if (!row || gestureNow() - moved.current < GUARD_MS) return;
     if (off) { pushToast("info", off); return; }
-    if (!box && !stands(verdict) && showsFirst(verdict, words, comments)) { setBox(verdict); return; }
+    if (!box && (bar ? words.trim() || comments !== waiting_.length : !stands(verdict) && showsFirst(verdict, words, comments))) { setBox(verdict); return; }
     submit(verdict);
   };
   const undid = useRef(-GUARD_MS);
@@ -533,7 +533,7 @@ export function ReviewSessionScreen({ theme, compact, now, rows, stacks, all, pr
   const checks = row && <Checks c={c} compact={compact} p={nowOf(row).pr} openLink={openLink} />;
   const status = row && <Status c={c} mark={locked(mark) && mark!.kind !== "sending" ? undefined : mark} onLook={() => openLink(row.pr.url)} />;
   const end = !at && <End theme={theme} compact={compact} s={s} rows={seen.current} onGo={k => move(x => go(x, k))} onAgain={() => move(again)} onExit={onExit} openLink={openLink} waits={waits} away={Object.entries(drafts).flatMap(([k, m]) => m.maybe && !seen.current.has(k) ? [[k, m.text!] as const] : [])} />;
-  const bar = row && review && !off && waits(row.key) > 0 && <Unsent ctx={{ theme, compact }} k={row.key} all={waiting_} onSubmit={() => comments === waiting_.length ? submit("comment") : setBox("comment")} />;
+  const bar = row && review && !off && waits(row.key) > 0 && <Unsent ctx={{ theme, compact }} k={row.key} all={waiting_} onSubmit={() => press("comment", true)} />;
 
   if (compact) return <View ref={root} style={{ flex: 1, backgroundColor: c.surface0 }}>
     <View style={{ flexDirection: "row", alignItems: "center", paddingLeft: 16, paddingRight: 8, borderBottomWidth: 1, borderBottomColor: c.border, minHeight: 52 }}>

@@ -25,8 +25,9 @@ async function page(t: TestContext, o: { compact?: boolean; single?: false } = {
   forgetKept(); const h = hub(), g = h.g, dir = await tempDir(t, "now-"), timers = new FakeTimers(), asked: string[] = [], pressed: string[] = [];
   const w = trackPersistence(dir, new PrReviews({ dir, now: () => NOW + timers.now, timers, graphql: h.api.graphql }));
   const shown = (v: ReviewView): ReviewView => o.single === false ? { ...v, single: undefined } : v;
+  /** While set, a read of the review was made and its answer is still on its way. */ const slow = { wait: null as Promise<void> | null };
   let out = 0; const answer = async (name: string, input: ReviewAct & { path: string }) => {
-    if (name === "follow.pr-review") return shown(await w.view(KEY));
+    if (name === "follow.pr-review") { const v = shown(await w.view(KEY)); await slow.wait; return v; }
     if (name === "follow.pr-review-act") { const out = await w.act(input, DEVELOPER); return { ...out, review: shown(out.review) }; }
     if (name === "follow.pr-patch") return { path: input.path, head: HEAD, patch: `@@ -0,0 +1,4 @@\n${CODE.map(x => `+${x}`).join("\n")}` };
     throw new Error(name);
@@ -47,7 +48,7 @@ async function page(t: TestContext, o: { compact?: boolean; single?: false } = {
   const words = (n: TestNode): string => n.children.map(c => typeof c === "string" ? c : words(c)).join(" ");
   const buttons = (title: string) => r.root.findAll(n => n.type === "Pressable" && (n.props.accessibilityLabel === title || n.findAll(x => x.type === "Text" && x.children.includes(title)).length > 0));
   const press = async (title: string, at = -1) => { const b = buttons(title).at(at); assert.ok(b, `a button "${title}" in: ${words(r.root)}`); await act(async () => { b.props.onPress({}); }); await rest(); };
-  return { g, w, asked, pressed, rest, buttons, text: () => words(r.root), count: (title: string) => buttons(title).length,
+  return { g, w, client, slow, asked, pressed, rest, buttons, text: () => words(r.root), count: (title: string) => buttons(title).length,
     press,
     /** The code pressed, and words typed in its box. */
     write: async (line: number, body: string) => { await act(async () => { (lines.press as unknown as { open(p: object): void }).open({ path: FILE, side: "new", line, code: [CODE[line - 1]] }); }); await rest(); if (o.compact) await press("Comment"); const f = r.root.findAll(n => n.type === "TextInput").at(-1)!; await act(async () => { f.props.onChangeText(body); }); await rest(); },
@@ -62,6 +63,14 @@ test("Send now from the box: the comment says Sending with Undo, leaves the page
   assert.ok(!p.asked.some(k => k.startsWith("pr-detail"))); await p.pass();
   assert.deepEqual(p.g.sent.map(s => [s.event, s.comments.map(c => c.body)]), [["COMMENT", ["Never below zero?"]]]);
   assert.doesNotMatch(p.text(), /Never below zero\?/, "it is a thread of the PR's by now"); assert.equal(p.asked.filter(k => k.startsWith("pr-detail")).length, 1);
+});
+test("a read that began before Send now and is answered after it changes nothing: the comment still says Sending, and leaves once it went", async t => {
+  const p = await page(t); await p.write(2, "Never below zero?"); await p.press("Add to review");
+  let go!: () => void; p.slow.wait = new Promise<void>(r => { go = r; }); let old!: Promise<void>; await act(async () => { old = p.client.refetchQueries({ queryKey: reviewKey(KEY) }); await until(() => p.client.isFetching() > 0); });
+  await act(async () => { p.buttons("Send now").at(-1)!.props.onPress({}); await until(() => /Sending/.test(p.text())); }); const detail = p.asked.length;
+  await act(async () => { go(); p.slow.wait = null; await old; }); await p.rest();
+  assert.match(p.text(), /Sending/, "the older answer is dropped"); assert.equal(p.bar(), null); assert.equal(p.asked.length, detail, "and nothing is read again for it");
+  await p.pass(); assert.doesNotMatch(p.text(), /Never below zero\?/); assert.equal(p.g.sent.length, 1);
 });
 test("Undo puts it back among those that wait, reads nothing of GitHub, and Send now is there again", async t => {
   const p = await page(t); await p.write(2, "Never below zero?"); await p.press("Send now"); await p.press("Undo");
@@ -95,8 +104,8 @@ test("the key: Shift with the submit key, only where a box has that second way",
   assert.deepEqual([submitKey(key({}), field, false, true), submitKey(key({}), field, false), submitKey(key({ ctrlKey: false }), field, false, true), submitKey(key({ shiftKey: false }), field, false)], [true, false, false, true]);
 });
 test("every box with a Send now button hears its key", () => {
-  const boxes = ["line-notes", "pr-detail", "pr-review"].map(f => { const code = readFileSync(new URL(`../client/${f}.tsx`, import.meta.url), "utf8"), with_ = (tag: string) => code.split("\n").filter(l => l.includes(`<${tag} `) && l.slice(l.indexOf(`<${tag} `)).includes("onNow=")).length; return [f, with_("Foot"), with_("SubmitScope")] as const; });
-  for (const [f, buttons, keys] of boxes) { assert.ok(buttons, `${f} has such a box`); assert.equal(keys, buttons, f); }
+  const boxes = ["line-notes", "pr-detail", "pr-review"].map(f => { const code = readFileSync(new URL(`../client/${f}.tsx`, import.meta.url), "utf8"), with_ = (tag: string) => code.split("\n").filter(l => l.includes(`<${tag} `) && l.slice(l.indexOf(`<${tag} `)).includes("onNow=")).length; return [f, with_("Foot"), with_("SendScope"), with_("SubmitScope")] as const; });
+  for (const [f, buttons, keys, bare] of boxes) { assert.ok(buttons, `${f} has such a box`); assert.equal(keys, buttons, f); assert.equal(bare, f === "pr-review" ? 1 : 0, `${f}: only SendScope, which asks whether this computer can, passes the key on`); }
 });
 test("a comment sent from this page is never listed as written last time, and doesn't push the code down", async t => {
   forgetKept(); const thread = (id: string, at: number) => ({ id, path: FILE, line: 2, resolved: false, outdated: false, more: 0, comments: [{ id: `${id}-1`, author: "kai-dev", body: `Words of ${id}`, at, url: "" }] });

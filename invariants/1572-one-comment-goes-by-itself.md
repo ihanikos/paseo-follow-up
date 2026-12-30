@@ -12,4 +12,8 @@
    What isn't sent is said where the developer can't miss it: a bar at the bottom of the open pull request, in a review session and on its own
    page, gone at zero, never over the last line of code. Asked 2026-12-28: "add to the review page that when I write a comment, it can be sent, submitted
    straight away as a reply" and "make a kind of pop-up at the bottom that really shows you: you have comments that aren't submitted".
+   Every save of the review changes it as it is at that moment, never as it was before a read: one that went meanwhile doesn't come back
+   (`put`, server/pr-review.ts). Send now sends the comment it was pressed on, whatever others say the same words, and its key works only where
+   its button is (`SendScope`): on GitLab the worker refuses it before anything is kept. The bar's Send opens the box when more than its comments
+   would go, such as saved words, and never counts right after a move, as a verdict's button.
    Guarded by `tests/send-one-comment.test.ts` (random orders with lost answers and restarts) and `tests/send-now-screen.test.ts`.

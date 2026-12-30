@@ -6,7 +6,7 @@ export type There = { id: string; body: string; path: string; line: number | nul
 /** GitHub: one pending review, which goes away with its last comment; a line it has no place for is an empty thread. */
 export function hub() {
   const g = { head: HEAD, /** The description. */ body: BODY, pending: null as null | { id: string; commit?: string; comments: There[] }, sent: [] as { id: string; event: string; body: string; comments: There[]; commit: string }[], n: 0, /** Which reads fail. */ down: (_: Record<string, string>) => false as boolean, /** Comments past the ones a read brings. */ unread: 0, /** Those a read leaves out though they are there. */ hidden: [] as string[], log: [] as string[], files: ["src/limiter.ts"], /** The base branch and how often it was changed; null: not said. */ base: null as null | { name: string; changes: number },
-    /** Runs before each write; "lost": it is done but the answer never comes; "late": it is done once `land` is called. */ on: (_: string, _v?: Record<string, string>) => undefined as undefined | "lost" | "fail" | "late", land: () => undefined as unknown };
+    /** Runs before each write; "lost": it is done but the answer never comes; "late": it is done once `land` is called, once for each. */ on: (_: string, _v?: Record<string, string>) => undefined as undefined | "lost" | "fail" | "late", /** What is on its way, the oldest first. */ late: [] as (() => unknown)[], land: () => g.late.shift()?.() };
   const api = checkedApi({ graphql: async (_r: string, q: string, v: Record<string, string>) => {
     if (!q.startsWith("mutation") && g.down(v)) throw new Error("socket hang up");
     if (v.thread && !q.startsWith("mutation")) return { data: { node: { comments: { nodes: [{ id: `first_${v.thread}` }] } } } };
@@ -17,7 +17,7 @@ export function hub() {
       submitted: { nodes: g.sent.map((x, i) => ({ id: x.id, state: ({ APPROVE: "APPROVED", REQUEST_CHANGES: "CHANGES_REQUESTED" } as Record<string, string>)[x.event] ?? "COMMENTED", submittedAt: new Date(Date.UTC(2027, 0, 5, 9, i)).toISOString(), viewerDidAuthor: true, url: `https://github.com/acme/app/pull/4417#${x.id}`, body: x.body, commit: { oid: x.commit } })), pageInfo: { hasPreviousPage: false } },
       files: { nodes: g.files.map(path => ({ path, changeType: "MODIFIED" })) } } } } };
     const op = /\{ (\w+)\(/.exec(q)![1]!; g.log.push(op); const how = g.on(op, v);
-    if (how === "late") { g.land = () => { const on = g.on; g.on = () => undefined; const done = api.graphql(_r, q, v); g.on = on; return done; }; throw new Error("socket hang up"); }
+    if (how === "late") { g.late.push(() => { const on = g.on; g.on = () => undefined; const done = api.graphql(_r, q, v); g.on = on; return done; }); throw new Error("socket hang up"); }
     if (how === "fail") return { errors: [{ message: "Something went wrong" }] };
     const done = (data: object) => { if (how === "lost") throw new Error("socket hang up"); return { data: { [op]: data } }; };
     // As GitHub says it, for a review with a verdict too.

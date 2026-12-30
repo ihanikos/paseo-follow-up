@@ -125,6 +125,7 @@ const TOO_MANY = "Your unsent review on GitHub has too many comments to read the
 const OTHERS = "That comment was changed meanwhile, so yours wasn't saved over it.", NOT_DELETED = "That comment was changed meanwhile, so it wasn't deleted.", NOT_SENT = "That comment was changed meanwhile, so it wasn't sent.";
 /** This computer never had it, or it is long gone: nobody here can say what became of it. */
 const NOT_HERE = "That comment isn't in the review on this computer.";
+const ONLY_GITHUB = "Only a comment on GitHub can go by itself; submit this one.", goesAlone = (a: ReviewAct) => a.op === "send" || !!a.now;
 /** One more would go in twice: the first may still get there. */
 const LANDING = "GitHub may still be taking what you sent last. Nothing is lost; try again in a few seconds.";
 const CANT_TELL = "There is a newer review of yours on this PR, so it isn't clear whether this one arrived. Look there before you send it again.";
@@ -401,8 +402,8 @@ export class PrReviews {
     if (a.box && !fitBox(a.box)) return "That box is too small; draw it around the part you mean.";
     if (a.box && a.op === "add" && !a.image) return "A box goes with an image.";
     if (a.op === "add" && (d?.comments.length ?? 0) >= REVIEW_COMMENTS_MAX) return `A review here holds at most ${REVIEW_COMMENTS_MAX} comments; submit it first.`;
+    if (goesAlone(a) && !isGithubRepo(parsePrKey(a.key)?.repo ?? "")) return ONLY_GITHUB;
     if ((a.op === "edit" || a.op === "remove" || a.op === "send") && !d?.comments.some(c => c.id === a.id)) return "That comment isn't in this review any more.";
-    if (a.op === "send" && !isGithubRepo(parsePrKey(a.key)?.repo ?? "")) return "Only a comment on GitHub can go by itself; submit this one.";
     if (a.op === "discard" && !d) return "Nothing to discard.";
     if (a.op === "hold" && !isGithubRepo(parsePrKey(a.key)?.repo ?? "")) return "Only a review on GitHub can wait for Undo; submit this one.";
     if (a.op === "hold" && !a.head) return "Name the commit you looked at (head).";
@@ -512,6 +513,8 @@ export class PrReviews {
     // Its Undo came first: nothing of it is kept, words typed since least of all.
     if (a.op === "hold" && a.hold && this.held.isTaken(a.hold)) return { review: await this.view(a.key) };
     if (a.op === "submit" || a.op === "hold") { const there = await this.earlier(a); if (there) return there; }
+    // Said before its words are kept: an error after that would read as if they weren't.
+    if (a.now && !isGithubRepo(parsePrKey(a.key)?.repo ?? "")) throw new Error(ONLY_GITHUB);
     // A review nobody saw the end of may have this comment in it.
     if (a.op === "send" || a.now) await this.earlier(a);
     if (a.now) {
@@ -556,7 +559,7 @@ export class PrReviews {
       if (a.op === "summary" && actor.kind !== "agent") return { review: await this.view(a.key), unseen: true };
       throw new Error("Something was written in this review since you looked. Read it, then send.");
     }
-    /** Saves a change to the review as it is at that moment: a comment sent by itself may have left it since `draft` was read (`a-save-builds-on-what-is-there`). */
+    /** Saves a change to the review as it is at that moment: a comment sent by itself may have left it since `draft` was read. */
     const put = (to: (d: ReviewDraft) => ReviewDraft) => { const n = { ...(this.value ?? all) }, next = to(now()); if (next.comments.length || next.summary.trim()) n[a.key] = next; else if (next.stale?.length || next.adding) n[a.key] = { ...next, summary: "", head: "", comments: [] }; else delete n[a.key]; this.save(n); };
     /** A comment that is on a pending review already: what is there goes before the review is sent. */
     const off = (d: ReviewDraft, cs: ReviewDraft["comments"]) => { const more = cs.flatMap(c => c.sent && c.sentId ? [{ review: c.sent, id: c.sentId, ...(c.sentWords ? { words: c.sentWords } : {}) }] : []); return more.length ? { stale: [...d.stale ?? [], ...more].slice(-500) } : {}; };

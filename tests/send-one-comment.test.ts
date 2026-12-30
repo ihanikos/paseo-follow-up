@@ -286,3 +286,9 @@ test("a name another comment has already: Send now sends what was just added und
   await w.act(add("a", "Second.", { now: true, line: { ...LINE, line: 20 } })); await w.pass();
   assert.deepEqual(g.sent.map(s => s.comments.map(c => c.line)), [[20]]); assert.deepEqual(await w.words(), { "First.": "waits", "Second.": "waits" });
 });
+
+test("on GitLab, where none goes by itself: an add or an edit that should go at once is refused before it is kept", async t => {
+  const { w } = await start(t), key = "gitlab.example/platform/app#31", quote = quoteOf(descriptionText(BODY), 0, 4), act = (a: Omit<ReviewAct, "key">) => w.r.act({ key, ...a }, DEVELOPER);
+  await assert.rejects(act({ op: "add", id: "a", quote, body: "Each user?", now: true }), /Only a comment on GitHub can go by itself/); assert.deepEqual((await w.r.view(key)).comments, [], "not kept behind an error");
+  await act({ op: "add", id: "a", quote, body: "Each user?" }); await assert.rejects(act({ op: "edit", id: "a", body: "Each address?", now: true }), /Only a comment on GitHub/); assert.deepEqual((await w.r.view(key)).comments.map(c => c.body), ["Each user?"]);
+});
