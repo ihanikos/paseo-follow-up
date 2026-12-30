@@ -347,7 +347,7 @@ export class Overseer {
       const away = this.d.fleet?.elsewhere();
       if (away) throw new Error(`The Assistant runs on ${away}. Open it there.`);
       const current = await this.kept();
-      if (current.agentId && !handoff && await this.alive(paseo, current)) return current;
+      if (current.agentId && !handoff && await this.alive(paseo, current)) return this.recovered(current);
       const home = this.home;
       await mkdir(home, { recursive: true, mode: 0o700 });
       await writeFile(join(home, "README.md"), "Follow-up's Assistant works here. It routes your asks to the agents that own them.\n").catch(() => undefined);
@@ -447,6 +447,21 @@ export class Overseer {
     return this.start(paseo, handoffSummary(read?.steps ?? []), `which the developer replaced to run on ${configured.model ? modelName(configured.model) : configured.provider}`);
   }
 
+  /**
+   * It runs, so what an earlier try said ("Couldn't bring it back") is over. Only on the state as it is now; one that can't
+   * be read or saved now stays as it is, and the next look clears it.
+   */
+  private async recovered(s: OverseerState): Promise<OverseerState> {
+    if (!s.error) return s;
+    try {
+      const now = await this.kept();
+      if (now.agentId !== s.agentId || !now.error) return now;
+      const clear = { ...now, error: null };
+      await this.save(clear);
+      return clear;
+    } catch { return s; }
+  }
+
   private async alive(paseo: OverseerPaseo, s: OverseerState): Promise<boolean> {
     if (!s.agentId) return false;
     // A read that failed says nothing: thrown, or a moment without Paseo would start a second Assistant.
@@ -481,7 +496,7 @@ export class Overseer {
     if (!await this.d.enabled() || away) return "off";
     // A worker's first check, before any ask changed: an install from before the file existed gets one.
     await this.writeAsks().catch(() => undefined);
-    if (await this.alive(paseo, s)) { this.nameLater(s.workspaceId, s.agentId); return "alive"; }
+    if (await this.alive(paseo, s)) { await this.recovered(s); this.nameLater(s.workspaceId, s.agentId); return "alive"; }
     const read = await this.steps(paseo, s.agentId, 12).catch(() => null);
     await this.start(paseo, handoffSummary(read?.steps ?? []));
     return "recreated";

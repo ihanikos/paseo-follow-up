@@ -72,6 +72,18 @@ test("an archived Assistant whose file can't be read comes back on the next chec
   assert.equal(await f.overseer.ensure(f.paseo, { periodic: true }), "later");
 });
 
+test("an earlier try's message stays while the file can't be read, and the running Assistant is no failure for it", async t => {
+  for (const look of ["ensure", "start"] as const) {
+    const f = await assistant(t), saved = { ...f.saved, error: "An invented earlier failure" }; await writeFile(f.path, JSON.stringify(saved));
+    let back: (() => Promise<void>) | null = null;
+    // The file goes away while Paseo is asked whether it runs.
+    const paseo = { ...f.paseo, agents: { ref: (id: string) => ({ ...f.paseo.agents.ref(id), refresh: async () => { back ??= await unreadable(f.path); return f.paseo.agents.ref(id).refresh(); } }) } } as unknown as OverseerPaseo;
+    const got = await f.overseer[look](paseo); assert.equal(typeof got === "string" ? got : got.agentId, look === "ensure" ? "alive" : "ov-1");
+    await back!(); assert.deepEqual([await json(f.path), f.made], [saved, []]);
+    await f.overseer[look](f.paseo); assert.equal((await json(f.path)).error, null, "the next look clears it");
+  }
+});
+
 test("a press on a card while the presses can't be read keeps the earlier ones and reaches the next turn", async t => {
   const f = await assistant(t), press = (card: string): CardClick => ({ card, at: "2026-12-30T08:59:00.000Z", action: "merge", keys: ["acme/api#1"], results: [{ key: "acme/api#1", state: "done", result: "done" }] }) as CardClick;
   const cards = async () => (await json(f.overseer.digestPath) as { cards?: string[] }).cards?.length ?? 0;
