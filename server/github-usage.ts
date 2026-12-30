@@ -130,7 +130,12 @@ export class GithubUsage {
       if (!same || same.at <= b.at) this.counters.set(key, capCounters([...now.filter(c => c !== same), b]));
     }
     for (const c of parsed.data.commands) { const key = `${c.m}|${c.command}`; this.commands.set(key, { ...c, count: c.count + (this.commands.get(key)?.count ?? 0) }); }
-    for (const h of parsed.data.holds) { const key = `${h.account}|${h.bucket}`; const now = this.holdsNow.get(key); this.holdsNow.set(key, now ? { ...(now.until > h.until ? now : h), since: h.until > now.since ? Math.min(now.since, h.since) : now.since } : h); }
+    for (const h of parsed.data.holds) {
+      const key = `${h.account}|${h.bucket}`, now = this.holdsNow.get(key);
+      // One hold both workers saw began when the first of them saw it; two apart from each other stay apart, the later one kept.
+      const last = now && now.until > h.until ? now : h, one = now && h.until > now.since && now.until > h.since;
+      this.holdsNow.set(key, one ? { ...last, since: Math.min(now.since, h.since) } : last);
+    }
     for (const t of parsed.data.times) { const key = `${t.path}|${t.bucket}`, now = this.times.get(key); this.times.set(key, { ...t, lastOkAt: laterOf(now?.lastOkAt, t.lastOkAt), lastFailedAt: laterOf(now?.lastFailedAt, t.lastFailedAt) }); }
     this.prune();
   }

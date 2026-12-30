@@ -77,7 +77,11 @@ export class SessionCapabilities {
     const prompt = caps ? caps.appendSystemPrompt : before?.appendSystemPrompt;
     const next: SeenCapabilities = { ...(prompt === undefined ? {} : { appendSystemPrompt: prompt }), blockedTools: blocked, ...(toolsWhy ? { toolsWhy } : {}), ...(agentId ? { agentId } : {}), at };
     const same = before && before.appendSystemPrompt === next.appendSystemPrompt && JSON.stringify(before.blockedTools) === JSON.stringify(next.blockedTools) && JSON.stringify(before.toolsWhy) === JSON.stringify(next.toolsWhy);
-    if (same && (!observed || before.agentId === next.agentId)) return false;
+    if (same && (!observed || before.agentId === next.agentId)) {
+      // No news, so nothing to save, but the provider's newest: one that opened before it and is recorded later says nothing.
+      if (observed) this.seen = { ...this.seen, [provider]: { ...before, at } };
+      return false;
+    }
     this.seen = { ...this.seen, [provider]: next };
     return true;
   }

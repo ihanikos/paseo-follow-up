@@ -243,6 +243,15 @@ test("a hold both workers saw keeps when it began", async t => {
   assert.deepEqual([hold.since - T, hold.until - T], [0, 90_000]);
 });
 
+test("a hold that was over before the previous worker's next one began doesn't lengthen it", async t => {
+  const { dir } = await shared(t), T = Date.now();
+  const old = trackPersistence(dir, new GithubUsage({ dir, now: () => T + 20_000 })); old.noteHold("alice", "core", T + 30_000, "spent"); await old.flush();
+  let clock = T; const next = trackPersistence(dir, new GithubUsage({ now: () => clock })); next.noteHold("alice", "core", T + 10_000, "spent");
+  clock = T + 25_000; await next.attach(dir); await next.flush();
+  const [hold] = JSON.parse(await text(dir, "github-usage.json")).holds;
+  assert.deepEqual([hold.since - T, hold.until - T], [20_000, 30_000]);
+});
+
 /** Codex sessions as Paseo opens them: with every tool, or with one the tool policy blocks. */
 const opened = (blocked: string[] = []) => ({ capabilities: { tools: true, disabledTools: blocked, appendSystemPrompt: true, mcpServers: true } });
 test("a session that says what was known already is still newer than what the previous worker saved before it", async t => {
@@ -270,6 +279,23 @@ test("a session before the lock that opened before the previous worker's last on
     assert.equal(await readFile(file, "utf8"), last, `opened at ${openedAt}`); assert.deepEqual(seen.get("codex")!.blockedTools, ["needs_you"]);
     await release();
   }
+});
+
+test("a session that says what is known already is still newer than one that opened before it and is recorded later", async t => {
+  // Before the lock: the previous worker's last save says the same as the newer session.
+  const { dir, state } = await shared(t), file = join(dir, "provider-capabilities.json"), put = (at: number, blocked: string[]) => writeFile(file, JSON.stringify({ providers: { codex: { appendSystemPrompt: true, blockedTools: blocked, at } } }));
+  await put(10, ["needs_you"]);
+  let clock = 40; const seen = trackPersistence(dir, new SessionCapabilities(file, () => clock));
+  const both = (s: SessionCapabilities) => { clock = 40; s.record("codex", opened(), ["needs_you"]); clock = 50; s.record("codex", opened(["needs_you"]), ["needs_you"], null, { openedAt: 35 }); };
+  both(seen); await put(30, []); const last = await text(dir, "provider-capabilities.json");
+  const release = await state.lock(); await seen.flush();
+  assert.deepEqual(seen.get("codex")!.blockedTools, [], "before the lock");
+  assert.equal(await text(dir, "provider-capabilities.json"), last, "nothing new, so nothing is written");
+  await release();
+  // And while the worker runs.
+  const running = new SessionCapabilities(null, () => clock); clock = 30; running.record("codex", opened(), ["needs_you"]);
+  both(running);
+  assert.deepEqual(running.get("codex")!.blockedTools, [], "while it runs");
 });
 
 test("what helper workspaces two workers saw stays within the limit, the oldest out first", async t => {
