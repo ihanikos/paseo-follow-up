@@ -42,6 +42,8 @@ export class SlackHandover {
 
   private async answerOne(i: SlackHandoverInput): Promise<SlackHandoverAnswer> {
     const { line } = this.o;
+    // It may have been installed or updated after this start, and never heard the offer.
+    if (i.ask === "look") void this.offer().catch(() => undefined);
     if (i.ask === "done" || i.ask === "back") { line.look(); return NOTHING; }
     if (i.ask === "take") {
       await (await this.o.inbound()).adopt(i.handled);
@@ -57,6 +59,8 @@ export class SlackHandover {
     const now = await line.ownership();
     let until = now.state === "trial" && now.owner === i.to ? now.until : null;
     if (until === null) {
+      // It would choose Follow-up for a shared app later on, and those messages would reach nobody (`offer`).
+      if (await this.able() === false) throw new Error("Update Paseo for Slack first. Then it can take this app.");
       if (!await this.mine()) return NOTHING;
       this.round++; // nothing is read back for a connection that is over
       until = await line.give(i.to, i.ms);
@@ -101,11 +105,23 @@ export class SlackHandover {
     return { saved: true };
   }
 
-  /** Tells the plugin that Follow-up takes messages, so it can be chosen there. A few tries: both may be starting. */
-  async offer(): Promise<void> {
+  /** Null: it didn't say. */
+  private async able(): Promise<boolean | null> {
+    const s = await this.o.call(SLACK_PLUGIN, "slack.status", { v: 1 }, 5_000);
+    return s.status === "ok" ? (s.value as { shared?: unknown } | null)?.shared === true : null;
+  }
+  /**
+   * Tells the plugin that Follow-up takes messages, so it can be chosen there. Only one that says it also writes down who has
+   * an app that several people share: with an older one Follow-up would refuse those messages, and they would reach nobody.
+   * A few tries: both may be starting.
+   */
+  offer(): Promise<void> { return this.offering ??= this.offerNow().finally(() => { this.offering = null; }); }
+  private offering: Promise<void> | null = null;
+  private async offerNow(): Promise<void> {
     for (let tries = 1; tries <= 4 && !this.stopped; tries++) {
-      const r = await this.o.call(SLACK_PLUGIN, "slack.take", { v: 1, plugin: "follow-up", label: CHAT_LABEL, chat: SLACK_IN }, 5_000);
-      if (r.status === "ok") return;
+      const able = await this.able();
+      if (able === false) return;
+      if (able && (await this.o.call(SLACK_PLUGIN, "slack.take", { v: 1, plugin: "follow-up", label: CHAT_LABEL, chat: SLACK_IN }, 5_000)).status === "ok") return;
       await new Promise<void>(resolve => { const t = setTimeout(resolve, backoffMs(tries, { min: this.o.retryMs ?? 5_000, max: 60_000 })); (t as { unref?: () => void }).unref?.(); });
     }
   }
