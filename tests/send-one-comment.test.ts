@@ -232,3 +232,57 @@ test("random orders of add, change, send, Undo, delete, Send all and Approve, wi
     assert.deepEqual((await w.r.view(KEY)).comments, [], said()); await w.r.close();
   }
 });
+
+// ---------- found by reading 1587's review: what is saved is built on the review as it is then, and an add names its comment ----------
+
+/** The worker's next description read is held until `go`; the send's own reads pass. */
+const heldRead = (h: ReturnType<typeof hub>) => {
+  const { graphql } = h.api; let open!: () => void, at!: () => void, armed = false; const go = new Promise<void>(r => { open = r; }), asked = new Promise<void>(r => { at = r; });
+  h.api.graphql = (async (repo: string, query: string, vars: Record<string, string>) => { if (!armed || query.startsWith("mutation")) return graphql(repo, query, vars); armed = false; const out = await graphql(repo, query, vars); at(); await go; return out; }) as never;
+  return { arm: () => { armed = true; }, asked, open };
+};
+const AGENT = agentActor("a-1", "Reviewer");
+
+for (const how of ["quote", "image"] as const) test(`an agent's comment on ${how === "image" ? "an image" : "the description"} saved over a send: the one that went stays gone, and both go once`, async t => {
+  const h = hub(), dir = await tempDir(t, "one-"); if (how === "image") h.g.body = `${BODY}\n\n![Limiter](https://img.example/limiter.png)`;
+  const gate = heldRead(h), w = worker(dir, h), g = h.g;
+  await w.act(add("a", "Why twelve?", { now: true })); await w.act(add("k", "Keep me.", { line: { ...LINE, line: 14 } }));
+  gate.arm(); const agent = w.r.act({ key: KEY, op: "add", id: "b", ...(how === "image" ? { image: 1 } : { quote: { exact: "Caps", prefix: "", suffix: "" } }), body: "Each user?" }, AGENT); await gate.asked;
+  await w.pass(); assert.deepEqual(out(g), [["COMMENT", "", ["Why twelve?"]]], "it went while the agent's read was on its way");
+  gate.open(); await agent;
+  assert.deepEqual(await w.words(), { "Keep me.": "waits", "Each user?": "waits" }, "what went doesn't come back");
+  await w.act({ key: KEY, op: "submit", event: "comment", head: HEAD });
+  assert.equal(g.sent.flatMap(s => s.comments).filter(c => c.body === "Why twelve?").length, 1, "once on GitHub"); assert.equal(g.sent[1]!.comments.length, 2);
+});
+test("a comment changed while another's send reads GitHub: what GitHub still has of it is taken back later", async t => {
+  const h = hub(), dir = await tempDir(t, "one-"), gate = heldRead(h), w = worker(dir, h), g = h.g;
+  // A Submit broke off before its end: all three are on a pending review of ours. One is changed, then another while a third is sent by itself.
+  await w.act(add("a", "Why twelve?")); await w.act(add("b", "First words.", { line: { ...LINE, line: 14 } })); await w.act(add("c", "Third.", { line: { ...LINE, line: 16 } }));
+  g.on = op => op === "submitPullRequestReview" ? "fail" : undefined; await assert.rejects(w.act({ key: KEY, op: "submit", event: "comment", head: HEAD })); g.on = () => undefined;
+  await w.act({ key: KEY, op: "edit", id: "c", body: "Third, better." });
+  await w.act({ key: KEY, op: "send", id: "a" }); gate.arm(); const going = w.pass(); await gate.asked;
+  await w.act({ key: KEY, op: "edit", id: "b", body: "Better words." }); gate.open(); await going;
+  for (let i = 0; i < 3 && (await w.r.view(KEY)).comments.length; i++) await w.act({ key: KEY, op: "submit", event: "comment", head: HEAD });
+  assert.deepEqual(g.sent.flatMap(s => s.comments).map(c => c.body).sort(), ["Better words.", "Third, better.", "Why twelve?"], "no old words go out");
+});
+
+test("the same words on two lines: Send now sends the one it was pressed on, whichever is newer", async t => {
+  const { g, w } = await start(t);
+  await w.act(add("a", "Same here.")); await w.act(add("b", "Same here.", { line: { ...LINE, line: 14 } }));
+  // Another window adds the first one again, under a name of its own.
+  const { review } = await w.act(add("c", "Same here.", { now: true }));
+  assert.deepEqual(review.comments.map(c => [c.id, c.alone?.state ?? "waits"]), [["a", "held"], ["b", "waits"]]);
+  await w.pass(); assert.deepEqual(g.sent.map(s => s.comments.map(c => c.line)), [[12]]);
+});
+test("Send now on changed words that went already sends no other comment with the same words", async t => {
+  const { g, w } = await start(t);
+  await w.act(add("a", "Same here.", { now: true })); await w.pass(); await w.act(add("b", "Same here.", { line: { ...LINE, line: 14 } }));
+  const { review } = await w.act({ key: KEY, op: "edit", id: "a", body: "Same here.", now: true });
+  assert.deepEqual(review.comments.map(c => [c.id, c.alone?.state ?? "waits"]), [["b", "waits"]]); assert.equal(g.sent.length, 1);
+});
+test("a name another comment has already: Send now sends what was just added under its new name", async t => {
+  const { g, w } = await start(t);
+  await w.act(add("a", "First.")); await w.act(add("b", "Second.", { line: { ...LINE, line: 14 } }));
+  await w.act(add("a", "Second.", { now: true, line: { ...LINE, line: 20 } })); await w.pass();
+  assert.deepEqual(g.sent.map(s => s.comments.map(c => c.line)), [[20]]); assert.deepEqual(await w.words(), { "First.": "waits", "Second.": "waits" });
+});

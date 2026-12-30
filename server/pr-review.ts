@@ -493,11 +493,11 @@ export class PrReviews {
     if (!there.sent && !there.why && cacheAge(this.now(), t.at) < LANDING_MS) throw new Error(LANDING);
     this.tries.delete(a.key);
     if (!there.sent) { if (there.why) throw new Error(there.why); return null; }
-    const all = await this.all(), d = all[a.key], said = a.summary ?? d?.summary ?? "";
+    // Those on their own way go by themselves: nothing the developer still has to send.
+    const alone = await this.held.alone(a.key), all = await this.all(), d = all[a.key], said = a.summary ?? d?.summary ?? "";
     const comments = (d?.comments ?? []).filter(c => !t.had.has(c.id + c.body)), own = said.trim() === t.h.summary.trim() ? "" : said, saved = d?.summary.trim() ?? "";
     const theirs = !own.includes(saved) && ![t.h.summary, t.was, ...a.seen ?? [said]].some(x => x.trim() === saved), summary = theirs ? [saved, own].filter(Boolean).join("\n\n") : own;
-    // Those on their own way go by themselves: nothing the developer still has to send.
-    const alone = await this.held.alone(a.key), more = comments.some(c => !alone.includes(c.id)) || !!own.trim();
+    const more = comments.some(c => !alone.includes(c.id)) || !!own.trim();
     const open = stillOpen(d, t.h.review);
     this.save(comments.length || more || theirs || open ? { ...all, [a.key]: { summary, head: d?.head ?? "", comments, at: this.now(), ...open } } : without(all, a.key));
     this.d.sent?.(a.key, t.h.event); this.press(a.key, a.event ?? "comment"); await this.sentWords(a.key, t.h.head, t.h.summary, t.h.event);
@@ -507,16 +507,15 @@ export class PrReviews {
     return { review: await this.view(a.key), sent: { event: t.h.event, comments: t.had.size, url: there.url } };
   }
 
-  private async change(a: ReviewAct, actor: Actor): Promise<ReviewResult> {
+  /** `names`: told which comment an add or an edit stands for, when there is one: its words may be another's too. */
+  private async change(a: ReviewAct, actor: Actor, names?: (id: string) => void): Promise<ReviewResult> {
     // Its Undo came first: nothing of it is kept, words typed since least of all.
     if (a.op === "hold" && a.hold && this.held.isTaken(a.hold)) return { review: await this.view(a.key) };
     if (a.op === "submit" || a.op === "hold") { const there = await this.earlier(a); if (there) return there; }
     // A review nobody saw the end of may have this comment in it.
     if (a.op === "send" || a.now) await this.earlier(a);
     if (a.now) {
-      const { now: _, ...act } = a, { review } = await this.change(act, actor), words = wordsHash(a.body ?? "");
-      // Its words may stand under another name by now (`change`, below).
-      const c = review.comments.find(c => c.id === a.id && wordsHash(c.body) === words) ?? review.comments.findLast(c => wordsHash(c.body) === words);
+      const { now: _, ...act } = a; let id = a.id; const { review } = await this.change(act, actor, x => { id = x; }), c = review.comments.find(c => c.id === id);
       return c && !c.alone ? this.change({ key: a.key, op: "send", id: c.id, head: a.head }, actor) : { review };
     }
     const all = await this.all();
@@ -529,11 +528,13 @@ export class PrReviews {
     if (a.op === "add") for (let id = a.id; id; id = wordsHash(id + words).slice(0, 12) + (/@.*/.exec(id)?.[0] ?? "")) {
       const c = had(id), was = c ? wordsHash(c.body) : await this.held.goneWords(a.key, id);
       if (was === words && !c) throw new Error(ALREADY);
-      if (was === words) { if (!a.line || c!.added === added.added) return { review: await this.view(a.key) }; const { body: _, ...at } = a; a = { ...at, op: "edit", id }; break; }
+      if (was === words) { names?.(id); if (!a.line || c!.added === added.added) return { review: await this.view(a.key) }; const { body: _, ...at } = a; a = { ...at, op: "edit", id }; break; }
       if (was === null) { a = { ...a, id }; break; }
     }
     // Add pressed in two windows at the same moment: each names it for itself, and it is one comment.
-    if (a.op === "add" && (a.line || a.reply) && d?.comments.some(c => c.by === actorBy(actor) && wordsHash(c.body) === words && (a.line ? c.added === added.added : c.reply === a.reply) && cacheAge(this.now(), c.at) < LANDING_MS)) return { review: await this.view(a.key) };
+    const twin = a.op === "add" && (a.line || a.reply) && d?.comments.find(c => c.by === actorBy(actor) && wordsHash(c.body) === words && (a.line ? c.added === added.added : c.reply === a.reply) && cacheAge(this.now(), c.at) < LANDING_MS);
+    if (twin) { names?.(twin.id); return { review: await this.view(a.key) }; }
+    if (a.op === "add") { a = { ...a, id: a.id ?? randomUUID().slice(0, 12) }; names?.(a.id!); }
     // An edit is done only on the words it was made from. Its comment is gone: with these very words, which is as good, or it is said.
     if (a.op === "edit" && a.body?.trim()) {
       const c = had(a.id ?? ""), was = c ? wordsHash(c.body) : await this.held.goneWords(a.key, a.id ?? "");
@@ -546,7 +547,7 @@ export class PrReviews {
     // Words saved from another window or computer since the caller looked: nobody saw them, so they aren't deleted.
     if (a.op === "remove" && a.was !== undefined && wordsHash(had(a.id!)!.body) !== wordsHash(a.was)) throw new Error(NOT_DELETED);
     if (a.op === "send" && a.was !== undefined && wordsHash(had(a.id!)!.body) !== wordsHash(a.was)) throw new Error(NOT_SENT);
-    const draft: ReviewDraft = (this.value ?? all)[a.key] ?? { summary: "", head: a.head ?? "", comments: [], at: this.now() };
+    const now = (): ReviewDraft => (this.value ?? all)[a.key] ?? { summary: "", head: a.head ?? "", comments: [], at: this.now() }, draft = now();
     /** What a review takes along, and Discard throws away. */
     const rest = await this.rest(a.key, draft);
     // Words saved from another window or device since the caller looked: only one that has them, or takes them along, goes over them.
@@ -555,17 +556,18 @@ export class PrReviews {
       if (a.op === "summary" && actor.kind !== "agent") return { review: await this.view(a.key), unseen: true };
       throw new Error("Something was written in this review since you looked. Read it, then send.");
     }
-    const put = (next: ReviewDraft | null) => { const n = { ...(this.value ?? all) }; if (next && (next.comments.length || next.summary.trim())) n[a.key] = next; else if (next?.stale?.length || next?.adding) n[a.key] = { ...next, summary: "", head: "", comments: [] }; else delete n[a.key]; this.save(n); };
+    /** Saves a change to the review as it is at that moment: a comment sent by itself may have left it since `draft` was read (`a-save-builds-on-what-is-there`). */
+    const put = (to: (d: ReviewDraft) => ReviewDraft) => { const n = { ...(this.value ?? all) }, next = to(now()); if (next.comments.length || next.summary.trim()) n[a.key] = next; else if (next.stale?.length || next.adding) n[a.key] = { ...next, summary: "", head: "", comments: [] }; else delete n[a.key]; this.save(n); };
     /** A comment that is on a pending review already: what is there goes before the review is sent. */
-    const off = (cs: ReviewDraft["comments"]) => { const more = cs.flatMap(c => c.sent && c.sentId ? [{ review: c.sent, id: c.sentId, ...(c.sentWords ? { words: c.sentWords } : {}) }] : []); return more.length ? { stale: [...draft.stale ?? [], ...more].slice(-500) } : {}; };
+    const off = (d: ReviewDraft, cs: ReviewDraft["comments"]) => { const more = cs.flatMap(c => c.sent && c.sentId ? [{ review: c.sent, id: c.sentId, ...(c.sentWords ? { words: c.sentWords } : {}) }] : []); return more.length ? { stale: [...d.stale ?? [], ...more].slice(-500) } : {}; };
     /** The words being added are no longer this comment's. */
-    const other = (id?: string) => draft.adding && draft.adding.id === id ? { adding: { ...draft.adding, id: "" } } : {};
+    const other = (d: ReviewDraft, is: (id: string) => boolean) => d.adding && is(d.adding.id) ? { adding: { ...d.adding, id: "" } } : {};
     switch (a.op) {
       case "add": {
         if (a.line || a.reply) {
-          const comment = { id: a.id ?? randomUUID().slice(0, 12), ...(a.line ? { line: { ...a.line, head: a.head! }, ...added } : { reply: a.reply! }), body: a.body!.trim().slice(0, REPLY_MAX), at: this.now(), by: actorBy(actor),
+          const comment = { id: a.id!, ...(a.line ? { line: { ...a.line, head: a.head! }, ...added } : { reply: a.reply! }), body: a.body!.trim().slice(0, REPLY_MAX), at: this.now(), by: actorBy(actor),
             ...(actor.kind === "agent" && actor.title ? { byName: actor.title } : {}) };
-          put({ ...draft, head: draft.head || a.head || "", comments: [...draft.comments, comment], at: this.now() });
+          put(d => ({ ...d, head: d.head || a.head || "", comments: [...d.comments, comment], at: this.now() }));
           break;
         }
         if (a.image) {
@@ -575,9 +577,9 @@ export class PrReviews {
           const img = descriptionImages(body)[a.image - 1];
           if (!img) throw new Error(noImage(a.image, body));
           const box = a.box ? fitBox(a.box)! : undefined;
-          const comment = { id: a.id ?? randomUUID().slice(0, 12), image: { index: img.index, alt: img.alt.slice(0, 300), src: img.src, ...(box ? { box } : {}) }, body: a.body!.trim().slice(0, REPLY_MAX), at: this.now(), by: actorBy(actor),
+          const comment = { id: a.id!, image: { index: img.index, alt: img.alt.slice(0, 300), src: img.src, ...(box ? { box } : {}) }, body: a.body!.trim().slice(0, REPLY_MAX), at: this.now(), by: actorBy(actor),
             ...(actor.kind === "agent" && actor.title ? { byName: actor.title } : {}) };
-          put({ ...draft, head: draft.head || a.head || "", comments: [...draft.comments, comment], at: this.now() });
+          put(d => ({ ...d, head: d.head || a.head || "", comments: [...d.comments, comment], at: this.now() }));
           break;
         }
         let quote = a.quote!;
@@ -589,27 +591,27 @@ export class PrReviews {
           if (at < 0) throw new Error("That text isn't in the description. Quote it as the description has it (pr_detail's body).");
           quote = quoteOf(text, at, at + fold(quote.exact).length);
         }
-        const comment = { id: a.id ?? randomUUID().slice(0, 12), quote: { ...quote, exact: quote.exact.slice(0, QUOTE_MAX) }, body: a.body!.trim().slice(0, REPLY_MAX), at: this.now(), by: actorBy(actor),
+        const comment = { id: a.id!, quote: { ...quote, exact: quote.exact.slice(0, QUOTE_MAX) }, body: a.body!.trim().slice(0, REPLY_MAX), at: this.now(), by: actorBy(actor),
           ...(actor.kind === "agent" && actor.title ? { byName: actor.title } : {}) };
-        put({ ...draft, head: draft.head || a.head || "", comments: [...draft.comments, comment], at: this.now() });
+        put(d => ({ ...d, head: d.head || a.head || "", comments: [...d.comments, comment], at: this.now() }));
         break;
       }
       // An edit may move an image comment's box too (the viewer's numbered boxes).
       case "edit": {
-        const was = draft.comments.find(c => c.id === a.id)!;
+        const was = now().comments.find(c => c.id === a.id); if (!was) throw new Error(GONE);
         const next = { ...was, ...(a.body === undefined ? {} : { body: a.body.trim().slice(0, REPLY_MAX) }), ...(was.image && a.box ? { image: { ...was.image, box: fitBox(a.box)! } } : {}), ...(a.line ? { line: { ...a.line, head: a.head! }, ...added } : {}) };
         const moved = JSON.stringify(next) !== JSON.stringify(was);
         if (moved) { delete next.sent; delete next.sentId; delete next.sentWords; }
-        put({ ...draft, comments: draft.comments.map(c => c === was ? next : c), ...(moved ? { ...off([was]), ...other(a.id) } : {}) }); await this.held.clear(heldKey(a.key, was.id)); break;
+        put(d => ({ ...d, comments: d.comments.map(c => c === was ? next : c), ...(moved ? { ...off(d, [was]), ...other(d, id => id === was.id) } : {}) })); await this.held.clear(heldKey(a.key, was.id)); break;
       }
-      case "remove": put({ ...draft, comments: draft.comments.filter(c => c.id !== a.id), ...off(draft.comments.filter(c => c.id === a.id)), ...other(a.id) }); break;
-      case "summary": put({ ...draft, summary: (a.summary ?? "").slice(0, REPLY_MAX), head: draft.head || a.head || "" }); break;
+      case "remove": put(d => ({ ...d, comments: d.comments.filter(c => c.id !== a.id), ...off(d, d.comments.filter(c => c.id === a.id)), ...other(d, id => id === a.id) })); break;
+      case "summary": put(d => ({ ...d, summary: (a.summary ?? "").slice(0, REPLY_MAX), head: d.head || a.head || "" })); break;
       case "send": {
         const c = draft.comments.find(c => c.id === a.id)!;
         await this.held.hold({ key: heldKey(a.key, c.id), comment: c.id, event: "comment", summary: "", head: c.line?.head || a.head || draft.head || "-", by: actorBy(actor), ...(actor.kind === "agent" && actor.title ? { byName: actor.title } : {}) });
         break;
       }
-      case "discard": put({ ...draft, summary: "", comments: draft.comments.filter(c => !rest.comments.includes(c)), ...off(rest.comments), ...(rest.comments.some(c => c.id === draft.adding?.id) ? other(draft.adding?.id) : {}) }); await this.held.clear(a.key); break;
+      case "discard": { const out = (c: { id: string }) => rest.comments.some(x => x.id === c.id); put(d => ({ ...d, summary: "", comments: d.comments.filter(c => !out(c)), ...off(d, d.comments.filter(out)), ...other(d, id => out({ id })) })); } await this.held.clear(a.key); break;
       case "submit": {
         await this.wentAlready(a.key, a.head || draft.head, a.event ?? "comment", a.summary ?? draft.summary, actorBy(actor));
         // One that waits is replaced by this one, and one that came back is over.
@@ -633,7 +635,7 @@ export class PrReviews {
         // Undone while the above was looked up: whatever was written since stays as it is.
         if (a.hold && this.held.isTaken(a.hold)) break;
         // The words are the PR's unsent review until GitHub has them, so Undo and a failure have nothing to put back.
-        put({ ...draft, summary, at: this.now() });
+        put(d => ({ ...d, summary, at: this.now() }));
         await this.held.hold({ key: a.key, event, head: a.head!, summary, ...(rest === draft ? {} : { left: draft.comments.filter(c => !rest.comments.includes(c)).map(c => c.id) }), ...(a.hold ? { id: a.hold } : {}), by: actorBy(actor), ...(actor.kind === "agent" && actor.title ? { byName: actor.title } : {}) });
         break;
       }
@@ -682,7 +684,7 @@ export class PrReviews {
     const repo = parsePrKey(a.key)!.repo;
     const ask = (query: string, variables: Record<string, string>) => withGithub({ path: "pr-actions" }, () => this.d.graphql(repo, query, variables)).catch(e => { throw new Unanswered((e as Error).message, { cause: e }); });
     // What GitHub was asked to add without us seeing its answer: looked for before anything is added, taken back or counted.
-    if (draft.adding || draft.stale) { draft = await this.settle(a.key, pr, draft); this.patch(a.key, { comments: all(draft.comments), stale: draft.stale, adding: undefined }); }
+    if (draft.adding || draft.stale) { draft = await this.settle(a.key, pr, draft); const found = draft.stale ?? []; this.patch(a.key, d => ({ comments: all(draft.comments), stale: [...d.stale ?? [], ...found.filter(x => !d.stale?.some(y => y.id === x.id))], adding: undefined })); }
     const gone = await this.went(a.key, pr, draft.comments);
     if (gone.length) {
       this.patch(a.key, { comments: all(draft.comments.filter(c => !gone.includes(c))) }); this.d.sent?.(a.key, one ? undefined : event);
@@ -705,7 +707,7 @@ export class PrReviews {
         const out = await ask(dropComment, { id: x.id });
         if (!out?.data?.deletePullRequestReviewComment && out?.errors?.[0]?.type !== "NOT_FOUND") throw new Error(`GitHub didn't take back a comment you changed: ${out?.errors?.[0]?.message ?? "no answer"}. Nothing is lost; Submit again to finish.`);
       }
-      this.patch(a.key, { stale: draft.stale?.filter(x => !stale.includes(x)) });
+      this.patch(a.key, d => ({ stale: d.stale?.filter(x => !stale.some(y => y.id === x.id)) }));
       // Gone from there: counted on, they would make as many of the developer's own comments look like ours.
       draft = { ...draft, stale: undefined };
       pr = await this.read(a.key, !!again);
@@ -798,7 +800,7 @@ export class PrReviews {
   private mark(key: string, { id, sent, sentId, sentWords }: Pick<ReviewDraft["comments"][number], "id" | "sent" | "sentId" | "sentWords">) {
     this.patch(key, { adding: undefined, comments: this.value?.[key]?.comments.map(c => c.id === id ? { ...c, sent, ...(sentId ? { sentId, sentWords } : {}) } : c) });
   }
-  private patch(key: string, part: Partial<ReviewDraft>) { const d = this.value?.[key]; if (d) this.save({ ...this.value!, [key]: { ...d, ...part } }); }
+  private patch(key: string, part: Partial<ReviewDraft> | ((d: ReviewDraft) => Partial<ReviewDraft>)) { const d = this.value?.[key]; if (d) this.save({ ...this.value!, [key]: { ...d, ...typeof part === "function" ? part(d) : part } }); }
 
   async flush() { await Promise.all([this.store?.flush(), this.held.flush()]); }
   async close() { await this.held.close(); await this.flush().catch(() => undefined); }
