@@ -23,6 +23,11 @@ test("a command that worked settles its ask; one that failed leaves it open and 
   const command = ["make deploy", "make seed", "make docs"];
   state.workspaces[0].questions.forEach((q: Asked, i: number) => Object.assign(q, { need: "action", options: done, recommend: null, command: command[i] }));
   Object.assign(inbox.entries[FIXTURE.agentId].brief, { kind: "action", decisions: [], command: command[2], workspaceId: FIXTURE.workspaceId });
+  // running-means-heard: marks an earlier worker left, on an ask that is open and on one that was closed meanwhile.
+  const left = { terminal: "gone", at: new Date().toISOString() }, [openAsk, closedAsk] = ["Q8", "Q9"].map(id => ({ ...structuredClone(state.workspaces[0].questions[0]), id, title: `Check number ${id}`, question: `Run check number ${id}` }));
+  state.workspaces[0].questions.push(openAsk, closedAsk);
+  Object.assign(openAsk!, { need: "action", options: done, recommend: null, command: "make lint", running: left, answer: null, closed: null });
+  Object.assign(closedAsk!, { need: "action", options: done, recommend: null, command: "make test", running: left, answer: null, closed: { at: left.at, reason: "you dismissed it", by: null, dismissed: true } });
   await writeFile(at("state.json"), JSON.stringify(state)); await writeFile(at("inbox.json"), JSON.stringify(inbox));
   process.env.SHELL = "/bin/bash";
 
@@ -40,6 +45,9 @@ test("a command that worked settles its ask; one that failed leaves it open and 
   const ended = async (args: string[], command: string, code: number) => { const end = Date.now() - 60_000; await writeFile(join(args[1]!, "events"), `ready 1 ${process.pid}\nstart ${end - 12_000} ${Buffer.from(command).toString("base64")}\nend ${end} ${code}\n`); };
 
   assert.equal(await prepare("make coffee"), null, "nobody asked for it");
+  const marks = async () => Promise.all(["Q8", "Q9"].map(async id => { const q = await question(id) as Asked & { running?: unknown }; return [!!q.running, q.ran?.code]; }));
+  await until(async () => !(await marks()).some(([running]) => running), "nobody says Running any more", 30_000);
+  assert.deepEqual(await marks(), [[false, null], [false, undefined]], "the open one says nobody knows how it ended; the closed one can come back clean");
   const [deploy, seeded, docs] = [await prepare(command[0]!), await prepare(command[1]!), await prepare(command[2]!)];
   assert.ok(deploy && seeded && docs);
 

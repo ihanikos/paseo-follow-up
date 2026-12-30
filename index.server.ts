@@ -2303,6 +2303,12 @@ export default function contribute(host: PluginServerContext) {
     for (const { agentId, brief } of briefs) await inbox.commandIs(agentId, brief.id, now);
     if (briefs.length) feeds.inbox();
   };
+  /** No ask says this terminal's command runs, closed ones included: a dismissed ask can come back, and a row shows an answered one. */
+  const notRunning = async (workspaceId: string, terminal: string) => {
+    const here = (q: { running?: CommandRun }) => q.running?.terminal === terminal;
+    if ((await store.snapshot()).workspaces.find(w => w.id === workspaceId)?.questions.some(here)) await store.mutateWorkspace(workspaceId, w => { for (const q of w.questions) if (here(q)) delete q.running; w.updatedAt = new Date().toISOString(); });
+    if (await inbox.notRunning(terminal)) feeds.inbox();
+  };
   const tellAskers = async (run: TerminalRun, at: number, text: string) => {
     const { w, questions, briefs } = await commandAsks(run);
     const agents = new Set([...questions.map(q => answerRecipients(w!, q)[0]), ...briefs.map(b => b.agentId)].filter((id): id is string => !!id));
@@ -2315,7 +2321,7 @@ export default function contribute(host: PluginServerContext) {
     shell: () => process.env.SHELL,
     terminals: () => api.terminals,
     started: (run, at) => commandIs(run, { running: { terminal: run.terminal!, at: new Date(at).toISOString() } }),
-    unstarted: run => commandIs(run, {}),
+    settled: run => notRunning(run.workspaceId, run.terminal!),
     async lost(run, startedAt) {
       await commandIs(run, { ran: { code: null, ms: Date.now() - startedAt, at: new Date().toISOString() } });
       await tellAskers(run, startedAt, lostMessage(run.command));
@@ -2335,11 +2341,13 @@ export default function contribute(host: PluginServerContext) {
   // An ask whose run is gone (its files were deleted while Follow-up was off) never says Running for good: Done comes back.
   void ready.then(async () => {
     if (stopped) return; await terminalRuns.restore();
-    const unheard = async (workspaceId: string | null | undefined, command: string | null | undefined, running: CommandRun | undefined) => {
-      if (workspaceId && command && running && !terminalRuns.hears(running.terminal)) await commandIs({ workspaceId, command, createdAt: 0, told: 0 }, { ran: { code: null, ms: 0, at: new Date().toISOString() } });
+    const unheard = async (open: boolean, workspaceId: string | null | undefined, command: string | null | undefined, running: CommandRun | undefined) => {
+      if (!workspaceId || !running || terminalRuns.hears(running.terminal)) return;
+      if (open && command) await commandIs({ workspaceId, command, createdAt: 0, told: 0 }, { ran: { code: null, ms: 0, at: new Date().toISOString() } });
+      await notRunning(workspaceId, running.terminal);
     };
-    for (const w of (await store.snapshot()).workspaces) for (const q of w.questions) if (questionOpen(q)) await unheard(w.id, q.command, q.running);
-    for (const e of Object.values((await inbox.store.snapshot()).entries)) if (e.brief?.state === "open") await unheard(e.brief.workspaceId, e.brief.command, e.brief.running);
+    for (const w of (await store.snapshot()).workspaces) for (const q of w.questions) await unheard(questionOpen(q), w.id, q.command, q.running);
+    for (const e of Object.values((await inbox.store.snapshot()).entries)) if (e.brief) await unheard(e.brief.state === "open", e.brief.workspaceId, e.brief.command, e.brief.running);
   }).catch(() => undefined);
   handle(rpc.terminalRunRpc, async input => {
     await requireReady();
