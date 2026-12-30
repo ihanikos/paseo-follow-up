@@ -1057,21 +1057,24 @@ test("D3: a delegated child that moved on leaves no finish and closes its card, 
     } finally { await done(); }
   });
 });
-test("D3: a delegated child's card stays while its command runs, and gives way to a turn after the command ended", async () => {
-  let now = Date.parse(at(1)), stated = true;
-  const child = agent({ ...childEvent, parentServerId: "host-a" });
-  const briefs: BriefHost = { sink: async () => {}, pr: async () => null, call: async () => stated ? { at: now, turnId: "t1", call: { kind: "action", ask: "Start the staging server", command: "make serve" } } as never : null };
-  const { inbox, done } = await service([child, agent({ id: "parent" })], { briefs, now: () => now, directory: { turnItems: async () => [{ type: "tool_call", name: "Edit", status: "completed", detail: { type: "edit", filePath: "a.ts" } }] } });
-  const turn = async (id: string) => { await inbox.turnEnded(child, { kind: "completed" }, id); now += 60_000; const e = (await inbox.store.snapshot()).entries.child; return [needs(e), e.brief!.state, !!e.brief!.running]; };
-  try {
-    await mark(inbox);
-    await turn("t1"); stated = false;
-    const id = (await inbox.store.snapshot()).entries.child.brief!.id;
-    await inbox.commandIs("child", id, { running: { at: at(2), terminal: "term-1" } });
-    assert.deepEqual(await turn("t2"), [["finished"], "open", true], "its terminal and Stop are on the card");
-    await inbox.commandIs("child", id, { ran: { code: 1, ms: 900, at: at(3) } });
-    assert.deepEqual(await turn("t3"), [[], "superseded", false]);
-  } finally { await done(); }
+test("D3: a delegated child's card stays while its command runs, and gives way to a turn after the command ended", async t => {
+  for (const wrote of [false, true]) await t.test(wrote ? "the developer wrote to it" : "the developer never wrote to it", async () => {
+    let now = Date.parse(at(1)), stated = true, id = "";
+    const child = agent({ ...childEvent, parentServerId: "host-a" });
+    const briefs: BriefHost = { sink: async () => {}, pr: async () => null, call: async () => stated ? { at: now, turnId: "t1", call: { kind: "action", ask: "Start the staging server", command: "make serve" } } as never : null };
+    const { inbox, done } = await service([child, agent({ id: "parent" })], { briefs, now: () => now, directory: { turnItems: async () => [{ type: "tool_call", name: "Edit", status: "completed", detail: { type: "edit", filePath: "a.ts" } }] } });
+    const turn = async (turnId: string) => { await inbox.turnEnded(child, { kind: "completed" }, turnId); now += 60_000; const e = (await inbox.store.snapshot()).entries.child; return [needs(e), e.brief!.id === id ? e.brief!.state : "replaced", !!e.brief!.running]; };
+    try {
+      await mark(inbox);
+      await turn("t1"); stated = false;
+      id = (await inbox.store.snapshot()).entries.child.brief!.id;
+      await inbox.commandIs("child", id, { running: { at: at(2), terminal: "term-1" } });
+      if (wrote) await inbox.apply([{ agentId: "child", event: { type: "message", from: "tom" }, brief: () => ({ type: "message", text: "How far along is it?" }) }]);
+      assert.deepEqual(await turn("t2"), [["finished"], "open", true], "its terminal and Stop are on the card");
+      await inbox.commandIs("child", id, { ran: { code: 1, ms: 900, at: at(3) } });
+      assert.deepEqual(await turn("t3"), wrote ? [["finished"], "replaced", false] : [[], "superseded", false]);
+    } finally { await done(); }
+  });
 });
 test("D3: a turn that only took in what Paseo wrote keeps an ask, for a delegated child and a plain agent", async t => {
   const call = (name: string, callId: string, more: object = {}) => ({ type: "tool_call", name, callId, status: "completed", error: null, detail: { type: "plain_text", text: "Text" }, ...more });
