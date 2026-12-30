@@ -374,7 +374,7 @@ export function autoBrief(event: InboxEvent, prev?: Entry): BriefEvent | null {
     if (!event.live.includes("ci") && !event.live.includes("review")) kinds.push("review");
     return kinds.length ? { type: "fact_ended", kinds, ...(event.requested?.length ? { requested: event.requested } : {}) } : null;
   }
-  if (event.type === "ask_ended") return { type: "ask_ended", briefId: event.briefId, ...(event.why ? { why: event.why } : {}) };
+  if (event.type === "ask_ended") return { type: "ask_ended", briefId: event.briefId, ...(event.why ? { why: event.why } : {}), ...(event.withdrawn ? { withdrawn: event.withdrawn } : {}) };
   if (event.type === "ask_back") return { type: "ask_back", briefId: event.briefId };
   if (event.type === "ask_quiet") return { type: "ask_quiet", briefId: event.briefId, quiet: event.quiet };
   return null;
@@ -481,7 +481,7 @@ export class Inbox {
   }
 
   /** One brief step on a stored entry, recording what to append and, for a new flagged brief, where it came from. */
-  private step(state: InboxState, agentId: string, event: BriefEvent, at: string, appends: { agentId: string; brief: Brief }[]): void {
+  private step(state: InboxState, agentId: string, event: BriefEvent, at: string, appends: { agentId: string; brief: Brief; unseen?: true }[]): void {
     const e = state.entries[agentId];
     if (!e || !this.o.briefs) return;
     if (event.type === "create" && e.goneAt) return;
@@ -501,18 +501,20 @@ export class Inbox {
       const beside = this.o.briefs.beside?.(agentId, result.brief) ?? [];
       if (beside.length) { const kept = { ...result.brief, beside }; result.appends = result.appends.map(b => b.id === kept.id ? kept : b); result.brief = kept; }
     }
+    // One that a later turn sealed closes without a new chat row; the notes the hook reads still hear it.
+    if (e.brief?.state === "open" && result.brief && result.brief.state !== "open" && result.brief.id === e.brief.id && !result.appends.length) appends.push({ agentId, brief: result.brief, unseen: true });
     e.brief = result.brief;
     for (const b of result.appends) appends.push({ agentId, brief: b });
     if (event.type === "create" && event.flagged) state.briefOrigins = [...state.briefOrigins, { at, origin: briefOrigin(event.content.source) }].slice(-BRIEF_ORIGINS_MAX);
   }
 
-  private async flush(appends: { agentId: string; brief: Brief }[]): Promise<void> {
-    for (const { agentId, brief } of appends) {
-      await this.o.briefs?.sink(agentId, brief).catch(() => undefined);
+  private async flush(appends: { agentId: string; brief: Brief; /** Closed with no chat row to update (sealed). */ unseen?: true }[]): Promise<void> {
+    for (const { agentId, brief, unseen } of appends) {
+      if (!unseen) await this.o.briefs?.sink(agentId, brief).catch(() => undefined);
       // Invariant 280: a settled card leaves the turn-end note (a no-op unless one is kept for this agent).
       if (brief.state !== "open") await this.o.briefs?.replied?.(agentId, []).catch(() => undefined);
       await this.o.briefs?.asks?.(agentId, brief.state === "open" && cardHoldsRow(brief) ? brief.questionIds.length ? brief.questionIds : ["card"] : []).catch(() => undefined);
-      if (brief.state !== "open" && brief.questionIds.length) await this.o.briefs?.settled?.(agentId, brief).catch(() => undefined);
+      if (!unseen && brief.state !== "open" && brief.questionIds.length) await this.o.briefs?.settled?.(agentId, brief).catch(() => undefined);
     }
   }
 
@@ -1442,6 +1444,24 @@ export class Inbox {
     await this.flush(appends);
     await this.o.briefs?.replied?.(agentId, []).catch(() => undefined);
     return (await this.store.snapshot()).entries[agentId]?.brief ?? b;
+  }
+
+  /**
+   * withdraw_question with id "card" (an-ask-can-be-taken-back): the agent's own open card asks for something that is
+   * done or no longer matters. A card that asks stored questions closes through them, as with recordReply.
+   */
+  async withdrawCard(agentId: string, reason: string): Promise<Brief> {
+    const b = (await this.store.snapshot()).entries[agentId]?.brief;
+    if (!b || !cardHoldsRow(b)) throw new Error("You have no open card to withdraw. withdraw_question with id \"card\" takes back your own open needs_you card.");
+    if (b.questionIds.length) throw new Error(`Your card asks ${b.questionIds.join(", ")}: call withdraw_question with that question's id instead.`);
+    await this.apply([{ agentId, event: { type: "ask_ended", briefId: b.id, withdrawn: clipText(reason.replace(/\s+/g, " ").trim(), 200) } }]);
+    await this.o.briefs?.replied?.(agentId, []).catch(() => undefined);
+    return (await this.store.snapshot()).entries[agentId]?.brief ?? b;
+  }
+  /** The agent's own card that still asks while it says nothing is needed: one without stored questions, which a finish never closes (F7). */
+  async standingCard(agentId: string): Promise<Brief | null> {
+    const e = (await this.store.snapshot()).entries[agentId], b = e?.brief;
+    return b && e.needs && b.source === "agent" && !b.questionIds.length && cardHoldsRow(b) ? b : null;
   }
 
   /**

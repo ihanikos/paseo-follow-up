@@ -186,7 +186,7 @@ export type InboxEvent =
   | { type: "facts_live"; live: Reason[]; /** PRs with a review request sent or in flight: their reviewers card was answered, not moved on. */ requested?: string[];
       /** The agent's PRs on workspaces the developer stopped following: a flag withdrawn for that may come back on following again (invariant 1142). */ unfollowed?: string[] }
   /** The agent's open ask whose linked PRs all ended (shared/brief.ts askExpired): its finish stops asking. */
-  | { type: "ask_ended"; briefId: string; why?: string }
+  | { type: "ask_ended"; briefId: string; why?: string; /** Its agent took it back, and why. */ withdrawn?: string }
   /** Undo on an ask Follow-up closed on a fact (server/outdated-asks.ts): its card and its flag are back. */
   | { type: "ask_back"; briefId: string }
   /** Still needed? takes the agent's old ask over, or gives it back (null): its card alone changes, the flag stays. */

@@ -55,7 +55,11 @@ try {
   const plugin = join(root, "follow-up"); await fs.mkdir(plugin);
   await exec("tar", ["-xzf", pack, "--strip-components=1", "-C", plugin]); await linkRuntimeDeps(plugin);
   await fs.copyFile("scripts/fake-acp-agent.mjs", join(bin, "fake-acp-agent.mjs")); await agentIs({});
-  await fs.writeFile(join(app, "menu.txt"), "soup\n"); await git(app, "init", "-q", "-b", "main"); await git(app, "add", "-A"); await git(app, "commit", "-qm", "menu");
+  await fs.writeFile(join(app, "menu.txt"), "soup\n");
+  // The project's setup copies a file git ignores into each new worktree, beside its agent.
+  await fs.writeFile(join(app, ".gitignore"), ".env*\n"); await fs.writeFile(join(app, ".env"), "TABLE=1\n");
+  await fs.writeFile(join(app, "paseo.json"), JSON.stringify({ worktree: { setup: ['cp "$PASEO_SOURCE_CHECKOUT_PATH/.env" .env'] } }));
+  await git(app, "init", "-q", "-b", "main"); await git(app, "add", "-A"); await git(app, "commit", "-qm", "menu");
   await exec("git", ["init", "-q", "--bare", join(root, "origin.git")]); await git(app, "remote", "add", "origin", join(root, "origin.git")); await git(app, "push", "-q", "-u", "origin", "main");
   const port = await freePort(), url = `ws://127.0.0.1:${port}/ws`;
   const acme = { extends: "acp", label: "Acme ACP", description: "A fictional ACP agent (harness only)", command: [process.execPath, join(bin, "fake-acp-agent.mjs")], env: { FAKE_ACP_RECORD: join(out, "agent.jsonl"), FAKE_ACP_CONTROL: control } };
@@ -88,6 +92,7 @@ try {
   await agentIs({}); await restart();
   note("invented", { why: await refused("please open a workspace for the desserts today", "Do the desserts") });
   const a = await go(QUOTE, "Sort the winter soups by season"), ra = await made(a.dispatchId);
+  const at = await folder(ra), copy = join(at, ".env"); await until("the setup copied .env", () => fs.stat(copy).catch(() => null));
   const line = await until("the line says it", () => said().find(m => m.buttons.some(b => b.text === "Undo")));
   note("asked on Slack, restarted, started", { note: a.note, undoMinutes: Math.round((Date.parse(ra.undoUntil) - Date.now()) / 60_000), line });
   assert.equal(line.thread, ts); assert.ok(report.cases["asked on Slack, restarted, started"].undoMinutes >= 55);
@@ -117,6 +122,7 @@ try {
   };
   await undoCase("changed", 11, (_r, at) => fs.writeFile(join(at, "menu.txt"), "soup\nstew\n"), /menu\.txt|1 (?:changed )?file/);
   await undoCase("unpushed", 12, async (_r, at) => { await fs.writeFile(join(at, "bread.txt"), "rye\n"); await git(at, "add", "-A"); await git(at, "commit", "-qm", "bread"); }, /commit/);
+  await undoCase("ignored", 14, (_r, at) => fs.writeFile(join(at, ".env.local"), "TABLE=2\n"), /1 file git ignores/);
   await undoCase("shared", 13, async (r, at) => { await client.createAgent({ provider: "acme-acp", model: "acme-1", cwd: at, workspaceId: r.workspaceId, title: "Baker" }); await new Promise(done => setTimeout(done, 2_000)); }, /1 other agent/);
 
   // Another Assistant: what they asked the one before.

@@ -446,6 +446,7 @@ export const RESOLVED = {
   replaced: "Replaced by a newer card",
   movedOn: "No longer needed · the agent moved on",
   withdrawn: "The agent withdrew this question",
+  takenBack: "The agent took this back",
   dismissed: "You dismissed this question",
   archived: "The workspace was archived",
   factEnded: "No longer needed · the PR moved on",
@@ -478,7 +479,7 @@ export const outcomeLabel = (outcome: string | null): string | null => outcome =
 export const reportsStoppedPrompt = (b: Pick<Brief, "source" | "ask"> & { mono?: string | null }): boolean => b.source === "error" && (promptNeverChecked(b.mono) || promptNeverChecked(b.ask));
 
 export function collapsedLine(b: Pick<Brief, "state" | "source" | "outcome" | "ask">): string {
-  if (b.state === "superseded" && b.outcome && OWN_OUTCOMES.includes(b.outcome)) return outcomeLabel(b.outcome)!;
+  if (b.state === "superseded" && b.outcome && (OWN_OUTCOMES.includes(b.outcome) || b.outcome.startsWith(`${RESOLVED.takenBack} \u00b7 `))) return outcomeLabel(b.outcome)!;
   if (b.outcome === PERMISSION_ANSWERED) return `${PERMISSION_ANSWERED} · ${pastAsk(b.ask).replace(/^Accept or deny: /, "")}`;
   if (b.state === "superseded") return b.source === "none" ? "No ask was stated · the agent kept going" : `Earlier ask, the agent kept going: ${pastAsk(b.ask)}`;
   return `${outcomeLabel(b.outcome)} · ${pastAsk(b.ask)}`;
@@ -547,7 +548,7 @@ export type BriefEvent =
   /** The PR facts a Follow-up card reported no longer hold (shared/inbox.ts FACT_REASONS): its card of these kinds closes. */
   | { type: "fact_ended"; kinds: BriefKind[]; /** PRs a review request went out for: an Add reviewers card on one ends "Reviewers requested". */ requested?: string[] }
   /** Every PR the agent's open Review or Action links has ended (askExpired): that ask closes. */
-  | { type: "ask_ended"; briefId: string; /** Why Follow-up closed it on a fact (shared/outdated-closes.ts), as its card says it. */ why?: string }
+  | { type: "ask_ended"; briefId: string; /** Why Follow-up closed it on a fact (shared/outdated-closes.ts), as its card says it. */ why?: string; /** Its agent took it back (withdraw_question "card"), and why. */ withdrawn?: string }
   /** Undo on an ask Follow-up closed that way: the same card, open again. */
   | { type: "ask_back"; briefId: string }
   /** Still needed? takes the ask over, or gives it back (null). */
@@ -649,7 +650,7 @@ export function briefStep(prev: Brief | null, event: BriefEvent, now: string): {
       }
     case "ask_ended": {
       if (prev?.state !== "open" || prev.id !== event.briefId || prev.questionIds.length) return keep;
-      const b = collapse(prev, "superseded", event.why ? closedByFollowUpLine(event.why) : RESOLVED.factEnded);
+      const b = collapse(prev, "superseded", event.withdrawn ? `${RESOLVED.takenBack} · ${event.withdrawn.replace(/\.$/, "")}` : event.why ? closedByFollowUpLine(event.why) : RESOLVED.factEnded);
       return { brief: b, appends: [b] };
     }
     case "ask_back": {

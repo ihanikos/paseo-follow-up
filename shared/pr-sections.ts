@@ -1,4 +1,4 @@
-import { CUSTOM_MAX, SECTION_NAMES, SORTS, SORT_KEYS, customSectionSchema, prSectionsSchema, type CustomSection, type PrSections, type Section, type SectionPref, type SortKey } from "./pr-inbox";
+import { CUSTOM_MAX, SECTION_NAMES, SORT_KEYS, sortName, customSectionSchema, prSectionsSchema, type CustomSection, type PrSections, type Section, type SectionPref, type SortKey } from "./pr-inbox";
 import type { RowMenuItem } from "./row-menu";
 
 /**
@@ -108,9 +108,9 @@ export const SECTION_MENU_ACTIONS = ["section_sort", "section_fold", "section_hi
 /** Under a custom section's Edit filter…: its PRs keep their built-in sections (invariant 379). */
 export const ALSO_ABOVE = "its PRs also show in the sections above";
 export function sectionMenu(section: Pick<Section, "id" | "name" | "sort" | "folded" | "custom">, place: { index: number; of: number } | null): RowMenuItem[] {
-  const sorts: RowMenuItem[] = SORT_KEYS.map((k: SortKey) => ({ key: `sort:${k}`, action: "section_sort", label: SORTS[k], icon: "ArrowDownWideNarrow", arg: k, ...(k === section.sort ? { current: true } : {}) }));
+  const sorts: RowMenuItem[] = SORT_KEYS.map((k: SortKey) => ({ key: `sort:${k}`, action: "section_sort", label: sortName(k, section.id), icon: "ArrowDownWideNarrow", arg: k, ...(k === section.sort ? { current: true } : {}) }));
   const items: RowMenuItem[] = [
-    { key: "sort", action: "section_sort", label: "Sort", icon: "ArrowDownWideNarrow", hint: SORTS[section.sort], children: sorts },
+    { key: "sort", action: "section_sort", label: "Sort", icon: "ArrowDownWideNarrow", hint: sortName(section.sort, section.id), children: sorts },
     section.folded
       ? { key: "fold", action: "section_fold", label: "Start open", icon: "ChevronDown", arg: "open" }
       : { key: "fold", action: "section_fold", label: "Start folded", icon: "ChevronRight", arg: "folded" },
