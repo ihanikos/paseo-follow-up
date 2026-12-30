@@ -678,6 +678,47 @@ test("the composer pill's popover, opened again, shows no PR that was open as it
   } finally { rpc.reply = was; client.clear(); }
 });
 
+test("a PR opened from the composer pill's popover stays open while the popover shows something else", async () => {
+  const [{ PillPopover }, plain, { writeKept, readKept }, { QueryClientProvider }, { testQueryClient }, { rpc }, { until }] = await Promise.all([import("../client/pill"), import("../client/pr-panel"), import("../client/kept"), import("@tanstack/react-query"), import("./support/query-client"), import("./support/native/plugin-client.mjs" as string), import("./support/until")]);
+  const w = await tracked("Retry declined cards", [142]), key = `pill:${w.id}:sheet`, was = rpc.reply; w.prs[0]!.snapshot!.reviewDecision = "APPROVED";
+  const asks = [{ id: "Q1", title: "Which TTL", question: "How long should a retry wait?", options: [{ letter: "A", label: "An hour" }, { letter: "B", label: "A day" }], askedBy: w.mainAgentId, at: new Date().toISOString(), via: "ask" }];
+  let checks = 0, rows: unknown[] = [], undo = false, v = 0; const heard = new Set<() => void>();
+  rpc.reply = (n: string) => { if (n === "follow.prepare-pr-action") checks++; return n === "follow.get" ? Promise.resolve({ workspace: { ...w, questions: asks }, revision: 1, error: null }) : new Promise(() => undefined); };
+  const none = () => () => undefined, Canvas = ({ children }: { children?: unknown }) => createElement("View", null, children as never);
+  const deps = { inbox: { rows: () => rows, subagents: () => ({}), recent: () => undo ? { agentIds: [w.mainAgentId], at: Date.now() } : null, doneWindow: () => false, subscribe: (f: () => void) => { heard.add(f); return () => { heard.delete(f); }; }, version: () => v }, live: { all: () => [w], get: () => w, revisionOf: () => 1, subscribe: none, version: () => 0, refresh() {} }, openPanel() {}, openNext() {} };
+  const now = new Date().toISOString(), row = (flagged: boolean) => ({ agentId: w.mainAgentId, status: "idle", needs: flagged ? { reasons: [{ reason: "finished", at: now, detail: "" }], since: now } : null, snooze: null, brief: null, signedOffAt: null, undoable: undo, seq: 1, muteTurn: false, enable_finish_flags: true, delegatedFrom: null });
+  try {
+    // The chat's row is flagged (its section moves above Sign off) or no longer, and its one ask is settled (the section goes).
+    for (const [from, to] of [["plain", "flagged"], ["flagged", "plain"], ["flagged", "undo"], ["plain", "settled"]] as const) for (const width of [1440, 700]) for (const intent of ["merge", null] as const) await onPage(async () => {
+      (globalThis as { innerWidth?: number }).innerWidth = width; checks = 0; asks.length = 1; (w as { questions: unknown[] }).questions = asks; const all = asks[0]!, client = testQueryClient(), at = `${from} to ${to}, ${width}, ${intent}`;
+      const show = (what: string) => act(async () => { undo = what === "undo"; rows = [row(what === "flagged")]; v++; for (const f of [...heard]) f(); if (what === "settled") { (w as { questions: unknown[] }).questions = []; client.setQueryData(["follow-up", "workspace", w.id], (d: { workspace: object }) => ({ ...d, workspace: { ...d.workspace, questions: [] } })); } });
+      await show(from);
+      let r!: Rendered; await act(async () => { r = create(createElement(QueryClientProvider, { client }, createElement(PillPopover, { context: "agent", agentId: w.mainAgentId, workspaceId: w.id, theme, layout: { compact: false }, close() {}, deps, Canvas, raw: true } as never)), { createNodeMock: (el: { props: { testID?: string; style?: { display?: string } } }) => el.props.style?.display === "none" ? { parentElement: rootOf([], { left: 500, width: 400 }) } : el.props.testID === "follow-up-pr-panel" ? { getClientRects: () => [1], contains: () => false, compareDocumentPosition: () => 0, focus() {} } : null }); });
+      await act(async () => { await until(() => !!client.getQueryData(["follow-up", "workspace", w.id]), "the workspace is read"); }); await tick();
+      const said = () => r.root.findAll(n => typeof n.props.title === "string").map(n => n.props.title as string).join("|"), before = said();
+      await act(async () => { writeKept(key, { key: w.prs[0]!.key, intent }, null as never); }); await tick();
+      assert.deepEqual([plain.prOpen(), checks], [true, intent ? 1 : 0], `${at}: a press opens it`);
+      await show(to); await tick(450);
+      if (to !== "settled") assert.notEqual(said(), before, `${at}: the popover shows something else`);
+      assert.deepEqual([plain.prOpen(), checks, !!readKept(key, null)], [true, intent ? 1 : 0, true], `${at}: nobody closed it`);
+      await act(async () => { plain.closePanel(); r.unmount(); }); asks[0] = all; client.clear();
+    });
+  } finally { rpc.reply = was; }
+});
+
+test("a press opens a PR whose sheet mounts with it, in a development build too", async () => {
+  const [{ PrSheet }, plain, { StrictMode }, { QueryClientProvider }, { testQueryClient }, { rpc }] = await Promise.all([import("../client/pr-sheet"), import("../client/pr-panel"), import("react"), import("@tanstack/react-query"), import("./support/query-client"), import("./support/native/plugin-client.mjs" as string)]);
+  const w = await tracked("Retry declined cards", [142]), was = rpc.reply; rpc.reply = () => new Promise(() => undefined);
+  try { for (const width of [1440, 700]) await onPage(async () => {
+    (globalThis as { innerWidth?: number }).innerWidth = width; const client = testQueryClient(); let press!: () => void;
+    function Pane() { const [sheet, set] = useState<{ key: string } | null>(null); press = () => set({ key: w.prs[0]!.key }); return sheet && createElement(PrSheet, { workspace: w, prKey: sheet.key, intent: null, press: sheet, theme, compact: false, browserReady: false, onClose: () => set(null) }); }
+    function Host() { return plain.usePrRoom(useRef(rootOf([])), theme).panel as never; }
+    let r!: Rendered; await act(async () => { r = create(createElement(StrictMode, null, createElement(QueryClientProvider, { client }, createElement("View", null, createElement(Host, null), createElement(Pane, null))))); });
+    await act(async () => { press(); }); await tick(); assert.equal(plain.prOpen(), true, `${width}`);
+    await act(async () => { plain.closePanel(); r.unmount(); }); client.clear();
+  }); } finally { rpc.reply = was; }
+});
+
 test("a link to the developer's own machine in the PR's words opens in its workspace, in the sheet and in the panel beside the view", async () => {
   const [{ PrSheet, openWorkspacePr }, plain, { registerBrowser, LinkWorkspaceProvider }, { QueryClientProvider }, { testQueryClient }, { rpc }, { until }] = await Promise.all([import("../client/pr-sheet"), import("../client/pr-panel"), import("../client/open-link"), import("@tanstack/react-query"), import("./support/query-client"), import("./support/native/plugin-client.mjs" as string), import("./support/until")]);
   const url = "http://localhost:8787/report", key = "example/app#142", w = await tracked("Retry declined cards"), opened: unknown[] = [], off = registerBrowser({ openBrowser: (i: unknown) => { opened.push(i); } }), was = rpc.reply;

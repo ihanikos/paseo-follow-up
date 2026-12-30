@@ -8,7 +8,7 @@ import { homeRow, openHomeRow, prRowName } from "../ui-home.mjs";
 /** The screenshot script's helpers and run state (scripts/screenshots.mjs `kit`), set before the scene runs. */
 let kit;
 
-const PR = 2210, URL_OF = n => `https://github.com/example/app/pull/${n}`;
+const PR = 2210, READY = 2243, URL_OF = n => `https://github.com/example/app/pull/${n}`;
 const NOTE = ["The delivery worker retries a failed webhook with backoff, and the settings page has to say for how long.",
   "Support asked for three days, because a customer's endpoint can stay down over a weekend.",
   "The queue keeps a delivery for a week, so either choice fits.",
@@ -38,7 +38,10 @@ export default {
       earlier: [{ prompt: "Check the oldest webhook endpoints first.", steps: [...Array.from({ length: 60 }, (_, i) => step(i)).flat(), shownCard("ip-long-card"), ...Array.from({ length: 10 }, (_, i) => step(60 + i)).flat(), kit.msg("The oldest endpoints answer in time.")] }],
       steps: [...Array.from({ length: 70 }, (_, i) => step(70 + i)).flat(), kit.msg("The retry pull requests are ready for review.")] },
   ],
-  pulls: () => ({ [PR]: { repo: "example/app", title: "Retry failed webhook deliveries with backoff", state: "OPEN", author: "dana-l", reviewers: ["ravi-k"],
+  pulls: () => ({
+    [READY]: { repo: "example/app", title: "Show the retry limit in the delivery log", state: "OPEN", author: "dana-l", approved: true, reviewed: ["ravi-k"],
+      checks: ["test", "lint"].map(name => ({ __typename: "CheckRun", name, status: "COMPLETED", conclusion: "SUCCESS" })) },
+    [PR]: { repo: "example/app", title: "Retry failed webhook deliveries with backoff", state: "OPEN", author: "dana-l", reviewers: ["ravi-k"],
     checks: ["test", "lint"].map(name => ({ __typename: "CheckRun", name, status: "COMPLETED", conclusion: "SUCCESS" })) } }),
   run: ctx => prInPlaceShots(ctx),
 };
@@ -447,6 +450,36 @@ async function prInPlaceShots({ shoot, call, seeded, out }) {
     await row.click(); await panel.waitFor(); await page.waitForTimeout(400);
     await page.goBack(); await returned("Back");
     results.push({ shot: "pill", ok: true });
+  }, { noWide: true });
+
+  // Merge pressed in the popover opens the PR on its confirmation, one time; it stays while the popover does, whose section moves as the chat's row is read.
+  await call("follow.register-pr", { agentId, repo: "example/app", number: READY, stack: "Delivery log" });
+  await shoot("pr-in-place-pill-merge", WIDE, "light", async page => {
+    page.keepFocus = true;
+    // Merge asks in the PR first only when what it takes can't be known: a PR under it that isn't tracked. The worker
+    // refuses to store such a stack, so the page reads one.
+    await page.addInitScript(([key, parent]) => {
+      const parse = JSON.parse, at = new RegExp(`("key":"${key}"[^{}]*?"parent":)null`, "g");
+      JSON.parse = (text, revive) => parse(typeof text === "string" && text.includes(key) ? text.replace(at, `$1"${parent}"`) : text, revive);
+    }, [`example/app#${READY}`, `example/app#${READY - 1}`]);
+    await page.setViewportSize(WIDE); await openHome(page); await openChat(page, TITLE, PROMPT);
+    await page.getByRole("button", { name: /^Follow-up · / }).last().click();
+    const next = page.getByRole("button", { name: /^Read & next/ }); await visible(next).waitFor({ timeout: 30_000 });
+    const merge = visible(page.getByRole("button", { name: `Review and merge pull request ${READY}` })); await merge.waitFor({ timeout: 30_000 });
+    const copies = await next.count(); await merge.click();
+    const panel = panelOf(page); await panel.getByText(`Pull request #${READY}`).first().waitFor({ timeout: 15_000 }); await page.waitForTimeout(1500);
+    const one = async what => check(await page.getByTestId("follow-up-pr-panel").filter({ visible: true }).count() === 1, `${what}: not one panel`);
+    await one("Merge"); await shoot.now("pr-in-place-pill-merge-open", page, "light");
+    await call("follow.inbox-act", { action: "sign_off", agentIds: [agentId] });
+    await visible(next).waitFor({ state: "hidden", timeout: 15_000 }); await page.waitForTimeout(1000);
+    // Paseo 0.15 closes its own popover as the pill's label changes, and the PR closes with it.
+    const stays = await page.getByRole("button", { name: "Open Follow-up", exact: true }).filter({ visible: true }).count() > 0;
+    if (stays) {
+      await one("the popover changed"); await panel.getByText(`Pull request #${READY}`).first().waitFor();
+      await panel.getByRole("button", { name: `Close pull request #${READY}` }).click();
+    }
+    await panel.waitFor({ state: "hidden", timeout: 5_000 });
+    results.push({ shot: "pill-merge", ok: true, copies, stays });
   }, { noWide: true });
 
   await fs.writeFile(join(out, "pr-in-place.json"), JSON.stringify(results, null, 2));

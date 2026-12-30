@@ -475,7 +475,7 @@ const presses = new WeakSet<object>();
  * its owner draws its own sheet or dialog instead, `own` in a small window or on a phone (else no surface took it); even then it is the one PR open, so another PR replaces it and Back closes it. The owner's dialog
  * closes through `close`, which takes the history entry with it.
  */
-export function usePanelSlot(key: string | null, press: object | null | undefined, label: string, draw: PanelDraw, onClose: () => void): { beside: boolean; own: boolean; close: () => void } {
+export function usePanelSlot(key: string | null, press: object | null, label: string, draw: PanelDraw, onClose: () => void): { beside: boolean; own: boolean; close: () => void } {
   // Settled as the PR opens: a window resized later never draws it another way.
   const as = useRef<{ key: string | null; own: boolean }>({ key: null, own: false });
   if (as.current.key !== key) as.current = { key, own: !!key && sheetWindow() };
@@ -494,7 +494,7 @@ export function usePanelSlot(key: string | null, press: object | null | undefine
     if (ok) mine.current = c; else if (was) dropPanel(was);
     setStranded(!ok);
   }, [key, press]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => () => { const was = mine.current; mine.current = by.current = null; if (was) dropPanel(was); }, []);
+  useEffect(() => () => { const was = mine.current; mine.current = null; if (was) dropPanel(was); }, []);
   useEffect(() => { if (!mine.current || own) return; const next = content(); if (updatePanel(mine.current, next)) mine.current = next; });
   return { beside: spent() || (!!key && !own && !stranded), own, close: () => { if (mine.current) closePanel(mine.current); else closed.current(); } };
 }

@@ -140,7 +140,7 @@ function PrLinks({ workspace: w, pr, theme, compact, onLeave }: { workspace: Wor
  * detail (invariant 377, `one-pr-detail`): the workspace's facts and controls in the facts slot, then the description,
  * conversation and files, read only while it is open and the Pull requests feature is on.
  */
-export function PrSheet({ workspace: w, prKey, intent, press, theme, compact, browserReady, onClose }: { workspace: Workspace; prKey: string | null; intent: "merge" | "reviewers" | null; /** The owner's state, new for each press on the PR. */ press?: object | null; theme: Theme; compact: boolean; browserReady: boolean; onClose: () => void }) {
+export function PrSheet({ workspace: w, prKey, intent, press, theme, compact, browserReady, onClose }: { workspace: Workspace; prKey: string | null; intent: "merge" | "reviewers" | null; /** The owner's state, new for each press on the PR. */ press: object | null; theme: Theme; compact: boolean; browserReady: boolean; onClose: () => void }) {
   const pr = w.prs.find(p => p.key === prKey) ?? null;
   const view = { workspace: w, pr, title: titleOf(pr), intent, theme, browserReady };
   const slot = usePanelSlot(usePrsBeside() ? pr?.key ?? null : null, press, view.title, ({ onClose: close }) => pr && <LinkWorkspaceProvider workspaceId={w.id}><BesideView {...view} of={pr} onClose={close} /></LinkWorkspaceProvider>, onClose);
