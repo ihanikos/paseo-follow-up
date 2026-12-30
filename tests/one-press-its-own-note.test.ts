@@ -53,7 +53,8 @@ test("two issues approved on two cards: both notes, once each", async t => {
   const f = await heldFixture(t);
   await press(f, "ACME-12", "preserve the old export"); await press(f, "ACME-14", "use the small fixture"); f.typed(FOOTER);
   const told = await started(f, { linear_keys: ["ACME-14", "ACME-12"] });
-    assert.equal(told.split("preserve the old export").length, 2, "once"); assert.equal(told.split("use the small fixture").length, 2, "once");
+  assert.equal(told.split("preserve the old export").length, 2, "once"); assert.equal(told.split("use the small fixture").length, 2, "once");
+  assert.ok(told.indexOf("preserve the old export") < told.indexOf("use the small fixture"), "in the order they were written, not the issues'");
   assert.doesNotMatch(told, /footer/);
 });
 

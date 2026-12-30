@@ -1,13 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { mkdirSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { agentsNow, stopAndCheck, type UndoClient, type UndoReads } from "../server/started-undo";
 import { ASSISTANT_UNDO_MS, dispatchRecordSchema, undoable } from "../shared/dispatch";
 import { createdCard } from "../shared/created";
 import { recordLine } from "../shared/new-view";
-import { fileTempDir } from "./support/store-temp-dir";
+import { fileTempDir, rm } from "./support/store-temp-dir";
 import { heldFixture, NOW } from "./support/held-plans";
 
 // an-undo-loses-nothing (invariant a-true-quote-starts-it): Undo of a start the Assistant made stops its agent, and
@@ -42,6 +42,62 @@ test("work that isn't committed or pushed keeps the workspace, and is named", as
   assert.equal(await stopAndCheck(started, reads(work)), null);
   writeFileSync(join(work, "notes.md"), "y"); git(work, "stash", "-q");
   assert.match((await stopAndCheck(started, reads(work)))!, /it has 1 stash\./);
+});
+
+/** A worktree beside its project's own checkout, as a start makes one; git ignores .env, drafts/, tmp/ and the usual folders. */
+function worktree() {
+  const main = checkout(), work = join(main, "..", "start");
+  writeFileSync(join(main, ".gitignore"), ".env*\ndrafts/\ntmp/\nnode_modules\ndist/\ntarget/\n");
+  git(main, "add", "."); git(main, "commit", "-q", "-m", "ignore"); git(main, "push", "-q", "origin", "importer");
+  git(main, "worktree", "add", "-q", "-b", "start", work);
+  const put = (at: string, name: string, text = "x") => { mkdirSync(dirname(join(at, name)), { recursive: true }); writeFileSync(join(at, name), text); };
+  return { main, work, put };
+}
+
+test("a file git ignores keeps the workspace when the project's own folder doesn't have the same one", async () => {
+  const { main, work, put } = worktree(), said = () => stopAndCheck(started, reads(work));
+  assert.equal(await said(), null);
+  // What a setup copies there is still in the project, whenever it was copied.
+  put(main, ".env", "KEY=1"); put(work, ".env", "KEY=1"); put(main, "tmp/seed/a.json", "[]"); put(work, "tmp/seed/a.json", "[]");
+  assert.equal(await said(), null, "copies");
+  put(work, ".env", "KEY=2");
+  assert.equal(await said(), "Its agent is stopped. The workspace stays: it has 1 file git ignores.", "the same size, other content");
+  put(work, "drafts/letter.md");
+  assert.equal(await said(), "Its agent is stopped. The workspace stays: it has 2 files git ignores.");
+  put(work, "notes.md");
+  assert.equal(await said(), "Its agent is stopped. The workspace stays: it has 1 changed file and 2 files git ignores.");
+});
+
+test("packages, build output, caches and links are made again, so they keep nothing", async () => {
+  const { work, put } = worktree();
+  for (const f of ["node_modules/a/index.js", "packages/b/node_modules/c/index.js", "dist/main.js", "target/debug/app", "tmp/x/__pycache__/a.pyc", "tmp/y/.next/b.js"]) put(work, f);
+  put(work, "tmp/tool/CACHEDIR.TAG", "Signature: 8a477f597d28d172789f06886806bc55\n"); put(work, "tmp/tool/blob");
+  symlinkSync(join(work, "node_modules"), join(work, "tmp/link"));
+  assert.equal(await stopAndCheck(started, reads(work)), null);
+  // A link in place of the folder is no folder to git, and a plain file of that name is a file.
+  await rm(join(work, "node_modules"), { recursive: true }); symlinkSync(join(work, "dist"), join(work, "node_modules"));
+  assert.equal(await stopAndCheck(started, reads(work)), null, "linked packages");
+  await rm(join(work, "node_modules")); put(work, "node_modules", "my notes");
+  assert.match((await stopAndCheck(started, reads(work)))!, /it has 1 file git ignores\./);
+});
+
+test("ignored files that couldn't all be read keep the workspace", async () => {
+  const { work, put } = worktree(), real = (cwd: string, args: string[]) => Promise.resolve(execFileSync("git", ["-C", cwd, ...args], { encoding: "utf8" }));
+  const unchecked = "Its agent is stopped. The workspace stays: it has work Follow-up couldn't check.";
+  assert.equal(await stopAndCheck(started, reads(work, { git: (cwd, args) => args.includes("--ignored") ? Promise.reject(new Error("timed out")) : real(cwd, args) })), unchecked, "git's list failed");
+  // No project to compare with: every file counts.
+  put(work, ".env");
+  assert.match((await stopAndCheck(started, reads(work, { git: (cwd, args) => args[0] === "worktree" ? Promise.reject(new Error("no")) : real(cwd, args) })))!, /The workspace stays/);
+  for (let i = 0; i < 12; i++) put(work, `tmp/many/${i}`);
+  assert.equal(await stopAndCheck(started, reads(work, { ignored: { names: 10, ms: 4_000 } })), unchecked, "more than it looks through");
+  assert.equal(await stopAndCheck(started, reads(work, { ignored: { names: 64, ms: 0 } })), unchecked, "took too long");
+  const big = worktree(); for (const at of [big.main, big.work]) { big.put(at, ".env.dump"); truncateSync(join(at, ".env.dump"), 9 << 20); }
+  assert.equal(await stopAndCheck(started, reads(big.work)), unchecked, "too big to compare");
+});
+
+test("a workspace in the project's own folder: an archive deletes nothing there", async () => {
+  const { main, put } = worktree(); put(main, ".env"); put(main, "drafts/letter.md");
+  assert.equal(await stopAndCheck(started, reads(main)), null);
 });
 
 test("another agent or a terminal in it keeps it", async () => {
@@ -101,6 +157,14 @@ test("a start of the Assistant's can be undone for an hour; a clean one is put a
   assert.deepEqual(f.archived, [r.workspaceId]);
   assert.match(recordLine(await record(), NOW).line, /undone, archived/);
   await assert.rejects(f.parts.dispatch.undo(out.dispatchId), /Already undone/);
+});
+
+test("two presses at once are one Undo, and both hear the same", async t => {
+  const { f, out, record } = await start(t);
+  const both = await Promise.all([f.parts.dispatch.undo(out.dispatchId), f.parts.dispatch.undo(out.dispatchId)]);
+  assert.equal(f.archived.length, 1);
+  assert.deepEqual(both.map(r => [r.state, r.leftBehind]), [["undone", null], ["undone", null]]);
+  assert.equal((await record()).leftBehind, null);
 });
 
 test("one that holds work stays, and its line says so", async t => {
