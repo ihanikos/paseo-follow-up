@@ -1,10 +1,10 @@
 // --only their-words: what the developer types in a box Follow-up draws lets the agent take that step, in the real app
-// (only-their-message-counts). One reply each from Home's open row, a question on the workspace's own page (phone) and the
+// (only-their-message-counts). One reply each from Home's open row, the chat on the workspace's own page (phone) and the
 // Assistant's page. Before it the agent's step is refused; after it the same step runs, once. All data invented.
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { openQuestion } from "../ui-question-card.mjs";
 import { openHomeRow } from "../ui-home.mjs";
+import { waitUntil } from "../harness.mjs";
 
 let kit;
 // The one the fake Pull requests page lists (scripts/screenshots.mjs).
@@ -23,9 +23,9 @@ export default {
 };
 
 async function shots({ shoot, call, home, seeded }) {
-  const { DESKTOP, PHONE, PRS_FIXTURE, log, openChat, openHome, until } = kit;
+  const { DESKTOP, PHONE, PRS_FIXTURE, log, openChat, openHome } = kit;
   const ws = seeded.workspaces.find(w => w.key === "their-words"), visible = l => l.filter({ visible: true }).first();
-  const kept = () => JSON.parse(readFileSync(join(home, "gh-fixture.json"), "utf8"))[N];
+  const fixture = join(home, "gh-fixture.json"), kept = () => JSON.parse(readFileSync(fixture, "utf8"))[N];
   PRS_FIXTURE.assigned = n => n === N ? (kept().assignees ?? []).map(login => ({ login, name: PEOPLE[login] })) : null;
   PRS_FIXTURE.rest = path => /\/collaborators\?/.test(path) ? Object.keys(PEOPLE).map(login => ({ login, type: "User" })) : null;
   await call("follow.pr-inbox", { fresh: true, wait: true });
@@ -42,27 +42,29 @@ async function shots({ shoot, call, home, seeded }) {
     await box.click(); await box.fill(words); await page.waitForTimeout(400);
     await page.screenshot({ path: join(kit.out ?? home, `${where}-typed.png`) }).catch(() => undefined);
     await visible(page.getByRole("button", { name: "Send", exact: true })).click();
-    await until(`${where} sent`, async () => await box.inputValue().catch(() => "") === "", { tries: 80, every: 250 });
+    await waitUntil(`their-words: ${where} sent`, async () => await box.inputValue().catch(() => "") === "", { baseMs: 20_000 });
+    const writes = kept().writes ?? 0;
     let after;
-    await until(`${where} counts`, async () => { after = await step(agentId, who); return after.ran !== false; }, { tries: 40, every: 500 }).catch(() => { throw new Error(`their-words: ${where} didn't count: ${JSON.stringify(after)}`); });
-    if (!kept().assignees.includes(who)) throw new Error(`their-words: ${where}: ${JSON.stringify(after)}`);
-    const again = await step(agentId, who).catch(e => ({ ran: false, why: String(e) }));
+    await waitUntil(`${where} counts`, async () => { after = await step(agentId, who); return after.ran !== false; }, { baseMs: 20_000, everyMs: 500 }).catch(() => { throw new Error(`their-words: ${where} didn't count: ${JSON.stringify(after)}`); });
+    if (!kept().assignees.includes(who) || kept().writes !== writes + 1) throw new Error(`their-words: ${where}: ${kept().writes - writes} writes: ${JSON.stringify(after)}`);
+    // Taken off again, so the same step would do something: their words were used up.
+    const all = JSON.parse(readFileSync(fixture, "utf8")); all[N].assignees = all[N].assignees.filter(a => a !== who); writeFileSync(fixture, JSON.stringify(all));
+    await call("follow.pr-inbox", { fresh: true, wait: true });
+    const again = await step(agentId, who);
+    if (again.ran !== false || kept().writes !== writes + 1) throw new Error(`their-words: ${where} ran twice: ${JSON.stringify(again)}`);
     log(`their-words: ${where}: refused, then typed, then ran; ${JSON.stringify(kept().assignees)}, ${kept().writes} writes; again: ${JSON.stringify(again).slice(0, 300)}`);
     await page.waitForTimeout(1200);
   };
   const init = () => { try { localStorage.setItem("@paseo:plugin-execution-approval-bypass", "true"); } catch { /* none */ } };
   await shoot("their-words-home", DESKTOP, "light", async page => {
     await openHome(page); await openHomeRow(page, TITLE); await page.waitForTimeout(1500);
-    await typed(page, visible(page.getByLabel(/^Reply to /)), "home", ws.agentId, "rin-q", "Assign rin-q to it");
+    await typed(page, visible(page.getByLabel(/^Reply to /)), "home", ws.agentId, "rin-q", `Assign rin-q to ${KEY}`);
   }, { noWide: true, init });
   await shoot("their-words-workspace", PHONE, "light", async page => {
     await openChat(page, TITLE, PROMPT);
     await page.getByRole("button", { name: "Follow-up", exact: true }).filter({ visible: true }).last().click(); await page.waitForTimeout(1500);
     await page.setViewportSize(PHONE); await page.waitForTimeout(1500);
-    const reply = page.getByRole("button", { name: "Reply to the agent that asked Q1" });
-    await openQuestion(page, "Q1", reply);
-    await visible(reply).click();
-    await typed(page, visible(page.getByLabel(/^Reply to /).and(page.locator("textarea, input"))), "workspace", ws.agentId, "dana-l", "Assign dana-l to it");
+    await typed(page, visible(page.getByLabel(/^Reply to /).and(page.locator("textarea, input"))), "workspace", ws.agentId, "dana-l", `Assign dana-l to ${KEY}`);
   }, { noWide: true, init });
   await shoot("their-words-assistant", DESKTOP, "light", async page => {
     await openHome(page);
