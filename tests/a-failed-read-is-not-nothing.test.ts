@@ -168,6 +168,7 @@ test("what is owed on a line, decisions that wait and answers to tell: unreadabl
   await assert.rejects(bundle.start(), /decision-bundle\.json/);
   await assert.rejects(answers.changed([{ id: "ctx-new", ask: "Ready?", workspaceId: "w", askedOf: "a", via: "assistant", state: "asking", answer: null, error: null, deliveredAt: null }]), /answers\.json/);
   assert.ok(logs.some(l => /decision-bundle\.json/.test(l)) && logs.every(l => !l.includes(dir)));
+  answers.stop(); // its next read would add the new question
   for (const b of back) await b();
   await until(() => told.length === 1, "the decision goes on by itself");
   assert.deepEqual([await saved(at(OWED_FILE)), await saved(at(ANSWERS_FILE))], [files[OWED_FILE], files[ANSWERS_FILE]]);

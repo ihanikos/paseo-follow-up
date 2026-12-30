@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import { writeFileAtomic } from "./atomic-write";
-import { jsonIfThere, NotRead } from "./kept-file";
+import { jsonIfThere, NotRead, whenReadable } from "./kept-file";
 import { backoffMs, channelInput, firstWords, threadPost, toldPost, type ChannelAuthor, type Forward, type ThreadContext, type ThreadPost } from "../shared/channel";
 import { LineNotes } from "./line-notes";
 import { failedLines, imageNames, imagesFit, inOrder, ITEM_IMAGES, LineImages, type LineImage, type LineImagesOptions, type Picture } from "./line-images";
@@ -629,14 +629,20 @@ export class SlackInbound {
   /**
    * The line's own short note (a decision's answer, a refusal): through the filter, never twice for the same words in a thread.
    * `member` is who it's for: checked again just before it goes (invariant 1110.2), so a member changed meanwhile gets
-   * nothing meant for the one before.
+   * nothing meant for the one before. When a file it needs can't be read now, it goes by itself once it can: what it
+   * answers is done and never runs again for it.
    */
   private async post(dm: string, text: string, root: string | null, member: string | null): Promise<void> {
-    try {
+    const failed = (error: unknown) => this.o.log?.(`slack: sending failed: ${String((error as Error)?.message ?? error)}`);
+    const send = async () => {
       const kept = this.o.filter ? await this.o.filter(text) : text;
       if (kept === null || !await this.stillMember(member)) return;
-      await this.o.withApi(api => api.postMessage({ channel: dm, text: kept, ...(root ? { thread_ts: root } : {}) }), this.sendFor(member)); }
-    catch (error) { this.o.log?.(`slack: sending failed: ${String((error as Error)?.message ?? error)}`); }
+      await this.o.withApi(api => api.postMessage({ channel: dm, text: kept, ...(root ? { thread_ts: root } : {}) }), this.sendFor(member));
+    };
+    try { await send(); } catch (error) {
+      failed(error);
+      if (error instanceof NotRead) void whenReadable(send, this.stopping.signal, this.retryMs).catch(failed);
+    }
   }
 
   private locked<T>(fn: () => Promise<T>): Promise<T> {
@@ -679,6 +685,7 @@ export class SlackInbound {
   }
   private async save(): Promise<void> {
     if (this.stopped) throw new Error("Slack inbound stopped.");
+    if (!this.state) throw new Error("Slack inbound has nothing loaded to save."); // never "null" over what waits
     const path = join(this.o.directory, "inbound.json");
     const text = JSON.stringify(this.state);
     if (this.o.write) await this.o.write(path, text); else await writeFileAtomic(path, text, { mkdir: true });

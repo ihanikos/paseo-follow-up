@@ -53,7 +53,7 @@ export const STOP_WAIT_MS = 2_000;
 export const DONE_KEPT = 1000;
 export const HELLO_MS = 15_000;
 
-type Entry = { key: string; envelope: Envelope; tries: number; state: "pending" | "failed"; at: number; error?: string };
+type Entry = { key: string; envelope: Envelope; tries: number; state: "pending" | "failed"; at: number; error?: string; /** Failed reads in a row (NotRead): they only make the wait longer, and are no try of its own. */ unread?: number };
 type Journal = { version: 1; app: string; entries: Entry[]; done: string[] };
 
 /** A short, one-way id for a token: tells apps apart without keeping the token. */
@@ -275,11 +275,12 @@ export class SlackSocket {
           } catch (error) {
             const message = redactAll(String((error as Error)?.message ?? error), [token]).slice(0, 200);
             // What couldn't be read is no fault of the event's: it is never set aside for that.
-            entry.tries = error instanceof NotRead ? Math.min(entry.tries + 1, MAX_TRIES - 1) : entry.tries + 1; entry.error = message;
+            if (error instanceof NotRead) entry.unread = (entry.unread ?? 0) + 1; else { entry.tries++; delete entry.unread; }
+            entry.error = message;
             if (entry.tries >= MAX_TRIES) entry.state = "failed";
             await this.locked(() => this.saveJournal(j));
-            this.o.log?.(`slack: handling an event failed (try ${entry.tries}): ${message}${entry.state === "failed" ? "; set aside" : ""}`);
-            if (entry.state === "pending") { this.retryLater(token, entry.tries); return; }
+            this.o.log?.(`slack: handling an event failed (try ${entry.unread ?? entry.tries}): ${message}${entry.state === "failed" ? "; set aside" : ""}`);
+            if (entry.state === "pending") { this.retryLater(token, entry.unread ?? entry.tries); return; }
           }
         }
       } while (this.drainAgain && this.running);
