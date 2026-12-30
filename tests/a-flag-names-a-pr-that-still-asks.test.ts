@@ -166,6 +166,27 @@ test("done with a PR lasts until its fact ends", async t => {
   assert.ok(!Object.values((await box.store.snapshot()).entries.a1!.notified ?? {}).some(k => Object.keys(k).some(x => x.endsWith(":done"))));
 });
 
+for (const [name, away] of [["taken over by another agent", { by: "a2", follow: true }], ["on a workspace not followed for a while", { by: "a1", follow: false }]] as const)
+  for (const [kind, { on, says }] of Object.entries(FACTS)) test(`${kind}: a PR the developer was done with stays gone after it was ${name}`, async t => {
+    const box = await inbox(t); setReviewerConfig(emptyReviewerConfig());
+    const step = async (gone: boolean, second: object) => {
+      const at1 = gone ? away : { by: "a1", follow: true };
+      await box.observeFollowUp({ version: 1, workspaces: [
+        workspace({ id: "w1", mainAgentId: "m1", enable_tracking: at1.follow, prs: [own(1, on("h1"), at1.by)] as never }),
+        workspace({ id: "w2", mainAgentId: "m2", prs: [own(2, second)] as never }),
+      ] } as never);
+      return reasons(box);
+    };
+    await step(false, {}); await done(box);
+    assert.deepEqual(await step(false, on("h2")), [says(2)]);
+    assert.deepEqual(await step(true, on("h2")), [says(2)]);
+    const before = (await box.store.snapshot()).entries.a1;
+    await step(true, on("h2"));
+    assert.equal((await box.store.snapshot()).entries.a1, before, "a quiet pass writes nothing while it is away");
+    assert.deepEqual(await step(true, {}), []);
+    assert.deepEqual(await step(false, {}), [], "back with the same head: still done with");
+  });
+
 test("a PR that couldn't be read, or an archived workspace, withdraws nothing", async t => {
   const box = await inbox(t);
   await box.observeFollowUp(follow([needs(1)]) as never);

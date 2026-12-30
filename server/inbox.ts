@@ -1191,6 +1191,7 @@ export class Inbox {
     for (const w of follow.workspaces) if (w.enable_tracking && !w.archived) for (const pr of w.prs) { const id = pr.registeredAgentId ?? w.mainAgentId; if (id) (holders.get(id) ?? holders.set(id, new Set()).get(id)!).add(pr.key); }
     const unfollowed = unfollowedPrs(follow, live);
     const asked = reviewersAskedOn(follow.workspaces);
+    const away = (agentId: string) => new Set([...unfollowed.get(agentId) ?? [], ...Object.keys(entries[agentId]?.notified ?? {}).filter(pr => !holders.get(agentId)?.has(pr))]);
     // Only the open reviewers card's own PR rides on the event, never every request on record.
     const requestedFor = (agentId: string) => { const b = entries[agentId]?.brief; return b?.state === "open" && b.kind === "reviewers" ? b.moves.flatMap(m => m.kind === "add_reviewers" && m.prKey && asked.has(m.prKey) ? [m.prKey] : []) : []; };
     const stale = [...live].filter((pair): pair is [string, Reason[]] => {
@@ -1198,12 +1199,11 @@ export class Inbox {
       if (!facts || !e) return false;
       const still = standing.get(agentId) ?? [];
       const card = e.brief?.state === "open" && e.brief.source === "followup" ? e.brief : null;
-      return !!e.needs?.reasons.some(r => standingFlag(r, still, e.notified) !== r) || doneOutlived(e.notified, still) || !!card && endedCardKinds(card, facts, still).includes(card.kind === "reviewers" ? "reviewers" : "review");
+      return !!e.needs?.reasons.some(r => standingFlag(r, still, e.notified) !== r) || doneOutlived(e.notified, still, away(agentId)) || !!card && endedCardKinds(card, facts, still).includes(card.kind === "reviewers" ? "reviewers" : "review");
     });
     await this.apply([
       ...stale.map(([agentId, facts]) => {
-        const requested = requestedFor(agentId); const mine = holders.get(agentId);
-        const off = [...new Set([...unfollowed.get(agentId) ?? [], ...Object.keys(entries[agentId]!.notified ?? {}).filter(pr => !mine?.has(pr))])];
+        const requested = requestedFor(agentId); const off = [...away(agentId)];
         return { agentId, event: { type: "facts_live" as const, live: facts, still: standing.get(agentId) ?? [], ...(requested.length ? { requested } : {}), ...(off.length ? { unfollowed: off } : {}) } };
       }),
       ...this.prAskExpiry(follow, entries),

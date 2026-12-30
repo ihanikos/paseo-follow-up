@@ -185,7 +185,7 @@ export type InboxEvent =
   | { type: "pr_closed"; dedupeKey: string; detail: string; prKey: string; merged?: boolean; quiet?: boolean; title?: string }
   /** The outside facts (FACT_REASONS) that still hold for this agent's PRs: a flag whose fact ended is withdrawn. */
   | { type: "facts_live"; live: Reason[]; /** PRs with a review request sent or in flight: their reviewers card was answered, not moved on. */ requested?: string[];
-      /** The PRs its flags stood for that left it: on workspaces the developer stopped following (invariant 1142), or taken over by another agent. A flag withdrawn for that may come back with them. */ unfollowed?: string[];
+      /** The PRs it was told about that are away from it: on workspaces the developer stopped following (invariant 1142), or taken over by another agent. A flag withdrawn for that may come back with them. */ unfollowed?: string[];
       /** Each fact behind `live`, in the order the PRs are read: a flag that names another PR's ended fact moves to one of these. */ still?: StandingFact[] }
   /** The agent's open ask whose linked PRs all ended (shared/brief.ts askExpired): its finish stops asking. */
   | { type: "ask_ended"; briefId: string; why?: string; /** Its agent took it back, and why. */ withdrawn?: string }
@@ -303,11 +303,11 @@ function markDone(e: Entry): void {
 const doneWith = (notified: Entry["notified"], key: string): boolean => { const n = prNotice(key); return !!n && notified?.[n.pr]?.[n.kind + DONE] === n.value; };
 /** A fact by its PR and kind: a repair's push or one resolved thread gives the same red checks or threads a new key. */
 const factSlot = (key: string): string => { const n = prNotice(key); return n ? `${n.pr} ${n.kind}` : key; };
-/** Whether a done mark outlived its fact: that fact is news again if it comes back. */
-export const doneOutlived = (notified: Entry["notified"], still: readonly StandingFact[]): boolean => {
+/** Whether a done mark outlived its fact: that fact is news again if it comes back. A PR that is `away` (another agent's now, or not followed) keeps its mark: its fact didn't end. */
+export const doneOutlived = (notified: Entry["notified"], still: readonly StandingFact[], away: ReadonlySet<string>): boolean => {
   if (!Object.values(notified ?? {}).some(kinds => Object.keys(kinds).some(k => k.endsWith(DONE)))) return false;
   const holds = new Set(still.map(f => factSlot(f.key)));
-  return Object.entries(notified!).some(([pr, kinds]) => Object.keys(kinds).some(k => k.endsWith(DONE) && !holds.has(`${pr} ${k.slice(0, -DONE.length)}`)));
+  return Object.entries(notified!).some(([pr, kinds]) => !away.has(pr) && Object.keys(kinds).some(k => k.endsWith(DONE) && !holds.has(`${pr} ${k.slice(0, -DONE.length)}`)));
 };
 const needsOf = (reasons: ReasonEntry[]): Needs | null => reasons.length ? { reasons, since: reasons.map(r => r.at).sort()[0]! } : null;
 /**
@@ -506,7 +506,8 @@ export function reduce(prev: Entry, event: InboxEvent, now: string): Entry {
     case "reviewers": if (!seen(e, event.dedupeKey)) flag("reviewers", event.detail, "reviewers", { prKey: event.prKey, key: event.dedupeKey }); break;
     case "facts_live": {
       const dead = FACT_REASONS.filter(r => !event.live.includes(r));
-      if (event.still) { const holds = new Set(event.still.map(f => factSlot(f.key))); eachNotified(e, (kinds, pr) => without(kinds, k => k.endsWith(DONE) && !holds.has(`${pr} ${k.slice(0, -DONE.length)}`))); }
+      const away = new Set(event.unfollowed);
+      if (event.still) { const holds = new Set(event.still.map(f => factSlot(f.key))); eachNotified(e, (kinds, pr) => away.has(pr) ? kinds : without(kinds, k => k.endsWith(DONE) && !holds.has(`${pr} ${k.slice(0, -DONE.length)}`))); }
       if (e.needs) {
         const flagged = factKinds(e.needs);
         // A PR that no longer asks may ask again (Undo on No review, reviewers removed): forget its key, so the same PR
@@ -516,7 +517,7 @@ export function reduce(prev: Entry, event: InboxEvent, now: string): Entry {
         // Stop following withdrew the flag, not its fact: forget the notified state of those PRs' withdrawn kinds, so
         // following again flags a still-current conflict, red head or threads once (invariant 1142). Merged/closed stay,
         // and so does what the developer was done with. The same for a PR another agent took over, once it comes back.
-        if (event.unfollowed?.length) { const left = new Set(event.unfollowed); eachNotified(e, (kinds, pr) => left.has(pr) ? without(kinds, k => k !== "reviewers" && flagged.includes(k) && kinds[k + DONE] !== kinds[k]) : kinds); }
+        if (away.size) eachNotified(e, (kinds, pr) => away.has(pr) ? without(kinds, k => k !== "reviewers" && flagged.includes(k) && kinds[k + DONE] !== kinds[k]) : kinds);
         e.needs = event.still ? needsOf(e.needs.reasons.flatMap(r => standingFlag(r, event.still!, e.notified) ?? [])) : withoutReasons(e.needs, dead);
         if (!e.needs) e.snooze = null;
       }
