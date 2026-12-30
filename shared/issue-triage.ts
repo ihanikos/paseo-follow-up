@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { lazySchema } from "./lazy-schema";
 import { bareRef } from "./forge";
-import { longEnough, wordsIn } from "./words";
+import { nameWords } from "./words";
 
 /**
  * Issue triage: the Pull requests page's Issues view (docs/prs.md#issues). One repository's open issues nobody has
@@ -155,7 +155,7 @@ export const canUndo = (r: DecisionRecord, now: number) => !r.undone && r.state 
  * letters or more, any case), then newest. The issue itself never. Pure and cheap: the queue is at most a page.
  */
 export function likelyDuplicates(issue: Pick<TriageIssue, "number" | "title">, others: readonly Pick<TriageIssue, "number" | "title" | "createdAt">[], max = 5) {
-  const words = (s: string) => new Set(wordsIn(s).filter(w => longEnough(w) && !STOP.has(w)));
+  const words = (s: string) => new Set(nameWords(s, STOP));
   const mine = words(issue.title);
   return others.filter(o => o.number !== issue.number)
     .map(o => ({ o, score: [...words(o.title)].filter(w => mine.has(w)).length }))

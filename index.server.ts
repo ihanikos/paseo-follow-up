@@ -4804,7 +4804,8 @@ export default function contribute(host: PluginServerContext) {
   const displayCarried = ready.then(async () => {
     const install = (await onboarding.init()).install, ran = await versions.read();
     for (let attempt = 0; ; attempt++) {
-      const doc = await displayBridge.read(), { values, from } = keepInstallDefaults(followUpRowMigration(doc.values) ?? doc.values, install, ran);
+      const doc = await displayBridge.read(), { values, from, kept } = keepInstallDefaults(followUpRowMigration(doc.values) ?? doc.values, install, ran);
+      settingsSync.keptHere("display", kept);
       try { if (values !== doc.values) await displayBridge.write(doc.revision, values); } catch (e) { if (attempt >= 2) throw e; continue; }
       if (from) await versions.carried(from);
       return;
@@ -5841,7 +5842,7 @@ export default function contribute(host: PluginServerContext) {
   const removers = [
     server.on("agent.permission_requested", async (event, { paseo }) => { trustApi = paseo; await trust.handle(event.agent, event.request as never).catch(() => undefined); }),
     // A switch turned back on from anywhere (Settings, set_display, another device): Dispatch's queued starts go on.
-    displaySettings.subscribe(() => { void writeBriefState().catch(() => undefined); void dispatcher.retryDue().catch(() => undefined); feeds.home(); settingsTouched(); }),
+    displaySettings.subscribe(state => { if (state.status === "ready") void sourceSetup?.displaySaved(state.values.enable_compass !== false).catch(() => undefined); void writeBriefState().catch(() => undefined); void dispatcher.retryDue().catch(() => undefined); feeds.home(); settingsTouched(); }),
     // Likewise the questions document: Settings, set_question_mode and the Still needed? row's x change what Home shows.
     questionSettings.subscribe(() => { feeds.home(); settingsTouched(); }),
     // The shared directory learns from events instead of polling Paseo (see DaemonDirectory). Registered first so the

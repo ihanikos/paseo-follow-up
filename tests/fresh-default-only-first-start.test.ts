@@ -6,12 +6,14 @@ import test, { type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { tempDir, testStore } from "./support/store-temp-dir";
+import { tempDir, testStore, trackPersistence } from "./support/store-temp-dir";
 import { OnboardingStore } from "../server/onboarding";
 import { SourceSetup, SourceSetupStore } from "../server/source-setup";
 import { VersionsStore } from "../server/release-notes";
 import { displayPreferences, INSTALL_DEFAULTS, keepInstallDefaults, rankerEnabled, trustBypassEnabled } from "../shared/display";
 import { FEATURES } from "../shared/features.mjs";
+import { planCatchUp } from "../shared/settings-sync";
+import { documentAdapter, SettingsSync } from "../server/settings-sync";
 import { isInvite, SOURCES_OFF_KEY } from "../shared/source-setup";
 
 const json = (dir: string, name: string, value: unknown) => writeFile(join(dir, name), typeof value === "string" ? value : JSON.stringify(value));
@@ -149,6 +151,54 @@ test("every default that depends on the install says since when, and the worker 
   assert.match(server, /documentAdapter\("display", \{ \.\.\.displayBridge, read: async \(\) => \{ await displayCarried; return displayBridge\.read\(\); \} \}/);
 });
 
+/** A host whose Display settings are `values`: what it has now, its sync, and the update that keeps its AI priority. */
+async function host(t: TestContext, id: string, time: { now: number }, values: Record<string, unknown>) {
+  const dir = await tempDir(t, "fresh-default-"), doc = { values };
+  const sync = trackPersistence(dir, new SettingsSync({ directory: dir, here: () => id, tracked: async () => 0, now: () => time.now,
+    adapters: [documentAdapter("display", { read: async () => ({ revision: "r", values: doc.values }), write: async (_revision, next) => { doc.values = next; } }, displayPreferences.schema.parse({}) as Record<string, unknown>)] }));
+  const update = () => { const { values, kept } = keepInstallDefaults(doc.values, "fresh", { running: "2.9.0", previous: "2.6.1" }); doc.values = values; sync.keptHere("display", kept); };
+  return { id, doc, sync, update };
+}
+async function meet(...hosts: Awaited<ReturnType<typeof host>>[]) {
+  for (let round = 0; round < 2; round++) {
+    const copies = await Promise.all(hosts.map(async h => ({ hostId: h.id, label: h.id, view: await h.sync.view() })));
+    for (const [id, writes] of planCatchUp(copies).writes) await hosts.find(h => h.id === id)!.sync.apply(writes);
+  }
+  return hosts.map(h => h.doc.values.enable_ranker);
+}
+const AI = "display.enable_ranker";
+
+test("AI priority kept by an update never beats an off somebody chose on another host", async t => {
+  const time = { now: clock() }, mine = await host(t, "srv-dev", time, { home_sort: "newest" }), other = await host(t, "srv-lap", time, {});
+  await meet(mine, other); // both have their baseline
+  time.now += 60_000; other.doc.values = { ...other.doc.values, enable_ranker: false }; await other.sync.view(); // while mine is offline
+  time.now += 60_000; mine.update(); assert.equal(mine.doc.values.enable_ranker, true);
+  assert.deepEqual(await meet(mine, other), [false, false]);
+});
+
+test("AI priority kept by an update stays on where nobody chose, and other changes are stamped as before", async t => {
+  const time = { now: clock() }, mine = await host(t, "srv-dev", time, {}), other = await host(t, "srv-lap", time, {});
+  await meet(mine, other);
+  time.now += 60_000; mine.update(); mine.doc.values = { ...mine.doc.values, enable_cards: false };
+  const { fields } = await mine.sync.view();
+  assert.deepEqual(fields[AI], { value: true, at: 0, host: null });
+  assert.deepEqual(fields["display.enable_cards"], { value: false, at: time.now, host: "srv-dev" });
+  assert.deepEqual(await meet(mine, other), [true, true]);
+});
+
+test("AI priority pressed after the update counts as a change made now", async t => {
+  for (const seen of [true, false]) {
+    const time = { now: clock() }, mine = await host(t, "srv-dev", time, {}), other = await host(t, "srv-lap", time, {});
+    await meet(mine, other);
+    time.now += 60_000; mine.update(); if (seen) await meet(mine, other);
+    time.now += 60_000; mine.doc.values = { ...mine.doc.values, enable_ranker: false };
+    assert.deepEqual((await mine.sync.view()).fields[AI], { value: false, at: time.now, host: "srv-dev" }, `looked at in between: ${seen}`);
+    time.now += 60_000; mine.doc.values = { ...mine.doc.values, enable_ranker: true };
+    assert.equal((await mine.sync.view()).fields[AI]?.at, time.now, "and so does on again");
+    assert.deepEqual(await meet(mine, other), [true, true]);
+  }
+});
+
 // ---------- an install that lost its switch to such an update (2.8.0 to 2.11.x) ----------
 
 const LOST = { version: 1, startedAt: null, finishedAt: null, inviteRemovedAt: null, everOnAt: null, tested: {}, freshOff: true, freshOffAt: "2026-04-20T07:30:00.000Z", inviteAt: null };
@@ -181,6 +231,21 @@ test("Sources turned off by hand: no line, whichever way it was set", async t =>
   const other = await lost(t), sources = { on: true };
   assert.equal((await row(other, sources)).row, null);
   sources.on = false; assert.equal((await row(other, sources)).row, null, "seen on once: off is by hand");
+});
+
+test("Sources turned on and off again through Display with nobody looking at Home: no line", async t => {
+  const dir = await lost(t), sources = { on: false }, { setup } = await start(dir, sources);
+  // Another Display setting saved meanwhile, Sources still off: the line stays.
+  await setup.displaySaved(false); assert.equal((await row(dir, sources)).row?.key, SOURCES_OFF_KEY);
+  await setup.displaySaved(true); await setup.displaySaved(false);
+  assert.equal((await row(dir, sources)).row, null); assert.equal(await setup.heldOff(), false);
+});
+
+test("a Display save told late, from before the default was written, doesn't end it", async t => {
+  const dir = await tempDir(t, "fresh-default-"), sources = { on: true };
+  const { setup } = await start(dir, sources);
+  await setup.displaySaved(true, clock() - 1);
+  assert.equal(await setup.heldOff(), true, "a new install's Sources still comes on with its first source");
 });
 
 test("Sources off by hand on 2.7.1, before the update: it can't be told apart, so the line only asks", async t => {
@@ -232,4 +297,6 @@ test("the line's button, Remove and place are wired", async () => {
   assert.ok(/id === `follow-up\/\$\{SOURCES_OFF_KEY\}`[^]{0,200}features\.set\("compass", true\)/.test(server));
   assert.ok(/alert === `follow-up\/\$\{SOURCES_OFF_KEY\}`\) return sourceSetup!\.removeOffRow\(!!undo\)/.test(server));
   assert.ok(/sourceSetup\.offRow\(/.test(server));
+  assert.match(server, /displaySettings\.subscribe\(state => \{[^\n]*sourceSetup\?\.displaySaved\(state\.values\.enable_compass !== false\)/);
+  assert.match(server, /settingsSync\.keptHere\("display", kept\);\s+try \{ if \(values !== doc\.values\) await displayBridge\.write/);
 });

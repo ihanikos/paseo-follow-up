@@ -5,16 +5,17 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { compareQuestions, isOpen, pointedQuestions, type Question } from "../shared/questions";
+import { compareQuestions, isOpen, optionOverlap, pointedQuestions, type Question } from "../shared/questions";
 import { answerRecipients, askQuestion, developerAnswer, needsYouQuestions } from "../server/questions";
 import { likelyDuplicates } from "../shared/issue-triage";
-import { scoreCandidates, type WorkstreamRow } from "../shared/overseer";
+import { routeDecision, scoreCandidates, type WorkstreamRow } from "../shared/overseer";
 import { updateObligation } from "../server/obligations";
 import { sameAsk } from "../shared/inbox";
 import { resolveAgentPick, type Catalog } from "../shared/agent-settings";
 import { quoteSaysMore } from "../shared/daily-message";
 import { judgeAsk, type OpenAsk } from "../shared/outdated-asks";
-import { longEnough, saysMore, wordsIn } from "../shared/words";
+import { longEnough, plainWords, saysMore, wordsIn } from "../shared/words";
+import { normTitle } from "../shared/task-dup";
 import { clock, workspace } from "./fixtures";
 
 const ask = (title: string, options: string[] = []) => ({ title, question: title, options: options.map(label => ({ label })) });
@@ -29,6 +30,15 @@ test("words are found in any script, whole", () => {
   assert.deepEqual(wordsIn("❤️ ☀️ 👍🏽 …"), [], "emoji are no words, their invisible marks included");
   assert.ok(longEnough("배포") && longEnough("发布") && longEnough("סוד"));
   assert.ok(!longEnough("של") && !longEnough("на") && !longEnough("of") && !longEnough("를"));
+});
+
+test("a letter and its mark are the same word in capitals and in small letters", () => {
+  // Small "j" with a caron is one character in Unicode; the capital only exists as two.
+  for (const [big, small] of [["J\u030Cira", "j\u030Cira"], ["J\u030Cira", "\u01F0ira"], ["E\u0301clair", "\u00E9clair"]] as const) {
+    assert.deepEqual(wordsIn(big), wordsIn(small)); assert.equal(wordsIn(big).length, 1);
+    assert.equal(plainWords(big), plainWords(small));
+    assert.ok(sameAsk(`Merge ${big}`, `merge ${small}`)); assert.equal(normTitle(`${big} login`), normTitle(`${small} login`));
+  }
 });
 
 test("a pointer ask with a second request keeps its own card in every language", () => {
@@ -54,6 +64,26 @@ test("no words means nothing is known: such questions never replace each other",
     assert.equal(compareQuestions(ask(a), ask(b)), null, `${a} and ${b}, free answer`);
   }
   assert.equal(compareQuestions(ask("🚀?", ["Now", "Later"]), ask("🚀?", ["Now", "Later"])), "same", "the very same question again is still one card");
+});
+
+test("a question of stop words asked again is one card, whatever the case of its title", () => {
+  const w = workspace(), input = { title: "what now?", question: "What now?", options: [{ letter: "A", label: "Yes" }, { letter: "B", label: "No" }], recommend: "A" };
+  assert.equal(askQuestion(w, "main-agent", input, "work-around", clock).question.title, "What now?", "stored with a capital");
+  assert.equal(askQuestion(w, "main-agent", input, "work-around", clock + 60_000).outcome, "duplicate");
+  assert.equal(w.questions.length, 1);
+  assert.equal(compareQuestions(ask("what now?", ["Yes", "No"]), { ...ask("What now?", ["Yes", "No"]), question: "Which one?" }), null, "another question under that title");
+});
+
+test("options with no words match only when the whole label is the same", () => {
+  const pick = (options: string[], title = "Choose an icon") => ask(title, options);
+  for (const labels of [["❤️", "☀️"], ["🚀", "🎉"], ["👍", "👎"]]) {
+    assert.equal(optionOverlap(pick(labels), pick(labels)), 1, labels.join(" "));
+    assert.equal(compareQuestions(pick(labels), pick(labels)), "same", labels.join(" "));
+  }
+  assert.equal(optionOverlap(pick(["❤️", "☀️"]), pick(["🚀", "🎉"])), 0); assert.equal(compareQuestions(pick(["❤️", "☀️"]), pick(["🚀", "🎉"])), "changed");
+  assert.equal(optionOverlap(pick(["🚀"]), pick(["🚀🚀"])), 0, "part of a label is another label");
+  assert.equal(optionOverlap(pick(["👍", "👎"]), pick(["👍", "🎉"])), 0.5);
+  assert.equal(compareQuestions(pick(["👍", "👎"], "Delete the old logs?"), pick(["👍", "👎"], "Move the test server?")), null, "the same icons under another question");
 });
 
 test("three decisions of one call, and those of the next, all stay open and can be answered", () => {
@@ -101,6 +131,24 @@ test("a message finds its workspace by its name in any script", () => {
     ["결제 화면 어떻게 됐어요?", "결제 화면 개편", "서버 로그 정리"],
     ["Как дела, экран оплаты готов?", "Новый экран оплаты", "Журналы сервера"],
   ] as const) assert.deepEqual(scoreCandidates(said, [ws("wrong", wrong), ws("right", right)], clock).map(c => c.workspaceId), ["right"], said);
+});
+
+test("a Latin name written against another script still finds its workspace, and counts once", () => {
+  const ws = (id: string, title: string, patch: Partial<WorkstreamRow> = {}): WorkstreamRow => ({ workspaceId: id, title, project: "atlas", branch: null, group: "quiet", agentId: `agent-${id}`, agentStatus: "idle", prs: [], ask: null, askKind: null, activity: null, activityAt: null, priority: null, keys: [], dormant: false, ...patch });
+  const score = (said: string, title: string) => scoreCandidates(said, [ws("a", title)], clock)[0]?.score ?? 0;
+  // The other one is active and has an open ask: without "API" it won, and the Assistant was sure of it.
+  const both = scoreCandidates("fix API auth patch", [ws("other", "auth patch", { activityAt: new Date(clock).toISOString(), group: "needs" }), ws("right", "API認証 auth patch")], clock);
+  assert.deepEqual(both.map(c => [c.workspaceId, c.score]), [["right", 46], ["other", 40]]);
+  assert.equal(routeDecision(both).confident, false);
+  // One word is one hit (12, and 10 more when it is the whole name), however it is written on either side.
+  for (const [said, title] of [["API", "API認証"], ["API認証", "API認証"], ["API API認証", "API認証"], ["API認証", "API API認証"], ["API를 고쳐 주세요", "API"], ["API を", "APIを直す"]] as const) assert.equal(score(said, title), 22, `${said} / ${title}`);
+  assert.equal(score("GitHub", "GitHub認証Slack連携"), 12, "each name in a clause can be found");
+  // One script: as before. A short piece beside another script doesn't stand alone.
+  for (const [said, title, points] of [["fix auth patch", "auth patch", 34], ["globex sticker", "Globex sticker export", 24], ["認証", "認証", 22], ["מסך התשלום", "מסך התשלום החדש", 24], ["v2認証", "v2認証", 22], ["v2", "v2認証", 0], ["PR", "PR認証", 0]] as const) assert.equal(score(said, title), points, `${said} / ${title}`);
+  // Issue triage: two shared words make a look-alike, and a mixed word is never both of them.
+  const like = (mine: string, other: string) => likelyDuplicates({ number: 2, title: mine }, [{ number: 1, title: other, createdAt: 1 }]).length;
+  assert.equal(like("API認証 export", "export API"), 1); assert.equal(like("API認証", "API API認証"), 0);
+  assert.equal(sameAsk("API認証", "API"), false); assert.notEqual(normTitle("API認証"), normTitle("API")); assert.equal(plainWords("API認証"), "api認証", "asks and titles keep the word whole, once");
 });
 
 test("a different title is never the same task, and a different ask never the dismissed one", () => {

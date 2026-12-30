@@ -178,6 +178,11 @@ export class SourceSetup {
   }
   /** Sources was set by the developer or an agent: the fresh default no longer holds it. */
   async switchSet(first: FirstStart): Promise<void> { if (this.writingDefault) return; await first.sourcesSettled(); if ((await this.d.store.read()).freshOff) await this.d.store.mutate(f => { f.freshOff = false; }); }
+  /**
+   * Display was saved, from anywhere (`set_display`, another host), with Sources on or off: on after the default was
+   * written means somebody turned it on, so an "off" after that is by hand. `at`: a save from before it says nothing.
+   */
+  async displaySaved(on: boolean, at = this.now()): Promise<void> { if (!on) return; const f = await this.d.store.read(); if (f.freshOff && f.freshOffAt && Date.parse(f.freshOffAt) <= at) await this.d.store.mutate(x => { x.freshOff = false; }); }
   /** Whether Sources is off only because of the fresh default (turning a source on then turns it on). */
   async heldOff(): Promise<boolean> { return (await this.d.store.read()).freshOff; }
   /** Each server's last setup test, as its line. */

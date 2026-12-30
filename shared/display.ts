@@ -50,8 +50,9 @@ export const INSTALL_DEFAULTS = { enable_ranker: "2.7.0-beta.0" } as const;
  * would lose the switch at its update. This keeps what it had: the values to save, and the earlier version that says so
  * (`VersionsStore.carried` notes it, so it happens once). With no readable earlier version nothing changes.
  */
-export function keepInstallDefaults(values: Record<string, unknown>, install: "fresh" | "existing" | null, versions: { running?: unknown; previous?: unknown; carried?: unknown }): { values: Record<string, unknown>; from: string | null } {
-  if (install !== "fresh") return { values, from: null };
+export function keepInstallDefaults(values: Record<string, unknown>, install: "fresh" | "existing" | null, versions: { running?: unknown; previous?: unknown; carried?: unknown }): { values: Record<string, unknown>; from: string | null; /** The fields it saved. */ kept: string[] } {
+  const kept: string[] = [];
+  if (install !== "fresh") return { values, from: null, kept };
   // `running` is still the earlier version until this one is recorded.
   const earlier = [versions.running, versions.previous].filter((v): v is string => typeof v === "string" && v !== versions.carried && !!parseVersion(v));
   let from: string | null = null, next = values;
@@ -59,9 +60,9 @@ export function keepInstallDefaults(values: Record<string, unknown>, install: "f
     const before = earlier.find(v => compareVersions(v, since) < 0);
     if (!before) continue;
     from = before;
-    if (next[field] === undefined) next = { ...next, [field]: true };
+    if (next[field] === undefined) { next = { ...next, [field]: true }; kept.push(field); }
   }
-  return { values: next, from };
+  return { values: next, from, kept };
 }
 
 export const rankerEnabled = (values: { enable_ranker?: boolean } | null | undefined, install: "fresh" | "existing" | null | undefined): boolean =>

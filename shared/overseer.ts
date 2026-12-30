@@ -17,7 +17,7 @@ import { lazySchema } from "./lazy-schema";
 import { rowChips, type RowChips } from "./row-chips";
 import { ASSISTANT_KEY } from "./assistant-key";
 import { ownWords } from "./agent-text.mjs";
-import { longEnough, wordsIn } from "./words";
+import { nameWords } from "./words";
 
 /**
  * The Overseer (1.4.0-beta.0): one long-lived agent the developer talks to about the work and the other agents.
@@ -271,7 +271,7 @@ export function digestFile(agentId: string, rows: WorkstreamRow[], now: number, 
 // ---------- routing ----------
 
 const STOP = /* @__PURE__ */ (() => new Set("the a an and or to of in on for with on at by from is are be it this that these those please can could would should you your my me we our all any some just now then them its pr prs agent agents workspace workspaces tell ask say send let make do get go look looks good".split(" ")))();
-const words = (text: string | null | undefined) => wordsIn(text ?? "").filter(w => longEnough(w) && !STOP.has(w));
+const words = (text: string | null | undefined) => nameWords(text ?? "", STOP);
 
 export type Candidate = { workspaceId: string; agentId: string | null; title: string; score: number; reasons: string[] };
 /**

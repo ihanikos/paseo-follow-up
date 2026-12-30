@@ -364,7 +364,7 @@ or whose history can't be read, keeps its switch.
 before 2.8.0. What was there before isn't saved, so nothing turns it back on by itself. Such an install, with sources
 and the switch untouched since, gets one row in the invite's place: "Sources is off" · Turn on · the two-click Remove.
 Remove is recorded in `source-setup.json` (`follow.dismiss` `{alert: "follow-up/sources-off"}`, with Undo). Turned on
-once, the row is over: an "off" after that is by hand.
+once, by whatever way (`switchSet`, `displaySaved`), the row is over: an "off" after that is by hand.
 
 ## The day line
 
