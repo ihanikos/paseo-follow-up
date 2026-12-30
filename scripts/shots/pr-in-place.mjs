@@ -75,6 +75,8 @@ async function prInPlaceShots({ shoot, call, seeded, out }) {
       await homeRow(page, TITLE);
     }
     await openHomeRow(page, TITLE);
+    // The row's own question card, open while the pointer rests on it, covers the pane beside it until the pointer leaves.
+    if (vp.width >= 768) { await page.mouse.move(560, 60, { steps: 10 }); await page.waitForTimeout(600); }
     await about(page).waitFor({ timeout: 60_000 });
     const more = visible(page.getByRole("button", { name: /^Show all of Q\d+'s note/ }));
     if (await more.count()) await more.click();
@@ -245,15 +247,21 @@ async function prInPlaceShots({ shoot, call, seeded, out }) {
       check(JSON.stringify(now) === JSON.stringify(before), `${width} px reset the panel: ${JSON.stringify({ before, now })}`);
       if (!dock) await shoot.now("pr-in-place-narrow", page, "light");
     }
-    // Across Paseo's 768 px breakpoint the view is built anew: the workspace's PR it had open is open in the new one, both ways.
+    // In a window as narrow as a phone Paseo builds the view anew, and again with the room back (not yet at 700 px): the
+    // workspace's PR it had open is closed there, and one press opens it.
     await page.keyboard.press("Escape"); await panelOf(page).waitFor({ state: "hidden" });
-    const row = visible(page.getByRole("button", { name: prRowName(PR) }));
-    if (!await row.isVisible()) await visible(page.getByText("Pull requests", { exact: true })).click();
-    await row.click(); await visible(page.getByTestId("follow-up-pr-panel-body")).waitFor({ timeout: 15_000 });
-    for (const width of [700, 1440]) {
-      await page.setViewportSize({ ...SHORT, width });
-      await visible(page.getByRole("button", { name: `Open example/app #${PR} in Pull requests` })).waitFor({ timeout: 15_000 }).catch(() => { throw new Error(`${width} px: the view was built anew without its PR`); });
-      await page.waitForTimeout(700);
+    const opened = visible(page.getByRole("button", { name: `Open example/app #${PR} in Pull requests` })), row = visible(page.getByRole("button", { name: prRowName(PR) }));
+    const press = async at => {
+      if (!await row.isVisible()) await visible(page.getByText("Pull requests", { exact: true })).click();
+      await row.click(); await opened.waitFor({ timeout: 15_000 }).catch(() => { throw new Error(`${at}: a press did not open the PR`); });
+    };
+    await press("1440 px"); await state();
+    await page.setViewportSize({ ...SHORT, width: 700 }); await page.waitForTimeout(1500);
+    check((await state()).same, "700 px reset the panel");
+    for (const width of [480, 1440]) {
+      await page.setViewportSize({ ...SHORT, width }); await page.waitForTimeout(1500);
+      check(!await opened.isVisible(), `${width} px: the view was built anew with a PR nobody pressed`);
+      await press(`${width} px`);
     }
     results.push({ shot: "resized", ok: true });
   }, { noWide: true });
@@ -462,6 +470,8 @@ async function prInPlaceShots({ shoot, call, seeded, out }) {
       const parse = JSON.parse, at = new RegExp(`("key":"${key}"[^{}]*?"parent":)null`, "g");
       JSON.parse = (text, revive) => parse(typeof text === "string" && text.includes(key) ? text.replace(at, `$1"${parent}"`) : text, revive);
     }, [`example/app#${READY}`, `example/app#${READY - 1}`]);
+    // An earlier shot can have read the chat's row; this one starts with it unread.
+    await call("follow.inbox-act", { action: "unsorted_flag", agentIds: [agentId] });
     await page.setViewportSize(WIDE); await openHome(page); await openChat(page, TITLE, PROMPT);
     await page.getByRole("button", { name: /^Follow-up · / }).last().click();
     const next = page.getByRole("button", { name: /^Read & next/ }); await visible(next).waitFor({ timeout: 30_000 });
