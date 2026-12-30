@@ -259,8 +259,17 @@ export function repeatedValues(used: readonly string[], value: (name: string) =>
   }
   return out;
 }
+/** An open review thread and its newest comment, by their ids on the forge. */
+export const openThreadSchema = lazySchema(() => z.object({ id: z.string().min(1).max(200), last: z.string().min(1).max(200) }));
+export type OpenThread = z.infer<typeof openThreadSchema>;
+/** Said to the agent when the person who pressed Start also allowed replies on the pull request's open review comments. */
+export const REPLY_LINE = "You may answer the review comments that are open on this pull request now: pr_reply to each one you handled, then pr_resolve.";
 /** What stands before the note in the first message. */
 export const NOTE_LEAD = "Note from the developer: ";
+const BLANKS = /\n{3,}/g;
+const tidied = (s: string) => s.replace(/\(\s*\)|\u201c\s*\u201d|"\s*"/g, "").replace(/[ \t]{2,}/g, " ").replace(/ +([.,;:])/g, "$1").trimEnd();
+/** Words as `renderAction` writes them into a message: how to find them there again. */
+export const asRendered = (words: string): string => tidied(words).replace(BLANKS, "\n\n").trim();
 /**
  * The agent's first message: the action's template with each placeholder filled (`{body}` clipped to BODY_MAX_BYTES),
  * plus the developer's note. An empty placeholder renders as nothing; a line whose every placeholder is empty is
@@ -308,9 +317,9 @@ export function renderAction(action: Pick<DispatchAction, "instructions">, value
     // A line whose every placeholder is empty is about a value this source doesn't have: "Read {key} yourself..."
     // goes for typed words, which have no key.
     if (!pointer && names.length > 0 && known.length === names.length && known.every(n => !value(n))) continue;
-    lines.push(rendered.replace(/\(\s*\)|\u201c\s*\u201d|"\s*"/g, "").replace(/[ \t]{2,}/g, " ").replace(/ +([.,;:])/g, "$1").trimEnd());
+    lines.push(tidied(rendered));
   }
-  let text = lines.join("\n").replace(/\n{3,}/g, "\n\n").trim();
+  let text = lines.join("\n").replace(BLANKS, "\n\n").trim();
   const n = note?.trim();
   if (n) text += `\n\n${NOTE_LEAD}${n}`;
   return text;
@@ -631,6 +640,11 @@ export const dispatchRecordSchema = lazySchema(() => z.object({
    * Absent: nobody typed any (an agent's dispatch, words that were filled in, an issue's text), so it allows nothing.
    */
   typed: z.object({ length: z.number().int().nonnegative(), parts: z.array(z.tuple([z.number().int().nonnegative(), z.number().int().nonnegative()])).max(TYPED_PARTS_MAX) }).optional(),
+  /**
+   * What the developer allowed for this agent when they pressed Start in New: replies on these review threads of `pr`, one
+   * reply and one resolve each, while `last` is still a thread's newest comment (a-pr-step-needs-permission). Absent: nothing.
+   */
+  allows: z.object({ step: z.literal("reply"), pr: z.string().max(300), threads: z.array(openThreadSchema).max(2000) }).optional(),
   /** The agent's first message, kept only until it is sent (a queued dispatch resends it after a restart). */
   prompt: z.string().max(INSTRUCTIONS_MAX + BODY_MAX_BYTES * 2 + 4096).nullable(),
   /** Pasted images (server/image-store.ts refs), kept with the prompt until the agent is created or the dispatch fails. */
@@ -713,6 +727,8 @@ export type DispatchPlan = {
   existing: ExistingWorkspace | null;
   /** The other issues it starts with (DispatchInput.also). */
   also?: string[];
+  /** Their own pull request, where agents ask before they reply to its open review comments: New offers the tick that allows it (`reply`). Absent from an older host. */
+  mayReply?: true;
   /** The issues it starts with that a live workspace already has, by key. */
   taken?: { key: string; workspaceId: string; title: string }[];
   blockers: string[];

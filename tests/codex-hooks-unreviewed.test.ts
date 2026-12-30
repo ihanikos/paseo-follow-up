@@ -71,7 +71,7 @@ const listed = (trust: Record<string, string>, extra: ListedHook[] = []): Listed
 
 test("a-hook-codex-doesnt-run-falls-back: Codex's own list decides, for Follow-up's hooks only", () => {
   assert.deepEqual(readCodexHooks(listed({}), SCRIPT, USER_HOME), { stopRuns: true, notRunning: [] }, "all reviewed");
-  const fresh = readCodexHooks(listed({ sessionStart: "untrusted", userPromptSubmit: "untrusted", postToolUse: "untrusted", stop: "untrusted" }), SCRIPT, USER_HOME);
+  const fresh = readCodexHooks(listed({ sessionStart: "untrusted", userPromptSubmit: "untrusted", postToolUse: "untrusted", stop: "untrusted", preToolUse: "untrusted" }), SCRIPT, USER_HOME);
   assert.equal(fresh.stopRuns, false, "a new user: nothing reviewed");
   assert.deepEqual(fresh.notRunning, [...FOLLOW_UP_CODEX_EVENTS]);
   const changed = readCodexHooks(listed({ stop: "modified" }), SCRIPT, USER_HOME);
@@ -140,6 +140,9 @@ test("a-hook-codex-doesnt-run-falls-back: the checks step says it once, plainly"
   const row = rows.find(r => r.id === "codex-hooks");
   assert.ok(row && row.state === "warn");
   assert.match(row.detail, /Codex skips Follow-up's hooks until you approve them/);
+  assert.match(row.detail, /reminders as a message/); assert.doesNotMatch(row.detail, /shell commands/, "that hook runs");
+  const shell = toolsCheck({ config: null, nativeAgents: 0, hookError: null, codexHooksOff: ["preToolUse"] }).find(r => r.id === "codex-hooks")!;
+  assert.match(shell.detail, /shell commands aren't checked/); assert.doesNotMatch(shell.detail, /reminders/);
   assert.match(row.fix?.text ?? "", /\/hooks/);
   assert.equal(toolsCheck({ config: null, nativeAgents: 0, hookError: null, codexHooksOff: [] }).some(r => r.id === "codex-hooks"), false);
 });

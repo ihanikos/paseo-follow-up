@@ -67,7 +67,7 @@ test("the hook reconcile drops 1.x's hook and adds the current one, once per eve
   const next = reconcileHooks({ hooks: { Stop: [{ hooks: [old] }, { hooks: [{ type: "command", command: "mine" }] }] } }, "/new/agent-hook.mjs");
   const commands = Object.values(next.hooks!).flat().flatMap(g => g.hooks ?? []).map(h => h.command ?? "");
   assert.equal(commands.filter(c => c.endsWith(legacy.LEGACY_HOOK_MARKER)).length, 0);
-  assert.equal(commands.filter(c => c.endsWith(legacy.HOOK_MARKER)).length, 4, "SessionStart, UserPromptSubmit, PostToolUse, Stop");
+  assert.equal(commands.filter(c => c.endsWith(legacy.HOOK_MARKER)).length, 5, "SessionStart, UserPromptSubmit, PostToolUse, Stop, and PreToolUse for shell commands");
   assert.ok(commands.includes("mine"), "a user's own hook stays");
   const removed = reconcileHooks(next, null, undefined, "/new/agent-hook.mjs"); // a stop removes its own entry (invariant 315)
   assert.equal(Object.values(removed.hooks!).flat().flatMap(g => g.hooks ?? []).filter(h => h.command?.includes("agent-hook.mjs")).length, 0);

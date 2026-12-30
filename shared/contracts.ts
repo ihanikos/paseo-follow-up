@@ -1,3 +1,5 @@
+import type { ScreenEvent } from "./terminal-screen";
+import type { Risk } from "./hard-to-undo";
 import { CONNECT_SERVICES, connectViewSchema } from "./connect-tools";
 import { TEXT_MAX } from "./ask-text";
 import { STILL_NEEDED_CHOICES, STILL_NEEDED_HIDES } from "./still-needed-setting";
@@ -441,6 +443,14 @@ export const needsYouRpc = defineRpc({ name: "follow.needs-you", input: lazySche
 export const queueListRpc = defineRpc({ name: "follow.queue-list", input: lazySchema(() => z.strictObject({ workspaceId: idSchema.optional(), agentId: idSchema.optional() })), output: lazySchema(() => z.object({ items: z.array(queueViewSchema), recent: z.array(queueViewSchema) })) });
 export const queueActionRpc = defineRpc({ name: "follow.queue-action", input: lazySchema(() => z.strictObject({ itemId: z.string().min(1).max(400), action: z.enum(["retry", "cancel"]) })), output: lazySchema(() => z.object({ item: queueViewSchema })) });
 export const inboxBriefRpc = defineRpc({ name: "follow.inbox-brief", input: lazySchema(() => z.strictObject({ agentId: idSchema })), output: lazySchema(() => z.object({ brief: briefSchema.nullable() })) });
+/** Open in terminal's start script for an ask's command (a-typed-command-reports-its-end): what the new tab runs, or null for a plain one. */
+export const terminalRunRpc = defineRpc({ name: "follow.terminal-run", input: lazySchema(() => z.strictObject({ workspaceId: idSchema, command: z.string().min(1).max(2000) })), output: lazySchema(() => z.object({ start: z.object({ command: z.string(), args: z.array(z.string()) }).nullable() })) });
+/**
+ * Run on the card (run-on-the-card, a person's press only). Without `run`: where the command would run, and whether this
+ * host can run it from a card. With it: starts it, or gives the terminal it already runs in.
+ */
+export const commandRunRpc = defineRpc({ name: "follow.command-run", input: lazySchema(() => z.strictObject({ workspaceId: idSchema, command: z.string().min(1).max(2000), run: z.strictObject({ cols: z.number().int().min(20).max(200), /** The output goes to the agent when it ends. Never a sign-in's. */ share: z.boolean().optional() }).optional(), /** The card's Stop: Ctrl+C, and pressed again later the terminal closes. */ stop: z.boolean().optional() })),
+  output: lazySchema(() => z.object({ can: z.boolean(), host: z.string(), folder: z.string().nullable(), terminal: z.string().nullable(), /** What it may do that is hard to undo (shared/hard-to-undo.ts). */ risks: z.array(z.custom<Risk>()), /** It is a sign-in itself. */ signIn: z.boolean(), /** Whether the output goes to the agent unless the developer says otherwise: not where a secret is near (`SECRET_WORD`). */ share: z.boolean(), /** What its terminal is painted with (server/terminal-screens.ts TERMINAL_COLOURS). */ colours: z.custom<string[][]>() })) });
 /** An option letter, or "other" (Something else, which needs words). */
 export const briefChoiceSchema = lazySchema(() => z.string().regex(/^(?:[A-Z]|other)$/));
 export const briefActionRpc = defineRpc({ name: "follow.brief-action", input: lazySchema(() => z.strictObject({
@@ -756,7 +766,7 @@ export const prStatsSettingsRpc = defineRpc({ name: "follow.pr-stats-settings", 
 export const setPrStatsRpc = defineRpc({ name: "follow.set-pr-stats", input: setPrStatsInputSchema, output: statsSettingsViewSchema });
 export const prWorkflowRpc = defineRpc({ name: "follow.pr-workflow", input: lazySchema(() => z.object({ refresh: z.boolean().optional() })), output: prWorkflowViewSchema });
 /** `{ repo, setting }` sets one repository (`setting: null` inherits the default); `default` sets the default. */
-export const setPrWorkflowRpc = defineRpc({ name: "follow.set-pr-workflow", input: lazySchema(() => setPrWorkflowInputSchema.extend({ /** From a card: what it said this does (server/workflow-words.ts). */ shown: z.string().max(64).optional() })), output: prWorkflowViewSchema });
+export const setPrWorkflowRpc = defineRpc({ name: "follow.set-pr-workflow", input: lazySchema(() => setPrWorkflowInputSchema.extend({ /** From a card: what it said this does (server/workflow-words.ts). */ shown: z.string().max(64).optional(), /** Their "Always in this repository" on a step's card. No tool takes it. */ answered: z.literal(true).optional() })), output: prWorkflowViewSchema });
 /** What's new and the release notes: this host's version record and every shipped note. Never polled. */
 export const releaseNotesRpc = defineRpc({ name: "follow.release-notes", input: lazySchema(() => z.object({ start: z.boolean().optional() })), output: releaseNotesViewSchema });
 /** What's new was closed for `version`: the host-wide record, for apps without local storage. Only moves forward. */
@@ -835,7 +845,7 @@ const followLineSchema = lazySchema(() => z.object({ question: z.object({ id: z.
 const dispatchIdInput = lazySchema(() => z.strictObject({ dispatchId: idSchema }));
 export const dispatchSourcesRpc = defineRpc({ name: "follow.dispatch-sources", input: lazySchema(() => z.strictObject({ fresh: z.boolean().optional(), query: z.string().trim().min(1).max(200).optional() })), output: lazySchema(() => z.unknown()) });
 export const dispatchPreviewRpc = defineRpc({ name: "follow.dispatch-preview", input: dispatchInputSchema, output: lazySchema(() => z.unknown()) });
-export const dispatchRpc = defineRpc({ name: "follow.dispatch", input: lazySchema(() => dispatchInputSchema.extend({ expectHash: z.string().max(40).optional(), /** The outbox item another host queued it under (facts `startsOnce`): the same one again starts nothing more. */ handed: z.string().min(1).max(70).optional(), /** Which of these words the person typed themselves, not filled in for them: only those count as theirs (only-their-message-counts). No tool takes it. */ typed: z.array(z.enum(TYPED_PARTS)).max(TYPED_PARTS_MAX).optional() })), output: lazySchema(() => z.unknown()) });
+export const dispatchRpc = defineRpc({ name: "follow.dispatch", input: lazySchema(() => dispatchInputSchema.extend({ expectHash: z.string().max(40).optional(), /** The outbox item another host queued it under (facts `startsOnce`): the same one again starts nothing more. */ handed: z.string().min(1).max(70).optional(), /** Which of these words the person typed themselves, not filled in for them: only those count as theirs (only-their-message-counts). No tool takes it. */ typed: z.array(z.enum(TYPED_PARTS)).max(TYPED_PARTS_MAX).optional(), /** They also ticked that the agent replies to the pull request's open review comments (the record's `allows`). No tool takes it. */ reply: z.literal(true).optional() })), output: lazySchema(() => z.unknown()) });
 export const dispatchRecordsRpc = defineRpc({ name: "follow.dispatch-records", input: lazySchema(() => z.strictObject({})), output: lazySchema(() => z.object({ records: z.array(dispatchRecordSchema) })) });
 export const dispatchUndoRpc = defineRpc({ name: "follow.dispatch-undo", input: lazySchema(() => z.strictObject({ dispatchId: idSchema, /** Only cancel it, while it still waits to start. */ queued: z.literal(true).optional() })), output: dispatchRecordSchema });
 export const dispatchActionsRpc = defineRpc({ name: "follow.dispatch-actions", input: lazySchema(() => z.strictObject({})), output: lazySchema(() => z.object({ actions: z.array(dispatchActionSchema), edited: z.boolean() })) });
@@ -1004,7 +1014,12 @@ export const prStatsFeed = subscription("follow.pr-stats-feed", lazySchema(() =>
 })));
 /** Each copy's synced settings with their stamps (invariant 481), pushed when one moves: the app catches up without polling. */
 export const settingsFeed = subscription("follow.settings-feed", lazySchema(() => z.object({})), syncViewSchema);
-export const FEEDS = [workspacesFeed, inboxFeed, homeFeed, displayFeed, prStatsFeed, settingsFeed] as const;
+/**
+ * A running command's screen, drawn by the worker (server/terminal-screens.ts). A card subscribes only while it is on
+ * screen and its command runs; with no card nothing is read or drawn (run-on-the-card).
+ */
+export const terminalFeed = subscription("follow.terminal-feed", lazySchema(() => z.object({ terminal: z.string().min(1).max(200) })), /** The worker\'s own rows for its own card. */ lazySchema(() => z.custom<ScreenEvent>()));
+export const FEEDS = [workspacesFeed, inboxFeed, homeFeed, displayFeed, prStatsFeed, settingsFeed, terminalFeed] as const;
 /**
  * Moving a workspace's Follow-up state to another host (shared/workspace-transfer.ts). Another plugin that moves or
  * copies workspaces (Transfer) calls these on each host's worker: export on the source, import on the destination after

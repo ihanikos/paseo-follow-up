@@ -12,6 +12,7 @@ import { SkeletonText, Spinner, skeletonColor } from "./motion";
 import { Text } from "./text";
 import { raised } from "./theme";
 import { OpenRow, Row, RowsCard, SubBody } from "./settings-rows";
+import { monoFamily } from "./rich-text";
 
 /**
  * Works well with (`works-well-with-is-optional`, shared/works-well.ts): the list on setup's last step, and the rows in
@@ -25,7 +26,6 @@ import { OpenRow, Row, RowsCard, SubBody } from "./settings-rows";
 
 export const worksWellKey = ["follow-up", "works-well"];
 const POLL_MS = 2_000;
-const mono = Platform.OS === "ios" ? "Menlo" : "ui-monospace, SFMono-Regular, Menlo, monospace";
 
 /** Reads in a row that came back `unknown` (worksWellPolls bounds the re-reads). */
 let unknownReads = 0;
@@ -53,7 +53,7 @@ export function InstallCommand({ theme, compact, command }: { theme: Theme; comp
   return <View style={{ gap: 4 }}>
     <Text style={text(c, compact).meta}>{tr("onboarding.worksWell.runCommand")}</Text>
     <View style={{ flexDirection: "row", alignItems: "center", gap: 6, alignSelf: "flex-start", maxWidth: "100%", paddingLeft: 10, borderRadius: 6, backgroundColor: c.surface2 }}>
-      <Text selectable numberOfLines={1} style={{ flexShrink: 1, color: c.foreground, fontSize: 12, lineHeight: 17, fontFamily: mono }}>{command}</Text>
+      <Text selectable numberOfLines={1} style={{ flexShrink: 1, color: c.foreground, fontSize: 12, lineHeight: 17, fontFamily: monoFamily }}>{command}</Text>
       <IconButton theme={theme} compact={compact} icon="Copy" label={tr("onboarding.worksWell.copy", { command })} onPress={copy} />
     </View>
   </View>;

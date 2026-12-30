@@ -70,7 +70,7 @@ test("Send on a question closes the dialog before the server answers; Copy and P
   assert.match(quick[1], /setPendingAnswer\([\s\S]*void runAction\([\s\S]*\}\);\s*onClose\?\.\(\); onAnswered\?\.\(\);$/, "the answer is kept, the work starts, and the dialog closes without awaiting it");
   assert.match(source, /onPress=\{\(\) => quick\("send"\)\}/);
   assert.match(source, /onSubmit=\{\(\) => doneOnly \? done\(\) : open \? quick\("send"\)/, "the keyboard's Send takes the same quick path (Done on an action card, itself quick)");
-  assert.match(source, /const done = \(\) => quick\("send", \{ choice: TASK_DONE\.letter/, "Done is the same quick send");
+  assert.match(source, /const done = \(\) => waits \? undefined : quick\("send", \{ choice: TASK_DONE\.letter/, "Done is the same quick send, and nothing while the ask's command runs (run-on-the-card)");
 });
 
 test("one runAction and one toast path: every quick action, the row menu's included, uses client/toast-store.ts", async () => {

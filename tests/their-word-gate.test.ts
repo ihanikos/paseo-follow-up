@@ -146,7 +146,7 @@ test("one of several isn't covered: nothing runs, and the one card says which an
   assert.match(out.next!, /Don't ask them to say or type it again/);
   const [q] = await f.cards();
   assert.equal(q!.title, "Merge 2 pull requests");
-  assert.match(q!.question, /acme\/app#12, acme\/app#13\. acme\/app#13: You haven't said to merge it\./);
+  assert.match(q!.background!, /acme\/app#12, acme\/app#13\. acme\/app#13: You haven't said to merge it\./);
   assert.deepEqual(q!.links.map(l => l.url), ["https://github.com/acme/app/pull/12", "https://github.com/acme/app/pull/13"]);
   assert.deepEqual([q!.need, q!.askedBy, q!.via], ["action", ME, "needs_you"]);
   assert.equal((await f.run(merge(13, 12))).card, out.card, "a second try finds it");
@@ -207,7 +207,7 @@ test("a long turn is read further back, up to where the last answer ended", asyn
   const chat = [{ type: "assistant_message", text: "Done." }, { type: "user_message", text: "merge #12", messageId: `msg_${NOW + 2_000}_m1` }, ...Array.from({ length: 80 }, () => ({ type: "tool_call" }))];
   const entries = chat.map((item, i) => ({ seqStart: i, item, turnId: i ? "t2" : "t1", timestamp: new Date(NOW + i * 2_000).toISOString() }));
   const said = await theirMessages(async limit => ({ entries: entries.slice(-limit), start: entries.length <= limit }), ME, { ledger: async () => [], defer: async () => false, session: async () => false, schedule: async () => false }, { id: "t2", at: null }, NOW);
-  assert.deepEqual(said, [{ id: `msg_${NOW + 2_000}_m1`, text: "merge #12", before: "Done.", at: NOW + 2_000 }]);
+  assert.deepEqual(said, [{ id: `msg_${NOW + 2_000}_m1`, text: "merge #12", before: "Done.", at: NOW + 2_000, sent: NOW + 2_000 }]);
 });
 
 test("a report: the Assistant's confirm is a card with the text and a link that has it filled in, until they say so; another agent's files as before", async t => {
@@ -328,8 +328,8 @@ test("a card says where a reply goes, and what goes along unseen", async t => {
   await f.run({ ...reply("Fixed."), where: "src/app.ts, line 4" });
   await f.run({ verb: "review", targets: [pr(13)], unseen: "3 comments that wait on GitHub go along, and they aren't shown here." });
   const [one, two] = await f.cards();
-  assert.match(one!.question, /src\/app\.ts, line 4/);
-  assert.match(two!.question, /3 comments that wait on GitHub go along/);
+  assert.match(one!.background!, /src\/app\.ts, line 4/);
+  assert.match(two!.background!, /3 comments that wait on GitHub go along/);
 });
 
 test("a report that wasn't filed keeps their words and its card, and pictures are always a card", async t => {
@@ -359,7 +359,7 @@ test("a message older than what is remembered of used ones allows nothing, so no
   const day = 86_400_000, dir = await tempDir(t, "old-words-"), w = { now: NOW + 1_000 }, ran: string[] = [];
   const store = { mutateWorkspace: async () => { throw new Error("unused"); }, snapshot: async () => ({}) } as never;
   const gate = () => new TheirWord({ directory: dir, applies: async () => false, turn: () => ({ id: "t1", at: null }), store, mode: async () => "work-around", over: async () => new Map(), holder: async () => { throw new Error("unused"); }, now: () => w.now,
-    read: async () => ({ start: true, entries: [{ seqStart: 0, timestamp: new Date(NOW).toISOString(), turnId: "t1", item: { type: "user_message", text: "Mark acme/app#12 ready for review", messageId: "msg_1766000000000_m1" } }] }) as never,
+    read: async () => ({ start: true, entries: [{ seqStart: 0, timestamp: new Date(NOW).toISOString(), turnId: "t1", item: { type: "user_message", text: "Mark acme/app#12 ready for review", messageId: `msg_${NOW}_m1` } }] }) as never,
     sources: { ledger: async () => [], defer: async () => false, session: async () => false, schedule: async () => false }, known: async () => ({ workspaces: [], prs: ["acme/app#12"] }) });
   const ready = () => gate().run("agent-2", { verb: "ready", targets: [{ kind: "pr", key: "acme/app#12", name: "acme/app#12" }] }, async () => { ran.push("ready"); return { state: "submitted" }; }, { own: ["acme/app#12"], refuse: async () => "card" });
   await ready(); assert.equal(ran.length, 1);
@@ -403,4 +403,130 @@ test("a yes, or \"it\", is about a message that was finished before they sent it
   // "It" allows what the one open pull request leaves no doubt about, unless the unfinished message named another one.
   const it = async (text: string) => { const [said] = await theirMessages(async () => ({ entries: chat([{ at: T + 4_990, text }], { at: T + 5_000, id: pressed(T + 4_980), text: "merge it" }), start: true }), ME, { ...quiet, ledger: async () => [] }, { id: "t2", at: null }, NOW, () => null, true); return coveredBy([said!], merge(12), { workspaces: [], prs: [...OWN, "acme/app#13"], own: OWN, ended: [] })[0]!.by !== null; };
   assert.deepEqual([await it("The checks are green."), await it("acme/app#12 is green."), await it("acme/app#13 is green.")], [true, true, false]);
+});
+
+test("a message without a time allows nothing, and a no in it still takes back what they asked for before it", async () => {
+  const sources = { ledger: async () => [], defer: async () => false, session: async () => false, schedule: async () => false }, OWN = ["acme/app#12"];
+  const row = (text: string, timestamp?: string, i = 0) => ({ seqStart: i, turnId: "t2", item: { type: "user_message", text, messageId: `msg_${NOW - 50_000 + i * 1_000}_m${i}` }, ...(timestamp === undefined ? {} : { timestamp }) });
+  const at = (i: number) => new Date(NOW - 50_000 + i * 1_000).toISOString();
+  for (const none of [undefined, "", "soon"]) {
+    // [what, the chat, whether it allows the merge]
+    const cases: [string, [string, string | undefined][], boolean][] = [
+      ["a dated yes", [["merge #12", at(0)]], true],
+      ["an undated yes", [["merge #12", none]], false],
+      ["an undated no after a dated yes", [["merge #12", at(0)], ["don't merge #12", none]], false],
+      ["a dated yes after that no", [["merge #12", at(0)], ["don't merge #12", none], ["merge #12", at(2)]], true],
+      ["an undated no before a dated yes", [["don't merge #12", none], ["merge #12", at(1)]], true],
+      ["an undated yes after a dated no", [["don't merge #12", at(0)], ["merge #12", none]], false],
+    ];
+    for (const [what, chat, allows] of cases) for (const all of [true, false]) {
+      const said = await theirMessages(async () => ({ entries: chat.map(([text, t], i) => row(text, t, i)), start: true }), ME, sources, { id: "t2", at: null }, NOW, () => null, all);
+      assert.equal(coveredBy(said, merge(12), { workspaces: [], prs: OWN, ...(all ? { own: OWN, ended: [] } : {}) })[0]!.by !== null, allows, `${what} (${none}), ${all ? "an agent" : "the Assistant"}`);
+      assert.equal(said.length, chat.length, `${what}: each in its place`);
+    }
+    const starts = async (chat: [string, string | undefined][]) => (await developerTurns(async () => ({ entries: chat.map(([text, t], i) => row(text, t, i)), start: true }), ME, sources, NOW, 9, () => false)).map(x => x.message);
+    assert.deepEqual(await starts([["Start a workspace for the docs", none]]), [], "a start: an undated message asks for nothing");
+    assert.deepEqual(await starts([["Start a workspace for the docs", at(0)], ["no, leave it", none]]), [], "a start: nothing before an undated one counts");
+    assert.deepEqual(await starts([["no, leave it", none], ["Start a workspace for the docs", at(1)]]), ["Start a workspace for the docs"], "a start: a dated one after it counts");
+  }
+});
+
+for (const [when, resent, none] of [["without a time", false, undefined], ["with an empty time", false, ""], ["with an unreadable time", false, "soon"], ["sent again, when the order of their words isn't clear", true, undefined]] as const)
+  test(`what they typed, picked or wrote on a card, ${when}: a yes allows nothing and a no takes back`, async () => {
+    const T = NOW - 600_000, OWN = ["acme/app#12"], iso = (ms: number) => new Date(ms).toISOString(), DOCS = "Start a workspace for the docs", TYPED = `msg_${T + 20_000}_n1`;
+    const ledger: Ledger = [{ agentId: ME, messageId: "click", at: iso(T + 20_000), by: "developer" }, { agentId: ME, messageId: "agents", at: iso(T + 20_000), by: "agent:other" }];
+    const sources = { ledger: async () => ledger, defer: async () => false, session: async () => false, schedule: async () => false };
+    const row = (text: string, id: string, timestamp?: string) => ({ turnId: "t2", item: { type: "user_message", text, messageId: id }, ...(timestamp === undefined ? {} : { timestamp }) });
+    // Something else of theirs came between the first time and this one, so nobody can tell the order.
+    const between = row("thanks", `msg_${T + 30_000}_q1`, iso(T + 30_100));
+    const then = (text: string, id: string) => resent ? [between, row(text, `${RESENT}${id}`, iso(T + 60_000))] : [row(text, id, none)];
+    const read = (rows: object[]) => async () => ({ entries: rows.map((r, seqStart) => ({ seqStart, ...r })) as never, start: true }), first = (text: string) => row(text, `msg_${T}_y1`, iso(T + 50));
+    const allows = async (rows: object[], all: boolean) => coveredBy(await theirMessages(read(rows), ME, sources, { id: "t2", at: null }, NOW, () => null, all), merge(12), { workspaces: [], prs: OWN, ...(all ? { own: OWN, ended: [] } : {}) })[0]!.by !== null;
+    const starts = async (rows: object[]) => (await developerTurns(read(rows), ME, sources, NOW, 9, () => false)).map(x => x.message);
+    const card = (ask: string, words: string) => `Follow-up answer Q4 (${ask}): ${words}`;
+    const ways: [string, string, (ask: string, words: string) => string][] = [["typed", TYPED, (_, words) => words], ["picked", "click", (ask, words) => card(ask, `B \u2014 ${words}`)], ["wrote on the card", "click", (ask, words) => card(ask, `Something else \u2014 "${words}"`)]];
+    for (const [way, id, say] of ways) {
+      for (const all of [true, false]) {
+        const who = `${way}, ${all ? "an agent" : "the Assistant"}`;
+        assert.equal(await allows([first("merge #12"), ...then(say("Merge acme/app#12?", "Don't merge acme/app#12"), id)], all), false, `their no, ${who}`);
+        assert.equal(await allows(then(say("Merge acme/app#12?", "merge acme/app#12"), id), all), false, `their yes, ${who}`);
+      }
+      assert.equal((await starts([first(DOCS), ...then(say(`${DOCS}?`, "No, don't start it"), id)])).includes(DOCS), false, `a start they took back, ${way}`);
+      assert.deepEqual((await starts(then(say(`${DOCS}?`, DOCS), id))).filter(m => m.includes(DOCS)), [], `a start they asked for, ${way}`);
+    }
+    if (resent) for (const all of [true, false]) assert.equal(await allows([first("merge #12"), between], all), true, "what came between takes nothing back by itself");
+    for (const all of [true, false]) assert.equal(await allows([first("merge #12"), ...then(card("Merge acme/app#12?", "B \u2014 Don't merge acme/app#12"), "agents")], all), true, `another agent's answer changes nothing, ${all}`);
+    assert.ok((await starts([first(DOCS), ...then(card(`${DOCS}?`, "B \u2014 No, don't start it"), "agents")])).includes(DOCS), "nor for a start");
+  });
+
+const RESENT = "smart-session-resend-0f1e2d3c-1111-4222-8333-444455556666-";
+test("a message Smart Session sends again is judged by its first id, with the time they first sent it", async () => {
+  const T = NOW - 600_000, ASK = "Shall I merge acme/app#12?", OWN = ["acme/app#12"], FIRST = `msg_${T + 5_000}_ab12`, FULL = "Prompt is too long", LINE = "line-1";
+  type Row = { say?: string; user?: string; id?: string; at: number };
+  const noted: Ledger = [{ agentId: ME, messageId: LINE, at: new Date(T + 5_000).toISOString(), by: "developer" }], theirs = { ledger: noted };
+  // [what, the chat before it, the message sent again, whether it allows the merge]
+  const again = (user: string, id = `${RESENT}${FIRST}`): Row => ({ user, id, at: T + 60_000 }), offer: Row = { say: ASK, at: T }, full: Row = { say: FULL, at: T + 7_000 }, first = (user: string): Row => ({ user, id: FIRST, at: T + 5_100 });
+  const other = (user: string, id = `msg_${T + 30_000}_cd34`): Row => ({ user, id, at: T + 30_100 });
+  const PLAIN = "8f14e45f-ceea-467f-a0e6-9d2c1f3b7a55", cases: [string, Row[], boolean, { ledger?: Ledger; start?: boolean }?][] = [
+    ["named, and the first one isn't in the chat any more", [again("merge acme/app#12")], true],
+    ["named, and the first one is still there", [first("merge acme/app#12"), full, again("merge acme/app#12")], true],
+    ["a yes to what stood there when they first sent it", [offer, first("yes"), full, again("yes")], true],
+    ["a yes, and the offer came after they first sent it", [{ say: ASK, at: T + 20_000 }, again("yes")], false],
+    ["a yes, with the offer between its two rows", [first("yes"), { say: ASK, at: T + 20_000 }, again("yes")], false],
+    ["they took it back meanwhile", [other("don't merge acme/app#12"), again("merge acme/app#12")], false],
+    ["they took it back meanwhile, and the first one is still there", [first("merge acme/app#12"), full, other("don't merge acme/app#12"), again("merge acme/app#12")], false],
+    ["a no sent again, its first one gone and more of theirs since", [other("merge acme/app#12", `msg_${T + 2_000}_aa11`), other("thanks"), again("don't merge acme/app#12")], false],
+    ["only a /compact of theirs between", [first("merge acme/app#12"), full, other("/compact"), again("merge acme/app#12")], true],
+    ["another message sent again between", [again("Look at the docs too", `${RESENT}msg_${T + 4_000}_ef56`), again("merge acme/app#12")], true],
+    ["a no between that nobody can say they wrote", [other("don't merge acme/app#12", PLAIN), again("merge acme/app#12")], false],
+    ["the same, and the first one is still there", [first("merge acme/app#12"), full, other("don't merge acme/app#12", PLAIN), again("merge acme/app#12")], false],
+    ["a program's message between", [other("Read the notes and carry on.", LINE), again("merge acme/app#12")], true, { ledger: [{ agentId: ME, messageId: LINE, at: new Date(T + 30_000).toISOString() }] }],
+    ["a later no was sent again before it", [{ ...again("don't merge acme/app#12", `${RESENT}msg_${T + 30_000}_cd34`), at: T + 50_000 }, again("merge acme/app#12")], false],
+    ["a no sent again before it, and nobody knows when it was first sent", [{ ...again("don't merge acme/app#12", `${RESENT}${PLAIN}`), at: T + 50_000 }, again("merge acme/app#12")], false],
+    ["it was sent again twice", [{ ...again("merge acme/app#12"), at: T + 50_000 }, again("merge acme/app#12")], true],
+    ["what was read of the chat begins after they first sent it", [{ say: "Working on it.", at: T + 40_000 }, again("merge acme/app#12")], false, { start: false }],
+    ["what was read of the chat begins before that", [{ say: "Working on it.", at: T + 2_000 }, again("merge acme/app#12")], true, { start: false }],
+    ["with an image that didn't come along", [again("merge acme/app#12\n\n(An image came with this message and could not be sent again: the conversation was full when it first arrived.)")], true],
+    ["from a line, by Follow-up's own list", [again("merge acme/app#12", `${RESENT}${LINE}`)], true, theirs],
+    ["the first id isn't theirs", [again("merge acme/app#12", `${RESENT}8f14e45f-ceea-467f-a0e6-9d2c1f3b7a55`)], false],
+    ["a message of Smart Session's own", [again("merge acme/app#12", "smart-session-0f1e2d3c-1111-4222-8333-444455556666")], false],
+    ["something else in front of a typed id", [again("merge acme/app#12", `smart-session-resend-1-${FIRST}`)], false],
+    ["a first id later than its arrival", [again("merge acme/app#12", `${RESENT}msg_${T + 90_000}_ab12`)], false],
+  ];
+  for (const [what, rows, allows, { ledger = [], start = true } = {}] of cases) {
+    const sources = { ledger: async () => ledger, defer: async () => false, session: async () => false, schedule: async () => false };
+    // Everything before the message sent again was over when it came.
+    const entries = [...rows.map((r, i) => ({ seqStart: i, turnId: i === rows.length - 1 ? "t2" : "t1", timestamp: new Date(r.at).toISOString(), item: r.user === undefined ? { type: "assistant_message", text: r.say } : { type: "user_message", text: r.user, messageId: r.id } })),
+      { seqStart: rows.length, turnId: "t2", timestamp: new Date(T + 61_000).toISOString(), item: { type: "tool_call", name: "x" } }], read = async () => ({ entries, start });
+    const asked = (await developerTurns(read as never, ME, sources, NOW, 9, () => false)).map(x => x.message);
+    if (/^(a no between|the same, and|a later no|a no sent again before|what was read|it was sent again)/.test(what)) assert.equal(asked.some(m => m.startsWith("merge")), allows, `${what}, a start`);
+    for (const all of [true, false]) {
+      const said = await theirMessages(read, ME, sources, { id: "t2", at: null }, NOW, () => null, all);
+      assert.equal(coveredBy(said, merge(12), { workspaces: [], prs: OWN, ...(all ? { own: OWN, ended: [] } : {}) })[0]!.by !== null, allows, `${what}, ${all ? "an agent" : "the Assistant"}`);
+      assert.ok(!said.some(m => !m.maybe && m.id.startsWith("smart-session-resend-")), "used words are remembered by the first id");
+    }
+  }
+  const turns = (entries: object[]) => developerTurns(async () => ({ entries: entries.map((e, seqStart) => ({ seqStart, ...e })) as never, start: true }), ME, { ledger: async () => [], defer: async () => false, session: async () => false, schedule: async () => false }, NOW, 9, () => false);
+  const row = (r: Row) => ({ timestamp: new Date(r.at).toISOString(), item: r.user === undefined ? { type: "assistant_message", text: r.say } : { type: "user_message", text: r.user, messageId: r.id } });
+  assert.deepEqual((await turns([offer, first("yes"), full, again("yes")].map(row))).map(x => [x.message, x.proposal.trim(), x.id, x.at]), [["yes", ASK, FIRST, T + 5_000]], "a start: once, with its offer and its time");
+  assert.deepEqual((await turns([other("forget it"), again("start one for the docs")].map(row))).map(x => x.message), [], "a start: nobody can tell the order of their words, so nothing older counts");
+});
+
+test("words used before a full conversation aren't used again when they are sent again", async t => {
+  const f = await world(t), id = `msg_${rowAt(0)}_m0`;
+  f.w.chat = [{ user: "merge #12", id }, { tool: true }];
+  await f.run(merge(12)); assert.deepEqual(f.w.ran, ["acme/app#12"]);
+  f.w.turn = { id: "t3", at: null };
+  f.w.chat.push({ assistant: "Prompt is too long" }, { user: "merge #12", id: `${RESENT}${id}`, turn: "t3" }, { tool: true, turn: "t3" });
+  const said = await f.run(merge(12));
+  assert.deepEqual([f.w.ran, said.why], [["acme/app#12"], "You said it once, and it was done then."]);
+});
+
+test("the card says beside Done what it is about, and why it asks stands under it", async t => {
+  const f = await world(t);
+  f.w.chat = [{ user: "how is #12 doing?" }, { tool: true }];
+  await f.run(merge(12));
+  const [q] = await f.cards();
+  assert.deepEqual([q!.question, q!.title, q!.options.map(o => o.label)], ["Merge acme/app#12", "Merge acme/app#12", ["Done"]]);
+  assert.match(q!.background!, /Open it to do it\.$/);
 });

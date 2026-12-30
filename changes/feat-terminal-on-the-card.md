@@ -1,0 +1,1 @@
+- When an agent asks you to run a command, press Run and it runs right on the card, in a terminal you can type in. Sign-in links open whole, even when they wrap over several lines, and Stop is one press away.

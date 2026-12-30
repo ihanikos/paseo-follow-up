@@ -1,4 +1,5 @@
 import { STOPPED_REASON } from "./stopped-prompt";
+import { COMMAND_ASKS } from "./terminal-run";
 import { MERGE_QUEUED_STATUSES as QUEUED, checksState } from "./pr-status";
 import { dateText } from "./kept-intl";
 export { mergeQueued } from "./pr-status";
@@ -27,7 +28,7 @@ import { groupNeeds, waitingItems, waitsOnOthers } from "./needs-group";
 import { repliedAt } from "./item-reply";
 import { askedFor, askedFrom, noReviewers, reviewerLabel, reviewersAsk } from "./reviewers";
 import { developerMerges, maintainersWait, whoMerges } from "./pr-workflow";
-import { isOpen as questionOpen, questionState, type QuestionState, deferredNow } from "./questions";
+import { isOpen as questionOpen, questionState, type QuestionState, deferredNow, commandRunning, runsNow } from "./questions";
 import { isOutsideId, outsideQuestions, runOpen } from "./outside-run";
 import { flagFate, sectionOf, type InboxRow } from "./inbox";
 import { alertFailed, alertLive, alertNeedKey, alertOrder, type Alert, type AlertField } from "./alerts";
@@ -497,6 +498,9 @@ export const assistantAlerts = (state: Pick<State, "assistant">, now: number): A
 const alertItem = (a: Alert): NeedItem => ({ kind: "alert", key: alertNeedKey(a), source: a.source, alertKey: a.key, severity: a.severity, label: a.action?.label ?? null,
   failed: alertFailed(a), agentId: a.agentId, title: a.title, detail: a.detail ?? "",
   ...(a.action?.opens ? { opens: a.action.opens } : {}), ...(a.action?.field ? { field: a.action.field } : {}), ...(a.repliedAt ? { replied: a.repliedAt } : {}) });
+/** The asks whose command runs (a-running-command-needs-nobody), as items: never listed or counted, only drawn where their card is. */
+export const runningItems = (w: Pick<Workspace, "questions">): NeedItem[] => (w.questions ?? []).filter(q => questionOpen(q) && runsNow(q))
+  .map(q => ({ kind: "question", key: `question:${q.id}`, questionId: q.id, title: q.title, detail: q.question, state: questionState(q), big: q.big }));
 /** A workspace whose Needs you is shown: tracked and not archived. Every other one lists nothing, on purpose. */
 export const needsYouShown = (w: Pick<Workspace, "enable_tracking" | "archived">): boolean => !!w.enable_tracking && !w.archived;
 function computeAllNeeds(w: Workspace, now: number): NeedItem[] {
@@ -516,7 +520,7 @@ function computeAllNeeds(w: Workspace, now: number): NeedItem[] {
   const carried = new Set([...onCards.values()].flat());
   const questionItem = (q: (typeof open)[number], state: QuestionState): NeedItem => {
     const on = onCards.get(q.id);
-    return { kind: "question", key: `question:${q.id}`, questionId: q.id, title: q.title, detail: q.question, state, big: q.big, ...(on ? { alerts: on } : {}) };
+    return { kind: "question", key: `question:${q.id}`, questionId: q.id, title: q.title, detail: `${(q as { running?: { asks?: boolean } }).running?.asks ? COMMAND_ASKS : ""}${q.question}`, state, big: q.big, ...(on ? { alerts: on } : {}) };
   };
   for (const q of open.filter(q => questionState(q) === "stopped")) items.push(questionItem(q, "stopped"));
   // Another plugin's urgent item comes next: the machine or a guard needs a person before work can move.
@@ -765,6 +769,8 @@ function computeLiveLine(w: Workspace, now: number): { icon: LiveIcon; text: str
   // Otherwise it says what the task row says: "<agent> idle", "<agent> closed", "Agent unavailable" or "In progress", with no spinner.
   const live = liveWorkingTask(w);
   if (live) return { icon: "spinner", text: live.title, since: null };
+  const runs = commandRunning(w.questions);
+  if (runs) return { icon: "spinner", text: runs, since: null };
   // A due task is what the agent owes next, so the line names it, not whichever task comes first (a waiting one whose
   // PR is still in review). Stale says so: the agent was told twice and didn't answer.
   const owed = owedTask(w, now);

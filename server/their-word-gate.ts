@@ -9,9 +9,9 @@ import { bareRef } from "../shared/forge";
 import { THREAD_MARK } from "../shared/agent-text.mjs";
 import { TEXT_MAX } from "../shared/ask-text";
 import { writeFileAtomic } from "./atomic-write";
-import { agentDid, type Sources } from "./inbox-classifier";
+import { agentDid, idsOf, type Sources } from "./inbox-classifier";
 import type { ChatTail, TailRow } from "./chat-tail";
-import { maybeTheirs, replyWords, seenBefore, theirOwn, type PromptItem } from "./start-workspace";
+import { judgedAt, maybeTheirs, replyWords, saidInNew, seenBefore, sentAt, shownBefore, theirOwn, type PromptItem } from "./start-workspace";
 import { coveredBy, type Act, type Cover, type Known, type Said, type Target, type Verb } from "./their-word";
 
 /**
@@ -25,24 +25,30 @@ const USED_KEPT_MS = 30 * 86_400_000;
 const PASS_GAP_MS = 5 * 60_000;
 /** A small read of the chat first, and a longer one when the turn began before it. */
 const TAILS = [60, 400] as const;
+/** What an agent was asked for counts until it is done, so only a chat whose newest rows don't allow it is read this far back. */
+const FAR = 1_200;
+/** How long a word to an agent counts for the agents it started. */
+const PASSED_ON_MS = 7 * 86_400_000;
 const CARDS_LINKS_MAX = 10;
 
 type Entry = TailRow;
 /** The turn an agent is in; null when this worker hasn't seen it start. */
 export type TurnNow = { id: string | null; at: number | null } | null;
 type Used = { message: string; verb: Verb; target: string; at: string; /** It named no pull request: used up for all of them. */ loose?: true };
+/** An agent above another one. `own`: its workspace's open pull requests. */
+export type Above = { agent: string; own: readonly string[]; /** Known.ended */ ended?: Known["ended"] };
 /** An agent that isn't the Assistant (a-pr-step-needs-permission): `own` is its workspace's open pull requests, and its words count until it is done. */
-export type WordAs = { own: readonly string[] | null; /** Known.ended */ ended?: Known["ended"]; refuse(covers: readonly Cover[]): Promise<unknown> };
+export type WordAs = { own: readonly string[] | null; /** Known.ended */ ended?: Known["ended"]; /** The agents above it, by Paseo's parent link: a word to them is one to it, about their own pull requests. */ family?: readonly Above[]; refuse(covers: readonly Cover[]): Promise<unknown> };
 
 /**
  * The developer's messages since the Assistant's last finished answer, oldest first: every one of this turn, and the ones
  * still unanswered when it began. Not knowing when the turn began, only the chat's newest prompt can count.
  */
-export async function theirMessages(read: (limit: number) => Promise<ChatTail>, agentId: string, sources: Sources, turn: TurnNow, now: number, questionOf: (id: string) => string | null = () => null, /** Not only this turn's: what an agent was asked for holds until it is done. */ all = false): Promise<Said[]> {
-  let entries: Entry[] = [], from = 0;
-  for (const limit of all ? TAILS.slice(-1) : TAILS) {
+export async function theirMessages(read: (limit: number) => Promise<ChatTail>, agentId: string, sources: Sources, turn: TurnNow, now: number, questionOf: (id: string) => string | null = () => null, /** Not only this turn's: what an agent was asked for holds until it is done. */ all: boolean | number = false): Promise<Said[]> {
+  let entries: Entry[] = [], from = 0, start = false;
+  for (const limit of typeof all === "number" ? [all] : all ? TAILS.slice(-1) : TAILS) {
     const tail = await read(limit);
-    entries = tail.entries;
+    entries = tail.entries; start = tail.start;
     if (all) break;
     const earlier = (e: Entry) => turn!.id && e.turnId ? e.turnId !== turn!.id : turn!.at === null || !(Date.parse(e.timestamp ?? "") >= turn!.at);
     from = turn && (turn.id || turn.at !== null) ? entries.findLastIndex(e => agentDid(e.item) && earlier(e)) + 1 : entries.findLastIndex(e => isPrompt(e.item));
@@ -51,32 +57,42 @@ export async function theirMessages(read: (limit: number) => Promise<ChatTail>, 
   // A prompt of this turn can stand before the last line of the answer before it. The id is this turn's only while the
   // chat's newest entry has it: a turn that began without one leaves the last turn's here.
   const running = turn?.id && entries.at(-1)?.turnId === turn.id ? turn.id : null;
-  const out: Said[] = [];
+  const out: Said[] = [], again = new Set<number>();
+  // One Smart Session sent again speaks from its first row, with what stood before it there.
+  // When nobody can tell the order of their words any more it allows nothing, and a no in it still counts.
+  const speaks = async (i: number): Promise<boolean | "maybe"> => { if (again.has(i)) return true; if (all && shownBefore(entries, i)) return false; const at = await judgedAt({ entries, start }, i, agentId, sources); return at === null ? "maybe" : at === i; };
+  if (!all) for (const [i, e] of entries.entries()) if (isPrompt(e.item) && (i >= from || running && e.turnId === running)) { const at = await judgedAt({ entries, start }, i, agentId, sources); if (at !== null && at !== i) again.add(at); }
   let said = "", talking = false, lines: number[] = [];
   for (const [i, e] of entries.entries()) {
     const item = e.item as { type?: string; text?: unknown; messageId?: string; clientMessageId?: string } | null;
     if (item?.type === "assistant_message" && typeof item.text === "string") { said = talking ? `${said}\n${item.text}` : item.text; lines = talking ? [...lines, i] : [i]; talking = true; continue; }
     talking = false;
-    if (!isPrompt(item) || (i < from && !(running && e.turnId === running))) continue;
-    const at = Date.parse(e.timestamp ?? "") || undefined;
-    // Past what `claim` remembers, or nobody knows how old: it may have been used already.
-    if (all && at === undefined || at !== undefined && now - at >= USED_KEPT_MS) continue;
-    const own = await theirOwn(item as PromptItem, at ?? now, agentId, sources), text = own ?? await maybeTheirs(item as PromptItem, agentId, sources), when = at === undefined ? {} : { at };
+    // A bare /compact is for the program, and says nothing about what they asked for.
+    if (!isPrompt(item) || COMPACT.test(String(item!.text)) || i < from && !(running && e.turnId === running) && !again.has(i)) continue;
+    const how = await speaks(i);
+    if (!how) continue;
+    const arrived = Date.parse(e.timestamp ?? "") || undefined, sent = await sentAt(entries, i, agentId, sources), at = sent ?? arrived;
+    // Past what `claim` remembers: it may have been used already.
+    if (at !== undefined && now - at >= USED_KEPT_MS) continue;
+    // Nobody knows how old it is, so it may have been used too: it allows nothing, and a no in it, or on a card, still takes back.
+    const unsure = how === "maybe" || arrived === undefined;
+    const own = await theirOwn(item as PromptItem, arrived ?? now, agentId, sources, saidInNew({ entries, start }, i, agentId, sources)), text = own ?? await maybeTheirs(item as PromptItem, agentId, sources), when = { ...(at === undefined ? {} : { at }), ...(sent === null ? {} : { sent }) };
     if (!text) continue;
     const raw = (item as { text: string }).text, reply = replyWords(raw) !== raw;
-    const id = item!.messageId ?? item!.clientMessageId ?? `seq-${e.seqStart}`, answers = own ? answersOf(own) : null;
+    const id = idsOf(item!)[0] ?? `seq-${e.seqStart}`, answers = own ? answersOf(own) : null;
     if (!answers) {
       const about = reply || aboutAnother(raw) ? "" : said, seen = !about || lines.every(await seenBefore(entries, i, agentId, sources));
-      out.push({ id, text: text.replace(/^\[voice \d+:\d\d\] /gm, ""), before: seen ? about : "", ...(seen ? {} : { unseen: about }), ...(own ? {} : { maybe: true as const }), ...when });
+      out.push({ id, text: text.replace(/^\[voice \d+:\d\d\] /gm, ""), before: seen ? about : "", ...(seen ? {} : { unseen: about }), ...(own && !unsure ? {} : { maybe: true as const }), ...when });
       continue;
     }
     // A pick isn't their words, so it allows nothing; one that says no still takes back what they said before it.
-    for (const a of answers) out.push(a.typed ? { id: `${id}:${a.id}`, text: a.typed, before: questionOf(a.id) ?? a.question, ...when } : { id: `${id}:${a.id}`, text: a.picked, before: "", picked: true, ...when });
+    for (const a of answers) out.push(a.typed ? { id: `${id}:${a.id}`, text: a.typed, before: questionOf(a.id) ?? a.question, ...(unsure ? { maybe: true as const } : {}), ...when } : { id: `${id}:${a.id}`, text: a.picked, before: "", picked: true, ...when });
   }
   return out;
 }
 /** On a line, under another agent's message or quoting an older one: "yes" and "it" are about that, not the Assistant's last message. */
 const aboutAnother = (raw: string): boolean => raw.split("\n").some(l => l.startsWith(THREAD_MARK) && /^A reply to: |\(agent [^)]*\) sent the developer this/.test(l.slice(THREAD_MARK.length)));
+const COMPACT = /^\s*\/compact\s*$/;
 const isPrompt = (item: unknown): boolean => {
   const i = item as { type?: string; text?: unknown } | null;
   if (i?.type !== "user_message" || typeof i.text !== "string") return false;
@@ -85,7 +101,7 @@ const isPrompt = (item: unknown): boolean => {
 };
 
 const DO: Record<Verb, string> = { merge: "Merge", "merge-when-ready": "Merge when ready:", "fast-track": "Fast-track", approve: "Approve", unapprove: "Take back your approval of", review: "Send your review of", "request-changes": "Request changes on", reply: "Reply on", close: "Close", archive: "Archive", report: "File",
-  open: "Open", ready: "Mark ready for review:", draft: "Turn back into a draft:", "ask-review": "Ask for a review on", "unask-review": "Take back a review request on", label: "Add a label to", unlabel: "Remove a label from", assign: "Assign", unassign: "Unassign", retarget: "Change the base branch of", resolve: "Resolve a thread on" };
+  open: "Open", ready: "Mark ready for review:", draft: "Turn back into a draft:", "ask-review": "Ask for a review on", "unask-review": "Take back a review request on", label: "Add a label to", unlabel: "Remove a label from", assign: "Assign", unassign: "Unassign", retarget: "Change the base branch of", resolve: "Resolve a thread on", reopen: "Reopen", comment: "Comment on", update: "Update" };
 const WHAT: Record<Target["kind"], [string, string]> = { pr: ["pull request", "pull requests"], issue: ["issue", "issues"], workspace: ["workspace", "workspaces"], report: ["report", "reports"] };
 const REASON = { completed: "as completed", not_planned: "as not planned", duplicate: "as a duplicate" } as const;
 /** "Merge acme/app#12", "Archive 3 workspaces". */
@@ -153,13 +169,19 @@ export class TheirWord {
    * `saw`: the run's own answer, when what it returns is a shorter one.
    */
   async run(caller: string, act: Act, work: (saw: (answer: unknown) => void) => Promise<unknown>, as?: WordAs): Promise<unknown> {
-    const refuse = (covers: readonly Cover[]) => as ? as.refuse(covers) : this.refuse(caller, act, covers);
+    const refuse = async (covers: readonly Cover[]) => await as?.refuse(covers) ?? this.refuse(caller, act, covers);
     let covers: Cover[];
     try {
       const questions = (await this.d.store.snapshot()).assistant?.questions ?? [];
       const asked = (id: string) => { const q = questions.find(q => q.id === id); return q ? [q.title, q.question, q.text].filter(Boolean).join("\n") : null; };
-      const [messages, known] = await Promise.all([theirMessages(limit => this.d.read(caller, limit), caller, this.d.sources, this.d.turn(caller), this.now(), asked, !!as?.own), this.d.known()]);
-      covers = coveredBy(messages, act, as?.own ? { ...known, own: as.own, ended: as.ended ?? [] } : known);
+      const known = await this.d.known(), judge = async (all: boolean | number) => {
+        const { said, cut } = await this.messages(caller, asked, all, as?.family ?? []), covers = coveredBy(said, act, as?.own ? { ...known, own: as.own, ended: as.ended ?? [] } : known);
+        // A later no can stand in the rows of another chat that weren't read, unless their word is newer than all of those.
+        const sure = (id: string) => said.filter(m => m.id === id).every(m => [...cut].every(([chat, from]) => chat === (m.chat ?? caller) || (m.at !== undefined && m.at > from)));
+        return { cut: cut.size > 0, covers: as?.own ? covers.map(c => c.by && !sure(c.by) ? { ...c, by: null, why: "Follow-up couldn't read the whole chat to see whether you took it back." } : c) : covers };
+      };
+      const near = await judge(!!as?.own);
+      covers = as?.own && near.cut && near.covers.some(c => !c.by) ? (await judge(FAR)).covers : near.covers;
     } catch (error) {
       console.warn(`[follow-up] couldn't read what the developer said before ${act.verb}: ${messageOf(error)}`);
       return refuse(act.targets.map(target => ({ target, by: null, why: "Follow-up couldn't read the chat just now to see whether you said so." })));
@@ -182,6 +204,19 @@ export class TheirWord {
     return out;
   }
 
+  /** Theirs to this agent, and with `family` to the agents above it, in the order they wrote them: a later no takes back what an earlier one allowed. `cut`: the chats with rows before these that weren't read, and when the oldest one that was is from. */
+  private async messages(caller: string, asked: (id: string) => string | null, all: boolean | number, family: readonly Above[]): Promise<{ said: Said[]; cut: ReadonlyMap<string, number> }> {
+    const cut = new Map<string, number>();
+    const of = (agent: string) => theirMessages(async limit => { const tail = await this.d.read(agent, limit); const from = Date.parse(tail.entries[0]?.timestamp ?? ""); if (tail.start) cut.delete(agent); else cut.set(agent, Number.isFinite(from) ? from : Infinity); return tail; }, agent, this.d.sources, this.d.turn(agent), this.now(), asked, all);
+    const own = await of(caller), since = this.now() - PASSED_ON_MS;
+    const above = await Promise.all(family.map(async f => (await of(f.agent)).map((m): Said => ({ ...m, chat: f.agent, ...(f.own.length ? { own: f.own } : {}), ...(f.ended?.length ? { ended: f.ended } : {}),
+      // Without its own id it can't be used up for both of them, and without a time, or after so long, nobody knows that it still holds: it only takes back.
+      ...(m.id.startsWith("seq-") || m.at === undefined || m.at < since ? { maybe: true as const } : {}) }))));
+    if (!above.some(a => a.length)) return { cut, said: own };
+    // One without a time stands as late as it can: just before the next one of its own chat, else last.
+    const placed = [...above, own].flatMap(chat => { let next = Infinity; return [...chat].reverse().map(m => ({ m, at: next = m.at ?? next })).reverse(); });
+    return { cut, said: placed.map((x, i) => ({ ...x, i })).sort((a, b) => a.at === b.at ? a.i - b.i : a.at - b.at).map(x => x.m) };
+  }
   private turnOf<T>(work: () => Promise<T>): Promise<T> { const next = this.tail.then(work); this.tail = next.catch(() => undefined); return next; }
   private async load(): Promise<Used[]> {
     if (this.used) return this.used;
@@ -198,15 +233,16 @@ export class TheirWord {
   /** Every target's words are used up in one write, or none are. */
   private claim(act: Act, covers: readonly Cover[]): Promise<Cover[]> {
     return this.turnOf(async () => {
+      const key = (c: Cover) => act.part ? `${c.target.key} ${act.part}` : c.target.key;
       const now = this.now(), used = (await this.load()).filter(u => now - Date.parse(u.at) < USED_KEPT_MS);
-      const taken = (c: Cover) => used.some(u => u.message === c.by && u.verb === act.verb && (c.loose || u.loose || u.target === c.target.key));
+      const taken = (c: Cover) => used.some(u => u.message === c.by && u.verb === act.verb && ((!act.part && (c.loose || u.loose)) || u.target === key(c)));
       if (covers.some(taken)) return covers.map(c => taken(c) ? { ...c, by: null, why: "You said it once, and it was done then." } : c);
-      await this.save([...used, ...covers.map(c => ({ message: c.by!, verb: act.verb, target: c.target.key, at: new Date(now).toISOString(), ...(c.loose ? { loose: true as const } : {}) }))]);
+      await this.save([...used, ...covers.map(c => ({ message: c.by!, verb: act.verb, target: key(c), at: new Date(now).toISOString(), ...(c.loose ? { loose: true as const } : {}) }))]);
       return [...covers];
     });
   }
   private giveBack(covers: readonly Cover[], act: Act): Promise<void> {
-    return this.turnOf(async () => this.save((await this.load()).filter(u => !covers.some(c => u.message === c.by && u.verb === act.verb && u.target === c.target.key))));
+    return this.turnOf(async () => this.save((await this.load()).filter(u => !covers.some(c => u.message === c.by && u.verb === act.verb && u.target === (act.part ? `${c.target.key} ${act.part}` : c.target.key)))));
   }
 
   /** The refusal: a card in Needs you that opens what it is about. The one already open for it is kept, and one for a part of it is replaced. */
@@ -259,11 +295,12 @@ const kindOf = (verb: string): "pr" | "issue" | "workspace" | "report" => verb =
 function wordCard(act: Act, covers: readonly Cover[], at: { id: string; askedBy: string; at: string; mode: QuestionMode }): Question {
   const n = act.targets.length, names = act.targets.map(t => t.name), text = cut(textOf(act));
   const list = names.slice(0, 5).join(", ") + (n > 5 ? ` and ${n - 5} more` : "");
-  const more = n > 5 ? `All of them: ${names.join(", ")}` : null;
+  const more = n > 5 ? `All of them: ${names.join(", ")}` : null, title = questionTitle(clipText(actTitle(act), QUESTION_ASK_TITLE_MAX));
+  const said = [n > 1 ? `${list}.` : null, whyLine(act, covers), act.where ? `It goes to ${act.where}.` : null, `Open ${n === 1 ? "it" : "each"} to do it.`].filter(Boolean).join(" ");
   return {
-    id: at.id, title: questionTitle(clipText(actTitle(act), QUESTION_ASK_TITLE_MAX)),
-    question: clipText([n > 1 ? `${list}.` : null, whyLine(act, covers), act.where ? `It goes to ${act.where}.` : null, `Open ${n === 1 ? "it" : "each"} to do it.`].filter(Boolean).join(" "), 1900),
-    options: [{ ...TASK_DONE }], recommend: null, big: null, background: more ? clipText(more, 3900) : null,
+    // What every row and message shows beside Done is what it is about; why it asks stands under it (`background`).
+    id: at.id, title, question: title,
+    options: [{ ...TASK_DONE }], recommend: null, big: null, background: clipText([said, more].filter(Boolean).join("\n\n"), 3900),
     links: act.targets.flatMap(t => t.url ? [{ url: t.url, label: clipText(`Open ${t.name}`, 200) }] : []).slice(0, CARDS_LINKS_MAX),
     prKey: null, taskId: null, taskRevision: null, askedBy: at.askedBy, askedAt: at.at, mode: at.mode, answer: null, closed: null, via: "needs_you", need: "action",
     ...(text ? { text } : {}), awaits: awaitsOf(act),

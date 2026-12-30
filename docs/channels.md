@@ -436,6 +436,8 @@ Assistant's messages and for those Follow-up posts by itself:
   text. Answered, closed or changed since: it says that, and shows nothing. It answers nothing.
 - **Never cut.** A text to paste that is longer than one message isn't split, because half a command does something else:
   the press says to open the card. Instructions too long for one message go on in further ones, split at line ends.
+  A decision too long for Telegram has less under its title, never part of a link (`clipLinked`). An answer that doesn't fit in
+  its message is shown shorter there; the recorded one is whole.
 - **Hidden parts.** Everything passes the line's redaction. When it hid a part, the line over the text says so. When it hid a
   part of the message, or of what the new agent is told, a press on an option that does something does nothing and says to
   open the card. So does a start whose names don't fit.

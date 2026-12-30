@@ -1,3 +1,4 @@
+import { clipText } from "../shared/clip-text";
 import { endsOnStoppedPrompt } from "../shared/stopped-prompt";
 import type { TurnLoad } from "./turn-load";
 import { realPrError } from "../shared/pr-error";
@@ -940,7 +941,7 @@ export class Inbox {
    * recorded answer instead of sending it twice. The messageId is derived from it, so Paseo's own receipts also make a
    * resend a no-op.
    */
-  async briefAction(agentId: string, input: { briefId: string; decisionId?: string; choice?: string; words?: string; choices?: { decisionId: string; choice: string; words?: string }[]; move?: "retry" | "done"; answerId?: string; images?: ImageRef[]; reply?: string }, actor: Actor = DEVELOPER): Promise<Brief> {
+  async briefAction(agentId: string, input: { briefId: string; decisionId?: string; choice?: string; words?: string; choices?: { decisionId: string; choice: string; words?: string }[]; move?: "retry" | "done"; answerId?: string; images?: ImageRef[]; reply?: string; /** What Follow-up saw of the command, with Done (invariant 1537). */ note?: string }, actor: Actor = DEVELOPER): Promise<Brief> {
     const state = await this.store.snapshot();
     const b = state.entries[agentId]?.brief;
     // The same answer again (Retry after a lost reply, a double click): what was recorded, and delivery resumed if it had failed.
@@ -981,7 +982,7 @@ export class Inbox {
       text = briefReply(b.ask, input.reply); event = { type: "reply" };
     } else if (input.move === "done") {
       if (b.kind !== "action") throw new Error("Only an Action brief can be marked done. Answer a decision with its options.");
-      text = `Done: ${b.ask}`; event = { type: "done" };
+      text = `Done: ${b.ask}${input.note ? `\n${input.note}` : ""}`; event = { type: "done" };
     } else if (input.choices) {
       // A multi-decision card sends every pick in one message; at least one, each a real option of its decision.
       const picks: Record<string, string> = {}; const words: Record<string, string> = {};
@@ -1044,6 +1045,21 @@ export class Inbox {
     }
     this.after(() => this.flush(appends));
     return result;
+  }
+
+  /** Open asks of this workspace that show this command (invariant 1537). */
+  async commandBriefs(workspaceId: string, command: string): Promise<{ agentId: string; brief: Brief }[]> {
+    return Object.entries((await this.store.snapshot()).entries).flatMap(([agentId, e]) => e.brief?.state === "open" && e.brief.command === command && e.brief.workspaceId === workspaceId ? [{ agentId, brief: e.brief }] : []);
+  }
+  /** Its command is running from the card (`running`), or how it ended (`ran`): one takes the other's place. */
+  async commandIs(agentId: string, briefId: string, now: Pick<Brief, "ran" | "running">): Promise<void> {
+    await this.store.mutate(s => { const b = s.entries[agentId]?.brief; if (b?.id === briefId && b.state === "open") { b.ran = now.ran; b.running = now.running; } });
+  }
+  /** No brief says this terminal's command runs any more, whatever became of the brief (`running-means-heard`). */
+  async notRunning(terminal: string): Promise<boolean> {
+    const has = (b: Brief | null | undefined) => b?.running?.terminal === terminal;
+    if (!Object.values((await this.store.snapshot()).entries).some(e => has(e.brief))) return false;
+    await this.store.mutate(s => { for (const e of Object.values(s.entries)) if (has(e.brief)) delete e.brief!.running; }); return true;
   }
 
   /** Background work after an RPC replied; failures are kept on the record, never thrown at nobody. Tests await `idle()`. */
@@ -1628,7 +1644,7 @@ export class Inbox {
       // (a-running-agent-is-not-finished, running-is-not-stale).
       const running = ["running", "initializing"].includes(agent.status);
       const turnStartedAt = !running ? null : turn ? new Date(turn.at).toISOString() : agent.lastUserMessageAt ?? null;
-      const flagged = liveFlag(agent.status, e?.needs ?? null, e?.brief ? { kind: e.brief.kind, source: e.brief.source, state: e.brief.state, ask: e.brief.ask, questionIds: e.brief.questionIds, at: e.brief.at, ...(reviewersBriefPr(e.brief) ? { prKey: reviewersBriefPr(e.brief)! } : {}), ...(e.brief.quiet ? { quiet: true } : {}) } : null, turnStartedAt, !!agent.backgroundWork, this.waitingMains.has(agent.id));
+      const flagged = liveFlag(agent.status, e?.needs ?? null, e?.brief ? { kind: e.brief.kind, source: e.brief.source, state: e.brief.state, ask: e.brief.ask, questionIds: e.brief.questionIds, at: e.brief.at, ...(reviewersBriefPr(e.brief) ? { prKey: reviewersBriefPr(e.brief)! } : {}), ...(e.brief.quiet ? { quiet: true } : {}), ...(e.brief.running || e.brief.ran ? { commandAt: `${(e.brief.running ?? e.brief.ran)!.at}${e.brief.running?.asks ? " asks" : ""}`, ...(e.brief.running ? { running: true, ...(e.brief.command ? { command: clipText(e.brief.command, 200) } : {}), ...(e.brief.running.asks ? { asks: true } : {}) } : {}) } : {}) } : null, turnStartedAt, !!agent.backgroundWork, this.waitingMains.has(agent.id));
       const live = alerted.has(agent.id) ? besideAlert(flagged) : flagged;
       return {
       agentId: agent.id, workspaceId: agent.workspaceId, title: agent.title || "Agent",
