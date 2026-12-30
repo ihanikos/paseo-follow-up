@@ -108,7 +108,7 @@ export class PrWorkflowStore {
   /** pr-workflow.json, written behind the reply (an-ack-never-waits-on-the-disk, server/write-behind.ts). */
   readonly persist: WriteBehind<PrWorkflowConfig>;
   constructor(readonly directory: string, private probe: Probe = fsProbe(), private now = Date.now, private ttl = 600_000) {
-    this.persist = new WriteBehind({ path: this.path, encode: config => JSON.stringify(config, null, 2) });
+    this.persist = new WriteBehind({ path: this.path, encode: config => JSON.stringify(config, null, 2), forget: () => { this.cached = null; } });
   }
   private get path() { return join(this.directory, "pr-workflow.json"); }
   /** Waits for the mutations in flight, then writes what is pending; the worker's stop calls it. */
@@ -118,7 +118,7 @@ export class PrWorkflowStore {
     if (this.cached) return this.cached;
     let config: PrWorkflowConfig;
     // Version 1 (fields per repository) moves to Workflows here, every repository's settings kept (`fromV1`).
-    try { config = parseConfig(JSON.parse(await readFile(this.path, "utf8"))); }
+    try { config = parseConfig(JSON.parse(await this.persist.read())); }
     catch (error) {
       // An unreadable file means the defaults (auto everywhere), never an error that stops merging or tracking.
       config = emptyPrWorkflowConfig();

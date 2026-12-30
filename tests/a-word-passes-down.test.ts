@@ -10,7 +10,7 @@ import { tempDir, testStore } from "./support/store-temp-dir";
 // a-pr-step-needs-permission: what the developer allowed an agent, the agents it started may do too, by Paseo's parent link and nothing else (docs/prs.md#agents-ask-first). Invented data only.
 
 const KEY = "example/app#1", DAY = 86_400_000, SEC = 1e3;
-type Line = { user?: string; assistant?: string; compaction?: true; tool?: true; at: number; id?: string };
+type Line = { user?: string; assistant?: string; compaction?: true; tool?: true; /** Absent: the row has no time. */ at?: number; id?: string };
 async function world(t: TestContext) {
   const dir = await tempDir(t, "word-down-"), store = testStore(Store, dir);
   await store.mutate(s => { s.workspaces = [workspace({ prs: [pr({ snapshot: snapshot({ state: "OPEN" }) })] })]; });
@@ -19,7 +19,7 @@ async function world(t: TestContext) {
   const make = () => {
     const word = new TheirWord({
       directory: dir, applies: async () => false, turn: () => ({ id: "t1", at: null }), sources: { ledger: async () => [], defer: async () => false, session: async () => false, schedule: async () => false } as never,
-      read: async (id, limit) => { limits.push(limit); reads.push(id); const all = chats[id] ?? []; return { entries: all.map((l, i) => ({ seqStart: i, timestamp: new Date(l.at).toISOString(), turnId: "t1", item: l.user !== undefined ? { type: "user_message", text: l.user, ...(l.id === "" ? {} : { messageId: l.id }) } : l.compaction ? { type: "compaction" } : l.tool ? { type: "tool_call", name: "shell" } : { type: "assistant_message", text: l.assistant } })).slice(-limit), start: all.length <= limit } as never; },
+      read: async (id, limit) => { limits.push(limit); reads.push(id); const all = chats[id] ?? []; return { entries: all.map((l, i) => ({ seqStart: i, ...(l.at === undefined ? {} : { timestamp: new Date(l.at).toISOString() }), turnId: "t1", item: l.user !== undefined ? { type: "user_message", text: l.user, ...(l.id === "" ? {} : { messageId: l.id }) } : l.compaction ? { type: "compaction" } : l.tool ? { type: "tool_call", name: "shell" } : { type: "assistant_message", text: l.assistant } })).slice(-limit), start: all.length <= limit } as never; },
       known: async () => ({ workspaces: [], prs: [KEY, ...Object.values(elsewhere).flat()] }), holder: async () => { throw new Error("unused"); }, store, mode: async () => "work-around", over: async () => new Map(), now: () => clock,
     });
     const holder = async (id: string) => { const w = (await store.snapshot()).workspaces[0]!; return elsewhere[id] ? { ...w, prs: elsewhere[id].map(key => pr({ key, snapshot: snapshot({ state: "OPEN" }) })) } : w; };
@@ -65,6 +65,23 @@ test("what the parent itself wrote, an old word and one without an id pass nothi
   f.say("lead", "Mark #1 ready", clock - 7 * DAY - SEC);
   f.say("lead", "Mark #1 ready", clock - 1, "");
   assert.equal(await f.may("child"), false);
+});
+
+test("a no to an agent above takes back also without a time, without an id or after a long time", async t => {
+  for (const no of [{ id: "line-no" }, { id: "msg_no" }, { id: "", at: clock - 2 * SEC }]) {
+    const f = await world(t);
+    f.say("lead", "Mark #1 ready", clock - 4 * SEC); f.say("child", "Mark #1 ready", clock - 3 * SEC);
+    f.chats.lead!.push({ user: "Don't mark #1 ready", ...no });
+    assert.equal(await f.may("child"), false, JSON.stringify(no));
+    f.say("lead", "Mark #1 ready", clock - SEC);
+    assert.equal(await f.may("child"), true, "and yes again, after it in the same chat");
+  }
+  const g = await world(t);
+  g.say("child", "Mark #1 ready", clock - 9 * DAY); g.say("lead", "Don't mark #1 ready", clock - 8 * DAY);
+  assert.equal(await g.may("child"), false, "a word to itself counts longer than one to an agent above, and so does the no");
+  const h = await world(t);
+  h.chats.lead = [{ user: "Mark #1 ready", id: "line-yes" }];
+  assert.equal(await h.may("child"), false, "a yes without a time allows nothing");
 });
 
 test("a compaction and a long chat lose nothing, and only a chat that doesn't allow it is read further back", async t => {

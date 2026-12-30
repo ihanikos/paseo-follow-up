@@ -23,7 +23,7 @@ export type Act = {
   /** What goes along and can't be shown here, in one sentence: it is always a card. */ unseen?: string;
   /** Where the text goes, for the card. */ where?: string;
   /** Whom or what a step names: logins, labels, a branch. `also`: what else they may call it. */ names?: readonly { is: string; also?: readonly string[] }[];
-  /** Whom each pull request asks, by its key, where that isn't `names` for every one. */ each?: Readonly<Record<string, readonly string[]>>;
+  /** Whom each pull request asks, or the branch it goes to, by its key, where that isn't `names` for every one. */ each?: Readonly<Record<string, readonly string[]>>;
   /** What fits two people of the lists it was read from, as `foldName` writes it: it names neither. */ vague?: readonly string[];
   /** Every one of `names` is what the developer saved for this, so "add the reviewers" is enough. */ saved?: true;
   /** The call named nobody and `names` was filled in, so no setting allows it: the developer sees who it is. */ filled?: true;
@@ -355,6 +355,14 @@ function writes(text: string, name: string, verb: Verb): boolean {
   const found = [...flat(text).matchAll(new RegExp(`(?<![^\\s,;:("'\`\u201c*@])${near}(?=[\\s,;!?)"'\`\u201d*]|[.:](?:[\\s"*]|$)|$)`, "giu"))].map(m => m[0]);
   return found.length > 0 && found.every(f => verb === "retarget" ? f === name : f.toLowerCase() === flat(name).toLowerCase());
 }
+/** What a step names on one of its pull requests: a branch letter for letter, people and labels in any case. */
+export function namesOn(act: Act, key: string): Act["names"] {
+  const form = (s: string) => act.verb === "retarget" ? s : s.toLowerCase(), here = act.each?.[key]?.map(form);
+  return here ? act.names?.filter(n => here.includes(form(n.is))) : act.names;
+}
+/** One pull request goes to one branch: naming another one's beside it doesn't say which goes where. */
+const mixesBranches = (act: Act, here: Act["names"], names: readonly string[]): boolean => act.verb === "retarget" && !!act.each
+  && names.some(x => act.names!.some(n => calls(n.is) === calls(x)) && !here!.some(n => calls(n.is) === calls(x)));
 /** Whether what they named is everything this step names. `text`: where they named it. */
 const namesAll = (act: Act, names: readonly string[], text: string): boolean => names.length ? act.names!.every(n => names.some(x => !act.vague?.includes(foldName(x)) && [n.is, ...n.also ?? []].some(y => calls(y) === calls(x))) && (!AS_WRITTEN.has(act.verb) || writes(text, n.is, act.verb))) : !!act.saved;
 
@@ -380,7 +388,7 @@ export function coveredBy(messages: readonly Said[], act: Act, known: Known): Co
   const one = (target: Target): Cover => {
     let by: Said | null = null, why = NOT_SAID(act.verb), loose = false;
     // Only whom this one asks, when each asks its own.
-    const here = act.each?.[target.key]?.map(l => l.toLowerCase()), its = here ? { ...act, names: act.names?.filter(n => here.includes(n.is.toLowerCase())) } : act;
+    const its = act.each ? { ...act, names: namesOn(act, target.key) } : act;
     if (act.unseen) return { target, by, why: act.unseen };
     for (const e of events) {
       if (e.kind === "no") {
@@ -398,7 +406,8 @@ export function coveredBy(messages: readonly Said[], act: Act, known: Known): Co
       if (act.verb === "close" && order && (act.reason ?? "completed") !== (order.reason ?? "completed")) { why = "You haven't said to close it for this reason."; continue; }
       if (act.reason === "duplicate" && act.of !== undefined && order && order.of !== act.of) { why = "You haven't said which issue it repeats."; continue; }
       if ((e.text !== null && !(act.texts ?? []).some(t => flat(t) === e.text)) || (act.texts ?? []).some(t => ![...quoted(e.said.text), ...quoted(e.said.before)].includes(flat(t)))) { why = "You haven't seen this text."; continue; }
-      if (its.names && !namesAll(its, (order ?? offers(e.said.before, act.verb, known))?.names ?? [], order ? e.said.text : e.said.before)) { why = `You haven't said ${act.verb === "retarget" ? "this branch" : act.verb === "label" || act.verb === "unlabel" ? "this label" : "these names"}.`; continue; }
+      const told = its.names ? (order ?? offers(e.said.before, act.verb, known))?.names ?? [] : [];
+      if (its.names && (mixesBranches(act, its.names, told) || !namesAll(its, told, order ? e.said.text : e.said.before))) { why = `You haven't said ${act.verb === "retarget" ? "this branch" : act.verb === "label" || act.verb === "unlabel" ? "this label" : "these names"}.`; continue; }
       if (e.mixed) { why = e.mixed; continue; }
       by = e.said; loose = !names;
     }

@@ -72,19 +72,21 @@ export async function theirMessages(read: (limit: number) => Promise<ChatTail>, 
     const how = await speaks(i);
     if (!how) continue;
     const arrived = Date.parse(e.timestamp ?? "") || undefined, at = await sentAt(entries, i, agentId, sources) ?? arrived;
-    // Past what `claim` remembers, or nobody knows how old: it may have been used already.
-    if (arrived === undefined || at === undefined || now - at >= USED_KEPT_MS) continue;
-    const own = how === "maybe" ? null : await theirOwn(item as PromptItem, arrived, agentId, sources, saidInNew({ entries, start }, i, agentId, sources)), text = own ?? await maybeTheirs(item as PromptItem, agentId, sources), when = { at };
+    // Past what `claim` remembers: it may have been used already.
+    if (at !== undefined && now - at >= USED_KEPT_MS) continue;
+    // Nobody knows how old it is, so it may have been used too: it allows nothing, and a no in it, or on a card, still takes back.
+    const unsure = how === "maybe" || arrived === undefined;
+    const own = await theirOwn(item as PromptItem, arrived ?? now, agentId, sources, saidInNew({ entries, start }, i, agentId, sources)), text = own ?? await maybeTheirs(item as PromptItem, agentId, sources), when = at === undefined ? {} : { at };
     if (!text) continue;
     const raw = (item as { text: string }).text, reply = replyWords(raw) !== raw;
     const id = idsOf(item!)[0] ?? `seq-${e.seqStart}`, answers = own ? answersOf(own) : null;
     if (!answers) {
       const about = reply || aboutAnother(raw) ? "" : said, seen = !about || lines.every(await seenBefore(entries, i, agentId, sources));
-      out.push({ id, text: text.replace(/^\[voice \d+:\d\d\] /gm, ""), before: seen ? about : "", ...(seen ? {} : { unseen: about }), ...(own ? {} : { maybe: true as const }), ...when });
+      out.push({ id, text: text.replace(/^\[voice \d+:\d\d\] /gm, ""), before: seen ? about : "", ...(seen ? {} : { unseen: about }), ...(own && !unsure ? {} : { maybe: true as const }), ...when });
       continue;
     }
     // A pick isn't their words, so it allows nothing; one that says no still takes back what they said before it.
-    for (const a of answers) out.push(a.typed ? { id: `${id}:${a.id}`, text: a.typed, before: questionOf(a.id) ?? a.question, ...when } : { id: `${id}:${a.id}`, text: a.picked, before: "", picked: true, ...when });
+    for (const a of answers) out.push(a.typed ? { id: `${id}:${a.id}`, text: a.typed, before: questionOf(a.id) ?? a.question, ...(unsure ? { maybe: true as const } : {}), ...when } : { id: `${id}:${a.id}`, text: a.picked, before: "", picked: true, ...when });
   }
   return out;
 }
@@ -207,9 +209,13 @@ export class TheirWord {
     const cut = new Map<string, number>();
     const of = (agent: string) => theirMessages(async limit => { const tail = await this.d.read(agent, limit); const from = Date.parse(tail.entries[0]?.timestamp ?? ""); if (tail.start) cut.delete(agent); else cut.set(agent, Number.isFinite(from) ? from : Infinity); return tail; }, agent, this.d.sources, this.d.turn(agent), this.now(), asked, all);
     const own = await of(caller), since = this.now() - PASSED_ON_MS;
-    // Without its own id a message can't be used up for both of them, and without a time it has no place in the order.
-    const above = (await Promise.all(family.map(async f => (await of(f.agent)).map((m): Said => ({ ...m, chat: f.agent, ...(f.own.length ? { own: f.own } : {}), ...(f.ended?.length ? { ended: f.ended } : {}) }))))).flat().filter(m => !m.id.startsWith("seq-") && m.at !== undefined && m.at >= since);
-    return { cut, said: above.length ? [...above, ...own].map((m, i) => ({ m, i })).sort((a, b) => (a.m.at ?? this.now()) - (b.m.at ?? this.now()) || a.i - b.i).map(x => x.m) : own };
+    const above = await Promise.all(family.map(async f => (await of(f.agent)).map((m): Said => ({ ...m, chat: f.agent, ...(f.own.length ? { own: f.own } : {}), ...(f.ended?.length ? { ended: f.ended } : {}),
+      // Without its own id it can't be used up for both of them, and without a time, or after so long, nobody knows that it still holds: it only takes back.
+      ...(m.id.startsWith("seq-") || m.at === undefined || m.at < since ? { maybe: true as const } : {}) }))));
+    if (!above.some(a => a.length)) return { cut, said: own };
+    // One without a time stands as late as it can: just before the next one of its own chat, else last.
+    const placed = [...above, own].flatMap(chat => { let next = Infinity; return [...chat].reverse().map(m => ({ m, at: next = m.at ?? next })).reverse(); });
+    return { cut, said: placed.map((x, i) => ({ ...x, i })).sort((a, b) => a.at === b.at ? a.i - b.i : a.at - b.at).map(x => x.m) };
   }
   private turnOf<T>(work: () => Promise<T>): Promise<T> { const next = this.tail.then(work); this.tail = next.catch(() => undefined); return next; }
   private async load(): Promise<Used[]> {

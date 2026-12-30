@@ -19,7 +19,7 @@
 4. Wraps `server.handle` in a local `handle()` that also records each handler in a `handlers` map. Native agent tools
    call that map in-process, so the stdio bridge and native tools run identical code. Calls in `MAIN_WORK` (sync,
    register-pr, obligation, done…) by a successor main agent also make a pending handover stick.
-5. Starts `ready`. It decides fresh vs existing install for onboarding, takes the worker lock, writes the bridge
+5. Starts `ready`. It takes the worker lock, decides fresh vs existing install for onboarding, writes the bridge
    (`plugin-data/follow-up/mcp.mjs`), and removes old global MCP registrations. Then it starts the governor,
    recovers interrupted sends (`engine.recover()`), runs the one-time migrations (each backs `state.json` up to a
    `*.bak` first), seeds reviewers and the PR workflow, and installs provider hooks with a 30 s lease heartbeat.
@@ -85,6 +85,18 @@ status, a question, a brief) takes a lane of its own (`agentWrite`): the bridge'
 in `invoke`. It commits during a tick like a click's, so the lists on screen show it at once, but its reply still comes
 after `onChanged`, because the agent's next step may read `scopes.json`. Only the tick's own writes and the worker's
 background ones are held. `tests/store-agent-lane.test.ts`.
+
+**Nothing from before the lock is kept** (`nothing-from-before-the-lock-is-kept`). A new worker waits for the previous
+one's lock, and that one saves once more as it stops. Until the lock is held, reads are answered from the files, a
+change is refused ("Follow-up is waiting for its previous worker to exit; nothing was saved."), and nothing is written.
+Once it is held, everything read before is dropped and read anew; what is read at once (`forget` returns that read) is
+there before `ready` goes on. Settings sync starts no round before it (`held`), as a value read earlier would be stamped as
+a change made now. `Store` does this for `state.json`; every other store
+that keeps what it read joins through `server/write-behind.ts`: a `WriteBehind` by itself (its `forget` says what to
+drop), any other with `untilLock`. What only a session says once (its capabilities, the card about missing tools, helper
+agents seen) isn't refused but joins the previous worker's last save. `tests/files-before-the-lock-worker.test.ts` runs two
+workers over one folder; `tests/reads-before-the-lock.test.ts` calls every RPC during the wait and fails on a file read
+by a store that hasn't joined.
 
 **An ack never waits on the disk** (`an-ack-never-waits-on-the-disk`). No client RPC's reply waits on an fsync, and no
 read queues behind a write in flight. The settings files the developer saves (`reviewers.json`, `agents.json`,
