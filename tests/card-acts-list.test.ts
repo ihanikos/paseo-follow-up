@@ -7,7 +7,7 @@ import { DISPLAY_KEYS } from "../shared/display";
 import { BATCH_VERB, HELD, HELD_ELSEWHERE } from "../server/held-acts";
 import { setPrWorkflowInputSchema, type PrWorkflowConfig } from "../shared/workflows";
 import { setPrWorkflowRpc } from "../shared/contracts";
-import { saveWorkflow } from "../server/workflow-words";
+import { saveWorkflow, workflowShown } from "../server/workflow-words";
 import type { BatchKind } from "../shared/pr-inbox";
 
 // a-press-runs-any-plan: every tool is sorted, every field of a settings tool too, and the words say what would be done. Invented data only.
@@ -109,7 +109,7 @@ test("how pull requests ship: what merges or posts by itself is said in plain wo
   assert.deepEqual(ship({ repo: "acme/app", mergeMethod: "rebase" }), { label: "Change a setting for acme/app: Merge method: rebase (now squash)" });
   assert.deepEqual(ship({ repo: "acme/app", review: "none" }), { label: "Let agents merge their own pull requests in acme/app without asking you", consequence: "Now they ask first. What the repository asks for before a merge still holds, like an approval." });
   // A merge queue or a rule of the repository can still wait for a person: the setting is about asking the developer, never about a review.
-  for (const config of [flows(), flows({}, { "acme/app": { mergeQueue: { kind: "label", label: "land-it" } } })]) for (const change of [{ repo: "acme/app", review: "none" }, { repo: "acme/app", workflow: "Solo" }, { edit: { workflow: "team", review: "none" } }, { rule: { own: "solo" } }, { define: { name: "Fast", from: "solo" } }]) assert.doesNotMatch(JSON.stringify(ship(change, config)), /without a review|a person reviews and merges them/, JSON.stringify(change));
+  for (const config of [flows(), flows({}, { "acme/app": { mergeQueue: { kind: "label", label: "land-it" } } })]) for (const change of [{ repo: "acme/app", review: "none" }, { repo: "acme/app", workflow: "Solo" }, { edit: { workflow: "team", review: "none" } }, { rule: { own: "solo" } }, { define: { name: "Fast", from: "solo" } }]) assert.doesNotMatch(JSON.stringify(ship(change, config)), /without a review|a person reviews and merges them/i, JSON.stringify(change));
   // "Fix and reply" alone: agents prepare, the developer sends. Only their own pick of the step lets agents send.
   assert.deepEqual(ship({ repo: "acme/app", reviewComments: "reply" }), { label: "Change 1 setting for acme/app", consequence: "Review comments: agents prepare their replies, and you send them (now agents only push the fix, and people write the comments)." });
   assert.deepEqual(ship({ repo: "acme/app", reviewComments: "reply", steps: { reply: "agent" } }), { label: "Let agents reply and close review threads on GitHub in acme/app by themselves", consequence: "Now they only push the fix, and people write the comments." });
@@ -188,7 +188,7 @@ test("a workflow picked for a repository is a change where the rule picks the sa
 });
 
 test("the save itself refuses when a workflow isn't what the card showed any more", async () => {
-  const pick = { repo: "acme/app", workflow: "Solo" }, card = ON_A_CARD.set_pr_workflow!, logins = ["dana"], shown = card.carries!(pick, works(flows()));
+  const pick = { repo: "acme/app", workflow: "Solo" }, card = ON_A_CARD.set_pr_workflow!, logins = ["dana"], at = (config: PrWorkflowConfig) => ({ config, logins }), shown = { shown: workflowShown(pick, at(flows())) };
   assert.equal(typeof shown.shown, "string");
   const same = flows(); saveWorkflow(same, { ...pick, ...shown } as never, logins); assert.equal(same.repos["acme/app"]!.workflow, "solo");
   // Edited between the check and the save.
@@ -196,27 +196,27 @@ test("the save itself refuses when a workflow isn't what the card showed any mor
   assert.throws(() => saveWorkflow(edited, { ...pick, ...shown } as never, logins), /changed since the card showed it/); assert.deepEqual(edited, was);
   // The save would do the same, but it isn't what the card said it is now: somebody chose something else since.
   const one = { repo: "acme/app", mergeQueue: { kind: "label" as const, label: "land-it" } }, before = flows({}, { "acme/app": { mergeQueue: { kind: "label", label: "ship-it" } } }), since = flows({}, { "acme/app": { mergeQueue: { kind: "label", label: "hold-it" } } });
-  assert.throws(() => saveWorkflow(since, { ...one, ...card.carries!(one, works(before)) } as never, logins), /changed since the card showed it/); assert.equal((since.repos["acme/app"]!.mergeQueue as { label: string }).label, "hold-it");
+  assert.throws(() => saveWorkflow(since, { ...one, shown: workflowShown(one, at(before)) } as never, logins), /^Error: Merge queue for acme\/app changed since this card\. Nothing was changed\.$/); assert.equal((since.repos["acme/app"]!.mergeQueue as { label: string }).label, "hold-it");
   // Something else on the same option changed another repository: this one still does what it said.
   const other = flows({}, { "acme/web": { workflow: "solo" } }); saveWorkflow(other, { ...pick, ...shown } as never, logins); assert.equal(other.repos["acme/app"]!.workflow, "solo");
   // Settings and agents say nothing of a card.
   const plain = flows({ reviewComments: "reply" }); saveWorkflow(plain, pick as never, logins); assert.equal(plain.repos["acme/app"]!.workflow, "solo");
   // A workflow that is there already isn't on the card, so the press doesn't make a second one.
-  const again = { repo: "acme/app", workflow: "Solo", define: { name: "Solo", from: "Solo", review: "none" as const } }, said2 = card.carries!(again, works(flows())), once = flows();
+  const again = { repo: "acme/app", workflow: "Solo", define: { name: "Solo", from: "Solo", review: "none" as const } }, said2 = { shown: workflowShown(again, at(flows())) }, once = flows();
   saveWorkflow(once, { ...again, ...said2 } as never, logins); assert.deepEqual([once.workflows.map(w => w.name), once.repos["acme/app"]!.workflow], [["Team", "Solo"], "solo"]);
   const gone = { repo: "acme/app", workflow: "Solo", delete: { workflow: "Old" } }, all = flows();
-  saveWorkflow(all, { ...gone, ...card.carries!(gone, works(flows())) } as never, logins); assert.equal(all.repos["acme/app"]!.workflow, "solo");
+  saveWorkflow(all, { ...gone, shown: workflowShown(gone, at(flows())) } as never, logins); assert.equal(all.repos["acme/app"]!.workflow, "solo");
   // A part of the merge queue or of the deploy check: the card, its check and the save all mean it with the rest as saved.
   const queue = { kind: "label", label: "ship-it", check: "queue / gate", needsYou: "stuck" }, { buildShaEnv, ...base } = { gcpProject: "acme-prod", serviceLabel: "app=shop", servicePrefix: "acme-shop-", roles: ["web"], registry: "us-docker.pkg.dev", imagePath: "acme-prod/images", images: ["web"], buildShaEnv: "BUILT_FROM" };
   const saved = () => flows({}, { "acme/app": { mergeQueue: { ...queue }, deploy: { ...base, buildShaEnv } } });
   for (const [part, is] of [[{ mergeQueue: { kind: "label", label: "land-it" } }, { mergeQueue: { ...queue, label: "land-it" }, deploy: { ...base, buildShaEnv } }], [{ deploy: { ...base, roles: ["web", "jobs"] } }, { mergeQueue: queue, deploy: { ...base, roles: ["web", "jobs"], buildShaEnv } }]] as const) {
-    const change = { repo: "acme/app", ...part }, went = saved(), seen = card.carries!(change, works(saved()));
+    const change = { repo: "acme/app", ...part }, went = saved(), seen = { shown: workflowShown(change as never, at(saved())) };
     const words = card.say({ change }, change, works(saved())) as { label: string; detail?: string };
     assert.doesNotMatch(`${words.label} ${words.detail}`, /stuck|gate|BUILT_FROM/, "nothing is said to go");
     saveWorkflow(went, { ...change, ...seen } as never, logins, true); assert.deepEqual(went.repos["acme/app"], is);
     // The part that stays was changed after the card: it would save something the card didn't show.
     const later = saved(); (later.repos["acme/app"] as any).mergeQueue.needsYou = "held"; (later.repos["acme/app"] as any).deploy.buildShaEnv = "MADE_FROM";
-    assert.throws(() => saveWorkflow(later, { ...change, ...seen } as never, logins, true), /changed since the card showed it/);
+    assert.throws(() => saveWorkflow(later, { ...change, ...seen } as never, logins, true), /changed since this card/);
   }
   // A new label that is one of the saved ones: the card says why, and has nothing to press.
   assert.match(String(card.say({ change: { repo: "acme/app", mergeQueue: { kind: "label", label: "stuck" } } }, {}, works(saved()))), /One label can't mean two things/);

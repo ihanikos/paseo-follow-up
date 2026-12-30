@@ -463,10 +463,24 @@ rerunning checks, and turning off a merge or leaving a queue, which needs a `rea
 - **Settings that let agents do more** (`set_pr_workflow`, `use_host_settings`) take the same press when an agent
   changes them. The card's title names the steps in a word or two and where (`gainsTitle`); where that doesn't fit it counts them, merging always by
   name. Its text says each in full, and the press that it stays until they change it in Settings, not "Only this, once".
+- **A press on a setting's card changes its own part** (invariant `a-press-changes-its-own-part`, `ownPart` in
+  `server/workflow-words.ts`; the Assistant's cards too). Two cards about one repository can be open at once, so what the
+  other one changed doesn't stop this one:
+  - A card about one repository's own fields goes by the fields that would have changed when it was made, each from what
+    to what. A field that still has its old value is written, one that has the new value already counts as done. With a
+    third value anywhere nothing is written: a press is never half of what its card said.
+  - What the save would write now has to be exactly that, in no other place, and agents may never do more afterwards than
+    the card said (`lets`, kept with it): No review can bring a step that was set to ask first then, "as the rule says"
+    can mean something else, and the saved merge queue tells which label merges, so it and who may change labels are
+    looked at together.
+  - A workflow by its name, the rule, `define`, `edit` and `delete` show all a workflow holds, so all of it has to be as it was.
+  - The save compares inside its own write (`shown`), so two presses at the same moment are safe too.
+  - Otherwise one new card takes its place and says what changed. When the same press fails again for the same reason, it
+    isn't offered once more and the card points to Settings.
 - **The agent** gets its answer at once: it ran, or which card asks. A step in a shell command passes the same gate,
   right below.
 
-Tests: `tests/pr-steps-gate.test.ts`, `tests/pr-steps-words.test.ts`, `tests/pr-step-settings.test.ts`, `tests/pr-step-switches.test.ts`,
+Tests: `tests/pr-steps-gate.test.ts`, `tests/setting-press-own-part.test.ts`, `tests/pr-steps-words.test.ts`, `tests/pr-step-settings.test.ts`, `tests/pr-step-switches.test.ts`,
 `tests/reply-tick.test.ts`, `tests/only-their-message-counts.test.ts`, `tests/a-card-is-sent-as-it-can-be-pressed.test.ts`; the card pressed in the
 real app: `npm run shots -- --only step-card`, a setting's card: `--only step-setting`, "Always" there: `--only pr-steps`.
 

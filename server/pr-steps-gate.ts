@@ -10,7 +10,7 @@ import { isDismissed, isOpen, nextQuestionId, QUESTION_ASK_TITLE_MAX, questionTi
 import { workflowById, workflowFor, type PrWorkflowConfig } from "../shared/workflows";
 import { repoKey } from "../shared/reviewers";
 import type { AgentTool } from "./agent-actions";
-import { actsOf, CARD_IS_THE_ASK, isStepCard, sameStep, SHELL_STEP, type FrozenAct, type Said } from "./card-acts";
+import { actsOf, CARD_IS_THE_ASK, isStepCard, sameStep, SHELL_STEP, STAYS, type FrozenAct, type Said } from "./card-acts";
 import { markTogether } from "./step-cards-together";
 import { BATCH_VERB, HELD, type ActContext } from "./held-acts";
 import { HeldBack, type PrAnswers, type SeenThread } from "./pr-answers";
@@ -215,7 +215,6 @@ const NOTHING_RAN = "Nothing ran.";
 const NO_OTHER_WAY = "Another command (gh, gt, glab, the API) isn't allowed to do it either. Go on with your other work.";
 export const DO_IT = "Do it", ALLOW_ONCE = "Allow once", NOT_NOW = "Not now", ALWAYS = "Always in this repository";
 /** A setting is no single step: it holds until somebody changes it. Said first, since a phone cuts the end, which the title has too. */
-const STAYS = "Stays until you change it in Settings.";
 const WHY = "The PR workflow doesn't let agents do this by themselves, and you haven't asked for it.";
 
 export class StepGate {

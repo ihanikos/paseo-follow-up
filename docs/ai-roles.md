@@ -443,7 +443,8 @@ it answers itself, bigger work goes to a new workspace.
   - **How pull requests ship** (`server/workflow-words.ts`) is worked out from the saved workflows before and after the
     change. Letting agents merge, or reply and close threads, by themselves is said first and in those words, with what
     is so now. A workflow it names is shown with all it holds, and that is what the press is compared with. The save
-    compares once more (`shown`, `saveWorkflow`) and changes nothing when a workflow was edited in between. A workflow
+    compares once more (`shown`, `saveWorkflow`) and changes nothing when a workflow was edited in between. A card about
+    one repository's own fields is held to those fields only ([a press changes its own part](prs.md#what-an-agent-may-do-on-a-pull-request)). A workflow
     picked for a repository is a change where the rule picks the same one too: a later change of the rule tells them apart.
   - **The press** is recorded and made due in one write. `CardActs.run` then makes every dry run on that option again
     and compares `items`: targets, values, the message, the commit for a repair or a rerun, never ages or counts. One
