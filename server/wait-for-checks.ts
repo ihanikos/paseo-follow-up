@@ -1,7 +1,7 @@
 import { repairAgentOf } from "../shared/owner-repairs";
 import { routedVerdictText } from "../shared/coordination";
 import { routedWaitLine } from "../shared/agent-text.mjs";
-import { WATCH_DEFAULT_MS, heardText, parsePrRef } from "../shared/check-watch";
+import { WATCH_DEFAULT_MS, heardText, parsePrRef, type Verdict } from "../shared/check-watch";
 import { forgeOf, repoOfKey, fullRefOf, prKeyOf } from "../shared/forge";
 import type { State, Workspace } from "../shared/model";
 import type { CheckWatches } from "./check-watches";
@@ -119,16 +119,19 @@ export async function waitForChecksAnswer(input: Input, deps: Deps): Promise<Ans
   // That read can give the PR's own agent the repair, or take it back.
   const seen = (await deps.state()).workspaces.find(x => x.id === w.id) ?? w;
   const done: Answer["done"] = [];
+  const told: Verdict[] = [];
   const waiting: string[] = [];
   const queued: string[] = [];
+  const failing: string[] = [];
   for (const watch of watches) {
-    const { fire, next } = await deps.watches.check(watch).catch(() => ({ fire: null, next: watch }));
-    await deps.watches.answered(watch.id, !!fire);
+    const { fire, next, known }: Awaited<ReturnType<CheckWatches["check"]>> = await deps.watches.check(watch).catch(() => ({ fire: null, next: watch }));
+    await deps.watches.answered(watch.id, !!fire, { watch, next });
+    if (fire) told.push(fire);
     if (fire) done.push({ pr: watch.prKey, result: fire.kind, text: routedVerdictText(fire.text, fire.kind, routes[watch.prKey] ?? (fire.kind === "queue-stuck" ? null : repairAgentOf(seen, watch.prKey)) ?? undefined, input.agentId) });
-    else { waiting.push(watch.prKey); if (next?.queued) queued.push(watch.prKey); }
+    else { waiting.push(watch.prKey); if (next?.queued) queued.push(watch.prKey); if (known) failing.push(`You already know ${known.join(", ")} failed on this commit of ${watch.prKey}: the message comes when another check fails or the rest finish.`); }
   }
   // A result this agent already had is answered at once, and its PR waits too, for what comes next (invariant 876.4).
-  const repeats: Awaited<ReturnType<CheckWatches["replied"]>> = await deps.watches.replied?.(input.agentId, w.id, done, waiting) ?? new Map();
+  const repeats: Awaited<ReturnType<CheckWatches["replied"]>> = await deps.watches.replied?.(input.agentId, w.id, done.map((d, i) => ({ ...d, verdict: told[i]! })), waiting) ?? new Map();
   for (const [key, result] of repeats) done.push({ pr: key, result: result.kind, text: heardText(result, ms) });
   const unheard = waiting.filter(key => !repeats.has(key));
   const lines = [
@@ -136,6 +139,7 @@ export async function waitForChecksAnswer(input: Input, deps: Deps): Promise<Ans
     handedLine,
     !unheard.length && waiting.length ? "End your turn now, and don't poll GitHub meanwhile." : null,
     unheard.length ? `Waiting on ${unheard.join(", ")}. End your turn now: Follow-up sends you one message when the checks on the current head finish (or it merges, closes or conflicts), from the reads it already makes. Don't poll GitHub meanwhile.` : null,
+    ...failing,
     queued.length ? `In the merge queue: ${queued.join(", ")}. For ${queued.length === 1 ? "it" : "those"} the message comes when it merges, leaves the queue, needs a fix or only waits for an approval.` : null,
     notFollowed.length ? `Not followed by Follow-up: ${notFollowed.join(", ")}.${reasons.length ? " " + reasons.join(" ") : ""} ${unseenAdvice(await deps.hostVersion())}` : null,
   ].filter(Boolean);
