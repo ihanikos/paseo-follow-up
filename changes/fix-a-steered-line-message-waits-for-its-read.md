@@ -1,0 +1,1 @@
+- A Slack or Telegram message that reaches the Assistant just as it finishes something else is no longer taken as answered. The Assistant still answers it.

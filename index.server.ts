@@ -202,6 +202,7 @@ import { sinceBlock } from "./shared/brief-since";
 import { current as currentSweep, queueIssues, zoned } from "./shared/linear-queue";
 import { daemonDirectory, guardPath } from "./server/inbox-directory";
 import { compactionOnly, fileSources, type Sources } from "./server/inbox-classifier";
+import { readInTurn } from "./server/turn-answer";
 import { daemonReopenGap, onBeforeSend, onDaemonConnect, onDaemonReconnect, openConnection, REOPEN_GAP_MS, sharedConnect, type OpeningAgent } from "./server/daemon";
 import { MissedOpens } from "./server/missed-opens";
 import { MessageQueue, undeliveredEntry } from "./server/message-queue";
@@ -865,7 +866,7 @@ export default function contribute(host: PluginServerContext) {
       agent: async () => (await overseer?.state().catch(() => null))?.agentId ?? null,
       // A turn from before this worker started is known only from Paseo's list, without when it began.
       turn: id => turnsSeen.open(id) ? { at: turnStartedAt.get(id) ?? null } : !turnsSeen.known(id) && gateway.directory.cached(id)?.status === "running" ? { at: null } : null,
-      again: async (id, turnId) => { const items = await inboxDirectory.turnAgain!(id, turnId); return !items.length ? null : compactionOnly(items) ? "compacted" : "worked"; },
+      again: async (id, turnId, joined) => { const items = await inboxDirectory.turnAgain!(id, turnId); return !items.length ? null : compactionOnly(items) ? "compacted" : joined === null || readInTurn(items, joined) ? "worked" : "missed"; },
       away: async line => overseer ? overseer.away(line) : null,
       send: m => handToAssistant(m.text, m.key, m.images, m.notice),
       item: async key => {

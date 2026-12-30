@@ -336,6 +336,8 @@ itself, without AI (`a-line-message-is-kept-until-answered`, `server/line-owed.t
 
 - **Kept.** The message is in `owed.json` before it is handed to the Assistant. It leaves once the Assistant
   finished the turn that had it, or was stopped after it sent something in that conversation (on Slack: in that thread).
+  A turn that already ran when the message joined it counts only if the Assistant wrote there or called a tool after it;
+  else the message waits for its own turn.
   A turn that failed after a first "on it" didn't finish: the message stays, and the plain line says so.
   An agent's answer on its way to the Assistant for a line is kept the same way.
 - **A turn that couldn't be read.** A finished turn may have only compacted, which answers nothing, and its read can fail.

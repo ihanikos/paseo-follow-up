@@ -9,6 +9,7 @@ import { ContextRequests } from "../server/context-requests";
 import { compactionOnly } from "../server/inbox-classifier";
 import { comebacks } from "../server/outside-answers";
 import { capturedAnswer } from "../shared/your-questions";
+import { readInTurn } from "../server/turn-answer";
 import { lookBack, readTurn } from "../server/turn-timeline";
 import type { Daemon } from "../server/daemon";
 import type { Workspace } from "../shared/model";
@@ -284,4 +285,14 @@ test("an answer sent to another plugin's ask comes back only after a turn that h
   } as never);
   assert.equal(comebacks(w(), "main-agent", T0 + 11_000), false, "it began after the click and before the answer left");
   assert.equal(comebacks(w(), "main-agent", T0 + 13_050), true, "the turn it started");
+});
+
+test("a line's message that joined a running turn was read there only when the agent called a tool after it", () => {
+  const words = "When does the last ferry leave?", asks = { type: "user_message", text: `[thread]\n\n${words}\n` }, call = { type: "tool_call", name: "Bash", callId: "c1", status: "completed" };
+  const report = said("The timetable is up.");
+  assert.equal(readInTurn([call, asks, report], words), false, "the report was being written already");
+  assert.equal(readInTurn([call, asks, call, report], words), true);
+  assert.equal(readInTurn([asks, call, { type: "user_message", text: "And the first?" }, report], words), true, "before the next message too");
+  assert.equal(readInTurn([asks, note("q1"), report], words), false, "another message isn't the agent's work");
+  assert.equal(readInTurn([call, report], words), false, "it doesn't stand in that turn");
 });
