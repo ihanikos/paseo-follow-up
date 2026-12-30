@@ -5,6 +5,7 @@ import { PrInbox, detailQuery, threadsOf, type PrInboxDeps } from "../server/pr-
 import { conversation, threadWhere, threadRefusal, threadsForAgent, prDetailSchema, type ReviewThread } from "../shared/pr-inbox";
 import { DEVELOPER, agentActor } from "../shared/actor";
 import { checkedApi } from "./support/checked-graphql";
+import { UnsettledError } from "../server/github-api";
 /** PrInbox saves under its data dir; never the working directory (invariant 498). */
 const DIR = fileTempDir("pr-threads-");
 
@@ -80,6 +81,22 @@ test("pr-threads-ride-the-description-read: past 50 threads pages on ask, never 
   assert.equal(calls[1]!.variables.after, "CUR1");
   assert.doesNotMatch(calls[1]!.query, /\{ body bodyHTML headRefOid|files\(/, "a page reads threads only (their comments' words and images, invariant 443), never the description or files");
   assert.deepEqual(page.threads.map(t => t.id), ["PRRT_page2"]);
+});
+
+test("only GitHub's own refusal says that a reply wasn't posted; something that went wrong or timed out doesn't", async t => {
+  const posted = async (answer: () => unknown, thread = "PRRT_one") => {
+    const dir = await tempDir(t, "pr-threads-"), calls: Call[] = [], d = deps({ dir, calls }), api = d.repoApi;
+    const inbox = trackPersistence(dir, new PrInbox({ ...d, repoApi: checkedApi({ ...api, graphql: async (repo: string, query: string, variables: never) => /^\s*mutation/.test(query) ? answer() : api.graphql(repo, query, variables) } as typeof api) }));
+    return await inbox.threadAct(KEY, thread, "reply", "Done.", DEVELOPER).then(() => "went", (e: { posted?: boolean }) => e.posted);
+  };
+  const says = (error: object) => () => ({ data: { addPullRequestReviewThreadReply: null }, errors: [error] });
+  assert.equal(await posted(says({ type: "FORBIDDEN", message: "You are blocked." })), false);
+  assert.equal(await posted(says({ type: "UNPROCESSABLE", message: "Body is too long" })), false);
+  assert.equal(await posted(() => { throw new UnsettledError("None of the accounts can see it. Nothing was sent."); }), false);
+  assert.equal(await posted(() => assert.fail("nothing is written"), "PRRT_elsewhere"), false);
+  assert.equal(await posted(says({ message: "Something went wrong while executing your query. This may be the result of a timeout, or it could be a GitHub bug." })), undefined);
+  assert.equal(await posted(says({ type: "SERVICE_UNAVAILABLE", message: "Timeout" })), undefined);
+  assert.equal(await posted(() => { throw new Error("socket hang up"); }), undefined);
 });
 
 test("a-thread-write-names-a-thread-it-read: reply, resolve and unresolve act on a thread the read returned", async t => {

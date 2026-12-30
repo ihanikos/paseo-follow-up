@@ -43,11 +43,11 @@ import { QuestionBody } from "./questions";
 import { NeedsYouBlock, SettledLine } from "./needs-you";
 import { cardHolds, ownNeed } from "../shared/card-items";
 import { shortPrLinks } from "../shared/links";
-import { ADD_WORDS, OTHER, OTHER_LABEL, OWN_ANSWER_HINT, briefAnswerStatus, isDoneOnly, isOpen, isOther, repeatsTitle, TASK_DONE, type Question } from "../shared/questions";
+import { ADD_WORDS, OTHER, OTHER_LABEL, OWN_ANSWER_HINT, briefAnswerStatus, isDoneOnly, isOpen, isOther, repeatsTitle, runsNow, TASK_DONE, type Question } from "../shared/questions";
 import type { ListQuestion, ListWorkspace } from "../shared/list";
 import { useAnswerRead, useDetailGate, useWorkspace } from "./workspace-data";
 import { SubmitScope, focusRing, submitHint, text, useNow } from "./kit";
-import { PrLinksProvider, RichText } from "./rich-text";
+import { PrLinksProvider, RichText, monoFamily } from "./rich-text";
 import { useMergeButtons } from "./merge-button";
 import { useReviewerButtons } from "./reviewers-button";
 import { askPrs } from "../shared/presentation";
@@ -61,7 +61,7 @@ import { DismissX, RevealScope, useDismiss } from "./dismiss";
 import { clearPendingAnswer, confirmPendingAnswer, failPendingAnswer, markSentHere, sendAnswerChecked, setPendingAnswer } from "./pending-answers";
 import { DictatedField } from "./dictation";
 import type { Theme } from "./theme";
-import { CommandRow } from "./command-row";
+import { CommandRow, useLeadsWithRun } from "./command-row";
 import { noteLastKnownHost } from "./last-known";
 import { NoteLink } from "./note-link";
 import { askEnded } from "../shared/ask-ended";
@@ -84,7 +84,9 @@ export type BriefDeps = {
    */
   live?: { subscribe(listener: () => void): () => void; version(): number };
   /** The agent's Needs-you inbox row, so a card knows whether its brief is an ask (briefAsks). */
-  row?(agentId: string): { needs?: unknown; status?: string; turnStartedAt?: string | null } | null;
+  row?(agentId: string): { brief?: { commandAt?: string } | null; needs?: unknown; status?: string; turnStartedAt?: string | null } | null;
+  /** The inbox those rows come from: a command that started or ended is drawn at once, not at the card's next read. */
+  rows?: { subscribe(listener: () => void): () => void };
   /** Opens Follow-up's panel for a workspace whose record this client hasn't loaded yet. */
   openPanel(workspaceId: string): void;
   /** Done's Undo window, so the composer pill says Done (and its Undo cancels the same toast) until it ends. */
@@ -96,7 +98,6 @@ export type BriefDeps = {
 
 const noLive = () => () => undefined;
 const noVersion = () => 0;
-const mono = () => (Platform.OS === "ios" ? "Menlo" : "ui-monospace, SFMono-Regular, Menlo, monospace");
 /** Kinds the developer has to act on wear the attention tone; a plain finish and the fallback stay neutral. */
 const ACTS: Brief["kind"][] = ["decision", "action", "review", "reviewers", "permission", "paused", "error"];
 const ICON: Record<Brief["kind"], string> = { decision: "MessageCircleQuestion", action: "Hand", review: "GitPullRequest", reviewers: "UserPlus", permission: "ShieldQuestion", paused: "CirclePause", error: "CircleX", done: "CircleCheck", unknown: "CircleDashed" };
@@ -188,7 +189,7 @@ function OptionRow({ option, recommended, sending, disabled, tight, open, onTogg
   const words = optionWords(option.label);
   const label = noted ? tr("home.optionRow.sendWithYourNote", { letter: option.letter, option: words, recommendation: recommended ? tr("home.optionRow.recommended") : "" }) : other ? `${words}${readonly ? `: ${optionWords(option.consequence)}` : tr("home.optionRow.writeYourOwnAnswer")}` : mode === "select" ? `${option.letter}: ${words}${recommended ? tr("home.optionRow.recommended") : ""}` : readonly ? `${option.letter}: ${words}${selected ? tr("home.optionRow.yourAnswer2") : ""}` : tr("home.optionRow.answer", { letter: option.letter, option: words, recommendation: recommended ? tr("home.optionRow.recommended") : "" });
   const radio = mode === "select" || other && !readonly;
-  return <SharedOptionRow c={c} letter={other ? undefined : option.letter} own={other} label={option.label} consequence={showDetail ? option.consequence : null}
+  return <SharedOptionRow c={c} letter={other ? undefined : option.letter} own={other} label={option.label} consequence={showDetail ? option.consequence : null} whole={option.consequence}
     recommended={recommended && !readonly} selected={marked} check disabled={disabled} still={readonly} muted={muted} dim={dim} compact={compact}
     tag={sending ? tr("home.optionRow.sending") : readonly && selected ? answerLabel : undefined} tagBusy={sending}
     role={radio ? "radio" : readonly ? "text" : "button"} a11yLabel={label} a11yHint={mode === "select" && selected ? tr("home.optionRow.tapAgainToClear") : option.consequence ?? undefined}
@@ -303,7 +304,7 @@ export function BriefBody({ b, c, compact, tight, embedded, height, mode, picks,
     </View>; })}
 
     {!!b.mono && !b.ask.endsWith(b.mono) && <View style={{ borderRadius: 8, backgroundColor: withAlpha(c.statusDanger, isLight(c) ? 0.07 : 0.1), paddingHorizontal: 10, paddingVertical: 8 }}>
-      <RichText textRole="code" selectable numberOfLines={tight && !readonly ? 3 : undefined} style={{ color: c.foreground, fontFamily: mono(), fontSize: 12, lineHeight: 18 }}>{b.mono}</RichText>
+      <RichText textRole="code" selectable numberOfLines={tight && !readonly ? 3 : undefined} style={{ color: c.foreground, fontFamily: monoFamily, fontSize: 12, lineHeight: 18 }}>{b.mono}</RichText>
     </View>}
 
     {!readonly && extra && tight && !extrasFit(b, height) && <Pressable accessibilityRole="button" aria-expanded={details} accessibilityLabel={details ? tr("home.briefBody.hideDetails") : tr("home.briefBody.showDetails")} onPress={() => setDetails(v => !v)} hitSlop={6}
@@ -319,7 +320,7 @@ export function BriefBody({ b, c, compact, tight, embedded, height, mode, picks,
     {showExtra && !readonly && clamps(b.context, CONTEXT_LINES, contextWidth / contentScale) && <Reveal label={tr("home.briefBody.showMore")} openLabel={tr("home.briefBody.showLess")} open={fullContext} onPress={() => setFullContext(v => !v)} c={c} compact={compact} />}
 
     {/* ask-to-run-shows-the-command: an Action's command after its reason, verbatim with Copy and Open in terminal, while it asks. */}
-    {!readonly && !!b.command && <CommandRow command={b.command} workspaceId={b.workspaceId ?? workspace?.id ?? null} theme={{ colors: c } as Theme} compact={compact} />}
+    {!readonly && !!b.command && <CommandRow command={b.command} ran={b.ran} running={b.running} workspaceId={b.workspaceId ?? workspace?.id ?? null} theme={{ colors: c } as Theme} compact={compact} />}
 
     {/* an-ask-carries-its-text: what they send or paste, whole, with Copy. */}
     {!readonly && !!b.text && <CopyText text={b.text} theme={{ colors: c } as Theme} compact={compact} />}
@@ -513,6 +514,7 @@ function BriefCardBody({ item, theme, layout, agentId, deps, embedded = false, s
   // agent for every card in its chat. A card is actionable only when the server says this exact brief is open.
   const readBrief = useRpc(inboxBriefRpc);
   const cache = useQueryClient();
+  useCommandNow(deps, agentId);
   const live = useQuery({ queryKey: liveBriefKey(agentId), queryFn: () => readBrief({ agentId }), enabled: row.state === "open" && !!agentId, refetchInterval: LIVE_BRIEF_POLL_MS, staleTime: 5_000 });
   // an-answered-question-leaves-the-card: subscribed, so a question answered on another surface, by an agent or before
   // this page loaded (the list lands after the first frame) leaves the card without anything else redrawing it.
@@ -528,6 +530,7 @@ function BriefCardBody({ item, theme, layout, agentId, deps, embedded = false, s
   // A running agent's newer turn outlived a finish that asked nothing: it reads as the turn before, not "Finished".
   const shown = agentId && briefOutlived(verified.brief, deps.row?.(agentId)) ? { brief: { ...verified.brief, state: "superseded" as const }, actionable: false } : verified;
   const b = shown.brief;
+  const runs = useLeadsWithRun(b.workspaceId ?? workspace?.id, b.state === "open" ? b.command : null);
   // One predicate decides whether the brief's own words draw (briefCardShown, inside briefCardAsk): beside what Needs you
   // holds, a brief without an ask points at it instead (a-brief-without-an-ask-never-sits-beside-needs-you).
   // an-answered-question-leaves-the-card: a decision whose question is answered (a partial Send, another surface, the
@@ -662,14 +665,15 @@ function BriefCardBody({ item, theme, layout, agentId, deps, embedded = false, s
   if (answering) return <Past bare={bare} b={answering} c={c} now={now} compact={compact} height={height} questions={workspace?.questions} />;
 
   const attention = c.statusWarning;
-  const flaggedAct = b.flagged && ACTS.includes(b.kind);
+  // Amber means that he has to do something: not while its command runs (a-running-command-needs-nobody).
+  const held = b.flagged && ACTS.includes(b.kind), flaggedAct = held && !runsNow(b);
   // In Later the card goes quiet like its Home row: no attention colour, and its label says Later.
   const acts = flaggedAct && !snoozed;
   const tone = !snoozed && (acts || b.kind === "done" || b.kind === "review" || b.kind === "error") ? kindTone(b.kind, c) : c.foregroundMuted;
   const ageText = age(b.at, now);
   // dismissing-anything-in-needs-you-sends-the-agent-nothing: an ask still in Needs you (or in Later) has the small x
   // beside its age. It signs the row off as dismissed: the agent is sent nothing, and a restated ask isn't flagged again.
-  const x = flaggedAct && shown.actionable && agentId && dismissAt !== "host" ? <View style={{ marginVertical: compact ? -8 : -5, marginRight: compact ? -8 : -6 }}>
+  const x = held && shown.actionable && agentId && dismissAt !== "host" ? <View style={{ marginVertical: compact ? -8 : -5, marginRight: compact ? -8 : -6 }}>
     <DismissX theme={theme} compact={compact} label={tr("home.briefCardBody.removeTheAgentSAsk")} disabled={!!sending} onPress={() => dismiss({ agentId }, { onDismissed })} />
   </View> : null;
   const border = acts ? withAlpha(attention, isLight(c) ? 0.5 : 0.45) : c.border;
@@ -731,8 +735,9 @@ function BriefCardBody({ item, theme, layout, agentId, deps, embedded = false, s
   const tracked = b.moves.filter(m => (m.kind !== "merge" && m.kind !== "add_reviewers") || !!b.workspaceId);
   // A decision brief that folded into an action card still gets the card's one Done, first.
   const offered: BriefMove[] = doneQ && !tracked.some(m => m.kind === "done") ? [{ kind: "done", label: tr("home.briefCardBody.done"), prKey: null, url: null, agentId: null }, ...tracked] : tracked;
-  // Done settles the card without the words in an open Reply, so it is off the card until that Reply is sent or cancelled.
-  const moves = reply !== null || doneQ && isOther(picks[doneQ.id]) ? offered.filter(m => m.kind !== "done") : offered;
+  // Done settles the card without the words in an open Reply, so it is off the card until that Reply is sent or cancelled;
+  // and while its command runs it would mean nothing (run-on-the-card).
+  const moves = reply !== null || !!(doneQ ?? b).running || doneQ && isOther(picks[doneQ.id]) ? offered.filter(m => m.kind !== "done") : offered;
 
   if (b.slim) {
     // Permission: Paseo's own prompt below is the control (F9). Fallback: the paragraph is right above.
@@ -868,7 +873,7 @@ function BriefCardBody({ item, theme, layout, agentId, deps, embedded = false, s
       {multi && <SendBar b={open} picks={sendablePicks} noted={notedCount(sendablePicks, openNotes)} busy={busy} error={error} onSend={sendAll} c={c} compact={compact} />}
 
       {(moves.length > 0 || !!rerun) && <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8, columnGap: 14 }}>
-        {moves.map((m, i) => <Btn key={m.kind} shortcut={m === doneMove} label={moveLabel(m)} icon={moveIcon(m)} primary={i === 0 && !multi && !adviceOnly(b)} disabled={moveOff(m)} onPress={() => press(m)} c={c} compact={compact} hint={moveHints(tr)[m.kind]} />)}
+        {moves.map((m, i) => <Btn key={m.kind} shortcut={m === doneMove} label={moveLabel(m)} icon={moveIcon(m)} primary={i === 0 && !multi && !adviceOnly(b) && !(m.kind === "done" && runs)} disabled={moveOff(m)} onPress={() => press(m)} c={c} compact={compact} hint={moveHints(tr)[m.kind]} />)}
         {rerun && <Btn label={rerun.label} icon={rerun.icon} disabled={rerun.busy || rerun.done} onPress={rerun.run} c={c} compact={compact} hint={rerun.a11y} />}
         {/* one-done-button: Reply sits beside Done, never above the context, away from it. */}
         {doneQ && !isOther(picks[doneQ.id]) && <NoteLink icon="Reply" label={tr("home.briefCardBody.reply")} a11y={tr("home.briefCardBody.replyToThisCard")} disabled={!!busy} onPress={() => setCardDraft(doneQ.id, { choice: OTHER, noteOpen: false })} c={c} compact={compact} />}
@@ -902,6 +907,13 @@ const DISMISSED = "Dismissed";
 const BARE = { marginVertical: 0, borderWidth: 0, borderRadius: 0, backgroundColor: "transparent" } as const;
 const moveHints = (tr: Tr = english): Partial<Record<BriefMove["kind"], string>> => ({ done: tr("home.moveHints.tellsTheAgentYouDidThisUndoFor") });
 const MOVE_ICON: Record<BriefMove["kind"], string> = { merge: "GitMerge", open_pr: "ExternalLink", sign_off_next: "ArrowRight", retry: "RotateCcw", copy_error: "Copy", open_subagent: "SquareArrowOutUpRight", add_reviewers: "UserPlus", done: "Check" };
+
+/** When the ask's command last started or ended, from the inbox's pushed rows (`run-on-the-card`). */
+const commandNow = (deps: BriefDeps, agentId: string) => deps.row?.(agentId)?.brief?.commandAt ?? "";
+function useCommandNow(deps: BriefDeps, agentId: string) {
+  const cache = useQueryClient(), read = () => commandNow(deps, agentId), now = useSyncExternalStore(deps.rows?.subscribe ?? noLive, read, read), was = useRef(now);
+  useEffect(() => { if (was.current === now) return; was.current = now; void cache.invalidateQueries({ queryKey: liveBriefKey(agentId) }); }, [now, agentId]); // eslint-disable-line react-hooks/exhaustive-deps
+}
 
 /**
  * an-open-secret-shows-its-field-wherever-its-agent-asks: the agent's ask in its chat is the panel's Needs you block

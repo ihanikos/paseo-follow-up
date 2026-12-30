@@ -19,7 +19,7 @@ import type { TreeRow } from "../shared/file-tree";
 import { fileName, gutterDigits, hangingIndent, patchLines, PATCHES_PER_READ, type PatchLine, type PrFile, type PrPatch, type ReviewThread } from "../shared/pr-inbox";
 import { ALL_PATCH_LINES, CHUNK_ROWS, chunkHeights, diffRows, GAP_H, guessedHeight, inBand, LINE_H, openMore, type DiffLayout, type DiffRow } from "../shared/diff-rows";
 import { hangThreads, stepThread, threadHeight, type Hung, type Spot } from "../shared/line-threads";
-import { BOX, isMine, NOTE, pickLines, sideOf } from "../shared/line-notes";
+import { asThread, BOX, isMine, NOTE, pickLines, sideOf } from "../shared/line-notes";
 import { CodeSelection } from "./code-selection";
 import { HOLD_MS, HOLD_PX, useLinePress, type LineWriting } from "./line-press";
 import { askDone, landOn, threadOn, typingIn, useAsked, useThreadSteps } from "./thread-keys";
@@ -355,7 +355,7 @@ export function FilesAll({ ctx, s, files, tree, filter, layout: wanted, width, c
   const [retry] = useState(() => () => actions.current.retry());
   const [boxRef] = useState(() => (path: string, v: View | null) => { if (v) boxes.current.set(path, v); else boxes.current.delete(path); });
 
-  const talkers = useMemo(() => new Map([...byFile].map(([p, ts]) => [p, { open: ts.filter(t => !t.resolved && !isMine(t)).length, waits: ts.filter(t => t.id.startsWith(NOTE)).length }])), [byFile]);
+  const talkers = useMemo(() => new Map([...byFile].map(([p, ts]) => [p, { open: ts.filter(t => !t.resolved && !isMine(t)).length, waits: ts.filter(t => t.id.startsWith(NOTE) && !(t as ReturnType<typeof asThread>).sending).length }])), [byFile]);
   const diffs = <WriteContext.Provider value={writing}><ThreadContext.Provider value={thread}><View ref={root} testID="follow-up-pr-files-all" {...{ dataSet: { ...(threads.some(t => !t.resolved && t.id !== BOX) ? { threads: "" } : {}), ...(writing ? { write: "" } : {}) } } as object} style={{ flex: 1, minWidth: 0 }}>
     {placed.out.map(({ f, d, talk, tall, body, near, a, b }) => <FileDiff key={f.path} ctx={ctx} file={f} drawn={d} talk={talk} tall={near ? 0 : tall} body={body} near={near} from={a} to={b} folded={shut(f)} viewed={viewedOf(f, marks)} held={room.held}
       why={d ? null : patchOf(f.path)?.why ?? null} error={failed.current.get(f.path) ?? null} url={s.url} site={changeNoun([s.repo]).site} onFold={fold} onView={view} onRetry={retry} boxRef={boxRef} />)}

@@ -172,3 +172,62 @@ test("decisions on a threaded line (Slack): a letter in the request's thread ans
   assert.match(await d.typed("D0ACMEDM01", ROOT, "a") ?? "", /Two decisions/, "two in one thread: the line asks which");
   assert.deepEqual(answers, ["Q7:B"]);
 });
+
+test("decisions: what stands under a title is shortened when the message would be too long for Telegram; the rest stays whole", async t => {
+  const long = Array.from({ length: 700 }, (_, i) => `menu${i}`).join(" ").slice(0, 3_990), title = "Mark acme/app#12 ready for review?", options = [{ letter: "A", label: "Do it" }, { letter: "B", label: "Not now" }];
+  const { d, sent, edits } = await setup(t), plain = (s: string) => s.replace(/<[^>]+>/g, "");
+  await d.forward(ROUTE, "agent-uploads", "ws-uploads", { id: "Q7", title, question: title, background: long, options } as DecisionQuestion);
+  const text = plain(sent[0]!.text);
+  assert.ok(text.length <= 3_800 && text.length > 3_600, `${text.length} characters`);
+  assert.match(text, /^acme uploads needs a decision: Mark acme\/app#12 ready for review\?\n\nmenu0 menu1 /);
+  assert.match(text, / menu\d+\u2026\n\nA\. Do it\nB\. Not now\n\nTap an option, or reply with its letter or your own answer\.$/);
+  const cut = /(menu\d+)\u2026/.exec(text)![1]!; assert.ok(long.split(" ").includes(cut), "it ends at a whole word");
+  assert.equal(sent[0]!.buttons.flat().length, 2);
+  await d.press(CHAT, "qa:tok1:A"); assert.ok(plain(edits[0]!.text).length <= 4_096, "also once it is answered");
+  await d.forward(ROUTE, "agent-uploads", "ws-uploads", { id: "Q8", title, question: title, background: "It is green.", options } as DecisionQuestion);
+  assert.ok(sent[1]!.text.includes("\n\nIt is green.\n\n"), "a short one is whole");
+});
+
+test("decisions: a link that doesn't fit whole is left out of a shortened message, never cut to another address", async t => {
+  const plain = (s: string) => s.replace(/<[^>]+>/g, ""), title = "Mark acme/app#12 ready for review?", options = [{ letter: "A", label: "Do it" }, { letter: "B", label: "Not now" }];
+  const shown = async (background: string) => { const { d, sent } = await setup(t); await d.forward(ROUTE, "agent-uploads", "ws-uploads", { id: "Q7", title, question: title, background, options } as DecisionQuestion); return plain(sent[0]!.text).split("\n\n"); };
+  const room = 3_800 - (await shown("x")).join("\n\n").length + 1, url = `https://ci.example.com/runs/${"a1b2/".repeat(430)}log`;
+  // The link is longer than half the room: a cut goes back to a space only when that keeps more than half.
+  const at = (before: number, after = " and more words".repeat(40)) => `${"y".repeat(9)} ${"z".repeat(before - 11)} ${url}${after}`;
+  for (const [what, background, whole] of [
+    ["it fits, with room after it", at(room - url.length - 200), true],
+    ["the cut is inside it", at(room - 60), false],
+    ["the cut is one character before its end", at(room - url.length), false],
+    ["the cut is right after it", at(room - url.length - 1), true],
+    ["the cut is right after it, and a full stop follows", at(room - url.length - 1, `. ${"more words ".repeat(40)}`), true],
+  ] as const) {
+    const parts = await shown(background), links = parts[1]!.match(/https?:[^\s\u2026]*/g) ?? [];
+    assert.deepEqual(links, whole ? [url] : [], what);
+    assert.ok(parts[1]!.startsWith("yyyyyyyyy z") && parts[1]!.endsWith("\u2026"), what); assert.ok(parts.join("\n\n").length <= 3_800, what);
+  }
+  const long = `https://ci.example.com/${"c3d4/".repeat(790)}`;
+  assert.equal((await shown(`The log is at ${long}`))[1], "The log is at\u2026", "one link longer than the whole room");
+  assert.equal((await shown(long))[1], "A. Do it\nB. Not now", "nothing but such a link: the title and the options");
+});
+
+test("decisions: an answer too long for the message is shown shorter there, and recorded whole", async t => {
+  const title = "Mark acme/app#12 ready for review?", options = [{ letter: "A", label: "Do it" }], long = Array.from({ length: 700 }, (_, i) => `menu${i}`).join(" ").slice(0, 3_990);
+  const family = "\u{1F469}\u200D\u{1F469}\u200D\u{1F467}", plain = (s: string) => s.replace(/<[^>]+>/g, "").replace(/&lt;/g, "<").replace(/&amp;/g, "&");
+  for (const words of ["not yet, ".repeat(220).trim().slice(0, 1_999), family.repeat(240), `a${family.repeat(240)}`, "<&".repeat(1_000)]) {
+    const { d, edits, answers } = await setup(t);
+    await d.forward(ROUTE, "agent-uploads", "ws-uploads", { id: "Q7", title, question: title, background: long, options } as DecisionQuestion);
+    await d.typed(CHAT, 31001, words);
+    assert.deepEqual(answers, [["ws-uploads", "Q7", "other", words]], "recorded whole");
+    const text = plain(edits[0]!.text), said = text.slice(text.lastIndexOf("You answered: ") + 14);
+    assert.ok(text.length <= 4_096 && text.length > 3_900, `${text.length} characters`);
+    assert.ok(said.endsWith("\u2026") && words.startsWith(said.slice(0, -1)), said.slice(-20));
+    if (words.includes(family)) assert.equal(said.slice(0, -1).replaceAll(family, "").replace(/^a/, ""), "", "never half an emoji");
+    // Answered in Paseo the message says so the same way.
+    const other = await setup(t), q = { id: "Q7", title, question: title, background: long, options } as DecisionQuestion;
+    await other.d.forward(ROUTE, "agent-uploads", "ws-uploads", q);
+    await other.d.questionsChanged([{ id: "ws-uploads", questions: [{ ...q, answer: { choice: "other", words } }] }]);
+    assert.ok(plain(other.edits[0]!.text).length <= 4_096, "answered in Paseo");
+  }
+  const { d, edits } = await setup(t); await d.forward(ROUTE, "agent-uploads", "ws-uploads", Q); await d.typed(CHAT, 31001, "wait for the rc ".repeat(60).trim());
+  assert.ok(edits[0]!.text.includes("wait for the rc ".repeat(60).trim()), "one that fits is whole");
+});

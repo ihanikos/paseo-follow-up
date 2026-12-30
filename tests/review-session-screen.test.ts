@@ -666,3 +666,8 @@ test("words that couldn't be saved are tried again for as long as it takes, also
   let off = true; const { m, s } = await openReal(t, { onAct: (m, a) => off && a.op === "summary" ? lost() : m.act(a) }); await s.press("Comment"); await s.type("Is this needed?"); await s.leave();
   for (let i = 0; i < 20; i++) await s.pass(60_000); const tried = s.writes.length; assert.ok(tried > 8, String(tried)); off = false; await s.pass(60_000); assert.equal(m.sum[A], "Is this needed?"); const done = s.writes.length; await s.pass(600_000); assert.equal(s.writes.length, done, "saved: no more");
 });
+for (const there of [0, 1]) test(`the bar in a session, ${there ? "with a comment that waits on GitHub: Send opens the box, which counts it" : "nothing on GitHub: Send holds a plain comment and goes on"}`, async t => {
+  const s = await open(t, { ask: key => view(key, key === A ? { comments: [{ ...comment, id: "c1" }], single: true, onGithub: there } : {}) });
+  assert.match(s.texts(), /comment not sent yet/); await s.press("Send");
+  assert.deepEqual(holds(s.writes).map(w => [w.key, w.event, w.listed]), there ? [] : [[A, "comment", ["c1"]]]); assert.equal(s.field() !== undefined, !!there, "the box says what goes along first");
+});

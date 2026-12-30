@@ -185,7 +185,7 @@ repository's MR with nobody asked shows Add reviewers. Reviewer suggestions stay
 GitLab usernames and says "Suggestions aren't on GitLab yet."
 
 Agents in a GitLab workspace get PR-workflow mode `gitlab` (`AgentMode`, `PrWorkflowStore.agentMode`; agent-facing
-only, never a Settings choice): `glab mr create --fill --yes`, `glab mr update --ready` / `--target-branch`, the merge
+only, never a Settings choice): `glab mr create --draft --fill --yes`, the merge
 request's unresolved discussions through `glab api`, and a checks line and polling nudge in glab's words
 (`checksLineFor`, `pollsGitlab`). `register_pr` takes the merge request's `url` in place of `repo` and `number`, and
 submissions count `glab mr create`'s URL line as ownership evidence (`server/submissions.ts`). Still GitHub-only, each
@@ -355,7 +355,7 @@ become one Agent merges). Every repository, and every new one, ships exactly as 
 `from` with changes), `edit` (rename or change a setting; every repository on it follows), `delete` (its repositories go
 to `moveTo` or back to the rule; one the rule uses needs `moveTo`; the last one stays), `repo` + `workflow` (null: back
 on the rule) and `rule`. The older per-repository fields still work (`setting`, `mergeMethod`, `review`,
-`reviewComments`, `reviewFix` with `repo`; null is the rule's value): the repository moves to a workflow equal to its
+`reviewComments`, `reviewFix`, `steps` with `repo`; null is the rule's value): the repository moves to a workflow equal to its
 own with that change, an existing one or a new one named after the difference, and back to the rule when that equals
 the rule's. Setup's shipping step and the Needs-you "Let the agent merge" link use them. Without `repo`, `default`,
 `reviewComments` and `reviewFix` edit the rule's workflow for other repositories.
@@ -387,13 +387,183 @@ the client doesn't wait: its inbox store hands every surface rows through `witho
 read the daemon's brief through `liveBrief` (`shared/brief.ts`, which `briefAsks` builds on, so the done-brief rule and this one compose in one place; both keyed by `agentMergesKey`), so the ask leaves the pill, the
 inbox row, Home and the panel count the moment the repository flips, and comes back on Undo. The agent's instructions
 follow the mode: `scopes.json` carries `workflow.noReview`, true only when every repository the workspace touches is
-No review, and the hook and the tools say "merge your own PR once CI is
-green" instead of "Merging and archiving remain the developer's actions."
+No review, and the hook and the tools say "mark your own PR ready and merge it once CI is
+green" instead of who takes these steps otherwise (`STEPS_ASK` in `shared/agent-text.mjs`).
 
 Set it on the workflow, by picking a workflow for the repository, from the Needs-you reviewers or merge row ("Let the
 agent merge in <repo>", with Undo: `useSetReviewMode`, `client/review-mode.tsx`), or with `set_pr_workflow` (a dry run
 first, then `confirm`). Undo puts back the workflow the repository had picked, or the rule. Invariant
 `a-no-review-repo-never-asks-for-review-or-merge`, `tests/review-mode.test.ts`, `tests/workflows.test.ts`.
+
+## Agents ask first
+
+An agent takes a step on a pull request only when the repository's PR workflow lets it, when the developer asked that
+agent for that step, or when they press the card that asks (invariant `a-pr-step-needs-permission`). The steps and what
+allows each are one table, `shared/pr-steps.ts`:
+
+| Step | On its own when |
+|---|---|
+| Mark ready | the workflow says so, or No review |
+| Back to draft | the workflow lets it mark ready (No review alone doesn't) |
+| Ask for a review, take one back | the workflow says so, and the call names saved reviewers |
+| Comment | the workflow says so |
+| Labels | the workflow says so, or No review |
+| Assignees | the workflow lets it change labels (No review alone doesn't) |
+| Change the base branch | the workflow says so, or No review |
+| Close and reopen | the workflow says so |
+| Merge, merge when ready, queue, fast-track, a label that merges | No review only |
+| Push to its branch, bring it up to date, title and description | always |
+| Reply to and resolve review threads | Review comments says Fix and reply, and the developer picked that agents do it; else [one card](#answers-on-review-comments) |
+| Review, approve | never by a setting |
+
+A setting covers only pull requests of the developer's own accounts, never somebody else's. Free: opening a draft,
+rerunning checks, and turning off a merge or leaving a queue, which needs a `reason` the developer sees.
+
+- **One gate.** `StepGate` (`server/pr-steps-gate.ts`) runs in the worker right before the act, for every tool in
+  `TOOL_STEP`. `rpc-bridge.ts` refuses an agent's call of a `PR_WRITES` RPC that didn't come through it. What can't be
+  read (the workflow, the chat, whose pull request it is) counts as no.
+- **The developer's word** is a message of theirs to this very agent, read as for the Assistant
+  ([ai-roles.md](ai-roles.md#the-assistant-beta)) with the words in `server/step-words.ts`. It is one to the agents that
+  agent started too, by Paseo's parent link, for 7 days (`StepGateDeps.family`): their messages to all of them are read in the order
+  they were written, so a later no takes back what was allowed, and what one of them used is used. A chat is read 400
+  rows back, and 1,200 when that isn't enough. In a chat that was cut there, a permission from another one counts only when it is
+  newer than the oldest row read. "It" is the pull request
+  of the agent it was said to, and the child's when that one has none. An agent above that isn't loaded, and whatever is above it, allows
+  nothing: reading its chat could make Paseo start it again (`agentsAbove`). An agent without a parent
+  asks. What an agent says they said counts for nothing. A message counts as theirs when they typed it in Paseo's app or Follow-up delivered it for them;
+  anything else, a message sent from a terminal too, asks first (`only-their-message-counts`). That holds for every box Follow-up draws too (`tests/what-they-type-in-follow-up-counts.test.ts`). A message allows a step on a pull request once, also after a restart. It is
+  read from Paseo's chat, which keeps it through a compaction, so nothing else keeps their words.
+  "It", with no pull request named, counts only when it can be just one: a second one open now, or one that was still open when they wrote it, is a card. A branch counts exactly as they wrote it, a label in any case but with its punctuation. A register_pr
+  `agentMerges` answer is no permission.
+- **The card** ("Mark acme/shop#12 ready for review?") says the step and the pull request in the worker's words, with
+  **Do it** and **Not now** (and Always, below). The press runs exactly that once and the agent hears how it went. A pull request that was
+  merged or closed since says so and nothing runs. A new commit ends a card that merges; any other step still runs, since agents often push while a card waits. On several pull requests the card names each one's own people. Asked twice it is one card; after Not now it takes the
+  developer's own words. A call that names no reviewers never runs by the setting alone: without their own word for it, it is a card with the saved or last asked people as a suggestion. No agent can answer, close or imitate it. An agent Follow-up doesn't follow gets a plain no.
+- **What is saved.** A workflow's `steps` holds only what the developer set, each step `agent` or `ask` (`ready`,
+  `reviewers`, `comment`, `labels`, `retarget`, `close`, `reply`). A missing step, or a word or step this version doesn't
+  know, asks. A change names only its own steps. For `reply`, missing also means nobody chose yet (`replyChoice`): neither a
+  saved Fix and reply nor a saved review command counts as a choice. A version from before `steps` keeps the file's other
+  settings, but drops `steps` on its next save.
+- **Replies for one start.** Starting an agent on a pull request from New can also allow replies on it: `reply` on
+  `follow.dispatch`, which no tool takes. The worker reads the open threads right then (`server/open-threads.ts`: each one's
+  newest comment, all of them or an error) and keeps them as the record's `allows`. It covers that agent, that pull request
+  and those threads, one reply and one resolve each, while nobody wrote since (`DispatchService.allowedFor`, `startAllows`); any other answer waits on [the card](#answers-on-review-comments). An agent's
+  start, a held plan and one another host handed over never get it. When the threads can't be read the agent starts
+  without it, and the answer says so (`replyAsks`). The first message says it may reply, except with Send as is, which adds nothing. In New it is the switch **Reply to them too**, off whenever the form
+  opens. The preview offers it (`mayReply`) only for the developer's own pull request with open comments, where agents ask first.
+- **In Settings** (Pull requests → How they ship → one workflow) **Agents on their own** is one closed row that names
+  the steps that are on, with a switch for each inside. What No review brings is on and locked there; it brings labels but not assignees, so that switch stays free, and off takes the setting away again (`null`). **Review comments**
+  says "Not chosen yet" until somebody picks. The view always carries `steps`, so for a host without it none of this is shown
+  or written. Beside the row stands what the guard can't see, and Codex's unreviewed hook while the host says so (`codexUnguarded`).
+- **Always in this repository**, the card's third and quieter button, saves the step's switch for that repository and then
+  takes the step (`alwaysChange`). If the setting can't be saved, the step isn't taken. It is offered only where a setting
+  could have allowed the step: one repository, the developer's own pull request, saved reviewers the call named, never a merge. The repository moves to a workflow
+  with that switch, an existing one when it fits; a new one keeps the repositories it was said in (`answered`), and the next Always there changes that same one.
+- **Settings that let agents do more** (`set_pr_workflow`, `use_host_settings`) take the same press when an agent
+  changes them.
+- **The agent** gets its answer at once: it ran, or which card asks. A step in a shell command passes the same gate,
+  right below.
+
+Tests: `tests/pr-steps-gate.test.ts`, `tests/pr-steps-words.test.ts`, `tests/pr-step-settings.test.ts`, `tests/pr-step-switches.test.ts`,
+`tests/reply-tick.test.ts`, `tests/only-their-message-counts.test.ts`, `tests/a-card-is-sent-as-it-can-be-pressed.test.ts`; the card pressed in the
+real app: `npm run shots -- --only step-card`, "Always" there: `--only pr-steps`.
+
+### Answers on review comments
+
+An agent fixes, pushes and calls `pr_reply` and `pr_resolve`. Whether that goes out at once is decided there, so the agent's
+instructions say the same whatever the setting (invariant `answers-wait-on-one-card`):
+
+| What holds | What happens |
+|---|---|
+| Review comments is Fix only or Off | refused, no card |
+| The developer picked that agents reply (`steps.reply: "agent"`) | sent |
+| The developer's own message asks for it ("answer the comments") | sent: each thread once, and none that somebody wrote in since. "Fix the comments" isn't it. What counts is when they pressed Send, not when the message arrived; where only the arrival is known, it is kept for the card |
+| Else, also where nobody picked | kept for the card |
+
+- **Kept** (`PrAnswers`, `server/pr-answers.ts`, in `pr-answers.json`): the thread, the whole text, whether it resolves the
+  thread, and the comment it answers. An agent that read the thread before its newest comment is sent back to read it. Only
+  for the developer's own pull requests in a workspace Follow-up follows.
+- **The card** comes when the agent's turn ends, or ten minutes after its last answer. One per pull request, with every
+  answer whole, its file and line and the comment it answers: **Send them** or **Not now**. What doesn't fit (4,000
+  characters) comes on the next card after either press ("10 of 14 answers"); one answer that is too long by itself is
+  refused, to be made shorter. Its row and every message about it say for which pull request and how many. Another answer, or a changed one, makes a new card, and the old one sends nothing.
+- **The press** reads all its threads again in one request (`PrInbox.threadTails`) and sends those that still fit, the reply
+  first and then the resolve. Not sent: a thread that is resolved or gone, one somebody wrote in since (the developer
+  too), and all of them when the pull request is closed or the threads can't be read. The next card says how many, which and why. After
+  any error the thread is read for the text first. "Not sent" is said only when it isn't there and GitHub refused it
+  (`posted: false`, `PrInbox.threadAct`); after a timeout or "something went wrong" the card says that nobody knows, and
+  the answer is never sent again by itself. From two minutes after the press the agent may prepare another for that thread,
+  and the thread, read then, says whether the first one went.
+- **Not now**, or Dismiss: the texts are deleted, and the thread isn't asked about again until somebody writes in it. Words
+  added to the press send nothing: the agent reads them and prepares its answers again.
+- **No repair, and not finished** (invariant `a-prepared-answer-is-no-repair`): a thread whose answer waits or was turned
+  down is no repair for the agent until somebody writes in it (`held`, `shared/pr-ownership.ts`). The pull request still
+  counts it as open, and its row says "its answers wait for you".
+- **The Assistant** needs the developer's word for its very text, whatever the setting
+  ([ai-roles.md](ai-roles.md#the-assistant-beta)). Without it, its answer waits on the same card when the pull request is the
+  developer's own; on anybody else's the card only opens it.
+- **Answered another way meanwhile**, on their word or by the setting: the kept answer goes, also one nobody knows the fate
+  of, and the card with it.
+- **GitLab**: Follow-up has no tool that replies on a merge request, so there is no card. The agent leaves the discussions
+  alone and puts its answers in its last message, unless the developer picked that agents reply.
+
+Tests: `tests/answers-wait-on-one-card.test.ts`, `tests/review-comments.test.ts`.
+
+### The shell
+
+An agent's `gh`, `gt`, `glab` or `hub` command, or a call of GitHub's API with `curl`, is read right before it runs. A
+step in it passes the same gate, with the same settings, words and cards.
+
+- **The hook.** `server/pr-guard.sh`, a Claude Code and Codex hook before every shell command, looks only for those
+  words, and without one the command goes on at once. Otherwise `server/pr-guard-hook.mjs` asks the worker over a socket
+  (`server/pr-guard-socket.ts`). Neither holds a rule.
+- **What it reads.** `shared/pr-shell.ts` finds the steps in the text: through quotes, loops over plain numbers,
+  variables, functions, `$(...)`, `bash -c`, and heredocs with the commands the shell runs in them. `server/pr-shell-guard.ts`
+  finds the repository and the pull request (its number, or the branch's; a branch of somebody's fork, `owner:branch`, is
+  asked of GitHub), and asks `StepGate`. Several steps in one command: one that may not run stops the whole command, the
+  answer names it, and nobody's word is used up. Every address of a `curl` command is checked, also behind `--next`.
+- **An answer on a review comment** goes out from the shell only where the developer picked that agents reply, on their own
+  pull request. Any other is sent to `pr_reply` and `pr_resolve`, which send it on the developer's word or keep it for
+  [the card](#answers-on-review-comments).
+- **Which repository.** For `gh` it is the one the command names (`-R`, `GH_REPO`), else the one gh takes in that folder: the
+  remote picked with `gh repo set-default`, and without a pick the first of `upstream`, `github`, `origin` and the rest. For
+  `gt` and `glab` it is `origin`'s. A GitLab host in `-R` is kept.
+- **In order.** What stands before a step counts: `git switch other && gh pr merge` is about `other`, and
+  `gh pr checkout 12 && gh pr merge` about #12. After a command that leaves the folder on a branch the text doesn't say (`gt down`,
+  `git switch -`, `git worktree add`), and where a variable may have another value by then (`read`, a loop, behind `&&`), it is
+  one of those that can't be told. A variable that only some branches of an `if` set is one too. A `cd` ends with its brackets,
+  and `cd "$(git rev-parse --show-toplevel)"` goes to the top of the checkout, which the worker asks git for.
+- **Graphite takes the stack along.** `gt merge` merges every pull request from trunk up to this branch, and `--merge-when-ready`, `--reviewers`,
+  `--rerequest-review` and `--comment` of `gt submit` go to every one it submits, with `--stack` the ones above too. So the
+  card names them all, and a word for one of them isn't enough. Which ones comes from Graphite's own file in the repository
+  (`.graphite_metadata.db`, only read; an older one's `refs/branch-metadata`). A stack that can't be read, or a branch
+  in it without a pull request to be found, stops the command.
+- **What it doesn't see: a step inside a script, a program or a file the command starts.** It is a help against a step
+  taken by mistake, not a lock.
+- **Free**, as with the tools: opening a draft, `gt submit` without `--publish`, stopping a merge, and an update of an own
+  pull request. `gt submit` without `--publish` opens drafts when an agent runs
+  it: Graphite asks a person, and has no setting that makes new ones ready. Opening one that is ready for review is stopped with the way to do it: open a draft, then `pr_batch`.
+- **Can't tell which one.** A number, a repository, a label or a name in a variable that the text doesn't fill: the
+  command runs where the workflow allows the step anyway, and otherwise the agent is asked to write it out. Whether a number
+  is an issue's or a pull request's couldn't be read just now: the command stops, and says to run it again.
+- **Can't be read.** A command over 70,000 characters without its heredocs, one with commands nested deeper than four, and one
+  with more than 200 steps stop when one of the programs is in the part that wasn't read. So do one whose deciding word is in a
+  variable (`gh pr $DO 12`) and an API call that changes a pull request with a body from a file. The answer says how to write it.
+- **Allow once.** A comment, closing, reopening, a base branch the page wouldn't pick and an update of somebody else's
+  pull request have no tool that can do them. Their card says **Allow once**: it covers that step, that pull request and the
+  people or names it shows, for that agent, not the command's text. The agent then runs its command again. It is kept in
+  `step-permissions.json` (`server/step-permissions.ts`, mode 0600) until it is used, 7 days at most, and then leaves the file.
+  One press is one run: the same command again, also after one that failed, has a new card. A branch's name counts letter
+  for letter. One tool call that is asked about twice (its own id says so) is one run. With **Always in this repository** the press saves the setting too. A command that is stopped for something else in it uses nothing up, and two at the
+  same time never run on one permission. Their own words are never saved as a permission.
+- **When nobody answers.** A command that takes no step always runs. When Follow-up can't answer, it says so in
+  `pr-guard.log`, without the command.
+- **Turned off on this computer**, the checks step (Settings, and setup) says so in a "Shell commands aren't checked" row,
+  with the fix that turns it on again (`toolsCheck`, `shared/onboarding.ts`).
+- **Codex** runs the hook only after the developer approves it in `/hooks`, and skips it silently until then; setup says so. A
+  provider without hooks is asked only by Follow-up's own tools.
+
+Tests: `tests/a-word-passes-down.test.ts`, `tests/pr-shell.test.ts`, `tests/pr-shell-order.test.ts`, `tests/pr-shell-guard.test.ts`, `tests/pr-guard-hook.test.ts`, `tests/shell-guard-worker.test.ts`, `tests/pr-steps-gate.test.ts`, `tests/pr-steps-words.test.ts`, `tests/only-their-message-counts.test.ts`, `tests/a-card-is-sent-as-it-can-be-pressed.test.ts`. On real Claude Code sessions: `scripts/check-shell-guard.mjs`; the card pressed in the real app: `npm run shots -- --only step-card`.
 
 ## Who merges
 
@@ -750,7 +920,8 @@ Agents call `rerun_checks` (tracked PRs) or `pr_batch` `rerun_checks` (the page)
   it beside Send only while exactly one open PR in the workspace has failing checks (`onlyFailingPr`). Any other card
   that names no PR (an agent's action, decision or review ask, a permission, an error) never gets it: it is about
   something else (`cardChecksPr`, `shared/rerun-checks.ts`, status invariant `a-checks-action-names-its-own-pr`;
-  2026-12-17, a card asking to renew a login showed Rerun failed checks).
+  2026-12-17, a card asking to renew a login showed Rerun failed checks). The status check asks it for open PRs and PRs
+  not read yet, never for merged or closed ones.
 - **Not offered:** a closed PR, one whose checks pass, a head Follow-up hasn't read, a repository the developer can't
   write to (the page knows from its read).
 - **Add to repairs on the page:** the pane lists a tracked PR's failing optional checks (not required to merge) with
@@ -966,7 +1137,7 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
   Unresolve run `follow.pr-thread` on a thread the read returned, never an id alone; a resolve that changes nothing
   writes nothing. Agents read the same threads in `pr_detail` and act with `pr_reply` and `pr_resolve`, planned first
   (`follow.pr-thread-plan`); an agent's reply or resolve is refused where the repository's Review comments setting is
-  Fix only or Off (invariant 245), while the developer's own click always runs.
+  Fix only or Off (invariant 245) and else goes the way of [Answers on review comments](#answers-on-review-comments), while the developer's own click always runs.
 - **Files** (invariant 331): under the conversation, the PR's changed files with what changed and their +/−, read in
   the same request as the description (`files(first: 100)`, still 1 point measured). A file opens its patch in place:
   `follow.pr-patch` reads the REST files page that holds it (`repos/<repo>/pulls/<n>/files`, 100 a page, the list's
@@ -1034,7 +1205,7 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
   are still there between worded lines and stand once in each file, both with all that is unchanged above them and with all that is unchanged below (two functions can end alike, and one be deleted); a deleted line only while its file didn't change. The page puts it there if the diff shows its code (`movedLines`); one that can't be placed keeps its old code at
   the file's top, holds the review back, and goes on another line or away. How many wait shows beside the title, in the file tree and in the
   session's queue; the verdict's box lists them, and the session's end names the PRs that still hold some. A session starts a PR the
-  developer reviewed before with "What you wrote last time": who answered, and whether the code changed.
+  developer reviewed before with "What you wrote last time" (before this page was opened): who answered, and whether the code changed.
   Only the rows near the screen are drawn (10 at a time, `CHUNK_ROWS`); the rest is boxes of the height those rows will
   have, worked out from the text and the column width, and the view holds the reader's place when a diff above lands.
   On the web a row is plain elements, not react-native-web's. Patches are read a dozen at a time (`also`,
@@ -1146,7 +1317,7 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
   `locateQuote`), so they survive a reload and every device shows them; nothing reaches GitHub until Submit. A quote no
   longer in the description says "This text isn't in the description anymore" and still sends. The pane's **Approve**
   is a split button (`ReviewButton`): one click approves while nothing is written; its chevron offers Request changes…
-  and Comment…; once a comment or a summary is written it reads **Submit review · N** (docked under a phone's pane, **Submit · N**, so the count always shows, `submitShort`) and opens the **review box** (a
+  and Comment…; once a comment or a summary is written it reads **Approve…** and opens the **review box** (a
   popover; a sheet on a phone): each comment (a click goes to it), Summary, Comment / Approve / Request changes, Submit
   and Discard review (two clicks). It starts on Approve where the developer's review is asked and on Comment on their own
   PR, where Approve and Request changes are off with GitHub's reason. **Submit** sends one review in which every
@@ -1208,6 +1379,18 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
   in the server id of the computer it was first tried on, so no other computer is asked about it; it stays between page and worker.
   A comment being added when a review went out is looked for in that review too (`settle`), before anything is sent. While something of a review
   waits, the page asks only the computer it is on (`homeOf`). A Follow-up before 2.12 drops the lines of comments that wait here.
+- **One comment by itself** (`one-comment-goes-by-itself`; op `send`, `undo` with the comment's `id`, `now` on an `add` or an
+  `edit`). **Send now**, with a check mark, stands beside **Add to review** (⌘⇧↵ / Ctrl ⇧↵) in every box, and under a comment that
+  waits. It goes by Submit's own path as a review of that one comment, with no verdict, held 8 seconds like any other
+  (`server/held-reviews.ts`, under `heldKey`), so nothing about it is new for a restart or a lost answer. Until it went it can't be
+  changed, a review finished meanwhile leaves it out (`left`), and no count has it (`unsent`). GitHub takes no single comment while
+  a review of the developer's is open there, and a reply would silently join that one: it comes back with `OPEN_THERE`, under the
+  comment in red. The page looks again when Undo is over (`lookIn`) and reads the PR once when it went or came back (`landed`). GitHub only,
+  where the worker says so (`single`).
+- **What isn't sent** (`Unsent`, client/pr-review.tsx). While comments wait, a bar floats at the bottom of the open PR, in a review session
+  and on the PR's own page: how many, **Show** (one after the other) and **Send all** (one comment: **Send**), which sends them as a plain
+  comment; on the PR's own page, and in a session while more comments wait on GitHub, it opens the box that lists them first.
+  The page ends `UNSENT_ROOM` later, so no line of code stays under it. On a phone it stands above the verdict buttons.
 - **A review held for Undo** (invariant 1442, `a-held-review-goes-once`; `server/held-reviews.ts`). GitHub can't take a
   review back, so op `hold` leaves it with the worker for `UNDO_MS` (8 s) and `undo` until then means it never went.
   Closing the app, leaving the page or a plugin reload changes nothing: `pr-review-held.json` keeps it, and the next

@@ -58,6 +58,7 @@ const AGENT_FIELDS = [
   /\br\.title\b/, // the archive review's rows: a workspace's title
   /\bws\.title\b/, // workspace titles (an agent renames them)
   /\br\.text\b/, // Activity's timeline lines ("Task done · <the agent's title>"), turn rows
+  /\bo\??\.why\b/, /\boutcomes\[[^\]]*\]!?\??\.why\b/, // why an agent stopped a merge, on the pull request's row
   /\bissue\.title\b/, // a PR's linked issues (invariant 376): an agent's link_item may set the title
 ];
 
@@ -102,6 +103,9 @@ function plainTextViolations(source: string): { line: number; snippet: string }[
       out.push({ line: source.slice(0, m.index).split("\n").length, snippet: body.trim().slice(0, 120) });
     }
   }
+  // A component of this file that draws its `text` in a plain <Text> is one too.
+  for (const [, name] of source.matchAll(/\nfunction (\w+)\(\{[^}]*\btext\b[^}]*\}[^\n]*\{\n\s*return <Text\b[^\n]*>\{text\}<\/Text>;/g)) for (const m of source.matchAll(new RegExp(`<${name}\\b[^\\n]*?\\btext=(\\{[^}]*\\})`, "g")))
+    if (AGENT_FIELDS.some(f => f.test(m[1]!))) out.push({ line: source.slice(0, m.index).split("\n").length, snippet: m[1]! });
   return out;
 }
 
@@ -112,6 +116,10 @@ test("the scan catches a plain <Text> around an agent-written field and allows R
   assert.equal(plainTextViolations(`<RichText selectable style={t.body}>{q.question}</RichText>`).length, 0);
   assert.equal(plainTextViolations(`<Text style={t.meta}>{state.text}</Text>`).length, 0);
   assert.equal(plainTextViolations("<Text style={t.small}>{`${h.from} · ${HISTORY_RESULT[h.result]}`}</Text>").length, 0, "a lookup key is Follow-up's own copy");
+  const own = "\nfunction Line({ text }: { text: string }) {\n  return <Text numberOfLines={3}>{text}</Text>;\n}\n";
+  assert.equal(plainTextViolations(`${own}{!!o?.why && <Line text={o.why} />}`).length, 1, "through a component of the file");
+  assert.equal(plainTextViolations(`${own}<Line text={ctx.outcomes[row.key]!.why!} />`).length, 1);
+  assert.equal(plainTextViolations(`${own}<Line text={row.next} />`).length, 0);
 });
 
 test("every agent-written field in the client renders through RichText", async () => {

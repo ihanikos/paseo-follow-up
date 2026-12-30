@@ -407,7 +407,7 @@ test("no short name in the shipped entry stands both at the top level and in a s
     const inner = new Set<string>();
     path.traverse({
       Scope(at: any) { for (const name of Object.keys(at.scope.bindings)) inner.add(name); },
-      FunctionExpression(fn: any) { const name = fn.node.id?.name; if (name && !fn.scope.getOwnBinding(name)?.referenced) clashes.push(`function ${name}`); },
+      FunctionExpression(fn: any) { const name = fn.node.id?.name, own = name && fn.scope.getOwnBinding(name); if (own && !own.referenced && !own.constantViolations.length) clashes.push(`function ${name}`); },
     });
     for (const name of Object.keys(path.scope.bindings)) if (inner.has(name)) clashes.push(name);
   } } }] });
@@ -427,6 +427,12 @@ test("Paseo's compile keeps a parameter's short name past the two clashes that l
     const kept = babel.transformSync(code + param, { babelrc: false, configFile: false, sourceType: "module", plugins: [keepShortNames] })!.code!;
     assert.equal(await compiledAs(kept), "e", what);
   }
+});
+
+test("a function expression that writes to its own name keeps it, and still refuses the write (invariant 1568)", async () => {
+  const code = "export const run = function fern() { try { fern = 1; return 'written'; } catch (e) { return e.name; } };\n";
+  const kept = babel.transformSync(code, { babelrc: false, configFile: false, sourceType: "module", plugins: [keepShortNames] })!.code!;
+  for (const js of [code, kept]) assert.equal((await import(`data:text/javascript,${encodeURIComponent(js)}`)).run(), "TypeError");
 });
 
 test("the shipped entry's own names are minified", () => {
@@ -470,6 +476,23 @@ test("a definition only the worker uses never ships: every contract and schema i
   const called = [...contracts].filter(([name]) => new RegExp(`\\((?:\\w+, )?${name}\\b`).test(client));
   assert.ok(called.length > 50, `calls are found: ${called.length} of ${contracts.size}`);
   assert.deepEqual(called.filter(([, name]) => !compiled.includes(`"${name}"`)).map(([name]) => name), [], "a contract the client calls is missing");
+});
+
+test("what nothing in the client reads leaves it, with what only it read; what does something as it is made stays (invariant 1420)", { timeout: 60_000 }, async () => {
+  const contents = `
+    const verbs = "acme-start acme-open".split(" "), stop = new Set(["acme-stop", ...verbs]), either = String.raw\`(?:\${verbs.join("|")})\`;
+    const starts = new RegExp(either, "i"), labels = Object.freeze(Object.fromEntries(verbs.map(v => [v, "acme-label " + v])));
+    const onlyForTheWorker = (text: string) => starts.test(text) && !stop.has(text) ? labels[text] : onlyForTheWorkerToo(text);
+    function onlyForTheWorkerToo(text: string): string { return onlyForTheWorkerToo("acme-again " + text); }
+    const made: string[] = [], register = (name: string) => { made.push(name); return name; };
+    const first = register("acme-called"), second = ["acme-mapped"].map(name => register(name)), third = ["acme-pushed"].map(name => made.push(name)), fourth = ["acme-block"].map(name => { made.push(name); return name; }), fifth = ["acme-named"].map(register);
+    const sixth = [undefined].map((v = register("acme-default")) => v), seventh = [{}].map(({ v = register("acme-taken-apart") }: { v?: string }) => v), eighth = { [register("acme-method")]() {} };
+    const used = new Set("acme-kept acme-too".split(" "));
+    globalThis.acmeRead = () => ({ made, kept: [...used] });`;
+  const text: string = await buildClientEntry({ stdin: { contents, resolveDir: root, loader: "ts" } });
+  for (const gone of ["acme-start", "acme-stop", "acme-label", "acme-again"]) assert.ok(!text.includes(gone), `${gone} is only the worker's`);
+  await import(`data:text/javascript;base64,${Buffer.from(text).toString("base64")}`);
+  const g = globalThis as unknown as { acmeRead?: () => unknown }; try { assert.deepEqual(g.acmeRead!(), { made: ["acme-called", "acme-mapped", "acme-pushed", "acme-block", "acme-named", "acme-default", "acme-taken-apart", "acme-method"], kept: ["acme-kept", "acme-too"] }); } finally { delete g.acmeRead; }
 });
 
 test("stripping a table's notes leaves its English unchanged and only cuts notes", { timeout: 60_000 }, async () => {

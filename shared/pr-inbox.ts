@@ -201,7 +201,8 @@ export const prInboxViewSchema = lazySchema(() => z.object({
     /** The page's batch this outcome belongs to (a-page-batch-replies-once-queued), and whom an add asked. */
     batch: z.string().optional(), reviewers: z.array(z.string()).optional(), /** People GitHub wouldn't assign. */ left: z.array(z.string()).optional(), queued: z.boolean().optional(),
     /** A merge Graphite took but hasn't made yet: said as "Merge requested", never "Merged". */ requested: z.boolean().optional(),
-    /** A merge that put a label queue's label on this PR: Undo takes it off here. */ undo: z.boolean().optional() })),
+    /** A merge that put a label queue's label on this PR: Undo takes it off here. */ undo: z.boolean().optional(),
+    /** Why an agent stopped this merge, for the row (a-pr-step-needs-permission). */ why: z.string().optional() })),
   /** A search is running: the page reads again shortly instead of waiting for it (the reply never waits on GitHub). */
   reading: z.boolean().optional(),
   /** The worker's boot (PrInbox.boot): a page batch queued under another boot settles as unconfirmed (invariant 871). */
@@ -343,16 +344,11 @@ export type ThreadPlan = z.infer<typeof threadPlanSchema>;
 
 /** What an action on a row is doing or did (drawn on the row; rows keep their place: keepInPlace). */
 /** `unconfirmed`: a failed phase whose write may have gone through (the forge never answered): no Retry, a Check instead. */
-export type Outcome = { action: Action; phase: "running" | "done" | "failed"; reason?: string; unconfirmed?: boolean; queued?: boolean; requested?: boolean;
+export type Outcome = { action: Action; phase: "running" | "done" | "failed"; reason?: string; unconfirmed?: boolean; queued?: boolean; requested?: boolean; /** Why an agent stopped the merge. */ why?: string;
   /** Pressed on the kept list (client/prs.tsx): it waits for the server's read, and nothing was sent yet. */ held?: boolean };
 
 /** The row's and the pane's button once review comments are written (invariant 385): "Submit review - 2". */
 export const submitLabel = (n: number) => `Submit review · ${n}`;
-/**
- * The same button docked under a phone's pane, beside Send to agent (about 150 px at 390 wide): short enough that the
- * count always shows ("Submit review - 1" was cut to "Submit review..."); its accessibility label stays `submitLabel`.
- */
-export const submitShort = (n: number) => `Submit · ${n}`;
 /** A batch's refusal for a PR with unsent review comments (invariant 385). */
 export const unsentWhy = (n: number) => `has ${n} ${n === 1 ? "comment" : "comments"} not sent`;
 export const prKey = (p: Pick<InboxPr, "repo" | "number">) => prKeyOf(p.repo, p.number);

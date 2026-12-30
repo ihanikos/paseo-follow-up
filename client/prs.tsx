@@ -12,7 +12,7 @@ import { Icon, ScrollView, useToast } from "@getpaseo/plugin/client/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { markPrsShown, newestPrs, notePrsNoun, PRS_KEY } from "./prs-entry";
 import { useFeatureOn } from "./features";
-import { Pressable, Text } from "./text";
+import { copyable, Pressable, Text } from "./text";
 import { RepoMenu, type RepoChoice } from "./repo-menu";
 import type { StatsRepoLink } from "./pr-stats";
 import { Button, errorText, IconButton, Segmented, SubmitScope, bottomInset, text, focusRing, rowDomId, useNow, type Theme, hovered, focused } from "./kit";
@@ -68,7 +68,8 @@ import { fallbackShown, FALLBACK_MS, keyCopyLinks, PR_FROM_LINK, prLinkOf, type 
 import { canGoBack, goBack, issues } from "./pr-link";
 import type { Description } from "./pr-detail";
 import { useFilesView } from "./pr-detail";
-import { ReviewButton, RevealContext, reviewKey, useQuoting } from "./pr-review";
+import { ReviewButton, Unsent, UNSENT_ROOM, useReview, RevealContext, reviewKey, useQuoting } from "./pr-review";
+import { RichText } from "./rich-text";
 import { openBox } from "./open-words";
 import { askDone, askLine, FIRST_OPEN, useAsked } from "./thread-keys";
 import { AfterDelay, Skeleton, Spinner, skeletonColor } from "./motion";
@@ -144,7 +145,7 @@ export function toOutcome(key: string, o: PrInboxView["outcomes"][string]): Outc
   const action = OUTCOME_ACTION[o.action];
   if (!action) return null;
   if (o.state === "running") return { action, phase: "running" };
-  if (o.state === "submitted") return { action, phase: "done", ...(o.queued ? { queued: true } : {}), ...(o.requested ? { requested: true } : {}) };
+  if (o.state === "submitted") return { action, phase: "done", ...(o.queued ? { queued: true } : {}), ...(o.requested ? { requested: true } : {}), ...(o.why ? { why: o.why } : {}) };
   return { action, phase: "failed", reason: o.result || (o.state === "uncertain" ? `${changeNoun([parsePrKey(key)?.repo ?? ""]).site} didn't confirm it` : undefined), ...(o.state === "uncertain" ? { unconfirmed: true } : {}) };
 }
 
@@ -1312,6 +1313,12 @@ function NextLine({ theme, compact, text }: { theme: Theme; compact: boolean; te
   return <Text numberOfLines={3} style={{ color: theme.colors.foreground, fontSize: compact ? 13 : 12, lineHeight: compact ? 18 : 16 }}>{text}</Text>;
 }
 
+/** Why an agent stopped a merge, in its own words: up to three lines, so it can be read whole on a phone too. */
+function WhyLine({ theme, compact, children }: { theme: Theme; compact: boolean; children: string }) {
+  const c = theme.colors;
+  return <RichText selectable={copyable} numberOfLines={3} tooltip={children} linkColor={c.foreground} style={{ color: c.foreground, fontSize: compact ? 13 : 12, lineHeight: compact ? 18 : 16 }}>{children}</RichText>;
+}
+
 function WideRow({ ctx, row, first, grid, section, rail, }: { ctx: RowCtx; row: Row; first: boolean; grid: Grid; section: string;
   /** Its place on its stack's rail (shared/pr-stacks.ts `railLinks`), when it is in a stack. */ rail?: { up: boolean; down: boolean } }) {
   const { cols, widths, hoverAction } = grid;
@@ -1375,6 +1382,7 @@ function WideRow({ ctx, row, first, grid, section, rail, }: { ctx: RowCtx; row: 
           <Text numberOfLines={1} style={{ flexShrink: 1, minWidth: 0, color: c.foregroundMuted, fontSize: 12, lineHeight: 16 }}>{rowSubLine(row, inbox.oneRepo || grid.repo, inbox.matchedBy?.get(row.key))}</Text>
         </View>
         {!!row.next && <NextLine theme={theme} compact={false} text={row.next} />}
+        {!!o?.why && <WhyLine theme={theme} compact={false}>{o.why}</WhyLine>}
         {failed && <FailLine ctx={ctx} row={row} />}
       </View>
       {grid.repo && <Text numberOfLines={1} style={{ width: grid.widths.repo, color: c.foregroundMuted, fontSize: 12 }}>{p.repo}</Text>}
@@ -1436,6 +1444,7 @@ function NarrowRow({ ctx, row, first, section, rail }: { ctx: RowCtx; row: Row; 
         <Text numberOfLines={compact ? 2 : 1} style={{ color: merged ? c.foregroundMuted : c.foreground, fontSize: compact ? 15 : 13, lineHeight: compact ? 20 : 18, fontWeight: row.unread ? "600" : "500" }}>{p.title}</Text>
         <MetaLine ctx={ctx} row={row} section={section} />
         {!!row.next && <NextLine theme={theme} compact={compact} text={row.next} />}
+        {!!ctx.outcomes[row.key]?.why && <WhyLine theme={theme} compact={compact}>{ctx.outcomes[row.key]!.why!}</WhyLine>}
         {ctx.outcomes[row.key]?.phase === "failed" && <FailLine ctx={ctx} row={row} />}
         {/* A phone's button goes under the text: beside it, it took the width the approval and the status need. */}
         {under && <View style={{ flexDirection: "row", marginTop: 4 }}><ActionCell ctx={ctx} row={row} show /></View>}
@@ -1676,8 +1685,9 @@ function PrPane({ ctx, row, width, phone = false, onSwitch, onClose, read, back,
   const rail = stack && stack.prs.length > 1 && !(session && stack.prs.every(p => session.has(prKey(p)))) ? <StackRail ctx={ctx} row={row} prs={stack.prs} compact={compact} onSwitch={onSwitch} /> : null;
   const anchorLine = description.detail && (description.detail.threads.length > 0 || description.detail.files.length > 0)
     ? <AnchorLine ctx={ctx} detail={description.detail} inCode={!!session} active={active} onJump={jump} onHeight={h => { anchorH.current = h; setHeldH(h); }} /> : null;
+  const { waits } = useReview({ key: row.key, repo: p.repo, headSha: p.headSha }, !session);
   const filesRoom = useMemo(() => ({ all: !!session, held: anchorLine ? heldH : 0, full: room?.full, setFull: room?.setFull, onScroll, scroller: scroll }), [!anchorLine, heldH, room?.full, room?.setFull, !session]);
-  const body = <ScrollView ref={scroll as never} style={[STABLE_GUTTER, { flex: 1 }]} contentContainerStyle={{ paddingBottom: phone ? 24 : 48 }} stickyHeaderIndices={anchorLine ? [1] : undefined}
+  const body = <ScrollView ref={scroll as never} style={[STABLE_GUTTER, { flex: 1 }]} contentContainerStyle={{ paddingBottom: phone ? 24 : waits.length ? UNSENT_ROOM : 48 }} stickyHeaderIndices={anchorLine ? [1] : undefined}
     scrollEventThrottle={32} onScroll={(e: { nativeEvent: { contentOffset: { y: number }; contentSize?: { height: number }; layoutMeasurement?: { height: number } } }) => {
       const n = e.nativeEvent; scrollY.current = n.contentOffset.y; for (const hear of heard.current) hear();
       spy(ended.current = !!n.contentSize && !!n.layoutMeasurement && n.contentOffset.y + n.layoutMeasurement.height >= n.contentSize.height - 4);
@@ -1689,11 +1699,13 @@ function PrPane({ ctx, row, width, phone = false, onSwitch, onClose, read, back,
         edit={editLink(row)} facts={wide => <Facts ctx={ctx} row={row} state={state} compact={compact} folded={!wide} detail={description.detail} />} /></RevealContext.Provider></FilesRoomContext.Provider>
     </View>
   </ScrollView>;
-  if (!phone || session) return <View testID="follow-up-pr-pane" style={{ flex: 1, minWidth: 0, backgroundColor: c.surface0 }}>{body}</View>;
+  const waiting = !session && <Unsent ctx={{ theme, compact: phone }} k={row.key} all={waits} onSubmit={() => ctx.openReview(row.key, "comment")} />;
+  if (!phone || session) return <View testID="follow-up-pr-pane" style={{ flex: 1, minWidth: 0, backgroundColor: c.surface0 }}>{body}{waiting}</View>;
   // Phone: the actions sit in the dock, under the content.
   return <View style={{ flex: 1 }}>
     {body}
     {ctx.notice}
+    {waiting}
     <View style={{ borderTopWidth: 1, borderTopColor: c.border, paddingHorizontal: 16, paddingTop: 10, backgroundColor: c.surface0, ...bottomInset(true) }}>
       <ActionsRow ctx={{ ...ctx, compact: true }} row={row} state={state} dock />
     </View>
@@ -1758,7 +1770,7 @@ function ActionsRow({ ctx, row, state, dock = false }: { ctx: RowCtx; row: Row; 
   </View>;
   // The queue's next step right under its line, on a PR it can't land (invariant 1235).
   const nextLine = row.next ? <NextLine theme={theme} compact={dock || compact} text={row.next} /> : null;
-  // The review button (invariant 384): Approve split with Request changes… and Comment…, Submit review · N once written.
+  // The review button (invariant 384): Approve split with Request changes… and Comment…, Approve… once written.
   const reviewTarget = { key: row.key, repo: p.repo, headSha: p.headSha, url: p.url, mine: row.mine, review: row.section === "review", open: p.state === "OPEN" };
   const reviewOn = forgeActs(p.repo, "approve") && p.state === "OPEN" && (row.section === "review" || !!row.reviewing);
   const review = reviewOn ? <ReviewButton ctx={{ theme, compact: dock || compact, openLink: ctx.openLink }} pr={reviewTarget} dock={dock} busy={busy}

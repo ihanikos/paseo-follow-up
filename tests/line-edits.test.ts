@@ -76,7 +76,7 @@ test("where a comment is on an older commit comes late: it never goes over the n
   const slow = gate(); p.where = () => slow.wait.then(() => ({ first: 2 })); await p.push("sha4"); await p.put({ ...at(3, "sha4"), code: ["done();"] }); slow.open(); await p.rest(); assert.equal(p.wrote.length, 1, "put on line 3 by hand meanwhile");
 });
 test("a comment on a deleted line says which base it was counted on; after another one it waits until a line is picked", async t => {
-  const p = await page(t, "Why 40?"); await p.on("feat/pay 0"); await p.old(2); await p.type("This was right."); await p.press("Add"); assert.equal(p.wrote[0]!.line!.base, "feat/pay 0");
+  const p = await page(t, "Why 40?"); await p.on("feat/pay 0"); await p.old(2); await p.type("This was right."); await p.press("Add to review"); assert.equal(p.wrote[0]!.line!.base, "feat/pay 0");
   // As the worker shows it once the base is another one (`onBase`).
   const reads = p.reads; await p.put({ path: "a.ts", side: "old", line: 2, code: ["return 20;"], head: "sha1-", base: "feat/pay 0" }); await p.on("main 1"); assert.ok(p.reads > reads, "the patch is another one"); assert.equal(p.wrote.length, 1, "it isn't moved by itself");
   await p.press("Put it on another line"); await p.old(3); const w = p.wrote[1]!; assert.deepEqual([w.op, w.id, w.line!.line, w.line!.base, w.head], ["edit", C, 3, "main 1", "sha1"]);
@@ -108,16 +108,16 @@ test("a reply is slow to go, the page is closed and opened again: once it is the
   } finally { await act(() => r.unmount()); }
 });
 test("an Add is on its way: a press on other code, more lines or a push doesn't move its box, so what is typed next goes once", async t => {
-  const p = await page(t, "Never mind."), add = gate(); await p.write(4); await p.type("Why here?"); p.slow = add.wait; await p.press("Add"); await p.pick(1, 1); assert.equal(p.box()?.line.line, 4);
+  const p = await page(t, "Never mind."), add = gate(); await p.write(4); await p.type("Why here?"); p.slow = add.wait; await p.press("Add to review"); await p.pick(1, 1); assert.equal(p.box()?.line.line, 4);
   p.where = now => ({ first: now === "sha2" ? 1 : null }); await p.push("sha2"); assert.equal(p.box()?.line.line, 4); add.open(); await p.rest();
   assert.equal(p.box(), null); assert.deepEqual(putAway(KEY, null), []); assert.deepEqual(p.wrote.filter(w => w.op === "add").map(w => [w.line!.line, w.head]), [[4, "sha1"]]);
-  const b = await page(t, "Never mind."), no = gate(); await b.write(4); await b.type("Why here?"); b.slow = no.wait.then(() => { throw new Error("away"); }); await b.press("Add"); await b.pick(1, 1); no.open(); await b.rest(); await b.pick(1, 1);
+  const b = await page(t, "Never mind."), no = gate(); await b.write(4); await b.type("Why here?"); b.slow = no.wait.then(() => { throw new Error("away"); }); await b.press("Add to review"); await b.pick(1, 1); no.open(); await b.rest(); await b.pick(1, 1);
   assert.equal(b.box()?.line.line, 1, "refused: it can be moved again"); assert.equal(b.fields()[0]!.props.value, "Why here?");
 });
 test("on a phone the lines can't be made more or fewer while the Add is on its way", async t => {
   const p = await page(t, "Never mind.", true), add = gate(); await p.push("sha2"); // its diff is read by now
   await p.write(2); await p.press("Comment"); await p.type("Why here?"); await p.press("One line more"); assert.deepEqual([p.box()?.line.from, p.box()?.line.line], [2, 3]);
-  p.slow = add.wait; await p.press("Add"); await p.press("One line more"); assert.equal(p.box()?.line.line, 3); add.open(); await p.rest(); assert.equal(p.box(), null); assert.deepEqual(putAway(KEY, null), []);
+  p.slow = add.wait; await p.press("Add to review"); await p.press("One line more"); assert.equal(p.box()?.line.line, 3); add.open(); await p.rest(); assert.equal(p.box(), null); assert.deepEqual(putAway(KEY, null), []);
 });
 test("an open box that was moved and emptied holds no words: a verdict goes to those put away on another line", async t => {
   const p = await page(t, "Never mind."); await p.write(4); await p.type("Put away."); await p.close(); await p.write(1); await p.type("x"); await p.pick(3, 3); await p.type(""); assert.equal(openBox(KEY, [])?.words, "");
@@ -156,15 +156,15 @@ async function pictured(t: TestContext, compact = false) {
   return { page, box, press, field, type, wrote, answer: async () => { go.open(); await rest(); }, words: () => readKept<{ words: string; was: string } | null>("pr-review:edit:n1@kiln", null) };
 }
 test("a comment on a picture is slow to save from the open picture, and changed again on the page: only the words that went are cleared", async t => {
-  const p = await pictured(t); await p.type(p.box, "Why 40, and not 60?"); await p.press(p.box, "Save"); await p.press(p.page, "Edit comment"); await p.type(p.page, "Or 50?"); await p.answer();
+  const p = await pictured(t); await p.type(p.box, "Why 40, and not 60?"); await p.press(p.box, "Save"); await p.press(p.page, "Edit"); await p.type(p.page, "Or 50?"); await p.answer();
   assert.deepEqual(p.words(), { words: "Or 50?", was: "Why 40, and not 60?" }); assert.equal(p.field(p.page)?.props.value, "Or 50?", "still open"); await p.press(p.page, "Save"); const w = p.wrote[1]!; assert.deepEqual([w.op, w.body, w.was], ["edit", "Or 50?", "Why 40, and not 60?"]); assert.equal(p.words(), null); assert.ok(!p.field(p.page));
 });
 test("a comment on the description is slow to save and more is typed in its box: the box stays open with it, over the words that were saved", async t => {
-  const p = await pictured(t); await p.press(p.page, "Edit comment"); await p.type(p.page, "Why 40, and not 60?"); await p.press(p.page, "Save"); await p.type(p.page, "Why 40, and not 60? Or 50?"); await p.answer();
+  const p = await pictured(t); await p.press(p.page, "Edit"); await p.type(p.page, "Why 40, and not 60?"); await p.press(p.page, "Save"); await p.type(p.page, "Why 40, and not 60? Or 50?"); await p.answer();
   assert.deepEqual(p.words(), { words: "Why 40, and not 60? Or 50?", was: "Why 40, and not 60?" }); assert.equal(p.field(p.page)?.props.value, "Why 40, and not 60? Or 50?");
 });
 test("a comment on a picture is deleted from the open picture while it is changed on the page: Undo brings back what was typed", async t => {
-  const p = await pictured(t); await p.press(p.page, "Edit comment"); await p.press(p.box, "Delete"); await p.type(p.page, "Or 50?"); await p.answer(); assert.equal(p.words(), null);
+  const p = await pictured(t); await p.press(p.page, "Edit"); await p.press(p.box, "Delete"); await p.type(p.page, "Or 50?"); await p.answer(); assert.equal(p.words(), null);
   const undo = toasts.toastsNow().flatMap(x => x.actions).find(a => a.label === "Undo"); assert.ok(undo, "the toast offers Undo"); await act(async () => { undo.onPress!(); }); await p.answer();
   const { op, id, box } = p.wrote[1]!; assert.equal(op, "add"); assert.ok(box); assert.equal(readKept<{ words: string } | null>(`pr-review:edit:${id}`, null)?.words, "Or 50?");
 });
@@ -174,7 +174,7 @@ test("a new comment on the description is slow to add, its box is closed and ope
   await open(); await p.type(p.page, "Why here? Or there?"); await p.answer(); assert.equal(p.field(p.page)?.props.value, "Why here? Or there?", "its box stays open");
 });
 for (const [saved, deleted] of [["box", "page"], ["page", "box"]] as const) test(`a comment on a picture is saved in the ${saved === "box" ? "open picture" : "page"} and deleted in the other before the answer: Undo brings back the words that were saved`, async t => {
-  const p = await pictured(t); if (saved === "page") await p.press(p.page, "Edit comment"); await p.type(p[saved], "Why 40, and not 60?"); await p.press(p[saved], "Save"); await p.press(p[deleted], deleted === "page" ? "Delete comment" : "Delete"); await p.answer();
+  const p = await pictured(t); if (saved === "page") await p.press(p.page, "Edit"); await p.type(p[saved], "Why 40, and not 60?"); await p.press(p[saved], "Save"); await p.press(p[deleted], deleted === "page" ? "Delete" : "Delete"); await p.answer();
   const undo = toasts.toastsNow().flatMap(x => x.actions).find(a => a.label === "Undo"); assert.ok(undo, "the toast offers Undo"); await act(async () => { undo.onPress!(); }); await p.answer();
   assert.deepEqual(p.wrote.map(w => [w.op, w.body]), [["edit", "Why 40, and not 60?"], ["remove", undefined], ["add", "Why 40, and not 60?"]]); assert.equal(readKept(`pr-review:edit:${p.wrote[2]!.id}`, null), null);
   assert.equal(p.wrote[1]!.was, p.wrote[0]!.was, "Delete says which words were on screen"); assert.ok(p.wrote[1]!.was);
@@ -188,21 +188,21 @@ test("the box for selected code stands on exactly the lines selected, whatever w
   for (const [first, then] of [[[4, 4], [2, 4]], [[2, 4], [4, 4]]] as [number, number][][] as [[number, number], [number, number]][]) {
     const p = await page(t, "Never mind."); await p.select(...first); await p.type("First."); await p.select(...then); assert.deepEqual([at(p.box()), words(p)], [then, ""]); await p.type("Second.");
     await p.select(...first); assert.deepEqual([at(p.box()), words(p)], [first, "First."], "the same lines again"); await p.select(...then); assert.deepEqual([at(p.box()), words(p)], [then, "Second."]);
-    await p.select(3, 4); assert.deepEqual([at(p.box()), words(p)], [[3, 4], ""], "two texts wait there already"); await p.type("Third."); await p.press("Add");
+    await p.select(3, 4); assert.deepEqual([at(p.box()), words(p)], [[3, 4], ""], "two texts wait there already"); await p.type("Third."); await p.press("Add to review");
     const add = p.wrote.find(w => w.op === "add")!; assert.deepEqual([add.line!.from, add.line!.line, add.line!.code, add.body], [3, 4, CODE.slice(2, 4), "Third."]);
-    await p.select(...then); await p.press("Add"); assert.deepEqual(p.wrote.filter(w => w.op === "add").map(w => [w.line!.from ?? w.line!.line, w.line!.line, w.body])[1], [...then, "Second."]);
+    await p.select(...then); await p.press("Add to review"); assert.deepEqual(p.wrote.filter(w => w.op === "add").map(w => [w.line!.from ?? w.line!.line, w.line!.line, w.body])[1], [...then, "Second."]);
     assert.deepEqual(putAway(KEY, null).map(x => [...at(x.box)!, readKept<{ words: string }>(x.key, null as never).words]), [[...first, "First."]], "still there on its own lines");
   }
 });
 test("dragged over the line numbers: the box stands on exactly those lines too, and a press on one line still brings back the words that end there", async t => {
   const p = await page(t, "Never mind."); await p.select(4, 4); await p.type("On the last."); await p.close(); await p.pick(2, 4);
-  assert.deepEqual([p.box()?.line.from, p.box()?.line.line, p.fields()[0]!.props.value], [2, 4, ""]); await p.type("On all three."); await p.press("Add");
+  assert.deepEqual([p.box()?.line.from, p.box()?.line.line, p.fields()[0]!.props.value], [2, 4, ""]); await p.type("On all three."); await p.press("Add to review");
   const add = p.wrote.find(w => w.op === "add")!; assert.deepEqual([add.line!.from, add.line!.line, add.body], [2, 4, "On all three."]); assert.equal(putAway(KEY, null).length, 1, "the other one is still there");
   const q = await page(t, "Never mind."); await q.pick(2, 4); await q.type("On all three."); await q.close(); await q.pick(4, 4); assert.deepEqual([q.box()?.line.from, q.fields()[0]!.props.value], [2, "On all three."]);
 });
 test("on a phone held lines offer Comment first, and only its press opens the box; Cancel lets them go", async t => {
   const p = await page(t, "Never mind.", true); await p.write(3); assert.equal(p.box(), null, "nothing covers the code yet"); assert.equal(p.lit()?.line, 3); await p.press("Cancel"); assert.equal(p.lit(), null);
-  await p.write(3); await p.write(4); assert.equal(p.lit()?.line, 4, "another line held takes its place"); await p.press("Comment"); assert.equal(p.box()?.line.line, 4); assert.equal(p.fields().length, 1); await p.type("Why here?"); await p.press("Add"); assert.equal(p.wrote.find(w => w.op === "add")!.body, "Why here?");
+  await p.write(3); await p.write(4); assert.equal(p.lit()?.line, 4, "another line held takes its place"); await p.press("Comment"); assert.equal(p.box()?.line.line, 4); assert.equal(p.fields().length, 1); await p.type("Why here?"); await p.press("Add to review"); assert.equal(p.wrote.find(w => w.op === "add")!.body, "Why here?");
   await p.write(3); await p.push("sha2"); assert.equal(p.lit(), null, "after a push the finger points at other code");
 });
 test("a box for one line is a field and its buttons; several lines are named; the words' field has no border of its own", async t => {

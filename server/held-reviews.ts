@@ -11,6 +11,9 @@
  * developer's others there (a reply on a thread is a review too). When it isn't known whether GitHub took one (the worker
  * stopped or the connection broke in the middle), it stays `sending` until GitHub can't be working on it any more, then
  * GitHub is asked whether this very review is there, and asked again until it answers.
+ *
+ * A comment sent by itself (`one-comment-goes-by-itself`) is held the same way, as a review of that one comment: its record is its own,
+ * under `heldKey`, so the rest of the review can still be written. It leaves no record once it is there.
  */
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
@@ -19,12 +22,12 @@ import { WriteBehind } from "./write-behind";
 import { cacheAge } from "../shared/cache-age";
 import { checkRecords, readRecords } from "./kept-records";
 import { UNDO_MS } from "../shared/pr-undo";
-import { heldReviewSchema, heldView, type HeldFile, type HeldReview, type HeldView, type ReviewEvent } from "../shared/pr-review";
+import { heldKey, heldReviewSchema, heldView, type HeldFile, type HeldReview, type HeldView, type ReviewEvent } from "../shared/pr-review";
 
 /** What GitHub says about a review whose sending was cut off. `why`: nobody can tell, so it goes back with that. */
 export type Arrived = { sent: true; url: string | null } | { sent: false; why?: string };
 /** What finds this review among the developer's others there. The first is saved right before the first write, `review` alone once it is known. */
-export type Mark = Partial<Pick<HeldReview, "before" | "since" | "words" | "review">>;
+export type Mark = Partial<Pick<HeldReview, "before" | "since" | "words" | "review" | "head">>;
 /** GitHub couldn't be asked whether an earlier try arrived, so nothing was written. */
 export class NotAsked extends Error {}
 /** GitHub answered no: there is nothing to look for. */
@@ -54,6 +57,8 @@ const IDS_KEEP = 500;
 const IDS = "ids";
 export const ON_ITS_WAY = "This review is already on its way to GitHub.";
 export const ABOUT_TO_GO = "This review is about to be sent. Undo it first to change it.";
+export const COMMENT_ON_ITS_WAY = "This comment is already on its way to GitHub.";
+export const COMMENT_ABOUT_TO_GO = "This comment is about to be sent. Undo it first to change it.";
 
 export class HeldReviews {
   private value: HeldFile | null = null;
@@ -75,13 +80,13 @@ export class HeldReviews {
   private gone = new Set<string>();
   constructor(private d: HeldReviewsDeps) {
     this.timers = d.timers ?? realTimers;
-    this.store = new WriteBehind<HeldFile>({ path: this.path, encode: v => JSON.stringify({ ...v, [IDS]: { taken: [...this.taken], went: [...this.wentOut], gone: [...this.gone] } }) });
+    this.store = new WriteBehind<HeldFile>({ path: this.path, encode: v => JSON.stringify({ ...v, [IDS]: { taken: [...this.taken], went: [...this.wentOut], gone: [...this.gone] } }), forget: () => { this.value = null; this.loading = null; } });
   }
 
   private get path() { return join(this.d.dir, "pr-review-held.json"); }
   private async load(): Promise<HeldFile> {
     await (this.loading ??= (async () => {
-      const { records: file, rest, found } = await readRecords<HeldReview>(this.path, heldReviewSchema as never, { also: IDS });
+      const { records: file, rest, found } = await this.store.reading(readRecords<HeldReview>(this.path, heldReviewSchema as never, { also: IDS }));
       const ids = rest as { taken?: unknown; went?: unknown; gone?: unknown } | undefined;
       for (const [to, from] of [[this.taken, ids?.taken], [this.wentOut, ids?.went], [this.gone, ids?.gone]] as const) if (Array.isArray(from)) for (const id of from) if (typeof id === "string") remember(to, id);
       // Without `before` nothing was asked of GitHub yet: it still waits.
@@ -107,7 +112,7 @@ export class HeldReviews {
 
   private put(key: string, h: HeldReview | null) {
     const next = { ...this.value };
-    if (h) next[key] = h; else delete next[key];
+    if (h && !(h.comment && h.state === "sent")) next[key] = h; else delete next[key];
     checkRecords(this.value ?? {}, next, heldReviewSchema as never);
     if (h?.state === "sent") remember(this.wentOut, h.id);
     const settled = Object.values(next).filter(x => x.state === "sent").sort((a, b) => b.at - a.at);
@@ -122,7 +127,13 @@ export class HeldReviews {
     return Object.values(await this.load()).sort((a, b) => b.at - a.at).map(h => ({ key: h.key, ...heldView(h, this.d.now()) }));
   }
   /** The PRs whose review waits or is going right now: nothing else may review them meanwhile. */
-  async pending(): Promise<string[]> { return Object.values(await this.load()).filter(h => h.state === "held" || h.state === "sending").map(h => h.key); }
+  async pending(): Promise<string[]> { return Object.values(await this.load()).filter(h => !h.comment && waits(h)).map(h => h.key); }
+  /** The comments of a PR that are sent by themselves, and those that came back. */
+  async ones(key: string): Promise<Map<string, HeldReview>> { return new Map(Object.values(await this.load()).flatMap(h => h.comment && h.key === heldKey(key, h.comment) ? [[h.comment, h] as const] : [])); }
+  /** Those of them that wait or are going. */
+  async alone(key: string): Promise<string[]> { return [...await this.ones(key)].flatMap(([id, h]) => waits(h) ? [id] : []); }
+  /** Runs when nothing is being sent, and nothing is sent until it ends. */
+  inLine<T>(run: () => Promise<T>): Promise<T> { const out = this.tail.then(run); this.tail = out.then(() => undefined, () => undefined); return out; }
 
   /** The hash of the words a comment of this PR had when it was deleted or sent; null: it wasn't. */
   async goneWords(key: string, id: string): Promise<string | null> { await this.load(); const of = `${key} ${id} `; return [...this.gone].find(x => x.startsWith(of))?.slice(of.length) ?? null; }
@@ -131,7 +142,7 @@ export class HeldReviews {
   /** Whether an Undo already took this hold back. */
   isTaken(id: string): boolean { return this.taken.has(id); }
   /** Holds a review; a second one for the same PR replaces it and starts the wait again. One taken back before it arrived never waits. */
-  async hold(r: { key: string; event: ReviewEvent; head: string; summary: string; by: string; byName?: string; id?: string }): Promise<void> {
+  async hold(r: { key: string; event: ReviewEvent; head: string; summary: string; by: string; byName?: string; id?: string; comment?: string; left?: string[] }): Promise<void> {
     const was = (await this.load())[r.key], id = r.id ?? randomUUID().slice(0, 12);
     if (this.taken.has(id) || this.wentOut.has(id) || was?.id === id) return;
     if (was?.state === "sending") throw new Error(ON_ITS_WAY);
@@ -150,7 +161,7 @@ export class HeldReviews {
     if (id !== undefined && h?.id !== id) { if (this.wentOut.has(id)) return false; remember(this.taken, id); this.store.set({ ...this.value }); return true; }
     if (h?.state !== "held") {
       if (id !== undefined) return false;
-      throw new Error(h?.state === "sending" ? ON_ITS_WAY : h?.state === "sent" ? "That review was already sent; GitHub can't take it back." : "No review is waiting to be sent on this PR.");
+      throw new Error(h?.state === "sending" ? h.comment ? COMMENT_ON_ITS_WAY : ON_ITS_WAY : h?.state === "sent" ? "That review was already sent; GitHub can't take it back." : "No review is waiting to be sent on this PR.");
     }
     remember(this.taken, h.id); this.put(key, null); this.arm(); return true;
   }
@@ -216,6 +227,16 @@ export class HeldReviews {
     const last = this.asks.get(key); const tries = last?.tries ?? 0;
     this.asks.set(key, { ...last, at: this.d.now() + ASK_AGAIN_MS[Math.min(tries, ASK_AGAIN_MS.length - 1)]!, tries: tries + 1 });
   }
+  /**
+   * The next one goes on in the review open on GitHub. Another that started it and never heard the end of it didn't go, then:
+   * it comes back, or it would be taken for sent once that review is. False while its request may still be on the way.
+   */
+  async takeOver(review: string, key: string): Promise<boolean> {
+    const h = Object.values(await this.load()).find(x => x.key !== key && x.state === "sending" && x.review === review), asked = h && this.asks.get(h.key);
+    if (asked && asked.at > this.d.now()) return false;
+    if (h) this.back(h, asked?.failed ?? "GitHub didn't answer.");
+    return true;
+  }
   private back(h: HeldReview, why: string) { this.asks.delete(h.key); this.put(h.key, { ...h, state: "returned", at: this.d.now(), why: why.slice(0, 500) }); }
   /** Whether GitHub has one whose sending failed with `failed`: sent if so, else back with why. */
   private async ask(h: HeldReview, failed: string) {
@@ -232,6 +253,7 @@ export class HeldReviews {
   /** Stops, lets the one being sent end (the caller bounds the wait) and saves. */
   async close() { this.stop(); await this.tail; await this.flush().catch(() => undefined); }
 }
+const waits = (h: HeldReview) => h.state === "held" || h.state === "sending";
 function remember(ids: Set<string>, id: string) { ids.add(id); if (ids.size > IDS_KEEP) ids.delete(ids.values().next().value!); }
 class Stopped extends Error {}
 const message = (e: unknown) => e instanceof Error ? e.message : String(e);

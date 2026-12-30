@@ -455,6 +455,8 @@ export class PaseoGateway implements Gateway {
   readonly workspaceRepos = new Map<string, string>();
   /** Workspace -> its root agents' working directories, from the agent list already in hand (no extra reads). */
   readonly workspaceCwds = new Map<string, string[]>();
+  /** Each workspace's own folder, where Paseo opens its terminals. */
+  readonly workspaceFolders = new Map<string, string>();
   /** Settings -> Agents' "recovery" role; unset or "Same as main agent" copies the main agent. */
   recoveryRole: (() => Promise<RecoveryRole>) | null = null;
   /** The permission part of the recovery agent's launch config (shared/launch-mode.ts), from Paseo's catalog and config. */
@@ -568,6 +570,7 @@ export class PaseoGateway implements Gateway {
         : !workspace.projectId && workspace.workspaceKind === "local_checkout" ? (await checkoutRepo(typeof workspace.workspaceDirectory === "string" ? workspace.workspaceDirectory : null))?.toLowerCase() ?? null : null;
       row.repo = repo;
       if (repo) this.workspaceRepos.set(workspace.id, repo); else this.workspaceRepos.delete(workspace.id);
+      if (typeof workspace.workspaceDirectory === "string") this.workspaceFolders.set(workspace.id, workspace.workspaceDirectory);
       this.workspaceCwds.set(workspace.id, [...new Set(roots.map(a => a.cwd).filter(Boolean))]);
       // Active scope: a dormant workspace stays listed but is never scanned. Within an active one only
       // loaded agents are read, because a timeline read loads the agent (see isLoaded).
