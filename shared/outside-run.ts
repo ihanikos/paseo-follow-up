@@ -182,8 +182,8 @@ export function runActivity(run: OutsideRun | null | undefined): { key: string; 
   return rows;
 }
 
-/** Remove's toast: the agent was sent nothing, and an outside item is hidden here only ("Progress still shows it open"). */
-export const removedMessage = (name: string, owner?: string) => owner ? `Removed ${name}. ${owner} still shows it open; the agent wasn't messaged.` : `Removed ${name}. The agent wasn't messaged.`;
+/** Remove's toast: the agent was sent nothing (unless it was `told` to wait for that card), and an outside item is hidden here only ("Progress still shows it open"). */
+export const removedMessage = (name: string, owner?: string, told?: boolean) => told ? `Removed ${name}.` : owner ? `Removed ${name}. ${owner} still shows it open; the agent wasn't messaged.` : `Removed ${name}. The agent wasn't messaged.`;
 
 /** The guide page for using Follow-up beside another plugin's runs (the switch's hint and the notice link it). */
 export const OUTSIDE_RUNS_GUIDE = "https://github.com/tomgrin10/paseo-follow-up/blob/main/docs/progress.md";

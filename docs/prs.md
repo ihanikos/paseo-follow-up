@@ -557,7 +557,8 @@ step in it passes the same gate, with the same settings, words and cards.
   for letter. One tool call that is asked about twice (its own id says so) is one run. When one command waits on several
   cards (`Question.together`, `server/step-cards-together.ts`), a press says so: "Still waiting for Q3. Run your command
   again when that is allowed too." When one of them is refused, dismissed or closed, the agent hears that its command can't run
-  whole; that is the one message a dismissed card sends, and only to an agent that was told to wait. A step the press did itself is left out. With **Always in this repository** the press saves the setting too. A command that is stopped for something else in it uses nothing up, and two at the
+  whole; that is the one message a dismissed card sends, 10 seconds later so Undo comes first, once, and only to an agent that was told to wait.
+  When a press comes to nothing, its new card takes its place in the command. A step the press did itself is left out. With **Always in this repository** the press saves the setting too. A command that is stopped for something else in it uses nothing up, and two at the
   same time never run on one permission. Their own words are never saved as a permission.
 - **When nobody answers.** A command that takes no step always runs. When Follow-up can't answer, it says so in
   `pr-guard.log`, without the command.

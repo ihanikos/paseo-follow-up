@@ -10,8 +10,9 @@ import { CardActs } from "../server/card-runner";
 import { allowSaid, PrShellGuard, shellAct, ShellFacts, type FactDeps, type PrFact } from "../server/pr-shell-guard";
 import { SHELL_STEP, stepAct, StepGate, stepSaid, type StepArgs, type StepContext } from "../server/pr-steps-gate";
 import { pressedLine, withoutPlans } from "../server/held-plans";
-import { developerAnswer, dismissQuestion } from "../server/questions";
-import { lostCards, tellLostCards } from "../server/step-cards-together";
+import { developerAnswer, dismissQuestion, undoDismiss } from "../server/questions";
+import { dismissItem } from "../server/dismiss";
+import { GONE_MS, LostCards, lostCards } from "../server/step-cards-together";
 import { PERMISSIONS_FILE, StepPermissions } from "../server/step-permissions";
 import type { Verb } from "../server/their-word";
 import { Store } from "../server/store";
@@ -213,27 +214,116 @@ test("a card that is refused: the command can't run whole, whichever press comes
   const g = await world(t);
   await g.run(BOTH); await g.press("Q1"); await g.run(BOTH); await g.press("Q2", "B");
   assert.equal(await told(g, "Q2"), cant("the developer said no to Q2"));
-  assert.deepEqual(lostCards(await g.workspace()), [], "that answer said it");
+  assert.deepEqual(lostCards(await g.workspace(), clock + GONE_MS).lost, [], "that answer said it");
   await g.run("gh pr comment 1 -b x"); await g.press("Q3", "B");
   assert.equal(await told(g, "Q3"), null, "a command with one card needs no word more");
 });
 
-test("a card that is dismissed or closes while the agent waits for it: one message, and none when nobody waits", async t => {
+/** What tells the waiting agents, with a queue that takes a key once, and its clock. `start` is a worker that starts again. */
+function telling(f: Awaited<ReturnType<typeof world>>) {
+  const sent: { key: string; agent: string; text: string }[] = [], taken = new Set<string>(), at = { now: clock }, logs: string[] = [];
+  let due: { fn: () => void; at: number } | null = null, breaks = false, looking: Promise<void> = Promise.resolve(), cards: LostCards;
+  const store = { snapshot: () => f.store.snapshot(), mutateWorkspace: (async (id: string, work: never) => { if (breaks) { breaks = false; throw new Error("stopped"); } return f.store.mutateWorkspace(id, work); }) as typeof f.store.mutateWorkspace };
+  const make = () => new LostCards({ store, holders: s => s.workspaces, log: l => { logs.push(l); }, now: () => at.now,
+    send: async ({ key, agent, text }) => { if (!taken.has(key)) { taken.add(key); sent.push({ key, agent, text }); } },
+    timers: { set: (fn, ms) => due = { fn, at: at.now + ms }, clear: () => { due = null; } } });
+  const start = async () => { due = null; cards = make(); await cards.start(); };
+  f.store.onChanged = async state => { looking = Promise.all([looking, cards.look(state)]).then(() => undefined); };
+  return { sent, logs, start, breakOnce: () => { breaks = true; }, armed: () => due !== null,
+    pass: async (ms: number) => { at.now += ms; if (due && due.at <= at.now) { const { fn } = due; due = null; fn(); } for (let i = 0; i < 3; i++) { await looking; await f.store.snapshot(); await new Promise(done => setImmediate(done)); } } };
+}
+const remove = (f: Awaited<ReturnType<typeof world>>, id: string) => f.store.mutateWorkspace("workspace", w => dismissItem(w, `question:${id}`, DEVELOPER, clock));
+
+test("a card that is dismissed or closes while the agent waits for it: one message once Undo is over, and none when nobody waits", async t => {
   for (const [how, why] of [["dismissed", "the developer dismissed Q2"], ["closed", "Q2 is closed"]] as const) {
-    const f = await world(t), sent: { id: string; agent: string; text: string }[] = [];
-    const tell = async () => tellLostCards(await f.store.snapshot(), { store: f.store, holders: s => s.workspaces, send: m => { sent.push(m); } });
-    const close = () => f.store.mutateWorkspace("workspace", w => { if (how === "dismissed") dismissQuestion(w, "Q2", DEVELOPER, clock); else closeAsk(w.questions[1]!, { at: clock, reason: "example/app#1 is closed.", by: null, auto: "step" }); });
-    await f.run(BOTH); await f.press("Q1"); await tell();
-    assert.equal(sent.length, 0, "it is still open");
-    await close(); await tell(); await tell();
-    assert.deepEqual(sent.map(m => [m.id, m.agent, m.text]), [["cards:workspace:Q1", ME, cant(why)]]);
-    const g = await world(t);
-    await g.run(BOTH);
-    await g.store.mutateWorkspace("workspace", w => { dismissQuestion(w, "Q2", DEVELOPER, clock); });
-    assert.deepEqual(lostCards(await g.workspace()), [], "nobody was told to wait");
-    await g.press("Q1");
-    assert.equal(await told(g, "Q1"), cant("the developer dismissed Q2"));
+    const f = await world(t), tell = telling(f);
+    await tell.start();
+    await f.run(BOTH); await f.press("Q1"); await tell.pass(GONE_MS);
+    assert.equal(tell.sent.length, 0, "it is still open");
+    await f.store.mutateWorkspace("workspace", w => { closeAsk(w.questions[1]!, how === "dismissed" ? { at: clock + GONE_MS, reason: "x", by: "developer", dismissed: true } : { at: clock + GONE_MS, reason: "example/app#1 is closed.", by: null, auto: "step" }); });
+    await tell.pass(GONE_MS - 1);
+    assert.equal(tell.sent.length, 0, "Undo may still bring it back");
+    await tell.pass(1); await tell.pass(GONE_MS); await tell.start();
+    assert.deepEqual(tell.sent, [{ key: "cards:workspace:Q1", agent: ME, text: cant(why) }]);
+    assert.equal(tell.armed(), false);
   }
+  const g = await world(t), quiet = telling(g);
+  await quiet.start(); await g.run(BOTH);
+  assert.deepEqual(await remove(g, "Q2"), { name: "Q2" });
+  await quiet.pass(GONE_MS);
+  assert.equal(quiet.sent.length, 0, "nobody was told to wait");
+  await g.press("Q1");
+  assert.equal(await told(g, "Q1"), cant("the developer dismissed Q2"));
+});
+
+test("Remove and Undo: no message, and the agent still waits for that card", async t => {
+  const f = await world(t), tell = telling(f);
+  await tell.start(); await f.run(BOTH); await f.press("Q1");
+  assert.deepEqual(await remove(f, "Q2"), { name: "Q2", told: true }, "the toast doesn't say that the agent wasn't messaged");
+  assert.equal((await f.questions())[1]!.closed!.told, true);
+  await tell.pass(GONE_MS / 2);
+  await f.store.mutateWorkspace("workspace", w => { undoDismiss(w, "Q2"); });
+  await tell.pass(GONE_MS); await tell.pass(GONE_MS);
+  assert.equal(tell.sent.length, 0);
+  assert.equal((await f.questions())[0]!.together!.waits, true);
+  await f.press("Q2");
+  assert.equal(await told(f, "Q2"), NOW);
+  assert.equal(await f.run(BOTH), null);
+});
+
+test("Remove and a worker that starts again: one message, also when it stopped between the message and its note", async t => {
+  const f = await world(t), tell = telling(f);
+  await tell.start(); await f.run(BOTH); await f.press("Q1"); await remove(f, "Q2");
+  await tell.pass(1); await tell.start(); await tell.pass(GONE_MS);
+  assert.equal(tell.sent.length, 1);
+  const g = await world(t), late = telling(g);
+  await late.start(); await g.run(BOTH); await g.press("Q1"); await remove(g, "Q2");
+  late.breakOnce(); await late.pass(GONE_MS);
+  assert.equal((await g.questions())[0]!.together!.waits, true, "the note isn't written");
+  assert.equal(late.logs.length, 1);
+  await late.start();
+  assert.equal((await g.questions())[0]!.together!.waits, undefined);
+  assert.equal(late.sent.length, 1);
+});
+
+test("two cards that wait for the same third one: the agent hears once that it is gone", async t => {
+  const f = await world(t), tell = telling(f), three = `${BOTH} && gh pr comment 1 -b x`;
+  await tell.start(); await f.run(three); await f.press("Q1"); await f.press("Q2"); await remove(f, "Q3");
+  await tell.pass(GONE_MS); await tell.pass(GONE_MS);
+  assert.deepEqual(tell.sent.map(m => m.text), [cant("the developer dismissed Q3")]);
+});
+
+/** The next press on it comes to nothing, once; `again`: a new card offers it again. */
+const fails = (f: Awaited<ReturnType<typeof world>>, again: boolean) => {
+  const real = f.facts.number.bind(f.facts); let first = true;
+  f.facts.number = async (repo, n) => { const pr = await real(repo, n); if (!pr || (again && !first)) return pr; first = false; return { ...pr, open: false }; };
+};
+const TWO = "gh pr close 1 && gh pr comment 1 -b x";
+
+test("a press that came to nothing: its new card takes its place in the command", async t => {
+  const f = await world(t);
+  await f.run(TWO); fails(f, true); await f.press("Q1");
+  assert.match((await told(f, "Q1"))!, /The developer has a new card about it, Q3\.$/);
+  assert.deepEqual((await f.questions()).map(q => q.together?.cards), [undefined, ["Q3", "Q2"], ["Q3", "Q2"]]);
+  await f.press("Q3");
+  assert.equal(await told(f, "Q3"), "Still waiting for Q2. Run your command again when that is allowed too.");
+  await f.press("Q2");
+  assert.equal(await told(f, "Q2"), NOW);
+  assert.equal(await f.run(TWO), null);
+});
+
+test("a no to the new card says that the command can't run whole, and nothing says it twice", async t => {
+  const f = await world(t);
+  await f.run(TWO); await f.press("Q2"); fails(f, true); await f.press("Q1"); await f.press("Q3", "B");
+  assert.equal(await told(f, "Q3"), cant("the developer said no to Q3"));
+  assert.deepEqual(lostCards(await f.workspace(), clock + GONE_MS).lost, []);
+});
+
+test("a press that came to nothing without a new way to do it: that answer says that the command can't run whole", async t => {
+  const f = await world(t);
+  await f.run(TWO); await f.press("Q2"); fails(f, false); await f.press("Q1");
+  assert.ok((await told(f, "Q1"))!.endsWith(cant("Q1 came to nothing")));
+  assert.deepEqual(lostCards(await f.workspace(), clock + GONE_MS).lost, []);
 });
 
 test("a step the press does itself is left out of the command, in either order", async t => {

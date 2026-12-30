@@ -496,7 +496,7 @@ function QuestionBodyBody({ workspace: w, question: q, theme, compact, now = Dat
     {open && <CardAlert workspace={w} questionId={q.id} theme={theme} compact={compact} now={now} part={carriedRow ? "notes" : "all"} />}
     {q.closed && <View style={{ flexDirection: "row", gap: 6 }}>
       <View style={{ paddingTop: 2 }}><Icon name={isDismissed(q) ? "X" : "MessageCircleOff"} size={12} color={c.foregroundMuted} /></View>
-      <Text style={[t.meta, { flex: 1 }]}>{isDismissed(q) ? `${closedLine(q)} ${ago(q.closed.at, now)}. The agent wasn't messaged.` : isArchivedAsk(q) ? `The workspace was archived ${ago(q.closed.at, now)}, so this question closed. Unarchive it in Paseo to answer.` : `Withdrawn ${ago(q.closed.at, now)}: ${q.closed.reason}`}</Text>
+      <Text style={[t.meta, { flex: 1 }]}>{isDismissed(q) ? `${closedLine(q)} ${ago(q.closed.at, now)}.${q.closed.told ? "" : " The agent wasn't messaged."}` : isArchivedAsk(q) ? `The workspace was archived ${ago(q.closed.at, now)}, so this question closed. Unarchive it in Paseo to answer.` : `Withdrawn ${ago(q.closed.at, now)}: ${q.closed.reason}`}</Text>
     </View>}
     {/* The question's own context (its note, links, PR, task), then More context: one block on every surface that
         shows a question, the brief card in the chat included (one-answer-flow-for-every-question). */}

@@ -3,10 +3,10 @@ import { clipText } from "../shared/clip-text";
 import { andList } from "../shared/dispatch";
 import { ASSISTANT_KEY, holderOf, type State, type Workspace } from "../shared/model";
 import { isOpen, closeAsk, nextQuestionId, QUESTION_ASK_TITLE_MAX, questionTitle, type Question } from "../shared/questions";
-import { actOption, actsOf, clash, isActing, ON_A_CARD, OFF_CARD, shownBy, type ActItem, type CardAct, type CardTool, type CardWorld, type FrozenAct, type Said } from "./card-acts";
+import { actOption, actsOf, clash, isActing, isStepCard, ON_A_CARD, OFF_CARD, shownBy, type ActItem, type CardAct, type CardTool, type CardWorld, type FrozenAct, type Said } from "./card-acts";
 
 import { withPlans, type FrozenPlan } from "./held-plans";
-import { commandLine } from "./step-cards-together";
+import { commandLine, nothingCame } from "./step-cards-together";
 
 /**
  * a-press-runs-any-plan (docs/ai-roles.md#one-press-does-it): what a press on the Assistant's card does besides starting
@@ -205,12 +205,13 @@ export class CardActs {
       if (!q?.answer || !isActing(q)) return null;
       const at = new Date(this.now()).toISOString(), lost = over.some(o => o.end.lost.length), next = again.length ? retryCard(w, q, over, again.flatMap(x => x.fresh ? [x.fresh] : []), again.every(x => x.fresh), lost, at, over.some(o => o.a.tool === "pr_step")) : null;
       if (next) w.questions.push(next);
+      const fell = isStepCard(q) && over.some(o => o.end.done.length < o.a.items.length) ? nothingCame(w, q, next) : null;
       const card = next ? ` The developer has a new card about it, ${next.id}.` : "";
       q.acts = actsOf(q).map(a => {
         const end = over.find(o => o.a.id === a.id)?.end;
         if (!end) return a;
         const went = end.done.length === a.items.length, line = went && a.tool === "pr_step" ? commandLine(w, q, !end.allowed) : null;
-        const said = [end.done.length && (end.allowed ? line ?? end.allowed : `done: ${named(a.items, end.done)}. Don't do it again.${line ? ` ${line}` : ""}`), end.also, ...whys(a, end).map(w => `${w}${card}`)].filter(Boolean).join(" ");
+        const said = [end.done.length && (end.allowed ? line ?? end.allowed : `done: ${named(a.items, end.done)}. Don't do it again.${line ? ` ${line}` : ""}`), end.also, ...whys(a, end).map(w => `${w}${card}`), went ? null : fell].filter(Boolean).join(" ");
         return { ...a, state: "spent" as const, outcome: said, ...(went ? { went } : {}) };
       });
       q.answer.delivery = { ...q.answer.delivery, state: "queued", reason: null };

@@ -9,7 +9,7 @@ import { DEVELOPER, actorBy, type Actor } from "../shared/actor";
 import { randomUUID } from "node:crypto";
 import { onePlanOneCard, keepOwnWords, onlyWhatItShowed, otherPlans, ownWords, pressPlans, recordedPlans, type Arrived, type FrozenPlan, type HeldPlan, type Shown } from "./held-plans";
 import { isStepCard, ONLY_THEIR_PRESS, type CardAct, type FrozenAct } from "./card-acts";
-import { refusedLine } from "./step-cards-together";
+import { isWaitedFor, refusedLine } from "./step-cards-together";
 import { ASSISTANT_KEY, blockedOnDeveloper, type Workspace } from "../shared/model";
 import { followUpObligations } from "../shared/follow-up";
 import { resolveTask } from "../shared/task-dup";
@@ -239,7 +239,7 @@ export function dismissQuestion(w: Workspace, id: string, actor: Actor, now: num
   if (actor.kind === "agent" && isStepCard(q)) throw new Error(ONLY_THEIR_PRESS(id));
   if (actor.kind === "agent" && (actor.agentId === q.askedBy || actor.agentId === w.mainAgentId))
     throw new Error(`${id} is your own question: use withdraw_question with a reason. dismiss_question dismisses another agent's question for the developer.`);
-  closeAsk(q, { at: now, reason: DISMISS_REASON, by: actorBy(actor), dismissed: true });
+  closeAsk(q, { at: now, reason: DISMISS_REASON, by: actorBy(actor), dismissed: true, told: isWaitedFor(w, id) });
   return q;
 }
 

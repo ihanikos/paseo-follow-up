@@ -2,14 +2,15 @@ import { andList } from "../shared/dispatch";
 import { ASSISTANT_KEY, type State, type Workspace } from "../shared/model";
 import { isOpen, isOther, type Question } from "../shared/questions";
 import { actsOf, isStepCard, RUN_AGAIN, SHELL_STEP } from "./card-acts";
+import { realTimers, type Timers } from "./delivery";
 
 /**
  * One command can wait on several cards (docs/prs.md#the-shell): each press says what the whole command still needs, so
  * an agent never runs half of it because one card said "now". `Question.together` holds which cards those are.
  */
 type Cards = Pick<Workspace, "questions">;
-/** open: not decided yet. allowed: the agent may run it once. done: the press did it. words: the developer wrote an answer of their own. Else why it won't be. */
-type Way = { id: string; is: "open" | "allowed" | "done" | "words" } | { id: string; is: "no"; why: string };
+/** open: not decided yet. allowed: the agent may run it once. done: the press did it. words: the developer wrote an answer of their own. Else why it won't be, and since when for a card that Undo can still bring back. */
+type Way = { id: string; is: "open" | "allowed" | "done" | "words" } | { id: string; is: "no"; why: string; since?: string };
 
 /** The command's last stop: these cards are all it waits on now. `stuck`: another step in it has no card. */
 export function markTogether(w: Cards, ids: readonly string[], stuck: boolean): void {
@@ -20,23 +21,21 @@ function wayOf(w: Cards, id: string): Way {
   const q = w.questions.find(q => q.id === id);
   if (!q) return { id, is: "no", why: `${id} is gone` };
   if (isOpen(q)) return { id, is: "open" };
-  if (!q.answer) return { id, is: "no", why: q.closed?.dismissed ? `the developer dismissed ${id}` : `${id} is closed` };
+  if (!q.answer) return { id, is: "no", why: q.closed?.dismissed ? `the developer dismissed ${id}` : `${id} is closed`, ...(q.closed ? { since: q.closed.at } : {}) };
   const act = actsOf(q).find(a => a.letter === q.answer!.choice);
   if (isOther(q.answer.choice) || (act && q.answer.words)) return { id, is: "words" };
   if (!act) return { id, is: "no", why: `the developer said no to ${id}` };
   if (act.state !== "spent") return { id, is: "open" };
-  if (act.went) return { id, is: act.args.tool === SHELL_STEP ? "allowed" : "done" };
-  // A press that came to nothing has a new card, and that one counts.
-  const next = w.questions.find(x => x.follows === id && isStepCard(x));
-  return next ? wayOf(w, next.id) : { id, is: "no", why: `${id} came to nothing` };
+  return act.went ? { id, is: act.args.tool === SHELL_STEP ? "allowed" : "done" } : { id, is: "no", why: nothing(id) };
 }
+const nothing = (id: string) => `${id} came to nothing`;
 const others = (w: Cards, q: Question): Way[] => (q.together?.cards ?? []).filter(id => id !== q.id).map(id => wayOf(w, id));
 const cant = (whys: readonly string[]) => `Your command can't run whole: ${andList(whys)}. Run a part of it only if that is right without the rest.`;
 const refusals = (ways: readonly Way[], stuck?: boolean) => [...ways.flatMap(x => x.is === "no" ? [x.why] : []), ...(stuck ? ["another step in it isn't allowed"] : [])];
 
 /**
  * What a press that went says about the command the step came from. `did`: the press did the step itself, so the command
- * goes without it; null: there is nothing to add. Remembers that the agent waits, for `lostCards`.
+ * goes without it; null: there is nothing to add. Remembers that the agent waits, for `LostCards`.
  */
 export function commandLine(w: Cards, q: Question, did: boolean): string | null {
   const ways = others(w, q), bad = refusals(ways, q.together?.stuck), open = ways.filter(x => x.is === "open").map(x => x.id);
@@ -50,32 +49,92 @@ export function commandLine(w: Cards, q: Question, did: boolean): string | null 
   return done.length ? `Run your command again now, without what ${andList(done)} did. This allows it once.` : RUN_AGAIN;
 }
 
-/** Not now on a card whose command waits on others too, or null. It goes with that answer, so nobody hears it twice. */
-export function refusedLine(w: Cards, q: Question): string | null {
-  if (!isStepCard(q) || !q.answer || wayOf(w, q.id).is !== "no") return null;
-  const waiting = w.questions.filter(x => x.id !== q.id && x.together?.waits && x.together.cards.includes(q.id));
+/** Whether an agent was told to wait for this card. */
+const waitingFor = (w: Cards, id: string) => w.questions.filter(x => x.id !== id && x.together?.waits && x.together.cards.includes(id));
+export const isWaitedFor = (w: Cards, id: string): boolean => waitingFor(w, id).length > 0;
+/** The answer to `q` itself says that its command can't run whole, so nobody hears it twice. Null: nothing waits on it. */
+function saidWith(w: Cards, q: Question, why: string): string | null {
+  const waiting = waitingFor(w, q.id);
   for (const x of waiting) delete x.together!.waits;
-  return waiting.length || (q.together && q.together.cards.length > 1) ? cant(refusals([wayOf(w, q.id)])) : null;
+  return waiting.length || (q.together && q.together.cards.length > 1) ? cant([why]) : null;
 }
 
-/** The agents that were told to wait for a card that was dismissed or closed since: nothing else would tell them. */
-export function lostCards(w: Workspace): { id: string; agent: string; text: string }[] {
-  if (w.archived || (!w.enable_tracking && w.id !== ASSISTANT_KEY)) return [];
-  return w.questions.flatMap(q => {
-    const agent = q.askedBy ?? w.mainAgentId, bad = q.together?.waits ? refusals(others(w, q)) : [];
-    return agent && bad.length ? [{ id: q.id, agent, text: cant(bad) }] : [];
-  });
+/** Not now on a card whose command waits on others too, or null. */
+export function refusedLine(w: Cards, q: Question): string | null {
+  const way = isStepCard(q) && q.answer ? wayOf(w, q.id) : null;
+  return way?.is === "no" ? saidWith(w, q, way.why) : null;
+}
+
+/** A press that came to nothing: `next`, the card that offers it again, takes its place in the command. Without one, what the answer says. */
+export function nothingCame(w: Cards, q: Question, next: Question | null): string | null {
+  if (!next || !isStepCard(next)) return saidWith(w, q, nothing(q.id));
+  for (const x of w.questions) if (x.together?.cards.includes(q.id)) x.together.cards = x.together.cards.map(id => id === q.id ? next.id : id);
+  if (q.together) { const { cards, stuck } = q.together; next.together = { cards, ...(stuck ? { stuck } : {}) }; delete q.together; }
+  return null;
+}
+
+/** Longer than Remove's Undo is offered (DISMISS_UNDO_MS, client/dismiss.tsx): until then the card may come back. */
+export const GONE_MS = 10_000;
+type Lost = { ids: string[]; agent: string; text: string };
+/** The agents that were told to wait for a card that was dismissed or closed since: nothing else would tell them. `next`: when to look again. */
+export function lostCards(w: Workspace, now: number): { lost: Lost[]; next: number | null } {
+  const lost: Lost[] = []; let next: number | null = null;
+  if (w.archived || (!w.enable_tracking && w.id !== ASSISTANT_KEY)) return { lost, next };
+  for (const q of w.questions) {
+    const agent = q.askedBy ?? w.mainAgentId;
+    if (!agent || !q.together?.waits) continue;
+    const gone: Way[] = [];
+    for (const way of others(w, q)) {
+      const at = way.is === "no" && way.since ? Date.parse(way.since) + GONE_MS : 0;
+      if (at > now) next = Math.min(next ?? at, at); else gone.push(way);
+    }
+    const bad = refusals(gone);
+    if (!bad.length) continue;
+    // Two cards that wait for the same one: the agent hears it once.
+    const text = cant(bad), same = lost.find(l => l.agent === agent && l.text === text);
+    if (same) same.ids.push(q.id); else lost.push({ ids: [q.id], agent, text });
+  }
+  return { lost, next };
 }
 
 export type LostCardsDeps = {
-  store: { mutateWorkspace<T>(id: string, work: (w: Workspace) => T): Promise<T> };
-  /** One message under one id, so a restart in between sends it once. */ send(m: { id: string; agent: string; workspaceId: string; text: string }): void;
+  store: { snapshot(): Promise<State>; mutateWorkspace<T>(id: string, work: (w: Workspace) => T): Promise<T> };
+  /** Returns once the message is kept, and takes one `key` only once (the message queue's `enqueueOnce`). */ send(m: { key: string; agent: string; workspaceId: string; text: string }): Promise<unknown>;
   /** The workspaces and the Assistant. */ holders(state: State): readonly Workspace[];
+  log(line: string): void; now?: () => number; timers?: Timers;
 };
-/** Runs after every change of the store, whichever way a card closed; never awaited there, since it writes. */
-export async function tellLostCards(state: State, d: LostCardsDeps): Promise<void> {
-  for (const w of d.holders(state)) for (const lost of lostCards(w)) {
-    d.send({ ...lost, id: `cards:${w.id}:${lost.id}`, workspaceId: w.id });
-    await d.store.mutateWorkspace(w.id, x => { const q = x.questions.find(q => q.id === lost.id); if (q?.together) delete q.together.waits; });
+/** Looks after every change of the store, whichever way a card closed, once at the worker's start, and when Undo's time is over. */
+export class LostCards {
+  private on = false;
+  private timer: { at: number; handle: unknown } | null = null;
+  constructor(private d: LostCardsDeps) {}
+  private now() { return (this.d.now ?? Date.now)(); }
+  private get timers() { return this.d.timers ?? realTimers; }
+  async start(): Promise<void> { this.on = true; await this.look(); }
+  stop(): void { this.on = false; if (this.timer) this.timers.clear(this.timer.handle); this.timer = null; }
+  /** Never awaited where the store changes, since it writes. */
+  async look(state?: State): Promise<void> {
+    if (!this.on) return;
+    try {
+      const at = state ?? await this.d.store.snapshot();
+      for (const w of this.d.holders(at)) {
+        const { lost, next } = lostCards(w, this.now());
+        if (next !== null) this.again(next);
+        for (const l of lost) {
+          await this.d.send({ key: `cards:${w.id}:${l.ids[0]}`, agent: l.agent, workspaceId: w.id, text: l.text });
+          // Only now: a stop before this sends the same key again, which the queue takes once.
+          await this.d.store.mutateWorkspace(w.id, x => { for (const q of x.questions) if (l.ids.includes(q.id) && q.together) delete q.together.waits; });
+        }
+      }
+    } catch (error) {
+      this.d.log(`an agent wasn't told yet that a card is gone: ${error instanceof Error ? error.message : String(error)}`);
+      this.again(this.now() + GONE_MS);
+    }
+  }
+  /** One timer, the soonest. One look too many finds nothing. */
+  private again(at: number): void {
+    if (!this.on || (this.timer && this.timer.at <= at)) return;
+    if (this.timer) this.timers.clear(this.timer.handle);
+    this.timer = { at, handle: this.timers.set(() => { this.timer = null; void this.look(); }, Math.max(0, at - this.now())) };
   }
 }

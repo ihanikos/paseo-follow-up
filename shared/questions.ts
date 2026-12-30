@@ -137,6 +137,7 @@ export const questionSchema = lazySchema(() => z.object({
    * (or an agent for them, `by` "agent:<id>"): it no longer matters, and the agent was sent nothing.
    */
   closed: z.object({ at: z.string(), reason: z.string(), by: z.string().nullable(), dismissed: z.boolean().optional(),
+    /** Dismissed while its agent was told to wait for it, so the agent hears that it is gone (server/step-cards-together.ts). */ told: z.boolean().optional(),
     /** Follow-up closed it on a fact (shared/outdated-closes.ts), by this rule; Undo opens it again for a week. */ auto: z.string().optional() }).nullable().default(null),
   /** Which path created it (1.4.0-beta.25): ask_question, a needs_you decision, or a blocked task. Older records: null. */
   via: z.enum(["ask", "needs_you", "task"]).nullable().optional(),
@@ -228,9 +229,9 @@ export function taskQuestion<Q extends { id: string; taskId?: string | null; tas
  * null for Follow-up itself). Only an open ask closes: an answer stands, and a closed one keeps its first reason.
  * Returns whether it closed. No other code sets `closed`.
  */
-export function closeAsk(q: Pick<Question, "answer" | "closed">, how: { reason: string; by: string | null; at: string | number; dismissed?: true; auto?: string }): boolean {
+export function closeAsk(q: Pick<Question, "answer" | "closed">, how: { reason: string; by: string | null; at: string | number; dismissed?: true; told?: boolean; auto?: string }): boolean {
   if (!isOpen(q)) return false;
-  q.closed = { at: typeof how.at === "number" ? new Date(how.at).toISOString() : how.at, reason: how.reason, by: how.by, ...(how.dismissed ? { dismissed: true } : {}), ...(how.auto ? { auto: how.auto } : {}) };
+  q.closed = { at: typeof how.at === "number" ? new Date(how.at).toISOString() : how.at, reason: how.reason, by: how.by, ...(how.dismissed ? { dismissed: true } : {}), ...(how.told ? { told: true } : {}), ...(how.auto ? { auto: how.auto } : {}) };
   return true;
 }
 /**

@@ -176,4 +176,8 @@ test("the card in Catch up has Dismiss too, and a dismissed card says Removed, n
   assert.doesNotMatch(done.texts(), /Withdrawn/);
   assert.equal(done.labelled(/^Remove Q1/).length, 0, "nothing to dismiss on a closed card");
   done.unmount();
+  const waited = await card({ ...closed, closed: { ...closed.closed!, told: true } });
+  assert.match(waited.texts(), /Removed by you /);
+  assert.doesNotMatch(waited.texts(), /wasn't messaged/, "an agent that waited for it hears that it is gone");
+  waited.unmount();
 });
