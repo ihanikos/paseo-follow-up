@@ -20,7 +20,7 @@ type Args = Record<string, unknown>;
  */
 type Dry = { reply: Record<string, any>; run(began: () => void): Promise<unknown> };
 /** `done`: the items that are done. `left`: the ones that aren't, and why. `lost`: nobody can tell, because of `cause`. */
-type End = { done: string[]; left: { key: string; why: string }[]; lost: string[]; cause?: string; /** What else the Assistant has to know. */ also?: string };
+type End = { done: string[]; left: { key: string; why: string }[]; lost: string[]; cause?: string; /** What else the Assistant has to know. */ also?: string; /** Said of what went instead of that it is done. */ allowed?: string };
 export type CardActsDeps = {
   /** Whose cards: the Assistant's, or a workspace's with its agents' steps on pull requests (a-pr-step-needs-permission). */ at?: string;
   store: { snapshot(): Promise<State>; mutateWorkspace<T>(id: string, work: (w: Workspace) => T): Promise<T>; /** Writes what is pending to disk now. */ flush(): Promise<void> };
@@ -169,7 +169,7 @@ export class CardActs {
     }
     const none = result as { ran?: unknown; why?: unknown } | null | undefined;
     if (none?.ran === false) return { done: [], left: all.map(key => ({ key, why: sentence(String(none.why ?? "Nothing was done")) })), lost: [] };
-    const on = ON_A_CARD[a.tool as CardTool]!, gave = (result ?? {}) as Record<string, any>, also = on.tells?.(gave), of = on.ended?.(gave) ?? (() => null), end: End = { done: [], left: [], lost: [], cause: "Its answer didn't say.", ...(also ? { also } : {}) };
+    const on = ON_A_CARD[a.tool as CardTool]!, gave = (result ?? {}) as Record<string, any>, also = on.tells?.(gave), allowed = on.allowed?.(gave), of = on.ended?.(gave) ?? (() => null), end: End = { done: [], left: [], lost: [], cause: "Its answer didn't say.", ...(also ? { also } : {}), ...(allowed ? { allowed } : {}) };
     for (const key of all) { const why = of(key); if (why === null) end.done.push(key); else if (why === undefined) end.lost.push(key); else end.left.push({ key, why: sentence(why) }); }
     return end;
   }
@@ -197,18 +197,18 @@ export class CardActs {
     this.by += (this.d.runMs ?? 120_000) / 4;
     const again = (await Promise.all(over.map(async ({ a, end }) => {
       const keys = [...end.left.map(l => l.key), ...end.lost], on = ON_A_CARD[a.tool as CardTool]!;
-      return keys.length ? [{ fresh: await this.within(this.freeze(randomUUID(), a.tool, on.only ? on.only(a.args, keys) : a.args)).catch(() => null) }] : [];
+      return keys.length && !on.ownNext ? [{ fresh: await this.within(this.freeze(randomUUID(), a.tool, on.only ? on.only(a.args, keys) : a.args)).catch(() => null) }] : [];
     }))).flat();
     const made = await this.d.store.mutateWorkspace(this.at, w => {
       const q = w.questions.find(q => q.id === id);
       if (!q?.answer || !isActing(q)) return null;
-      const at = new Date(this.now()).toISOString(), lost = over.some(o => o.end.lost.length), next = again.length ? retryCard(w, q, over, again.flatMap(x => x.fresh ? [x.fresh] : []), again.every(x => x.fresh), lost, at, this.d.at !== undefined) : null;
+      const at = new Date(this.now()).toISOString(), lost = over.some(o => o.end.lost.length), next = again.length ? retryCard(w, q, over, again.flatMap(x => x.fresh ? [x.fresh] : []), again.every(x => x.fresh), lost, at, over.some(o => o.a.tool === "pr_step")) : null;
       if (next) w.questions.push(next);
       const card = next ? ` The developer has a new card about it, ${next.id}.` : "";
       q.acts = actsOf(q).map(a => {
         const end = over.find(o => o.a.id === a.id)?.end;
         if (!end) return a;
-        const said = [end.done.length && `done: ${named(a.items, end.done)}. Don't do it again.`, end.also, ...whys(a, end).map(w => `${w}${card}`)].filter(Boolean).join(" ");
+        const said = [end.done.length && (end.allowed ?? `done: ${named(a.items, end.done)}. Don't do it again.`), end.also, ...whys(a, end).map(w => `${w}${card}`)].filter(Boolean).join(" ");
         return { ...a, state: "spent" as const, outcome: said };
       });
       q.answer.delivery = { ...q.answer.delivery, state: "queued", reason: null };
@@ -261,10 +261,10 @@ function retryCard(w: Workspace, of: Question, over: readonly { a: CardAct; end:
   const why = what.length === 1 && !done.length ? [lost ? `${cause} ${LOOK}` : over.flatMap(o => o.end.left)[0]!.why] : over.flatMap(o => whys(o.a, o.end)).map(t => t.replace("Look before anything else.", LOOK));
   const plan = { label: "Plan it again", consequence: "The Assistant makes a new plan and shows it to you." };
   const head = questionTitle(clipText(title, QUESTION_ASK_TITLE_MAX)), said = clipText([...done, ...why].join("\n"), 1900);
-  // A step's card says beside its buttons what it is about, and why under it (stepCard, server/pr-steps-gate.ts).
+  // Beside its buttons a card says what they are about, and why under it (stepCard, server/pr-steps-gate.ts).
   if (step && !again) return { ...base(w, of, at), title: head, question: head, background: said, options: [{ letter: "A", label: "OK" }], recommend: null };
   return {
-    ...base(w, of, at), title: head, ...(step ? { question: head, background: said } : { question: `${said}\nWhat now?` }),
+    ...base(w, of, at), title: head, question: head, background: said,
     options: [{ letter: "A", ...(again ? { ...again, ...(lost ? { label: clipText(`Again: ${again.label}`, 200) } : {}) } : plan) }, { letter: "B", label: "Leave it" }], recommend: lost ? "B" : "A", ...(again ? { acts: fresh.map((a): CardAct => ({ ...a, letter: "A", state: "held" })) } : {}),
   };
 }

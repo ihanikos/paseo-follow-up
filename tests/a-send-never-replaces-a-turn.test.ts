@@ -102,3 +102,13 @@ test("every agent send in the code goes through it", async () => {
   const daemon = await readFile(join(root, "server/daemon.ts"), "utf8");
   assert.equal(daemon.match(/client\.sendMessage\(/g)?.length, daemon.match(/activeTurnBehavior => client\.sendMessage\(/g)?.length);
 });
+
+test("a reply box's message has the time of the press, however long the reads before it take", async t => {
+  t.mock.timers.enable({ apis: ["Date"], now: 1_790_000_000_000 });
+  const slow = (over: Partial<SendHandle>) => { const f = handle({ status: "running", activeTurn: { turnId: "t2" } }, [prompt("t2")]); const { refresh, timeline } = f.h;
+    f.h.refresh = async () => { t.mock.timers.setTime(1_790_000_003_000); return refresh(); }; f.h.timeline = { refetch: async o => { t.mock.timers.setTime(1_790_000_006_000); return timeline.refetch(o); } }; Object.assign(f.h, over); return f; };
+  const f = slow({}); await sendToAgent(f.h, "yes");
+  assert.match(String(f.sent[0]!.messageId), /^msg_1790000000000_/);
+  t.mock.timers.setTime(1_790_000_000_000);
+  const own = slow({}); await sendToAgent(own.h, "yes", { messageId: "line-1" }); assert.equal(own.sent[0]!.messageId, "line-1", "one with an id keeps it");
+});

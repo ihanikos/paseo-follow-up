@@ -1,4 +1,6 @@
 import { readFileSync } from "node:fs";
+import { dirname } from "node:path";
+import { untilLock, type BeforeLock } from "./write-behind";
 import { writeFileAtomic } from "./atomic-write";
 import { isLoaded, type LoadSignals } from "./agent-load";
 import type { ToolsOffCard } from "../shared/tools-off";
@@ -24,10 +26,25 @@ export class ToolsOffCards {
     enabled?(): Promise<boolean>;
   }) {
     if (!file) return;
+    this.carded = this.read(file);
+    const before = new Set(this.carded);
+    // A card given before the lock was held can't be taken back: it joins what the previous worker saved last.
+    this.lock = untilLock(dirname(file), () => {
+      const mine = this.carded.filter(id => !before.has(id));
+      this.carded = [...this.read(file).filter(id => !mine.includes(id)), ...mine].slice(-CARDED_MAX);
+      if (mine.length) this.save();
+    });
+  }
+  private lock: BeforeLock | null = null;
+  private read(file: string): string[] {
     try {
       const raw = JSON.parse(readFileSync(file, "utf8")) as { carded?: unknown };
-      if (Array.isArray(raw.carded)) this.carded = raw.carded.filter((x): x is string => typeof x === "string").slice(-CARDED_MAX);
-    } catch { /* none yet */ }
+      return Array.isArray(raw.carded) ? raw.carded.filter((x): x is string => typeof x === "string").slice(-CARDED_MAX) : [];
+    } catch { return []; /* none yet */ }
+  }
+  private save(): void {
+    const file = this.file;
+    if (file && !this.lock?.waiting) this.writing = this.writing.then(() => writeFileAtomic(file, JSON.stringify({ carded: this.carded }), { mode: 0o600 })).catch(() => undefined);
   }
 
   /** A session opened without Follow-up's tools: its card, unless this agent already had one. */
@@ -55,8 +72,7 @@ export class ToolsOffCards {
         await this.o.append(agentId, card);
         this.pending.delete(agentId);
         this.carded = [...this.carded.filter(id => id !== agentId), agentId].slice(-CARDED_MAX);
-        const file = this.file;
-        if (file) this.writing = this.writing.then(() => writeFileAtomic(file, JSON.stringify({ carded: this.carded }), { mode: 0o600 })).catch(() => undefined);
+        this.save();
       } catch { /* not loaded after all, or no session yet: the next directory update tries again */ }
     }
   }

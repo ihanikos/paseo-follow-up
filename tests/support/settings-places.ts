@@ -124,6 +124,7 @@ export const FIELD_PLACE: Record<string, string | string[] | { none: string }> =
   "set_pr_workflow.review": "reviewers.ways-to-ship.review",
   "set_pr_workflow.reviewComments": "reviewers.ways-to-ship.review-comments",
   "set_pr_workflow.reviewFix": "reviewers.ways-to-ship.fix-with",
+  "set_pr_workflow.steps": ["mark-it-ready-for-review", "ask-for-reviews", "comment-on-it", "change-labels-and-assignees", "change-its-base-branch", "close-or-reopen-it", "review-comments"].map(row => `reviewers.ways-to-ship.${row}`),
   "set_pr_workflow.mergeQueue": ["reviewers.how-they-ship.merge-queue", "reviewers.how-they-ship.label-goes-on"],
   "set_pr_workflow.deploy": { none: "a cloud project's names for one repository on this computer; an agent reads them from its deploy files" },
   "set_pr_sections.custom": { none: "the Pull requests page's own section menu" },

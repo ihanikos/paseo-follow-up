@@ -17,7 +17,7 @@ import { Field as TextField } from "./field";
 import { AttachImageButton, ImageField, STILL_READING, useImageAttachments, type ImageAttachments } from "./image-attach";
 import { imagesWord, imageTitle, ourLine } from "../shared/images";
 import { agentSettingsRpc, dispatchPreviewRpc, dispatchRecordsRpc, dispatchRpc, dispatchSettingsRpc, dispatchSourcesRpc, dispatchUndoRpc, setDispatchSettingsRpc } from "../shared/contracts";
-import type { ActionAgent, DispatchPlan, DispatchRecord, DispatchSources } from "../shared/dispatch";
+import { AS_IS, type ActionAgent, type DispatchPlan, type DispatchRecord, type DispatchSources } from "../shared/dispatch";
 import type { Catalog } from "../shared/agent-settings";
 import { isMac } from "../shared/search-key";
 import {
@@ -26,7 +26,7 @@ import {
   ambiguousNote,
 } from "../shared/new-view";
 import { followDispatch, isFollowed } from "./dispatch-toast";
-import { bottomInset, errorText, useNow, useTopInset } from "./kit";
+import { bottomInset, errorText, Switch, useNow, useTopInset } from "./kit";
 import { ActionRow, Choices, focusRing } from "./action-row";
 import { inPickSearch } from "../shared/pick-list";
 import { AfterDelay, Skeleton, Spinner, skeletonColor } from "./motion";
@@ -35,7 +35,7 @@ import { tint, withAlpha, type Colors, type Theme } from "./theme";
 import { createHostSlot } from "./host-slot";
 import { FILL, FullWindow } from "./full-window";
 import { NEW_NAME, NEW_OF, NEW_WORK } from "../shared/new-name";
-import { useText } from "./i18n";
+import { textNow, useText } from "./i18n";
 import type { Tr } from "../shared/i18n";
 import type { FleetCopy, FleetSources } from "./fleet";
 import { assistantRpc } from "./assistant-host";
@@ -199,7 +199,7 @@ function agentText(plan: DispatchPlan): string {
   return p?.mode ? `${plan.agent} · ${p.mode}` : plan.agent || `${NEW_OF} default agent`;
 }
 
-function Preview({ plan, overrides, setOverrides, c, compact, busy, catalog, loadCatalog, projects, loadProjects, saveBase, instructions, setInstructions, reopen, img, hostRow, pickProject, projectHost }: {
+function Preview({ plan, reply, setReply, overrides, setOverrides, c, compact, busy, catalog, loadCatalog, projects, loadProjects, saveBase, instructions, setInstructions, reopen, img, hostRow, pickProject, projectHost }: {
   /** The host whose projects these are (the chosen host, else this client's): their icons come from it. */
   projectHost: string | null;
   /** Dispatch's Host row (two hosts or more, invariant 505), first above Project. */
@@ -208,11 +208,11 @@ function Preview({ plan, overrides, setOverrides, c, compact, busy, catalog, loa
   pickProject?: (id: string) => void;
   /** The dialog's pasted images: a paste or drop on the note adds them too (shown here on a phone, under the task field on desktop). */
   img: ImageAttachments;
-  plan: DispatchPlan; overrides: Overrides; setOverrides: (o: Overrides) => void; c: Colors; compact: boolean; busy: boolean;
+  plan: DispatchPlan; reply: boolean; setReply: (on: boolean) => void; overrides: Overrides; setOverrides: (o: Overrides) => void; c: Colors; compact: boolean; busy: boolean;
   catalog: Catalog | null; loadCatalog: () => void; projects: { id: string; name: string; hint?: string; hostId?: string; projectId?: string }[] | null; loadProjects: () => void; saveBase: (projectId: string, base: string) => void;
   instructions: boolean; setInstructions: (v: boolean) => void; reopen?: "agent" | "base" | null;
 }) {
-  const [open, setOpen] = useState<Open>(reopen ?? null);
+  const [open, setOpen] = useState<Open>(reopen ?? null), tr = useText();
   useEffect(() => { if (reopen === "agent") loadCatalog(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const toggle = (o: Open) => setOpen(v => v === o ? null : o);
   const set = (o: Overrides) => setOverrides({ ...overrides, ...o });
@@ -223,6 +223,8 @@ function Preview({ plan, overrides, setOverrides, c, compact, busy, catalog, loa
     // Another host's project (a Host row's "other:N") wears that host's icon.
     lead: <ProjectLead projectId={(p as { projectId?: string }).projectId ?? p.id} name={p.name} hostId={(p as { hostId?: string }).hostId ?? projectHost} c={c} /> }));
   const provider = catalog?.providers.find(p => p.id === (overrides.agent?.provider ?? plan.agentPick.picked?.provider));
+  // Send as is: the words are in the box above, whole, and nothing goes with them.
+  const asIs = plan.action?.id === AS_IS && plan.source.kind === "text";
   return <View style={{ gap: compact ? 16 : 14, opacity: busy ? 0.6 : 1 }} pointerEvents={busy ? "none" : "auto"}>
     <SourceCard plan={plan} c={c} compact={compact} images={img.images.length} />
     {hostRow}
@@ -271,14 +273,14 @@ function Preview({ plan, overrides, setOverrides, c, compact, busy, catalog, loa
         {provider && provider.models.length > 0 && <Choices c={c} compact={compact} items={provider.models.map(m => ({ id: m.id, label: m.label, on: m.id === (overrides.agent?.model ?? plan.agentPick.picked?.model) }))} onPick={id => set({ agent: { ...overrides.agent, provider: provider.id, model: id } })} onClose={() => setOpen(null)} />}
         {provider && provider.modes.length > 0 && <Choices c={c} compact={compact} items={provider.modes.map(m => ({ id: m.id, label: m.label, on: m.id === (overrides.agent?.mode ?? plan.agentPick.picked?.mode) }))} onPick={id => { set({ agent: { ...overrides.agent, provider: provider.id, mode: id } }); setOpen(null); }} />}
       </View>)}
-      <Pressable accessibilityRole="button" accessibilityState={{ expanded: instructions }} accessibilityLabel={instructions ? "Hide instructions" : "Show instructions"} onPress={() => setInstructions(!instructions)}
+      {asIs ? <Text style={{ color: c.foregroundMuted, fontSize: compact ? 14 : 13, paddingVertical: 12 }}>{tr("dispatch.asIs.exactly")}</Text> : <Pressable accessibilityRole="button" accessibilityState={{ expanded: instructions }} accessibilityLabel={instructions ? "Hide instructions" : "Show instructions"} onPress={() => setInstructions(!instructions)}
         style={{ flexDirection: "row", alignItems: "center", gap: 8, minHeight: 44 }}>
         <Icon name={instructions ? "ChevronDown" : "ChevronRight"} size={15} color={c.foreground} />
         <Text style={{ color: c.foreground, fontSize: compact ? 14 : 13, fontWeight: "500" }}>{instructions ? "Hide instructions" : "Show instructions"}</Text>
         {!compact && <Text style={{ color: c.foregroundMuted, fontSize: 12, flex: 1 }}>what the agent gets as its first message</Text>}
         {!compact && <Kbd c={c} label={isMac() ? "⌘I" : "Ctrl I"} />}
-      </Pressable>
-      {instructions && <CopyBlock text={plan.instructions} colors={c} style={{ borderRadius: 8, backgroundColor: c.surface1, borderWidth: 1, borderColor: c.border, gap: 8 }}>{right => <>
+      </Pressable>}
+      {instructions && !asIs && <CopyBlock text={plan.instructions} colors={c} style={{ borderRadius: 8, backgroundColor: c.surface1, borderWidth: 1, borderColor: c.border, gap: 8 }}>{right => <>
         {/* Its own scroll past ~16 lines, so opening it always shows the start and the pane scrolls to it (NewDialog). */}
         <ScrollView style={{ maxHeight: compact ? 320 : 280 }} contentContainerStyle={{ paddingRight: right }} nestedScrollEnabled>
           <Text selectable style={{ color: c.foreground, fontSize: 12, lineHeight: 18, fontFamily: MONO }}>{plan.instructions}</Text>
@@ -290,8 +292,12 @@ function Preview({ plan, overrides, setOverrides, c, compact, busy, catalog, loa
         : <Pressable accessibilityRole="button" accessibilityLabel="Add a note for the agent" onPress={() => setOpen("note")} style={{ flexDirection: "row", alignItems: "center", gap: 8, minHeight: 44 }}>
           <Icon name="Plus" size={15} color={c.foregroundMuted} />
           <Text style={{ color: c.foreground, fontSize: compact ? 14 : 13 }}>Add a note for the agent</Text>
-          {!compact && <Text style={{ color: c.foregroundMuted, fontSize: 12 }}>goes after the action's instructions</Text>}
+          {!compact && <Text style={{ color: c.foregroundMuted, fontSize: 12 }}>{asIs ? tr("dispatch.asIs.noteAfter") : "goes after the action's instructions"}</Text>}
         </Pressable>}
+      {plan.mayReply && <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
+        <View style={{ flex: 1, minWidth: 0 }}><Text style={{ color: c.foreground, fontSize: compact ? 14 : 13 }}>{tr("dispatch.reply.too")}</Text><Text style={{ color: c.foregroundMuted, fontSize: 12 }}>{tr("dispatch.reply.hint")}</Text></View>
+        <Switch theme={{ colors: c } as Theme} compact={compact} label="" accessibilityLabel={tr("dispatch.reply.too")} value={reply} onChange={setReply} />
+      </View>}
     </View>}
   </View>;
 }
@@ -555,6 +561,8 @@ export function NewDialog({ request, theme, layout, navigation, onClose, openSet
   const [searched, setSearched] = useState<{ query: string; sources: DispatchSources } | null>(null);
   const [picked, setPicked] = useState<string | null>(null);
   const [overrides, setOverrides] = useState<Overrides>(request.note ? { note: request.note } : {});
+  // Off whenever the form opens or moves to other work: the note never sets it.
+  const [reply, setReply] = useState(false);
   const [planFor, setPlanFor] = useState<{ source: string; rowId: string | null; plan: DispatchPlan } | null>(null);
   const [planError, setPlanError] = useState<string | null>(null);
   const [phase, setPhase] = useState<Phase>({ kind: "edit" });
@@ -595,7 +603,7 @@ export function NewDialog({ request, theme, layout, navigation, onClose, openSet
   useEffect(() => {
     if (rowId === null) return;
     if (firstRow.current === null) { firstRow.current = rowId; return; }
-    setOverrides({}); setMore(false); setReopen(null);
+    setOverrides({}); setReply(false); setMore(false); setReopen(null);
   }, [rowId]);
   useEffect(() => { setPicked(null); }, [query]);
 
@@ -641,7 +649,8 @@ export function NewDialog({ request, theme, layout, navigation, onClose, openSet
       const sentVia = viaRef.current; const sentHost = target && target !== fleet?.lead ? target.hostId : null;
       // Words this window filled in (a row's Send to an agent, a link) aren't theirs until they change them. Another host's copy may be too old to take the field.
       const typed = sentVia ? [] : [...row?.kind === "words" && !row.images && query !== (request.source ?? "") ? ["words" as const] : [], ...overrides.note && overrides.note !== request.note ? ["note" as const] : []];
-      const out = await send({ ...(typed.length ? { typed } : {}), source, actionId, ...shownGuess, ...imageNames, ...overrides, note: overrides.note || undefined, ...(images ? { images } : {}) }) as { dispatchId: string; record: DispatchRecord };
+      const out = await send({ ...(typed.length ? { typed } : {}), source, actionId, ...shownGuess, ...imageNames, ...overrides, note: overrides.note || undefined, ...(images ? { images } : {}), ...(reply && planNow?.mayReply ? { reply: true } : {}) }) as { dispatchId: string; record: DispatchRecord; replyAsks?: true };
+      if (out.replyAsks) pushToast("info", textNow()("dispatch.reply.asks"));
       // dispatch-is-quick: accepted is enough. The sheet closes now and a toast follows the dispatch to the end.
       img.clear(); setQuery(request.source ?? "");
       followDispatch(out.record, {
@@ -732,7 +741,7 @@ export function NewDialog({ request, theme, layout, navigation, onClose, openSet
     if (compact) setScreen("preview");
   };
 
-  const right = planNow ? <Preview plan={planNow} overrides={overrides} setOverrides={setOverrides} c={c} compact={compact} busy={busy} catalog={catalog} loadCatalog={loadCatalog} projects={shownProjects} loadProjects={loadProjects} saveBase={saveBase} instructions={instructions} setInstructions={setInstructions} reopen={reopen} img={img} hostRow={hostRow} pickProject={pickProject} projectHost={projectHost} />
+  const right = planNow ? <Preview plan={planNow} reply={reply} setReply={setReply} overrides={overrides} setOverrides={setOverrides} c={c} compact={compact} busy={busy} catalog={catalog} loadCatalog={loadCatalog} projects={shownProjects} loadProjects={loadProjects} saveBase={saveBase} instructions={instructions} setInstructions={setInstructions} reopen={reopen} img={img} hostRow={hostRow} pickProject={pickProject} projectHost={projectHost} />
     : source ? <View style={{ padding: 16 }}><Spinner color={c.foregroundMuted} size={14} label="Reading the source" /></View>
     : row?.kind === "fold" ? <TakenPane row={row} rows={rows} c={c} />
     : <View style={{ padding: 24, gap: 6 }}>

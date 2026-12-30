@@ -22,10 +22,19 @@ export function supersedes(next: Snapshot, had: Snapshot | null | undefined, now
  */
 export const mergeUnread = (s: Snapshot | null | undefined): boolean => s?.state === "MERGED" && s.closedAt === null;
 
+/**
+ * a-prepared-answer-is-no-repair: a read of a pull request with its threads that wait on the developer's card marked
+ * (server/pr-answers.ts keeps which, and since when). A comment after the answer ends that.
+ */
+export function withHeld(s: Snapshot, held: Readonly<Record<string, string>> | undefined): Snapshot {
+  if (!held && !s.threads.some(t => t.held)) return s;
+  return { ...s, threads: s.threads.map(({ held: _was, ...t }) => held?.[t.id] && Date.parse(t.updatedAt) <= Date.parse(held[t.id]!) ? { ...t, held: true } : t) };
+}
+
 /** The one way a read's status is written to a workspace's PR. */
 export function recordSnapshot(pr: Pr, snapshot: Snapshot, now: number): void {
   if (!supersedes(snapshot, pr.snapshot, now)) return;
-  pr.snapshot = snapshot;
+  pr.snapshot = withHeld(snapshot, pr.answering);
   if (snapshot.state !== "MERGED" || !snapshot.mergeCommit || pr.deploymentAnchor?.mergeCommit !== snapshot.mergeCommit || ["pending", "partial"].includes(snapshot.deployment?.state ?? "")) delete pr.deploymentAnchor;
   if (!pr.deploymentAnchor && snapshot.mergeCommit && deployed(pr, now)) pr.deploymentAnchor = { mergeCommit: snapshot.mergeCommit, at: snapshot.deployment!.observedAt };
 }

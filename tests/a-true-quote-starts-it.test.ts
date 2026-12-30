@@ -128,7 +128,7 @@ test("a program's message without a mark of its own is a card, the Assistant's o
     const f = await heldFixture(t);
     say(f, HOUR, { type: "user_message", ...message(f) }); if (since) theirs(f, "what needs me?");
     const known = f.world.sent!.ids.length + f.world.sent!.texts.length > 0;
-    const p = await card(work(f, QUOTE), known ? /isn't the developer's own/ : /can't check any more who sent that message.*says nothing about whether the developer asked/, what);
+    const p = await card(work(f, QUOTE), known ? /isn't the developer's own/ : /can't tell who wrote all of that message.*says nothing about whether the developer asked/, what);
     if (!known) assert.doesNotMatch(p.blockers.join(" "), /isn't the developer's own|aren't in any message/, what);
     // Their own message with the same words still counts.
     if (!f.world.sent!.texts.length) { theirs(f, `Could you ${QUOTE}?`); await starts(f, work(f, QUOTE), what); }
@@ -142,12 +142,62 @@ test("when nobody can tell who sent a message, that is the reason, never that it
   assert.doesNotMatch(p.blockers.join(" "), /isn't the developer's own|aren't in any message/);
 });
 
-test("sent with Dictation, the recorded words are theirs and what stood in the box before them isn't", async t => {
+/** Sent with Dictation's Send, with `box` in the field before it: no id of the app's, and Follow-up has no record of it. */
+const spoke = (f: F, words: string, box = "", ago = HOUR) => { f.world.dictated = [words]; say(f, ago, { type: "user_message", text: box + words, messageId: "0f0e0d0c-ceea-467f-a0e6-9d2c1f3b7a55" }); };
+
+test("sent with Dictation, only a message that is all recorded words starts something", async t => {
   const f = await heldFixture(t);
-  f.world.dictated = ["tidy up the billing glossary first"];
-  say(f, HOUR, { type: "user_message", text: `${QUOTE} tidy up the billing glossary first`, messageId: "0f0e0d0c-ceea-467f-a0e6-9d2c1f3b7a55" });
-  await card(work(f, QUOTE), /Nothing started/);
-  await starts(f, work(f, "tidy up the billing glossary first", "Tidy the billing glossary"));
+  spoke(f, QUOTE);
+  await starts(f, work(f, QUOTE));
+  // What else stood in the box can turn them around, also when every quoted word was recorded.
+  for (const box of ["please don't ", "tidy up the billing glossary first, "]) for (const since of [false, true]) {
+    const g = await heldFixture(t);
+    spoke(g, QUOTE, box); if (since) theirs(g, "what needs me?");
+    const p = await card(work(g, QUOTE), /can't tell who wrote all of that message.*says nothing about whether the developer asked/, box);
+    assert.doesNotMatch(p.blockers.join(" "), /isn't the developer's own|aren't in any message/, box);
+    assert.equal(g.made.length, 0);
+  }
+  // A short one is no answer either.
+  const h = await heldFixture(t);
+  say(h, 2 * HOUR, replied("Nobody owns ACME-12 yet. Should I start a workspace for it?")); spoke(h, "yes", "not yet, or ");
+  await card(issue(h, "ACME-12", "yes"), /can't tell who wrote all of that message/);
+});
+
+test("a message that may be theirs stands between: a yes after it answers no older question", async t => {
+  const ask = "Nobody owns ACME-12 yet. Should I start a workspace for it?";
+  const between: Record<string, (f: F) => void> = {
+    "sent with Dictation while more stood in the box": f => spoke(f, "thanks", "not yet, "),
+    "one that nobody has a record of": f => say(f, HOUR, { type: "user_message", text: "leave that one", messageId: "8f14e45f-ceea-467f-a0e6-9d2c1f3b7a55" }),
+  };
+  for (const [what, says] of Object.entries(between)) {
+    const f = await heldFixture(t);
+    say(f, 2 * HOUR, replied(ask)); says(f); theirs(f, "yes");
+    await card(issue(f, "ACME-12", "yes"), /counts only as the answer to a question/, what);
+  }
+  const f = await heldFixture(t);
+  say(f, 2 * HOUR, replied(ask)); theirs(f, "yes");
+  await starts(f, issue(f, "ACME-12", "yes"), "with nothing between");
+});
+
+test("a message whose time or order nobody knows starts nothing, one sent again counts where they first sent it", async t => {
+  const ID = `msg_${NOW - 3 * HOUR}_abc123`, first = { type: "user_message", text: QUOTE, messageId: ID }, again = { ...first, messageId: `smart-session-resend-8f14e45f-ceea-467f-a0e6-9d2c1f3b7a55-${ID}` };
+  // Its first row is gone from the chat, and they wrote something else before it was sent again.
+  const lost = await heldFixture(t);
+  theirs(lost, "leave the importer alone", 2 * HOUR); say(lost, HOUR, { ...again });
+  await card(work(lost, QUOTE), /can't tell who wrote all of that message, or when/);
+  // Nothing of theirs since: it counts.
+  const alone = await heldFixture(t);
+  theirs(alone, "what needs me?", 4 * HOUR); say(alone, HOUR, { ...again });
+  const p = await starts(alone, work(alone, QUOTE));
+  assert.equal(p.said!.at, new Date(NOW - 3 * HOUR).toISOString(), "when they pressed Send");
+  // Its first row is there: that one speaks, and the two are one request.
+  const both = await heldFixture(t);
+  say(both, 3 * HOUR, { ...first }); theirs(both, "what needs me?", 2 * HOUR); say(both, HOUR, { ...again });
+  await starts(both, work(both, QUOTE));
+  await card(work(both, QUOTE), /was started already/);
+  // A row without a time.
+  const chat: Chat = { agentId: "a1", pages: async function* () { yield { entries: [{ seqStart: 1, item: { type: "user_message", text: QUOTE, messageId: typedId() } }], start: true } as never; } };
+  assert.equal((await findQuote(QUOTE, [chat], { ledger: async () => [], defer: async () => false, session: async () => false, schedule: async () => false }, NOW)).kind, "unsure");
 });
 
 test("the words on a card aren't theirs, what they typed on it is", async t => {

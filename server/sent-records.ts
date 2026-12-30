@@ -2,7 +2,7 @@ import { readdir, readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { messageSender, SESSION_NOTICES } from "../shared/message-sender";
 import { ENVELOPE_SEPARATOR } from "../shared/queue";
-import type { Message, Sources } from "./inbox-classifier";
+import { idsOf, type Message, type Sources } from "./inbox-classifier";
 
 /**
  * only-their-message-counts (docs/ai-roles.md): whose message this is, for a permission. It counts as the developer's when
@@ -18,7 +18,6 @@ const SHORT = 40;
 
 const flat = (t: string) => t.replace(/\s+/g, " ").trim();
 const lines = (t: string) => `\n${t.split("\n").map(flat).filter(Boolean).join("\n")}\n`;
-const idsOf = (m: Message) => [m.messageId, m.clientMessageId].filter((id): id is string => !!id);
 /** Whether a message is, or holds as one part, a recorded text. */
 export function isSent(message: Message, sent: Sent): boolean {
   if (idsOf(message).some(id => sent.ids.includes(id))) return true;
@@ -37,6 +36,13 @@ export async function isTheirs(message: Message, agentId: string, sources: Sourc
     console.warn(`[follow-up] couldn't check who sent a message, so it allows nothing: ${error instanceof Error ? error.message.split("\n")[0] : String(error)}`);
     return false;
   }
+}
+
+/** Whether a program is known to have sent it: by Follow-up's own list, or a record of what others sent. One that can't be read says nothing. */
+export async function programSent(message: Message, agentId: string, sources: Sources): Promise<boolean> {
+  const ids = idsOf(message), listed = (await sources.ledger().catch(() => [])).filter(l => l.agentId === agentId && !l.action && !!l.messageId && ids.includes(l.messageId));
+  if (listed.length && listed.every(l => l.by !== "developer")) return true;
+  return isSent(message, await sources.sent?.(agentId).catch(() => null) ?? { ids: [], texts: [] });
 }
 
 const gone = (e: unknown) => (e as NodeJS.ErrnoException | null)?.code === "ENOENT";
@@ -101,15 +107,23 @@ export function sentReader(paseoHome: string): (agentId: string) => Promise<Sent
 const SENT_WITHIN = 60_000;
 /**
  * The words the developer sent to this agent with Dictation's Send: its recording says that it was stopped with Send for
- * this very agent. Only the recorded words count, not what stood in the box before them. Dictation keeps it for a day.
+ * this very agent. They count when they are the whole message, spaces aside: what else stood in the box can turn them
+ * around ("Please don't"). Dictation keeps its record for a day, so only what allows something may depend on it.
  */
-export const dictated = (paseoHome: string) => async (agentId: string, text: string, at: number): Promise<string | null> => {
+export const dictated = (paseoHome: string) => async (agentId: string, text: string, at: number): Promise<string | null> => (await recorded(paseoHome, agentId, text, at))?.words ?? null;
+/** When that recording began, by this host's clock. Its record doesn't hold the press of Send, which came after this. */
+export const dictatedAfter = (paseoHome: string) => async (agentId: string, text: string, at: number): Promise<number | null> => (await recorded(paseoHome, agentId, text, at))?.began ?? null;
+/** The same words can be recorded twice: never one that began after the message came, and of the rest the one sent nearest to it. */
+async function recorded(paseoHome: string, agentId: string, text: string, at: number): Promise<{ words: string; began: number | null } | null> {
   const directory = join(paseoHome, "dictation", "recordings"), said = flat(text);
+  let best: { words: string; began: number | null; off: number } | null = null;
   for (const id of await readdir(directory).catch(() => [])) {
     const r = await readFile(join(directory, id, "meta.json"), "utf8").then(raw => JSON.parse(raw) as Row, () => null);
     if (r?.intent !== "send" || r.state !== "done" || typeof r.target !== "string" || !r.target.startsWith("agent:") || !r.target.endsWith(`:${agentId}`)) continue;
     const words = isText(r.text) ? r.text.trim() : "";
-    if (words && typeof r.insertedAt === "number" && Math.abs(r.insertedAt - at) <= SENT_WITHIN && (said === flat(words) || said.endsWith(` ${flat(words)}`))) return words;
+    if (!words || typeof r.insertedAt !== "number" || said !== flat(words)) continue;
+    const off = Math.abs(r.insertedAt - at), began = typeof r.createdAt === "number" ? r.createdAt : null;
+    if (off <= SENT_WITHIN && !(began !== null && began > at) && (!best || off < best.off)) best = { words, began, off };
   }
-  return null;
-};
+  return best;
+}

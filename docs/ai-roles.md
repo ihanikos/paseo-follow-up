@@ -314,13 +314,15 @@ it answers itself, bigger work goes to a new workspace.
     counts for the issue it names, or as the answer to the question in the Assistant's message right before it (`shortFor`), when that
     question was there in full before they pressed Send (`seenBefore`). A Reply answers the row it quotes, and one on Slack or Telegram the message it is about (`aboutAnother`), so there it isn't one.
   - *Whose words:* `theirOwn` says who wrote the message (`only-their-message-counts`), so a program's message without a
-    mark, the Assistant's own continue note too, never counts. Of one sent with Dictation only the recorded words do. In it, a forwarded or pasted part,
+    mark, the Assistant's own continue note too, never counts. One sent with Dictation counts
+    when the recorded words are all of it. A message that reads like theirs while nobody can tell who wrote all of it, or when or in what order (`maybeTheirs`, `judgedAt`),
+    starts nothing, and an older question isn't answered past it. In one of theirs, a forwarded or pasted part,
     a quoted line and the words on a card aren't theirs, and neither is something in quote marks that the Assistant had said, however far back; what they typed on a card is.
   - *How far back:* this chat page by page, 4,000 rows or 14 days (`QUOTE_ROWS`, `QUOTE_BACK_MS`); the first page of 40 usually has it. Then the
     chats of the agents it ran as before (`overseer.json`, `before`, up to 5), where Paseo reads a stopped agent's stored chat without starting
     it (0.22). When it can't be read, or not to the end, the start goes on a card and the refusal says so.
     Two limits: a message sent with Dictation counts for the day Dictation keeps its recording, and a line's message only while Follow-up has it in its
-    list of deliveries (30 days, none from before 2.12). After that it gives a card, which says that nobody can check any more who sent it.
+    list of deliveries (30 days, none from before 2.12). After that it gives a card, which says that nobody can tell who wrote it.
   - *Used:* the claim writes the message, the place in it, the issue and the work to `asked-starts.json` before the start is
     recorded. So the same words start an issue, or the same work, once, also after a restart; one message can start several;
     and the same words in a later message are a new request. A start that failed gives them back.
@@ -486,10 +488,16 @@ it answers itself, bigger work goes to a new workspace.
     picked on a card isn't either, but one that says no takes back what they said before it; what they type under
     Something else counts, about what the card asked.
   - *Whose words they are* (`theirOwn`, `only-their-message-counts`): a message counts as theirs when they typed it in Paseo's app or
-    Follow-up delivered it for them (a line, an answer). In an agent started from New the words they typed there count, and
-    with Dictation the words they sent with its Send. Anything else, a message sent from a terminal too, asks first. So does
-    everything while a record it needs can't be read (`server/sent-records.ts`). Follow-up's own boxes in the app send with a typed message's id, and the worker's sends refuse to go without one (`server/worker-send.ts`). In a Reply only the words below the line about its row count. Every permission uses this one check: this
+    Follow-up delivered it for them (a line, an answer). In an agent started from New the words they typed there count, for its first message alone, and
+    with Dictation the words they sent with its Send, when those are the whole message. Anything else, a message sent from a terminal too, asks first. It allows
+    nothing and answers nothing, but taking back needs no proof of who wrote it (`maybeTheirs`): a no in it still takes back what they
+    asked for before, and no older request for a workspace stands behind it. Only a message that a program is known to have sent says nothing at all. What an agent (`overseer_ask`) or Follow-up itself tells the Assistant is noted with its sender for that.
+    Everything asks first while a record it needs can't be read (`server/sent-records.ts`). Follow-up's own boxes in the app send with a typed message's id, and the worker's sends refuse to go without one (`server/worker-send.ts`). In a Reply only the words below the line about its row count. Every permission uses this one check: this
     one, a pull request step, a workspace they asked for. Flags keep their own (`classify`).
+    A message Smart Session sends again after a full conversation (`smart-session-resend-<uuid>-<first id>`) is judged by its first id
+    (`idsOf`) and the time in it, at its first row when the chat still shows that (`judgedAt`). When something that
+    may be theirs came in between, sent again or not, or the chat wasn't read back to when they first sent it, it allows nothing, so the
+    order of their words is never in doubt. What was used before isn't used again. A message without a time allows nothing, and a no in it, or in their answer on a card, still takes back what came before it.
   - *What counts* (`coveredBy` in `server/their-word.ts`): an instruction with the act's own verb and the name of what it is about
     ("merge #12 and #13", "archive Refunds export"). Every part of the sentence has to be readable: an instruction, a yes, thanks
     or "looks good". One other part ("ask Dana and merge #12") and the whole sentence allows nothing. A message that also says or asks
@@ -499,6 +507,8 @@ it answers itself, bigger work goes to a new workspace.
     named. A yes also needs that message to ask one question that is itself that instruction ("Shall I merge #12?"). Under another
     agent's message on a line, neither counts. That message had to be finished before they sent theirs (`seenBefore` in
     `server/start-workspace.ts`): what was still being written, or came while theirs waited, is no message to say yes to.
+    The time of theirs is when they pressed Send. With Dictation it is when the recording began, the latest moment its record is sure of.
+    A name that fits two of the people saved for the repository names neither.
   - *What doesn't:* a question, a condition, a name that fits two things, and what follows a colon ("Dana: merge #12"), which is
     somebody else's words or the text to post. A stack goes along when they said "and its stack". A text that gets posted is theirs or
     was shown to them whole, and a review goes as the kind they said. A report with
@@ -509,7 +519,7 @@ it answers itself, bigger work goes to a new workspace.
     call, before anything runs. What the answer says didn't go gets it back, and so does a report that wasn't filed; what others may have seen all the same doesn't. A
     batch runs only for the pull requests that were checked.
   - *Otherwise a card:* nothing runs, also for the ones in a batch they did ask for, and Needs you gets one card with what the
-    act is, which ones aren't covered and why, the text to post, and a link that opens each. The same call again, or a part of it, finds that card. It closes
+    act is (beside its Done), which ones aren't covered and why (under it), the text to post, and a link that opens each. The same call again, or a part of it, finds that card. It closes
     by itself when everything on it is merged, closed or archived, or once exactly that went on their word (`Question.awaits`). A chat
     that can't be read, or words that can't be saved as used, end the same way.
 - **Overrides.** `FOLLOW_UP_OVERSEER_PROVIDER` overrides the model, for isolated test daemons only.

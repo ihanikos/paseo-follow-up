@@ -2,6 +2,7 @@ import { writeFileAtomic } from "./atomic-write";
 import { ownRow } from "../shared/legacy";
 import type { ZodType } from "zod";
 import { readFile, mkdir } from "node:fs/promises";
+import { untilLock, type BeforeLock } from "./write-behind";
 import { join } from "node:path";
 import { compareVersions } from "../shared/version";
 import { parseChangelog, releasesUrl, LEGACY_BASELINE, type InstallKind, type ReleaseNote } from "../shared/changelog";
@@ -46,11 +47,12 @@ export type VersionsFile = {
 export class VersionsStore {
   private cache: VersionsFile | null = null;
   private tail: Promise<unknown> = Promise.resolve();
-  constructor(private readonly directory: string, private readonly now = Date.now) {}
+  private lock: BeforeLock;
+  constructor(private readonly directory: string, private readonly now = Date.now) { this.lock = untilLock(directory, () => { this.cache = null; }); }
   private get file() { return join(this.directory, "versions.json"); }
   async read(): Promise<VersionsFile> {
     if (this.cache) return this.cache;
-    this.cache = await readFile(this.file, "utf8").then(t => JSON.parse(t) as VersionsFile, () => ({}));
+    this.cache = await this.lock.reading(readFile(this.file, "utf8")).then(t => JSON.parse(t) as VersionsFile, () => ({}));
     return this.cache;
   }
   private mutate(work: (file: VersionsFile) => VersionsFile | null): Promise<VersionsFile> {
@@ -58,6 +60,7 @@ export class VersionsStore {
       const file = await this.read();
       const out = work(file);
       if (!out) return file;
+      this.lock.check();
       await mkdir(this.directory, { recursive: true, mode: 0o700 });
       await writeFileAtomic(this.file, JSON.stringify(out, null, 2));
       this.cache = out;

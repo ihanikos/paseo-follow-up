@@ -1,3 +1,4 @@
+import { runsNow, runningLine } from "./questions";
 import type { ListObligation as Obligation, ListWorkspace as Workspace } from "./list";
 import { followUpObligations } from "./follow-up";
 import { waitsOnDeveloper } from "./model";
@@ -42,7 +43,7 @@ export function taskViewRow(o: Obligation, w: Workspace, agents: TaskAgents = w.
   const row = (kind: TaskKind, meta: string, withNote = false): TaskViewRow => ({ o, kind, meta, status, note: withNote ? note : null, at });
   const q = linkedQuestion(o, w);
   // Still the developer's move: Needs you holds it, and the row only points there (one rule, waitsOnDeveloper).
-  if (waitsOnDeveloper(o, w.questions ?? [])) return row("needs-you", IN_NEEDS_YOU);
+  if (waitsOnDeveloper(o, w.questions ?? [])) return runsNow(q) ? row("working", runningLine(q!.command ?? "")) : row("needs-you", IN_NEEDS_YOU);
   if (q?.answer && !d) return row("blocked", ANSWERED_TASK);
   if (d?.due) return isStale(o, d) ? row("stale", staleLabel(d), true) : row("due", d.label, true);
   if (o.status === "working") return row("working", status.text);

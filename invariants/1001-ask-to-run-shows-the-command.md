@@ -19,7 +19,9 @@
    terminal (Paseo before 0.21's plugin terminals), the button is hidden and Copy stays. The chat's card and the
    composer name the host too, so a page opened straight on a chat has the button. Paseo's phone apps open
    terminal tabs (the compact header lists them), so phones keep the button.
-   Agent parity: the button calls no Follow-up RPC and changes nothing Follow-up keeps; an agent reads the command back
+   Where the command can run on the card, Run is there too (invariant 1551).
+   Agent parity: the button's one Follow-up RPC only prepares the tab's start script (invariant 1537), and that
+   command's end settles the ask as Done does; an agent reads the command back
    from the brief or the task, and opens a terminal with Paseo's own `create_terminal` and `send_terminal_keys` tools.
    2026-12-17, the developer: "Is there a way for follow up to display a button that takes the user straight to the
    terminal tab with the command or something? A lot of the time agents ask the user to run a command (that they

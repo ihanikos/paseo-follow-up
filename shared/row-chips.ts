@@ -23,7 +23,7 @@ import { optionWords } from "./option-label";
 import { isStale } from "./errors";
 
 export type RowChip =
-  | { kind: "pick"; letter: string; label: string; recommended: boolean; /** What picking it means: the hover card of a cut chip reads it under the label. */ consequence?: string | null; /** Which starts it names (a-press-runs-its-plan), sent with the press. */ starts?: string; /** Its card says more about that start than the label does. */ more?: true }
+  | { kind: "pick"; letter: string; label: string; recommended: boolean; /** What picking it means: the hover card of a cut chip reads it under the label. */ consequence?: string | null; /** Which starts it names (a-press-runs-its-plan), sent with the press. */ starts?: string; /** Its card says more about that start than the label does. */ more?: true; /** Drawn lighter, as on its card ("Always in this repository"). */ light?: true }
   /**
    * Ends every question row's line: opens the whole question card (the row's peek on desktop Home, the sheet on a phone
    * and in the sidebar view), where every option reads in full with its consequence. `hidden`: options not on the row.
@@ -49,13 +49,13 @@ export type RowChips = {
   chips: RowChip[];
 };
 
-type Q = { id: string; title: string; /** The ask itself, sent with the answer so a reworded card refuses it. */ question?: string; /** What the developer sends or pastes (an-ask-carries-its-text). */ text?: string; background?: string | null; options: readonly { letter: string; label: string; consequence?: string | null; starts?: string; sends?: unknown }[]; recommend: string | null; need?: string | null; answer?: unknown; closed?: unknown };
+type Q = { id: string; title: string; /** The ask itself, sent with the answer so a reworded card refuses it. */ question?: string; /** What the developer sends or pastes (an-ask-carries-its-text). */ text?: string; background?: string | null; options: readonly { letter: string; label: string; consequence?: string | null; starts?: string; sends?: unknown; always?: string }[]; recommend: string | null; need?: string | null; answer?: unknown; closed?: unknown };
 type Input = {
   key: HeadlineKey;
   agentId: string | null;
   workspaceId: string | null;
   /** The row's brief, when it is an agent row with one open. */
-  brief?: { id?: string; kind: string; state: string; questionIds?: readonly string[] } | null;
+  brief?: { id?: string; kind: string; state: string; running?: unknown; questionIds?: readonly string[] } | null;
   /** The workspace's open questions, in Needs-you order (the one the row's line names first). */
   questions: readonly Q[];
   /** The workspace's live Needs-you items: any of them and a news flag's Sign off is not offered. */
@@ -76,11 +76,12 @@ export function rowChips(i: Input, t: Tr = english): RowChips | null {
     if (q && i.workspaceId) {
       const target = { kind: "question" as const, workspaceId: i.workspaceId, questionId: q.id, title: q.title, ...(q.question !== undefined ? { asked: q.question, askedText: q.text ?? "" } : {}) };
       const read: RowChip = { kind: "read", hidden: 0 };
-      if (isDoneOnly(q)) return { target, chips: [{ kind: "done" }, read] };
+      // While its command runs, Done would mean nothing (run-on-the-card): it comes back when the command ended.
+      if (isDoneOnly(q)) return { target, chips: (q as { running?: unknown }).running ? [read] : [{ kind: "done" }, read] };
       // No options: the answer is words, so Read alone (the card has its field).
-      return { target, chips: [...q.options.map(o => ({ kind: "pick" as const, letter: o.letter, label: o.label, recommended: q.recommend === o.letter, consequence: o.consequence ?? null, ...(o.starts ? { starts: o.starts, ...(o.sends || o.consequence || q.background || q.text || (q.question && !repeatsTitle(q.question, q.title)) ? { more: true as const } : {}) } : {}) })), read] };
+      return { target, chips: [...q.options.map(o => ({ kind: "pick" as const, letter: o.letter, label: o.label, recommended: q.recommend === o.letter, consequence: o.consequence ?? null, ...(o.always ? { light: true as const } : {}), ...(o.starts ? { starts: o.starts, ...(o.sends || o.consequence || q.background || q.text || (q.question && !repeatsTitle(q.question, q.title)) ? { more: true as const } : {}) } : {}) })), read] };
     }
-    if (i.key === "action" && i.brief && i.agentId && i.brief.state === "open" && i.brief.kind === "action")
+    if (i.key === "action" && i.brief && i.agentId && i.brief.state === "open" && i.brief.kind === "action" && !i.brief.running)
       return { target: { kind: "brief", agentId: i.agentId, briefId: i.brief.id ?? null }, chips: [{ kind: "done" }] };
     return null;
   }

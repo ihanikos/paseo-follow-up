@@ -4,6 +4,7 @@ import { attachSent, quiesce } from "./support/queue";
 /** The messages that reached agents through the inbox's queue, as { text, messageId }. */
 const sentOf = async (inbox: Inbox, dir: string) => { const sent = await attachSent(inbox, dir); return { get length() { return sent.length; }, map: <T>(f: (m: { text: string; messageId: string }) => T) => sent.map((text, i) => f({ text, messageId: sent.ids[i]! })), at: (i: number) => ({ text: sent[i]!, messageId: sent.ids[i]! }) }; };
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { spawn } from "node:child_process";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
@@ -475,6 +476,23 @@ test("invariant 280, the three paths on an Action card: an unrelated message lea
   await assert.rejects(q.inbox.recordReply("main"), /record_answer with that question's id/);
   assert.equal((await q.entry()).brief?.state, "open");
   await q.done();
+});
+test("a-typed-command-reports-its-end: the row says when the ask's command failed, so an open card reads its brief again", async () => {
+  const s = await service([agent({ id: "main" })], { calls: { main: { at: Date.parse(at(1)), turnId: "t1", call: { ask: "Rotate the staging API key", kind: "action" as const, command: "make rotate" } } } });
+  await s.inbox.turnEnded(main, { kind: "completed" }, "t1");
+  const row = async () => (await s.inbox.list()).rows.find(r => r.agentId === "main")!;
+  assert.equal((await row()).brief?.commandAt, undefined, "nothing ran yet");
+  const id = (await s.entry()).brief!.id;
+  await s.inbox.commandIs("main", id, { running: { at: at(2), terminal: "t1" } });
+  assert.equal((await row()).brief?.commandAt, at(2), "it started");
+  await s.inbox.commandIs("main", id, { ran: { code: 2, ms: 900, at: at(3) } });
+  assert.equal((await row()).brief?.commandAt, at(3), "it failed");
+  await s.done();
+  // The card's own read is every 30 s: found in the real app (2026-12-28), an open card said nothing for that long.
+  const card = readFileSync(new URL("../client/brief.tsx", import.meta.url), "utf8"), body = card.slice(card.indexOf("function BriefCardBody("));
+  assert.ok(body.indexOf("useCommandNow(deps, agentId)") > 0 && body.indexOf("useCommandNow(deps, agentId)") < body.indexOf("  return"), "the one card every surface draws follows it (the chat, Home, Catch up, the panel)");
+  for (const f of ["../index.client.tsx", "../client/home.tsx"]) assert.match(readFileSync(new URL(f, import.meta.url), "utf8"), /row: agentId => inbox\.rows\(\)[^\n]*rows: inbox,/, "and is handed the store its row comes from");
+  assert.match(readFileSync(new URL("../index.server.ts", import.meta.url), "utf8"), /inbox\.commandIs\(agentId, brief\.id, now\);\n\s+if \(briefs\.length\) feeds\.inbox\(\);/, "and the worker pushes the row at once");
 });
 test("invariant 280: an unrelated message while an Action card is open keeps its Needs-you row and the count through the agent's turn", async () => {
   const actionCall = { ask: "Rotate the staging API key", kind: "action" as const };

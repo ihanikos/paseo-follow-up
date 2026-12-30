@@ -106,7 +106,7 @@ if (process.env.NODE_TEST_CONTEXT?.startsWith("child")) {
   const { BUILT_FILES } = await import("../scripts/generated-files.mjs");
   const outputs = BUILT_FILES.filter(p => /\.(ts|mjs|cjs)$/.test(p));
   const walk = dir => readdirSync(new URL(dir, root), { withFileTypes: true }).flatMap(e => e.isDirectory() ? walk(`${dir}${e.name}/`) : /\.(ts|tsx|mjs|mts)$/.test(e.name) ? [`${dir}${e.name}`] : []);
-  const inputs = ["server/mcp.mjs", "server/agent-hook.mjs", "server/overseer-prompt.md", "server/wait-runner.sh", "server/update-watchdog.mjs", "scripts/build.mjs", "scripts/inline.mjs",
+  const inputs = ["server/mcp.mjs", "server/agent-hook.mjs", "server/overseer-prompt.md", "server/wait-runner.sh", "server/pr-guard.sh", "server/pr-guard-hook.mjs", "server/update-watchdog.mjs", "scripts/build.mjs", "scripts/inline.mjs",
     "scripts/list-fingerprint.ts", "scripts/settings-index.mjs", "scripts/vendor-ascii.mjs", "package.json", "package-lock.json", ...walk("shared/"), ...walk("client/")].filter(p => !outputs.includes(p));
   const stale = () => { const newest = Math.max(...inputs.filter(p => existsSync(new URL(p, root))).map(mtime)); return outputs.some(p => !existsSync(new URL(p, root)) || mtime(p) < newest); };
   const lock = new URL("server/.generated-build.lock", root);

@@ -1,4 +1,3 @@
-import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { hostsSeenSchema, seenKey, type HostsSeen } from "../shared/hosts-seen";
 import { WriteBehind } from "./write-behind";
@@ -20,10 +19,10 @@ export class HostsSeenStore {
   private readonly path: string;
   /** an-ack-never-waits-on-the-disk: the app's hand-over is answered from memory and saved behind it. */
   readonly persist: WriteBehind<HostsSeen>;
-  constructor(directory: string) { this.path = join(directory, "hosts-seen.json"); this.persist = new WriteBehind({ path: this.path, encode: v => JSON.stringify(v) }); }
+  constructor(directory: string) { this.path = join(directory, "hosts-seen.json"); this.persist = new WriteBehind({ path: this.path, encode: v => JSON.stringify(v), forget: () => { latest = null; this.loaded = null; return this.load(); } }); }
 
   load(): Promise<void> {
-    return this.loaded ??= readFile(this.path, "utf8").then(text => {
+    return this.loaded ??= this.persist.read().then(text => {
       const parsed = hostsSeenSchema.safeParse(JSON.parse(text));
       if (parsed.success) latest = parsed.data;
     }).catch(() => undefined);

@@ -12,10 +12,10 @@ import { ourLine, type ImageRef, type ImageUpload } from "../shared/images";
 import type { Actor } from "../shared/actor";
 import { actorBy } from "../shared/actor";
 import {
-  ACTIONS_MAX, DISPATCH_PENDING, HANDOFF_ACTION, NOTE_LEAD, alsoLine, KIND_WORD, LIST_SHOWN, RECORDS_MAX, UNDO_WINDOW_MS, ASSISTANT_UNDO_MS, type Said, actionsFor, baseReason, branchFor, dispatchFileSchema, dispatchRecordSchema,
+  ACTIONS_MAX, DISPATCH_PENDING, HANDOFF_ACTION, NOTE_LEAD, alsoLine, asRendered, KIND_WORD, LIST_SHOWN, RECORDS_MAX, REPLY_LINE, UNDO_WINDOW_MS, ASSISTANT_UNDO_MS, type Said, actionsFor, baseReason, branchFor, dispatchFileSchema, dispatchRecordSchema,
   effectiveActions, emptyDispatchFile, linearSource, parseSource, recentRecords, renderAction, resolveWhere, retryDelay, textHash, titleFor,
   undoable, usesBody, validateAction, builtinAction,
-  type ActionAgent, type DispatchPlan, type ExistingWorkspace, type SourceRoute, type DispatchAction, type DispatchFile, type DispatchRecord, type DispatchSource, type WhereProject, type TYPED_PARTS,
+  type ActionAgent, type DispatchPlan, type ExistingWorkspace, type SourceRoute, type DispatchAction, type DispatchFile, type DispatchRecord, type DispatchSource, type OpenThread, type WhereProject, type TYPED_PARTS,
 } from "../shared/dispatch";
 import type { AskedStart } from "./held-plans";
 import { withDeadline } from "./delivery";
@@ -28,11 +28,12 @@ import { issueId } from "../shared/linear-queue";
 import { assistantStart, handedOver, Refused } from "../shared/errors";
 import { resolveAgentPick, type Catalog } from "../shared/agent-settings";
 import { holderOf } from "../shared/issue-workspace";
+import { AS_IS, actionsForDeveloper, savedActions } from "../shared/dispatch";
 export type { DispatchPlan, ExistingWorkspace, SourceRoute } from "../shared/dispatch";
 import type { LinearList } from "./linear-issues";
 import { NO_PROJECT_ID } from "../shared/settings";
 import { NEW_OF, NEW_WORK } from "../shared/new-name";
-import { bareRef } from "../shared/forge";
+import { bareRef, prKeyOf } from "../shared/forge";
 
 /**
  * New's worker side (docs/dispatch.md): the dispatch store (`dispatch.json`), reading a source, the preview every
@@ -138,6 +139,10 @@ export type DispatchDeps = {
   undone?(record: DispatchRecord): Promise<void>;
   /** After the agent starts: link the source, set the goal. Best effort. */
   afterCreate?(record: DispatchRecord, source: DispatchSource, action: DispatchAction): Promise<void>;
+  /** A pull request's open review threads, read now; throws when not all of them can be, or it isn't the developer's own. */
+  openThreads?(key: string): Promise<OpenThread[]>;
+  /** The developer's own pull request with open review comments, where agents ask before they reply. From what is known already. */
+  asksReplies?(key: string): Promise<boolean>;
   /** Pasted images on disk (server/image-store.ts). Absent (tests): images are refused. */
   images?: { save(uploads: ImageUpload[] | undefined): Promise<ImageRef[]>; read(refs: readonly ImageRef[]): Promise<{ data: string; mimeType: string }[]>; remove(refs: readonly ImageRef[]): Promise<void> };
   /** A record changed (Home's row, the dialog). */
@@ -180,19 +185,27 @@ export type DispatchInput = {
   start?: DispatchRecord["start"];
   /** What the person typed in New themselves (the app says so; never from a tool's input): the only words of a dispatch that are theirs for a permission. */
   typed?: readonly (typeof TYPED_PARTS)[number][];
+  /** They ticked that the agent also replies to the open review comments: from the app's RPC only, like `typed`. */
+  reply?: true;
 };
 
+/** Whether this is a person's own press in New: not an agent's dispatch, a held plan or a start another host handed over. */
+const pressedInNew = (input: DispatchInput, actor: Actor): boolean => actor.kind === "developer" && !input.start && !input.id && input.instructions === undefined;
+
 /** Where the words a person typed stand in the first message. Only their own press in New has any: not an agent's dispatch, a held plan or one another host handed over. */
-export function typedParts(input: DispatchInput, actor: Actor, source: Pick<DispatchSource, "kind" | "body">, instructions: string): DispatchRecord["typed"] {
-  if (actor.kind !== "developer" || input.start || input.id || input.instructions !== undefined || !input.typed?.length) return undefined;
-  const words = source.kind === "text" && input.typed.includes("words") && !ourLine(source.body, input.images) ? source.body.trim() : "", note = input.typed.includes("note") ? input.note?.trim() ?? "" : "";
-  const place = (text: string, after = ""): [number, number][] => { const at = text ? instructions.lastIndexOf(after + text) : -1; return at < 0 ? [] : [[at + after.length, at + after.length + text.length]]; };
-  const parts = [...place(words), ...place(note, NOTE_LEAD)];
+export function typedParts(input: DispatchInput, actor: Actor, source: Pick<DispatchSource, "kind" | "body">, instructions: string, asIs = false): DispatchRecord["typed"] {
+  if (!pressedInNew(input, actor) || !input.typed?.length) return undefined;
+  const words = source.kind === "text" && input.typed.includes("words") && !ourLine(source.body, input.images) ? asIs ? source.body.trim() : asRendered(source.body) : "", note = input.typed.includes("note") ? input.note?.trim() ?? "" : "";
+  const place = (text: string, after = "", from: "indexOf" | "lastIndexOf" = "lastIndexOf"): [number, number][] => { const at = text ? instructions[from](after + text) : -1; return at < 0 ? [] : [[at + after.length, at + after.length + text.length]]; };
+  // Send as is starts with their words and has no lead before the note; the same words in a note we filled in are ours.
+  const parts = [...place(words, "", asIs ? "indexOf" : "lastIndexOf"), ...place(note, asIs ? "\n\n" : NOTE_LEAD)];
   return parts.length ? { length: instructions.length, parts } : undefined;
 }
 
 /** How long a held start's check may take (server/held-plans.ts): longer than its Linear, GitHub and Paseo reads one after another. */
 export const CHECK_MS = 60_000;
+/** How long a press waits for the open review comments; after that the agent starts and asks before it replies. */
+const THREADS_MS = 8_000;
 /** The check before a start took too long. Nothing was recorded: it only reads, and a late answer is dropped. */
 export class CheckTookTooLong extends Error {}
 export const checked = <T>(check: Promise<T>, ms: number): Promise<T> => withDeadline(check, ms, "late").catch(error => { throw error instanceof Error && error.message === "late" ? new CheckTookTooLong(`the check before the start took longer than ${ms / 1e3} s.`) : error; });
@@ -232,7 +245,7 @@ type Anew = (error: unknown, workspaceId?: string) => Promise<boolean>;
 
 /** A start another host queued, as this one takes it: under that one's id, and with the Assistant's Undo when it made it. */
 export const handedInput = <T extends object>(input: T, handed: string) => ({ ...input, id: handedOver(handed), ...(handed.startsWith(assistantStart("")) ? { undoMs: ASSISTANT_UNDO_MS } : {}) });
-type Started = { dispatchId: string; record: DispatchRecord; /** Null for a start that was recorded before. */ plan: DispatchPlan | null };
+type Started = { dispatchId: string; record: DispatchRecord; /** Null for a start that was recorded before. */ plan: DispatchPlan | null; /** Replies were ticked but not allowed: the open comments couldn't be read, or none are left. The agent asks. */ replyAsks?: true };
 /** Refused hand-overs from another host that are remembered; one waits there for a day at most. */
 const REFUSED_KEPT = 200;
 /** A file error as it goes to another host: its message names a path here, which stays in this host's log. */
@@ -257,7 +270,7 @@ export class DispatchService {
 
   async actions(): Promise<{ actions: DispatchAction[]; edited: boolean }> {
     const file = await this.d.store.read();
-    return { actions: effectiveActions(file.actions), edited: file.actions !== null };
+    return { actions: effectiveActions(file.actions, file.asIs), edited: file.actions !== null || !!file.asIs };
   }
   async settings() {
     const [file, projects] = await Promise.all([this.d.store.read(), this.d.projects().catch(() => [] as DispatchProject[])]);
@@ -304,7 +317,20 @@ export class DispatchService {
     return r.typed.parts.map(([from, to]) => text.slice(from, to)).join("\n\n") || null;
   }
 
-  private view(r: DispatchRecord): DispatchRecord { const { made: _made, typed: _typed, ...shown } = r as StoredRecord; return { ...shown, prompt: null }; }
+  /** What the developer allowed for this agent when they started it from New; null when nothing, or its record is gone. */
+  async allowedFor(agentId: string): Promise<NonNullable<DispatchRecord["allows"]> | null> {
+    const r = (Object.values((await this.d.store.read()).records) as StoredRecord[]).find(x => (x.agentId ?? x.made?.agentId) === agentId);
+    return r?.by === "developer" && r.state !== "undone" ? r.allows ?? null : null;
+  }
+  /** The tick of a person's own press, as it is kept: the threads open right now, or nothing when they can't be read. */
+  private async allowsOf(input: DispatchInput, actor: Actor, source: DispatchSource): Promise<DispatchRecord["allows"]> {
+    if (!input.reply || !pressedInNew(input, actor) || source.kind !== "pr" || !source.repo || !source.number || !this.d.openThreads) return undefined;
+    const pr = prKeyOf(source.repo, source.number);
+    const threads = await withDeadline(this.d.openThreads(pr), THREADS_MS, "GitHub took too long").catch(error => { this.d.log?.(`replies not allowed: ${errorLine(error)}`); return null; });
+    return threads?.length ? { step: "reply", pr, threads } : undefined;
+  }
+
+  private view(r: DispatchRecord): DispatchRecord { const { made: _made, typed: _typed, allows: _allows, ...shown } = r as StoredRecord; return { ...shown, prompt: null }; }
 
   /** The source as read: a Linear issue from the open list's cache or one get_issue, a GitHub item in process. */
   async readSource(raw: string, o: { body?: boolean; images?: number } = {}): Promise<DispatchSource> {
@@ -340,11 +366,12 @@ export class DispatchService {
     const [file, projects] = await Promise.all([this.d.store.read(), this.d.projects().catch(() => [] as DispatchProject[])]);
     // The dialog's preview carries no images; an agent's dry run and a dispatch say what goes.
     const images = input.images?.length ?? (actor.kind === "agent" ? 0 : undefined);
-    const source = raw ? await this.readSource(raw, { images, body: usesBody(effectiveActions(file.actions)) }) : parseSource("");
+    const source = raw ? await this.readSource(raw, { images, body: usesBody(effectiveActions(file.actions, file.asIs)) }) : parseSource("");
     const blockers: string[] = [];
     if (!raw) blockers.push("Give a source: a Linear key or link, a GitHub issue or PR link, or a sentence.");
-    const offered = actionsFor(effectiveActions(file.actions), source.kind);
-    const action = input.actionId ? effectiveActions(file.actions).find(a => a.id === input.actionId) ?? null : offered[0] ?? null;
+    // An agent that names no action gets what it always did; the words are first only for the developer who typed them.
+    const all = effectiveActions(file.actions, file.asIs), offered = actor.kind === "developer" ? actionsForDeveloper(all, source, images) : actionsFor(all, source.kind);
+    const action = input.actionId ? effectiveActions(file.actions, file.asIs).find(a => a.id === input.actionId) ?? null : offered[0] ?? null;
     if (input.actionId && !action) blockers.push(`No action "${input.actionId}". dispatch_actions lists them.`);
     else if (action && !action.appliesTo.includes(source.kind === "pr" ? "pr" : "issue")) blockers.push(`${action.name} isn't offered for a ${KIND_WORD[source.kind]}.`);
     else if (!action) blockers.push(`No action is shown. Turn one on in Settings → ${NEW_WORK}.`);
@@ -371,9 +398,9 @@ export class DispatchService {
     const why = source.key ? (await this.d.compass?.().catch(() => []) ?? []).find(x => x.key === source.key!.toUpperCase())?.why ?? "" : "";
     const rendered = action ? renderAction(action, {
       title: source.title !== source.key ? source.title : "", url: source.url, key: source.key ?? "", body: source.body, words: source.kind === "text" ? source.body : "", kind: KIND_WORD[source.kind],
-      team: source.team, repo, base: base?.name ?? "", branch: branch ?? (pr ? `the PR's branch` : ""), why,
+      team: source.team, repo, base: base?.name ?? "", branch: branch ?? (pr ? `the PR's branch` : ""), why, input: input.source,
     }, input.note) : "";
-    const instructions = input.instructions ?? (rendered && [rendered, alsoLine(also, action?.id), input.context].filter(Boolean).join("\n\n"));
+    const instructions = input.instructions ?? (rendered && [rendered, ...action?.id === AS_IS ? [] : [alsoLine(also, action?.id), input.context]].filter(Boolean).join("\n\n"));
     const ask = askedKeys(source, also);
     const gate = await this.d.gate?.(actor, ask, input.asked, workOf(title, source, input.context)).catch(error => { blockers.push(errorLine(error)); return null; });
     if (gate?.refusal) blockers.push(gate.refusal);
@@ -386,8 +413,9 @@ export class DispatchService {
     const agent: AgentChoice = action ? await this.d.agent(withAgent(action, own?.pick)).catch(() => ({ label: `${NEW_OF} default agent`, config: {} })) : { label: "", config: {} };
     const others = await Promise.all(also.map(async key => ({ key, ws: await this.d.existing(parseSource(key)).catch(() => null) })));
     const taken = [...existing && source.key ? [{ key: source.key, ws: existing }] : [], ...others].flatMap(o => o.ws ? [{ key: o.key, workspaceId: o.ws.workspaceId, title: o.ws.title }] : []);
+    const mayReply = actor.kind === "developer" && pr && source.repo && source.number && this.d.openThreads ? await withDeadline(Promise.resolve(this.d.asksReplies?.(prKeyOf(source.repo, source.number))), 1_000, "").catch(() => false) : false;
     return {
-      ...(taken.length ? { taken } : {}), ...(gate ? { assistant: true as const } : {}), ...(gate?.refusal ? { gate: gate.refusal } : {}), ...(gate?.said ? { said: gate.said } : {}), ...(also.length ? { also } : {}),
+      ...(mayReply ? { mayReply: true as const } : {}), ...(taken.length ? { taken } : {}), ...(gate ? { assistant: true as const } : {}), ...(gate?.refusal ? { gate: gate.refusal } : {}), ...(gate?.said ? { said: gate.said } : {}), ...(also.length ? { also } : {}),
       source, action: action ? { id: action.id, name: action.name } : null,
       actions: offered.map(a => ({ id: a.id, name: a.name, icon: a.icon, description: a.description })),
       where, base, branch, title, workspace, takesWorktree, agent: agent.label,
@@ -434,17 +462,19 @@ export class DispatchService {
     if (plan.blockers.length) throw new (actor.kind === "developer" ? Refused : Error)(plan.blockers.join(" "));
     if (input.expectHash && input.expectHash !== plan.hash) throw new Refused("What this would send changed since the dry run. Run the dry run again.");
     const file = await this.d.store.read();
-    const action = effectiveActions(file.actions).find(a => a.id === plan.action!.id)!;
+    const action = effectiveActions(file.actions, file.asIs).find(a => a.id === plan.action!.id)!;
     const id = input.id ?? randomUUID();
     if (input.images?.length && !this.d.images) throw new Refused("This host can't keep pasted images.");
     const images = input.images?.length ? await this.d.images!.save(input.images) : [];
     const refused = async (error: unknown) => { await this.d.images?.remove(images); throw error; };
+    // Send as is adds nothing: there the switch only allows the replies.
+    const allows = await this.allowsOf(input, actor, plan.source), text = allows && action.id !== AS_IS ? `${plan.instructions}\n\n${REPLY_LINE}` : plan.instructions;
     // Built before the claim: one that can't be recorded claims nothing.
     const record = await Promise.resolve().then((): DispatchRecord => dispatchRecordSchema.parse({
       id, at: this.iso(), by: actorBy(actor), source: { kind: plan.source.kind, key: plan.source.key, title: clipText(plan.source.title, 500), url: plan.source.url }, ...(plan.also ? { also: plan.also } : {}),
       actionId: action.id, actionName: action.name, projectId: plan.where.projectId!, projectName: plan.where.projectName!, workspace: plan.workspace,
       base: plan.base?.name ?? null, branch: plan.branch, prNumber: plan.source.kind === "pr" ? plan.source.number : null, title: plan.title, nameFrom: paseoNamesFrom({ kind: plan.source.kind, words: plan.source.body, typedTitle: input.title, images: images.length }), agentLabel: plan.agent, agent: input.agent ? plan.agentPick.own ?? input.agent : null,
-      promptHash: plan.hash, prompt: plan.instructions, images, ...(ourLine(plan.source.body, images) ? { imagesOnly: true } : {}), typed: typedParts(input, actor, plan.source, plan.instructions), state: "queued", step: "Waiting to start", workspaceId: null, agentId: null, error: null, leftBehind: null,
+      promptHash: textHash(text), prompt: text, images, ...(ourLine(plan.source.body, images) ? { imagesOnly: true } : {}), typed: typedParts(input, actor, plan.source, text, action.id === AS_IS), allows, state: "queued", step: "Waiting to start", workspaceId: null, agentId: null, error: null, leftBehind: null,
       attempts: 0, nextTryAt: null, undoUntil: null, ...(input.undoMs ?? (plan.assistant ? ASSISTANT_UNDO_MS : 0) ? { undoMs: input.undoMs ?? ASSISTANT_UNDO_MS } : {}), ...(input.start ? { start: input.start } : {}),
     })).catch(refused);
     const giveBack = await this.d.claim?.(actor, { id, keys: [...plan.source.kind === "linear" && plan.source.key ? [plan.source.key] : [], ...plan.also ?? []], projectId: plan.where.projectId, branch: plan.branch, title: plan.title, ask: askedKeys(plan.source, plan.also ?? []), ...(input.asked ? { asked: input.asked } : {}), work: workOf(plan.title, plan.source, input.context) }).catch(refused);
@@ -466,7 +496,7 @@ export class DispatchService {
     if (!first) return { dispatchId: id, record: (await this.record(id))!, plan };
     this.d.onChange?.();
     this.kick(id, plan.source, action);
-    return { dispatchId: id, record: this.view(record), plan };
+    return { dispatchId: id, record: this.view(record), plan, ...(input.reply && !allows ? { replyAsks: true } : {}) };
   }
 
   private kick(id: string, source: DispatchSource | null, action: DispatchAction | null) {
@@ -535,7 +565,7 @@ export class DispatchService {
     // A workspace just made is known by now, so only its agent can be on its way.
     const before = r.workspaceId ? r.made?.sent ?? null : null;
     const fileNow = await this.d.store.read();
-    const act = action ?? effectiveActions(fileNow.actions).find(a => a.id === r.actionId) ?? null;
+    const act = action ?? effectiveActions(fileNow.actions, fileNow.asIs).find(a => a.id === r.actionId) ?? null;
     let agentId: string, answered = false;
     try {
       let config = made.config;
@@ -704,7 +734,7 @@ export class DispatchService {
   async setActions(change: ActionChange, actor: Actor = { kind: "developer" }, /** The action's agent names only what changes. */ parts = false): Promise<{ actions: DispatchAction[] }> {
     const by = actorBy(actor);
     const next = await this.d.store.mutate(f => {
-      const list = effectiveActions(f.actions).map(a => ({ ...a }));
+      const list = effectiveActions(f.actions, f.asIs).map(a => ({ ...a }));
       const at = (id: string) => { const i = list.findIndex(a => a.id === id); if (i < 0) throw new Error(`No action "${id}". dispatch_actions lists them.`); return i; };
       switch (change.op) {
         case "upsert": {
@@ -724,6 +754,8 @@ export class DispatchService {
           const id = list[i].builtin;
           if (!id) throw new Error("Only a built-in action can be reset.");
           list[i] = { ...builtinAction(id) };
+          // Its place is its own too (`asIs`), so it goes back to the end.
+          if (id === AS_IS) list.push(...list.splice(i, 1));
           break;
         }
         case "delete": {
@@ -732,9 +764,9 @@ export class DispatchService {
           list.splice(i, 1);
           break;
         }
-        case "reset-all": { f.actions = null; return effectiveActions(null); }
+        case "reset-all": { f.actions = null; delete f.asIs; return effectiveActions(null); }
       }
-      f.actions = list;
+      Object.assign(f, savedActions(list, f.actions));
       return list;
     });
     this.d.onChange?.();

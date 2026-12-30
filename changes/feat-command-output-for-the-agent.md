@@ -1,0 +1,1 @@
+- When a command you ran from its card ends, the agent can read what it printed, so you no longer paste an error back. One switch on the card turns that off, and a sign-in is never shared.

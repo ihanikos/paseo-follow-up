@@ -1,24 +1,30 @@
 import test, { type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { AGENT_TOOLS, AgentActions, READ_ONLY_TOOLS, type AgentActionDeps, type AgentTool } from "../server/agent-actions";
+import { PrAnswers } from "../server/pr-answers";
 import { CardActs, CardWorkers } from "../server/card-runner";
 import { isStepCard } from "../server/card-acts";
 import { FREE, HELD } from "../server/held-acts";
-import { LOOSENS, moreAllowed, PR_WRITES, stepAct, StepGate, stepPlan, stepSaid, TOOL_STEP, type StepArgs, type StepContext } from "../server/pr-steps-gate";
+import { LOOSENS, moreAllowed, noteStopped, PR_WRITES, stepAct, StepGate, stepPlan, stepSaid, TOOL_STEP, type StepArgs, type StepContext } from "../server/pr-steps-gate";
 import { RPC_TOOLS } from "../server/agent-parity";
 import { developerAnswer, dismissQuestion, recordAnswer, replacedBy, withdrawQuestion } from "../server/questions";
 import { rpcBridge } from "../server/rpc-bridge";
 import { Store } from "../server/store";
-import type { Act } from "../server/their-word";
+import { coveredBy, type Act } from "../server/their-word";
 import { TheirWord, type TurnNow } from "../server/their-word-gate";
-import { agentActor } from "../shared/actor";
+import { leaving, startsOf } from "../server/held-plans";
+import { ListCache } from "../server/list-cache";
+import { agentActor, DEVELOPER } from "../shared/actor";
+import { listRpc } from "../shared/contracts";
+import { chipActs, rowChips } from "../shared/row-chips";
 import { BATCH_ACTIONS } from "../shared/pr-inbox";
 import { BATCH_STEP, SETTABLE_STEPS, stepAllowed } from "../shared/pr-steps";
 import { isOpen, underTitle, type Question } from "../shared/questions";
 import { needsYou } from "../shared/attention";
 import { deckCards } from "../shared/catch-up";
 import { rowLine, workspaceHeadline } from "../shared/headline";
-import { assistantAsks, type Workspace } from "../shared/model";
+import { ASSISTANT_KEY, assistantAsks, assistantRecord, type State, type Workspace } from "../shared/model";
+import { activity, BY_AGENT } from "../shared/activity";
 import { ChannelDecisions } from "../server/telegram-decisions";
 import { applyChange, emptyPrWorkflowConfig, prWorkflowConfigSchema, workflowFor } from "../shared/workflows";
 import { clock, pr, snapshot, workspace } from "./fixtures";
@@ -36,7 +42,7 @@ async function world(t: TestContext, o: { config?: ReturnType<typeof emptyPrWork
   const dir = await tempDir(t, "pr-steps-"), store = testStore(Store, dir);
   const people = { author: "sam", requested: [] as string[], teams: [] as string[], reviewed: [] as string[], complete: true };
   await store.mutate(s => { s.workspaces = [workspace({ prs: [pr({ snapshot: snapshot({ reviewers: people }) })], ...(o.tracked === false ? { enable_tracking: false } : {}) })]; });
-  const w = { chat: [] as { user?: string; assistant?: string; id?: string }[], unread: false, settingDown: false, mine: o.mine === undefined ? true : o.mine, head: "h1", closed: false, ran: [] as string[], stopped: [] as string[], refuses: false, config: o.config ?? emptyPrWorkflowConfig(), sent: [] as string[], saved: [{ login: "dana-k", name: "Dana Kim" }] };
+  const w = { chat: [] as { user?: string; assistant?: string; id?: string }[], unread: false, settingDown: false, saveFails: false, mine: o.mine === undefined ? true : o.mine, head: "h1", closed: false, ran: [] as string[], stopped: [] as string[], refuses: false, config: o.config ?? emptyPrWorkflowConfig(), sent: [] as string[], saved: [{ login: "dana-k", name: "Dana Kim" }] };
   const say = (user: string, id = `msg_${rowAt(w.chat.length)}_line${w.chat.length}`) => w.chat.push({ user, id });
   const theirWord = () => new TheirWord({
     directory: dir, applies: async c => c === o.assistant, turn: (): TurnNow => ({ id: "t1", at: null }),
@@ -56,22 +62,26 @@ async function world(t: TestContext, o: { config?: ReturnType<typeof emptyPrWork
     engine: { sendPending: async () => { throw Error("unused"); }, activate: async () => { throw Error("unused"); } }, inbox: { list: async () => ({ enabled: true, rows: [] }), act: async () => ({ results: [] }), noteAction: async () => undefined },
   };
   const press = new AgentActions(deps);
-  const cards = () => new CardActs({ at: "workspace", store, reachable: async () => true, asked: () => undefined, send: async id => { w.sent.push(id); }, retryMs: 5,
-    dry: (_tool, args) => stepPlan(args as StepArgs, { dry: (by, tool, given) => press.dry(by, tool, given), context, heads: async () => new Map([[KEY, w.head]]), setting: async () => ({ label: "Change it", items: [{ key: "workflow", name: "changing it", exact: "x" }] }) }),
+  // One thread that waits for an answer: it is as open as its pull request.
+  const answers = new PrAnswers({ directory: dir, store, now: () => clock, mode: async () => "work-around", asked: () => undefined, reply: async () => undefined, resolve: async () => undefined, read: async () => ({ where: "src/app.ts:4", last: "c1" }),
+    tails: async (_key, want) => ({ open: !w.closed, threads: new Map(want.map(id => [id, { resolved: false, canReply: true, canResolve: true, comments: [{ id: "c1", author: "dana", body: "Please rename this", at: clock - 60_000 }] }])) }) });
+  t.after(() => answers.stop());
+  const cards = (at: string | undefined = "workspace") => new CardActs({ ...(at === ASSISTANT_KEY ? {} : { at }), store, reachable: async () => true, asked: () => undefined, send: async id => { w.sent.push(id); }, retryMs: 5,
+    dry: (tool, args) => tool === "pr_answers" ? answers.plan(args as never) : stepPlan(args as StepArgs, { always: async change => { if (w.saveFails) throw new Error("The disk is full"); const { answered, ...input } = change; applyChange(w.config, input, ["sam"], answered); }, dry: (by, tool, given) => press.dry(by, tool, given), context, heads: async () => new Map([[KEY, w.head]]), setting: async () => ({ label: "Change it", items: [{ key: "workflow", name: "changing it", exact: "x" }] }) }),
     world: async () => ({ state: await store.snapshot(), rows: [], now: clock, timeZone: null, workflows: null }) });
   let runner = cards();
   const gate = new StepGate({ assistant: async c => c === o.assistant, holder: async () => (await store.snapshot()).workspaces.find(x => x.enable_tracking) ?? null, store, mode: async () => "work-around", asked: () => undefined, now: () => clock, mine: async () => w.mine,
-    workflow: async repo => { if (w.settingDown) throw new Error("Can't read"); return workflowFor(w.config, repo, ["sam"]).workflow; }, word: (c, act, work, as) => word.run(c, act, work, as), freeze: (_w, args) => runner.freeze(crypto.randomUUID(), "pr_step", args) });
+    workflow: async repo => { if (w.settingDown) throw new Error("Can't read"); return workflowFor(w.config, repo, ["sam"]).workflow; }, word: (c, act, work, as) => word.run(c, act, work, as), answers, freeze: (_w, args) => runner.freeze(crypto.randomUUID(), "pr_step", args) });
   const agent = new AgentActions({ ...deps, theirWord: { applies: async c => c === o.assistant, run: (c, a, work) => word.run(c, a, work), workspace: context.workspace, mergeLabels: context.mergeLabels },
-    prSteps: { run: (...a) => gate.run(...a), loosen: (...a) => gate.loosen(...a), saved: context.saved, into: context.into, more: async () => ["In example/app, agents may then merge by themselves."] } });
+    prSteps: { run: (...a) => gate.run(...a), loosen: (...a) => gate.loosen(...a), held: (...a) => gate.held(...a), saved: context.saved, into: context.into, more: async () => ["In example/app, agents may then merge by themselves."] } });
   const act = async (tool: AgentTool, args: Record<string, unknown>, by = ME) => {
     const dry = await agent.run(by, tool, args) as { planId: string };
     assert.ok(dry.planId, JSON.stringify(dry));
     return await agent.run(by, tool, { ...(tool.startsWith("pr_") || tool === "use_host_settings" ? args : {}), confirm: true, planId: dry.planId }) as { ran?: boolean; card?: string; why?: string; next?: string };
   };
   const questions = async () => (await store.snapshot()).workspaces[0]!.questions as Question[];
-  const answer = async (id: string, choice: string, runs = true) => { await store.mutateWorkspace("workspace", x => { developerAnswer(x, id, choice, undefined, "send", clock); }); if (runs) { await runner.run(id); await runner.settle(); } };
-  return { w, say, act, questions, answer, store, bridge, restart: () => { word = theirWord(); runner = cards(); }, runner: () => runner };
+  const answer = async (id: string, choice: string, runs = true, shown?: { starts?: string; whole?: boolean }) => { await store.mutateWorkspace("workspace", x => { developerAnswer(x, id, choice, undefined, "send", clock, DEVELOPER, shown && { shown }); }); if (runs) { await runner.run(id); await runner.settle(); await answers.answered("workspace"); } };
+  return { w, turnEnded: () => answers.turnEnded(ME), say, act, questions, answer, store, bridge, restart: () => { word = theirWord(); runner = cards(); }, runner: () => runner, cards };
 }
 const batch = (action: string, more: Record<string, unknown> = {}) => ({ action, keys: [KEY], ...more });
 const noReview = () => { const c = emptyPrWorkflowConfig(); applyChange(c, { repo: "example/app", review: "none" }, ["sam"]); return c; };
@@ -88,8 +98,8 @@ test("what works by a setting today keeps working, on the settings as they are s
   assert.equal(f.w.ran.length, 9, "stopping a merge and rerunning checks never wait");
   assert.deepEqual(await f.questions(), []);
   const thread = await f.act("pr_reply", { key: KEY, thread: "T1", body: "Fixed." });
-  assert.equal(thread.ran, undefined, "replies run as Review comments says, in their own handler");
-  assert.equal(f.w.ran.at(-1), "thread reply");
+  assert.equal(thread.ran, false, "nobody picked that agents reply by themselves (answers-wait-on-one-card)");
+  assert.equal(f.w.ran.length, 9);
 });
 
 test("No review allows nothing else, and nothing on somebody else's pull request", async t => {
@@ -109,15 +119,76 @@ test("without a setting or their word nothing runs: the agent hears it at once, 
   f.say("Fix the login test");
   const no = await f.act("add_reviewers", { prs: [KEY], reviewers: ["dana-k", "lee"] });
   assert.deepEqual([no.ran, no.card, f.w.ran], [false, "Q1", []]);
-  assert.equal(no.next, "Prepared, and nothing ran: the developer has the card (Q1). Go on with your other work; you hear in this chat when they press. Another command (gh, gt, glab, the API) isn't allowed to do it either.");
+  assert.equal(no.next, "Prepared, and nothing ran: the developer has the card (Q1). That card is the ask: don't ask for the press again, in needs_you or in the chat. Go on with your other work; you hear in this chat when they press. Another command (gh, gt, glab, the API) isn't allowed to do it either.");
   assert.equal((await f.act("add_reviewers", { prs: [KEY], reviewers: ["dana-k", "lee"] })).card, "Q1", "asked twice is one card");
   const [q] = await f.questions();
   assert.equal(q!.title, "Ask Dana Kim (dana-k) and lee to review example/app#1?");
-  assert.deepEqual(q!.options.map(o => o.label), ["Do it", "Not now"]);
+  assert.deepEqual(q!.options.map(o => o.label), ["Do it", "Not now"], "lee isn't saved, so no setting could allow it");
   await f.answer("Q1", "A");
   assert.deepEqual([f.w.ran, f.w.sent], [["ask dana-k lee on example/app#1"], ["Q1"]], "the press runs it, and then the agent hears of it");
   f.restart(); await f.runner().open(); await f.runner().settle();
   assert.equal(f.w.ran.length, 1, "once, also after a restart");
+});
+
+test("Always in this repository does the step, and from then on agents take it alone there and nowhere else", async t => {
+  const f = await world(t), ask = () => f.act("add_reviewers", { prs: [KEY], reviewers: ["dana-k"] });
+  await ask();
+  const [q] = await f.questions(), always = q!.options[2]!;
+  assert.deepEqual([q!.options.map(o => o.label), always.always], [["Do it", "Not now", "Always in this repository"], "From now on agents ask people you saved for reviews by themselves in example/app."]);
+  assert.equal(always.consequence, "Does it now. From then on agents ask people you saved for reviews by themselves in example/app, on your own pull requests.");
+  await f.answer("Q1", "C");
+  assert.deepEqual(f.w.ran, ["ask dana-k on example/app#1"], "once");
+  const of = (repo: string) => workflowFor(f.w.config, repo, ["sam"]).workflow;
+  assert.deepEqual([of("example/app").steps, of("example/app").answered, of("example/web").steps], [{ reviewers: "agent" }, ["example/app"], undefined]);
+  await ask();
+  assert.equal(f.w.ran.length, 2, "the next one runs without a card"); assert.equal((await f.questions()).length, 1);
+  // Another step there changes the workflow the first answer made, and leaves no second one behind.
+  const made = f.w.config.workflows.length, ready = await f.act("pr_batch", batch("ready"));
+  await f.answer(ready.card!, "C");
+  assert.deepEqual([of("example/app").steps, f.w.config.workflows.length], [{ ready: "agent", reviewers: "agent" }, made]);
+});
+
+test("Always is taken as the app presses it: from the list, from the workspace's page and from a row, once each", async t => {
+  type Sent = { workspaces: { questions: Question[] }[] };
+  const from = {
+    list: async (s: State) => (listRpc.output!.parse({ ...new ListCache(x => x.workspaces).answer(s), error: null }) as unknown as Sent).workspaces[0]!.questions[0]!,
+    page: async (s: State) => leaving({ workspace: s.workspaces[0]!, error: null }).workspace.questions[0]! as Question,
+  };
+  for (const [name, read, whole] of [["the card, from the list", from.list, true], ["the card, on the workspace's page", from.page, true], ["Catch up, from the list", from.list, undefined]] as const) {
+    const f = await world(t);
+    await f.act("add_reviewers", { prs: [KEY], reviewers: ["dana-k"] });
+    const sent = await read(await f.store.snapshot()), always = sent.options[2]! as Question["options"][number] & { starts?: string };
+    assert.match(always.always!, /by themselves in example\/app\.$/, name); assert.match(always.starts!, /^do:/, name); assert.ok(!("acts" in sent), name);
+    const doIt = (sent.options[0] as { starts?: string }).starts;
+    assert.notEqual(always.starts, doIt, "each option says its own");
+    await assert.rejects(f.answer(sent.id, "C", false, { starts: doIt, whole: true }), /changed since you saw it/, "another option's press isn't this one's");
+    await f.answer(sent.id, "C", true, { starts: always.starts, ...(whole ? { whole } : {}) });
+    assert.deepEqual([f.w.ran, workflowFor(f.w.config, "example/app", ["sam"]).workflow.steps], [["ask dana-k on example/app#1"], { reviewers: "agent" }], name);
+    // A chip opens the card, which says what Always does; the row never grants it.
+    const chip = rowChips({ key: "decision", agentId: ME, workspaceId: "workspace", brief: null, questions: [sent] } as never)!.chips.find(c => c.kind === "pick" && c.letter === "C")!;
+    assert.equal(chipActs({ chip, whole: true }), false, name);
+  }
+});
+
+test("Always is offered only where a setting could allow the step", async t => {
+  const f = await world(t), labels = async (tool: AgentTool, args: Record<string, unknown>) => { const { card } = await f.act(tool, args); return (await f.questions()).find(q => q.id === card)!.options.length; };
+  assert.equal(await labels("merge", { pr: KEY }), 2, "a merge");
+  assert.equal(await labels("pr_batch", batch("add_labels", { labels: ["land-it"] })), 2, "a label that merges");
+  assert.equal(await labels("add_reviewers", { prs: [KEY] }), 2, "reviewers the agent didn't name");
+  assert.equal(await labels("pr_batch", batch("add_labels", { labels: ["docs"] })), 3);
+  f.w.mine = false;
+  assert.equal(await labels("pr_batch", batch("draft")), 2, "somebody else's pull request");
+});
+
+test("an Always that can't be saved, or whose pull request changed, does neither half", async t => {
+  const f = await world(t), before = structuredClone(f.w.config), ready = await f.act("pr_batch", batch("ready"));
+  f.w.saveFails = true;
+  await f.answer(ready.card!, "C");
+  assert.deepEqual([f.w.ran, f.w.config], [[], before]);
+  f.w.saveFails = false; f.w.closed = true;
+  const draft = (await f.questions()).find(q => q.follows === ready.card)!;
+  await f.answer(draft.id, "A");
+  assert.deepEqual([f.w.ran, f.w.config], [[], before]);
 });
 
 test("merges, ready, base branch, labels and assignees ask too", async t => {
@@ -265,6 +336,9 @@ test("a workflow that lets agents do more takes the press; one that takes away r
   assert.deepEqual(more(now, { repo: "example/app", review: "none" }), ["In example/app, agents may then merge, mark ready for review, change labels and change the base branch by themselves."]);
   assert.deepEqual(more(noReview(), { repo: "example/app", review: "team" }), []);
   assert.deepEqual(more(now, { repo: "example/app", reviewComments: "off" }), []);
+  // Taking a step's "ask" back can allow it too, where No review brings it.
+  const asks = structuredClone(noReview()); applyChange(asks, { repo: "example/app", steps: { labels: "ask" } }, ["sam"]);
+  assert.deepEqual(more(asks, { repo: "example/app", steps: { labels: null } }), ["In example/app, agents may then change labels by themselves."]);
 });
 
 test("an RPC that writes on a pull request refuses an agent that didn't come through the gate", async t => {
@@ -387,29 +461,35 @@ async function places(t: TestContext, w: Workspace, q: Question): Promise<Record
 
 test("every place that shows a step card's buttons says what the press does, and on what: every step, one pull request or several, and the card after it", async t => {
   const NAMED: Record<string, object> = { reviewers: { reviewers: ["dana-k"] }, labels: { labels: ["docs"] }, assignees: { assignees: ["lee"] } }, seen: string[] = [];
-  const calls: [AgentTool, Record<string, unknown>, boolean?][] = [];
+  const calls: [AgentTool, Record<string, unknown>, boolean?][] = []; let thirds = 0;
   for (const [action, step] of Object.entries(BATCH_STEP)) if (typeof step === "string" && step !== "review") for (const keys of [[KEY], [KEY, "example/app#2"]]) calls.push(["pr_batch", { action, keys, ...NAMED[action.split("_").at(-1)!] }]);
-  for (const [tool, step] of Object.entries(TOOL_STEP) as [AgentTool, unknown][]) if (typeof step === "string" && !["batch", "review", "reply"].includes(step)) calls.push([tool, step === "reviewers" ? { prs: [KEY], reviewers: ["dana-k"] } : { pr: KEY }]);
+  for (const [tool, step] of Object.entries(TOOL_STEP) as [AgentTool, unknown][]) if (typeof step === "string" && !["batch", "review"].includes(step)) calls.push([tool, step === "reply" ? { key: KEY, thread: "T1", ...(tool === "pr_reply" ? { body: "Renamed it." } : { resolved: true }) } : step === "reviewers" ? { prs: [KEY], reviewers: ["dana-k"] } : { pr: KEY }]);
   for (const tool of LOOSENS) calls.push([tool, tool === "set_pr_workflow" ? { repo: "example/app", review: "none" } : { host: "laptop" }, true]);
   for (const [tool, args, setting] of calls) {
-    const what = `${tool} ${JSON.stringify(args)}`, f = await world(t);
+    const what = `${tool} ${JSON.stringify(args)}`, f = await world(t), answers = TOOL_STEP[tool] === "reply"; // those wait for the turn's end, on one card
     await f.store.mutate(s => { s.workspaces[0]!.prs.push(pr({ key: "example/app#2", number: 2, snapshot: snapshot({ title: "Another change" }) })); });
-    const out = await f.act(tool, args), w = async () => (await f.store.snapshot()).workspaces[0]!, q = (await f.questions()).find(x => x.id === out.card)!;
+    const out = await f.act(tool, args), w = async () => (await f.store.snapshot()).workspaces[0]!;
+    if (answers) await f.turnEnded();
+    const q = (await f.questions()).find(x => answers ? isOpen(x) : x.id === out.card)!;
     assert.ok(q, `${what}: ${out.why}`);
     if (!setting) assert.ok(q.title.includes((args.keys as string[] | undefined)?.length === 2 ? "2 pull requests" : KEY), `${what}: ${q.title}`);
     for (const [place, says] of Object.entries(await places(t, await w(), q))) assert.ok(says.includes(q.title), `${what}, ${place}: ${says}`);
     assert.equal(underTitle(q.question, q.title), "", `${what}: the opened card says it once`);
-    assert.match(q.background!, /An agent would like to do this\./);
+    assert.match(q.background!, answers ? /An agent answered a review comment\. Nothing is sent before you press\./ : /An agent would like to do this\./);
+    // A third button allows more than this once, so a message that has it says that too.
+    const always = q.options.find(o => o.always);
+    if (always) { thirds++; assert.ok((await places(t, await w(), q))["Telegram and Slack"]!.includes(always.consequence!.replace("Does it now. ", "")), `${what}: ${always.consequence}`); }
     if ((args.keys as string[] | undefined)?.length === 2) assert.match(q.background!, /example\/app#1.*example\/app#2/);
     seen.push(q.title);
     if (setting) continue;
     f.w.closed = f.w.refuses = true;
-    await f.answer(q.id, "A");
-    const after = (await f.questions()).find(x => x.follows === q.id)!;
+    await f.answer(q.id, "A", true, answers ? { starts: startsOf(q, "A"), whole: true } : undefined);
+    const after = (await f.questions()).find(x => answers ? isOpen(x) : x.follows === q.id)!;
     assert.ok(after, `${what}: a card after it`);
+    if (answers) assert.equal(after.title, `1 answer didn't go through on ${KEY}`);
     for (const [place, says] of Object.entries(await places(t, await w(), after))) assert.ok(says.includes(after.title), `${what}, after, ${place}: ${says}`);
   }
-  assert.ok(seen.length > 20, seen.join("\n"));
+  assert.ok(seen.length > 20, seen.join("\n")); assert.ok(thirds > 10, String(thirds));
 });
 
 test("a long list of people or labels never pushes the pull request out of the card's title", async t => {
@@ -419,4 +499,119 @@ test("a long list of people or labels never pushes the pull request out of the c
     assert.equal(q.title, title);
     for (const name of many) assert.ok(q.background!.includes(name), `${action}: ${name} is on the card`);
   }
+});
+
+test("a name that fits two of the people they saved names neither of them", async () => {
+  type Person = { login: string; name: string | null };
+  const allows = async (said: string, lists: Record<string, Person[]>, reviewers: string[], before = "") => {
+    const at: StepContext = { call: async (_m, i: any) => ({ runs: i.keys.map((key: string) => ({ key, reviewers })) }), workspace: async id => ({ title: id, url: null }), mergeLabels: async () => null, saved: repo => lists[repo] ?? [], into: async () => "main" };
+    const { act } = await stepAct("pr_batch", { action: "add_reviewers", keys: [KEY], reviewers }, at) as { act: Act };
+    return coveredBy([{ id: "m1", text: said, before }], act, { workspaces: [], prs: [KEY], own: [KEY] }).every(c => c.by);
+  };
+  const app = (...people: Person[]) => ({ "example/app": people }), kim = { login: "dana-k", name: "Dana Kim" }, lee = { login: "dana-l", name: "Dana Lee" }, add = (who: string) => `Add ${who} as a reviewer to example/app#1`;
+  assert.equal(await allows(add("Dana"), app(kim), ["dana-k"]), true, "one Dana");
+  for (const asked of [["dana-k"], ["dana-l"], ["dana-k", "dana-l"]]) assert.equal(await allows(add("Dana"), app(kim, lee), asked), false, `two Danas, ${asked}`);
+  assert.equal(await allows("yes", app(kim, lee), ["dana-k"], "Shall I add Dana as a reviewer to example/app#1?"), false, "nor in a question they said yes to");
+  assert.equal(await allows(add("dana-k"), app(kim, lee), ["dana-k"]), true, "a login is one person");
+  assert.equal(await allows(add("Dana Kim"), app(kim, lee), ["dana-k"]), true, "so is a whole name");
+  for (const [who, a, b] of [["Dana", "Dana", "d\u00e1na"], ["Dana", "Dana", "Dana Lee"], ["Dana", "DANA", "Dana"], ["Dana Lee", "Dana Lee", "Dana Lee Park"]] as const)
+    for (const asked of ["p-1", "p-2"]) assert.equal(await allows(add(who), app({ login: "p-1", name: a }, { login: "p-2", name: b }), [asked]), false, `${who}: ${a} or ${b}, ${asked}`);
+  assert.equal(await allows(add("dana"), app({ login: "dana", name: null }, lee), ["dana"]), false, "a login that is another one's first name");
+  assert.equal(await allows(add("Dana"), app(kim, { login: "DANA-K", name: "Dana Kim" }), ["dana-k"]), true, "the same person twice is one");
+});
+
+test("assignees are named by the same rule as reviewers, and the saved people are nobody's assignees by themselves", async () => {
+  const kim = { login: "dana-k", name: "Dana Kim" }, lee = { login: "dana-l", name: "Dana Lee" }, dana = { login: "dana", name: null };
+  const allows = async (action: "add_assignees" | "remove_assignees", said: string, saved: { login: string; name: string | null }[], who: string) => {
+    const at: StepContext = { call: async (_m, i: any) => ({ runs: i.keys.map((key: string) => ({ key })) }), workspace: async id => ({ title: id, url: null }), mergeLabels: async () => null, saved: () => saved, into: async () => "main" };
+    const { act } = await stepAct("pr_batch", { action, keys: [KEY], reviewers: [who] }, at) as { act: Act };
+    return coveredBy([{ id: "m1", text: said, before: "" }], act, { workspaces: [], prs: [KEY], own: [KEY] }).every(c => c.by);
+  };
+  for (const [action, to] of [["add_assignees", (n: string) => `Assign ${n} to example/app#1`], ["remove_assignees", (n: string) => `Unassign ${n} from example/app#1`]] as const) {
+    assert.equal(await allows(action, to("Dana"), [kim], "dana-k"), true, `${action}: one Dana`);
+    assert.equal(await allows(action, to("Dana"), [kim, lee], "dana-k"), false, `${action}: two of them`);
+    assert.equal(await allows(action, to("dana"), [dana, lee], "dana"), false, `${action}: a login that is another one's first name`);
+    assert.equal(await allows(action, to("dana-l"), [kim, lee], "dana-l"), true, `${action}: a login`);
+    assert.equal(await allows(action, to("somebody"), [kim], "dana-k"), false, `${action}: nobody named`);
+  }
+});
+
+test("a card for one branch is another step than the same name in other letters", async () => {
+  const on = async (branch: string) => stepSaid((await stepAct("pr_batch", { action: "retarget", keys: [KEY] }, { call: async (_m, i: any) => ({ runs: i.keys.map((key: string) => ({ key })) }), workspace: async id => ({ title: id, url: null }), mergeLabels: async () => null, saved: () => [], into: async () => branch }) as { act: Act }).act, new Map()).items[0]!;
+  assert.notEqual((await on("Release")).exact, (await on("release")).exact);
+  assert.equal((await on("Release")).exact, (await on("Release")).exact);
+  assert.match((await on("Release")).name, /to Release$/);
+});
+
+test("the undo of a base branch change names the branch it goes back to, and another one is another step", async () => {
+  const on = async (back: string | null) => stepSaid((await stepAct("pr_batch", { action: "unretarget", keys: [KEY] }, { call: async (_m, i: any) => ({ runs: i.keys.map((key: string) => ({ key })) }), workspace: async id => ({ title: id, url: null }), mergeLabels: async () => null, saved: () => [], into: async () => "main", back: async () => back }) as { act: Act }).act, new Map());
+  const one = await on("feat-a"), other = await on("feat-b");
+  assert.equal(one.label, "Change the base branch of example/app#1 to feat-a");
+  assert.notEqual(one.items[0]!.exact, other.items[0]!.exact);
+  assert.equal((await on(null)).label, "Change the base branch of example/app#1");
+});
+
+for (const action of ["unretarget", "retarget"] as const) test(`each pull request keeps its own branch (${action})`, async () => {
+  const A = "example/app#1", B = "example/app#2", C = "example/app#3";
+  const step = async (to: Record<string, string>) => { const into = async (key: string) => to[key] ?? null; return (await stepAct("pr_batch", { action, keys: Object.keys(to) }, { call: async (_m, i: any) => ({ runs: i.keys.map((key: string) => ({ key })) }), workspace: async id => ({ title: id, url: null }), mergeLabels: async () => null, saved: () => [], into: action === "retarget" ? into : async () => "main", back: action === "retarget" ? async () => "main" : into }) as { act: Act }).act; };
+  const by = (act: Act, text: string) => coveredBy([{ id: "m1", text, before: "" }], act, { workspaces: [], prs: [A, B, C] }).map(c => !!c.by);
+  const two = await step({ [A]: "feat-a", [B]: "feat-b" }), card = stepSaid(two, new Map());
+  assert.deepEqual(card.items.map(i => i.name), [`change the base branch of ${A} to feat-a`, `change the base branch of ${B} to feat-b`]);
+  assert.equal(card.label, "Change the base branch of 2 pull requests"); assert.equal(card.detail, `feat-a: ${A}. feat-b: ${B}.`);
+  assert.deepEqual(by(two, `Retarget ${A} to feat-a. Retarget ${B} to feat-b.`), [true, true]);
+  assert.deepEqual(by(two, `Retarget ${A} to feat-b. Retarget ${B} to feat-a.`), [false, false], "the other one's branch");
+  assert.deepEqual(by(two, `Retarget ${A} to feat-a.`), [true, false], "only the one they named");
+  assert.deepEqual(by(two, `Retarget ${A} and ${B} to feat-b and feat-a.`), [false, false], "nobody can tell which goes where");
+  // Letters count in a branch's name, and one branch for all of them is still named once.
+  const letters = await step({ [A]: "Release", [B]: "release" });
+  assert.deepEqual(stepSaid(letters, new Map()).items.map(i => i.name), [`change the base branch of ${A} to Release`, `change the base branch of ${B} to release`]);
+  assert.deepEqual(by(letters, `Retarget ${A} to release. Retarget ${B} to Release.`), [false, false]);
+  assert.equal(stepSaid(await step({ [A]: "feat-a", [B]: "feat-a" }), new Map()).label, "Change the base branch of 2 pull requests to feat-a");
+  assert.equal((await step({ [A]: "feat-a", [B]: "feat-b", [C]: "feat-a" })).names!.length, 2);
+});
+
+test("an agent that stops several merges at once says why on each one's own record", () => {
+  const keys = [1, 2, 3].map(n => `example/app#${n}`), w = workspace({ prs: keys.map((_, i) => pr({ key: keys[i]!, number: i + 1 })) }), at = new Date(clock - 5_000).toISOString(), why = `${BY_AGENT}the base moved.`;
+  const stop = (id: string, prs: string[], more: object = {}) => ({ id, kind: "disable_mwr", prs, heads: {}, createdAt: at, state: "submitted", result: "Auto-merge off.", ...more }) as never;
+  w.prActions.push(stop("a1", [keys[0]!]), stop("a2", [keys[1]!]), stop("old", [keys[2]!], { createdAt: new Date(clock - 3_600_000).toISOString() }));
+  noteStopped(w, keys, why, clock, "a4");
+  assert.deepEqual(w.prActions.map(a => [a.id, a.prs, a.result]), [["a1", [keys[0]], why], ["a2", [keys[1]], why], ["old", [keys[2]], "Auto-merge off."], ["a4", [keys[2]], why]], "a new record only for the one without");
+  const lines = () => activity(w).filter(r => r.key.startsWith("action:") && r.detail === why).map(r => r.key).sort();
+  assert.deepEqual(lines(), ["action:a1", "action:a2", "action:a4"], "one line for each stop, with the reason");
+  // One that didn't go through isn't among the ones it stopped, and gets no reason.
+  const half = workspace({ prs: keys.slice(0, 2).map((key, i) => pr({ key, number: i + 1 })) }); half.prActions.push(stop("c1", [keys[0]!]), stop("c2", [keys[1]!], { state: "failed", result: "GitHub said no." }));
+  noteStopped(half, [keys[0]!], why, clock, "c3");
+  assert.deepEqual(half.prActions.map(a => [a.id, a.result]), [["c1", why], ["c2", "GitHub said no."]]);
+  const both = workspace({ prs: keys.map((_, i) => pr({ key: keys[i]!, number: i + 1 })) }); both.prActions.push(stop("b1", keys.slice(0, 2)));
+  noteStopped(both, keys.slice(0, 1), why, clock, "b2");
+  assert.deepEqual(both.prActions.map(a => [a.id, a.prs, a.result]), [["b1", keys.slice(0, 2), "Auto-merge off."], ["b2", [keys[0]], why]], "a stop of others too keeps its own words");
+});
+
+test("a sentence for each pull request names only its own people", async () => {
+  const lists: Record<string, { login: string; name: string }[]> = { "example/app": [{ login: "dana-k", name: "Dana Kim" }], "example/web": [{ login: "sam-r", name: "Sam Roe" }] };
+  const { act } = await stepAct("pr_batch", { action: "add_reviewers", keys: ["example/app#1", "example/web#2"] }, { call: async (_m, i: any) => ({ runs: i.keys.map((key: string) => ({ key, reviewers: lists[key.split("#")[0]!]!.map(p => p.login) })) }), workspace: async id => ({ title: id, url: null }), mergeLabels: async () => null, saved: repo => lists[repo] ?? [], into: async () => null }) as { act: Act };
+  const by = (text: string) => coveredBy([{ id: "m1", text, before: "" }], act, { workspaces: [], prs: ["example/app#1", "example/web#2"] }).map(c => !!c.by);
+  assert.deepEqual(by("Add Dana as a reviewer to example/app#1. Add Sam as a reviewer to example/web#2."), [true, true]);
+  assert.deepEqual(by("Add Sam as a reviewer to example/app#1. Add Dana as a reviewer to example/web#2."), [false, false]);
+});
+
+test("a step the Assistant asked for that can't be done any more leaves only the news on its card too", async t => {
+  const f = await world(t), ready = await f.act("pr_batch", batch("ready"));
+  const q = (await f.questions()).find(q => q.id === ready.card)!, runner = f.cards(ASSISTANT_KEY);
+  await f.store.ensureAssistant("assistant-1", () => assistantRecord("assistant-1", clock));
+  await f.store.mutateWorkspace(ASSISTANT_KEY, w => { w.questions.push({ ...structuredClone(q), askedBy: "assistant-1" }); developerAnswer(w, q.id, "A", undefined, "send", clock); });
+  f.w.closed = true; await runner.run(q.id); await runner.settle();
+  const news = (await f.store.snapshot()).assistant!.questions.find(x => x.follows === q.id)!;
+  assert.deepEqual([news.options.map(o => o.label), f.w.ran], [["OK"], []]);
+});
+
+test("a stop with a reason never takes over the record of one that failed; its words read as the agent's", () => {
+  const w = workspace({ prs: [pr()] }), key = w.prs[0]!.key, at = new Date(clock - 5_000).toISOString(), why = `${BY_AGENT}the base moved.`;
+  w.prActions.push({ id: "a1", kind: "disable_mwr", prs: [key], heads: {}, createdAt: at, state: "failed", result: "GitHub said no." } as never);
+  noteStopped(w, [key], why, clock, "a2");
+  assert.deepEqual(w.prActions.map(a => [a.id, a.state, a.result]), [["a1", "failed", "GitHub said no."], ["a2", "submitted", why]]);
+  noteStopped(w, [key], `${BY_AGENT}Dana asked.`, clock, "a3");
+  assert.deepEqual(w.prActions.map(a => a.id), ["a1", "a2"], "a stop just made gets its words");
+  const rows = activity(w).filter(r => r.key.startsWith("action:"));
+  assert.deepEqual(rows.map(r => [r.key, r.detailBy ?? null]).sort(), [["action:a1", null], ["action:a2", "agent"]]);
 });

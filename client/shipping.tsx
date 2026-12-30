@@ -9,16 +9,18 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { z } from "zod";
 import { prWorkflowRpc, setPrWorkflowRpc } from "../shared/contracts";
 import {
-  MERGE_METHOD_LABELS, MERGE_METHODS, REVIEW_MODE_LABELS, REVIEW_MODES, REVIEW_COMMENTS, REVIEW_COMMENTS_LABELS, type ReviewComments, setReviewRules, PR_WORKFLOWS, PR_WORKFLOW_LABELS, commandName, reviewFixLabel, workflowName,
+  MERGE_METHOD_LABELS, MERGE_METHODS, REVIEW_MODE_LABELS, REVIEW_MODES, REVIEW_COMMENTS_LABELS, type ReviewComments, setReviewRules, PR_WORKFLOWS, PR_WORKFLOW_LABELS, commandName, reviewFixLabel, workflowName,
   type MergeMethod, type PrWorkflowSetting, type ReviewFix, type ReviewMode,
 } from "../shared/pr-workflow";
 import {
   repoWorkflowLine, ruleHint, setupValue, setupWrite, workflowLine, workflowSummary, type setPrWorkflowInputSchema,
   type PrWorkflowView, type RepoWorkflowView, type WorkflowView,
 } from "../shared/workflows";
+import { replyChoice, stepAllowed, STEP_SWITCHES } from "../shared/pr-steps";
 import { Button, errorText, text, type Theme, SubmitScope } from "./kit";
 import { Disclosure } from "./settings-shell";
-import { Lined, MoreRow, OpenRow, RowsCard, SubRow } from "./settings-rows";
+import { readable } from "./theme";
+import { Lined, MoreRow, OpenRow, RowsCard, SubBody, SubRow, SwitchRow } from "./settings-rows";
 import { RepoAdd } from "./repo-add";
 import { useOptimisticSetting } from "./optimistic-setting";
 import type { SettingSpec } from "./setting-mutation";
@@ -142,11 +144,44 @@ function repoHint(row: RepoWorkflowView): string {
   return `${repoWorkflowLine(row)}${deploy}`;
 }
 
+type Edit = (patch: Omit<NonNullable<Write["edit"]>, "workflow">, label: string) => void;
+
+/**
+ * What agents may do on the developer's own pull requests without asking (a-pr-step-needs-permission): one closed row
+ * that says which are on, its switches inside. What No review brings is on and can't be turned off here. An older
+ * host sends no `steps`, so nothing of this is drawn or written there.
+ */
+function StepRows({ w, view, theme, compact, edit }: { w: WorkflowView; view: PrWorkflowView; theme: Theme; compact: boolean; edit: Edit }) {
+  const tr = useText(); const t = text(theme.colors, compact); const look = { theme, compact }, of = { ...look, w, edit };
+  const on = STEP_SWITCHES.filter(s => stepAllowed(w, s));
+  return <>
+    <MoreRow {...look} sub id={`shipping.steps.${w.id}`} title={`${tr("settings.steps.title")}: ${on.map(s => tr(`settings.steps.${s === "labels" && !stepAllowed(w, "assignees") ? "labelsOnly" : s}Short`)).join(", ") || tr("settings.steps.nothing")}`}>
+      <SubBody {...look}><Text style={t.meta}>{tr("settings.steps.hint")}</Text></SubBody>
+      <StepSwitch {...of} step="ready" label={tr("settings.steps.ready")} hint={tr("settings.steps.readyHint")} />
+      <StepSwitch {...of} step="reviewers" label={tr("settings.steps.reviewers")} hint={tr("settings.steps.reviewersHint")} />
+      <StepSwitch {...of} step="comment" label={tr("settings.steps.comment")} />
+      <StepSwitch {...of} step="labels" label={tr("settings.steps.labels")} hint={tr("settings.steps.labelsHint")} />
+      <StepSwitch {...of} step="retarget" label={tr("settings.steps.retarget")} />
+      <StepSwitch {...of} step="close" label={tr("settings.steps.close")} />
+    </MoreRow>
+    <SubBody {...look}><Text style={t.meta}>{tr("settings.steps.script")}</Text>
+      {view.codexUnguarded && <Text style={[t.meta, { color: readable(theme.colors.statusWarning, theme.colors) }]}>{tr("settings.steps.codex")}</Text>}</SubBody>
+  </>;
+}
+
+function StepSwitch({ step, label, hint, w, edit, theme, compact }: { step: typeof STEP_SWITCHES[number]; label: string; hint?: string; w: WorkflowView; edit: Edit; theme: Theme; compact: boolean }) {
+  const tr = useText();
+  // No review brings labels but not assignees, so there this switch is about assignees, and off leaves the labels as they came.
+  const came = stepAllowed(w, step) && stepAllowed({ review: w.review }, step), labels = came && step === "labels";
+  return <SwitchRow theme={theme} compact={compact} label={label} hint={came ? tr(labels ? "settings.steps.labelsNoReview" : "settings.steps.noReview") : hint} value={stepAllowed(w, step === "labels" ? "assignees" : step)} disabled={came && !labels}
+    onChange={v => edit({ steps: { [step]: v ? "agent" : labels ? null : "ask" } }, `${label}: ${tr(v ? "settings.steps.alone" : "settings.steps.ask")}`)} />;
+}
+
 /** One workflow's settings, flat inside its fold, then Rename, Duplicate and Delete. */
 function WorkflowFields({ w, view, theme, compact, busy, change }: { w: WorkflowView; view: PrWorkflowView; theme: Theme; compact: boolean; busy: boolean; change: (input: Write, label: string) => void }) {
   const tr = useText();
   const c = theme.colors; const t = text(c, compact);
-  const edit = (patch: Omit<NonNullable<Write["edit"]>, "workflow">, label: string) => change({ edit: { workflow: w.id, ...patch } }, `${w.name}: ${label}`);
+  const edit: Edit = (patch, label) => change({ edit: { workflow: w.id, ...patch } }, `${w.name}: ${label}`);
   const [naming, setNaming] = useState(false);
   const [name, setName] = useState(w.name);
   const taken = view.workflows.some(x => x.id !== w.id && x.name.toLowerCase() === name.trim().toLowerCase());
@@ -167,10 +202,10 @@ function WorkflowFields({ w, view, theme, compact, busy, change }: { w: Workflow
     <Lined {...sub}><SettingsSelect<ReviewMode> label="Review" hint={REVIEW_MODE_LABELS[w.review].hint} value={w.review}
       options={REVIEW_MODES.map(m => ({ value: m, label: REVIEW_MODE_LABELS[m].label }))}
       onValueChange={v => edit({ review: v }, REVIEW_MODE_LABELS[v].label.toLowerCase())} /></Lined>
-    <Lined {...sub}><ReviewCommentsSelect value={w.reviewComments}
-        onChange={v => edit({ reviewComments: v }, `review comments: ${REVIEW_COMMENTS_LABELS[v].label}`)} /></Lined>
+    <Lined {...sub}><ReviewCommentsSelect w={w} onChange={edit} /></Lined>
     {w.reviewComments !== "off" && <Lined {...sub}><ReviewFixSelect label="Fix with" value={w.reviewFix} theme={theme} compact={compact}
       onSave={fix => edit({ reviewFix: fix }, `fix review comments with ${reviewFixLabel(fix)}`)} /></Lined>}
+    {w.steps && <StepRows w={w} view={view} theme={theme} compact={compact} edit={edit} />}
     <Lined {...sub}>
     {naming ? <SubmitScope enabled={nameOk} onSubmit={() => { edit({ name: name.trim() }, `renamed to ${name.trim()}`); setNaming(false); }}
       style={compact ? { gap: 8, paddingHorizontal: 16, paddingVertical: 12 } : { flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 14, paddingVertical: 10 }}>
@@ -198,12 +233,18 @@ function signInWarning(view: PrWorkflowView): string | null {
 }
 
 /**
- * The Review comments row (shared/pr-workflow.ts REVIEW_COMMENTS): Fix and reply, Fix only (people write every GitHub
- * comment) or Off. First, since it's the choice people come for; "Fix with" (the command) follows it unless it's Off.
+ * The Review comments row (shared/pr-workflow.ts REVIEW_COMMENTS): Fix and reply, fix and ask before replying, Fix only
+ * (people write every GitHub comment) or Off. While nobody picked one, that stands first and names the saved command:
+ * one answer covers replies with and without it. An older host keeps no such answer, so it has the three it knows.
  */
-function ReviewCommentsSelect({ value, onChange }: { value: ReviewComments; onChange: (v: ReviewComments) => void }) {
-  return <SettingsSelect<ReviewComments> label="Review comments" hint={REVIEW_COMMENTS_LABELS[value].hint} value={value}
-    options={REVIEW_COMMENTS.map(v => ({ value: v, label: REVIEW_COMMENTS_LABELS[v].label }))} onValueChange={onChange} />;
+function ReviewCommentsSelect({ w, onChange }: { w: WorkflowView; onChange: Edit }) {
+  const tr = useText();
+  const is = w.steps ? replyChoice(w) : "agent", now = is === "off" || is === "agent" ? w.reviewComments : is, command = commandName(w.reviewFix);
+  const label = (v: ReviewComments | "ask" | "open") => v === "ask" || v === "open" ? tr(`settings.steps.reply.${v}`) : REVIEW_COMMENTS_LABELS[v].label;
+  return <SettingsSelect<ReviewComments | "ask" | "open"> label="Review comments" value={now}
+    hint={now === "open" ? command ? tr("settings.steps.reply.openCommand", { command }) : tr("settings.steps.reply.openHint") : now === "ask" ? tr("settings.steps.reply.askHint") : REVIEW_COMMENTS_LABELS[now].hint}
+    options={[...now === "open" ? ["open" as const] : [], "reply" as const, ...w.steps ? ["ask" as const] : [], "fix" as const, "off" as const].map(v => ({ value: v, label: label(v) }))}
+    onValueChange={v => { if (v !== "open") onChange(v === "ask" || v === "reply" ? { reviewComments: "reply", ...(w.steps && { steps: { reply: v === "ask" ? "ask" : "agent" } }) } : { reviewComments: v }, `review comments: ${label(v)}`); }} />;
 }
 
 /**

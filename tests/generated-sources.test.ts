@@ -16,6 +16,8 @@ import { tempDir } from "./support/store-temp-dir";
 const GENERATED: Array<[source: string, generated: string, name: string]> = [
   ["server/mcp.mjs", "server/mcp-source.ts", "mcpSource"],
   ["server/agent-hook.mjs", "server/hook-source.ts", "hookSource"],
+  ["server/pr-guard.sh", "server/pr-guard-source.ts", "guardSource"],
+  ["server/pr-guard-hook.mjs", "server/pr-guard-hook-source.ts", "guardHookSource"],
   ["server/overseer-prompt.md", "server/overseer-prompt-source.ts", "overseerPrompt"],
   ["server/wait-runner.sh", "server/wait-runner-source.ts", "runnerSource"],
   ["server/update-watchdog.mjs", "server/update-watchdog-source.ts", "watchdogSource"],

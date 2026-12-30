@@ -7,7 +7,7 @@ export { reviewersBriefPr, reviewersBriefWithdrawn };
 import { agentMergesKey, developerMerges } from "./pr-workflow";
 import { parsePrKey, refOf, prRef, KEY_PREFIX_SOURCE } from "./forge";
 import { lazySchema } from "./lazy-schema";
-import type { Quiet } from "./questions";
+import { runsNow, type Quiet } from "./questions";
 import { LOAD_TURNS_MAX } from "./coordination";
 
 /**
@@ -287,7 +287,9 @@ export const FACT_REASONS: readonly Reason[] = ["ci", "review", "reviewers"];
  * What a row shows for an agent: a running agent has outlived its last turn's run-state flags and the card that only
  * reported them (`running-is-not-stale`). A card with open questions stays: only the developer closes it.
  */
-export function liveFlag<B extends { kind: string; state: string; questionIds?: string[]; at?: string; source?: string }>(status: string, needs: Needs | null, brief: B | null, turnStartedAt: string | null = null, background = false, waiting = false): { needs: Needs | null; brief: B | null } {
+export function liveFlag<B extends { kind: string; state: string; questionIds?: string[]; at?: string; source?: string; running?: boolean; asks?: boolean }>(status: string, needs: Needs | null, brief: B | null, turnStartedAt: string | null = null, background = false, waiting = false): { needs: Needs | null; brief: B | null } {
+  // a-running-command-needs-nobody: the card stays, its flag doesn't count until the command asks, fails or stops.
+  if (brief?.state === "open" && runsNow(brief)) needs = withoutReasons(needs, ["finished"]);
   // Paseo 0.16 background work still live: the agent isn't finished yet, so a finish waits (shown, not erased).
   if (background) needs = withoutReasons(needs, ["finished"]);
   // The main agent declared a wait (a working or waiting task in its workspace): a finish that states no ask is that
@@ -699,7 +701,9 @@ export const inboxRowSchema = lazySchema(() => z.object({
   /** The open or collapsed brief's one-liner, so every surface says the same thing (section 4). */
   brief: z.object({ kind: z.enum(BRIEF_KINDS), source: z.enum(BRIEF_SOURCES), state: z.enum(BRIEF_STATES), ask: z.string(), questionIds: z.array(z.string()).optional(), at: z.string().optional(),
     /** An add-reviewers brief's PR, so the client withdraws it with the PR's reviewers flag (`withoutWithdrawnAsks`). */ prKey: z.string().optional(),
-    /** Still needed? asks about it (Brief.quiet). */ quiet: z.boolean().optional() }).nullable().optional(),
+    /** Still needed? asks about it (Brief.quiet). */ quiet: z.boolean().optional(),
+    /** When its command last started, asked or ended (`run-on-the-card`): an open card reads its brief again when this moves. */ commandAt: z.string().optional(),
+    /** Its command runs now, so no row offers Done. */ running: z.boolean().optional(), /** And waits for the developer. */ asks: z.boolean().optional(), /** The command that runs. */ command: z.string().optional() }).nullable().optional(),
   /** When the agent's current turn started, if the worker saw it start (status invariant running-is-not-stale). */
   turnStartedAt: z.string().nullable().optional(),
   /** Paseo 0.16: the agent's live background work (shells, tasks); absent means none or a 0.15 host. */
