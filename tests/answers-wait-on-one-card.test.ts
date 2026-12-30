@@ -9,7 +9,7 @@ import { actsOf, isStepCard, sendsOf } from "../server/card-acts";
 import { CardActs } from "../server/card-runner";
 import { recordSnapshot } from "../server/deployment-anchor";
 import { startsOf } from "../server/held-plans";
-import { ANSWERS_FILE, ANSWERS_WAIT_MS, cardOf, PrAnswers, UNDO_MS, type Tails } from "../server/pr-answers";
+import { ANSWERS_FILE, ANSWERS_WAIT_MS, cardOf, PrAnswers, superseded, UNDO_MS, type Tails } from "../server/pr-answers";
 import { startAllows, StepGate, type StepContext } from "../server/pr-steps-gate";
 import { developerAnswer, dismissQuestion, undoDismiss } from "../server/questions";
 import { rpcBridge } from "../server/rpc-bridge";
@@ -577,6 +577,40 @@ test("after a Dismiss, a comment that was edited asks again at once, and Undo st
   assert.deepEqual(c.f.w.sent, ["T1: That too."]);
   const d = await start(); await d.f.store.mutateWorkspace("workspace", x => { dismissQuestion(x, d.next.id, DEVELOPER, d.f.w.now); });
   assert.match((await d.f.reply("T1", "Once more.")).why!, /already said not now/); await d.f.end(); assert.deepEqual(await d.f.open(), []);
+});
+
+/** Three answers for one thread within the minute of Undo: the third took the first one's place in the list, and the second, brought back, stands after it. */
+const threeInAMinute = async (t: TestContext) => {
+  const f = await world(t, { threads: 1 }), dismiss = (id: string) => f.store.mutateWorkspace("workspace", x => { dismissQuestion(x, id, DEVELOPER, f.w.now); }), undo = (id: string) => f.store.mutateWorkspace("workspace", x => { undoDismiss(x, id); });
+  const edited = () => { f.w.now += 5_000; f.w.threads.get("T1")!.comments[0]!.edited = f.w.now; };
+  await f.reply("T1", "The first."); await f.end(); const a = await f.card(); await dismiss(a.id); edited();
+  await f.reply("T1", "The second."); await f.end(); const b = await f.card(); await undo(a.id); await dismiss(b.id); edited();
+  await f.reply("T1", "The third."); await undo(b.id);
+  assert.deepEqual(JSON.parse(await f.file()).groups[0].answers.map((x: { body: string }) => x.body), ["The third.", "The second."], "the older one stands later in the list");
+  const [third, second] = JSON.parse(await f.file()).groups[0].answers; assert.ok(third.at > second.at, "one that took another's place has a time of its own");
+  return f;
+};
+
+test("the newer of two answers for a thread is the one that was prepared later, wherever it stands in the list", async t => {
+  const f = await threeInAMinute(t); await f.end();
+  const q = await f.card(); assert.match(text(q), /The third\./); await f.press(q.id); assert.deepEqual(f.w.sent, ["T1: The third."]);
+  const at = "2026-03-01T10:00:00.000Z", one = { thread: "T1", at }, two = { thread: "T1", at }, other = { thread: "T2", at: "2026-03-01T11:00:00.000Z" };
+  assert.deepEqual([one, two, other].map(x => superseded(x, [one, two, other])), [true, false, false], "at the same time, the later one in the list");
+});
+
+test("once agents may answer there, the newer of two answers for a thread goes out, and the older one isn't asked about after it", async t => {
+  const g = await threeInAMinute(t); g.w.config = picked("agent"); await g.answers().pass();
+  assert.deepEqual([g.w.sent, await g.open()], [["T1: The third."], []]);
+});
+
+test("a Not now counts also while an older answer for that thread, dismissed a moment ago, is still kept", async t => {
+  const f = await world(t, { threads: 1 }); await f.reply("T1"); await f.end(); const q = await f.card();
+  await f.store.mutateWorkspace("workspace", x => { dismissQuestion(x, q.id, DEVELOPER, f.w.now); });
+  f.w.now += 5_000; f.w.threads.get("T1")!.comments[0]!.edited = f.w.now;
+  await f.reply("T1", "That too."); await f.end(); await f.press((await f.card()).id, "B");
+  assert.match((await f.reply("T1", "Once more.")).why!, /already said not now/);
+  f.w.now += UNDO_MS; await f.answers().pass(); assert.match((await f.reply("T1", "Once more.")).why!, /already said not now/, "nor when its minute is over");
+  await f.end(); assert.deepEqual([await f.open(), f.w.sent], [[], []]);
 });
 
 test("an answer the agent changed between the press and its turn isn't sent, and the new one comes on a card", async t => {

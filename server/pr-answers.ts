@@ -83,6 +83,12 @@ const became = (a: Pick<Answer, "body" | "last">, comments: ThreadTail["comments
 const nameOf = (a: Pick<Answer, "where" | "body">) => `${a.body === null ? "resolving the thread" : "the answer"} on ${a.where}`;
 const exactOf = (a: Answer) => createHash("sha256").update(JSON.stringify([a.thread, a.body, a.resolve, a.last])).digest("hex");
 
+/**
+ * Whether a newer answer for its thread is among these: the one rule for the card, for a Not now and for what goes out by
+ * itself. By when each was prepared, since one that was changed keeps its place in the list; at the same time, the later one.
+ */
+export const superseded = <T extends Pick<Answer, "thread" | "at">>(a: T, among: readonly T[]): boolean => among.some((b, i) => b !== a && b.thread === a.thread && (Date.parse(b.at) - Date.parse(a.at) || i - among.indexOf(a)) > 0);
+
 /** Why an answer isn't sent any more, from the thread as it is now; null when it still fits. */
 export function noLongerFits(a: Pick<Answer, "thread" | "last" | "body" | "resolve">, now: Tails): string | null {
   const t = now.threads.get(a.thread);
@@ -159,7 +165,7 @@ export class PrAnswers {
       await this.settle(workspaceId);
       const g = await this.group(workspaceId, a.key), mine = g?.answers.filter(x => x.thread === a.thread) ?? [], gone = this.onDismissed(holderOf(await this.d.store.snapshot(), workspaceId));
       // One on a card they dismissed a moment ago is kept beside the next one, so that Undo brings it back whole.
-      const kept = mine.findLast(x => !gone.has(x.id)), dismissed = mine.findLast(x => gone.has(x.id)), stands = (x: { last: string; at: string }) => x.last === last.id && (last.edited ?? last.at) <= Date.parse(x.at);
+      const newest = (of: Answer[]) => of.find(x => !superseded(x, of)), kept = newest(mine.filter(x => !gone.has(x.id))), dismissed = newest(mine.filter(x => gone.has(x.id))), stands = (x: { last: string; at: string }) => x.last === last.id && (last.edited ?? last.at) <= Date.parse(x.at);
       // The same mark as withHeld's (server/deployment-anchor.ts): an edit after it is something new, as a comment is.
       const down = g?.no.find(x => x.thread === a.thread && stands(x));
       if (kept?.state === "sending") return no("An answer on this thread is being sent right now.");
@@ -286,7 +292,7 @@ export class PrAnswers {
       const removed = this.onDismissed(holderOf(await this.d.store.snapshot(), workspaceId));
       const g = await this.group(workspaceId, key), all = g?.answers.filter(a => a.state === "waiting" && !removed.has(a.id)) ?? [];
       // Undo brought one back that has a newer one beside it by now: the newer one stands, as whenever an answer changes.
-      const waiting = all.filter((a, i) => !all.slice(i + 1).some(b => b.thread === a.thread)), older = all.filter(a => !waiting.includes(a)).map(a => a.id);
+      const waiting = all.filter(a => !superseded(a, all)), older = all.filter(a => !waiting.includes(a)).map(a => a.id);
       if (!g || (!waiting.length && !g.told.length)) return;
       const mode = await this.d.mode(), at = this.iso(), told = [...g.told];
       const on: Answer[] = [];
@@ -337,8 +343,10 @@ export class PrAnswers {
           for (const q of cards) if (isOpen(q)) closeAsk(q, { at: this.iso(), reason: BY_ITSELF, by: null });
           return this.onDismissed(w);
         });
-        const on = dismissed ? waiting.filter((a, i) => !dismissed.has(a.id) && !waiting.slice(i + 1).some(b => b.thread === a.thread && !dismissed.has(b.id))) : [];
+        const left = dismissed ? waiting.filter(a => !dismissed.has(a.id)) : [], on = left.filter(a => !superseded(a, left));
         if (!on.length) return false;
+        // An older one that Undo brought back goes, as on the card: left behind, it would be asked about after the newer went.
+        if (on.length < left.length) await this.change(f => { const g = PrAnswers.of(f, workspaceId, key, this.iso()); g.answers = g.answers.filter(a => !left.some(x => x.id === a.id) || on.some(x => x.id === a.id)); });
         await this.send(workspaceId, key, on, () => undefined, now);
         await this.settle(workspaceId);
         // No press reads what became of these.
@@ -447,7 +455,7 @@ export class PrAnswers {
       await this.change(f => {
         const g = PrAnswers.of(f, workspaceId, key, this.iso());
         // A newer answer beside it speaks for its thread now.
-        if (down) for (const a of g.answers.filter(a => ids.includes(a.id) && a.state === "waiting" && !g.answers.some(b => b.thread === a.thread && !ids.includes(b.id)))) g.no.push({ thread: a.thread, last: a.last, at: a.at, ...(words ? { words: true as const } : {}) });
+        if (down) for (const a of g.answers.filter(a => ids.includes(a.id) && a.state === "waiting" && !superseded(a, g.answers))) g.no.push({ thread: a.thread, last: a.last, at: a.at, ...(words ? { words: true as const } : {}) });
         if (down) g.answers = g.answers.filter(a => !ids.includes(a.id) || a.state !== "waiting");
         for (const id of ids) delete g.ended[id];
       });
