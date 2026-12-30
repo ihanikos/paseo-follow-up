@@ -77,7 +77,7 @@ export async function theirMessages(read: (limit: number) => Promise<ChatTail>, 
     if (at !== undefined && now - at >= USED_KEPT_MS) continue;
     // Nobody knows how old it is, so it may have been used too: it allows nothing, and a no in it, or on a card, still takes back.
     const unsure = how === "maybe" || arrived === undefined;
-    const own = await theirOwn(item as PromptItem, arrived ?? now, agentId, sources, saidInNew({ entries, start }, i, agentId, sources)), text = own ?? await maybeTheirs(item as PromptItem, agentId, sources), when = { ...(at === undefined ? {} : { at }), ...(sent === null ? {} : { sent }) };
+    const own = (item as { part?: true }).part ? null : await theirOwn(item as PromptItem, arrived ?? now, agentId, sources, saidInNew({ entries, start }, i, agentId, sources)), text = own ?? await maybeTheirs(item as PromptItem, agentId, sources), when = { ...(at === undefined ? {} : { at }), ...(sent === null ? {} : { sent }) };
     const raw = (item as { text: string }).text, unproven = isUnproven(raw);
     if (!text && !unproven) continue;
     const reply = replyWords(raw) !== raw;
@@ -100,11 +100,11 @@ export const lastUnproven = async (read: (limit: number) => Promise<ChatTail>, a
   !!(await theirMessages(read, agentId, sources, null, now, undefined, true).catch(() => [])).findLast(m => !m.maybe || m.unproven)?.unproven;
 /**
  * Joined messages one by one, and what the Assistant passed on of words that were heard: never more than a no. Only a
- * row's own id says whose it is, so a part has none.
+ * row's own id says whose it is, so a part has none, and no record of its words makes it count.
  */
 function apart(e: Entry): Entry[] {
   const note = forwardNote(e.item), item = (note && isHeard(note.text) ? note : e.item) as { type?: string; text?: unknown } | null, parts = item?.type === "user_message" && typeof item.text === "string" ? partsOf(item.text) : [];
-  return parts.length > 1 ? parts.map(p => ({ ...e, item: { type: "user_message", text: p.text } })) : [item === e.item ? e : { ...e, item }];
+  return parts.length > 1 ? parts.map(p => ({ ...e, item: { type: "user_message", text: p.text, part: true } })) : [item === e.item ? e : { ...e, item }];
 }
 /**
  * heard-words-allow-nothing: whether all the developer said to this agent after `since` was only heard, so no answer can be

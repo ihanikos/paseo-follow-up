@@ -72,6 +72,9 @@ test("a part of a joined message is judged with its row", async () => {
   }
   assert.equal(await allowed([{ user: joined(["merge #12", APP]), id: `${UUID}2` }]), false, "one alone goes by its row too");
   assert.equal(await allowed([first, { user: joined(["hello", APP], [no.user!, APP]), id: `${UUID}2` }]), false, "a no in it takes back");
+  const recorded = { ...sourcesOf(), typed: async (_a: string, text: string) => text === "merge #12" ? text : null };
+  assert.equal(await allowed([{ user: "merge #12", id: `${UUID}1` }], recorded), true, "sent with Dictation");
+  assert.equal(await allowed([{ user: joined(["hello", APP], ["merge #12", APP]), id: `${UUID}2` }], recorded), false, "but not as a part");
   const work = "open a place for the pastry list", pasted: Line = { user: joined([work, APP], ["thanks", APP]), id: `${UUID}2` };
   assert.deepEqual(await developerTurns(reader([pasted]), ME, sourcesOf(), NOW), []);
   assert.notEqual((await findQuote(work, [{ agentId: ME, pages: async function* () { yield { entries: rows([pasted]), start: true }; } }], sourcesOf(), NOW)).kind, "found");
