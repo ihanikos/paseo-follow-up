@@ -37,6 +37,9 @@ test("a multi-line command is refused at the tool, never joined or cut", () => {
   assert.match(commandError("echo \u001b[2J") ?? "", /control characters/);
   assert.match(commandError("x".repeat(501)) ?? "", /500/);
   assert.equal(commandError("make deploy && make verify"), null);
+  // the-card-shows-what-runs: nothing that acts in the terminal, can't be seen or turns the words around.
+  for (const c of ["\t", "\u009b31m", "\u0085", "\u202e", "\u2066", "\u200f", "\u061c", "\u200b", "\u200d", "\u2060", "\ufeff", "\u00ad", "\u3164", "\ufe0f", "\u2028", "\u2029", "\u{e0041}"]) assert.match(commandError(`echo a${c}b`) ?? "", /what the card shows must be what runs/, JSON.stringify(c));
+  for (const c of ["echo \u05e9\u05dc\u05d5\u05dd", "echo \u0645\u0631\u062d\u0628\u0627", "echo \u4f60\u597d caf\u00e9 cafe\u0301", "echo \u0928\u092e\u0938\u094d\u0924\u0947", "echo \u{1f680}", "awk '!seen[$0]++' a.txt | sort > \"b c\""]) assert.equal(commandError(c), null, c);
 });
 
 test("back-compat: one one-line sh block in an action's context becomes the command", () => {

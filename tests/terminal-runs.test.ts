@@ -121,6 +121,28 @@ for (const { name, path } of shells) test(`${name} in a real terminal: the devel
   assert.ok(!existsSync(start.args[1]));
 });
 
+// only-the-line-that-ran-is-reported: bash knows a line only from its history, which may have kept it out.
+const bash = shells[0]!.path, pty = bash && existsSync("/usr/bin/script") ? false : "bash or script(1) isn't here";
+for (const [what, rc, unseen] of [["ignoreboth", "HISTCONTROL=ignoreboth", " mydeploy 5"], ["HISTIGNORE", "HISTIGNORE='*'", "echo private"], ["history off", "set +o history", "echo private"],
+  ["a prompt that reads the history again", "HISTCONTROL=ignorespace:erasedups\nPROMPT_COMMAND='history -a; history -c; history -r;'", " echo private"]] as const) test(`bash with ${what}: a line it doesn't know is never told as the asked one, and Run's own still is`, { skip: pty }, async t => {
+  const root = await tempDir(t, "terminal-runs-"), home = join(root, "home"), dir = join(root, "terminal-runs"); await mkdir(home);
+  await writeFile(join(home, ".bash_history"), "mydeploy old\n");
+  await writeFile(join(home, ".bashrc"), `alias rm='rm -i' cat=false\n${rc}\nmydeploy() { return "$1"; }\n`);
+  const { runs } = harness(dir, bash!); t.after(() => runs.stop());
+  const start = (await runs.prepare({ workspaceId: "ws-1", command: "mydeploy 3" }))!, folder = start.args[1]!, events = join(folder, "events");
+  const child = spawn("script", ["-qec", [start.command, ...start.args].join(" "), "/dev/null"], { env: { PATH: process.env.PATH, HOME: home, SHELL: bash!, TERM: "xterm-256color" }, stdio: ["pipe", "ignore", "ignore"] });
+  t.after(() => { child.kill("SIGKILL"); });
+  const all = async () => terminalEvents(await readFile(events, "utf8").catch(() => "")), told = async () => (await all()).map(e => e.kind === "start" ? e.command : e.kind === "end" ? e.code : e.kind);
+  const type = async (line: string, n: number) => { child.stdin!.write(`${line}\r`); await until(async () => (await all()).length >= n); };
+  await until(async () => (await all()).length === 1);
+  // What Run does: the words are left for the shell, then typed.
+  await writeFile(join(folder, "typed"), "mydeploy 3"); await type("mydeploy 3", 3);
+  assert.deepEqual(await told(), ["ready", "mydeploy 3", 3]); assert.ok(!existsSync(join(folder, "typed")), "taken once");
+  await type(unseen, 4); assert.deepEqual((await told()).slice(3), ["other"], "nobody can say what that was, so its exit code is nobody's");
+  if (!/HISTIGNORE|off/.test(what)) { await type("mydeploy 3", 6); assert.deepEqual((await told()).slice(4), ["mydeploy 3", 3], "the same line again counts"); }
+  assert.ok(!(await readFile(events, "utf8")).includes(b64("mydeploy old")));
+});
+
 test("the tab is named after the command, not after the start script", async t => {
   const dir = join(await tempDir(t, "terminal-runs-"), "terminal-runs"), { runs } = harness(dir, "/bin/bash"); t.after(() => runs.stop());
   const start = (await runs.prepare({ workspaceId: "ws-1", command: "REGION=eu make deploy --now" }))!;

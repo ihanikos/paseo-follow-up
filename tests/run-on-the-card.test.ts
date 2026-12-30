@@ -10,7 +10,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { act, create, createElement, theme, type Rendered, type TestNode } from "./support/render";
 import { lastingApi } from "../server/lasting-api";
-import { CLOSE_AFTER_MS, TerminalRuns, type RunTerminals } from "../server/terminal-runs";
+import { CLOSE_AFTER_MS, STARTED_WITHIN_MS, TerminalRuns, type RunTerminals } from "../server/terminal-runs";
 import { lostMessage } from "../shared/terminal-run";
 import { rowChips } from "../shared/row-chips";
 import { shortFolder } from "../shared/terminal-command";
@@ -26,18 +26,18 @@ const b64 = (s: string) => Buffer.from(s).toString("base64");
 const ask = { workspaceId: "ws-1", command: "make deploy" };
 
 /** A Paseo whose shell is ready at once, and writes what the test says. */
-async function worker(t: { after(f: () => unknown): void }, over: { ready?: boolean } = {}) {
-  const dir = join(await tempDir(t as never, "run-on-the-card-"), "terminal-runs"), heard: string[] = [], made: { args: string[]; size: { cols: number } }[] = [], writes: string[] = [], killed: string[] = [];
-  const at = { now: 100_000, up: true, asked: true };
+async function worker(t: { after(f: () => unknown): void }, over: { ready?: boolean; writes?: () => boolean; born?: () => string | null; dir?: string } = {}) {
+  const dir = over.dir ?? join(await tempDir(t as never, "run-on-the-card-"), "terminal-runs"), heard: string[] = [], made: { args: string[]; size: { cols: number } }[] = [], writes: string[] = [], killed: string[] = [];
+  const at = { now: 100_000, up: true, asked: true, saves: true };
   const terminals: RunTerminals = {
     async create(o) { made.push(o); if (over.ready !== false) await writeFile(join(o.args[1]!, "events"), "ready 1 42\n"); return { id: `t${made.length}` }; },
-    ref: id => ({ async write(d) { writes.push(`${id} ${JSON.stringify(d)}`); return d.length; }, async kill() { killed.push(id); } }),
+    ref: id => ({ async write(d) { if (over.writes?.() === false) throw new Error("terminal is gone"); writes.push(`${id} ${JSON.stringify(d)}`); return d.length; }, async kill() { killed.push(id); } }),
   };
   const runs = new TerminalRuns(dir, { shell: () => "/bin/bash", asked: async () => at.asked, now: () => at.now, alive: () => at.up, terminals: () => terminals,
-    worked: async (_r, e) => { heard.push(`worked ${e.code}`); }, failed: async (_r, e) => { heard.push(`failed ${e.code}`); }, started: async r => { heard.push(`started ${r.terminal}`); }, lost: async () => { heard.push("lost"); } });
+    worked: async (_r, e) => { heard.push(`worked ${e.code}`); }, failed: async (_r, e) => { heard.push(`failed ${e.code}`); }, started: async r => { heard.push(`started ${r.terminal}`); }, lost: async () => { heard.push("lost"); }, unstarted: async () => { if (at.saves) heard.push("unstarted"); else throw new Error("can't save"); }, born: async () => over.born?.() ?? "this one" });
   t.after(() => runs.stop());
   const shell = (text: string, n = 0) => appendFile(join(made[n]!.args[1]!, "events"), text);
-  return { runs, heard, made, writes, killed, at, shell, folder: (n = 0) => made[n]!.args[1]! };
+  return { runs, dir, heard, made, writes, killed, at, shell, folder: (n = 0) => made[n]!.args[1]! };
 }
 
 test("Run types the ask's own words and Enter once, however often and from wherever it is pressed", async t => {
@@ -103,6 +103,49 @@ test("after a sign-in, Run again gets a new tab, so its rows never come back", a
 test("a run whose files are gone is told as lost, so its ask never says Running for good", async t => {
   const w = await worker(t); await w.runs.run({ ...ask, cols: 80 }); await rm(w.folder(), { recursive: true }); await w.runs.read();
   assert.deepEqual(w.heard, ["started t1", "lost"]); assert.equal(w.runs.open, 0);
+});
+
+// running-means-heard: an ask says Running only while a run is here that will hear its end.
+test("running-means-heard: a tab closed before the command started, and words that couldn't be typed, bring Run back", async t => {
+  const closed = await worker(t); await closed.runs.run({ ...ask, cols: 80 }); closed.at.up = false; await closed.runs.read();
+  assert.deepEqual(closed.heard, ["started t1", "unstarted"]); assert.equal(closed.runs.open, 0);
+  let up = false; const first = await worker(t, { writes: () => up });
+  await assert.rejects(first.runs.run({ ...ask, cols: 80 }), /terminal is gone/); assert.deepEqual(first.heard, ["started t1", "unstarted"]); assert.equal(first.runs.open, 0);
+  up = true; const again = await worker(t, { writes: () => up }); await again.runs.run({ ...ask, cols: 80 });
+  await again.shell(`start 100000 ${b64("make deploy")}\nend 101000 3\n`); await again.runs.read(); up = false;
+  await assert.rejects(again.runs.run({ ...ask, cols: 80 }), /terminal is gone/); assert.deepEqual(again.heard, ["started t1", "failed 3", "started t1", "unstarted"]); assert.ok(!again.runs.hears("t1"));
+});
+
+test("running-means-heard: another command reported, or none at all, takes Running back after a few seconds; a late start brings it on", async t => {
+  for (const lines of ["", `start 100100 ${b64("git old")}\nend 100200 0\n`, "other 100100\n"]) {
+    const w = await worker(t); await w.runs.run({ ...ask, cols: 80 }); assert.ok(existsSync(join(w.folder(), "typed")), "the shell can tell the line is Run's"); if (lines) await w.shell(lines);
+    await w.runs.read(); assert.deepEqual(w.heard, ["started t1"], "it may still come"); assert.equal(await w.runs.run({ ...ask, cols: 80 }), "t1", "and is never typed twice"); assert.equal(w.writes.length, 1);
+    w.at.now += STARTED_WITHIN_MS; await w.runs.read(); await w.runs.read(); assert.deepEqual(w.heard, ["started t1", "unstarted"], "once"); assert.ok(!w.runs.hears("t1"));
+    assert.ok(!existsSync(join(w.folder(), "typed")), "a line typed there later is never taken for Run's");
+    await w.shell(`start 106000 ${b64("make deploy")}\n`); await w.runs.read(); assert.deepEqual(w.heard.slice(2), ["started t1"], "a slow shell"); assert.ok(w.runs.hears("t1"));
+    await w.shell("end 107000 0\n"); await w.runs.read(); assert.deepEqual(w.heard.slice(3), ["worked 0"]);
+  }
+  const stuck = await worker(t); await stuck.runs.run({ ...ask, cols: 80 }); stuck.at.now += STARTED_WITHIN_MS; await stuck.runs.read();
+  assert.equal(await stuck.runs.run({ ...ask, cols: 80 }), "t2"); assert.deepEqual(stuck.killed, ["t1"], "words that still stand there never run beside the new ones");
+});
+
+test("running-means-heard: an ask that couldn't be saved is settled on the next look, and a later worker settles what the last one left", async t => {
+  const w = await worker(t); await w.runs.run({ ...ask, cols: 80 }); w.at.up = false; w.at.saves = false; await w.runs.read(); assert.equal(w.runs.open, 1, "not forgotten");
+  w.at.saves = true; await w.runs.read(); assert.deepEqual(w.heard, ["started t1", "unstarted"]); assert.equal(w.runs.open, 0);
+  const old = await worker(t); await old.runs.run({ ...ask, cols: 80 }); await old.runs.stop();
+  const next = await worker(t, { dir: old.dir }); await next.runs.restore(); assert.ok(next.runs.hears("t1")); next.at.now += STARTED_WITHIN_MS; await next.runs.read(); assert.deepEqual(next.heard, ["unstarted"]);
+});
+
+test("running-means-heard: after a computer restart another program with the shell's number isn't the shell", async t => {
+  for (const [born, heard, open] of [["another one", ["lost"], 0], ["this one", [], 1], [null, [], 1]] as const) {
+    const old = await worker(t); await old.runs.run({ ...ask, cols: 80 }); await old.shell(`start 100000 ${b64("make deploy")}\n`); await old.runs.read(); await old.runs.stop();
+    const next = await worker(t, { dir: old.dir, born: () => born ?? "" }); await next.runs.restore(); await next.runs.read(); assert.deepEqual([next.heard, next.runs.open], [heard, open], String(born));
+  }
+});
+
+test("an ask stored with characters the card can't show is never typed, and no terminal opens for it", async t => {
+  const w = await worker(t); await assert.rejects(w.runs.run({ ...ask, command: "make deploy \u202egnp.sh", cols: 80 }), /what the card shows must be what runs/);
+  assert.deepEqual([w.made.length, w.writes, w.heard], [0, [], []]);
 });
 
 test("Home's row offers no Done while the command runs, and has it back after", () => {
