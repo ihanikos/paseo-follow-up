@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { link, open, readFile, rm, writeFile } from "node:fs/promises";
+import { link, open, rm, writeFile } from "node:fs/promises";
 import { writeFileAtomic } from "../atomic-write";
 
 /** Two processes decide by these files, so each is on disk before anybody can see it. */
@@ -29,10 +29,5 @@ export async function createFileOnce(path: string, data: string): Promise<boolea
   } finally { await rm(whole, { force: true }).catch(() => undefined); }
 }
 
-/** The file's text, or null when there is none. Any other failure throws: "couldn't read" is never "nothing there". */
-export async function readIfThere(path: string): Promise<string | null> {
-  try { return await readFile(path, "utf8"); } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
-    throw error;
-  }
-}
+/** The file's text, or null when there is none. Any other failure throws NotRead (a-failed-read-is-not-nothing). */
+export { textIfThere as readIfThere } from "../kept-file";
