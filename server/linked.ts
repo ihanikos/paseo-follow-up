@@ -5,7 +5,7 @@ import { JsonFileStore } from "./json-file-store";
 import { liveSources } from "./about";
 import { sourceDirectory, type SourceDirectory } from "./source-tools";
 import { answersLink, issueOrg, mayBeSame } from "../shared/issue-workspace";
-import { LIMITS, LINKED_FULL, TEAMS_TTL_MS, applyCheck, classifyLink, emptyWorkspaceLinks, excludeItem, keepsOut, lessTrusted, linkedView, noteAsked, noteRefs, askedFailed, dropAsked, sameAsked, waitsOn, waitingFor, outcomeId, type Asked, setTeams, dueChecks, emptyLinkedFile, linkedFileSchema, workspaceLinksSchema, linkedSearchIndex, migrateAboutLinks, takeBudget, teamOf, toneOf, unexcludeItem, upsertItem, type LinearIssueFacts, type LinkedFile, type LinkedItem, type LinkRef, type LinkedView, type WorkspaceLinks } from "../shared/linked";
+import { LIMITS, LINKED_FULL, TEAMS_TTL_MS, applyCheck, classifyHere, emptyWorkspaceLinks, excludeItem, keepsOut, lessTrusted, linkedView, noteAsked, noteRefs, askedFailed, dropAsked, sameAsked, waitsOn, waitingFor, outcomeId, type Asked, setTeams, dueChecks, emptyLinkedFile, linkedFileSchema, workspaceLinksSchema, linkedSearchIndex, migrateAboutLinks, takeBudget, teamOf, toneOf, unexcludeItem, upsertItem, type LinearIssueFacts, type LinkedFile, type LinkedItem, type LinkRef, type LinkedView, type WorkspaceLinks } from "../shared/linked";
 
 /**
  * linked.json beside state.json (see shared/linked.ts). Read from disk on each use and never held whole in the worker:
@@ -151,7 +151,7 @@ export class LinkedService {
    * Linear issue this link was already read as, so a link at a tracker's own address is that issue and no web page.
    */
   async link(workspaceId: string, raw: string, opts: { origin: "registered" | "manual"; by: string; why?: string | null; title?: string | null; key?: string }): Promise<LinkResult> {
-    const read = classifyLink(raw, true), c = read?.kind === "link" && opts.key ? { kind: "linear" as const, key: opts.key, url: read.url } : read;
+    const read = classifyHere(raw, (await this.deps.store.read()).workspaces[workspaceId]), c = read?.kind === "link" && opts.key ? { kind: "linear" as const, key: opts.key, url: read.url } : read;
     if (!c) return { ok: false, reason: "Not a link or a Linear key. Give an http(s) URL or a key like ACME-2468." };
     if (c.kind === "pr") return { ok: false, reason: `${c.key} is a pull request, not a linked item. Register it with register_pr.` };
     const ask = { origin: opts.origin, by: opts.by, why: opts.why?.slice(0, 140) ?? null, title: opts.title?.slice(0, 200) ?? null, at: new Date(this.now()).toISOString() };
@@ -252,7 +252,7 @@ export class LinkedService {
     return this.deps.store.mutate(f => {
       const ws = f.workspaces[workspaceId] ??= emptyWorkspaceLinks();
       // An item kept under the link itself (a plain link, whatever the link reads as now) goes by that.
-      const c = ws.items.some(i => i.key === raw.trim()) ? null : classifyLink(raw, true), key = c?.key ?? raw.trim();
+      const c = ws.items.some(i => i.key === raw.trim()) ? null : classifyHere(raw, ws), key = c?.key ?? raw.trim();
       const removed = excludeItem(ws, key, by, reason, this.now(), c?.kind === "linear" ? c.url : null);
       return { removed, key, other: ws.items.some(i => i.key === key) };
     });
@@ -261,7 +261,7 @@ export class LinkedService {
   /** Undo a removal, named as `unlink` takes it: the exclusion goes and the item comes back as it was. False when it can't (`unexcludeItem`). */
   undo(workspaceId: string, raw: string): Promise<boolean> {
     return this.deps.store.mutate(f => {
-      const ws = f.workspaces[workspaceId], c = ws?.excluded.some(e => e.key === raw.trim()) ? null : classifyLink(raw, true);
+      const ws = f.workspaces[workspaceId], c = ws?.excluded.some(e => e.key === raw.trim()) ? null : classifyHere(raw, ws);
       return !!ws && unexcludeItem(ws, c?.key ?? raw.trim(), null, c?.kind === "linear" ? c.url : null);
     });
   }

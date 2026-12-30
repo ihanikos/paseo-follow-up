@@ -2966,7 +2966,7 @@ test("every-linear-server-feeds-the-queue: a workspace started from a tracker's 
     assert.deepEqual(await w.items("ws-b"), [["linear", "ENG-42", THERE]], order[0]);
     const has = async (url: string | null) => sourceHolder({ kind: "linear", key: "ENG-42", url }, await w.taken())?.workspaceId ?? null;
     assert.deepEqual([await has(THERE), await has("https://tracker.example/acme/issue/ENG-42"), await has(link("acme"))], ["ws-b", "ws-b", null], "found by its link; the other organization's is free");
-    // Try again: from the record's own link, alone and beside other issues.
+    // Try again sends the record's own link. Beside other issues it is words that end with that link (a start from words links nothing): only the link in them is read here.
     const record = { source: { kind: "linear" as const, key: source.key, title: source.title, url: source.url } };
     for (const also of [undefined, ["ENG-43"]]) {
       const typed = retryOf({ ...record, also } as never).split(/[\s,]+/).at(-1)!, again = await w.dispatch.readSource(typed);
@@ -2984,6 +2984,41 @@ test("every-linear-server-feeds-the-queue: a workspace started from a tracker's 
     assert.equal((await w.linked.unlink("ws-b", itemRef(view), "developer", null)).removed?.url, THERE);
     assert.equal(await w.linked.undo("ws-b", itemRef(view)), true);
     assert.deepEqual(await w.items("ws-b"), [["linear", "ENG-42", THERE]]);
+  }
+});
+
+test("every-linear-server-feeds-the-queue: a tracker's link given to Add, link_item or unlink_item is the issue that is linked here by it", async t => {
+  const other = "https://other.example/acme/issue/ENG-42", bare = "https://tracker.example/acme/issue/ENG-42";
+  for (const order of [["linear-a", "tracker-b"], ["tracker-b", "linear-a"]]) {
+    const w = await twoTrackers(t, order), issues = async () => (await w.items("ws-b")).map(([kind, key]) => [kind, key]);
+    await w.start("ws-b", await w.dispatch.readSource(THERE));
+    for (const [origin, by] of [["registered", "agent-1"], ["manual", "developer"]] as const) for (const url of [THERE, bare, `${bare}/`, `${THERE}#c1`]) {
+      const r = await w.linked.link("ws-b", url, { origin, by });
+      assert.ok(r.ok && !r.pending && !r.created, `${order[0]} ${url}`);
+      assert.deepEqual(await issues(), [["linear", "ENG-42"]]);
+      assert.equal(pasteToAdd(url, (await w.linked.view("ws-b", { spec: null, artifacts: [] } as never)).items), null, "it is in the list");
+    }
+    // The row's link removes it, keeps an agent's from coming back as a page, and Undo brings it back.
+    assert.equal((await w.linked.unlink("ws-b", bare, "agent-1", null)).removed?.key, "ENG-42");
+    assert.equal((await w.linked.link("ws-b", THERE, { origin: "registered", by: "agent-1" })).ok, false);
+    assert.deepEqual(await issues(), []);
+    assert.equal(await w.linked.undo("ws-b", THERE), true);
+    assert.deepEqual(await issues(), [["linear", "ENG-42"]]);
+    // Another address's page with the key is a page, and its removal leaves the issue.
+    assert.equal((await w.linked.link("ws-b", other, { origin: "registered", by: "agent-1" })).ok, true);
+    assert.deepEqual(await issues(), [["linear", "ENG-42"], ["link", other]]);
+    assert.equal((await w.linked.unlink("ws-b", other, "agent-1", null)).removed?.kind, "link");
+    assert.deepEqual(await issues(), [["linear", "ENG-42"]]);
+    // A page linked before stays a page: its link is its own.
+    await w.linked.link("ws-page", THERE, { origin: "registered", by: "agent-1" });
+    assert.deepEqual((await w.items("ws-page")).map(i => i[0]), ["link"]);
+    assert.equal((await w.linked.unlink("ws-page", THERE, "agent-1", null)).removed?.kind, "link");
+    // One that waits for its server is that issue too.
+    w.servers["tracker-b"]!.fail = true;
+    await w.start("ws-late", { ...await w.dispatch.readSource(bare), kind: "linear", key: "ENG-42", url: THERE });
+    assert.ok((await w.linked.link("ws-late", bare, { origin: "manual", by: "developer" }) as { pending?: boolean }).pending);
+    w.servers["tracker-b"]!.fail = false; await w.linked.drain();
+    assert.deepEqual((await w.items("ws-late")).map(i => i[0]), ["linear"]);
   }
 });
 

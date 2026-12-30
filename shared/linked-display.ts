@@ -1,6 +1,6 @@
 import { filterWithLayouts, layoutHint } from "./layout-swap/index.mjs";
 import { mayBeSame } from "./issue-workspace";
-import { LIMITS, LINKED_FULL, LINKED_KINDS, classifyLink, type LinkedKind, type LinkedViewItem } from "./linked";
+import { LIMITS, LINKED_FULL, LINKED_KINDS, classifyHere, classifyLink, type LinkedKind, type LinkedViewItem } from "./linked";
 import { dateText } from "./kept-intl";
 
 /**
@@ -132,7 +132,7 @@ export const itemRef = (i: Pick<LinkedViewItem, "key" | "url" | "byLink">): stri
 export function pasteToAdd(query: string, items: readonly (Pick<LinkedViewItem, "key" | "spec"> & Partial<Pick<LinkedViewItem, "url" | "byLink">>)[]): PasteAdd | null {
   const ref = query.trim();
   if (!ref || /\s/.test(ref)) return null;
-  const c = classifyLink(ref, true);
+  const c = classifyHere(ref, { items: items.map(i => ({ ...i, url: i.url ?? null })) as LinkedViewItem[] });
   if (!c) return null;
   if (c.kind === "pr") return { action: "refuse", key: c.key, message: "Pull requests live in the Pull requests card, not here." };
   if (items.some(i => i.key === c.key && (c.kind !== "linear" || !c.url || i.byLink && mayBeSame({ key: i.key, url: i.url ?? null }, c)))) return null;

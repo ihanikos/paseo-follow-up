@@ -3,7 +3,7 @@ import { classifyUrl, keysFromBranch } from "./about";
 import { cacheAge } from "./cache-age";
 import { githubIssueOfUrl, githubIssueUrl, prKeyOf } from "./forge";
 import { lazySchema } from "./lazy-schema";
-import { answersLink, issueOrg, mayBeSame } from "./issue-workspace";
+import { answersLink, issueLink, issueOrg, mayBeSame } from "./issue-workspace";
 
 /**
  * Linked items (1.4.0-beta.28): the verified things a workspace's work is about (Linear issues, Slack threads, Claude
@@ -120,6 +120,16 @@ export function classifyLink(raw: string, explicit = false): Classified | null {
   if (!explicit) return null;
   u.hash = "";
   return { kind: "link", key: u.toString(), url: u.toString() };
+}
+
+/**
+ * What a reference given on purpose is in this workspace. A link at a tracker's own address doesn't say by itself that it
+ * is an issue's: it is the Linear issue that is linked here, waits here or was removed here with its organization and key.
+ */
+export function classifyHere(raw: string, ws: Partial<Pick<WorkspaceLinks, "items" | "asked" | "excluded">> | undefined): Classified | null {
+  const c = classifyLink(raw, true), at = c?.kind === "link" && !ws?.items?.some(i => i.key === c.key) ? issueLink(c.url) : null;
+  const known = at && [...ws?.items ?? [], ...ws?.asked ?? [], ...ws?.excluded ?? []].some(x => x.key === at.key && issueOrg(x.url) === at.org);
+  return known ? { kind: "linear", key: at.key, url: c!.url } : c;
 }
 
 // ---------- upsert, exclusion, the cap ----------
