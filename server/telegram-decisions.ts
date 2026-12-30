@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { writeFileAtomic } from "./atomic-write";
 import { OTHER, cameBack, questionText, replacedBy, underTitle } from "../shared/questions";
 import { clipText } from "../shared/clip-text";
-import { linkify, type TextRun } from "../shared/links";
+import { clipLinked, linkify, type TextRun } from "../shared/links";
 import { askPrs } from "../shared/presentation";
 import { NotWhole, wholeInChat } from "./card-acts";
 import { CardChanged, onALine, startButton, startsOf, type Shown } from "./held-plans";
@@ -61,6 +61,8 @@ export type DecisionText = {
   asks: (title: string) => string;
   /** How many characters the line takes in one message, less room for the line added once it is answered. */
   max?: number;
+  /** How many it takes with that line in it. */
+  most?: number;
   /** The line has a style for the recommended option's button. */
   highlights?: boolean;
   /** A message as the developer reads it. */
@@ -230,7 +232,7 @@ export class TelegramDecisions<C extends number | string = number> {
     // Too long for the line: what stands under the title gets shorter, never the title, the options or how to answer.
     let text = written(question);
     const over = () => this.text.read(text).length - (this.text.max ?? Infinity);
-    for (let keep = question.length; keep && over() > 0;) { keep = Math.max(0, keep - over()); text = written(keep > 1 ? clipText(question, keep) : ""); }
+    for (let keep = question.length; keep && over() > 0;) { keep = Math.max(0, keep - over()); text = written(keep > 1 ? clipLinked(question, keep, known) : ""); }
     const buttons = this.buttons(token, options, q), shows = showsOf(q);
     await this.hide(options, text, q);
     const messageId = await this.withAlbum(album.pictures, with_ => this.o.send(route, text, key, agentId, buttons, with_));
@@ -574,7 +576,7 @@ export class TelegramDecisions<C extends number | string = number> {
         const how = q?.answer ? { by: x.put && q.answer.by === "agent" ? "agent" as const : "paseo" as const, letter: option?.letter ?? null, label: option?.label ?? null, words: q.answer.words ?? null } : "closed" as const;
         if (how === "closed") x.closed = true;
         if (x.put) { x.outcome = this.outcome(how); redraw.set(x.put, x); }
-        else try { await this.o.edit(x.chatId, x.messageId, this.text.decided(x.text, how)); } catch (error) { this.o.log?.(`${this.line}: a decision's message couldn't be updated: ${String((error as Error)?.message ?? error).slice(0, 200)}`); }
+        else try { await this.o.edit(x.chatId, x.messageId, this.decided(x.text, how)); } catch (error) { this.o.log?.(`${this.line}: a decision's message couldn't be updated: ${String((error as Error)?.message ?? error).slice(0, 200)}`); }
         const next = q?.answer ? null : replacedBy(q?.closed);
         if (next) x.replacedBy = next;
         x.settled = this.now(); dirty = true;
@@ -612,11 +614,18 @@ export class TelegramDecisions<C extends number | string = number> {
       await this.save(s);
       for (const y of same) await this.redraw(s, y);
       if (same.length) await this.save(s);
-      if (!x.put) await this.o.edit(x.chatId, x.messageId, this.text.decided(x.text, how)).catch(() => undefined);
+      if (!x.put) await this.o.edit(x.chatId, x.messageId, this.decided(x.text, how)).catch(() => undefined);
       return option ? this.text.decisionSent(letter, option.label) : null;
     });
   }
 
+  /** Its message with how it ended. Words of theirs that don't fit in it are shown shorter; the recorded answer has them whole. */
+  private decided(text: string, how: Parameters<DecisionText["decided"]>[1]): string {
+    const all = this.text.decided(text, how), over = this.text.read(all).length - (this.text.most ?? Infinity);
+    if (over <= 0 || typeof how === "string" || !how.words) return all;
+    const keep = new Intl.Segmenter().segment(how.words).containing(Math.max(0, how.words.length - over - 1))?.index ?? 0;
+    return this.text.decided(text, { ...how, words: clipText(how.words, keep + 1) });
+  }
   /** How one ended, as a line of its own; the developer's own words cut to a line. */
   private outcome(how: Parameters<DecisionText["decided"]>[1]): string {
     return this.text.decided("", typeof how === "string" ? how : { ...how, label: how.label && clipText(how.label, TITLE_MAX), words: how.words && clipText(how.words.replace(/\s+/g, " ").trim(), TITLE_MAX) });
