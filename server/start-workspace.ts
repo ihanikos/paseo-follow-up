@@ -5,14 +5,17 @@ import { GOAL_MAX, HANDOFF_ACTION, slugify, textHash, type DispatchRecord } from
 import { resolveDispatchHost } from "../shared/dispatch-host";
 import type { FleetRecord, OutboxItem } from "../shared/assistant-host";
 import { modeRank, unpickedMode, type LaunchMode } from "../shared/launch-mode";
-import { ownWords } from "../shared/agent-text.mjs";
-import { forwardNote, isDelivered, messageSender, isHeard, partsOf, unmarked } from "../shared/message-sender";
+import { ownWords, ownerRepairText } from "../shared/agent-text.mjs";
+import { forwardNote, isDelivered, isHeard, markedMessages, messageSender, partsOf, unmarked } from "../shared/message-sender";
 import { approvalCovers, linearKeys, startAsk, workAsked, type AskTurn } from "../shared/overseer";
 import { NO_PROJECT_ID } from "../shared/settings";
 import type { DispatchInput, DispatchPlan } from "./dispatch";
 import type { ChatTail, TailRow } from "./chat-tail";
 import { idsOf, isResent, ledgerSender, type Sources } from "./inbox-classifier";
 import { ENVELOPE_SEPARATOR } from "../shared/queue";
+import { WATCH_HEADER } from "../shared/check-watch";
+import { BATCH_PREFIX } from "../shared/legacy";
+import { SCHEDULED_HEADER } from "../shared/task-trigger";
 import { isTheirs, programSent, vouchedFor } from "./sent-records";
 
 /**
@@ -77,15 +80,31 @@ export const saidInNew = (chat: ChatTail, row: number, agentId: string, sources:
   return false;
 };
 
+/** A request to compact the chat, with or without instructions: it is for the program, and those are about what to keep. */
+const COMPACT_REQUEST = /^\s*\/compact(?:\s|$)/;
+/** One without a word more: it says nothing, whoever sent it. */
+export const BARE_COMPACT = /^\s*\/compact\s*$/;
+/** The ids of Follow-up's own checks, scheduled tasks and repairs, on a message that went out alone: one that is joined with others gets another id (message-queue.ts). */
+const OWN_ID = /^(?:checks|scheduled|pr-repair)-/;
+const REPAIR_HEADER = ownerRepairText({ lines: "", task: null }).split("\n", 1)[0]!.replaceAll(".", "\\.");
+/** How a checks message, a scheduled task, a batch and a repair open (verdictText, scheduledText, tasks.ts, ownerRepairText): joined with others they have no id of their own to tell them by. */
+const OWN_TEXT = new RegExp(`^(?:${WATCH_HEADER} \\S+[#!]\\d+: |${SCHEDULED_HEADER} \\S+, set for \\d{4}-\\d\\d-\\d\\dT[\\d:.]+Z|${BATCH_PREFIX} \\S+\\n\\n|${REPAIR_HEADER}\\n\\n)`);
+/** What Paseo itself sends an agent to go on after a restart. */
+const RESUMED = "Resume working.";
 /**
  * The words of a message that reads like theirs, but that nobody can say they wrote (`theirOwn` is null for it); null when
- * a program is known to have sent it. Allowing needs that proof and taking back doesn't: it allows nothing and answers
- * nothing, and a no in it takes back what they asked for before.
+ * a program is known to have sent it: by a record, or by what it is, since a chat outlives the records. Allowing needs that
+ * proof and taking back doesn't: it allows nothing and answers nothing, and a no in it takes back what they asked for before.
  */
 export async function maybeTheirs(item: PromptItem, agentId: string, sources: Sources): Promise<string | null> {
   const sender = messageSender(item.text), message = { text: item.text, messageId: item.messageId ?? null, clientMessageId: item.clientMessageId ?? null };
   if (isHeard(item.text) && (sender.kind === "developer" || sender.kind === "overseer-forward")) return ownWords(unmarked(item.text)) || null;
-  return sender.kind === "developer" && !await programSent(message, agentId, sources) ? ownWords(replyWords(sender.text)) || null : null;
+  if (sender.kind !== "developer") return null;
+  // One row can hold several messages, and each of them several parts: only a part that asks to compact, or that Follow-up wrote itself, is skipped.
+  const bodies = markedMessages(item.text.trim())?.map(m => m.body) ?? [sender.text];
+  if (sender.text.trim() === RESUMED || bodies.length === 1 && idsOf(message).some(id => OWN_ID.test(id)) || await programSent(message, agentId, sources)) return null;
+  const said = bodies.map(b => b.split(ENVELOPE_SEPARATOR).filter(p => !COMPACT_REQUEST.test(p) && !OWN_TEXT.test(p)).join(ENVELOPE_SEPARATOR)).filter(Boolean).join("\n\n");
+  return ownWords(replyWords(said)) || null;
 }
 
 /** What Smart Session writes under a message with images that it sends again. */
@@ -128,7 +147,7 @@ export async function judgedAt({ entries, start }: ChatTail, prompt: number, age
   if (first < 0 && !start && !(timeOf(entries[0]!) <= sent)) return null;
   for (let i = first + 1; i < prompt; i++) {
     const other = entries[i]!.item as Prompt, at = timeOf(entries[i]!);
-    if (other?.type !== "user_message" || typeof other.text !== "string" || isSame(other) || at < sent || /^\s*\/compact\s*$/.test(other.text)) continue;
+    if (other?.type !== "user_message" || typeof other.text !== "string" || isSame(other) || at < sent || BARE_COMPACT.test(other.text)) continue;
     // Another one sent again stands where it was first sent, too.
     if (isResent(other)) { const then = await sentAt(entries, i, agentId, sources); if (then !== null && then < sent) continue; }
     // Taking back needs no proof of who wrote it.
@@ -176,6 +195,7 @@ export async function developerTurns(read: (limit: number) => Promise<ChatTail>,
       }
       const sender = messageSender(item.text);
       if (sender.kind === "system" && sender.source === "harness") continue;
+      if (BARE_COMPACT.test(item.text)) { open = null; continue; }
       if (turns.length >= max) break;
       // A message they forwarded isn't their words (invariant 1282): it asks for nothing and is never quoted as theirs.
       if (shownBefore(entries, i)) { open = null; continue; }

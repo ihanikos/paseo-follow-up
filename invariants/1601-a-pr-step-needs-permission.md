@@ -7,12 +7,13 @@
    restart. A message to an agent is one to the agents it started, by Paseo's parent link; one above that isn't loaded is
    never read and allows nothing (`agentsAbove`). An agent's shell commands (gh, gt, glab, GitHub's API) pass the same gate right
    before they run (`PrShellGuard`): every pull request the command would touch, a stack's too, and one the text doesn't say is
-   asked for by number. A command that takes no step always runs, whatever is broken; one that may take a step where its text
+   asked for by number. While Follow-up isn't running, or gives no first answer within three seconds, a command runs
+   unchecked and `pr-guard.log` says so; once it said that there is a step, a missing answer stops the command. A command that takes no step always runs, whatever is broken; one that may take a step where its text
    can't be read stops and says how to write it.
    A register_pr `agentMerges` answer is no permission. The card is the worker's:
    it names the step and the pull request, a press runs only that, once, asked twice is one card, and one whose
    pull request was merged or closed since runs nothing and says so; a new commit ends a merge's card, other steps still run.
-   "It" allows a step only when one pull request can be meant. After Not now it isn't asked again by itself. A setting
+   "It" allows a step only when one pull request can be meant. After Not now, or when the developer removed the card, it isn't asked again by itself. A setting
    that would let agents do more takes the same press when an agent changes it. "Always in this repository" on the card
    saves the setting for that one repository and takes the step, or does neither; it is offered only where a setting
    could allow the step. Settings shows each step's switch, and nobody's choice about replies as "Not chosen yet". Stopping a merge is free and says why.

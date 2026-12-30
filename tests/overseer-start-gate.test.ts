@@ -80,12 +80,12 @@ test("the Assistant's dispatch carries the developer's own words as theirs, and 
   const context = briefLines(paraphrase, ["ACME-12"]);
   f.typed("start ACME-12, keep the old endpoint working. How is the export?");
   await f.overseer.act(f.paseo, f.ov, "start_workspace", { task: paraphrase, linear_key: "ACME-12" });
-  assert.deepEqual(inputs.at(-1), { source: "ACME-12", actionId: "pr", context }, "nothing quoted: no note");
+  assert.deepEqual(inputs.at(-1), { source: "ACME-12", actionId: "pr", noted: true, context }, "nothing quoted: no note");
   const asked = "start acme-12, keep the old endpoint working";
   await f.overseer.act(f.paseo, f.ov, "start_workspace", { task: paraphrase, linear_key: "ACME-12", asked });
-  assert.deepEqual(inputs.at(-1), { source: "ACME-12", asked, note: "start ACME-12, keep the old endpoint working", actionId: "pr", context });
+  assert.deepEqual(inputs.at(-1), { source: "ACME-12", asked, note: "start ACME-12, keep the old endpoint working", actionId: "pr", noted: true, context });
   // Work with no issue has no other home: its task text is the source.
   f.typed("open a workspace for the flaky login test");
   await f.overseer.act(f.paseo, f.ov, "start_workspace", { task: "Fix the flaky login test" });
-  assert.deepEqual(inputs.at(-1), { source: "Fix the flaky login test", actionId: "pr" });
+  assert.deepEqual(inputs.at(-1), { source: "Fix the flaky login test", actionId: "pr", noted: true });
 });

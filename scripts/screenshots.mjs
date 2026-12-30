@@ -7161,12 +7161,12 @@ function prsSearchReply(variables = {}) {
   const green = [check("test"), check("lint"), check("build")];
   const person = (login, name) => ({ __typename: "User", login, name });
   const node = ({ repo = "example/app", n, title, author = ["kai-dev", "Kai Doe"], hours = 3, pushed = hours + 0.5, base = "main", head = `kai/change-${n}`, add = 120, del = 30, files = 6,
-    decision = "REVIEW_REQUIRED", merge = "BLOCKED", draft = false, checks = green, asked = [], reviews = [], threads = [], labels = [], merged = null, auto = false, permission = "WRITE", entry = null, events = [], baseRef = null }) => ({
+    decision = "REVIEW_REQUIRED", merge = "BLOCKED", draft = false, checks = green, asked = [], waited = hours + 26, reviews = [], threads = [], labels = [], merged = null, auto = false, permission = "WRITE", entry = null, events = [], baseRef = null }) => ({
     number: n, title, url: `https://github.com/${repo}/pull/${n}`, state: merged ? "MERGED" : "OPEN", isDraft: draft,
-    updatedAt: iso(hours), mergedAt: merged ? iso(merged) : null, additions: add, deletions: del, changedFiles: files, baseRefName: base, headRefName: head, headRefOid: `7d1e${n}a`,
+    createdAt: iso(waited + 30), updatedAt: iso(hours), mergedAt: merged ? iso(merged) : null, additions: add, deletions: del, changedFiles: files, baseRefName: base, headRefName: head, headRefOid: `7d1e${n}a`,
     author: { login: author[0], name: author[1] }, repository: { nameWithOwner: repo, viewerPermission: permission, defaultBranchRef: { name: "main" }, mergeQueue: PRS_FIXTURE.queue && repo === "example/web" ? { id: "MQ_web" } : null, queueLabels: { nodes: PRS_FIXTURE.queue && repo === "example/app" ? [{ name: "merge-queue", description: "Graphite merge queue" }] : [] } },
     reviewDecision: decision, mergeStateStatus: merge, mergeable: merge === "DIRTY" ? "CONFLICTING" : "MERGEABLE", isInMergeQueue: !!entry, autoMergeRequest: auto ? { enabledAt: iso(1) } : null,
-    mergeQueueEntry: entry, queueEvents: { nodes: events.map(([kind, h, extra]) => ({ __typename: kind, createdAt: iso(h), ...extra })) },
+    mergeQueueEntry: entry, queueEvents: { nodes: [{ __typename: "PullRequestCommit", commit: { committedDate: iso(pushed) } }, ...asked.map(requestedReviewer => ({ __typename: "ReviewRequestedEvent", createdAt: iso(waited), requestedReviewer })), ...events.map(([kind, h, extra]) => ({ __typename: kind, createdAt: iso(h), ...extra }))] },
     commits: { nodes: [{ commit: { committedDate: PRS_PUSHED[n] ? new Date(PRS_PUSHED[n]).toISOString() : iso(pushed), statusCheckRollup: { contexts: { nodes: checks } } } }] },
     reviewRequests: { nodes: asked.map(r => ({ requestedReviewer: r })) },
     latestReviews: { nodes: reviews.map(([who, state, h]) => ({ state, submittedAt: iso(h), author: who })) },
@@ -7445,7 +7445,7 @@ function prsDetailReply(number) {
   const body = prsBody(number);
   const html = number === 2210 || number === 2205 ? `<p>…</p><img src="https://private-user-images.githubusercontent.com/1/${id}.png?jwt=fixture-signed" alt="${number === 2210 ? "Delivery log with retries" : "Plan queries per request, before and after"}">` : "<p>A short change.</p>";
   const files = PRS_FILES.get(number) ?? [];
-  return { data: { repository: { pullRequest: { id: `PR_${number}`, ...prsRowFields(number), body, bodyHTML: html, headRefOid: `7d1e${number}a`, viewerDidAuthor: number === 142 || undefined, reviewThreads: prsThreads(number), submitted: prsSubmitted(number), ...prsFacts(number),
+  return { data: { repository: { pullRequest: { id: `PR_${number}`, ...prsRowFields(number), body, bodyHTML: html, headRefOid: `7d1e${number}a`, viewerDidAuthor: number === 142 || undefined, ...(RS_ON ? { reviews: RS.started(number) } : {}), reviewThreads: prsThreads(number), submitted: prsSubmitted(number), ...prsFacts(number),
     files: { totalCount: files.length, pageInfo: { hasNextPage: false, endCursor: null }, nodes: files.map(([path, changeType, additions, deletions]) => ({ path, changeType, additions, deletions, ...prsViewed(path) })) } } } } };
 }
 /**
@@ -7501,7 +7501,8 @@ function prsReviewWrite(query, variables) {
   if (/addPullRequestReviewThread\(/.test(query)) {
     const n = PRS_PENDING.get(variables?.review); if (!n) return { data: null, errors: [{ message: "Could not resolve to a node with the global id." }] };
     const list = prsThreadList(n); const id = `PRRT_d${list.length + 1}`;
-    list.push({ id, path: variables.path, line: null, isResolved: false, isOutdated: false, viewerCanReply: true, viewerCanResolve: true, viewerCanUnresolve: true,
+    const at = Number(/\bline: (\d+)/.exec(query)?.[1]) || null, from = Number(/\bstartLine: (\d+)/.exec(query)?.[1]) || null;
+    list.push({ id, path: variables.path, line: at, ...(at ? { originalLine: at, startLine: from, diffSide: /\bside: LEFT\b/.test(query) ? "LEFT" : "RIGHT" } : {}), isResolved: false, isOutdated: false, viewerCanReply: true, viewerCanResolve: true, viewerCanUnresolve: true,
       comments: [{ id: `c_${id}`, body: variables.body, createdAt: new Date(BASE + VIEW).toISOString(), url: `https://github.com/example/app/pull/${n}#discussion_${id}`, author: { login: "kai-dev", name: "Kai Doe" } }] });
     return { data: { addPullRequestReviewThread: { thread: { id } } } };
   }
@@ -7764,7 +7765,7 @@ function prsHandle({ path, body }) {
   // prs-review: Submit's read of the PR (no bodyHTML) and its one addPullRequestReview.
   if (/reviews\(states: \[PENDING\]/.test(body.query) && !/\bmutation\b/.test(body.query)) {
     const n = Number(/pullRequest\(number: (\d+)\)/.exec(body.query)?.[1]);
-    return { status: 200, body: { data: { repository: { pullRequest: { id: `PR_${n}`, state: "OPEN", headRefOid: `7d1e${n}a`, viewerDidAuthor: n === 2201, body: prsBody(n), reviews: { nodes: [] },
+    return { status: 200, body: { data: { repository: { pullRequest: { id: `PR_${n}`, state: "OPEN", headRefOid: `7d1e${n}a`, viewerDidAuthor: n === 2201, body: prsBody(n), reviews: RS_ON ? RS.started(n) : { nodes: [] },
       files: { nodes: (PRS_FILES.get(n) ?? []).map(([path, changeType]) => ({ path, changeType })) } } } } } };
   }
   if (/\bmutation\b/.test(body.query) && /PullRequestReview\(/.test(body.query)) return { status: 200, body: prsReviewWrite(body.query, body.variables) };

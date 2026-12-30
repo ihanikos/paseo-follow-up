@@ -120,3 +120,24 @@ test("a dismissed one named beside an open one that reads the same makes no seco
   assert.deepEqual([call(w, NEW, { replaces: ["Q1"] }).questionIds, open(w)], [["Q2"], ["Q2"]]);
   assert.deepEqual([call(w, NEW, { replaces: ["Q1", "Q2"] }).questionIds, open(w)], [["Q3"], ["Q3"]]);
 });
+
+test("the open card always comes before one that was dismissed: replacing it never loses the ask", () => {
+  const act = (w: W, context: string, more: object = {}) => needsYouQuestions(w, MAIN, { kind: "action", ask: "Switch the kiln off", context, ...more }, "work-around", clock, null, null, { actionCard: true });
+  const w = fresh(); act(w, "The left switch."); dismissQuestion(w, "Q1", DEVELOPER, clock); act(w, "Both switches.", { replaces: ["Q1"] });
+  const again = act(w, "Both switches."); assert.deepEqual([again.dismissed, again.questionIds, open(w)], [[], ["Q2"], ["Q2"]]);
+  const r = act(w, "All three.", { replaces: ["Q2"] }); assert.deepEqual([r.dismissed, r.createdIds, open(w)], [[], ["Q3"], ["Q3"]]);
+  // A decision's too.
+  const d = fresh(); call(d, OLD); dismissQuestion(d, "Q1", DEVELOPER, clock); call(d, OLD, { replaces: ["Q1"] });
+  assert.deepEqual([call(d, OLD).questionIds, call(d, NEW, { replaces: ["Q2"] }).createdIds, open(d)], [["Q2"], ["Q3"], ["Q3"]]);
+});
+
+test("what a renewed card's call left out stays on it, after a dismissal too", () => {
+  for (const dismissed of [false, true]) {
+    const w = fresh(); call(w, OLD); const was = w.questions[0]!; was.big = "It is heavy."; was.prKey = "acme/app#12";
+    if (dismissed) dismissQuestion(w, "Q1", DEVELOPER, clock);
+    call(w, { context: NEW.context }, { replaces: ["Q1"] });
+    assert.deepEqual([open(w), shows(w, "Q2"), w.questions[1]!.big, w.questions[1]!.prKey], [["Q2"], { ...OLD, context: NEW.context }, "It is heavy.", "acme/app#12"], `dismissed: ${dismissed}`);
+    call(w, { yes: NEW.yes }, { replaces: ["Q2"] });
+    assert.deepEqual([open(w), shows(w, "Q3")], [["Q3"], { yes: NEW.yes, no: OLD.no, context: NEW.context }]);
+  }
+});

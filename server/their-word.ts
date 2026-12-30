@@ -34,7 +34,7 @@ export type Act = {
   /** Why an issue closes. */ reason?: "completed" | "not_planned" | "duplicate"; /** The issue it repeats. */ of?: number;
 };
 /** One message of theirs, with the Assistant's last message before it. `picked`: an option's words, not theirs: it can only take back. `maybe`: nobody can say they wrote it, so it only takes back too. */
-export type Said = { id: string; text: string; before: string; /** That message, when it wasn't finished yet as they wrote this: it allows nothing, and what it names still counts against. */ unseen?: string; picked?: true; maybe?: true; /** Only heard (heard-words-allow-nothing); it is `maybe` too. */ heard?: true; /** From a Slack app that somebody else runs, who could have written it (`isUnproven`); it is `maybe` too. */ unproven?: true; /** When they sent it, in ms, or it arrived; absent when neither is known. */ at?: number; /** When they pressed Send, in ms; absent when only its arrival is known. */ sent?: number; /** The agent whose chat it is from, when several are read: "it" is about what was named there. */ chat?: string; /** The open pull requests of the agent it was written to, when that isn't the one asking: "it" is one of those. */ own?: readonly string[]; /** And the ones that left them (Known.ended). */ ended?: Known["ended"] };
+export type Said = { id: string; text: string; before: string; /** That message, when it wasn't finished yet as they wrote this: it allows nothing, and what it names still counts against. */ unseen?: string; picked?: true; maybe?: true; /** The prompt another agent started this one with: it takes nothing back either. */ brief?: true; /** Only heard (heard-words-allow-nothing); it is `maybe` too. */ heard?: true; /** From a Slack app that somebody else runs, who could have written it (`isUnproven`); it is `maybe` too. */ unproven?: true; /** When they sent it, in ms, or it arrived; absent when neither is known. */ at?: number; /** When they pressed Send, in ms; absent when only its arrival is known. */ sent?: number; /** The agent whose chat it is from, when several are read: "it" is about what was named there. */ chat?: string; /** The open pull requests of the agent it was written to, when that isn't the one asking: "it" is one of those. */ own?: readonly string[]; /** And the ones that left them (Known.ended). */ ended?: Known["ended"] };
 export type Known = {
   /** Every workspace's title, on every host. */ workspaces: readonly { key: string; title: string }[];
   /** Every pull request known here. */ prs: readonly string[];
@@ -387,7 +387,7 @@ export function coveredBy(messages: readonly Said[], act: Act, known: Known): Co
     if (!m.maybe) return all;
     // Nor does what it named become the "it" of a later message.
     talk!.unclear ||= talk!.own.length > named;
-    return all.filter(e => e.kind === "no");
+    return m.brief ? [] : all.filter(e => e.kind === "no");
   });
   // A chat whose agent has no open one is about the asking agent's; one that left either may be the one they meant.
   const knownTo = (said: Said): Known => !known.own ? known : said.own ? { ...known, own: said.own, ended: said.ended ?? [] } : said.ended?.length ? { ...known, ended: [...known.ended ?? [], ...said.ended] } : known;
@@ -411,7 +411,8 @@ export function coveredBy(messages: readonly Said[], act: Act, known: Known): Co
       if (!names && (about.length || (order && !order.points) || !pointsAt(e, act, knownTo(e.said)))) continue;
       if (act.verb === "close" && order && (act.reason ?? "completed") !== (order.reason ?? "completed")) { why = "You haven't said to close it for this reason."; continue; }
       if (act.reason === "duplicate" && act.of !== undefined && order && order.of !== act.of) { why = "You haven't said which issue it repeats."; continue; }
-      if ((e.text !== null && !(act.texts ?? []).some(t => flat(t) === e.text)) || (known.own ? [] : act.texts ?? []).some(t => ![...quoted(e.said.text), ...quoted(e.said.before)].includes(flat(t)))) { why = "You haven't seen this text."; continue; }
+      // "Answer the comments" to the agent that works on them asks for its words. Any other text is theirs only once they saw it.
+      if ((e.text !== null && !(act.texts ?? []).some(t => flat(t) === e.text)) || (known.own && act.verb === "reply" ? [] : act.texts ?? []).some(t => ![...quoted(e.said.text), ...quoted(e.said.before)].includes(flat(t)))) { why = "You haven't seen this text."; continue; }
       const told = its.names ? (order ?? offers(e.said.before, act.verb, known))?.names ?? [] : [];
       if (its.names && (mixesBranches(act, its.names, told) || !namesAll(its, told, order ? e.said.text : e.said.before))) { why = `You haven't said ${act.verb === "retarget" ? "this branch" : act.verb === "label" || act.verb === "unlabel" ? "this label" : "these names"}.`; continue; }
       if (e.mixed) { why = e.mixed; continue; }

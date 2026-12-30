@@ -1,8 +1,9 @@
-import { readFile, rm } from "node:fs/promises";
+import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import type { ChannelId } from "../shared/channel-id";
 import { deferredNow, type Question } from "../shared/questions";
 import { writeFileAtomic } from "./atomic-write";
+import { jsonIfThere } from "./kept-file";
 
 /**
  * decisions-go-through-the-assistant (docs/channels.md#decisions): a decision an agent opens about something the
@@ -64,7 +65,7 @@ export class DecisionBundle {
 
   stop(): void { this.stopped = true; if (this.timer) clearTimeout(this.timer); this.timer = null; }
   /** After a start: what waited goes on. */
-  start(): Promise<void> { return this.look(); }
+  start(): Promise<void> { return this.look().catch(error => { this.o.log?.(`decisions for the Assistant wait: ${why(error)}`); throw error; }); }
 
   /** Agents opened these. On disk when this returns; one that waits already changes nothing. */
   add(decisions: readonly BundledDecision[]): Promise<void> {
@@ -130,13 +131,16 @@ export class DecisionBundle {
     this.timer = null;
     if (this.stopped || !s.waiting.length) return;
     const due = Math.max(this.retryAt, Math.min(...this.bundles(s).map(b => b.due)));
-    this.timer = setTimeout(() => { this.timer = null; void this.look().catch(error => this.o.log?.(`decisions for the Assistant wait: ${why(error)}`)); }, Math.max(0, due - this.now()));
+    this.lookIn(due - this.now());
+  }
+  private lookIn(ms: number): void {
+    this.timer = setTimeout(() => { this.timer = null; void this.look().catch(error => this.o.log?.(`decisions for the Assistant wait: ${why(error)}`)); }, Math.max(0, ms));
     (this.timer as { unref?: () => void }).unref?.();
   }
   private async read(): Promise<State> {
     if (this.state) return this.state;
-    let saved: State | null = null;
-    try { saved = JSON.parse(await readFile(join(this.o.directory, BUNDLE_FILE), "utf8")) as State; } catch { /* nothing waits */ }
+    // Unreadable isn't "nothing waits": it is read again on the timer (a-failed-read-is-not-nothing).
+    const saved = await jsonIfThere<State>(join(this.o.directory, BUNDLE_FILE)).catch(error => { if (!this.timer && !this.stopped) this.lookIn(BUNDLE_RETRY_MS * this.scale); throw error; });
     this.state = saved?.version === 1 && Array.isArray(saved.waiting) ? saved : { version: 1, waiting: [] };
     // Saved before each person had their own: under one key only the first one's chat stays, the others get their own key,
     // the same at every read (a-line-answers-the-person-who-asked).

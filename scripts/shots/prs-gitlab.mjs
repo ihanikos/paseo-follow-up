@@ -99,21 +99,21 @@ async function prsGitlabShots({ shoot, call }) {
         await visible(page.getByText("keeps the order per endpoint")).waitFor({ timeout: 60_000 }); await page.waitForTimeout(800);
       }
       // Absent, not broken: a merge request's pane has no Conversation or Files; since invariant 410 its review button
-      // is there ("Submit review · 1" with the comment the run added), before it no Approve at all.
+      // is there ("Approve…" once the run added a comment), before it no Approve at all.
       const absent = await page.evaluate(() => ({ approve: [...(document.querySelector('[data-testid="follow-up-pr-pane"]') ?? document).querySelectorAll('[role="button"]')].some(b => b.getBoundingClientRect().width > 0 && /^(Approve|Submit review)/.test(b.getAttribute("aria-label") ?? b.textContent ?? "")), conversation: !!document.querySelector('[data-testid="follow-up-pr-conversation"]') }));
       await check(page, `prs-gl-${tag}-mr-${size}-${theme}`);
       // Invariant 411: the description's upload loads through glab (after); before, GitLab images didn't load.
       const img = await page.evaluate(() => [...document.querySelectorAll("img")].some(i => i.getBoundingClientRect().width > 40 && i.naturalWidth > 0 && /^data:image\//.test(i.currentSrc || i.src)));
       results.push({ shot: `prs-gl-${tag}-mr-${size}-${theme}-image`, loaded: img, error: !before && !img ? "the description's GitLab upload didn't load" : null });
-      // The phone's docked review button keeps its count ("Submit · 2"; it was cut to "Submit review…").
+      // The phone's docked review button is whole, and the bar over it has the count.
       if (size === "phone" && !before) {
         const dockBtn = await page.evaluate(() => {
-          const b = [...document.querySelectorAll('[role="button"]')].find(el => el.getBoundingClientRect().width > 0 && /^Submit review · \d+$/.test(el.getAttribute("aria-label") ?? ""));
+          const b = [...document.querySelectorAll('[role="button"]')].find(el => el.getBoundingClientRect().width > 0 && /^Approve/.test(el.getAttribute("aria-label") ?? ""));
           if (!b) return null;
           const cut = [...b.querySelectorAll("*")].some(el => el.scrollWidth > el.clientWidth + 1 && getComputedStyle(el).overflow !== "visible");
           return { text: b.innerText.trim(), cut };
         });
-        results.push({ shot: `prs-gl-${tag}-mr-${size}-${theme}-dock`, ...dockBtn, error: !dockBtn ? "no docked review button" : dockBtn.cut || !/· \d+$/.test(dockBtn.text) ? `docked review button cut: ${dockBtn.text}` : null });
+        results.push({ shot: `prs-gl-${tag}-mr-${size}-${theme}-dock`, ...dockBtn, error: !dockBtn ? "no docked review button" : dockBtn.cut ? `docked review button cut: ${dockBtn.text}` : null });
       }
       results.push({ shot: `prs-gl-${tag}-mr-${size}-${theme}-absent`, ...absent, error: absent.conversation ? "Conversation on a merge request" : before ? (absent.approve ? "Approve before invariant 409" : null) : (absent.approve ? null : "no review button on a merge request") });
     });
@@ -126,7 +126,7 @@ async function prsGitlabShots({ shoot, call }) {
         await visible(page.getByRole("button", { name: /Retry webhook deliveries on 5xx/ })).click();
         await visible(page.getByText("keeps the order per endpoint")).waitFor({ timeout: 60_000 }); await page.waitForTimeout(800);
       }
-      await visible(page.getByRole("button", { name: /Submit review/ })).click();
+      await visible(page.getByRole("button", { name: "Approve…", exact: true })).click();
       await visible(page.getByText(/you started on GitLab/)).waitFor({ timeout: 30_000 }); await page.waitForTimeout(600);
       const text = await page.evaluate(() => document.body.innerText);
       await check(page, `prs-gl-${tag}-review-${size}-${theme}`);

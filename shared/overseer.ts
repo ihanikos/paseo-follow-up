@@ -639,7 +639,7 @@ export const holds = (keys: readonly string[], k: string | null) => k ? keys.som
  * counts, and nothing said elsewhere ends it: whether it still stands is the Assistant's to read. A pick that names no
  * issue counts only while it is their newest message (`latest`: the cards answered in it), and for one start.
  */
-export function pressFor(key: string | null, cards: readonly PressCard[], latest: readonly string[], teams?: Teams): { id: string; once: boolean; note: string | null } | { used: string } | null {
+export function pressFor(key: string | null, cards: readonly PressCard[], latest: readonly string[], teams?: Teams): { id: string; once: boolean; note: string | null; /** When they answered. */ at: number } | { used: string } | null {
   const k = key ? startKeyOf(key) : null;
   let used: string | null = null;
   // Newest answer first; of two in the same millisecond, the later card.
@@ -653,7 +653,7 @@ export function pressFor(key: string | null, cards: readonly PressCard[], latest
     if (!keys || keys.length > 1 && !startKeys([label], teams).length) continue;
     if (!(keys.length ? !!k && holds(keys, k) : latest.includes(c.id) && !(k && forOther(label, teams)))) continue;
     if (keys.length ? c.used.some(x => sameStart(startKeyOf(x), k!)) : c.used.length) { used ??= c.id; continue; }
-    return { id: c.id, once: !keys.length, note: c.answer.words };
+    return { id: c.id, once: !keys.length, note: c.answer.words, at: c.answer.at };
   }
   return used ? { used } : null;
 }

@@ -72,6 +72,9 @@ test("a part of a joined message is judged with its row", async () => {
   }
   assert.equal(await allowed([{ user: joined(["merge #12", APP]), id: `${UUID}2` }]), false, "one alone goes by its row too");
   assert.equal(await allowed([first, { user: joined(["hello", APP], [no.user!, APP]), id: `${UUID}2` }]), false, "a no in it takes back");
+  // Nobody can say who wrote the first message of a chat: another agent's prompt takes nothing back, words that were heard do, and so does each part of a joined one.
+  const firsts = async (user: string) => (await said([{ user, id: `${UUID}2` }])).map(m => !!m.first);
+  assert.deepEqual([await firsts("no wait"), await firsts(spoken("no wait")), await firsts(joined(["no wait", APP], ["hello", APP]))], [[true], [false], [false, false]]);
   const recorded = { ...sourcesOf(), typed: async (_a: string, text: string) => text === "merge #12" ? text : null };
   assert.equal(await allowed([{ user: "merge #12", id: `${UUID}1` }], recorded), true, "sent with Dictation");
   assert.equal(await allowed([{ user: joined(["hello", APP], ["merge #12", APP]), id: `${UUID}2` }], recorded), false, "but not as a part");

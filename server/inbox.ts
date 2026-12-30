@@ -482,7 +482,7 @@ export class Inbox {
   }
 
   /** One brief step on a stored entry, recording what to append and, for a new flagged brief, where it came from. */
-  private step(state: InboxState, agentId: string, event: BriefEvent, at: string, appends: { agentId: string; brief: Brief }[]): void {
+  private step(state: InboxState, agentId: string, event: BriefEvent, at: string, appends: { agentId: string; brief: Brief; unseen?: true }[]): void {
     const e = state.entries[agentId];
     if (!e || !this.o.briefs) return;
     if (event.type === "create" && e.goneAt) return;
@@ -502,18 +502,20 @@ export class Inbox {
       const beside = this.o.briefs.beside?.(agentId, result.brief) ?? [];
       if (beside.length) { const kept = { ...result.brief, beside }; result.appends = result.appends.map(b => b.id === kept.id ? kept : b); result.brief = kept; }
     }
+    // One that a later turn sealed closes without a new chat row; the notes the hook reads still hear it.
+    if (e.brief?.state === "open" && result.brief && result.brief.state !== "open" && result.brief.id === e.brief.id && !result.appends.length) appends.push({ agentId, brief: result.brief, unseen: true });
     e.brief = result.brief;
     for (const b of result.appends) appends.push({ agentId, brief: b });
     if (event.type === "create" && event.flagged) state.briefOrigins = [...state.briefOrigins, { at, origin: briefOrigin(event.content.source) }].slice(-BRIEF_ORIGINS_MAX);
   }
 
-  private async flush(appends: { agentId: string; brief: Brief }[]): Promise<void> {
-    for (const { agentId, brief } of appends) {
-      await this.o.briefs?.sink(agentId, brief).catch(() => undefined);
+  private async flush(appends: { agentId: string; brief: Brief; /** Closed with no chat row to update (sealed). */ unseen?: true }[]): Promise<void> {
+    for (const { agentId, brief, unseen } of appends) {
+      if (!unseen) await this.o.briefs?.sink(agentId, brief).catch(() => undefined);
       // Invariant 280: a settled card leaves the turn-end note (a no-op unless one is kept for this agent).
       if (brief.state !== "open") await this.o.briefs?.replied?.(agentId, []).catch(() => undefined);
       await this.o.briefs?.asks?.(agentId, brief.state === "open" && cardHoldsRow(brief) ? brief.questionIds.length ? brief.questionIds : ["card"] : []).catch(() => undefined);
-      if (brief.state !== "open" && brief.questionIds.length) await this.o.briefs?.settled?.(agentId, brief).catch(() => undefined);
+      if (!unseen && brief.state !== "open" && brief.questionIds.length) await this.o.briefs?.settled?.(agentId, brief).catch(() => undefined);
     }
   }
 

@@ -10,7 +10,7 @@ import { labelQueue } from "../shared/merge-queue";
 import { useRoutedRpc as useRpc } from "./fleet";
 import { Icon, ScrollView, useToast } from "@getpaseo/plugin/client/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { markPrsShown, newestPrs, notePrsNoun, PRS_KEY } from "./prs-entry";
+import { BADGE_KEY, markPrsShown, newestPrs, notePrsNoun, PRS_KEY } from "./prs-entry";
 import { useFeatureOn } from "./features";
 import { copyable, Pressable, Text } from "./text";
 import { RepoMenu, type RepoChoice } from "./repo-menu";
@@ -68,7 +68,7 @@ import { fallbackShown, FALLBACK_MS, keyCopyLinks, PR_FROM_LINK, prLinkOf, type 
 import { canGoBack, goBack, issues } from "./pr-link";
 import type { Description } from "./pr-detail";
 import { useFilesView } from "./pr-detail";
-import { ReviewButton, RevealContext, reviewKey, useQuoting } from "./pr-review";
+import { ReviewButton, Unsent, UNSENT_ROOM, useReview, RevealContext, reviewKey, useQuoting } from "./pr-review";
 import { RichText } from "./rich-text";
 import { openBox } from "./open-words";
 import { askDone, askLine, FIRST_OPEN, useAsked } from "./thread-keys";
@@ -80,7 +80,7 @@ export { CodeText } from "./pr-detail";
 import {
   BATCH_ACTIONS, queueMoving, tagsPr, ago, age, batchOf, forgeActs, buildInbox, inboxInputOf, drawnSections, searchInbox, sectionAsks, countLine, mergeState, narrowWord, isUndoAction, outcomeButton, outcomeOver, outcomeWord, pageColumns, pageOffered, prKey, readFailedEmpty, PREVIEW, railItems, railPill, refusedLine,
   editLink,
-  rowLabel, CUSTOM_MAX, SORTS, statusGlyphs, type Action, type BatchKind, type Column, type Glyph, type Inbox, type InboxPr,
+  rowLabel, CUSTOM_MAX, sortName, waits, waitWords, statusGlyphs, type Action, type BatchKind, type Column, type Glyph, type Inbox, type InboxPr,
   type Outcome, type PageNoun, type PrDetail, type PrInboxView, type PrSections, type Row, type Section, type SectionPref, type Tone,
   offerOf, refuseWhy, stackLabel,
   compactRef, rowSubLine, wideLayout, shareRoom, previews, facesWidth, namedReviewers, peopleFirst, COLUMNS, changesWidth, reviewerName, linkedRow,
@@ -416,7 +416,8 @@ function PrsPageBody({ theme, compact, params, deps, stats, fleet, sidebar, onSe
     if (kept) return setHeldOps(o => [...o, ...ops]);
     setView({ ...v, sections: next });
     // A new or changed filter is searched on the next read, so read now: its section shows its count in seconds.
-    saveSections(next).then(saved => { const now = cache.getQueryData<PrInboxView>(pageKey); if (now) setView({ ...now, sections: saved }); if (filtersChanged(v.sections, saved)) void cache.invalidateQueries({ queryKey: pageKey }); },
+    // The sidebar counts by its own copy once the page is closed or merged over hosts: it reads the saved value now.
+    saveSections(next).then(saved => { void cache.invalidateQueries({ queryKey: BADGE_KEY }); const now = cache.getQueryData<PrInboxView>(pageKey); if (now) setView({ ...now, sections: saved }); if (filtersChanged(v.sections, saved)) void cache.invalidateQueries({ queryKey: pageKey }); },
       e => { toast.error(errorText(e)); void cache.invalidateQueries({ queryKey: pageKey }); });
   };
   // The server's read landed (or failed): what was pressed on the kept list runs now, once, or says why it didn't.
@@ -1089,8 +1090,8 @@ function AskAll({ ctx, section }: { ctx: RowCtx; section: Section }) {
 }
 
 // Wide columns (px). The title takes the free width; a column no visible section fills is left out (pageColumns).
-// action: the cap fits "Add 3 to merge queue" (invariant 829); actionWidth sizes the column to its widest label under it.
-const COL: Partial<Record<Column, number>> = { reviewers: 72, status: 60, changes: 72, updated: 56, action: 180 };
+// updated: fits "waiting 59m". action: the cap fits "Add 3 to merge queue" (invariant 829); actionWidth sizes the column to its widest label under it.
+const COL: Partial<Record<Column, number>> = { reviewers: 72, status: 60, changes: 72, updated: 72, action: 180 };
 /** The Repository column, on a roomy list (`wideLayout`). */
 const REPO_W = 150;
 const firstName = (r: InboxPr["reviewers"][number], row: Row) => reviewerName(r, row.me ?? []).split(" ")[0]!;
@@ -1297,13 +1298,13 @@ function StackedRow({ ctx, row, first, section, rail, left, draw }: { ctx: RowCt
 function SortLabel({ ctx, section }: { ctx: RowCtx; section: Section }) {
   const { theme } = ctx; const c = theme.colors; const tr = useText();
   const ref = useRef<View>(null);
-  const tip = tr("prs.stack.sortedBy", { sort: SORTS[section.sort] });
+  const tip = tr("prs.stack.sortedBy", { sort: sortName(section.sort, section.id) });
   const at = (): MenuAnchor => { const b = (ref.current as unknown as DomNode | null)?.getBoundingClientRect?.() as { right?: number; left: number; bottom: number } | undefined; return b ? { x: (b.right ?? b.left) - 220, y: b.bottom + 4 } : null; };
   return <View ref={ref} collapsable={false}>
     <Pressable {...hoverTitle(tip)} accessibilityRole="button" accessibilityLabel={tip} onPress={() => ctx.openGear(section.id, at(), ref.current as unknown as DomNode | null)}
       style={state => ({ ...focusRing(focused(state), c), flexDirection: "row", alignItems: "center", gap: 4, minHeight: ctx.compact ? 44 : 26, paddingHorizontal: 6, borderRadius: 6, backgroundColor: hovered(state) ? c.surface1 : "transparent" })}>
       <Icon name="ArrowDownWideNarrow" size={12} color={c.foregroundMuted} />
-      <Text numberOfLines={1} style={{ color: c.foregroundMuted, fontSize: 12 }}>{SORTS[section.sort]}</Text>
+      <Text numberOfLines={1} style={{ color: c.foregroundMuted, fontSize: 12 }}>{sortName(section.sort, section.id)}</Text>
     </Pressable>
   </View>;
 }
@@ -1357,7 +1358,7 @@ function WideRow({ ctx, row, first, grid, section, rail, }: { ctx: RowCtx; row: 
       case "changes": return <Text key={k} numberOfLines={1} style={{ width: widths.changes, textAlign: "right", fontSize: 12, fontVariant: ["tabular-nums"], opacity: floating ? 0 : 1 }}>
         {p.additions + p.deletions > 0 && <><Text style={{ color: c.statusSuccess }}>{`+${p.additions}`}</Text><Text style={{ color: c.foregroundMuted }}>{" "}</Text><Text style={{ color: c.statusDanger }}>{`−${p.deletions}`}</Text></>}
       </Text>;
-      case "updated": return <Text key={k} style={{ width: widths.updated, textAlign: "right", color: c.foregroundMuted, fontSize: 12, fontVariant: ["tabular-nums"], opacity: floating ? 0 : 1 }}>{age(p, now)}</Text>;
+      case "updated": return <Text key={k} {...hoverTitle(waitWords(p, now, section))} style={{ width: widths.updated, textAlign: "right", color: c.foregroundMuted, fontSize: 12, fontVariant: ["tabular-nums"], opacity: floating ? 0 : 1 }}>{age(p, now, section)}</Text>;
       case "action": return <View key={k} style={{ width: widths.action, paddingLeft: 4, alignItems: "flex-end" }}><ActionCell ctx={ctx} row={row} show={row.restful || hw.shown} /></View>;
       default: return null;
     }
@@ -1397,7 +1398,8 @@ function WideRow({ ctx, row, first, grid, section, rail, }: { ctx: RowCtx; row: 
 /**
  * The narrow row's meta line: #N and the word, then the columns folded in, glyphs in their tones, changes last. Each
  * part is whole: one that doesn't fit wraps onto a second line the box clips, so the line drops parts from the end
- * (changes first) and never draws half a number.
+ * (changes first) and never draws half a number. In Needs your review the second line shows too, so a long team name
+ * never costs the row its wait. Each part's dot stands before it, and a line's first dot falls outside the box.
  */
 function MetaLine({ ctx, row, section }: { ctx: RowCtx; row: Row; section: string }) {
   const { theme, now, compact } = ctx; const c = theme.colors;
@@ -1414,14 +1416,14 @@ function MetaLine({ ctx, row, section }: { ctx: RowCtx; row: Row; section: strin
     <View style={{ flexDirection: "row", marginHorizontal: -4 }}>{statusGlyphs(p, row.me).filter(g => !g.unknown).map(g => <GlyphIcon key={g.what} theme={theme} g={g} p={p} me={row.me} touch={compact} size={ic} />)}</View>,
     // After the icons: the rail beside the row already shows the stack, and the approval must not be what is dropped.
     row.stack && <StackPlace theme={theme} row={row} stack={ctx.inbox.stacks.get(row.key)?.prs} elsewhere={elsewhereOf(ctx, row, section)} size={ic} fontSize={fs} lineHeight={lh} />,
-    <Text style={[num, { color: c.foregroundMuted }]}>{age(p, now)}</Text>,
+    <Text style={[num, { color: c.foregroundMuted }]}>{age(p, now, section)}</Text>,
     p.additions + p.deletions > 0 && <Text style={num}><Text style={{ color: c.statusSuccess }}>{`+${p.additions}`}</Text> <Text style={{ color: c.statusDanger }}>{`−${p.deletions}`}</Text></Text>,
   ].filter(Boolean);
-  return <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", height: lh, overflow: "hidden" }}>
+  return <View style={{ maxHeight: waits(p, section) ? lh * 2 : lh, overflow: "hidden" }}><View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", marginLeft: -17 }}>
     {parts.map((x, i) => <View key={i} style={{ flexDirection: "row", alignItems: "center", gap: 3, flexShrink: 0, height: lh }}>
-      {i > 0 && <Text style={{ color: c.foregroundMuted, fontSize: fs, lineHeight: lh, marginHorizontal: 5 }}>·</Text>}{x}
+      <Text style={{ width: 14, textAlign: "center", color: c.foregroundMuted, fontSize: fs, lineHeight: lh }}>·</Text>{x}
     </View>)}
-  </View>;
+  </View></View>;
 }
 
 function NarrowRow({ ctx, row, first, section, rail }: { ctx: RowCtx; row: Row; first: boolean; section: string; rail?: { up: boolean; down: boolean } }) {
@@ -1684,8 +1686,9 @@ function PrPane({ ctx, row, width, phone = false, onSwitch, onClose, read, back,
   const rail = stack && stack.prs.length > 1 && !(session && stack.prs.every(p => session.has(prKey(p)))) ? <StackRail ctx={ctx} row={row} prs={stack.prs} compact={compact} onSwitch={onSwitch} /> : null;
   const anchorLine = description.detail && (description.detail.threads.length > 0 || description.detail.files.length > 0)
     ? <AnchorLine ctx={ctx} detail={description.detail} inCode={!!session} active={active} onJump={jump} onHeight={h => { anchorH.current = h; setHeldH(h); }} /> : null;
+  const { waits } = useReview({ key: row.key, repo: p.repo, headSha: p.headSha }, !session);
   const filesRoom = useMemo(() => ({ all: !!session, held: anchorLine ? heldH : 0, full: room?.full, setFull: room?.setFull, onScroll, scroller: scroll }), [!anchorLine, heldH, room?.full, room?.setFull, !session]);
-  const body = <ScrollView ref={scroll as never} style={[STABLE_GUTTER, { flex: 1 }]} contentContainerStyle={{ paddingBottom: phone ? 24 : 48 }} stickyHeaderIndices={anchorLine ? [1] : undefined}
+  const body = <ScrollView ref={scroll as never} style={[STABLE_GUTTER, { flex: 1 }]} contentContainerStyle={{ paddingBottom: phone ? 24 : waits.length ? UNSENT_ROOM : 48 }} stickyHeaderIndices={anchorLine ? [1] : undefined}
     scrollEventThrottle={32} onScroll={(e: { nativeEvent: { contentOffset: { y: number }; contentSize?: { height: number }; layoutMeasurement?: { height: number } } }) => {
       const n = e.nativeEvent; scrollY.current = n.contentOffset.y; for (const hear of heard.current) hear();
       spy(ended.current = !!n.contentSize && !!n.layoutMeasurement && n.contentOffset.y + n.layoutMeasurement.height >= n.contentSize.height - 4);
@@ -1697,11 +1700,13 @@ function PrPane({ ctx, row, width, phone = false, onSwitch, onClose, read, back,
         edit={editLink(row)} facts={wide => <Facts ctx={ctx} row={row} state={state} compact={compact} folded={!wide} detail={description.detail} />} /></RevealContext.Provider></FilesRoomContext.Provider>
     </View>
   </ScrollView>;
-  if (!phone || session) return <View testID="follow-up-pr-pane" style={{ flex: 1, minWidth: 0, backgroundColor: c.surface0 }}>{body}</View>;
+  const waiting = !session && <Unsent ctx={{ theme, compact: phone }} k={row.key} all={waits} onSubmit={() => ctx.openReview(row.key, "comment")} />;
+  if (!phone || session) return <View testID="follow-up-pr-pane" style={{ flex: 1, minWidth: 0, backgroundColor: c.surface0 }}>{body}{waiting}</View>;
   // Phone: the actions sit in the dock, under the content.
   return <View style={{ flex: 1 }}>
     {body}
     {ctx.notice}
+    {waiting}
     <View style={{ borderTopWidth: 1, borderTopColor: c.border, paddingHorizontal: 16, paddingTop: 10, backgroundColor: c.surface0, ...bottomInset(true) }}>
       <ActionsRow ctx={{ ...ctx, compact: true }} row={row} state={state} dock />
     </View>
@@ -1766,7 +1771,7 @@ function ActionsRow({ ctx, row, state, dock = false }: { ctx: RowCtx; row: Row; 
   </View>;
   // The queue's next step right under its line, on a PR it can't land (invariant 1235).
   const nextLine = row.next ? <NextLine theme={theme} compact={dock || compact} text={row.next} /> : null;
-  // The review button (invariant 384): Approve split with Request changes… and Comment…, Submit review · N once written.
+  // The review button (invariant 384): Approve split with Request changes… and Comment…, Approve… once written.
   const reviewTarget = { key: row.key, repo: p.repo, headSha: p.headSha, url: p.url, mine: row.mine, review: row.section === "review", open: p.state === "OPEN" };
   const reviewOn = forgeActs(p.repo, "approve") && p.state === "OPEN" && (row.section === "review" || !!row.reviewing);
   const review = reviewOn ? <ReviewButton ctx={{ theme, compact: dock || compact, openLink: ctx.openLink }} pr={reviewTarget} dock={dock} busy={busy}

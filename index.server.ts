@@ -157,6 +157,7 @@ import { AgentHooks, guardOff } from "./server/agent-hooks";
 import { PrGuardSocket } from "./server/pr-guard-socket";
 import { PrShellGuard, ShellFacts, takesSteps } from "./server/pr-shell-guard";
 import { StepPermissions } from "./server/step-permissions";
+import { LostCards } from "./server/step-cards-together";
 import { CodexHooks } from "./server/codex-hooks";
 import { NO_SESSION, withSessionMcp } from "./server/session-mcp";
 import { attachableTools, nativeTools, nativeToolsAvailable, PREFIX, toolDelivery, type Invoke, type Live } from "./server/native-tools";
@@ -2625,7 +2626,7 @@ export default function contribute(host: PluginServerContext) {
     bot: () => telegram.botId(), shown: (text, plain) => telegram.outgoing(text, plain ? "plain" : "html"), question: decisionNow, longest: 4096, piece: 4096, // Telegram's most in one message
     send: async (route, text, key, agentId, buttons, pictures) => {
       const r = await (await telegramInbound()).reply(route.chatId, text, key, await lineAuthor(agentId), route.replyTo ?? null, buttons, pictures); // a decision goes only to a chat someone is paired in
-      return r.sent && r.messageId !== null ? { id: r.messageId, pictures: r.pictures ?? 0, notes: r.notes ?? [], before: !!r.duplicate } : null;
+      return r.sent && r.messageId !== null ? { id: r.messageId, pictures: r.pictures ?? 0, notes: r.notes ?? [], before: !!r.duplicate, read: r.read } : null;
     },
     edit: async (chatId, messageId, text, buttons) => (await telegramInbound()).edit(chatId, messageId, text, buttons), // a sent decision: someone is paired
     // Exactly as the card's send: the developer's answer, through the message queue to the agent that asked.
@@ -2741,12 +2742,11 @@ export default function contribute(host: PluginServerContext) {
       const { loadPictures } = await import("./server/telegram-pictures");
       pictures = await loadPictures(images, { root, cardFile: hash => cards.pictureFile(hash) });
     }
-    const { asReadThere } = await import("./server/telegram-pictures"), read = (went?: Parameters<typeof asReadThere>[3]) => asReadThere((t, mode) => telegram.outgoing(t, mode), text, pictures, went);
-    const messages = dry ? await read() : null;
+    const { asItWent, asReadThere } = await import("./server/telegram-pictures"), messages = dry ? await asReadThere((t, mode) => telegram.outgoing(t, mode), text, pictures) : null;
     if (dry) return messages ? { sent: false, messageId: null, dryRun: true as const, messages } : { sent: false, messageId: null, dryRun: true as const, filtered: true as const };
-    const went = await inbound.reply(chatId, text ?? "", `${actorBy(actor)}:${key}`, by, null, [], pictures);
+    const { read, ...went } = await inbound.reply(chatId, text ?? "", `${actorBy(actor)}:${key}`, by, null, [], pictures);
     // What really went. The same key again sent nothing now, so there is nothing to show (`duplicate` says so).
-    const seen = went.sent && !went.duplicate ? await read(went) : null, result = { ...went, ...(seen ? { messages: seen } : {}) };
+    const result = { ...went, ...(read ? { messages: asItWent({ ...went, read }) } : {}) };
     if (result.sent && actor.kind === "agent" && by.kind === "assistant") void owedKept?.spoke("telegram", String(chatId), null);
     return result; // its notes name every picture that didn't go (unreadable or refused), as the developer read them
   });
@@ -3002,9 +3002,9 @@ export default function contribute(host: PluginServerContext) {
       if (put && !await line.answersCount()) put.messages.push("(Without the buttons: answers in Slack don't count on this app yet, so each decision has a link to Paseo instead.)");
       return put ? { ts: put.id, ...wentOut(put, dry) } : { sent: false, ts: null, filtered: true as const };
     }
-    const messages = [(await import("./server/slack-text")).slackText.read(await line.outgoing(text!))];
-    if (dry) return { sent: false, ts: null, dryRun: true as const, messages };
-    const went = await inbound.reply(text!, `${actorBy(actor)}:${key}`, by, thread), result = { ...went, ...(went.sent && !went.duplicate ? { messages } : {}) };
+    const { slackText } = await import("./server/slack-text");
+    if (dry) return { sent: false, ts: null, dryRun: true as const, messages: [slackText.read(await line.outgoing(text!))] };
+    const { read, ...went } = await inbound.reply(text!, `${actorBy(actor)}:${key}`, by, thread), result = { ...went, ...(read ? { messages: [slackText.read(read.text)] } : {}) };
     if (result.sent && actor.kind === "agent" && by.kind === "assistant") void owedKept?.spoke("slack", await inbound.dm(), thread ?? null);
     return result;
   });
@@ -5064,14 +5064,20 @@ export default function contribute(host: PluginServerContext) {
     facts: shellFacts, gate: stepGate, context: stepContext, permissions: stepPermissions, log: line => console.warn(`[follow-up] ${line}`),
     workflow: async repo => workflowFor(await prWorkflow.read(), repo, reviewRules().logins).workflow, mine: key => minePr(key),
   });
-  const guardSocket = new PrGuardSocket(directory, { takes: takesSteps, check: call => ready.then(() => shellGuard.check(call)) });
+  // An agent told to wait for a card hears it when that card is dismissed or closes: whichever way, the store changed.
+  const waitedCards = new LostCards({ store, holders: questionHolders, log: line => console.warn(`[follow-up] ${line}`),
+    send: ({ key, agent, workspaceId, text }) => queue.enqueueOnce(key, { id: key, kind: "message", key: workspaceId, ref: { agentId: agent }, messageId: stableMessageId(key), text, priority: "now", state: "queued" }) });
+  const changedBeforeCards = store.onChanged;
+  store.onChanged = async state => { await changedBeforeCards(state); void waitedCards.look(state); };
+  void ready.then(() => stopped || loadError ? undefined : waitedCards.start(), () => undefined);
+  const guardSocket = new PrGuardSocket(directory, { takes: takesSteps, check: (call, gone) => ready.then(() => agentWrite(() => shellGuard.check(call, gone))) });
   void ready.then(() => stopped || loadError ? undefined : guardSocket.start()).catch(error => console.warn(`[follow-up] the shell guard isn't running: ${error instanceof Error ? error.message : String(error)}`));
   stepCards = new CardWorkers(workspaceId => new CardActs({
     at: workspaceId, store, reachable: () => dispatcher.reachable(), dry: (tool, args) => tool === "pr_answers" ? prAnswers.plan(args as never) : stepDry(args as StepArgs), world: cardWorld,
-    send: questionId => engine.sendAnswer(workspaceId, questionId), asked: () => feeds.home(), log: line => console.warn(`[follow-up] ${line}`),
+    send: questionId => engine.sendAnswer(workspaceId, questionId), asked: () => feeds.home(), over: () => engine.turnedDown?.(workspaceId), log: line => console.warn(`[follow-up] ${line}`),
   }));
   cardActs = new CardActs({
-    store, reachable: () => dispatcher.reachable(),
+    store, over: () => engine.turnedDown?.(ASSISTANT_KEY), reachable: () => dispatcher.reachable(),
     dry: async (tool, args, carries) => {
       if (tool === "pr_step") return stepDry(args as StepArgs);
       if (tool === "pr_answers") return prAnswers.plan(args as never);
@@ -6065,7 +6071,7 @@ export default function contribute(host: PluginServerContext) {
     gateway.directory.onAgentsChanged = () => {};
     gateway.directory.onWorkspacesRead = () => {}; workspaceStates.stop();
     clearInterval(reviewTimer); archiveReview.stop();
-    stopped = true; prAnswers.stop(); void guardSocket.stop(); stepPermissions.stop(); cardActs?.stop(); stepCards?.stop(); void terminalRuns.stop(); terminalOutput.stop(); terminalScreens.stop(); void prReviewsMade?.then(r => r.held.stop(), () => undefined); signInMade?.stop(); wait.close(); updater.stop(); pluginMove.stop(); governor.stop(); if (timer) clearTimeout(timer); if (aboutTimer) clearTimeout(aboutTimer); if (linkedTimer) clearTimeout(linkedTimer); if (titleTimer) clearTimeout(titleTimer); if (reportTimer) clearTimeout(reportTimer); aiJobs.stop(); inboundKept?.stop(); relayKept?.stop(); answersKept?.stop(); bundleKept?.stop(); owedKept?.stop(); void telegram.stop(); void slackKept?.stop(); slackHandoverKept?.stop(); slackInboundKept?.stop(); slackRelayKept?.stop(); slackVoicePool?.close(); voicePoolKept?.close(); dispatcher.stop(); heldPlans.stop(); ranker = null; if (inboxTimer) clearTimeout(inboxTimer); inbox.stop(); fullConversations.stop(); queue.stop(); rpcTiming.stop(); if (hookTimer) clearInterval(hookTimer); clearInterval(ghCommandsTimer); if (dueTimer) clearInterval(dueTimer); if (prsWarmTimer) clearTimeout(prsWarmTimer); memoryWatch?.stop(); displayOff?.(); usageWatch?.close(); removers.forEach(remove => remove());
+    stopped = true; prAnswers.stop(); void guardSocket.stop(); waitedCards.stop(); stepPermissions.stop(); cardActs?.stop(); stepCards?.stop(); void terminalRuns.stop(); terminalOutput.stop(); terminalScreens.stop(); void prReviewsMade?.then(r => r.held.stop(), () => undefined); signInMade?.stop(); wait.close(); updater.stop(); pluginMove.stop(); governor.stop(); if (timer) clearTimeout(timer); if (aboutTimer) clearTimeout(aboutTimer); if (linkedTimer) clearTimeout(linkedTimer); if (titleTimer) clearTimeout(titleTimer); if (reportTimer) clearTimeout(reportTimer); aiJobs.stop(); inboundKept?.stop(); relayKept?.stop(); answersKept?.stop(); bundleKept?.stop(); owedKept?.stop(); void telegram.stop(); void slackKept?.stop(); slackHandoverKept?.stop(); slackInboundKept?.stop(); slackRelayKept?.stop(); slackVoicePool?.close(); voicePoolKept?.close(); dispatcher.stop(); heldPlans.stop(); ranker = null; if (inboxTimer) clearTimeout(inboxTimer); inbox.stop(); fullConversations.stop(); queue.stop(); rpcTiming.stop(); if (hookTimer) clearInterval(hookTimer); clearInterval(ghCommandsTimer); if (dueTimer) clearInterval(dueTimer); if (prsWarmTimer) clearTimeout(prsWarmTimer); memoryWatch?.stop(); displayOff?.(); usageWatch?.close(); removers.forEach(remove => remove());
     // One deadline for every wait (worker-stop-never-waits-on-a-stuck-pass, server/teardown.ts): start-up and the work
     // in flight may be stuck on a daemon or CLI that never answers. Work that ends inside the deadline is saved; what
     // outlives it can't write, because the store closes before the lock is released. Nothing is awaited before

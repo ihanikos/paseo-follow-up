@@ -34,7 +34,8 @@ export const unlocked = () => new Error("Follow-up is waiting for its previous w
 export function awaitLock(directory: string): void { const at = resolve(directory); if (!gates.has(at)) gates.set(at, new Gate()); }
 /**
  * The lock is held. Reads begun before it land first, so none of them is kept either; the reads that replace them are done
- * when this returns. `stopping`: the worker stopped meanwhile and may have given the lock back, so nothing opens or saves.
+ * when this returns. `stopping`: the worker stopped meanwhile and may have given the lock back, so nothing opens or saves,
+ * and what waits for the lock (`held`) never runs.
  */
 export async function lockHeld(directory: string, stopping: () => boolean = () => false): Promise<void> {
   const at = resolve(directory), gate = gates.get(at);
@@ -48,6 +49,7 @@ export async function lockHeld(directory: string, stopping: () => boolean = () =
   const again = [...gate.forget].map(async forget => forget());
   gate.forget.clear();
   await Promise.allSettled(again);
+  if (stopping()) { gate.open = false; return; }
   gate.settle();
 }
 export interface BeforeLock {

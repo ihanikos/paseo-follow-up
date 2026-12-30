@@ -133,14 +133,17 @@ export const isUpdateRow = (r: { key: string }): boolean => r.key.startsWith("up
 type WalkRow = { key: string; section: string; open: { kind: string } };
 /** What the reader walks through Needs you (Previous/Next, the ask that takes a gone one's place): the asks, never the update. */
 export const readerAsks = <R extends WalkRow>(rows: readonly R[]): R[] => rows.filter(r => r.section === "needs" && r.open.kind !== "overview" && !quietNeedsRow(r) && !isUpdateRow(r));
+/** What the Overview's Needs-you card browses: the asks, then the cards whose command runs, with their terminal and Stop (a-running-command-needs-nobody). */
+export const boardAsks = <R extends WalkRow & { quiet?: boolean }>(rows: readonly R[]): R[] => [...readerAsks(rows), ...rows.filter(r => r.section === "needs" && r.quiet)];
 /** Needs you's quiet rows, never an ask or a count: Your questions, and what waits on others (alike-asks-are-one-row). */
 export const quietNeedsRow = (r: { open: { kind: string }; quiet?: boolean }): boolean => !!r.quiet || r.open.kind === "questions" || r.open.kind === "waiting";
 /**
  * The reader's "Needs you · 2 of 3": the rows of the open row's section, an update counted apart from the asks and
- * named "Updates" (invariant 281), so the header never counts news as a Needs-you item.
+ * named "Updates" (invariant 281), so the header never counts news as a Needs-you item. A quiet row (a running command)
+ * has no place among them: `at` 0.
  */
 export function readerPlace<R extends WalkRow>(sel: R, rows: readonly R[]): { updates: boolean; at: number; of: number } {
-  const same = rows.filter(r => r.section === sel.section && r.open.kind !== "found" && isUpdateRow(r) === isUpdateRow(sel));
+  const same = rows.filter(r => r.section === sel.section && r.open.kind !== "found" && isUpdateRow(r) === isUpdateRow(sel) && !quietNeedsRow(r));
   return { updates: isUpdateRow(sel), at: same.indexOf(sel) + 1, of: same.length };
 }
 

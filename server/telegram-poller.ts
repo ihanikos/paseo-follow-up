@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
-import { readFile } from "node:fs/promises";
 import { writeFileAtomic } from "./atomic-write";
+import { jsonIfThere, NotRead } from "./kept-file";
 import { backoffMs, TRANSPORT_OFF, type TransportStatus } from "../shared/channel";
 import { redact, TelegramError, telegramApi, type TelegramApi, type TgUpdate } from "./telegram-api";
 
@@ -47,7 +47,7 @@ export const DONE_KEPT = 1000;
 /** Whose file it is: the token's `botKey`, and the one it had before the last renewal, in case the token's own file wasn't written after it. */
 type Owner = { bot: string; was?: string };
 type Saved = { version: 1; offset: number } & Owner;
-type Entry = { update: TgUpdate; tries: number; state: "pending" | "failed"; at: number; error?: string };
+type Entry = { update: TgUpdate; tries: number; state: "pending" | "failed"; at: number; error?: string; /** Failed reads in a row (NotRead): they only make the wait longer, and are no try of its own. */ unread?: number };
 type Journal = { version: 1; entries: Entry[]; done: number[] } & Owner;
 
 /** A short, one-way id for a token: tells bots apart without keeping the token. */
@@ -115,17 +115,32 @@ export class TelegramPoller {
   private async run(): Promise<void> {
     let lastToken: string | null = null;
     let offset: number | undefined;
+    let unread = 0, before: TransportStatus | null = null;
     while (this.running) {
-      const token = await this.o.token().catch(() => null);
-      if (!token) { this.status_ = { ...TRANSPORT_OFF }; lastToken = null; this.journal = null; await this.idle(); continue; }
-      if (token !== lastToken) {
+      let token: string | null, now = true;
+      try {
+        token = await this.o.token();
         // Under the lock, and only if it's still the token: a renewal rewrites both files and the token as one step.
-        const now = await this.locked(async () => {
-          if (await this.o.token().catch(() => null) !== token) return false;
-          offset = await this.readOffset(botKey(token));
-          this.journal = await this.journalOf(botKey(token));
+        if (token && token !== lastToken) now = await this.locked(async () => {
+          if (await this.o.token() !== token) return false;
+          const key = botKey(token!), journal = await this.journalOf(key);
+          offset = await this.readOffset(key);
+          this.journal = journal;
           return true;
         });
+      } catch (error) {
+        // Not "no bot": it can't be known now, so it is asked again (a-failed-read-is-not-nothing).
+        if (!this.running) break;
+        before ??= this.status_;
+        const wait = backoffMs(++unread, { ...this.backoff, random: this.o.random }), text = String((error as Error)?.message ?? error), lastError = lastToken ? redact(text, lastToken) : text;
+        this.status_ = { ...this.status_, state: "backoff", failures: unread, lastError, retryInMs: wait };
+        this.o.log?.(`telegram: ${lastError}; retrying in ${Math.round(wait / 1000)} s`);
+        await this.idle(wait);
+        continue;
+      }
+      if (before) { this.status_ = before; before = null; unread = 0; }
+      if (!token) { this.status_ = { ...TRANSPORT_OFF }; lastToken = null; this.journal = null; await this.idle(); continue; }
+      if (token !== lastToken) {
         if (!now) continue;
         lastToken = token;
         this.status_ = { ...TRANSPORT_OFF, state: "polling" };
@@ -212,11 +227,13 @@ export class TelegramPoller {
             });
           } catch (error) {
             const message = redact(String((error as Error)?.message ?? error), token).slice(0, 200);
-            entry.tries++; entry.error = message;
+            // What couldn't be read is no fault of the message's: it is never set aside for that.
+            if (error instanceof NotRead) entry.unread = (entry.unread ?? 0) + 1; else { entry.tries++; delete entry.unread; }
+            entry.error = message;
             if (entry.tries >= MAX_TRIES) entry.state = "failed";
             await this.locked(() => this.saveJournal(j));
-            this.o.log?.(`telegram: handling update ${entry.update.update_id} failed (try ${entry.tries}): ${message}${entry.state === "failed" ? "; set aside" : ""}`);
-            if (entry.state === "pending") { this.retryLater(token, entry.tries); return; }
+            this.o.log?.(`telegram: handling update ${entry.update.update_id} failed (try ${entry.unread ?? entry.tries}): ${message}${entry.state === "failed" ? "; set aside" : ""}`);
+            if (entry.state === "pending") { this.retryLater(token, entry.unread ?? entry.tries); return; }
           }
         }
       } while (this.drainAgain && this.running);
@@ -251,11 +268,8 @@ export class TelegramPoller {
   /** The journal of the token with this key: the one in memory when it's that token's (a drain may hold it), else the file's. */
   private async journalOf(key: string): Promise<Journal> {
     if (this.journal && owns(this.journal, key)) return this.journal;
-    try {
-      const j = JSON.parse(await readFile(this.o.journalFile, "utf8")) as Journal;
-      if (j?.version === 1 && owns(j, key) && Array.isArray(j.entries) && Array.isArray(j.done)) return j;
-    } catch { /* none yet */ }
-    return this.emptyJournal(key);
+    const j = await jsonIfThere<Journal>(this.o.journalFile);
+    return j?.version === 1 && owns(j, key) && Array.isArray(j.entries) && Array.isArray(j.done) ? j : this.emptyJournal(key);
   }
 
   private async saveJournal(j: Journal): Promise<void> {
@@ -263,10 +277,8 @@ export class TelegramPoller {
   }
 
   private async readOffset(key: string): Promise<number | undefined> {
-    try {
-      const saved = JSON.parse(await readFile(this.o.offsetFile, "utf8")) as Saved;
-      return saved?.version === 1 && owns(saved, key) && Number.isSafeInteger(saved.offset) ? saved.offset : undefined;
-    } catch { return undefined; }
+    const saved = await jsonIfThere<Saved>(this.o.offsetFile);
+    return saved?.version === 1 && owns(saved, key) && Number.isSafeInteger(saved.offset) ? saved.offset : undefined;
   }
 
   private async saveOffset(token: string, offset: number): Promise<void> {

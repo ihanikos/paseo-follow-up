@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { fakeServer, hangingHost, type Registered } from "./support/hanging-host";
 import { seed } from "./support/seed";
 import { FIXTURE } from "./support/sample-input";
+import { compact } from "../server/mcp.mjs";
 import { serveWorkerPaseo } from "./support/worker-paseo";
 
 /**
@@ -27,7 +28,9 @@ test("needs_you done names the card that still asks, and withdraw_question \"car
   const call = (name: string, input: object) => { const h = handlers.get(name) as Registered; assert.ok(h, name); return h.input.parseAsync({ agentId: FIXTURE.agentId, ...input }).then(i => h.run(i, { paseo })) as Promise<any>; };
   const done = () => call("follow.needs-you", { kind: "done", ask: "Nothing needed. Both are in." });
 
-  const note = (await done()).note;
+  const reply = await done(), note = reply.note;
+  // What the agent gets is the short form of it, native or over the bridge.
+  assert.equal((compact("needs_you", {}, reply) as { note?: string }).note, note);
   assert.match(note, /still open in Needs you: "Get dana or lee to approve #12"/); assert.match(note, /withdraw_question with id "card"/);
   const back = await call("follow.withdraw-question", { id: "card", reason: "It merged." });
   assert.deepEqual([back.brief.state, back.brief.outcome, back.question], ["superseded", "The agent took this back · It merged", undefined]);

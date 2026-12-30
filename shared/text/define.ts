@@ -21,9 +21,9 @@ export function texts<const D extends TextDef>(def: () => D): () => D {
 let tablesBuilt = 0;
 export const builtTables = (): number => tablesBuilt;
 
-/** The English of a definition, nested like it. */
+/** The English of a definition, nested like it. In the packed client a leaf is its English alone (`stripTranslatorNotes`). */
 export function textOf<D extends TextDef>(def: D): TextOf<D> {
-  return Object.fromEntries(Object.entries(def).map(([key, value]) => [key, isLeaf(value) ? value[0] : textOf(value)])) as TextOf<D>;
+  return Object.fromEntries(Object.entries(def).map(([key, value]) => [key, typeof value === "string" ? value : isLeaf(value) ? value[0] : textOf(value)])) as TextOf<D>;
 }
 
 /** Every key's note, flattened ("moves.signOff" → note). */

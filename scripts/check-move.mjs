@@ -78,8 +78,8 @@ async function variant(tree, version, broken) {
   const pkg = JSON.parse(await readFile(join(dir, "package/package.json"), "utf8")); pkg.version = version;
   await writeFile(join(dir, "package/package.json"), JSON.stringify(pkg, null, 2));
   if (broken) {
-    const entry = join(dir, "package/index.server.ts"); const source = await readFile(entry, "utf8");
-    const patched = source.replace("let loadError: string | null = null;", "let loadError: string | null = \"Broken on purpose by scripts/check-move.mjs.\";");
+    const entry = join(dir, "package/index.server.tsx"); const source = await readFile(entry, "utf8");
+    const patched = source.replace("let loadError = null;", "let loadError = \"Broken on purpose by scripts/check-move.mjs.\";");
     assert.notEqual(patched, source, "the broken build patches loadError");
     await writeFile(entry, patched);
   }

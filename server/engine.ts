@@ -211,8 +211,8 @@ export class Engine {
   wording: TaskWording = {};
   private runningBackground = false;
   /** Per workspace: the state object its last tick left, that tick's runtime (JSON) and when it last observed in full. */
-  /** The discovery rows (JSON) the last tick applied, and the state that write left. */
-  private lastDiscovery: { rows: string; state: State; at: number } | null = null;
+  /** The discovery rows (JSON) the last tick applied, and the state that write left: only to know it again, so held weakly. */
+  private lastDiscovery: { rows: string; state: WeakRef<State>; at: number } | null = null;
   private observedPass = new Map<string, { w: Workspace; runtime: string; at: number; dueAt: number }>();
   /** The outside run each workspace's tick last read (by identity: the reader returns the same object until it changes). */
   private outsideSeen = new Map<string, OutsideRun | null | undefined>();
@@ -323,12 +323,12 @@ export class Engine {
       // ~150 small objects, so their JSON is cheap.
       const rowsKey = JSON.stringify(discovered);
       const lastDiscovery = this.lastDiscovery;
-      const fresh = !lastDiscovery || lastDiscovery.rows !== rowsKey || lastDiscovery.state !== saved || cacheAge(this.now(), lastDiscovery.at) >= OBSERVE_FULL_MS;
+      const fresh = !lastDiscovery || lastDiscovery.rows !== rowsKey || lastDiscovery.state.deref() !== saved || cacheAge(this.now(), lastDiscovery.at) >= OBSERVE_FULL_MS;
       if (fresh) await this.store.mutate(state => {
         applyDiscovery(state, discovered.filter(row => followsByDefault(state, row) || saved.workspaces.some(w => w.id === row.id && w.enable_tracking && !w.archived)), this.now());
         migrateActiveScope(state, new Set(discovered.filter(row => row.active !== false).map(row => row.id)));
       });
-      this.lastDiscovery = { rows: rowsKey, state: await this.store.snapshot(), at: fresh ? this.now() : lastDiscovery!.at };
+      this.lastDiscovery = { rows: rowsKey, state: new WeakRef(await this.store.snapshot()), at: fresh ? this.now() : lastDiscovery!.at };
     }
     // Dormant workspaces stay listed but cost nothing: no PR or agent observation until they're active again.
     let current = await this.store.snapshot();

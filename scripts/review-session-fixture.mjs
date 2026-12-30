@@ -145,6 +145,9 @@ export const FILES = Object.fromEntries(Object.entries(F).map(([n, fs]) => [n, f
 const size = n => ({ add: FILES[n].reduce((t, f) => t + f.add, 0), del: FILES[n].reduce((t, f) => t + f.del, 0), files: FILES[n].length });
 /** PRs that got a push while a render ran: GitHub's answers carry their new head. */
 export const PUSHED = new Set();
+/** The PRs where the developer has a review open on GitHub, with one comment in it. */
+export const STARTED = new Set();
+export const started = n => ({ nodes: STARTED.has(n) ? [{ id: `PRR_open${n}`, body: "", viewerDidAuthor: true, commit: { oid: `7d1e${n}a` }, comments: { totalCount: 1, nodes: [{ id: `c_open${n}`, body: "Is this the right name?", path: "README.md", originalLine: 3, replyTo: null }] } }] : [] });
 /** What that push did to #6131: "same" (only its base moved), "changed" (its code too), "unsaid" (GitHub's list doesn't say which commit it is of). */
 export const PUSH = { did: "same" };
 export const pushed = text => [...PUSHED].reduce((t, n) => t.replaceAll(`7d1e${n}a`, `8f2e${n}${({ same: "b", changed: "c", unsaid: "d" })[PUSH.did]}`), PUSH.did === "changed" ? text.replaceAll("const LIMIT = 10;", "const LIMIT = 5;") : PUSH.did === "unsaid" ? text.replaceAll("?ref=7d1e6131a", "") : text);

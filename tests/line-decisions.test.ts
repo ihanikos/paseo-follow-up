@@ -27,10 +27,10 @@ const COMMAND = "Hi Dana,\n\n  run `make menu` & send *all* of <menu.txt>.\n\n@c
 
 type Sent = { text: string; key: string; to: string | null | undefined; buttons: Button[][]; plain: boolean };
 /** One line with its store on disk; `make` is the worker after a restart. `world` is what Follow-up holds of the questions. */
-async function line(t: T, channel: string, text: DecisionText, over: { shown?: (words: string) => Promise<string | null>; send?: (key: string) => void; directory?: string; longest?: number; piece?: number } = {}) {
+async function line(t: T, channel: string, text: DecisionText, over: { shown?: (words: string) => Promise<string | null>; send?: (key: string) => void; directory?: string; longest?: number; piece?: number; notes?: string[] } = {}) {
   const directory = over.directory ?? await tempDir(t, "line-decisions-");
   const sent: Sent[] = [], edits: { id: string; text: string; buttons: string[] }[] = [], answers: string[] = [], ids = new Map<string, string>();
-  const f = { newest: null as string | null, world: new Map<string, DecisionQuestion>(), shown: over.shown ?? (async (words: string) => words) as (words: string) => Promise<string | null>, send: over.send };
+  const f = { newest: null as string | null, world: new Map<string, DecisionQuestion>(), shown: over.shown ?? (async (words: string) => words) as (words: string) => Promise<string | null>, send: over.send, /** As both lines do it: what went comes back, and `after` is what happens before it is shown. */ after: null as (() => void) | null };
   const make = () => new ChannelDecisions<string>({
     directory, channel, text, bot: async () => "bot", cards: async () => [], name: async () => "acme", shown: words => f.shown(words),
     ...(channel === "slack" ? { threadOf: (r, id) => r.replyTo ?? id, newest: async () => f.newest } : {}), ...(over.longest ? { longest: over.longest } : {}), ...(over.piece ? { piece: over.piece } : {}),
@@ -40,7 +40,10 @@ async function line(t: T, channel: string, text: DecisionText, over: { shown?: (
       if (ids.has(key)) return { id: ids.get(key)!, before: true };
       if (await f.shown(words) === null) return null;
       sent.push({ text: words, key, to: route.replyTo, buttons, plain: !!plain }); ids.set(key, `m${sent.length}`); f.newest = `m${sent.length}`;
-      return `m${sent.length}`;
+      if (!f.after) return `m${sent.length}`;
+      const read = { text: (await f.shown(words))!, labels: (await Promise.all(buttons.flat().map(async b => ({ text: await f.shown(b.text), data: b.data })))).flatMap(l => l.text === null ? [] : [{ text: l.text, data: l.data }]) };
+      f.after();
+      return { id: `m${sent.length}`, notes: over.notes, read };
     },
     edit: async (_c, id, words, buttons) => { edits.push({ id, text: words, buttons: (buttons ?? []).flat().map(b => b.text) }); },
     answer: async (ws, id, choice) => { answers.push(`${ws}/${id}/${choice}`); },
@@ -208,6 +211,19 @@ for (const [channel, text] of LINES) {
     const l = await line(t, channel, text, { shown: async words => words === "B. Tonight" ? null : words.replaceAll("Now", "[hidden]") });
     const r = await l.d.put(route, "a1", "When?", "k1", [l.item("ws-b", INVOICES)]);
     assert.match(r!.messages[0]!, /\n\n\[A\. \[hidden\]\]$/);
+  });
+
+  test(`${channel}: the sender sees what went, not what the rules of a moment later would make of it`, async t => {
+    const note = "(1 picture couldn't be sent: [hidden].png can't be read)", l = await line(t, channel, text, { notes: [note] });
+    const before = async (words: string) => words === "B. Tonight" ? null : words.replaceAll("Now", "[hidden]");
+    for (const [i, later] of [async () => null, async (words: string) => words.replace(/invoices|hidden|couldn't/g, "[gone]")].entries()) {
+      l.f.shown = before; l.f.after = () => { l.f.shown = later; };
+      const r = await l.d.put(route, "a1", "", `k${i}`, [l.item(`ws-${i}`, INVOICES, "The invoices.")]);
+      assert.equal(r!.messages[0], `${note}\n\n${text.read(l.sent.at(-1)!.text).trimEnd().replaceAll("Now", "[hidden]")}\n\n[A. [hidden]]`);
+    }
+    l.f.shown = before; l.f.after = () => { l.f.shown = async () => null; };
+    const r = await l.d.put(route, "a1", "Two things, Now.", "k9", [l.item("ws-8", INVOICES, "One."), l.item("ws-9", LOGO, "Two.")]);
+    assert.equal(r!.messages[0], "Two things, [hidden].", "the opening line too");
   });
 
   test(`${channel}: a dry run gives the same messages, and sends and keeps nothing`, async t => {
@@ -435,5 +451,7 @@ test("the notice about open decisions says how to write them: the most urgent fi
 test("the worker gives both lines the question as it is now, and passes a dry run on", async () => {
   const src = await readFile("index.server.ts", "utf8");
   for (const tool of ["telegram", "slack"]) assert.match(src, new RegExp(`handle\\(rpc\\.${tool}SendRpc, async [^\\n]+\\n[^\\n]*await mustGo\\("${tool}_send"`), "a wrong call is told how before anything is read or sent, a dry run too");
+  // What went comes back from the send, for the read-back only: nothing filters it a second time, and no tool answers it raw.
+  assert.equal(src.split("const { read, ...went } = await inbound.reply(").length, 3); assert.equal((src + await readFile("server/slack-asks.ts", "utf8")).split("before: !!r.duplicate, read: r.read }").length, 3);
   assert.equal(src.split("question: decisionNow").length, 3); assert.equal(src.split("items, { dry })").length, 3);
 });

@@ -425,7 +425,9 @@ rerunning checks, and turning off a merge or leaving a queue, which needs a `rea
 - **The developer's word** is a message of theirs to this very agent, read as for the Assistant
   ([ai-roles.md](ai-roles.md#the-assistant-beta)) with the words in `server/step-words.ts`. It is one to the agents that
   agent started too, by Paseo's parent link, for 7 days (`StepGateDeps.family`): their messages to all of them are read in the order
-  they were written, so a later no takes back what was allowed, and what one of them used is used. A chat is read 400
+  they were written, so a later no takes back what was allowed, and what one of them used is used. The prompt an agent started another one with takes nothing back, so a word
+  given before that start counts for the new agent too. That holds for the very first message only, when the chat was read from its start,
+  they didn't type it themselves and Paseo joined no other message to it. A no in that prompt is the other agent's, and isn't read. A chat is read 400
   rows back, and 1,200 when that isn't enough. In a chat that was cut there, a permission from another one counts only when it is
   newer than the oldest row read. "It" is the pull request
   of the agent it was said to, and the child's when that one has none. An agent above that isn't loaded, and whatever is above it, allows
@@ -433,12 +435,15 @@ rerunning checks, and turning off a merge or leaving a queue, which needs a `rea
   asks. What an agent says they said counts for nothing. A message counts as theirs when they typed it in Paseo's app or Follow-up delivered it for them;
   anything else, a message sent from a terminal too, asks first (`only-their-message-counts`). That holds for every box Follow-up draws too (`tests/what-they-type-in-follow-up-counts.test.ts`). A message allows a step on a pull request once, also after a restart. It is
   read from Paseo's chat, which keeps it through a compaction, so nothing else keeps their words.
+  What a program sends the chat takes none of it back: a request to compact (`/compact`, with instructions too), Follow-up's own
+  checks, scheduled tasks and repairs, and Paseo's "Resume working." (`tests/a-compaction-takes-nothing-back.test.ts`). A no typed
+  behind `/compact` in the app does.
   "It", with no pull request named, counts only when it can be just one: a second one open now, or one that was still open when they wrote it, is a card. A branch counts exactly as they wrote it, a label in any case but with its punctuation. A register_pr
   `agentMerges` answer is no permission.
 - **The card** ("Mark acme/shop#12 ready for review?") says the step and the pull request in the worker's words, with
   **Do it** and **Not now** (and Always, below). The press runs exactly that once and the agent hears how it went. A pull request that was
-  merged or closed since says so and nothing runs. A new commit ends a card that merges; any other step still runs, since agents often push while a card waits. On several pull requests the card names each one's own people. Asked twice it is one card; after Not now it takes the
-  developer's own words. A call that names no reviewers never runs by the setting alone: without their own word for it, it is a card with the saved or last asked people as a suggestion. No agent can answer, close or imitate it. An agent Follow-up doesn't follow gets a plain no.
+  merged or closed since says so and nothing runs. A new commit ends a card that merges; any other step still runs, since agents often push while a card waits. On several pull requests the card names each one's own people. Asked twice it is one card; after Not now, or once the developer removed the card, it takes the
+  developer's own words (the newest of their decisions counts, and Undo brings a removed card back). A card that closed by itself is no answer: the step is asked again. A call that names no reviewers never runs by the setting alone: without their own word for it, it is a card with the saved or last asked people as a suggestion. No agent can answer, close or imitate it. An agent Follow-up doesn't follow gets a plain no.
 - **What is saved.** A workflow's `steps` holds only what the developer set, each step `agent` or `ask` (`ready`,
   `reviewers`, `comment`, `labels`, `retarget`, `close`, `reply`). A missing step, or a word or step this version doesn't
   know, asks. A change names only its own steps. For `reply`, missing also means nobody chose yet (`replyChoice`): neither a
@@ -489,16 +494,19 @@ instructions say the same whatever the setting (invariant `answers-wait-on-one-c
   refused, to be made shorter. Its row and every message about it say for which pull request and how many. Another answer, or a changed one, makes a new card, and the old one sends nothing.
 - **The press** reads all its threads again in one request (`PrInbox.threadTails`) and sends those that still fit, the reply
   first and then the resolve. Not sent: a thread that is resolved or gone, one somebody wrote in since (the developer
-  too), and all of them when the pull request is closed or the threads can't be read. The next card says how many, which and why. After
+  too), an answer the agent changed after the press,
+  and all of them when the pull request is closed or the threads can't be read. The next card says how many, which and why. After
   any error the thread is read for the text first. "Not sent" is said only when it isn't there and GitHub refused it
   (`posted: false`, `PrInbox.threadAct`); after a timeout or "something went wrong" the card says that nobody knows, and
   the answer is never sent again by itself. From two minutes after the press the agent may prepare another for that thread,
   and the thread, read then, says whether the first one went.
-- **Not now**, or Dismiss: the texts are deleted, and the thread isn't asked about again until somebody writes in it. Words
-  added to the press send nothing: the agent reads them and prepares its answers again.
+- **Not now**, or Dismiss: the texts are deleted, and the thread isn't asked about again until somebody writes in it or edits
+  its newest comment. Dismiss keeps them for one minute, so Undo brings the card back whole; after that Undo says that they
+  are gone. Words or a picture added to the press send nothing: the agent reads them and prepares its answers again.
 - **No repair, and not finished** (invariant `a-prepared-answer-is-no-repair`): a thread whose answer waits or was turned
   down is no repair for the agent until somebody writes in it (`held`, `shared/pr-ownership.ts`). The pull request still
-  counts it as open, and its row says "its answers wait for you".
+  counts it as open, and its row says "its answers wait for you". It hides no changes that another
+  reviewer asked for; when nobody knows who asked, only answers on every open thread do.
 - **The Assistant** needs the developer's word for its very text, whatever the setting
   ([ai-roles.md](ai-roles.md#the-assistant-beta)). Without it, its answer waits on the same card when the pull request is the
   developer's own; on anybody else's the card only opens it.
@@ -544,7 +552,7 @@ step in it passes the same gate, with the same settings, words and cards.
   pull request. `gt submit` without `--publish` opens drafts when an agent runs
   it: Graphite asks a person, and has no setting that makes new ones ready. Opening one that is ready for review is stopped with the way to do it: open a draft, then `pr_batch`.
 - **Can't tell which one.** A number, a repository, a label or a name in a variable that the text doesn't fill: the
-  command runs where the workflow allows the step anyway, and otherwise the agent is asked to write it out. Whether a number
+  command stops, and the agent is asked to write it out: what the workflow allows is for the developer's own pull requests. Whether a number
   is an issue's or a pull request's couldn't be read just now: the command stops, and says to run it again.
 - **Can't be read.** A command over 70,000 characters without its heredocs, one with commands nested deeper than four, and one
   with more than 200 steps stop when one of the programs is in the part that wasn't read. So do one whose deciding word is in a
@@ -554,10 +562,15 @@ step in it passes the same gate, with the same settings, words and cards.
   people or names it shows, for that agent, not the command's text. The agent then runs its command again. It is kept in
   `step-permissions.json` (`server/step-permissions.ts`, mode 0600) until it is used, 7 days at most, and then leaves the file.
   One press is one run: the same command again, also after one that failed, has a new card. A branch's name counts letter
-  for letter. One tool call that is asked about twice (its own id says so) is one run. With **Always in this repository** the press saves the setting too. A command that is stopped for something else in it uses nothing up, and two at the
+  for letter. One tool call that is asked about twice (its own id says so) is one run. When one command waits on several
+  cards (`Question.together`, `server/step-cards-together.ts`), a press says so: "Still waiting for Q3. Run your command
+  again when that is allowed too." When one of them is refused, dismissed or closed, the agent hears that its command can't run
+  whole; that is the one message a dismissed card sends, 10 seconds later so Undo comes first, once, and only to an agent that was told to wait.
+  When a press comes to nothing, its new card takes its place in the command, and that of a card the agent got meanwhile by running the command again: one card for a step, with what is known about the press. A step the press did itself is left out. With **Always in this repository** the press saves the setting too. A command that is stopped for something else in it uses nothing up, and two at the
   same time never run on one permission. Their own words are never saved as a permission.
-- **When nobody answers.** A command that takes no step always runs. When Follow-up can't answer, it says so in
-  `pr-guard.log`, without the command.
+- **When nobody answers.** A command that takes no step always runs. One with a step runs unchecked when Follow-up isn't
+  running or gives no first answer within three seconds; `pr-guard.log` says so, without the command. Once Follow-up
+  said that the command takes a step, a missing answer stops it, and nothing is used up for it.
 - **Turned off on this computer**, the checks step (Settings, and setup) says so in a "Shell commands aren't checked" row,
   with the fix that turns it on again (`toolsCheck`, `shared/onboarding.ts`).
 - **Codex** runs the hook only after the developer approves it in `/hooks`, and skips it silently until then; setup says so. A
@@ -988,7 +1001,11 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
   399): asked, not a draft, not reviewed since its last push, and its review requirement not met. Once GitHub says
   approved (or, with no requirement, someone else approved and no change request is open) it moves to Waiting on the
   author with "Approved by Dana" and no Approve at rest; the sidebar's count, `pr_inbox` and the review requests read
-  the same rule.
+  the same rule. Its rows' time is how long each PR waits for the developer (`waitsSince`, invariant 1587): "waiting 3d", on
+  hover and to a screen reader "Waiting for you 3 days · last commit 4 hours ago"; the other sections' rows count from
+  the last push, review or comment. When several teams are asked, the wait counts from the request to the team the row
+  names: GitHub's reply doesn't say which teams the developer is in. GitLab's list doesn't say when a review was asked, so its
+  rows count as those do.
   The developer's own stack sits whole in its lowest open PR's section, a colleague's PR always in its own (Group by
   stack, below), head first and its base last (the order the pane's Stack rail
   and a stack card draw: bottom = next to merge), and each stacked row says its own state then the PR below it
@@ -1201,7 +1218,7 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
   are still there between worded lines and stand once in each file, both with all that is unchanged above them and with all that is unchanged below (two functions can end alike, and one be deleted); a deleted line only while its file didn't change. The page puts it there if the diff shows its code (`movedLines`); one that can't be placed keeps its old code at
   the file's top, holds the review back, and goes on another line or away. How many wait shows beside the title, in the file tree and in the
   session's queue; the verdict's box lists them, and the session's end names the PRs that still hold some. A session starts a PR the
-  developer reviewed before with "What you wrote last time": who answered, and whether the code changed.
+  developer reviewed before with "What you wrote last time" (before this page was opened): who answered, and whether the code changed.
   Only the rows near the screen are drawn (10 at a time, `CHUNK_ROWS`); the rest is boxes of the height those rows will
   have, worked out from the text and the column width, and the view holds the reader's place when a diff above lands.
   On the web a row is plain elements, not react-native-web's. Patches are read a dozen at a time (`also`,
@@ -1313,7 +1330,7 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
   `locateQuote`), so they survive a reload and every device shows them; nothing reaches GitHub until Submit. A quote no
   longer in the description says "This text isn't in the description anymore" and still sends. The pane's **Approve**
   is a split button (`ReviewButton`): one click approves while nothing is written; its chevron offers Request changes…
-  and Comment…; once a comment or a summary is written it reads **Submit review · N** (docked under a phone's pane, **Submit · N**, so the count always shows, `submitShort`) and opens the **review box** (a
+  and Comment…; once a comment or a summary is written it reads **Approve…** and opens the **review box** (a
   popover; a sheet on a phone): each comment (a click goes to it), Summary, Comment / Approve / Request changes, Submit
   and Discard review (two clicks). It starts on Approve where the developer's review is asked and on Comment on their own
   PR, where Approve and Request changes are off with GitHub's reason. **Submit** sends one review in which every
@@ -1375,6 +1392,18 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
   in the server id of the computer it was first tried on, so no other computer is asked about it; it stays between page and worker.
   A comment being added when a review went out is looked for in that review too (`settle`), before anything is sent. While something of a review
   waits, the page asks only the computer it is on (`homeOf`). A Follow-up before 2.12 drops the lines of comments that wait here.
+- **One comment by itself** (`one-comment-goes-by-itself`; op `send`, `undo` with the comment's `id`, `now` on an `add` or an
+  `edit`). **Send now**, with a check mark, stands beside **Add to review** (⌘⇧↵ / Ctrl ⇧↵) in every box, and under a comment that
+  waits. It goes by Submit's own path as a review of that one comment, with no verdict, held 8 seconds like any other
+  (`server/held-reviews.ts`, under `heldKey`), so nothing about it is new for a restart or a lost answer. Until it went it can't be
+  changed, a review finished meanwhile leaves it out (`left`), and no count has it (`unsent`). GitHub takes no single comment while
+  a review of the developer's is open there, and a reply would silently join that one: it comes back with `OPEN_THERE`, under the
+  comment in red. The page looks again when Undo is over (`lookIn`) and reads the PR once when it went or came back (`landed`). GitHub only,
+  where the worker says so (`single`).
+- **What isn't sent** (`Unsent`, client/pr-review.tsx). While comments wait, a bar floats at the bottom of the open PR, in a review session
+  and on the PR's own page: how many, **Show** (one after the other) and **Send all** (one comment: **Send**), which sends them as a plain
+  comment; on the PR's own page, and in a session while more comments wait on GitHub, it opens the box that lists them first.
+  The page ends `UNSENT_ROOM` later, so no line of code stays under it. On a phone it stands above the verdict buttons.
 - **A review held for Undo** (invariant 1442, `a-held-review-goes-once`; `server/held-reviews.ts`). GitHub can't take a
   review back, so op `hold` leaves it with the worker for `UNDO_MS` (8 s) and `undo` until then means it never went.
   Closing the app, leaving the page or a plugin reload changes nothing: `pr-review-held.json` keeps it, and the next
@@ -1557,7 +1586,7 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
   developer's open PRs that match, as a card after the built-in ones. It searches GitHub only: GitLab merge requests
   never show in one, the form says so on a page that lists GitLab, and a GitLab-only page offers no Add section. Each
   card's gear holds Sort (the four orders, the current one checked), Start folded or Start open, and Hide (the sections
-  column brings it back); a custom one adds Rename…, Edit filter…, Move up and Move down, and Delete (with a confirm).
+  column brings it back; a hidden Needs your review has no number in the sidebar either); a custom one adds Rename…, Edit filter…, Move up and Move down, and Delete (with a confirm).
   Every item sends the whole sections value through `follow.set-pr-sections`, as `set_pr_sections` does. A filter
   GitHub refuses (a login or repository that doesn't exist, say) comes back as an error on its alias: that card says
   "GitHub couldn't search this filter" with GitHub's words and an Edit filter button, and `pr_inbox` carries it as the
@@ -1617,7 +1646,7 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
   pane's Stack header), says where the stack's other PRs sit when some are in another section ("+1 in Returned to
   you", hover "#12 in Returned to you", `stackElsewhere`, `elsewhereCue`) and offers Copy stack. A stack with one PR
   in a section is a plain row with its place. The row's own Merge N still merges the ready run from the base. Every
-  section's header shows its sort ("Updated", "Waiting longest"; hover "Sorted by: …", a press opens the section's
+  section's header shows its sort ("Updated", "Waiting longest", which is "Oldest update" outside Needs your review, where nothing waits for the developer: `sortName`; hover "Sorted by: …", a press opens the section's
   settings, where it changes). Grouped or not, each row of a stack draws a rail node in its left padding joined to the
   stacked rows beside it (`railLinks`), and its place ("2/3") says on hover which stack and where (`stackTip`: "2 of 3
   open in a stack, counting from the base · on #N · under #M", and "also #N in Returned to you" when the stack is

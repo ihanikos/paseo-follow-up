@@ -3,9 +3,10 @@ import { clipText } from "../shared/clip-text";
 import { andList } from "../shared/dispatch";
 import { ASSISTANT_KEY, holderOf, type State, type Workspace } from "../shared/model";
 import { isOpen, closeAsk, nextQuestionId, QUESTION_ASK_TITLE_MAX, questionTitle, type Question } from "../shared/questions";
-import { actOption, actsOf, clash, isActing, ON_A_CARD, OFF_CARD, shownBy, type ActItem, type CardAct, type CardTool, type CardWorld, type FrozenAct, type Said } from "./card-acts";
+import { actOption, actsOf, clash, isActing, isStepCard, ON_A_CARD, sameStep, OFF_CARD, shownBy, type ActItem, type CardAct, type CardTool, type CardWorld, type FrozenAct, type Said } from "./card-acts";
 
 import { withPlans, type FrozenPlan } from "./held-plans";
+import { askedAgain, commandLine, nothingCame } from "./step-cards-together";
 
 /**
  * a-press-runs-any-plan (docs/ai-roles.md#one-press-does-it): what a press on the Assistant's card does besides starting
@@ -32,6 +33,7 @@ export type CardActsDeps = {
   send(questionId: string): Promise<void>;
   /** The worker asked something itself. */
   asked(questions: readonly Question[]): void;
+  /** After every look at a pressed card, also one that a restart or a retry goes on with. */ over?(): unknown;
   now?(): number;
   log?(line: string): void;
   retryMs?: number;
@@ -104,6 +106,8 @@ export class CardActs {
     }).finally(() => this.running.delete(id));
     this.turn = run;
     this.running.set(id, run);
+    // Beside the presses after it, so that what hangs there holds none of them.
+    void run.then(() => this.stopped ? undefined : this.d.over?.()).catch(error => this.d.log?.(`after a pressed card (${id}): ${line(error)}`));
     return run;
   }
   private later(id: string) {
@@ -203,13 +207,18 @@ export class CardActs {
       const q = w.questions.find(q => q.id === id);
       if (!q?.answer || !isActing(q)) return null;
       const at = new Date(this.now()).toISOString(), lost = over.some(o => o.end.lost.length), next = again.length ? retryCard(w, q, over, again.flatMap(x => x.fresh ? [x.fresh] : []), again.every(x => x.fresh), lost, at, over.some(o => o.a.tool === "pr_step")) : null;
+      // Asked again while this ran: that card knows nothing of this press, so it goes, and one card says all of it.
+      const step = over.filter(o => o.a.tool === "pr_step"), whole = over.every(o => o.end.done.length === o.a.items.length);
+      if (step.length) askedAgain(w, q, x => x.askedBy === q.askedBy && actsOf(x).some(b => step.some(({ a, end }) => sameStep(a, b) || sameStep({ items: a.items.filter(i => !end.done.includes(i.key)) }, b)) || (next ? actsOf(next) : []).some(a => sameStep(a, b))), { at, reason: `${next?.id ?? q.id} took its place.` });
       if (next) w.questions.push(next);
+      const fell = isStepCard(q) && !whole ? nothingCame(w, q, next) : null;
       const card = next ? ` The developer has a new card about it, ${next.id}.` : "";
       q.acts = actsOf(q).map(a => {
         const end = over.find(o => o.a.id === a.id)?.end;
         if (!end) return a;
-        const said = [end.done.length && (end.allowed ?? `done: ${named(a.items, end.done)}. Don't do it again.`), end.also, ...whys(a, end).map(w => `${w}${card}`)].filter(Boolean).join(" ");
-        return { ...a, state: "spent" as const, outcome: said };
+        const went = end.done.length === a.items.length, line = went && a.tool === "pr_step" ? commandLine(w, q, !end.allowed) : null;
+        const said = [end.done.length && (end.allowed ? line ?? end.allowed : `done: ${named(a.items, end.done)}. Don't do it again.${line ? ` ${line}` : ""}`), end.also, ...whys(a, end).map(w => `${w}${card}`), went ? null : fell].filter(Boolean).join(" ");
+        return { ...a, state: "spent" as const, outcome: said, ...(went ? { went } : {}) };
       });
       q.answer.delivery = { ...q.answer.delivery, state: "queued", reason: null };
       return { next };
