@@ -438,8 +438,9 @@ export function reduce(prev: Entry, event: InboxEvent, now: string): Entry {
           // finish flagged now would bring a card that asks nothing, which no surface draws (quietFinish).
           if (e.brief?.state === "open" && e.brief.questionIds.length) break;
           // A delegated child's finish is its parent's to read, and one that moved on takes the finish of its older ask along.
+          // An archived one keeps its ask for its return.
           if (!e.lastTomMessageAt) {
-            if (event.moved) { e.needs = withoutReasons(e.needs, ["finished"]); if (!e.needs) e.snooze = null; }
+            if (event.moved && !e.goneAt) { e.needs = withoutReasons(e.needs, ["finished"]); if (!e.needs) e.snooze = null; }
             break;
           }
         }

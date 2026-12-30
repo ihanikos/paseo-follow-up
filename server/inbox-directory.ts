@@ -39,7 +39,9 @@ export function daemonDirectory(shared: DaemonDirectory = new DaemonDirectory(),
   // kept as long as the list itself can be old, so refreshing the inbox doesn't ask about every remote parent again. An
   // agent the rows can carry (live, no helper) is kept there alone, which is read first and where an archive reaches it.
   // Every list drops the ones past their time.
-  const parents = new Map<string, { at: number; read: Promise<AgentInfo | null> }>();
+  const parents = new Map<string, { at: number; read: Promise<AgentInfo | null>; archivedAt?: string | null }>();
+  // Neither the rows nor the archived memo hold a helper, so its archive or its next turn reaches the kept answer here.
+  shared.onArchiveMoved = (id, archivedAt) => { const kept = parents.get(id); if (kept) kept.archivedAt = archivedAt; };
   const forgetParents = () => { for (const [id, p] of parents) if (cacheAge(now(), p.at) >= BACKSTOP_REFRESH_MS) parents.delete(id); };
   const all = async () => {
     const rows = await shared.read();
@@ -57,8 +59,9 @@ export function daemonDirectory(shared: DaemonDirectory = new DaemonDirectory(),
     const kept = parents.get(id);
     if (kept) {
       const agent = await kept.read;
+      if (agent?.background) return kept.archivedAt === undefined ? agent : { ...agent, archivedAt: kept.archivedAt };
       // An archived parent that ran since is live again: the directory forgets its archive at the turn's start.
-      if (!agent?.archivedAt || agent.background || shared.withArchived([id], []).length) return agent;
+      if (!agent?.archivedAt || shared.withArchived([id], []).length) return agent;
       if (parents.get(id) === kept) parents.delete(id);
       return find(id, purpose);
     }

@@ -74,8 +74,9 @@ one-group filter, keyboard walk, Display's filters, search, phones), but its num
   and sends no event, so the agent's own activity reopens the row (the `reopen` event, whatever the archive's age; a
   flag from before a 7-day keep that ran out goes): a turn start, a turn end once Paseo shows the agent unarchived (a
   turn the archive itself ended leaves it archived), a `needs_you` call, and the engine reopening the workspace. A
-  subagent's alert on its parent (a failure, a pause, a crash, a permission) reopens the parent's row too, unless Paseo
-  has the parent archived.
+  turn that ends while its agent is archived takes no open ask off the row, a subagent's or a delegated child's
+  included: the ask is there when the agent comes back. A subagent's alert on its parent (a failure, a pause, a crash,
+  a permission) reopens the parent's row too, unless Paseo has the parent archived.
   `needs_you` from a workspace Paseo still has archived records the ask, reopens the row so the brief reaches Needs
   you, and says so in its `note` (`ARCHIVED_NEEDS_YOU_NOTE`).
 - **Briefs from closed agents** (`flagFate`, invariant `briefs-from-closed-agents`). Home decides at render, from facts
@@ -127,8 +128,9 @@ one-group filter, keyboard walk, Display's filters, search, phones), but its num
   all of them were settled since. The flag and its card are one write.
   - **Looking the parent up** (`agent(id, "parent")`, `server/inbox-directory.ts`): a parent the agent list lacks (a
     helper, an archived one, one on another host) is asked for once, eight at a time, and its answer is kept 10 minutes
-    (an archived one is asked for again once it runs). One refresh of the list starts lookups for `PARENTS_MS` (5 s) at
-    most: the rest keep what the last refresh knew, or stand on their own, and the next refresh asks about them.
+    (an archived one is asked for again once it runs; a helper's archive and its next turn are written on the kept
+    answer from their events, `onArchiveMoved`, since no list or memo holds a helper). One refresh of the list starts
+    lookups for `PARENTS_MS` (5 s) at most: the rest keep what the last refresh knew, or stand on their own, and the next refresh asks about them.
     Each lookup takes `PARENT_LOOKUP_MS` (2 s) at most, its wait for the agent list included, counted from the request,
     so children of one hung parent wait together (`parentMs` in `server/inbox.ts`, 5 s, bounds any other directory). A
     parent the last list had answers from that list once time is up. `root` reads the child itself with the same limit.

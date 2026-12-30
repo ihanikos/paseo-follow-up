@@ -630,16 +630,24 @@ export class Inbox {
   private async forAlert(root: Root) { return root.subagent ? this.reopening(root.rootId, false, false, "parent") : []; }
 
   /** A subagent's parent reports from here on: a finish left on its own entry (its parent resolved late, or its ask was
-   * answered since) goes, and an outlived failure's card closes, as on any turn start, even when its flag went before. */
+   * answered since) goes, and an outlived failure's card closes, as on any turn start, even when its flag went before.
+   * Decided again at the write: an archived entry keeps all it holds for its return, and an ask made since stays. */
   private async clearLeftover(agentId: string): Promise<void> {
-    const own = (await this.store.snapshot()).entries[agentId];
-    const finished = own?.needs?.reasons.some(r => r.reason === "finished");
-    if (!finished && !(own?.brief?.state === "open" && ["error", "paused"].includes(own.brief.kind))) return;
-    await this.apply([{ agentId, event: { type: "message", from: "automation" }, brief: () => ({ type: own?.brief?.source === "none" ? "moved_on" : "turn_start" }) }]);
-    if (finished) await this.store.mutate(s => {
-      const e = s.entries[agentId]; const needs = withoutReasons(e.needs, ["finished"]);
-      s.entries[agentId] = { ...e, needs, snooze: needs ? e.snooze : null, seq: e.seq + 1 };
+    const finished = (e: Entry) => !!e.needs?.reasons.some(r => r.reason === "finished");
+    const due = (e: Entry | undefined): e is Entry => !!e && !e.goneAt && !holdsOwnAlert(e)
+      && (finished(e) || e.brief?.state === "open" && ["error", "paused"].includes(e.brief.kind));
+    if (!due((await this.store.snapshot()).entries[agentId])) return;
+    const at = this.iso();
+    const appends: Append[] = [];
+    await this.store.mutate(state => {
+      const prev = peek(state.entries[agentId]);
+      if (!due(prev)) return;
+      const next = reduce(prev, { type: "message", from: "automation" }, at);
+      if (finished(next)) { next.needs = withoutReasons(next.needs, ["finished"]); if (!next.needs) next.snooze = null; next.seq = prev.seq + 1; }
+      state.entries[agentId] = next;
+      this.step(state, agentId, { type: prev.brief?.source === "none" ? "moved_on" : "turn_start" }, at, appends);
     });
+    await this.flush(appends);
   }
 
   /** Whether an agent's prompts may be `rootId`'s to show. Only an answer from Paseo about every parent says no. */

@@ -64,6 +64,9 @@ export class DaemonDirectory {
    * (server/helper-workspaces.ts, background-only-workspaces-never-list) learns each workspace's kind from it.
    */
   onAgentsSeen: (agents: readonly Agent[]) => void = () => {};
+  /** An agent was archived (when), or its turn started (null), which unarchived it. The rows never hold a helper, so
+   * whoever keeps one patches its own copy. */
+  onArchiveMoved: (agentId: string, archivedAt: string | null) => void = () => {};
   private rows: (DirectoryRows & { at: number; projectsAt: number }) | null = null;
   /**
    * In-flight reads, joined by every concurrent caller (concurrent-readers-share-one-request): one request per list,
@@ -412,6 +415,7 @@ export class DaemonDirectory {
     this.archived.delete(agent.id);
     for (const closed of this.closedDuring) closed.delete(agent.id); // closed, and loaded again since
     for (const archived of this.archivedDuring) archived.set(agent.id, null);
+    this.onArchiveMoved(agent.id, null);
     this.patch(agent.id, a => { a.status = "running"; a.activeTurn = { id: turnId }; a.archivedAt = null; if (agent.title) a.title = agent.title; });
     this.dirty = true;
   }
@@ -429,6 +433,7 @@ export class DaemonDirectory {
   agentArchived(agentId: string, at: string): void {
     this.joins.delete(agentId);
     for (const archived of this.archivedDuring) archived.set(agentId, at);
+    this.onArchiveMoved(agentId, at);
     this.patch(agentId, a => { a.archivedAt = at; this.remember(a); });
   }
   agentClosed(agentId: string): void {

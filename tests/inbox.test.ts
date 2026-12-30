@@ -1332,6 +1332,68 @@ test("D3: an archived subagent's turn is its parent's from the start, and what t
     } finally { await done(); }
   });
 });
+test("D3: an archived child's ask is kept through the end of its turn, and is open again when the child is back", async t => {
+  const edit = [{ type: "tool_call", name: "Edit", status: "completed", detail: { type: "edit", filePath: "a.ts" } }];
+  const ends = { completed: { kind: "completed" }, failed: failure, canceled: { kind: "canceled", reason: "archived" } } as const;
+  for (const [kind, patch] of Object.entries({ "a subagent": {}, "a delegated child": { workspaceId: "w2" }, "a plain agent": { parentAgentId: null } })) for (const [end, outcome] of Object.entries(ends)) await t.test(`${kind}, ${end}`, async () => {
+    const child = agent({ id: "child", parentAgentId: "main", ...patch });
+    const { inbox, rows, archive, done } = await unlisted([agent({ id: "main" }), child], { briefs: { sink: async () => {}, pr: async () => null, call: async () => null }, directory: { turnItems: async () => edit } });
+    try {
+      await inbox.apply([{ agentId: "child", event: { type: "reconcile", detail: "Finished" }, brief: (_prev, next) => ({ type: "create", id: "b", turnId: null, content: pickBrief({ agent: { kind: "action", ask: "Confirm the staging deployment" } }), flagged: true, seq: next.seq, questionIds: [], workspaceId: child.workspaceId! }) }]);
+      await archive("child");
+      await inbox.turnEnded(child, outcome, "t1");
+      const gone = (await inbox.store.snapshot()).entries.child;
+      assert.deepEqual([!!gone.goneAt, needs(gone), gone.brief!.state], [true, ["finished"], "open"]);
+      child.archivedAt = null;
+      await inbox.turnStarted(child, "t2");
+      const back = (await inbox.store.snapshot()).entries.child;
+      assert.deepEqual([back.goneAt, back.brief!.state], [null, "open"]);
+      assert.deepEqual((await rows()).filter(([id]) => id === "child"), [["child", "finished"]]);
+    } finally { await done(); }
+  });
+});
+test("D3: a subagent's leftover finish is cleared only from the entry as it is at the write", async t => {
+  const ask = pickBrief({ agent: { kind: "action", ask: "Confirm the staging deployment" } });
+  for (const meanwhile of ["archived", "asked"]) await t.test(meanwhile, async () => {
+    const sub = agent({ id: "sub", parentAgentId: "main" });
+    const { inbox, done } = await unlisted([agent({ id: "main" }), sub], { briefs: { sink: async () => {}, pr: async () => null, call: async () => null } });
+    const finish = (id: string, content: ReturnType<typeof pickBrief>) => inbox.apply([{ agentId: "sub", event: { type: "reconcile", detail: "Finished" }, brief: (_prev, next) => ({ type: "create", id, turnId: null, content, flagged: true, seq: next.seq, questionIds: [], workspaceId: "w1" }) }]);
+    try {
+      await finish("b", pickBrief({}));
+      const mutate = inbox.store.mutate.bind(inbox.store); let first = true, before: Entry | undefined;
+      inbox.store.mutate = (async (change: never) => {
+        if (first) { first = false; await (meanwhile === "archived" ? inbox.archived(["sub"]) : finish("b2", ask)); before = (await inbox.store.snapshot()).entries.sub; }
+        return mutate(change);
+      }) as typeof inbox.store.mutate;
+      await inbox.turnEnded(sub, { kind: "completed" }, "t1");
+      assert.ok(before, "the clear reached its write");
+      assert.deepEqual((await inbox.store.snapshot()).entries.sub, before);
+    } finally { await done(); }
+  });
+});
+test("D3: a helper archived or run after its lookup is read as it is now, and Paseo is asked about it once", async t => {
+  const helper = (archivedAt: string | null) => ({ ...raw("helper", "helpers"), background: true, archivedAt });
+  const run = (d: DaemonDirectory) => d.turnStarted({ id: "helper" } as Parameters<typeof d.turnStarted>[0], "t1"), archive = (d: DaemonDirectory) => d.agentArchived("helper", at(2));
+  const cases: Record<string, [string | null, ((d: DaemonDirectory) => void)[], string[]]> = {
+    "archived": [null, [archive], ["finished"]],
+    "run again": [at(1), [run], []],
+    "run again, then archived again": [at(1), [run, archive], ["finished"]],
+  };
+  for (const [name, [was, events, left]] of Object.entries(cases)) for (const inFlight of [false, true]) await t.test(`${name}${inFlight ? ", its lookup in flight" : ""}`, async () => {
+    let shared!: DaemonDirectory, answer = () => {}, hold = false;
+    const { inbox, reads, done } = await slowParents([launched("child", "helper")], async () => { if (hold) await new Promise<void>(resolve => { answer = resolve; }); return helper(was); }, 5_000, { shared: d => { shared = d; } });
+    try {
+      hold = inFlight;
+      const looked = inbox.refreshDirectory();
+      if (inFlight) while (!reads.length) await new Promise(resolve => setImmediate(resolve)); else await looked;
+      for (const event of events) event(shared);
+      answer(); await looked;
+      await inbox.turnEnded({ id: "child", workspaceId: "ws-child", parentAgentId: "helper" }, { kind: "completed" }, "t1");
+      const e = (await inbox.store.snapshot()).entries.child;
+      assert.deepEqual([e ? needs(e) : [], reads], [left, ["helper"]]);
+    } finally { await done(); }
+  });
+});
 test("D3: a parent looked up as archived reads live once it runs, and an archived helper is still asked about once", async () => {
   const child = raw("child", "shared", { "paseo.parent-agent-id": "parent" }), parent = { ...raw("parent", "shared"), archivedAt: at(1) }, helper = { ...raw("helper", "helpers"), background: true, archivedAt: at(1) };
   const reads: string[] = [];
