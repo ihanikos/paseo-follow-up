@@ -29,7 +29,7 @@ test("a-workspace-keeps-each-repos-own-rule: mixed review rules name each reposi
   for (const text of [...texts(fromA)]) {
     assert.match(text, /example\/app-a/, "the No review repository is named");
     assert.match(text, /mark your own PRs there ready and merge them once CI is green/);
-    assert.doesNotMatch(text, /This repository has no review/, "never the one-repository wording for a mixed workspace");
+    assert.doesNotMatch(text, /No review is set here|This repository has no review/, "never the one-repository wording for a mixed workspace");
     assert.doesNotMatch(text, /(?<!Elsewhere: )Marking a PR ready, its reviewers/, "never the all-team wording either");
   }
   // One rule across the repositories: today's text, byte for byte.

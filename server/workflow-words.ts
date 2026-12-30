@@ -33,8 +33,10 @@ const switchCan = (w: StepSettings, s: Exclude<SettableStep, "reply">): string =
 const STEPS = SETTABLE_STEPS.filter(s => s !== "reply"), stepOf = (field: string) => STEPS.find(s => field === `step ${s}`);
 const settingsOf = (w: Workflow): Record<string, unknown> => ({ ...Object.fromEntries(FIELDS.map(([f]) => [f, f === "reviewComments" ? commentsOf(w) : w[f]])), ...Object.fromEntries(STEPS.map(s => [`step ${s}`, w.steps?.[s]])), replies: w.steps?.reply });
 const alone = (w: Workflow) => { const can = STEPS.filter(s => stepAllowed(w, s)); return can.length ? `agents may ${andList(can.map(s => switchCan(w, s)))} by themselves` : "agents ask before any other step"; };
+/** No review is about whom an agent asks, never about what the forge asks for: a rule of the repository or its merge queue can still wait for a person. */
+const MERGES = "Now they ask first. What the repository asks for before a merge still holds, like an approval.";
 /** Everything a workflow holds, for a change that names it. */
-const holds = (w: Workflow) => `${w.review === "none" ? "agents merge their own pull requests without a review" : words.review(w.review)}; ${words.reviewComments(commentsOf(w))}; merge method ${words.mergeMethod(w.mergeMethod)}; shipping tool ${words.ship(w.ship)}; review fixes with ${words.reviewFix(w.reviewFix)}; ${alone(w)}`;
+const holds = (w: Workflow) => `${w.review === "none" ? "agents merge their own pull requests without asking you" : words.review(w.review)}; ${words.reviewComments(commentsOf(w))}; merge method ${words.mergeMethod(w.mergeMethod)}; shipping tool ${words.ship(w.ship)}; review fixes with ${words.reviewFix(w.reviewFix)}; ${alone(w)}`;
 const isRecord = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
 const plain = (v: unknown): string => v === undefined || v === null ? "not set" : typeof v === "string" ? v : JSON.stringify(v);
 /** Each value of a merge queue or a deploy check that changes, one that goes away too. */
@@ -80,7 +82,7 @@ export function workflowWords(change: SetPrWorkflowInput, { config, logins }: Wo
   const lets: { label: string; was: string }[] = [], rest: { text: string; where: string; /** No setting of its own any more: Review decides it. */ freed?: true }[] = [];
   for (const g of groups.values()) {
     const where = andList(g.where);
-    if (g.field === "review" && g.now === "none") lets.unshift({ label: `let agents merge their own pull requests in ${where} without a review`, was: "Now a person reviews and merges them." });
+    if (g.field === "review" && g.now === "none") lets.unshift({ label: `let agents merge their own pull requests in ${where} without asking you`, was: MERGES });
     else if (g.field === "reviewComments" && g.now === "reply") lets.push({ label: `let agents reply and close review threads on GitHub in ${where} by themselves`, was: g.was === "off" ? "Now they are sent no review comments." : g.was === "prepare" ? "Now they prepare the replies and you send them." : "Now they only push the fix, and people write the comments." });
     else if (g.field === "deploy" || g.field === "mergeQueue") for (const text of parts(g.was, g.now, g.field === "deploy" ? "Deploy check" : "Merge queue")) rest.push({ text, where });
     else if (g.field === "replies") { const is = (v?: string) => v === "agent" ? "by themselves" : v ? "after asking" : "not chosen yet"; rest.push({ text: `Replies to review comments: ${is(g.now)} (now ${is(g.was)})`, where }); }

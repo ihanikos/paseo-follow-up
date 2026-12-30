@@ -374,7 +374,8 @@ A workflow's Review is **Team review** or **No review**:
 
 - **Team review:** Follow-up asks you to add reviewers and to merge.
 - **No review:** The agent merges its own PRs once checks pass. Follow-up never asks for reviewers or a merge there,
-  and a merge flags nobody.
+  and a merge flags nobody. It is about whom the agent asks, not about what the repository asks for: a branch rule or a
+  merge queue that waits for a person's approval still does, and no card says "without a review".
 
 `agentMerges(pr)` (`shared/pr-workflow.ts`) is the one rule: the PR's register_pr `agentMerges` answer wins
 (false hands one merge back), else the review of the repository's workflow decides. It reads the process-wide review

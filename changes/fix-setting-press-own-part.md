@@ -1,0 +1,1 @@
+- The card that lets agents merge says what really changes: they no longer ask you first. What the repository asks for before a merge, like an approval, still holds.
