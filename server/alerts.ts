@@ -1,4 +1,3 @@
-import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
 import { ALERT_SOURCES_MAX, actionFailure, alertId, alertLive, alertOrder, alertSchema, applySet, linkReply, pressInput, withoutValue, type Alert, type AttentionSetInput } from "../shared/alerts";
@@ -61,12 +60,12 @@ export class Alerts {
   /** Called when the Home-level list changes (the worker pushes the home feed). */
   onHomeChanged: () => void = () => {};
 
-  constructor(private directory: string, private workspaces: AlertsStore, private callPlugin: CallPluginFn, private now: () => number = Date.now, health?: WriteHealth) {
-    this.writer = new WriteBehind<FileShape>({ path: join(directory, FILE), encode: v => JSON.stringify(v), health });
+  constructor(directory: string, private workspaces: AlertsStore, private callPlugin: CallPluginFn, private now: () => number = Date.now, health?: WriteHealth) {
+    this.writer = new WriteBehind<FileShape>({ path: join(directory, FILE), encode: v => JSON.stringify(v), forget: () => { this.home = []; this.dismissed = new Set(); this.replies = {}; this.loaded = null; }, health });
   }
 
   private load(): Promise<void> {
-    this.loaded ??= readFile(join(this.directory, FILE), "utf8").then(text => {
+    this.loaded ??= this.writer.read().then(text => {
       const parsed = fileSchema.safeParse(JSON.parse(text));
       if (!parsed.success) return;
       this.home = parsed.data.alerts.filter(a => alertLive(a, this.now()));
