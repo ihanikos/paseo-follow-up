@@ -114,7 +114,7 @@ export const failedOf = (s: Pick<Checks, "failedChecks" | "otherFailedChecks">):
 const NAMED = 5;
 const named = (names: readonly string[]) => names.length > NAMED + 1 ? `${names.slice(0, NAMED).join(", ")} and ${names.length - NAMED} more` : names.join(", ");
 /** "all checks passed on X", or what is true while the stack's own check waits. */
-const passedOn = (head: string, stack?: readonly string[]) => stack?.length ? `every other check passed on ${head}. ${stack.join(", ")} wait${stack.length === 1 ? "s" : ""} until the PR below it merges` : `all checks passed on ${head}`;
+const passedOn = (head: string, stack?: readonly string[]) => stack?.length ? `no check failed on ${head} and all but ${stack.join(", ")} have finished; that one waits until the PR below it merges` : `all checks passed on ${head}`;
 
 /** The queue's own words, for a sentence that names the queue: `, which says "Testing in batch 12"`. */
 export const queueSays = (s: QueueState | null): string => s?.state === "queued" && s.line ? `, which says "${s.line}"${s.next ? ` and "${s.next}"` : ""}` : "";

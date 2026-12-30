@@ -39,8 +39,10 @@ const judge = (p: WatchedPr, w = watch(), now = T0 + minute, quiet = T0 - 60 * m
 test("with only Graphite's wait for the PR below left, the wait ends and never says all checks passed", () => {
   const fire = judge(pr([run("unit", "SUCCESS"), run("lint", "SUCCESS", 2), graphite()])).fire!;
   assert.equal(fire?.kind, "stack-waits");
-  assert.match(fire.text, /every other check passed on 5a4b3c2\. Graphite \/ mergeability_check waits until the PR below it merges/);
+  assert.match(fire.text, /no check failed on 5a4b3c2 and all but Graphite \/ mergeability_check have finished; that one waits until the PR below it merges/);
   assert.doesNotMatch(fire.text, /all checks passed/);
+  // After a failure that a rerun fixed, a real agent read "every other check passed" as every one but the failed.
+  assert.doesNotMatch(fire.text, /every other|others/);
   // Its check asked for by the branch rules: still what it waits for, nothing else is missing.
   assert.equal(judge(pr([run("unit", "SUCCESS"), graphite()], { required: ["unit", "Graphite / mergeability_check"] })).fire?.kind, "stack-waits");
 });

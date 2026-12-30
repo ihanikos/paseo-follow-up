@@ -29,7 +29,7 @@ caller's own workspace (the caller is `context.agent.id`; there is no `agentId` 
      unapproved run), and how many passed;
    - which failed, with their names, what still runs and the PR's checks link, as soon as a read shows it, required or
      not;
-   - every other check passed and only Graphite's own is left, which waits for the PR below (`stack-waits`);
+   - no check failed and only Graphite's own is left, which waits for the PR below (`stack-waits`);
    - merged, closed, or a merge conflict, whichever comes first;
    - a check cancelled with nothing newer, a required one or one that kept a required check from reporting, once nothing runs and the head has been quiet 3 minutes;
    - Follow-up couldn't read the PR's full status for 10 minutes (`unread`, `WATCH_UNREAD_MS`): it says so and stops, never silence;
