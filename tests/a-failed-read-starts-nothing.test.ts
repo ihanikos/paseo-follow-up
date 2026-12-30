@@ -6,8 +6,10 @@ import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Overseer, type OverseerPaseo } from "../server/overseer";
 import type { CardClick } from "../shared/card-prs";
-import { tempDir } from "./support/store-temp-dir";
+import { FleetStore } from "../server/fleet";
+import { tempDir, trackPersistence } from "./support/store-temp-dir";
 import { unreadable } from "./support/unreadable";
+import { until } from "./support/until";
 
 const NOW = Date.parse("2026-12-30T09:00:00.000Z");
 const json = async (path: string) => JSON.parse(await readFile(path, "utf8"));
@@ -70,4 +72,44 @@ test("a press on a card while the presses can't be read keeps the earlier ones a
   await f.overseer.turnStarted("ov-1"); assert.equal(await cards(), 2);
   assert.deepEqual((await json(path)).clicks.map((c: CardClick) => c.card), ["one", "two"]);
   await f.overseer.turnStarted("ov-1"); assert.equal(await cards(), 0, "each once");
+});
+
+// ---------- which host the Assistant lives on (server/fleet.ts) ----------
+
+const record = (assistantHost: string) => ({ assistantHost, assistantLabel: assistantHost === "srv-lap" ? "laptop" : "dev-box", here: "srv-dev", hosts: [{ id: "srv-dev", label: "dev-box" }, { id: "srv-lap", label: "laptop" }], at: NOW });
+const waits = { id: "send-1", hostId: "srv-lap", hostLabel: "laptop", agentId: "agent-l1", text: "Use option B", at: NOW - 60_000 };
+async function hosts(t: test.TestContext, assistantHost: string) {
+  const dir = await tempDir(t, "read-fleet-"), path = join(dir, "fleet.json"), saved = { version: 1, record: record(assistantHost), retired: null, outbox: [waits], expired: [] };
+  await writeFile(path, JSON.stringify(saved));
+  return { dir, path, saved, fleet: trackPersistence(dir, new FleetStore({ directory: dir, now: () => NOW, retryMs: 20 })) };
+}
+
+test("while the Assistant's host can't be read, this one isn't it, nothing that waits is handed out or dropped, and it reads again by itself", async t => {
+  for (const lives of ["srv-lap", "srv-dev"]) {
+    const f = await hosts(t, lives), back = await unreadable(f.path), ended: string[] = [];
+    f.fleet.onEnd = async i => { ended.push(i.id); };
+    await f.fleet.load(); // the worker starts all the same
+    assert.equal(f.fleet.runsHere(), false);
+    const host = { hostId: "srv-lap", label: "laptop" };
+    for (const [what, run] of Object.entries({ elsewhere: async () => f.fleet.elsewhere(), due: () => f.fleet.due(), ack: () => f.fleet.ack(["send-1"]), queue: () => f.fleet.queue(host, "agent-l1", "Rebase it"), dispatch: () => f.fleet.queueDispatch(host, {} as never, "Start it"), set: () => f.fleet.set(record("srv-dev")), retired: () => f.fleet.noteRetired(record("srv-lap")), rows: () => f.fleet.setRows([]), known: () => f.fleet.known() }))
+      await assert.rejects(run(), /couldn't read fleet\.json \(EISDIR\)/, what);
+    await f.fleet.flush(); await back();
+    assert.deepEqual([await json(f.path), ended], [f.saved, []]);
+    await until(() => f.fleet.record() !== null, "read again by itself");
+    assert.equal(f.fleet.runsHere(), lives === "srv-dev"); assert.equal(f.fleet.elsewhere(), lives === "srv-dev" ? null : "laptop");
+    assert.deepEqual((await f.fleet.due()).map(i => i.id), ["send-1"]);
+  }
+});
+
+test("a host that doesn't know yet where the Assistant lives starts none and tells nobody that it is elsewhere", async t => {
+  const h = await hosts(t, "srv-lap"), back = await unreadable(h.path); await h.fleet.load();
+  const f = await assistant(t, { fleet: { elsewhere: () => h.fleet.elsewhere() } }); f.archived.add("ov-1");
+  for (const run of [() => f.overseer.start(f.paseo), () => f.overseer.begin(f.paseo), () => f.overseer.away("slack"), () => f.overseer.ensure(f.paseo, { periodic: true })]) await assert.rejects(run(), /couldn't read fleet\.json/);
+  await back(); await h.fleet.known();
+  assert.match(await f.overseer.away() ?? "", /runs on laptop/); assert.equal(await f.overseer.ensure(f.paseo, { periodic: true }), "off", "looked at again on the next tick"); assert.deepEqual(f.made, []);
+});
+
+test("rows from the other hosts that can't be read are no reason to stop: the app hands them over again", async t => {
+  const f = await hosts(t, "srv-dev"), path = join(f.dir, "fleet-rows.json"); await writeFile(path, JSON.stringify({ version: 1, hosts: [] })); await unreadable(path);
+  await f.fleet.known(); assert.equal(f.fleet.runsHere(), true);
 });

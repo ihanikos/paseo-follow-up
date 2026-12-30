@@ -180,7 +180,7 @@ export type OverseerDeps = {
   agentTitle?: (agentId: string) => Promise<string | null>;
   /**
    * one-assistant-on-one-host (invariant 478, server/fleet.ts): with two hosts or more, the label of the host the
-   * Assistant lives on when that isn't this one (null here or with one host), the other hosts' rows the app carried
+   * Assistant lives on when that isn't this one (null here or with one host; throws while it can't be read), the other hosts' rows the app carried
    * here, and the queue for a send to an agent on another host. Absent (tests, one host): this host's alone.
    */
   fleet?: {
@@ -475,9 +475,10 @@ export class Overseer {
   async ensure(paseo: OverseerPaseo, { periodic = false } = {}): Promise<"absent" | "alive" | "recreated" | "off" | "later"> {
     // The archive events recreate it at once; the periodic check is only a backstop, every 10 minutes.
     if (periodic) { if (this.now() - this.checkedAt < ENSURE_EVERY_MS) return "later"; this.checkedAt = this.now(); }
-    const s = await this.kept().catch(error => { this.checkedAt = 0; throw error; }); // not known: the next tick looks again
+    let s: OverseerState, away: string | null | undefined;
+    try { s = await this.kept(); away = this.d.fleet?.elsewhere(); } catch (error) { this.checkedAt = 0; throw error; } // not known: the next tick looks again
     if (!s.agentId) return "absent";
-    if (!await this.d.enabled() || this.d.fleet?.elsewhere()) return "off";
+    if (!await this.d.enabled() || away) return "off";
     // A worker's first check, before any ask changed: an install from before the file existed gets one.
     await this.writeAsks().catch(() => undefined);
     if (await this.alive(paseo, s)) { this.nameLater(s.workspaceId, s.agentId); return "alive"; }
