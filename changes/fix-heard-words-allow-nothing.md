@@ -1,1 +1,2 @@
-- Words you speak to an agent through a voice plugin no longer count as an answer to its question or as your OK. The question stays open until you press an option or type it.
+- What you say through Paseo by Voice counts like what you type: it can answer a question, start work and give your OK, while "What I say counts like what I type" is on in that plugin.
+- Words from any other voice plugin don't count as an answer or as your OK. The question stays open until you press an option or type it.

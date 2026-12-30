@@ -27,6 +27,7 @@ import { followUpObligations } from "../shared/follow-up";
 import { suggestedReviewers } from "../shared/reviewers";
 import { messageSender, wordsIn, isHeard } from "../shared/message-sender";
 import { classify, compactionOnly, finishedReply, turnPrompt, type Sources } from "./inbox-classifier";
+import { theirOwn } from "./start-workspace";
 import { changingTurn } from "./turn-end";
 import { isCompactCommand } from "../shared/status";
 import { STALE_BRIEF } from "../shared/errors";
@@ -653,14 +654,17 @@ export class Inbox {
     // continuation after compaction or a schedule start a turn but leave the card open: its questions still are.
     // A developer's /compact asks for a compaction, not an answer: the ask stays open (a-compaction-is-not-a-finish).
     // A message they only forwarded is someone else's words: it answers nothing either (invariant 1282).
-    const words = prompt.message ? wordsIn(prompt.message.text) : null;
+    // spoken-counts-as-typed: a spoken one the voice plugin vouches for is read as its words.
+    const marked = !!prompt.message && isHeard(prompt.message.text), { messageId, clientMessageId } = prompt.message ?? {};
+    const spoken = marked ? await theirOwn({ type: "user_message", text: prompt.message!.text, ...(messageId ? { messageId } : {}), ...(clientMessageId ? { clientMessageId } : {}) }, at, agent.id, this.o.sources) : null;
+    const words = spoken ?? (prompt.message ? wordsIn(prompt.message.text) : null);
     const answers = sender === "tom" && !isCompactCommand(prompt.message?.text) && !(words === "" && prompt.message?.text.trim());
     if (answers) this.turns.set(agent.id, { turnId: turnId ?? null, at, asked: true });
     const brief: BriefEvent = answers ? { type: "message", text: words } : { type: "turn_start" };
     // A turn runs only once Paseo has unarchived the agent, so its start reopens an archived row (shared/reopen.ts).
     await this.apply([...await this.reopening(root.rootId, true), { agentId: root.rootId, event: { type: "message", from: answers ? "tom" : "automation" }, brief: () => brief }]);
     // heard-words-allow-nothing: it picks nothing, and the agent isn't asked to record it.
-    const heard = !!prompt.message && isHeard(prompt.message.text);
+    const heard = marked && !spoken;
     if (answers && words && !heard) await this.o.briefs?.sentByDeveloper?.(agent.id, words).catch(() => undefined);
     // Invariant 280: the developer wrote while the card's stored questions are open, and the words picked nothing. Only
     // the agent can tell whether they answered; the worker notes it so this turn's end can name what is still open.

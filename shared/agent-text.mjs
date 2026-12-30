@@ -455,6 +455,11 @@ export function heardWords(text) {
   return mark && t.slice(mark[0].length).trim().replace(/^The person said: \u201c([^\u201c\u201d]*)\u201d$/, "$1");
 }
 /**
+ * Whether the voice plugin wrote above such words that the person lets them count like typed ones (spoken-counts-as-typed).
+ * Anybody can write that, so it only decides what an agent is reminded of; the worker asks the plugin itself.
+ */
+export const spokenMayCount = text => /^\[Paseo by voice, a plugin, [^\n]*The person decided that they count like words they typed\b/.test(String(text ?? "").trim());
+/**
  * The developer's own words in a message: every line but the marked ones and what Follow-up and Paseo wrap a message in
  * (a channel's header and reply line, Paseo's trailing marker), in each message of a batch. The one function everything
  * that asks what the developer asked, approved or answered reads (invariant 1282); "" when none of it is theirs. A raw

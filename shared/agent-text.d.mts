@@ -109,3 +109,4 @@ export const deployNotWorkingNote: (faults: readonly { repo: string; reason: str
 export const deployNoCheckNote: (repos: readonly string[]) => string;
 export const secondAskLine: (title: string) => string;
 export function heardWords(text: unknown): string | null;
+export function spokenMayCount(text: unknown): boolean;

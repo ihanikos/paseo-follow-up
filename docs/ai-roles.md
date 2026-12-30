@@ -495,7 +495,13 @@ it answers itself, bigger work goes to a new workspace.
     with Dictation the words they sent with its Send, when those are the whole message. Anything else, a message sent from a terminal too, asks first. It allows
     nothing and answers nothing, but taking back needs no proof of who wrote it (`maybeTheirs`): a no in it still takes back what they
     asked for before, and no older request for a workspace stands behind it. Only a message that a program is known to have sent says nothing at all. What an agent (`overseer_ask`) or Follow-up itself tells the Assistant is noted with its sender for that.
-    *Words that were heard* (`heard-words-allow-nothing`): a plugin that writes what a person said into a chat can have misheard it, so it marks
+    *What they say through Paseo by Voice* counts like what they type (`spoken-counts-as-typed`), everywhere this check is asked. The worker asks
+    that plugin about each such message (`voice.vouch {v: 1, agent, message, text}`, answer `{v: 1, counts}`, `vouchedFor`): yes only when it sent this very
+    text to this agent under this id and its switch "What I say counts like what I type" is on. Anything else is no, a plugin that doesn't
+    answer or doesn't know the call too, and then the next rule holds. For what a spoken "yes" is about, the time in its first line counts, less 5
+    seconds. The hook can't ask, so it goes by that line to remind an agent of its open ask; `record_answer` asks. Known limit: a picked option's
+    own answer line has to be sent by the card, never spoken.
+    *Words that were heard* (`heard-words-allow-nothing`) by any other plugin, or without that yes: a plugin that writes what a person said into a chat can have misheard it, so it marks
     the message by how its first line begins: `[<name>, a plugin, wrote this message at <ISO time>. The person spoke`. For example
     `[Ear, a plugin, wrote this message at 2027-01-15T08:00:00Z. The person spoke to a speaker.]`, an empty line, then the words. Only that beginning
     counts (`heardWords`). The message shows as theirs and the agent acts on it, but it allows nothing and picks nothing on a card, whatever its id; a no in it

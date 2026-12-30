@@ -84,7 +84,7 @@ export async function theirMessages(read: (limit: number) => Promise<ChatTail>, 
     const id = idsOf(item!)[0] ?? `seq-${e.seqStart}`, answers = own ? answersOf(own) : null;
     if (!answers) {
       const about = reply || aboutAnother(raw) ? "" : said, seen = !about || lines.every(await seenBefore(entries, i, agentId, sources));
-      out.push({ id, text: (text ?? "").replace(/^\[voice \d+:\d\d\] /gm, ""), before: seen ? about : "", ...(seen ? {} : { unseen: about }), ...(own && !unsure && !unproven ? {} : { maybe: true as const }), ...(isHeard(raw) ? { heard: true as const } : {}), ...(unproven ? { unproven: true as const } : {}), ...when });
+      out.push({ id, text: (text ?? "").replace(/^\[voice \d+:\d\d\] /gm, ""), before: seen ? about : "", ...(seen ? {} : { unseen: about }), ...(own && !unsure && !unproven ? {} : { maybe: true as const }), ...(isHeard(raw) && !own ? { heard: true as const } : {}), ...(unproven ? { unproven: true as const } : {}), ...when });
       continue;
     }
     // A pick isn't their words, so it allows nothing; one that says no still takes back what they said before it.
