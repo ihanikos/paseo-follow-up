@@ -2,7 +2,7 @@
 // on (fleet.json): a read that failed for a moment never starts a second Assistant, and nothing is saved over the file.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFile, writeFile } from "node:fs/promises";
+import { readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Overseer, type OverseerPaseo } from "../server/overseer";
 import type { CardClick } from "../shared/card-prs";
@@ -47,8 +47,21 @@ test("what shows the Assistant keeps the last one known, and one never known is 
   // Known from before is no reason to act: a start fails here for its own reason, and its error isn't saved over the file.
   await assert.rejects(f.overseer.start(f.paseo, "handoff"), /couldn't read overseer\.json/);
   await back(); assert.deepEqual(await json(f.path), f.saved);
-  const none = await assistant(t); await (await import("node:fs/promises")).rm(none.path);
+  const none = await assistant(t); await rm(none.path);
   assert.equal((await none.overseer.state()).agentId, null, "no file is no Assistant yet"); assert.equal((await none.overseer.begin(none.paseo)).agentId, "ov-2");
+});
+
+test("the Assistant just started or brought back is the last one known, also when the very next read fails", async t => {
+  const first = await assistant(t); await rm(first.path); assert.equal((await first.overseer.state()).agentId, null);
+  const again = await assistant(t); again.archived.add("ov-1"); assert.equal((await again.overseer.state()).agentId, "ov-1");
+  for (const [f, run] of [[first, () => first.overseer.start(first.paseo)], [again, () => again.overseer.ensure(again.paseo)]] as const) {
+    let back: (() => Promise<void>) | null = null;
+    // What start() does first after its save, and the first to read the file again.
+    f.overseer.writeAsks = async () => { if (!back && f.made.length) back = await unreadable(f.path); };
+    await run(); assert.ok(back, "the file went away right after the save");
+    assert.equal((await f.overseer.state()).agentId, "ov-2"); await (back as () => Promise<void>)();
+    assert.equal((await json(f.path)).agentId, "ov-2");
+  }
 });
 
 test("an archived Assistant whose file can't be read comes back on the next check, not ten minutes later", async t => {

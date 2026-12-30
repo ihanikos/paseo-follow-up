@@ -337,7 +337,7 @@ export class Overseer {
   async isAssistant(actor: Actor): Promise<boolean> {
     return actor.kind === "agent" && (await this.known()).agentId === actor.agentId;
   }
-  private async save(state: OverseerState) { await atomic(this.path, state); }
+  private async save(state: OverseerState) { await atomic(this.path, state); this.last = state; }
 
   /** First start (the developer's one-time click) or a recreation with a handoff summary. Idempotent while alive. */
   start(paseo: OverseerPaseo, handoff: string | null = null, why = "which was archived or stopped"): Promise<OverseerState> {
