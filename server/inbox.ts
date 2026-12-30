@@ -442,7 +442,7 @@ export class Inbox {
     await eachAtOnce(agents.filter(a => a.parentAgentId && !a.archivedAt), async a => {
       const parent = byId.get(a.parentAgentId!);
       parents.set(a.id, parent && !parent.background ? inboxParent(a, parent)
-        : performance.now() < until ? (await this.lookupParent(a)).kind : this.cache?.parents.get(a.id) ?? "independent");
+        : (await this.lookupParent(a, until)).kind ?? this.cache?.parents.get(a.id) ?? "independent");
     });
     return { agents, workspaces, parents };
   }
@@ -606,10 +606,12 @@ export class Inbox {
   parentMs = 5_000;
   /** Whom an agent reports to. A helper never has a row, so its child reports to the first agent above it that can have
    * one in this workspace. With none, the child's alerts are its own and its routine finishes stay the helper's to read.
-   * `parent` is undefined when Paseo gave no answer, null when there is none on this host. */
-  private async lookupParent(agent: InboxAgent) {
+   * `parent` is undefined when Paseo gave no answer, null when there is none on this host. `until`: no lookup starts
+   * after it, one further up the chain included, and `kind` is then undefined. */
+  private async lookupParent(agent: InboxAgent, until = Infinity) {
     let at = agent;
     for (let depth = 0; depth < 8; depth++) {
+      if (performance.now() >= until) return { parent: undefined, kind: undefined };
       const parent = at.parentAgentId && at.parentAgentId !== at.id
         ? await withDeadline(this.o.directory.agent(at.parentAgentId, "parent"), this.parentMs, "Paseo didn't answer about the parent in time").catch(() => undefined) : null;
       const local = parent === null && at.parentServerId ? await this.o.directory.serverId?.().catch(() => null) : null;

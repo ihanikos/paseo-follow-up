@@ -461,6 +461,23 @@ test("D3: a refresh stops asking about parents that hang, keeps what it knew, an
     assert.deepEqual([reads.length, new Set(reads).size], [16, 16], "a hung parent is not asked again, and the next eight are");
   } finally { await done(); }
 });
+test("D3: a refresh starts no lookup further up a chain of helpers once its time is up", async t => {
+  // The child's parent and its parent are helpers here; the one above them is on another host.
+  const helper = (id: string, above: string) => ({ ...agent({ id, parentAgentId: above }), background: true, parentServerId: "host-a" });
+  const above: Record<string, AgentInfo> = { near: helper("near", "far"), far: helper("far", "gone") };
+  let slow = false, later = 0; const reads: string[] = [];
+  const clock = performance.now.bind(performance); t.mock.method(performance, "now", () => clock() + later);
+  const lookup = async (id: string) => { reads.push(id); if (slow) later += 60_000; return above[id] ?? null; };
+  const { inbox, done } = await service([agent({ id: "child", parentAgentId: "near" })], { directory: { serverId: async () => "host-b", agent: lookup } });
+  try {
+    await mark(inbox);
+    await inbox.apply([{ agentId: "child", event: { type: "crash", detail: "Failed" } }]);
+    const from = async () => { reads.length = 0; await inbox.refreshDirectory(); return [reads.join(), (await inbox.list()).rows.find(r => r.agentId === "child")?.delegatedFrom]; };
+    assert.deepEqual(await from(), ["near,far,gone", "near"]);
+    slow = true;
+    assert.deepEqual(await from(), ["near", "near"], "it keeps what the last refresh knew");
+  } finally { await done(); }
+});
 test("D3: an alert raised before its parent answered stays when the parent turns out to be local", async () => {
   const child = { ...launched("child", "parent"), workspaceId: "shared" };
   let answer!: (parent: Agent) => void;
@@ -1271,6 +1288,20 @@ test("D3: a subagent's end clears what its missed start would have, and keeps an
       const { sub: e, main } = (await inbox.store.snapshot()).entries;
       if (state === "open") { assert.equal(needs(e).includes("finished"), true); if (outcome.kind === "completed") assert.deepEqual([e.brief!.id, e.brief!.state], ["b", "open"]); }
       else assert.deepEqual([needs(e), e.brief!.state, main ? needs(main) : []], [[], state, outcome.kind === "failed" ? ["error"] : []]);
+    } finally { await done(); }
+  });
+});
+test("D3: a child's failure or pause during its parent's turn stays when that turn completes, its start missed or not", async t => {
+  for (const missed of [false, true]) for (const reason of ["error", "paused"] as const) await t.test(`${reason}, start ${missed ? "missed" : "seen"}`, async () => {
+    const main = agent({ id: "main" }), sub = agent({ id: "sub", parentAgentId: "main" }), pauses: GuardPause[] = [];
+    const { inbox, done } = await service([main, sub], { pauses });
+    try {
+      await mark(inbox);
+      if (!missed) await inbox.turnStarted(main, "t1");
+      if (reason === "error") await inbox.turnEnded(sub, failure, "s1");
+      else { pauses.push({ id: "x", agentId: "sub", turnId: "s1", phase: "attention", dismissed: false } as unknown as GuardPause); await inbox.observeGuard(); }
+      await inbox.turnEnded(main, { kind: "completed" }, "t1");
+      assert.ok(needs((await inbox.store.snapshot()).entries.main).includes(reason));
     } finally { await done(); }
   });
 });

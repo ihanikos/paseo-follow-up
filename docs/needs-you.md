@@ -130,10 +130,12 @@ one-group filter, keyboard walk, Display's filters, search, phones), but its num
   while the worker was down still shows at startup, the first run included, on a card linked to its questions, unless
   all of them were settled since. The flag and its card are one write.
   - **Looking the parent up** (`agent(id, "parent")`, `server/inbox-directory.ts`): a parent the agent list lacks (a
-    helper, an archived one, one on another host) is asked for once, eight at a time, and its answer is kept 10 minutes
+    helper, an archived one, one on another host) is asked for once, with eight waits at a time, and its answer is kept 10 minutes
     (an archived one is asked for again once it runs; a helper's archive and its next turn are written on the kept
     answer from their events, `onArchiveMoved`, since no list or memo holds a helper). One refresh of the list starts
     lookups for `PARENTS_MS` (5 s) at most: the rest keep what the last refresh knew, or stand on their own, and the next refresh asks about them.
+    A parent further up a chain of helpers counts too. A wait that ran out leaves its request open, one per parent,
+    until Paseo answers or the client gives it up.
     Each lookup takes `PARENT_LOOKUP_MS` (2 s) at most, its wait for the agent list included, counted from the request,
     so children of one hung parent wait together (`parentMs` in `server/inbox.ts`, 5 s, bounds any other directory). A
     parent the last list had answers from that list once time is up. `root` reads the child itself with the same limit.
