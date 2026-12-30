@@ -207,7 +207,7 @@ test("a long turn is read further back, up to where the last answer ended", asyn
   const chat = [{ type: "assistant_message", text: "Done." }, { type: "user_message", text: "merge #12", messageId: `msg_${NOW + 2_000}_m1` }, ...Array.from({ length: 80 }, () => ({ type: "tool_call" }))];
   const entries = chat.map((item, i) => ({ seqStart: i, item, turnId: i ? "t2" : "t1", timestamp: new Date(NOW + i * 2_000).toISOString() }));
   const said = await theirMessages(async limit => ({ entries: entries.slice(-limit), start: entries.length <= limit }), ME, { ledger: async () => [], defer: async () => false, session: async () => false, schedule: async () => false }, { id: "t2", at: null }, NOW);
-  assert.deepEqual(said, [{ id: `msg_${NOW + 2_000}_m1`, text: "merge #12", before: "Done.", at: NOW + 2_000 }]);
+  assert.deepEqual(said, [{ id: `msg_${NOW + 2_000}_m1`, text: "merge #12", before: "Done.", at: NOW + 2_000, sent: NOW + 2_000 }]);
 });
 
 test("a report: the Assistant's confirm is a card with the text and a link that has it filled in, until they say so; another agent's files as before", async t => {

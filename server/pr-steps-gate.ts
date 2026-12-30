@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { clipText } from "../shared/clip-text";
-import { andList } from "../shared/dispatch";
+import { andList, type DispatchRecord } from "../shared/dispatch";
 import { parsePrKey, prKeyUrl } from "../shared/forge";
 import type { Pr, Workspace } from "../shared/model";
 import type { BatchKind } from "../shared/pr-inbox";
@@ -10,8 +10,9 @@ import { isOpen, nextQuestionId, QUESTION_ASK_TITLE_MAX, questionTitle, type Que
 import { workflowById, workflowFor, type PrWorkflowConfig } from "../shared/workflows";
 import { repoKey } from "../shared/reviewers";
 import type { AgentTool } from "./agent-actions";
-import { actsOf, isStepCard, type FrozenAct, type Said } from "./card-acts";
+import { actsOf, CARD_IS_THE_ASK, isStepCard, type FrozenAct, type Said } from "./card-acts";
 import { BATCH_VERB, HELD, type ActContext } from "./held-acts";
+import type { PrAnswers } from "./pr-answers";
 import { foldName, namesOn, type Act, type Cover, type Known, type Target, type Verb } from "./their-word";
 import type { Above } from "./their-word-gate";
 import { SWITCH_CAN } from "./workflow-words";
@@ -179,11 +180,19 @@ const alwaysDo = ({ repo, step }: Always) => `agents ${step === "reviewers" ? "a
 export const alwaysWords = (a: Always): string => `From then on ${alwaysDo(a)}, on your own pull requests.`;
 /** The same once it was pressed. */
 export const alwaysSaid = (a: Always): string => `From now on ${alwaysDo(a)}.`;
+type Allowed = { id: string; threads: readonly { id: string; last: string }[] };
+/** What the developer ticked in New (a start's `allows`), for a call on `key`: that agent, that pull request and the threads open then; else null. */
+export const startAllows = (caller: string, key: string, a: DispatchRecord["allows"] | null): Allowed | null =>
+  a?.step === "reply" && a.pr.toLowerCase() === key.toLowerCase() ? { id: `start:${caller}`, threads: a.threads } : null;
 export type StepGateDeps = {
   /** The Assistant that runs now (an earlier one is refused by throwing). */ assistant(caller: string): Promise<boolean>;
   /** The workspace that holds this agent's cards; null when Follow-up doesn't follow it. */ holder(caller: string): Promise<Workspace | null>;
   /** The agents that started this one, nearest first, by Paseo's parent link (never what the agent says), each with the workspace that holds its cards. */ family?(caller: string): Promise<readonly { agent: string; holder: Workspace | null }[]>;
   /** The saved workflow of a repository. */ workflow(repo: string): Promise<StepSettings | null>;
+  /** Answers on review comments that wait for the developer's press (server/pr-answers.ts). */
+  answers: Pick<PrAnswers, "prepare" | "use" | "sent" | "done" | "newest">;
+  /** What the developer allowed this agent for single threads of a pull request when they started it: `id` is that permission's own. */
+  allows?(caller: string, key: string): Promise<Allowed | null>;
   /** Whether the developer opened it, from any of their accounts; null: not known. */ mine(key: string): Promise<boolean | null>;
   /** Runs `work` on the developer's word, else answers with `refuse` (TheirWord.run). */
   word(caller: string, act: Act, work: (saw: (answer: unknown) => void) => Promise<unknown>, as: { own: readonly string[] | null; ended?: Known["ended"]; family?: readonly Above[]; refuse(covers: readonly Cover[]): Promise<unknown> }): Promise<unknown>;
@@ -194,6 +203,13 @@ export type StepGateDeps = {
   now?(): number;
 };
 
+const openPr = (p: Pr) => !p.snapshot?.state || p.snapshot.state === "OPEN";
+const ownOf = (w: Workspace | null) => (w?.prs ?? []).filter(openPr).map(p => p.key);
+/** Those that were over or taken out, with when. */
+function endedOf(w: Workspace | null): NonNullable<Known["ended"]> {
+  const when = (...at: (string | null | undefined)[]) => { const t = at.map(x => Date.parse(x ?? "")).filter(Number.isFinite); return t.length ? Math.min(...t) : null; };
+  return [...(w?.prs ?? []).filter(p => !openPr(p)).map(p => ({ key: p.key, at: when(p.snapshot?.closedAt ?? p.snapshot?.mergedAt) })), ...(w?.excludedStacks ?? []).flatMap(s => s.prs.map(p => ({ key: p.key, at: when(s.excludedAt, p.snapshot?.closedAt ?? p.snapshot?.mergedAt) })))];
+}
 const NOTHING_RAN = "Nothing ran.";
 /** Said whenever a step didn't run: the shell is no way around it. */
 const NO_OTHER_WAY = "Another command (gh, gt, glab, the API) isn't allowed to do it either. Go on with your other work.";
@@ -206,6 +222,12 @@ const sameStep = (a: Pick<FrozenAct, "items">, b: Pick<FrozenAct, "items">) => {
 
 export class StepGate {
   constructor(private d: StepGateDeps) {}
+
+  /** The pull requests an agent's "it" can be about: its workspace's, and those of the agents above it, whose words count for it too. */
+  private async itsPrs(caller: string, holder: Workspace | null, assistant: boolean): Promise<{ own: string[] | null; ended: NonNullable<Known["ended"]>; family?: Above[] }> {
+    const family = assistant ? [] : await this.d.family?.(caller).catch(() => []) ?? [];
+    return { own: assistant ? null : ownOf(holder), ended: endedOf(holder), ...(family.length ? { family: family.map(f => ({ agent: f.agent, own: ownOf(f.holder), ended: endedOf(f.holder) })) } : {}) };
+  }
 
   /** Whether the setting alone allows it: the developer's own pull requests, and for reviewers only people they saved, named by the call. */
   private async allowed(act: Act, step: PrStep): Promise<boolean> {
@@ -228,17 +250,69 @@ export class StepGate {
   async run(caller: string, act: Act, call: Omit<StepArgs, "by">, work: (saw?: (answer: unknown) => void) => Promise<unknown>): Promise<unknown> {
     const step = stepOf(act);
     if (!step) return work();
-    // Reply and resolve run as Review comments says: their own handler refuses the rest (server/pr-inbox.ts).
-    if (step === "reply") return work();
+    if (step === "reply") return this.reply(caller, act, call, work);
     if (await this.allowed(act, step).catch(() => false)) return work();
     const assistant = await this.d.assistant(caller), holder = await this.d.holder(caller).catch(() => null);
-    const family = assistant ? [] : await this.d.family?.(caller).catch(() => []) ?? [];
-    const open = (p: Pr) => !p.snapshot?.state || p.snapshot.state === "OPEN", when = (...at: (string | null | undefined)[]) => { const t = at.map(x => Date.parse(x ?? "")).filter(Number.isFinite); return t.length ? Math.min(...t) : null; };
-    const ownOf = (w: Workspace | null) => (w?.prs ?? []).filter(open).map(p => p.key);
-    const endedOf = (w: Workspace | null) => [...(w?.prs ?? []).filter(p => !open(p)).map(p => ({ key: p.key, at: when(p.snapshot?.closedAt ?? p.snapshot?.mergedAt) })), ...(w?.excludedStacks ?? []).flatMap(s => s.prs.map(p => ({ key: p.key, at: when(s.excludedAt, p.snapshot?.closedAt ?? p.snapshot?.mergedAt) })))];
-    return this.d.word(caller, act, work, { own: assistant ? null : ownOf(holder), ended: endedOf(holder), ...(family.length ? { family: family.map(f => ({ agent: f.agent, own: ownOf(f.holder), ended: endedOf(f.holder) })) } : {}), refuse: () => step === "review"
+    return this.d.word(caller, act, work, { ...await this.itsPrs(caller, holder, assistant), refuse: () => step === "review"
       ? Promise.resolve({ ran: false, why: "Only the developer reviews a pull request.", next: `${NOTHING_RAN} It takes their own words to you, about this pull request and with this text, or they do it on the Pull requests page. ${NO_OTHER_WAY}` })
       : this.always(act, step).catch(() => null).then(always => this.card(caller, holder, { by: caller, ...call }, always)) });
+  }
+
+  /**
+   * An answer on a review thread, or that thread resolved. By the setting, by what they allowed for this thread, on their
+   * word (each thread once, and none that somebody wrote in since); else it is prepared for the card of its pull request.
+   */
+  private async reply(caller: string, act: Act, call: Omit<StepArgs, "by">, work: (saw?: (answer: unknown) => void) => Promise<unknown>): Promise<unknown> {
+    const key = act.targets[0]!.key, repo = parsePrKey(key)?.repo, thread = String(call.args.thread ?? ""), resolve = act.verb === "resolve", what = resolve ? "resolve" as const : "reply" as const;
+    // Fix only and Off leave comments to people: the tool's own handler says so (server/pr-inbox.ts).
+    const flow = repo ? await this.d.workflow(repo).catch(() => null) : null;
+    if (flow?.reviewComments && flow.reviewComments !== "reply") return work();
+    if (await this.allowed(act, "reply").catch(() => false)) return this.noting("setting", act, thread, work)();
+    const noting = (by: string) => this.noting(by, act, thread, work);
+    const reopens = resolve && call.args.resolved === false;
+    const given = reopens ? null : await this.d.allows?.(caller, key).catch(() => null), on = given?.threads.find(t => t.id === thread);
+    if (given && on && await this.d.answers.use(given.id, key, thread, what, on.last).catch(() => false)) return noting(given.id)();
+    const assistant = await this.d.assistant(caller), holder = await this.d.holder(caller).catch(() => null);
+    const since = await this.d.answers.newest(key, thread).catch(() => null) ?? Infinity;
+    const its = await this.itsPrs(caller, holder, assistant), said = (as: Act, refuse: () => Promise<unknown>) => this.d.word(caller, as, noting("word"), { ...its, refuse });
+    const no = (why: string, next = "") => Promise.resolve({ ran: false, why, next: [NOTHING_RAN, next, NO_OTHER_WAY].filter(Boolean).join(" ") });
+    const prepare = async () => {
+      if (reopens) return no("Only the developer reopens a review thread.");
+      if (await this.d.mine(key).catch(() => null) !== true) return no("It isn't known to be the developer's own pull request, so no answer is prepared for it.", "It takes their own words to you.");
+      if (!holder) return no("Follow-up doesn't follow this workspace, so there is no card for it.", "Tell the developer once, at the end of your turn, what you would answer.");
+      return this.d.answers.prepare(caller, holder.id, resolve ? { key, thread, resolve: true } : { key, thread, body: String(call.args.body ?? "") });
+    };
+    if (reopens) return said(act, prepare);
+    // "Answer the comments" is also about resolving what was answered.
+    return said({ ...act, part: thread, since }, () => resolve ? said({ ...act, verb: "reply", part: `${thread} resolve`, since }, prepare) : prepare());
+  }
+
+  /**
+   * The Assistant's reply: on the developer's word for this very text, as before; else on the card with every answer when
+   * the pull request is the developer's own. Null from `prepares`: the card that only opens it (server/their-word-gate.ts).
+   */
+  held(caller: string, act: Act, args: Record<string, unknown>, work: (saw?: (answer: unknown) => void) => Promise<unknown>): Promise<unknown> {
+    const key = act.targets[0]!.key, thread = String(args.thread ?? "");
+    const prepares = async () => {
+      if (await this.d.mine(key).catch(() => null) !== true) return null;
+      const holder = await this.d.holder(caller).catch(() => null);
+      return holder ? this.d.answers.prepare(caller, holder.id, { key, thread, body: String(args.body ?? "") }) : null;
+    };
+    return this.d.word(caller, act, this.noting("word", act, thread, work), { own: null, refuse: prepares });
+  }
+
+  /**
+   * Which comment a reply became is kept, so that resolving the thread afterwards isn't taken for somebody else's comment;
+   * and an answer still kept for that thread goes.
+   */
+  private noting(by: string, act: Act, thread: string, work: (saw?: (answer: unknown) => void) => Promise<unknown>) {
+    return async (saw?: (answer: unknown) => void) => {
+      let sent: string | undefined;
+      const out = await work(answer => { saw?.(answer); sent = (answer as { thread?: { comments?: { id: string }[] } } | null)?.thread?.comments?.at(-1)?.id; });
+      if (act.verb === "reply" && sent) await this.d.answers.sent(by, thread, sent).catch(() => undefined);
+      await this.d.answers.done(act.targets[0]!.key, thread).catch(() => undefined);
+      return out;
+    };
   }
 
   /** A change of the settings that would let agents do more: always the developer's press. `more`: what they could do then. */
@@ -265,7 +339,7 @@ export class StepGate {
     });
     if (made.q) this.d.asked(caller, holder.id, made.q);
     if (made.declined) return { ran: false, card: made.id, why: `The developer already said not now to this (${made.id}).`, next: `${NOTHING_RAN} It isn't asked again by itself: it takes their own words to you. ${NO_OTHER_WAY}` };
-    return { ran: false, card: made.id, why, next: `Prepared, and nothing ran: the developer has the card (${made.id}). Go on with your other work; you hear in this chat when they press${args.tool === SHELL_STEP ? ", and then you run the command again" : ""}. Another command (gh, gt, glab, the API) isn't allowed to do it either.` };
+    return { ran: false, card: made.id, why, next: `Prepared, and nothing ran: the developer has the card (${made.id}). ${CARD_IS_THE_ASK} Go on with your other work; you hear in this chat when they press${args.tool === SHELL_STEP ? ", and then you run the command again" : ""}. Another command (gh, gt, glab, the API) isn't allowed to do it either.` };
   }
 }
 
@@ -292,7 +366,7 @@ export function noteStopped(w: Workspace, keys: readonly string[], why: string, 
 }
 
 /** What `AgentActions` needs of the gate (index.server.ts puts it together). */
-export type PrSteps = Pick<StepGate, "run" | "loosen"> & Pick<StepContext, "saved" | "into" | "back"> & {
+export type PrSteps = Pick<StepGate, "run" | "loosen" | "held"> & Pick<StepContext, "saved" | "into" | "back"> & {
   /** What a change of the settings lets agents do that they can't now, one line each. */ more(tool: AgentTool, args: unknown): Promise<readonly string[]>;
 };
 

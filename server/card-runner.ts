@@ -197,7 +197,7 @@ export class CardActs {
     this.by += (this.d.runMs ?? 120_000) / 4;
     const again = (await Promise.all(over.map(async ({ a, end }) => {
       const keys = [...end.left.map(l => l.key), ...end.lost], on = ON_A_CARD[a.tool as CardTool]!;
-      return keys.length ? [{ fresh: await this.within(this.freeze(randomUUID(), a.tool, on.only ? on.only(a.args, keys) : a.args)).catch(() => null) }] : [];
+      return keys.length && !on.ownNext ? [{ fresh: await this.within(this.freeze(randomUUID(), a.tool, on.only ? on.only(a.args, keys) : a.args)).catch(() => null) }] : [];
     }))).flat();
     const made = await this.d.store.mutateWorkspace(this.at, w => {
       const q = w.questions.find(q => q.id === id);

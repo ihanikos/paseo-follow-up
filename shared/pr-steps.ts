@@ -28,8 +28,11 @@ export type StepSettings = { review?: ReviewMode; reviewComments?: ReviewComment
 /** With No review the agent finishes its own PR: a draft is marked ready, a stack's next PR gets its new base, and labels sort it. */
 const NO_REVIEW: readonly PrStep[] = ["merge", "ready", "retarget", "labels"];
 
-/** Whether agents may reply and resolve: Review comments alone, where a setting nobody made reads "reply" too. This line is where that changes. */
-const replyAllowed = (w: StepSettings): boolean => w.reviewComments === "reply";
+/**
+ * Whether agents may reply and resolve on their own: Review comments allows replies and the developer picked "Agents do
+ * it". A saved "reply" alone is also what nobody picked, so it asks (answers-wait-on-one-card).
+ */
+const replyAllowed = (w: StepSettings): boolean => w.reviewComments === "reply" && !!w.steps && Object.hasOwn(w.steps, "reply") && w.steps.reply === "agent";
 /** Whether the workflow lets agents take this step on their own, on a PR of their own work. Not set, not known or not read: no. */
 export function stepAllowed(workflow: StepSettings | null | undefined, step: PrStep): boolean {
   if (!workflow || step === "review") return false;

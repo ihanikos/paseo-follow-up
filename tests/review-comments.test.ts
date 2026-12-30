@@ -6,7 +6,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { tasksFor } from "../server/tasks";
-import { batchParagraph, batchInstructions, bridgeInstructions, workspaceText, FIX_ONLY_LINE } from "../shared/agent-text.mjs";
+import { batchParagraph, batchInstructions, bridgeInstructions, workspaceText, ANSWER_THREADS, FIX_ONLY_LINE, GITLAB_ANSWERS_WAIT } from "../shared/agent-text.mjs";
 import { THREAD_REPLY_WORDS, workspaceReviewComments, type ReviewComments } from "../shared/pr-workflow";
 import { parseConfig, reviewCommentsFor, setPrWorkflowInputSchema } from "../shared/workflows";
 import { clock, pr, snapshot, workspace } from "./fixtures";
@@ -36,7 +36,23 @@ test("upgrades keep today's behaviour: a saved config without the field reads Fi
     assert.equal(batchInstructions(w), batchInstructions(before));
   }
   const [task] = titles(review(), "reply", null).filter(t => t.kind === "review");
-  assert.match(task.title, /then reply and resolve$/, "the built-in repair still asks for the reply");
+  assert.match(task.title, /then answer with pr_reply and pr_resolve$/, "the built-in repair asks for the answer, by the tools that send it or keep it");
+});
+
+test("answers go through Follow-up's tools in one wording, whatever the setting; GitLab has none, so they stay in the chat unless agents may reply", () => {
+  for (const w of workflows("reply")) for (const text of agentTexts(w)) {
+    assert.ok(text.includes(ANSWER_THREADS), `${w.mode} ${w.reviewFix}`);
+    assert.doesNotMatch(text, /reply\/resolve|reply to each/, "no wording that a shell command would fit too");
+  }
+  for (const reviewFix of [null, "/team-fix"]) {
+    const asks = { mode: "gitlab" as const, reviewFix }, may = { ...asks, gitlabReplies: true as const };
+    for (const text of [batchParagraph(asks), batchInstructions(asks)]) { assert.ok(text.includes(GITLAB_ANSWERS_WAIT)); assert.doesNotMatch(text, /pr_reply|reply to each/); }
+    for (const text of [batchParagraph(may), batchInstructions(may)]) { assert.match(text, /reply to each addressed discussion and resolve it with glab api/); assert.ok(!text.includes(GITLAB_ANSWERS_WAIT)); }
+  }
+  const lab = workspace({ prs: [pr({ key: "gitlab.example.com/acme/app#7", repo: "gitlab.example.com/acme/app", number: 7, snapshot: snapshot({ threads }) })] });
+  const title = (gitlabReplies: boolean) => tasksFor(lab, clock, { reviewFix: () => null, reviewComments: () => "reply", gitlabReplies: () => gitlabReplies }).find(t => t.kind === "review")!.title;
+  assert.match(title(false), /then put your answers in your last message$/);
+  assert.match(title(true), /then reply and resolve$/);
 });
 
 test("Fix only: no repair title, hook, bridge or batch text asks the agent to reply to or resolve a thread", () => {

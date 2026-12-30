@@ -43,7 +43,7 @@ async function world(t: TestContext, o: { people?: { login: string; name: string
     rest: async (_repo, path) => { w.reads.push(path); if (w.down) throw new Error("HTTP 502"); const n = Number(/issues\/(\d+)$/.exec(path)?.[1]); return n ? w.issues.includes(n) ? { state: "open" } : { state: "open", draft: true, pull_request: {} } : []; },
     git: o.git ?? (async (f, args) => args[0] === "symbolic-ref" ? w.branch : args[0] === "rev-parse" && args[1] === "--show-toplevel" && f.startsWith(CWD) ? `${CWD}\n` : null) });
   const workflow = async (repo: string) => ({ ...workflowFor(w.config, repo, ["sam"]).workflow, ...(w.steps ? { steps: w.steps } : {}) }), mine = async (k: string) => o.mine ? o.mine(k) : true;
-  const gate: StepGate = new StepGate({ assistant: async () => false, holder: async () => (await store.snapshot()).workspaces.find(x => x.enable_tracking) ?? null, store, mode: async () => "work-around", asked: () => undefined, now: () => w.now, mine, workflow, word: (c, act, work, as) => word.run(c, act, work, as), freeze: (_w, args) => cards.freeze(crypto.randomUUID(), "pr_step", args) });
+  const gate: StepGate = new StepGate({ answers: { prepare: async () => { throw new Error("No answers here"); }, use: async () => false, sent: async () => undefined, done: async () => undefined, newest: async () => null } as never, assistant: async () => false, holder: async () => (await store.snapshot()).workspaces.find(x => x.enable_tracking) ?? null, store, mode: async () => "work-around", asked: () => undefined, now: () => w.now, mine, workflow, word: (c, act, work, as) => word.run(c, act, work, as), freeze: (_w, args) => cards.freeze(crypto.randomUUID(), "pr_step", args) });
   const made = () => new PrShellGuard({ always: async change => { w.saved.push(change); w.steps = { ...w.steps, ...change.steps }; }, facts, gate, workflow, mine, context, permissions: new StepPermissions(dir, () => w.now), log: l => w.logs.push(l), now: () => w.now });
   let guard = made();
   const cards: CardActs = new CardActs({ at: "workspace", store, reachable: async () => true, asked: () => undefined, send: async id => { w.sent.push(id); }, retryMs: 5,
@@ -70,7 +70,7 @@ test("what is no step on a pull request always runs, whatever is down", async t 
 test("a step the workflow doesn't allow stops before it runs, with the page's own card", async t => {
   const f = await world(t);
   const why = await f.run("cd /work/app && gh pr ready 1");
-  assert.equal(why, "Follow-up stopped this command before it ran, so nothing in it ran.\nMark example/app#1 ready for review: The PR workflow doesn't let agents do this by themselves, and the developer hasn't asked for it. Prepared, and nothing ran: the developer has the card (Q1). Go on with your other work; you hear in this chat when they press. Another command (gh, gt, glab, the API) isn't allowed to do it either.");
+  assert.equal(why, "Follow-up stopped this command before it ran, so nothing in it ran.\nMark example/app#1 ready for review: The PR workflow doesn't let agents do this by themselves, and the developer hasn't asked for it. Prepared, and nothing ran: the developer has the card (Q1). That card is the ask: don't ask for the press again, in needs_you or in the chat. Go on with your other work; you hear in this chat when they press. Another command (gh, gt, glab, the API) isn't allowed to do it either.");
   const [q] = await f.questions();
   assert.deepEqual([q!.title, q!.options.map(o => o.label)], ["Mark example/app#1 ready for review?", ["Do it", "Not now", "Always in this repository"]]);
   await f.press("Q1");
@@ -436,9 +436,14 @@ test("reviews: never by a setting; their word covers a plain approval, not a tex
   assert.deepEqual(await f.questions(), []);
 });
 
-test("replies and threads follow Review comments alone", async t => {
-  const f = await world(t, { config: config({ reviewComments: "reply" }), mine: () => false }), reply = "gh api repos/example/app/pulls/1/comments/9/replies -f body=Done";
+test("replies and threads: only where the developer picked that agents do it, on their own pull request; else the tools take them", async t => {
+  const f = await world(t, { config: config({ reviewComments: "reply" }), mine: k => k !== key(2) }), reply = "gh api repos/example/app/pulls/1/comments/9/replies -f body=Done";
+  const thread = "gh api graphql -f query='mutation { resolveReviewThread(input: {threadId: \"T1\"}) { thread { id } } }'";
+  for (const line of [reply, thread]) assert.match((await f.run(line))!, /Use pr_reply and pr_resolve/, "nobody picked, so it waits for their press");
+  f.w.steps = { reply: "agent" };
   assert.equal(await f.run(reply), null);
+  assert.match((await f.run(reply.replace("pulls/1", "pulls/2")))!, /Use pr_reply and pr_resolve/, "somebody else's");
+  assert.match((await f.run(thread))!, /Use pr_reply and pr_resolve/, "nobody can tell whose it is");
   f.w.config = config({ reviewComments: "fix" });
   assert.match((await f.run(reply))!, /PR workflow doesn't let agents do that here/);
 });

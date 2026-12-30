@@ -307,8 +307,10 @@ export class PrShellGuard {
     if (THREADS.has(s.verb)) {
       const key = repo && typeof s.pr === "object" && "number" in s.pr ? prKeyOf(repo, s.pr.number) : null;
       if (s.maybeIssue && repo && key && await this.d.facts.number(repo, parsePrKey(key)!.number) === null) return [];
-      // Review comments alone says it, on any pull request of the repository, as for pr_reply and pr_resolve.
-      return stepAllowed(workflow, "reply") ? [] : `${what}. The PR workflow doesn't let agents do that here. Say in your answer what you would write, or use pr_reply and pr_resolve: they say what is allowed.`;
+      // answers-wait-on-one-card: by the setting on the developer's own; every other answer is for the tools, which send it on their word or keep it for the card.
+      if (stepAllowed(workflow, "reply") && key && await this.mine(key) === true) return [];
+      return (workflow?.reviewComments ?? "reply") !== "reply" ? `${what}. The PR workflow doesn't let agents do that here. Say in your answer what you would write.`
+        : `${what}. Use pr_reply and pr_resolve for it: the answer goes out if it may, or waits for the developer's press. Where they can't do it (GitLab), say in your answer what you would write.`;
     }
     let verb = ACT[s.verb]!;
     const names = [...new Set(s.names.flatMap(n => n.split(",")).map(n => n.trim()).filter(Boolean))], noun = NAMES[s.verb], unread = !!noun && (!!s.namesUnread || !names.length);

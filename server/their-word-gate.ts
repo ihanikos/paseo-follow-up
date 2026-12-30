@@ -71,12 +71,12 @@ export async function theirMessages(read: (limit: number) => Promise<ChatTail>, 
     if (!isPrompt(item) || COMPACT.test(String(item!.text)) || i < from && !(running && e.turnId === running) && !again.has(i)) continue;
     const how = await speaks(i);
     if (!how) continue;
-    const arrived = Date.parse(e.timestamp ?? "") || undefined, at = await sentAt(entries, i, agentId, sources) ?? arrived;
+    const arrived = Date.parse(e.timestamp ?? "") || undefined, sent = await sentAt(entries, i, agentId, sources), at = sent ?? arrived;
     // Past what `claim` remembers: it may have been used already.
     if (at !== undefined && now - at >= USED_KEPT_MS) continue;
     // Nobody knows how old it is, so it may have been used too: it allows nothing, and a no in it, or on a card, still takes back.
     const unsure = how === "maybe" || arrived === undefined;
-    const own = await theirOwn(item as PromptItem, arrived ?? now, agentId, sources, saidInNew({ entries, start }, i, agentId, sources)), text = own ?? await maybeTheirs(item as PromptItem, agentId, sources), when = at === undefined ? {} : { at };
+    const own = await theirOwn(item as PromptItem, arrived ?? now, agentId, sources, saidInNew({ entries, start }, i, agentId, sources)), text = own ?? await maybeTheirs(item as PromptItem, agentId, sources), when = { ...(at === undefined ? {} : { at }), ...(sent === null ? {} : { sent }) };
     if (!text) continue;
     const raw = (item as { text: string }).text, reply = replyWords(raw) !== raw;
     const id = idsOf(item!)[0] ?? `seq-${e.seqStart}`, answers = own ? answersOf(own) : null;
@@ -169,7 +169,7 @@ export class TheirWord {
    * `saw`: the run's own answer, when what it returns is a shorter one.
    */
   async run(caller: string, act: Act, work: (saw: (answer: unknown) => void) => Promise<unknown>, as?: WordAs): Promise<unknown> {
-    const refuse = (covers: readonly Cover[]) => as ? as.refuse(covers) : this.refuse(caller, act, covers);
+    const refuse = async (covers: readonly Cover[]) => await as?.refuse(covers) ?? this.refuse(caller, act, covers);
     let covers: Cover[];
     try {
       const questions = (await this.d.store.snapshot()).assistant?.questions ?? [];
@@ -233,15 +233,16 @@ export class TheirWord {
   /** Every target's words are used up in one write, or none are. */
   private claim(act: Act, covers: readonly Cover[]): Promise<Cover[]> {
     return this.turnOf(async () => {
+      const key = (c: Cover) => act.part ? `${c.target.key} ${act.part}` : c.target.key;
       const now = this.now(), used = (await this.load()).filter(u => now - Date.parse(u.at) < USED_KEPT_MS);
-      const taken = (c: Cover) => used.some(u => u.message === c.by && u.verb === act.verb && (c.loose || u.loose || u.target === c.target.key));
+      const taken = (c: Cover) => used.some(u => u.message === c.by && u.verb === act.verb && ((!act.part && (c.loose || u.loose)) || u.target === key(c)));
       if (covers.some(taken)) return covers.map(c => taken(c) ? { ...c, by: null, why: "You said it once, and it was done then." } : c);
-      await this.save([...used, ...covers.map(c => ({ message: c.by!, verb: act.verb, target: c.target.key, at: new Date(now).toISOString(), ...(c.loose ? { loose: true as const } : {}) }))]);
+      await this.save([...used, ...covers.map(c => ({ message: c.by!, verb: act.verb, target: key(c), at: new Date(now).toISOString(), ...(c.loose ? { loose: true as const } : {}) }))]);
       return [...covers];
     });
   }
   private giveBack(covers: readonly Cover[], act: Act): Promise<void> {
-    return this.turnOf(async () => this.save((await this.load()).filter(u => !covers.some(c => u.message === c.by && u.verb === act.verb && u.target === c.target.key))));
+    return this.turnOf(async () => this.save((await this.load()).filter(u => !covers.some(c => u.message === c.by && u.verb === act.verb && u.target === (act.part ? `${c.target.key} ${act.part}` : c.target.key)))));
   }
 
   /** The refusal: a card in Needs you that opens what it is about. The one already open for it is kept, and one for a part of it is replaced. */

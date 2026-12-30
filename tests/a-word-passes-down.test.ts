@@ -23,7 +23,7 @@ async function world(t: TestContext) {
       known: async () => ({ workspaces: [], prs: [KEY, ...Object.values(elsewhere).flat()] }), holder: async () => { throw new Error("unused"); }, store, mode: async () => "work-around", over: async () => new Map(), now: () => clock,
     });
     const holder = async (id: string) => { const w = (await store.snapshot()).workspaces[0]!; return elsewhere[id] ? { ...w, prs: elsewhere[id].map(key => pr({ key, snapshot: snapshot({ state: "OPEN" }) })) } : w; };
-    return new StepGate({ assistant: async () => false, holder, store, mode: async () => "work-around", asked: () => undefined, now: () => clock, mine: async () => true, workflow: async () => null, word: (c, act, work, as) => word.run(c, act, work, as), freeze: async () => { throw new Error("No card here"); },
+    return new StepGate({ answers: { prepare: async () => { throw new Error("No answers here"); }, use: async () => false, sent: async () => undefined, done: async () => undefined, newest: async () => null } as never, assistant: async () => false, holder, store, mode: async () => "work-around", asked: () => undefined, now: () => clock, mine: async () => true, workflow: async () => null, word: (c, act, work, as) => word.run(c, act, work, as), freeze: async () => { throw new Error("No card here"); },
       family: async id => {
         const above = await agentsAbove(id, a => ({ id: a, parentAgentId: parents[a] ?? null }), { loaded: a => !closed.has(a), assistant: async () => false });
         return Promise.all(above.map(async a => ({ agent: a.id, holder: await holder(a.id) })));

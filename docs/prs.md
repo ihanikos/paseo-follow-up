@@ -413,10 +413,10 @@ allows each are one table, `shared/pr-steps.ts`:
 | Close and reopen | the workflow says so |
 | Merge, merge when ready, queue, fast-track, a label that merges | No review only |
 | Push to its branch, bring it up to date, title and description | always |
-| Reply to and resolve review threads | Review comments says Reply, on any pull request in the repository |
+| Reply to and resolve review threads | Review comments says Fix and reply, and the developer picked that agents do it; else [one card](#answers-on-review-comments) |
 | Review, approve | never by a setting |
 
-Every other setting covers only pull requests of the developer's own accounts, never somebody else's. Free: opening a draft,
+A setting covers only pull requests of the developer's own accounts, never somebody else's. Free: opening a draft,
 rerunning checks, and turning off a merge or leaving a queue, which needs a `reason` the developer sees.
 
 - **One gate.** `StepGate` (`server/pr-steps-gate.ts`) runs in the worker right before the act, for every tool in
@@ -447,7 +447,7 @@ rerunning checks, and turning off a merge or leaving a queue, which needs a `rea
 - **Replies for one start.** Starting an agent on a pull request from New can also allow replies on it: `reply` on
   `follow.dispatch`, which no tool takes. The worker reads the open threads right then (`server/open-threads.ts`: each one's
   newest comment, all of them or an error) and keeps them as the record's `allows`. It covers that agent, that pull request
-  and those threads, one reply and one resolve each, while nobody wrote since (`DispatchService.allowedFor`). An agent's
+  and those threads, one reply and one resolve each, while nobody wrote since (`DispatchService.allowedFor`, `startAllows`); any other answer waits on [the card](#answers-on-review-comments). An agent's
   start, a held plan and one another host handed over never get it. When the threads can't be read the agent starts
   without it, and the answer says so (`replyAsks`). The first message says it may reply, except with Send as is, which adds nothing. In New it is the switch **Reply to them too**, off whenever the form
   opens. The preview offers it (`mayReply`) only for the developer's own pull request with open comments, where agents ask first.
@@ -468,6 +468,47 @@ Tests: `tests/pr-steps-gate.test.ts`, `tests/pr-steps-words.test.ts`, `tests/pr-
 `tests/reply-tick.test.ts`, `tests/only-their-message-counts.test.ts`, `tests/a-card-is-sent-as-it-can-be-pressed.test.ts`; the card pressed in the
 real app: `npm run shots -- --only step-card`, "Always" there: `--only pr-steps`.
 
+### Answers on review comments
+
+An agent fixes, pushes and calls `pr_reply` and `pr_resolve`. Whether that goes out at once is decided there, so the agent's
+instructions say the same whatever the setting (invariant `answers-wait-on-one-card`):
+
+| What holds | What happens |
+|---|---|
+| Review comments is Fix only or Off | refused, no card |
+| The developer picked that agents reply (`steps.reply: "agent"`) | sent |
+| The developer's own message asks for it ("answer the comments") | sent: each thread once, and none that somebody wrote in since. "Fix the comments" isn't it. What counts is when they pressed Send, not when the message arrived; where only the arrival is known, it is kept for the card |
+| Else, also where nobody picked | kept for the card |
+
+- **Kept** (`PrAnswers`, `server/pr-answers.ts`, in `pr-answers.json`): the thread, the whole text, whether it resolves the
+  thread, and the comment it answers. An agent that read the thread before its newest comment is sent back to read it. Only
+  for the developer's own pull requests in a workspace Follow-up follows.
+- **The card** comes when the agent's turn ends, or ten minutes after its last answer. One per pull request, with every
+  answer whole, its file and line and the comment it answers: **Send them** or **Not now**. What doesn't fit (4,000
+  characters) comes on the next card after either press ("10 of 14 answers"); one answer that is too long by itself is
+  refused, to be made shorter. Its row and every message about it say for which pull request and how many. Another answer, or a changed one, makes a new card, and the old one sends nothing.
+- **The press** reads all its threads again in one request (`PrInbox.threadTails`) and sends those that still fit, the reply
+  first and then the resolve. Not sent: a thread that is resolved or gone, one somebody wrote in since (the developer
+  too), and all of them when the pull request is closed or the threads can't be read. The next card says how many, which and why. After
+  any error the thread is read for the text first. "Not sent" is said only when it isn't there and GitHub refused it
+  (`posted: false`, `PrInbox.threadAct`); after a timeout or "something went wrong" the card says that nobody knows, and
+  the answer is never sent again by itself. From two minutes after the press the agent may prepare another for that thread,
+  and the thread, read then, says whether the first one went.
+- **Not now**, or Dismiss: the texts are deleted, and the thread isn't asked about again until somebody writes in it. Words
+  added to the press send nothing: the agent reads them and prepares its answers again.
+- **No repair, and not finished** (invariant `a-prepared-answer-is-no-repair`): a thread whose answer waits or was turned
+  down is no repair for the agent until somebody writes in it (`held`, `shared/pr-ownership.ts`). The pull request still
+  counts it as open, and its row says "its answers wait for you".
+- **The Assistant** needs the developer's word for its very text, whatever the setting
+  ([ai-roles.md](ai-roles.md#the-assistant-beta)). Without it, its answer waits on the same card when the pull request is the
+  developer's own; on anybody else's the card only opens it.
+- **Answered another way meanwhile**, on their word or by the setting: the kept answer goes, also one nobody knows the fate
+  of, and the card with it.
+- **GitLab**: Follow-up has no tool that replies on a merge request, so there is no card. The agent leaves the discussions
+  alone and puts its answers in its last message, unless the developer picked that agents reply.
+
+Tests: `tests/answers-wait-on-one-card.test.ts`, `tests/review-comments.test.ts`.
+
 ### The shell
 
 An agent's `gh`, `gt`, `glab` or `hub` command, or a call of GitHub's API with `curl`, is read right before it runs. A
@@ -481,6 +522,9 @@ step in it passes the same gate, with the same settings, words and cards.
   finds the repository and the pull request (its number, or the branch's; a branch of somebody's fork, `owner:branch`, is
   asked of GitHub), and asks `StepGate`. Several steps in one command: one that may not run stops the whole command, the
   answer names it, and nobody's word is used up. Every address of a `curl` command is checked, also behind `--next`.
+- **An answer on a review comment** goes out from the shell only where the developer picked that agents reply, on their own
+  pull request. Any other is sent to `pr_reply` and `pr_resolve`, which send it on the developer's word or keep it for
+  [the card](#answers-on-review-comments).
 - **Which repository.** For `gh` it is the one the command names (`-R`, `GH_REPO`), else the one gh takes in that folder: the
   remote picked with `gh repo set-default`, and without a pick the first of `upstream`, `github`, `origin` and the rest. For
   `gt` and `glab` it is `origin`'s. A GitLab host in `-R` is kept.
@@ -1089,7 +1133,7 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
   Unresolve run `follow.pr-thread` on a thread the read returned, never an id alone; a resolve that changes nothing
   writes nothing. Agents read the same threads in `pr_detail` and act with `pr_reply` and `pr_resolve`, planned first
   (`follow.pr-thread-plan`); an agent's reply or resolve is refused where the repository's Review comments setting is
-  Fix only or Off (invariant 245), while the developer's own click always runs.
+  Fix only or Off (invariant 245) and else goes the way of [Answers on review comments](#answers-on-review-comments), while the developer's own click always runs.
 - **Files** (invariant 331): under the conversation, the PR's changed files with what changed and their +/−, read in
   the same request as the description (`files(first: 100)`, still 1 point measured). A file opens its patch in place:
   `follow.pr-patch` reads the REST files page that holds it (`repos/<repo>/pulls/<n>/files`, 100 a page, the list's
