@@ -209,7 +209,7 @@ export class CardActs {
       const at = new Date(this.now()).toISOString(), lost = over.some(o => o.end.lost.length), next = again.length ? retryCard(w, q, over, again.flatMap(x => x.fresh ? [x.fresh] : []), again.every(x => x.fresh), lost, at, over.some(o => o.a.tool === "pr_step")) : null;
       // Asked again while this ran: that card knows nothing of this press, so it goes, and one card says all of it.
       const step = over.filter(o => o.a.tool === "pr_step"), whole = over.every(o => o.end.done.length === o.a.items.length);
-      if (step.length) askedAgain(w, q, x => (!whole || x.askedBy === q.askedBy) && actsOf(x).some(b => step.some(({ a, end }) => sameStep(a, b) || sameStep({ items: a.items.filter(i => !end.done.includes(i.key)) }, b)) || (next ? actsOf(next) : []).some(a => sameStep(a, b))), { at, reason: `${next?.id ?? q.id} took its place.` });
+      if (step.length) askedAgain(w, q, x => x.askedBy === q.askedBy && actsOf(x).some(b => step.some(({ a, end }) => sameStep(a, b) || sameStep({ items: a.items.filter(i => !end.done.includes(i.key)) }, b)) || (next ? actsOf(next) : []).some(a => sameStep(a, b))), { at, reason: `${next?.id ?? q.id} took its place.` });
       if (next) w.questions.push(next);
       const fell = isStepCard(q) && !whole ? nothingCame(w, q, next) : null;
       const card = next ? ` The developer has a new card about it, ${next.id}.` : "";

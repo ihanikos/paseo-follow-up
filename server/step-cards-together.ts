@@ -41,13 +41,17 @@ function cant(ways: readonly Way[], stuck?: boolean): string | null {
  * goes without it; null: there is nothing to add. Remembers that the agent waits, for `LostCards`.
  */
 export function commandLine(w: Cards, q: Question, did: boolean): string | null {
-  const ways = others(w, q), bad = cant(ways, q.together?.stuck), open = ways.filter(x => x.is === "open").map(x => x.id);
+  const ways = others(w, q), bad = cant(ways, q.together?.stuck), of = (is: Way["is"]) => ways.filter(x => x.is === is).map(x => x.id), open = of("open"), own = of("words");
   if (bad) return bad;
+  const done = [...of("done"), ...(did ? [q.id] : [])];
+  // What they wrote may be a no, so only the agent that reads it knows whether the command may run.
+  const read = own.length ? `The developer answered ${andList(own)} in their own words: read that first, and run your command again only if it says so${done.length ? `, without what ${andList(done)} did` : ""}.` : null;
   if (open.length) {
     q.together!.waits = true;
+    if (read) return `Still waiting for ${andList(open)}. ${read}`;
     return `Still waiting for ${andList(open)}. Run your command again when ${open.length > 1 ? "those are" : "that is"} allowed too${did ? ", without this step" : ""}.`;
   }
-  const done = [...ways.filter(x => x.is === "done").map(x => x.id), ...(did ? [q.id] : [])];
+  if (read) return read;
   if (did && ways.every(x => x.is === "done")) return null;
   return done.length ? `Run your command again now, without what ${andList(done)} did. This allows it once.` : RUN_AGAIN;
 }
@@ -133,10 +137,13 @@ export class LostCards {
       for (const w of this.d.holders(at)) {
         const { lost, next } = lostCards(w, this.now());
         if (next !== null) this.again(next);
-        for (const l of lost) {
+        for (const { ids: [first] } of lost) {
+          // Read again: while the one before went out, Undo may have brought this card back.
+          const now = this.d.holders(await this.d.store.snapshot()).find(x => x.id === w.id), l = now && lostCards(now, this.now()).lost.find(l => l.ids[0] === first);
+          if (!l) continue;
           await this.d.send({ key: `cards:${w.id}:${l.ids[0]}`, agent: l.agent, workspaceId: w.id, text: l.text });
           // Only now: a stop before this sends the same key again, which the queue takes once.
-          await this.d.store.mutateWorkspace(w.id, x => { for (const q of x.questions) if (l.ids.includes(q.id) && q.together) delete q.together.waits; });
+          await this.d.store.mutateWorkspace(w.id, x => { const gone = new Set(lostCards(x, this.now()).lost.filter(y => y.text === l.text).flatMap(y => y.ids)); for (const q of x.questions) if (gone.has(q.id) && l.ids.includes(q.id)) delete q.together!.waits; });
         }
       }
     } catch (error) {

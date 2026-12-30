@@ -18,7 +18,7 @@ import type { Verb } from "../server/their-word";
 import { Store } from "../server/store";
 import { TheirWord } from "../server/their-word-gate";
 import { DEVELOPER } from "../shared/actor";
-import { closeAsk, type Question } from "../shared/questions";
+import { closeAsk, OTHER, type Question } from "../shared/questions";
 import { applyChange, emptyPrWorkflowConfig, workflowFor } from "../shared/workflows";
 import { clock, pr, workspace } from "./fixtures";
 import { tempDir, testStore } from "./support/store-temp-dir";
@@ -252,6 +252,19 @@ test("a card that is refused: the command can't run whole, whichever press comes
   assert.equal(await told(g, "Q3"), null, "a command with one card needs no word more");
 });
 
+test("a card answered in the developer's own words: the other one says to read them, never that the command may run", async t => {
+  const READ = "The developer answered Q2 in their own words: read that first, and run your command again only if it says so.";
+  const own = (f: Awaited<ReturnType<typeof world>>, id: string) => f.store.mutateWorkspace("workspace", x => { developerAnswer(x, id, OTHER, "Do not run that step", "send", clock); });
+  const f = await world(t);
+  await f.run(BOTH); await own(f, "Q2"); await f.press("Q1");
+  assert.equal(await told(f, "Q1"), READ);
+  const g = await world(t);
+  await g.run(`${BOTH} && gh pr comment 1 -b x`); await own(g, "Q2"); await g.press("Q1");
+  assert.equal(await told(g, "Q1"), `Still waiting for Q3. ${READ}`);
+  await g.press("Q3");
+  assert.equal(await told(g, "Q3"), READ);
+});
+
 /** What tells the waiting agents, with a queue that takes a key once, and its clock. `start` is a worker that starts again. */
 function telling(f: Awaited<ReturnType<typeof world>>) {
   const sent: { key: string; agent: string; text: string }[] = [], taken = new Set<string>(), at = { now: clock }, logs: string[] = [];
@@ -326,6 +339,18 @@ test("two cards that wait for the same third one: the agent hears once that it i
   assert.deepEqual(tell.sent.map(m => m.text), [cant("the developer dismissed Q3")]);
 });
 
+test("an Undo while another message is on its way counts: that agent isn't told, and still waits", async t => {
+  const f = await world(t), at = { now: clock }, sent: string[] = [];
+  f.add(2); await f.run(BOTH); await f.run(BOTH.replaceAll("1", "2"), "helper-agent");
+  for (const [one, two] of [["Q1", "Q2"], ["Q3", "Q4"]] as const) { await f.press(one); await remove(f, two); }
+  const undo = (id: string) => f.store.mutateWorkspace("workspace", w => { undoDismiss(w, id); });
+  const cards = new LostCards({ store: f.store, holders: s => s.workspaces, log: l => assert.fail(l), now: () => at.now, timers: { set: () => 0, clear: () => {} },
+    send: async m => { if (sent.push(m.agent) === 1) { await undo("Q2"); await undo("Q4"); } } });
+  at.now += GONE_MS; await cards.start(); cards.stop();
+  assert.deepEqual(sent, [ME]);
+  assert.deepEqual((await f.questions()).filter(q => q.together?.waits).map(q => q.id), ["Q1", "Q3"], "both cards are back, and both agents wait for them");
+});
+
 /** The next press on it comes to nothing, once; `again`: a new card offers it again. */
 const fails = (f: Awaited<ReturnType<typeof world>>, again: boolean) => {
   const real = f.facts.number.bind(f.facts); let first = true;
@@ -388,6 +413,14 @@ test("the command runs again while a press fails for good: only that news stays"
   assert.ok((await told(f, "Q1"))!.endsWith(cant("Q1 came to nothing")));
   await tell.pass(GONE_MS); await tell.pass(GONE_MS);
   assert.equal(tell.sent.length, 0);
+});
+
+test("a press that fails leaves another agent's card for the same step alone", async t => {
+  const f = await world(t), real = f.facts.number.bind(f.facts); let first = true;
+  await f.run("gh pr close 1");
+  f.facts.number = async (repo, n) => { const pr = await real(repo, n); if (!pr || !first) return pr; first = false; await f.run("gh pr close 1", "helper-agent"); return { ...pr, open: false }; };
+  await f.press("Q1");
+  assert.deepEqual((await open(f)).map(q => [q.id, q.askedBy]), [["Q2", "helper-agent"], ["Q3", ME]]);
 });
 
 test("the command runs again while a press does its step: nothing asks for that step a second time", async t => {
