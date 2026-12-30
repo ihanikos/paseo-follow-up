@@ -678,32 +678,90 @@ test("the composer pill's popover, opened again, shows no PR that was open as it
   } finally { rpc.reply = was; client.clear(); }
 });
 
-test("a PR opened from the composer pill's popover stays open while the popover shows something else", async () => {
+/** The composer pill's real popover over one workspace with PR #142 and one ask: what it shows, a press, and what changes in it. */
+async function pillPopover() {
   const [{ PillPopover }, plain, { writeKept, readKept }, { QueryClientProvider }, { testQueryClient }, { rpc }, { until }] = await Promise.all([import("../client/pill"), import("../client/pr-panel"), import("../client/kept"), import("@tanstack/react-query"), import("./support/query-client"), import("./support/native/plugin-client.mjs" as string), import("./support/until")]);
   const w = await tracked("Retry declined cards", [142]), key = `pill:${w.id}:sheet`, was = rpc.reply; w.prs[0]!.snapshot!.reviewDecision = "APPROVED";
   const asks = [{ id: "Q1", title: "Which TTL", question: "How long should a retry wait?", options: [{ letter: "A", label: "An hour" }, { letter: "B", label: "A day" }], askedBy: w.mainAgentId, at: new Date().toISOString(), via: "ask" }];
-  let checks = 0, rows: unknown[] = [], undo = false, v = 0; const heard = new Set<() => void>();
-  rpc.reply = (n: string) => { if (n === "follow.prepare-pr-action") checks++; return n === "follow.get" ? Promise.resolve({ workspace: { ...w, questions: asks }, revision: 1, error: null }) : new Promise(() => undefined); };
+  const mine = w as unknown as { questions: unknown[] };
+  let checks = 0, rows: unknown[] = [], undo = false, v = 0, client = testQueryClient(), r: Rendered | null = null; const heard = new Set<() => void>();
+  rpc.reply = (n: string) => { if (n === "follow.prepare-pr-action") checks++; return n === "follow.get" ? Promise.resolve({ workspace: { ...w }, revision: 1, error: null }) : new Promise(() => undefined); };
   const none = () => () => undefined, Canvas = ({ children }: { children?: unknown }) => createElement("View", null, children as never);
   const deps = { inbox: { rows: () => rows, subagents: () => ({}), recent: () => undo ? { agentIds: [w.mainAgentId], at: Date.now() } : null, doneWindow: () => false, subscribe: (f: () => void) => { heard.add(f); return () => { heard.delete(f); }; }, version: () => v }, live: { all: () => [w], get: () => w, revisionOf: () => 1, subscribe: none, version: () => 0, refresh() {} }, openPanel() {}, openNext() {} };
   const now = new Date().toISOString(), row = (flagged: boolean) => ({ agentId: w.mainAgentId, status: "idle", needs: flagged ? { reasons: [{ reason: "finished", at: now, detail: "" }], since: now } : null, snooze: null, brief: null, signedOffAt: null, undoable: undo, seq: 1, muteTurn: false, enable_finish_flags: true, delegatedFrom: null });
-  try {
-    // The chat's row is flagged (its section moves above Sign off) or no longer, and its one ask is settled (the section goes).
-    for (const [from, to] of [["plain", "flagged"], ["flagged", "plain"], ["flagged", "undo"], ["plain", "settled"]] as const) for (const width of [1440, 700]) for (const intent of ["merge", null] as const) await onPage(async () => {
-      (globalThis as { innerWidth?: number }).innerWidth = width; checks = 0; asks.length = 1; (w as { questions: unknown[] }).questions = asks; const all = asks[0]!, client = testQueryClient(), at = `${from} to ${to}, ${width}, ${intent}`;
-      const show = (what: string) => act(async () => { undo = what === "undo"; rows = [row(what === "flagged")]; v++; for (const f of [...heard]) f(); if (what === "settled") { (w as { questions: unknown[] }).questions = []; client.setQueryData(["follow-up", "workspace", w.id], (d: { workspace: object }) => ({ ...d, workspace: { ...d.workspace, questions: [] } })); } });
-      await show(from);
-      let r!: Rendered; await act(async () => { r = create(createElement(QueryClientProvider, { client }, createElement(PillPopover, { context: "agent", agentId: w.mainAgentId, workspaceId: w.id, theme, layout: { compact: false }, close() {}, deps, Canvas, raw: true } as never)), { createNodeMock: (el: { props: { testID?: string; style?: { display?: string } } }) => el.props.style?.display === "none" ? { parentElement: rootOf([], { left: 500, width: 400 }) } : el.props.testID === "follow-up-pr-panel" ? { getClientRects: () => [1], contains: () => false, compareDocumentPosition: () => 0, focus() {} } : null }); });
+  return {
+    plain, checks: () => checks, kept: () => !!readKept(key, null),
+    fresh() { checks = 0; mine.questions = asks; writeKept(key, null, null as never); client.clear(); client = testQueryClient(); },
+    /** The chat's row is flagged (its section moves above Sign off) or no longer, or just signed off, or its one ask is settled (the section goes). */
+    show: (what: string) => act(async () => { undo = what === "undo"; rows = [row(what === "flagged")]; v++; for (const f of [...heard]) f(); if (what === "settled") { mine.questions = []; client.setQueryData(["follow-up", "workspace", w.id], (d?: { workspace: object }) => d && { ...d, workspace: { ...d.workspace, questions: [] } }); } }),
+    async open() {
+      await act(async () => { r = create(createElement(QueryClientProvider, { client }, createElement(PillPopover, { context: "agent", agentId: w.mainAgentId, workspaceId: w.id, theme, layout: { compact: false }, close() {}, deps, Canvas, raw: true } as never)), { createNodeMock: (el: { props: { testID?: string; style?: { display?: string } } }) => el.props.style?.display === "none" ? { parentElement: rootOf([], { left: 500, width: 400 }) } : el.props.testID === "follow-up-pr-panel" ? { getClientRects: () => [1], contains: () => false, compareDocumentPosition: () => 0, focus() {} } : null }); });
       await act(async () => { await until(() => !!client.getQueryData(["follow-up", "workspace", w.id]), "the workspace is read"); }); await tick();
-      const said = () => r.root.findAll(n => typeof n.props.title === "string").map(n => n.props.title as string).join("|"), before = said();
-      await act(async () => { writeKept(key, { key: w.prs[0]!.key, intent }, null as never); }); await tick();
-      assert.deepEqual([plain.prOpen(), checks], [true, intent ? 1 : 0], `${at}: a press opens it`);
-      await show(to); await tick(450);
-      if (to !== "settled") assert.notEqual(said(), before, `${at}: the popover shows something else`);
-      assert.deepEqual([plain.prOpen(), checks, !!readKept(key, null)], [true, intent ? 1 : 0, true], `${at}: nobody closed it`);
-      await act(async () => { plain.closePanel(); r.unmount(); }); asks[0] = all; client.clear();
+    },
+    async press(intent: "merge" | null) { await act(async () => { writeKept(key, { key: w.prs[0]!.key, intent }, null as never); }); await tick(); },
+    async close() { await act(async () => { plain.closePanel(); r?.unmount(); r = null; }); },
+    said: () => r!.root.findAll(n => typeof n.props.title === "string").map(n => n.props.title as string).join("|"),
+    /** The PR's own dialog; the panel beside a narrow surface is a layer too. */
+    dialog: () => !!r && !plain.prOpen() && r.root.findAll(n => (n.type as unknown) === "Modal" && n.props.visible !== false).length > 0,
+    end() { rpc.reply = was; client.clear(); },
+  };
+}
+
+test("a PR opened from the composer pill's popover stays open while the popover shows something else", async () => {
+  const pill = await pillPopover();
+  try {
+    for (const [from, to] of [["plain", "flagged"], ["flagged", "plain"], ["flagged", "undo"], ["plain", "settled"]] as const) for (const width of [1440, 700]) for (const intent of ["merge", null] as const) await onPage(async () => {
+      (globalThis as { innerWidth?: number }).innerWidth = width; const at = `${from} to ${to}, ${width}, ${intent}`;
+      pill.fresh(); await pill.show(from); await pill.open(); const before = pill.said();
+      await pill.press(intent);
+      assert.deepEqual([pill.plain.prOpen(), pill.checks()], [true, intent ? 1 : 0], `${at}: a press opens it`);
+      await pill.show(to); await tick(450);
+      if (to !== "settled") assert.notEqual(pill.said(), before, `${at}: the popover shows something else`);
+      assert.deepEqual([pill.plain.prOpen(), pill.checks(), pill.kept()], [true, intent ? 1 : 0, true], `${at}: nobody closed it`);
+      await pill.close();
     });
-  } finally { rpc.reply = was; }
+  } finally { pill.end(); }
+});
+
+test("without PRs beside the view, the composer pill's PR dialog lives in the section that opened it", async () => {
+  const pill = await pillPopover();
+  publishDisplay({ ...displayValues(), enable_pr_beside: false } as never);
+  try {
+    // Each step, whether the dialog shows and how often its merge check ran: what the popover did before the setting existed.
+    for (const [from, ...steps] of [
+      ["plain", ["closed", false, 1], ["settled", false, 1], ["flagged", false, 1], ["reopened", false, 1]],
+      ["plain", ["flagged", true, 2]],
+      ["flagged", ["plain", true, 2]],
+      ["plain", ["settled", false, 1]],
+      ["flagged", ["undo", false, 1], ["flagged", true, 2]],
+      ["plain", ["reopened", true, 2]],
+    ] as [string, ...[string, boolean, number][]][]) for (const width of [1440, 700]) for (const intent of ["merge", null] as const) await onPage(async () => {
+      (globalThis as { innerWidth?: number }).innerWidth = width; let at = `${from}, ${width}, ${intent}`;
+      pill.fresh(); await pill.show(from); await pill.open(); await pill.press(intent);
+      assert.deepEqual([pill.dialog(), pill.checks()], [true, intent ? 1 : 0], `${at}: a press opens it`);
+      for (const [step, shown, checks] of steps) {
+        at += ` > ${step}`;
+        if (step === "closed") await pill.close(); else if (step === "reopened") { await pill.close(); await pill.open(); } else await pill.show(step);
+        await tick(60); assert.deepEqual([pill.dialog(), pill.checks(), pill.plain.prOpen()], [shown, intent ? checks : 0, false], at);
+      }
+      await pill.close();
+    });
+  } finally { pill.end(); publishDisplay({ ...displayValues(), enable_pr_beside: true } as never); }
+});
+
+test("turning PRs beside the view on moves the composer pill's open PR beside it; turning it off closes the panel, and the next press opens the dialog", async () => {
+  const pill = await pillPopover(), set = (on: boolean) => act(async () => { publishDisplay({ ...displayValues(), enable_pr_beside: on } as never); });
+  try {
+    for (const on of [true, false]) for (const from of ["plain", "flagged"]) for (const intent of ["merge", null] as const) await onPage(async () => {
+      (globalThis as { innerWidth?: number }).innerWidth = 1440; const at = `${on ? "on" : "off"} first, ${from}, ${intent}`;
+      await set(on); pill.fresh(); await pill.show(from); await pill.open(); await pill.press(intent);
+      assert.deepEqual([pill.plain.prOpen(), pill.dialog()], [on, !on], `${at}: a press opens it`);
+      await set(!on); await tick(60);
+      assert.deepEqual([pill.plain.prOpen(), pill.dialog(), pill.kept()], [!on, false, !on], `${at}: one PR beside the view, or none`);
+      if (on) { await pill.press(intent); assert.deepEqual([pill.plain.prOpen(), pill.dialog()], [false, true], `${at}: a press opens the dialog`); }
+      await pill.close();
+    });
+  } finally { await pill.close(); pill.end(); await set(true); }
 });
 
 test("a press opens a PR whose sheet mounts with it, in a development build too", async () => {
