@@ -34,7 +34,7 @@ import { pluginCaller } from "./server/call-plugin/index";
 import { EngineLink, engineSocketPath, relayDictation } from "./server/dictation-engine";
 import { ALERT_TTL, parseAlertId } from "./shared/alerts";
 import { WriteHealth } from "./server/write-behind";
-import { actorBy, actorOf, DEVELOPER, type Actor } from "./shared/actor";
+import { actorBy, actorOf, DEVELOPER, FOLLOW_UP, type Actor } from "./shared/actor";
 import { TICK_MS } from "./shared/poll";
 import { PluginMove } from "./server/plugin-move";
 import { recordDrop } from "./server/client-drops";
@@ -267,7 +267,7 @@ import { TerminalOutput } from "./server/terminal-output";
 import { TerminalRuns, type TerminalRun } from "./server/terminal-runs";
 import { TERMINAL_COLOURS, TerminalScreens } from "./server/terminal-screens";
 import { failedMessage, lostMessage, workedNote, SECRET_WORD, type CommandEnd, type CommandRun } from "./shared/terminal-run";
-import { shortFolder } from "./shared/terminal-command";
+import { commandError, shortFolder } from "./shared/terminal-command";
 import { isSignIn } from "./shared/terminal-screen";
 import { risksOf } from "./shared/hard-to-undo";
 import { ScheduledTasks } from "./server/scheduled-tasks";
@@ -2315,6 +2315,7 @@ export default function contribute(host: PluginServerContext) {
     shell: () => process.env.SHELL,
     terminals: () => api.terminals,
     started: (run, at) => commandIs(run, { running: { terminal: run.terminal!, at: new Date(at).toISOString() } }),
+    unstarted: run => commandIs(run, {}),
     async lost(run, startedAt) {
       await commandIs(run, { ran: { code: null, ms: Date.now() - startedAt, at: new Date().toISOString() } });
       await tellAskers(run, startedAt, lostMessage(run.command));
@@ -2323,8 +2324,8 @@ export default function contribute(host: PluginServerContext) {
     save: (run, end, output) => terminalOutput.save(run.workspaceId, String(end.endedAt), output),
     async worked(run, end, output) {
       const { questions, briefs } = await commandAsks(run), note = workedNote(run.command, end, output);
-      for (const q of questions) await engine.answer(run.workspaceId, q.id, TASK_DONE.letter, note, "send");
-      for (const { agentId, brief } of briefs) await inbox.briefAction(agentId, { briefId: brief.id, move: "done", note });
+      for (const q of questions) await engine.answer(run.workspaceId, q.id, TASK_DONE.letter, note, "send", FOLLOW_UP);
+      for (const { agentId, brief } of briefs) await inbox.briefAction(agentId, { briefId: brief.id, move: "done", note }, FOLLOW_UP);
     },
     async failed(run, end, output) {
       await commandIs(run, { ran: { code: end.code, ms: end.endedAt - end.startedAt, at: new Date(end.endedAt).toISOString(), ...(run.share && run.signIn ? { signIn: true } : {}) } });
@@ -2357,7 +2358,7 @@ export default function contribute(host: PluginServerContext) {
       if (!questions.length && !briefs.length) throw new Error("This ask is closed, so its command wasn't run.");
       terminal = await terminalRuns.run({ ...input, ...run });
     }
-    return { can: terminalRuns.canRun, host: fleet.record()?.hosts.find(h => h.id === fleet.record()?.here)?.label ?? hostname(), folder: folder && shortFolder(folder), terminal, risks: risksOf(input.command), signIn: isSignIn(input.command), share: !SECRET_WORD.test(input.command), colours: TERMINAL_COLOURS };
+    return { can: terminalRuns.canRun && !commandError(input.command), host: fleet.record()?.hosts.find(h => h.id === fleet.record()?.here)?.label ?? hostname(), folder: folder && shortFolder(folder), terminal, risks: risksOf(input.command), signIn: isSignIn(input.command), share: !SECRET_WORD.test(input.command), colours: TERMINAL_COLOURS };
   });
   handle(rpc.declareDoneRpc, async ({ agentId, summary }, { paseo }) => {
     await requireReady();

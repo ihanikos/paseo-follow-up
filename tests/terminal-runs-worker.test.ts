@@ -52,6 +52,10 @@ test("a command that worked settles its ask; one that failed leaves it open and 
   await ended(deploy.args, command[0]!, 0); await ended(docs.args, command[2]!, 0);
   await until(async () => !!(await question("Q1")).answer && (await brief()).state !== "open", "both that worked are settled", 30_000);
   assert.match(JSON.stringify((await question("Q1")).answer), /worked \(exit code 0, 12 s\)/);
+  // a-done-nobody-pressed-allows-nothing: both go out under Follow-up's name, never the developer's.
+  const sent = ((await json(at("queue.json"))).items as { kind: string; by?: string; text: string }[]).filter(i => i.kind === "answer" || i.kind === "brief");
+  assert.deepEqual(sent.map(i => [i.kind, i.by]).sort(), [["answer", "agent:follow-up"], ["brief", "agent:follow-up"]]);
+  for (const i of sent) assert.match(i.text, /\nAnswered by Follow-up \(agent follow-up\) for the developer\.$/);
   await until(() => !existsSync(deploy.args[1]!) && !existsSync(docs.args[1]!), "their folders are gone");
   assert.ok(existsSync(seeded.args[1]!), "the failed one can be run again in its tab");
   assert.equal(new Set(await queued()).size, 1, "one message for the failure, none for the others");
