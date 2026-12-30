@@ -556,7 +556,8 @@ step in it passes the same gate, with the same settings, words and cards.
   it: Graphite asks a person, and has no setting that makes new ones ready. Opening one that is ready for review is stopped with the way to do it: open a draft, then `pr_batch`.
 - **Can't tell which one.** A number, a repository, a label or a name in a variable that the text doesn't fill: the
   command stops, and the agent is asked to write it out: what the workflow allows is for the developer's own pull requests. Whether a number
-  is an issue's or a pull request's couldn't be read just now: the command stops, and says to run it again.
+  is an issue's or a pull request's couldn't be read just now: the command stops, and says to run it again. A comment that is
+  changed or deleted by its own id (`pulls/comments/<id>`) can't be told either, however it is written, so the agent leaves it and tells the developer which one.
 - **Can't be read.** A command over 70,000 characters without its heredocs, one with commands nested deeper than four, and one
   with more than 200 steps stop when one of the programs is in the part that wasn't read. So do one whose deciding word is in a
   variable (`gh pr $DO 12`) and an API call that changes a pull request with a body from a file. The answer says how to write it.

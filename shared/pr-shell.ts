@@ -22,6 +22,7 @@ export type ShellStep = {
   /** Whom, which labels, which branch; empty when not said. */ names: readonly string[];
   /** Only with "unread": too long, brackets too deep, too many steps, a word that decides stands in a variable, or what an API call changes stands in a file. */ because?: Because;
   /** Some of the names stand in a variable, so `names` isn't all of them. */ namesUnread?: true;
+  /** A comment named by its own id, which says nothing of where it is. */ commentId?: true;
   /** The number may be an issue's: GitHub keeps both in one row of numbers. */ maybeIssue?: true;
   /** An approval or a review that posts words too, which the command holds or reads from a file. */ text?: true;
   /** Graphite takes the stack along: every branch from trunk up to this one ("down"), or the ones on it too ("all"). */ stack?: "down" | "all";
@@ -492,7 +493,7 @@ function rest(method: string, path: string, body: Fields): Found[] {
   if (unread(method) || (tail[0] !== "comments" && unread(tail[1] ?? "")) || (tail.length === 1 && unread(tail[0]!) && method !== "PATCH")) return [UNREAD];
   if (!tail.length) return issue || method !== "POST" ? [] : body.hidden && body.get("draft") === undefined ? [IN_FILE] : [{ verb: body.list("draft").length && body.list("draft").every(v => v === "true") ? "open-draft" : "open", pr: "current", repo, names: NO_NAMES }];
   // pulls/comments/99 and issues/comments/99: a comment by its own id.
-  if (tail[0] === "comments") return tail[2] === "reactions" ? [] : [{ verb: "comment", pr: "unknown", repo, names: NO_NAMES, ...(issue ? { maybeIssue: true as const } : {}) }];
+  if (tail[0] === "comments") return tail[2] === "reactions" ? [] : [{ verb: "comment", pr: "unknown", repo, names: NO_NAMES, commentId: true, ...(issue ? { maybeIssue: true as const } : {}) }];
   const gone = method === "DELETE", what = tail[1];
   switch (what) {
     case undefined: {

@@ -169,6 +169,8 @@ const STEP: Record<ShellVerb, string> = {
   unread: "may take a step on a pull request",
   reply: "replies to a review comment", resolve: "resolves a review thread", unresolve: "reopens a review thread", review: "sends a review", approve: "approves a pull request", "request-changes": "requests changes", unapprove: "takes back an approval", update: "updates a pull request",
 };
+/** Written as plainly as it can be, and still nobody can tell where it is: no other way of writing it helps. */
+const BY_COMMENT_ID = "This command changes or deletes a comment by the comment's own id. That id doesn't say which pull request the comment is on, so the command can't be checked, or allowed. Don't do it another way either. Go on with your other work, and tell the developer at the end of your turn which comment it is (its link) and what you would do with it.";
 /** Why a command, or a part of it, couldn't be read, and how to write it. */
 const UNREAD: Record<Because, string> = {
   size: "This command is too long to read here, and it may take a step on a pull request. Split it: run the gh, gt, glab or hub part by itself.",
@@ -336,6 +338,7 @@ export class PrShellGuard {
       return `${what} together with opening it. Open the draft first, without that, and then do it with ${s.verb === "ask-review" ? "add_reviewers" : "pr_batch"}: that runs if you may, or asks the developer.`;
     }
     if (at === undefined) {
+      if (s.commentId) return BY_COMMENT_ID;
       if (s.maybeIssue && repo && typeof s.pr === "object" && "number" in s.pr) return `Follow-up couldn't read whether ${refOf(repo, s.pr.number)} is a pull request just now. Run it again.`;
       // A setting is for the developer's own pull requests, so it says nothing about one that can't be told.
       if (s.verb === "update") return [];
