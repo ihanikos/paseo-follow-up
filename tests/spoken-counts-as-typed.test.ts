@@ -10,7 +10,7 @@ import { developerTurns } from "../server/start-workspace";
 import { coveredBy, type Act } from "../server/their-word";
 import { requireAnswerNotHeard, theirMessages } from "../server/their-word-gate";
 import { Inbox } from "../server/inbox";
-import { tempDir } from "./support/store-temp-dir";
+import { tempDir, testStore } from "./support/store-temp-dir";
 
 // spoken-counts-as-typed: what the voice plugin vouches for is a typed message everywhere; its text alone is nothing. Invented data only.
 
@@ -141,7 +141,7 @@ test("a turn that a vouched message began has the developer's words, as a typed 
     ["joined with a typed one", joined([line.user!, line.id!], [typed, `msg_${at(1)}_t`]), line.id!, [line], false], ["joined, not vouched", joined([line.user!, line.id!], [typed, `msg_${at(1)}_t`]), line.id!, [], false],
   ] as const) {
     const picks: string[] = [], agent = { id: ME, workspaceId: "w1", title: "Moss", parentAgentId: null, status: "running" };
-    const box = new Inbox(await tempDir(t, "spoken-inbox-"), { now: () => at(1) + 200, enabled: async () => ({ enable_inbox: true, enable_finish_flags: true }), sources: plugin([...sent]).sources(),
+    const box = testStore(Inbox, await tempDir(t, "spoken-inbox-"), { now: () => at(1) + 200, enabled: async () => ({ enable_inbox: true, enable_finish_flags: true }), sources: plugin([...sent]).sources(),
       directory: { agent: async () => agent, agents: async () => [agent], tail: async () => [{ type: "user_message", text: user, messageId: id }], workspaces: async () => new Map() },
       briefs: { sentByDeveloper: async (_a: string, text: string) => { picks.push(text); } } } as never);
     await box.turnStarted(agent as never, "t1");
