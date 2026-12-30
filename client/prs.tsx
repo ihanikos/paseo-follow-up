@@ -12,7 +12,7 @@ import { Icon, ScrollView, useToast } from "@getpaseo/plugin/client/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { markPrsShown, newestPrs, notePrsNoun, PRS_KEY } from "./prs-entry";
 import { useFeatureOn } from "./features";
-import { Pressable, Text } from "./text";
+import { copyable, Pressable, Text } from "./text";
 import { RepoMenu, type RepoChoice } from "./repo-menu";
 import type { StatsRepoLink } from "./pr-stats";
 import { Button, errorText, IconButton, Segmented, SubmitScope, bottomInset, text, focusRing, rowDomId, useNow, type Theme, hovered, focused } from "./kit";
@@ -1316,7 +1316,7 @@ function NextLine({ theme, compact, text }: { theme: Theme; compact: boolean; te
 /** Why an agent stopped a merge, in its own words: up to three lines, so it can be read whole on a phone too. */
 function WhyLine({ theme, compact, children }: { theme: Theme; compact: boolean; children: string }) {
   const c = theme.colors;
-  return <RichText numberOfLines={3} tooltip={children} linkColor={c.foreground} style={{ color: c.foreground, fontSize: compact ? 13 : 12, lineHeight: compact ? 18 : 16 }}>{children}</RichText>;
+  return <RichText selectable={copyable} numberOfLines={3} tooltip={children} linkColor={c.foreground} style={{ color: c.foreground, fontSize: compact ? 13 : 12, lineHeight: compact ? 18 : 16 }}>{children}</RichText>;
 }
 
 function WideRow({ ctx, row, first, grid, section, rail, }: { ctx: RowCtx; row: Row; first: boolean; grid: Grid; section: string;
