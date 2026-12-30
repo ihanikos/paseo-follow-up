@@ -42,9 +42,11 @@ export const cardActSchema = lazySchema(() => z.object({
   state: z.enum(["held", "due", "begun", "spent"]),
   /** What became of it, for the message to the Assistant. */
   outcome: z.string().optional(),
+  /** All of it went. */
+  went: z.boolean().optional(),
 }));
 export type CardAct = z.infer<typeof cardActSchema>;
-export type FrozenAct = Omit<CardAct, "letter" | "state" | "outcome">;
+export type FrozenAct = Omit<CardAct, "letter" | "state" | "outcome" | "went">;
 
 /** One that can't be read is left out, so it never runs. */
 export const actsOf = (q: Pick<Question, "acts">): CardAct[] => (q.acts ?? []).flatMap(a => { const r = cardActSchema.safeParse(a); return r.success ? [r.data] : []; });
@@ -230,6 +232,8 @@ const compassCard = (card: OnCard): OnCard => ({ ...card, touches: key => { cons
 // ---------- the lists ----------
 
 const message = (key: string, to: string, text: string, label = `Send this to ${clipText(to, 90)}`): Said => ({ label, sends: { to, text }, items: [{ key, name: `sending the message to ${to}`, exact: json([key, text]) }] });
+/** Not a tool of an agent: the step of a shell command that no tool can do, whose press allows the command once. */
+export const SHELL_STEP = "shell_step";
 /** Said to the agent after "Allow once" (server/pr-shell-guard.ts): it may, and nothing is done yet. */
 export const RUN_AGAIN = "Nothing ran yet: run your command again now. This allows it once.";
 /** Every tool a card's option can run, with the worker's words for it. A new tool goes here or in `OFF_CARD`. */

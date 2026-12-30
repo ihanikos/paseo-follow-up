@@ -156,6 +156,7 @@ import { AgentHooks, guardOff } from "./server/agent-hooks";
 import { PrGuardSocket } from "./server/pr-guard-socket";
 import { PrShellGuard, ShellFacts, takesSteps } from "./server/pr-shell-guard";
 import { StepPermissions } from "./server/step-permissions";
+import { tellLostCards } from "./server/step-cards-together";
 import { CodexHooks } from "./server/codex-hooks";
 import { NO_SESSION, withSessionMcp } from "./server/session-mcp";
 import { attachableTools, nativeTools, nativeToolsAvailable, PREFIX, toolDelivery, type Invoke, type Live } from "./server/native-tools";
@@ -5009,6 +5010,9 @@ export default function contribute(host: PluginServerContext) {
     facts: shellFacts, gate: stepGate, context: stepContext, permissions: stepPermissions, log: line => console.warn(`[follow-up] ${line}`),
     workflow: async repo => workflowFor(await prWorkflow.read(), repo, reviewRules().logins).workflow, mine: key => minePr(key),
   });
+  // An agent told to wait for a card hears it when that card is dismissed or closes: whichever way, the store changed.
+  const changedBeforeCards = store.onChanged;
+  store.onChanged = async state => { await changedBeforeCards(state); if (!stopped) void tellLostCards(state, { store, holders: questionHolders, send: ({ id, agent, workspaceId, text }) => { queue.enqueue({ id, kind: "message", key: workspaceId, ref: { agentId: agent }, messageId: randomUUID(), text, priority: "now", state: "queued" }); } }).catch(error => console.warn(`[follow-up] an agent wasn't told that a card is gone: ${error instanceof Error ? error.message : String(error)}`)); };
   const guardSocket = new PrGuardSocket(directory, { takes: takesSteps, check: call => ready.then(() => shellGuard.check(call)) });
   void ready.then(() => stopped || loadError ? undefined : guardSocket.start()).catch(error => console.warn(`[follow-up] the shell guard isn't running: ${error instanceof Error ? error.message : String(error)}`));
   stepCards = new CardWorkers(workspaceId => new CardActs({

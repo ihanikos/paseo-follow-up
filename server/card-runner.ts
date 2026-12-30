@@ -6,6 +6,7 @@ import { isOpen, closeAsk, nextQuestionId, QUESTION_ASK_TITLE_MAX, questionTitle
 import { actOption, actsOf, clash, isActing, ON_A_CARD, OFF_CARD, shownBy, type ActItem, type CardAct, type CardTool, type CardWorld, type FrozenAct, type Said } from "./card-acts";
 
 import { withPlans, type FrozenPlan } from "./held-plans";
+import { commandLine } from "./step-cards-together";
 
 /**
  * a-press-runs-any-plan (docs/ai-roles.md#one-press-does-it): what a press on the Assistant's card does besides starting
@@ -208,8 +209,9 @@ export class CardActs {
       q.acts = actsOf(q).map(a => {
         const end = over.find(o => o.a.id === a.id)?.end;
         if (!end) return a;
-        const said = [end.done.length && (end.allowed ?? `done: ${named(a.items, end.done)}. Don't do it again.`), end.also, ...whys(a, end).map(w => `${w}${card}`)].filter(Boolean).join(" ");
-        return { ...a, state: "spent" as const, outcome: said };
+        const went = end.done.length === a.items.length, line = went && a.tool === "pr_step" ? commandLine(w, q, !end.allowed) : null;
+        const said = [end.done.length && (end.allowed ? line ?? end.allowed : `done: ${named(a.items, end.done)}. Don't do it again.${line ? ` ${line}` : ""}`), end.also, ...whys(a, end).map(w => `${w}${card}`)].filter(Boolean).join(" ");
+        return { ...a, state: "spent" as const, outcome: said, ...(went ? { went } : {}) };
       });
       q.answer.delivery = { ...q.answer.delivery, state: "queued", reason: null };
       return { next };

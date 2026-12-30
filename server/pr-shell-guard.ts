@@ -183,7 +183,7 @@ const held = (s: ShellStep) => !FREE.has(s.verb) && !(s.submit && !s.submit.publ
 
 export type GuardDeps = {
   facts: ShellFacts;
-  gate: Pick<StepGate, "run">;
+  gate: Pick<StepGate, "run" | "together">;
   workflow(repo: string): Promise<StepSettings | null>;
   mine(key: string): Promise<boolean | null>;
   context: Pick<StepContext, "saved" | "into" | "mergeLabels" | "call" | "workspace">;
@@ -234,7 +234,8 @@ export class PrShellGuard {
     }
     // What can't be asked about as it is written: said first, so nobody's word is used up for a command that can't run.
     if (stops.size) return no([...stops]);
-    const acts = together(found), taken: { back(): Promise<void> }[] = [], refused: string[] = [];
+    const acts = together(found), taken: { back(): Promise<void> }[] = [], refused: string[] = [], cards = new Set<string>();
+    let stuck = false;
     // Each step runs the ones after it, so their words count as used only when the whole command passes. Every step is
     // looked at also after a refusal, so each has its card.
     const go = async (i: number): Promise<unknown> => {
@@ -245,13 +246,16 @@ export class PrShellGuard {
       let passed = false;
       const out = await this.d.gate.run(call.agent, one.act, one.args, () => { passed = true; return go(i + 1); });
       if (passed) return out;
-      const { why, next } = out as { why?: string; next?: string };
+      const { why, next, card } = out as { why?: string; next?: string; card?: string };
+      if (card) cards.add(card); else stuck = true;
       refused.push(`${stepWords(one.act)}: ${[why, next].filter(Boolean).join(" ")}`);
       return go(i + 1);
     };
     try { await go(0); } catch (error) {
       for (const t of taken) await t.back();
       if (!(error instanceof Stopped)) throw error;
+      // Only what a press says depends on it, so the answer never does.
+      await this.d.gate.together(call.agent, [...cards], stuck).catch(e => this.d.log?.(`the cards of one command weren't kept together: ${e instanceof Error ? e.message.split("\n")[0] : String(e)}`));
       return no(refused);
     }
     return { allow: true };

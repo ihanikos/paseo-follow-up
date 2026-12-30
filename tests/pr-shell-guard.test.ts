@@ -9,12 +9,15 @@ import { DatabaseSync } from "node:sqlite";
 import { CardActs } from "../server/card-runner";
 import { allowSaid, PrShellGuard, shellAct, ShellFacts, type FactDeps, type PrFact } from "../server/pr-shell-guard";
 import { SHELL_STEP, stepAct, StepGate, stepSaid, type StepArgs, type StepContext } from "../server/pr-steps-gate";
-import { developerAnswer } from "../server/questions";
+import { pressedLine, withoutPlans } from "../server/held-plans";
+import { developerAnswer, dismissQuestion } from "../server/questions";
+import { lostCards, tellLostCards } from "../server/step-cards-together";
 import { PERMISSIONS_FILE, StepPermissions } from "../server/step-permissions";
 import type { Verb } from "../server/their-word";
 import { Store } from "../server/store";
 import { TheirWord } from "../server/their-word-gate";
-import { type Question } from "../shared/questions";
+import { DEVELOPER } from "../shared/actor";
+import { closeAsk, type Question } from "../shared/questions";
 import { applyChange, emptyPrWorkflowConfig, workflowFor } from "../shared/workflows";
 import { clock, pr, workspace } from "./fixtures";
 import { tempDir, testStore } from "./support/store-temp-dir";
@@ -57,7 +60,7 @@ async function world(t: TestContext, o: { people?: { login: string; name: string
   const run = async (command: string, agent = ME, cwd = CWD, more: { id?: string; repo?: string } = {}) => { const a = await guard.check({ agent, command, cwd, ...more }); return a.allow ? null : a.reason; };
   const questions = async () => (await store.snapshot()).workspaces[0]!.questions as Question[];
   const press = async (id: string, choice = "A") => { await store.mutateWorkspace("workspace", x => { developerAnswer(x, id, choice, undefined, "send", clock); }); await cards.run(id); await cards.settle(); };
-  return { dir, w, facts, add, run, questions, press, say: (text: string) => { w.chat.push({ text, id: `msg_1766000000000_line${w.chat.length}` }); }, restart: () => { guard = made(); }, outcome: async (id: string) => ((await questions()).find(q => q.id === id)!.acts as { outcome?: string }[])[0]!.outcome };
+  return { dir, w, store, workspace: async () => (await store.snapshot()).workspaces[0]!, facts, add, run, questions, press, say: (text: string) => { w.chat.push({ text, id: `msg_1766000000000_line${w.chat.length}` }); }, restart: () => { guard = made(); }, outcome: async (id: string) => ((await questions()).find(q => q.id === id)!.acts as { outcome?: string }[])[0]!.outcome };
 }
 
 test("what is no step on a pull request always runs, whatever is down", async t => {
@@ -177,6 +180,83 @@ test("Allow once: a permission that wasn't used ends after 7 days", async t => {
     f.w.now += 7 * 86_400_000 + ms;
     assert.equal(await f.run("gh pr close 1") === null, runs);
   }
+});
+
+const BOTH = "gh pr close 1 && gh pr reopen 1", NOW = "Nothing ran yet: run your command again now. This allows it once.";
+const cant = (why: string) => `Your command can't run whole: ${why}. Run a part of it only if that is right without the rest.`;
+const told = async (f: Awaited<ReturnType<typeof world>>, id: string) => pressedLine((await f.questions()).find(q => q.id === id)!);
+
+test("two cards of one command: the first press says to wait for the other, the second that it runs", async t => {
+  const f = await world(t);
+  await f.run(BOTH); await f.press("Q1");
+  assert.equal(await told(f, "Q1"), "Still waiting for Q2. Run your command again when that is allowed too.");
+  assert.ok(await f.run(BOTH), "tried too early: only the other one is asked about");
+  assert.equal((await f.questions()).length, 2);
+  await f.press("Q2");
+  assert.equal(await told(f, "Q2"), NOW);
+  assert.equal(await f.run(BOTH), null);
+});
+
+test("cards of two commands don't wait for each other, and the last command counts", async t => {
+  const f = await world(t);
+  await f.run("gh pr close 1"); await f.run("gh pr comment 1 -b x"); await f.press("Q1");
+  assert.equal(await told(f, "Q1"), NOW);
+  const g = await world(t);
+  await g.run(BOTH); await g.run("gh pr close 1"); await g.press("Q1");
+  assert.equal(await told(g, "Q1"), NOW, "it runs the close alone now");
+});
+
+test("a card that is refused: the command can't run whole, whichever press comes first", async t => {
+  const f = await world(t);
+  await f.run(BOTH); await f.press("Q2", "B"); await f.press("Q1");
+  assert.equal(await told(f, "Q1"), cant("the developer said no to Q2"));
+  const g = await world(t);
+  await g.run(BOTH); await g.press("Q1"); await g.run(BOTH); await g.press("Q2", "B");
+  assert.equal(await told(g, "Q2"), cant("the developer said no to Q2"));
+  assert.deepEqual(lostCards(await g.workspace()), [], "that answer said it");
+  await g.run("gh pr comment 1 -b x"); await g.press("Q3", "B");
+  assert.equal(await told(g, "Q3"), null, "a command with one card needs no word more");
+});
+
+test("a card that is dismissed or closes while the agent waits for it: one message, and none when nobody waits", async t => {
+  for (const [how, why] of [["dismissed", "the developer dismissed Q2"], ["closed", "Q2 is closed"]] as const) {
+    const f = await world(t), sent: { id: string; agent: string; text: string }[] = [];
+    const tell = async () => tellLostCards(await f.store.snapshot(), { store: f.store, holders: s => s.workspaces, send: m => { sent.push(m); } });
+    const close = () => f.store.mutateWorkspace("workspace", w => { if (how === "dismissed") dismissQuestion(w, "Q2", DEVELOPER, clock); else closeAsk(w.questions[1]!, { at: clock, reason: "example/app#1 is closed.", by: null, auto: "step" }); });
+    await f.run(BOTH); await f.press("Q1"); await tell();
+    assert.equal(sent.length, 0, "it is still open");
+    await close(); await tell(); await tell();
+    assert.deepEqual(sent.map(m => [m.id, m.agent, m.text]), [["cards:workspace:Q1", ME, cant(why)]]);
+    const g = await world(t);
+    await g.run(BOTH);
+    await g.store.mutateWorkspace("workspace", w => { dismissQuestion(w, "Q2", DEVELOPER, clock); });
+    assert.deepEqual(lostCards(await g.workspace()), [], "nobody was told to wait");
+    await g.press("Q1");
+    assert.equal(await told(g, "Q1"), cant("the developer dismissed Q2"));
+  }
+});
+
+test("a step the press does itself is left out of the command, in either order", async t => {
+  const c = "gh pr ready 1 && gh pr comment 1 -b x";
+  const f = await world(t);
+  await f.run(c); await f.press("Q1");
+  assert.match((await told(f, "Q1"))!, /Don't do it again\. Still waiting for Q2\. Run your command again when that is allowed too, without this step\.$/);
+  await f.press("Q2");
+  assert.equal(await told(f, "Q2"), "Run your command again now, without what Q1 did. This allows it once.");
+  assert.equal(await f.run("gh pr comment 1 -b x"), null);
+  const g = await world(t);
+  await g.run(c); await g.press("Q2"); await g.press("Q1");
+  assert.match((await told(g, "Q1"))!, /Don't do it again\. Run your command again now, without what Q1 did\. This allows it once\.$/);
+  const h = await world(t);
+  await h.run("gh pr ready 1 && gh pr merge 1"); await h.press("Q1"); await h.press("Q2");
+  assert.match((await told(h, "Q2"))!, /Don't do it again\.$/, "the presses did all of it");
+});
+
+test("a step that gets no card stops the whole command for good, and what the cards hold stays in the worker", async t => {
+  const f = await world(t);
+  await f.run("gh pr comment 1 -b x && gh pr review 1 --approve"); await f.press("Q1");
+  assert.equal(await told(f, "Q1"), cant("another step in it isn't allowed"));
+  assert.equal("together" in withoutPlans((await f.questions())[0]!), false);
 });
 
 test("a base branch counts letter for letter, a login doesn't", async t => {

@@ -169,6 +169,8 @@ export const questionSchema = lazySchema(() => z.object({
   plans: z.array(z.unknown()).optional(),
   /** a-press-runs-any-plan: what else its options do, the worker's own (server/card-acts.ts); no surface reads them. */
   acts: z.array(z.unknown()).optional(),
+  /** The cards one stopped command waits on, this one too, the worker's own (server/step-cards-together.ts). `stuck`: a step in it has no card. `waits`: its agent was told to wait for the others. `said`: what goes with a no. */
+  together: z.object({ cards: z.array(z.string()), stuck: z.boolean().optional(), waits: z.boolean().optional(), said: z.string().optional() }).optional(),
   /** What the Assistant started on the developer's answer to it (a-press-is-remembered): the issue, or "" for work without one, and the start's id. `open`: that start can still fail, and the answer then counts again. */
   used: z.array(z.object({ key: z.string(), by: z.string(), open: z.literal(true).optional() })).optional(),
   /**

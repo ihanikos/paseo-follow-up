@@ -9,6 +9,7 @@ import { DEVELOPER, actorBy, type Actor } from "../shared/actor";
 import { randomUUID } from "node:crypto";
 import { onePlanOneCard, keepOwnWords, onlyWhatItShowed, otherPlans, ownWords, pressPlans, recordedPlans, type Arrived, type FrozenPlan, type HeldPlan, type Shown } from "./held-plans";
 import { isStepCard, ONLY_THEIR_PRESS, type CardAct, type FrozenAct } from "./card-acts";
+import { refusedLine } from "./step-cards-together";
 import { ASSISTANT_KEY, blockedOnDeveloper, type Workspace } from "../shared/model";
 import { followUpObligations } from "../shared/follow-up";
 import { resolveTask } from "../shared/task-dup";
@@ -309,6 +310,8 @@ export function developerAnswer(w: Workspace, id: string, choice: string, words:
   // a-press-is-remembered: from here on, what is started on this answer is kept; one without it can't be remembered.
   if (w.id === ASSISTANT_KEY && actor.kind === "developer") q.used = [];
   if (q.plans || q.acts) pressPlans(w, q, actor, bare, !!opts.shown?.whole);
+  const refused = refusedLine(w, q);
+  if (refused) q.together = { cards: [], ...q.together, said: refused };
   return q;
 }
 

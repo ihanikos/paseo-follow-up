@@ -10,7 +10,8 @@ import { isOpen, nextQuestionId, QUESTION_ASK_TITLE_MAX, questionTitle, type Que
 import { workflowById, workflowFor, type PrWorkflowConfig } from "../shared/workflows";
 import { repoKey } from "../shared/reviewers";
 import type { AgentTool } from "./agent-actions";
-import { actsOf, CARD_IS_THE_ASK, isStepCard, type FrozenAct, type Said } from "./card-acts";
+import { actsOf, CARD_IS_THE_ASK, isStepCard, SHELL_STEP, type FrozenAct, type Said } from "./card-acts";
+import { markTogether } from "./step-cards-together";
 import { BATCH_VERB, HELD, type ActContext } from "./held-acts";
 import type { PrAnswers } from "./pr-answers";
 import { foldName, namesOn, type Act, type Cover, type Known, type Target, type Verb } from "./their-word";
@@ -32,8 +33,7 @@ export const VERB_STEP: Readonly<Record<Verb, PrStep | null>> = {
 };
 /** "Close" is an issue's in the tools, and a pull request's in the shell (server/pr-shell-guard.ts). */
 export const stepOf = (act: Pick<Act, "verb" | "targets">): PrStep | null => act.verb === "close" && act.targets.length > 0 && act.targets.every(t => t.kind === "pr") ? "close" : VERB_STEP[act.verb];
-/** Not a tool of an agent: the step of a shell command that no tool can do, whose press allows the command once. */
-export const SHELL_STEP = "shell_step";
+export { SHELL_STEP };
 /** The RPCs that change a pull request on its forge. An agent's call reaches one only through this gate (server/rpc-bridge.ts). */
 export const PR_WRITES: ReadonlySet<string> = new Set(["follow.pr-batch", "follow.pr-thread", "follow.pr-review-act", "follow.confirm-pr-action", "follow.request-reviewers", "follow.rerun-checks"]);
 /** Every tool that writes on a pull request, and what its steps are: "batch" by its action, "review" by its op. */
@@ -320,6 +320,12 @@ export class StepGate {
     let what: readonly string[];
     try { what = await more(); } catch { return { ran: false, why: "Follow-up couldn't read just now what this change lets agents do.", next: `${NOTHING_RAN} Try again in a minute.` }; }
     return what.length ? this.card(caller, await this.d.holder(caller).catch(() => null), { by: caller, ...call }) : work();
+  }
+
+  /** The cards one stopped command waits on, for what each press says (server/step-cards-together.ts). */
+  async together(caller: string, cards: readonly string[], stuck: boolean): Promise<void> {
+    const holder = await this.d.holder(caller).catch(() => null);
+    if (holder && cards.some(id => { const q = holder.questions.find(q => q.id === id); return cards.length > 1 || stuck || q?.together; })) await this.d.store.mutateWorkspace(holder.id, w => markTogether(w, cards, stuck));
   }
 
   private async card(caller: string, holder: Workspace | null, args: StepArgs, always: Always | null = null): Promise<Record<string, unknown>> {
