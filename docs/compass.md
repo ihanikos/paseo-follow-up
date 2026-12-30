@@ -166,7 +166,7 @@ and the last refused rule codes. Never the text read: a note keeps its quote (at
 after the note ends.
 
 - **Matching** (`placeNote`): the glossary first, then a key's workspace (`issueWorkspaces`, invariant 95's one
-  predicate; a link in the note says which organization's issue it is, when it is linear.app's or names an organization the queue has met, `LinearQueue.knownOrgs`: a tracker nobody read yet, a Jira page or a file says nothing, and the note goes by its key), then one token score per workspace (title, Summary, linked titles, PR branch) chosen at ≥ 0.5 and 0.15
+  predicate; a link in the note says which organization's issue it is, when it is linear.app's or names an organization known here, `LinearQueue.knownOrgs` (an issue in the kept sweeps has it, or a server said it is signed in to it): a tracker nobody read yet, one turned off before the last sweep that never said so, a Jira page or a file says nothing, and the note goes by its key), then one token score per workspace (title, Summary, linked titles, PR branch) chosen at ≥ 0.5 and 0.15
   above the next. A key with no workspace makes the note about that issue. Otherwise it is unplaced.
 - **Life** (`settleNotes`): a dated note lives through its date plus grace; an undated one for `undatedDays` after it
   was last said; a retraction ends it; a newer note from the same source on the same subject supersedes it. Notes from
