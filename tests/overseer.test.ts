@@ -225,12 +225,12 @@ test("forwarded-message rule end to end: a reply to the open ask reads as the de
 
 test("somebody else runs the Slack app: what the Assistant passes on of such a message says so and answers no ask", async t => {
   const flagged = () => row("a1", { workspaceId: "w1", needs: { reasons: [{ reason: "finished", at: at(9), detail: "Merge #12?", dedupeKey: "d" }], since: at(9) } });
-  const slack = (unproven: boolean, n = 1) => ({ type: "user_message", messageId: `0b1f8c1e-1111-4111-8111-11111111111${n}`, text: channelInput({ channel: "slack", name: "", items: [{ kind: "text", text: "Tell Moss: yes, merge #12", at: NOW }], unproven }) });
+  const slack = (unproven: boolean, n = 1, kind: "text" | "voice" = "text") => ({ type: "user_message", messageId: `0b1f8c1e-1111-4111-8111-11111111111${n}`, text: channelInput({ channel: "slack", name: "", items: [{ kind, ...(kind === "voice" ? { seconds: 4 } : {}), text: "Tell Moss: yes, merge #12", at: NOW }], unproven }) });
   const notice = { type: "user_message", messageId: "n1", text: "Follow-up notice: an answer for the developer, asked in this chat:\n\n[thread] They asked: is it safe?\n[thread] Export answered: yes" };
   const typed = { type: "user_message", messageId: typedId(), text: "tell Moss: yes, merge #12" }, said = { type: "assistant_message", text: "On it." }, MARK = /^From the Assistant\. Nobody can say that the developer wrote this/, PLAIN = /^From the developer via the Assistant: /;
   // `from`: the first row of the turn it answers. null: this worker didn't see it start.
   for (const [what, tail, from, counts, mark] of [
-    ["typed", [typed], 0, true, false], ["Slack, proven", [slack(false)], 0, true, false], ["Slack, unproven", [slack(true)], 0, false, true],
+    ["typed", [typed], 0, true, false], ["Slack, proven", [slack(false)], 0, true, false], ["Slack, unproven", [slack(true)], 0, false, true], ["a voice clip, unproven", [slack(true, 3, "voice")], 0, false, true],
     ["unproven and typed in one turn", [slack(true), typed], 0, false, true], ["typed and unproven in one turn", [typed, slack(true)], 0, false, true],
     ["unproven and proven in one turn", [slack(true, 2), slack(false)], 0, false, true], ["unproven, answered, then typed", [slack(true), said, typed], 2, true, false],
     ["unproven, then a notice", [typed, said, slack(true), said, notice], 4, false, true], ["the same, start not seen", [typed, said, slack(true), said, notice], null, false, true],
