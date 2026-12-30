@@ -147,7 +147,7 @@ export async function seenBefore(entries: readonly TailRow[], prompt: number, ag
 }
 
 /** The developer's last messages in an agent's chat, newest first, each with what the agent said before it. */
-export async function developerTurns(read: (limit: number) => Promise<ChatTail>, agentId: string, sources: Sources, now: number, max = DEVELOPER_TURNS, enough: (turns: AskTurn[]) => boolean = turns => !!startAsk(turns), /** A proposal holds the agent's own tool calls too: what it put on a card. */ cards = false): Promise<AskTurn[]> {
+export async function developerTurns(read: (limit: number) => Promise<ChatTail>, agentId: string, sources: Sources, _now: number, max = DEVELOPER_TURNS, enough: (turns: AskTurn[]) => boolean = turns => !!startAsk(turns), /** A proposal holds the agent's own tool calls too: what it put on a card. */ cards = false): Promise<AskTurn[]> {
   let turns: AskTurn[] = [], stopped = false;
   for (const limit of TAILS) {
     const tail = await read(limit).catch(() => null);
@@ -175,12 +175,13 @@ export async function developerTurns(read: (limit: number) => Promise<ChatTail>,
       if (turns.length >= max) break;
       // A message they forwarded isn't their words (invariant 1282): it asks for nothing and is never quoted as theirs.
       if (shownBefore(entries, i)) { open = null; continue; }
-      const at = Date.parse(entries[i]!.timestamp ?? "") || now, own = await judgedAt(tail, i, agentId, sources) === null ? null : await theirOwn(item as PromptItem, at, agentId, sources, saidInNew(tail, i, agentId, sources));
+      // Without a time nobody knows how old it is: it asks for nothing.
+      const at = Date.parse(entries[i]!.timestamp ?? ""), own = !at || await judgedAt(tail, i, agentId, sources) === null ? null : await theirOwn(item as PromptItem, at, agentId, sources, saidInNew(tail, i, agentId, sources));
       // It may change or take back anything before it, so nothing older is read as asked for.
       if (!own && await maybeTheirs(item as PromptItem, agentId, sources)) { stopped = true; break; }
       if (!own) { if (!turns.length) followed = true; if (open?.proposal || sender.kind === "developer") open = null; continue; }
       // How a line marks a voice note, not a word of theirs.
-      open = { message: own.replace(/^\[voice \d+:\d\d\] /gm, ""), proposal: "", id: idsOf(item)[0] ?? null, at: await sentAt(entries, i, agentId, sources) ?? (Date.parse(entries[i]!.timestamp ?? "") || null), ...(followed && !turns.length ? { followed: true as const } : {}) };
+      open = { message: own.replace(/^\[voice \d+:\d\d\] /gm, ""), proposal: "", id: idsOf(item)[0] ?? null, at: await sentAt(entries, i, agentId, sources) ?? at, ...(followed && !turns.length ? { followed: true as const } : {}) };
       turns.push(open);
       seen = await seenBefore(entries, i, agentId, sources);
       // A Reply answers the row it quotes, never what the agent said last.

@@ -3,13 +3,13 @@
 // copy never acts (invariant 489): a press on it is held (tests/prs-held-press.test.ts). Invented data only.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { act } from "./support/render";
+import { act, type TestNode } from "./support/render";
 import { until } from "./support/until";
 import { decodeLastKnown, hostedKey, LAST_KNOWN_MAX_CHARS, LAST_KNOWN_PREFIX } from "../shared/last-known";
 import type { PrInboxView } from "../shared/pr-inbox";
 import { NOW } from "./support/inbox-pr";
 
-const { KEY, baseView, keptRecord, node, pageText, rpcCalls, slowPage, withReviewers, withStorage } = await import("./support/slow-prs-page");
+const { KEY, baseView, keptRecord, node, pageText, rpcCalls, slowPage, textOf, withReviewers, withStorage } = await import("./support/slow-prs-page");
 const seam = await import("../client/last-known");
 
 test("a-click-draws-in-its-frame: the page's first frame draws the list kept from the last visit, before its read answers", async t => {
@@ -154,10 +154,18 @@ test("a-click-draws-in-its-frame: with several hosts the list is kept under this
   assert.equal(decoded?.hosts, "host-a|host-b", "with the hosts it merged");
 });
 
-for (const phone of [false, true]) test(`a merge an agent stopped says why on the row (${phone ? "a phone" : "a wide page"})`, async t => {
+for (const phone of [false, true]) test(`a merge an agent stopped says why on the row, in up to three lines with its link (${phone ? "a phone" : "a wide page"})`, async t => {
   await withReviewers(t); withStorage(t);
-  const why = "By an agent: the base branch moved.", base = { ...await baseView(t), at: Date.now() };
+  const URL = "https://ci.example.com/runs/import", why = `By an agent: the \`import\` tests fail, see ${URL}\n\n- the base branch moved\n- and it needs a new run`, base = { ...await baseView(t), at: Date.now() };
   const { r, client, release } = await slowPage(t, { ...base, outcomes: { [KEY]: { action: "auto_merge_off", state: "submitted", result: why, why, at: Date.now() } } }, phone ? { compact: true } : {});
   await act(async () => { release(); await until(() => !client.isFetching(), "the page's read"); });
-  assert.match(pageText(r), /Auto-merge off/); assert.ok(pageText(r).includes(why), pageText(r).slice(0, 400));
+  // The renderer measures nothing, so the wide list is told its width.
+  const lists = r.root.findAll((n: TestNode) => typeof n.type !== "string" && (n.type as { name?: string }).name === "ListColumn").flatMap(l => l.findAll((n: TestNode) => typeof n.props.onLayout === "function"));
+  if (!phone) await act(async () => { lists[0]!.props.onLayout({ nativeEvent: { layout: { x: 0, y: 0, width: 2560, height: 1440 } } }); });
+  const drawn = (name: string) => r.root.findAll((n: TestNode) => typeof n.type !== "string" && (n.type as { name?: string }).name === name);
+  assert.deepEqual([drawn("WideRow").length > 0, drawn("NarrowRow").length > 0], [!phone, phone], "the row of this width");
+  assert.match(pageText(r), /Auto-merge off/);
+  const line = r.root.findAll((n: TestNode) => n.type === "Text" && n.props.numberOfLines !== undefined && textOf(n).includes("the import tests fail"));
+  assert.equal(line.length, 1, pageText(r).slice(0, 600)); assert.equal(line[0]!.props.numberOfLines, 3, "whole on a phone, and never longer than that");
+  assert.equal(line[0]!.findAll((n: TestNode) => n.type === "Text" && n.props.href === URL || typeof n.type === "string" && n.props.accessibilityRole === "link" && textOf(n).includes(URL)).length, 1, "its link opens");
 });
