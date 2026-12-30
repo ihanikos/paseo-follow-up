@@ -2,8 +2,8 @@
 // the developer's words, and how its answer finds the way back. One module both sides import: the Assistant's
 // send_to_agent writes the message with `relayPrompt`, and the channel side (Telegram) reads a request's `origin` and
 // `parseRelay` to send the answer to where it was asked. Pure, so the worker, the channel and the tests agree.
-import { FORWARD_PREFIX, PRESSED_PREFIX, UNPROVEN_PREFIX } from "./overseer";
-import { UNCHECKED_PREFIX } from "./message-sender";
+import { FORWARD_PREFIX, PRESSED_PREFIX } from "./overseer";
+import { UNCHECKED_PREFIX, UNPROVEN_PREFIX } from "./message-sender";
 import { CHANNELS, CHANNEL_NAMES, type ChannelId } from "./channel-id";
 
 /** The tool an asked agent answers with (native: follow_context_reply). The same tool as Your questions'. */

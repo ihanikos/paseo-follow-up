@@ -10,8 +10,8 @@ import { coveredBy, type Act } from "../server/their-word";
 import { onlyHeard, requireAnswerNotHeard, theirMessages } from "../server/their-word-gate";
 import { userTexts } from "../server/turn-events";
 import { heardWords } from "../shared/agent-text.mjs";
-import { UNCHECKED_PREFIX, developerWords, forwardNote, forwardUnderSender, isHeard, messageSender, passedOn, senderLabel } from "../shared/message-sender";
-import { isForwarded, uncheckedText } from "../shared/overseer";
+import { UNCHECKED_PREFIX, UNPROVEN_PREFIX, developerWords, forwardNote, forwardUnderSender, isHeard, messageSender, passedOn, senderLabel } from "../shared/message-sender";
+import { isForwarded, uncheckedText, unprovenText } from "../shared/overseer";
 import { envelopeParts, envelopeText } from "../shared/queue";
 import { parseRelay, relayPrompt } from "../shared/relay";
 import { refusedMessages } from "../shared/full-conversation";
@@ -134,9 +134,10 @@ test("the Assistant's chat can't be read: the message says it is the Assistant's
   }
 });
 
-test("a message that says nobody could check who wrote it is nobody's words, in every shape and every reader", async () => {
-  const id = "ctx-0badc0de", plain = uncheckedText("take the blue one"), asked = relayPrompt({ id, ask: "is it safe?", origin: null, unchecked: true });
-  assert.ok(asked.startsWith(UNCHECKED_PREFIX)); assert.equal(parseRelay(asked)?.requestId, id);
+test("a message that says nobody could check, or can say, who wrote it is nobody's words, in every shape and every reader", async () => {
+  for (const [prefix, words, mark] of [[UNCHECKED_PREFIX, uncheckedText, { unchecked: true }], [UNPROVEN_PREFIX, unprovenText, { unproven: true }]] as const) {
+  const id = "ctx-0badc0de", plain = words("take the blue one"), asked = relayPrompt({ id, ask: "is it safe?", origin: null, ...mark });
+  assert.ok(asked.startsWith(prefix)); assert.equal(parseRelay(asked)?.requestId, id);
   for (const text of [plain, asked]) {
     const marked = `${text}\n\n<paseo-message kind="agent-message" message-id="m1" source-agent-id="ov" source-agent-title="Assistant" length="${text.length}"/>`;
     for (const shape of [text, marked]) {
@@ -155,6 +156,7 @@ test("a message that says nobody could check who wrote it is nobody's words, in 
   // A full conversation sends it again as it was, and not as the developer's.
   const refused = refusedMessages([{ type: "user_message", messageId: "m1", text: plain }, { type: "error", message: "prompt is too long" }].map((item, i) => ({ seqStart: i, item })) as never);
   assert.deepEqual(refused.map(m => [m.text, m.from, m.by]), [[plain, null, "follow-up"]]);
+  }
 });
 
 test("the turn's first line about an open ask, which tells the agent to record the answer, stays out of a spoken prompt", async t => {

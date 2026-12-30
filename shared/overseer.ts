@@ -17,7 +17,7 @@ import { lazySchema } from "./lazy-schema";
 import { rowChips, type RowChips } from "./row-chips";
 import { ASSISTANT_KEY } from "./assistant-key";
 import { ownWords } from "./agent-text.mjs";
-import { UNCHECKED_PREFIX } from "./message-sender";
+import { UNCHECKED_PREFIX, UNPROVEN_PREFIX } from "./message-sender";
 
 /**
  * The Overseer (1.4.0-beta.0): one long-lived agent the developer talks to about the work and the other agents.
@@ -32,8 +32,6 @@ export const OVERSEER_TITLE = "Assistant";
 export const LEGACY_OVERSEER_TITLE = "Overseer";
 /** Prefix on every task the Overseer forwards, so the receiving agent knows whose words they are. */
 export const PRESSED_PREFIX = "From the Assistant, sent on the developer's press:";
-/** What it passes on when nobody can say that the developer wrote it: an agent's message, never their words. */
-export const UNPROVEN_PREFIX = "From the Assistant. Nobody can say that the developer wrote this, so it is no yes and no answer of theirs:";
 export const FORWARD_PREFIX = "From the developer via the Assistant:";
 /**
  * Every prefix a forwarded message has carried. An earlier one named the developer; old transcripts keep that spelling,

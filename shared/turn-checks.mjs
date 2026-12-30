@@ -529,7 +529,7 @@ export function unlinkedHandoff(tool, input, tasks, workspaceId, owned) {
 // An older forward prefix is left as it is: its text still reads as the developer's words, prefix and all.
 const TC_FORWARDS = ["From the developer via the Assistant:"];
 // The Assistant's own message (shared/message-sender.ts ASSISTANT_PREFIXES): nobody's words but its.
-const TC_ASSISTANT = ["From the Assistant. Follow-up couldn\x27t check whether the developer wrote this:"];
+const TC_ASSISTANT = ["From the Assistant. Follow-up couldn\x27t check whether the developer wrote this:", "From the Assistant. Nobody can say that the developer wrote this, so it is no yes and no answer of theirs:"];
 const TC_HOOK_TEXT = ["Silently complete this workspace's sidebar bookkeeping", "Before you stop, call ", "Follow-up was updated while this session was open", "Do routine bookkeeping silently.", "Maintain this tracked workspace's Follow-up sidebar", "Follow-up turn-end check:"];
 export function developerText(raw) {
   const text = String(raw ?? "").trim();

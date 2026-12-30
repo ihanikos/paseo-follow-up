@@ -66,8 +66,10 @@ export const SENT_FORWARD_PREFIX = "From the developer:";
  * never the developer's words, also where Paseo can't name the sender (`ASSISTANT_PREFIXES`).
  */
 export const UNCHECKED_PREFIX = "From the Assistant. Follow-up couldn't check whether the developer wrote this:";
+/** What it passes on when nobody can say that the developer wrote it: an agent's message, never their words. */
+export const UNPROVEN_PREFIX = "From the Assistant. Nobody can say that the developer wrote this, so it is no yes and no answer of theirs:";
 /** How a message opens that is the Assistant's own, whichever way it came. Each is a part's header too (shared/queue.ts). */
-export const ASSISTANT_PREFIXES: readonly string[] = [UNCHECKED_PREFIX];
+export const ASSISTANT_PREFIXES: readonly string[] = [UNCHECKED_PREFIX, UNPROVEN_PREFIX];
 /**
  * The developer's words in an Assistant forward (its prefix stripped), or null when `text` isn't one. `underSender`:
  * the text came with an agent sender, where the shorter line counts too.
