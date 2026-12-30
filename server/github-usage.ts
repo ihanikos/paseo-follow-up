@@ -112,7 +112,7 @@ export class GithubUsage {
     this.timer = setTimeout(() => { this.timer = null; void this.save(); }, SAVE_MS); this.timer.unref?.();
   }
   /** Keeps the counts in `dir` (github-usage.json), read back once: they join what was counted since this worker started. */
-  async attach(dir: string): Promise<void> { this.o.dir = dir; await this.load(); }
+  async attach(dir: string): Promise<void> { this.o.dir = dir; await this.load(); if (this.dirty) this.touch(); }
   async load(): Promise<void> {
     if (!this.o.dir) return;
     const raw = await readFile(join(this.o.dir, FILE), "utf8").catch(() => null);

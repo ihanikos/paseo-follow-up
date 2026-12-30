@@ -66,6 +66,18 @@ test("a read that began before the lock and lands after it isn't kept", async t 
   await release();
 });
 
+test("the lock waits for the read that an early read goes on to as well", async t => {
+  const { dir, state } = await shared(t), lands: (() => void)[] = [];
+  const lock = untilLock(dir, () => undefined), slow = () => lock.reading(new Promise<void>(r => { lands.push(r); }));
+  const early = slow().then(slow);
+  let held = false; const locked = state.lock().then(release => { held = true; return release; });
+  await until(async () => await text(dir, "worker.lock").then(() => true, () => false), "the lock file");
+  lands[0]!(); await until(() => lands.length === 2, "the second read");
+  for (let i = 0; i < 5; i++) await new Promise(done => setImmediate(done));
+  assert.equal(held, false); assert.equal(lock.waiting, true);
+  lands[1]!(); await early; await (await locked)();
+});
+
 test("what sessions said before the lock joins the previous worker's last save", async t => {
   const { dir, state } = await shared(t);
   const cards = trackPersistence(dir, new ToolsOffCards(join(dir, "tools-off-cards.json"), { loaded: async () => ({ status: "running" }), append: async () => undefined }));
@@ -186,6 +198,16 @@ test("what was counted before the lock joins the previous worker's last counts",
   const of = (id: string) => jobs.list().find(j => j.id === id)!;
   assert.deepEqual([of("pr-check").running, of("pr-check").lastStartedAt, of("pr-check").lastOkAt, of("pr-check").runs], [true, now() + 5, now(), 1]);
   assert.deepEqual([of("updates").running, of("updates").failure, of("updates").failures], [false, "No network", 1]);
+});
+
+test("what was counted before the lock is saved within the minute, without another count", async t => {
+  const dir = await tempDir(t, "follow-files-before-lock-");
+  const usage = trackPersistence(dir, new GithubUsage()), jobs = trackPersistence(dir, new JobRuns());
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  usage.noteCommands([{ m: Math.floor(Date.now() / 60_000), command: "gh pr view" }]); jobs.ok("pr-check");
+  await usage.attach(dir); await jobs.attach(dir);
+  t.mock.timers.tick(60_000); t.mock.timers.reset();
+  await until(async () => (await readdir(dir)).filter(f => f === "github-usage.json" || f === "job-runs.json").length === 2, "both files");
 });
 
 test("the lock is held only once what is read at once is read anew: which host runs the one-host jobs is never unknown", async t => {

@@ -39,8 +39,10 @@ export function awaitLock(directory: string): void { const at = resolve(director
 export async function lockHeld(directory: string, stopping: () => boolean = () => false): Promise<void> {
   const at = resolve(directory), gate = gates.get(at);
   if (!gate) return;
-  await Promise.allSettled([...gate.reads]);
-  await new Promise<void>(done => setImmediate(done)); // what those reads' callers keep, they keep by now
+  do {
+    await Promise.allSettled([...gate.reads]);
+    await new Promise<void>(done => setImmediate(done)); // what those reads' callers keep, they keep by now
+  } while (gate.reads.size && !stopping()); // and a read one of them went on to
   if (stopping()) return;
   gates.delete(at); gate.open = true;
   const again = [...gate.forget].map(async forget => forget());

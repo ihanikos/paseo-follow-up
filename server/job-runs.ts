@@ -61,7 +61,7 @@ export class JobRuns {
     this.timer = setTimeout(() => { this.timer = null; void this.save(); }, SAVE_MS); this.timer.unref?.();
   }
   /** Keeps the register in `dir` (job-runs.json), read back once: it joins what ran since this worker started. A job that was running when the previous worker stopped isn't. */
-  async attach(dir: string): Promise<void> { this.o.dir = dir; await this.load(); }
+  async attach(dir: string): Promise<void> { this.o.dir = dir; await this.load(); if (this.dirty) this.touch(); }
   async load(): Promise<void> {
     if (!this.o.dir) return;
     const raw = await readFile(join(this.o.dir, FILE), "utf8").catch(() => null);
