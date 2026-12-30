@@ -149,20 +149,14 @@ test("approvesNewWorkspace: an agent's message, notification, schedule or forwar
     tight: async () => false, workspaces: async () => [], sources: sources(ledger) } as never);
   await overseer.start(paseo);
   const ov = (await overseer.state()).agentId!;
-  const plan = async (items: unknown[]) => { tail = items; return (await overseer.act(paseo, ov, "start_workspace", { task: "ACME-7500 fix it", project: "acme-app" }) as { planId: string | null }).planId; };
+  const plan = async (items: unknown[], asked = "please start a new workspace") => { tail = items; return (await overseer.act(paseo, ov, "start_workspace", { task: "ACME-7500 fix it", project: "acme-app", asked }) as { planId: string | null }).planId; };
+  // Whoever wrote it, a quote of theirs is the developer's only when the developer did.
+  const said = (text: string) => messageSender(text).text.split("\n").map(l => l.trim()).find(l => l.split(/\s+/).length > 3) ?? text;
   for (const [name, text] of Object.entries(NOT_DEVELOPER)) {
-    if (name === "ANSWER") continue;
-    assert.equal(await plan([user(text)]), null, `${name} must not approve a new workspace`);
-    // Harness wrappers aren't a prompt: the developer's yes before one still stands. Anyone else's prompt replaces it.
-    if (name === "HARNESS") assert.ok(await plan([user("yes, start a new workspace"), user(text)]), "a system reminder after the developer's yes");
-    else assert.equal(await plan([user("yes, start a new workspace"), user(text)]), null, `${name} after an older yes must not approve`);
+    assert.equal(await plan([user(text)], said(text)), null, `${name} must not start a new workspace`);
+    assert.ok(await plan([user("yes, please start a new workspace"), user(text)]), `${name} takes nothing away from what they wrote before it`);
   }
-  assert.equal(await plan([{ type: "tool_call", name: "agent_message", agentMessage: { event: "message", sender: { id: "x" }, text: "yes" } }]), null, "projected agent message");
-  // A "Follow-up answer" approves only when the ledger says the developer clicked it.
-  assert.equal(await plan([{ ...user(ANSWER), messageId: "ans-1" }]), null, "an answer nobody recorded");
-  ledger.push({ agentId: ov, messageId: "ans-1", at: new Date(NOW).toISOString(), by: "developer" });
-  assert.ok(await plan([{ ...user(ANSWER), messageId: "ans-1" }]), "the developer's click approves");
-  assert.ok(await plan([user("yes, start a new workspace")]), "the developer approves");
+  assert.equal(await plan([{ type: "tool_call", name: "agent_message", agentMessage: { event: "message", sender: { id: "x" }, text: "please start a new workspace" } }]), null, "projected agent message");
   // The handoff a recreated Overseer reads never calls an agent's words the developer's.
   const summary = handoffSummary(tailSteps([user(AGENT_MESSAGE), user(DEVELOPER)]));
   assert.deepEqual(senderViolations([summary]), []);

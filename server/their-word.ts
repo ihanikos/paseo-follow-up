@@ -411,7 +411,8 @@ export function coveredBy(messages: readonly Said[], act: Act, known: Known): Co
       if (!names && (about.length || (order && !order.points) || !pointsAt(e, act, knownTo(e.said)))) continue;
       if (act.verb === "close" && order && (act.reason ?? "completed") !== (order.reason ?? "completed")) { why = "You haven't said to close it for this reason."; continue; }
       if (act.reason === "duplicate" && act.of !== undefined && order && order.of !== act.of) { why = "You haven't said which issue it repeats."; continue; }
-      if ((e.text !== null && !(act.texts ?? []).some(t => flat(t) === e.text)) || (known.own ? [] : act.texts ?? []).some(t => ![...quoted(e.said.text), ...quoted(e.said.before)].includes(flat(t)))) { why = "You haven't seen this text."; continue; }
+      // "Answer the comments" to the agent that works on them asks for its words. Any other text is theirs only once they saw it.
+      if ((e.text !== null && !(act.texts ?? []).some(t => flat(t) === e.text)) || (known.own && act.verb === "reply" ? [] : act.texts ?? []).some(t => ![...quoted(e.said.text), ...quoted(e.said.before)].includes(flat(t)))) { why = "You haven't seen this text."; continue; }
       const told = its.names ? (order ?? offers(e.said.before, act.verb, known))?.names ?? [] : [];
       if (its.names && (mixesBranches(act, its.names, told) || !namesAll(its, told, order ? e.said.text : e.said.before))) { why = `You haven't said ${act.verb === "retarget" ? "this branch" : act.verb === "label" || act.verb === "unlabel" ? "this label" : "these names"}.`; continue; }
       if (e.mixed) { why = e.mixed; continue; }

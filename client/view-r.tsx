@@ -61,7 +61,7 @@ import { onlyFailingPr, RerunChecksButton } from "./check-actions";
 import type { RowChip, RowChips } from "../shared/row-chips";
 import { CHIP_SLOP_DOWN } from "../shared/row-chips";
 import { linkedQuestion } from "../shared/task-status";
-import { loneFold, prTally, capRows, unsettledRows, showAllWords, dockTiles, dockRows, dockOneLine, foundWords, resourceRows, startsOpen, fitCount, indexSections, lastActivityWords, needChips, needLook, needWords, needsCount, needsEntries, needSubs, needsHeading, isUpdateRow, quietNeedsRow, readerAsks, readerPlace, updateEntry, quietRows, sectionSummary, stackRows, keyIntent, queuedWords, readerFor, rowSelect, taskWaitsOnYou, taskWord, viewAtRow, navBack, navGo, INDEX_SPLIT, indexDefaultFraction, type DockTile, type IndexSection, type NavHow, type NeedEntry } from "../shared/view-r";
+import { loneFold, prTally, capRows, unsettledRows, showAllWords, dockTiles, dockRows, dockOneLine, foundWords, resourceRows, startsOpen, fitCount, indexSections, lastActivityWords, needChips, needLook, needWords, needsCount, needsEntries, needSubs, needsHeading, isUpdateRow, quietNeedsRow, readerAsks, boardAsks, readerPlace, updateEntry, quietRows, sectionSummary, stackRows, keyIntent, queuedWords, readerFor, rowSelect, taskWaitsOnYou, taskWord, viewAtRow, navBack, navGo, INDEX_SPLIT, indexDefaultFraction, type DockTile, type IndexSection, type NavHow, type NeedEntry } from "../shared/view-r";
 import { DisplaySplit } from "./display-split";
 import { BAND_CHIPS, boardLayout, COLUMN_MIN, LEAD_MIN, PAIR_MIN, TILE_ROWS, type BoardTile } from "../shared/overview-board";
 import { takeViewAt, useViewAt } from "./view-at";
@@ -349,7 +349,11 @@ export function ViewR({ workspace: w, theme, compact, now, place, wide, width, h
   const walkAt = sel ? readerPlace(sel, index.rows) : null;
   const sectionLabel = walkAt?.updates ? "Updates" : sel ? SECTION_LABEL[sel.section] : undefined;
   // The card shows this ask: the one picked, else the first (it moves on when its ask leaves).
-  const cardAsk = asks.find(r => r.key === boardAsk)?.key ?? asks[0]?.key ?? null;
+  // Run keeps the card it was pressed on, also when nobody picked it: it is picked from then on, so its end shows there too.
+  const cardRows = boardAsks(index.rows), shown = useRef<string | null>(null);
+  const cardRow = cardRows.find(r => r.key === boardAsk) ?? cardRows.find(r => r.quiet && r.key === shown.current) ?? cardRows[0];
+  const cardAsk = shown.current = cardRow?.key ?? null, holds = cardRow?.quiet ? cardAsk : null;
+  useEffect(() => { if (holds) setBoardAsk(holds); }, [holds]);
   const shared = { boardAsk: cardAsk, setBoardAsk, index, listRows: (sec: IndexSection) => listRows(index, w, theme, sec), workspace: w, theme, compact, now, place, wide, rows, cards: index.cards, linked: index.linked, res: index.res,
     openAgent, browserReady, parts, onPick: (o: Open) => { const r = index.rows.find(x => openKey(x.open) === openKey(o)) ?? null; pick(r, o); } };
   // The phone's and the side panel's Overview (invariant 343): the same board, one column, under the dock.
@@ -361,7 +365,7 @@ export function ViewR({ workspace: w, theme, compact, now, place, wide, width, h
       after={!full ? <BackButton theme={theme} compact={compact} onPress={back} /> : null}>
     <Reader {...shared} open={open} onAnswered={advance}
       back={readerBack}
-      nav={!full ? { prev: at > 0 ? () => step(-1) : null, next: at < index.rows.length - 1 ? () => step(1) : null, where: sel?.open.kind === "found" ? `${SECTION_LABEL.resources} · found` : sel && sectionLabel ? `${sectionLabel} · ${walkAt!.at} of ${walkAt!.of}` : open.kind === "list" ? `${SECTION_LABEL[open.section]} · all` : open.kind === "prs-all" ? "Pull requests · all" : "Overview" } : null}
+      nav={!full ? { prev: at > 0 ? () => step(-1) : null, next: at < index.rows.length - 1 ? () => step(1) : null, where: sel?.open.kind === "found" ? `${SECTION_LABEL.resources} · found` : sel && sectionLabel ? `${sel.quiet ? textNow()("needsYou.command.runs") : sectionLabel}${walkAt!.at ? ` · ${walkAt!.at} of ${walkAt!.of}` : ""}` : open.kind === "list" ? `${SECTION_LABEL[open.section]} · all` : open.kind === "prs-all" ? "Pull requests · all" : "Overview" } : null}
       position={sel?.section === "needs" && asks.length > 1 && asks.includes(sel) ? { at: asks.indexOf(sel) + 1, of: asks.length, prev: asks.indexOf(sel) > 0 ? () => pick(asks[asks.indexOf(sel!) - 1]!, undefined, "step") : null, next: asks.indexOf(sel) < asks.length - 1 ? () => pick(asks[asks.indexOf(sel!) + 1]!, undefined, "step") : null } : null} />
     </CardBoundary>;
   const reader = <View testID="follow-up-reader" style={{ flex: 1, minWidth: 0, minHeight: 0, backgroundColor: c.surface0 }}>{readerBody}</View>;
@@ -1470,17 +1474,17 @@ function Board(p: BoardProps) {
   const [bw, setBw] = useSteadyWidth(0);
   const box = useFirstWidth(bw, setBw);
   const beside = place === "panel";
-  const asks = readerAsks(index.rows);
+  const asks = readerAsks(index.rows), shown = boardAsks(index.rows);
   // No chat in the side panel (invariant 348): the agent's own chat is open beside it, so the board never draws one.
   const main = beside ? null : workspaceNow(w, rows, now).find(n => n.role === "main") ?? null;
   const waits = overviewPrRows(w, now, { hold });
   const top = (s: IndexSection) => index.rows.filter(r => r.section === s && !r.depth).length;
   // Say it once (invariant 343): a tile shows only what isn't on the board already. Activity leaves out an open ask (the
   // card has it); Resources shows only when the band's chips can't hold them all (the phone's dock has Resources).
-  const askTitles = useMemo(() => new Set(asks.map(r => r.title)), [asks]);
+  const askTitles = useMemo(() => new Set(shown.map(r => r.title)), [shown]);
   const activity = useMemo(() => activityPage(w, { tab: "timeline", offset: 0, limit: 60 }).timeline.map(x => x.row).filter(r => !askTitles.has(r.text)), [w, askTitles]);
   const pinned = res.pinned.filter(i => !finishedLink(i)).length;
-  const layout = boardLayout({ width: bw, phone: compact || beside, needs: asks.length, agent: !!main,
+  const layout = boardLayout({ width: bw, phone: compact || beside, needs: shown.length, agent: !!main,
     prs: w.prs.length ? Math.max(1, waits.length) : 0, tasks: index.all.filter(r => r.section === "tasks").length,
     agents: top("agents"), cards: cards.current.length + cards.earlier.length,
     resources: !compact && pinned > BAND_CHIPS ? pinned : 0, activity: activity.length });
@@ -1498,7 +1502,7 @@ function Board(p: BoardProps) {
   const newest = [...cards.current].sort((a, b) => (b.updatedAt ?? "").localeCompare(a.updatedAt ?? ""))[0];
   const tile = (k: BoardTile): ReactNode => {
     switch (k) {
-      case "needs": return <NeedsCard asks={asks} p={p} />;
+      case "needs": return <NeedsCard asks={shown} p={p} />;
       case "agent": return main ? <ChatTile p={p} agentId={main.agentId} lead={layout.columns[0]?.[0] === "agent"} fit={fit} grow={fill} /> : null;
       case "prs": return <PrTile {...p} waits={waits} fit={fit} />;
       case "tasks": return <ListTile p={p} section="tasks" icon="ListChecks" fit={fit} />;
@@ -1659,7 +1663,8 @@ function BoardBand(p: BoardProps & { asks: number }) {
 
 /**
  * Needs you as one card (invariant 343): the count, every ask's title as a tab, the one open below answerable in place
- * (the reader's own page for it, `bare`), Previous and Next. Answered, the next ask takes its place.
+ * (the reader's own page for it, `bare`), Previous and Next. Answered, the next ask takes its place. A card whose command
+ * runs comes last and isn't counted (a-running-command-needs-nobody).
  */
 function NeedsCard({ asks, p }: { asks: readonly Row[]; p: BoardProps }) {
   const { theme, compact } = p;
@@ -1677,23 +1682,23 @@ function NeedsCard({ asks, p }: { asks: readonly Row[]; p: BoardProps }) {
   if (!cur) return null;
   const go = (j: number) => { const r = asks[j]; if (r) { last.current = j; setKey(r.key); } };
   const done = () => { const next = asks[at + 1] ?? asks[at - 1] ?? null; setKey(next?.key ?? null); };
-  const warn = readable(c.statusWarning, c);
-  return <View testID="follow-up-board-needs" style={[tileFrame(c, compact), { borderColor: withAlpha(c.statusWarning, 0.45), paddingBottom: compact ? 12 : 16 }]}>
-    <TileHead theme={theme} compact={compact} icon="CircleAlert" color={warn} title="Needs you" count={asks.length} countColor={warn}>
+  const warn = readable(c.statusWarning, c), count = asks.filter(r => !r.quiet).length, runs = textNow()("needsYou.command.runs");
+  return <View testID="follow-up-board-needs" style={[tileFrame(c, compact), { ...(count ? { borderColor: withAlpha(c.statusWarning, 0.45) } : {}), paddingBottom: compact ? 12 : 16 }]}>
+    <TileHead theme={theme} compact={compact} {...(count ? { icon: "CircleAlert", color: warn, title: "Needs you", count, countColor: warn } : { icon: "SquareTerminal", color: runningColor(c), title: runs })}>
       {asks.length > 1 && <View style={{ flexDirection: "row", alignItems: "center", gap: 2 }}>
-        <Text style={[t.meta, { marginRight: 4, fontVariant: ["tabular-nums"] }]}>{at + 1} of {asks.length}</Text>
+        <Text style={[t.meta, { marginRight: 4, fontVariant: ["tabular-nums"] }]}>{cur.quiet ? runs : <>{at + 1} of {count}</>}</Text>
         <IconButton icon="ChevronLeft" label="Previous ask" disabled={at === 0} onPress={() => go(at - 1)} theme={theme} compact={compact} />
         <IconButton icon="ChevronRight" label="Next ask" disabled={at === asks.length - 1} onPress={() => go(at + 1)} theme={theme} compact={compact} />
       </View>}
     </TileHead>
     {/* One step per ask, numbered 1 to N like "2 of 6" (a question's own Q number is on its page and in the index). */}
     {asks.length > 1 && <View accessibilityRole="list" style={{ flexDirection: "row", flexWrap: "wrap", gap: compact ? 8 : 4, marginBottom: 12 }}>
-      {asks.map((r, j) => <Pressable key={r.key} accessibilityRole="button" accessibilityState={{ selected: j === at }} aria-selected={j === at} accessibilityLabel={`Ask ${j + 1} of ${asks.length}: ${r.number ? questionSpoken({ id: r.number, title: r.title }) : r.title}`} onPress={() => go(j)}
+      {asks.map((r, j) => <Pressable key={r.key} accessibilityRole="button" accessibilityState={{ selected: j === at }} aria-selected={j === at} accessibilityLabel={`${r.quiet ? runs : `Ask ${j + 1} of ${count}`}: ${r.number ? questionSpoken({ id: r.number, title: r.title }) : r.title}`} onPress={() => go(j)}
         style={s => ({ ...focusRing((s as { focused?: boolean }).focused, c, true), alignItems: "center", justifyContent: "center", minWidth: compact ? 44 : 26, height: compact ? 36 : 24, paddingHorizontal: 6, borderRadius: 6,
           backgroundColor: j === at ? c.surface2 : (s as { hovered?: boolean }).hovered ? c.surface1 : "transparent" })}>
         <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
           <RowGlyph icon={r.icon} color={j === at ? r.color ?? c.foreground : c.foregroundMuted} size={12} theme={theme} />
-          <Text style={[t.small, { color: j === at ? c.foreground : c.foregroundMuted, fontWeight: j === at ? "600" : "400", fontVariant: ["tabular-nums"] }]}>{j + 1}</Text>
+          <Text style={[t.small, { color: j === at ? c.foreground : c.foregroundMuted, fontWeight: j === at ? "600" : "400", fontVariant: ["tabular-nums"] }]}>{r.quiet ? "" : j + 1}</Text>
         </View>
       </Pressable>)}
     </View>}

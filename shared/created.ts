@@ -30,6 +30,8 @@ export const createdCardSchema = lazySchema(() => z.object({
   branch: z.string().nullable(),
   repo: z.string().nullable(),
   error: z.string().nullable(),
+  /** A start the Assistant made (start_workspace): Dispatch's record says how it went, and holds Undo. */
+  dispatchId: z.string().optional(),
 }));
 export type CreatedCard = z.infer<typeof createdCardSchema>;
 
@@ -38,16 +40,18 @@ type ToolCallLike = { name: string; mcp?: unknown; status: "running" | "complete
 const record = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
 const str = (v: unknown) => typeof v === "string" && v.trim() ? v.trim() : null;
 /** start_workspace (server/start-workspace.ts) on Paseo's server or Follow-up's own, called directly or through run_action. */
-const START_TOOL = /^(?:mcp__)?(?:paseo(?:__|\.|\/|:)follow_|follow-up(?:__|\.|\/|:))(start_workspace|run_action)$/;
+const START_TOOL = /^(?:mcp__)?(?:paseo(?:__|\.|\/|:)follow_|follow-up(?:__|\.|\/|:))(start_workspace|dispatch|run_action)$/;
 /** The card for a workspace it made: only once the result has an id, so a dry run stays Paseo's plain row. */
 function startedCard(item: ToolCallLike): CreatedCard | null {
   const mcp = mcpIdentity(item);
   const tool = START_TOOL.exec(mcp ? `${mcp.server}.${mcp.tool}` : item.name)?.[1];
   if (!tool || item.status !== "completed" || !record(item.detail)) return null;
-  if (tool === "run_action" && !(record(item.detail.input) && item.detail.input.action === "start_workspace")) return null;
+  if (tool === "run_action" && !(record(item.detail.input) && (item.detail.input.action === "start_workspace" || item.detail.input.action === "dispatch"))) return null;
   const result = toolResult(item.detail.output);
-  const id = result.isError ? null : str(result.object?.workspaceId);
-  return id ? { kind: "workspace", phase: "created", id, title: str(result.object!.title), model: null, provider: null, workspaceId: id, branch: str(result.object!.branch), repo: str(result.object!.project), error: null } : null;
+  const id = result.isError ? null : str(result.object?.workspaceId), made = record(result.object?.record) ? result.object.record : null;
+  // The Assistant's own: its record says it can be undone for longer. Any other dispatch keeps Paseo's row.
+  const dispatchId = !result.isError && !id && (result.object?.started === true || made?.undoMs) ? str(result.object!.dispatchId) : null;
+  return id || dispatchId ? { ...(dispatchId ? { dispatchId } : {}), kind: "workspace", phase: "created", id, title: str(result.object!.title) ?? str(made?.title), model: null, provider: null, workspaceId: id, branch: str(result.object!.branch), repo: str(result.object!.project), error: null } : null;
 }
 const CREATE_TOOL = /^(?:mcp__)?paseo(?:__|\.|\/|:)create_(agent|workspace)$/;
 

@@ -147,7 +147,7 @@ test("start_workspace's host: the developer's ask still gates it, and another ho
   const blocked = await overseer.act(paseo, ov, "start_workspace", { linear_key: "ACME-12", host: "laptop" }) as { planId: string | null; blockers: string[] };
   assert.equal(blocked.planId, null);
   tail = [{ type: "user_message", messageId: typedId(), text: "start ACME-12 on the laptop" }];
-  const plan = await overseer.act(paseo, ov, "start_workspace", { linear_key: "ACME-12", project: "p", host: "laptop" }) as { planId: string; plan: { host: string; project: string } };
+  const plan = await overseer.act(paseo, ov, "start_workspace", { linear_key: "ACME-12", project: "p", host: "laptop", asked: "start ACME-12 on the laptop" }) as { planId: string; plan: { host: string; project: string } };
   assert.deepEqual([plan.plan.host, plan.plan.project], ["laptop", "acme/app"], "the project goes by name, never this host's id");
   assert.deepEqual(previews, [], "nothing is previewed here for another host");
   const out = await overseer.act(paseo, ov, "start_workspace", { confirm: true, planId: plan.planId }) as { queued: boolean };

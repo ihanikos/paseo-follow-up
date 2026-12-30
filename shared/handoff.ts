@@ -28,8 +28,6 @@ export function handoffNote(title: string, origin: HandoffOrigin): string {
   return `Starting "${title}" as its own workspace. In a moment Follow-up sends you its name and link; then tell the developer ${answerThere(origin)}, in one line, where the work went. Don't start subagents for it yourself. When it finishes or asks the developer something, Follow-up tells you.`;
 }
 
-/** The gate's refusal for a handoff the developer didn't ask for. */
-export const HANDOFF_REFUSAL = "Nothing the developer asked for covers this work. Hand work over to a workspace only when they asked for it; otherwise answer them, or ask once in plain words whether to start it.";
 
 /** What happened in a handed-over workspace that the Assistant tells the developer about. */
 export type HandoffEvent =

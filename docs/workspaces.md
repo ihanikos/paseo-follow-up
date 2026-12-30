@@ -941,7 +941,8 @@ open question card (the panel's Needs you, Home's detail pane, the question dial
 ⇧D does it), and the `dismiss_item` / `dismiss_question` agent tools for another agent's question. `follow.dismiss`
 (key `question:Qn`; `follow.dismiss-question` for the alias tool) closes it as dismissed
 (`closed.dismissed`, `closed.by` "developer" or "agent:<id>"; `dismissQuestion` in `server/questions.ts`) and queues and
-sends nothing, so the agent spends no turn and no tokens on it. It leaves Needs you and every count at once; the toast's
+sends nothing, so the agent spends no turn and no tokens on it (one exception: an agent that was told to wait for a card of
+its stopped command hears that it is gone, docs/prs.md#the-shell). It leaves Needs you and every count at once; the toast's
 Undo (`undo: true`) reopens it exactly as it was. The card reads "Dismissed by you" (`closedLine`), never an agent's
 "Withdrawn"; a brief whose questions were all dismissed closes as "You dismissed this question".
 

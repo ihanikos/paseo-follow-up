@@ -91,7 +91,7 @@ export async function theirMessages(read: (limit: number) => Promise<ChatTail>, 
   return out;
 }
 /** On a line, under another agent's message or quoting an older one: "yes" and "it" are about that, not the Assistant's last message. */
-const aboutAnother = (raw: string): boolean => raw.split("\n").some(l => l.startsWith(THREAD_MARK) && /^A reply to: |\(agent [^)]*\) sent the developer this/.test(l.slice(THREAD_MARK.length)));
+export const aboutAnother = (raw: string): boolean => raw.split("\n").some(l => l.startsWith(THREAD_MARK) && /^A reply to: |\(agent [^)]*\) sent the developer this/.test(l.slice(THREAD_MARK.length)));
 const COMPACT = /^\s*\/compact\s*$/;
 const isPrompt = (item: unknown): boolean => {
   const i = item as { type?: string; text?: unknown } | null;
@@ -235,7 +235,9 @@ export class TheirWord {
     return this.turnOf(async () => {
       const key = (c: Cover) => act.part ? `${c.target.key} ${act.part}` : c.target.key;
       const now = this.now(), used = (await this.load()).filter(u => now - Date.parse(u.at) < USED_KEPT_MS);
-      const taken = (c: Cover) => used.some(u => u.message === c.by && u.verb === act.verb && ((!act.part && (c.loose || u.loose)) || u.target === key(c)));
+      // A part is one act by itself, whichever of its words allowed it: "answer them" and "resolve them" resolve a thread once.
+      // Before 2.12 beta 13 "resolve them" was kept under the thread alone, without " resolve".
+      const taken = (c: Cover) => used.some(u => u.message === c.by && (act.part ? u.target === key(c) || u.verb === "resolve" && `${u.target} resolve` === key(c) : u.verb === act.verb && (c.loose || u.loose || u.target === key(c))));
       if (covers.some(taken)) return covers.map(c => taken(c) ? { ...c, by: null, why: "You said it once, and it was done then." } : c);
       await this.save([...used, ...covers.map(c => ({ message: c.by!, verb: act.verb, target: key(c), at: new Date(now).toISOString(), ...(c.loose ? { loose: true as const } : {}) }))]);
       return [...covers];

@@ -107,7 +107,7 @@ async function assistant(t: TestContext) {
   creates.length = 0;
   const ov = (await overseer.state()).agentId!;
   const start = async (args: Record<string, unknown>) => {
-    const plan = await overseer.act(paseo, ov, "start_workspace", { project: "acme-web", ...args }) as { planId: string | null; blockers: string[] };
+    const plan = await overseer.act(paseo, ov, "start_workspace", { project: "acme-web", asked: tail[0]!.text, ...args }) as { planId: string | null; blockers: string[] };
     assert.ok(plan.planId, plan.blockers.join(" "));
     await overseer.act(paseo, ov, "start_workspace", { confirm: true, planId: plan.planId });
     return creates.at(-1)!;

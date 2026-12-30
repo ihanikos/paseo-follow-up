@@ -93,8 +93,10 @@ test("a shell that can't report gets the plain terminal", async t => {
   assert.ok(!existsSync(dir), "and leaves nothing on disk");
 });
 
+/** A Mac's script(1) has no -c. */
+const SCRIPT = process.platform === "linux" && existsSync("/usr/bin/script");
 const shells = ["bash", "zsh"].map(name => ({ name, path: ["/bin", "/usr/bin"].map(d => join(d, name)).find(p => existsSync(p)) }));
-for (const { name, path } of shells) test(`${name} in a real terminal: the developer's own start-up files, the exit code, and nothing else typed`, { skip: path && existsSync("/usr/bin/script") ? false : `${name} or script(1) isn't here` }, async t => {
+for (const { name, path } of shells) test(`${name} in a real terminal: the developer's own start-up files, the exit code, and nothing else typed`, { skip: path && SCRIPT ? false : `${name} or Linux's script(1) isn't here` }, async t => {
   const root = await tempDir(t, "terminal-runs-"), home = join(root, "home"), dir = join(root, "terminal-runs"); await mkdir(home);
   // Start-up files that already hook the prompt and change $?.
   await writeFile(join(home, ".bashrc"), "PROMPT_COMMAND='true;false'\nmydeploy() { return \"$1\"; }\necho rc-ran > ~/rc\n");
@@ -122,7 +124,7 @@ for (const { name, path } of shells) test(`${name} in a real terminal: the devel
 });
 
 // only-the-line-that-ran-is-reported: bash knows a line only from its history, which may have kept it out.
-const bash = shells[0]!.path, pty = bash && existsSync("/usr/bin/script") ? false : "bash or script(1) isn't here";
+const bash = shells[0]!.path, pty = bash && SCRIPT ? false : "bash or Linux's script(1) isn't here";
 for (const [what, rc, unseen] of [["ignoreboth", "HISTCONTROL=ignoreboth", " mydeploy 5"], ["HISTIGNORE", "HISTIGNORE='*'", "echo private"], ["history off", "set +o history", "echo private"],
   ["a prompt that reads the history again", "HISTCONTROL=ignorespace:erasedups\nPROMPT_COMMAND='history -a; history -c; history -r;'", " echo private"]] as const) test(`bash with ${what}: a line it doesn't know is never told as the asked one, and Run's own still is`, { skip: pty }, async t => {
   const root = await tempDir(t, "terminal-runs-"), home = join(root, "home"), dir = join(root, "terminal-runs"); await mkdir(home);

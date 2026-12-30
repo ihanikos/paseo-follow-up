@@ -11,6 +11,7 @@ import { takesSteps, type ShellAnswer, type ShellCall } from "../server/pr-shell
 import { ask, callOf } from "../server/pr-guard-hook.mjs";
 import { toolsCheck } from "../shared/onboarding";
 import { rm, tempDir } from "./support/store-temp-dir";
+import { until } from "./support/until";
 
 // The hook an agent's shell command goes through (docs/prs.md#the-shell): the installed entry, the sh filter, the script and the socket. Invented data only.
 
@@ -110,6 +111,20 @@ test("the socket is this user's alone, and a restart takes it over", async t => 
   const next = new PrGuardSocket(f.root, { takes: () => true, check: async () => ({ allow: false, reason: "The new one." }) });
   await next.start(); t.after(() => next.stop());
   assert.equal(denied(await f.run("gh pr merge 1")).permissionDecisionReason, "The new one.");
+});
+
+test("the check knows when the hook stopped waiting", async t => {
+  const root = await tempDir(t, "guard-");
+  let gone: (() => boolean) | null = null, answer = (_: ShellAnswer) => {};
+  const socket = new PrGuardSocket(root, { takes: () => true, check: (_call, left) => { gone = left; return new Promise(done => { answer = done; }); } });
+  await socket.start(); t.after(() => socket.stop());
+  const { socket: at } = JSON.parse(await readFile(join(root, "pr-guard.json"), "utf8")) as { socket: string };
+  const asked = ask(at, { agent: "a", command: "x", cwd: "/" }, { answerMs: 300 });
+  await until(() => gone !== null);
+  assert.equal(gone!(), false);
+  assert.equal((await asked as ShellAnswer).allow, false);
+  await until(() => gone!());
+  answer({ allow: true });
 });
 
 test("a data folder with a long path still gets a socket", async t => {

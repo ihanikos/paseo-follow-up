@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { tempDir, trackPersistence, fileTempDir } from "./support/store-temp-dir";
+import { until } from "./support/until";
 import { PrInbox, detailQuery, threadsOf, type PrInboxDeps } from "../server/pr-inbox";
 import { conversation, threadWhere, threadRefusal, threadsForAgent, prDetailSchema, type ReviewThread } from "../shared/pr-inbox";
 import { DEVELOPER, agentActor } from "../shared/actor";
@@ -130,6 +131,31 @@ test("a-thread-write-names-a-thread-it-read: a resolve that changes nothing writ
   const same = await inbox.threadAct(KEY, "PRRT_two", "resolve", undefined, DEVELOPER);
   assert.equal(same.resolved, true);
   assert.equal(calls.length, n);
+});
+
+test("a thread that was reopened on GitHub is resolved again, also when the kept read still says resolved", async t => {
+  const dir = await tempDir(t, "pr-threads-"), calls: Call[] = [], d = deps({ dir, calls }), kept = d.repoApi.graphql;
+  d.repoApi = checkedApi({ ...d.repoApi, graphql: async (...a) => a[1].includes("nodes(ids:")
+    ? (calls.push({ query: a[1], variables: {} }), { data: { repository: { pullRequest: { state: "OPEN" } }, nodes: [{ id: "PRRT_two", isResolved: false, viewerCanReply: true, viewerCanResolve: true, comments: { nodes: [comment("c3", "rin-q", "Rename this.", "2026-03-08T09:00:00Z")] } }] } }) : kept(...a) } as typeof d.repoApi);
+  const inbox = trackPersistence(dir, new PrInbox(d));
+  await inbox.detail(KEY);
+  assert.equal((await inbox.threadTails(KEY, ["PRRT_two"])).threads.get("PRRT_two")!.resolved, false);
+  assert.equal((await inbox.threadAct(KEY, "PRRT_two", "resolve", undefined, DEVELOPER)).resolved, true);
+  assert.match(calls.at(-1)!.query, /resolveReviewThread/, "GitHub was told");
+});
+
+test("a read of a thread that ends after a write on it doesn't bring the older state back", async t => {
+  const dir = await tempDir(t, "pr-threads-"), d = deps({ dir, calls: [] }), kept = d.repoApi.graphql;
+  let go = () => {}, reading = false; const held = new Promise<void>(r => { go = r; });
+  d.repoApi = checkedApi({ ...d.repoApi, graphql: async (...a: Parameters<typeof kept>) => {
+    if (!a[1].includes("nodes(ids:")) return kept(...a);
+    reading = true; await held;
+    return { data: { repository: { pullRequest: { state: "OPEN" } }, nodes: [{ id: "PRRT_one", isResolved: false, viewerCanReply: true, viewerCanResolve: true, comments: { nodes: [] } }] } };
+  } } as typeof d.repoApi);
+  const inbox = trackPersistence(dir, new PrInbox(d)); await inbox.detail(KEY);
+  const read = inbox.threadTails(KEY, ["PRRT_one"]); await until(() => reading, "the read is on its way");
+  await inbox.threadAct(KEY, "PRRT_one", "resolve", undefined, DEVELOPER); go(); await read;
+  assert.equal((await inbox.detail(KEY)).threads.find(x => x.id === "PRRT_one")!.resolved, true);
 });
 
 test("a-thread-write-names-a-thread-it-read: an agent's write is planned first and follows Review comments", async t => {

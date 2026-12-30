@@ -30,7 +30,9 @@ export const questionPreferences = defineSettings({
     /** one-row-for-old-tasks (shared/still-needed.ts): how long a task goes untouched before the Still needed? row asks about it. */
     still_needed_after: z.enum(STILL_NEEDED_CHOICES).default(DEFAULT_STILL_NEEDED),
     /** The row's x, "Hide for 2 weeks" (the-still-needed-row-can-be-hidden): no row until this time; null: shown. */
-    still_needed_hidden_until: z.string().nullable().default(null) })),
+    still_needed_hidden_until: z.string().nullable().default(null),
+    /** What the Assistant does with work the developer didn't ask for: a card first, or start it. Only they turn on "do". */
+    own_ideas: z.enum(["ask", "do"]).default("ask") })),
 });
 
 const HOLD = "Build no option before the answer, not even your recommendation. Keep working on everything the question doesn't affect. If nothing else is left, end your turn and say in chat which question you're waiting on.";
@@ -137,6 +139,7 @@ export const questionSchema = lazySchema(() => z.object({
    * (or an agent for them, `by` "agent:<id>"): it no longer matters, and the agent was sent nothing.
    */
   closed: z.object({ at: z.string(), reason: z.string(), by: z.string().nullable(), dismissed: z.boolean().optional(),
+    /** Dismissed while its agent was told to wait for it, so the agent hears that it is gone (server/step-cards-together.ts). */ told: z.boolean().optional(),
     /** Follow-up closed it on a fact (shared/outdated-closes.ts), by this rule; Undo opens it again for a week. */ auto: z.string().optional() }).nullable().default(null),
   /** Which path created it (1.4.0-beta.25): ask_question, a needs_you decision, or a blocked task. Older records: null. */
   via: z.enum(["ask", "needs_you", "task"]).nullable().optional(),
@@ -169,6 +172,8 @@ export const questionSchema = lazySchema(() => z.object({
   plans: z.array(z.unknown()).optional(),
   /** a-press-runs-any-plan: what else its options do, the worker's own (server/card-acts.ts); no surface reads them. */
   acts: z.array(z.unknown()).optional(),
+  /** The cards one stopped command waits on, this one too, the worker's own (server/step-cards-together.ts). `stuck`: a step in it has no card. `waits`: its agent was told to wait for the others. `said`: what goes with a no. */
+  together: z.object({ cards: z.array(z.string()), stuck: z.boolean().optional(), waits: z.boolean().optional(), said: z.string().optional() }).optional(),
   /** What the Assistant started on the developer's answer to it (a-press-is-remembered): the issue, or "" for work without one, and the start's id. `open`: that start can still fail, and the answer then counts again. */
   used: z.array(z.object({ key: z.string(), by: z.string(), open: z.literal(true).optional() })).optional(),
   /**
@@ -183,9 +188,10 @@ export type Answer = z.infer<typeof answerSchema>;
 export const isOpen = (q: Pick<Question, "answer" | "closed">) => !q.answer && !q.closed;
 /**
  * a-running-command-needs-nobody: the ask's command runs and asks nothing, so the ask is out of Needs you and every count
- * until it asks, fails or stops. The one rule, read off a question, a brief, or a row's copy of its brief.
+ * until it asks, fails or stops. The one rule, read off a question, a brief, or a row's copy of its brief. A settled one
+ * never runs, though its mark stays until the worker's next look.
  */
-export const runsNow = (of: object | null | undefined): boolean => { const x = of as { running?: boolean | { asks?: boolean }; asks?: boolean } | null | undefined; return !!x?.running && !x.asks && !(x.running as { asks?: boolean }).asks; };
+export const runsNow = (of: object | null | undefined): boolean => { const x = of as { running?: boolean | { asks?: boolean }; asks?: boolean; state?: string; answer?: unknown; closed?: unknown } | null | undefined; return !!x?.running && (x.state ?? "open") === "open" && !x.answer && !x.closed && !x.asks && !(x.running as { asks?: boolean }).asks; };
 /** What such a workspace says while nothing else moves in it. */
 export const runningLine = (command: string) => `Running ${clipText(command.replace(/\s+/g, " "), 80)}`;
 /** The first of a workspace's own asks whose command runs, as that line. */
@@ -226,9 +232,9 @@ export function taskQuestion<Q extends { id: string; taskId?: string | null; tas
  * null for Follow-up itself). Only an open ask closes: an answer stands, and a closed one keeps its first reason.
  * Returns whether it closed. No other code sets `closed`.
  */
-export function closeAsk(q: Pick<Question, "answer" | "closed">, how: { reason: string; by: string | null; at: string | number; dismissed?: true; auto?: string }): boolean {
+export function closeAsk(q: Pick<Question, "answer" | "closed">, how: { reason: string; by: string | null; at: string | number; dismissed?: true; told?: boolean; auto?: string }): boolean {
   if (!isOpen(q)) return false;
-  q.closed = { at: typeof how.at === "number" ? new Date(how.at).toISOString() : how.at, reason: how.reason, by: how.by, ...(how.dismissed ? { dismissed: true } : {}), ...(how.auto ? { auto: how.auto } : {}) };
+  q.closed = { at: typeof how.at === "number" ? new Date(how.at).toISOString() : how.at, reason: how.reason, by: how.by, ...(how.dismissed ? { dismissed: true } : {}), ...(how.told ? { told: true } : {}), ...(how.auto ? { auto: how.auto } : {}) };
   return true;
 }
 /**

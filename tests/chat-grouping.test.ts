@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { TOOL_PRESENTATION, followTimelineItem, createMomentLedger, type TimelineToolCall } from "../shared/chat";
+import { MOMENTS, TOOL_PRESENTATION, followTimelineItem, createMomentLedger, type TimelineToolCall } from "../shared/chat";
 import { followChatItem } from "../shared/moments";
 import { WAIT_TOOLS } from "../server/wait";
 
@@ -34,6 +34,7 @@ test("every Follow-up and Wait tool is classified as routine or a moment", () =>
   const unclassified = ALL_TOOLS.filter(t => !(t in TOOL_PRESENTATION));
   assert.deepEqual(unclassified, [], "classify each new tool in TOOL_PRESENTATION (shared/chat.ts); see AGENTS.md");
   assert.deepEqual(Object.keys(TOOL_PRESENTATION).filter(t => !ALL_TOOLS.includes(t)), [], "no stale classifications");
+  assert.deepEqual([...MOMENTS].sort(), [...MOMENT_TOOLS].sort(), "the app's own list is the table's moments");
   assert.deepEqual([...MOMENT_TOOLS].sort(), ["ask_question", "declare_done", "note_question", "show_card"]);
 });
 

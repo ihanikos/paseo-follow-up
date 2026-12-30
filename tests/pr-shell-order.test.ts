@@ -37,6 +37,25 @@ const reads: [string, string[]][] = [
   ["pushd /a; popd; gh pr merge", ["merge current in unknown"]],
   ["bash -c 'cd /a'; gh pr merge", ["merge current"]],
   ["cd /b; gt merge --cwd /a", ["merge current in /a"]],
+  ["env -C /a gh pr merge 12; gh pr ready 12", ["merge 12 in /a", "ready 12"]],
+  ["cd /b; env --chdir=a X=1 gh pr merge 12", ["merge 12 in /b/a"]],
+  ["env --chdir /a bash -c 'gh pr merge 12'; gh pr ready 12", ["merge 12 in /a", "ready 12"]],
+  ["env -C \"$D\" gh pr merge 12", ["merge 12 in unknown"]],
+  // Another computer's folder, and its branch.
+  ["ssh dev-box 'cd ~/app && gh pr merge 12'; gh pr ready 12", ["merge 12 in unknown", "ready 12"]],
+  ["ssh dev-box 'cd ~/app && git switch other'; gh pr merge", ["merge current"]],
+  // A pipe's first part changes nothing behind it; its last one does so in some shells.
+  ["N=1; N=2 | cat; gh pr merge $N", ["merge 1"]],
+  ["N=1; echo 2 | read N; gh pr merge $N", ["merge unknown"]],
+  ["cd /a | cat; gh pr merge 12", ["merge 12"]],
+  ["ls | cd /a; gh pr merge 12", ["merge 12 in unknown"]],
+  // A function does nothing until it is called, and nobody follows whether it is.
+  ["f() { N=1; }; gh pr merge $N", ["merge unknown"]],
+  ["f() { cd /a; }; gh pr merge 12", ["merge 12 in unknown"]],
+  ["function f { N=1; }\ngh pr merge $N", ["merge unknown"]],
+  ["f()\n{\n  git switch other\n}\ngh pr merge", ["merge unknown"]],
+  ["f() { N=1; gh pr merge $N; }; f", ["merge 1"]],
+  ["{ N=1; }; gh pr merge $N", ["merge 1"]],
   // The same repository, in other words.
   ["cd \"$(git rev-parse --show-toplevel)\"; gh pr merge", ["merge current in \u0006"]],
   ["R=$(git rev-parse --show-toplevel); cd sub && ls; cd $R && gh pr merge", ["merge current in \u0006"]],
@@ -68,7 +87,7 @@ const reads: [string, string[]][] = [
   ["gh pr revert 12", ["open current"]], ["gh pr revert 12 --draft -t x", ["open-draft current"]],
   ["hub api -X PUT repos/example/app/pulls/12/merge", ["merge 12"]],
   ["glab mr approve 1 2", ["approve 1", "approve 2"]],
-  ["bash send.sh \"gh pr merge 12 is blocked\"", []], ["bash -lc 'gh pr merge 12'", ["merge 12"]], ["bash -o pipefail -ec 'gh pr merge 12'", ["merge 12"]], ["sh -s <<E\ngh pr merge 12\nE", ["merge 12"]], ["bash send.sh <<E\ngh pr merge 12\nE", []], ["ssh dev-box 'gh pr merge 12'", ["merge 12"]],
+  ["bash send.sh \"gh pr merge 12 is blocked\"", []], ["bash -lc 'gh pr merge 12'", ["merge 12"]], ["bash -o pipefail -ec 'gh pr merge 12'", ["merge 12"]], ["sh -s <<E\ngh pr merge 12\nE", ["merge 12"]], ["bash send.sh <<E\ngh pr merge 12\nE", []], ["ssh dev-box 'gh pr merge 12'", ["merge 12 in unknown"]],
   ["gh pr comment 12 --body -h", ["comment 12"]], ["gh pr comment 12 --body x --help", []], ["gh pr merge -h", []], ["gt merge --help", []], ["glab mr merge 3 -h", []],
 ];
 for (const [command, want] of reads) test(`a-pr-step-needs-permission: in order, ${command.slice(0, 100).replace(/\n/g, " ")}`, () => assert.deepEqual(shellSteps(command).map(brief), want));

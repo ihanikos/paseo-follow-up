@@ -33,7 +33,7 @@ async function page(t: { after(f: () => unknown): void }, v: ReviewView, o: { co
   t.after(() => act(async () => { r.unmount(); }));
   return r;
 }
-const X = "Remove the archive review: it no longer needs you, and the agent isn't messaged";
+const X = "Remove the archive review: it no longer needs you";
 const CLOSED = `Archive review · ${ALL}`;
 
 for (const o of [{}, { stacked: true }, { compact: true }]) test(`nothing-opens-itself-in-needs-you: one row until it is pressed, and a press closes it again (${JSON.stringify(o)})`, async t => {

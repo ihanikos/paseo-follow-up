@@ -66,6 +66,9 @@ export const botText = {
   straight,
   /** An agent's answer that way, with what they asked. */
   straightAnswer: (a: StraightAnswer) => [straight(a.name), `You asked: ${esc(clipText(a.ask, 200))}`, "", a.kind === "answered" ? esc(straightWords(a.text)) : a.kind === "unread" ? `<b>${esc(a.name)}</b> answered only in its own chat in Paseo.` : `<b>${esc(a.name)}</b> couldn't be asked${a.text ? `: ${esc(a.text)}` : "."}`].join("\n"),
+  /** the-start-is-said-where-they-asked: the Assistant started it, under it an Undo button; then what Undo did. */
+  started: (name: string, url: string | null) => `Started ${url ? link(url, name) : `<b>${esc(name)}</b>`}. You can undo it for an hour.`,
+  undone: (name: string, kept: string | null) => `Undone: <b>${esc(name)}</b>. ${kept ? esc(kept) : "Its workspace is archived."}`,
   /**
    * A decision an agent opened (telegram-decisions): its question and lettered options, the agent's pick marked with
    * the card's word (app.optionList.recommended), and how to answer from here: a button, a letter, or own words

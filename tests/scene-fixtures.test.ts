@@ -89,9 +89,9 @@ test("scene fixtures: no scene waits for Home's removed brief pane", async () =>
 
 test("scene fixtures: openAsk's step matcher reads the Overview card's step label", async () => {
   // The side panel and a phone draw the Overview's Needs-you card, not ask rows (invariant 343); its steps speak as
-  // "Ask 2 of 6: <title>, Q2" (client/view-r.tsx). scripts/view-ask.mjs finds a step by that label (2026-12-17, class 5).
+  // "Ask 2 of 6: <title>, Q2" (client/view-r.tsx; "Running: <title>" while its command runs). scripts/view-ask.mjs finds a step by that label (2026-12-17, class 5).
   const view = readFileSync("client/view-r.tsx", "utf8");
-  assert.match(view, /accessibilityLabel=\{`Ask \$\{j \+ 1\} of \$\{asks\.length\}: \$\{r\.number \? questionSpoken\(\{ id: r\.number, title: r\.title \}\) : r\.title\}`\}/, "the card's step label");
+  assert.match(view, /accessibilityLabel=\{`\$\{r\.quiet \? runs : `Ask \$\{j \+ 1\} of \$\{count\}`\}: \$\{r\.number \? questionSpoken\(\{ id: r\.number, title: r\.title \}\) : r\.title\}`\}/, "the card's step label");
   assert.match(view, /testID="follow-up-board-needs"/, "the card's test id");
   const { questionSpoken } = await import("../shared/question-title.ts");
   const label = `Ask 2 of 6: ${questionSpoken({ id: "Q2", title: "Retry every failure?" })}`;
