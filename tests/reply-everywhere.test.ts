@@ -2,6 +2,7 @@
 // 2026-12-22, the developer, after a secret request with nowhere to write: "it should be possible to reply to
 // everything, every needs you item, every custom card". Every kind of row is listed in ROWS by its type, so a new kind
 // fails here until it says how it is answered. Every string is invented.
+import { tempDir, testStore } from "./support/store-temp-dir";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { QueryClientProvider } from "@tanstack/react-query";
@@ -167,6 +168,9 @@ test("two organizations' issues with one key: the reply names, reaches and marks
   // What can go with it (images) is asked under the same name.
   assert.deepEqual([await replyReader(d, { issue: globex }), await replyReader(d, { issue: "EX-7" })], ["assistant-agent", null]);
   assert.equal(sent.length, 1);
+  // With one row of that key, an agent may name it by the key alone.
+  const alone = replyRecipient({ issue: "EX-7" }, world({ issues: [rows[1]!] }));
+  assert.equal("title" in alone && alone.title, rows[1]!.title);
   const held = withReply({}, marks[0]!, rows[1]!.title, t0);
   assert.deepEqual(rows.map(n => !!repliedAt(held, replyKey({ issue: issueRef(n) }), n.title)), [false, true]);
   // The app: opening one row's field leaves the other's closed and empty, and the press names that row.
@@ -182,6 +186,44 @@ test("two organizations' issues with one key: the reply names, reaches and marks
   assert.deepEqual(sentReplies().map(i => i.target), [{ issue: globex }]);
   assert.equal(said(r).split("You replied").length - 1, 1, "only that row says so");
   await act(async () => { r.unmount(); });
+});
+
+test("a Nobody's-on-it row keeps the reply and the draft it had under its bare key", async t => {
+  const { NobodyRows } = await import("../client/brief-since");
+  const { setDraft, getDraft, clearDraft } = await import("../client/question-draft");
+  const raise = (org: string) => ({ key: "EX-7", title: "Renewal email is broken", url: `https://linear.app/${org}/issue/EX-7`, priority: 1, priorityBefore: 4, due: null, at: t0, source: org });
+  const rows = nobodyNeeds([raise("acme"), raise("globex")] as never, []), one = rows.slice(0, 1), old = replyDraftKey({ issue: "EX-7" });
+  // The worker: marked by an older version, under the key.
+  const { Alerts } = await import("../server/alerts");
+  const store = testStore(Alerts, await tempDir(t, "issue-mark-"), {} as never, (async () => ({})) as never);
+  await store.markReplied("issue:EX-7", one[0]!.title, t0);
+  assert.equal(await store.repliedToIssue(one[0]!), t0);
+  assert.equal(await store.repliedToIssue({ ...one[0]!, title: "Another issue" }), null);
+  // Marked while no link said whose it was.
+  await store.markReplied("issue:/EX-7", "No link yet", t0);
+  assert.equal(await store.repliedToIssue({ ...one[0]!, title: "No link yet" }), t0);
+  // The app: words and pictures from before go along to the row's own name, once it is the only one they can be about.
+  const { keptImages, setImages } = await import("../client/reply-draft");
+  const now = replyDraftKey({ issue: issueRef(one[0]!) }), other = replyDraftKey({ issue: issueRef(rows[1]!) }), picture = { data: "aGk=", mimeType: "image/png" };
+  answers(); setDraft(old, { noteOpen: true, words: "Leave it for Dana" }); setImages(old, [picture] as never);
+  const client = testQueryClient();
+  const view = (needs: typeof rows) => createElement(QueryClientProvider, { client }, createElement(NobodyRows, { theme, compact: false, data: { needs: needs.map(n => ({ ...n, canReply: true })), timeZone: "UTC", revision: "1" } as never, onDismissed: () => {} }));
+  const shows = (words: string) => r.root.findAll((n: TestNode) => n.props?.value === words).length > 0;
+  const r = await draw(view(rows));
+  assert.ok(!shows("Leave it for Dana") && !!getDraft(old), "two rows: nothing says whose the words are");
+  await act(async () => { r.update(view(one)); });
+  assert.ok(shows("Leave it for Dana"));
+  assert.deepEqual([getDraft(old), keptImages(old), keptImages(now)], [undefined, [], [picture]]);
+  // Another organization's row comes in while they type: the field stays open with its words.
+  await act(async () => { r.update(view(rows)); });
+  assert.ok(shows("Leave it for Dana") && !getDraft(other));
+  // Words typed since win over older ones.
+  setDraft(old, { noteOpen: true, words: "Older" });
+  await act(async () => { r.update(view(rows.slice(0, 1))); });
+  assert.ok(shows("Leave it for Dana") && !shows("Older"));
+  await press(r, /^Send reply$/);
+  assert.deepEqual(sentReplies().map(i => i.target), [{ issue: issueRef(one[0]!) }]);
+  await act(async () => { r.unmount(); }); clearDraft(old); setImages(now, []);
 });
 
 test("each old task in Still needed? takes its own Reply", async () => {
@@ -729,4 +771,11 @@ test("two images whose short print collides are still two images", async () => {
   const ids = sentReplies().map(i => i.replyId);
   assert.equal(ids[0], ids[1]); assert.notEqual(ids[1], ids[2]);
   await act(async () => { r.unmount(); });
+});
+
+test("a reply finds its row by the issue's name in any case, as Remove does", () => {
+  const need = (key: string, ref: string) => ({ key, ref, title: `${ref} title`, url: null, due: null, raisedTo: 1, at: t0, reasons: [] });
+  const x = world({ issues: [need("EX-7", "acme/EX-7"), need("EX-7", "globex/EX-7"), need("EX-9", "acme/EX-9"), need("ACME/APP#42", "/ACME/APP#42")] as never });
+  const found = (issue: string) => { const r = replyRecipient({ issue }, x); return "refusal" in r ? null : r.title; };
+  assert.deepEqual(["GLOBEX/ex-7", "ex-9", "acme/app#42", "ex-7"].map(found), ["globex/EX-7 title", "acme/EX-9 title", "/ACME/APP#42 title", null], "a key two rows have still names neither");
 });

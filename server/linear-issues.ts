@@ -24,6 +24,7 @@ const QUEUE_FIELDS = ["id", "uuid", "title", "url", "status", "statusType", "tea
 const LEFT_FIELDS = [...QUEUE_FIELDS, "assignee", "assigneeId"] as const;
 
 import type { LinearList } from "../shared/linear-issues";
+import { issueOrg } from "../shared/issue-workspace";
 import { NEW_NAME } from "../shared/new-name";
 import { cacheAge } from "../shared/cache-age";
 export type { LinearList };
@@ -59,8 +60,14 @@ export class LinearIssues {
   servers(): Promise<string[]> { return this.tools.servers("linear"); }
   /** The connected servers that are (`known`: read before) or look like Linear, but whose tools Follow-up doesn't recognize. */
   unrecognized(known: readonly string[]): Promise<string[]> { return this.tools.unrecognized("linear", known); }
-  /** Which of these servers are still set up on the host, connected or not. */
-  configured(names: readonly string[]): Promise<string[]> { return this.tools.configured(names); }
+  /** The Linear servers, turned on or not, as last found, asking the host nothing: a read of the queue never waits on one. */
+  found(): string[] { return (this.tools.cached()?.matched ?? []).filter(m => m.recipe === "linear").map(m => m.server); }
+  /** The ones a sweep would read, as last found, asking the host nothing. */
+  lastServers(): Promise<string[]> { return this.tools.lastServers("linear"); }
+  /** What serves them now. */
+  host() { return this.tools.host(); }
+  /** Which of these servers nothing says were removed (`SourceDirectory.configured`). */
+  configured(...args: Parameters<SourceDirectory["configured"]>): Promise<string[]> { return this.tools.configured(...args); }
 
   /**
    * One page of the Morning brief's sweep: the developer's issues in one state type, with the brief's fields. `whole`
@@ -80,6 +87,16 @@ export class LinearIssues {
   /** The developer's Linear user id (`get_user {query: "me"}`, read-only); the sweep caches it in linear-queue.json. */
   async viewerId(server?: string | null): Promise<string | null> {
     return parseViewerId(await this.call("get_user", { query: "me" }, "who you are in Linear, to tell your issues from others'", SWEEP_CALL_TIMEOUT_MS, server));
+  }
+
+  /**
+   * Which organization a server is signed in to, from the link of any one issue it has: no Linear tool names it. Null: it
+   * has no issue with a link. Throws when it couldn't be read.
+   */
+  async organization(server: string): Promise<string | null> {
+    const page = parseIssuePage(await this.call("list_issues", { limit: 1, orderBy: "updatedAt", fields: LIST_FIELDS }, "which Linear organization a server is signed in to", CALL_TIMEOUT_MS, server));
+    if (!page.readable) throw new Error("Linear's reply couldn't be read.");
+    return issueOrg(page.issues[0]?.url);
   }
 
   /** The developer's open issues, newest update first. `fresh` skips the cache (Retry). */

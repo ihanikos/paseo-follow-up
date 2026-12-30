@@ -64,6 +64,8 @@ export class NoSourceError extends Error {
 export class ToolsUnknownError extends Error {
   constructor(id: RecipeId) { super(unrecognizedLine(id)); this.name = "ToolsUnknownError"; }
 }
+/** A source the developer turned off in Settings -> Connections: the ranker reads it as "off", not failed. */
+export class SourceOffError extends Error { constructor(label: string) { super(`${label} is off in the brief.`); this.name = "SourceOffError"; } }
 
 /** The host that served a discovery. */
 export type HostKind = "http" | "mcpproxy" | "agent";
@@ -202,18 +204,38 @@ export class SourceDirectory {
    * on it would split the morning's one turn (a-morning-is-one-read).
    */
   async servers(id: RecipeId): Promise<string[]> {
-    const has = (x: Discovery) => x.matched.filter(m => m.recipe === id).map(m => m.server);
-    let d = await this.discover();
-    if (cacheAge(this.now(), d.at) >= MISS_REDISCOVER_MS && (d.host !== "agent" || !has(d).length)) d = await this.discover(true).catch(() => d);
-    const allowed = await this.readable(d);
-    return has(d).filter(s => !allowed || allowed(s)).sort();
+    const d = await this.discover();
+    if (cacheAge(this.now(), d.at) >= MISS_REDISCOVER_MS && (d.host !== "agent" || !d.matched.some(m => m.recipe === id))) await this.discover(true).catch(() => d);
+    return this.lastServers(id);
+  }
+  /** What `servers` last found, asking no host; none before the first discovery. */
+  async lastServers(id: RecipeId): Promise<string[]> {
+    const d = this.found, allowed = d && await this.readable(d);
+    return (d?.matched ?? []).filter(m => m.recipe === id && (!allowed || allowed(m.server))).map(m => m.server).sort();
   }
   /** The connected servers that are (`known`) or look like this recipe's, but whose tools don't match it. */
   async unrecognized(id: RecipeId, known: readonly string[] = []): Promise<string[]> { return unrecognized((await this.discover()).matched, id, known); }
-  /** Which of these servers the host still has set up, connected or not. A host that can't tell (the endpoint lists only what answers): all of them. */
-  async configured(names: readonly string[]): Promise<string[]> {
-    const up = this.host() === "http" ? null : await this.upstreams().catch(() => null);
-    return up ? names.filter(n => up.some(u => u.name === n && u.enabled)) : [...names];
+  /**
+   * Which of these servers nothing says were removed. Only two things say so: mcpproxy's own list, of a server it served
+   * (`from`), and an MCP endpoint being taken out of Settings, of one it served (that mcpproxy doesn't have): the
+   * developer's own, or MCP Proxy's for the ones it serves beside the usual host. No other
+   * list can tell: the endpoint names only what answers, `claude mcp list` drops every claude.ai connector when it is
+   * offline or signed out (and exits 0), and a missing command or a host serving in another's place knows nothing of it.
+   */
+  async configured(names: readonly string[], from: (server: string) => HostKind | undefined): Promise<string[]> {
+    const [endpoint, proxy] = await Promise.all([this.http?.endpoint(), this.linked?.endpoint()]);
+    const byProxy = (n: string) => linkedName(n) !== null && from(n) !== "http";
+    const told = names.filter(n => !byProxy(n) && (from(n) === "mcpproxy" || from(n) === "http" && !endpoint));
+    const kept = names.filter(n => !byProxy(n) || proxy);
+    if (!told.length) return kept;
+    const up = await this.run("mcpproxy", ["upstream", "list", "-o", "json", "--log-level=error"], 30_000)
+      .then(text => {
+        const j = JSON.parse(text.slice(Math.max(0, text.search(/[[{]/)))) as object;
+        if (!Array.isArray(j) && !Object.values(j).some(Array.isArray)) throw new Error("mcpproxy's reply has no list.");
+        return parseUpstreams(text);
+      })
+      .catch(e => missingCommand(e) ? "missing" as const : null);
+    return kept.filter(n => !told.includes(n) || !up || (up === "missing" ? from(n) === "mcpproxy" : up.some(u => u.name === n && u.enabled)));
   }
 
   /** `server:tool` for a recipe's role, or null when no server has it. `allowed` narrows the servers (the brief's switches). */

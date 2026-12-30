@@ -3,6 +3,7 @@ import { z } from "zod";
 import { PRIORITY_NAMES, type LinearIssue } from "./linear-issues";
 import { WEEKDAYS, defaultWorkdays, zoned, type Weekday } from "./workweek";
 import { lazySchema } from "./lazy-schema";
+import { answersLink, issueLink, issueOrg, issueUrlIn, mayBeSame } from "./issue-workspace";
 
 export { WEEKDAYS, defaultWorkdays, zoned, type Weekday };
 
@@ -82,6 +83,8 @@ export const queueIssueSchema = lazySchema(() => z.object({
   creatorId: z.string().max(100).nullable().default(null),
   /** The Linear server that listed it: where its lookups go. Absent in a snapshot from before several were read. */
   source: z.string().max(200).nullable().optional(),
+  /** The other servers that list it (two connections to one organization): it stays while one of them does. */
+  also: z.array(z.string().max(200)).optional(),
 }));
 export type QueueIssue = z.infer<typeof queueIssueSchema>;
 
@@ -91,21 +94,27 @@ export function toQueueIssue(i: LinearIssue, source: string | null = null): Queu
 }
 
 type Identified = { key: string; url: string | null; source?: string | null };
-/**
- * The organization in an issue's link (`linear.app/<organization>/issue/<key>`), or null. A tracker on its own address
- * has the address in it (`tracker.example:acme`): two of them can both have an "acme".
- */
-export const issueOrg = (url: string | null): string | null => {
-  const m = /^https?:\/\/([^/?#]+)\/((?:[^/?#]+\/)*?)(?:issues?|browse)\//i.exec(url ?? "");
-  if (!m) return null;
-  const host = m[1].toLowerCase(), path = m[2].split("/").filter(Boolean).join(":").toLowerCase();
-  return host === "linear.app" ? path || null : [host, path].filter(Boolean).join(":");
-};
+export { answersLink, issueLink, issueOrg, issueUrlIn, mayBeSame };
 /**
  * Which issue it is, whichever server listed it: `<organization>/<key>`. Two connections to one organization give one
  * issue; two organizations' ENG-42 are two. An issue with no link is told apart by its server.
  */
 export const issueId = (i: Identified): string => `${issueOrg(i.url) ?? i.source ?? ""}/${i.key.toUpperCase()}`;
+/** The key in an `issueId` (a server's name can hold spaces and slashes), or the key itself. */
+export const keyOfRef = (ref: string): string => ofRepo(ref) ? ref.replace(/^\//, "") : ref.slice(ref.lastIndexOf("/") + 1);
+/** What names the organization in a ref (lower case; "" when nothing does), or null for a bare key. */
+export const orgOfRef = (ref: string): string | null => ofRepo(ref) || !ref.includes("/") ? null : ref.slice(0, ref.lastIndexOf("/")).toLowerCase();
+/** A repository's issue (`owner/repo#42`): the slash is its key's own, and names no Linear organization. */
+const ofRepo = (ref: string) => /[#!]\d+$/.test(ref);
+/** Whether two names (`issueId`s, or bare keys) are one: what someone typed or sent back is the same name in any case. */
+export const sameRef = (a: string | null | undefined, b: string): boolean => a?.toUpperCase() === b.toUpperCase();
+/**
+ * What Dispatch takes to start it: its own link, which names its organization. A bare key is read from the first Linear
+ * server, so it stands only for an issue with no link.
+ */
+export const startOf = (i: { key: string; url: string | null }): string => issueOrg(i.url) ? i.url! : i.key;
+/** `startOf` for an app of 2.11 or older, which starts a row by its `start`, else by its bare key. Nothing here reads it. */
+export const startForOlderApp = (i: { key: string; url: string | null }): { start?: string } => issueOrg(i.url) ? { start: i.url! } : {};
 /** How to name each of these where a key alone must do: the key, or its `issueId` when another issue here has the same key. */
 export function refsOf(items: readonly Identified[]): (i: Identified) => string {
   const ids = new Map<string, Set<string>>();
@@ -127,6 +136,8 @@ const idsIn = (sweep: Sweep) => new Map(Object.values(sweep.issues).map(i => [is
 export const sweepSchema = lazySchema(() => z.object({
   at: z.string(),
   complete: z.boolean(),
+  /** Some server wasn't read whole in this sweep: its part is from an earlier one, or not all of it. */
+  partial: z.boolean().optional(),
   pages: z.number().int().min(0),
   issues: z.record(z.string(), queueIssueSchema),
 }));
@@ -170,6 +181,8 @@ export const queueFileSchema = lazySchema(() => z.object({
     durationMs: z.number(), error: z.string().nullable(), total: z.number().int(),
     /** Each Linear server's own outcome (a server cut off part way is ok, as a partial sweep is). */
     sources: z.record(z.string(), z.object({ ok: z.boolean(), error: z.string().nullable() })).optional(),
+    /** Every Linear server found, when each was off and the file names none (one from before servers were kept). */
+    off: z.array(z.string()).optional(),
   }).nullable(),
   /**
    * a-change-is-against-what-you-last-saw: when the developer last opened the brief (`at`), and the open before this
@@ -180,8 +193,10 @@ export const queueFileSchema = lazySchema(() => z.object({
   morningDay: z.string().nullable(),
   /** The developer's Linear user id in a file from before several servers were read; `sources` has each one's now. */
   viewer: z.string().nullable().default(null),
-  /** Each Linear server read: when it was last read whole, and the developer's user id there (`get_user me`, read once). */
-  sources: z.record(z.string(), z.object({ at: z.string().nullable(), viewer: z.string().nullable() })).default({}),
+  /** Each Linear server read: when it was last read whole (`since`: when it was first tried, until then; `away`: the first sweep the host didn't list it in, until it does again; `silent`: on how many days a sweep ran and no host named it, until one does; `host`: what last served a read of it, or lists it until one is, whose word it takes to say it was removed), and the developer's user id there (`get_user me`, read once). */
+  sources: z.record(z.string(), z.object({ at: z.string().nullable(), viewer: z.string().nullable(), since: z.string().optional(), away: z.string().optional(), silent: z.number().int().optional(), host: z.enum(["http", "mcpproxy", "agent"]).optional() })).default({}),
+  /** Which organization each Linear server is signed in to, once a link asked (null: nothing on it says), and when it was asked; `failed`: that last read failed. */
+  orgs: z.record(z.string(), z.object({ org: z.string().nullable(), at: z.string(), failed: z.boolean().optional() })).default({}),
   /**
    * Raised-issue Needs-you items the developer dismissed (decision Q8): the issue's key and the raise's sweep time, so
    * a later raise of the same issue comes back. Pruned with the log.
@@ -189,7 +204,7 @@ export const queueFileSchema = lazySchema(() => z.object({
   dismissed: z.array(z.object({ key: z.string().min(1).max(30), at: z.string(), /** Its `issueId` (absent before several servers were read). */ id: z.string().optional() })).max(QUEUE_DISMISSED_MAX).default([]),
 }));
 export type QueueFile = z.infer<typeof queueFileSchema>;
-export const emptyQueueFile = (): QueueFile => ({ version: 1, sweeps: [], log: [], last: null, seen: null, morningDay: null, viewer: null, sources: {}, dismissed: [] });
+export const emptyQueueFile = (): QueueFile => ({ version: 1, sweeps: [], log: [], last: null, seen: null, morningDay: null, viewer: null, sources: {}, orgs: {}, dismissed: [] });
 
 /** Bounds. PAGES_MAX x PAGE_SIZE issues is the most a sweep reads from one server before it says "partial". */
 export const QUEUE = {
@@ -200,6 +215,11 @@ export const QUEUE = {
   logDays: 14,
   /** Opening the brief sweeps again when the last complete sweep is older than this. */
   staleMs: 6 * 3_600_000,
+  /** Opening the brief tries again for a server it couldn't read whole at most this often. */
+  retryMs: 30 * 60_000,
+  /** A server is asked which organization it is signed in to again at most this often, or after `orgRetryMs` when that failed. */
+  orgMs: 24 * 3_600_000,
+  orgRetryMs: 3_600_000,
   /** Opens closer together than this are one viewing session: "since" stays put while the developer reads. */
   sessionGapMs: 4 * 3_600_000,
   /** The ranker's view: the queue's top issues by priority, plus every changed one. */
@@ -247,8 +267,6 @@ export type ChangeKind = typeof CHANGE_KINDS[number];
 /** One issue's change since a point, folded over every sweep since then. */
 export type QueueChange = {
   key: string; title: string; url: string | null; source?: string | null;
-  /** What Dispatch takes to start it, when the key alone could mean another server's issue: its link. */
-  start?: string;
   kinds: ChangeKind[];
   /** Priority now (or when it left), and before. */
   priority: number; priorityBefore: number | null;
@@ -378,19 +396,19 @@ export function leftCause(issue: (Pick<LinearIssue, "stateType" | "state"> & { a
 }
 
 /** A raise that needs the developer (decision Q8): to Urgent or High, on an issue still in the queue with no workspace. */
-export type RaisedNeed = Pick<QueueChange, "key" | "title" | "url" | "priority" | "priorityBefore" | "due" | "at" | "source" | "start">;
+export type RaisedNeed = Pick<QueueChange, "key" | "title" | "url" | "priority" | "priorityBefore" | "due" | "at" | "source"> & { /** Its `issueId`: what dismisses this one and no other issue with its key. */ ref?: string };
 /**
  * Decision Q8: every raise to Urgent or High in the log window, on an issue still in the snapshot with no workspace,
  * that the developer hasn't dismissed since it was raised. A raise taken back, a workspace, or the issue leaving ends it.
  */
-export function raisedNeeds(file: Pick<QueueFile, "log" | "sweeps" | "dismissed">, hasWorkspace: (key: string) => boolean): RaisedNeed[] {
+export function raisedNeeds(file: Pick<QueueFile, "log" | "sweeps" | "dismissed">, hasWorkspace: (key: string, url: string | null) => boolean): RaisedNeed[] {
   const snap = current(file);
   if (!snap) return [];
   const here = idsIn(snap);
   return changesSince(file.log, null)
-    .filter(c => c.kinds.includes("raised") && (c.priority === 1 || c.priority === 2) && here.has(issueId(c)) && !hasWorkspace(c.key))
+    .filter(c => c.kinds.includes("raised") && (c.priority === 1 || c.priority === 2) && here.has(issueId(c)) && !hasWorkspace(c.key, c.url))
     .filter(c => !file.dismissed.some(d => (d.id ? d.id === issueId(c) : d.key === c.key) && d.at >= c.at))
-    .map(c => ({ key: c.key, title: c.title, url: c.url, ...(c.source ? { source: c.source } : {}), priority: c.priority, priorityBefore: c.priorityBefore, due: c.due, at: c.at }));
+    .map(c => ({ key: c.key, ref: issueId(c), title: c.title, url: c.url, ...(c.source ? { source: c.source } : {}), priority: c.priority, priorityBefore: c.priorityBefore, due: c.due, at: c.at }));
 }
 
 /**

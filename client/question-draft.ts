@@ -1,3 +1,4 @@
+import { loadImages, setImages } from "./reply-draft";
 import { useCallback, useSyncExternalStore } from "react";
 import { MEMORY_DRAFT, replyDraftMax } from "../shared/item-reply";
 import { DRAFTS_KEPT, draftExpired, emptyDraft, patchDraft, readDraft, type QuestionDraft } from "../shared/question-draft";
@@ -106,6 +107,17 @@ export function clearDraft(key: string, { before, words, upTo }: { before?: numb
   if (!d || before !== undefined && d.at > before || words !== undefined && d.words !== words || upTo !== undefined && d.on !== undefined && d.on > upTo) return;
   save(key, undefined);
   emit();
+}
+
+/** An item has a new name: its draft goes along with its images, unless one is there already. */
+export async function moveDraft(from: string, to: string): Promise<void> {
+  const free = () => !!load(from) && !load(to);
+  if (!free()) return;
+  const images = await loadImages(from);
+  if (!free()) return;
+  const { at, ...draft } = load(from)!;
+  if (images.length) { setImages(to, images); setImages(from, []); }
+  setDraft(to, draft, at); clearDraft(from);
 }
 
 /** Tests: forget the memory copy (as a reload does), and with `device` the device's copy too. */

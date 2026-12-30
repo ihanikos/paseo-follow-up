@@ -141,7 +141,7 @@ test("a start put off while Paseo is away still links every issue, and a failed 
   await next.start(); await next.settle();
   assert.equal(f.made.length, 1);
   assert.deepEqual(f.linked, [["ACME-12", "ACME-14"]]);
-  assert.equal(retryOf((await next.records())[0]!), "ACME-12, ACME-14");
+  assert.equal(retryOf((await next.records())[0]!), "ACME-12, ACME-14. ACME-12 is https://linear.app/acme/issue/ACME-12", "the link says whose ACME-12 it is");
 });
 
 test("another host gets every issue and the brief in the words it already understands", async t => {

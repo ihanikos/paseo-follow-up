@@ -1,0 +1,1 @@
+- Issues that share a key in two Linear organizations now stay apart: Start, Dispatch, linked items and Compass use the right one. A Linear server you turn off takes its issues and changes out of the brief at once.

@@ -1,7 +1,7 @@
 import { join } from "node:path";
 import { z } from "zod";
 import { ALERT_SOURCES_MAX, actionFailure, alertId, alertLive, alertOrder, alertSchema, applySet, linkReply, pressInput, withoutValue, type Alert, type AttentionSetInput } from "../shared/alerts";
-import { repliedAt, repliesSchema, withReply, type Replies } from "../shared/item-reply";
+import { issueRef, oldIssueRefs, repliedAt, replyKey, repliesSchema, withReply, type Replies } from "../shared/item-reply";
 import { questionHolders, type State, type Workspace } from "../shared/model";
 import type { PluginCallResult } from "./call-plugin/index";
 import { WriteBehind, type WriteHealth } from "./write-behind";
@@ -83,6 +83,11 @@ export class Alerts {
   }
   /** When the developer last replied about this Home row. */
   async repliedAt(id: string, title: string): Promise<string | null> { await this.load(); return repliedAt(this.replies, id, title); }
+  /** A "Nobody's on it" row's: under its `ref`, or what it was called before (`oldIssueRefs`). */
+  async repliedToIssue(n: { key: string; ref?: string; title: string }): Promise<string | null> {
+    for (const issue of [issueRef(n), ...oldIssueRefs(n)]) { const at = await this.repliedAt(replyKey({ issue }), n.title); if (at) return at; }
+    return null;
+  }
 
   /** Whether the workspace takes alerts on its own rows: tracked and not archived. */
   private static holds(w: Workspace | undefined): w is Workspace { return !!w && w.enable_tracking && !w.archived; }
