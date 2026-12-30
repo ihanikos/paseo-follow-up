@@ -431,6 +431,34 @@ test("a message without a time allows nothing, and a no in it still takes back w
   }
 });
 
+for (const [when, resent, none] of [["without a time", false, undefined], ["with an empty time", false, ""], ["with an unreadable time", false, "soon"], ["sent again, when the order of their words isn't clear", true, undefined]] as const)
+  test(`what they typed, picked or wrote on a card, ${when}: a yes allows nothing and a no takes back`, async () => {
+    const T = NOW - 600_000, OWN = ["acme/app#12"], iso = (ms: number) => new Date(ms).toISOString(), DOCS = "Start a workspace for the docs", TYPED = `msg_${T + 20_000}_n1`;
+    const ledger: Ledger = [{ agentId: ME, messageId: "click", at: iso(T + 20_000), by: "developer" }, { agentId: ME, messageId: "agents", at: iso(T + 20_000), by: "agent:other" }];
+    const sources = { ledger: async () => ledger, defer: async () => false, session: async () => false, schedule: async () => false };
+    const row = (text: string, id: string, timestamp?: string) => ({ turnId: "t2", item: { type: "user_message", text, messageId: id }, ...(timestamp === undefined ? {} : { timestamp }) });
+    // Something else of theirs came between the first time and this one, so nobody can tell the order.
+    const between = row("thanks", `msg_${T + 30_000}_q1`, iso(T + 30_100));
+    const then = (text: string, id: string) => resent ? [between, row(text, `${RESENT}${id}`, iso(T + 60_000))] : [row(text, id, none)];
+    const read = (rows: object[]) => async () => ({ entries: rows.map((r, seqStart) => ({ seqStart, ...r })) as never, start: true }), first = (text: string) => row(text, `msg_${T}_y1`, iso(T + 50));
+    const allows = async (rows: object[], all: boolean) => coveredBy(await theirMessages(read(rows), ME, sources, { id: "t2", at: null }, NOW, () => null, all), merge(12), { workspaces: [], prs: OWN, ...(all ? { own: OWN, ended: [] } : {}) })[0]!.by !== null;
+    const starts = async (rows: object[]) => (await developerTurns(read(rows), ME, sources, NOW, 9, () => false)).map(x => x.message);
+    const card = (ask: string, words: string) => `Follow-up answer Q4 (${ask}): ${words}`;
+    const ways: [string, string, (ask: string, words: string) => string][] = [["typed", TYPED, (_, words) => words], ["picked", "click", (ask, words) => card(ask, `B \u2014 ${words}`)], ["wrote on the card", "click", (ask, words) => card(ask, `Something else \u2014 "${words}"`)]];
+    for (const [way, id, say] of ways) {
+      for (const all of [true, false]) {
+        const who = `${way}, ${all ? "an agent" : "the Assistant"}`;
+        assert.equal(await allows([first("merge #12"), ...then(say("Merge acme/app#12?", "Don't merge acme/app#12"), id)], all), false, `their no, ${who}`);
+        assert.equal(await allows(then(say("Merge acme/app#12?", "merge acme/app#12"), id), all), false, `their yes, ${who}`);
+      }
+      assert.equal((await starts([first(DOCS), ...then(say(`${DOCS}?`, "No, don't start it"), id)])).includes(DOCS), false, `a start they took back, ${way}`);
+      assert.deepEqual((await starts(then(say(`${DOCS}?`, DOCS), id))).filter(m => m.includes(DOCS)), [], `a start they asked for, ${way}`);
+    }
+    if (resent) for (const all of [true, false]) assert.equal(await allows([first("merge #12"), between], all), true, "what came between takes nothing back by itself");
+    for (const all of [true, false]) assert.equal(await allows([first("merge #12"), ...then(card("Merge acme/app#12?", "B \u2014 Don't merge acme/app#12"), "agents")], all), true, `another agent's answer changes nothing, ${all}`);
+    assert.ok((await starts([first(DOCS), ...then(card(`${DOCS}?`, "B \u2014 No, don't start it"), "agents")])).includes(DOCS), "nor for a start");
+  });
+
 const RESENT = "smart-session-resend-0f1e2d3c-1111-4222-8333-444455556666-";
 test("a message Smart Session sends again is judged by its first id, with the time they first sent it", async () => {
   const T = NOW - 600_000, ASK = "Shall I merge acme/app#12?", OWN = ["acme/app#12"], FIRST = `msg_${T + 5_000}_ab12`, FULL = "Prompt is too long", LINE = "line-1";
