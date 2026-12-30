@@ -99,7 +99,7 @@ try {
 
   // A program's message without a mark: the Assistant's own continue note.
   await client.sendMessage(await me(), "Go on with the list: write the dessert card in French, then rest."); await rests();
-  const own = await refused("write the dessert card in French", "Write the dessert card in French"); note("its own continue note", { why: own }); assert.match(own, /can't check any more who sent/);
+  const own = await refused("write the dessert card in French", "Write the dessert card in French"); note("its own continue note", { why: own }); assert.match(own, /can't tell who wrote all of that message/);
 
   // Two starts at the same moment on one quote.
   await types("Please check every price on the drinks list");
