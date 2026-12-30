@@ -26,21 +26,44 @@ const UNKNOWN = "Paseo stopped answering while it was installing.";
 /**
  * Whether the update stuck. Rolls back when Paseo reports the plugin failed, when the new version reports an error
  * during probation, or when it never reports in. A disabled plugin is the developer's choice: no rollback.
- * `appliedAt`: a report from before it is an old one. `watchedFrom`: when the watch starts, if later.
- * @param {{ now: number; appliedAt: number; watchedFrom?: number; to: string; plugin: { status: "running" | "disabled" | "failed" | "missing"; version: string | null; error: string | null }; heartbeat: { version: string; at: number; error: string | null } | null }} input
+ * `appliedAt`: a report from before it is an old one. `watchedFrom`: when the watch starts, if later. `backAt`: when Paseo
+ * last answered again after a silence. It loads its plugins then, so not listed or not reported yet is no answer for the
+ * same two minutes (a-restart-is-not-a-bad-version). Restarts without end don't stretch that past the watch for long.
+ * @param {{ now: number; appliedAt: number; watchedFrom?: number; backAt?: number | null; to: string; plugin: { status: "running" | "disabled" | "failed" | "missing"; version: string | null; error: string | null }; heartbeat: { version: string; at: number; error: string | null } | null }} input
  * @returns {{ verdict: "wait" } | { verdict: "ok" } | { verdict: "rollback"; reason: string }}
  */
-export function probation({ now, appliedAt, watchedFrom = appliedAt, to, plugin, heartbeat, probationMs = PROBATION_MS, loadTimeoutMs = LOAD_TIMEOUT_MS }) {
+export function probation({ now, appliedAt, watchedFrom = appliedAt, backAt = null, to, plugin, heartbeat, probationMs = PROBATION_MS, loadTimeoutMs = LOAD_TIMEOUT_MS }) {
   const elapsed = now - watchedFrom;
+  const loading = backAt !== null && now - backAt < loadTimeoutMs && elapsed < probationMs + 2 * loadTimeoutMs;
   if (plugin.status === "disabled") return { verdict: "ok" };
   if (plugin.status === "failed") return { verdict: "rollback", reason: plugin.error ? `It failed to load: ${plugin.error}` : "It failed to load." };
-  if (plugin.status === "missing") return { verdict: "rollback", reason: "Paseo no longer lists Follow-up." };
+  if (plugin.status === "missing") return loading ? { verdict: "wait" } : { verdict: "rollback", reason: "Paseo no longer lists Follow-up." };
   if (plugin.version && plugin.version !== to) return { verdict: "rollback", reason: `Paseo still runs ${plugin.version}.` };
   const mine = heartbeat && heartbeat.version === to && heartbeat.at >= appliedAt ? heartbeat : null;
   if (mine?.error) return { verdict: "rollback", reason: `It reported an error: ${mine.error}` };
-  if (!mine) return elapsed >= loadTimeoutMs ? { verdict: "rollback", reason: "It didn't start within two minutes." } : { verdict: "wait" };
-  return elapsed >= probationMs ? { verdict: "ok" } : { verdict: "wait" };
+  if (!mine) return elapsed >= loadTimeoutMs && !loading ? { verdict: "rollback", reason: "It didn't start within two minutes." } : { verdict: "wait" };
+  return elapsed >= probationMs && !loading ? { verdict: "ok" } : { verdict: "wait" };
 }
+
+/**
+ * Paseo's silence during a watch, counted from its last answer. Going back needs Paseo, so a silence is only waited out,
+ * and what Paseo says when it is back decides: it was stopped, or restarted slowly. The second one as long as twice
+ * `loadTimeoutMs` goes back once Paseo answers (`again`): the new version may be what takes it down.
+ */
+export function silence(from, { loadTimeoutMs = LOAD_TIMEOUT_MS, reconnectMs = RECONNECT_MS } = {}) {
+  const long = loadTimeoutMs * 2;
+  let heard = from, quiet = false, longOnes = 0, backAt = null;
+  return {
+    answered(now) {
+      if (quiet) { if (now - heard >= long) longOnes++; backAt = now; quiet = false; }
+      heard = now;
+      return { backAt, again: longOnes > 1 };
+    },
+    /** No answer: whether Paseo has been away for so long that the watch ends. */
+    gone(now) { quiet = true; return now - heard >= long + reconnectMs; },
+  };
+}
+const NOT_WATCHED = "Paseo stopped answering before the watch ended, so Follow-up changed nothing more.";
 
 /**
  * updates-replace-only-npm-installs: the installer replaces only an install that came from npm (directly, or a plugin
@@ -350,12 +373,19 @@ export async function run(job, io = {}) {
       appliedAt = notBefore ?? appliedAt;
     }
     await log({ event: "applied", pid: process.pid });
+    const heard = silence(watchedFrom ?? appliedAt, timing);
     for (;;) {
       await wait(timing.watchEveryMs ?? WATCH_EVERY_MS);
       const seen = await observe();
-      if (!seen) { if (now() - (watchedFrom ?? appliedAt) >= (timing.loadTimeoutMs ?? LOAD_TIMEOUT_MS) * 2) return rollback("Paseo stopped answering after the update."); continue; }
+      if (!seen) {
+        if (!heard.gone(now())) continue;
+        await log({ event: "failed", reason: NOT_WATCHED });
+        return "failed";
+      }
       if (seen.local) return leave(seen.local);
-      const verdict = probation({ now: now(), appliedAt, ...(watchedFrom == null ? {} : { watchedFrom }), to: job.to, ...seen, ...timing });
+      const { backAt, again } = heard.answered(now());
+      if (again) return rollback("Paseo stopped answering twice after the update.");
+      const verdict = probation({ now: now(), appliedAt, backAt, ...(watchedFrom == null ? {} : { watchedFrom }), to: job.to, ...seen, ...timing });
       if (verdict.verdict === "ok") {
         if (route === "return" || route === "npm") await rm(homeFile, { force: true });
         const kept = await stat(pendingFile).then(() => "Data kept; its settings aren't back yet, and its next start tries again.", () => "Settings and data kept.");
@@ -464,12 +494,19 @@ export async function runMove(job, io = {}) {
       to = row.installation?.currentRevision ?? job.version;
     }
     await log({ event: "move-installed", ...(to !== job.version ? { installed: to } : {}) });
+    const heard = silence(appliedAt, timing);
     for (;;) {
       await wait(timing.watchEveryMs ?? WATCH_EVERY_MS);
       const seen = await observe();
-      if (!seen) { if (now() - appliedAt >= (timing.loadTimeoutMs ?? LOAD_TIMEOUT_MS) * 2) return await rollback("Paseo stopped answering after the move."); continue; }
+      if (!seen) {
+        if (!heard.gone(now())) continue;
+        await log({ event: "move-failed", reason: NOT_WATCHED });
+        return "move-failed";
+      }
       if (seen.local) return await leave(seen.local);
-      const verdict = probation({ now: now(), appliedAt, to, ...seen, ...timing });
+      const { backAt, again } = heard.answered(now());
+      if (again) return await rollback("Paseo stopped answering twice after the move.");
+      const verdict = probation({ now: now(), appliedAt, backAt, to, ...seen, ...timing });
       if (verdict.verdict === "rollback") return await rollback(verdict.reason);
       if (verdict.verdict === "ok") break;
     }

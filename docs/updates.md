@@ -132,6 +132,11 @@ Follow-up keeps such a copy on reviewed versions (invariant 468):
    - Paseo reports the plugin failed or missing;
    - the heartbeat carries an error;
    - nothing reports in within 2 minutes.
+
+   A restart of Paseo during the watch is no reason to go back (`a-restart-is-not-a-bad-version`): a look with no answer
+   counts from Paseo's last answer, and once it answers again its plugins get the same 2 minutes to load. After 4 minutes
+   of silence the watch waits up to 5 more; when Paseo is back, what it says decides, and when it isn't, the watch ends
+   with a `failed` step that says so and changes nothing more, so Settings goes on to the next version. After a second silence that long it goes back once Paseo answers: the new version may be what stops Paseo.
 5. A rolled-back version is never retried automatically. A failed install is retried after the next successful
    check. Paseo itself refuses a build that can't load while applying it, which shows as "Couldn't install".
 6. `VersionsStore.started` treats a downgrade as no update, so a rollback never shows "Updated to" or What's new.
