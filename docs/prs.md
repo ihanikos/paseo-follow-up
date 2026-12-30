@@ -1401,9 +1401,9 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
   draft, and closing then returns to that press (`press` of `PrSheet`: its owner's state, new for each press). Pressed in
   another view (a second chat card, whose panel is elsewhere in the document) it starts over there; only its unsent words
   are kept. Beside the view or a sheet is settled at the press and holds whatever width the window gets. Across 768 px
-  Paseo builds the view anew: a workspace's PR sheet is kept with the view (`useKept`, invariant 184) and opens again in
-  the new one, from its start, so a surface that is unmounted tells the sheet's owner only once it had the time to go with
-  it (`dropPanel`'s `gone`). One whose owner went while its surface stayed (another row of Home, another workspace in the side panel) is told at once, so its kept value is gone (`usePanelSlot`). A PR opened from a link or a brief in a workspace view has no such owner and closes; in a chat, which Paseo keeps, it stays. One followed in a sheet whose window has room by then opens beside the view. Each
+  Paseo builds the view anew, and a PR open there closes. The owner of a workspace's PR sheet keeps its state in `useKept`
+  (invariant 184), so each press (`PrSheet`'s `press`, an object) opens a PR once: `usePanelSlot` remembers it (`presses`), and one
+  found in a view that is back draws nothing and is cleared. With the setting off nothing of this runs. In a chat, which Paseo keeps, every PR stays. One followed in a sheet whose window has room by then opens beside the view. Each
   takes the focus, and closing gives it back to the last thing pressed outside the panel. A key pressed in the panel never reaches
   the view's own keys behind it; `C` on selected description text works there as in the pane. Esc goes to
   what is being typed or recorded, in the panel or behind it, so someone who writes in the reply box beside the PR keeps

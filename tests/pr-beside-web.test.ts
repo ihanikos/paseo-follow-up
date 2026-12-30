@@ -586,26 +586,54 @@ test("a panel's history entry never costs a second Back: one closed on another s
   });
 });
 
-test("a workspace's PR is open again in a view that is built anew, and one whose surface alone goes is closed", async () => {
-  const { useKept, readKept } = await import("../client/kept");
-  await onPage(async (page, copy) => {
-    const { panel } = await copy(); let press!: (k: string | null) => void, only!: (on: boolean) => void, closed = 0;
-    function Owner() { const [k, set] = useKept<string | null>("home:1:sheet", null); press = set; panel.usePanelSlot(k, k, "Pull request #142", () => createElement("View", { testID: "pr-body" }), () => { closed++; set(null); }); return null; }
-    function Room() { const room = panel.usePrRoom(useRef(rootOf([])), theme); return room.panel as never; }
-    function Home() { const [on, set] = useState(true); only = set; return createElement("View", null, on ? createElement(Room, null) : null, createElement(Owner, null)); }
-    const at = (key: string) => createElement("View", null, createElement(Home, { key }));
-    let r!: Rendered; const bodies = () => r.root.findAll(n => n.props.testID === "pr-body").length;
-    const mock = { createNodeMock: () => ({ getClientRects: () => [1], contains: () => false, compareDocumentPosition: () => 0, focus() {} }) };
-    await act(async () => { r = create(at("wide"), mock); }); await act(async () => { press("example/app#142"); });
-    assert.equal(bodies(), 1);
-    await act(async () => { r.update(at("compact")); }); // Paseo's breakpoint
-    await tick(450); assert.deepEqual([bodies(), readKept("home:1:sheet", null), closed, page.at], [1, "example/app#142", 0, 1], "built anew");
-    await act(async () => { r.unmount(); }); await tick(450); assert.deepEqual([readKept("home:1:sheet", null), page.at], ["example/app#142", 0]);
-    await act(async () => { r = create(at("wide"), mock); }); assert.deepEqual([bodies(), page.at], [1, 1], "the screen left and opened again");
-    await act(async () => { only(false); }); await tick(450);
-    assert.deepEqual([readKept("home:1:sheet", null), closed, page.at], [null, 1, 0], "its owner stayed and heard");
-    await act(async () => { r.unmount(); });
-  });
+/** Every way a workspace's PR loses its view, with what Follow-up draws the panel in (`host`) and its owner. `back`: the first view as it was. */
+type Stage = { screen: number; host: boolean; owner: boolean; row: "a" | "b"; prs: boolean; built: number };
+const WAYS: Record<string, { /** Built for each row, as Home's pane; else one for all, as the side panel. */ keyed?: boolean; away: Partial<Stage>[]; back: Partial<Stage>[]; esc?: boolean; navigates?: boolean }> = {
+  "another row of Home": { keyed: true, away: [{ row: "b" }], back: [{ row: "a" }] },
+  "another workspace in the side panel": { away: [{ row: "b" }], back: [{ row: "a" }] },
+  "the same row built anew": { keyed: true, away: [], back: [{ built: 1 }] },
+  "the popover closed by a click outside, host and owner in one go": { away: [{ host: false, owner: false }], back: [{ host: true, owner: true }] },
+  "the popover closed by Esc": { away: [{ host: false, owner: false }], back: [{ host: true, owner: true }], esc: true },
+  "the host first, then the owner": { away: [{ host: false }, { owner: false }], back: [{ host: true, owner: true }] },
+  "the owner first, then the host": { away: [{ owner: false }, { host: false }], back: [{ host: true, owner: true }] },
+  "the host alone": { away: [{ host: false }], back: [{ host: true }] },
+  "another screen": { away: [{ screen: 0 }], back: [{ screen: 1 }], navigates: true },
+  "Paseo's rebuild across 768 px": { away: [], back: [{ screen: 2 }] },
+  "the PR left the workspace and returned": { away: [{ prs: false }], back: [{ prs: true }] },
+};
+test("only a press opens a workspace's PR: whichever way its view went, back there nothing opens and nothing starts", async () => {
+  const [{ PrSheet }, plain, { useKept, readKept }, { QueryClientProvider }, { testQueryClient }, { rpc }] = await Promise.all([import("../client/pr-sheet"), import("../client/pr-panel"), import("../client/kept"), import("@tanstack/react-query"), import("./support/query-client"), import("./support/native/plugin-client.mjs" as string)]);
+  const client = testQueryClient(), was = rpc.reply; let checks = 0;
+  rpc.reply = (name: string) => { if (name === "follow.prepare-pr-action") checks++; return new Promise(() => undefined); };
+  const all = { a: await tracked("Retry declined cards"), b: { ...await tracked("Refund limits", [7]), id: "other" } };
+  for (const w of Object.values(all)) for (const p of w.prs) p.snapshot!.reviewDecision = "APPROVED";
+  try {
+    for (const [name, way] of Object.entries(WAYS)) for (const intent of ["merge", null] as const) for (const width of [1440, 700]) await onPage(async page => {
+      const cell = `${name}, ${intent ?? "no action"}, ${width}`, at = `${cell}:a:sheet`; (globalThis as { innerWidth?: number }).innerWidth = width; checks = 0;
+      let press!: () => void, go!: (next: Partial<Stage>) => Promise<void>;
+      function Pane({ row, prs }: Pick<Stage, "row" | "prs">) {
+        const [sheet, set] = useKept<{ key: string; intent: typeof intent } | null>(`${cell}:${row}:sheet`, null), w = all[row]; press = () => set({ key: w.prs[0]!.key, intent });
+        return createElement(PrSheet, { workspace: prs ? w : { ...w, prs: [] }, prKey: sheet?.key ?? null, intent: sheet?.intent ?? null, press: sheet, theme, compact: false, browserReady: false, onClose: () => set(null) });
+      }
+      function Host() { const room = plain.usePrRoom(useRef(rootOf([])), theme); return room.panel as never; }
+      function App() {
+        const [s, set] = useState<Stage>({ screen: 1, host: true, owner: true, row: "a", prs: true, built: 0 }); go = next => act(async () => { set(x => ({ ...x, ...next })); });
+        return s.screen ? createElement("View", { key: s.screen }, s.host ? createElement(Host, null) : null, s.owner ? createElement(Pane, { key: way.keyed ? `${s.row}:${s.built}` : "one", row: s.row, prs: s.prs }) : null) : null;
+      }
+      let r!: Rendered; await act(async () => { r = create(createElement(QueryClientProvider, { client }, createElement(App, null)), { createNodeMock: () => ({ getClientRects: () => [1], contains: () => false, compareDocumentPosition: () => 0, focus() {} }) }); });
+      const drawn = () => r.root.findAll(n => n.type === "View" && n.props.testID === "follow-up-pr-panel" || typeof n.props.onOpenChange === "function" && !!n.props.open).length;
+      const merges = intent === "merge" ? 1 : 0;
+      try {
+        await act(async () => { press(); }); await tick(); assert.deepEqual([plain.prOpen(), drawn() > 0, checks], [true, true, merges], `${cell}: a press opens it`);
+        for (const step of way.away) await go(step);
+        if (way.esc) page.esc(); if (way.navigates) page.navigate("https://app/elsewhere");
+        for (const step of way.back) await go(step);
+        await tick();
+        assert.deepEqual([plain.prOpen(), drawn(), checks, readKept(at, null)], [false, 0, merges, null], `${cell}: nobody pressed`);
+        await act(async () => { press(); }); await tick(); assert.deepEqual([plain.prOpen(), drawn() > 0, checks], [true, true, merges * 2], `${cell}: the next press opens it`);
+      } finally { await act(async () => { plain.closePanel(); }); await tick(); await act(async () => { r.unmount(); }); }
+    });
+  } finally { rpc.reply = was; client.clear(); }
 });
 
 test("a workspace's PR sheet in a small window: closing takes its history entry at once, and a wider window keeps the same dialog", async () => {
@@ -629,30 +657,23 @@ test("a workspace's PR sheet in a small window: closing takes its history entry 
   });
 });
 
-test("another row or workspace shown in the same view closes a workspace's PR for good: back on the first, nothing opens and nothing starts", async () => {
-  const [{ PrSheet }, plain, { useKept, readKept }, { QueryClientProvider }, { testQueryClient }, { rpc }] = await Promise.all([import("../client/pr-sheet"), import("../client/pr-panel"), import("../client/kept"), import("@tanstack/react-query"), import("./support/query-client"), import("./support/native/plugin-client.mjs" as string)]);
-  const client = testQueryClient(), was = rpc.reply; let checks = 0; rpc.reply = (name: string) => { if (name === "follow.prepare-pr-action") checks++; return new Promise(() => undefined); };
-  const all = { a: await tracked("Retry declined cards"), b: { ...await tracked("Refund limits", [7]), id: "other" } };
-  for (const w of Object.values(all)) for (const p of w.prs) p.snapshot!.reviewDecision = "APPROVED";
+test("the composer pill's popover, opened again, shows no PR that was open as it closed", async () => {
+  const [{ PillPopover }, plain, { writeKept, readKept }, { QueryClientProvider }, { testQueryClient }, { rpc }, { until }] = await Promise.all([import("../client/pill"), import("../client/pr-panel"), import("../client/kept"), import("@tanstack/react-query"), import("./support/query-client"), import("./support/native/plugin-client.mjs" as string), import("./support/until")]);
+  const w = await tracked("Retry declined cards", [142]), key = `pill:${w.id}:sheet`, client = testQueryClient(), was = rpc.reply; let checks = 0; w.prs[0]!.snapshot!.reviewDecision = "APPROVED";
+  // A question of its own, so the popover has something to draw.
+  (w as { questions: unknown[] }).questions = [{ id: "Q1", title: "Which TTL", question: "How long should a retry wait?", options: [{ letter: "A", label: "An hour" }, { letter: "B", label: "A day" }], askedBy: w.mainAgentId, at: new Date().toISOString(), via: "ask" }];
+  rpc.reply = (n: string) => { if (n === "follow.prepare-pr-action") checks++; return n === "follow.get" ? Promise.resolve({ workspace: w, revision: 1, error: null }) : new Promise(() => undefined); };
+  const none = () => () => undefined, deps = { inbox: { rows: () => [], subagents: () => ({}), recent: () => null, doneWindow: () => false, subscribe: none, version: () => 0 }, live: { all: () => [w], get: () => w, revisionOf: () => 1, subscribe: none, version: () => 0, refresh() {} }, openPanel() {}, openNext() {} };
+  const Canvas = ({ children }: { children?: unknown }) => createElement("View", null, children as never);
   try {
-    for (const how of ["Home's pane, built for each row", "the side panel, the same for each workspace"]) await onPage(async page => {
-      let press!: () => void, go!: (row: "a" | "b") => Promise<void>, again!: () => Promise<void>; checks = 0;
-      const at = (row: string) => `${how}:${row}:sheet`;
-      function Pane({ row }: { row: "a" | "b" }) {
-        const [sheet, set] = useKept<{ key: string; intent: "merge" } | null>(at(row), null), w = all[row]; press = () => set({ key: w.prs[0]!.key, intent: "merge" });
-        return createElement(PrSheet, { workspace: w, prKey: sheet?.key ?? null, intent: sheet?.intent ?? null, press: sheet, theme, compact: false, browserReady: false, onClose: () => set(null) });
-      }
-      function View() { const [row, set] = useState<"a" | "b">("a"), [n, renew] = useState(0); go = r => act(async () => { set(r); }); again = () => act(async () => { renew(x => x + 1); }); return createElement(Pane, { row, key: how.startsWith("Home") ? `${row}:${n}` : "one" }); }
-      const view = createElement(View, null);
-      function Room() { const room = plain.usePrRoom(useRef(rootOf([])), theme); return createElement("View", null, room.panel as never, view); }
-      let r!: Rendered; await act(async () => { r = create(createElement(QueryClientProvider, { client }, createElement(Room, null))); });
-      try {
-        await act(async () => { press(); }); assert.deepEqual([plain.prOpen(), checks], [true, 1], how);
-        if (how.startsWith("Home")) { await again(); await tick(); assert.deepEqual([plain.prOpen(), !!readKept(at("a"), null)], [true, true], "the same row built anew in the view keeps it"); checks = 1; }
-        await go("b"); await tick(450); assert.deepEqual([plain.prOpen(), readKept(at("a"), null), page.at], [false, null, 0], `${how}: closed for good`);
-        await go("a"); await tick(); assert.deepEqual([plain.prOpen(), checks], [false, 1], `${how}: nobody pressed`);
-        await act(async () => { press(); }); assert.deepEqual([plain.prOpen(), checks], [true, 2], `${how}: a press opens it`);
-      } finally { await act(async () => { plain.closePanel(); }); await tick(); await act(async () => { r.unmount(); }); }
+    for (const width of [1440, 700]) await onPage(async () => {
+      (globalThis as { innerWidth?: number }).innerWidth = width; checks = 0;
+      const popover = async () => { let r!: Rendered; await act(async () => { r = create(createElement(QueryClientProvider, { client }, createElement(PillPopover, { context: "agent", agentId: w.mainAgentId, workspaceId: w.id, theme, layout: { compact: false }, close() {}, deps, Canvas, raw: true } as never)), { createNodeMock: (el: { props: { testID?: string; style?: { display?: string } } }) => el.props.style?.display === "none" ? { parentElement: rootOf([], { left: 500, width: 400 }) } : el.props.testID === "follow-up-pr-panel" ? { getClientRects: () => [1], contains: () => false, compareDocumentPosition: () => 0, focus() {} } : null }); }); await act(async () => { await until(() => !!client.getQueryData(["follow-up", "workspace", w.id]), "the workspace is read"); }); await tick(); return r; };
+      const first = await popover(); await act(async () => { writeKept(key, { key: w.prs[0]!.key, intent: "merge" }, null as never); }); await tick();
+      assert.deepEqual([plain.prOpen(), checks], [true, 1], `${width}: a press in it opens the PR`);
+      await act(async () => { first.unmount(); }); assert.equal(plain.prOpen(), false);
+      const again = await popover(); assert.deepEqual([plain.prOpen(), checks, readKept(key, null)], [false, 1, null], `${width}: nobody pressed`);
+      await act(async () => { again.unmount(); });
     });
   } finally { rpc.reply = was; client.clear(); }
 });
@@ -952,15 +973,15 @@ test("a sheet Paseo closes as another screen opens never goes back from that scr
 
 test("a PR opened just after its surface went is still open once the first one's owner is told", async () => {
   await onPage(async (_page, copy) => {
-    const { panel } = await copy(); let press!: (k: string | null) => void, only!: (on: boolean) => void; const closed: string[] = [];
-    function Owner() { const [k, set] = useState<string | null>(null); press = set; panel.usePanelSlot(k, k, k ?? "", () => null, () => { closed.push(k!); set(null); }); return null; }
+    const { panel } = await copy(); let press!: (k: string) => void, only!: (on: boolean) => void; const closed: string[] = [];
+    function Owner() { const [at, set] = useState<{ k: string } | null>(null), k = at?.k ?? null; press = k => set({ k }); panel.usePanelSlot(k, at, k ?? "", () => null, () => { closed.push(k!); set(null); }); return null; }
     function Room() { const room = panel.usePrRoom(useRef(rootOf([])), theme); return room.panel as never; }
     function Home() { const [on, set] = useState(true); only = set; return createElement("View", null, on ? createElement(Room, null) : null, createElement(Owner, null)); }
     let r!: Rendered; await act(async () => { r = create(createElement(Home, null)); });
     await act(async () => { press("Pull request #142"); }); await act(async () => { only(false); });
     await act(async () => { only(true); }); await act(async () => { press("Pull request #215"); });
     await tick(450);
-    assert.deepEqual([closed, panel.prOpen()], [[], true]);
+    assert.deepEqual([closed, panel.prOpen()], [["Pull request #142"], true]);
     await act(async () => { panel.closePanel(); r.unmount(); });
   });
 });

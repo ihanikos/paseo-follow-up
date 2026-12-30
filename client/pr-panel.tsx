@@ -195,15 +195,13 @@ export function closePanel(content?: PanelContent, after?: () => void) {
 /**
  * Its surface left the screen, most often because the router is opening another one: a Back now would undo the entry
  * the router is about to push. The panel's entry goes once that had its time, or, under another screen by then, as soon
- * as the page is back on it. `gone`: the surface was unmounted. Its owner most often goes with it, still open where the
- * developer left it (a view Paseo builds anew opens it again, invariant 184), so one that stays is told only then.
+ * as the page is back on it.
  */
 const LEAVE_MS = 400;
-function dropPanel(content?: PanelContent, gone = false) {
+function dropPanel(content?: PanelContent) {
   if (!open || (content && open.content !== content)) return;
-  const was = end();
-  if (!gone) was?.content.closed?.();
-  setTimeout(() => { leaveStale(); if (gone) was?.content.closed?.(); }, LEAVE_MS);
+  own.end();
+  setTimeout(leaveStale, LEAVE_MS);
 }
 
 /**
@@ -212,7 +210,7 @@ function dropPanel(content?: PanelContent, gone = false) {
  */
 function handOn(from: Host) {
   const host = open && open.beside !== from.frame && shown(open.beside()) ? drawerFor(open.beside()) : undefined;
-  if (!host || !open) { dropPanel(undefined, true); return; }
+  if (!host || !open) { dropPanel(); return; }
   set({ ...open, host, turn: node?.contains(win()?.document?.activeElement) ? ++turns : open.turn });
 }
 
@@ -468,14 +466,16 @@ export function withPrPanel(client: PluginClientContext): PluginClientContext {
   } });
 }
 
+/** Every press that opened a workspace's PR. Each opens it once: only a press opens a PR (`a-pr-opens-beside-its-context`). */
+const presses = new WeakSet<object>();
 /**
  * A workspace's PR sheet (client/pr-sheet.tsx) in the one panel: its own body, drawn beside the view, redrawn as its
  * owner renders. `key` null: closed. `press`: the owner's state, new for each press, so the open one pressed again is
- * heard. Not `beside`: its owner draws its own sheet or dialog instead, `own` in a small window or on a phone (else no
- * surface took it); even then it is the one PR open, so another PR replaces it and Back closes it. The owner's dialog
+ * heard, and one kept past its view never opens it again (`beside` with nothing drawn, and the owner told). Not `beside`:
+ * its owner draws its own sheet or dialog instead, `own` in a small window or on a phone (else no surface took it); even then it is the one PR open, so another PR replaces it and Back closes it. The owner's dialog
  * closes through `close`, which takes the history entry with it.
  */
-export function usePanelSlot(key: string | null, press: unknown, label: string, draw: PanelDraw, onClose: () => void): { beside: boolean; own: boolean; close: () => void } {
+export function usePanelSlot(key: string | null, press: object | null | undefined, label: string, draw: PanelDraw, onClose: () => void): { beside: boolean; own: boolean; close: () => void } {
   // Settled as the PR opens: a window resized later never draws it another way.
   const as = useRef<{ key: string | null; own: boolean }>({ key: null, own: false });
   if (as.current.key !== key) as.current = { key, own: !!key && sheetWindow() };
@@ -484,23 +484,19 @@ export function usePanelSlot(key: string | null, press: unknown, label: string, 
   const mine = useRef<PanelContent | null>(null);
   const closed = useRef(onClose); closed.current = onClose;
   const content = () => { const c: PanelContent = { label, draw, own, closed: () => { if (mine.current === c) { mine.current = null; closed.current(); } } }; return c; };
+  // The press this one opened. A kept press that opened a PR before (its view, row or popover went, or the PR left) is spent.
+  const by = useRef<object | null>(null), spent = () => !!key && !!press && presses.has(press) && by.current !== press;
   useEffect(() => {
     const was = mine.current; mine.current = null;
-    if (!key) { if (was) closePanel(was); return; }
+    if (!key || spent()) { by.current = null; if (was) closePanel(was); if (key) onClose(); return; }
+    if (press) presses.add(by.current = press);
     const c = content(), ok = openPanel(c);
     if (ok) mine.current = c; else if (was) dropPanel(was);
     setStranded(!ok);
   }, [key, press]); // eslint-disable-line react-hooks/exhaustive-deps
-  // Its owner went (another row, a card that settled). Still open by then, its surface stayed: the PR is closed for good, so
-  // its owner's kept value goes too, unless a new owner opened it again in the same go. A view that goes whole took the
-  // panel first, and keeps its PR for the one built anew (invariant 184).
-  useEffect(() => () => {
-    const was = mine.current; mine.current = null; if (!was) return;
-    const stayed = open?.content === was; dropPanel(was);
-    if (stayed) queueMicrotask(() => { if (open?.content.label !== was.label) closed.current(); });
-  }, []);
+  useEffect(() => () => { const was = mine.current; mine.current = by.current = null; if (was) dropPanel(was); }, []);
   useEffect(() => { if (!mine.current || own) return; const next = content(); if (updatePanel(mine.current, next)) mine.current = next; });
-  return { beside: !!key && !own && !stranded, own, close: () => { if (mine.current) closePanel(mine.current); else closed.current(); } };
+  return { beside: spent() || (!!key && !own && !stranded), own, close: () => { if (mine.current) closePanel(mine.current); else closed.current(); } };
 }
 
 function Sheet({ theme, open: o }: { theme: Theme; open: Open }) { return <Press.Provider value={o.press}><PrLinkTheme theme={theme}>{o.content.draw({ width: 390, sheet: true, onClose: close })}</PrLinkTheme></Press.Provider>; }
