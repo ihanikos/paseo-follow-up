@@ -110,6 +110,10 @@ export const snapshotSchema = lazySchema(() => z.object({
   missingChecks: z.array(z.string()).optional(),
   /** Any check still running, required or not (a non-required one can still fail). Drives polling cadence (shared/poll.ts). */
   checksRunning: z.boolean().optional(),
+  /** The names of what runs (`checksRunning`), without `stackChecks`: what `wait_for_checks` says (invariant 876.5). */
+  runningChecks: z.array(z.string()).optional(),
+  /** Checks in progress that only wait for the open PR below to merge (Graphite's). They still count in `checksRunning`; only a wait ends without them (invariant 876.5). */
+  stackChecks: z.array(z.string()).optional(),
   /**
    * The commit the check results were read for (`commits(last:1)`), when GitHub said. Only results for `head` count
    * (checks-belong-to-the-current-head): parsePr reads another commit's results as nothing reported yet.

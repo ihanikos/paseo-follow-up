@@ -47,13 +47,13 @@ test("all passed needs checks seen running on the head, or a quiet head", () => 
   assert.equal(missing?.kind, "unreported", "a required check that never reported is not a pass");
 });
 
-test("merged, closed, a conflict and the time limit end the watch; a required failure doesn't wait for the rest", () => {
+test("merged, closed, a conflict and the time limit end the watch; a failure doesn't wait for the rest", () => {
   assert.equal(watchVerdict(watch(), pr({ state: "MERGED" }), T0 + 20_000).fire?.kind, "merged");
   assert.equal(watchVerdict(watch(), pr({ state: "CLOSED" }), T0 + 20_000).fire?.kind, "closed");
   assert.equal(watchVerdict(watch(), pr({ conflict: true, checksRunning: true }), T0 + 20_000).fire?.kind, "conflict");
   const early = watchVerdict(watch(), pr({ failedChecks: ["test"], checksRunning: true }), T0 + 20_000);
   assert.equal(early.fire?.kind, "failed"); assert.match(early.fire!.text, /Others are still running/);
-  assert.equal(watchVerdict(watch(), pr({ otherFailedChecks: ["docs"], checksRunning: true }), T0 + 20_000).fire, null, "a non-required failure waits for the run to end");
+  assert.equal(watchVerdict(watch(), pr({ otherFailedChecks: ["docs"], checksRunning: true }), T0 + 20_000).fire?.kind, "failed", "a non-required failure doesn't wait either (invariant 876.5)");
   assert.equal(watchVerdict(watch(), pr({ otherFailedChecks: ["docs"] }), T0 + 20_000).fire?.kind, "failed");
   assert.equal(watchVerdict(watch(), pr({ checksRunning: true }), T0 + 3 * 3600_000).fire?.kind, "expired");
   assert.equal(watchVerdict(watch(), undefined, T0).fire?.kind, "gone");

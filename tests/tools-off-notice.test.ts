@@ -149,6 +149,22 @@ test("a newer session with the same answer moves its provider's row to that sess
   await seen.flush();
 });
 
+test("of two sessions recorded late, the one that opened last says what the provider gives", async t => {
+  for (const known of [true, false]) {
+    const dir = await tempDir(t, "tools-off-late-");
+    let now = 5_120;
+    const seen = trackPersistence(dir, new SessionCapabilities(join(dir, "provider-capabilities.json"), () => now));
+    const off = (agentId: string, over: Parameters<typeof caps>[0], openedAt: number) => seen.record("pi", { agentId, capabilities: caps(over) } as never, ["needs_you"], {}, { openedAt });
+    if (known) off("pi-before", { tools: false, mcpServers: false }, 5_120);
+    now = 8_340; off("pi-a", { tools: false, mcpServers: false }, 6_210);
+    now = 9_450; off("pi-b", { tools: false }, 7_230);
+    assert.equal(seen.toolsOff(label)[0]?.agentId, "pi-b", known ? "the older one said nothing new" : "the older one was the first");
+    off("pi-c", { tools: false, mcpServers: false }, 6_720);
+    assert.equal(seen.toolsOff(label)[0]?.agentId, "pi-b", "one that opened before it says nothing");
+    await seen.flush();
+  }
+});
+
 test("an agent offered while a card is being appended still gets its card in the same pass", async t => {
   const dir = await tempDir(t, "tools-off-rerun-");
   const appended: string[] = [];
