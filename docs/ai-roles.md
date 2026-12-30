@@ -274,6 +274,9 @@ it answers itself, bigger work goes to a new workspace.
   `From the developer:`. Where Paseo can't name the sender (a host before 0.21.5, without `agentMessageProvenance`; the
   Assistant's agent not loaded or archived; an agent on another host, which goes through that host's copy) it goes as a
   plain message opening `From the developer via the Assistant:`. Either way the agent knows whose words they are.
+  When the Assistant's own chat couldn't be read, twice, it opens `From the Assistant. Follow-up couldn't check whether
+  the developer wrote this:` instead (`UNCHECKED_PREFIX`), and the tool's reply says so. That is the Assistant's message
+  everywhere, also as plain text (`ASSISTANT_PREFIXES`), and answers no ask.
 - **Past conversations.** Transcript Search's native tools (`transcript_search_conversations`,
   `transcript_read_conversation`) reach the Assistant like any interactive Claude or Codex agent with a workspace;
   Follow-up adds nothing. The prompt points "when did we decide X" questions at them with scope `host`, since the

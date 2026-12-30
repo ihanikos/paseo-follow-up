@@ -26,7 +26,7 @@ import { CHANNEL_NAMES, type ChannelId } from "../shared/channel-id";
 import { NO_WAY_BACK, answerThere, noticeOrigin, noticeThreads, relayPrompt, type RelayOrigin } from "../shared/relay";
 import { channelOf, threadOf, threadsOf } from "../shared/channel";
 import {
-  EMPTY_OVERSEER, OVERSEER_LABEL, OVERSEER_TITLE, LEGACY_OVERSEER_TITLE, answersOf, pressFor, startKeyOf, workRefs, branchFor, digestFile, forwardText, pressedText, unprovenText, forwardedSender, linearKeys,
+  EMPTY_OVERSEER, OVERSEER_LABEL, OVERSEER_TITLE, LEGACY_OVERSEER_TITLE, answersOf, pressFor, startKeyOf, workRefs, branchFor, digestFile, forwardText, pressedText, uncheckedText, unprovenText, forwardedSender, linearKeys,
   overseerStateSchema, pageRows, type DigestFile, routeDecision, scoreCandidates, workspaceTitleFor, workstreams, type OverseerState, type WorkstreamRow,
 } from "../shared/overseer";
 import { overseerPrompt } from "./overseer-prompt-source";
@@ -247,6 +247,8 @@ const BEFORE_MAX = 5;
 const SEND_PLAN_MS = 5 * 60_000;
 /** heard-words-allow-nothing: said with a reply that doesn't settle the ask it is about. */
 const ASK_STANDS = "That agent's ask is still open (askOpenWhy): never tell the developer it is answered. Say in one line that they can press it on its card or type it.";
+/** The Assistant's chat couldn't be read: what the agent was told, so it says no more than that. */
+const NOT_CHECKED = "Your chat with the developer couldn't be read, so the message says it comes from you and that Follow-up couldn't check whether the developer wrote it.";
 type SendArgs = { agentId: string; text: string; reply_to_ask?: boolean; question?: boolean; thread?: string; dry_run?: boolean };
 
 const ENSURE_EVERY_MS = 10 * 60_000;
@@ -696,38 +698,39 @@ export class Overseer {
   /**
    * heard-words-allow-nothing: whose words a message goes out as. An answer to that agent's ask counts as the developer's
    * only when words of theirs that count are in what the Assistant is answering now, and none that were only heard or that
-   * somebody else could have written (`unproven`).
+   * somebody else could have written (`unproven`). `unchecked`: the chat couldn't be read, twice, so nobody looked.
    */
-  private async whose(paseo: OverseerPaseo, me: string, args: SendArgs, flagged: boolean, pressed: boolean): Promise<{ sender: "developer" | "follow-up"; text: string; unproven?: true; standing: { askOpen?: true; askOpenWhy?: string } }> {
+  private async whose(paseo: OverseerPaseo, me: string, args: SendArgs, flagged: boolean, pressed: boolean): Promise<{ sender: "developer" | "follow-up"; text: string; mark?: "unproven" | "unchecked"; standing: { askOpen?: true; askOpenWhy?: string } }> {
     if (pressed) return { sender: "follow-up", text: args.text, standing: {} };
     const at = this.d.turnStart?.(me) ?? null, now = this.now(), sender = forwardedSender({ replyToAsk: !!args.reply_to_ask, targetFlagged: flagged });
     const read = (limit: number) => chatTail(options => paseo.agents.ref(me).timeline.refetch(options), limit), sources = this.d.sources ?? NO_SOURCES;
-    const said = await theirMessages(read, me, sources, at === null ? null : { id: null, at }, now).catch(() => null);
+    const look = () => theirMessages(read, me, sources, at === null ? null : { id: null, at }, now).catch(() => null), said = await look() ?? await look();
     const heard = !!said?.some(m => m.heard), text = heard ? passedOn(args.text, now) : args.text, theirs = !!said?.some(m => !m.maybe);
-    if (said?.some(m => m.unproven) || said && !theirs && await lastUnproven(read, me, sources, now)) return { sender: "follow-up", text, unproven: true, standing: sender === "developer" ? { askOpen: true, askOpenWhy: "Somebody else runs this Slack app, so nobody can say that the developer wrote it. Their answer counts in Paseo." } : {} };
+    if (said?.some(m => m.unproven) || said && !theirs && await lastUnproven(read, me, sources, now)) return { sender: "follow-up", text, mark: "unproven", standing: sender === "developer" ? { askOpen: true, askOpenWhy: "Somebody else runs this Slack app, so nobody can say that the developer wrote it. Their answer counts in Paseo." } : {} };
+    if (!said) return { sender: "follow-up", text, mark: "unchecked", standing: sender === "developer" ? { askOpen: true, askOpenWhy: "Your chat with the developer couldn't be read." } : {} };
     if (sender !== "developer" || !heard && theirs) return { sender, text, standing: {} };
-    return { sender: "follow-up", text, standing: { askOpen: true, askOpenWhy: heard ? "The developer spoke it, and spoken words can be misheard." : said ? "No message of the developer's that counts is in what you are answering now." : "Your chat with the developer couldn't be read." } };
+    return { sender: "follow-up", text, standing: { askOpen: true, askOpenWhy: heard ? "The developer spoke it, and spoken words can be misheard." : "No message of the developer's that counts is in what you are answering now." } };
   }
   /** Forward the developer's words. The inbox ledger records who sent it (the forwarded-message rule). */
   private async send(paseo: OverseerPaseo, s: OverseerState, args: SendArgs, /** From a card: where it was asked, kept with the card. */ pressed?: { origin: RelayOrigin | null; began: () => void }) {
     if (args.agentId === s.agentId) throw new Error("That's you. Pick the agent that owns the work.");
-    const words = (text: string, unproven?: true) => pressed ? pressedText(text) : unproven ? unprovenText(text) : forwardText(text);
+    const words = (text: string, mark?: "unproven" | "unchecked") => (pressed ? pressedText : mark === "unproven" ? unprovenText : mark ? uncheckedText : forwardText)(text);
     const agent = (await paseo.agents.ref(args.agentId).refresh().catch(() => null))?.agent;
     // An agent on another host (the app's rows say so): queued, delivered through that host's copy the next time the
     // app sees both (one-assistant-on-one-host). Its Needs-you row there clears when the developer's words arrive.
     const away = agent ? null : this.d.fleet?.hostOfAgent(args.agentId);
     if (away) {
-      const { sender, text: said, unproven, standing } = await this.whose(paseo, s.agentId!, args, !!away.rows?.find(r => r.agentId === args.agentId)?.ask, !!pressed);
+      const { sender, text: said, mark, standing } = await this.whose(paseo, s.agentId!, args, !!away.rows?.find(r => r.agentId === args.agentId)?.ask, !!pressed);
       pressed?.began();
-      await this.d.fleet!.queue(away, args.agentId, words(said, unproven), !pressed && sender === "developer" ? "developer" : undefined);
+      await this.d.fleet!.queue(away, args.agentId, words(said, mark), !pressed && sender === "developer" ? "developer" : undefined);
       // Queued isn't sent: it can still expire or be refused there, so a card that offers the same stays. Its answer has no way back.
       const asks = !args.reply_to_ask && (!!args.question || !!pressed?.origin);
       return { sent: false, queued: true, agentId: args.agentId, host: away.label, ...standing, ...(asks ? { answersBack: false, why: `It runs on ${away.label}.` } : {}),
-        next: `Tell the developer in one line: "Queued for ${away.label}; it goes out the next time the app sees ${away.label}."${standing.askOpen ? ` ${ASK_STANDS}` : ""}${asks ? ` ${NO_WAY_BACK}` : ""}` };
+        next: `Tell the developer in one line: "Queued for ${away.label}; it goes out the next time the app sees ${away.label}."${mark === "unchecked" ? ` ${NOT_CHECKED}` : ""}${standing.askOpen ? ` ${ASK_STANDS}` : ""}${asks ? ` ${NO_WAY_BACK}` : ""}` };
     }
     if (!agent || agent.archivedAt) throw new Error(`Agent ${args.agentId} is gone or archived. Read workstreams again.`);
     const row = (await this.d.inbox.list()).rows.find(r => r.agentId === args.agentId);
-    const { sender, text: said, unproven, standing } = await this.whose(paseo, s.agentId!, args, !!row?.needs && !row.snooze, !!pressed);
+    const { sender, text: said, mark, standing } = await this.whose(paseo, s.agentId!, args, !!row?.needs && !row.snooze, !!pressed);
     // a-relay-carries-its-id-and-how-to-answer: what the developer asked (anything from a channel, or a question typed
     // to the Assistant, `question`) is a request with an id, and the message names it and the call that answers it, so
     // the answer comes back to the Assistant with where it was asked (answers-come-back-to-the-assistant). Where it was
@@ -738,7 +741,7 @@ export class Overseer {
     const developerAsked = !args.reply_to_ask && (!!origin || !!args.question);
     const relay = developerAsked && this.d.relay ? await this.d.relay({ agentId: args.agentId, ask: args.text, origin }) : null;
     const request = relay && "id" in relay ? relay.id : null;
-    const text = request ? relayPrompt({ id: request, ask: said, origin, ...(pressed ? { pressed: true } : unproven ? { unproven } : {}) }) : words(said, unproven);
+    const text = request ? relayPrompt({ id: request, ask: said, origin, ...(pressed ? { pressed: true } : mark ? { [mark]: true } : {}) }) : words(said, mark);
     const messageId = request ?? randomUUID();
     try {
       pressed?.began();
@@ -772,7 +775,7 @@ export class Overseer {
       sent: true, queued: !!this.d.enqueue, agentId: args.agentId, workspace: where, woke, clearsNeedsYou: sender === "developer", ...standing,
       ...(request ? { requestId: request, origin: origin?.channel ?? "paseo" } : {}),
       ...(relay && "refused" in relay ? { answersBack: false, why: relay.refused } : {}),
-      next: `${next}${standing.askOpen ? ` ${ASK_STANDS}` : ""}${relay && "refused" in relay ? ` ${NO_WAY_BACK}` : ""}`,
+      next: `${next}${mark === "unchecked" ? ` ${NOT_CHECKED}` : ""}${standing.askOpen ? ` ${ASK_STANDS}` : ""}${relay && "refused" in relay ? ` ${NO_WAY_BACK}` : ""}`,
     };
   }
 

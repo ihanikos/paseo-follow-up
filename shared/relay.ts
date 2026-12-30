@@ -3,6 +3,7 @@
 // send_to_agent writes the message with `relayPrompt`, and the channel side (Telegram) reads a request's `origin` and
 // `parseRelay` to send the answer to where it was asked. Pure, so the worker, the channel and the tests agree.
 import { FORWARD_PREFIX, PRESSED_PREFIX, UNPROVEN_PREFIX } from "./overseer";
+import { UNCHECKED_PREFIX } from "./message-sender";
 import { CHANNELS, CHANNEL_NAMES, type ChannelId } from "./channel-id";
 
 /** The tool an asked agent answers with (native: follow_context_reply). The same tool as Your questions'. */
@@ -53,10 +54,10 @@ export const NO_WAY_BACK = "That agent can't answer with context_reply, so its a
  * knows a forward still does), a blank line, then one line with the request id, where it was asked and exactly how to
  * answer. The id sits in the line twice: once to read, once in the call to copy.
  */
-export function relayPrompt(r: { id: string; ask: string; origin: RelayOrigin | null; /** The Assistant's own words, sent by the developer's press on its card. */ pressed?: boolean; /** Nobody can say that the developer asked it. */ unproven?: boolean }): string {
+export function relayPrompt(r: { id: string; ask: string; origin: RelayOrigin | null; /** The Assistant's own words, sent by the developer's press on its card. */ pressed?: boolean; /** Nobody can say that the developer asked it. */ unproven?: boolean; /** Nobody could look who wrote it. */ unchecked?: boolean }): string {
   const where = r.origin ? CHANNEL_NAMES[r.origin.channel] : null;
   return [
-    `${r.pressed ? PRESSED_PREFIX : r.unproven ? UNPROVEN_PREFIX : FORWARD_PREFIX} ${r.ask.trim()}`,
+    `${r.pressed ? PRESSED_PREFIX : r.unproven ? UNPROVEN_PREFIX : r.unchecked ? UNCHECKED_PREFIX : FORWARD_PREFIX} ${r.ask.trim()}`,
     "",
     `${RELAY_LINE_PREFIX} ${r.id}${where ? `, asked on ${where}` : ""} · before you end your turn, answer with ${RELAY_REPLY_TOOL} {requestId: "${r.id}", text}: just the answer, in plain words (the Assistant reads it and tells the developer; a reply only in this chat doesn't reach them). ${where ? `A decision you need from the developer: open it with ask_question, and they answer it on ${where}.` : `A decision you need from the developer: open it with ask_question and say so in ${RELAY_REPLY_TOOL}.`}`,
   ].join("\n");

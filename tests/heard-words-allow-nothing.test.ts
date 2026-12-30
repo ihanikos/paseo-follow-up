@@ -5,12 +5,18 @@ import { join } from "node:path";
 import { classify, type Ledger, type Sources } from "../server/inbox-classifier";
 import { findQuote } from "../server/open-requests";
 import { Overseer } from "../server/overseer";
-import { developerTurns, theirOwn, type PromptItem } from "../server/start-workspace";
+import { developerTurns, maybeTheirs, theirOwn, type PromptItem } from "../server/start-workspace";
 import { coveredBy, type Act } from "../server/their-word";
 import { onlyHeard, requireAnswerNotHeard, theirMessages } from "../server/their-word-gate";
 import { userTexts } from "../server/turn-events";
 import { heardWords } from "../shared/agent-text.mjs";
-import { isHeard, messageSender, passedOn } from "../shared/message-sender";
+import { UNCHECKED_PREFIX, developerWords, forwardNote, forwardUnderSender, isHeard, messageSender, passedOn, senderLabel } from "../shared/message-sender";
+import { isForwarded, uncheckedText } from "../shared/overseer";
+import { envelopeParts, envelopeText } from "../shared/queue";
+import { parseRelay, relayPrompt } from "../shared/relay";
+import { refusedMessages } from "../shared/full-conversation";
+import { developerText } from "../shared/turn-checks.mjs";
+import { tailLines } from "../server/about";
 import { channelInput } from "../shared/channel";
 import { tempDir } from "./support/store-temp-dir";
 
@@ -82,15 +88,16 @@ test("record_answer: only heard since it was asked is no answer; a typed word, o
   await assert.rejects(requireAnswerNotHeard(async () => { throw new Error("Timeout"); }, ME, sourcesOf(), at(0), NOW, "Q1"), /Nothing was recorded.*Try again/);
 });
 
-async function assistant(t: TestContext, lines: Line[] | null, away = false) {
+async function assistant(t: TestContext, lines: Line[] | null, away = false, /** Reads of the Assistant's chat that fail first. */ fails = 0) {
+  let left = fails;
   const dir = await tempDir(t, "heard-"), ledger: Ledger = [], sent: { text: string; id?: string }[] = [], queued: { text: string; by?: string }[] = [];
   await writeFile(join(dir, "overseer.json"), JSON.stringify({ version: 1, agentId: "ov", workspaceId: "w-ov", startedAt: new Date(NOW).toISOString(), generation: 1, error: null }));
   const paseo = { agents: { ref: (id: string) => ({ refresh: async () => away && id === "a1" ? null : { agent: { id, workspaceId: "w1", status: "idle", archivedAt: null, title: "Moss" } }, send: async (text: string, o?: { messageId?: string }) => { sent.push({ text, id: o?.messageId }); },
-    timeline: { refetch: async () => { if (!lines) throw new Error("Timeout"); return { entries: rows(lines), hasOlder: false }; } } }) } };
+    timeline: { refetch: async () => { if (!lines || left-- > 0) throw new Error("Timeout"); return { entries: rows(lines), hasOlder: false }; } } }) } };
   const o = new Overseer({ directory: dir, store: { snapshot: async () => ({ version: 1, workspaces: [], projectDefaults: {} }) }, sources: sourcesOf([]), enabled: async () => true, now: () => NOW, turnStart: () => at(0), workspaces: async () => [],
     inbox: { list: async () => ({ rows: [{ agentId: "a1", needs: { reasons: [] }, snooze: null }] }), brief: async () => null, noteDelivery: async (agentId: string, messageId: string | null, by?: string) => { ledger.push({ agentId, messageId, at: new Date(NOW).toISOString(), ...(by ? { by } : {}) }); } },
     ...(away ? { fleet: { hostOfAgent: () => ({ hostId: "h2", label: "laptop", rows: [{ agentId: "a1", ask: "Which plates?" }] }), queue: async (_h: unknown, _a: string, text: string, by?: string) => { queued.push({ text, ...(by ? { by } : {}) }); } } } : {}) } as never);
-  const reply = () => o.act(paseo as never, "ov", "send_to_agent", { agentId: "a1", text: "take the blue one", reply_to_ask: true }) as Promise<{ clearsNeedsYou?: boolean; askOpen?: boolean; askOpenWhy?: string; next: string }>;
+  const reply = (ask = true) => o.act(paseo as never, "ov", "send_to_agent", { agentId: "a1", text: "take the blue one", ...(ask ? { reply_to_ask: true } : {}) }) as Promise<{ clearsNeedsYou?: boolean; askOpen?: boolean; askOpenWhy?: string; next: string }>;
   return { reply, ledger, sent, queued };
 }
 
@@ -105,12 +112,49 @@ test("the Assistant's reply to an agent's ask is the developer's only when they 
     assert.equal(here.ledger[0]!.by === "developer", theirs, name); assert.equal(r.clearsNeedsYou, theirs, name); assert.equal(!!r.askOpen, !theirs, name);
     if (why) { assert.match(r.askOpenWhy!, why, name); assert.match(r.next, /still open/, name); } else assert.doesNotMatch(r.next, /still open/, name);
     const message = { text: here.sent[0]!.text, messageId: here.sent[0]!.id ?? null };
-    assert.equal(await classify(message, "a1", NOW, sourcesOf(here.ledger)), theirs ? "tom" : "follow-up", name);
+    assert.equal(await classify(message, "a1", NOW, sourcesOf(here.ledger)), theirs ? "tom" : lines ? "follow-up" : "agent", name);
     assert.equal(!!await theirOwn({ type: "user_message", text: message.text, messageId: message.messageId! }, NOW, "a1", sourcesOf(here.ledger)), theirs, `${name}: allows a step there`);
     assert.equal(isHeard(message.text), why?.source === "spoke it", `${name}: the agent reads that it was spoken`);
     const far = await assistant(t, lines, true), q = await far.reply();
     assert.equal(far.queued[0]!.by === "developer", theirs, `${name}, on another host`); assert.equal(!!q.askOpen, !theirs); if (!theirs) assert.match(q.next, /still open/);
   }
+});
+
+test("the Assistant's chat can't be read: the message says it is the Assistant's and that nobody could check, and one failed read changes nothing", async t => {
+  const UNCHECKED = "From the Assistant. Follow-up couldn't check whether the developer wrote this: take the blue one", FORWARD = "From the developer via the Assistant: take the blue one";
+  for (const [name, lines, fails, ask, text] of [
+    ["read fails twice, an answer", [TYPED], 2, true, UNCHECKED], ["read fails twice, a new task", [TYPED], 2, false, UNCHECKED],
+    ["read fails once, an answer", [TYPED], 1, true, FORWARD], ["read fails once, a new task", [TYPED], 1, false, FORWARD],
+    ["read, and empty, an answer", [], 0, true, FORWARD], ["read, and empty, a new task", [], 0, false, FORWARD],
+  ] as [string, Line[], number, boolean, string][]) for (const away of [false, true]) {
+    const f = await assistant(t, lines, away, fails), r = await f.reply(ask), sent = (away ? f.queued : f.sent)[0]!, theirs = ask && fails === 1;
+    assert.equal(sent.text, text, `${name}, ${away}`);
+    assert.equal((away ? f.queued : f.ledger)[0]!.by === "developer", theirs, name); assert.equal(!!r.askOpen, ask && !theirs, name);
+    if (fails === 2) assert.match(r.next, /couldn't be read.*comes from you.*couldn't check whether the developer wrote it/, name); else assert.doesNotMatch(r.next, /couldn't check/, name);
+  }
+});
+
+test("a message that says nobody could check who wrote it is nobody's words, in every shape and every reader", async () => {
+  const id = "ctx-0badc0de", plain = uncheckedText("take the blue one"), asked = relayPrompt({ id, ask: "is it safe?", origin: null, unchecked: true });
+  assert.ok(asked.startsWith(UNCHECKED_PREFIX)); assert.equal(parseRelay(asked)?.requestId, id);
+  for (const text of [plain, asked]) {
+    const marked = `${text}\n\n<paseo-message kind="agent-message" message-id="m1" source-agent-id="ov" source-agent-title="Assistant" length="${text.length}"/>`;
+    for (const shape of [text, marked]) {
+      const s = messageSender(shape);
+      assert.equal(s.kind, "agent"); assert.equal(senderLabel(s), "From Assistant"); assert.equal(s.text, text, "its line stays, so whoever reads it knows");
+      assert.equal(developerWords(shape), null); assert.equal(developerText(shape), null); assert.equal(isForwarded(shape), false);
+      assert.deepEqual(tailLines([{ type: "user_message", text: shape }]).users, []);
+      assert.equal(await maybeTheirs({ type: "user_message", text: shape, messageId: `${UUID}4` }, ME, sourcesOf()), null);
+      assert.equal(await theirOwn({ type: "user_message", text: shape, messageId: `${UUID}4` }, NOW, ME, sourcesOf()), null);
+    }
+    assert.equal(forwardNote({ type: "tool_call", name: "agent_message", callId: "paseo-agent-message:m1", agentMessage: { event: "message", text, sender: { id: "ov" } } }), null);
+    assert.equal(forwardUnderSender(text), text);
+  }
+  const answer = "Follow-up answer Q1 (Which plates?): A";
+  assert.deepEqual(envelopeParts(envelopeText([answer, plain])), [answer, plain], "a part of its own beside an answer");
+  // A full conversation sends it again as it was, and not as the developer's.
+  const refused = refusedMessages([{ type: "user_message", messageId: "m1", text: plain }, { type: "error", message: "prompt is too long" }].map((item, i) => ({ seqStart: i, item })) as never);
+  assert.deepEqual(refused.map(m => [m.text, m.from, m.by]), [[plain, null, "follow-up"]]);
 });
 
 test("the turn's first line about an open ask, which tells the agent to record the answer, stays out of a spoken prompt", async t => {

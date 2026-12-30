@@ -62,6 +62,13 @@ export const FORWARD_PREFIXES = ["From the developer via the Assistant:", "From 
  */
 export const SENT_FORWARD_PREFIX = "From the developer:";
 /**
+ * What the Assistant passes on when its chat couldn't be read, so nobody looked who wrote it: the Assistant's message,
+ * never the developer's words, also where Paseo can't name the sender (`ASSISTANT_PREFIXES`).
+ */
+export const UNCHECKED_PREFIX = "From the Assistant. Follow-up couldn't check whether the developer wrote this:";
+/** How a message opens that is the Assistant's own, whichever way it came. Each is a part's header too (shared/queue.ts). */
+export const ASSISTANT_PREFIXES: readonly string[] = [UNCHECKED_PREFIX];
+/**
  * The developer's words in an Assistant forward (its prefix stripped), or null when `text` isn't one. `underSender`:
  * the text came with an agent sender, where the shorter line counts too.
  */
@@ -256,6 +263,7 @@ export function messageSender(raw: string): MessageSender {
   if (isHookText(text)) return { kind: "follow-up", what: "hook", text };
   const forward = forwardBody(text);
   if (forward !== null) return { kind: "overseer-forward", text: forward };
+  if (ASSISTANT_PREFIXES.some(p => text.startsWith(p))) return { kind: "agent", event: "message", agentId: "", title: "Assistant", text };
   const own = FOLLOW_UP.find(f => f.prefix.test(text));
   if (own) return { kind: "follow-up", what: own.what, text };
   if (HARNESS.test(text)) return { kind: "system", source: "harness", text };

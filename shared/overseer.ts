@@ -17,6 +17,7 @@ import { lazySchema } from "./lazy-schema";
 import { rowChips, type RowChips } from "./row-chips";
 import { ASSISTANT_KEY } from "./assistant-key";
 import { ownWords } from "./agent-text.mjs";
+import { UNCHECKED_PREFIX } from "./message-sender";
 
 /**
  * The Overseer (1.4.0-beta.0): one long-lived agent the developer talks to about the work and the other agents.
@@ -331,6 +332,7 @@ export function forwardedSender(input: { replyToAsk: boolean; targetFlagged: boo
 }
 /** a-press-runs-any-plan: the Assistant wrote it and the developer pressed it on a card, so it is never told as their words. */
 export const pressedText = (text: string) => `${PRESSED_PREFIX} ${text.trim()}`;
+export const uncheckedText = (text: string) => `${UNCHECKED_PREFIX} ${text.trim()}`;
 export const unprovenText = (text: string) => `${UNPROVEN_PREFIX} ${text.trim()}`;
 export const forwardText = (text: string) => `${FORWARD_PREFIX} ${text.trim()}`;
 
