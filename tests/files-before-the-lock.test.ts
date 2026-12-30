@@ -293,7 +293,7 @@ test("a session that says what is known already is still newer than one that ope
   assert.equal(await text(dir, "provider-capabilities.json"), last, "nothing new, so nothing is written");
   await release();
   // And while the worker runs.
-  const running = new SessionCapabilities(null, () => clock); clock = 30; running.record("codex", opened(), ["needs_you"]);
+  const running = trackPersistence(dir, new SessionCapabilities(null, () => clock)); clock = 30; running.record("codex", opened(), ["needs_you"]);
   both(running);
   assert.deepEqual(running.get("codex")!.blockedTools, [], "while it runs");
 });
