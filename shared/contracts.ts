@@ -346,8 +346,8 @@ export const dismissRpc = defineRpc({ name: "follow.dismiss", input: lazySchema(
   alert: z.string().min(3).max(200).optional(), undo: z.boolean().optional() })
   .refine(i => [!!i.agentId, !!(i.workspaceId && i.key), !!i.issue, !!i.compass, !!i.alert].filter(Boolean).length === 1, "Give workspaceId and key for a Needs-you item, agentId for an agent's brief, issue for a Nobody's-on-it row, compass for a Compass suggestion, or alert for another plugin's Home-level row.")),
   /** `owner`: an outside run's item was hidden in Follow-up only and its owner still shows it open ("Progress"). `note`: what
-   * removing another plugin's row did beyond hiding it (the plugin was told, or it still has it). */
-  output: lazySchema(() => z.object({ name: z.string(), owner: z.string().optional(), note: z.string().optional() })) });
+   * removing another plugin's row did beyond hiding it (the plugin was told, or it still has it). `told`: an agent waits for this card and hears that it is gone. */
+  output: lazySchema(() => z.object({ name: z.string(), owner: z.string().optional(), told: z.boolean().optional(), note: z.string().optional() })) });
 /** `questionId`: Follow-up's "Q1", or an outside run's ask, "Progress Q1" (server/outside-answers.ts). */
 export const answerQuestionRpc = defineRpc({ name: "follow.answer-question", input: lazySchema(() => z.object({ workspaceId: idSchema, questionId: z.string().regex(QUESTION_REF), choice: z.string().trim().min(1).max(200), words: z.string().trim().max(2000).optional(), action: z.enum(["send", "resend"]),
   /** Pasted images (shared/images.ts): they ride the answer's message, on Send only. */

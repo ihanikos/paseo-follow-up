@@ -20,7 +20,7 @@ import { takesReply } from "../shared/item-reply";
 import { CardAlert } from "./card-alert";
 import { alertFailed } from "../shared/alerts";
 import { answerQuestionRpc, checkPrActionRpc, controlRpc, queueActionRpc, sendRpc } from "../shared/contracts";
-import { agentName, groupedNeeds, ungroupedNeeds, waitingOnOthers, workspaceSnoozed, type NeedItem } from "../shared/attention";
+import { agentName, groupedNeeds, runningItems, ungroupedNeeds, waitingOnOthers, workspaceSnoozed, type NeedItem } from "../shared/attention";
 import { memberItems, waitingLine } from "../shared/needs-group";
 import { laterLabel } from "./inbox";
 import { sameText } from "../shared/home";
@@ -352,13 +352,16 @@ export function NeedsYouBlock({ workspace: w, theme, compact, actions, now, brie
   useReviewerSettings(); // re-renders on a No review change, so the block's rows and count drop the asks at once
   // Held before grouping: a clicked reviewers row keeps its place (in its group too), and the brief it folds stays folded.
   const mine = ownNeed(w, agentId);
-  const live = ungroupedNeeds(w, now).filter(i => mine(i) && (!card || cardHolds(card.keys, i.key)));
+  const here = (i: NeedItem) => mine(i) && (!card || cardHolds(card.keys, i.key));
+  const live = ungroupedNeeds(w, now).filter(here);
   const flat = useHeldNeeds(w.id, live);
   const all = groupedNeeds(w, flat);
   // The open row's copy may be the lite list form: its link forms say which questions ended (askEnded).
   // The brief is the main agent's on the panel and Home, the chat's own agent's in a chat.
   const asking = brief && briefCard ? { ...brief, agentId: agentId ?? w.mainAgentId } : null;
-  const copy = { ...w, questions: allQuestions(w) };
+  // A running command's card is drawn from the copy, so the copy holds only this surface's own.
+  const elsewhere = new Set(runningItems(w).filter(i => !here(i)).map(i => i.key));
+  const copy = { ...w, questions: allQuestions(w).filter(q => !elsewhere.has(`question:${q.id}`)) };
   const closed = !!card && card.brief.state !== "open";
   const block = needsYouBlock(all, closed ? null : asking, copy);
   // The count is the rows still open or still in flight; a row whose every member is held with its request done is

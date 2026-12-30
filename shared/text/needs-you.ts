@@ -736,7 +736,7 @@ export default texts(() => ({
         "Fallback wake-time status in the Needs you Undo bar when no wake time can be displayed."],
     },
     dismiss: {
-      itNoLongerNeedsYouAndThe: ["it no longer needs you, and the agent isn't messaged",
+      itNoLongerNeedsYouAndThe: ["it no longer needs you",
         "Label or status in the Needs you Remove control and undo toast."],
       removeOrKeepToCancel: ["Remove, or Keep to cancel",
         "Label or status in the Needs you Remove control and undo toast."],

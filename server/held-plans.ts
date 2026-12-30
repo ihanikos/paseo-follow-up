@@ -95,7 +95,7 @@ export function onlyWhatItShowed(q: Question, letter: string, shown: Shown | und
 /** A question without its plans, as it leaves the worker: an option that starts work only names which (`starts`). */
 export const withoutPlans = <Q extends Partial<Pick<Question, "plans" | "acts" | "options">>>(q: Q): Q => {
   if (q.plans === undefined && q.acts === undefined) return q;
-  const { plans: _held, acts: _acts, ...rest } = q;
+  const { plans: _held, acts: _acts, together: _together, ...rest } = q as Q & Pick<Question, "together">;
   return { ...rest, ...(q.options ? { options: q.options.map(o => { const starts = startsOf(q, o.letter), sends = sendsOf(q, o.letter); return starts ? { ...o, starts, ...(sends ? { sends } : {}) } : o; }) } : {}) } as Q;
 };
 
@@ -432,12 +432,12 @@ function passOver(q: Question): void {
 export function recordedPlans(q: Question): void { dropActs(q); passOver(q); keep(q, plansOf(q).filter(p => p.letter !== q.answer?.choice)); }
 
 /** The line the Assistant reads after the answer, or null for an answer that had no plan. */
-export function pressedLine(q: Pick<Question, "plans" | "acts" | "answer">): string | null {
+export function pressedLine(q: Pick<Question, "plans" | "acts" | "answer" | "together">): string | null {
   const plans = plansOf(q).filter(p => p.letter === q.answer?.choice);
   const approved = plans.filter(p => p.state === "approved");
   const ended = [...new Set(plans.flatMap(p => p.outcome ? [p.outcome] : []))].join(" ");
   if (approved.length) return `${ended ? `${ended} ${approved.length > 1 ? "The others" : "The other"}: ` : ""}nothing started yet, because the developer added something. Read it first. If it still stands, it approves exactly ${approved.map(p => `plan ${p.id} (${what(p)})`).join(" and ")}: call start_workspace with confirm=true and that planId, and their note goes along. Don't ask again. If it says no, or asks for something else, don't start it.`;
-  return ended || actedLine(q) || null;
+  return ended || actedLine(q) || q.together?.said || null;
 }
 
 // ---------- the run ----------

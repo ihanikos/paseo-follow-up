@@ -17,7 +17,7 @@ export class PrGuardSocket {
   private server: Server | null = null;
   private open = new Set<Socket>();
   private path: string | null = null;
-  constructor(private directory: string, private guard: { takes(command: string): boolean; check(call: ShellCall): Promise<ShellAnswer> }) {}
+  constructor(private directory: string, private guard: { takes(command: string): boolean; check(call: ShellCall, /** Whether the hook stopped waiting. */ gone: () => boolean): Promise<ShellAnswer> }) {}
 
   /** A socket's path has a length limit of about 104 bytes: under a long home it moves to a folder of this user's in the temp dir. */
   private async place(): Promise<string> {
@@ -64,7 +64,7 @@ export class PrGuardSocket {
       raw = "";
       if (!isCall(call) || !this.guard.takes(call.command)) { say({ allow: true }); socket.end(); return; }
       say({ step: true });
-      void this.guard.check(call).then(answer => { say(answer); socket.end(); }, () => socket.destroy());
+      void this.guard.check(call, () => socket.destroyed).then(answer => { say(answer); socket.end(); }, () => socket.destroy());
     });
   }
   async stop(): Promise<void> {

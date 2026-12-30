@@ -63,7 +63,7 @@ const reads: [string, string[]][] = [
   ["curl https://example.com/pulls -d x=1", []],
   // Other shells and heredocs a shell runs.
   ["bash <<'E'\ngh pr merge 12\nE", ["merge 12 folder"]],
-  ["ssh dev-box 'cd app && gh pr merge 12'", ["merge 12 folder"]],
+  ["ssh dev-box 'cd app && gh pr merge 12'", ["merge 12 unknown"]],
   ["sudo -u alice gh pr merge 12", ["merge 12 folder"]],
   ["if gh pr checks 12; then gh pr merge 12; else echo no; fi", ["merge 12 folder"]],
   ["(gh pr merge 12 &) && wait", ["merge 12 folder"]],
@@ -171,13 +171,68 @@ const more: [string, string[]][] = [
   ["if x; then N=12; else N=13; fi; gh pr merge $N", ["merge unknown folder"]],
   ["if x; then N=12; else exit 1; fi; gh pr merge $N", ["merge unknown folder"]],
   ["[ -n \"$A\" ] && N=12\ngh pr merge $N", ["merge unknown folder"]],
-  ["cd app && N=12\ngh pr merge $N", ["merge 12 folder"]],
-  ["cd app && N=12 && [ -n \"$A\" ] && M=13; gh pr merge $N; gh pr close $M", ["merge 12 folder", "close unknown folder"]],
+  ["cd app && N=12\ngh pr merge $N", ["merge unknown folder"]],
+  ["cd app && N=12 && gh pr merge $N", ["merge 12 folder"]],
+  ["cd app && N=12 && [ -n \"$A\" ] && M=13; gh pr merge \"$N\"; gh pr close $M", ["merge unknown folder", "close unknown folder"]],
+  ["cd app && R=acme/app; gh pr merge 12 -R $R", ["merge 12 acme/app"]],
+  ["cd app && N=12; N=12; gh pr merge $N", ["merge 12 folder"]],
+  ["N=12; cd app && N=12; gh pr merge $N", ["merge 12 folder"]],
+  // The number of a pull request that was looked up somewhere else.
+  ["gh pr merge $(gh pr view topic -R other/app --json number -q .number)", ["merge unknown folder"]],
+  ["N=$(gh pr view topic --json number -q .number --repo=other/app); gh pr merge $N", ["merge unknown folder"]],
+  ["N=$(GH_REPO=other/app gh pr view --json number -q .number); gh pr merge $N", ["merge unknown folder"]],
+  ["N=$(GH_PAGER=cat gh pr view topic --json number -q .number); gh pr merge $N", ["merge topic folder"]],
+  // A shell of its own has what it was given.
+  ["N=12; bash -c 'gh pr merge $N'", ["merge unknown folder"]],
+  ["N=12; bash -c \"gh pr merge $N\"", ["merge 12 folder"]],
+  ["for n in 12 13; do bash -c \"gh pr merge $n\"; done", ["merge 12 folder", "merge 13 folder"]],
+  ["export N=12; bash -c 'gh pr merge $N'", ["merge 12 folder"]],
+  ["N=12; N=13 bash -c 'gh pr merge $N'; gh pr close $N", ["merge 13 folder", "close 12 folder"]],
+  ["GH_REPO=other/app bash -c 'gh pr merge 12'; gh pr close 12", ["merge 12 other/app", "close 12 folder"]],
+  ["N=12; bash <<E\ngh pr merge $N\nE", ["merge 12 folder"]],
+  ["N=12; bash <<'E'\ngh pr merge $N\nE", ["merge unknown folder"]],
+  // A heredoc without quotes is filled in before the new shell starts, so what that one is given or sets itself says nothing.
+  ["V=merge; V=view bash <<E\ngh pr $V 12\nE", ["unread unknown folder"]],
+  ["bash <<E\nV=view\ngh pr ${V} 12\nE", ["unread unknown folder"]],
+  ["N=12; N=13 bash <<E\ngh pr merge $N\nE", ["merge unknown folder"]],
+  ["bash <<E\nfor n in 12 13; do gh pr merge $n; done\nE", ["merge unknown folder"]],
+  ["ssh dev-box <<E\nN=12\ngh pr merge $N -R acme/app\nE", ["merge unknown acme/app"]],
+  ["V=merge; V=view bash <<'E'\ngh pr $V 12\nE", []],
+  ["GH_REPO=other/app N=13 bash <<E\ngh pr merge 12\nE", ["merge 12 other/app"]],
+  ["N=12; bash <<E\nM=13\ngh pr merge $N\nE", ["merge 12 folder"]],
+  ["N=12; eval 'gh pr merge $N'", ["merge 12 folder"]],
+  // On another computer nothing of this one is known.
+  ["ssh dev-box 'gh pr merge 12 -R acme/app'", ["merge 12 acme/app"]],
+  ["export GH_REPO=acme/app; ssh dev-box 'gh pr merge 12'", ["merge 12 unknown"]],
+  ["N=12; ssh dev-box \"gh pr merge $N -R acme/app\"", ["merge 12 acme/app"]],
+  ["export N=12; ssh dev-box 'gh pr merge $N -R acme/app'", ["merge unknown acme/app"]],
+  // Letters written as numbers.
+  ["gh pr $'\\x6derge' 12", ["merge 12 folder"]],
+  ["gh pr $'\\155erge' 12", ["merge 12 folder"]],
+  // What it does stands in a variable.
+  ["hub \"$V\" -m T", ["unread unknown folder"]],
+  ["gh pr view 12; curl -X POST \"$HOOK\" -d hello", []],
+  // Several changes in one call.
+  ["glab api projects/acme%2Fapp/merge_requests/5 -X PUT -f state_event=close -f add_labels=docs", ["close 5 acme/app", "label 5 acme/app"]],
+  ["glab api projects/acme%2Fapp/merge_requests/5 -X PUT -f target_branch=main -f reviewer_ids=7", ["ask-review 5 acme/app", "retarget 5 acme/app"]],
+  ["glab api projects/acme%2Fapp/merge_requests/5 -X PUT -f title=x", ["update 5 acme/app"]],
+  // An option that is said to be off.
+  ...["-d=false", "-d=0", "-d=F", "--draft=false", "--draft=0"].map((d): [string, string[]] => [`gh pr create ${d} --fill`, ["open current folder"]]),
+  ...["-d", "-d=true", "-d=1", "--draft=true"].map((d): [string, string[]] => [`gh pr create ${d} --fill`, ["open-draft current folder"]]),
+  ["gh pr edit 12 --add-label 0", ["label 12 folder 0"]],
+  // A body that begins on a new line.
+  [`curl https://api.github.com/graphql --json '{"query":"\\nmutation{mergePullRequest(input:{pullRequestId:\\"P\\"}){clientMutationId}}"}'`, ["merge unknown folder"]],
   ["gh api -X PATCH repos/acme/app/pulls/comments/$1 -f body=x", ["comment unknown acme/app"]],
   // Several states in one call.
   ["gh api -X PATCH repos/acme/app/pulls/12 -f state=open -f state=closed", ["close 12 acme/app", "reopen 12 acme/app"]],
 ];
 for (const [command, want] of more) test(`a-pr-step-needs-permission: also reads ${command.slice(0, 90).replace(/\n/g, " ")}`, () => assert.deepEqual(shellSteps(command).map(brief), want));
+
+test("a-pr-step-needs-permission: more steps than can be checked say so, also in one call", () => {
+  const call = (n: number) => `curl -X PUT ${Array.from({ length: n }, (_, i) => `https://api.github.com/repos/acme/app/pulls/${i + 1}/merge`).join(" ")}`;
+  assert.equal(shellSteps(call(200)).some(s => s.verb === "unread"), false);
+  assert.deepEqual(shellSteps(call(201)).filter(s => s.verb === "unread").map(s => s.because), ["count"]);
+});
 
 test("a-pr-step-needs-permission: whether a new pull request is a draft is read from its own input", () => {
   const verbs = (c: string) => shellSteps(c).map(s => s.verb), q = (input: string) => `gh api graphql -f query='mutation{createPullRequest(input:{${input}}){pullRequest{number}}}'`;
@@ -219,6 +274,8 @@ test("a-pr-step-needs-permission: heredocs take time with the length of the text
     ["cat <<A\n" + "$(date) ".repeat(n / 8) + "\nA\ngh pr merge 1", ["merge 1 folder"]],
     ["cat <<A\n" + "$(".repeat(n / 2) + "\nA\ngh pr merge 1", ["merge 1 folder"]],
     ["cat <<A\n".repeat(n / 8) + "gh pr merge 1", ["merge 1 folder"]],
+    ["V=1 bash <<A\n" + "x=$V \\\\".repeat(n / 7) + "\nA\ngh pr merge 1", ["merge 1 folder"]],
+    ["V=1 bash <<A\n" + "for".repeat(n / 3) + " ".repeat(n) + "\nA\ngh pr merge 1", ["merge 1 folder"]],
     ["echo ${X:-$(date)} ".repeat(n / 19) + "; gh pr merge 1", ["merge 1 folder"]],
   ];
   for (const [command, want] of rows) {

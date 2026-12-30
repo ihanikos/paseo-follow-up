@@ -18,7 +18,7 @@ import { needsCount, needsEntries } from "../shared/view-r";
 import { workstreams } from "../shared/overseer";
 import { doneBadge } from "../shared/row-badges";
 import { summary, assistantAsks, obligationSchema, type Workspace } from "../shared/model";
-import { closeAsk, deferredNow, questionSchema, type Question } from "../shared/questions";
+import { closeAsk, deferredNow, questionSchema, runsNow, type Question } from "../shared/questions";
 import { stoppedMessage } from "../shared/terminal-run";
 import { messageSender } from "../shared/message-sender";
 import { BUNDLE_MS, DecisionBundle } from "../server/decision-bundle";
@@ -85,6 +85,20 @@ test("what the agent does leads the row, and the command he started follows it",
   const [only] = buildHome({ rows: [row], tracked: [w], paseo: [], now: NOW }).groups.flatMap(g => g.items);
   assert.equal(only!.group, "running"); assert.match(only!.line, /^\S.* \u00b7 running npm run dev$/i);
   assert.equal(liveLine(tracked({}, true), NOW).text, "Running npm run dev");
+});
+
+test("an agent that stopped for the ask waits for the command, not for an answer", () => {
+  const w = (run: Run) => { const x = tracked(run, true); x.questions = [{ ...x.questions[0]!, mode: "stop" }]; return x; };
+  assert.equal(liveLine(w({}), NOW).text, "Running npm run dev");
+  assert.equal(liveLine(w({ asks: true }), NOW).text, "Main agent stopped until you answer Q1", "its command asks, so it is his again");
+});
+
+test("a dismissed or answered ask doesn't run, also before the worker cleared its mark", () => {
+  const running = { terminal: "t1", at };
+  for (const [state, runs] of [["open", true], ["signed", false], ["answered", false], ["superseded", false]] as const) assert.equal(runsNow({ state, running }), runs, state);
+  const row = rowOf({}, false); row.brief = { ...row.brief!, state: "signed" };
+  assert.ok(!buildHome({ rows: [row], tracked: [tracked(null, false)], paseo: [], now: NOW }).groups.flatMap(g => g.items).some(i => /npm run dev/.test(i.line)), "Home doesn't say it runs");
+  assert.equal(runsNow({ ...question({}), closed: { at, reason: "dismissed", by: null } }), false);
 });
 
 test("the sidebar never says Finished under a workspace whose card asks, or whose command runs", () => {
