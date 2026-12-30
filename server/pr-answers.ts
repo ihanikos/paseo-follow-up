@@ -147,20 +147,22 @@ export class PrAnswers {
       if (wrong) return no(wrong);
       // A Dismiss whose minute ended meanwhile is a not now, and its timer may still be behind this in the queue.
       await this.settle(workspaceId);
-      const g = await this.group(workspaceId, a.key), kept = g?.answers.find(x => x.thread === a.thread);
+      const g = await this.group(workspaceId, a.key), mine = g?.answers.filter(x => x.thread === a.thread) ?? [], gone = this.onDismissed(holderOf(await this.d.store.snapshot(), workspaceId));
+      // One on a card they dismissed a moment ago is kept beside the next one, so that Undo brings it back whole.
+      const kept = mine.findLast(x => !gone.has(x.id)), dismissed = mine.findLast(x => gone.has(x.id)), stands = (x: { last: string; at: string }) => x.last === last.id && (last.edited ?? last.at) <= Date.parse(x.at);
       // The same mark as withHeld's (server/deployment-anchor.ts): an edit after it is something new, as a comment is.
-      const down = g?.no.find(x => x.thread === a.thread && x.last === last.id && (last.edited ?? last.at) <= Date.parse(x.at));
+      const down = g?.no.find(x => x.thread === a.thread && stands(x));
       if (kept?.state === "sending") return no("An answer on this thread is being sent right now.");
-      const removed = kept?.last === last.id && this.onDismissed(holderOf(await this.d.store.snapshot(), workspaceId)).has(kept.id);
-      if (removed || down && !down.words) return no("The developer already said not now to an answer on this thread.", "It isn't asked again until somebody writes there: it takes their own words to you.");
+      if (!kept && dismissed && stands(dismissed) || down && !down.words) return no("The developer already said not now to an answer on this thread.", "It isn't asked again until somebody writes there: it takes their own words to you.");
       const next: Answer = { id: randomUUID(), thread: a.thread, where: was.where, body: a.body !== undefined ? flat(a.body) : kept?.last === last.id ? kept.body : null, resolve: !!a.resolve || (kept?.last === last.id && kept.resolve),
         last: last.id, to: `on "${clipText(last.body.replace(/\s+/g, " ").trim(), 90)}" (${last.author})`, at: this.iso(), by, state: "waiting" };
       const over = block(next).length - MESSAGE_MAX;
       if (over > 0) return no(`The answer is too long for the developer's card, by ${over} characters.`, "Make it shorter and prepare it again.");
       await this.change(f => {
-        const g = PrAnswers.of(f, workspaceId, a.key, next.at), i = g.answers.findIndex(x => x.thread === a.thread);
+        const g = PrAnswers.of(f, workspaceId, a.key, next.at), i = g.answers.findIndex(x => x.id === kept?.id);
         // It keeps its place among the others.
         if (i < 0) g.answers.push(next); else g.answers[i] = next;
+        g.answers = g.answers.filter(x => x.thread !== a.thread || x.id === next.id || gone.has(x.id));
         g.no = g.no.filter(x => x.thread !== a.thread); g.at = next.at;
       });
       await this.hold();
@@ -244,7 +246,9 @@ export class PrAnswers {
     return this.turn(async () => {
       await this.settle(workspaceId);
       const removed = this.onDismissed(holderOf(await this.d.store.snapshot(), workspaceId));
-      const g = await this.group(workspaceId, key), waiting = g?.answers.filter(a => a.state === "waiting" && !removed.has(a.id)) ?? [];
+      const g = await this.group(workspaceId, key), all = g?.answers.filter(a => a.state === "waiting" && !removed.has(a.id)) ?? [];
+      // Undo brought one back that has a newer one beside it by now: the newer one stands, as whenever an answer changes.
+      const waiting = all.filter((a, i) => !all.slice(i + 1).some(b => b.thread === a.thread)), older = all.filter(a => !waiting.includes(a)).map(a => a.id);
       if (!g || (!waiting.length && !g.told.length)) return;
       const mode = await this.d.mode(), at = this.iso(), told = [...g.told];
       const on: Answer[] = [];
@@ -252,14 +256,15 @@ export class PrAnswers {
       const made = await this.d.store.mutateWorkspace(workspaceId, w => {
         const cards = w.questions.filter(q => cardOf(q) && same(cardOf(q)!.key, key));
         // Pressed and not over yet: the next card comes after it.
-        if (cards.some(isActing)) return null;
+        if (cards.some(isActing)) { older.length = 0; return null; }
         const open = cards.filter(isOpen), was = open.find(q => { const c = cardOf(q)!; return c.of === waiting.length && c.ids.join() === on.map(a => a.id).join(); });
-        if (was && !told.length) return null;
+        if (was && !told.length) { for (const old of open) if (old !== was) closeAsk(old, { at, reason: `${was.id} ${REPLACED}`, by: null }); return null; }
         const q = on.length ? answersCard(w, key, on, waiting.length, told, mode, at) : newsCard(w, key, told, waiting[0]?.by ?? null, mode, at);
         for (const old of open) closeAsk(old, { at, reason: `${q.id} ${REPLACED}`, by: null });
         w.questions.push(q);
         return structuredClone(q);
       });
+      if (older.length) await this.change(f => { const g = PrAnswers.of(f, workspaceId, key, at); g.answers = g.answers.filter(a => !older.includes(a.id)); });
       if (!made) return;
       if (told.length) await this.change(f => { PrAnswers.of(f, workspaceId, key, at).told.splice(0, told.length); });
       this.d.asked(made.askedBy, workspaceId, made);
@@ -357,7 +362,8 @@ export class PrAnswers {
       const down = q.answer ? q.answer.choice !== letter || words : !!q.closed?.dismissed;
       await this.change(f => {
         const g = PrAnswers.of(f, workspaceId, key, this.iso());
-        if (down) for (const a of g.answers.filter(a => ids.includes(a.id) && a.state === "waiting")) g.no.push({ thread: a.thread, last: a.last, at: a.at, ...(words ? { words: true as const } : {}) });
+        // A newer answer beside it speaks for its thread now.
+        if (down) for (const a of g.answers.filter(a => ids.includes(a.id) && a.state === "waiting" && !g.answers.some(b => b.thread === a.thread && !ids.includes(b.id)))) g.no.push({ thread: a.thread, last: a.last, at: a.at, ...(words ? { words: true as const } : {}) });
         if (down) g.answers = g.answers.filter(a => !ids.includes(a.id) || a.state !== "waiting");
         for (const id of ids) delete g.ended[id];
       });

@@ -496,7 +496,7 @@ instructions say the same whatever the setting (invariant `answers-wait-on-one-c
   the answer is never sent again by itself. From two minutes after the press the agent may prepare another for that thread,
   and the thread, read then, says whether the first one went.
 - **Not now**, or Dismiss: the texts are deleted, and the thread isn't asked about again until somebody writes in it or edits
-  its newest comment. Dismiss keeps them for one minute, so Undo brings the card back whole; after that Undo says that they
+  its newest comment. Dismiss keeps them for one minute, so Undo brings the card back whole, also when the comment was edited meanwhile and a newer answer stands beside it; after that Undo says that they
   are gone. Words or a picture added to the press send nothing: the agent reads them and prepares its answers again.
 - **No repair, and not finished** (invariant `a-prepared-answer-is-no-repair`): a thread whose answer waits or was turned
   down is no repair for the agent until somebody writes in it (`held`, `shared/pr-ownership.ts`). The pull request still
