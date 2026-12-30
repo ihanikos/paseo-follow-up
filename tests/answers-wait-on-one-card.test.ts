@@ -95,7 +95,7 @@ test("four answers are one card with every one whole, and a press sends exactly 
   const f = await world(t);
   const first = await f.reply("T1", "Renamed it to total.\n\nThe old name stays as an alias.");
   assert.deepEqual([first.ran, first.prepared], [false, true]);
-  assert.match(first.next!, /^Prepared, and nothing was sent: when your turn ends the developer gets one card with all your answers on example\/app#1\./);
+  assert.match(first.next!, /^Prepared, and nothing was sent: when your turn ends the developer gets one card with all your answers on example\/app#1\. That card is the ask: don't ask for the press again, in needs_you or in the chat\./);
   await f.reply("T2"); await f.resolve("T2"); await f.reply("T3"); await f.resolve("T4");
   assert.deepEqual([(await f.open()).length, f.w.sent], [0, []], "nothing while the turn goes on");
   await f.end();

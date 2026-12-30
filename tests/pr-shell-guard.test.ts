@@ -70,7 +70,7 @@ test("what is no step on a pull request always runs, whatever is down", async t 
 test("a step the workflow doesn't allow stops before it runs, with the page's own card", async t => {
   const f = await world(t);
   const why = await f.run("cd /work/app && gh pr ready 1");
-  assert.equal(why, "Follow-up stopped this command before it ran, so nothing in it ran.\nMark example/app#1 ready for review: The PR workflow doesn't let agents do this by themselves, and the developer hasn't asked for it. Prepared, and nothing ran: the developer has the card (Q1). Go on with your other work; you hear in this chat when they press. Another command (gh, gt, glab, the API) isn't allowed to do it either.");
+  assert.equal(why, "Follow-up stopped this command before it ran, so nothing in it ran.\nMark example/app#1 ready for review: The PR workflow doesn't let agents do this by themselves, and the developer hasn't asked for it. Prepared, and nothing ran: the developer has the card (Q1). That card is the ask: don't ask for the press again, in needs_you or in the chat. Go on with your other work; you hear in this chat when they press. Another command (gh, gt, glab, the API) isn't allowed to do it either.");
   const [q] = await f.questions();
   assert.deepEqual([q!.title, q!.options.map(o => o.label)], ["Mark example/app#1 ready for review?", ["Do it", "Not now", "Always in this repository"]]);
   await f.press("Q1");

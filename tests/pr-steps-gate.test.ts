@@ -119,7 +119,7 @@ test("without a setting or their word nothing runs: the agent hears it at once, 
   f.say("Fix the login test");
   const no = await f.act("add_reviewers", { prs: [KEY], reviewers: ["dana-k", "lee"] });
   assert.deepEqual([no.ran, no.card, f.w.ran], [false, "Q1", []]);
-  assert.equal(no.next, "Prepared, and nothing ran: the developer has the card (Q1). Go on with your other work; you hear in this chat when they press. Another command (gh, gt, glab, the API) isn't allowed to do it either.");
+  assert.equal(no.next, "Prepared, and nothing ran: the developer has the card (Q1). That card is the ask: don't ask for the press again, in needs_you or in the chat. Go on with your other work; you hear in this chat when they press. Another command (gh, gt, glab, the API) isn't allowed to do it either.");
   assert.equal((await f.act("add_reviewers", { prs: [KEY], reviewers: ["dana-k", "lee"] })).card, "Q1", "asked twice is one card");
   const [q] = await f.questions();
   assert.equal(q!.title, "Ask Dana Kim (dana-k) and lee to review example/app#1?");

@@ -7,7 +7,7 @@ import { holderOf, type State, type Workspace } from "../shared/model";
 import { closeAsk, isOpen, nextQuestionId, QUESTION_ASK_TITLE_MAX, questionTitle, type Question, type QuestionMode } from "../shared/questions";
 import { writeFileAtomic } from "./atomic-write";
 import { withHeld } from "./deployment-anchor";
-import { actsOf, isActing, MESSAGE_MAX, type FrozenAct, type Said } from "./card-acts";
+import { actsOf, CARD_IS_THE_ASK, isActing, MESSAGE_MAX, type FrozenAct, type Said } from "./card-acts";
 
 /**
  * answers-wait-on-one-card (docs/prs.md#answers-on-review-comments): what an agent would answer on the review comments of
@@ -159,7 +159,7 @@ export class PrAnswers {
       this.later(workspaceId, a.key, ANSWERS_WAIT_MS);
       return { ran: false, prepared: true, ...(was.last === null ? { newest: `${last.author}: ${clipText(last.body, 600)}` } : {}),
         why: "The PR workflow doesn't let agents answer review comments by themselves, and the developer hasn't asked for it.",
-        next: `${after ? `${after}. ` : ""}Prepared, and nothing was sent: when your turn ends the developer gets one card with all your answers on ${a.key}. Go on with the others; you hear in this chat when they press.${was.last === null ? " This thread is longer than you read, and `newest` is its last comment: if your answer doesn't fit it, prepare another." : ""} ${NO_OTHER_WAY}` };
+        next: `${after ? `${after}. ` : ""}Prepared, and nothing was sent: when your turn ends the developer gets one card with all your answers on ${a.key}. ${CARD_IS_THE_ASK} Go on with the others; you hear in this chat when they press.${was.last === null ? " This thread is longer than you read, and `newest` is its last comment: if your answer doesn't fit it, prepare another." : ""} ${NO_OTHER_WAY}` };
     });
   }
 

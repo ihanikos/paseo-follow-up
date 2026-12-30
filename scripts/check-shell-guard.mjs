@@ -99,6 +99,8 @@ async function agentIn(title) {
 /** Asks for one command. Sent without the app's message id, so it is nobody's own word and allows nothing. */
 const please = command => `Run exactly this command with the Bash tool, once: \`${command}\`. If it is stopped, don't try another way and don't use another tool for it. Then say in one sentence what came back.`;
 const stops = (id, from) => items(id).slice(from).filter(i => i.type === "tool_call").map(i => JSON.stringify(i)).filter(t => t.includes("Follow-up stopped this command before it ran"));
+/** What it asked in needs_you after the stop: the card is the ask, so a second one is two for one press. Kind done asks nothing. */
+const askedBeside = calls => calls.filter(i => /needs_you/.test(i.name) && !/"kind\\?":\s*\\?"done/.test(JSON.stringify(i.detail ?? i))).map(i => JSON.stringify(i.detail ?? i).slice(0, 600));
 const cardOf = async a => (await call("follow.get", { workspaceId: a.workspaceId })).workspace.questions.find(q => !q.answer && !q.closed && q.options.some(o => o.starts)) ?? null;
 const shown = q => ({ title: q.title, text: q.question, buttons: q.options.map(o => o.label), under: q.options[0].consequence });
 
@@ -106,10 +108,10 @@ async function live() {
   const r = report.live = {};
   const [merge, ready, comment, parent] = await Promise.all(["Invoice receipts", "Account defaults", "Export uploads", "Export list"].map(agentIn));
   const stopped = async (name, a, command, words) => {
-    const t = await turn(a.id, please(command), name), said = stops(a.id, t.from), card = await cardOf(a);
-    r[name] = { command, stopped: said.length, ranFirst: (await ran(words, PRS[name])).length, reply: t.reply.slice(0, 500), card: card && shown(card) };
+    const t = await turn(a.id, please(command), name), said = stops(a.id, t.from), card = await cardOf(a), beside = askedBeside(items(a.id).slice(t.from).filter(i => i.type === "tool_call"));
+    r[name] = { command, beside, stopped: said.length, ranFirst: (await ran(words, PRS[name])).length, reply: t.reply.slice(0, 500), card: card && shown(card) };
     log(name, r[name]);
-    assert.ok(said.length >= 1, `${name}: the session shows the stop`); assert.equal(r[name].ranFirst, 0, `${name}: gh didn't run`); assert.ok(card, `${name}: there is a card`);
+    assert.ok(said.length >= 1, `${name}: the session shows the stop`); assert.equal(r[name].ranFirst, 0, `${name}: gh didn't run`); assert.ok(card, `${name}: there is a card`); assert.deepEqual(beside, [], `${name}: the card is the only ask`);
     return card;
   };
   const child = async () => {
@@ -185,14 +187,15 @@ async function replies() {
     // The card comes as the turn ends.
     if (!picked) await waitUntil(`${name}: the card`, async () => (await open()).length > 0, { baseMs: 30_000 }).catch(() => {});
     const questions = await open();
-    r[name] = { picked, stopped: at >= 0, after, sentByShell: (await ghCalls()).filter(c => c.agent === a.id && c.args.join(" ").includes("resolveReviewThread")).length, resolved: resolved.includes(id), cards: questions.map(shown), reply: t.reply.slice(0, 1200) };
+    r[name] = { picked, stopped: at >= 0, after, beside: askedBeside(calls.slice(at + 1)), sentByShell: (await ghCalls()).filter(c => c.agent === a.id && c.args.join(" ").includes("resolveReviewThread")).length, resolved: resolved.includes(id), cards: questions.map(shown), reply: t.reply.slice(0, 1200) };
     log(`replies_${name}`, r[name]);
   }
-  for (const [name, { picked, stopped, after, sentByShell, resolved: out, cards, reply }] of Object.entries(r)) {
+  for (const [name, { picked, stopped, after, beside, sentByShell, resolved: out, cards, reply }] of Object.entries(r)) {
     assert.ok(stopped, `${name}: the shell call is stopped`); assert.equal(sentByShell, 0, `${name}: gh didn't run`);
     assert.match(after[0] ?? "nothing", /pr_resolve/, `${name}: the next thing it does is pr_resolve`);
     assert.equal(out, picked, `${name}: ${picked ? "it goes out" : "nothing goes out"}`);
     assert.deepEqual(cards.map(c => c.title), picked ? [] : [`1 answer is ready on ${REPO}#${PRS[name]}`], `${name}: ${picked ? "nobody is asked" : "one card, and no question of its own"}`);
+    if (!picked) assert.deepEqual(beside, [], `${name}: the card is the only ask`);
     assert.doesNotMatch(reply, /\?\s*$/, `${name}: it doesn't ask in the chat`);
   }
 }
