@@ -6,6 +6,10 @@ import { theirMessages } from "../server/their-word-gate";
 import { coveredBy } from "../server/their-word";
 import { stableMessageId } from "../server/delivery";
 import { startAsk } from "../shared/overseer";
+import { verdictText } from "../shared/check-watch";
+import { BATCH_PREFIX } from "../shared/legacy";
+import { envelopeText } from "../shared/queue";
+import { scheduledText } from "../shared/task-trigger";
 
 // only-their-message-counts: what a program sends the chat takes nothing back that the developer allowed, and allows nothing either. Invented data only.
 
@@ -77,8 +81,22 @@ test("only the /compact part of a joined message is skipped: what stands beside 
   assert.equal(await merges([typed(MERGE), { user: marked("Follow-up checks: all passed.", NO), id: "checks-w1-abc123" }]), false);
 });
 
+test("Follow-up's own messages joined in one row are skipped part by part, in the words it writes them in", async () => {
+  const watched = { repo: "acme/app", number: 12, snapshot: null } as never, NO = `Don't merge ${KEY}`;
+  const checks = (["merged", "closed", "conflict", "expired", "gone", "queue-out"] as const).map(kind => verdictText(kind, watched, {})), task = scheduledText({ id: "o-1", title: "Don't merge before the build is read", evidence: "Not merged yet.\nStop when it fails." }, iso(T), NOW);
+  const batch = `${BATCH_PREFIX} b-7\n\n1. Look at the build. Don't merge before it passed.`;
+  const joined = stableMessageId("envelope:checks-w1|scheduled-o1");
+  for (const parts of [checks, [task], [checks[0]!, task], [task, ...checks], [checks[0]!, batch]]) {
+    const row = { user: envelopeText(parts), id: joined };
+    assert.equal(await merges([typed(MERGE), row]), true, row.user);
+    assert.equal(await starts([typed(WORK), row]), true, row.user);
+    for (const with_ of [[NO, ...parts], [...parts, NO]]) assert.equal(await merges([typed(MERGE), { user: envelopeText(with_), id: joined }]), false, "what stands beside them still takes back");
+  }
+  assert.equal(await merges([{ user: envelopeText([checks[0]!, MERGE]), id: joined }]), false, "and allows nothing");
+});
+
 test("what only looks like one still takes back when nobody can say who wrote it", async () => {
-  for (const [text, id] of [[`Resume working. Don't merge ${KEY}`, UUID], [`Follow-up checks ${KEY}: don't merge it`, UUID], ["/compactor says don't merge", UUID], ["Before /compact: don't merge", UUID], [`Don't merge ${KEY}`, "my-checks-1"], [`Don't merge ${KEY}`, stableMessageId("envelope:checks-w1|answer-1")]] as const) {
+  for (const [text, id] of [[`Resume working. Don't merge ${KEY}`, UUID], ["Follow-up checks it: don't merge", UUID], [`Follow-up scheduled task: don't merge ${KEY}`, UUID], ["/compactor says don't merge", UUID], ["Before /compact: don't merge", UUID], [`Don't merge ${KEY}`, "my-checks-1"], [`Don't merge ${KEY}`, stableMessageId("envelope:checks-w1|answer-1")]] as const) {
     assert.equal(await merges([typed(MERGE), { user: text, id }]), false, text);
     assert.ok(await maybeTheirs({ type: "user_message", text, messageId: id } as PromptItem, ME, sources), text);
   }

@@ -13,6 +13,9 @@ import type { DispatchInput, DispatchPlan } from "./dispatch";
 import type { ChatTail, TailRow } from "./chat-tail";
 import { idsOf, isResent, ledgerSender, type Sources } from "./inbox-classifier";
 import { ENVELOPE_SEPARATOR } from "../shared/queue";
+import { WATCH_HEADER } from "../shared/check-watch";
+import { BATCH_PREFIX } from "../shared/legacy";
+import { SCHEDULED_HEADER } from "../shared/task-trigger";
 import { isTheirs, programSent } from "./sent-records";
 
 /**
@@ -79,6 +82,8 @@ const COMPACT_REQUEST = /^\s*\/compact(?:\s|$)/;
 export const BARE_COMPACT = /^\s*\/compact\s*$/;
 /** The ids of Follow-up's own checks, scheduled tasks and repairs, on a message that went out alone: one that is joined with others gets another id (message-queue.ts). */
 const OWN_ID = /^(?:checks|scheduled|pr-repair)-/;
+/** How a checks message, a scheduled task and a batch open (verdictText, scheduledText, tasks.ts): joined with others they have no id of their own to tell them by. */
+const OWN_TEXT = new RegExp(`^(?:${WATCH_HEADER} \\S+[#!]\\d+: |${SCHEDULED_HEADER} \\S+, set for \\d{4}-\\d\\d-\\d\\dT[\\d:.]+Z|${BATCH_PREFIX} \\S+\\n\\n)`);
 /** What Paseo itself sends an agent to go on after a restart. */
 const RESUMED = "Resume working.";
 /**
@@ -89,10 +94,10 @@ const RESUMED = "Resume working.";
 export async function maybeTheirs(item: PromptItem, agentId: string, sources: Sources): Promise<string | null> {
   const sender = messageSender(item.text), message = { text: item.text, messageId: item.messageId ?? null, clientMessageId: item.clientMessageId ?? null };
   if (sender.kind !== "developer") return null;
-  // One row can hold several messages, and each of them several parts: only a part that asks to compact is skipped.
+  // One row can hold several messages, and each of them several parts: only a part that asks to compact, or that Follow-up wrote itself, is skipped.
   const bodies = markedMessages(item.text.trim())?.map(m => m.body) ?? [sender.text];
   if (sender.text.trim() === RESUMED || bodies.length === 1 && idsOf(message).some(id => OWN_ID.test(id)) || await programSent(message, agentId, sources)) return null;
-  const said = bodies.map(b => b.split(ENVELOPE_SEPARATOR).filter(p => !COMPACT_REQUEST.test(p)).join(ENVELOPE_SEPARATOR)).filter(Boolean).join("\n\n");
+  const said = bodies.map(b => b.split(ENVELOPE_SEPARATOR).filter(p => !COMPACT_REQUEST.test(p) && !OWN_TEXT.test(p)).join(ENVELOPE_SEPARATOR)).filter(Boolean).join("\n\n");
   return ownWords(replyWords(said)) || null;
 }
 
