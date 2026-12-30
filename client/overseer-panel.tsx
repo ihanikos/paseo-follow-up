@@ -129,7 +129,6 @@ export function OverseerPanel(props: OverseerPanelProps) {
   const setupState = useSetupState(!!o);
   const setup = !!o && !!setupState?.active;
   const { start: startSetup } = useStartSetup(() => undefined);
-  const sendToOverseer = useCallback(async (words: string) => { if (!agent.handle) throw new Error("The Assistant isn't running."); await sendToAgent(agent.handle, words); inbox.refresh(); }, [agent.handle, inbox]);
 
   // Setup's newest card is its next step: each new one scrolls the conversation to it (its last button stays in view).
   const convoScroll = useRef<unknown>(null);
@@ -201,7 +200,7 @@ export function OverseerPanel(props: OverseerPanelProps) {
       : !shown ? <Spinner color={c.foregroundMuted} size={12} label="Reading the conversation" />
       : shown.empty ? <Text style={t.meta}>Nothing yet. Ask it what needs you, or give it a task for one of your agents.</Text>
       // An ask just sent from the omnibox shows as the last "You" row until the conversation has it.
-      : <SetupProvider theme={theme} send={sendToOverseer}>
+      : <SetupProvider theme={theme}>
         {setup && <KeptConnectCard rows={shown.rows} c={c} compact={compact} />}
         <TurnView turn={shown} theme={theme} compact={compact} full />
       </SetupProvider>}

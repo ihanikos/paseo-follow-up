@@ -69,6 +69,9 @@ still controls focus. `tests/move-testids.test.ts` pins the strings, every rende
   web unless it labels a control-role `Pressable`; `tests/selectable-text.test.ts` keeps every surface on it. Content
   inside a control (an option card's description) opts back in with `copyable`. An explicit `selectable` is only
   needed for native, where the default is unchanged.
+- **A paragraph reads by its letters** (`a-paragraph-reads-by-its-letters`, `readsAs` in `shared/text-direction.ts`).
+  `RichText` and `CopyText` give each paragraph with Hebrew or Arabic in it its own direction, a list, a quote and a
+  table one direction as a whole, and code none of it. A text without those letters gets no style of ours.
 - **Agent-written text renders through `RichText`** (`client/rich-text.tsx`). Root cause of the unclickable artifact
   link: every surface put agent-written text in a plain `<Text>`. `linkify` in `shared/links.ts` turns http(s) URLs
   and `owner/repo#123` into links (no markdown). `tests/rich-text.test.ts` fails when a field an agent or the
