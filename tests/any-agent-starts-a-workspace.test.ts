@@ -174,7 +174,7 @@ test("projects: by name, a folder that isn't a repository, no project at all, an
 
 test("a forwarded message asks for nothing and is never quoted as the developer's words (invariant 1282)", async t => {
   const sources = { ledger: async () => [] as Ledger, defer: async () => false, session: async () => false, schedule: async () => false };
-  const wrote = (text: string) => developerTurns(async () => ({ entries: [{ seqStart: 1, item: { type: "user_message", messageId: typedId(), text } }], start: true }), "a1", sources, NOW);
+  const wrote = (text: string) => developerTurns(async () => ({ entries: [{ seqStart: 1, timestamp: new Date(NOW).toISOString(), item: { type: "user_message", messageId: typedId(), text } }], start: true }), "a1", sources, NOW);
   const forwarded = ASK.split("\n").map(l => `fwd> ${l}`).join("\n");
   const f = await fixture(t);
   f.says(...await wrote(forwarded));
@@ -190,7 +190,7 @@ test("a forwarded message asks for nothing and is never quoted as the developer'
 test("asked in Paseo's app, as an agent's first message there, or through Slack, it starts at once; anything else asks first", async t => {
   const ledger: Ledger = [{ agentId: "a1", messageId: "from-slack", at: "2026-12-23T08:00:00.000Z", by: "developer" }];
   const sources = { ledger: async () => ledger, defer: async () => false, session: async () => false, schedule: async () => false };
-  const asked = async (messageId: string) => { const f = await fixture(t); f.says(...await developerTurns(async () => ({ entries: [{ seqStart: 1, item: { type: "user_message", messageId, text: ASK } }], start: true }), "a1", sources, NOW)); return f.call({ task: ASK }); };
+  const asked = async (messageId: string) => { const f = await fixture(t); f.says(...await developerTurns(async () => ({ entries: [{ seqStart: 1, timestamp: new Date(NOW).toISOString(), item: { type: "user_message", messageId, text: ASK } }], start: true }), "a1", sources, NOW)); return f.call({ task: ASK }); };
   for (const id of [typedId(), "draft_msg_1766000000000_ab12:initial-message", "from-slack"]) assert.equal((await asked(id)).started, true, id);
   const program = await asked("8f14e45f-ceea-467f-a0e6-9d2c1f3b7a55");
   assert.deepEqual([program.dryRun, program.started ?? false], [true, false]);

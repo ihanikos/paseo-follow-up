@@ -12,6 +12,12 @@ import { forwardNote, isAgentNote, isDelivered, messageSender, workItems, type M
  */
 export type Sender = "agent" | "follow-up" | "defer" | "session" | "schedule" | "system" | "tom" | "unknown";
 export type Message = { text: string; messageId?: string | null; clientMessageId?: string | null };
+/** Smart Session sends a message again that a full conversation refused: its first id stands behind this. */
+const RESENT = /^smart-session-resend-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}-/;
+export const isResent = (m: Ids): boolean => [m.messageId, m.clientMessageId].some(id => !!id && RESENT.test(id));
+type Ids = Pick<Message, "messageId" | "clientMessageId">;
+/** A message's ids; for one sent again, the ids it had the first time (only-their-message-counts). */
+export const idsOf = (m: Ids): string[] => [m.messageId, m.clientMessageId].filter((id): id is string => !!id).map(id => id.replace(RESENT, ""));
 export type Ledger = { agentId: string; messageId: string | null; at: string; by?: string; action?: string }[];
 export type Sources = {
   /** Follow-up's own delivery ledger, written before each send. */
@@ -21,8 +27,8 @@ export type Sources = {
   schedule: (agentId: string, at: number) => Promise<boolean>;
   /** What is recorded as sent to this agent, for a permission (server/sent-records.ts). Throws when a record can't be read. */
   sent?: (agentId: string) => Promise<Sent>;
-  /** The words the developer typed in New (server/dispatch.ts typedFor) or sent with Dictation. */
-  typed?: (agentId: string, text: string, at: number) => Promise<string | null>;
+  /** The words the developer typed in New (server/dispatch.ts typedFor) or sent with Dictation. `again`: an earlier message had New's already, so only Dictation's count. */
+  typed?: (agentId: string, text: string, at: number, again?: boolean) => Promise<string | null>;
   /** For a message sent with Dictation: a time, in ms, before which they hadn't sent it. */
   notBefore?: (agentId: string, text: string, at: number) => Promise<number | null>;
 };
@@ -60,7 +66,7 @@ export async function classify(message: Message | null, agentId: string, at: num
 export async function ledgerSender(message: Message | null, agentId: string, at: number, sources: Pick<Sources, "ledger">): Promise<"tom" | "follow-up" | null> {
   try {
     const ledger = (await sources.ledger()).filter(l => l.agentId === agentId && !l.action);
-    const ids = [message?.messageId, message?.clientMessageId].filter((id): id is string => !!id);
+    const ids = message ? idsOf(message) : [];
     const exact = ledger.find(l => l.messageId && ids.includes(l.messageId));
     if (exact) return exact.by === "developer" ? "tom" : "follow-up";
     const near = ledger.filter(l => Math.abs(Date.parse(l.at) - at) <= WINDOW_MS);

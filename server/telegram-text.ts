@@ -78,6 +78,7 @@ export const botText = {
   decisionCopy: (text: string) => esc(text),
   copied: untag,
   max: 3800,
+  most: 4096,
   /** What a decision asks, above its words. */
   asks: (title: string) => `<b>${esc(title)}</b>`,
   /** The decision's message once it's settled: the question stays, the way to answer becomes who answered what. */
