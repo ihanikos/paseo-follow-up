@@ -407,7 +407,7 @@ test("no short name in the shipped entry stands both at the top level and in a s
     const inner = new Set<string>();
     path.traverse({
       Scope(at: any) { for (const name of Object.keys(at.scope.bindings)) inner.add(name); },
-      FunctionExpression(fn: any) { const name = fn.node.id?.name; if (name && !fn.scope.getOwnBinding(name)?.referenced) clashes.push(`function ${name}`); },
+      FunctionExpression(fn: any) { const name = fn.node.id?.name, own = name && fn.scope.getOwnBinding(name); if (own && !own.referenced && !own.constantViolations.length) clashes.push(`function ${name}`); },
     });
     for (const name of Object.keys(path.scope.bindings)) if (inner.has(name)) clashes.push(name);
   } } }] });
@@ -427,6 +427,12 @@ test("Paseo's compile keeps a parameter's short name past the two clashes that l
     const kept = babel.transformSync(code + param, { babelrc: false, configFile: false, sourceType: "module", plugins: [keepShortNames] })!.code!;
     assert.equal(await compiledAs(kept), "e", what);
   }
+});
+
+test("a function expression that writes to its own name keeps it, and still refuses the write (invariant 1568)", async () => {
+  const code = "export const run = function fern() { try { fern = 1; return 'written'; } catch (e) { return e.name; } };\n";
+  const kept = babel.transformSync(code, { babelrc: false, configFile: false, sourceType: "module", plugins: [keepShortNames] })!.code!;
+  for (const js of [code, kept]) assert.equal((await import(`data:text/javascript,${encodeURIComponent(js)}`)).run(), "TypeError");
 });
 
 test("the shipped entry's own names are minified", () => {
