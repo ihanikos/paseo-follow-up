@@ -490,7 +490,7 @@ export class Store {
         if (await readFile(path, "utf8").catch(() => null) === prior) await unlink(path);
       } finally { await recovery.close(); await unlink(`${path}.recovery`); }
     }
-    await lockHeld(this.directory); // the files beside state.json are read anew too
+    await lockHeld(this.directory, () => this.closing); // the files beside state.json are read anew too
     if (this.closing) { this.releaseLock(); throw stopping(); }
     this.state = this.saved = this.written = this.glanced = null;
     this.era++; this.unowned = false;

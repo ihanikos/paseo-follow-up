@@ -31,8 +31,10 @@ export class UpdatesStore {
     this.cache = await this.lock.reading(readFile(this.file, "utf8")).then(t => JSON.parse(t) as UpdatesFile, () => ({}));
     return this.cache;
   }
+  /** Throws while the previous worker may still save: an update must not start then, or its caller hears it failed. */
+  check(): void { this.lock.check(); }
   async write(next: UpdatesFile): Promise<void> {
-    this.lock.check();
+    this.check();
     await mkdir(this.directory, { recursive: true, mode: 0o700 });
     await writeFileAtomic(this.file, JSON.stringify(next, null, 2));
     this.cache = next;

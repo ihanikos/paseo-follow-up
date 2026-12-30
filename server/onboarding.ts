@@ -48,7 +48,7 @@ export class OnboardingStore {
       await this.write(repaired).catch(() => { this.cached = repaired; });
       return repaired;
     }
-    const files = present ?? await readdir(this.directory).catch(() => [] as string[]);
+    const files = present ?? await this.lock.reading(readdir(this.directory)).catch(() => [] as string[]);
     const file = initialOnboarding(classifyInstall(files), this.now());
     if (!this.lock.waiting) await this.write(file); // before the lock it is only an answer: start-up decides it again
     return file;

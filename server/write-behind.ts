@@ -32,12 +32,16 @@ function gateOf(directory: string): Gate | null {
 export const unlocked = () => new Error("Follow-up is waiting for its previous worker to exit; nothing was saved.");
 /** The worker will lock `directory`: until lockHeld() another worker may still save its files. */
 export function awaitLock(directory: string): void { const at = resolve(directory); if (!gates.has(at)) gates.set(at, new Gate()); }
-/** The lock is held. Reads begun before it land first, so none of them is kept either; the reads that replace them are done when this returns. */
-export async function lockHeld(directory: string): Promise<void> {
+/**
+ * The lock is held. Reads begun before it land first, so none of them is kept either; the reads that replace them are done
+ * when this returns. `stopping`: the worker stopped meanwhile and may have given the lock back, so nothing opens or saves.
+ */
+export async function lockHeld(directory: string, stopping: () => boolean = () => false): Promise<void> {
   const at = resolve(directory), gate = gates.get(at);
   if (!gate) return;
   await Promise.allSettled([...gate.reads]);
   await new Promise<void>(done => setImmediate(done)); // what those reads' callers keep, they keep by now
+  if (stopping()) return;
   gates.delete(at); gate.open = true;
   const again = [...gate.forget].map(async forget => forget());
   gate.forget.clear();
@@ -121,6 +125,8 @@ export class WriteBehind<T> {
   read(): Promise<string> { return this.reading(readFile(this.o.path, "utf8")); }
   /** The same for an owner that reads the file its own way. */
   reading<R>(read: Promise<R>): Promise<R> { return this.lock.reading(read); }
+  /** Throws while another worker may still save the file, for an owner that answers without a save. */
+  check(): void { this.lock.check(); }
   /**
    * Saves `value` behind the caller: it returns at once. A newer set() before the write starts replaces it. Throws while
    * another worker may still save the file (`untilLock`).

@@ -3623,7 +3623,7 @@ export default function contribute(host: PluginServerContext) {
     await writeFile(watchdogLock, JSON.stringify({ pid: child.pid, to }), { mode: 0o600 });
   };
   const updater = new Updater({
-    directory, read: () => updatesStore.read(), write: next => updatesStore.write(next), self: () => selfInstall(), registry,
+    directory, read: () => updatesStore.read(), write: next => updatesStore.write(next), check: () => updatesStore.check(), self: () => selfInstall(), registry,
     home: { read: () => readCatalogHome(directory), drop: () => dropCatalogHome(directory), follow: me => followCatalog(directory, me) },
     changelog: (tarball, integrity) => tarballChangelog({ fetch: (url, init) => fetch(url, init), tarball, integrity }),
     provenance: version => checkProvenance({ fetch: (url, init) => fetch(url, init), registry: registryUrl(), name: "paseo-follow-up", version }),
