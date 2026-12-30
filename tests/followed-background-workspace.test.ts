@@ -3,6 +3,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { PaseoGateway, type Agent, type Daemon, type withDaemon } from "../server/daemon";
 import { DaemonDirectory } from "../server/directory";
+import { daemonDirectory } from "../server/inbox-directory";
 import { HistoryCache } from "../server/history-cache";
 import { SessionGuard } from "../server/session-guard";
 import type { State } from "../shared/model";
@@ -19,19 +20,35 @@ const iso = (ms: number) => new Date(ms).toISOString();
 const agent = (id: string, workspaceId: string, patch: Partial<Agent> = {}): Agent => ({ id, workspaceId, provider: "claude", cwd: "/fixture", createdAt: iso(clock - 60_000), status: "idle", activeTurn: null, labels: {}, lastUserMessageAt: iso(clock - 60_000), pendingPermissions: [], ...patch });
 type Row = { id: string; name: string; projectId: string | null; background?: boolean; archivingAt?: string | null };
 
-/** A Paseo that leaves background workspaces and their agents out of its plain lists. `old`: one that refuses `includeBackground`. */
+type Ask = { includeBackground?: boolean; filter?: { includeBackground?: boolean; query?: string; workspaceId?: string }; page?: { limit: number; cursor?: string } };
+
+/**
+ * A Paseo that leaves background workspaces, the agents in them and background agents out of its plain lists, and shows
+ * a background workspace to a query of its exact id. `old`: one that refuses `includeBackground`.
+ */
 function fake(workspaces: Row[], agents: Agent[], old = false) {
-  const calls = { workspaces: [] as unknown[], agent: 0 };
+  const calls = { workspaces: [] as unknown[], agents: [] as unknown[], agent: 0 };
+  const fail = { workspaces: false, agents: false };
   const hidden = (id: string | null | undefined) => workspaces.some(w => w.id === id && w.background);
-  const page = <T>(entries: T[]) => ({ entries: structuredClone(entries), pageInfo: { hasMore: false, nextCursor: null } });
+  const page = <T>(entries: T[], o: Ask) => {
+    const from = Number(o.page?.cursor ?? 0), to = from + (o.page?.limit ?? 200);
+    return { entries: structuredClone(entries.slice(from, to)), pageInfo: { hasMore: to < entries.length, nextCursor: to < entries.length ? String(to) : null } };
+  };
   const client = {
     getLastServerInfoMessage: () => ({ features: old ? {} : { backgroundWorkspaces: true } }),
-    fetchWorkspaces: async (o: { filter?: { includeBackground?: boolean } }) => {
+    fetchWorkspaces: async (o: Ask) => {
       calls.workspaces.push(o.filter ?? null);
       if (old && o.filter) throw new Error("Unrecognized key: includeBackground");
-      return page(workspaces.filter(w => o.filter?.includeBackground || !w.background));
+      if (fail.workspaces && o.filter) throw new Error("Paseo didn't answer");
+      return page(workspaces.filter(w => (o.filter?.includeBackground || !w.background) && (!o.filter?.query || w.id === o.filter.query)), o);
     },
-    fetchAgents: async () => page(agents.filter(a => !a.archivedAt && !hidden(a.workspaceId)).map(agent => ({ agent }))),
+    fetchAgents: async (o: Ask) => {
+      const all = !!(o.includeBackground || o.filter?.includeBackground);
+      calls.agents.push(o.filter ?? (all ? "background" : null));
+      if (old && all) throw new Error("Unrecognized key: includeBackground");
+      if (fail.agents && all) throw new Error("Paseo didn't answer");
+      return page(agents.filter(a => !a.archivedAt && (all || !hidden(a.workspaceId) && !a.background) && (!o.filter?.workspaceId || a.workspaceId === o.filter.workspaceId)).map(agent => ({ agent })), o);
+    },
     fetchAgent: async (id: string) => { calls.agent++; const found = agents.find(a => a.id === id); return found ? { agent: structuredClone(found) } : null; },
     listProjects: async () => ({ projects: [] }),
     fetchAgentTimeline: async () => ({ entries: [], startCursor: null, endCursor: null, hasOlder: false, hasNewer: false }),
@@ -40,7 +57,14 @@ function fake(workspaces: Row[], agents: Agent[], old = false) {
   const connect = (async work => work(client)) as typeof withDaemon;
   const directory = new DaemonDirectory(connect, () => clock);
   const gateway = new PaseoGateway(connect, new SessionGuard(fileTempDir("follow-background-")), async () => false, new HistoryCache(null), () => clock, directory);
-  return { calls, directory, gateway };
+  const inbox = daemonDirectory(directory, connect);
+  /** The requests `work` makes. */
+  const cost = async (work: () => Promise<unknown>) => {
+    const before = { w: calls.workspaces.length, a: calls.agents.length, one: calls.agent };
+    await work();
+    return { workspaces: calls.workspaces.length - before.w, agents: calls.agents.length - before.a, agent: calls.agent - before.one };
+  };
+  return { calls, fail, directory, gateway, inbox, cost };
 }
 const bot = { id: "w-bot", name: "Acme helper", projectId: null, background: true };
 const plain = { id: "w-plain", name: "Billing retries", projectId: null };
@@ -55,11 +79,6 @@ test("a followed background workspace is live, on a plain read and on the fresh 
   }
 });
 
-test("one Follow-up archived by mistake opens again on the next pass", async () => {
-  const f = fake([plain, bot], [agent("bot", "w-bot")]);
-  assert.deepEqual(await f.gateway.reopenable([{ ...followed, archived: true }]), ["w-bot"]);
-});
-
 test("archived in Paseo is still archived: gone from every list, or on its way out", async () => {
   const gone = fake([plain], [agent("bot", "w-bot", { archivedAt: iso(clock) })]);
   assert.equal((await gone.gateway.observe(followed)).archived, true);
@@ -69,6 +88,7 @@ test("archived in Paseo is still archived: gone from every list, or on its way o
   assert.deepEqual(await leaving.gateway.reopenable([{ ...followed, archived: true }]), []);
   // workspace.archived arrives before the next list.
   const event = fake([plain, bot], [agent("bot", "w-bot")]);
+  event.directory.follows = async () => [followed];
   await event.directory.read(); event.directory.workspaceArchived("w-bot");
   assert.equal((await event.gateway.observe(followed)).archived, true);
 });
@@ -84,15 +104,137 @@ test("background-only-workspaces-never-list: it stays out of the list everybody 
   assert.ok(!(await f.gateway.discover(state)).some(w => w.id !== "w-plain"), "discovery places no background workspace");
 });
 
-test("it costs no second list, and one agent read until the directory reads again", async () => {
+test("it is asked by its id once per full read, and its agents with it", async () => {
   const f = fake([plain, bot], [agent("bot", "w-bot")]);
   for (let tick = 0; tick < 5; tick++) { f.directory.tickStarted(); await f.gateway.observe(followed); }
-  assert.deepEqual(f.calls.workspaces, [{ includeBackground: true }]);
-  assert.equal(f.calls.agent, 1);
+  assert.deepEqual(f.calls.workspaces, [null, { query: "w-bot", includeBackground: true }]);
+  assert.deepEqual(f.calls.agents, [null, { workspaceId: "w-bot" }]);
+  assert.equal(f.calls.agent, 0);
 });
 
 test("a Paseo without background workspaces is asked as before", async () => {
   const f = fake([plain], [agent("main", "w-plain")], true);
   assert.equal((await f.gateway.observe(workspace({ id: "w-plain", mainAgentId: "main" }))).archived, false);
-  assert.deepEqual(f.calls.workspaces, [null]);
+  // One it doesn't list is archived, as before, and nothing more is asked about it.
+  f.directory.follows = async () => [followed];
+  assert.equal((await f.gateway.observe(followed)).archived, true);
+  await f.directory.read({ fresh: true });
+  assert.deepEqual(f.calls.workspaces, [null, null]);
+  assert.deepEqual(f.calls.agents, [null, null]);
+});
+
+const running: Partial<Agent> = { status: "running", activeTurn: { id: "t1" } as Agent["activeTurn"] };
+const ids = (rows: { agent: Agent }[]) => rows.map(r => r.agent.id).sort();
+
+test("the first look says what its main agent does: a turn, a job, a question", async () => {
+  for (const [name, patch, mainBusy] of [
+    ["a turn", running, "turn"],
+    ["a background job", { backgroundWork: { count: 1 } } as Partial<Agent>, "jobs"],
+    ["a permission prompt", { pendingPermissions: [{ id: "p1" }] } as Partial<Agent>, "permission"],
+  ] as const) for (const fresh of [false, true]) for (const background of [false, true]) {
+    const f = fake([plain, bot], [agent("main", "w-plain"), agent("bot", "w-bot", { ...patch, ...(background ? { background: true } : {}) })]);
+    f.directory.tickStarted();
+    const runtime = await f.gateway.observe(followed, fresh);
+    assert.equal(runtime.mainBusy, mainBusy, `${name}, fresh ${fresh}, the agent itself in the background ${background}: ${JSON.stringify(runtime)}`);
+  }
+});
+
+test("another agent at work there keeps the workspace at work; another plugin's helper doesn't", async () => {
+  for (const fresh of [false, true]) {
+    const busy = fake([plain, bot], [agent("bot", "w-bot"), agent("mate", "w-bot", running)]);
+    busy.directory.tickStarted();
+    const runtime = await busy.gateway.observe(followed, fresh);
+    assert.equal(runtime.busy, true, `fresh ${fresh}`);
+    assert.equal(runtime.backgroundBusy, true);
+    assert.equal(runtime.mainBusy, null, "its main agent is free");
+    const helped = fake([plain, bot], [agent("bot", "w-bot"), agent("h1", "w-bot", { ...running, background: true }), agent("h2", "w-bot", { ...running, labels: { "acme.helper": "1" } })]);
+    helped.directory.tickStarted();
+    const quiet = await helped.gateway.observe(followed, fresh);
+    assert.deepEqual([quiet.busy, quiet.backgroundBusy], [false, false], `fresh ${fresh}`);
+  }
+});
+
+test("a fresh read asks about its agents again, also in a tick that listed every agent", async () => {
+  const agents = [agent("bot", "w-bot"), agent("mate", "w-bot")];
+  const f = fake([plain, bot], agents);
+  f.directory.tickStarted();
+  assert.equal((await f.gateway.observe(followed)).busy, false);
+  Object.assign(agents[1]!, running);
+  assert.equal((await f.gateway.observe(followed, true)).busy, true);
+});
+
+test("what an event says about its agent shows at once", async () => {
+  const f = fake([plain, bot], [agent("bot", "w-bot")]);
+  await f.gateway.observe(followed);
+  f.directory.turnStarted({ id: "bot", workspaceId: "w-bot", provider: "claude", cwd: "/fixture", title: null }, "t1");
+  assert.equal((await f.gateway.observe(followed)).mainBusy, "turn");
+});
+
+test("its Needs you row stays over full reads, from the first one", async () => {
+  const f = fake([plain, bot], [agent("main", "w-plain"), agent("bot", "w-bot")]);
+  f.directory.follows = async () => [followed];
+  for (let read = 0; read < 4; read++) {
+    await f.directory.read({ fresh: true });
+    assert.deepEqual((await f.inbox.agents()).map(a => a.id).sort(), ["bot", "main"], `read ${read}`);
+    assert.ok((await f.inbox.workspaces()).some(w => w.id === "w-bot" && w.name === "Acme helper"));
+  }
+  f.directory.tickStarted();
+  await f.directory.read({ fresh: "agents" });
+  assert.deepEqual((await f.inbox.agents()).map(a => a.id).sort(), ["bot", "main"], "after a list of the agents alone");
+});
+
+test("background-only-workspaces-never-list: no list holds its agents, whatever read them", async () => {
+  const f = fake([plain, bot], [agent("main", "w-plain"), agent("bot", "w-bot"), agent("mate", "w-bot")]);
+  f.directory.follows = async () => [followed];
+  const check = async (after: string) => assert.deepEqual(ids((await f.directory.read()).agents), ["main"], after);
+  await check("the full read");
+  await f.gateway.observe(followed, true); await check("a fresh look");
+  await f.directory.agentNow("bot"); await check("a look at one agent");
+  f.directory.turnStarted({ id: "mate", workspaceId: "w-bot", provider: "claude", cwd: "/fixture", title: null }, "t1"); await check("a turn");
+  await f.directory.agentCreated({ id: "mate", workspaceId: "w-bot", provider: "claude", cwd: "/fixture", title: null }); await check("a new agent");
+  await f.directory.read({ fresh: "agents", force: true }); await check("a list of the agents");
+  assert.ok(!(await f.gateway.discover({ version: 1, workspaces: [followed] })).some(w => w.id === "w-bot"));
+  assert.equal((await f.gateway.observe(followed)).backgroundBusy, false);
+});
+
+test("a read that fails is not \"archived\": what is known stays, and an unknown one is asked again", async () => {
+  for (const part of ["workspaces", "agents"] as const) {
+    const first = fake([plain, bot], [agent("bot", "w-bot")]);
+    first.directory.follows = async () => [followed];
+    first.fail[part] = true;
+    await first.directory.read();
+    await assert.rejects(first.gateway.observe(followed), /didn't answer/, part);
+    first.fail[part] = false;
+    assert.equal((await first.gateway.observe(followed)).archived, false, part);
+    first.fail[part] = true;
+    await first.directory.read({ fresh: true });
+    assert.deepEqual((await first.inbox.agents()).map(a => a.id), ["bot"], part);
+  }
+});
+
+test("one that is archived or listed again leaves the followed background ones", async () => {
+  const rows: Row[] = [plain, { ...bot }], f = fake(rows, [agent("main", "w-plain"), agent("bot", "w-bot")]);
+  f.directory.follows = async () => [followed];
+  await f.directory.read();
+  rows[1]!.background = false;
+  const listed = await f.directory.read({ fresh: true });
+  assert.deepEqual(ids(listed.agents), ["bot", "main"]);
+  assert.deepEqual((await f.inbox.agents()).map(a => a.id).sort(), ["bot", "main"], "once each");
+  rows.splice(1, 1);
+  const gone = await f.directory.read({ fresh: true });
+  assert.equal(gone.background?.length ?? 0, 0);
+});
+
+test("what a full read costs: nothing more with no followed one, two requests for each of a few, whole lists past that", async () => {
+  const many = Array.from({ length: 300 }, (_, i) => ({ ...bot, id: `w-${i}`, name: `Helper ${i}` }));
+  const f = fake([plain, ...many], [agent("main", "w-plain"), ...many.map((w, i) => agent(`a-${i}`, w.id))]);
+  const follow = (n: number) => { f.directory.follows = async () => many.slice(0, n).map((w, i) => ({ id: w.id, mainAgentId: `a-${i}` })); };
+  const read = () => f.cost(() => f.directory.read({ fresh: true }));
+  assert.deepEqual(await read(), { workspaces: 1, agents: 1, agent: 0 });
+  follow(1); assert.deepEqual(await read(), { workspaces: 2, agents: 2, agent: 0 });
+  follow(3); assert.deepEqual(await read(), { workspaces: 4, agents: 4, agent: 0 });
+  follow(4); assert.deepEqual(await read(), { workspaces: 1 + 4, agents: 1 + 2, agent: 0 });
+  follow(300); assert.deepEqual(await read(), { workspaces: 1 + 4, agents: 1 + 2, agent: 0 });
+  assert.equal((await f.inbox.agents()).length, 301);
+  assert.deepEqual(f.calls.agents.filter(a => a === null).length, 5, "the plain list keeps no filter");
 });

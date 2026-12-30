@@ -46,7 +46,7 @@ import { activeWindowMs, backgroundCount, isLive, isLoaded, waitingCount, recent
 import { HistoryCache } from "./history-cache";
 import { markerInFile, transcriptFile } from "./transcript";
 import { fetchRecord } from "./agent-records";
-import { DaemonDirectory, followedRow, type DirectoryRows } from "./directory";
+import { DaemonDirectory, allAgents, followedRow, type DirectoryRows } from "./directory";
 import { traceDaemon } from "./request-trace";
 import type { TurnTimeline } from "./turn-timeline";
 import { PASEO_UNREACHABLE, PROBE_MS, deliveryReceipt } from "../shared/queue";
@@ -709,10 +709,10 @@ export class PaseoGateway implements Gateway {
    */
   async observe(w: Workspace, fresh = false): Promise<Runtime> {
     const [{ rows, absent }, compacting, pauses] = await Promise.all([
-      fresh ? this.directory.workspaceAgents(w.id, w.mainAgentId) : this.directory.read().then(rows => ({ rows, absent: NONE_ABSENT })),
+      fresh ? this.directory.workspaceAgents(w.id, w.mainAgentId) : this.directory.withFollowed(w).then(rows => ({ rows, absent: NONE_ABSENT })),
       this.compacting(w.mainAgentId), this.guard.read(),
     ]);
-    const index = agentIndex(rows.agents);
+    const index = agentIndex(allAgents(rows));
     // The agents working tasks name, live (invariant `a-task-only-says-working-when-its-agent-is`): every return carries them.
     // An id the directory lacks (Paseo's list leaves archived agents out) is looked up once, on demand, never awaited.
     // A waiting task's other agent too: its line says whether that agent is running (a-waiting-task-names-its-blocker).

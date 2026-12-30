@@ -37,10 +37,15 @@
   calls (`reopenForCaller` in `index.server.ts`, before `callerWorkspaceId` and `needs_you`), and the engine's pass over
   archived workspaces each tick (`Engine.reopenArchived` through `PaseoGateway.reopenable`, from the directory's rows
   only). `observe` reads such a workspace as live, so it isn't archived again. A workspace another plugin made with
-  `background: true` is missing from Paseo's plain list, which doesn't make it archived: the directory asks for those
-  too (`includeBackground`, only when Paseo's `features.backgroundWorkspaces` says it knows it) and keeps them apart in
-  `DirectoryRows.background`. Only `followedRow` reads them, for a workspace Follow-up already follows; no list and no
-  discovery does. Tests: `tests/followed-background-workspace.test.ts`. Reopening also clears the main agent's
+  `background: true` is missing from Paseo's plain lists with its agents, which doesn't make it archived. After each full
+  read the directory asks for the followed ones the plain list left out (`follows`, `askAsides`; `withFollowed` for one
+  followed since), only when Paseo's `features.backgroundWorkspaces` says it knows `includeBackground`. Up to three are
+  asked by id, two requests each; more cost one list of every background workspace and agent. Nobody pays for one that
+  isn't followed. The answers stay apart in `DirectoryRows.background` and `backgroundAgents`: `followedRow` and
+  `allAgents` read them for that workspace's own look, its Needs you row and an agent named by its id; no list, count,
+  search or discovery does, so Follow-up finds no PRs in such a workspace's chats by itself (`register_pr` works). A
+  request that fails keeps what was known and is asked again: it never reads as archived. Tests:
+  `tests/followed-background-workspace.test.ts` and, on a real Paseo, `scripts/check-followed-background.mjs`. Reopening also clears the main agent's
   Needs-you row (`Inbox.reopen`). While Paseo still has the workspace archived, every write tool (`agentWorkspace`
   with `write`: `ask_question`, `update_obligation`, `register_pr`, ...) refuses with why and what to call
   (`archivedAskError`: `needs_you` kind=decision, and ask the developer to unarchive it), never an ok that records an
