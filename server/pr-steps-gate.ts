@@ -10,7 +10,7 @@ import { isOpen, nextQuestionId, QUESTION_ASK_TITLE_MAX, questionTitle, type Que
 import { workflowById, workflowFor, type PrWorkflowConfig } from "../shared/workflows";
 import { repoKey } from "../shared/reviewers";
 import type { AgentTool } from "./agent-actions";
-import { actsOf, CARD_IS_THE_ASK, isStepCard, SHELL_STEP, type FrozenAct, type Said } from "./card-acts";
+import { actsOf, CARD_IS_THE_ASK, isStepCard, sameStep, SHELL_STEP, type FrozenAct, type Said } from "./card-acts";
 import { markTogether } from "./step-cards-together";
 import { BATCH_VERB, HELD, type ActContext } from "./held-acts";
 import type { PrAnswers } from "./pr-answers";
@@ -215,10 +215,6 @@ const NOTHING_RAN = "Nothing ran.";
 const NO_OTHER_WAY = "Another command (gh, gt, glab, the API) isn't allowed to do it either. Go on with your other work.";
 export const DO_IT = "Do it", ALLOW_ONCE = "Allow once", NOT_NOW = "Not now", ALWAYS = "Always in this repository";
 const WHY = "The PR workflow doesn't let agents do this by themselves, and you haven't asked for it.";
-const sameStep = (a: Pick<FrozenAct, "items">, b: Pick<FrozenAct, "items">) => {
-  const of = (x: Pick<FrozenAct, "items">) => JSON.stringify(x.items.map(i => [i.key.toLowerCase(), i.name]).sort());
-  return of(a) === of(b);
-};
 
 export class StepGate {
   constructor(private d: StepGateDeps) {}

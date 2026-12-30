@@ -3,7 +3,7 @@ import { clipText } from "../shared/clip-text";
 import { andList } from "../shared/dispatch";
 import { ASSISTANT_KEY, holderOf, type State, type Workspace } from "../shared/model";
 import { isOpen, closeAsk, nextQuestionId, QUESTION_ASK_TITLE_MAX, questionTitle, type Question } from "../shared/questions";
-import { actOption, actsOf, clash, isActing, isStepCard, ON_A_CARD, OFF_CARD, shownBy, type ActItem, type CardAct, type CardTool, type CardWorld, type FrozenAct, type Said } from "./card-acts";
+import { actOption, actsOf, clash, isActing, isStepCard, ON_A_CARD, sameStep, OFF_CARD, shownBy, type ActItem, type CardAct, type CardTool, type CardWorld, type FrozenAct, type Said } from "./card-acts";
 
 import { withPlans, type FrozenPlan } from "./held-plans";
 import { commandLine, nothingCame } from "./step-cards-together";
@@ -204,9 +204,11 @@ export class CardActs {
       const q = w.questions.find(q => q.id === id);
       if (!q?.answer || !isActing(q)) return null;
       const at = new Date(this.now()).toISOString(), lost = over.some(o => o.end.lost.length), next = again.length ? retryCard(w, q, over, again.flatMap(x => x.fresh ? [x.fresh] : []), again.every(x => x.fresh), lost, at, over.some(o => o.a.tool === "pr_step")) : null;
-      if (next) w.questions.push(next);
-      const fell = isStepCard(q) && over.some(o => o.end.done.length < o.a.items.length) ? nothingCame(w, q, next) : null;
-      const card = next ? ` The developer has a new card about it, ${next.id}.` : "";
+      // Its agent asked again while this ran, so a card for the same step is open already: never two of them.
+      const open = next && isStepCard(next) ? w.questions.find(x => isOpen(x) && isStepCard(x) && actsOf(next).some(a => actsOf(x).some(b => sameStep(a, b)))) : undefined, now = open ?? next;
+      if (next && !open) w.questions.push(next);
+      const fell = isStepCard(q) && over.some(o => o.end.done.length < o.a.items.length) ? nothingCame(w, q, now) : null;
+      const card = now ? ` The developer has a new card about it, ${now.id}.` : "";
       q.acts = actsOf(q).map(a => {
         const end = over.find(o => o.a.id === a.id)?.end;
         if (!end) return a;
@@ -215,7 +217,7 @@ export class CardActs {
         return { ...a, state: "spent" as const, outcome: said, ...(went ? { went } : {}) };
       });
       q.answer.delivery = { ...q.answer.delivery, state: "queued", reason: null };
-      return { next };
+      return { next: open ? null : next };
     });
     for (const { a } of over) { this.ends.delete(a.id); this.mine.delete(a.id); }
     // The answer is on its way by itself from here: a queue that hangs doesn't hold the next press or the new card.

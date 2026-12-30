@@ -53,6 +53,11 @@ export const actsOf = (q: Pick<Question, "acts">): CardAct[] => (q.acts ?? []).f
 
 /** a-pr-step-needs-permission: a card the worker made for an agent's step (server/pr-steps-gate.ts). No agent answers, closes, replaces or makes one. */
 export const isStepCard = (q: Pick<Question, "acts">): boolean => !!q.acts?.some(a => ["pr_step", "pr_answers"].includes(String((a as { tool?: unknown } | null)?.tool)));
+/** The same things done in the same way, whatever the card that offers them. */
+export const sameStep = (a: Pick<FrozenAct, "items">, b: Pick<FrozenAct, "items">) => {
+  const of = (x: Pick<FrozenAct, "items">) => JSON.stringify(x.items.map(i => [i.key.toLowerCase(), i.name]).sort());
+  return of(a) === of(b);
+};
 export const ONLY_THEIR_PRESS = (id: string) => `${id} is Follow-up's own card for a step on a pull request: only the developer's press counts on it, and it closes by itself when the pull request does. Leave it.`;
 /** Said when such a card is made: a second ask beside it would be two for one press. */
 export const CARD_IS_THE_ASK = "That card is the ask: don't ask for the press again, in needs_you or in the chat.";

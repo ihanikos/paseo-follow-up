@@ -312,6 +312,19 @@ test("a press that came to nothing: its new card takes its place in the command"
   assert.equal(await f.run(TWO), null);
 });
 
+test("the command runs again while a press comes to nothing: one card for that step, not two beside each other", async t => {
+  const f = await world(t), real = f.facts.number.bind(f.facts); let first = true;
+  await f.run(TWO);
+  f.facts.number = async (repo, n) => { const pr = await real(repo, n); if (!pr || !first) return pr; first = false; await f.run(TWO); return { ...pr, open: false }; };
+  await f.press("Q1");
+  assert.deepEqual((await f.questions()).filter(q => !q.answer && !q.closed).map(q => [q.id, q.title, q.together?.cards]), [["Q2", "Comment on example/app#1?", ["Q3", "Q2"]], ["Q3", "Close example/app#1?", ["Q3", "Q2"]]]);
+  assert.match((await told(f, "Q1"))!, /The developer has a new card about it, Q3\.$/);
+  await f.press("Q3");
+  assert.equal(await told(f, "Q3"), "Still waiting for Q2. Run your command again when that is allowed too.");
+  await f.press("Q2");
+  assert.equal(await f.run(TWO), null);
+});
+
 test("a no to the new card says that the command can't run whole, and nothing says it twice", async t => {
   const f = await world(t);
   await f.run(TWO); await f.press("Q2"); fails(f, true); await f.press("Q1"); await f.press("Q3", "B");

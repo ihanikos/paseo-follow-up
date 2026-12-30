@@ -68,8 +68,10 @@ export function refusedLine(w: Cards, q: Question): string | null {
 /** A press that came to nothing: `next`, the card that offers it again, takes its place in the command. Without one, what the answer says. */
 export function nothingCame(w: Cards, q: Question, next: Question | null): string | null {
   if (!next || !isStepCard(next)) return saidWith(w, q, nothing(q.id));
-  for (const x of w.questions) if (x.together?.cards.includes(q.id)) x.together.cards = x.together.cards.map(id => id === q.id ? next.id : id);
-  if (q.together) { const { cards, stuck } = q.together; next.together = { cards, ...(stuck ? { stuck } : {}) }; delete q.together; }
+  for (const x of w.questions) if (x.together?.cards.includes(q.id)) x.together.cards = [...new Set(x.together.cards.map(id => id === q.id ? next.id : id))];
+  // One that was open already has what its own command waits on: the last command counts.
+  if (q.together && next.follows === q.id) { const { cards, stuck } = q.together; next.together = { cards, ...(stuck ? { stuck } : {}) }; }
+  delete q.together;
   return null;
 }
 
