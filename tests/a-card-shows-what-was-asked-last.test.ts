@@ -54,6 +54,17 @@ test("without replaces the open card stays, and the reply says what it still sho
   assert.doesNotMatch(ask(w, OLD).instruction, /still shows/);
 });
 
+test("a card for an agent's own step is never the card an ask repeats: open or dismissed", () => {
+  for (const dismissed of [false, true]) {
+    const w = fresh(); call(w, OLD); w.questions[0]!.acts = [{ tool: "pr_step" }];
+    if (dismissed) dismissQuestion(w, "Q1", DEVELOPER, clock);
+    const before = structuredClone(w.questions[0]), left = dismissed ? [] : ["Q1"];
+    const r = call(w, NEW);
+    assert.deepEqual([r.createdIds, open(w), r.merged], [["Q2"], [...left, "Q2"], []]); assert.deepEqual(shows(w, "Q2"), NEW);
+    assert.equal(ask(w, NEW).question.id, "Q2"); assert.deepEqual(w.questions[0], before);
+  }
+});
+
 test("ask_question with replaces opens the new card with the new facts", () => {
   const w = fresh(); ask(w, OLD);
   assert.equal(ask(w, NEW, ["Q1"]).outcome, "superseded"); assert.deepEqual([open(w), shows(w, "Q2")], [["Q2"], NEW]);

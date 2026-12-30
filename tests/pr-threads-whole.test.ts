@@ -10,13 +10,13 @@ import { PrInbox, detailQuery, restThreadsQuery, rowNode, threadsByIdQuery, whol
 const NOW = Date.parse("2026-05-06T10:00:00Z");
 const REPO = "birch-co/web";
 let made = 0;
-const wrote = (login: string) => ({ author: { login } });
-const thread = (isResolved: boolean, by = "oskar-rev", reply?: string) => ({ id: `T${made++}`, isResolved, first: { nodes: [wrote(by)] }, comments: { nodes: [wrote(by), ...reply ? [wrote(reply)] : []] } });
+const wrote = (login: string, createdAt?: string) => ({ author: { login }, ...(createdAt ? { createdAt } : {}) });
+const thread = (isResolved: boolean, by = "oskar-rev", reply?: string, at?: string) => ({ id: `T${made++}`, isResolved, first: { nodes: [wrote(by)] }, comments: { nodes: [wrote(by), ...reply ? [wrote(reply, at)] : []] } });
 type Thread = ReturnType<typeof thread>;
 /** As the list reads them: who wrote comes by the thread's id (invariant 1516). */
 const bare = (c: ReturnType<typeof pageOf>) => ({ ...c, nodes: c.nodes.map(t => ({ id: t.id, isResolved: t.isResolved })) });
-/** As a request that asks for the first and the last comment gets them. */
-const ends = (t: Thread) => ({ ...t, comments: { nodes: t.comments.nodes.slice(-1) } });
+/** As a request that asks for the first and the last comment gets them: when the last was written only if it asks. */
+const ends = (query: string) => (t: Thread) => { const [{ author, createdAt }] = t.comments.nodes.slice(-1) as [ReturnType<typeof wrote>]; return { ...t, comments: { nodes: [/comments\(last: 1\) \{ nodes \{ createdAt /.test(query) && createdAt ? { author, createdAt } : { author }] } }; };
 /** GitHub's paging, in pages of 30 to keep the numbers small. */
 const pageOf = (all: Thread[], after = 0, size = 30) => ({ totalCount: all.length, pageInfo: { hasNextPage: after + size < all.length, endCursor: String(Math.min(after + size, all.length)) }, nodes: all.slice(after, after + size) });
 const pr = (n: number, all: Thread[]) => ({
@@ -37,13 +37,13 @@ function page(dir: string, threads: Record<number, Thread[]>, gh: { asked: strin
   return trackPersistence(dir, new PrInbox({
     dir, now: () => clock.now, on: () => true, workspaceOf: async () => null, act: async () => ({ state: "submitted", result: "ok" }),
     repoApi: checkedApi({ graphql: async (_repo: string, query: string, v: Record<string, unknown>) => {
-      if (query === restThreadsQuery(true)) return rest(v, c => ({ ...c, nodes: c.nodes.map(ends) }), 15); // half the list's page, as GitHub's
+      if (query === restThreadsQuery(true)) return rest(v, c => ({ ...c, nodes: c.nodes.map(ends(query)) }), 15); // half the list's page, as GitHub's
       const p = all().find(x => query === detailQuery(x.number)); if (p) gh.details = (gh.details ?? 0) + 1;
       return { data: { repository: { pullRequest: p && { ...p, rowCommits: { nodes: [] }, body: "", bodyHTML: "" } } } };
     } }) as PrInboxDeps["repoApi"],
     api: checkedApi({ accounts: async () => ["fern-dev"], graphqlAs: async (_a: string | null, query: string, v: Record<string, unknown>) => {
       if (query === restThreadsQuery(false)) return rest(v, bare);
-      if (query === threadsByIdQuery) return { data: { rateLimit, nodes: Object.values(threads).flat().filter(x => (v.ids as string[]).includes(x.id)).map(ends) } };
+      if (query === threadsByIdQuery) return { data: { rateLimit, nodes: Object.values(threads).flat().filter(x => (v.ids as string[]).includes(x.id)).map(ends(query)) } };
       if (/\bnodes\(ids:/.test(query)) gh.prs?.push(v.ids as string[]);
       if (/\bnodes\(ids:/.test(query)) return { data: { rateLimit, nodes: all().filter(p => (v.ids as string[]).includes(p.id)).map(p => ({ ...p, reviewThreads: bare(p.reviewThreads) })) } };
       return { data: { viewer: { login: "fern-dev" }, rateLimit, open: { nodes: all().map(p => ({ id: p.id, number: p.number, repository: p.repository })) }, merged: { nodes: [] }, requested: { nodes: [] } } };
@@ -172,6 +172,14 @@ test("a push or a re-request answers a change request on its page, whatever thre
   }
 });
 
+test("a reply past the first page counts from when it was written, on the PR's page as in the list", async t => {
+  for (const [at, answer] of [["2026-05-06T05:00:00Z", undefined], ["2026-05-06T07:00:00Z", "replied"]] as const) {
+    const inbox = page(await tempDir(t, "prs-whole-"), { 7: [...many(60, true), thread(false, "oskar-rev", "fern-dev", at)] }, { asked: [], pr: asked(6, "abc1234") });
+    assert.equal((await inbox.detail(`${REPO}#7`)).pr!.answered, answer, `its page, replied at ${at}`);
+    assert.equal((await inbox.read({ wait: true })).prs[0]!.answered, answer, `the list, replied at ${at}`);
+  }
+});
+
 test("the list says replied only when every thread was read, now or by the last read", async t => {
   const pr = asked(6, "abc1234"), first = thread(false, "oskar-rev", "fern-dev");
   const failed: { asked: string[]; down?: boolean; pr: object } = { asked: [], down: true, pr }, threads = { 7: [first, ...many(60, true)] };
@@ -186,6 +194,19 @@ test("the list says replied only when every thread was read, now or by the last 
   assert.equal(await row(), undefined, "one more came, and it wasn't read");
   const long = page(await tempDir(t, "prs-whole-"), { 7: [first, ...many(660, true)] }, { asked: [], pr });
   assert.equal((await long.read({ wait: true })).prs[0]!.answered, undefined, "past the limit");
+});
+
+test("a page of threads failed and the replies read are older than the change request: not answered, in the list and on its page", async t => {
+  for (const before of [true, false]) for (const [at, answer] of [["2026-05-06T06:30:00Z", undefined], ["2026-05-06T07:30:00Z", "replied"]] as const) {
+    const gh: { asked: string[]; down?: boolean; pr: object } = { asked: [], pr: asked(6, "abc1234"), down: !before };
+    const inbox = page(await tempDir(t, "prs-whole-"), { 7: [thread(false, "oskar-rev", "fern-dev", at), ...many(60, true)] }, gh);
+    const list = async () => (await inbox.read({ wait: true, fresh: true })).prs[0]!.answered, own = async () => (await inbox.detail(`${REPO}#7`, { again: true })).pr!.answered;
+    if (before) assert.deepEqual([await list(), await own()], ["replied", "replied"], "read whole, for the first request");
+    gh.down = true; gh.pr = asked(7, "abc1234"); // Oskar asks again, on the head
+    // Read whole before, the list knows the rest, so only when the reply was written decides. Never read whole, nothing does.
+    assert.equal(await list(), before ? answer : undefined, `the list, read whole before: ${before}, replied at ${at}`);
+    if (!answer) assert.equal(await own(), undefined, `its page, read whole before: ${before}`);
+  }
 });
 
 test("a page of the rest costs a point, with or without who wrote", () => {

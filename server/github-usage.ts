@@ -111,18 +111,24 @@ export class GithubUsage {
     if (!this.o.dir || this.timer) return;
     this.timer = setTimeout(() => { this.timer = null; void this.save(); }, SAVE_MS); this.timer.unref?.();
   }
-  /** Keeps the counts in `dir` (github-usage.json), read back now: the worker's one counter survives a restart. */
-  async attach(dir: string): Promise<void> { this.o.dir = dir; await this.load(); }
+  /** Keeps the counts in `dir` (github-usage.json), read back once: they join what was counted since this worker started. */
+  async attach(dir: string): Promise<void> { this.o.dir = dir; await this.load(); if (this.dirty) this.touch(); }
   async load(): Promise<void> {
     if (!this.o.dir) return;
     const raw = await readFile(join(this.o.dir, FILE), "utf8").catch(() => null);
     const parsed = raw ? savedSchema.safeParse((() => { try { return JSON.parse(raw); } catch { return null; } })()) : null;
     if (!parsed?.success) return;
-    for (const r of parsed.data.rows) this.rows.set(`${r.m}|${r.path}|${r.bucket}|${r.account}`, r);
-    for (const b of parsed.data.budgets) this.counters.set(`${b.account}|${b.bucket}`, capCounters([...(this.counters.get(`${b.account}|${b.bucket}`) ?? []).filter(c => c.resetAt !== b.resetAt), b]));
-    for (const c of parsed.data.commands) this.commands.set(`${c.m}|${c.command}`, c);
-    for (const h of parsed.data.holds) this.holdsNow.set(`${h.account}|${h.bucket}`, h);
-    for (const t of parsed.data.times) this.times.set(`${t.path}|${t.bucket}`, t);
+    for (const r of parsed.data.rows) {
+      const key = `${r.m}|${r.path}|${r.bucket}|${r.account}`, now = this.rows.get(key);
+      this.rows.set(key, now ? { ...r, calls: r.calls + now.calls, units: r.units + now.units, failed: r.failed + now.failed, notModified: r.notModified + now.notModified, held: r.held + now.held } : r);
+    }
+    for (const b of parsed.data.budgets) {
+      const key = `${b.account}|${b.bucket}`, now = this.counters.get(key) ?? [], same = now.find(c => c.resetAt === b.resetAt);
+      if (!same || same.at <= b.at) this.counters.set(key, capCounters([...now.filter(c => c !== same), b]));
+    }
+    for (const c of parsed.data.commands) { const key = `${c.m}|${c.command}`; this.commands.set(key, { ...c, count: c.count + (this.commands.get(key)?.count ?? 0) }); }
+    for (const h of parsed.data.holds) { const key = `${h.account}|${h.bucket}`; if (!((this.holdsNow.get(key)?.until ?? 0) > h.until)) this.holdsNow.set(key, h); }
+    for (const t of parsed.data.times) { const key = `${t.path}|${t.bucket}`, now = this.times.get(key); this.times.set(key, { ...t, lastOkAt: now?.lastOkAt ?? t.lastOkAt, lastFailedAt: now?.lastFailedAt ?? t.lastFailedAt }); }
     this.prune();
   }
   async save(): Promise<void> {

@@ -140,8 +140,9 @@ test("prs-undo-takes-it-back: the write takes back on GitHub with DELETE …/req
 test("prs-undo-takes-it-back: pr_batch takes every inverse with the same plan → confirm, and remove_reviewers needs its list", () => {
   const tool = RPC_TOOLS.find(t => t.name === "pr_batch")!;
   assert.equal(tool.kind, "planned");
-  for (const inv of Object.values(UNDO_OF)) assert.ok(tool.input.safeParse({ action: inv, keys: ["example/app#1"], ...(inv === "remove_labels" ? { labels: ["bug"] } : inv?.startsWith("remove_") ? { [inv.slice(7)]: ["rin-q"] } : {}) }).success, inv);
+  for (const inv of Object.values(UNDO_OF)) assert.ok(tool.input.safeParse({ action: inv, keys: ["example/app#1"], ...(inv === "auto_merge_off" ? { reason: "The build is red" } : {}), ...(inv === "remove_labels" ? { labels: ["bug"] } : inv?.startsWith("remove_") ? { [inv.slice(7)]: ["rin-q"] } : {}) }).success, inv);
   assert.equal(tool.input.safeParse({ action: "remove_reviewers", keys: ["example/app#1"] }).success, false);
+  assert.equal(tool.input.safeParse({ action: "auto_merge_off", keys: ["example/app#1"] }).success, false, "an agent that stops a merge says why");
 });
 
 test("prs-undo-takes-it-back: the page shows the toast and drops the pane's separate Back to draft", async () => {

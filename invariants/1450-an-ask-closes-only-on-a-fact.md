@@ -1,6 +1,6 @@
 1450. **An ask closes only on a fact** (`an-ask-closes-only-on-a-fact`). Follow-up closes an open ask by itself only when a
-   fact settles all of it: every PR it names merged or closed, one of them after it was asked, and nothing else is asked; its task
-   dropped as not needed; the very same question answered in another workspace. Whose approval it wants ("get dana or lee to
+   fact settles all of it: every PR it names merged or closed, one of them after it was asked, and nothing else is asked; the pull request of a card
+   for an agent's own step over since it was asked; its task dropped as not needed; the very same question answered in another workspace. Whose approval it wants ("get dana or lee to
    approve #12") and a PR's own title or words that only say how those PRs go in are no second thing; a sentence with any other word may be one. Doubt keeps it, however old: a number that could be two
    repositories', words that may ask for more ("check production after #12 merged"), a question whose task was marked done.
    An agent that then says it is done hears that its ask is still open, and why (`an-ask-can-be-taken-back`).

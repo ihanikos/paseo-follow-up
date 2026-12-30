@@ -82,7 +82,7 @@ export class InboxStore {
   /** `writeMs` 0 writes each real change through at once (tools, tests); the worker passes INBOX_WRITE_MS. */
   constructor(readonly directory: string, private now: () => number = Date.now, private writeMs = 0) {
     this.persist = new WriteBehind({
-      path: this.path, delayMs: writeMs, encode: inboxJsonParts,
+      path: this.path, delayMs: writeMs, encode: inboxJsonParts, forget: () => { this.saved = this.unsaved = null; },
       onWritten: state => { this.written = { at: this.now() }; this.saved = state; if (this.unsaved === state) this.unsaved = null; this.writes++; },
     });
   }
@@ -97,7 +97,7 @@ export class InboxStore {
     if (this.unsaved) return this.unsaved;
     if (this.saved) return this.saved;
     let state: InboxState;
-    try { state = inboxStateSchema.parse(JSON.parse(await readFile(this.path, "utf8"))); }
+    try { state = inboxStateSchema.parse(JSON.parse(await this.persist.read())); }
     catch (error) {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") return emptyInbox();
       throw new Error("The Needs-you inbox could not be read. Restore inbox.json or remove it to start fresh.");
@@ -388,6 +388,16 @@ export function pauseSource(p: GuardPause): { note: string | null; resetsAt: str
 export type Root = { rootId: string; subagent: AgentInfo | null; delegated: boolean };
 const DAY = 24 * 3_600_000;
 /** A cached directory snapshot younger than this answers a list without asking Paseo again. */
+/**
+ * The deliveries Follow-up remembers: an hour of them, newest 200, and what it delivered for the developer for 30 days, so a
+ * request they sent from a line still counts as theirs when the work takes days (only-their-message-counts).
+ */
+const LEDGER_MS = 3_600_000, THEIRS_MS = 30 * 86_400_000, LEDGER_MAX = 200, THEIRS_MAX = 400;
+export function keptLedger<L extends { at: string; by?: string; action?: string; messageId: string | null }>(ledger: readonly L[], now: number): L[] {
+  const recent = new Set(ledger.filter(l => now - Date.parse(l.at) < LEDGER_MS).slice(-LEDGER_MAX));
+  const theirs = new Set(ledger.filter(l => l.by === "developer" && !l.action && l.messageId && now - Date.parse(l.at) < THEIRS_MS).slice(-THEIRS_MAX));
+  return ledger.filter(l => recent.has(l) || theirs.has(l));
+}
 const LIST_FRESH_MS = 3_000;
 /** The longest one directory call (list agents, clear the unread dot) may stay in flight. */
 const DIRECTORY_MS = 20_000;
@@ -906,17 +916,17 @@ export class Inbox {
   }
 
   /** Written before Follow-up sends, so the classifier recognises its own messages. */
-  async noteDelivery(agentId: string, messageId: string | null, by?: "developer" | `agent:${string}`): Promise<void> {
-    const at = this.iso();
+  async noteDelivery(agentId: string, messageId: string | null, by?: "developer" | `agent:${string}`, /** When they wrote it, for one that waited. */ written?: string): Promise<void> {
+    const at = written ?? this.iso();
     // One entry per message: a resend (or the send after the click noted it) keeps the first, which says who sent it.
     if (messageId && (await this.store.snapshot()).ledger.some(l => l.agentId === agentId && l.messageId === messageId)) return;
-    await this.store.mutate(state => { state.ledger = [...state.ledger.filter(l => this.now() - Date.parse(l.at) < 3_600_000), { agentId, messageId, at, ...(by ? { by } : {}) }].slice(-200); });
+    await this.store.mutate(state => { state.ledger = keptLedger([...state.ledger, { agentId, messageId, at, ...(by ? { by } : {}) }], this.now()); });
   }
 
   /** An agent's Follow-up action (agent parity), kept beside the deliveries as `by: "agent:<id>"`. Not a message. */
   async noteAction(by: string, agentId: string, action: string): Promise<void> {
     const at = this.iso();
-    await this.store.mutate(state => { state.ledger = [...state.ledger.filter(l => this.now() - Date.parse(l.at) < 3_600_000), { agentId, messageId: null, at, by, action }].slice(-200); });
+    await this.store.mutate(state => { state.ledger = keptLedger([...state.ledger, { agentId, messageId: null, at, by, action }], this.now()); });
   }
 
   /**
@@ -931,7 +941,7 @@ export class Inbox {
    * recorded answer instead of sending it twice. The messageId is derived from it, so Paseo's own receipts also make a
    * resend a no-op.
    */
-  async briefAction(agentId: string, input: { briefId: string; decisionId?: string; choice?: string; words?: string; choices?: { decisionId: string; choice: string; words?: string }[]; move?: "retry" | "done"; answerId?: string; images?: ImageRef[]; reply?: string }, actor: Actor = DEVELOPER): Promise<Brief> {
+  async briefAction(agentId: string, input: { briefId: string; decisionId?: string; choice?: string; words?: string; choices?: { decisionId: string; choice: string; words?: string }[]; move?: "retry" | "done"; answerId?: string; images?: ImageRef[]; reply?: string; /** What Follow-up saw of the command, with Done (invariant 1537). */ note?: string }, actor: Actor = DEVELOPER): Promise<Brief> {
     const state = await this.store.snapshot();
     const b = state.entries[agentId]?.brief;
     // The same answer again (Retry after a lost reply, a double click): what was recorded, and delivery resumed if it had failed.
@@ -972,7 +982,7 @@ export class Inbox {
       text = briefReply(b.ask, input.reply); event = { type: "reply" };
     } else if (input.move === "done") {
       if (b.kind !== "action") throw new Error("Only an Action brief can be marked done. Answer a decision with its options.");
-      text = `Done: ${b.ask}`; event = { type: "done" };
+      text = `Done: ${b.ask}${input.note ? `\n${input.note}` : ""}`; event = { type: "done" };
     } else if (input.choices) {
       // A multi-decision card sends every pick in one message; at least one, each a real option of its decision.
       const picks: Record<string, string> = {}; const words: Record<string, string> = {};
@@ -1035,6 +1045,21 @@ export class Inbox {
     }
     this.after(() => this.flush(appends));
     return result;
+  }
+
+  /** Open asks of this workspace that show this command (invariant 1537). */
+  async commandBriefs(workspaceId: string, command: string): Promise<{ agentId: string; brief: Brief }[]> {
+    return Object.entries((await this.store.snapshot()).entries).flatMap(([agentId, e]) => e.brief?.state === "open" && e.brief.command === command && e.brief.workspaceId === workspaceId ? [{ agentId, brief: e.brief }] : []);
+  }
+  /** Its command is running from the card (`running`), or how it ended (`ran`): one takes the other's place. */
+  async commandIs(agentId: string, briefId: string, now: Pick<Brief, "ran" | "running">): Promise<void> {
+    await this.store.mutate(s => { const b = s.entries[agentId]?.brief; if (b?.id === briefId && b.state === "open") { b.ran = now.ran; b.running = now.running; } });
+  }
+  /** No brief says this terminal's command runs any more, whatever became of the brief (`running-means-heard`). */
+  async notRunning(terminal: string): Promise<boolean> {
+    const has = (b: Brief | null | undefined) => b?.running?.terminal === terminal;
+    if (!Object.values((await this.store.snapshot()).entries).some(e => has(e.brief))) return false;
+    await this.store.mutate(s => { for (const e of Object.values(s.entries)) if (has(e.brief)) delete e.brief!.running; }); return true;
   }
 
   /** Background work after an RPC replied; failures are kept on the record, never thrown at nobody. Tests await `idle()`. */
@@ -1637,7 +1662,7 @@ export class Inbox {
       // (a-running-agent-is-not-finished, running-is-not-stale).
       const running = ["running", "initializing"].includes(agent.status);
       const turnStartedAt = !running ? null : turn ? new Date(turn.at).toISOString() : agent.lastUserMessageAt ?? null;
-      const flagged = liveFlag(agent.status, e?.needs ?? null, e?.brief ? { kind: e.brief.kind, source: e.brief.source, state: e.brief.state, ask: e.brief.ask, questionIds: e.brief.questionIds, at: e.brief.at, ...(reviewersBriefPr(e.brief) ? { prKey: reviewersBriefPr(e.brief)! } : {}), ...(e.brief.quiet ? { quiet: true } : {}) } : null, turnStartedAt, !!agent.backgroundWork, this.waitingMains.has(agent.id));
+      const flagged = liveFlag(agent.status, e?.needs ?? null, e?.brief ? { kind: e.brief.kind, source: e.brief.source, state: e.brief.state, ask: e.brief.ask, questionIds: e.brief.questionIds, at: e.brief.at, ...(reviewersBriefPr(e.brief) ? { prKey: reviewersBriefPr(e.brief)! } : {}), ...(e.brief.quiet ? { quiet: true } : {}), ...(e.brief.running || e.brief.ran ? { commandAt: `${(e.brief.running ?? e.brief.ran)!.at}${e.brief.running?.asks ? " asks" : ""}`, ...(e.brief.running ? { running: true, ...(e.brief.command ? { command: clipText(e.brief.command, 200) } : {}), ...(e.brief.running.asks ? { asks: true } : {}) } : {}) } : {}) } : null, turnStartedAt, !!agent.backgroundWork, this.waitingMains.has(agent.id));
       const live = alerted.has(agent.id) ? besideAlert(flagged) : flagged;
       return {
       agentId: agent.id, workspaceId: agent.workspaceId, title: agent.title || "Agent",

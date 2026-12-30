@@ -145,3 +145,12 @@ test("judging changes nothing it reads", () => {
   const a = Object.freeze(ask()), f = Object.freeze(facts());
   judgeAsk(a, f); assert.deepEqual(a, ask());
 });
+
+test("a card for an agent's step closes once its pull request merged or was closed after it asked", () => {
+  const step = { title: "Mark acme/app#12 ready for review?", body: ["\"Follows up on #7\".", "An agent would like to do this."], options: ["Do it", "Not now"], step: ["acme/app#12"] };
+  assert.equal(closes(step).reason, "#12 merged.");
+  const v = closes(step, facts({ "acme/app#12": { ...merged(), state: "CLOSED" } })); assert.deepEqual([v.rule, v.reason], ["pr-ended", "#12 was closed."]);
+  stays(step, facts({ "acme/app#12": { state: "OPEN", endedAt: null, openedAt: null } })); stays(step, facts({}));
+  stays({ ...step, title: "Reopen acme/app#12?" }, facts({ "acme/app#12": { ...merged(8), state: "CLOSED" } }));
+  stays({ ...step, step: ["acme/app#12", "acme/app#13"] }, facts({ "acme/app#12": merged(), "acme/app#13": { state: "OPEN", endedAt: null, openedAt: null } }));
+});

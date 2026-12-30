@@ -1,0 +1,1 @@
+- Hebrew and Arabic mixed with English now read in the right order in questions, answers, cards and pull request pages, also when a sentence starts with an English word.

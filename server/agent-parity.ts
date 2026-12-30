@@ -1,3 +1,4 @@
+import { stopReason, WHY_STOPPED } from "./pr-steps-gate";
 import { randomUUID } from "node:crypto";
 import { archiveAllConfirm } from "../shared/finish";
 import { REVIEW_ACTIONS, archiveReviewSettingSchema, type ReviewView } from "../shared/archive-review";
@@ -184,7 +185,8 @@ export const RPC_TOOLS: readonly RpcTool[] = [
   { name: "pr_batch", rpc: "follow.pr-batch", kind: "planned", before: { rpc: "follow.pr-batch-plan", input: a => ({ action: a.action, keys: a.keys, ...batchNames(a), by: "agent" }) },
     toRpc: a => ({ action: a.action, keys: a.keys, ...batchNames(a), by: "agent" }),
     input: z.strictObject({ action: z.enum(BATCH_ACTIONS), keys: z.array(prKeySchema("Use owner/repo#number keys from pr_inbox.")).min(1).max(BATCH_KEYS_MAX), reviewers: z.array(reviewerLoginSchema).min(1).max(MAX_REVIEWERS).optional(),
-      labels: z.array(z.string().trim().min(1).max(100)).min(1).max(MAX_REVIEWERS).optional(), assignees: z.array(reviewerLoginSchema).min(1).max(MAX_REVIEWERS).optional(), ...confirm })
+      labels: z.array(z.string().trim().min(1).max(100)).min(1).max(MAX_REVIEWERS).optional(), assignees: z.array(reviewerLoginSchema).min(1).max(MAX_REVIEWERS).optional(), reason: stopReason, ...confirm })
+      .refine(a => !["auto_merge_off", "dequeue"].includes(a.action) || !!a.reason, { message: WHY_STOPPED })
       .refine(a => !!a.labels === a.action.endsWith("_labels") && !!a.assignees === a.action.endsWith("_assignees"), { message: "labels goes with add_labels and remove_labels (and is needed there), assignees with add_assignees and remove_assignees." })
       .refine(a => !a.reviewers || a.action === "add_reviewers" || a.action === "remove_reviewers", { message: "reviewers goes only with add_reviewers (Pick reviewers…) or remove_reviewers." })
       .refine(a => a.action !== "remove_reviewers" || !!a.reviewers?.length, { message: "remove_reviewers needs reviewers: the logins whose review request to take back." }) },
@@ -448,6 +450,8 @@ export const PARITY: Record<string, { tools: readonly string[]; note?: string } 
   "follow.follow-settings": { tools: ["follow_settings"] },
   "follow.archive-finished": { tools: ["archive_finished"] },
   "follow.archive-review-act": { tools: ["archive_review_act"], note: "The card's Keep, x and Try again. archive only retries what the developer picked; any other id is marked suggested." },
+  "follow.terminal-run": { exempt: "Prepares the tab the developer opens to run an ask's command themselves (a-typed-command-reports-its-end); only a person runs one. An agent opens a terminal with Paseo's create_terminal." },
+  "follow.command-run": { exempt: "Runs an ask's command on its card: a person's own press, never an agent's (run-on-the-card). An agent runs commands itself, or in a terminal with Paseo's create_terminal." },
   "follow.archive-review-pick": { exempt: "The archive review card's Archive: the developer's own pick, never an agent's (invariant review-archives-only-picks). archive_review_act retries a pick or marks a row suggested." },
   "follow.set-follow-settings": { tools: ["set_follow_settings"] },
   "follow.report-destination": { tools: ["set_report_destination"], note: "its dry run shows the current destination as before" },

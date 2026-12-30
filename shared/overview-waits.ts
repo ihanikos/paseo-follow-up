@@ -8,7 +8,7 @@ import { lowerLead } from "./now";
 import { ownerWait, HELD_REASON, sendingOf, sinceWords } from "./sending";
 import { ownerName, ownerRepairFor, ownerSent } from "./owner-line";
 import { reviewAsks } from "./send-decision";
-import { someoneElses, waitingOnWords, waitsOnReviewer } from "./pr-ownership";
+import { answersWait, someoneElses, waitingOnWords, waitsOnReviewer } from "./pr-ownership";
 import { refIn } from "./forge";
 
 /**
@@ -69,6 +69,7 @@ function why(p: Pr, w: Workspace, now: number, hold: string | null): Why {
   // A required check cancelled with nothing newer (invariant 855): not a failure, it needs a rerun.
   if (checks === "cancelled") return { code: "fix", words: "a required check was cancelled" };
   if (reviewAsks(s) || s.otherFailedChecks?.length) return { code: "threads", words: "waits on the agent's reply" };
+  if (answersWait(s)) return { code: "threads", words: "its answers wait for you" };
   if (s.draft) return { code: "draft", words: "its agent marks it ready" };
   // Answered review waits on its reviewer (invariant 383).
   const reviewer = waitsOnReviewer(s);

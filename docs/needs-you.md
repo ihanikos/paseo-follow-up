@@ -241,6 +241,29 @@ one-group filter, keyboard walk, Display's filters, search, phones), but its num
   workspace on its own host (`ownerPaseoFor`, `hostIdFor`), writes the command without a newline, and focuses the tab
   through the app (`openInTerminal`). The developer presses Enter. A second press focuses the same tab without typing
   again. Hosts that can't create or focus a terminal hide the button; phones keep it.
+- **A command typed by Open in terminal reports its end** (`a-typed-command-reports-its-end`, invariant 1537). The tab
+  starts the developer's own shell through a start script (`follow.terminal-run`, `server/terminal-runs.ts`,
+  `server/terminal-shell.ts`; the rules in `shared/terminal-run.ts`). Worked: the ask is settled as Done, with a note
+  for the agent. Failed: the ask stays, its card says so (at once on an open card: the row's `commandAt`), and the agent gets one message unless the command is run again
+  within 15 seconds. Exit code and time only, never the output. Other shells get the plain terminal.
+- **An ask's command runs on its card** (`run-on-the-card`, invariant 1551). Run (`follow.command-run`) has the worker
+  create the terminal at the card's width, wait for its shell and type the command (`TerminalRuns.run`); the ask carries
+  `running` until its end. The card's terminal (`client/run-terminal.tsx`) paints rows the worker draws
+  (`server/terminal-screens.ts` with Paseo's own terminal code, `server/terminal-ghostty.ts` from 0.23, feed `follow.terminal-feed`, rows and links in `shared/terminal-screen.ts`) and writes
+  keys to Paseo directly. Only while such a card is on screen; nothing it draws is saved. `shared/hard-to-undo.ts` picks the
+  commands whose Run is a red outline.
+- **The agent gets the output, a sign-in's never** (`the-agent-gets-the-output`, invariant 1553). The switch on the card
+  goes with Run (`share`). At the end the worker reads the terminal once, keeps that command's lines
+  (`shared/terminal-output.ts`) in a private file (`server/terminal-output.ts`) and names it to the agent; a failure's
+  message also carries the last 20 lines. Anything that reads as a key or token is left out (`withoutSecrets`).
+- **A command that asks says so** (`a-command-that-asks-says-so`, invariant 1558). While a Run runs, `AskWatch`
+  (`server/terminal-asks.ts`, Linux) looks once a second whether its program waits for the developer; the rule is
+  `asksNow` (`shared/terminal-asks.ts`), and `SignInWait` there for a sign-in whose page is still to be opened. `running.asks` then says so on the card and the row. A command that doesn't end is
+  told to the agent once (`stillMessage`).
+- **A running command needs nobody** (`a-running-command-needs-nobody`, invariant 1564). While it runs and asks nothing its ask
+  is out of Needs you and every count (`runsNow`, `shared/questions.ts`); the row says "Running ..." under Working and the
+  card keeps its terminal and Stop, uncounted. The worker presses Stop's Ctrl+C (`follow.command-run` with `stop`), so an
+  end after it closes the ask and tells the agent (`stoppedMessage`) instead of coming back as a failure.
 - **Open in terminal lands on the tab it typed into** (`open-in-terminal-lands-on-typed-tab`). A focus call that
   returns is not proof: Paseo's plugin `focus()` returns nothing, and on 2026-12-20 it left an older terminal tab in
   front while the card said "Typed in the terminal". After focusing, `openInTerminal` reads which tab Paseo's
@@ -702,7 +725,7 @@ about a card (`cardKey`), a free question has `cardKey: null`. Design: `DESIGN.m
   contributor, every provider), ≈194 tokens a session (tool 151, line 43; `tests/tool-budget.test.ts`). Main agents
   and contributors list it; untracked roots and recovery sessions have no board and don't. The row is delivered at
   once (it is in that chat) and owed by the caller, so the turn's end settles it. No doubles (`ContextRequests.note`):
-  a question delivered to the agent and still asking (`/ask`, the field, More context) is returned instead
+  a question delivered to the agent and still asking in the same words, or of four words or more inside a longer one (`/ask`, the field, More context) is returned instead
   (`already: true`), and a second call in the turn returns the first, with sharper words if given. The chat shows one
   quiet moment row, "Added to Your questions" (`TOOL_PRESENTATION`, the recorded words on expand); a refusal stays
   Paseo's failed tool call. The card reads "Asking · in chat · just now", then "Answered · in chat · just now"
@@ -724,7 +747,9 @@ about a card (`cardKey`), a free question has `cardKey: null`. Design: `DESIGN.m
   folds it; the link shows only when the text is clipped (measured, not guessed). No backstop guesses unrecorded
   questions (the harness measures recall, docs/testing.md).
 - **The answer, reliably** (`your-question-always-gets-its-answer`): `context_reply {requestId, text}` first (≤4000
-  chars, a corrected reply wins). Else **turn-end capture**: the end of the first turn that had it takes the agent's final
+  chars, a corrected reply wins, and one with another text than what the question had settled with is unread again: "Answered ·
+  corrected", `late`). Else **turn-end capture**: the end of the first turn that had it (`server/turn-answer.ts`: it began with
+  the question, or made a tool call after the question joined it; a report that was already being written doesn't count) takes the agent's final
   message after the question's own message in that turn (`capturedAnswer`; `questionAt` finds it, an agent's question too): its last assistant message, joined with
   the Codex pieces right before it (Codex sends one reply as several messages, each after the first led by a `---`
   line Paseo adds), each without that line (`finalMessage`); a chat question's capture does the same, from the items the worker already
@@ -1368,7 +1393,8 @@ list, each ask with all it says, with `still_needed` and answer with `keep_or_dr
 
 Invariant `an-ask-closes-only-on-a-fact` (1450). Follow-up closes an open ask by itself once what it asked for happened.
 `judgeAsk` (`shared/outdated-asks.ts`) decides, always with the reason: close, move to Still needed?, or keep. It closes only on a fact that
-settles the whole ask: every PR it names merged or closed, one of them after it was asked; its task dropped as not needed; or the
+settles the whole ask: every PR it names merged or closed, one of them after it was asked; for a card about an agent's step
+(`OpenAsk.step`), its pull request merged or was closed after it was asked, whatever its words; its task dropped as not needed; or the
 very same question answered in another workspace. "Get dana or lee to approve #12" is such an ask too, and so are words beside it
 that only say how the PRs go in ("Both need one approval", "Reply here when it's done") and a PR's own title, read with its state.
 A sentence with any other word may ask for more ("Paste the key here"), so the ask stays. In doubt it keeps: "Check production after

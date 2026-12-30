@@ -69,6 +69,9 @@ still controls focus. `tests/move-testids.test.ts` pins the strings, every rende
   web unless it labels a control-role `Pressable`; `tests/selectable-text.test.ts` keeps every surface on it. Content
   inside a control (an option card's description) opts back in with `copyable`. An explicit `selectable` is only
   needed for native, where the default is unchanged.
+- **A paragraph reads by its letters** (`a-paragraph-reads-by-its-letters`, `readsAs` in `shared/text-direction.ts`).
+  `RichText` and `CopyText` give each paragraph with Hebrew or Arabic in it its own direction, a list, a quote and a
+  table one direction as a whole, and code none of it. A text without those letters gets no style of ours.
 - **Agent-written text renders through `RichText`** (`client/rich-text.tsx`). Root cause of the unclickable artifact
   link: every surface put agent-written text in a plain `<Text>`. `linkify` in `shared/links.ts` turns http(s) URLs
   and `owner/repo#123` into links (no markdown). `tests/rich-text.test.ts` fails when a field an agent or the
@@ -928,7 +931,8 @@ group no longer counts it, the same as the Done card (a transform can only repla
   shows only when there is something to say: the workspace's first open question, up to two PR chips, or its live
   line. An agent's card shows it only when that agent is the workspace's main agent.
 - **`start_workspace` too:** its result with a `workspaceId` draws the same card (direct, through Codex, or through
-  `run_action`); a dry run stays Paseo's plain row. A workspace's card says "Open" beside its chevron.
+  `run_action`); a dry run stays Paseo's plain row. A start of the Assistant's answers before its workspace exists: it draws Dispatch's own row
+  (`DispatchRows`) from the record, with the workspace, how it went and Undo while it is offered. A workspace's card says "Open" beside its chevron.
   Once a turn ends, Paseo folds its calls, these cards included, behind the turn's summary row; the agent's reply has the link.
 - **States:** starting and creating (Follow-up's spinner); working and idle (tappable); closed, a session Paseo ended
   (the idle unload or a plugin reload), reads "Closed · Open chat" with a hollow dot and stays tappable, since the

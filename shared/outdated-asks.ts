@@ -28,11 +28,13 @@ export type OpenAsk = {
   archived: boolean;
   /** Its task was dropped as not needed. Never for one marked done: that may leave its question standing. */
   taskDropped: boolean;
+  /** Follow-up's own card for an agent's step (a-pr-step-needs-permission): the pull requests its press is about, and no others it mentions. */
+  step?: readonly string[];
 };
 export type AnsweredAsk = { id: string; /** As the reason names it: "Q3 in Parcel tracker". */ name?: string; title: string; body: readonly string[]; options: readonly string[]; links: readonly string[]; answeredAt: string; byDeveloper: boolean };
 /** `prs` by lower-case key; one that isn't there wasn't read. `quietDays`: Still needed?'s setting, null for Never. */
 export type AskFacts = { now: number; prs: ReadonlyMap<string, PrFact>; answered: readonly AnsweredAsk[]; quietDays: number | null };
-export type AskRule = "news" | "archived" | "task-dropped" | "pr-merged" | "pr-closed" | "answered-elsewhere" | "alike-elsewhere" | "repo-unsure" | "pr-unread" | "pr-open" | "pr-doubt" | "no-fact";
+export type AskRule = "news" | "archived" | "task-dropped" | "pr-merged" | "pr-closed" | "pr-ended" | "answered-elsewhere" | "alike-elsewhere" | "repo-unsure" | "pr-unread" | "pr-open" | "pr-doubt" | "no-fact";
 /** `doubt`: something it names is over, but not certainly the whole ask. */
 export type AskVerdict = { verdict: "close" | "still-needed" | "keep"; rule: AskRule; reason: string; doubt: boolean };
 
@@ -61,7 +63,8 @@ function readRefs(text: string, repos: readonly string[]): { text: string; keys:
 }
 
 /** Every PR an ask names, by lower-case key, and the references whose repository isn't certain. */
-export function namedPrs(a: Pick<OpenAsk, "title" | "body" | "options" | "links" | "repos">): { keys: string[]; unsure: string[] } {
+export function namedPrs(a: Pick<OpenAsk, "title" | "body" | "options" | "links" | "repos" | "step">): { keys: string[]; unsure: string[] } {
+  if (a.step) return { keys: a.step.map(k => k.toLowerCase()), unsure: [] };
   const read = readRefs([a.title, ...a.body, ...a.options].join("\n"), a.repos);
   const keys = [...read.keys, ...linkedPrs(a.links)], unsure = [...read.unsure];
   // Naming one other repository is enough for a bare number to mean that one.
@@ -171,6 +174,12 @@ function judgePrs(a: OpenAsk, f: AskFacts): AskVerdict | null {
   const refs = (of: typeof read) => of.map(p => p.ref).join(", ");
   const unread = read.filter(p => !p.fact); if (unread.length) return keep("pr-unread", `${refs(unread)} isn't read.`);
   const open = read.filter(p => p.fact!.state === "OPEN"); if (open.length) return keep("pr-open", `${refs(open)} is open.`);
+  if (a.step) {
+    // Its card promises this. One asked for after that knew it: reopening it, or a last comment.
+    const after = read.every(p => Date.parse(p.fact!.endedAt ?? "") > Date.parse(a.askedAt)), how = (s: PrFact["state"]) => refs(read.filter(p => p.fact!.state === s));
+    if (!after) return keep("pr-doubt", `${refs(read)} was over before this was asked, as far as its times say.`, true);
+    return { verdict: "close", rule: "pr-ended", reason: [how("MERGED") && `${how("MERGED")} merged.`, how("CLOSED") && `${how("CLOSED")} was closed.`].filter(Boolean).join(" "), doubt: false };
+  }
   const closed = read.filter(p => p.fact!.state === "CLOSED"), landed = read.filter(p => p.fact!.state === "MERGED");
   const over = [landed.length ? `${refs(landed)} merged` : "", closed.length ? `${refs(closed)} closed without merging` : ""].filter(Boolean).join(" and ");
   const asked = Date.parse(a.askedAt), time = (t: string | null) => Date.parse(t ?? "");

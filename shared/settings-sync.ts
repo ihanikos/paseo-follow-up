@@ -51,7 +51,7 @@ export const SETTING_SCOPE = {
     sidebar_view_request: "record",
   },
   /** Paseo host settings document `questions` (shared/questions.ts). */
-  questions: { mode: "yours", secret_lifetime: "yours", still_needed_after: "yours", still_needed_hidden_until: "yours" },
+  questions: { mode: "yours", secret_lifetime: "yours", still_needed_after: "yours", still_needed_hidden_until: "yours", own_ideas: "yours" },
   /** `state.json` (shared/model.ts `stateSchema`): Settings -> Agents's fields; the rest is tracked work. */
   state: {
     version: "record", workspaces: "record", projectDefaults: "project", enable_follow_every: "yours", enable_auto_sends_default: "yours",
@@ -68,7 +68,7 @@ export const SETTING_SCOPE = {
   /** `reviewers.json` (shared/reviewers.ts). */
   reviewers: { version: "record", repos: "project", defaults: "yours", migratedAt: "record" },
   /** `dispatch.json` (shared/dispatch.ts): Dispatch's actions and rules; the records are data. */
-  dispatch: { version: "record", actions: "yours", rules: "project", bases: "project", noTeam: "yours", lastProjectId: "machine", records: "record", refused: "record" },
+  dispatch: { version: "record", actions: "yours", asIs: "yours", rules: "project", bases: "project", noTeam: "yours", lastProjectId: "machine", records: "record", refused: "record" },
   /** `updates.json` (server/updates.ts): the mode and channel follow the developer; each host installs on its own. */
   updates: { mode: "yours", channel: "yours", enable_whats_new: "yours", dismissed: "record", ready: "record", notes: "record", provenance: "record" },
   /** Settings of the jobs that run with the Assistant (invariant 478): saved to its host from any screen. */
