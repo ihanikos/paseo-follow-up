@@ -236,7 +236,7 @@ export class TelegramInbound {
   async start(): Promise<void> {
     let s: State;
     try { s = await this.read(); } catch (error) { this.startLater(error); return; }
-    this.unread = 0;
+    if (!s.chats.some(c => c.items.some(i => i.state === "transcribing" || i.state === "fetching"))) this.unread = 0;
     for (const chat of s.chats) { if (chat.batches?.length) void this.flush(chat.chatId, false); else this.schedule(chat.chatId); }
     this.pump();
     this.fetchAll(s);
@@ -252,6 +252,7 @@ export class TelegramInbound {
     (this.restart as { unref?: () => void }).unref?.();
   }
   private restart: ReturnType<typeof setTimeout> | null = null;
+  /** Failed reads in a row. A start alone doesn't end them while a clip or a picture waits: what it reads can come from memory, and only one that settles says the files can be read. */
   private unread = 0;
 
   stop(): void {
@@ -597,6 +598,7 @@ export class TelegramInbound {
             const voice = await this.o.transcribe(item.fileId!);
             await this.locked(async () => { item.text = voice.text; item.seconds = voice.seconds; item.heard = !!voice.text; await this.save(); });
           } catch (error) {
+            if (error instanceof NotRead) throw error; // no try of this note: it waits until the line's files can be read
             const unreadable = error instanceof UnreadableVoice;
             const tries = (item.tries ?? 0) + 1;
             this.o.log?.(`telegram: voice note ${item.updateId}: ${String((error as Error)?.message ?? error)}`);
@@ -635,6 +637,7 @@ export class TelegramInbound {
           // Its caption still goes: only the recording couldn't be read.
           if (settled !== "ready" && item.caption) { item.kind = "text"; item.text = item.caption; delete item.caption; item.undelivered = [...(item.undelivered ?? []), item.origin ? "a forwarded voice note" : "a voice note"]; item.state = "ready"; }
           await this.save(); });
+        this.unread = 0;
         this.schedule(chat.chatId);
       }
     })().catch(error => { if (error instanceof NotRead) this.startLater(error); else this.o.log?.(`telegram: transcribing stopped: ${String((error as Error)?.message ?? error)}`); }).finally(() => { this.pumping = null; });
@@ -646,7 +649,7 @@ export class TelegramInbound {
     if (this.stopped || !this.pictures || this.fetches.has(updateId)) return;
     this.fetches.add(updateId);
     void this.fetchItem(updateId, this.pictures)
-      .catch(error => { if (error instanceof NotRead) this.startLater(error); else this.o.log?.(`telegram: fetching an image stopped: ${String((error as Error)?.message ?? error).slice(0, 200)}`); })
+      .then(() => { this.unread = 0; }, error => { if (error instanceof NotRead) this.startLater(error); else this.o.log?.(`telegram: fetching an image stopped: ${String((error as Error)?.message ?? error).slice(0, 200)}`); })
       .finally(() => this.fetches.delete(updateId));
   }
   private async fetchItem(updateId: number, pictures: LineImages): Promise<void> {

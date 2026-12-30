@@ -16,6 +16,7 @@ import { dmEvent, FAKE_APP, FAKE_BOT_USER, FAKE_DEVELOPER, FAKE_TEAM, fakeSlack 
 import { tempDir, trackPersistence } from "./support/store-temp-dir";
 import { until } from "./support/until";
 import { JsonFileStore } from "../server/json-file-store";
+import { NotRead } from "../server/kept-file";
 import { LineOwed, OWED_FILE } from "../server/line-owed";
 import { BUNDLE_FILE, DecisionBundle } from "../server/decision-bundle";
 import { ANSWERS_FILE, AnswersBack } from "../server/answers-back";
@@ -168,4 +169,32 @@ test("what is owed on a line, decisions that wait and answers to tell: unreadabl
   for (const b of back) await b();
   await until(() => told.length === 1, "the decision goes on by itself");
   assert.deepEqual([await saved(at(OWED_FILE)), await saved(at(ANSWERS_FILE))], [files[OWED_FILE], files[ANSWERS_FILE]]);
+});
+
+test("a clip or a picture whose token can't be read waits, longer each time, and then arrives", async t => {
+  t.mock.method(Math, "random", () => 1); // the longest wait each time, so that growing is plain
+  const target = { kind: "assistant" as const }, app = appKey("xapp-invented"), waits: Record<string, number[]> = {}, went: string[] = [], logs: string[] = [], log = (l: string) => { logs.push(l); };
+  let readable = false;
+  const token = (name: string) => { (waits[name] ??= []).push(performance.now()); if (!readable) throw new NotRead("token", "EMFILE"); };
+  const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
+  const pictures = (name: string) => ({ store: { save: async (all: { name: string }[]) => all.map((p, n) => ({ id: `img-${name}-${n}`, name: p.name, mimeType: "image/png", bytes: png.length })), remove: async () => {} }, load: async () => { token(name); return png; } });
+  const picture = [{ name: "plan.png", words: "an image (plan.png)", bytes: png.length, type: "image/png", sources: [{ at: "file-1" }] }];
+  const voice = (name: string) => async () => { token(name); return { text: `words of the ${name}`, seconds: 2 }; };
+  const lines: { start(): Promise<void>; stop(): void }[] = [];
+  for (const what of ["clip", "picture"]) {
+    const tg = await tempDir(t, "line-read-wait-"), sl = await tempDir(t, "line-read-wait-"), deliver = (line: string) => async (...a: unknown[]) => { went.push(`${line} ${what}`); assert.doesNotMatch(String(a[line === "Telegram" ? 1 : 0]), /didn't arrive|couldn't/i); };
+    await save(join(tg, "inbound.json"), { version: 1, bot: "b", chats: [{ chatId: 7, name: "Dana", to: null, lastAt: 1, items: [{ updateId: 1, messageId: 1, at: 1, target, bot: "b", ...(what === "clip" ? { kind: "voice", text: "", state: "transcribing", fileId: "f" } : { kind: "text", text: "see this", state: "fetching", fetching: picture }) }] }], seen: [1], delivered: [], posts: [], sent: [] });
+    await save(join(sl, "inbound.json"), { version: 1, app, member: FAKE_DEVELOPER, dm: "D1", last: { ts: "1.1", root: "1.1" }, lastAt: 1, prevAt: null, batches: [], items: [{ key: "k", ts: "1.1", root: "1.1", at: 1, target, app, dm: "D1", text: what === "clip" ? "" : "see this", ...(what === "clip" ? { kind: "voice", transcribing: { url: "https://files.invalid/a", size: 9 } } : { fetching: picture }) }], seen: ["k"], threads: [], delivered: [], sent: [] });
+    lines.push(new TelegramInbound({ directory: tg, log, bot: async () => "b", withApi: async () => what === "clip" ? null : (token("Telegram picture"), png), targets: async () => [], transcribe: voice(`Telegram ${what}`), images: pictures(`Telegram ${what}`), deliver: deliver("Telegram"), quietMs: 1, retryMs: 20 } as never),
+      new SlackInbound({ directory: sl, log, app: async () => app, member: async () => FAKE_DEVELOPER, withApi: async () => null, transcribe: voice(`Slack ${what}`), images: pictures(`Slack ${what}`), deliver: deliver("Slack"), filter: (x: string) => x, quietMs: 1, retryMs: 20 } as never));
+  }
+  t.after(() => { for (const l of lines) l.stop(); });
+  for (const l of lines) void l.start();
+  const names = ["Slack clip", "Slack picture", "Telegram clip", "Telegram picture"];
+  await until(() => names.every(n => (waits[n]?.length ?? 0) >= 6), "each is tried six times", 30_000);
+  for (const n of names) assert.ok(waits[n]![5]! - waits[n]![4]! >= 300, `${n}: the fifth wait is long: ${waits[n]!.map(x => Math.round(x))}`);
+  assert.deepEqual(went, [], "nothing went without it");
+  readable = true;
+  await until(() => went.length === 4, "all four arrive", 30_000);
+  assert.deepEqual([...went].sort(), names);
 });

@@ -200,7 +200,7 @@ export class SlackInbound {
   async start(): Promise<void> {
     let s: State;
     try { s = await this.read(); } catch (error) { this.startLater(error); return; }
-    this.unread = 0;
+    if (!s.items.some(i => i.transcribing || i.fetching)) this.unread = 0;
     for (const item of s.items) { if (item.transcribing) this.clip(item.key); if (item.fetching) this.fetch(item.key); }
     if (s.batches.length) void this.flush(false); else this.schedule();
     if (s.notes?.length) this.notes.kick();
@@ -215,6 +215,7 @@ export class SlackInbound {
     (this.restart as { unref?: () => void }).unref?.();
   }
   private restart: ReturnType<typeof setTimeout> | null = null;
+  /** Failed reads in a row. A start alone doesn't end them while a clip or a picture waits: what it reads can come from memory, and only one that settles says the files can be read. */
   private unread = 0;
 
   stop(): void {
@@ -419,7 +420,7 @@ export class SlackInbound {
     if (this.stopped || !this.o.transcribe || this.clipping.has(key)) return;
     this.clipping.add(key);
     void this.transcribeItem(key)
-      .catch(error => { if (error instanceof NotRead) this.startLater(error); else this.o.log?.(`slack: a clip's transcription stopped: ${String((error as Error)?.message ?? error).slice(0, 200)}`); })
+      .then(() => { this.unread = 0; }, error => { if (error instanceof NotRead) this.startLater(error); else this.o.log?.(`slack: a clip's transcription stopped: ${String((error as Error)?.message ?? error).slice(0, 200)}`); })
       .finally(() => this.clipping.delete(key));
   }
 
@@ -442,6 +443,7 @@ export class SlackInbound {
     this.stopping.signal.addEventListener("abort", stop, { once: true });
     try { result = await Promise.race([this.o.transcribe(item.transcribing, abort.signal), over]); } catch (error) {
       if (this.stopped) return; // saved as transcribing: the next start runs it again
+      if (error instanceof NotRead) throw error; // the same, once the line's files can be read
       const message = String((error as Error)?.message ?? error);
       why = error instanceof NeedsFfmpeg ? slackText.clipNeedsFfmpeg : error instanceof MissingFilesScope ? slackText.clipNeedsScope
         : error instanceof UnreadableVoice ? slackText.clipUnreadable(/\((.*)\)\.$/.exec(message)?.[1] ?? message) : slackText.clipFailed(message);
@@ -483,7 +485,7 @@ export class SlackInbound {
     if (this.stopped || !this.pictures || this.fetches.has(key)) return;
     this.fetches.add(key);
     void this.fetchItem(key, this.pictures)
-      .catch(error => { if (error instanceof NotRead) this.startLater(error); else this.o.log?.(`slack: fetching images stopped: ${String((error as Error)?.message ?? error).slice(0, 200)}`); })
+      .then(() => { this.unread = 0; }, error => { if (error instanceof NotRead) this.startLater(error); else this.o.log?.(`slack: fetching images stopped: ${String((error as Error)?.message ?? error).slice(0, 200)}`); })
       .finally(() => this.fetches.delete(key));
   }
   /** The item with its images stored; one that couldn't be fetched is named in the thread with why, and to the agent. */
