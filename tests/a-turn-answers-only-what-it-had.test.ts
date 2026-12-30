@@ -7,7 +7,10 @@ import { fileTempDir, rm, trackPersistence } from "./support/store-temp-dir";
 import { AnswersBack } from "../server/answers-back";
 import { ContextRequests } from "../server/context-requests";
 import { compactionOnly } from "../server/inbox-classifier";
+import { batchFor } from "../server/line-images";
 import { comebacks } from "../server/outside-answers";
+import { channelInput } from "../shared/channel";
+import { envelopeText } from "../shared/queue";
 import { capturedAnswer } from "../shared/your-questions";
 import { readInTurn } from "../server/turn-answer";
 import { lookBack, readTurn } from "../server/turn-timeline";
@@ -295,4 +298,8 @@ test("a line's message that joined a running turn was read there only when the a
   assert.equal(readInTurn([asks, call, { type: "user_message", text: "And the first?" }, report], words), true, "before the next message too");
   assert.equal(readInTurn([asks, note("q1"), report], words), false, "another message isn't the agent's work");
   assert.equal(readInTurn([call, report], words), false, "it doesn't stand in that turn");
+  // As it goes out: quotes and line breaks as written, joined with another message, and the line about an image after it.
+  const quoted = channelInput({ channel: "slack", name: "", items: [{ kind: "text", text: 'Is it "Pier 4" & <b>not</b> 5?\n\nI\'m at the \'old\' one.', at: 0 }] } as never);
+  const image = batchFor({ provider: "no-images" } as never, quoted, [{ id: "i1", name: "map.png", type: "image/png", bytes: 10 } as never]).text;
+  for (const text of [quoted, quoted.trim(), image, envelopeText(["Another message", quoted])]) assert.equal(readInTurn([call, { type: "user_message", text }, call], quoted), true);
 });

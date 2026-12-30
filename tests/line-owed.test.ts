@@ -53,6 +53,7 @@ async function fixture(t: any, over: Partial<LineOwedOptions> = {}, directory?: 
     owns: (key: string) => owed.owns(key),
     restart: async () => { owed.stop(); owed = build(); await owed.start(); },
     kept: async () => (JSON.parse(await readFile(join(dir, OWED_FILE), "utf8")) as { owed: { key: string }[] }).owed.map(o => o.key),
+    outage: async () => (JSON.parse(await readFile(join(dir, OWED_FILE), "utf8")) as { outage: unknown }).outage,
   };
 }
 
@@ -318,16 +319,34 @@ test("a message that joined a running turn is answered by that turn only if the 
   }
 });
 
-test("a message its turn never read, and no turn follows: it goes again", async t => {
-  const { f, message, take, reach, end, pass, kept } = await fixture(t);
+test("a message its turn never read, and no turn follows: it goes again, and nothing is said", async t => {
+  const { f, message, take, reach, end, pass, restart, outage } = await fixture(t);
   f.turn = { at: START - 10 * MIN };
-  const m = message(1); await take(m); await reach(m.key); await pass(5 * MIN); f.reads.set("turn-1", "missed"); await end("completed");
+  const m = message(1); await take(m); await reach(m.key); await pass(MIN); f.reads.set("turn-1", "missed"); await end("completed");
   await pass(OWED_START_MS - 1_000); assert.equal(f.sent.length, 0, "its own turn gets a moment to start");
-  for (let i = 0; i < 40 && !f.sent.length; i++) await pass(MIN / 4);
-  assert.deepEqual(f.sent.map(x => x.key), [`${m.key}:again:1`]);
-  // Sent into another running turn: looked for by the words it has there.
-  f.turn = { at: f.now - MIN }; await reach(`${m.key}:again:1`); await pass(MIN); await end("completed");
-  assert.deepEqual([await kept(), f.joined.at(-1)], [[], againText(m.text)]);
+  await restart(); assert.equal(f.sent.length, 0, "a restart in between changes nothing");
+  await pass(1_000); assert.deepEqual(f.sent.map(x => x.key), [`${m.key}:again:1`]);
+  // Sent into another running turn: looked for by the words it has there. Missed each time, it goes less and less often.
+  const after: number[] = [];
+  for (let i = 1; i <= 3; i++) {
+    f.turn = { at: f.now - MIN }; await reach(`${m.key}:again:${i}`); await pass(1_000); f.reads.set(`turn-${i + 1}`, "missed"); await end("completed");
+    const from = f.now; assert.equal(f.joined.at(-1), againText(m.text));
+    while (f.sent.length === i) { await pass(MIN / 4); assert.ok(f.now - from < 90 * MIN); }
+    after.push(Math.round((f.now - from) / MIN));
+  }
+  assert.deepEqual(after, [17, 32, 62]);
+  assert.deepEqual([f.said, await outage()], [[], null], "the Assistant is there: nothing is said, and no outage begins");
+});
+
+test("a message missed twice is answered by a turn that starts while it waits to go again", async t => {
+  const { f, message, take, reach, end, pass, kept } = await fixture(t);
+  const m = message(1); await take(m);
+  for (const [i, key] of [m.key, `${m.key}:again:1`].entries()) {
+    f.turn = { at: f.now - MIN }; await reach(key); await pass(1_000); f.reads.set(`turn-${i + 1}`, "missed"); await end("completed");
+    if (!i) await pass(OWED_START_MS);
+  }
+  await pass(10 * MIN); f.turn = { at: f.now }; await pass(MIN); await end("completed");
+  assert.deepEqual(await kept(), []); await pass(24 * 60 * MIN); assert.deepEqual([f.sent.length, f.said.length], [1, 0]);
 });
 
 test("a message that joined a turn that wrote in its conversation afterwards is answered without another read", async t => {

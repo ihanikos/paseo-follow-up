@@ -3,7 +3,8 @@
    only when it finished the turn that had it (never the end of another turn, or one Paseo queued it behind) or was
    stopped after it sent something in that conversation; one that failed after a first "on it" leaves the message owed.
    A turn that already ran when the message joined it had it only if the Assistant wrote in that conversation, or called
-   a tool after it: else the message waits for its own turn, two minutes from that end, and then goes again.
+   a tool after it: else the message waits for its own turn, two minutes from that end, and then goes again
+   with no line and no outage, later each time it is missed.
    A finished turn that couldn't be read may have only compacted: the message is done if the Assistant wrote in that
    conversation, else the turn is read again for two minutes, and the message goes again if that shows no answer.
    A failed or stopped turn sends it again: after the usage limit's reset, else after 5, 15, 30, 60 minutes, or as soon
