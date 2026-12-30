@@ -143,7 +143,8 @@ export class LinkedService {
   /**
    * An explicit link: an agent's link_item (origin registered, by its id) or the developer's Add link (manual). A Linear
    * key is confirmed with Linear first: unknown keys and non-team prefixes are refused, not stored. When Linear can't be
-   * read the key waits as a candidate and the drain adds it later. A PR is refused: it has register_pr. A link names its
+   * read the link or key waits in the workspace's `asked`, in the order given, and the drain tries it for about a day and
+   * a half (`noteAsked`, `askedFailed`). A PR is refused: it has register_pr. A link names its
    * issue's organization: it is read on a server that lists it, whose word is final. With none here, the first server's
    * answer counts only when it is that organization's: else the link is kept as given, the reply says it wasn't checked,
    * and it never takes the place of an issue linked here with its key. It is

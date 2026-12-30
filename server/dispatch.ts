@@ -314,6 +314,7 @@ export class DispatchService {
     ]);
     // Each row's "-> project" (or "-> which project?") and its live workspace, so the list says where Enter would go.
     // a-taken-issue-is-not-a-suggestion: an issue a live workspace has is listed in `taken`, never offered as new work.
+    // By key alone: the listed issues are one server's, so no two share one. Another organization's suggestion gets no route (`withSuggestions`).
     const routes: Record<string, SourceRoute> = {};
     const orgs = await this.orgs(file);
     const taken = this.d.taken ? await this.d.taken().catch(() => null) : null;
