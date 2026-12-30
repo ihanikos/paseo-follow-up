@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { messageSender } from "../shared/message-sender";
+import { messageSender, forwardNote, isHeard, partsOf } from "../shared/message-sender";
 import { clipText } from "../shared/clip-text";
 import { ASSISTANT_KEY, type Workspace } from "../shared/model";
 import { answersOf } from "../shared/overseer";
@@ -48,7 +48,7 @@ export async function theirMessages(read: (limit: number) => Promise<ChatTail>, 
   let entries: Entry[] = [], from = 0, start = false;
   for (const limit of typeof all === "number" ? [all] : all ? TAILS.slice(-1) : TAILS) {
     const tail = await read(limit);
-    entries = tail.entries; start = tail.start;
+    entries = tail.entries.flatMap(apart); start = tail.start;
     if (all) break;
     const earlier = (e: Entry) => turn!.id && e.turnId ? e.turnId !== turn!.id : turn!.at === null || !(Date.parse(e.timestamp ?? "") >= turn!.at);
     from = turn && (turn.id || turn.at !== null) ? entries.findLastIndex(e => agentDid(e.item) && earlier(e)) + 1 : entries.findLastIndex(e => isPrompt(e.item));
@@ -82,13 +82,36 @@ export async function theirMessages(read: (limit: number) => Promise<ChatTail>, 
     const id = idsOf(item!)[0] ?? `seq-${e.seqStart}`, answers = own ? answersOf(own) : null;
     if (!answers) {
       const about = reply || aboutAnother(raw) ? "" : said, seen = !about || lines.every(await seenBefore(entries, i, agentId, sources));
-      out.push({ id, text: text.replace(/^\[voice \d+:\d\d\] /gm, ""), before: seen ? about : "", ...(seen ? {} : { unseen: about }), ...(own && !unsure ? {} : { maybe: true as const }), ...when });
+      out.push({ id, text: text.replace(/^\[voice \d+:\d\d\] /gm, ""), before: seen ? about : "", ...(seen ? {} : { unseen: about }), ...(own && !unsure ? {} : { maybe: true as const }), ...(isHeard(raw) ? { heard: true as const } : {}), ...when });
       continue;
     }
     // A pick isn't their words, so it allows nothing; one that says no still takes back what they said before it.
     for (const a of answers) out.push(a.typed ? { id: `${id}:${a.id}`, text: a.typed, before: questionOf(a.id) ?? a.question, ...(unsure ? { maybe: true as const } : {}), ...when } : { id: `${id}:${a.id}`, text: a.picked, before: "", picked: true, ...when });
   }
   return out;
+}
+/** Joined messages one by one, and what the Assistant passed on of words that were heard: never more than a no. */
+function apart(e: Entry): Entry[] {
+  const note = forwardNote(e.item), item = (note && isHeard(note.text) ? note : e.item) as { type?: string; text?: unknown } | null, parts = item?.type === "user_message" && typeof item.text === "string" ? partsOf(item.text) : [];
+  return parts.length > 1 ? parts.map(p => ({ ...e, item: { type: "user_message", ...p } })) : [item === e.item ? e : { ...e, item }];
+}
+/**
+ * heard-words-allow-nothing: whether all the developer said to this agent after `since` was only heard, so no answer can be
+ * recorded from it. Nothing said, or anything of theirs that counts: false. Throws when the chat can't be read.
+ */
+export async function onlyHeard(read: (limit: number) => Promise<ChatTail>, agentId: string, sources: Sources, since: number, now: number): Promise<boolean> {
+  let said: Said[] = [];
+  for (const limit of TAILS) {
+    let whole = false;
+    said = (await theirMessages(async n => { const tail = await read(n); whole = tail.start || Date.parse(tail.entries[0]?.timestamp ?? "") <= since; return tail; }, agentId, sources, null, now, undefined, limit)).filter(m => (m.at ?? now) > since);
+    if (whole || said.some(m => !m.maybe)) break;
+  }
+  return said.some(m => m.heard) && said.every(m => m.maybe);
+}
+/** record_answer's own check. */
+export async function requireAnswerNotHeard(read: (limit: number) => Promise<ChatTail>, agentId: string, sources: Sources, since: number, now: number, id: string): Promise<void> {
+  const heard = await onlyHeard(read, agentId, sources, since, now).catch(() => { throw new Error("Nothing was recorded: Follow-up couldn't read your chat to see what the developer said. Try again."); });
+  if (heard) throw new Error(`Nothing was recorded, and ${id === "card" ? "your card" : id} is still open: since you asked, the developer only spoke, and spoken words can be misheard. Tell them in one line what you understood, and that they can press it on the card or type it.`);
 }
 /** On a line, under another agent's message or quoting an older one: "yes" and "it" are about that, not the Assistant's last message. */
 export const aboutAnother = (raw: string): boolean => raw.split("\n").some(l => l.startsWith(THREAD_MARK) && /^A reply to: |\(agent [^)]*\) sent the developer this/.test(l.slice(THREAD_MARK.length)));

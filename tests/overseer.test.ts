@@ -209,7 +209,8 @@ const sources = (ledger: Ledger): Sources => ({ ledger: async () => ledger, defe
 
 test("forwarded-message rule end to end: a reply to the open ask reads as the developer, a new task as Follow-up", async t => {
   const flaggedRow = row("a1", { workspaceId: "w1", needs: { reasons: [{ reason: "finished", at: at(9), detail: "Pick A or B", dedupeKey: "d" }], since: at(9) } });
-  const f = await overseerFixture(t, [flaggedRow, row("a2", { workspaceId: "w2" })]);
+  const tails: Record<string, unknown[]> = {}, f = await overseerFixture(t, [flaggedRow, row("a2", { workspaceId: "w2" })], tails);
+  tails[f.ov] = [{ type: "user_message", messageId: typedId(), text: "option B for Moss" }];
   const reply = await f.overseer.act(f.paseo, f.ov, "send_to_agent", { agentId: "a1", text: "use option B", reply_to_ask: true }) as { clearsNeedsYou: boolean; workspace: string };
   assert.equal(reply.clearsNeedsYou, true); assert.equal(reply.workspace, "Moss");
   assert.equal(f.sent[0].text, "From the developer via the Assistant: use option B");

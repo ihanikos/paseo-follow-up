@@ -185,7 +185,7 @@ import { turnIdOf, ourSendCanceled } from "./shared/status";
 import { answerStillNeeded, reopenTask, updateObligation, waiveTask } from "./server/obligations";
 import { LandedCloses, releaseReader } from "./server/landed-closes";
 import { mineOf, readFailedEmpty, type PrInboxView } from "./shared/pr-inbox";
-import { TheirWord } from "./server/their-word-gate";
+import { requireAnswerNotHeard, TheirWord } from "./server/their-word-gate";
 import { BY_AGENT } from "./shared/activity";
 import { PrAnswers } from "./server/pr-answers";
 import { agentsAbove, moreAllowed, noteStopped, SHELL_STEP, startAllows, StepGate, stepPlan, type StepArgs, type StepContext } from "./server/pr-steps-gate";
@@ -2124,6 +2124,10 @@ export default function contribute(host: PluginServerContext) {
   });
   handle(rpc.recordAnswerRpc, async ({ agentId, id, choice, words }, { paseo }) => {
     await requireReady();
+    // heard-words-allow-nothing: words that were only heard since it was asked are no answer, whoever records them.
+    const state = await store.snapshot(), own = [state.assistant, ...state.workspaces].find(w => w?.mainAgentId === agentId && w.questions.some(q => q.id === id && questionOpen(q)));
+    const asked = id === "card" ? (await inbox.brief(agentId))?.at : own?.questions.find(q => q.id === id)?.askedAt;
+    if (asked) await requireAnswerNotHeard(limit => chatTail(options => paseo.agents.ref(agentId).timeline.refetch(options as never), limit), agentId, senderSources, Date.parse(asked), Date.now(), id);
     // Invariant 280: "card" is the caller's own open card, in any workspace (the inbox holds it, not the workspace).
     if (id === "card") return { workspaceId: (await trackedMain(agentId))?.id ?? null, brief: await inbox.recordReply(agentId) };
     return onOwnAsks(agentId, paseo, w => ({ workspaceId: w.id, question: recordAnswer(w, agentId, id, choice, words, Date.now()) }));

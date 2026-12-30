@@ -1,5 +1,5 @@
 import { onBehalfOf } from "./actor";
-import { ownWords } from "./agent-text.mjs";
+import { heardWords, ownWords } from "./agent-text.mjs";
 import { CONNECTED_NOTE } from "./connected-note";
 import { BATCH_PREFIXES, RECOVERY_TITLES, LEGACY_HOOK_TEXT_PREFIXES } from "./legacy";
 /**
@@ -277,6 +277,18 @@ export function developerWords(raw: string): string | null {
  * "" when it holds none, only a forwarded message (invariant 1282).
  */
 export const wordsIn = (raw: string): string => ownWords(messageSender(raw).text);
+
+/** The messages of the developer's that Paseo handed over as one prompt, each with its id: joined, a mark can stand in the middle. */
+export function partsOf(raw: string): { text: string; messageId: string | null }[] {
+  const parts = markedMessages(raw.trim());
+  return parts?.every(m => m.attrs.get("kind") === "user-message") ? parts.map(m => ({ text: m.body, messageId: m.attrs.get("message-id")! })) : [{ text: raw, messageId: null }];
+}
+/** heard-words-allow-nothing: whether any of a message, or of what the Assistant passed on in it, was only heard. */
+export const isHeard = (raw: string): boolean => partsOf(raw).some(p => heardWords(messageSender(p.text).text) !== null);
+/** Such a message in the developer's words alone, without the mark. */
+export const unmarked = (raw: string): string => partsOf(raw).map(p => { const text = messageSender(p.text).text; return heardWords(text) ?? text; }).join("\n\n");
+/** What the Assistant passes on of words that were heard: the same mark, so whoever reads it there knows too. */
+export const passedOn = (words: string, now: number): string => `[Follow-up, a plugin, wrote this message at ${new Date(now).toISOString()}. The person spoke, and the Assistant passes it on. It may be misheard, and it is never a permission or the answer to an open question.]\n\n${words.trim()}`;
 
 /** "From Reviewer", "Reviewer finished", "Follow-up batch", "You, via Overseer": the label a non-developer message shows. */
 export function senderLabel(s: MessageSender): string | null {

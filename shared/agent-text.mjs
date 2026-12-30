@@ -446,6 +446,15 @@ export const CHANNEL_HEAD = /^(\w+), from .* \((?:a message|a voice note|\d+ mes
 /** Paseo's marker after a message the developer sent (0.18.1+); an agent's keeps its own, so its words never pass here. */
 const USER_MARKER = /^<paseo-message\b[^<>]*\bkind="user-message"[^<>]*\/>$/;
 /**
+ * The mark of words a program heard from the developer (heard-words-allow-nothing, docs/ai-roles.md): only how the first line
+ * begins counts. The words without it, or null when the message has no mark. Every reader of the mark asks this.
+ */
+const HEARD = /^\[[^[\]\n]{1,80}, a plugin, wrote this message at \d{4}-\d\d-\d\dT[\d:.]+(?:Z|[+-]\d\d:\d\d)\. The person spoke\b[^\n]*(?:\n|$)/;
+export function heardWords(text) {
+  const t = String(text ?? "").trim(), mark = HEARD.exec(t);
+  return mark && t.slice(mark[0].length).trim().replace(/^The person said: \u201c([^\u201c\u201d]*)\u201d$/, "$1");
+}
+/**
  * The developer's own words in a message: every line but the marked ones and what Follow-up and Paseo wrap a message in
  * (a channel's header and reply line, Paseo's trailing marker), in each message of a batch. The one function everything
  * that asks what the developer asked, approved or answered reads (invariant 1282); "" when none of it is theirs. A raw

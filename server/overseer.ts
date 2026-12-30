@@ -40,6 +40,8 @@ import { transcriptTail } from "./transcript";
 import { modelName, resolveAgentPick, type AgentPick, type Catalog } from "../shared/agent-settings";
 import { refOf } from "../shared/forge";
 import { linearKey } from "../shared/linked";
+import { passedOn } from "../shared/message-sender";
+import { theirMessages } from "./their-word-gate";
 import { developerTurns } from "./start-workspace";
 import { chatPages, chatTail, type TailPage } from "./chat-tail";
 import { recordOf } from "./agent-records";
@@ -243,6 +245,8 @@ export const OVERSEER_INPUT: Record<OverseerTool, z.ZodType> = {
 const BEFORE_MAX = 5;
 /** How long a dry run of send_to_agent can go on a card. */
 const SEND_PLAN_MS = 5 * 60_000;
+/** heard-words-allow-nothing: said with a reply that doesn't settle the ask it is about. */
+const ASK_STANDS = "That agent's ask is still open (askOpenWhy): never tell the developer it is answered. Say in one line that they can press it on its card or type it.";
 type SendArgs = { agentId: string; text: string; reply_to_ask?: boolean; question?: boolean; thread?: string; dry_run?: boolean };
 
 const ENSURE_EVERY_MS = 10 * 60_000;
@@ -689,6 +693,18 @@ export class Overseer {
     return this.send(paseo, await this.known(), rest, { origin: origin ?? null, began });
   }
 
+  /**
+   * heard-words-allow-nothing: whose words a message goes out as. An answer to that agent's ask counts as the developer's
+   * only when words of theirs that count are in what the Assistant is answering now, and none that were only heard.
+   */
+  private async whose(paseo: OverseerPaseo, me: string, args: SendArgs, flagged: boolean, pressed: boolean): Promise<{ sender: "developer" | "follow-up"; text: string; standing: { askOpen?: true; askOpenWhy?: string } }> {
+    if (pressed) return { sender: "follow-up", text: args.text, standing: {} };
+    const at = this.d.turnStart?.(me) ?? null, now = this.now(), sender = forwardedSender({ replyToAsk: !!args.reply_to_ask, targetFlagged: flagged });
+    const said = await theirMessages(limit => chatTail(options => paseo.agents.ref(me).timeline.refetch(options), limit), me, this.d.sources ?? NO_SOURCES, at === null ? null : { id: null, at }, now).catch(() => null);
+    const heard = !!said?.some(m => m.heard), text = heard ? passedOn(args.text, now) : args.text;
+    if (sender !== "developer" || !heard && said?.some(m => !m.maybe)) return { sender, text, standing: {} };
+    return { sender: "follow-up", text, standing: { askOpen: true, askOpenWhy: heard ? "The developer spoke it, and spoken words can be misheard." : said ? "No message of the developer's that counts is in what you are answering now." : "Your chat with the developer couldn't be read." } };
+  }
   /** Forward the developer's words. The inbox ledger records who sent it (the forwarded-message rule). */
   private async send(paseo: OverseerPaseo, s: OverseerState, args: SendArgs, /** From a card: where it was asked, kept with the card. */ pressed?: { origin: RelayOrigin | null; began: () => void }) {
     const words = pressed ? pressedText : forwardText;
@@ -698,17 +714,17 @@ export class Overseer {
     // app sees both (one-assistant-on-one-host). Its Needs-you row there clears when the developer's words arrive.
     const away = agent ? null : this.d.fleet?.hostOfAgent(args.agentId);
     if (away) {
-      const sender = forwardedSender({ replyToAsk: !!args.reply_to_ask, targetFlagged: !!away.rows?.find(r => r.agentId === args.agentId)?.ask });
+      const { sender, text: said, standing } = await this.whose(paseo, s.agentId!, args, !!away.rows?.find(r => r.agentId === args.agentId)?.ask, !!pressed);
       pressed?.began();
-      await this.d.fleet!.queue(away, args.agentId, words(args.text), !pressed && sender === "developer" ? "developer" : undefined);
+      await this.d.fleet!.queue(away, args.agentId, words(said), !pressed && sender === "developer" ? "developer" : undefined);
       // Queued isn't sent: it can still expire or be refused there, so a card that offers the same stays. Its answer has no way back.
       const asks = !args.reply_to_ask && (!!args.question || !!pressed?.origin);
-      return { sent: false, queued: true, agentId: args.agentId, host: away.label, ...(asks ? { answersBack: false, why: `It runs on ${away.label}.` } : {}),
-        next: `Tell the developer in one line: "Queued for ${away.label}; it goes out the next time the app sees ${away.label}."${asks ? ` ${NO_WAY_BACK}` : ""}` };
+      return { sent: false, queued: true, agentId: args.agentId, host: away.label, ...standing, ...(asks ? { answersBack: false, why: `It runs on ${away.label}.` } : {}),
+        next: `Tell the developer in one line: "Queued for ${away.label}; it goes out the next time the app sees ${away.label}."${standing.askOpen ? ` ${ASK_STANDS}` : ""}${asks ? ` ${NO_WAY_BACK}` : ""}` };
     }
     if (!agent || agent.archivedAt) throw new Error(`Agent ${args.agentId} is gone or archived. Read workstreams again.`);
     const row = (await this.d.inbox.list()).rows.find(r => r.agentId === args.agentId);
-    const sender = pressed ? "follow-up" : forwardedSender({ replyToAsk: !!args.reply_to_ask, targetFlagged: !!row?.needs && !row.snooze });
+    const { sender, text: said, standing } = await this.whose(paseo, s.agentId!, args, !!row?.needs && !row.snooze, !!pressed);
     // a-relay-carries-its-id-and-how-to-answer: what the developer asked (anything from a channel, or a question typed
     // to the Assistant, `question`) is a request with an id, and the message names it and the call that answers it, so
     // the answer comes back to the Assistant with where it was asked (answers-come-back-to-the-assistant). Where it was
@@ -719,7 +735,7 @@ export class Overseer {
     const developerAsked = !args.reply_to_ask && (!!origin || !!args.question);
     const relay = developerAsked && this.d.relay ? await this.d.relay({ agentId: args.agentId, ask: args.text, origin }) : null;
     const request = relay && "id" in relay ? relay.id : null;
-    const text = request ? relayPrompt({ id: request, ask: args.text, origin, ...(pressed ? { pressed: true } : {}) }) : words(args.text);
+    const text = request ? relayPrompt({ id: request, ask: said, origin, ...(pressed ? { pressed: true } : {}) }) : words(said);
     const messageId = request ?? randomUUID();
     try {
       pressed?.began();
@@ -750,10 +766,10 @@ export class Overseer {
     const next = !request ? `Tell the developer in one line: "Sent to ${where}${woke ? ` (waking ${who})` : ""}."`
       : args.question ? `D${later}` : `If this hands over work, tell the developer ${answerThere(origin)} in one line that ${where} is on it. If they asked a question, d${later}`;
     return {
-      sent: true, queued: !!this.d.enqueue, agentId: args.agentId, workspace: where, woke, clearsNeedsYou: sender === "developer",
+      sent: true, queued: !!this.d.enqueue, agentId: args.agentId, workspace: where, woke, clearsNeedsYou: sender === "developer", ...standing,
       ...(request ? { requestId: request, origin: origin?.channel ?? "paseo" } : {}),
       ...(relay && "refused" in relay ? { answersBack: false, why: relay.refused } : {}),
-      next: `${next}${relay && "refused" in relay ? ` ${NO_WAY_BACK}` : ""}`,
+      next: `${next}${standing.askOpen ? ` ${ASK_STANDS}` : ""}${relay && "refused" in relay ? ` ${NO_WAY_BACK}` : ""}`,
     };
   }
 

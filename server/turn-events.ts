@@ -3,7 +3,7 @@ import type { State, Workspace } from "../shared/model";
 import { automaticHold, holdOnTurnEnd, holdSuperseded, liftHold } from "../shared/status";
 import { applyHistory, extractHistory } from "./discovery";
 import { turnPrompt } from "./inbox-classifier";
-import { messageSender, wordsIn } from "../shared/message-sender";
+import { messageSender, wordsIn, isHeard, partsOf } from "../shared/message-sender";
 import { conversationGone } from "./agent-load";
 import { answeredInChat, anyAnsweredInChat } from "../shared/questions";
 
@@ -86,7 +86,9 @@ export function userTexts(items: unknown[]): string[] {
   for (const item of items) {
     const i = item as { type?: string; text?: unknown } | null;
     if (i && i.type === "user_message" && typeof i.text === "string") {
-      const s = messageSender(i.text), words = s.kind === "developer" || s.kind === "overseer-forward" || s.kind === "follow-up" && s.what === "answer" ? wordsIn(i.text) : "";
+      // heard-words-allow-nothing: words that were only heard pick nothing, also beside typed ones in one prompt.
+      const text = isHeard(i.text) ? partsOf(i.text).filter(p => !isHeard(p.text)).map(p => p.text).join("\n\n") : i.text;
+      const s = messageSender(text), words = s.kind === "developer" || s.kind === "overseer-forward" || s.kind === "follow-up" && s.what === "answer" ? wordsIn(text) : "";
       if (words) texts.push(words);
     }
   }

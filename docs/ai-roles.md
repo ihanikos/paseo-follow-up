@@ -492,6 +492,13 @@ it answers itself, bigger work goes to a new workspace.
     with Dictation the words they sent with its Send, when those are the whole message. Anything else, a message sent from a terminal too, asks first. It allows
     nothing and answers nothing, but taking back needs no proof of who wrote it (`maybeTheirs`): a no in it still takes back what they
     asked for before, and no older request for a workspace stands behind it. Only a message that a program is known to have sent says nothing at all. What an agent (`overseer_ask`) or Follow-up itself tells the Assistant is noted with its sender for that.
+    *Words that were heard* (`heard-words-allow-nothing`): a plugin that writes what a person said into a chat can have misheard it, so it marks
+    the message by how its first line begins: `[<name>, a plugin, wrote this message at <ISO time>. The person spoke`. For example
+    `[Ear, a plugin, wrote this message at 2027-01-15T08:00:00Z. The person spoke to a speaker.]`, an empty line, then the words. Only that beginning
+    counts (`heardWords`). The message shows as theirs and the agent acts on it, but it allows nothing and picks nothing on a card, whatever its id; a no in it
+    takes back. `record_answer` refuses while all they said to that agent since the ask was heard, and an answer the Assistant passes on (`reply_to_ask`) goes
+    out as its own, with the mark, unless what it is answering holds words of theirs that count and none that were heard. Known limits: a plugin that doesn't write the mark isn't
+    recognized, and what an agent says it heard in its own words isn't either. Voice notes on Slack and Telegram and Dictation's Send count as typed.
     Everything asks first while a record it needs can't be read (`server/sent-records.ts`). Follow-up's own boxes in the app send with a typed message's id, and the worker's sends refuse to go without one (`server/worker-send.ts`). In a Reply only the words below the line about its row count. Every permission uses this one check: this
     one, a pull request step, a workspace they asked for. Flags keep their own (`classify`).
     A message Smart Session sends again after a full conversation (`smart-session-resend-<uuid>-<first id>`) is judged by its first id
