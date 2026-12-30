@@ -1406,12 +1406,12 @@ test("every-linear-server-feeds-the-queue: a key-only ask is an ask on the free 
   assert.deepEqual(await list([ask("n-a", "acme-a"), chat]), [], "with none free it is taken");
 });
 
-async function compassOn(t: TestContext, notes: CompassNote[], issues: () => ReadonlyMap<string, { title: string; url: string | null }> = () => new Map()) {
+async function compassOn(t: TestContext, notes: CompassNote[], issues: () => ReadonlyMap<string, { title: string; url: string | null }> = () => new Map(), orgs: readonly string[] = []) {
   const dir = await tempDir(t, "linear-sources-remove-");
   const settings = testStore(MorningBriefStore, dir), store = testStore(CompassStore, dir);
   await settings.mutate(f => { f.compass = compassSettingsSchema.parse({ sources: [DANA] }); });
   await store.mutate(f => { f.notes = notes; });
-  const compass = new Compass({ settings, store, clock, now: () => TUE, issues: async () => issues(), index: async () => ({ workspaces: [], issueWorkspace: () => null }) } as never);
+  const compass = new Compass({ settings, store, clock, now: () => TUE, issues: async () => issues(), orgs: async () => new Set(orgs), index: async () => ({ workspaces: [], issueWorkspace: () => null }) } as never);
   return { compass, removed: async () => (await store.read()).removed.map(r => r.note).sort() };
 }
 
@@ -2231,7 +2231,7 @@ test("every-linear-server-feeds-the-queue: a host that names a server starts its
 });
 
 test("every-linear-server-feeds-the-queue: a link counts in any case for a note's organization and for the address of a key", () => {
-  assert.equal(noteIssueUrl({ link: null, quote: "see HTTPS://Linear.app/Acme-B/ISSUE/eng-42/x today", match: { issue: "ENG-42", score: 1, how: "key" } }), "HTTPS://Linear.app/Acme-B/ISSUE/eng-42");
+  assert.equal(noteIssueUrl({ link: null, quote: "see HTTPS://Linear.app/Acme-B/ISSUE/eng-42/x today", match: { issue: "ENG-42", score: 1, how: "key" } }, undefined), "HTTPS://Linear.app/Acme-B/ISSUE/eng-42");
   const f = emptyLinkedFile();
   f.workspaces["ws-1"] = { items: [], excluded: [], candidates: [] };
   upsertItem(f.workspaces["ws-1"], { key: "ENG-1", kind: "linear", url: "HTTPS://Linear.app/Acme/ISSUE/ENG-1/x", origin: "registered", by: "a" }, TUE);
@@ -2895,7 +2895,7 @@ test("every-linear-server-feeds-the-queue: an issue's link is read one way: its 
   for (const form of FORMS) {
     const url = at("tracker.example", form), org = issueOrg(url);
     for (const more of ["", "/", "/a-title", "?x=1", "#comment-1"]) assert.deepEqual(issueLink(url + more), { org, key: "ENG-42" }, url + more);
-    assert.equal(issueOrg(queueWords.issueUrlIn(`See (${url}/a-title), or ${at("other.example", form, "ENG-421")}.`, "eng-42")), org, url);
+    assert.equal(issueOrg(queueWords.issueUrlIn(`See (${url}/a-title), or ${at("other.example", form, "ENG-421")}.`, "eng-42", new Set([org!]))), org, url);
   }
   assert.deepEqual(["https://linear.app/acme/issue/ENG-42", "HTTPS://Linear.app/Acme/ISSUE/eng-42/x"].map(issueLink), [{ org: "acme", key: "ENG-42" }, { org: "acme", key: "ENG-42" }]);
   assert.deepEqual(["https://github.com/example/app/issues/42", "https://tracker.example/acme/wiki/ENG-42", "https://tracker.example/acme/issue/new", "ENG-42", null].map(issueLink), [null, null, null, null, null]);
@@ -2905,7 +2905,7 @@ test("every-linear-server-feeds-the-queue: an ask that links a tracker's issue i
   for (const form of FORMS) {
     const [a, b] = [at("tracker.example", form), at("other.example", form)];
     const on = (id: string, url: string): CompassNote => ({ ...ask(id, null), link: url });
-    const { compass, removed } = await compassOn(t, [on("n-a", a), on("n-b", b), ask("n-linear", "acme")]);
+    const { compass, removed } = await compassOn(t, [on("n-a", a), on("n-b", b), ask("n-linear", "acme")], undefined, [issueOrg(a)!, issueOrg(b)!]);
     const why = async (issue: string) => (await compass.why({ issue })).notes.map(n => (n as { id: string }).id);
     assert.deepEqual([await why(a), await why(`${b}/a-title#c1`), await why(link("acme"))], [["n-a"], ["n-b"], ["n-linear"]], form);
     assert.equal((await compass.why({ issue: a })).needsYou.suggested, true);
@@ -2913,7 +2913,7 @@ test("every-linear-server-feeds-the-queue: an ask that links a tracker's issue i
     assert.equal(rows.length, 3, "three issues, three rows");
     assert.equal(await compass.removeIssue(rows.find(r => r.url === b)!.ref!, false, rows), 1);
     assert.deepEqual(await removed(), ["n-b"]);
-    const placed = placeNote(on("n-a", a), { workspaces: [], glossary: [], issueWorkspace: (_: string, url: string | null) => issueOrg(url) === issueOrg(a) ? "ws-a" : null } as never);
+    const placed = placeNote(on("n-a", a), { workspaces: [], glossary: [], orgs: new Set([issueOrg(a)]), issueWorkspace: (_: string, url: string | null) => issueOrg(url) === issueOrg(a) ? "ws-a" : null } as never);
     assert.equal(placed.workspace, "ws-a");
   }
 });
@@ -2938,6 +2938,46 @@ test("every-linear-server-feeds-the-queue: a tracker's issue starts from its lin
   await kinds();
   assert.equal((await dispatch.readSource("https://tracker.example/acme/issue/ENG-8")).title, "acme ENG-8", "one the sweep didn't list");
   for (const page of ["https://tracker.example/acme/wiki/ENG-42", "https://jira.example/browse/ENG-42"]) assert.deepEqual([(await dispatch.readSource(page)).kind, (await dispatch.readSource(page)).key], ["link", page], "a page, or a tracker no server here reads, stays a link");
+});
+
+test("every-linear-server-feeds-the-queue: a workspace that holds a tracker's issue as a web link has that issue, however the link is written", () => {
+  for (const form of FORMS) {
+    const url = at("tracker.example", form), item = classifyLink(`${url}/a-title`, true)!;
+    assert.equal(item.kind, "link");
+    const map = (more: [string, { key: string; url: string | null }[]][] = [], prs: { snapshot: { title: string } }[] = []) => issueWorkspaces({ links: [["ws-page", [item]], ...more], workspaces: ["ws-page", "ws-key"].map(id => ({ id, title: id, archived: false, prs: id === "ws-key" ? prs : [] })) });
+    for (const said of [url, `${url}/`, `${url}/a-title`, `${url}#comment-1`]) assert.equal(sourceHolder({ kind: "linear", key: "ENG-42", url: said }, map())?.workspaceId, "ws-page", said);
+    for (const other of [null, link("acme"), at("other.example", form)]) assert.equal(held(map(), other), null, `${form}: ${other} is another issue`);
+    assert.equal(held(map([["ws-key", [{ key: "ENG-42", url: null }]]]), link("acme")), "ws-key");
+    assert.equal(held(map([], [{ snapshot: { title: "ENG-42: Retry" } }]), url), "ws-key", "where the work is, over one that only links it");
+  }
+});
+
+test("every-linear-server-feeds-the-queue: only a link that can be a Linear issue here says whose issue a note is about", async t => {
+  const map = issueWorkspaces({ links: [["ws-1", [{ key: "ENG-42", url: link("acme") }]]], workspaces: [{ id: "ws-1", title: "Billing", archived: false, prs: [] }] });
+  const servers: Record<string, Server> = { "tracker-a": { issues: [{ key: "ENG-7", org: "acme" }] } };
+  const host = proxy(servers), listed = host.run;
+  host.run = async (c, args) => (await listed(c, args)).replaceAll("linear.app", "tracker.example");
+  const { queue } = await setup(t, host), tracker = "https://tracker.example/acme/issue/ENG-42";
+  const placed = async (quote: string) => placeNote({ ...ask("n", null), quote, match: { score: 0, how: "none" } }, { workspaces: [], glossary: [], orgs: await queue.knownOrgs(), issueWorkspace: (key, url) => held(map, url ?? null) }).workspace ?? null;
+  const pages = ["https://acme.atlassian.net/browse/ENG-42", "https://github.com/example/app/blob/main/issues/ENG-42.md"];
+  for (const page of pages) assert.equal(await placed(`ENG-42 blocks us, see ${page}`), "ws-1", page);
+  assert.equal(await placed(`${pages[0]} is ${link("acme-b")}`), null, "the issue's own link beside it still says");
+  assert.equal(await placed(tracker), "ws-1", "nothing here has met that tracker yet: the key decides");
+  await queue.sweep("morning");
+  assert.equal(await placed(tracker), null, "the queue lists its issues: another organization's");
+  assert.equal(await placed(pages[0]!), "ws-1");
+  // The same ask, said again with a page of no Linear server, takes the earlier one's place.
+  const said = (id: string, url: string | null): CompassNote => ({ ...ask(id, null), link: url, what: "Ship the export" });
+  const settled = settleNotes([said("n-1", link("acme"))], { now: TUE, expiry: compassSettingsSchema.parse({}).expiry, fresh: [said("n-2", pages[0]!)], orgs: await queue.knownOrgs() });
+  assert.deepEqual(settled.filter(n => n.state === "live").map(n => n.id), ["n-2"]);
+  const { compass } = await compassOn(t, [said("n-1", pages[0]!)]);
+  assert.deepEqual((await compass.why({ issue: link("acme") })).notes.length, 1);
+});
+
+test("every-linear-server-feeds-the-queue: an organization a server said it is signed in to is known without an issue of it", async t => {
+  const { queue, store } = await setup(t, proxy({ "linear-a": { issues: [] } }));
+  await store.mutate(f => { f.orgs = { "tracker-a": { org: "tracker.example:acme", at: new Date(TUE).toISOString() }, "linear-a": { org: null, at: new Date(TUE).toISOString() } }; });
+  assert.deepEqual([...await queue.knownOrgs()], ["tracker.example:acme"]);
 });
 
 test("every-linear-server-feeds-the-queue: opening the brief goes by the servers that are on: one that is off never makes it old", async t => {
@@ -2968,7 +3008,7 @@ test("every-linear-server-feeds-the-queue: an agent's link nobody can check leav
     const items = async () => (await store.read()).workspaces["ws-1"]!.items, before = await items();
     const add = (origin: "manual" | "registered", title: string) => s.link("ws-1", link("acme-z"), { origin, by: origin === "manual" ? "developer" : "agent", title });
     down = waited; const r = await add("registered", "Another one");
-    if (waited) { down = false; now += 2 * H; await s.drain(); } else assert.ok(!r.ok && /the developer linked ENG-42 by its key, so that one stays/.test(r.reason));
+    if (waited) { down = false; now += 2 * H; await s.drain(); } else assert.ok(!r.ok && /ENG-42 is already linked here by its key, so that one stays/.test(r.reason));
     assert.deepEqual([await items(), (await store.read()).workspaces["ws-1"]!.asked], [before, undefined]);
     assert.equal((await add("manual", "Mine")).ok, true, "the developer's own link stands");
     assert.deepEqual((await items()).map(i => [i.title, i.url]), [["Mine", link("acme-z")]]);

@@ -511,6 +511,11 @@ export class LinearQueue {
     return (all.find(i => issueId(i) === issueId({ key, url })) ?? all.find(i => org && issueOrg(i.url) === org))?.source ?? (org ? this.signedInTo(org) : null);
   }
   private asking: Promise<unknown> | null = null;
+  /** Every organization the queue has met: its issues', also of a server turned off since, and the ones servers said they are signed in to. Asks nobody. */
+  async knownOrgs(): Promise<ReadonlySet<string>> {
+    const file = await this.read();
+    return new Set([...file.sweeps.flatMap(s => [...orgsOf(Object.values(s.issues))]), ...Object.values({ ...file.orgs, ...this.orgs }).flatMap(o => o.org ?? [])]);
+  }
   /** What this run was answered, over the file's `orgs`. */
   private orgs: QueueFile["orgs"] = {};
   /**

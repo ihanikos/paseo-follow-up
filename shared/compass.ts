@@ -615,6 +615,8 @@ export type PlaceIndex = {
   workspaces: readonly { id: string; title: string; summary?: string | null; branch?: string | null; linked?: readonly string[]; prs?: readonly string[] }[];
   /** An issue's key and link (null: unknown) → the workspace that has it (issueWorkspaces: invariant 95's one predicate). */
   issueWorkspace: (key: string, url?: string | null) => string | null;
+  /** The organizations known here (`issueUrlIn`): which links to a tracker's own address are an issue's. */
+  orgs?: ReadonlySet<string>;
   glossary: readonly GlossaryEntry[];
 };
 
@@ -631,7 +633,7 @@ const overlap = (a: Set<string>, b: Set<string>) => { if (!a.size || !b.size) re
 export function placeNote(note: Pick<CompassNote, "what" | "quote" | "keys" | "match"> & Partial<Pick<CompassNote, "link">>, index: PlaceIndex): CompassNote["match"] {
   if (note.match.how === "hand") return note.match;
   const words = `${note.what} ${note.quote ?? ""}`.toLowerCase();
-  const holder = (key: string) => index.issueWorkspace(key, issueUrlIn(`${note.link ?? ""} ${note.quote ?? ""}`, key));
+  const holder = (key: string) => index.issueWorkspace(key, issueUrlIn(`${note.link ?? ""} ${note.quote ?? ""}`, key, index.orgs));
   for (const g of index.glossary) {
     if (!new RegExp(`(^|[^\\p{L}\\p{N}])${g.words.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}($|[^\\p{L}\\p{N}])`, "u").test(words)) continue;
     if ("workspace" in g.means) return { workspace: g.means.workspace, score: 1, how: "glossary" };
@@ -666,7 +668,7 @@ export function noteEnd(n: Pick<CompassNote, "until" | "restatedAt" | "by">, exp
  * same source's), retractions end theirs, ended notes keep their quote `retentionDays` and then go, and at most
  * `liveNotes` stay live (the oldest restated end first).
  */
-export function settleNotes(notes: readonly CompassNote[], input: { now: number; expiry: CompassSettings["expiry"]; retracts?: readonly { id: string; at: string }[]; updates?: ReadonlyMap<string, string>; fresh?: readonly CompassNote[] }): CompassNote[] {
+export function settleNotes(notes: readonly CompassNote[], input: { now: number; expiry: CompassSettings["expiry"]; retracts?: readonly { id: string; at: string }[]; updates?: ReadonlyMap<string, string>; fresh?: readonly CompassNote[]; orgs?: ReadonlySet<string> }): CompassNote[] {
   const at = new Date(input.now).toISOString();
   const end = (n: CompassNote, state: CompassNote["state"], extra: Partial<CompassNote> = {}): CompassNote => n.state === "live" ? { ...n, state, endedAt: at, ...extra } : n;
   let out = [...notes];
@@ -676,7 +678,7 @@ export function settleNotes(notes: readonly CompassNote[], input: { now: number;
   // The same source landing on the same subject restates it: the older note is superseded.
   for (const f of fresh) {
     const ft = tokens(f.what);
-    out = out.map(n => n.state === "live" && n.source === f.source && sameTarget(n, f) && overlap(ft, tokens(n.what)) >= 0.6 ? end(n, "superseded", { supersededBy: f.id }) : n);
+    out = out.map(n => n.state === "live" && n.source === f.source && sameTarget(n, f, input.orgs) && overlap(ft, tokens(n.what)) >= 0.6 ? end(n, "superseded", { supersededBy: f.id }) : n);
   }
   out = [...out, ...fresh].map(n => n.state === "live" && noteEnd(n, input.expiry) < input.now ? end(n, "expired") : n);
   const keepUntil = input.now - COMPASS.retentionDays * 86_400_000;
@@ -686,11 +688,11 @@ export function settleNotes(notes: readonly CompassNote[], input: { now: number;
   return over.size ? out.map(n => over.has(n.id) ? end(n, "expired") : n) : out;
 }
 /** One workspace, or one issue: two organizations' issues with one key are two. */
-const sameTarget = (a: CompassNote, b: CompassNote) => (a.match.workspace ?? a.match.issue ?? null) === (b.match.workspace ?? b.match.issue ?? null)
-  && (!!a.match.workspace || !a.match.issue || mayBeSame({ key: a.match.issue, url: noteIssueUrl(a) }, { key: a.match.issue, url: noteIssueUrl(b) }));
+const sameTarget = (a: CompassNote, b: CompassNote, orgs: ReadonlySet<string> | undefined) => (a.match.workspace ?? a.match.issue ?? null) === (b.match.workspace ?? b.match.issue ?? null)
+  && (!!a.match.workspace || !a.match.issue || mayBeSame({ key: a.match.issue, url: noteIssueUrl(a, orgs) }, { key: a.match.issue, url: noteIssueUrl(b, orgs) }));
 /** The link to the note's own issue, when its source or quote gives one: which organization's it is. */
-export const noteIssueUrl = (n: Pick<CompassNote, "link" | "quote" | "match">): string | null =>
-  n.match.issue ? issueUrlIn(`${n.link ?? ""} ${n.quote ?? ""}`, n.match.issue) : null;
+export const noteIssueUrl = (n: Pick<CompassNote, "link" | "quote" | "match">, orgs: ReadonlySet<string> | undefined): string | null =>
+  n.match.issue ? issueUrlIn(`${n.link ?? ""} ${n.quote ?? ""}`, n.match.issue, orgs) : null;
 
 /** The effective strength after age (decay): an undated note not restated for `decayWorkdays` drops one level. Follow-up computes it; the model never does. */
 export function effectiveStrength(n: Pick<CompassNote, "strength" | "until" | "restatedAt">, now: number, expiry: CompassSettings["expiry"]): Strength {

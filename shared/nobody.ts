@@ -77,12 +77,14 @@ export function whyText(n: Pick<CompassNote, "by" | "what" | "quote" | "until" |
 export function suggestions(notes: readonly CompassNote[], settings: Pick<CompassSettings, "sources" | "routing" | "expiry">, ctx: {
   now: number; clock: Clock; taken: (key: string, url: string | null) => boolean; removed: ReadonlySet<string>;
   issue?: (key: string) => { title: string; url: string | null } | null;
+  /** The organizations known here (`issueUrlIn`). */
+  orgs?: ReadonlySet<string>;
 }): Suggestion[] {
   if (settings.routing.suggestions === "off") return [];
   const sources = new Map<string, Pick<CompassSource, "label" | "enable_needs_you" | "enabled">>(settings.sources.map(s => [s.id, s]));
   const strong = (n: CompassNote) => { const s = effectiveStrength(n, ctx.now, settings.expiry); return settings.routing.urgentStrength === "high" ? s === "high" : s !== "low"; };
   // A key can be two organizations' issues: notes that link different ones are asks on different issues.
-  const urlOf = (n: CompassNote) => noteIssueUrl(n) ?? ctx.issue?.(n.match.issue!.toUpperCase())?.url ?? null;
+  const urlOf = (n: CompassNote) => noteIssueUrl(n, ctx.orgs) ?? ctx.issue?.(n.match.issue!.toUpperCase())?.url ?? null;
   const isUrgent = (n: CompassNote) => settings.routing.suggestions === "needs-you-and-new" && !!sources.get(n.source)?.enable_needs_you && strong(n) && !!n.until && workdaysUntil(n.until, ctx.now, ctx.clock) <= settings.routing.urgentWithinWorkdays;
   const asks = notes.flatMap(n => {
     const key = n.match.issue?.toUpperCase(), url = key ? urlOf(n) : null;

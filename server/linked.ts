@@ -219,7 +219,7 @@ export class LinkedService {
       if (!about && c.url && !link) {
         // Nor does an agent's take the place of one the developer linked by its key: nothing says that it is the same issue.
         if (items.length && !mine) return { ok: false, reason: `This link couldn't be checked, and ${otherStays(c.key)}` };
-        if (mine && lessTrusted(ask.origin, mine.origin)) return { ok: false, reason: `This link couldn't be checked, and the developer linked ${c.key} by its key, so that one stays. They can add this link in the Linked items list.` };
+        if (mine && lessTrusted(ask.origin, mine.origin)) return { ok: false, reason: `This link couldn't be checked, and ${c.key} is already linked here by its key, so that one stays. The developer can add this link in the Linked items list.` };
         if (others.length) return { ok: false, reason: `This link couldn't be checked, and another ${c.key} linked here before it waits for Linear, so that one stays. Once it shows, the developer can remove it in the Linked items list and add this link there.` };
         note = "It couldn't be checked: no Linear connection here is known to have its organization.";
       } else if (!about) { await this.deps.store.mutate(f => applyCheck(f, c.key, result, now, link, c.url)); return { ok: false, reason: `Linear has no issue ${c.key}.` }; }

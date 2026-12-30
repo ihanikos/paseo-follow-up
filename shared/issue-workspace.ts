@@ -28,8 +28,15 @@ export function issueLink(url: string | null | undefined): { org: string; key: s
   const org = issueOrg(url), key = org && /^[A-Z][A-Z0-9]*-\d+(?!\w)/i.exec(LINK.exec(url!)![3]!)?.[0].toUpperCase();
   return org && key ? { org, key } : null;
 }
-/** The link to the issue with this key in a text, if it has one: which organization's it is. */
-export const issueUrlIn = (text: string, key: string): string | null => text.match(LINKS_IN)?.find(u => issueLink(u)?.key === key.toUpperCase()) ?? null;
+/**
+ * The link to the issue with this key in a text, if it has one: which organization's it is. A page on another address can
+ * have an issue's form (a file, a tracker no Linear server here reads), so there only `orgs`, the organizations known
+ * here (`LinearQueue.knownOrgs`), have issues: any other such link says nothing.
+ */
+export const issueUrlIn = (text: string, key: string, orgs: ReadonlySet<string> | undefined): string | null => text.match(LINKS_IN)?.find(u => {
+  const at = issueLink(u);
+  return at?.key === key.toUpperCase() && (/^https?:\/\/linear\.app\//i.test(u) || !!orgs?.has(at.org));
+}) ?? null;
 /** Whether two mentions can be one issue: the same key, and not two different organizations (a mention with no link names none). */
 export function mayBeSame(a: Identified, b: Identified): boolean {
   const x = issueOrg(a.url), y = issueOrg(b.url);
@@ -89,7 +96,8 @@ export function keysIn(text: string | null | undefined): string[] {
  * organization has that organization's issue only, its PRs on that key included. One known by the key alone (a branch, a
  * PR title, a link nothing names an organization for) has it for every organization: better one issue too few to start
  * than work started twice. The map has the best holder of a key under the key, of one organization's issue under
- * `<ORGANIZATION>/<KEY>`, and the best one known by the key alone under `/<KEY>`; read it with `holderOf`.
+ * `<ORGANIZATION>/<KEY>`, and the best one known by the key alone under `/<KEY>`; read it with `holderOf`. A workspace that
+ * holds a tracker's issue as a web link has it under the link and under `<ORGANIZATION>/<KEY>`, however the link is written.
  */
 export function issueWorkspaces(input: IssueWorkspaceInput): Map<string, IssueHolder> {
   const live = new Map(input.workspaces.filter(w => !w.archived).map(w => [w.id, w]));
@@ -106,6 +114,8 @@ export function issueWorkspaces(input: IssueWorkspaceInput): Map<string, IssueHo
     const next = { holder: { workspaceId: w.id, title: w.title, state: w.enable_tracking ? "tracked" as const : "untracked" as const, via, ...(org ? { org } : {}) }, at: w.activityAt ?? "" };
     put(key, next);
     put(issueKey(`${org ?? ""}/${key}`), next);
+    const page = issueLink(key);
+    if (page) put(issueKey(`${page.org}/${page.key}`), { ...next, holder: { ...next.holder, org: page.org } });
   };
   for (const w of live.values()) for (const pr of w.prs) {
     const keys = [...keysIn(pr.snapshot?.headBranch), ...keysIn(pr.snapshot?.title), ...githubIssueKeysIn(pr.repo, pr.snapshot?.headBranch)];

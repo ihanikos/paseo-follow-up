@@ -4349,6 +4349,7 @@ export default function contribute(host: PluginServerContext) {
     },
     tight: () => !governor.allowsBackground(), appOpen: () => appOpen(),
     issues: async () => (await linearQueue?.needs())?.issues ?? new Map(),
+    orgs: async () => await linearQueue?.knownOrgs() ?? new Set(),
     // A Linear tracker place reads the sweep's own snapshot; a GitHub one, Follow-up's in-process GitHub reads.
     queue: async () => (await linearQueue?.snapshotIssues()) ?? [],
     github: { rest: (repo, path) => githubApi().rest(repo, path) },

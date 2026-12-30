@@ -152,7 +152,7 @@ today). An agent's read (`linear_queue`) never moves it.
   sweeps at its first tick after; a tight governor makes it wait, still due;
 - when the developer opens the brief and the last whole read of any server that is on is older than `QUEUE.staleMs` (6 h), or a server
   turned on since the last sweep has no read yet, in the background, so the reply doesn't wait on Linear. With a snapshot to show, at most once in `QUEUE.retryMs` (30 min)
-  after any sweep, so a server that can't be read whole doesn't cost a full sweep on every open (with no snapshot yet, each open tries);
+  after any sweep, so a server that can't be read whole doesn't cost a full sweep on every open (with no snapshot yet, each open tries; with every server off and an empty queue, an open does not);
 - on Sweep now (the queue screen's button, `follow.sweep-queue`), which waits up to 45 s and then answers `running`,
   and on Regenerate (`regenerate_day`), which sweeps beside its other reads;
 - once, when the ranker runs with no snapshot at all (a fresh install).
