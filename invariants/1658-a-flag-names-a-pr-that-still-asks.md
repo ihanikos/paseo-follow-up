@@ -1,4 +1,4 @@
-1701. **A flag names a PR that still asks** (`a-flag-names-a-pr-that-still-asks`). An agent has one "Add reviewers", one
+1658. **A flag names a PR that still asks** (`a-flag-names-a-pr-that-still-asks`). An agent has one "Add reviewers", one
    "Fix checks" and one "Review" flag for all of its PRs, and each names one of them (`key` in `shared/inbox.ts`). When the
    fact it names ends (reviewers asked, checks green, merged), or its agent is on it, the flag moves to any other PR of that
    agent that still asks, and goes when none does (`standingFlag`). It never waits for a new event: a fact can have been told
