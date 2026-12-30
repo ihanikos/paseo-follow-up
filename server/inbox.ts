@@ -20,7 +20,7 @@ import { z } from "zod";
 import { countStates } from "../shared/agent-tree";
 import { AGENT_TREE_MAX, besideAlert, inboxParent, type InboxAgent, type AgentTreeNode, type SubagentCounts } from "../shared/inbox";
 import { finishedAgent } from "../shared/finished";
-import { BRIEF_ORIGINS_MAX, briefOriginSchema, emptyInbox, entrySchema, expired, inboxStateSchema, newEntry, reduce, StaleSignOff, type Entry, type InboxEvent, type InboxRow, type InboxState, type Reason, liveFlag, withoutRunState, FACT_REASONS, endedCardKinds, standingFlag, type StandingFact, endedPrs, prEndEvent, reviewersBriefPr, markNotified, notifiedBefore, prNotice, pruneNotified } from "../shared/inbox";
+import { BRIEF_ORIGINS_MAX, briefOriginSchema, emptyInbox, entrySchema, expired, inboxStateSchema, newEntry, reduce, StaleSignOff, type Entry, type InboxEvent, type InboxRow, type InboxState, type Reason, liveFlag, withoutRunState, FACT_REASONS, doneOutlived, endedCardKinds, standingFlag, type StandingFact, endedPrs, prEndEvent, reviewersBriefPr, markNotified, notifiedBefore, prNotice, pruneNotified } from "../shared/inbox";
 import type { State as FollowState, Workspace as FollowWorkspace } from "../shared/model";
 import { reviewersAskStands } from "../shared/attention";
 import { followUpObligations } from "../shared/follow-up";
@@ -1187,6 +1187,8 @@ export class Inbox {
     const { entries } = await this.store.snapshot();
     const live = liveFacts(follow, events, Object.values(entries).filter(e => e.needs?.reasons.some(r => FACT_REASONS.includes(r.reason))).map(e => e.agentId));
     const standing = standingFacts(events);
+    const holders = new Map<string, Set<string>>();
+    for (const w of follow.workspaces) if (w.enable_tracking && !w.archived) for (const pr of w.prs) { const id = pr.registeredAgentId ?? w.mainAgentId; if (id) (holders.get(id) ?? holders.set(id, new Set()).get(id)!).add(pr.key); }
     const unfollowed = unfollowedPrs(follow, live);
     const asked = reviewersAskedOn(follow.workspaces);
     // Only the open reviewers card's own PR rides on the event, never every request on record.
@@ -1196,12 +1198,13 @@ export class Inbox {
       if (!facts || !e) return false;
       const still = standing.get(agentId) ?? [];
       const card = e.brief?.state === "open" && e.brief.source === "followup" ? e.brief : null;
-      return !!e.needs?.reasons.some(r => standingFlag(r, still) !== r) || !!card && endedCardKinds(card, facts, still).includes(card.kind === "reviewers" ? "reviewers" : "review");
+      return !!e.needs?.reasons.some(r => standingFlag(r, still, e.notified) !== r) || doneOutlived(e.notified, still) || !!card && endedCardKinds(card, facts, still).includes(card.kind === "reviewers" ? "reviewers" : "review");
     });
     await this.apply([
       ...stale.map(([agentId, facts]) => {
-        const requested = requestedFor(agentId); const off = unfollowed.get(agentId);
-        return { agentId, event: { type: "facts_live" as const, live: facts, still: standing.get(agentId) ?? [], ...(requested.length ? { requested } : {}), ...(off?.length ? { unfollowed: off } : {}) } };
+        const requested = requestedFor(agentId); const mine = holders.get(agentId);
+        const off = [...new Set([...unfollowed.get(agentId) ?? [], ...Object.keys(entries[agentId]!.notified ?? {}).filter(pr => !mine?.has(pr))])];
+        return { agentId, event: { type: "facts_live" as const, live: facts, still: standing.get(agentId) ?? [], ...(requested.length ? { requested } : {}), ...(off.length ? { unfollowed: off } : {}) } };
       }),
       ...this.prAskExpiry(follow, entries),
     ]);
@@ -1811,17 +1814,17 @@ export function liveFacts(follow: FollowState, events: { agentId: string; event:
   // nothing else would look at its flag again. One of an archived workspace keeps what it had, for its unarchive.
   const shelved = new Set(follow.workspaces.filter(w => w.archived).flatMap(w => [w.mainAgentId, ...w.prs.map(p => p.registeredAgentId)]));
   for (const id of flagged) if (!out.has(id) && !shelved.has(id)) out.set(id, []);
-  for (const [agentId, facts] of standingFacts(events)) { const live = out.get(agentId); if (live) live.push(...new Set(facts.map(f => f.reason))); }
+  for (const [agentId, facts] of standingFacts(events)) { const live = out.get(agentId); if (live) live.push(...new Set(facts.filter(f => !f.paused).map(f => f.reason))); }
   return out;
 }
 
-/** Every outside fact that holds now, per agent (a-flag-names-a-pr-that-still-asks): one the agent already repairs isn't the developer's. */
+/** Every outside fact that holds now, per agent (a-flag-names-a-pr-that-still-asks): one the agent already repairs is paused, not the developer's for now. */
 export function standingFacts(events: readonly { agentId: string; event: InboxEvent }[]): Map<string, StandingFact[]> {
   const out = new Map<string, StandingFact[]>();
   for (const { agentId, event } of events) {
-    if (event.type !== "ci" && event.type !== "review" && event.type !== "reviewers" || "suppressed" in event && event.suppressed) continue;
+    if (event.type !== "ci" && event.type !== "review" && event.type !== "reviewers") continue;
     const list = out.get(agentId) ?? out.set(agentId, []).get(agentId)!;
-    list.push({ reason: event.type, key: event.dedupeKey, detail: event.detail, ...(event.type === "reviewers" ? { prKey: event.prKey } : {}) });
+    list.push({ reason: event.type, key: event.dedupeKey, detail: event.detail, ...(event.type === "reviewers" ? { prKey: event.prKey } : event.suppressed ? { paused: true } : {}) });
   }
   return out;
 }

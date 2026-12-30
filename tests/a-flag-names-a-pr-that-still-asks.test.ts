@@ -2,7 +2,7 @@ import { testStore, tempDir } from "./support/store-temp-dir";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { Inbox, type AgentInfo, type Directory } from "../server/inbox";
-import { endedCardKinds, standingFlag, type ReasonEntry } from "../shared/inbox";
+import { endedCardKinds, reduce, standingFlag, type ReasonEntry } from "../shared/inbox";
 import { emptyReviewerConfig, setReviewerConfig } from "../shared/reviewers";
 import { factFlagViolations } from "../shared/status-invariants";
 import { pr, snapshot, workspace } from "./fixtures";
@@ -32,6 +32,8 @@ async function inbox(t: { after(fn: () => unknown): void }) {
 }
 const reasons = async (box: Inbox, id = "a1") => (await box.store.snapshot()).entries[id]?.needs?.reasons.map(r => `${r.reason}: ${r.detail}`) ?? [];
 
+const done = (box: Inbox) => box.store.mutate(s => { s.entries.a1 = reduce(s.entries.a1!, { type: "sign_off" }, at(2)); });
+
 test("an answered PR's Add reviewers moves to the PR that still asks, then goes with the last one", async t => {
   const box = await inbox(t);
   await box.observeFollowUp(follow([needs(1), needs(2)]) as never);
@@ -50,7 +52,7 @@ test("an answered PR's Add reviewers moves to the PR that still asks, then goes 
 test("a PR the developer was done with doesn't come back when another one is answered", async t => {
   const box = await inbox(t);
   await box.observeFollowUp(follow([needs(1)]) as never);
-  await box.store.mutate(s => { s.entries.a1!.needs = null; });
+  await done(box);
   await box.observeFollowUp(follow([needs(1), needs(2)]) as never);
   assert.deepEqual(await reasons(box), ["reviewers: #2"]);
   await box.observeFollowUp(follow([needs(1), has(2)]) as never);
@@ -60,7 +62,7 @@ test("a PR the developer was done with doesn't come back when another one is ans
 test("a flag stored before it kept its PRs moves to one that asks: no ask is lost", async t => {
   const box = await inbox(t);
   await box.observeFollowUp(follow([needs(1), needs(2)]) as never);
-  await box.store.mutate(s => { for (const r of s.entries.a1!.needs!.reasons) delete r.keys; });
+  await box.store.mutate(s => { for (const r of s.entries.a1!.needs!.reasons) delete r.key; });
   await box.observeFollowUp(follow([needs(1), has(2)]) as never);
   assert.deepEqual(await reasons(box), ["reviewers: #1"]);
 });
@@ -86,6 +88,84 @@ test("an agent whose PR another agent took over keeps no flag for it", async t =
   assert.deepEqual([await reasons(box, "a2"), await reasons(box)], [[], ["reviewers: #1"]], "the ask went with the PR");
 });
 
+// Checks, threads and a conflict pause and pass between agents the same way.
+const thread = (id: string) => ({ id, updatedAt: "2026-12-30T08:30:00Z" });
+const FACTS = {
+  checks: { on: (head: string) => ({ failedChecks: ["lint"], head }), says: (n: number) => `ci: #${n} lint` },
+  threads: { on: (head: string) => ({ threads: [thread(`t-${head}`)], head }), says: (n: number) => `review: 1 review thread to fix on #${n}` },
+  conflict: { on: (head: string) => ({ conflict: true, head }), says: (n: number) => `review: Merge conflict to fix on #${n}` },
+};
+const own = (n: number, o: object = {}, by = "a1") => pr({ key: `example/app#${n}`, number: n, registeredAgentId: by, snapshot: snapshot({ head: `h${n}`, ...o }) } as never);
+const spaces = (...w: [unknown, boolean?][]) => ({ version: 1 as const, workspaces: w.map(([p, auto], i) => workspace({ id: `w${i + 1}`, mainAgentId: `m${i + 1}`, enable_auto_sends: !!auto, prs: [p] as never })) });
+for (const [name, { on, says }] of Object.entries(FACTS)) {
+  test(`${name}: a PR its agent is on for a while stays with the flag, also under a new key`, async t => {
+    for (const later of ["h2", "h2-pushed"]) {
+      const box = await inbox(t); setReviewerConfig(emptyReviewerConfig());
+      const step = async (...w: [unknown, boolean?][]) => { await box.observeFollowUp(spaces(...w) as never); return reasons(box); };
+      assert.deepEqual(await step([own(1, on("h1"))], [own(2, on("h2"))]), [says(2)]);
+      assert.deepEqual(await step([own(1, on("h1"))], [own(2, on(later)), true]), [says(1)], "never names one the agent is on");
+      assert.deepEqual(await step([own(1, on("h1"))], [own(2, on(later))]), [says(1)]);
+      assert.deepEqual(await step([own(1)], [own(2, on(later))]), [says(2)], "#2 still holds");
+      assert.deepEqual(await step([own(1)], [own(2)]), []);
+    }
+  });
+  test(`${name}: one that began while its agent was on it joins the flag, whichever came first`, async t => {
+    for (const first of [[[own(1, on("h1"))], [own(2), true]], [[own(1)], [own(2, on("h2")), true]]] as [unknown, boolean?][][]) {
+      const box = await inbox(t); setReviewerConfig(emptyReviewerConfig());
+      const step = async (...w: [unknown, boolean?][]) => { await box.observeFollowUp(spaces(...w) as never); return reasons(box); };
+      await step(...first);
+      assert.deepEqual(await step([own(1, on("h1"))], [own(2, on("h2")), true]), [says(1)]);
+      const before = (await box.store.snapshot()).entries.a1;
+      await step([own(1, on("h1"))], [own(2, on("h2")), true]);
+      assert.equal((await box.store.snapshot()).entries.a1, before, "a quiet pass writes nothing");
+      assert.deepEqual(await step([own(1)], [own(2, on("h2"))]), [says(2)]);
+    }
+  });
+  test(`${name}: a PR another agent took over flags again when it comes back`, async t => {
+    for (const other of [[], [[own(3, on("h3"))]]] as [unknown, boolean?][][]) {
+      const box = await inbox(t); setReviewerConfig(emptyReviewerConfig());
+      const step = async (by: string) => { await box.observeFollowUp(spaces(...other, [own(1, on("h1"), by)]) as never); return [await reasons(box), await reasons(box, "a2")]; };
+      const rest = other.length ? [says(3)] : [];
+      assert.deepEqual(await step("a1"), [[says(1)], []]);
+      assert.deepEqual(await step("a2"), [rest, [says(1)]]);
+      assert.deepEqual(await step("a1"), [[says(1)], []]);
+      await done(box);
+      await step("a2");
+      assert.deepEqual((await step("a1"))[0], [], "one the developer was done with stays gone");
+    }
+  });
+}
+
+test("a fact told without a flag still keeps one: its repair stopped before, or it ended and came back", async t => {
+  const conflict = FACTS.conflict.on;
+  for (const [first, second] of [[[own(1, conflict("h1"))], true], [[own(1, conflict("h1"))], false]] as [[unknown], boolean][]) {
+    const box = await inbox(t); setReviewerConfig(emptyReviewerConfig());
+    const step = async (...w: [unknown, boolean?][]) => { await box.observeFollowUp(spaces(...w) as never); return reasons(box); };
+    await step([first[0], second], [own(2)]);
+    await step([own(1), second], [own(2)]);
+    assert.deepEqual(await step(first, [own(2)]), [], "told before: no event of its own");
+    assert.deepEqual(await step(first, [own(2, conflict("h2"))]), ["review: Merge conflict to fix on #2"]);
+    assert.deepEqual(await step(first, [own(2)]), ["review: Merge conflict to fix on #1"]);
+  }
+});
+
+test("Undo of Done brings back what the flag may move to", async t => {
+  const box = await inbox(t);
+  await box.observeFollowUp(follow([needs(1), needs(2)]) as never);
+  await done(box);
+  await box.store.mutate(s => { s.entries.a1 = reduce(s.entries.a1!, { type: "undo" }, at(2)); });
+  await box.observeFollowUp(follow([needs(1), has(2)]) as never);
+  assert.deepEqual(await reasons(box), ["reviewers: #1"]);
+});
+
+test("done with a PR lasts until its fact ends", async t => {
+  const box = await inbox(t);
+  await box.observeFollowUp(follow([needs(1), has(2)]) as never);
+  await done(box);
+  await box.observeFollowUp(follow([has(1), has(2)]) as never);
+  assert.ok(!Object.values((await box.store.snapshot()).entries.a1!.notified ?? {}).some(k => Object.keys(k).some(x => x.endsWith(":done"))));
+});
+
 test("a PR that couldn't be read, or an archived workspace, withdraws nothing", async t => {
   const box = await inbox(t);
   await box.observeFollowUp(follow([needs(1)]) as never);
@@ -100,7 +180,7 @@ test("Follow-up's own card ends with its PR's fact, whatever the agent's other P
   const card = (prKey: string) => ({ kind: "reviewers" as const, factsPr: null, moves: [{ kind: "add_reviewers", prKey }] }) as never;
   assert.ok(endedCardKinds(card("example/app#2"), ["reviewers"], still).includes("reviewers"));
   assert.ok(!endedCardKinds(card("example/app#1"), ["reviewers"], still).includes("reviewers"));
-  const flag: ReasonEntry = { reason: "reviewers", at: T0, detail: "#1", dedupeKey: "reviewers", prKey: "example/app#1", keys: ["example/app#1:reviewers"] };
+  const flag: ReasonEntry = { reason: "reviewers", at: T0, detail: "#1", dedupeKey: "reviewers", prKey: "example/app#1", key: "example/app#1:reviewers" };
   assert.equal(standingFlag(flag, still), flag, "a quiet pass changes nothing");
 });
 

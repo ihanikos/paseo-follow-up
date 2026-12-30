@@ -47,9 +47,9 @@ one-group filter, keyboard walk, Display's filters, search, phones), but its num
   observes. After each PR pass, `liveFacts` (`server/inbox.ts`) lists the facts still live per agent, and a
   `facts_live` event withdraws the rest, with Follow-up's own PR card of that kind (`briefStep` `fact_ended`). An agent
   with a PR Follow-up couldn't read keeps everything (unknown is not off). A flag is one line for all of its agent's PRs
-  and names one: its `keys` are the facts it stands for, so once the named PR's fact ends it moves to another of them that
-  still holds, or goes (`standingFlag`, `a-flag-names-a-pr-that-still-asks`). An agent whose PRs all went to another
-  agent has none left, so its flag goes too. One predicate, `asksForReviewers`
+  and names one. Once that PR's fact ends, or its agent is on it, the flag moves to another PR that still asks, or goes
+  (`standingFlag`, `a-flag-names-a-pr-that-still-asks`). One the developer was done with is left out until its fact ends
+  or changes (`:done` in `notified`). An agent whose PRs all went to another agent has none left, so its flag goes too. One predicate, `asksForReviewers`
   (`shared/attention.ts`), decides "Add reviewers" for both the flag and the Needs-you item: an open, non-draft PR with
   no reviewers, in a repository someone is set up to review, that the developer merges (`developerMerges`: not the
   agent, and not the repository's maintainers). Invariants `outside-fact-is-live` (`factFlagViolations`),
