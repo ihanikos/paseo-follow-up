@@ -12,6 +12,9 @@ video/node_modules/
 .hermes-check/
 # Written at pack time by scripts/build-client.mjs (invariant 299); it would shadow index.client.tsx.
 /index.client.ts
+# Written at pack time by scripts/build-server.mjs (the-package-ships-a-built-server); Paseo prefers the source next to it.
+/index.server.tsx
+/index.server.source.ts
 # Written at pack time by scripts/shrinkwrap.mjs (runtime-deps-ship-a-pinned-tree); here it would replace package-lock.json for npm install.
 /npm-shrinkwrap.json
 # Built by scripts/build.mjs from their sources (npm install's prepare, npm test, npm run typecheck); never committed,

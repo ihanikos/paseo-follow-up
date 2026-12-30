@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { spawn, execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { mkdtemp, mkdir, readFile, writeFile, chmod, rm, rename } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { freePort } from "./free-port.mjs";
 import { DaemonClient } from "@getpaseo/client/internal/daemon-client";
@@ -29,7 +29,7 @@ try {
   await writeFile(join(home, ".codex/config.toml"), codexFixture, { mode: 0o600 });
   if (process.env.FOLLOW_TEST_GRAPHITE_AUTH) { await mkdir(join(home, ".config/graphite"), { recursive: true }); await writeFile(join(home, ".config/graphite/auth"), JSON.stringify({ authToken: "isolated-fixture-token" }), { mode: 0o600 }); }
   await writeFile(join(home, "config.json"), JSON.stringify(harnessConfig({ port, webUi: true })));
-  const packed = JSON.parse((await exec("npm", ["pack", "--json", "--pack-destination", root], { timeout: 30000 })).stdout)[0];
+  const packed = JSON.parse((await exec("npm", ["pack", "--json", "--pack-destination", root], { timeout: 300000 })).stdout)[0];
   await exec("tar", ["-xzf", join(root, packed.filename), "--strip-components=1", "-C", plugin]);
   await linkRuntimeDeps(plugin);
   await writeFile(join(fixture, "paseo-plugin.json"), JSON.stringify({ id: "followup-fixture", requirements: { paseo: ">=0.11.0" } }));
@@ -131,6 +131,18 @@ try {
   };
   assert.ok(JSON.parse(await readFile(join(home, ".claude/settings.json"), "utf8")).hooks.UserPromptSubmit.some(group => group.hooks.some(hook => hook.command.includes("paseo-follow-up-hook"))));
   assert.ok(JSON.parse(await readFile(join(home, ".codex/hooks.json"), "utf8")).hooks.UserPromptSubmit.some(group => group.hooks.some(hook => hook.command.includes("paseo-follow-up-hook"))));
+  // the-package-ships-a-built-server: the scripts agents are told to run come out of the built file into the data folder, never as a
+  // path into the package. Each one named in an agent's settings or given to an agent is there, and is this source's.
+  const scriptPaths = new Set([bridgePath, join(home, "plugin-data/follow-up/pr-guard-hook.mjs")]); // pr-guard.sh runs the second
+  for (const file of [".claude/settings.json", ".codex/hooks.json", "fixture-config.json"]) {
+    for (const [path] of (await readFile(join(home, file), "utf8").catch(() => "")).replaceAll(`\\"$HOME\\"/'`, `${env.HOME}/`).matchAll(/\/[^\s"'\\]*?\/follow-up\/[\w./-]+\.(?:mjs|sh)/g)) scriptPaths.add(path);
+  }
+  assert.ok(scriptPaths.has(hookScript) && [...scriptPaths].some(path => path.endsWith("/pr-guard.sh")), `the settings name the hook and the guard: ${[...scriptPaths].join(", ")}`);
+  for (const path of scriptPaths) {
+    assert.ok(path.startsWith(join(home, "plugin-data/follow-up/")), `${path} is in the data folder, which outlives an update`);
+    const own = await readFile(join("server", basename(path)), "utf8"), written = await readFile(path, "utf8");
+    assert.ok(written.trimEnd().endsWith(own.replace(/^#!.*\n/, "").trimEnd().slice(-2000)), `${path} is server/${basename(path)} of this source`);
+  }
   assert.match((await runAgentHook({ hook_event_name: "UserPromptSubmit" }, secondary.id)).hookSpecificOutput.additionalContext, /secondary git worktrees/);
   assert.match((await runAgentHook({ hook_event_name: "UserPromptSubmit" })).hookSpecificOutput.additionalContext, /sync_workspace/);
   const missed = await runAgentHook({ hook_event_name: "Stop" }); // a-turn-end-reminder-is-never-an-error: never a Claude block

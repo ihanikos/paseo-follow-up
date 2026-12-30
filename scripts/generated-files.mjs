@@ -26,9 +26,9 @@ export const BUILT_FILES = [
 ];
 
 /**
- * Written by other steps: the packed client entry and the runtime lockfile (prepack only; postpack removes both,
- * scripts/build-client.mjs and scripts/shrinkwrap.mjs) and the translators' export (npm run i18n:export only).
+ * Written by other steps: the packed client and server entries and the runtime lockfile (prepack only; postpack removes
+ * them, scripts/build-client.mjs, scripts/build-server.mjs and scripts/shrinkwrap.mjs) and the translators' export (npm run i18n:export only).
  */
-export const OTHER_GENERATED_FILES = ["index.client.ts", "npm-shrinkwrap.json", "locales/en.json", "locales/en.context.json"];
+export const OTHER_GENERATED_FILES = ["index.client.ts", "index.server.tsx", "index.server.source.ts", "npm-shrinkwrap.json", "locales/en.json", "locales/en.context.json"];
 
 export const GENERATED_FILES = [...BUILT_FILES, ...OTHER_GENERATED_FILES];
