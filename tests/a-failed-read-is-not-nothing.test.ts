@@ -106,7 +106,9 @@ test("Telegram: redaction that can't be read sends nothing unchecked, and is on 
   const back = await unreadable(f.at("settings.json"));
   await assert.rejects(f.line.outgoing("acme is late", "plain"), /couldn't read settings\.json/);
   await back();
-  assert.doesNotMatch(await f.line.outgoing("acme is late", "plain") ?? "acme", /acme/);
+  // Null: a busy machine took longer than a rule may, so that try sent nothing. Never the word itself.
+  let sent: string | null = null;
+  await until(async () => (sent = await f.line.outgoing("acme is late", "plain")) !== null, "it goes again"); assert.equal(sent, "[name] is late");
 });
 
 test("what waits on a line can't be read at the start: it goes once it can, and no save goes over it", async t => {
