@@ -21,6 +21,7 @@ const KNOWN: Record<string, string> = {
   "server/context-requests.ts lastTurnEnd": `${GAP}agents, one number each`,
   "server/daemon.ts originCache": `${GAP}checkout paths, one short text each`,
   "server/daemon.ts workspaceCwds": `${GAP}workspaces`,
+  "server/daemon.ts workspaceFolders": `${GAP}workspaces`,
   "server/daemon.ts labels": `${GAP}workspaces, one flag each`,
   "server/daily-message.ts delivered": `${FEW}one short text a day`,
   "server/directory.ts looked": `${GAP}agents, one id each`,

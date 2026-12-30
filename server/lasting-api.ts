@@ -37,10 +37,16 @@ export type LastingApi = {
   agents: { ref(id: string): LastingAgent };
   workspaces: { create(options: Options): Promise<LastingWorkspace>; ref(id: string): LastingWorkspace; archive(id: string): Promise<unknown> };
   projects: { list(): Promise<unknown> };
+  /** Run on the card (`run-on-the-card`). Paseo before 0.21 has none: a call says so. */
+  terminals: {
+    create(options: { workspaceId: string; name: string; command: string; args: string[]; size: { rows: number; cols: number } }): Promise<{ id: string }>;
+    ref(id: string): { write(data: string): Promise<unknown>; kill(): Promise<void>; capture?(options: { start: number }): Promise<{ lines?: readonly string[] }> };
+  };
   /** `patches`: whether this Paseo takes a config change from a plugin (0.18.2 and later). */
   config: { patches(): Promise<boolean>; patch(change: Record<string, unknown>): Promise<{ config?: unknown }> };
   providers: { listModels(provider: string): Promise<unknown>; snapshot(): Promise<unknown>; waitForReady(options: { timeoutMs?: number }): Promise<unknown> };
 };
+export const CANT_RUN = "This computer can't run commands from a card. Use Open in terminal.";
 type Connect = <T>(work: (client: Daemon) => Promise<T>) => Promise<T>;
 
 const unsent = new WeakSet<object>();
@@ -83,6 +89,7 @@ export function lastingApi(connect: Connect = withDaemon, over: (client: Daemon)
     }),
     agents: { create: async options => agent((await run(api => api.workspaces.ref(id).agents.create(options))).id) },
   });
+  const terminals = <T>(work: (terminals: LastingApi["terminals"]) => Promise<T>) => run(async api => { if (!api.terminals) throw new Error(CANT_RUN); return work(api.terminals); });
   return {
     agents: { ref: agent },
     workspaces: {
@@ -94,6 +101,10 @@ export function lastingApi(connect: Connect = withDaemon, over: (client: Daemon)
       }),
     },
     projects: { list: () => run(api => api.projects.list()) },
+    terminals: {
+      create: async options => ({ id: (await terminals(t => t.create(options))).id }),
+      ref: id => ({ write: data => terminals(async t => t.ref(id).write(data)), kill: () => terminals(t => t.ref(id).kill()), capture: options => terminals(async t => await t.ref(id).capture?.(options) ?? {}) }),
+    },
     config: {
       patches: () => run(async api => typeof api.config?.patch === "function"),
       patch: change => run(api => api.config.patch(change)),

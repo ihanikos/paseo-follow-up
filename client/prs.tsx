@@ -12,7 +12,7 @@ import { Icon, ScrollView, useToast } from "@getpaseo/plugin/client/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { markPrsShown, newestPrs, notePrsNoun, PRS_KEY } from "./prs-entry";
 import { useFeatureOn } from "./features";
-import { Pressable, Text } from "./text";
+import { copyable, Pressable, Text } from "./text";
 import { RepoMenu, type RepoChoice } from "./repo-menu";
 import type { StatsRepoLink } from "./pr-stats";
 import { Button, errorText, IconButton, Segmented, SubmitScope, bottomInset, text, focusRing, rowDomId, useNow, type Theme, hovered, focused } from "./kit";
@@ -69,6 +69,7 @@ import { canGoBack, goBack, issues } from "./pr-link";
 import type { Description } from "./pr-detail";
 import { useFilesView } from "./pr-detail";
 import { ReviewButton, RevealContext, reviewKey, useQuoting } from "./pr-review";
+import { RichText } from "./rich-text";
 import { openBox } from "./open-words";
 import { askDone, askLine, FIRST_OPEN, useAsked } from "./thread-keys";
 import { AfterDelay, Skeleton, Spinner, skeletonColor } from "./motion";
@@ -1312,6 +1313,12 @@ function NextLine({ theme, compact, text }: { theme: Theme; compact: boolean; te
   return <Text numberOfLines={3} style={{ color: theme.colors.foreground, fontSize: compact ? 13 : 12, lineHeight: compact ? 18 : 16 }}>{text}</Text>;
 }
 
+/** Why an agent stopped a merge, in its own words: up to three lines, so it can be read whole on a phone too. */
+function WhyLine({ theme, compact, children }: { theme: Theme; compact: boolean; children: string }) {
+  const c = theme.colors;
+  return <RichText selectable={copyable} numberOfLines={3} tooltip={children} linkColor={c.foreground} style={{ color: c.foreground, fontSize: compact ? 13 : 12, lineHeight: compact ? 18 : 16 }}>{children}</RichText>;
+}
+
 function WideRow({ ctx, row, first, grid, section, rail, }: { ctx: RowCtx; row: Row; first: boolean; grid: Grid; section: string;
   /** Its place on its stack's rail (shared/pr-stacks.ts `railLinks`), when it is in a stack. */ rail?: { up: boolean; down: boolean } }) {
   const { cols, widths, hoverAction } = grid;
@@ -1375,7 +1382,7 @@ function WideRow({ ctx, row, first, grid, section, rail, }: { ctx: RowCtx; row: 
           <Text numberOfLines={1} style={{ flexShrink: 1, minWidth: 0, color: c.foregroundMuted, fontSize: 12, lineHeight: 16 }}>{rowSubLine(row, inbox.oneRepo || grid.repo, inbox.matchedBy?.get(row.key))}</Text>
         </View>
         {!!row.next && <NextLine theme={theme} compact={false} text={row.next} />}
-        {!!o?.why && <NextLine theme={theme} compact={false} text={o.why} />}
+        {!!o?.why && <WhyLine theme={theme} compact={false}>{o.why}</WhyLine>}
         {failed && <FailLine ctx={ctx} row={row} />}
       </View>
       {grid.repo && <Text numberOfLines={1} style={{ width: grid.widths.repo, color: c.foregroundMuted, fontSize: 12 }}>{p.repo}</Text>}
@@ -1436,7 +1443,7 @@ function NarrowRow({ ctx, row, first, section, rail }: { ctx: RowCtx; row: Row; 
         <Text numberOfLines={compact ? 2 : 1} style={{ color: merged ? c.foregroundMuted : c.foreground, fontSize: compact ? 15 : 13, lineHeight: compact ? 20 : 18, fontWeight: row.unread ? "600" : "500" }}>{p.title}</Text>
         <MetaLine ctx={ctx} row={row} section={section} />
         {!!row.next && <NextLine theme={theme} compact={compact} text={row.next} />}
-        {!!ctx.outcomes[row.key]?.why && <NextLine theme={theme} compact={compact} text={ctx.outcomes[row.key]!.why!} />}
+        {!!ctx.outcomes[row.key]?.why && <WhyLine theme={theme} compact={compact}>{ctx.outcomes[row.key]!.why!}</WhyLine>}
         {ctx.outcomes[row.key]?.phase === "failed" && <FailLine ctx={ctx} row={row} />}
         {/* A phone's button goes under the text: beside it, it took the width the approval and the status need. */}
         {under && <View style={{ flexDirection: "row", marginTop: 4 }}><ActionCell ctx={ctx} row={row} show /></View>}

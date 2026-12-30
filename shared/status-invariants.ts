@@ -15,7 +15,7 @@ import { BATCH_PREFIXES, RECOVERY_TITLES } from "./legacy";
 import { applyEntryPatch, diffEntry, listEntrySchema, sameJson, type ListWorkspace as Workspace } from "./list";
 import { z } from "zod";
 import { decodeLastKnown, encodeLastKnown } from "./last-known";
-import { answerMessage, chatPick, duplicateOpenQuestions, findTaskCover, isOpen, isOther, pointedQuestions, TASK_DONE, taskCardsFor, taskNeed, turnQuestions, parseAnswerMessage, parseAnswersMessage } from "./questions";
+import { answerMessage, chatPick, commandRunning, duplicateOpenQuestions, findTaskCover, isOpen, isOther, pointedQuestions, TASK_DONE, taskCardsFor, taskNeed, turnQuestions, parseAnswerMessage, parseAnswersMessage } from "./questions";
 import { BRIEF_KINDS, BRIEF_STATES, askExpired, briefAnswer, briefAnswers, briefAsks, briefStep, pickBrief, quietDone, reviewersBriefPr, shouldReopen, shownBrief, stillAsked, selectsFirst, pickedCount, sendBar, type Brief } from "./brief";
 import { workspaceHeadline, sayNew, repeatsRow, flagHeadline, HEADLINE_WORD, FYI_KEYS, isAsk } from "./headline";
 import { endedPrs, finishOutlived, flagFate, inboxParent, inboxRowSchema, newEntry, prEndEvent, REASONS, reduce, subagentsOf, type InboxRow } from "./inbox";
@@ -740,8 +740,8 @@ export const INVARIANTS: Invariant[] = [
       const working = followUpObligations(w).find(o => o.status === "working" && !running(o.workingAgentId));
       const live = liveLine(w, now);
       if (working && live.icon === "spinner" && live.text.startsWith(working.title)) return `live line spins on "${working.title}" with no live working agent`;
-      if (summary(w, now).status === "handling" && !w.runtimeBusy && !inFlight(w) && !liveWorkingTask(w)) return `"${summary(w, now).label}: ${summary(w, now).reason}" with no live working agent`;
-      if (trackedGroup(w, now) === "running" && !w.runtimeBusy) return "Home's running group with no live working agent";
+      if (summary(w, now).status === "handling" && !w.runtimeBusy && !commandRunning(w.questions) && !inFlight(w) && !liveWorkingTask(w)) return `"${summary(w, now).label}: ${summary(w, now).reason}" with no live working agent`;
+      if (trackedGroup(w, now) === "running" && !w.runtimeBusy && !commandRunning(w.questions)) return "Home's running group with no live working agent";
       return null;
     },
   },

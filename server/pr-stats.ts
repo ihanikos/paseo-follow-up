@@ -1,4 +1,3 @@
-import { readFile } from "node:fs/promises";
 import { withGithub } from "./github-usage";
 import type { GithubOff } from "../shared/github-setup";
 import { join } from "node:path";
@@ -71,7 +70,7 @@ export class PrStats {
   private now: () => number;
   constructor(private d: PrStatsDeps) {
     this.now = d.now ?? Date.now;
-    this.persist = new WriteBehind({ path: join(d.directory, "stats.json"), encode: s => JSON.stringify(s, null, 2), health: d.health, log: d.log });
+    this.persist = new WriteBehind({ path: join(d.directory, "stats.json"), encode: s => JSON.stringify(s, null, 2), forget: () => { this.cached = null; }, health: d.health, log: d.log });
     this.store = new StatsStore(d.directory, { now: this.now, health: d.health, log: d.log });
     this.gate = new StatsGate({ ...d.gate, slice: () => this.cached?.slice ?? 0.05, now: this.now });
     this.sync = new StatsSync({ api: d.api, gate: this.gate, store: this.store, now: this.now, log: d.log });
@@ -82,7 +81,7 @@ export class PrStats {
   async settings(): Promise<StatsSettings> {
     if (this.cached) return this.cached;
     let settings: StatsSettings;
-    try { settings = statsSettingsSchema.parse(JSON.parse(await readFile(join(this.d.directory, "stats.json"), "utf8"))); }
+    try { settings = statsSettingsSchema.parse(JSON.parse(await this.persist.read())); }
     catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") (this.d.log ?? console.warn)(`[follow-up] PR stats: stats.json is unreadable (${error instanceof Error ? error.message : String(error)}); using the defaults until it is saved again`);
       settings = emptyStatsSettings();

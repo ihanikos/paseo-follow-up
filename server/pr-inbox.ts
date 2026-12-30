@@ -613,14 +613,14 @@ export class PrInbox {
 
   private async seen(): Promise<Record<string, number>> {
     if (this.seenValue) return this.seenValue;
-    this.seenValue = await readJson(join(this.d.dir, "pr-seen.json"), z.record(z.string(), z.number()), {});
-    this.seenStore ??= new WriteBehind<Record<string, number>>({ path: join(this.d.dir, "pr-seen.json"), encode: v => JSON.stringify(v) });
+    this.seenStore ??= new WriteBehind<Record<string, number>>({ path: join(this.d.dir, "pr-seen.json"), encode: v => JSON.stringify(v), forget: () => { this.seenValue = null; } });
+    this.seenValue = await this.seenStore.reading(readJson(join(this.d.dir, "pr-seen.json"), z.record(z.string(), z.number()), {}));
     return this.seenValue;
   }
   async sections(): Promise<PrSections> {
     if (this.sectionsValue) return this.sectionsValue;
-    this.sectionsValue = await readJson(join(this.d.dir, "pr-sections.json"), prSectionsSchema, EMPTY_SECTIONS);
-    this.sectionsStore ??= new WriteBehind<PrSections>({ path: join(this.d.dir, "pr-sections.json"), encode: v => JSON.stringify(v) });
+    this.sectionsStore ??= new WriteBehind<PrSections>({ path: join(this.d.dir, "pr-sections.json"), encode: v => JSON.stringify(v), forget: () => { this.sectionsValue = null; } });
+    this.sectionsValue = await this.sectionsStore.reading(readJson(join(this.d.dir, "pr-sections.json"), prSectionsSchema, EMPTY_SECTIONS));
     return this.sectionsValue;
   }
 
@@ -664,7 +664,7 @@ export class PrInbox {
   private async persist(c: Cache) {
     if (c.partial) return;
     const { githubFailure: _f, partial: _p, ask: _a, reused: _r, ...rest } = c;
-    this.savedStore ??= new WriteBehind<Saved>({ path: join(this.d.dir, SAVED_FILE), encode: v => JSON.stringify(v) });
+    this.savedStore ??= new WriteBehind<Saved>({ path: join(this.d.dir, SAVED_FILE), encode: v => JSON.stringify(v), forget: () => undefined /* a copy of the last search: the next one replaces it */ });
     const sig = savedSig(this.searched, (await this.sections()).custom);
     // Every merge known by now is saved with it (merged-stays-merged): a restart opens on this copy.
     this.savedStore.set({ v: 1, sig, cache: { ...rest, prs: this.keepMerged(rest.prs) } as Record<string, unknown>, replies: Object.fromEntries(this.lastReplies) });

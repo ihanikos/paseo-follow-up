@@ -1,0 +1,1 @@
+- When a command you ran from its card waits for you, the card and its row say "It asks you something". When it keeps running, such as a dev server, the agent hears that it started and goes on.

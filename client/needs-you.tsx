@@ -38,7 +38,7 @@ import { needsYouBlock, type AskCard } from "../shared/needs-block";
 import { cardHolds, cardRows, ownNeed, placeSettled, questionRank, settledQuestions, settledRows, type SettledItem } from "../shared/card-items";
 import { shortPrLinks } from "../shared/links";
 import { age } from "../shared/inbox";
-import { cameBack, isDoneOnly, questionState } from "../shared/questions";
+import { cameBack, isDoneOnly, questionState, runsNow } from "../shared/questions";
 import type { Brief } from "../shared/brief";
 import { useRef, useState, type ReactNode } from "react";
 import { usePendingAnswer } from "./pending-answers";
@@ -386,10 +386,12 @@ export function NeedsYouBlock({ workspace: w, theme, compact, actions, now, brie
     cards = placeSettled(own ? [{ kind: "brief" }, ...cards] : cards, settledQuestions(w, agentId, scope).map(item => ({ kind: "settled", item })), x => x.kind === "brief" ? -Infinity : questionRank(card.brief, x.kind === "settled" ? x.item.id : x.questionId));
   }
   if (closed && !count) return <>{card!.past}</>;
-  if (!block.count && !asks) return waiting.length ? <WaitingOnOthers workspace={w} items={waiting} theme={theme} compact={compact} actions={actions} now={now} style={style} /> : null; // held rows keep the block drawn after its last ask is done
+  if (!cards.length && !rows.length && !asks) return waiting.length ? <WaitingOnOthers workspace={w} items={waiting} theme={theme} compact={compact} actions={actions} now={now} style={style} /> : null; // held rows keep the block drawn after its last ask is done
+  // a-running-command-needs-nobody: with only a running command left, its card stays, with its terminal and Stop.
+  const runs = !count && block.cards.some(x => x.runs);
   // In Later the block stays (its moves still work) but reads Later, without the attention border.
   const later = workspaceSnoozed(w, all, now) && w.snooze ? laterLabel(w.snooze.until, now) : null;
-  return <Card theme={theme} compact={compact} icon={later ? "AlarmClock" : asked ? "Check" : "CircleAlert"} title={later ? tr("needsYou.needsYou.later", { later: later }) : asked ? tr("needsYou.needsYou.reviewersRequested") : tr(w.id === ASSISTANT_KEY ? "needsYou.needsYou.asksYou" : "needsYou.needsYou.needsYou")} tone={later || !count ? "plain" : "attention"} count={count || undefined} style={style}
+  return <Card theme={theme} compact={compact} icon={later ? "AlarmClock" : runs ? "SquareTerminal" : asked ? "Check" : "CircleAlert"} title={later ? tr("needsYou.needsYou.later", { later: later }) : runs ? tr("needsYou.command.runs") : asked ? tr("needsYou.needsYou.reviewersRequested") : tr(w.id === ASSISTANT_KEY ? "needsYou.needsYou.asksYou" : "needsYou.needsYou.needsYou")} tone={later || !count ? "plain" : "attention"} count={count || undefined} style={style}
     fold={fold ? { id: "needs", summary: asks ? tr("needsYou.needsYou.wantsYourOK") : firstAsk(block, w), label: tr("needsYou.needsYou.open2", { detail: count || block.count }) } : undefined}>
     {!!asks && permissions!.node}
     <PagedRows items={cards} theme={theme} compact={compact} noun="questions" row={card => card.kind === "settled" ? <SettledLine key={card.item.id} {...card.item} right={age(card.item.at, now)} theme={theme} compact={compact} />
@@ -474,7 +476,7 @@ function QuestionAsk({ workspace: w, questionId, theme, compact, now, open, onTo
   const narrow = compact || (width > 0 && width < NARROW_ASK_PX);
   const ageText = age(q.askedAt, now);
   const header = <AskRefs workspace={w} links={q.links}><View ref={target} onLayout={e => setWidth(e.nativeEvent.layout.width)} style={{ flexDirection: "row", alignItems: "flex-start", gap: 8 }}>
-    <View style={{ paddingTop: 2 }}><Icon name={questionState(q) === "stopped" ? "CirclePause" : q.need === "action" ? "Hand" : "MessageCircleQuestion"} size={compact ? 16 : 14} color={c.statusWarning} /></View>
+    <View style={{ paddingTop: 2 }}><Icon name={questionState(q) === "stopped" ? "CirclePause" : q.need === "action" ? "Hand" : "MessageCircleQuestion"} size={compact ? 16 : 14} color={runsNow(q) ? c.foregroundMuted : c.statusWarning} /></View>
     {/* An action card carries no number (one-done-button): there is nothing to cite, only something to do. */}
     <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
       {isDoneOnly(q) || narrow ? <RichText accessibilityRole="header" numberOfLines={open ? undefined : narrow ? 2 : 1} style={open ? t.ask : t.label}>{q.title}</RichText>

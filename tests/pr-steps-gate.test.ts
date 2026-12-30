@@ -551,6 +551,42 @@ test("the undo of a base branch change names the branch it goes back to, and ano
   assert.equal((await on(null)).label, "Change the base branch of example/app#1");
 });
 
+for (const action of ["unretarget", "retarget"] as const) test(`each pull request keeps its own branch (${action})`, async () => {
+  const A = "example/app#1", B = "example/app#2", C = "example/app#3";
+  const step = async (to: Record<string, string>) => { const into = async (key: string) => to[key] ?? null; return (await stepAct("pr_batch", { action, keys: Object.keys(to) }, { call: async (_m, i: any) => ({ runs: i.keys.map((key: string) => ({ key })) }), workspace: async id => ({ title: id, url: null }), mergeLabels: async () => null, saved: () => [], into: action === "retarget" ? into : async () => "main", back: action === "retarget" ? async () => "main" : into }) as { act: Act }).act; };
+  const by = (act: Act, text: string) => coveredBy([{ id: "m1", text, before: "" }], act, { workspaces: [], prs: [A, B, C] }).map(c => !!c.by);
+  const two = await step({ [A]: "feat-a", [B]: "feat-b" }), card = stepSaid(two, new Map());
+  assert.deepEqual(card.items.map(i => i.name), [`change the base branch of ${A} to feat-a`, `change the base branch of ${B} to feat-b`]);
+  assert.equal(card.label, "Change the base branch of 2 pull requests"); assert.equal(card.detail, `feat-a: ${A}. feat-b: ${B}.`);
+  assert.deepEqual(by(two, `Retarget ${A} to feat-a. Retarget ${B} to feat-b.`), [true, true]);
+  assert.deepEqual(by(two, `Retarget ${A} to feat-b. Retarget ${B} to feat-a.`), [false, false], "the other one's branch");
+  assert.deepEqual(by(two, `Retarget ${A} to feat-a.`), [true, false], "only the one they named");
+  assert.deepEqual(by(two, `Retarget ${A} and ${B} to feat-b and feat-a.`), [false, false], "nobody can tell which goes where");
+  // Letters count in a branch's name, and one branch for all of them is still named once.
+  const letters = await step({ [A]: "Release", [B]: "release" });
+  assert.deepEqual(stepSaid(letters, new Map()).items.map(i => i.name), [`change the base branch of ${A} to Release`, `change the base branch of ${B} to release`]);
+  assert.deepEqual(by(letters, `Retarget ${A} to release. Retarget ${B} to Release.`), [false, false]);
+  assert.equal(stepSaid(await step({ [A]: "feat-a", [B]: "feat-a" }), new Map()).label, "Change the base branch of 2 pull requests to feat-a");
+  assert.equal((await step({ [A]: "feat-a", [B]: "feat-b", [C]: "feat-a" })).names!.length, 2);
+});
+
+test("an agent that stops several merges at once says why on each one's own record", () => {
+  const keys = [1, 2, 3].map(n => `example/app#${n}`), w = workspace({ prs: keys.map((_, i) => pr({ key: keys[i]!, number: i + 1 })) }), at = new Date(clock - 5_000).toISOString(), why = `${BY_AGENT}the base moved.`;
+  const stop = (id: string, prs: string[], more: object = {}) => ({ id, kind: "disable_mwr", prs, heads: {}, createdAt: at, state: "submitted", result: "Auto-merge off.", ...more }) as never;
+  w.prActions.push(stop("a1", [keys[0]!]), stop("a2", [keys[1]!]), stop("old", [keys[2]!], { createdAt: new Date(clock - 3_600_000).toISOString() }));
+  noteStopped(w, keys, why, clock, "a4");
+  assert.deepEqual(w.prActions.map(a => [a.id, a.prs, a.result]), [["a1", [keys[0]], why], ["a2", [keys[1]], why], ["old", [keys[2]], "Auto-merge off."], ["a4", [keys[2]], why]], "a new record only for the one without");
+  const lines = () => activity(w).filter(r => r.key.startsWith("action:") && r.detail === why).map(r => r.key).sort();
+  assert.deepEqual(lines(), ["action:a1", "action:a2", "action:a4"], "one line for each stop, with the reason");
+  // One that didn't go through isn't among the ones it stopped, and gets no reason.
+  const half = workspace({ prs: keys.slice(0, 2).map((key, i) => pr({ key, number: i + 1 })) }); half.prActions.push(stop("c1", [keys[0]!]), stop("c2", [keys[1]!], { state: "failed", result: "GitHub said no." }));
+  noteStopped(half, [keys[0]!], why, clock, "c3");
+  assert.deepEqual(half.prActions.map(a => [a.id, a.result]), [["c1", why], ["c2", "GitHub said no."]]);
+  const both = workspace({ prs: keys.map((_, i) => pr({ key: keys[i]!, number: i + 1 })) }); both.prActions.push(stop("b1", keys.slice(0, 2)));
+  noteStopped(both, keys.slice(0, 1), why, clock, "b2");
+  assert.deepEqual(both.prActions.map(a => [a.id, a.prs, a.result]), [["b1", keys.slice(0, 2), "Auto-merge off."], ["b2", [keys[0]], why]], "a stop of others too keeps its own words");
+});
+
 test("a sentence for each pull request names only its own people", async () => {
   const lists: Record<string, { login: string; name: string }[]> = { "example/app": [{ login: "dana-k", name: "Dana Kim" }], "example/web": [{ login: "sam-r", name: "Sam Roe" }] };
   const { act } = await stepAct("pr_batch", { action: "add_reviewers", keys: ["example/app#1", "example/web#2"] }, { call: async (_m, i: any) => ({ runs: i.keys.map((key: string) => ({ key, reviewers: lists[key.split("#")[0]!]!.map(p => p.login) })) }), workspace: async id => ({ title: id, url: null }), mergeLabels: async () => null, saved: repo => lists[repo] ?? [], into: async () => null }) as { act: Act };

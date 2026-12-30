@@ -41,6 +41,8 @@ export type UpdaterDeps = {
   directory: string;
   read(): Promise<UpdatesFile>;
   write(next: UpdatesFile): Promise<void>;
+  /** Throws while nothing can be saved yet: asked before an install starts, never after. */
+  check?(): void;
   self(): Promise<SelfInstall>;
   registry: { check(reason: CheckReason): Promise<RegistrySnapshot>; snapshot(): Promise<RegistrySnapshot>; /** npm's answer now, not stored (Move to npm). */ npm?(): Promise<RegistrySnapshot> };
   /** "On npm for now" (server/catalog-home.ts), and dropping it once it no longer describes this copy. */
@@ -231,6 +233,7 @@ export class Updater {
    * installs npm's newest version on the saved channel (or this same version, when npm has nothing newer), at once.
    */
   async moveToNpm(): Promise<void> {
+    this.d.check?.();
     const { me, catalog, parked, savedChannel } = await this.settings();
     if (!catalog) throw new Error("This copy of Follow-up isn't from Paseo's plugin list, so there's nothing to move.");
     if (!updatable(me)) throw new Error("Follow-up first moves to its new plugin id; this works after that.");
@@ -254,6 +257,7 @@ export class Updater {
    * list (the same path as after going back).
    */
   async reviewedOnly(): Promise<void> {
+    this.d.check?.();
     const chosen = await this.inTurn(async () => {
       const { me, catalog } = await this.settings();
       if (catalog) return false;
@@ -270,6 +274,7 @@ export class Updater {
   }
 
   private async spawnJob(job: InstallJob): Promise<void> {
+    this.d.check?.();
     if (!await this.d.spawn(job)) throw new Error("An update is already being installed.");
     const { ready: _, ...rest } = await this.d.read();
     await this.d.write(rest);

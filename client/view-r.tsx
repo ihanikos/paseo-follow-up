@@ -1,3 +1,5 @@
+import { runsNow } from "../shared/questions";
+import { textNow } from "./i18n";
 import { useFirstWidth } from "./first-width";
 import { sendToAgent } from "../shared/send-behavior";
 import { workspaceKey } from "./keys";
@@ -48,7 +50,7 @@ import { DismissReveal } from "./dismiss";
 import { agentTreeRpc, sendRpc } from "../shared/contracts";
 import { freshLabel, pointedCards, stableOrder, startsFolded } from "../shared/card-view";
 import { foldedPr, notDeployedWords } from "../shared/presentation";
-import { ago, needsYou, stackOrder, waitingOnOthers, type NeedItem } from "../shared/attention";
+import { ago, needsYou, runningItems, stackOrder, waitingOnOthers, type NeedItem } from "../shared/attention";
 import { waitingLine } from "../shared/needs-group";
 import { compactPrStatus, checksState } from "../shared/pr-status";
 import { followUpObligations } from "../shared/follow-up";
@@ -133,6 +135,8 @@ type Open =
 type Row = { key: string; section: IndexSection; icon: string; color: string; title: string; /** A question's number, drawn muted after the title (QuestionTitle, invariant 274). */ number?: string; meta?: string | null; metaColor?: string; open: Open; a11y?: string; muted?: boolean; depth?: number; expanded?: boolean;
   /** Settled (invariant 271): left out by default, listed behind its section's "Show all N". */
   settled?: boolean;
+  /** Its ask's command runs (a-running-command-needs-nobody): listed under Needs you, never counted. */
+  quiet?: boolean;
   /** A Needs-you question's one-click chips (invariant 200, needChips): answer from the index; Read opens it in the reader. */
   chips?: RowChips | null;
   /** A second line under the title: an answer's first line under its question (invariant 259). */
@@ -477,6 +481,9 @@ function useIndexRows(w: Workspace, theme: Theme, now: number, inboxRows: readon
       const { title, meta } = needWords(n, w);
       out.push({ key: `need:${n.key}`, section: "needs", icon, color, title, ...(subs.has(n.key) ? { sub: subs.get(n.key)! } : {}), ...(n.kind === "question" ? { number: n.questionId } : {}), meta, metaColor: n.kind === "question" && n.state === "stopped" ? readable(c.statusWarning, c) : undefined, open: { kind: "need", item: n }, chips: needChips(e, w) });
     }
+    // The same key as while it asked, so a reader that shows its terminal stays on it.
+    for (const e of needsEntries(runningItems(w), needsExtra(w, parts), true)) out.push({ section: "needs", icon: "SquareTerminal", color: runningColor(c), muted: true, quiet: true, meta: textNow()("needsYou.command.runs").toLowerCase(),
+      ...(e.kind === "item" ? { key: `need:${e.item.key}`, title: e.item.title, open: { kind: "need", item: e.item } } : { key: "brief", title: parts.brief!.title, open: { kind: "brief" } }) });
     // The workspace's one update (invariants 281, 282): a quiet row with Read under Needs you, never counted; none
     // while something here needs the developer.
     const update = updateEntry(inboxRows.filter(r => r.workspaceId === w.id), parts.asked, now, entries);
@@ -819,7 +826,7 @@ function Reader(props: ReaderProps) {
       </View> : null;
       if (n.kind === "question") {
         const q = (w.questions ?? []).find(x => x.id === n.questionId);
-        body = q ? <>{head("MessageCircleQuestion", c.statusWarning, q)}
+        body = q ? <>{head("MessageCircleQuestion", runsNow(q) ? c.foregroundMuted : c.statusWarning, q)}
           <CardOpenContext.Provider value={id => onPick({ kind: "card", id, from: open })}>
             <QuestionBody key={q.id} workspace={w} question={q} theme={theme} compact={compact} now={now} openAgent={openAgent} onAnswered={onAnswered} dismissAt="foot"
               split={wide} footSticky={!wide && !bare} footExtra={wide || bare ? null : <View style={{ gap: 8 }}>

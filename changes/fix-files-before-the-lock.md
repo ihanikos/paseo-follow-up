@@ -1,0 +1,1 @@
+- A setting, question or other change saved just as Follow-up restarts is no longer lost.

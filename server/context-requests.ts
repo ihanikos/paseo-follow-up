@@ -1,5 +1,4 @@
 import { clipText } from "../shared/clip-text";
-import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { randomBytes } from "node:crypto";
 import type { LookBack, LookedBack } from "./turn-timeline";
@@ -100,7 +99,7 @@ export class ContextRequests {
   readonly persist: WriteBehind<ContextFile>;
   onChange: () => void = () => undefined;
   constructor(readonly directory: string, private now: () => number = Date.now) {
-    this.persist = new WriteBehind({ path: join(directory, CONTEXT_FILE), encode: v => JSON.stringify(v) });
+    this.persist = new WriteBehind({ path: join(directory, CONTEXT_FILE), encode: v => JSON.stringify(v), forget: () => { this.value = null; } });
   }
   async flush(): Promise<void> { await this.persist.flush(); }
 
@@ -109,7 +108,7 @@ export class ContextRequests {
     let value: ContextFile;
     let migrated = false;
     // v1 → v2 on load (shared/your-questions.ts migrateContext): old asks become history rows already read.
-    try { ({ file: value, migrated } = migrateContext(JSON.parse(await readFile(join(this.directory, CONTEXT_FILE), "utf8")))); }
+    try { ({ file: value, migrated } = migrateContext(JSON.parse(await this.persist.read()))); }
     catch { value = { version: CONTEXT_VERSION, requests: [], notes: [] }; } // Lost questions cost a re-ask, never a broken Home.
     if (this.value) return this.value;
     // 2.2.0-beta.3 could ask the Overseer, which has no context_reply: an ask of it still open never ends on its own.

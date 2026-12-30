@@ -1,3 +1,5 @@
+import type { ScreenEvent } from "./terminal-screen";
+import type { Risk } from "./hard-to-undo";
 import { CONNECT_SERVICES, connectViewSchema } from "./connect-tools";
 import { TEXT_MAX } from "./ask-text";
 import { STILL_NEEDED_CHOICES, STILL_NEEDED_HIDES } from "./still-needed-setting";
@@ -441,6 +443,14 @@ export const needsYouRpc = defineRpc({ name: "follow.needs-you", input: lazySche
 export const queueListRpc = defineRpc({ name: "follow.queue-list", input: lazySchema(() => z.strictObject({ workspaceId: idSchema.optional(), agentId: idSchema.optional() })), output: lazySchema(() => z.object({ items: z.array(queueViewSchema), recent: z.array(queueViewSchema) })) });
 export const queueActionRpc = defineRpc({ name: "follow.queue-action", input: lazySchema(() => z.strictObject({ itemId: z.string().min(1).max(400), action: z.enum(["retry", "cancel"]) })), output: lazySchema(() => z.object({ item: queueViewSchema })) });
 export const inboxBriefRpc = defineRpc({ name: "follow.inbox-brief", input: lazySchema(() => z.strictObject({ agentId: idSchema })), output: lazySchema(() => z.object({ brief: briefSchema.nullable() })) });
+/** Open in terminal's start script for an ask's command (a-typed-command-reports-its-end): what the new tab runs, or null for a plain one. */
+export const terminalRunRpc = defineRpc({ name: "follow.terminal-run", input: lazySchema(() => z.strictObject({ workspaceId: idSchema, command: z.string().min(1).max(2000) })), output: lazySchema(() => z.object({ start: z.object({ command: z.string(), args: z.array(z.string()) }).nullable() })) });
+/**
+ * Run on the card (run-on-the-card, a person's press only). Without `run`: where the command would run, and whether this
+ * host can run it from a card. With it: starts it, or gives the terminal it already runs in.
+ */
+export const commandRunRpc = defineRpc({ name: "follow.command-run", input: lazySchema(() => z.strictObject({ workspaceId: idSchema, command: z.string().min(1).max(2000), run: z.strictObject({ cols: z.number().int().min(20).max(200), /** The output goes to the agent when it ends. Never a sign-in's. */ share: z.boolean().optional() }).optional(), /** The card's Stop: Ctrl+C, and pressed again later the terminal closes. */ stop: z.boolean().optional() })),
+  output: lazySchema(() => z.object({ can: z.boolean(), host: z.string(), folder: z.string().nullable(), terminal: z.string().nullable(), /** What it may do that is hard to undo (shared/hard-to-undo.ts). */ risks: z.array(z.custom<Risk>()), /** It is a sign-in itself. */ signIn: z.boolean(), /** Whether the output goes to the agent unless the developer says otherwise: not where a secret is near (`SECRET_WORD`). */ share: z.boolean(), /** What its terminal is painted with (server/terminal-screens.ts TERMINAL_COLOURS). */ colours: z.custom<string[][]>() })) });
 /** An option letter, or "other" (Something else, which needs words). */
 export const briefChoiceSchema = lazySchema(() => z.string().regex(/^(?:[A-Z]|other)$/));
 export const briefActionRpc = defineRpc({ name: "follow.brief-action", input: lazySchema(() => z.strictObject({
@@ -666,8 +676,8 @@ export const telegramSendInputSchema = lazySchema(() => z.strictObject({
     .refine(i => !!i.path !== !!i.hash, "Each image is a path or a card picture's hash, not both.")).max(TELEGRAM_ALBUM_MAX, `${TELEGRAM_ALBUM_MAX} images is the most one album takes.`).optional(),
   decisions: sentDecisionsSchema.optional(), dry_run: z.boolean().optional(),
 }));
-/** What went out as the developer reads it, buttons included and what stands behind them (`dryRun`: would go, and nothing did), and the decisions that didn't go, with why. */
-const wentSchema = () => ({ messages: z.array(z.string()).optional(), dryRun: z.literal(true).optional(), notSent: z.array(z.string()).optional() });
+/** What went out as the developer reads it, buttons included and what stands behind them (`dryRun`: would go, and nothing did), those that went out earlier under the same key (`before`), and those that didn't go, with why. */
+const wentSchema = () => ({ messages: z.array(z.string()).optional(), dryRun: z.literal(true).optional(), before: z.array(z.string()).optional(), notSent: z.array(z.string()).optional() });
 export const telegramSendRpc = defineRpc({ name: "follow.telegram-send", input: telegramSendInputSchema,
   output: lazySchema(() => z.object({ sent: z.boolean(), messageId: z.number().int().nullable(), duplicate: z.literal(true).optional(), filtered: z.literal(true).optional(), plain: z.literal(true).optional(), pictures: z.number().int().optional(), fallback: z.literal(true).optional(), notes: z.array(z.string()).optional(), ...wentSchema() })) });
 /** The Slack channel (docs/channels.md#slack): its state, never a token. Refused while the line is off (shared/features.mjs `slack`). */
@@ -1004,7 +1014,12 @@ export const prStatsFeed = subscription("follow.pr-stats-feed", lazySchema(() =>
 })));
 /** Each copy's synced settings with their stamps (invariant 481), pushed when one moves: the app catches up without polling. */
 export const settingsFeed = subscription("follow.settings-feed", lazySchema(() => z.object({})), syncViewSchema);
-export const FEEDS = [workspacesFeed, inboxFeed, homeFeed, displayFeed, prStatsFeed, settingsFeed] as const;
+/**
+ * A running command's screen, drawn by the worker (server/terminal-screens.ts). A card subscribes only while it is on
+ * screen and its command runs; with no card nothing is read or drawn (run-on-the-card).
+ */
+export const terminalFeed = subscription("follow.terminal-feed", lazySchema(() => z.object({ terminal: z.string().min(1).max(200) })), /** The worker\'s own rows for its own card. */ lazySchema(() => z.custom<ScreenEvent>()));
+export const FEEDS = [workspacesFeed, inboxFeed, homeFeed, displayFeed, prStatsFeed, settingsFeed, terminalFeed] as const;
 /**
  * Moving a workspace's Follow-up state to another host (shared/workspace-transfer.ts). Another plugin that moves or
  * copies workspaces (Transfer) calls these on each host's worker: export on the source, import on the destination after

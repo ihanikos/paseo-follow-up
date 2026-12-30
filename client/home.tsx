@@ -198,7 +198,7 @@ function FleetHome({ f, ...props }: PluginScreenProps & { deps: HomeDeps; onboar
     return { ...deps, fleet, sources: f.sources, openPanel: f.openView, dockSide: f.dockSide, hostLines: f.lines,
       hostLabel: s => (s.workspaceId ? fleet.hostLabelOf(s.workspaceId) : null) || (s.agentId ? fleet.ownerOfAgent(s.agentId)?.label || null : null),
       briefDeps: { ...deps.briefDeps, signOff: agentId => void inbox.signOff([agentId]), workspace: id => f.sources.live.get(id), live: f.sources.live, openPanel: f.openView,
-        row: agentId => inbox.rows().find(r => r.agentId === agentId) ?? null, noteDone: (agentId, cancel) => inbox.noteDone(agentId, cancel),
+        row: agentId => inbox.rows().find(r => r.agentId === agentId) ?? null, rows: inbox, noteDone: (agentId, cancel) => inbox.noteDone(agentId, cancel),
         endDone: agentId => inbox.endDone(agentId), holdAnswered: agentId => inbox.holdAnswered(agentId) } };
   }, [f, fleet, deps]);
   const navigation = useMemo(() => (nav ? fleetNavigation(nav, fleet) : nav), [nav, fleet]);
@@ -681,7 +681,7 @@ function DetailPane({ s, model, theme, compact, deps, openFull, signOffNext, ask
   useMarkTimelineOnScreen(s.agentId);
   const readBrief = useRpc(inboxBriefRpc);
   const control = useRpc(controlRpc);
-  const brief = useQuery({ queryKey: ["follow-up", "home-brief", s.agentId, row?.seq ?? 0], queryFn: () => readBrief({ agentId: s.agentId! }), enabled: !!s.agentId && !!row?.brief, placeholderData: keepAgentBrief(s.agentId) });
+  const brief = useQuery({ queryKey: ["follow-up", "home-brief", s.agentId, row?.seq ?? 0, row?.brief?.commandAt], queryFn: () => readBrief({ agentId: s.agentId! }), enabled: !!s.agentId && !!row?.brief, placeholderData: keepAgentBrief(s.agentId) });
   const browserRead = useRpc(browserStatusRpc);
   const [sheet, setSheet] = useKept<{ key: string; intent: "merge" | "reviewers" } | null>(`home:${s.key}:sheet`, null);
   const browser = useQuery({ queryKey: browserKey, queryFn: () => browserRead({}), enabled: !!sheet, staleTime: 0, refetchOnMount: "always" });
