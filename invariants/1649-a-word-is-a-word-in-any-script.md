@@ -1,4 +1,4 @@
-1648. **A word is a word in any script** (`a-word-is-a-word-in-any-script`). People's text is split into words in one
+1649. **A word is a word in any script** (`a-word-is-a-word-in-any-script`). People's text is split into words in one
    place, `shared/words.ts`, for every script, a word's vowel signs included. A text with no words (only emoji) says
    nothing, so it matches only the very same text: a question never replaces another one, a task never updates another
    one, and an agent is never picked by it. Chinese, Japanese and Thai write no spaces, so a clause is one word there and
