@@ -280,7 +280,7 @@ test("a start they asked for in a message Smart Session sent again: only when no
   ] as const) {
     const f = await overseerFixture(t, [], {}), original = f.paseo.agents.ref;
     f.paseo.agents.ref = (id: string) => { const h = original(id); if (id === f.ov) h.timeline.refetch = async () => ({ entries: rows.map((r, seqStart) => ({ seqStart, timestamp: new Date(r.at).toISOString(), item: r.item })), hasOlder: older }); return h; };
-    const plan = await f.overseer.act(f.paseo, f.ov, "start_workspace", { task: "ACME-7000 fix the CSV export" }) as { planId: string | null };
+    const plan = await f.overseer.act(f.paseo, f.ov, "start_workspace", { task: "ACME-7000 fix the CSV export", asked: "Start a new workspace for ACME-7000" }) as { planId: string | null };
     assert.equal(!!plan.planId, starts, what);
   }
 });
@@ -291,7 +291,7 @@ test("what an agent or Follow-up itself says to the Assistant leaves the develop
     f.paseo.agents.ref = (id: string) => { const h = original(id); if (id === f.ov) h.timeline.refetch = async () => ({ entries: chatRows(tail, NOW) }); return h; };
     await f.overseer.ask(f.paseo, "Don't start a workspace for ACME-7001, it is done", undefined, by);
     tail.push({ type: "user_message", messageId: f.sent.at(-1)!.messageId, text: f.sent.at(-1)!.text });
-    const plan = await f.overseer.act(f.paseo, f.ov, "start_workspace", { task: "ACME-7000 fix the CSV export" }) as { planId: string | null; blockers: string[] };
+    const plan = await f.overseer.act(f.paseo, f.ov, "start_workspace", { task: "ACME-7000 fix the CSV export", asked: "Start a new workspace for ACME-7000" }) as { planId: string | null; blockers: string[] };
     assert.ok(plan.planId, `${by ?? "Follow-up"}: ${plan.blockers}`);
   }
 });
