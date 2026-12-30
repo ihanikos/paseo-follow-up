@@ -232,6 +232,7 @@ test("somebody else runs the Slack app: what the Assistant passes on of such a m
   for (const [what, tail, from, counts, mark] of [
     ["typed", [typed], 0, true, false], ["Slack, proven", [slack(false)], 0, true, false], ["Slack, unproven", [slack(true)], 0, false, true], ["a voice clip, unproven", [slack(true, 3, "voice")], 0, false, true],
     ["unproven and typed in one turn", [slack(true), typed], 0, false, true], ["typed and unproven in one turn", [typed, slack(true)], 0, false, true],
+    ["behind another message in its row, then typed", [{ ...slack(true), text: `Export is done.\n\n${slack(true).text}` }, typed], 0, false, true], ["only its line, quoted", [{ ...typed, text: `${typed.text}\n${slack(true).text.split("\n")[2]}` }], 0, true, false],
     ["unproven and proven in one turn", [slack(true, 2), slack(false)], 0, false, true], ["unproven, answered, then typed", [slack(true), said, typed], 2, true, false],
     ["unproven, then a notice", [typed, said, slack(true), said, notice], 4, false, true], ["the same, start not seen", [typed, said, slack(true), said, notice], null, false, true],
     ["unproven, typed later, then a notice", [slack(true), said, typed, said, notice], 4, false, false],
