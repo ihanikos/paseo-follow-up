@@ -17,7 +17,8 @@ export default {
   review: true,
   traits: ["prs-api", "overseer-provider"],
   init: k => { kit = k; },
-  pulls: () => ({ [N]: { title: "Write the audit log in batches", head: `7d1e${N}a`, state: "OPEN", author: "kai-dev", labels: ["billing"], assignees: [], checks: [] } }),
+  pulls: () => ({ [N]: { title: "Write the audit log in batches", head: `7d1e${N}a`, state: "OPEN", author: "kai-dev", labels: ["billing"], assignees: [], checks: [] },
+    327: { repo: "example/web", title: "Bump the date picker", head: "7d1e327a", state: "OPEN", author: "kai-dev", auto: true, approved: true, checks: [] } }),
   states: () => [{ key: "step-card", title: TITLE, minute: 202, prompt: PROMPT, steps: [{ rpc: "follow.enroll", input: { goal: "Audit log in batches" } }, { item: { type: "assistant_message", text: "The batches are in." } }] }],
   run: ctx => shots(ctx),
 };
@@ -74,13 +75,17 @@ async function shots({ shoot, call, home, seeded }) {
     log(`step-card: merge ${size}: ${JSON.stringify(await says.boundingBox())}`);
   }, { noWide: true, init });
   // An agent may always stop a merge, and says why.
-  const STOPPED = "example/app#2207", WHY = "the base branch moved and the import tests fail there.";
-  await call("follow.pr-batch", { action: "auto_merge", keys: [STOPPED] });
+  const STOPPED = "example/web#327", WHY = "the base branch moved and the import tests fail there.";
   const stop = await asked(ws.agentId, { action: "auto_merge_off", keys: [STOPPED], reason: WHY });
   log(`step-card: stopped: ${JSON.stringify(stop).slice(0, 300)}`);
+  if (stop.results?.[0]?.state !== "submitted") throw new Error("step-card: the agent's stop didn't go through");
+  // GitHub's list says so too from then on, so the row leaves the folded "Merging and recently merged".
+  PRS_FIXTURE.edit = open => { const p = open.find(x => x.number === 327); if (p) p.autoMergeRequest = null; };
+  await call("follow.pr-inbox", { fresh: true, wait: true });
   for (const [size, viewport] of both) await shoot(`step-card-stopped-${size}`, viewport, "light", async page => {
     await page.setViewportSize(viewport); await openHome(page); await page.goto(`${kit.ORIGIN.replace(/\/$/, "")}/h/${kit.SERVER_ID}/plugin/follow-up/surface/prs?param.n=${Date.now()}`);
     const says = visible(page.getByText(WHY, { exact: false })); await says.waitFor({ timeout: 60_000 }); await centre(says); await page.waitForTimeout(1500);
     log(`step-card: stopped ${size}: ${JSON.stringify(await says.boundingBox())}`);
   }, { noWide: true, init });
+  PRS_FIXTURE.edit = null;
 }
