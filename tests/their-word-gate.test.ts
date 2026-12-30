@@ -405,11 +405,30 @@ test("a yes, or \"it\", is about a message that was finished before they sent it
   assert.deepEqual([await it("The checks are green."), await it("acme/app#12 is green."), await it("acme/app#13 is green.")], [true, true, false]);
 });
 
-test("a message of the Assistant's chat without a time allows nothing, as for an agent", async () => {
-  const sources = { ledger: async () => [], defer: async () => false, session: async () => false, schedule: async () => false };
-  const row = (timestamp?: string) => ({ seqStart: 0, turnId: "t2", item: { type: "user_message", text: "merge #12", messageId: `msg_${NOW - 5_000}_m1` }, ...(timestamp ? { timestamp } : {}) });
-  for (const all of [true, false]) for (const [timestamp, counts] of [[new Date(NOW).toISOString(), 1], [undefined, 0], ["soon", 0]] as const)
-    assert.equal((await theirMessages(async () => ({ entries: [row(timestamp)], start: true }), ME, sources, { id: "t2", at: null }, NOW, () => null, all)).length, counts, `${timestamp}, ${all}`);
+test("a message without a time allows nothing, and a no in it still takes back what they asked for before it", async () => {
+  const sources = { ledger: async () => [], defer: async () => false, session: async () => false, schedule: async () => false }, OWN = ["acme/app#12"];
+  const row = (text: string, timestamp?: string, i = 0) => ({ seqStart: i, turnId: "t2", item: { type: "user_message", text, messageId: `msg_${NOW - 50_000 + i * 1_000}_m${i}` }, ...(timestamp === undefined ? {} : { timestamp }) });
+  const at = (i: number) => new Date(NOW - 50_000 + i * 1_000).toISOString();
+  for (const none of [undefined, "", "soon"]) {
+    // [what, the chat, whether it allows the merge]
+    const cases: [string, [string, string | undefined][], boolean][] = [
+      ["a dated yes", [["merge #12", at(0)]], true],
+      ["an undated yes", [["merge #12", none]], false],
+      ["an undated no after a dated yes", [["merge #12", at(0)], ["don't merge #12", none]], false],
+      ["a dated yes after that no", [["merge #12", at(0)], ["don't merge #12", none], ["merge #12", at(2)]], true],
+      ["an undated no before a dated yes", [["don't merge #12", none], ["merge #12", at(1)]], true],
+      ["an undated yes after a dated no", [["don't merge #12", at(0)], ["merge #12", none]], false],
+    ];
+    for (const [what, chat, allows] of cases) for (const all of [true, false]) {
+      const said = await theirMessages(async () => ({ entries: chat.map(([text, t], i) => row(text, t, i)), start: true }), ME, sources, { id: "t2", at: null }, NOW, () => null, all);
+      assert.equal(coveredBy(said, merge(12), { workspaces: [], prs: OWN, ...(all ? { own: OWN, ended: [] } : {}) })[0]!.by !== null, allows, `${what} (${none}), ${all ? "an agent" : "the Assistant"}`);
+      assert.equal(said.length, chat.length, `${what}: each in its place`);
+    }
+    const starts = async (chat: [string, string | undefined][]) => (await developerTurns(async () => ({ entries: chat.map(([text, t], i) => row(text, t, i)), start: true }), ME, sources, NOW, 9, () => false)).map(x => x.message);
+    assert.deepEqual(await starts([["Start a workspace for the docs", none]]), [], "a start: an undated message asks for nothing");
+    assert.deepEqual(await starts([["Start a workspace for the docs", at(0)], ["no, leave it", none]]), [], "a start: nothing before an undated one counts");
+    assert.deepEqual(await starts([["no, leave it", none], ["Start a workspace for the docs", at(1)]]), ["Start a workspace for the docs"], "a start: a dated one after it counts");
+  }
 });
 
 const RESENT = "smart-session-resend-0f1e2d3c-1111-4222-8333-444455556666-";

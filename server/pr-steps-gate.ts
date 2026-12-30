@@ -12,7 +12,7 @@ import { repoKey } from "../shared/reviewers";
 import type { AgentTool } from "./agent-actions";
 import { actsOf, isStepCard, type FrozenAct, type Said } from "./card-acts";
 import { BATCH_VERB, HELD, type ActContext } from "./held-acts";
-import { foldName, type Act, type Cover, type Known, type Target, type Verb } from "./their-word";
+import { foldName, namesOn, type Act, type Cover, type Known, type Target, type Verb } from "./their-word";
 import { SWITCH_CAN } from "./workflow-words";
 
 /**
@@ -78,7 +78,8 @@ export async function stepAct(tool: AgentTool, args: any, at: StepContext): Prom
   if (verb === "retarget") {
     // It only ever goes to one branch, so "retarget it" says enough, and another branch's name says something else.
     const to = await Promise.all(keys.map(async k => await (args.action === "retarget" ? at.into(k) : at.back?.(k))?.catch(() => null) ?? null));
-    return { act: { verb, targets: keys.map(prTarget), ...(to.includes(null) ? {} : { names: [...new Set(to as string[])].map(is => ({ is })), saved: true as const }) }, input };
+    const branches = [...new Set(to)];
+    return { act: { verb, targets: keys.map(prTarget), ...(to.includes(null) ? {} : { names: branches.map(is => ({ is: is! })), saved: true as const, ...(branches.length > 1 ? { each: Object.fromEntries(keys.map((k, i) => [k, [to[i]!]])) } : {}) }) }, input };
   }
   if ((verb === "assign" || verb === "unassign") && args.reviewers?.length) {
     // The people saved for a repository are its reviewers: they tell who a name means, never whom to assign when none is named.
@@ -105,10 +106,10 @@ const who = (act: Act) => andList((act.names ?? []).map(n => n.also?.[0] ? `${n.
 /** More names than this would push the pull request out of the card's title: it says how many, and its text says who. */
 const NAMES_LINE = 60;
 const counted = (act: Act) => !!act.each || (act.names?.length ?? 0) > 1 && who(act).length > NAMES_LINE;
-/** The same step on one of its pull requests, with only the people it names there. */
+/** The same step on one of its pull requests, with only what it names there. */
 function onOne(act: Act, t: Target): Act {
-  const { each, ...rest } = act, here = each?.[t.key]?.map(l => l.toLowerCase());
-  return { ...rest, targets: [t], ...(here ? { names: act.names!.filter(n => here.includes(n.is.toLowerCase())) } : {}) };
+  const { each, ...rest } = act;
+  return { ...rest, targets: [t], ...(each ? { names: namesOn(act, t.key) } : {}) };
 }
 /** The step in the worker's words, for its card. `whole`: every name, for what is compared and said once it is over. */
 export function stepWords(act: Act, whole = false): string {
@@ -123,7 +124,7 @@ export function stepWords(act: Act, whole = false): string {
     case "unlabel": return short ? `Remove ${names} labels from ${on}` : `Remove the label${many ? "s" : ""} ${names} from ${on}`;
     case "assign": return `Assign ${on} to ${names}`;
     case "unassign": return `Unassign ${names} from ${on}`;
-    case "retarget": return `Change the base branch of ${on}${names ? ` to ${names}` : ""}`;
+    case "retarget": return `Change the base branch of ${on}${names && !short ? ` to ${names}` : ""}`;
     case "merge": return `Merge ${on}`;
     case "merge-when-ready": return `Merge ${on} by itself once it is ready`;
     case "fast-track": return `Fast-track ${on}`;

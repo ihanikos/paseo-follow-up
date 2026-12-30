@@ -148,7 +148,7 @@ const ASK = "Please start a new workspace for the fixture cleanup";
 test("a-short-page-is-not-the-start: the developer's ask is found past a long turn, on capped pages too", async () => {
   const items = [{ type: "user_message", messageId: typedId(), text: ASK }, ...work(300)];
   for (const cap of [2000, 200, 35]) {
-    const c = chat(items, cap);
+    const c = chat(items, cap, { timestamp: new Date().toISOString() });
     const turns = await developerTurns(limit => chatTail(c.refetch, limit), "a1", sources, Date.now());
     assert.deepEqual(turns.map(t => t.message), [ASK], `${cap} rows a page`);
   }
