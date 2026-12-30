@@ -513,7 +513,7 @@ it answers itself, bigger work goes to a new workspace.
     A message Smart Session sends again after a full conversation (`smart-session-resend-<uuid>-<first id>`) is judged by its first id
     (`idsOf`) and the time in it, at its first row when the chat still shows that (`judgedAt`). When something that
     may be theirs came in between, sent again or not, or the chat wasn't read back to when they first sent it, it allows nothing, so the
-    order of their words is never in doubt. What was used before isn't used again. A message without a time allows nothing.
+    order of their words is never in doubt. What was used before isn't used again. A message without a time allows nothing, and a no in it still takes back what came before it.
   - *What counts* (`coveredBy` in `server/their-word.ts`): an instruction with the act's own verb and the name of what it is about
     ("merge #12 and #13", "archive Refunds export"). Every part of the sentence has to be readable: an instruction, a yes, thanks
     or "looks good". One other part ("ask Dana and merge #12") and the whole sentence allows nothing. A message that also says or asks
