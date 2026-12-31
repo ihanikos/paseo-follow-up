@@ -2,6 +2,7 @@ import { z } from "zod";
 import { followCall, followTimelineItem, json, type MomentLedger, type TimelineToolCall, type ToolRow } from "./chat";
 import { featuresOff } from "./agent-text.mjs";
 import { answerLine, questionLine } from "./your-questions";
+import { givenAnswer } from "./questions";
 import type { ContextRequest } from "./catch-up";
 import type { ListQuestion } from "./list";
 import type { SettledQuestion } from "./lite-list";
@@ -161,10 +162,11 @@ export function momentView(card: MomentCard, live: MomentLive): MomentView {
     const meta = card.id;
     if (!q) return { title: card.title, meta, word: "", tone: "muted", opens: null, answer: null };
     if (q.answer) {
-      const label = q.options?.find(o => o.letter === q.answer!.choice)?.label;
-      const choice = [q.answer.choice, label].filter(Boolean).join(" · ");
+      const given = givenAnswer(q, q.answer.choice, q.answer.words);
+      const label = q.options?.find(o => o.letter === given.choice)?.label;
+      const choice = [given.choice, label].filter(Boolean).join(" · ");
       const agent = q.answer.by === "agent" && q.answer.agentTitle ? q.answer.agentTitle : null;
-      return { title: q.title || card.title, meta: agent ? `${card.id} · ${agent} answered ${choice}` : `${card.id} · ${choice}`, word: "Answered", tone: "success", opens: null, answer: firstLine(q.answer.words) || null };
+      return { title: q.title || card.title, meta: agent ? `${card.id} · ${agent} answered ${choice}` : `${card.id} · ${choice}`, word: "Answered", tone: "success", opens: null, answer: firstLine(given.words) || null };
     }
     if (q.closed) return { title: q.title || card.title, meta: `${card.id} · ${firstLine(q.closed.reason) || "No longer asked"}`, word: q.closed.dismissed ? "Dismissed" : "Withdrawn", tone: "muted", opens: null, answer: null };
     return { title: q.title || card.title, meta, word: "Waiting for you", tone: "warning", opens: "question", answer: null };

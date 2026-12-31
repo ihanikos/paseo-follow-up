@@ -9,7 +9,7 @@ import { TheirWord, WORDS_FILE, theirMessages, type TurnNow } from "../server/th
 import { coveredBy, type Act } from "../server/their-word";
 import { developerTurns } from "../server/start-workspace";
 import { assistantRecord } from "../shared/model";
-import { answerMessage, isOpen, type Question } from "../shared/questions";
+import { answerMessage, isOpen, type Question, storedAnswer } from "../shared/questions";
 import { channelInput } from "../shared/channel";
 import type { Ledger } from "../server/inbox-classifier";
 import { testStore, tempDir } from "./support/store-temp-dir";
@@ -111,10 +111,25 @@ test("a pick on a card isn't their words; what they type there is, about what th
   f.w.chat = [{ user: "merge #12" }, { user: answer("B"), id: "ans" }];
   assert.equal((await f.run(merge(12))).ran, false, "a no there takes it back");
   f.w.chat = [{ user: answer("other", "yes, merge it"), id: "ans" }];
+  f.w.chat = [{ user: answer("other", "yes, merge it"), id: "ans" }];
   await f.run(merge(12));
   assert.deepEqual(f.w.ran, ["acme/app#12"]);
 });
 
+test("what they type on a question without options is read like a pick: a no takes back, a yes allows nothing", async t => {
+  const q = { id: "Q4", title: "Anything left", question: "Is anything left to do on acme/app#12?", options: [] as Question["options"], mode: "work-around", big: null, recommend: null, taskId: null, answer: null } as unknown as Question;
+  const more = " Somebody has to read the numbers in the second table again first.".repeat(4);
+  const typed = (text: string) => { const s = storedAnswer(q, text); return answerMessage(q, s.choice, s.words); };
+  const ran = async (before: string[], text: string) => {
+    const f = await world(t); f.ledger.push({ agentId: ME, messageId: "ans", by: "developer", at: new Date(NOW).toISOString() } as never);
+    f.w.chat = [...before.map(user => ({ user })), { assistant: q.question }, { user: typed(text), id: "ans" }];
+    await f.run(merge(12)); return f.w.ran;
+  };
+  for (const no of ["Don't merge #12", "No, do not merge #12.", "Don't merge #12 \u2014 not yet", "Please don't \u2014 whatever the checks say \u2014 merge #12", `Hold on, don't merge #12 yet.${more}`, `Don't merge #12 \u2014 not yet.${more}`])
+    assert.deepEqual(await ran(["merge #12"], no), [], no.slice(0, 60));
+  for (const yes of ["Yes, merge #12", `Yes, merge #12.${more}`]) assert.deepEqual(await ran([], yes), [], yes.slice(0, 60));
+  assert.deepEqual(await ran(["merge #12"], "The docs are still open"), ["acme/app#12"], "an answer that says no such thing leaves their word");
+});
 test("a chat that can't be read, or words that can't be saved as used, are a card, never a run", async t => {
   const f = await world(t);
   f.w.chat = [{ user: "merge #12" }];

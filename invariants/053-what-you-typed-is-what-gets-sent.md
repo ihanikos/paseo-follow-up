@@ -9,3 +9,7 @@
    `QuestionBody` sent only the note (2.1.0 sent the field's words for any pick). Guarded by
    `tests/own-answer-sent.test.ts` (the real `QuestionBody` under the native stand-in, reading what reached the RPC)
    and `tests/own-answer.test.ts`.
+   Its length too: the field takes 2,000 characters, so an answer to a question without options that is longer than
+   `choice` holds (200) is saved as `other` with the whole text in `words` (`storedAnswer`), which every older version
+   reads, and shown and delivered as the answer itself (`givenAnswer`), never as Something else. A refused one is in the
+   field again. Guarded by `tests/long-free-answer.test.ts`.

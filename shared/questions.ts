@@ -73,9 +73,15 @@ export const questionOptionSchema = lazySchema(() => z.object({ letter: z.string
 // card: a card the asking agent showed in the workspace view (shared/cards.ts); the question card points at it.
 export const questionLinkSchema = lazySchema(() => z.object({ url: httpUrl.optional(), path: z.string().trim().min(1).max(1000).optional(), card: z.string().trim().min(1).max(40).optional(), label: z.string().trim().max(200).optional() })
   .refine(link => [link.url, link.path, link.card].filter(Boolean).length === 1, "Give a link, a file path or a card id"));
+/**
+ * What an answer holds. The two never change alone: an older version checks a saved answer against them, and one that
+ * fails refuses its whole file. A longer answer to a question without options is stored as `storedAnswer` says.
+ */
+export const CHOICE_MAX = 200;
+export const ANSWER_MAX = 2000;
 export const answerSchema = lazySchema(() => z.object({
-  choice: z.string().trim().max(200),
-  words: z.string().trim().max(2000).optional(),
+  choice: z.string().trim().max(CHOICE_MAX),
+  words: z.string().trim().max(ANSWER_MAX).optional(),
   /** The images it was sent with (server/image-store.ts `keep`): the recorded answer shows them. */
   images: z.array(imageRefSchema).optional(),
   at: z.string(),
@@ -293,6 +299,24 @@ export const OTHER = "other";
 export const OTHER_LABEL = "Something else";
 export const isOther = (choice: string | null | undefined) => choice === OTHER;
 
+/**
+ * what-you-typed-is-what-gets-sent: how an answer is saved. One to a question without options is its `choice`, up to
+ * what `choice` holds; a longer one is saved as `other` with the whole text in `words`, which every version reads.
+ */
+export function storedAnswer(q: Pick<Question, "options">, choice: string, words?: string): { choice: string; words?: string } {
+  const note = words?.trim(), own = choice.trim();
+  if (!q.options.length && own.length > CHOICE_MAX) return { choice: OTHER, words: note ? `${own}\n${note}` : own };
+  return { choice, ...(note ? { words: note } : {}) };
+}
+/**
+ * And how it reads: `storedAnswer`'s long one is the answer itself again, never Something else. Its length tells it: a
+ * list copy keeps no options that weren't picked, and at most LINK_LINE of the words (shared/lite-list.ts).
+ */
+export function givenAnswer(q: { options?: readonly unknown[] }, choice: string, words?: string | null): { choice: string; words?: string } {
+  const said = words?.trim() ?? "";
+  return isOther(choice) && !q.options?.length && said.length > CHOICE_MAX ? { choice: said } : { choice, words: words ?? undefined };
+}
+
 /** Under a disabled Send while Something else has no words yet. The brief card says the same. */
 export const OWN_ANSWER_HINT = "Write your answer, then send it.";
 /** The answer field's placeholder once an image is there: the image is the answer, words are extra. */
@@ -361,7 +385,9 @@ const quoted = (words: string | undefined | null) => `"${(words ?? "").trim()}"`
  * answer itself. The dialog, Activity, Needs-you and the brief's past card all read it from here.
  */
 export function answerLabel(q: { options: readonly { letter: string; label: string }[] }, choice: string, words?: string | null): string {
+  const given = givenAnswer(q, choice, words);
   // One line: a row clamps it, and a newline inside the words would cut the label off at the first line break.
+  if (given.choice !== choice) return given.choice.replace(/\s+/g, " ");
   if (isOther(choice)) return `${OTHER_LABEL} · ${quoted((words ?? "").replace(/\s+/g, " "))}`;
   const option = q.options.find(o => o.letter === choice);
   return option ? `${choice} · ${option.label}` : choice;
@@ -376,6 +402,7 @@ function answerHead(q: { options: readonly { letter: string; label: string }[] }
 
 /** What Copy puts on the clipboard, ready to paste into the agent's chat. */
 export function replyText(q: Pick<Question, "id" | "title" | "options">, choice: string, words?: string): string {
+  ({ choice, words } = givenAnswer(q, choice, words));
   return `${q.id} (${q.title}): ${answerHead(q, choice, words)}${!isOther(choice) && words?.trim() ? `\n${words.trim()}` : ""}`;
 }
 
@@ -418,6 +445,7 @@ export const answerWords = (words: string) => words.trim().replace(FRAMED, "$1> 
 const spokenWords = (sent: string) => sent.replace(QUOTED_FRAME, "$1").trim();
 /** The message sent to the asking agent. It starts with ANSWER_PREFIX so chat rows and history scans recognise it. */
 export function answerMessage(q: Pick<Question, "id" | "title" | "mode" | "big" | "recommend" | "taskId" | "answer"> & { need?: Question["need"]; /** a-press-runs-its-plan. */ pressed?: string | null; options: readonly { letter: string; label: string }[] }, choice: string, words?: string): string {
+  ({ choice, words } = givenAnswer(q, choice, words));
   const lines = [`${ANSWER_PREFIX} ${q.id} (${answerTitle(q.title)}): ${isOther(choice) ? answerHead(q, choice, answerWords(words ?? "")) : answerWords(answerHead(q, choice))}`];
   if (isOther(choice)) lines.push(NOT_AN_OPTION);
   else if (words?.trim()) lines.push(`The developer added: ${answerWords(words)}`);
@@ -882,14 +910,15 @@ export function answerStatus(q: Pick<Question, "answer">): AnswerStatus | null {
  * failed is the developer's answer (a check) but never reads as received (2026-11-16 harness renders: a Failed answer
  * sat in a green block under "Check the agent's chat, then Retry").
  */
-export function answerHeading(q: Pick<Question, "answer" | "options">): { text: string; lead: string; label: string; agentWords: boolean; delivered: boolean } | null {
-  const a = q.answer, s = answerStatus(q);
-  if (!a || !s) return null;
+export function answerHeading(q: Pick<Question, "answer" | "options">): { text: string; lead: string; label: string; /** Under it: Something else's words, or a pick's note. */ words?: string; agentWords: boolean; delivered: boolean } | null {
+  const s = answerStatus(q);
+  if (!q.answer || !s) return null;
+  const a = { by: q.answer.by, ...givenAnswer(q, q.answer.choice, q.answer.words) };
   const other = isOther(a.choice);
   const label = other ? OTHER_LABEL : answerLabel(q, a.choice);
   const lead = a.by === "agent" ? "Answered in chat: " : "You answered ";
   // `lead` is Follow-up's words; `label` is the agent's option (Content size), or Something else, Follow-up's own.
-  return { text: `${lead}${label}`, lead, label, agentWords: !other, delivered: s.delivered };
+  return { text: `${lead}${label}`, lead, label, words: a.words, agentWords: !other, delivered: s.delivered };
 }
 /** A brief card over questions (its decisions): the least delivered of their answers, so it never reads Answered early. */
 export function briefAnswerStatus(questionIds: readonly string[], questions: readonly Pick<Question, "id" | "answer">[]): AnswerStatus | null {
@@ -935,7 +964,9 @@ export function answeredInChat(questions: Question[], agentId: string, texts: re
     if (!isOpen(q)) continue;
     const pick = texts.map(t => chatPick(q, t)).find(p => !!p);
     if (!pick) continue;
-    q.answer = { choice: pick.choice, ...(pick.words ? { words: pick.words } : {}), at, by: "developer", delivery: { state: "sent", to: agentId, messageId: null, at, reason: null } };
+    // The chat has the message whole; the record keeps what an answer holds.
+    const { choice, words } = storedAnswer(q, pick.choice, pick.words);
+    q.answer = { choice, ...(words ? { words: words.slice(0, ANSWER_MAX) } : {}), at, by: "developer", delivery: { state: "sent", to: agentId, messageId: null, at, reason: null } };
     done.push(q.id);
   }
   return done;

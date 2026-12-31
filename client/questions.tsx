@@ -247,7 +247,7 @@ function QuestionBodyBody({ workspace: w, question: q, theme, compact, now = Dat
   // closed and reopened panel or a reload finds it. Nothing drafted: a failed send's payload, else the recorded answer.
   const draftKey = questionDraftKey(w.id, q.id);
   const [kept, setKept] = useDraft(draftKey);
-  const seed = seedDraft(unsent ?? q.answer);
+  const seed = seedDraft(unsent ?? q.answer, !q.options.length);
   const choice = open && kept ? kept.choice : seed.choice;
   const words = open && kept ? kept.words : seed.words;
   const noteOpen = open && !!kept?.noteOpen;
@@ -530,7 +530,7 @@ function QuestionBodyBody({ workspace: w, question: q, theme, compact, now = Dat
         <RichText textRole="ui" selectable style={[t.label, { flex: 1 }]}
           trail={heading.agentWords ? <TextRole role="content"><Text style={t.label}>{heading.label}</Text></TextRole> : undefined}>{heading.agentWords ? heading.lead : heading.text}</RichText>
       </View>
-      {!!q.answer?.words && <RichText selectable style={[t.meta, { color: c.foreground, paddingLeft: 19 }]}>{q.answer.words}</RichText>}
+      {!!heading.words && <RichText selectable style={[t.meta, { color: c.foreground, paddingLeft: 19 }]}>{heading.words}</RichText>}
       <AnswerImages images={q.answer?.images} of={{ workspaceId: w.id }} colors={c} style={{ paddingLeft: 19 }} />
       {delivery && <View style={{ flexDirection: "row", gap: 6, paddingLeft: 19 }}>
         {delivery.tone === "spinner" ? <View style={{ paddingTop: 2 }}><Spinner color={c.foregroundMuted} size={11} /></View> : <View style={{ paddingTop: 2 }}><Icon name={delivery.icon} size={11} color={deliveryColor} /></View>}
