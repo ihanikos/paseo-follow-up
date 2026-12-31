@@ -116,7 +116,7 @@ import { UsageReader } from "./server/usage";
 import { quotaHintOf } from "./shared/quota-stop";
 import { Engine, FOLLOW_TURNED_OFF, agentWorkspace, findWorkspace } from "./server/engine";
 import { applyFollowChoices } from "./server/follow-choices";
-import { turnStarted, turnEnded, agentTrackedWorkspace, settleFromChat } from "./server/turn-events";
+import { turnStarted, turnEnded, agentTrackedWorkspace, settleFromChat, settlePicks } from "./server/turn-events";
 import { onHandedTask } from "./server/submissions";
 import { PrOpeners } from "./server/pr-openers";
 import { TurnTimeline } from "./server/turn-timeline";
@@ -972,7 +972,7 @@ export default function contribute(host: PluginServerContext) {
   let polledAt = 0;
   // Who sent a message (server/inbox-classifier.ts): the inbox and the Overseer's new-workspace gate read one ledger.
   const fromFiles = fileSources(paseoHome, async () => (await inbox.store.snapshot()).ledger);
-  const senderSources: Sources = { ...fromFiles, typed: async (agentId, text, at, again) => (again ? null : await dispatcher.typedFor(agentId, text, at)) ?? await fromFiles.typed!(agentId, text, at), vouched: voucher((plugin, method, input) => callPlugin(plugin, method, input)) };
+  const senderSources: Sources = { ...fromFiles, typed: (agentId, text, at) => dispatcher.typedFor(agentId, text, at), vouched: voucher((plugin, method, input) => callPlugin(plugin, method, input)) };
   // The main agent's load (docs/coordination.md section 3): fed by the inbox's turn-start classification, read on demand.
   const turnLoad = new TurnLoad();
   const inbox: Inbox = new Inbox(directory, {
@@ -1012,6 +1012,10 @@ export default function contribute(host: PluginServerContext) {
       async sentByDeveloper(agentId, text) {
         const w = agentTrackedWorkspace(await store.snapshot(), agentId);
         if (w && anyAnsweredInChat(w.questions, [text])) await settleFromChat(store, w.id, agentId, [text]);
+      },
+      async settlePicks(agentId, items) {
+        await settlePicks(store, agentId, items, senderSources);
+        await inbox.questionsChanged(questionHolders(await store.snapshot()));
       },
       // invariant 300: what the worker's whole store says of a brief's linked questions, so a pick a stale screen
       // shows for one already answered or removed is refused, whatever the screen's bounded history held.
@@ -6134,7 +6138,7 @@ export default function contribute(host: PluginServerContext) {
       const compaction = event.outcome.kind === "canceled" && await compactionJustDelivered(event.agent.id, Date.parse(interruption!.at)).catch(() => false);
       // Invariant 247: a cancel right after Follow-up's own send to this agent is that send's, never the developer's Stop, unless the send began this turn.
       const ourSend = event.outcome.kind === "canceled" && ourSendCanceled(queue.lastSendTo(event.agent.id), Date.parse(interruption!.at), startedAt);
-      const nudged = await turnEnded(store, event.agent.id, event.outcome, event.turnId ?? null, items, { interruption, guarded, newerTurn, compaction, ourSend });
+      const nudged = await turnEnded(store, event.agent.id, event.outcome, event.turnId ?? null, items, { interruption, guarded, newerTurn, compaction, ourSend, sources: senderSources });
       if (nudged) void engine.nudge(nudged);
       // a-working-agent-is-in-use: a turn the main agent started on its own (another agent, its schedule, a message it
       // asked for) counts as use; Follow-up's repair, recovery and bookkeeping turns never do.

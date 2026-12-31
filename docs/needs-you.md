@@ -810,7 +810,7 @@ chat's card, Home, the panel, the sidebar, the badge, Catch up, `inbox_list`) un
 
 - **Sent from the composer.** The developer's message settles the question as the pick it carries (`chatPick`,
   `answeredInChat`, `shared/questions.ts`), at the turn's start (`BriefHost.sentByDeveloper`, from the prompt Paseo
-  hands the inbox) and at its end (`turnEnded` reading the tail it already reads, `server/turn-events.ts`). A line of
+  hands the inbox) and at its end (`turnEnded` reading the tail it already reads, `server/turn-events.ts`), only from a message of the developer's: typed in the app or delivered for them (`isTheirs`). Any other leaves it open for the agent's `record_answer`. A line of
   the message must start with `Follow-up answer Qn (` and still name one answer: a letter alone or with that option's
   own label, "Something else" with words, or a question without options' words. The developer's note and any words
   around the answer are read as sent. Another letter with a different option's label, an unknown letter, or no

@@ -54,7 +54,7 @@ test("heard words allow nothing with any message id, and a no in them takes back
   assert.ok(!no.by); assert.match(no.why!, /"no wait, don't merge it"/, "the reason has their words, not the mark"); assert.doesNotMatch(no.why!, /a plugin/);
   const own = (text: string, sources = sourcesOf()) => theirOwn({ type: "user_message", text, messageId: APP } as PromptItem, NOW, ME, sources);
   assert.equal(await own(spoken("open a place for the pastry list")), null);
-  assert.equal(await own(spoken("x"), { ...sourcesOf(), typed: async () => "x" }), null, "nor through Dictation's record");
+  assert.equal(await own(spoken("x"), { ...sourcesOf(), recording: async () => ({ id: "rec-1", words: "x", from: 0 }) }), null, "nor through Dictation's record");
   assert.deepEqual(await developerTurns(reader([{ user: "start a workspace for the soups" }, { user: spoken("thanks") }]), ME, sourcesOf(), NOW), [], "it may have taken that back");
   const quote = async (lines: Line[]) => (await findQuote("open a place for the pastry list", [{ agentId: ME, pages: async function* () { yield { entries: rows(lines), start: true }; } }], sourcesOf(), NOW)).kind;
   assert.deepEqual([await quote([{ user: spoken("open a place for the pastry list") }]), await quote([{ user: "open a place for the pastry list" }])], ["unsure", "found"]);
@@ -76,7 +76,7 @@ test("a part of a joined message is judged with its row", async () => {
   // Nobody can say who wrote the first message of a chat: another agent's prompt takes nothing back, words that were heard do, and so does each part of a joined one.
   const firsts = async (user: string) => (await said([{ user, id: `${UUID}2` }])).map(m => !!m.first);
   assert.deepEqual([await firsts("no wait"), await firsts(spoken("no wait")), await firsts(joined(["no wait", APP], ["hello", APP]))], [[true], [false], [false, false]]);
-  const recorded = { ...sourcesOf(), typed: async (_a: string, text: string) => text === "merge #12" ? text : null };
+  const recorded = { ...sourcesOf(), recording: async (_a: string, text: string, at: number) => text === "merge #12" ? { id: "rec-1", words: text, from: at - 500 } : null };
   assert.equal(await allowed([{ user: "merge #12", id: `${UUID}1` }], recorded), true, "sent with Dictation");
   assert.equal(await allowed([{ user: joined(["hello", APP], ["merge #12", APP]), id: `${UUID}2` }], recorded), false, "but not as a part");
   const work = "open a place for the pastry list", pasted: Line = { user: joined([work, APP], ["thanks", APP]), id: `${UUID}2` };
