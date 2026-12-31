@@ -5,7 +5,7 @@ import { useEffect, useId, useRef, useState, useSyncExternalStore } from "react"
 import { Platform, View } from "react-native";
 import * as sdk from "@getpaseo/plugin/client";
 import { usePaseo } from "@getpaseo/plugin/client";
-import { copyText } from "@getpaseo/plugin/client/ui";
+import { copyText, Icon } from "@getpaseo/plugin/client/ui";
 import { Pressable, Text } from "./text";
 import { Button, Switch, useNow, type Theme } from "./kit";
 import { useText } from "./i18n";
@@ -13,6 +13,7 @@ import { notice } from "./toast-store";
 import { hostIdFor, ownerPaseoFor, useRoutedRpc } from "./fleet";
 import { commandRunRpc, signInAnswerRpc, terminalRunRpc } from "../shared/contracts";
 import { took, type CommandEnd, type CommandRun } from "../shared/terminal-run";
+import { asksInWords } from "../shared/terminal-asks";
 import type { Risk } from "../shared/hard-to-undo";
 import { openLink } from "./open-link";
 import { scaleSize, useRoleScale } from "./type-scale";
@@ -116,6 +117,13 @@ function Running({ at, theme }: { at: string; theme: Theme }) {
   return <Text style={{ ...line(theme.colors.foregroundMuted), fontWeight: "600" }}>{t("needsYou.command.running", { time: elapsed(at, now) })}</Text>;
 }
 
+/** A button of the frame that isn't the main one: an icon and its word, no box. */
+function Quiet({ icon, title, label = title, hint, id, off = false, compact, theme: { colors: c }, onPress }: { icon: string; title: string; label?: string; hint?: string; id?: string; off?: boolean; compact: boolean; theme: Theme; onPress: () => void }) {
+  return <Pressable nativeID={id} accessibilityRole="button" accessibilityLabel={label} accessibilityHint={hint} accessibilityState={{ disabled: off }} disabled={off} hitSlop={compact ? 4 : 2} onPress={onPress}
+    style={state => ({ flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 8, minHeight: compact ? 40 : 26, borderRadius: 6, opacity: off ? 0.5 : 1, backgroundColor: (state as { hovered?: boolean }).hovered ? c.surface2 : "transparent" })}>
+    <Icon name={icon} size={13} color={c.foregroundMuted} /><Text style={{ color: c.foregroundMuted, fontSize: 12, lineHeight: 16, fontWeight: "500" }}>{title}</Text></Pressable>;
+}
+
 export function CommandRow({ command, workspaceId, theme, compact, ran, running }: { command: string; workspaceId: string | null; theme: Theme; compact: boolean; ran?: CommandEnd; running?: CommandRun }) {
   const t = useText();
   const prepare = useRoutedRpc(terminalRunRpc), runRpc = useRoutedRpc(commandRunRpc), answer = useRoutedRpc(signInAnswerRpc);
@@ -140,7 +148,7 @@ export function CommandRow({ command, workspaceId, theme, compact, ran, running 
   // Paseo's phone apps open terminal tabs too (the compact header lists them), so phones keep the button.
   const canOpen = !!workspaceId && typeof useTerminals === "function" && typeof (terminals as Partial<TerminalApi> | undefined)?.create === "function" && canOpenTerminal(focusable, hostId);
   // Run needs the worker's live rows, which only the mounted host's own worker can send here.
-  const here = useKnown(HERE, key), [starting, setStarting] = useState(false), [painted, setPainted] = useState<Painted | null>(null);
+  const here = useKnown(HERE, key), [starting, setStarting] = useState(false), [painted, setPainted] = useState<Painted | null>(null), [keyboard, setKeyboard] = useState(false);
   const mayRun = canOpen && ownHost && hasTerminalFeed;
   useEffect(() => {
     if (!mayRun) return;
@@ -197,33 +205,46 @@ export function CommandRow({ command, workspaceId, theme, compact, ran, running 
       .catch(() => notice(t("needsYou.command.openFailed")))
       .finally(() => setBusy(false));
   };
+  const said = (words: string, color = c.foregroundMuted, live = false) => <Text {...(live ? { accessibilityLiveRegion: "polite" as const } : {})} style={{ ...line(color), ...(color === c.statusWarning ? { fontWeight: "600" as const } : {}) }}>{words}</Text>;
+  // A sign-in in the browser, and nothing to type here: the cursor stands on an empty row, and the last thing said is that
+  // it waits, or the page or code itself. In doubt it asks: a sign-in that is over may be followed by a question.
+  const lines = painted?.sign ? painted.rows.map(r => r.map(x => x.t).join("").trim()) : [];
+  const end = lines.map(Boolean).lastIndexOf(true), saysSo = end >= 0 && (/\bwaiting\b/i.test(lines[end]!) || !!painted!.code && lines[end]!.includes(painted!.code) || painted!.rows[end]!.some(r => !!r.u && r.u === painted!.site));
+  const elsewhere = saysSo && !!painted!.cursor && !lines[painted!.cursor[0]] && !asksInWords(lines.filter(Boolean));
+  // On a phone the one main button has a row of its own, over the quiet ones.
+  const main = site ? <Button theme={theme} compact={compact} grow={compact} kind="primary" icon="ExternalLink" shortTitle={painted!.code ? t("needsYou.command.copyAndOpenShort") : undefined} title={t(painted!.code ? "needsYou.command.copyAndOpen" : "needsYou.command.openSite", { site })} onPress={openSite} />
+    : canRun && !running && <Button theme={theme} compact={compact} grow={compact} kind={risks.length ? "risk" : "primary"} icon="Play" title={t(ran ? "needsYou.command.runAgain" : "needsYou.command.run")} accessibilityHint={t("needsYou.command.runHint")} loading={starting} disabled={starting} onPress={run} />;
+  const mainRow = !!main && compact ? <View style={{ flexBasis: "100%", flexDirection: "row" }}>{main}</View> : main;
   return <View style={{ gap: 8 }} onLayout={e => { width.current = e.nativeEvent.layout.width; }}>
     {(busy || typed) && canOpen && <CardBoundary theme={theme} compact={compact} name="terminals" drop><TerminalsLive list={live} layout={layout} hostId={hostId!} workspaceId={workspaceId!} ownHost={ownHost} theme={theme} /></CardBoundary>}
-    <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 6, minWidth: 0, borderRadius: 8, borderWidth: 1, borderColor: c.border, backgroundColor: c.surface1, paddingLeft: 10, paddingRight: 4, paddingVertical: compact ? 2 : 4 }}>
-      {/* Wrapped, never cut: the developer reads every word before running it. */}
-      <Text accessibilityLabel={t("needsYou.command.label", { command })} selectable style={[monoText, { flex: 1, minWidth: 0, paddingVertical: compact ? 9 : 4 }]}>{words(command, monoText)}</Text>
-      <Pressable accessibilityRole="button" accessibilityLabel={t("needsYou.command.copyLabel")} hitSlop={compact ? 8 : 4} onPress={copy}
-        style={state => ({ paddingHorizontal: 8, minHeight: compact ? 36 : 26, justifyContent: "center", borderRadius: 6, backgroundColor: (state as { hovered?: boolean }).hovered ? c.surface2 : "transparent" })}>
-        <Text style={{ color: c.foregroundMuted, fontSize: 12, lineHeight: 16, fontWeight: "500" }}>{t("needsYou.command.copy")}</Text>
-      </Pressable>
+    {/* One frame: the command, its terminal, and one bar with its state and what can be done. */}
+    <View style={{ borderRadius: 8, borderWidth: 1, borderColor: keyboard ? c.accent : c.border, backgroundColor: c.surface1, overflow: "hidden" }}>
+      <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 6, minWidth: 0, paddingLeft: 10, paddingRight: 4, paddingVertical: compact ? 2 : 4 }}>
+        {/* Wrapped, never cut: the developer reads every word before running it. */}
+        <Text accessibilityLabel={t("needsYou.command.label", { command })} selectable style={[monoText, { flex: 1, minWidth: 0, paddingVertical: compact ? 9 : 4 }]}>{words(command, monoText)}</Text>
+        <Quiet theme={theme} compact={compact} icon="Copy" title={t("needsYou.command.copy")} label={t("needsYou.command.copyLabel")} onPress={copy} />
+      </View>
+      {shownTerminal && hasTerminalFeed && ownHost && <RunTerminal key={shownTerminal} command={command} terminal={shownTerminal} palettes={here?.colours} live={!!running} write={write} theme={theme} compact={compact} workspaceId={workspaceId!} leaveTo={stopId} takeFocus={() => takeFocus(key!)} onPicture={setPainted} onKeyboard={setKeyboard} />}
+      {risks.length > 0 && <Text style={{ color: c.statusDanger, fontSize: 13, lineHeight: 19, fontWeight: "700", paddingHorizontal: 10, paddingBottom: 8 }}>{risks.map(r => t(`needsYou.command.risk.${r}`)).join(" ")}</Text>}
+      {canRun && !running && here && !here.signIn && <View style={{ gap: 2, paddingHorizontal: 10, paddingVertical: 8, borderTopWidth: 1, borderTopColor: c.border }}><View style={{ flexDirection: "row" }}><Switch theme={theme} compact={compact} label={t("needsYou.command.share")} value={share} onChange={on => SHARE.set(key!, on)} /></View>
+        <Text style={line(c.foregroundMuted)}>{t("needsYou.command.shareLimit")}</Text></View>}
+      {running && painted?.back && <Text style={[line(c.foregroundMuted), { paddingHorizontal: 10, paddingVertical: 6 }]}>{t("needsYou.command.back")}</Text>}
+      {(canOpen || running || ran) && <View style={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap", columnGap: 8, rowGap: 4, paddingLeft: 10, paddingRight: 6, paddingVertical: 6, borderTopWidth: 1, borderTopColor: c.border }}>
+        <View style={{ flexGrow: 1, flexShrink: 1, flexBasis: compact ? "100%" : 140, minWidth: 0, flexDirection: "row", flexWrap: "wrap", columnGap: 10 }}>
+          {running && (running.asks ? said(t(elsewhere ? "needsYou.command.signInWaits" : "needsYou.command.asks"), c.statusWarning, true) : <Running at={running.at} theme={theme} />)}
+          {!!ran && said(`${ran.code === null ? t("needsYou.command.lost") : t("needsYou.command.failed", { code: ran.code })}${ran.signIn ? ` ${t("needsYou.command.signInCame")}` : ""}`, c.statusDanger, true)}
+          {canRun && !running && here && said(here.folder ? t("needsYou.command.where", { host: here.host, folder: here.folder }) : t("needsYou.command.whereHost", { host: here.host }))}
+          {canRun && !running && here?.signIn && said(t("needsYou.command.signIn"))}
+          {typed && claim && !running && said(claim === "front" ? t("needsYou.command.typed") : t(claim === "behind" ? "needsYou.command.typedBehind" : "needsYou.command.typedTab", { name: terminalName(command) }), undefined, true)}
+          {/* Only when it helps: how to answer, or how to leave. */}
+          {running && (keyboard ? !compact && said(t("needsYou.command.leave", { keys: "Ctrl+Enter" })) : running.asks && !elsewhere && said(t("needsYou.command.pressToType")))}
+        </View>
+        {compact && mainRow}
+        {canOpen && <Quiet theme={theme} compact={compact} icon="SquareTerminal" title={t("needsYou.command.open")} hint={running ? undefined : t("needsYou.command.openHint")} off={busy} onPress={open} />}
+        {running && <Quiet theme={theme} compact={compact} id={stopId} icon="Square" title={t("needsYou.command.stop")} hint={t("needsYou.command.stopHint")} onPress={stop} />}
+        {!compact && mainRow}
+      </View>}
     </View>
-    {running && (running.asks ? <Text accessibilityLiveRegion="polite" style={{ ...line(c.statusWarning), fontWeight: "600" }}>{t("needsYou.command.asks")}</Text> : <Running at={running.at} theme={theme} />)}
-    {shownTerminal && hasTerminalFeed && ownHost && <RunTerminal key={shownTerminal} terminal={shownTerminal} palettes={here?.colours} live={!!running} write={write} theme={theme} compact={compact} workspaceId={workspaceId!} leaveTo={stopId} takeFocus={() => takeFocus(key!)} onPicture={setPainted} />}
-    {running && painted?.back && <Text style={line(c.foregroundMuted)}>{t("needsYou.command.back")}</Text>}
-    {!!ran && <Text accessibilityLiveRegion="polite" style={line(c.statusDanger)}>{ran.code === null ? t("needsYou.command.lost") : t("needsYou.command.failed", { code: ran.code })}{ran.signIn && ` ${t("needsYou.command.signInCame")}`}</Text>}
-    {risks.length > 0 && <Text style={{ color: c.statusDanger, fontSize: 13, lineHeight: 19, fontWeight: "700" }}>{risks.map(r => t(`needsYou.command.risk.${r}`)).join(" ")}</Text>}
-    {canRun && !running && here && <Text style={line(c.foregroundMuted)}>{here.folder ? t("needsYou.command.where", { host: here.host, folder: here.folder }) : t("needsYou.command.whereHost", { host: here.host })}</Text>}
-    {canRun && !running && here && (here.signIn ? <Text style={line(c.foregroundMuted)}>{t("needsYou.command.signIn")}</Text>
-      : <View style={{ gap: 4 }}><View style={{ flexDirection: "row" }}><Switch theme={theme} compact={compact} label={t("needsYou.command.share")} value={share} onChange={on => SHARE.set(key!, on)} /></View>
-        {/* Whether it is on or off: it is read before the switch goes on (the-agent-gets-the-output). */}
-        <Text style={line(c.foregroundMuted)}>{t("needsYou.command.shareLimit")}</Text></View>)}
-    {(canOpen || running) && <View style={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap", columnGap: 10, rowGap: 6 }}>
-      {canRun && !running && <Button theme={theme} compact={compact} kind={risks.length ? "risk" : "primary"} icon="Play" title={t(ran ? "needsYou.command.runAgain" : "needsYou.command.run")} accessibilityHint={t("needsYou.command.runHint")} loading={starting} disabled={starting} onPress={run} />}
-      {site && <Button theme={theme} compact={compact} kind="primary" icon="ExternalLink" title={t(painted!.code ? "needsYou.command.copyAndOpen" : "needsYou.command.openSite", { site })} onPress={openSite} />}
-      {running && <Button theme={theme} compact={compact} nativeID={stopId} icon="Square" title={t("needsYou.command.stop")} accessibilityHint={t("needsYou.command.stopHint")} onPress={stop} />}
-      {canOpen && <Button theme={theme} compact={compact} icon="SquareTerminal" title={t("needsYou.command.open")} accessibilityHint={running ? undefined : t("needsYou.command.openHint")} loading={busy} disabled={busy} onPress={open} />}
-      {typed && claim && !running && <Text accessibilityLiveRegion="polite" style={{ flexShrink: 1, color: c.foregroundMuted, fontSize: 12, lineHeight: 17 }}>{claim === "front" ? t("needsYou.command.typed") : t(claim === "behind" ? "needsYou.command.typedBehind" : "needsYou.command.typedTab", { name: terminalName(command) })}</Text>}
-    </View>}
   </View>;
 }
 

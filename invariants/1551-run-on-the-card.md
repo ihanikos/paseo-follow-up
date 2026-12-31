@@ -30,6 +30,15 @@
      a press or a selection in it changes nothing one can see while it has the keyboard, and never takes it otherwise
      (`a-press-in-the-terminal-keeps-the-keyboard`, `client/terminal-keyboard.ts`, `tests/a-press-in-the-terminal-keeps-the-keyboard.test.ts`). Phones get a row of keys. Stop sends Ctrl+C; pressed again two seconds later it closes the
      terminal; the second tap of a double tap on Run does nothing.
+   - **One frame for a command** (`one-frame-for-a-command`). The command with Copy, its terminal, and one bar with its state
+     on the left and the buttons on the right, the main one last; on a phone the main one fills a row of its own. State and
+     buttons are at the bottom: a real command needs its whole line, and the eye is there when it asks. The terminal is as
+     high as its rows up to a limit and never shrinks while the command runs. The line about the keyboard shows only when
+     it helps: how to answer while it asks, how to leave while one types. The prompt with the typed command isn't drawn a
+     second time (`echoRows`: only where the first row is a prompt with exactly that command; a sentence before the mark or
+     an empty row in between keeps every row). A sign-in with nothing to type here says "Waiting for your sign-in", only
+     when the last line says so or holds the page or code; a line that asks for a key never does. 2026-12-31, the developer, after their first real
+     run: "the whole UI/UX could be improved".
    - **A link is opened whole or not at all.** An address that wraps over rows is one link on each of them. The newest
      https address also gets a button that names its real host and copies a one-time code the tool printed.
    - **How it ends** is invariant 1537's, with two differences: a failure is told at once, and the tab closes about ten
