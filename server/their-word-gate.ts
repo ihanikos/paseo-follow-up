@@ -52,6 +52,8 @@ type Asked = {
   /** Whether they typed this on a question without options. */
   typed(id: string, words: string): boolean;
 };
+/** A title gets a capital first letter (`questionTitle`). */
+const sameWords = (title: string, question: string) => questionTitle(title.replace(/\s+/g, " ")) === questionTitle(question.replace(/\s+/g, " "));
 /** `assistant`: the running Assistant's chat, which also has the questions of the one before it. */
 function askedIn(state: { assistant?: Workspace; workspaces?: readonly Workspace[] }, agent: string, assistant: boolean): Asked {
   const only = (id: string) => {
@@ -59,7 +61,8 @@ function askedIn(state: { assistant?: Workspace; workspaces?: readonly Workspace
     return q && !more ? q : null;
   };
   return {
-    text: id => { const q = only(id); return q ? [q.title, q.question].filter(Boolean).join("\n") : null; },
+    // A step's card has the same words as title and question: they were asked once.
+    text: id => { const q = only(id); return !q ? null : sameWords(q.title, q.question) ? q.question : [q.title, q.question].filter(Boolean).join("\n"); },
     typed: (id, words) => { const q = only(id); return !!q && typedAnswer(q, words); },
   };
 }
