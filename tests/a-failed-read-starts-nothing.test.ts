@@ -2,12 +2,12 @@
 // on (fleet.json): a read that failed for a moment never starts a second Assistant, and nothing is saved over the file.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFile, rm, writeFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Overseer, type OverseerPaseo } from "../server/overseer";
 import type { CardClick } from "../shared/card-prs";
 import { FleetStore } from "../server/fleet";
-import { tempDir, trackPersistence } from "./support/store-temp-dir";
+import { rm, tempDir, trackPersistence } from "./support/store-temp-dir";
 import { unreadable } from "./support/unreadable";
 import { until } from "./support/until";
 
