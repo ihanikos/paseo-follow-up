@@ -1,0 +1,2 @@
+- Holding the mouse button or selecting text in a card's terminal no longer makes it flicker, and its text is as large as the command above it.
+- When an agent explains a command it asks you to run, the explanation stands above the command as plain text. A text you are asked to send or paste keeps its Copy button.

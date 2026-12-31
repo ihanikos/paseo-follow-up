@@ -77,23 +77,23 @@ export const lay = (text?: string | null): TextStyle | null => { const writingDi
 /** A plain text with Hebrew or Arabic in it, each line in its own direction; any other text as it is. */
 const byLine = (text: string): ReactNode => readsAs(text) ? linesIn(text).map((line, i) => <Text key={i} style={[Platform.OS === "web" && { display: "block" } as unknown as TextStyle, lay(line)]}>{line}</Text>) : text;
 
-export function CopyText({ text, theme, compact, unfolded = false }: { text: string; theme: Theme; compact: boolean; /** A message a press sends: all of it, before the press. */ unfolded?: boolean }) {
+export function CopyText({ text, theme, compact, plain = false, unfolded = false }: { text: string; theme: Theme; compact: boolean; /** Words to read, not to send: no box and no Copy (a-text-beside-a-command-explains-it). */ plain?: boolean; /** A message a press sends: all of it, before the press. */ unfolded?: boolean }) {
   const t = useText();
   const c = theme.colors;
   const { copied, copy } = useCopy(text, t("needsYou.text.failed"));
   const [whole, setWhole] = useState(false);
   const [width, setWidth] = useState(0);
   const long = linesOf(text, width, useRoleScale("content")) > LINES + 2 && !unfolded;
-  return <View style={{ borderRadius: 8, borderWidth: 1, borderColor: c.border, backgroundColor: c.surface1, paddingHorizontal: 12, paddingTop: 10, paddingBottom: compact ? 6 : 8, gap: 8, minWidth: 0 }}>
+  return <View style={plain ? { minWidth: 0 } : { borderRadius: 8, borderWidth: 1, borderColor: c.border, backgroundColor: c.surface1, paddingHorizontal: 12, paddingTop: 10, paddingBottom: compact ? 6 : 8, gap: 8, minWidth: 0 }}>
     <View onLayout={e => setWidth(e.nativeEvent.layout.width)}>
       {/* Someone else's words: they follow Content size (invariant 479), the buttons Interface size. */}
-      <TextRole role="content"><Text accessibilityLabel={`${t("needsYou.text.label")}: ${text}`} selectable numberOfLines={long && !whole ? LINES : undefined} style={{ color: c.foreground, fontSize: compact ? 14 : 13, lineHeight: compact ? 21 : 20 }}>{byLine(text)}</Text></TextRole>
+      <TextRole role="content"><Text accessibilityLabel={plain ? undefined : `${t("needsYou.text.label")}: ${text}`} selectable numberOfLines={long && !whole ? LINES : undefined} style={{ color: c.foreground, fontSize: compact ? 14 : 13, lineHeight: compact ? 21 : 20 }}>{byLine(text)}</Text></TextRole>
     </View>
-    <View style={{ flexDirection: "row", alignItems: "center", gap: 14 }}>
-      <Button theme={theme} compact={compact} kind="secondary" icon={copied ? "Check" : "Copy"} title={t(copied ? "cards.code.copied" : "needsYou.text.copy")} onPress={copy} />
+    {(!plain || long) && <View style={{ flexDirection: "row", alignItems: "center", gap: 14 }}>
+      {!plain && <Button theme={theme} compact={compact} kind="secondary" icon={copied ? "Check" : "Copy"} title={t(copied ? "cards.code.copied" : "needsYou.text.copy")} onPress={copy} />}
       {long && <Pressable accessibilityRole="button" aria-expanded={whole} onPress={() => setWhole(v => !v)} hitSlop={compact ? 8 : 4} style={{ minHeight: compact ? 44 : 28, justifyContent: "center" }}>
         <Text style={{ color: c.foregroundMuted, fontSize: 13, lineHeight: 18, fontWeight: "500" }}>{t(whole ? "home.briefBody.showLess" : "home.briefBody.showMore")}</Text>
       </Pressable>}
-    </View>
+    </View>}
   </View>;
 }

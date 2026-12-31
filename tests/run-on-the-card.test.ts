@@ -276,6 +276,17 @@ test("Stop asks the worker, an older worker's app presses Ctrl+C itself, and the
   native.rpc.reply = answers;
 });
 
+test("the terminal's text is as large as the command over it, whatever Paseo's Code size is", async t => {
+  const { TypeScaleRoot } = await import("../client/type-scale"); noteLastKnownHost(HOST); native.rpc.reply = answers;
+  for (const code of [9, 12, 20]) {
+    let r!: Rendered; const el = createElement(TypeScaleRoot, { theme: { fontSize: { ui: 14, content: 14, code } } as never }, createElement(CommandRow, { command: "make deploy", workspaceId: "ws-1", theme, compact: false, running: { ...running, terminal: `size-${code}` } }));
+    await act(async () => { r = create(el, { createNodeMock: () => ({ measureInWindow: (f: (...n: number[]) => void) => f(0, 10, 640, 480), focus() {}, scrollToEnd() {} }) }); }); t.after(() => act(async () => { r.unmount(); }));
+    await act(async () => { subscribed.get(`size-${code}`)!(screen()); });
+    const size = (words: RegExp) => { const n = r.root.findAll((n: TestNode) => n.type === "Text" && words.test(text(n))).at(-1)!; return Object.assign({}, ...[n.props.style].flat(3)).fontSize as number; };
+    assert.deepEqual([size(/Apply/), size(/^Press here/)], [size(/^make deploy$/), size(/^make deploy$/)], `Code size ${code}`);
+  }
+});
+
 test("the open button names the real https host and opens the whole address; no address, no button", async t => {
   const r = await draw(t, { running }), url = "https://accounts.example.com/auth?state=made-up";
   assert.ok(!button(r, /^Open accounts/)); await act(async () => { subscribed.get("t1")!(screen({ site: url })); }); assert.ok(button(r, /^Open accounts\.example\.com$/));

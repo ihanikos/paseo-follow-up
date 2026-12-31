@@ -144,7 +144,7 @@ export function CommandRow({ command, workspaceId, theme, compact, ran, running 
     void runRpc({ workspaceId: workspaceId!, command }).then(r => { HERE.set(key!, r); }, () => undefined);
   }, [mayRun, workspaceId, command]); // eslint-disable-line react-hooks/exhaustive-deps
   const share = useKnown(SHARE, key) ?? !!here?.share;
-  const canRun = mayRun && !!here?.can, stopId = useId(), codeScale = useRoleScale("code"), width = useRef(0), began = useRef(0);
+  const canRun = mayRun && !!here?.can, stopId = useId(), textScale = useRoleScale("ui"), width = useRef(0), began = useRef(0);
   const lastTerminal = useRef<string | null>(null); if (running) lastTerminal.current = running.terminal;
   const shownTerminal = running?.terminal ?? (ran && lastTerminal.current && here && !here.signIn && hasPicture(lastTerminal.current) ? lastTerminal.current : null);
   const handle = () => running ? (terminals as { ref(id: string): { write(d: string): number; kill(): Promise<void> } }).ref(running.terminal) : null;
@@ -152,7 +152,7 @@ export function CommandRow({ command, workspaceId, theme, compact, ran, running 
     if (!canRun || starting || running) return;
     setStarting(true); pressedRun = { key: key!, at: Date.now(), from: activeElement()?.activeElement ?? null };
     // As wide as the card shows without wrapping: its edges, a scrollbar's room, and a monospace letter at 0.6 of its size.
-    const cols = Math.max(40, Math.min(160, Math.floor((width.current - (compact ? 26 : 42)) / (scaleSize(12, codeScale) * 0.604)) || 80));
+    const cols = Math.max(40, Math.min(160, Math.floor((width.current - (compact ? 26 : 42)) / (scaleSize(12, textScale) * 0.604)) || 80));
     void runRpc({ workspaceId: workspaceId!, command, run: { cols, share } }).catch(() => { pressedRun = null; notice(t("needsYou.command.runFailed")); }).finally(() => setStarting(false));
   };
   const stop = () => {

@@ -26,7 +26,9 @@
      developer's word for a step on a pull request.
    - **Keys go straight to the terminal** while it has the keyboard, which it takes only after a press on Run and only
      when the keyboard hasn't gone elsewhere since. Ctrl+Enter leaves it for Stop. Its height is the same with and
-     without the keyboard, and its text follows Paseo's Code size, as Paseo's own terminal does. Phones get a row of keys. Stop sends Ctrl+C; pressed again two seconds later it closes the
+     without the keyboard, and its text is as large as the command over it, whatever Paseo's Code size is. A held button,
+     a press or a selection in it changes nothing one can see while it has the keyboard, and never takes it otherwise
+     (`a-press-in-the-terminal-keeps-the-keyboard`, `client/terminal-keyboard.ts`, `tests/a-press-in-the-terminal-keeps-the-keyboard.test.ts`). Phones get a row of keys. Stop sends Ctrl+C; pressed again two seconds later it closes the
      terminal; the second tap of a double tap on Run does nothing.
    - **A link is opened whole or not at all.** An address that wraps over rows is one link on each of them. The newest
      https address also gets a button that names its real host and copies a one-time code the tool printed.
