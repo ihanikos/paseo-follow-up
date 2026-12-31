@@ -32,6 +32,7 @@ test("each site that draws a PR link uses the wrapper", () => {
     ["client/morning-brief-settings.tsx", /pressBeside\(it\.url!/], // Settings → Sources' examples
     ["client/spec.tsx", /accessibilityLabel="Open the spec" onPress=\{\(e\?: unknown\) => pressBeside\(url/], // the spec, and its artifacts
     ["client/spec.tsx", /pressBeside\(a\.url/],
+    ["client/run-terminal.tsx", /const link = [^\n]*pressBeside\(url/], // a PR a command printed in its card's terminal
     ["client/view-r.tsx", /openRes = [^\n]*pressBeside\(i\.url/], // the new view's rows
     ["index.client.tsx", /if \(url\) pressBeside\(url/], // the Command Center's "open the spec"
   ];

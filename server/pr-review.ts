@@ -548,7 +548,8 @@ export class PrReviews {
       if (!c) throw new Error(was === null ? NOT_HERE : GONE);
       if (a.was !== undefined && was !== words && was !== wordsHash(a.was)) throw new Error(OTHERS);
     }
-    const local = this.localRefusal(a, d) ?? await this.heldRefusal(a);
+    // A comment on its way by itself isn't in the review Submit sends, and the page doesn't show it there.
+    const local = this.localRefusal(a, a.op === "submit" ? await this.rest(a.key, d) : d) ?? await this.heldRefusal(a);
     if (local) throw new Error(local);
     // Words saved from another window or computer since the caller looked: nobody saw them, so they aren't deleted.
     if (a.op === "remove" && a.was !== undefined && wordsHash(had(a.id!)!.body) !== wordsHash(a.was)) throw new Error(NOT_DELETED);

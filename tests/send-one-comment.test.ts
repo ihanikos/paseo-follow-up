@@ -243,6 +243,15 @@ const heldRead = (h: ReturnType<typeof hub>) => {
 };
 const AGENT = agentActor("a-1", "Reviewer");
 
+test("Submit sends the comments the page shows while another one is on its way by itself, which goes too", async t => {
+  const { g, w } = await start(t);
+  await w.act(add("a", "Why twelve?")); const { review } = await w.act(add("b", "Is zero right?", { now: true, line: { ...LINE, line: 14 } }));
+  const submit = { key: KEY, op: "submit" as const, event: "comment" as const, summary: "", head: HEAD, shown: unsent(review.comments).map(c => c.id) };
+  assert.deepEqual([submit.shown, (await w.r.plan(submit, DEVELOPER)).refused], [["a"], null]);
+  await w.act(submit); await w.pass();
+  assert.deepEqual(out(g).map(x => x[2]), [["Why twelve?"], ["Is zero right?"]]); assert.deepEqual(await w.words(), {});
+});
+
 for (const where of ["waits for Undo", "is on its way", "went"] as const) test(`pressed again on a page that still says "not sent yet" while the comment ${where}: GitHub gets it once`, async t => {
   const h = hub(), g = h.g, gate = heldRead(h), w = worker(await tempDir(t, "one-"), h), body = "Why twelve?";
   await w.act(add("a", body)); await w.act({ key: KEY, op: "send", id: "a" });
