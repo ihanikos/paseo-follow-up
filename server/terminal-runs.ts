@@ -194,12 +194,13 @@ export class TerminalRuns {
   /** This terminal showed a sign-in. */
   async signedIn(terminal: string): Promise<void> { for (const [id, run] of this.runs) if (run.terminal === terminal && !run.signIn) { run.signIn = true; await this.save(id, run); } }
   /**
-   * Whether an ask's command, run on a card or opened in a terminal, still has an end to tell: it was typed or its tab
-   * opened and it didn't run yet, it runs, or it ended and that isn't told. Once its tab is gone, only what the next look
-   * tells. Asked of the run and not of the card: a later card for the same command hears this run's end too.
+   * Whether an ask's command, run on a card or opened in a terminal, still has an end to tell: its Run starts or was
+   * typed, its tab opened and it didn't run yet, it runs, or it ended and that isn't told. Once its tab is gone, only
+   * what the next look tells. Asked of the run and not of the card: a later card for the same command hears this end too.
    */
   async pending(workspaceId: string, command: string): Promise<boolean> {
     await this.restoring;
+    if (this.starting.has(commandKey(workspaceId, command))) return true;
     for (const [id, run] of this.runs) {
       if (run.worked || run.workspaceId !== workspaceId || run.command !== command) continue;
       const events = await this.events(id); if (!events) { if (run.marked !== undefined) return true; continue; }
