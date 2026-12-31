@@ -186,7 +186,9 @@ export function contributeDisplay(client: PluginClientContext, item: PluginSideb
   // a-client-restart-never-blanks-follow-up (invariant 213): the last client's Display document draws the first frame
   // (the header button and pill wait on these values); the feed's first event replaces it.
   // On the phone the records arrive a moment later (invariant 873): applied then, unless a read or the feed came first.
-  const recalled = recallLastKnown("display", displayFeed.event, kept => { if (!answered) apply(kept); });
+  const recalled = recallLastKnown("display", displayFeed.event, kept => { if (!answered) apply(kept); },
+    // Its values stay on screen until this host answers, and are never kept as this host's.
+    () => { if (!answered) forgetDisplayDoc(); });
   if (recalled.value) apply(recalled.value);
   const offKeep = registerLastKnown("display", displayDoc);
   const feed = openFeed(client, displayFeed, {}, { event: doc => { generation += 1; answered = true; apply(doc); }, down: pollDisplay, up: stopPoll });

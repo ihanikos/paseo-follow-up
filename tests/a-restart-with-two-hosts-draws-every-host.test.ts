@@ -1,4 +1,5 @@
 import test, { mock } from "node:test";
+import { register } from "node:module";
 import assert from "node:assert/strict";
 import { bundleStores, bundleStoresCopy, fakeHost, settle, type Stores } from "./client-stores";
 import { listEntry } from "../shared/list";
@@ -142,6 +143,159 @@ test("a-copy-adopts-only-its-own-host: rows an earlier version saved under the w
       b.keep();
       assert.equal(g.localStorage.getItem(keyOn(KILN, "workspaces")), null, "dropped");
     } finally { await b.stop(); }
+  });
+});
+
+/** What this device kept while it knew harbor alone. */
+async function harborAlone(harbor: Stores) {
+  harbor.clearLastKnown();
+  const one = await start(harbor, [lite("w1", "Lantern repair")], Promise.resolve()); await settle();
+  one.host.push("follow.workspaces-feed", { revision: 4, full: true, workspaces: [workspace("w1", "Lantern repair")], removed: [], error: null });
+  one.host.push("follow.inbox-feed", asks("a1", "w1", "Check the lantern"));
+  mock.timers.tick(100); await settle();
+  harbor.noteLastKnownHost(HARBOR); one.keep(); await one.stop();
+}
+const drawn = (c: Copy) => [titles(c), c.inbox.rows().map(r => r.agentId), c.workspaces.all().map(w => w.id)];
+const NOTHING = [[], [], []], HARBORS = [["Lantern repair"], ["a1"], ["w1"]];
+
+test("a-second-host-draws-only-its-own-rows: the first page with a second host, whichever copy starts first, also when it hides before the first answer", { timeout: 60_000 }, async () => {
+  const harbor = await bundleStores(); const kiln = await bundleStoresCopy();
+  for (const first of ["kiln", "harbor"]) await withStorage(async g => {
+    await harborAlone(harbor);
+    const one = await start(first === "kiln" ? kiln : harbor, [], never);
+    assert.deepEqual(drawn(one), HARBORS, "alone on the page, it draws at once as with one host");
+    const two = await start(first === "kiln" ? harbor : kiln, [], never), k = first === "kiln" ? one : two, h = first === "kiln" ? two : one;
+    assert.deepEqual([drawn(k), drawn(h)], [NOTHING, NOTHING], "with a second copy, nobody's until a copy knows its host");
+    kiln.noteFleetHost(KILN); harbor.noteLastKnownHost(HARBOR); mock.timers.tick(100); await settle();
+    // Harbor's copy started second: its one-host records went when it did, as before.
+    assert.deepEqual([drawn(k), drawn(h)], [NOTHING, first === "harbor" ? HARBORS : NOTHING]);
+    // The page hides before kiln's first answer: nothing of harbor's is kept as kiln's, so the next page has none either.
+    k.keep(); h.keep(); await k.stop(); await h.stop();
+    for (const key of keysOf(g.localStorage)) if (hostOfKey(key) === KILN) assert.doesNotMatch(g.localStorage.getItem(key)!, /Lantern|"a1"|"w1"/, key);
+    const again = await start(kiln, [], never), other = await start(harbor, [], never);
+    kiln.noteFleetHost(KILN); harbor.noteLastKnownHost(HARBOR); mock.timers.tick(100); await settle();
+    assert.deepEqual([drawn(again), drawn(other)], [NOTHING, first === "harbor" ? HARBORS : NOTHING]);
+    await again.stop(); await other.stop();
+  });
+});
+
+test("a-second-host-draws-only-its-own-rows: a copy that knows its host when the page hides before its first list keeps nothing of the other host", { timeout: 60_000 }, async () => {
+  const harbor = await bundleStores(); const kiln = await bundleStoresCopy();
+  // It learns its host with harbor's copy on the page, or before that one started.
+  for (const early of [false, true]) await withStorage(async g => {
+    await harborAlone(harbor);
+    const k = await start(kiln, [], never);
+    if (early) kiln.noteFleetHost(KILN);
+    const h = await start(harbor, [], never);
+    kiln.noteFleetHost(KILN); harbor.noteLastKnownHost(HARBOR); mock.timers.tick(100); await settle();
+    k.keep(); await k.stop(); await h.stop();
+    const saved = keysOf(g.localStorage).filter(key => hostOfKey(key) === KILN && /Lantern|"a1"|"w1"/.test(g.localStorage.getItem(key)!));
+    assert.deepEqual(saved, [], early ? "known before the second copy" : "known after it");
+  });
+});
+
+test("a-second-host-draws-only-its-own-rows: a copy still alone that turns out to be another host's takes the rows back, and what it was told itself stays", { timeout: 60_000 }, async () => {
+  const harbor = await bundleStores(); const kiln = await bundleStoresCopy();
+  await withStorage(async () => {
+    await harborAlone(harbor);
+    const k = await start(kiln, [], never);
+    kiln.noteFleetHost(KILN);
+    assert.deepEqual(drawn(k), NOTHING);
+    await k.stop();
+    // One host: learning the host the rows were kept for changes nothing.
+    await harborAlone(harbor);
+    const h = await start(harbor, [], never); harbor.noteLastKnownHost(HARBOR);
+    assert.deepEqual(drawn(h), HARBORS);
+    await h.stop();
+    // The second copy comes after kiln's own first list: only what kiln said is left.
+    await harborAlone(harbor);
+    const told = await start(kiln, [], never);
+    told.host.push("follow.workspaces-feed", { revision: 8, full: true, workspaces: [workspace("w7", "Kiln schedule")], removed: [], error: null });
+    mock.timers.tick(100); await settle();
+    const later = await start(harbor, [], never);
+    assert.deepEqual(drawn(told), [["Kiln schedule"], [], []]);
+    await told.stop(); await later.stop();
+  });
+});
+
+test("a-second-host-draws-only-its-own-rows: one-host records go by the host the copy learned, not the route's", { timeout: 60_000 }, async () => {
+  const harbor = await bundleStores(); const kiln = await bundleStoresCopy();
+  await withStorage(async g => {
+    // Kiln's copy alone (harbor is offline) while the route still names harbor.
+    harbor.clearLastKnown();
+    const k = await start(kiln, [lite("w7", "Kiln schedule")], Promise.resolve()); await settle();
+    k.host.push("follow.inbox-feed", asks("a7", "w7", "Fire the kiln"));
+    mock.timers.tick(100); await settle();
+    kiln.noteFleetHost(KILN); k.keep(); await k.stop();
+    const h = await start(harbor, [], never); harbor.noteLastKnownHost(HARBOR);
+    assert.deepEqual(drawn(h), NOTHING, "kept as kiln's, so harbor doesn't draw it");
+    const beside = await start(kiln, [], never); kiln.noteFleetHost(KILN);
+    h.keep();
+    assert.deepEqual(keysOf(g.localStorage).filter(key => hostOfKey(key) === HARBOR && /Kiln schedule|"a7"/.test(g.localStorage.getItem(key)!)), []);
+    await h.stop(); await beside.stop();
+    // A store that starts once kiln's copy knows its host draws none of harbor's.
+    await harborAlone(harbor);
+    const end = kiln.startLastKnownClient(); kiln.noteFleetHost(KILN);
+    const late = kiln.createLiveStore(fakeHost(true).client as never);
+    assert.deepEqual(late.all().map(w => w.title), []);
+    late.stop(); end();
+  });
+});
+
+test("a-second-host-draws-only-its-own-rows: rows taken back after the list fallback passed are listed again", { timeout: 60_000 }, async () => {
+  const harbor = await bundleStores(); const kiln = await bundleStoresCopy();
+  await withStorage(async () => {
+    await harborAlone(harbor);
+    const all = [lite("w5", "Newest"), lite("w1", "Lantern repair")], end = harbor.startLastKnownClient(), host = fakeHost(true);
+    const list = async (o: { page: { limit: number } }) => ({ entries: o.page.limit === 1 ? all.slice(0, 1) : all, pageInfo: { nextCursor: null }, subscription: { release: async () => undefined } });
+    const ws = harbor.createPaseoWorkspaces({ ...host.client, paseo: { ...(host.client.paseo as object), workspaces: { subscribe: () => () => undefined, list } } } as never);
+    const pass = async (ms: number) => { for (let t = 0; t < ms; t += 500) { mock.timers.tick(500); await settle(); } };
+    await pass(20_000);
+    const k = await start(kiln, [], never);
+    await pass(1_000);
+    assert.deepEqual(ws.all().map(w => w.id).sort(), ["w1", "w5"]);
+    await ws.stop(); await k.stop(); end();
+  });
+});
+
+test("a-second-host-draws-only-its-own-rows: a Read waiting for its host is sent there once that host names the agent, and nowhere else", { timeout: 60_000 }, async () => {
+  const harbor = await bundleStores(); const kiln = await bundleStoresCopy();
+  for (const own of [true, false]) await withStorage(async () => {
+    await harborAlone(harbor);
+    const mine = own ? harbor : kiln, other = own ? kiln : harbor, sent: string[][] = []; let down = true;
+    const end = mine.startLastKnownClient(), host = fakeHost(true), rpc = host.client.rpc as (c: { name: string }, i: unknown) => Promise<unknown>;
+    host.client.rpc = (async (c: { name: string }, i: { agentIds: string[] }) => {
+      if (c.name !== "follow.inbox-act") return rpc(c, i);
+      if (down) throw new Error("down");
+      sent.push(i.agentIds); return { results: i.agentIds.map(agentId => ({ agentId, ok: true, cameBack: false })) };
+    }) as never;
+    const inbox = mine.createInboxStore(host.client as never) as unknown as { signOff(ids: string[]): Promise<void>; recent(): unknown; stop(): void };
+    await inbox.signOff(["a1"]); await settle();
+    const two = await start(other, [], never);
+    if (own) mine.noteLastKnownHost(HARBOR); else mine.noteFleetHost(KILN);
+    down = false;
+    host.push("follow.inbox-feed", own ? asks("a1", "w1", "Check the lantern") : asks("a7", "w7", "Fire the kiln"));
+    await settle(); mock.timers.tick(1_000); await settle();
+    assert.deepEqual([sent, !!inbox.recent()], own ? [[["a1"]], true] : [[], false]);
+    inbox.stop(); await two.stop(); end();
+  });
+});
+
+test("a-second-host-draws-only-its-own-rows: a workspace known only from the other host's kept rows belongs to nobody until its own host names it", { timeout: 60_000 }, async () => {
+  register("./support/native/hooks.mjs", import.meta.url);
+  const { createFleetSources } = await import("../client/fleet"), { FLEET_CONTRACT } = await import("../shared/sidebar-hosts");
+  const harbor = await bundleStores(); const kiln = await bundleStoresCopy();
+  await withStorage(async () => {
+    await harborAlone(harbor);
+    const k = await start(kiln, [], never), h = await start(harbor, [], never);
+    const copy = (c: Copy, hostId: string) => ({ key: hostId, contract: FLEET_CONTRACT, hostId, label: hostId, online: true, sources: { live: c.live, inbox: c.inbox, extras: c.extras, paseo: c.workspaces }, rpc: async () => ({}), paseo: {}, openView: () => undefined, dockSide: () => undefined }) as never;
+    const lead = copy(h, HARBOR), fleet = createFleetSources(lead, [copy(k, KILN), lead], [HARBOR, KILN].map(id => ({ serverId: id, label: id, status: "online" })), []);
+    // Paseo names no host for it: a background workspace.
+    assert.deepEqual([fleet.ownerOf("w1")?.hostId, fleet.ownerOfAgent("a1")?.hostId, fleet.inbox.rows().length], [undefined, undefined, 0]);
+    const acts = (c: Copy) => c.host.calls.filter(x => x.name === "follow.inbox-act").length;
+    void Promise.resolve(fleet.inbox.signOff(["a1"])).catch(() => undefined); await settle();
+    assert.equal(acts(k), 0, "kiln is asked nothing about harbor's agent");
+    await k.stop(); await h.stop();
   });
 });
 

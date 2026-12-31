@@ -3,6 +3,7 @@ import * as sdk from "@getpaseo/plugin/client";
 import { useCallback, useEffect, useMemo, useRef, useReducer, useState, useSyncExternalStore, type ComponentType, type ReactNode } from "react";
 import { View } from "react-native";
 import { assignHostSections, FLEET_CONTRACT, hostOfflineLine, type SidebarHost } from "../shared/sidebar-hosts";
+import { useCopyClaims } from "./copy-claims";
 import { createFleetSources, fleetMoved, setFleetRouter, type FleetCopy, type FleetSources, type PlainWorkspace } from "./fleet";
 import { assistantChoice, useAssistantFleet, useAssistantHostLabel, type AssistantCopy } from "./assistant-host";
 import { Text } from "./text";
@@ -37,6 +38,8 @@ export type SidebarSection = {
   subscribe(listener: () => void): () => void;
   /** The host a mounted surface of this copy was given, if any. */
   knownHost(): string | null;
+  /** `workspaceIds` holds only what this copy's own host told it (client/copy-claims.ts); absent on older copies. */
+  proven?: boolean;
   /** Tells the copy which host the merged list placed it on (its kept records are that host's, invariant 213). */
   noteHost?(serverId: string): void;
   Body: ComponentType<{ hostId: string | null; view: SidebarViewProps }>;
@@ -180,7 +183,7 @@ export function FleetCore({ hosts, own, openView: ownView, dockSide: ownDock, ch
   const byId = useRef<ReadonlyMap<string, string>>(new Map());
   byId.current = useMemo(() => new Map(all.map(r => [r.id, r.hostId])), [all]);
   const sections = useSections();
-  const placed = assignHostSections(hosts, all, [...sections].map(([key, s]) => ({ key, workspaceIds: s.workspaceIds(), knownHost: s.knownHost() })))
+  const placed = assignHostSections(hosts, all, useCopyClaims(sections, all, hosts.length > 1, s => s.fleet?.paseo))
     .map(p => {
       if (p.section) { lastPlaced.set(p.section, p.host.serverId); return p; }
       if (p.host.status === "online") return p;

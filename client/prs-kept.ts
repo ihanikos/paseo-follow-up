@@ -35,7 +35,7 @@ export const isKeptPrs = (v: unknown): boolean => !!v && shown.has(v as object);
 let latest: Kept | null = null;
 let recalled: Kept | null | undefined;
 const listeners = new Set<() => void>();
-const recall = (): Kept | null => recalled !== undefined ? recalled : (recalled = recallLastKnown(NAME, keptSchema, v => { recalled = v; for (const l of listeners) l(); }).value);
+const recall = (): Kept | null => recalled !== undefined ? recalled : (recalled = recallLastKnown(NAME, keptSchema, v => { recalled = v; for (const l of listeners) l(); }, () => { recalled = null; for (const l of listeners) l(); }).value);
 let registered = false;
 const register = () => { if (!registered) { registered = true; registerLastKnown(NAME, () => latest ?? recall()); } };
 

@@ -133,7 +133,8 @@ export function createLiveStore(client: PluginClientContext) {
     held(kept.revision);
   };
   let feedOpen = false;
-  const recalled = recallLastKnown("workspaces", keptListRead, kept => { if (stopped || heard || all.size) return; draw(kept); emit(); });
+  const recalled = recallLastKnown("workspaces", keptListRead, kept => { if (stopped || heard || all.size) return; draw(kept); emit(); },
+    () => { if (stopped || heard) return; stamps = new Map(); bases = new Map(); hold(new Map()); held(undefined); emit(); });
   if (recalled.value) draw(recalled.value);
   // Kept with its revision only while every held entry is the worker's copy at it (a stale patch is waiting on a resync).
   const offKeep = registerLastKnown("workspaces", (): KeptList | null => !all.size ? null

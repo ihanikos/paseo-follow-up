@@ -67,6 +67,8 @@ test("paseo-lists-come-from-the-host: no client module lists a Paseo directory o
     "client/home-view.ts: agents.list({ subscribe: {}, page: { limit: AGENT_FIRST_PAGE } })",
     "client/home-data.ts: workspaces.list({ subscribe: {}, page: { limit: PASEO_FIRST_PAGE } })",
     "client/home-data.ts: workspaces.list({ page: { limit: 200, ...(cursor ? { cursor } : {}) } })",
+    // One page, once, and only of an older copy with several hosts: which host it is on.
+    "client/copy-claims.ts: workspaces.list({ page: { limit: ASK_LIMIT } })",
   ]);
   const found: string[] = [];
   const files = [...(await readdir(join(root, "client"))).filter(f => /\.tsx?$/.test(f)).map(f => `client/${f}`), "index.client.tsx"];
