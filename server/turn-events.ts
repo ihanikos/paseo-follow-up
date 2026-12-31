@@ -58,14 +58,7 @@ export async function turnEnded(store: Store, agentId: string, outcome: TurnOutc
   if (items) await store.mutateWorkspace(w.id, current => {
     if (tracksAgent(current, agentId)) applyHistory(current, extractHistory(items, current.inventory?.historyComplete ?? false, current.inventory?.historyError ?? null), null);
   });
-  // Invariant 292: a message the developer sent that carries a question's pick (Put in chat or Copy, then sent, edited
-  // or not) answers it, from the tail just read. No read of its own; the turn start does the same when the inbox reads.
-  // Only from a message that is theirs (only-their-message-counts); who sent it is looked up only when one carries a pick.
-  if (items && anyAnsweredInChat(w.questions, userTexts(items))) {
-    const theirs = await Promise.all(items.map(async i => userTexts([i]).length > 0 && await isTheirs(i as Message, agentId, o.sources)));
-    const sent = userTexts(items.filter((_, n) => theirs[n]));
-    if (anyAnsweredInChat(w.questions, sent)) await settleFromChat(store, w.id, agentId, sent);
-  }
+  if (items) await settlePicks(store, agentId, items, o.sources);
   const interruption = o.interruption;
   if ((outcome.kind === "canceled" || outcome.kind === "failed") && !o.guarded && interruption && w.mainAgentId === agentId) {
     const prompt = items ? turnPrompt(items).message?.text ?? null : null;
@@ -78,6 +71,20 @@ export async function turnEnded(store: Store, agentId: string, outcome: TurnOutc
     if (interruption.turnId && o.newerTurn?.()) await store.mutateWorkspace(w.id, current => { if (current.interruption?.turnId === interruption.turnId && automaticHold(current)) liftHold(current); });
   }
   return w.id;
+}
+
+/**
+ * Invariant 292: a message the developer sent that carries a question's pick (Put in chat or Copy, then sent, edited or
+ * not) answers it, from the turn just read (`items`). No read of its own; the turn start does the same when the inbox reads.
+ * Only from a message that is theirs (only-their-message-counts); who sent it is looked up only when one carries a pick.
+ * Both readers of a turn's end call it, and the second one finds nothing left to settle.
+ */
+export async function settlePicks(store: Store, agentId: string, items: readonly unknown[], sources: Sources): Promise<void> {
+  const w = agentTrackedWorkspace(await store.snapshot(), agentId);
+  if (!w || !anyAnsweredInChat(w.questions, userTexts([...items]))) return;
+  const theirs = await Promise.all(items.map(async i => userTexts([i]).length > 0 && await isTheirs(i as Message, agentId, sources)));
+  const sent = userTexts(items.filter((_, n) => theirs[n]));
+  if (anyAnsweredInChat(w.questions, sent)) await settleFromChat(store, w.id, agentId, sent);
 }
 
 /** Records the picks `texts` (the developer's messages to `agentId`) carry on the workspace's open questions (invariant 292). */

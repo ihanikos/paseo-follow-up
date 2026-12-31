@@ -326,6 +326,11 @@ export type BriefHost = {
    * or Copy, then sent) answers that question now, not at the turn's end.
    */
   sentByDeveloper?(agentId: string, text: string): Promise<void>;
+  /**
+   * An ended turn's own items: records the picks the developer's messages in it carry, and returns once the open card
+   * has them (`questionsChanged`), so the turn's card that follows never keeps a snooze their answer ended.
+   */
+  settlePicks?(agentId: string, items: readonly unknown[]): Promise<void>;
 };
 /** A brief's sources plus the linked question ids of the record its `agent` came from (needs_you's, or the turn's own questions). */
 type TurnSources = BriefSources & { questionIds?: string[] };
@@ -739,14 +744,17 @@ export class Inbox {
     const since = turnAt ?? await this.previousBriefAt(root.rootId);
     this.turns.delete(agent.id);
     let stated = await this.sources(agent.id, since, turnId, endedAt);
+    const read = () => (this.o.directory.turnItems?.(agent.id, turnId) ?? this.o.directory.tail(agent.id, 20)).catch(() => []);
+    if (outcome.kind === "failed" && this.o.briefs?.settlePicks) await this.picksFirst(agent.id, await read());
     if (outcome.kind === "completed") {
-      const items = await (this.o.directory.turnItems?.(agent.id, turnId) ?? this.o.directory.tail(agent.id, 20)).catch(() => []);
+      const items = await read();
       await this.countJoined(agent.id, endedAt);
       // A turn that only compacted (/compact, Smart Session's request, a provider's auto-compaction) is not the agent
       // finishing: no flag, no brief, and the ask from before stays open and current (a-compaction-is-not-a-finish).
       if (compactionOnly(items)) return;
       // One that failed to, while a full conversation is compacted: whoever runs it says what came of it, on the card.
       if (compactionFailed(items) && (await this.store.snapshot()).entries[root.rootId]?.compacting) return;
+      await this.picksFirst(agent.id, items);
       this.hears(agent.id, items);
       const heard = this.answersHeard.get(agent.id) ?? [];
       this.answersHeard.delete(agent.id);
@@ -784,6 +792,13 @@ export class Inbox {
       await this.apply([{ agentId: root.rootId, event: { type: "turn_end", outcome: "canceled", guard, detail: one(pause?.note ?? "Usage limit · pick an account to resume") }, brief }]);
     }
   }
+
+  /**
+   * Before a turn's end writes its card (invariant 292), by order and not by speed: the end's other reader records the
+   * same picks in its own time. One that came after the card left the row's snooze and old flag, or found its question
+   * closed by that card when nobody had seen the turn start.
+   */
+  private async picksFirst(agentId: string, items: readonly unknown[]): Promise<void> { await this.o.briefs?.settlePicks?.(agentId, items).catch(() => undefined); }
 
   /** #4 with a grace period, so a plugin that answers automatically never flashes a row. */
   permissionRequested(agent: InboxAgent, request: { id: string; title?: string; name?: string; description?: string }): Promise<void> {

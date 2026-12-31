@@ -115,7 +115,7 @@ import { UsageReader } from "./server/usage";
 import { quotaHintOf } from "./shared/quota-stop";
 import { Engine, FOLLOW_TURNED_OFF, agentWorkspace, findWorkspace } from "./server/engine";
 import { applyFollowChoices } from "./server/follow-choices";
-import { turnStarted, turnEnded, agentTrackedWorkspace, settleFromChat } from "./server/turn-events";
+import { turnStarted, turnEnded, agentTrackedWorkspace, settleFromChat, settlePicks } from "./server/turn-events";
 import { noteOpened } from "./server/submissions";
 import { TurnTimeline } from "./server/turn-timeline";
 import { nextMessageInfo } from "./shared/task-rows";
@@ -980,6 +980,10 @@ export default function contribute(host: PluginServerContext) {
       async sentByDeveloper(agentId, text) {
         const w = agentTrackedWorkspace(await store.snapshot(), agentId);
         if (w && anyAnsweredInChat(w.questions, [text])) await settleFromChat(store, w.id, agentId, [text]);
+      },
+      async settlePicks(agentId, items) {
+        await settlePicks(store, agentId, items, senderSources);
+        await inbox.questionsChanged(questionHolders(await store.snapshot()));
       },
       // invariant 300: what the worker's whole store says of a brief's linked questions, so a pick a stale screen
       // shows for one already answered or removed is refused, whatever the screen's bounded history held.
