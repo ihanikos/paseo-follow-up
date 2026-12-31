@@ -1,6 +1,6 @@
 import { useEffect, useRef, useSyncExternalStore } from "react";
 import { Platform } from "react-native";
-import { keyIsMine } from "./list-keys";
+import { PANEL, keyIsMine } from "./list-keys";
 
 /**
  * The keys of the threads that stand in the code (invariant `threads-stand-on-their-line`): N and Shift N go to the next
@@ -54,16 +54,17 @@ export function useThreadSteps(page: () => unknown, step: (by: 1 | -1) => void, 
   const now = useRef({ page, step, touched }); now.current = { page, step, touched };
   useEffect(() => {
     if (!WEB) return;
-    // While capturing: the PR panel lets no key pressed in it on to the page.
     const hear = (e: Key) => {
       const t = e.target as { tagName?: string; isContentEditable?: boolean } | null, root = now.current.page() as { closest(s: string): unknown } | null;
       if (e.key.toLowerCase() !== "n" || !plain(e)) { if (e.key !== "Shift") now.current.touched(); return; }
       if (!root || root.closest('[aria-hidden="true"]') || t?.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t?.tagName ?? "") || !keyIsMine(t as never, root as never, doc() as never, true)) return;
       e.preventDefault(); now.current.step(e.shiftKey ? -1 : 1);
     };
+    // The PR panel lets no key pressed in it on to the page: its own files hear those on the way down.
+    const inPanel = (e: Key) => { const at = (e.target as El | null)?.closest?.(PANEL); if (at && at === now.current.page()) hear(e); };
     const touch = () => { last = null; now.current.touched(); }, d = doc();
-    d.addEventListener("keydown", hear, true); d.addEventListener("pointerdown", touch); d.addEventListener("wheel", touch);
-    return () => { d.removeEventListener("keydown", hear, true); d.removeEventListener("pointerdown", touch); d.removeEventListener("wheel", touch); };
+    d.addEventListener("keydown", hear); d.addEventListener("keydown", inPanel, true); d.addEventListener("pointerdown", touch); d.addEventListener("wheel", touch);
+    return () => { d.removeEventListener("keydown", hear); d.removeEventListener("keydown", inPanel, true); d.removeEventListener("pointerdown", touch); d.removeEventListener("wheel", touch); };
   }, []);
 }
 

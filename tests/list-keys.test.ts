@@ -170,6 +170,10 @@ test("keyIsMine: a surface's keys work in front only, never from another surface
   // The PR panel is a dialog beside a view: a key pressed in it is for the files it holds, not for the view behind it or a menu in it.
   const panel = { contains: () => true, checkVisibility: () => true }, inPanel = { closest: () => panel };
   assert.equal(mine(inPanel, panel), true, "the panel's own"); assert.equal(mine(inPanel, { ...panel }), false, "the view it is docked in"); assert.equal(mine({ closest: () => ({}) }, panel), false, "a menu in it");
+  // It can stand over the dialog it was opened from: only a menu or dialog after it in the page is over it.
+  const dialog = { contains: () => false, checkVisibility: () => true }, over = { ...dialog }, placed = { ...panel, contains: (n: unknown) => n === at, matches: () => true, compareDocumentPosition: (n: unknown) => n === over ? 4 : 2 }, at = { closest: () => placed };
+  const drawn = (...all: unknown[]) => ({ body, visibilityState: "visible", querySelectorAll: () => all }) as never;
+  for (const target of [at, body]) { assert.equal(mine(target, placed, drawn(dialog)), true, "the dialog under it"); assert.equal(mine(target, placed, drawn(dialog, over)), false, "a menu over it"); }
   assert.equal(mayTakeFocus(root() as never, page()), true); assert.equal(mayTakeFocus(root() as never, page({ active: inside })), true);
   assert.equal(mayTakeFocus(root() as never, page({ active: null })), true);
   assert.equal(mayTakeFocus(root() as never, page({ active: elsewhere })), false, "never out of another screen");

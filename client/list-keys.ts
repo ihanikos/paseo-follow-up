@@ -22,9 +22,10 @@ export const OVERLAYS = '[role="menu"],[role="alertdialog"],[aria-modal="true"]'
 /** Controls whose own keys move or close them: a key pressed inside one is never the surface's. */
 const OWN_KEYS = '[role="menu"],[role="alertdialog"],[role="dialog"],[aria-modal="true"],[role="separator"],[role="slider"]';
 /** What the keys of a PR's files are heard in: the panel it is open in beside a view, or the Pull requests page. */
-export const FRONT = '[data-follow-pr-panel],[data-testid="follow-up-prs-page"]';
-type Root = Pick<Node, "contains" | "checkVisibility" | "getClientRects"> | null;
-const covered = (doc: Pick<Doc, "querySelectorAll">, root: Root) => overlayOver(doc.querySelectorAll?.(OVERLAYS) ?? [], root);
+export const PANEL = "[data-follow-pr-panel]", FRONT = `${PANEL},[data-testid="follow-up-prs-page"]`;
+type Root = Pick<Node, "contains" | "checkVisibility" | "getClientRects"> & { matches?(selector: string): boolean; compareDocumentPosition?(other: unknown): number } | null;
+/** The PR panel can stand over the dialog it was opened from: only what comes after it in the page is over it. */
+const covered = (doc: Pick<Doc, "querySelectorAll">, root: Root) => overlayOver([...doc.querySelectorAll?.(OVERLAYS) ?? []].filter(n => !root?.matches?.(PANEL) || root.compareDocumentPosition!(n) & 4), root);
 
 /**
  * Whether a key press is this surface's, for every surface with keys of its own (the lists, a review session): pressed

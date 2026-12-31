@@ -210,6 +210,8 @@ test("a PR's details and comments go to the host whose workspace tracks it, else
   } finally { registered.forEach(r => r.remove()); resetAssistantHost(); }
 });
 
+/** What index.client.tsx gives the merged page's router: the hosts it lists, and the first of them. */
+const routed = (fleet: import("../client/prs-fleet").PrsFleet | null) => ({ fleet, ...(fleet ? { alone: fleet.hosts.split("|")[0] } : {}) });
 /** Three hosts' copies: harbor is the Assistant's, kiln's workspace tracks #142 while `tracked`, slate is where the developer looks. */
 async function threeHosts(run: (t: { calls: string[]; down: Set<string>; known: Set<string>; drafts: Record<string, string[]>; tracked: { on: boolean }; error: { of: (host: string) => Error }; mount(merged: boolean): Promise<import("../client/prs-fleet").PrsFleet | null>; send(c: { name: string }, input?: object): Promise<unknown> }) => Promise<void>) {
   const { registerSettingsCopy } = await import("../client/settings-host"), { usePrRpc, createPrsFleet, PrsFleetRouter } = await import("../client/prs-fleet");
@@ -234,9 +236,9 @@ async function threeHosts(run: (t: { calls: string[]; down: Set<string>; known: 
   const mount = async (merged: boolean) => {
     refHost.set({ hosts: ["harbor", "kiln", "slate"].map(serverId => ({ serverId, label: serverId, status: down.has(serverId) ? "offline" : "online" })), workspaces: [], titles: {} });
     // The merged page lists only hosts that are up.
-    const fleet = merged ? createPrsFleet(["harbor", "kiln", "slate"].filter(h => !down.has(h)).map(h => ({ hostId: h, rpc: copies.find(c => c.knownHost() === h || c.host === h)!.rpc as never })), () => "harbor") : null;
+    const listed = ["harbor", "kiln", "slate"].filter(h => !down.has(h)).map(h => ({ hostId: h, rpc: copies.find(c => c.knownHost() === h || c.host === h)!.rpc as never })), fleet = merged ? createPrsFleet(listed, () => "harbor") : null;
     await fleet?.read({});
-    await act(async () => { create(createElement(PrsFleetRouter, { fleet, children: createElement(Calls, null) })); });
+    await act(async () => { create(createElement(PrsFleetRouter, { ...routed(fleet), children: createElement(Calls, null) })); });
     return fleet;
   };
   try { await run({ calls, down, known, drafts, tracked, error, mount, send: (c, input = {}) => sends.get(c.name)!(c === prImageRpc ? { url: "https://example.com/a.png" } : { key: "example/app#142", ...input }) }); }
@@ -290,7 +292,7 @@ test("on the merged page, and in a panel opened from it, a PR's words and its re
     // As index.client.tsx draws the page: the router around its room, whose panel a link on the page opens.
     const page = createElement("Pressable", { accessibilityLabel: "a row in Stats", onPress: () => link.pressLink(URL_OF(142), () => undefined) });
     let r!: Rendered; choose(true); t.calls.length = 0;
-    await act(async () => { r = create(createElement(QueryClientProvider, { client: testQueryClient() }, createElement(PrsFleetRouter, { fleet, children: createElement(KeyboardRoom, { compact: false, theme } as never, page) }))); });
+    await act(async () => { r = create(createElement(QueryClientProvider, { client: testQueryClient() }, createElement(PrsFleetRouter, { ...routed(fleet), children: createElement(KeyboardRoom, { compact: false, theme } as never, page) }))); });
     await press(named(r.root, /a row in Stats/), "a PR link on the page");
     assert.equal(panels(r).length, 1);
     const asked = (name: string) => t.calls.filter(c => c.endsWith(`:${name}`));
@@ -327,6 +329,7 @@ test("a call that may have been done is not made twice, and a host's own answer 
 test("this copy registers with the host it was told by any way, and with its merged and closed PRs too", async () => {
   const { readFile } = await import("node:fs/promises");
   const line = (await readFile("index.client.tsx", "utf8")).split("\n").find(l => l.includes("registerSettingsCopy({"));
+  assert.match(await readFile("index.client.tsx", "utf8"), /<PrsFleetRouter fleet=\{usePrsFleet\(copies, useAssistantHostId\(\)\)\} alone=\{copies\[0\]\?\.hostId\}>/, "what `routed` gives the router");
   assert.match(line ?? "", /knownHost: copyHost, tracksPr: key => sources\.live\.all\(\)\.some\(w => !!findPr\(linkablePrs\(w\), key\)\)/);
 });
 
@@ -360,6 +363,34 @@ test("with this copy's host down and the Assistant's host not chosen yet, a PR i
       assert.deepEqual(t.calls, [`${["slate", "harbor", "kiln"].find(h => !down.includes(h))}:${prDetailRpc.name}`], `down: ${down.join()}`);
     });
   } finally { noteFleetHost(was ?? "kiln"); }
+});
+
+test("a PR the page's list doesn't hold has its head and the developer's name from its own read: a comment on its code finds its line after a push", async () => {
+  const { askLine, askDone } = await import("../client/thread-keys"), { PRS_KEY } = await import("../client/prs-entry"), { PrDetailBody } = await import("../client/pr-detail");
+  const key = "example/app#142", reply = rpc.reply, row = { repo: "example/app", number: 142, title: "Retry declined cards", url: URL_OF(142), author: { login: "dana", name: "Dana" }, state: "OPEN", draft: false, baseRef: "main", headRef: "retry", headSha: "sha2", pushedAt: 1, updatedAt: 1, additions: 1, deletions: 0, files: 1,
+    threads: { resolved: 0, total: 0, fromOthers: false }, reviewers: [], requested: null, yourReview: null, decision: "required", checks: { state: "none", passed: 0, failed: 0, running: 0, failedNames: [] }, mergeable: "clean", canMerge: true, autoMerge: false, inQueue: false };
+  const comment = { id: "c1", body: "Why 72?", at: 1, line: { path: "a.ts", side: "new", line: 1, code: ["return 72;"], head: "sha1" } };
+  // One host with the page not visited yet; several, whose merged list is kept under a name of its own. The panel, and a link's preview.
+  for (const several of [false, true]) for (const beside of [true, false]) {
+    const asks: { was: string; now: string }[] = []; choose(beside);
+    rpc.reply = (name: string, input: { was: string; now: string }) => {
+      if (name === "follow.pr-line-now") { asks.push(input); return Promise.resolve({ first: null }); }
+      if (name === prDetailRpc.name) return Promise.resolve({ key, title: row.title, state: "OPEN", pr: row, logins: ["dana"], body: "Retries.", images: {}, threads: [], threadsTotal: 0, threadsCursor: null, files: [{ path: "a.ts", additions: 1, deletions: 0, status: "modified" }], filesTotal: 1, filesCursor: null, assignees: [], linked: [], checks: [], checksTotal: 0, mine: true });
+      if (name === prReviewRpc.name) return Promise.resolve({ key, summary: "", head: "sha1", comments: [comment], onGithub: 0, onCode: true });
+      return name === prPatchRpc.name ? Promise.resolve({ path: "a.ts", head: "sha2", patch: "@@ -0,0 +1,1 @@\n+return 24;" }) : new Promise(() => undefined);
+    };
+    const client = testQueryClient(); if (several) client.setQueryData([...PRS_KEY, "fleet", "harbor|kiln"], { prs: [row], logins: ["dana"] });
+    let r!: Rendered, props!: { onLongPress?: () => void; preview: unknown };
+    function Line() { props = link.usePrLink(URL_OF(142), { current: null }, () => undefined) as never; return props.preview as never; }
+    try {
+      askLine(key, "c1");
+      await act(async () => { r = create(createElement(QueryClientProvider, { client }, createElement(KeyboardRoom, { compact: false, theme }, createElement(Line, null)))); });
+      await act(async () => { if (beside) link.pressLink(URL_OF(142), () => undefined); else props.onLongPress!(); });
+      await act(() => until(() => asks.length > 0));
+      assert.deepEqual([asks[0]!.was, asks[0]!.now], ["sha1", "sha2"], JSON.stringify({ several, beside }));
+      const s = r.root.findAll(n => (n.type as unknown) === PrDetailBody)[0]!.props.s as { me: string[] }; assert.deepEqual(s.me, ["dana"], "their own words read You");
+    } finally { askDone(); await act(async () => { r.unmount(); }); client.clear(); rpc.reply = reply; choose(true); }
+  }
 });
 
 test("the open PR pressed again under its name in another case is still that PR: nothing of it starts over", async () => {

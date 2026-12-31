@@ -111,9 +111,9 @@ const RouterContext = createContext<{ fleet: PrsFleet | null; alone?: string | u
 /** The merged page's fleet, on the page and in a panel opened from it; null elsewhere and with one host. */
 export const usePageFleet = () => useContext(RouterContext).fleet;
 /** Goes around the page's KeyboardRoom: that draws the panel a PR opens in, whose calls go where the page's own do.
- * `alone`: the host the page calls while no other is online. */
+ * `alone`: the host the page calls while no other is online; with a fleet there are others. */
 export function PrsFleetRouter({ fleet, alone, children }: { fleet: PrsFleet | null; alone?: string | undefined; children: ReactNode }) {
-  const route = useMemo(() => ({ fleet, alone }), [fleet, alone]);
+  const route = useMemo(() => ({ fleet, alone: fleet ? undefined : alone }), [fleet, alone]);
   return <RouterContext.Provider value={route}>{children}</RouterContext.Provider>;
 }
 /**

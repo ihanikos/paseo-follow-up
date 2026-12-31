@@ -253,6 +253,18 @@ test("the open PR pressed again keeps its tab and scroll, whatever width its sur
   });
 });
 
+test("a PR followed in the panel is the open one: pressed again it stays as it is, and the one before it is placed anew", async () => {
+  await onPage(async (page, copy) => {
+    let mounts = 0; function Body() { useEffect(() => { mounts++; }, []); return null; }
+    const { panel, view, resize } = await copy([], { left: 0, width: 400 }), layers = () => view.root.findAll(n => n.type === "Modal").length;
+    const press = (pr: string, inPanel = false) => act(async () => { page.fire("pointerdown", { target: inPanel ? control(undefined, [], true) : control({ left: 0, right: 400 }) }); panel.openPanel({ label: pr, pr, draw: () => createElement(Body, { key: pr } as never) }); });
+    await press("example/app#142"); await press("example/app#215", true); await resize(1160);
+    mounts = 0; await press("example/app#215"); assert.deepEqual([layers(), mounts], [1, 0], "beside the view, where it stood, never mounted again");
+    await press("example/app#142"); assert.equal(layers(), 0, "another PR: docked in the room the view has now");
+    await act(async () => { panel.closePanel(); });
+  });
+});
+
 test("closing a PR read from another's words returns to that one, and one opened any other way closes the pane", async () => {
   const { usePaneTrail } = await import("../client/pr-panel");
   let pane!: ReturnType<typeof usePaneTrail>;
@@ -574,6 +586,29 @@ test("Merge pressed again on the PR open beside the view checks it again, and a 
         await act(async () => { cancel()!.props.onPress(); }); await tick(); assert.deepEqual([!!cancel(), checks], [false, 1]);
         await again(); await again(); await answered(); assert.ok(cancel(), "asked again"); assert.equal(checks, 2, "pressed twice while it is checked: one check");
         await act(async () => { cancel()!.props.onPress(); }); await decide("CHANGES_REQUESTED"); await decide("APPROVED"); await tick(); assert.deepEqual([!!cancel(), checks], [false, 2], "ready again, and nobody pressed");
+      } finally { await act(async () => { plain.closePanel(); }); await tick(); await act(async () => { r.unmount(); }); client.clear(); }
+    });
+  } finally { rpc.reply = was; }
+});
+
+test("Merge pressed while the PR's reviewers are being asked is checked once that is done", async () => {
+  const [{ PrSheet }, plain, { QueryClientProvider }, { testQueryClient }, { rpc }, { pr, snapshot, workspace }, { emptyReviewerConfig }] = await Promise.all([import("../client/pr-sheet"), import("../client/pr-panel"), import("@tanstack/react-query"), import("./support/query-client"), import("./support/native/plugin-client.mjs" as string), import("./fixtures"), import("../shared/reviewers")]);
+  const key = "example/app#142", was = rpc.reply, w = workspace({ prs: [pr({ key, repo: "example/app", number: 142, snapshot: snapshot({ title: "Retry declined cards", url: "https://github.com/example/app/pull/142", prWorkflow: "github", mergeStateStatus: "CLEAN", reviewDecision: "", reviewers: { author: "noa-dev", requested: [], teams: [], reviewed: [], complete: true } } as never) })] });
+  let asked!: () => void, checks = 0;
+  rpc.reply = (name: string) => name === "follow.reviewer-settings" ? Promise.resolve({ config: { ...emptyReviewerConfig(), defaults: [{ login: "sam-dev", name: null }] }, repos: ["example/app"] })
+    : name === "follow.request-reviewers" ? new Promise(done => { asked = () => done({ state: "submitted", result: "Asked sam-dev" }); }) : name === "follow.prepare-pr-action" ? Promise.resolve({ id: `plan-${++checks}`, kind: "merge", workspaceId: w.id, prs: [{ key, repo: "example/app", number: 142, title: "Retry declined cards", url: "", head: "first-head", blockers: [] }], blockers: [], via: "github" }) : new Promise(() => undefined);
+  try {
+    await onPage(async () => {
+      let merge!: () => Promise<void>;
+      function Owner() { const [press, set] = useState<object>({}); merge = () => act(async () => { set({}); }); return createElement(PrSheet, { workspace: w, prKey: key, intent: "merge", press, theme, compact: false, browserReady: false, onClose() {} } as never); }
+      const owner = createElement(Owner, null);
+      function Room() { const room = plain.usePrRoom(useRef(rootOf([])), theme); return createElement("View", null, room.panel as never, owner); }
+      const client = testQueryClient(); let r!: Rendered; await act(async () => { r = create(createElement(QueryClientProvider, { client }, createElement(Room, null))); }); await tick();
+      try {
+        const cancel = r.root.findAll(n => typeof n.props.onPress === "function" && n.props.title === "Cancel")[0]; assert.ok(cancel, "its plan"); await act(async () => { cancel.props.onPress(); });
+        const add = r.root.findAll(n => typeof n.props.onPress === "function" && /^Add reviewers/.test(String(n.props.accessibilityLabel ?? n.props.title)))[0]; assert.ok(add, "Add reviewers");
+        await act(async () => { add.props.onPress(); }); await tick(); await merge(); await tick(); assert.equal(checks, 1, "not yet");
+        await act(async () => { asked(); }); await tick(); assert.equal(checks, 2); await tick(); assert.equal(checks, 2, "once");
       } finally { await act(async () => { plain.closePanel(); }); await tick(); await act(async () => { r.unmount(); }); client.clear(); }
     });
   } finally { rpc.reply = was; }

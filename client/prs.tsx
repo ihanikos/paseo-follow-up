@@ -62,7 +62,7 @@ import { useViewChoice } from "./view-choice";
 import { PrSites } from "./pr-sites";
 import { GroupToggle, RailMark, railLine, StackCaption, StackPlace } from "./prs-stacks";
 import { GROUP_STACK, connectStacks, railLinks, stackCounts, stackElsewhere } from "../shared/pr-stacks";
-import { AnchorLine, Disc, Facts, PrHeadline, Threads, GLYPH_ICON, MONO, PrDetailBody, PaneRerun, SmallButton, toneInk, warnInk, useDescription, useSections, type FactsCtx } from "./pr-detail";
+import { AnchorLine, Disc, Facts, PrHeadline, Threads, GLYPH_ICON, MONO, PrDetailBody, PaneRerun, SmallButton, toneInk, warnInk, useDescription, usePaneSections, type FactsCtx } from "./pr-detail";
 import { subjectOfInbox, type PrSubject } from "../shared/pr-subject";
 import { fallbackShown, FALLBACK_MS, keyCopyLinks, PR_FROM_LINK, prLinkOf, type PrLinkTarget } from "../shared/pr-link";
 import { canGoBack, goBack, issues } from "./pr-link";
@@ -1613,7 +1613,7 @@ function PrPane({ ctx, row, width, phone = false, onSwitch, onClose, read, back,
   const subject = subjectOfInbox(p, row.me);
   const own = useDescription(subject, !read);
   const description = read ?? own;
-  const { scroll, anchors, active, jump, reveal, onScroll, onHeight, tabs, room: held } = useSections(row.key, description.detail, !!session);
+  const { scroll, anchors, active, jump, reveal, onScroll, onHeight, tabs, room: held } = usePaneSections(row.key, description.detail, !!session);
   // Esc closes the pane through the page's keys (invariant 370), so it closes the pane first, then the selection.
   const head = <View style={{ gap: 8, paddingHorizontal: compact ? 16 : 20, paddingTop: compact ? 12 : 16, paddingBottom: 12, borderBottomWidth: 1, borderBottomColor: c.border }}>
     <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>

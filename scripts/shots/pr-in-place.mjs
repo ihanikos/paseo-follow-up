@@ -205,9 +205,9 @@ async function prInPlaceShots({ shoot, call, seeded, out }) {
     await panel.getByRole("tab", { name: /^Files/ }).click(); await visible(panel.getByRole("radio", { name: /^All/ })).click();
     const line = panel.locator("[data-write] [data-ln] [data-no]").first(); await line.waitFor({ timeout: 30_000 }); await page.waitForTimeout(600);
     const thread = () => page.evaluate(() => document.activeElement?.closest('[data-testid="follow-up-pr-panel"]') ? document.activeElement.closest('[id^="follow-up-line-"]')?.id ?? null : null);
-    const threads = await panel.locator('[id^="follow-up-line-"]').count();
+    const threads = await panel.locator('[id^="follow-up-line-"]').count(); check(threads > 0, "the fixture has no thread in the code");
     await panel.evaluate(n => n.focus()); await page.keyboard.press("n"); await page.waitForTimeout(900);
-    const on = await thread(); check(!threads || on, "N did not go to a thread in the panel's code");
+    const on = await thread(); check(on, "N did not go to a thread in the panel's code");
     await line.scrollIntoViewIfNeeded(); await line.click();
     const box = visible(panel.locator("#follow-up-line-code, textarea")); await box.waitFor({ timeout: 10_000 });
     await box.focus(); await page.keyboard.press("Shift+Tab");

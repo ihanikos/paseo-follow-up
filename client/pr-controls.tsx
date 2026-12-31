@@ -74,9 +74,9 @@ export function PrControls({ pr, workspace, theme, compact, browserReady: compan
   // Merge is one click (a-click-on-merge-merges, client/merge-button.tsx). Only a PR whose scope can't be known when the
   // button draws opens here with intent "merge": that starts the read-only check, and the plan below asks to confirm.
   // The same action pressed again in the view beside it starts it again, once for each press: also one that found a check
-  // running or a plan on screen is used by then, so nothing starts later without a press.
+  // running or a plan on screen is used by then, so nothing starts later without a press. While reviewers are being asked it waits for that.
   const alone = useRef<{ used?: boolean }>({}), press = useContext(Press) ?? alone.current;
-  useEffect(() => { if (intent === "merge" && canMerge && !press.used) { press.used = true; if (!plan && !disabled) begin("merge"); } }, [intent, canMerge, press]);
+  useEffect(() => { if (intent === "merge" && canMerge && !reviewRequest.isPending && !press.used) { press.used = true; if (!plan && !disabled) begin("merge"); } }, [intent, canMerge, press, reviewRequest.isPending]);
   // Opening from "Add reviewers" with nobody set goes straight to the picker instead of an error.
   const loaded = !!reviewerSettings.data;
   useEffect(() => { if (intent === "reviewers" && loaded && missingReviewers && !pr.snapshot?.draft && !reviewers.length && !press.used) { press.used = true; setPicking(true); } }, [intent, loaded, press]);

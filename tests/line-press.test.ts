@@ -12,7 +12,7 @@ const { HOLD_MS, useLinePress } = await import("../client/line-press");
 const lines = patchLines(["@@ -1,6 +1,8 @@", " open();", "+const cap = 40;", "+drain(cap);", " close();", " log();", " count();", " end();", " far();"].join("\n"));
 
 type Cell = { closest(q: string): unknown };
-async function page(t: TestContext, o: { compact?: boolean; ink?: string; accent?: string } = {}) {
+async function page(t: TestContext, o: { compact?: boolean; ink?: string; accent?: string; /** What the files are in front in. */ front?: unknown } = {}) {
   const heard = new Map<string, Set<(e: object) => void>>(), add = (type: string, f: (e: object) => void) => { heard.set(type, (heard.get(type) ?? new Set()).add(f)); }, remove = (type: string, f: (e: object) => void) => { heard.get(type)?.delete(f); };
   const file = (path: string) => ({ getAttribute: () => path }), style = { id: "", textContent: "" };
   const cell = (i: number, path = "src/cap.ts", side = "both") => { const attrs = new Set<string>(), me = { i, attrs, getAttribute: () => `${side} ${i}`, setAttribute: (n: string) => { attrs.add(n); }, removeAttribute: (n: string) => { attrs.delete(n); }, getBoundingClientRect: () => ({ top: i * 20, bottom: i * 20 + 20 }),
@@ -21,7 +21,7 @@ async function page(t: TestContext, o: { compact?: boolean; ink?: string; accent
   let under: Cell | null = null, cleared = 0;
   const fake = { document: { body: {}, visibilityState: "visible", querySelectorAll: () => [], activeElement: null, head: { appendChild() {} }, createElement: () => style, getElementById: () => null, elementFromPoint: () => under }, getSelection: () => ({ removeAllRanges: () => { cleared++; } }), addEventListener: add, removeEventListener: remove };
   const before = Object.fromEntries(Object.keys(fake).map(k => [k, Object.getOwnPropertyDescriptor(globalThis, k)])); for (const [k, value] of Object.entries(fake)) Object.defineProperty(globalThis, k, { value, configurable: true, writable: true });
-  const root = { current: { contains: () => true, getClientRects: () => [{}], getBoundingClientRect: () => ({ width: 700, height: 700, top: 0, bottom: 700 }), addEventListener: add, removeEventListener: remove, closest: () => null, querySelectorAll: (q: string) => q === "[data-on]" ? cells.filter(c => c.attrs.has("data-on")) : cells } };
+  const root = { current: { contains: () => true, getClientRects: () => [{}], getBoundingClientRect: () => ({ width: 700, height: 700, top: 0, bottom: 700 }), addEventListener: add, removeEventListener: remove, closest: (q: string) => q.includes("follow-pr-panel") ? o.front ?? null : null, querySelectorAll: (q: string) => q === "[data-on]" ? cells.filter(c => c.attrs.has("data-on")) : cells } };
   const opened: (string | null)[] = []; let clear!: (away?: boolean) => void, r!: Rendered;
   const on = { open: (p: Picked | null) => { opened.push(p && `${p.side} ${p.from ?? p.line}-${p.line}`); }, close: () => false, on: null };
   const Probe = () => { clear = useLinePress(root, on, { lines: p => p === "src/cap.ts" ? lines : undefined, screen: () => ({ top: 0, bottom: 700 }), scroll() {}, walks: true, compact: !!o.compact, accent: o.accent ?? "#e4e4e7", ink: o.ink ?? "#18181b", tint: "rgba(0,0,0,0.1)" }).clear; return null; };
@@ -54,6 +54,11 @@ test("Shift takes the lines from the last plus, as often as it is pressed, but n
 test("lines chosen with the arrows go on with Shift and the plus; Enter writes on them", async t => {
   const p = await page(t); p.key("ArrowDown"); p.key("ArrowDown"); assert.deepEqual(p.marked(), [2]); p.press(p.number(4), { shiftKey: true }); assert.deepEqual(p.opened, ["new 2-4"]);
   p.key("ArrowDown"); assert.deepEqual(p.marked(), [5], "the arrows go on from there"); p.key("Enter"); assert.equal(p.opened[1], "new 5-5");
+});
+test("in the PR panel, a dialog beside a view, Enter writes on the chosen lines and Esc clears them", async t => {
+  const panel = { contains: () => true, getClientRects: () => [{}] }, target = { closest: (q: string) => q.includes("dialog") ? panel : null };
+  const p = await page(t, { front: panel }); p.key("ArrowDown", { target }); assert.deepEqual(p.marked(), [1]); p.key("Escape", { target }); assert.deepEqual([p.marked(), p.opened], [[], []]);
+  p.key("ArrowDown", { target }); const on = p.marked()[0]; p.key("Enter", { target }); assert.deepEqual(p.opened, [`new ${on}-${on}`]);
 });
 test("a line GitHub takes no comment on says so, also with other lines chosen before", async t => {
   const p = await page(t); p.key("ArrowDown"); p.press(p.number(8)); assert.deepEqual(p.opened, [null]);

@@ -43,7 +43,7 @@ type Win = {
 /** `chat`: a chat row, which Paseo drops while its chat stays. `stays`: one that outlives the rows and only draws for them. */
 type Host = { frame: () => El | null; room: boolean; kind?: "chat" | "stays" };
 /** `id`: the box it is drawn in; `spot`: where that was placed; `turn`: the press that showed this PR, which takes the focus. */
-type Open = { id: number; spot: number; turn: number; press: { used?: boolean }; content: PanelContent; host: Host; /** What it is beside, and goes with: its host's surface, or the chat its row is in. */ beside: () => El | null; opener: El | null; /** What the opener says, to find it again. */ says: string; sheet: boolean; scrolls: Scroll[] };
+type Open = { id: number; spot: number; turn: number; press: { used?: boolean }; content: PanelContent; host: Host; /** The PR that was open pressed again: it stays in the place it has. */ again?: boolean; /** What it is beside, and goes with: its host's surface, or the chat its row is in. */ beside: () => El | null; opener: El | null; /** What the opener says, to find it again. */ says: string; sheet: boolean; scrolls: Scroll[] };
 /** A scroller's place before the panel, and (`at`) where the panel's own layout left it. */
 type Scroll = { node: El; top: number; left: number; at?: { top: number; left: number } };
 
@@ -163,7 +163,7 @@ export function openPanel(content: PanelContent): boolean {
   const from = { content, sheet, turn: ++turns, press: {}, ...(inside ? { opener: was.opener, says: was.says } : { opener, says: saysOf(opener) }) };
   const box = !!was && was.host === host && was.sheet === sheet && !was.content.own === !content.own;
   if (box && inside) set({ ...was, ...from });
-  else set({ ...from, id: box ? was.id : ++ids, spot: ++ids, host, beside, scrolls: was?.host === host ? was.scrolls.filter(s => !moved(s)).map(s => ({ ...s, at: undefined })) : scrollsIn(host.frame()) });
+  else set({ ...from, id: box ? was.id : ++ids, spot: ++ids, again: !!was && prOf(was) === prOf(from), host, beside, scrolls: was?.host === host ? was.scrolls.filter(s => !moved(s)).map(s => ({ ...s, at: undefined })) : scrollsIn(host.frame()) });
   if (was && was.content !== content) was.content.closed?.();
   enterHistory();
   return true;
@@ -346,8 +346,8 @@ function boxesOf(opener: El | null, root: El | null): Rect[] {
   for (let n = opener; n && n !== root; n = n.parentElement ?? null) { const b = n.getBoundingClientRect(); if (b.width) out.push(b); }
   return out;
 }
-type Placed = { id: number; /** The PR: the open one pressed again stays in the place it has. */ pr: string; spot: number; at: string; layer: boolean } & ({ dock: Dock } | { float: Float });
-const prOf = ({ content: c }: Open) => (c.pr ?? c.label).toLowerCase();
+type Placed = { id: number; spot: number; at: string; layer: boolean } & ({ dock: Dock } | { float: Float });
+const prOf = ({ content: c }: Pick<Open, "content">) => (c.pr ?? c.label).toLowerCase();
 /**
  * Where the panel goes. `layer`: drawn in a Layer over the page, beside a surface that has no room of its own; else in
  * its surface, docked or, too narrow for that, floating in it. The two are different places in the document, and a move
@@ -393,7 +393,7 @@ function useHost(frame: { current: unknown }, room: boolean, on: boolean, kind?:
   const [placed, setPlaced] = useState<Placed | null>(null);
   // Measured from the view as it is without the panel, before the browser paints. The panel itself stays mounted where
   // it was meanwhile (`measuring`: the view under it lies as if it weren't docked), so a resize keeps its tab, scroll and focus.
-  useLayoutEffect(() => { if (mine && !mine.sheet && !mine.content.own) setPlaced(p => ({ ...arrange(mine, view.width, p?.id === mine.id && (p.spot === mine.spot || p.pr === prOf(mine)) ? p : null), id: mine.id, pr: prOf(mine), spot: mine.spot, at })); }, [at]); // eslint-disable-line react-hooks/exhaustive-deps
+  useLayoutEffect(() => { if (mine && !mine.sheet && !mine.content.own) setPlaced(p => ({ ...arrange(mine, view.width, p?.id === mine.id && (p.spot === mine.spot || mine.again) ? p : null), id: mine.id, spot: mine.spot, at })); }, [at]); // eslint-disable-line react-hooks/exhaustive-deps
   const place = placed && mine && placed.id === mine.id && !mine.sheet && !mine.content.own ? placed : null;
   const measuring = !!place && place.at !== at;
   useEffect(() => (mine && place ? settle(mine) : undefined), [place?.at]); // eslint-disable-line react-hooks/exhaustive-deps

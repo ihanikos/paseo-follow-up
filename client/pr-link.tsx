@@ -14,7 +14,7 @@ import { featureOnNow, useFeatureOn } from "./features";
 import { prsBesideNow } from "./display-store";
 import { openLinkQuietly } from "./open-link";
 import { PRS_KEY } from "./prs-entry";
-import { AnchorLine, Facts, PrDetailBody, PrHeadline, toneInk, useDescription, useSections, type FactsCtx } from "./pr-detail";
+import { AnchorLine, Facts, PrDetailBody, PrHeadline, toneInk, useDescription, usePaneSections, type FactsCtx } from "./pr-detail";
 import { RevealContext } from "./pr-review";
 import { FilesRoomContext } from "./pr-files-all";
 import { PEEK_CLOSED, peekStep, peekWait } from "../shared/peek";
@@ -294,14 +294,16 @@ function PreviewBody({ theme, compact, target, onLeave, panel }: { theme: Theme;
   const p = known.pr ?? description.detail?.pr ?? null;
   const issue = description.detail?.issue;
   if (issue) issues.add(target.key);
-  const row = p ? linkedRow(p, known.logins, now) : null;
+  // Off the page's list (not read yet, or merged over several hosts), the read says the head and who the developer is.
+  const logins = known.logins.length ? known.logins : description.detail?.logins ?? [];
+  const row = p ? linkedRow(p, logins, now) : null;
   const state = row ? mergeState(row) : description.detail?.state === "CLOSED" ? { text: "Closed", tone: "muted" as const } : null;
   const [site] = prSites(p ?? { ...target, url: prUrl(target.repo, target.number) });
   // The header's draft mark says it; the state line would only say Draft again.
   const draftSaid = isOpenDraft(p) && state?.text === "Draft";
   const openLink = (url: string) => openLinkQuietly(url);
   const ctx: FactsCtx = { theme, compact, now, openLink, outcomes: {}, act: () => undefined, picking: null, setPicking: () => undefined, pickReviewers: () => undefined, refresh: () => undefined, refreshing: false, readOnly: true };
-  const { scroll, anchors, active, jump, reveal, onScroll, onHeight, tabs: sections, room } = useSections(target.key, panel ? description.detail : null);
+  const { scroll, anchors, active, jump, reveal, onScroll, onHeight, tabs: sections, room } = usePaneSections(target.key, panel ? description.detail : null);
   const head = <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
       <Icon name={issue ? "CircleDot" : prGlyph(p ?? description.detail)} size={13} color={c.foregroundMuted} />
       <Text selectable numberOfLines={1} style={[t.meta, { flexShrink: 1, minWidth: 0 }]}>{`${target.repo} ${refOf(target.repo, target.number)}`}</Text>
@@ -320,7 +322,7 @@ function PreviewBody({ theme, compact, target, onLeave, panel }: { theme: Theme;
       <Text style={{ color: toneInk(c, state.tone), fontSize: compact ? 13 : 12, fontWeight: "600" }}>{state.text}</Text>
     </View>}
   </>;
-  const detail = <PrDetailBody ctx={ctx} s={subject} description={description} anchors={panel ? anchors : undefined} initialWidth={panel ? panel.width - 2 * PANEL_PAD : compact ? 358 : 608}
+  const detail = <PrDetailBody ctx={ctx} s={p ? subjectOfInbox(p, logins) : subject} description={description} anchors={panel ? anchors : undefined} initialWidth={panel ? panel.width - 2 * PANEL_PAD : compact ? 358 : 608}
         facts={wide => row ? <Facts ctx={ctx} row={row} state={state ?? { text: "", tone: "muted" }} compact={compact} folded={!wide} detail={description.detail} /> : null} />;
   if (!panel) return <>
     {head}{title}

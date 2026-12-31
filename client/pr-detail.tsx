@@ -327,7 +327,7 @@ type ScrollEvent = { nativeEvent: { contentOffset: { y: number }; contentSize?: 
  * press jumps to its section, and scrolling picks the one in view. `key`: the PR; another one starts at Description.
  * `detail`: its read. `inCode`: a review session, whose threads are read in the code. `room`: what Files needs of the scroll.
  */
-export function useSections(key: string, detail: PrDetail | null | undefined, inCode = false) {
+export function usePaneSections(key: string, detail: PrDetail | null | undefined, inCode = false) {
   // The anchor line's jumps: each section's place in the window against the scroller's, plus how far it has scrolled.
   const scroll = useRef<Scroller>(null);
   const scrollY = useRef(0);
