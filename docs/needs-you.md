@@ -169,7 +169,8 @@ one-group filter, keyboard walk, Display's filters, search, phones), but its num
     card that links a stored question (`brief-follows-questions`), also after the developer has written to the child:
     it stays until that question is answered or closed, the developer closes the card, or a newer card of the child
     replaces it. A card whose command starts or runs, or is still to run in a terminal that was opened for it, stays the
-    same way until its end is told or that terminal closes (`Inbox.commandPending`), so the child hears the result. A
+    same way until its end is told or that terminal closes (`Inbox.commandPending`), so the child hears the result. A Run
+    whose shell reports no start within 5 seconds (`STARTED_WITHIN_MS`) holds it no longer, though its terminal is open. A
     command asked again after its failure was told is not held by the terminal from before until it runs there again.
     No finish is flagged in its place: the parent reads that one.
     Without such a card, a child the developer has written to gets a finish flag: Home leaves it out of Needs you

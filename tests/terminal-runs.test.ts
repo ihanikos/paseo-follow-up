@@ -199,6 +199,17 @@ test("a card stays while its Run starts, and gives way again when that start fai
   });
 });
 
+test("a Run that starts holds only the cards for its own command, in its own workspace", async t => {
+  for (const other of [{ ...ask, command: "make lint" }, { ...ask, workspaceId: "ws-2" }]) await t.test(`${other.command} in ${other.workspaceId}`, async t => {
+    let go = () => {}; const made = new Promise<void>(done => { go = done; });
+    const w = await runsOnCards(t, () => made);
+    await w.turn(CHILD, true);
+    const press = w.runs().run({ ...other, cols: 80 });
+    assert.equal(await w.turn(CHILD, false), "superseded");
+    go(); await press;
+  });
+});
+
 test("a closed tab, or an ask that is gone, claims nothing", async t => {
   const dir = join(await tempDir(t, "terminal-runs-"), "terminal-runs"); let asked = true, up = true;
   const { runs, heard } = harness(dir, "/bin/zsh", { asked: () => asked, alive: () => up }); t.after(() => runs.stop());
