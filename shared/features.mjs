@@ -39,7 +39,7 @@ export const FEATURES = [
     off: "Off: no page, sidebar row, icon, ⌘K item or badge, and nothing is searched on GitHub. Sections and read marks are kept; PR stats stays in Settings.",
     tools: ["pr_inbox", "pr_detail", "pr_patch", "pr_batch", "pr_send_to_agent", "pr_reply", "pr_resolve", "pr_viewed", "pr_review", "set_pr_sections"],
     gates: [
-      { id: "prs:read", kind: "background", where: "index.server.ts", what: "the page's search, the badge's read and the worker's warm read every 10 minutes (PrInbox asks it before every read)" },
+      { id: "prs:read", kind: "background", where: "index.server.ts", what: "the page's search, the badge's read and the worker's warm read every 10 minutes" },
       { id: "prs:sidebar", kind: "surface", where: "client/prs-entry.tsx", what: "the sidebar's Pull requests row" },
       { id: "prs:home", kind: "surface", where: "client/home.tsx", what: "Home's Pull requests icon and its p key" },
       { id: "prs:command", kind: "surface", where: "index.client.tsx", what: "⌘K's Pull requests item" },
@@ -54,7 +54,7 @@ export const FEATURES = [
     off: "Off: no Issues tab, no triage tools for agents, and nothing about issues is read from GitHub. Settings and past decisions are kept.",
     tools: ["triage_issues", "decide_issue"],
     gates: [
-      { id: "issues:read", kind: "background", where: "index.server.ts", guards: ["(await issueTriage()).read("], what: "the Issues tab's read of a repository's issues, and every decision and Undo (IssueTriage asks it before each)" },
+      { id: "issues:read", kind: "background", where: "index.server.ts", guards: ["(await issueTriage()).read("], what: "the Issues tab's read of a repository's issues, and every decision and Undo" },
       { id: "issues:tab", kind: "surface", where: "client/prs.tsx", what: "the Pull requests page's Issues tab" },
     ],
   },
@@ -67,11 +67,11 @@ export const FEATURES = [
     tools: ["compass_find", "read_compass", "compass_note", "why_suggested", "brief_chat_search"],
     gates: [
       { id: "compass:read", kind: "background", where: "index.server.ts", guards: ["compass.tick()", "linearQueue.tick()", "briefSources.tick()", "compass?.read(", "compass!.readWithin(", "compass!.find(", "briefSources!.set(", "linearQueue!.open()", "linearQueue!.sweepNow("], what: "the morning and daytime reads, the queue sweep, the inputs' daily check, Read now and the plan's read" },
-      { id: "compass:inputs", kind: "background", where: "index.server.ts", guards: ["briefSources!.gate(id)"], what: "the inputs AI priority reads (Linear, chat, calendar, mail, docs)" },
-      { id: "compass:show", kind: "data", where: "index.server.ts", guards: ["compass.suggestions(", "compass.since(", "compass?.lines()", "compass.forRanker()", "compass?.digest()", "linearQueue?.needs().catch(", "priorityStore.read(); return"], what: "notes, suggestions, Nobody's-on-it rows, reason lines (a saved priority's Compass reason too), the Since block and the Assistant's Compass block" },
+      { id: "compass:inputs", kind: "background", where: "index.server.ts", guards: ["briefSources!.gate(id)"], what: "the inputs AI priority reads" },
+      { id: "compass:show", kind: "data", where: "index.server.ts", guards: ["compass.suggestions(", "compass.since(", "compass?.lines()", "compass.forRanker()", "compass?.digest()", "linearQueue?.needs().catch(", "priorityStore.read(); return"], what: "notes, suggestions, Nobody's-on-it rows, reason lines, the Since block and the Assistant's Compass block" },
       { id: "compass:note", kind: "background", where: "index.server.ts", guards: ["compass!.note(", "compass!.why("], what: "pinning, telling and explaining notes (compass_note, why_suggested)" },
       { id: "compass:panel", kind: "surface", where: "client/why-it-matters.tsx", what: "the panel's Why it matters" },
-      { id: "compass:since", kind: "surface", where: "client/overseer-panel.tsx", what: "the Assistant panel's read of the queue (moving its since) and the message's link to the queue screen" },
+      { id: "compass:since", kind: "surface", where: "client/overseer-panel.tsx", what: "the Assistant panel's read of the queue and the message's link to the queue screen" },
       { id: "compass:summary", kind: "surface", where: "client/settings.tsx", what: "Settings → Connections's line under the tab" },
     ],
   },
@@ -94,7 +94,7 @@ export const FEATURES = [
     tools: ["slack_status", "slack_act", "slack_send"],
     gates: [
       { id: "slack:run", kind: "background", where: "index.server.ts", guards: ["(await slackChannel())"], what: "the Socket Mode connection, the line's files and every Slack call" },
-      { id: "slack:settings", kind: "surface", where: "client/slack-settings.tsx", what: "the Slack section's status, setup and member id under the switch (no status read while off)" },
+      { id: "slack:settings", kind: "surface", where: "client/slack-settings.tsx", what: "the Slack section's status, setup and member id under the switch" },
     ],
   },
   {
@@ -169,7 +169,7 @@ export const FEATURES = [
     off: "Off: the main agent hears quiet hand-offs as before, in its due tasks.",
     tools: [],
     gates: [
-      { id: "task-nudges:list", kind: "data", where: "index.server.ts", what: "the main agent's list in its Stop hook and workspace_status" },
+      { id: "task-nudges:list", kind: "data", where: "index.server.ts", what: "the list" },
     ],
   },
   {
@@ -178,7 +178,7 @@ export const FEATURES = [
     off: "Off: agents report by message as before, and the main agent hears only how many tasks were finished.",
     tools: [],
     gates: [
-      { id: "task-updates:say", kind: "background", where: "index.server.ts", what: "the main agent's task updates in its hooks and tool replies, and the message while it is idle, once dry run is off" },
+      { id: "task-updates:say", kind: "background", where: "index.server.ts", what: "task updates" },
     ],
   },
   {
@@ -187,7 +187,7 @@ export const FEATURES = [
     off: "Off: nothing is planned or closed; tasks stay open until an agent closes them.",
     tools: [],
     gates: [
-      { id: "landed-closes:close", kind: "background", where: "index.server.ts", what: "planning the closes after each pass, reading the named releases, and closing once dry run is off" },
+      { id: "landed-closes:close", kind: "background", where: "index.server.ts", what: "closes" },
     ],
   },
   {
@@ -196,7 +196,7 @@ export const FEATURES = [
     off: "Off: nothing is logged or said at the end of the turn; requests become tasks only when the agent records them.",
     tools: [],
     gates: [
-      { id: "turn-dispositions:line", kind: "data", where: "index.server.ts", what: "the main agent's line in its Stop hook (scopes.json `dispositions`)" },
+      { id: "turn-dispositions:line", kind: "data", where: "index.server.ts", what: "the line" },
     ],
   },
   {
@@ -207,6 +207,7 @@ export const FEATURES = [
     gates: [
       { id: "parked-wakes:rows", kind: "data", where: "index.server.ts", what: "the waiting line" },
       { id: "parked-wakes:owner", kind: "background", where: "index.server.ts", what: "times to the owner" },
+      { id: "parked-wakes:facts", kind: "background", where: "index.server.ts", what: "facts to the owner" },
       { id: "parked-wakes:later", kind: "data", where: "index.server.ts", what: "\"later\" answers" },
       { id: "parked-wakes:note", kind: "data", where: "index.server.ts", what: "update_obligation's note" },
     ],

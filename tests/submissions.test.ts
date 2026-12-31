@@ -1,14 +1,21 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { chmod, mkdir, readdir, readFile, rmdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { noteOpened, OPENED_MAX, openedPrs, submittedPrs, reconcileSubmittedStacks } from "../server/submissions";
+import { OPENED_FILE, OPENER_KEPT_MS, OPENERS_FILE, PrOpeners } from "../server/pr-openers";
+import { onHandedTask, openedPrs, submittedPrs, reconcileSubmittedStacks } from "../server/submissions";
+import { submitsPrs } from "../shared/opened-prs.mjs";
 import { PaseoGateway, type Daemon, type Agent, type withDaemon } from "../server/daemon";
 import { applyDiscovery, extractHistory } from "../server/discovery";
 import { workspace, pr, snapshot, clock } from "./fixtures";
-import { rm, tempDir } from "./support/store-temp-dir";
+import { Store } from "../server/store";
+import { rm, tempDir, testStore, trackPersistence } from "./support/store-temp-dir";
+
+// The hook reads stdin unless told it is being imported.
+process.env.FOLLOW_UP_HOOK_IMPORT = "1";
+const { openedBy } = await import("../server/agent-hook.mjs" as string) as { openedBy: (tool: string, input: unknown, response: unknown) => string[] };
 
 const shell = (command: string, output: string, patch = {}) => ({ type: "tool_call", name: "Bash", status: "completed", error: null, detail: { type: "shell", command, output }, ...patch });
 const url = (n: number, domain = "com") => `https://app.graphite.${domain}/github/pr/example/app/${n}`;
@@ -92,24 +99,123 @@ test("what a call opened: any repository, never a PR it only updated or that was
   assert.deepEqual(openedPrs([shell("gh pr create", "https://github.com/example/app/pull/4", { status: "failed" }), { type: "assistant_message", text: url(2) }]), []);
 });
 
-test("the end of a turn keeps the PRs it opened on the open tasks its agent has, and reads nothing for anyone else", async () => {
+test("a link that may be another PR's credits nobody", () => {
+  const at = (n: number) => `https://github.com/example/app/pull/${n}\n`, opened = (command: string, output = at(4)) => openedPrs([shell(command, output)]);
+  for (const command of [
+    // The line that says the PR was there already is cut off, or hidden and another command names it.
+    "gh pr create --fill 2>&1 | tail -1", "gh pr create --fill 2>&1 | tail -n 1", "gh pr create --fill |& grep -o 'https.*'", "(gh pr create --fill 2>&1) | tail -1", 'echo "$(gh pr create 2>&1)" | tail -1', "U=$(gh pr create 2>&1 | tail -1); echo $U",
+    "gh pr create --fill 2>/dev/null || gh pr view --json url -q .url", "gh pr create 2>/dev/null || cat url.txt", "gh pr create 2>/dev/null; gh pr view --json url -q .url", "glab mr create | tail -1",
+  ]) assert.deepEqual(opened(command), [], command);
+  assert.deepEqual(opened("gh pr create --fill && cat links.txt", at(4) + at(7)), []);
+  assert.deepEqual(opened("gh pr create -R example/app; gh pr create -R example/app", at(4) + at(7)), ["example/app#4", "example/app#7"]);
+  for (const command of ["gh pr create --fill 2>&1 | tail -3", "gh pr create | tee out.txt | cat", "gh pr create || exit 1", "gh pr create || true", "git log | head -1; gh pr create", 'B=$(git log | head -1) && gh pr create --title "$B"', "gh pr create 2>&1; echo done"])
+    assert.deepEqual(opened(command), ["example/app#4"], command);
+});
+
+test("who opened a PR is kept beside the workspaces, first one said, and put on the PR whenever it gets registered", async t => {
+  const dir = await tempDir(t, "follow-openers-"); await mkdir(join(dir, "hook-state"));
+  let now = clock;
+  const openers = () => trackPersistence(dir, new PrOpeners(dir, () => now)), first = openers();
+  const created = (n: number) => shell("gh pr create", `https://github.com/Example/App/pull/${n}`);
+  await first.read("potter", [created(4), created(5)]); await first.read("glazer", [created(5)]);
+  // The hook's lines: any agent, GitLab too, and a torn one costs only itself.
+  await writeFile(join(dir, "hook-state", OPENED_FILE), `${JSON.stringify({ a: "thrower", l: ["https://github.com/example/app/pull/6", "https://gitlab.com/Group/app/-/merge_requests/7"] })}\n{"a":"thr`);
+  const w = workspace({ id: "kiln", mainAgentId: "lead", prs: [4, 5, 6, 8].map(n => pr({ key: `example/app#${n}`, number: n, registeredAgentId: "lead", snapshot: snapshot() })) });
+  const off = workspace({ id: "off", enable_tracking: false, prs: [pr({ key: "example/app#4", number: 4 })] });
+  const stamp = (o: PrOpeners) => o.stamp({ workspaces: [w, off] }, async (id, work) => work([w, off].find(x => x.id === id)!));
+  assert.equal(await stamp(first), true);
+  assert.deepEqual(w.prs.map(p => p.openedBy), ["potter", "potter", "thrower", undefined]); assert.equal(off.prs[0]!.openedBy, undefined);
+  assert.equal(await stamp(first), false, "nothing new writes nothing");
+  // Registered after a restart.
+  await first.flush();
+  w.prs.push(pr({ key: "gitlab.com/group/app#7", repo: "gitlab.com/group/app", number: 7, snapshot: snapshot() }));
+  const second = openers(); await stamp(second); assert.equal(w.prs.at(-1)!.openedBy, "thrower");
+  // Old ones go with the next write.
+  now += OPENER_KEPT_MS + 1; await second.read("glazer", [created(9)]); await second.flush();
+  assert.deepEqual(Object.keys(JSON.parse(await readFile(join(dir, OPENERS_FILE), "utf8"))), ["example/app#9"]);
+});
+
+test("two agents noted at the same moment are both kept, and the first one said stays", async t => {
+  const dir = await tempDir(t, "follow-openers-"), o = trackPersistence(dir, new PrOpeners(dir, () => clock));
+  await o.note("thrower", ["example/app#9"]); // the record is in memory from here
+  await Promise.all([o.note("potter", ["example/app#1", "example/app#3"]), o.note("glazer", ["example/app#2", "example/app#3"])]);
+  await o.flush();
+  const kept = JSON.parse(await readFile(join(dir, OPENERS_FILE), "utf8")) as Record<string, { agentId: string }>;
+  assert.deepEqual(Object.values(kept).map(x => x.agentId), ["thrower", "potter", "potter", "glazer"]);
+});
+
+test("only a missing record is an empty one: one that can't be read is never written over, and the hook's lines wait for it", async t => {
+  const dir = await tempDir(t, "follow-openers-"), file = join(dir, OPENERS_FILE), lines = join(dir, "hook-state", OPENED_FILE); await mkdir(join(dir, "hook-state"));
+  const kept = JSON.stringify({ "example/app#4": { agentId: "potter", at: clock } }), line = `${JSON.stringify({ a: "thrower", l: ["https://github.com/example/app/pull/6"] })}\n`;
+  // A folder in its place: a read that fails with something else than "not there", as too many open files would.
+  await mkdir(file); await writeFile(lines, line);
+  const o = trackPersistence(dir, new PrOpeners(dir, () => clock));
+  await assert.rejects(o.note("glazer", ["example/app#5"]), { code: "EISDIR" });
+  await assert.rejects(o.take(), { code: "EISDIR" });
+  assert.equal(await readFile(lines, "utf8"), line);
+  await rmdir(file); await writeFile(file, kept);
+  await o.note("glazer", ["example/app#4", "example/app#5"]); await o.take(); await o.flush();
+  assert.deepEqual(Object.entries(JSON.parse(await readFile(file, "utf8")) as Record<string, { agentId: string }>).map(([k, v]) => [k, v.agentId]), [["example/app#4", "potter"], ["example/app#5", "glazer"], ["example/app#6", "thrower"]]);
+  // Damaged for good: kept beside it, and a new one starts.
+  await writeFile(file, '{"example/app#4":{"ag');
+  const again = trackPersistence(dir, new PrOpeners(dir, () => clock)); await again.note("glazer", ["example/app#9"]); await again.flush();
+  assert.deepEqual([Object.keys(JSON.parse(await readFile(file, "utf8"))), await readFile(`${file}.unread`, "utf8")], [["example/app#9"], '{"example/app#4":{"ag']);
+});
+
+// a-failed-read-is-not-nothing: the list was taken for empty, then deleted.
+test("what the hook said is still there after a read of it failed", async t => {
+  const dir = await tempDir(t, "follow-openers-"), hooks = join(dir, "hook-state"), lines = join(hooks, OPENED_FILE); await mkdir(hooks);
+  const said = (agent: string, n: number) => `${JSON.stringify({ a: agent, l: [`https://github.com/example/app/pull/${n}`] })}\n`;
+  await writeFile(lines, said("glazer", 4)); await chmod(lines, 0);
+  if (await readFile(lines).then(() => true, () => false)) return t.skip("this user may read every file");
+  const o = trackPersistence(dir, new PrOpeners(dir, () => clock));
+  await assert.rejects(o.take(), /couldn't read .*EACCES/);
+  // Said meanwhile: it waits behind the first, and neither is lost.
+  await writeFile(lines, said("thrower", 5));
+  for (const f of await readdir(hooks)) await chmod(join(hooks, f), 0o600);
+  await o.take(); await o.take(); await o.flush();
+  const kept = JSON.parse(await readFile(join(dir, OPENERS_FILE), "utf8")) as Record<string, { agentId: string }>;
+  assert.deepEqual(Object.entries(kept).map(([k, v]) => [k, v.agentId]), [["example/app#4", "glazer"], ["example/app#5", "thrower"]]);
+  assert.deepEqual(await readdir(hooks), []);
+});
+
+test("nothing-from-before-the-lock-is-kept: an opener the previous worker saved as it stopped is still there after the next one", async t => {
+  const dir = await tempDir(t, "follow-openers-"), file = join(dir, OPENERS_FILE), save = (...n: number[]) => writeFile(file, JSON.stringify(Object.fromEntries(n.map(i => [`example/app#${i}`, { agentId: "potter", at: clock }]))));
+  await save(4);
+  const state = testStore(Store, dir, 20); state.awaitLock();
+  const o = trackPersistence(dir, new PrOpeners(dir, () => clock));
+  await assert.rejects(o.note("glazer", ["example/app#9"]), /nothing was saved/);
+  await save(4, 5);
+  const release = await state.lock();
+  await o.note("glazer", ["example/app#5", "example/app#9"]); await o.flush();
+  assert.deepEqual(Object.entries(JSON.parse(await readFile(file, "utf8")) as Record<string, { agentId: string }>).map(([k, v]) => [k, v.agentId]), [["example/app#4", "potter"], ["example/app#5", "potter"], ["example/app#9", "glazer"]]);
+  await release();
+});
+
+test("a command without gh, gt or glab in it is never read letter by letter", () => {
+  const command = (text: string) => ({ toString: () => text, get length(): number { throw new Error("read letter by letter"); } }) as unknown as string;
+  assert.equal(submitsPrs(command("cat <<'E'\nthe high night light\nE\nnpm test")), null);
+  assert.throws(() => submitsPrs(command("cd app && gh pr create")), /letter by letter/);
+  assert.deepEqual(submitsPrs("cd app && gt submit"), { gh: false, gt: true, glab: false });
+});
+
+test("a turn is read at its end for the PRs it opened only for an agent on somebody's open task", () => {
   const task = (id: string, workingAgentId: string, patch = {}) => ({ id, title: id, status: "working" as const, afterPrs: [], evidence: "", enable_follow_up: false, revision: 0, workingAgentId, ...patch });
-  const w = workspace({ id: "kiln", mainAgentId: "lead", obligations: [task("a", "potter"), task("b", "glazer", { linked: [{ agentId: "potter", title: null, at: "2026-12-25T09:00:00Z" }] }), task("c", "glazer"), task("d", "potter", { status: "done" })] });
-  let reads = 0, writes = 0;
-  const store = { snapshot: async () => structuredClone({ version: 1, workspaces: [w] }), mutateWorkspace: async (_id: string, work: (x: typeof w) => unknown) => { writes++; return work(w); } } as never;
-  const opens = (...n: number[]) => async () => { reads++; return n.map(x => shell("gh pr create", `https://github.com/example/app/pull/${x}`)); };
-  const kept = () => w.obligations.map(o => o.opened ?? []);
-  await noteOpened(store, "lead", opens(1)); await noteOpened(store, "stranger", opens(1));
-  assert.deepEqual([reads, writes], [0, 0]);
-  await noteOpened(store, "potter", opens());
-  assert.deepEqual([reads, writes], [1, 0], "a turn that opened nothing writes nothing");
-  await noteOpened(store, "potter", opens(4)); await noteOpened(store, "potter", opens(4, 5));
-  assert.deepEqual(kept(), [["example/app#4", "example/app#5"], ["example/app#4", "example/app#5"], [], []]);
-  await noteOpened(store, "glazer", opens(...Array.from({ length: OPENED_MAX + 3 }, (_, i) => 100 + i)));
-  assert.deepEqual([kept()[2]!.length, kept()[2]!.at(-1)], [OPENED_MAX, `example/app#${102 + OPENED_MAX}`]);
-  w.enable_tracking = false; reads = 0;
-  await noteOpened(store, "potter", opens(6));
-  assert.equal(reads, 0, "a workspace nobody follows");
+  const w = workspace({ id: "kiln", mainAgentId: "lead", obligations: [task("b", "glazer", { linked: [{ agentId: "potter", title: null, at: "2026-12-25T09:00:00Z" }] }), task("d", "thrower", { status: "done" })] });
+  const on = (id: string) => onHandedTask({ workspaces: [w] }, id);
+  assert.deepEqual(["lead", "stranger", "thrower", "glazer", "potter"].map(on), [false, false, false, true, true]);
+  w.enable_tracking = false; assert.equal(on("potter"), false, "a workspace nobody follows");
+});
+
+test("the hook says which PRs a command opened when it runs, from each provider's own answer, and nothing else", () => {
+  const link = "https://github.com/example/app/pull/4", make = { command: "GH_TOKEN=$(token) gh pr create --title 'Glaze'" };
+  assert.deepEqual(openedBy("Bash", make, { stdout: `${link}\n`, stderr: "", interrupted: false }), [link]);
+  assert.deepEqual(openedBy("shell", { command: ["bash", "-lc", make.command] }, JSON.stringify({ output: `${link}\n`, metadata: { exit_code: 0 } })), [link]);
+  assert.deepEqual(openedBy("exec_command", { cmd: make.command }, `${link}\n`), [link]);
+  for (const [tool, input, response] of [
+    ["Bash", { command: "gh pr view 4" }, { stdout: link }], ["Read", make, { stdout: link }], ["Bash", make, { stdout: link, interrupted: true }],
+    ["shell", make, { output: link, metadata: { exit_code: 1 } }], ["Bash", make, undefined], ["Bash", {}, null], ["Bash", make, { stdout: `a pull request already exists:\n${link}` }],
+  ] as const) assert.deepEqual(openedBy(tool, input, response), []);
 });
 
 test("PRs submitted from a real secondary worktree are discovered after the workspace branch merged and its original owner disappeared", async t => {
@@ -155,7 +261,7 @@ test("automatic receipts preserve exclusions, explicit registrations and another
 test("the worker reads what a turn opened before it lets go of an agent in none of its workspaces", async () => {
   const source = await readFile(new URL("../index.server.ts", import.meta.url), "utf8");
   const end = source.slice(source.indexOf("const settled = stoppedPrompts.turnEnded(event.agent.id"));
-  const noted = end.indexOf("await noteOpened(store, event.agent.id, turnRead)"), gone = end.indexOf("if (!agentTrackedWorkspace(await store.snapshot(), event.agent.id))");
+  const noted = end.indexOf("if (onHandedTask(now, event.agent.id)) await turnRead()"), gone = end.indexOf("if (!agentTrackedWorkspace(await store.snapshot(), event.agent.id))");
   assert.ok(noted > 0 && noted < gone, "a helper that opened a PR is usually in none");
   assert.match(end.slice(0, noted), /const turnRead = \(\) => inboxDirectory\.turnItems!\(event\.agent\.id, /, "from this turn's one read");
 });

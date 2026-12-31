@@ -115,7 +115,8 @@ import { quotaHintOf } from "./shared/quota-stop";
 import { Engine, FOLLOW_TURNED_OFF, agentWorkspace, findWorkspace } from "./server/engine";
 import { applyFollowChoices } from "./server/follow-choices";
 import { turnStarted, turnEnded, agentTrackedWorkspace, settleFromChat } from "./server/turn-events";
-import { noteOpened } from "./server/submissions";
+import { onHandedTask } from "./server/submissions";
+import { PrOpeners } from "./server/pr-openers";
 import { TurnTimeline } from "./server/turn-timeline";
 import { nextMessageInfo } from "./shared/task-rows";
 import { sendingOf } from "./shared/sending";
@@ -175,6 +176,8 @@ import { TaskLinker } from "./server/task-links";
 import { EndedJobs } from "./server/task-movers";
 import { StopClock } from "./server/stop-clock";
 import { TaskUpdates } from "./server/task-updates";
+import { WaitWakes } from "./server/wait-wakes";
+import { PrReleases } from "./server/pr-releases";
 import { clearHeard, noteUpdate, taskWords, type UpdateMode } from "./shared/task-updates";
 import type { NothingMovingEntry } from "./shared/task-nudges";
 import { movingPage, movingView } from "./shared/task-movers";
@@ -559,7 +562,9 @@ export default function contribute(host: PluginServerContext) {
     const faults: { repo: string; reason: string }[] = [];
     await settleWithin(Promise.all(repos.map(async repo => { const reason = await deployments.problem(repo); if (reason) faults.push({ repo, reason }); })), 3_000);
     const unset = o?.trigger?.event === "deploy" ? repos.filter(repo => !deployments.configured(repo)) : [];
-    return [faults.length ? agentText.deployNotWorkingNote(faults) : null, unset.length ? agentText.deployNoCheckNote(unset) : null].filter(Boolean).join(" ") || null;
+    const silent: string[] = [];
+    if (o && !o.trigger && o.untilReleased) await settleWithin(Promise.all([...new Set(o.afterPrs.flatMap(k => w.prs.find(p => p.key === k)?.repo ?? []))].map(async repo => { if (await prReleases.publishes(repo) === false) silent.push(repo); })), 3_000);
+    return [silent.length ? agentText.noReleasesNote(silent) : null, faults.length ? agentText.deployNotWorkingNote(faults) : null, unset.length ? agentText.deployNoCheckNote(unset) : null].filter(Boolean).join(" ") || null;
   };
   const github = new Github(undefined, graphite, deployments);
   github.workflow = repo => prWorkflow.workflow(repo);
@@ -633,6 +638,11 @@ export default function contribute(host: PluginServerContext) {
     ended: watch => engine.waitEnded(watch),
   });
   engine.checkWatches = checkWatches;
+  // a-repair-goes-to-the-prs-agent: who opened each PR, from the hook, the end of a turn and the histories discovery reads.
+  const prOpeners = engine.openers = new PrOpeners(directory);
+  // A turn that ends while the previous worker still holds the lock is noted once it is gone, not refused.
+  const noteOpened = (agentId: string, items: readonly unknown[]) => void ready.then(() => prOpeners.read(agentId, items)).catch(() => undefined);
+  turnTimeline.whole = noteOpened; gateway.opened = noteOpened;
   // Scheduled tasks (a-scheduled-task-arrives-once-at-its-time): a task's time trigger goes out once, at its time,
   // Auto-send or not; the agent is read the same way as for a checks verdict (no load).
   const scheduledTasks = new ScheduledTasks({
@@ -671,6 +681,20 @@ export default function contribute(host: PluginServerContext) {
     clear: (id, heard) => store.mutateWorkspace(id, w => { if (heard) clearHeard(w, heard); else for (const o of w.obligations) delete o.unheard; }),
   });
   engine.taskUpdates = taskUpdates;
+  // A waiting task wakes its own agent (server/wait-wakes.ts): what it waited for, once, a few minutes after it happened.
+  // In its dry run (it ships on) every message only goes to wait-wakes.jsonl.
+  const prReleases = new PrReleases({
+    rest: (repo, path) => withGithub({ path: "deploy-check", priority: "background" }, () => githubApi().rest(repo, path)),
+    github: repo => forgeOf(repo) === "github", mutate: (id, work) => store.mutateWorkspace(id, work),
+  });
+  const waitWakes = new WaitWakes(directory, {
+    snapshot: () => store.snapshot(),
+    mode: async () => await gate("parked-wakes:facts") ? (await agentSettings.parkedWakeSettings()).dryRun ? "dry-run" : "live" : "off",
+    agent: id => gateway.repairAgent(id, { fresh: true }),
+    held: () => engine.autoSendsHeld(),
+    releases: (state, wakes) => prReleases.pass(state, wakes),
+  });
+  engine.waitWakes = waitWakes;
   nothingMovingOf = w => stopClock.nothingMoving(w.id);
   // Landed work closes itself (server/landed-closes.ts, landed-work-closes-itself): planned after each pass, at most
   // every 5 min, behind its switch; while dry run is on (it ships on) every close is only logged to landed-closes.jsonl.
@@ -711,7 +735,7 @@ export default function contribute(host: PluginServerContext) {
   });
   engine.finishGit = finishGit;
   engine.stopClock = stopClock;
-  engine.wording = { reviewFix: repo => commandName(prWorkflow.reviewFix(repo)), reviewComments: repo => prWorkflow.reviewComments(repo), gitlabReplies: repo => prWorkflow.gitlabReplies(repo) };
+  engine.wording = { reviewFix: repo => commandName(prWorkflow.reviewFix(repo)), reviewComments: repo => prWorkflow.reviewComments(repo), gitlabReplies: repo => prWorkflow.gitlabReplies(repo), wakesSince: waitWakes.liveSince };
   actions.settleTasks = w => engine.settleTasks(w);
   const governor = new Governor();
   const linkedStore = new LinkedStore(directory);
@@ -1092,7 +1116,7 @@ export default function contribute(host: PluginServerContext) {
     entries: agentId => withDaemon(async client => (await client.fetchAgentTimeline(agentId, { direction: "tail", limit: 200, projection: "canonical", timeout: 10_000 })).entries as TurnEntry[]),
     keyOf: agentId => gateway.directory.cached(agentId)?.workspaceId ?? `agent:${agentId}`,
     park: item => queue.park(item),
-    lost: (agentId, items) => taskUpdates.neverRan(agentId, items),
+    lost: async (agentId, items) => { await taskUpdates.neverRan(agentId, items); await waitWakes.neverRan(items); },
   });
   // a-full-conversation-is-compacted-never-retried, and a-refused-message-is-told.
   const smartCompactions = () => readSharedJson(join(paseoHome, "plugin-data/smart-session/compactions.json"), raw => raw).catch(() => null);
@@ -1116,6 +1140,7 @@ export default function contribute(host: PluginServerContext) {
   checkWatches.attachQueue(queue);
   scheduledTasks.attachQueue(queue);
   taskUpdates.attachQueue(queue);
+  waitWakes.attachQueue(queue);
   inbox.attachQueue(queue);
   // Overseer forwards and reports handed to an agent: no record of their own, so the queue item is their status
   // (follow_queue_list). Archived agents cancel, with the reason on the item.
@@ -1467,6 +1492,8 @@ export default function contribute(host: PluginServerContext) {
     await writeFile(bridge, withRuntimePrelude(mcpSource), { mode: 0o600 });
     // 1.4.0-beta.2: tools are per agent now; drop the old user-scope registrations that spawned mcp.mjs in every session.
     void removeGlobalRegistrations().then(results => { const removed = results.filter(r => r.status === "removed").map(r => r.path); if (removed.length) console.warn(`[follow-up] removed the global follow-up MCP registration from ${removed.length} file(s); backups end in .follow-up-unregister.bak`); });
+    // Which facts go to waiting tasks' own agents, before the first message is planned (a-waiting-task-wakes-its-own-agent).
+    await waitWakes.load().catch(() => undefined);
     governor.start();
     // start-up-commits-once: the one-time migrations commit together (Store.batch), so state.json is scheduled and
     // onChanged runs once for all of them, not once each. 2026-12-06/07: each new migration added a whole commit to an
@@ -3688,7 +3715,7 @@ export default function contribute(host: PluginServerContext) {
     // Providers whose last session got none of Follow-up's tools, with why: Home's notice, and agents (agent parity).
     // Turn on: which of each row's switches are still off in Paseo's config (tools-turn-on-waits-for-a-person).
     const toolsOff = await toolsOffRows();
-    return { notes, toolsOff, roles: Object.values(roles).map(r => ({ ...r, summary: roleSummary(r, labelsFor(r, cat)) })), invalid, catalog: shown, wait: await currentWait(), outsideRuns: await outsideRuns.status(), agentMessagesPerHour: await agentSettings.agentMessagesPerHour(), landedCloses: { ...await agentSettings.landedCloseSettings(), log: landedCloses.logPath }, turnDispositions: { ...await agentSettings.turnDispositionSettings(), log: join(directory, "turn-dispositions.jsonl") }, taskUpdates: { ...await agentSettings.taskUpdateSettings(), log: taskUpdates.logPath }, outdatedAsks: { ...await agentSettings.outdatedAskSettings(), log: outdatedAsks.logPath } };
+    return { notes, toolsOff, roles: Object.values(roles).map(r => ({ ...r, summary: roleSummary(r, labelsFor(r, cat)) })), invalid, catalog: shown, wait: await currentWait(), outsideRuns: await outsideRuns.status(), agentMessagesPerHour: await agentSettings.agentMessagesPerHour(), landedCloses: { ...await agentSettings.landedCloseSettings(), log: landedCloses.logPath }, turnDispositions: { ...await agentSettings.turnDispositionSettings(), log: join(directory, "turn-dispositions.jsonl") }, taskUpdates: { ...await agentSettings.taskUpdateSettings(), log: taskUpdates.logPath }, parkedWakes: { ...await agentSettings.parkedWakeSettings(), log: waitWakes.logPath }, outdatedAsks: { ...await agentSettings.outdatedAskSettings(), log: outdatedAsks.logPath } };
   };
   // What's new and Settings -> General. Follow-up's own install comes from Paseo's plugin list, read once per worker.
   const versions = new VersionsStore(directory);
@@ -3827,13 +3854,14 @@ export default function contribute(host: PluginServerContext) {
     // The rows show how a role runs here; a tool's dry run also needs what is saved for it (server/saved-parts.ts).
     return namesParts(context) ? { ...view, saved: (await agentSettings.load()).file.roles } : view;
   });
-  handle(rpc.setAgentSettingRpc, async ({ role, entry, agent_messages_per_hour: perHour, landed_closes: landedChange, turn_dispositions: dispositionChange, task_updates: updateChange, outdated_asks: outdatedChange }, context) => {
+  handle(rpc.setAgentSettingRpc, async ({ role, entry, agent_messages_per_hour: perHour, landed_closes: landedChange, turn_dispositions: dispositionChange, task_updates: updateChange, parked_wakes: wakeChange, outdated_asks: outdatedChange }, context) => {
     await requireReady(); seen();
     if (role && entry !== undefined) await agentSettings.save(role, entry, namesParts(context));
     if (perHour !== undefined) await agentSettings.setAgentMessagesPerHour(perHour);
     if (landedChange !== undefined) await agentSettings.setLandedCloseSettings(landedChange);
     if (outdatedChange !== undefined) await agentSettings.setOutdatedAskSettings(outdatedChange);
     if (dispositionChange !== undefined) { await agentSettings.setTurnDispositionSettings(dispositionChange); dispositionsDry = (await agentSettings.turnDispositionSettings()).dryRun; void store.snapshot().then(writeScopes).catch(() => undefined); }
+    if (wakeChange !== undefined) await agentSettings.setParkedWakeSettings(wakeChange);
     if (updateChange !== undefined) { await agentSettings.setTaskUpdateSettings(updateChange); updatesDry = (await agentSettings.taskUpdateSettings()).dryRun; void store.snapshot().then(writeScopes).catch(() => undefined); }
     return agentSettingsView(true);
   });
@@ -6036,8 +6064,11 @@ export default function contribute(host: PluginServerContext) {
         if (["canceled", "failed"].includes(event.outcome.kind) && !guarded) await store.mutateWorkspace(assigned.id, w => { const b = w.batches.find(b => b.recipientAgentId === event.agent.id && ["sending", "sent", "uncertain"].includes(b.state)); if (b) { b.state = "blocked"; b.result = b.acknowledgmentError ? `Recovery acknowledgment was refused: ${b.acknowledgmentError.error}` : "Recovery stopped or failed. Check its agent before retrying."; } });
         void engine.nudge(assigned.id); await contextRequests.turnEnded(event.agent.id, turnRead, thisEnd).catch(() => undefined); return;
       }
-      // a-repair-goes-to-the-prs-agent: what a task's agent opened, from this turn's one read (a helper is in no workspace of ours).
-      await noteOpened(store, event.agent.id, turnRead).catch(() => undefined);
+      // a-repair-goes-to-the-prs-agent: what a task's agent opened, from this turn's one read, which TurnTimeline.whole
+      // passes on (a helper is in no workspace of ours). A repair that waits for this turn to end goes now.
+      const now = await store.snapshot();
+      if (onHandedTask(now, event.agent.id)) await turnRead().catch(() => undefined);
+      for (const w of now.workspaces) if (w.ownerRepairs?.some(r => r.agentId === event.agent.id && r.state === "queued")) void engine.nudge(w.id);
       if (!agentTrackedWorkspace(await store.snapshot(), event.agent.id)) { await contextRequests.turnEnded(event.agent.id, turnRead, thisEnd).catch(() => undefined); return; }
       // Since Paseo 0.13 the lifecycle payload deliberately contains no history.
       // Read the ended turn through the plugin-owned API, outside the state lock: one read from the agent's cursor,
@@ -6089,7 +6120,7 @@ export default function contribute(host: PluginServerContext) {
     // outlives it can't write, because the store closes before the lock is released. Nothing is awaited before
     // stopWorker: a wait here has a deadline of its own on top (2026-12-22: 1.5 s for the secrets guard, past Paseo's 2 s).
     engineLink.close();
-    await stopWorker({ prs: prInboxKept ?? undefined, files: [contextRequests, checkWatches, reviewerStore, agentSettings, prWorkflow, labelQueues, queue, prStats, alerts, deviceZone, hostsSeen, prInboxFile, githubUsage(), jobRuns()], ready, guard: () => secretsStarted.then(() => secretGuard.stop()), hooks: hooksStarted ? () => agentHooks.stop() : undefined, actions, closeConnections, engine, store, inbox: inbox.store, unlock: async () => store.releaseLock() });
+    await stopWorker({ prs: prInboxKept ?? undefined, files: [contextRequests, checkWatches, reviewerStore, agentSettings, prWorkflow, labelQueues, queue, prStats, alerts, deviceZone, hostsSeen, prInboxFile, githubUsage(), jobRuns(), prOpeners], ready, guard: () => secretsStarted.then(() => secretGuard.stop()), hooks: hooksStarted ? () => agentHooks.stop() : undefined, actions, closeConnections, engine, store, inbox: inbox.store, unlock: async () => store.releaseLock() });
   })();
   return stop;
 }

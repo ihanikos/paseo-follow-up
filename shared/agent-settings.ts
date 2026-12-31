@@ -78,6 +78,11 @@ export const turnDispositionSettings = (file: TurnDispositionSettingsFile | unde
 export const taskUpdateSettingsSchema = lazySchema(() => z.strictObject({ dry_run: z.boolean().optional() }));
 export type TaskUpdateSettingsFile = z.infer<typeof taskUpdateSettingsSchema>;
 export const taskUpdateSettings = (file: TaskUpdateSettingsFile | undefined | null) => ({ dryRun: file?.dry_run ?? true });
+/** `parked_wakes` (a-waiting-task-wakes-its-own-agent, shared/wait-wakes.ts): its dry run, on by default (every message is
+ * logged, none is sent); only what differs from the default is saved. */
+export const parkedWakeSettingsSchema = taskUpdateSettingsSchema;
+export type ParkedWakeSettingsFile = TaskUpdateSettingsFile;
+export const parkedWakeSettings = taskUpdateSettings;
 /** `outdated_asks` (an-ask-closes-only-on-a-fact, shared/outdated-closes.ts): its dry run, off by default (on, what it would
  * close or ask about again is only logged); only what differs from the default is saved. */
 export const outdatedAskSettingsSchema = lazySchema(() => z.strictObject({ dry_run: z.boolean().optional() }));
@@ -85,7 +90,7 @@ export type OutdatedAskSettingsFile = z.infer<typeof outdatedAskSettingsSchema>;
 export const outdatedAskSettings = (file: OutdatedAskSettingsFile | undefined | null) => ({ dryRun: file?.dry_run ?? false });
 /** `landed_closes`: landed work closes itself (shared/landed-closes.ts): dry run, settle time and release sources, only what differs from the defaults. */
 /** `agent_messages_per_hour`: the load threshold (docs/coordination.md section 3); absent means LOAD.agentMessagesPerHour. */
-export type AgentSettingsFile = { version: 1; roles: Partial<Record<AgentRole, SavedRole>>; enable_wait?: boolean; enable_outside_runs?: boolean; enable_keep_tasks?: boolean; enable_coordination_tips?: boolean; enable_task_links?: boolean; enable_task_movers?: boolean; enable_task_nudges?: boolean; enable_landed_closes?: boolean; enable_turn_dispositions?: boolean; enable_parked_wakes?: boolean; enable_task_updates?: boolean; task_updates?: TaskUpdateSettingsFile; outdated_asks?: OutdatedAskSettingsFile; landed_closes?: LandedSettingsFile; turn_dispositions?: TurnDispositionSettingsFile; agent_messages_per_hour?: number };
+export type AgentSettingsFile = { version: 1; roles: Partial<Record<AgentRole, SavedRole>>; enable_wait?: boolean; enable_outside_runs?: boolean; enable_keep_tasks?: boolean; enable_coordination_tips?: boolean; enable_task_links?: boolean; enable_task_movers?: boolean; enable_task_nudges?: boolean; enable_landed_closes?: boolean; enable_turn_dispositions?: boolean; enable_parked_wakes?: boolean; enable_task_updates?: boolean; task_updates?: TaskUpdateSettingsFile; parked_wakes?: ParkedWakeSettingsFile; outdated_asks?: OutdatedAskSettingsFile; landed_closes?: LandedSettingsFile; turn_dispositions?: TurnDispositionSettingsFile; agent_messages_per_hour?: number };
 /** The load threshold's bounds: whole turns an hour. */
 export const agentMessagesPerHourSchema = lazySchema(() => z.number().int().min(1).max(200));
 export const EMPTY_AGENT_SETTINGS: AgentSettingsFile = { version: 1, roles: {} };
@@ -170,10 +175,11 @@ export function parseAgentSettings(raw: unknown): { file: AgentSettingsFile; inv
   const updatesOn = raw && typeof raw === "object" ? (raw as { enable_task_updates?: unknown }).enable_task_updates : undefined;
   const updates = taskUpdateSettingsSchema.safeParse(raw && typeof raw === "object" ? (raw as { task_updates?: unknown }).task_updates : undefined);
   const outdated = outdatedAskSettingsSchema.safeParse(raw && typeof raw === "object" ? (raw as { outdated_asks?: unknown }).outdated_asks : undefined);
+  const wakes = parkedWakeSettingsSchema.safeParse(raw && typeof raw === "object" ? (raw as { parked_wakes?: unknown }).parked_wakes : undefined);
   const landed = landedSettingsSchema.safeParse(raw && typeof raw === "object" ? (raw as { landed_closes?: unknown }).landed_closes : undefined);
   const turnDisp = turnDispositionSettingsSchema.safeParse(raw && typeof raw === "object" ? (raw as { turn_dispositions?: unknown }).turn_dispositions : undefined);
   const perHour = agentMessagesPerHourSchema.safeParse(raw && typeof raw === "object" ? (raw as { agent_messages_per_hour?: unknown }).agent_messages_per_hour : undefined);
-  return { file: { version: 1, roles, ...(typeof wait === "boolean" ? { enable_wait: wait } : {}), ...(typeof outside === "boolean" ? { enable_outside_runs: outside } : {}), ...(typeof keepTasks === "boolean" ? { enable_keep_tasks: keepTasks } : {}), ...(typeof tips === "boolean" ? { enable_coordination_tips: tips } : {}), ...(typeof links === "boolean" ? { enable_task_links: links } : {}), ...(typeof movers === "boolean" ? { enable_task_movers: movers } : {}), ...(typeof taskNudges === "boolean" ? { enable_task_nudges: taskNudges } : {}), ...(typeof landedOn === "boolean" ? { enable_landed_closes: landedOn } : {}), ...(typeof dispositions === "boolean" ? { enable_turn_dispositions: dispositions } : {}), ...(typeof parked === "boolean" ? { enable_parked_wakes: parked } : {}), ...(typeof updatesOn === "boolean" ? { enable_task_updates: updatesOn } : {}), ...(outdated.success && outdated.data ? { outdated_asks: outdated.data } : {}), ...(updates.success && updates.data && Object.keys(updates.data).length ? { task_updates: updates.data } : {}), ...(landed.success && landed.data && Object.keys(landed.data).length ? { landed_closes: landed.data } : {}), ...(turnDisp.success && turnDisp.data && Object.keys(turnDisp.data).length ? { turn_dispositions: turnDisp.data } : {}), ...(perHour.success ? { agent_messages_per_hour: perHour.data } : {}) }, invalid };
+  return { file: { version: 1, roles, ...(typeof wait === "boolean" ? { enable_wait: wait } : {}), ...(typeof outside === "boolean" ? { enable_outside_runs: outside } : {}), ...(typeof keepTasks === "boolean" ? { enable_keep_tasks: keepTasks } : {}), ...(typeof tips === "boolean" ? { enable_coordination_tips: tips } : {}), ...(typeof links === "boolean" ? { enable_task_links: links } : {}), ...(typeof movers === "boolean" ? { enable_task_movers: movers } : {}), ...(typeof taskNudges === "boolean" ? { enable_task_nudges: taskNudges } : {}), ...(typeof landedOn === "boolean" ? { enable_landed_closes: landedOn } : {}), ...(typeof dispositions === "boolean" ? { enable_turn_dispositions: dispositions } : {}), ...(typeof parked === "boolean" ? { enable_parked_wakes: parked } : {}), ...(typeof updatesOn === "boolean" ? { enable_task_updates: updatesOn } : {}), ...(outdated.success && outdated.data ? { outdated_asks: outdated.data } : {}), ...(updates.success && updates.data && Object.keys(updates.data).length ? { task_updates: updates.data } : {}), ...(wakes.success && wakes.data && Object.keys(wakes.data).length ? { parked_wakes: wakes.data } : {}), ...(landed.success && landed.data && Object.keys(landed.data).length ? { landed_closes: landed.data } : {}), ...(turnDisp.success && turnDisp.data && Object.keys(turnDisp.data).length ? { turn_dispositions: turnDisp.data } : {}), ...(perHour.success ? { agent_messages_per_hour: perHour.data } : {}) }, invalid };
 }
 
 /** The role as used. A provider that changed without a model drops the old model, thinking and mode. */
@@ -275,6 +281,8 @@ export const agentSettingsViewSchema = lazySchema(() => z.object({
   turnDispositions: z.object({ dryRun: z.boolean(), log: z.string() }).optional(),
   /** Task updates heard together: dry run (on by default: logged, nothing said) and its log; set_agent_setting `task_updates`. */
   taskUpdates: z.object({ dryRun: z.boolean(), log: z.string() }).optional(),
+  /** A waiting task wakes its own agent: dry run (on by default: logged, nothing sent) and its log; set_agent_setting `parked_wakes`. */
+  parkedWakes: z.object({ dryRun: z.boolean(), log: z.string() }).optional(),
   /** Outdated asks: dry run (off by default; on: logged, nothing closed or moved) and its log; set_agent_setting `outdated_asks`. */
   outdatedAsks: z.object({ dryRun: z.boolean(), log: z.string() }).optional(),
 }));

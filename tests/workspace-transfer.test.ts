@@ -52,6 +52,11 @@ test("a moved workspace's bundle round-trips: tasks, PRs, spec, links and tracki
   assert.equal(byId.plain.createdBy, undefined); assert.equal(byId.plain.note, "Tell support once it ships.");
   assert.equal(byId.queued.trigger?.queuedAt, undefined, "queued but never sent on the source: it goes out here");
   assert.equal(w.prs[0].registeredAgentId, "main-2"); assert.equal(w.prs[0].snapshot, null);
+  for (const [by, here] of [["helper-agent", "helper-2"], ["gone-agent", undefined]] as const) {
+    const moved = empty(), from = source(); from.prs[0]!.openedBy = by;
+    importWorkspace(moved, { workspaceId: "ws-dest", title: "Acme checkout", bundle: parseBundle(JSON.parse(JSON.stringify(exportBundle(from, links(), "move", "acme")))), agentMap: map, now: clock });
+    assert.equal(moved.workspaces[0]!.prs[0]!.openedBy, here, "the agent that opened it moves along, when it is there");
+  }
   assert.deepEqual(file.workspaces["ws-dest"].items.map(i => i.key), ["ABC-123", "ABC-124"]);
 });
 

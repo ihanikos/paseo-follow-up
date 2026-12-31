@@ -73,6 +73,12 @@ export class TurnTimeline {
   /** Timeline requests and entries fetched, for tests and the scale check. */
   requests = 0;
   entries = 0;
+  /**
+   * Every entry of a turn at its end, from its prompt on, for what a cut read would miss. `ended` hands its readers the
+   * turn from the last message that joined it, and at most TURN_READ_CAP entries: a PR opened before another agent's
+   * message joined was in none of them (2026-12-28).
+   */
+  whole: ((id: string, items: unknown[]) => void) | null = null;
   constructor(private now = Date.now) {}
 
   /** How many agents and turn reads are in memory, for tests. */
@@ -120,7 +126,8 @@ export class TurnTimeline {
       const kept = !read.length && !state.prompt.length ? this.fresh(id) : null;
       const again = kept && (!turnId || !kept.turnId || kept.turnId === turnId) ? kept : null;
       if (again) return ownTurn(again.entries, turnId).map(e => e.item);
-      const turn = fromTurnStart(mergeReads(state.prompt, read));
+      const all = mergeReads(state.prompt, read), turn = fromTurnStart(all);
+      if (this.whole) try { this.whole(id, ownTurn(all, turnId).map(e => e.item)); } catch { /* the turn's readers go on */ }
       state.prompt = [];
       const first = turn[0]; const end = state.end;
       this.dropOldReads();

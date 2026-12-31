@@ -6,10 +6,11 @@ import { PaseoGateway, type Agent, type Daemon, type withDaemon } from "../serve
 import { daemonDirectory } from "../server/inbox-directory";
 import { HistoryCache } from "../server/history-cache";
 import { SessionGuard } from "../server/session-guard";
-import { TurnTimeline } from "../server/turn-timeline";
+import { TURN_READ_CAP, TurnTimeline } from "../server/turn-timeline";
 import { turnEndCheck, type TurnEndInput } from "../server/turn-end";
 import { askedElsewhere } from "../shared/ask-shape";
 import { turnCalls } from "../shared/turn-checks.mjs";
+import { openedPrs } from "../server/submissions";
 import { clock } from "./fixtures";
 import { rm, tempDir } from "./support/store-temp-dir";
 
@@ -58,7 +59,7 @@ async function setup(t: { after: (fn: () => Promise<void>) => void }) {
   const turns = new TurnTimeline(() => clock);
   gateway.turnTimeline = turns;
   const directory = daemonDirectory(gateway.directory, connect, turns);
-  return { tl, agent, directory };
+  return { tl, agent, directory, turns };
 }
 
 const ask = { title: "Coupons on sale items", question: "Should a coupon apply to items that are already on sale?", options: [{ letter: "A", label: "Never stack" }, { letter: "B", label: "Stack, capped" }] };
@@ -126,4 +127,17 @@ test("a-turn-end-check-reads-only-its-turn: the Stop hook's rule for a changed t
   const hooks = await readFile(new URL("../docs/hooks.md", import.meta.url), "utf8");
   assert.match(hooks, /a-turn-end-check-reads-only-its-turn/);
   assert.match(hooks, /sync-only-after-a-changing-turn/);
+});
+
+test("a PR opened before another agent's message joined the turn is in the turn's whole read, however long the turn is", async t => {
+  const { tl, directory, turns } = await setup(t);
+  const opened: string[][] = []; turns.whole = (_id, items) => { opened.push(openedPrs(items)); };
+  tl.add({ type: "user_message", text: "Open the PR" }, "t1");
+  await directory.turnStart!("acme-acp");
+  tl.add({ type: "tool_call", callId: "tc-open", name: "shell", status: "completed", error: null, detail: { type: "shell", command: "gh pr create", output: "https://github.com/example/app/pull/12\n" } }, "t1");
+  tl.add({ type: "tool_call", callId: "paseo-agent-message:m1", name: "agent_message", status: "completed", detail: { type: "unknown", input: {} } }, "t1");
+  for (let i = 0; i < 2 * TURN_READ_CAP; i++) tl.add({ type: "assistant_message", text: `Step ${i}` }, "t1");
+  const items = await directory.turnItems!("acme-acp", "t1");
+  assert.ok(items.length <= TURN_READ_CAP, "its readers still get the end of it");
+  assert.deepEqual(opened, [["example/app#12"]]);
 });
