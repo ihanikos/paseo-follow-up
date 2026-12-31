@@ -32,7 +32,7 @@ test("tools-are-there-on-the-first-turn: every tool name in Follow-up's agent te
       assert.ok(resolves(m[1]!), `${key} tells agents to call ${m[1]}, which no session has`);
     }
   }
-  for (const name of ["follow_needs_you", "follow_wait_for_checks", "wait_prepare_job", "wait_for_job"]) assert.ok(named.has(name), `${name} is checked`);
+  for (const name of ["follow_needs_you", "follow_tell_me_when", "wait_prepare_job", "wait_for_job"]) assert.ok(named.has(name), `${name} is checked`);
   assert.equal(resolves("wait_prepare_job"), true, "a bare name resolves once the server is up");
   assert.equal(resolves("wait_prepare"), false);
 });

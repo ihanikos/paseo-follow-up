@@ -44,7 +44,7 @@ export { ConversationGone } from "./delivery";
 import { compactionDelivered, turnIdOf } from "../shared/status";
 import { activeWindowMs, backgroundCount, isLive, isLoaded, waitingCount, recentlyUsed, workspaceActive, conversationGone, DEFAULT_ACTIVE_WINDOW_DAYS, DAY_MS } from "./agent-load";
 import { HistoryCache } from "./history-cache";
-import { markerInFile, transcriptFile } from "./transcript";
+import { markerInFile, messageInFile, transcriptFile } from "./transcript";
 import { fetchRecord } from "./agent-records";
 import { DaemonDirectory, allAgents, followedRow, type DirectoryRows } from "./directory";
 import { traceDaemon } from "./request-trace";
@@ -925,9 +925,9 @@ export class PaseoGateway implements Gateway {
    * with its clientMessageId when it accepts it (before the provider runs). An unloaded one is never read (that would
    * wake it, Invariant 1): its provider transcript on disk is searched for `marker` instead, as it is for a loaded agent
    * whose timeline read can't tell (a busy one); it says "not there" only when the part read reaches back to the send
-   * (markerInFile). Null: unknown.
+   * (markerInFile). `whole`: `marker` is the message's whole text, which an earlier one can have too, so only a line written since counts. Null: unknown.
    */
-  async arrivedMessage(agentId: string, messageId: string, since: string, marker: string): Promise<boolean | null> {
+  async arrivedMessage(agentId: string, messageId: string, since: string, marker: string, whole = false): Promise<boolean | null> {
     const sinceMs = Date.parse(since) - 60_000;
     const timeline = await this.connect(async client => {
       const a = (await client.fetchAgent(agentId))?.agent;
@@ -937,10 +937,10 @@ export class PaseoGateway implements Gateway {
     }).catch(() => null);
     // The timeline can't tell (the agent isn't loaded, or a busy one wrote more than the read's pages since the send):
     // the provider transcript on disk decides, read back to the send. Only an unconfirmed item gets here.
-    return timeline ?? this.transcriptArrived(agentId, marker, sinceMs);
+    return timeline ?? this.transcriptArrived(agentId, marker, sinceMs, whole);
   }
   /** The transcript half of arrivedMessage (tests replace it): markerInFile over the agent's provider transcript. */
-  transcriptArrived: (agentId: string, marker: string, sinceMs: number) => Promise<boolean | null> = (agentId, marker, sinceMs) => this.connect(client => transcriptHas(client, agentId, marker, sinceMs)).catch(() => null);
+  transcriptArrived: (agentId: string, marker: string, sinceMs: number, whole: boolean) => Promise<boolean | null> = (agentId, marker, sinceMs, whole) => this.connect(client => transcriptHas(client, agentId, marker, sinceMs, whole)).catch(() => null);
   async handoff(w: Workspace, callerId: string): Promise<{ batchId: string; fromAgentId: string } | null> {
     return this.connect(async client => {
       const caller = (await client.fetchAgent(callerId))?.agent;
@@ -1095,12 +1095,12 @@ async function timelineHas(client: Daemon, agentId: string, messageId: string, s
  * MARKER_READ_MAX_BYTES). Never wakes the agent. False only when the part read reaches back to `sinceMs` and holds no marker: the agent isn't loaded, so nothing of Paseo's is still
  * holding the message, and a provider writes a prompt to its transcript when it takes it. Anything else is unknown.
  */
-async function transcriptHas(client: Daemon, agentId: string, marker: string, sinceMs: number): Promise<boolean | null> {
+async function transcriptHas(client: Daemon, agentId: string, marker: string, sinceMs: number, whole: boolean): Promise<boolean | null> {
   if (!marker) return null;
   try {
     const record = await fetchRecord(client, agentId);
     const file = record && await transcriptFile(record);
     if (!file) return null;
-    return await markerInFile(file, sinceMs, marker);
+    return await (whole ? messageInFile : markerInFile)(file, sinceMs, marker);
   } catch { return null; }
 }

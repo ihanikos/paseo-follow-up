@@ -7,8 +7,12 @@ import { fileTempDir, rm, trackPersistence } from "./support/store-temp-dir";
 import { AnswersBack } from "../server/answers-back";
 import { ContextRequests } from "../server/context-requests";
 import { compactionOnly } from "../server/inbox-classifier";
+import { batchFor } from "../server/line-images";
 import { comebacks } from "../server/outside-answers";
+import { channelInput } from "../shared/channel";
+import { envelopeText } from "../shared/queue";
 import { capturedAnswer } from "../shared/your-questions";
+import { readInTurn, tookUp } from "../server/turn-answer";
 import { lookBack, readTurn } from "../server/turn-timeline";
 import type { Daemon } from "../server/daemon";
 import type { Workspace } from "../shared/model";
@@ -284,4 +288,26 @@ test("an answer sent to another plugin's ask comes back only after a turn that h
   } as never);
   assert.equal(comebacks(w(), "main-agent", T0 + 11_000), false, "it began after the click and before the answer left");
   assert.equal(comebacks(w(), "main-agent", T0 + 13_050), true, "the turn it started");
+});
+
+test("the turn after one that left a line's message unread had it when it began with it, or with nothing of its own", () => {
+  const words = "When does the last ferry leave?", asks = { type: "user_message", text: `[thread]\n\n${words}\n` }, other = { type: "user_message", text: "And the first?" }, report = said("The timetable is up.");
+  assert.equal(tookUp([asks, report], words), true);
+  assert.equal(tookUp([report], words), true, "it took up what was left");
+  assert.equal(tookUp([other, report], words), false, "another message's turn");
+  assert.equal(tookUp([other, report, asks], words), false, "it came at the very end");
+});
+
+test("a line's message that joined a running turn was read there only when the agent called a tool after it", () => {
+  const words = "When does the last ferry leave?", asks = { type: "user_message", text: `[thread]\n\n${words}\n` }, call = { type: "tool_call", name: "Bash", callId: "c1", status: "completed" };
+  const report = said("The timetable is up.");
+  assert.equal(readInTurn([call, asks, report], words), false, "the report was being written already");
+  assert.equal(readInTurn([call, asks, call, report], words), true);
+  assert.equal(readInTurn([asks, call, { type: "user_message", text: "And the first?" }, report], words), true, "before the next message too");
+  assert.equal(readInTurn([asks, note("q1"), report], words), false, "another message isn't the agent's work");
+  assert.equal(readInTurn([call, report], words), false, "it doesn't stand in that turn");
+  // As it goes out: quotes and line breaks as written, joined with another message, and the line about an image after it.
+  const quoted = channelInput({ channel: "slack", name: "", items: [{ kind: "text", text: 'Is it "Pier 4" & <b>not</b> 5?\n\nI\'m at the \'old\' one.', at: 0 }] } as never);
+  const image = batchFor({ provider: "no-images" } as never, quoted, [{ id: "i1", name: "map.png", type: "image/png", bytes: 10 } as never]).text;
+  for (const text of [quoted, quoted.trim(), image, envelopeText(["Another message", quoted])]) assert.equal(readInTurn([call, { type: "user_message", text }, call], quoted), true);
 });

@@ -2,7 +2,7 @@
 // (its own PASEO_HOME, HOME and CLAUDE_CONFIG_DIR; the agent MCP on), with a fake GitHub (scripts/fake-github.mjs), and
 // drives one real Claude Haiku agent in a tracked workspace:
 //   1. example/app#7 has a check running. The agent is told to wait for it without being told the tool's name (only
-//      Follow-up's part of the system prompt carries it). It must call wait_for_checks and end its turn, with no gh call.
+//      Follow-up's part of the system prompt carries it). It must call tell_me_when and end its turn, with no gh call.
 //   2. The fixture's check finishes. The agent gets exactly one "Follow-up checks" message, and answers it.
 //   3. Nothing more arrives for a minute after that, and no read of the fake GitHub was made for the wait beyond the
 //      engine's own passes (counted: requests while waiting vs. the same window before the call).
@@ -118,15 +118,15 @@ try {
   const tools = () => daemon.agentManager.getPluginTools(agent.id);
   const call = async (name, input) => { const tool = tools().find(t => t.name === name); assert.ok(tool, name); return runPluginTool(daemon.agentManager, tool, agent.id, input); };
   await client.sendMessage(agent.id, "Reply READY.");
-  await until(() => daemon.agentManager.getAgent(agent.id)?.lifecycle === "idle" && tools().some(t => t.name.endsWith("wait_for_checks")), "the session opens with wait_for_checks", 120000);
-  assert.ok(/To wait for CI after pushing, call (?:follow_)?wait_for_checks and end your turn/.test(openedWith), "the agent was told to use wait_for_checks (its system prompt)");
+  await until(() => daemon.agentManager.getAgent(agent.id)?.lifecycle === "idle" && tools().some(t => t.name.endsWith("tell_me_when")), "the session opens with tell_me_when", 120000);
+  assert.ok(/To wait for CI after pushing, call (?:follow_)?tell_me_when and end your turn/.test(openedWith), "the agent was told to use tell_me_when (its system prompt)");
   await call(tools().find(t => t.name.endsWith("register_pr")).name, { repo: "example/app", number: 7, stack: "tidy-copy" });
   await until(async () => (await client.invokePluginRpc(pluginId, "follow.get", { workspaceId })).workspace?.prs.find(p => p.number === 7)?.snapshot?.checksRunning === true, "Follow-up reads #7 with its check running", 90000);
   const before = github.requests.length; const beforeAt = Date.now();
   await client.sendMessage(agent.id, "You just pushed https://github.com/example/app/pull/7 and its CI check is running. Wait for the checks to finish, then reply CHECKS_DONE followed by the result. Don't fix anything.");
   const { items, refresh } = timelineReader(() => daemon.agentManager);
   const timeline = () => items(agent.id);
-  await until(async () => (await refresh(agent.id)).some(i => i.type === "tool_call" && i.name.endsWith("wait_for_checks")), "the agent calls wait_for_checks", 180000);
+  await until(async () => (await refresh(agent.id)).some(i => i.type === "tool_call" && i.name.endsWith("tell_me_when")), "the agent calls tell_me_when", 180000);
   await until(() => daemon.agentManager.getAgent(agent.id)?.lifecycle === "idle", "the agent ends its turn", 180000);
   await refresh(agent.id);
   const calls = timeline().filter(i => i.type === "tool_call");
@@ -138,7 +138,7 @@ try {
   const idleReads = github.requests.length - before;
   result.readsWhileWaiting30s = idleReads;
   await setCheck("COMPLETED", "SUCCESS");
-  const messages = () => timeline().filter(i => i.type === "user_message" && /Follow-up checks/.test(JSON.stringify(i)));
+  const messages = () => timeline().filter(i => i.type === "user_message" && /Follow-up: example.app#7/.test(JSON.stringify(i)));
   await until(async () => (await refresh(agent.id), messages().length >= 1), "one Follow-up checks message arrives", 240000);
   result.messageAfterMs = Date.now() - waitingAt - 30000;
   await until(() => daemon.agentManager.getAgent(agent.id)?.lifecycle === "idle", "the agent answers it", 180000);

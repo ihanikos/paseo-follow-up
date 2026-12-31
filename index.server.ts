@@ -162,8 +162,8 @@ import { StepPermissions } from "./server/step-permissions";
 import { LostCards } from "./server/step-cards-together";
 import { CodexHooks } from "./server/codex-hooks";
 import { NO_SESSION, withSessionMcp } from "./server/session-mcp";
-import { attachableTools, nativeTools, nativeToolsAvailable, PREFIX, toolDelivery, type Invoke, type Live } from "./server/native-tools";
-import { openFlags, sessionToolsPath, sessionToolsRecord, sweepSessionFiles } from "./server/session-tools";
+import { attachableTools, nativeTools, nativeToolsAvailable, PREFIX, toolDelivery, type Invoke, type Live, type SessionFlags } from "./server/native-tools";
+import { nativeRecord, openedWithOldNames, openFlags, sessionToolsPath, sessionToolsRecord, sweepSessionFiles } from "./server/session-tools";
 import { restartNoticeFor, sessionToolsFor, toolsUnproven, type SessionToolsRecord } from "./shared/turn-checks.mjs";
 import { compact, teach } from "./server/mcp.mjs";
 import { listsTasks } from "./shared/task-dup";
@@ -210,6 +210,7 @@ import { sinceBlock } from "./shared/brief-since";
 import { current as currentSweep, queueIssues, zoned } from "./shared/linear-queue";
 import { daemonDirectory, guardPath } from "./server/inbox-directory";
 import { compactionOnly, fileSources, type Sources } from "./server/inbox-classifier";
+import { readInTurn, tookUp } from "./server/turn-answer";
 import { voucher } from "./server/sent-records";
 import { daemonReopenGap, onBeforeSend, onDaemonConnect, onDaemonReconnect, openConnection, REOPEN_GAP_MS, sharedConnect, type OpeningAgent } from "./server/daemon";
 import { MissedOpens } from "./server/missed-opens";
@@ -285,6 +286,8 @@ import { isSignIn } from "./shared/terminal-screen";
 import { risksOf } from "./shared/hard-to-undo";
 import { ScheduledTasks } from "./server/scheduled-tasks";
 import { githubOffChecksAnswer, waitForChecksAnswer } from "./server/wait-for-checks";
+import { tellMeWhenAnswer } from "./server/tell-me-when";
+import { OutsideReads } from "./server/tell-outside";
 import { ArchiveReview } from "./server/archive-review";
 import { chatFile } from "./server/archive-review-digest";
 import { REVIEW_KEY, REVIEW_SOURCE, isArchiveReview, reviewTitle } from "./shared/archive-review";
@@ -639,6 +642,7 @@ export default function contribute(host: PluginServerContext) {
       return a ? { status: a.status, archived: !!a.archivedAt, workspaceId: a.workspaceId ?? null } : null;
     },
     ended: watch => engine.waitEnded(watch),
+    outside: new OutsideReads({ observe: (prs, o) => github.observe(prs, o), api: githubApi(), off: () => github.off(), resting: owner => github.resting(owner), spent: (owner, rate) => github.noteBudget(owner, rate) }),
   });
   engine.checkWatches = checkWatches;
   // a-repair-goes-to-the-prs-agent: who opened each PR, from the hook, the end of a turn and the histories discovery reads.
@@ -669,7 +673,7 @@ export default function contribute(host: PluginServerContext) {
   const stopClock = new StopClock(directory, {
     snapshot: () => store.snapshot(),
     enabled: async () => (taskNudgesOn = await gate("task-nudges:list")),
-    watches: async () => (await checkWatches.list()).map(x => ({ agentId: x.agentId, prKey: x.prKey, until: x.until })),
+    watches: async () => (await checkWatches.forChecks()).map(x => ({ agentId: x.agentId, prKey: x.prKey, until: x.until })),
     changed: () => { scopesSoon ??= setTimeout(() => { scopesSoon = null; void store.snapshot().then(writeScopes).catch(() => undefined); }, 50); },
   });
   // The task is the report (server/task-updates.ts): the main agent's one message while it stays idle, and dropping the
@@ -706,7 +710,7 @@ export default function contribute(host: PluginServerContext) {
     snapshot: () => store.snapshot(),
     enabled: () => gate("landed-closes:close"),
     settings: () => agentSettings.landedCloseSettings(),
-    watches: async () => (await checkWatches.list()).map(x => ({ agentId: x.agentId, prKey: x.prKey, until: x.until })),
+    watches: async () => (await checkWatches.forChecks()).map(x => ({ agentId: x.agentId, prKey: x.prKey, until: x.until })),
     readRelease: releaseReader({ rest: (repo, path) => withGithub({ path: "deploy-check", priority: "background" }, () => githubApi().rest(repo, path)) }),
     close: async (closes, now) => {
       const made: typeof closes[number][] = [];
@@ -882,7 +886,7 @@ export default function contribute(host: PluginServerContext) {
       agent: async () => (await overseer?.state().catch(() => null))?.agentId ?? null,
       // A turn from before this worker started is known only from Paseo's list, without when it began.
       turn: id => turnsSeen.open(id) ? { at: turnStartedAt.get(id) ?? null } : !turnsSeen.known(id) && gateway.directory.cached(id)?.status === "running" ? { at: null } : null,
-      again: async (id, turnId) => { const items = await inboxDirectory.turnAgain!(id, turnId); return !items.length ? null : compactionOnly(items) ? "compacted" : "worked"; },
+      again: async (id, turnId, words, began) => { const items = await inboxDirectory.turnAgain!(id, turnId); return !items.length ? null : compactionOnly(items) ? "compacted" : words === null || (began ? tookUp : readInTurn)(items, words) ? "worked" : "missed"; },
       away: async line => overseer ? overseer.away(line) : null,
       send: m => handToAssistant(m.text, m.key, m.images, m.notice),
       item: async key => {
@@ -1112,7 +1116,7 @@ export default function contribute(host: PluginServerContext) {
   // plugin or agent can reach the write (server/secret-requests.ts withSecretWrites).
   const callAlertPlugin = withSecretWrites(callPlugin, secretRequests);
   const alerts = new Alerts(directory, store, callAlertPlugin, Date.now, writeHealth);
-  const queue = new MessageQueue(directory, { deliverTo: (target, text, messageId, by, images, from) => gateway.deliverTo(target, text, messageId, by, images, from), arrived: (agentId, messageId, since, marker) => gateway.arrivedMessage(agentId, messageId, since, marker), probe: () => gateway.probe() }, { health: writeHealth, images: { read: ref => imageStore.read(ref), remove: refs => imageStore.remove(refs?.filter(r => !owedKept?.holds(r.id))) } });
+  const queue = new MessageQueue(directory, { deliverTo: (target, text, messageId, by, images, from) => gateway.deliverTo(target, text, messageId, by, images, from), arrived: (agentId, messageId, since, marker, whole) => gateway.arrivedMessage(agentId, messageId, since, marker, whole), probe: () => gateway.probe() }, { health: writeHealth, images: { read: ref => imageStore.read(ref), remove: refs => imageStore.remove(refs?.filter(r => !owedKept?.holds(r.id))) } });
   engine.attachQueue(queue);
   // a-stopped-prompt-is-not-a-failed-turn: the message that never ran, as a row with Resend.
   const stoppedPrompts = new StoppedPrompts({
@@ -1663,9 +1667,13 @@ export default function contribute(host: PluginServerContext) {
     if (delivery === "off") return { ...request, env: { ...request.env, FOLLOW_UP_TOOLS: "off", FOLLOW_UP_PROVIDER: baseProvider(request.provider) } };
     if (process.env.FOLLOW_UP_FORCE_STDIO !== "1" && delivery === "native") {
       toolTransport = "native (Paseo's agent MCP)";
-      const flags = { ...openFlags({ recovery, root, overseer, inbox: promotable, mainBrief: !!brief, off: agentText.featuresOff(await agentSwitches()) }), ...(linked ? { linked: true } : {}) };
+      const flags: SessionFlags = { ...openFlags({ recovery, root, overseer, inbox: promotable, mainBrief: !!brief, off: agentText.featuresOff(await agentSwitches()) }), ...(linked ? { linked: true } : {}) };
       const env = { ...request.env, FOLLOW_UP_TOOLS: "native", FOLLOW_UP_PROVIDER: baseProvider(request.provider), ...(flags.root ? { FOLLOW_UP_ROOT: "1" } : {}), ...(flags.overseer ? { FOLLOW_UP_OVERSEER: "1" } : {}) };
-      if (/^[\w-]+$/.test(request.agentId)) await writeFile(join(directory, "hook-state", `native-${request.agentId}.json`), JSON.stringify({ instance: toolsInstance.id }), { mode: 0o600 }).catch(() => undefined);
+      if (/^[\w-]+$/.test(request.agentId)) {
+        const file = join(directory, "hook-state", `native-${request.agentId}.json`);
+        if (await openedWithOldNames(file)) flags.renamed = true;
+        await writeFile(file, JSON.stringify(nativeRecord(toolsInstance.id, !!flags.renamed)), { mode: 0o600 }).catch(() => undefined);
+      }
       if (request.env.FOLLOW_UP_CLI) unproven.add(request.agentId); else unproven.delete(request.agentId);
       await recordSessionTools(request.agentId, { ...sessionToolsRecord(flags, true, blockedTools(openCapabilities(request), attachableTools(flags).map(t => PREFIX + t[0]))), ...(request.env.FOLLOW_UP_CLI ? { proven: false as const } : {}) });
       return { ...request, env, tools: [...request.tools, ...nativeTools(flags, async id => { await prove(id); return live(id); }, invoke, workflowSummary([...knownRepos(await store.snapshot())].map(r => prWorkflow.agentMode(r))), agentId => changedLead?.(agentId) ?? Promise.resolve(null))] };
@@ -3696,6 +3704,15 @@ export default function contribute(host: PluginServerContext) {
     await requireReady();
     return waitForChecksAnswer(input, {
       state: () => store.snapshot(), watches: checkWatches, nudge: id => engine.nudge(id), hostVersion, githubOff: () => github.off(),
+      register: (repo, number) => handlers.get(rpc.registerPrRpc.name)!.run({ agentId: input.agentId, repo, number, stack: prKeyOf(repo, number) }, { paseo }) as Promise<unknown>,
+    });
+  });
+  handle(rpc.tellMeWhenRpc, async (input, { paseo }) => {
+    await requireReady();
+    return tellMeWhenAnswer(input, {
+      state: () => store.snapshot(), watches: checkWatches, nudge: id => engine.nudge(id), hostVersion, githubOff: () => github.off(),
+      exists: (repo, number) => github.prExists(repo, number), onForgejo: repo => github.onForgejo(repo),
+      cantSee: async repo => github.deployChecked(repo) ? deployments.problem(repo) : "no deploy check is set up for its repository",
       register: (repo, number) => handlers.get(rpc.registerPrRpc.name)!.run({ agentId: input.agentId, repo, number, stack: prKeyOf(repo, number) }, { paseo }) as Promise<unknown>,
     });
   });

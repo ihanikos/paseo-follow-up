@@ -125,6 +125,9 @@ export class WriteBehind<T> {
   private lock: BeforeLock;
   constructor(private o: WriteBehindOptions<T>) { this.health = o.health; this.lock = untilLock(dirname(o.path), o.forget); }
 
+  /** Another worker may still save the file, so set() refuses. */
+  get waiting(): boolean { return this.lock.waiting; }
+
   /** The file's text, for an owner that keeps what it says. */
   read(): Promise<string> { return this.reading(readFile(this.o.path, "utf8")); }
   /** The same for an owner that reads the file its own way. */

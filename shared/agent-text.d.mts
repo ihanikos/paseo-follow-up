@@ -34,9 +34,10 @@ export const STEPS_ASK: string;
 export function mergeLine(workflow: Workflow): string;
 export function elsewhereLine(workflow: Workflow): string;
 export const checksLine: string;
-export const pollNudge: string;
+/** What a polling loop looks for: its events, and the PRs it names, or the branch (`owner/repo:branch`) whose PR isn't there yet. */
+export type PollAsk = { events: ("checks" | "approved" | "merged" | "live")[]; about: string[] };
+export const pollNudge: (ask?: PollAsk, o?: { lab?: boolean }) => string;
 export const checksLineGitlab: string;
-export const pollNudgeGitlab: string;
 export function checksLineFor(workflow: Workflow): string;
 export const checksLineBoth: string;
 export const linkInstruction: string;

@@ -56,6 +56,14 @@ function changesRequested(reviews: Node[]): { at: string; commit: string | null;
   const by = asks[0]?.author?.login;
   return asks[0] ? { at: asks[0].submittedAt, commit: asks[0].commit?.oid ?? null, ...(typeof by === "string" ? { by } : {}) } : null;
 }
+/** Whose approval stands on an open PR and on which commit, newest first (a few: the message names them). */
+function approvedBy(pr: Node): Pick<Snapshot, "approvedBy"> {
+  // More reviews than were read: one of the others may ask for changes, so this list says nothing of an approval.
+  if (pr.state !== "OPEN" || pr.latestReviews?.pageInfo?.hasNextPage) return {};
+  const given = (pr.latestReviews?.nodes ?? []).filter((r: Node) => r?.state === "APPROVED" && r.authorCanPushToRepository !== false && typeof r.author?.login === "string" && r.author.login !== pr.author?.login)
+    .sort((a: Node, b: Node) => (Date.parse(b.submittedAt) || 0) - (Date.parse(a.submittedAt) || 0)).slice(0, 5);
+  return given.length ? { approvedBy: given.map((r: Node) => ({ by: r.author.login, ...(r.commit?.oid ? { commit: r.commit.oid } : {}) })) } : {};
+}
 /**
  * An open thread with who started it and whether the developer did, or wrote its newest comment (invariant 382), from
  * `viewerDidAuthor` on its first and last comment. A field GitHub didn't send is left out: unknown still asks.
@@ -137,7 +145,7 @@ export function parsePr(pr: Node, trunk: string, observedAt: string, required: s
     title: pr.title, url: pr.url, state: pr.state, head: pr.headRefOid, mergeCommit: pr.mergeCommit?.oid ?? null, mergedAt: pr.mergedAt ?? null, closedAt: pr.closedAt ?? (pr.state === "OPEN" ? null : undefined), headBranch: pr.headRefName ?? "", base: pr.baseRefName, graphiteMergeStatus: null,
     trunk, draft: pr.isDraft, conflict: pr.mergeable === "CONFLICTING" || pr.mergeStateStatus === "DIRTY",
     reviewDecision: pr.reviewDecision ?? "",
-    changesRequested: changesRequested(pr.latestReviews?.nodes ?? []),
+    changesRequested: changesRequested(pr.latestReviews?.nodes ?? []), ...approvedBy(pr),
     reviewers: {
       author: pr.author?.login ?? null,
       requested: (pr.reviewRequests?.nodes ?? []).flatMap((r: Node) => r.requestedReviewer?.__typename === "User" && r.requestedReviewer.login !== pr.author?.login && !isBotActor(r.requestedReviewer) ? [r.requestedReviewer.login] : []),

@@ -17,7 +17,7 @@ import { hookEnv } from "./support/hook-env";
 
 process.env.FOLLOW_UP_HOOK_IMPORT = "1";
 // @ts-expect-error plain JS hook, generated into hook-source.ts
-const hook = await import("../server/agent-hook.mjs") as { pollsGithub: (tool: string, input: unknown) => boolean; pollNudge: string; checksLine: string };
+const hook = await import("../server/agent-hook.mjs") as { pollsGithub: (tool: string, input: unknown) => boolean; checksLine: string };
 
 const T0 = Date.parse("2026-11-22T10:00:00.000Z");
 const iso = (ms: number) => new Date(ms).toISOString();
@@ -179,13 +179,13 @@ test("the tool answers at once from its own workspace's read, and points elsewhe
   assert.equal((await waitForChecksAnswer({ agentId: "a1", cancel: true }, deps)).text, "Stopped waiting on 1 PR.");
 });
 
-test("every root agent gets wait_for_checks; recovery doesn't", () => {
+test("every root agent gets tell_me_when; recovery doesn't", () => {
   const names = (list: unknown[][]) => list.map(t => t[0]);
-  assert.ok(tools.some((t: unknown[]) => t[0] === "wait_for_checks"));
-  assert.ok(names(toolList(false, false, true, false, true)).includes("wait_for_checks"), "main");
-  assert.ok(names(toolList(false, true, false, false, true)).includes("wait_for_checks"), "contributor");
-  assert.ok(names(toolList(false, false, true, true, true)).includes("wait_for_checks"), "untracked root");
-  assert.ok(!names(toolList(true, false, false, false, false)).includes("wait_for_checks"), "recovery");
+  assert.ok(tools.some((t: unknown[]) => t[0] === "tell_me_when"));
+  assert.ok(names(toolList(false, false, true, false, true)).includes("tell_me_when"), "main");
+  assert.ok(names(toolList(false, true, false, false, true)).includes("tell_me_when"), "contributor");
+  assert.ok(names(toolList(false, false, true, true, true)).includes("tell_me_when"), "untracked root");
+  assert.ok(!names(toolList(true, false, false, false, false)).includes("tell_me_when"), "recovery");
 });
 
 // Real command shapes (fictional repos): polling is nudged, one look is not.
@@ -223,17 +223,17 @@ test("the polling nudge never blocks a command and comes at most once per turn",
   });
   for (const agent of ["a1", "untracked"]) {
     const start = await fire(agent, { hook_event_name: "SessionStart" });
-    assert.match(start, /follow_wait_for_checks/, `${agent}: the SessionStart line`);
+    assert.match(start, /follow_tell_me_when/, `${agent}: the SessionStart line`);
     await fire(agent, { hook_event_name: "UserPromptSubmit", prompt: "go" });
     const poll = { hook_event_name: "PostToolUse", tool_name: "Bash", tool_input: { command: "while true; do gh pr checks 12; sleep 30; done" } };
     const first = await fire(agent, poll);
     const parsed = JSON.parse(first);
     assert.equal(parsed.decision, undefined, "context only, never a block");
-    assert.match(parsed.hookSpecificOutput.additionalContext, /call follow_wait_for_checks/);
-    assert.doesNotMatch(await fire(agent, poll), /wait_for_checks/, `${agent}: once per turn`);
-    assert.doesNotMatch(await fire(agent, { hook_event_name: "PostToolUse", tool_name: "Bash", tool_input: { command: "gh pr checks 12" } }), /wait_for_checks/);
+    assert.match(parsed.hookSpecificOutput.additionalContext, /call follow_tell_me_when/);
+    assert.doesNotMatch(await fire(agent, poll), /tell_me_when/, `${agent}: once per turn`);
+    assert.doesNotMatch(await fire(agent, { hook_event_name: "PostToolUse", tool_name: "Bash", tool_input: { command: "gh pr checks 12" } }), /tell_me_when/);
     await fire(agent, { hook_event_name: "UserPromptSubmit", prompt: "again" });
-    assert.match(await fire(agent, poll), /wait_for_checks/, `${agent}: a new turn can be nudged again`);
+    assert.match(await fire(agent, poll), /tell_me_when/, `${agent}: a new turn can be nudged again`);
   }
 });
 

@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { AgentToolDefinition, AgentToolContext, PluginSessionOpenRequest } from "@getpaseo/plugin/server";
-import { callableTools, linkedTools, checkArgs, compact, runTool, schemas, toolList, withOverseer, type ToolTuple } from "./mcp.mjs";
+import { callableTools, renamedOf, linkedTools, checkArgs, compact, runTool, schemas, toolList, withOverseer, type ToolTuple } from "./mcp.mjs";
 import type { Role } from "./scopes";
 import { featureOffError } from "../shared/agent-text.mjs";
 
@@ -18,8 +18,9 @@ export const PREFIX = "follow_";
 
 /** What session_open knew about the agent; the per-call check also reads the agent's current role. */
 /** `off`: tools a Display switch took away at session open (featuresOff); `Live.off` is the same, read per call. */
+/** `renamed`: this agent's sessions were opened with a tool under its old name, so it stays attached beside the new one (an-old-tool-name-still-works). */
 /** `linked`: a non-root agent opened where a task link can apply (a-hand-off-carries-its-task); it lists only the linked role's tools. */
-export type SessionFlags = { recovery: boolean; brief: boolean; root: boolean; overseer: boolean; off?: string[]; linked?: boolean };
+export type SessionFlags = { recovery: boolean; brief: boolean; root: boolean; overseer: boolean; off?: string[]; linked?: boolean; renamed?: boolean };
 /** `linked`: the agent is linked to an open task now and Hand-offs link their task is on. */
 export type Live = { role: Role | null; inbox: boolean; off?: string[]; linked?: boolean };
 
@@ -47,7 +48,7 @@ export function attachableTools(flags: SessionFlags): ToolTuple[] {
   const off = flags.off ?? [];
   for (const list of [toolList(false, false, flags.brief, false, flags.root, off), toolList(false, true, flags.brief, false, flags.root, off), toolList(false, false, flags.brief, true, flags.root, off)])
     for (const t of list) if (!all.some(a => a[0] === t[0])) all.push(t);
-  return withOverseer(all, flags.overseer, flags.root, off);
+  return withOverseer(flags.renamed ? [...all, ...renamedOf(all)] : all, flags.overseer, flags.root, off);
 }
 
 type PaseoConfig = { daemon?: { tools?: { enabled?: boolean }; mcp?: { enabled?: boolean; injectIntoAgents?: boolean } }; agents?: { providers?: Record<string, { paseoTools?: { enabled?: boolean; disabledTools?: string[] } }> } };

@@ -10,6 +10,7 @@ import { startAsk } from "../shared/overseer";
 import { theirMessages } from "../server/their-word-gate";
 import { waitWakeLine, waitWakeText } from "../shared/agent-text.mjs";
 import { messageSender } from "../shared/message-sender";
+import { tellText } from "../shared/tell-me";
 import { tempDir } from "./support/store-temp-dir";
 import { chatRow } from "./support/typed";
 
@@ -173,6 +174,18 @@ test("a waiting task's own fact, with what its title says to do then, is Follow-
     assert.deepEqual(await f.theirs({ user, id }), []);
     assert.deepEqual(await f.theirs({ user, id: `${id}-other` }), [], "also when nobody noted that it went out");
     assert.deepEqual(await f.theirs({ user, id }, { assistant: "Shall I?" }, { user: "Yes, merge example/app#1" }), ["Yes, merge example/app#1"]);
+  }
+});
+
+test("a wait's message carries the agent's own note: \"merge it\" there is not the developer's word", async t => {
+  const id = "tell-0f3a-1", f = await home(t, {}, async () => [{ agentId: ME, messageId: id, at: iso(AT) }]);
+  const wait = { note: "merge it", createdAt: iso(AT), until: iso(AT + 3_600_000), prs: [] };
+  const answer = (n: number, text: string) => ({ prKey: `example/app#${n}`, state: "met" as const, kind: "approved" as const, head: null, text });
+  for (const user of [tellText(wait, "met", [answer(1, "approved by dana")]), tellText(wait, "met", [answer(1, "approved by dana"), answer(2, "approved by lee")]), tellText(wait, "limit", [answer(1, "not approved yet")])]) {
+    assert.match(user, /^You wanted to: merge it$/m);
+    assert.deepEqual(await f.theirs({ user, id }), []);
+    assert.deepEqual(await f.theirs({ user, id: "tell-0f3a-2" }), [], "also when nobody noted that it went out");
+    assert.deepEqual(await f.theirs({ user, id }, { assistant: "Shall I?" }, { user: "Merge example/app#1" }), ["Merge example/app#1"]);
   }
 });
 

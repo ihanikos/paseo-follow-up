@@ -602,6 +602,7 @@ const RAW_ERROR_ALLOWED: [file: RegExp, receivers: string[], line: RegExp | null
   [/^server\/secret-core\/store\.ts$/, ["name", "value"], null, "the vendored secret store's name and value checks (paseo-plugin-kit), never a PR"],
   [/^server\/engine\.ts$/, ["o"], /o\.error \|\| !o\.snapshot/, "the read right before an archive (invariant 1223.2) fails closed: any error, the pause line too, means the PR was not read"],
   [/^server\/archive-review\.ts$/, ["out", "run", "r"], null, "a review job's failure, in the run's own words: never a PR"],
+  [/^server\/engine\.ts$/, ["o", "p"], /^ {4}const news = |const o = news\(p\)/, "copy: a resting workspace's PR that tell_me_when waits on keeps what the reader said, the pause line too"],
   [/^server\/engine\.ts$/, ["acknowledgmentError"], null, "a batch's acknowledgment refusal, in its result text"],
   [/^server\/report-issue\/diagnostics\.ts$/, ["target"], null, "a console patch"],
   [/^server\/overseer\.ts$/, ["s", "now"], /if \(!s\.error\) return s;|now\.agentId !== s\.agentId/, "why the Assistant's last start failed, never a PR"],

@@ -52,6 +52,8 @@ export interface Channel {
    * attempt). Not called when it arrived or its arrival is unknown.
    */
   beforeResend?(item: QueueItem): Promise<string | null>;
+  /** Its messages begin alike, so where only words can show that one arrived, its whole text does, never its first line. */
+  readonly wholeText?: true;
 }
 /** A send that left: who got it, and Paseo's receipt (0.17.2+; null before). */
 export type Delivered = { to: string; receipt: DeliveryReceipt | null };
@@ -60,7 +62,7 @@ export interface Courier {
   /** Sends to the first available recipient and returns it. DeliveryDeferred: nothing was sent. */
   deliverTo(target: Target, text: string, messageId: string, by?: string, images?: { data: string; mimeType: string }[], from?: string): Promise<string | Delivered>;
   /** Whether `messageId` is in the agent's chat since `since` (`marker`: the text to look for where ids aren't kept). Null: unknown. */
-  arrived(agentId: string, messageId: string, since: string, marker: string): Promise<boolean | null>;
+  arrived(agentId: string, messageId: string, since: string, marker: string, whole?: boolean): Promise<boolean | null>;
   /** Connect-only: whether Paseo answers, on the worker's one connection, without reading or waking any agent. */
   probe?(): Promise<boolean>;
 }
@@ -404,14 +406,15 @@ export class MessageQueue {
   private async check(item: QueueItem, target: Target): Promise<{ found: string | null; unknown: boolean }> {
     const env = item.envelope!;
     // A forward's line differs by how it went (shorter under the Assistant's header): look for its words.
-    const marker = forwardMarker(item.text.split("\n")[0]!).slice(0, 200);
+    const whole = !!this.channels.get(item.kind)?.wholeText;
+    const marker = whole ? item.text.trim() : forwardMarker(item.text.split("\n")[0]!).slice(0, 200);
     // Every id it went out under: a resend under a fresh id (a refused one) mustn't hide that the first one landed.
     const ids = [...new Set([...item.sentIds, env.messageId])];
     // An earlier id went out before this envelope: read back to the item's start for it.
     const since = ids.length > 1 ? item.createdAt : env.at;
     let unknown = false;
     for (const agentId of env.to ? [env.to] : target.recipients) for (const id of ids) {
-      const seen = await this.courier.arrived(agentId, id, since, marker).catch(() => null);
+      const seen = await this.courier.arrived(agentId, id, since, marker, whole).catch(() => null);
       if (seen === true) return { found: agentId, unknown: false };
       if (seen === null) unknown = true;
     }

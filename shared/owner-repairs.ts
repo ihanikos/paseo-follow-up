@@ -109,13 +109,13 @@ export function planOwnerRepairs(w: Workspace, tasks: readonly Task[], agents: R
   const openNow = new Set(tasks.map(conditionId));
   const list = w.ownerRepairs ?? [];
   const settle = (r: OwnerRepair) => {
-    r.state = r.tasks.some(t => openNow.has(conditionId(t))) ? "returned" : "done"; r.settledAt = at;
+    r.state = r.tasks.some(t => openNow.has(conditionId(t))) ? "returned" : "done"; r.settledAt = at; delete r.text;
     const lead = r.state === "returned" && !r.from ? leads[r.agentId]?.[0] : undefined;
     if (lead && lead !== w.mainAgentId) r.lead = lead;
   };
   for (const r of list.filter(openOwnerRepair)) {
     const a = agents[r.agentId], went = r.state === "sending" ? o.delivered(r.id) : null;
-    if (went) { r.state = "sent"; r.sentAt = r.activityAt = went; }
+    if (went) { r.state = "sent"; r.sentAt = r.activityAt = went; delete r.text; }
     if (fromBefore(r)) r.earlier = true;
     const print = printOf(w, r.tasks);
     if (r.print !== print) { if (r.print) r.changedAt = at; r.print = print; }
