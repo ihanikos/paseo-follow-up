@@ -39,8 +39,8 @@ export class PrReleases {
   }
 
   /** Reads what waiting tasks need and records it. A failed read changes nothing and is tried again after the gap. */
-  async pass(state: State): Promise<void> {
-    const now = this.now(), wanted = releasesWanted(state.workspaces, now);
+  async pass(state: State, wakes = true): Promise<void> {
+    const now = this.now(), wanted = releasesWanted(state.workspaces, now, wakes);
     // Answers about a commit no task waits for any more are forgotten.
     const commits = new Set(wanted.map(p => p.snapshot!.mergeCommit!));
     for (const k of this.without) if (!commits.has(k.slice(0, k.indexOf("@")))) this.without.delete(k);

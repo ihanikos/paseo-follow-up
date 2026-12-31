@@ -16,7 +16,7 @@ import type { RepairAgent } from "../shared/owner-repairs";
 import { linkedUpdate } from "../shared/task-links";
 import { taskStage } from "../shared/finished";
 import { taskDue } from "../shared/task-due";
-import { WAKE_MAX_AGE_MS, WAKE_SETTLE_MS, wakeFact, waitFact, type WakeMode } from "../shared/wait-wakes";
+import { releasesWanted, WAKE_MAX_AGE_MS, WAKE_SETTLE_MS, wakeFact, waitFact, type WakeMode } from "../shared/wait-wakes";
 import { clock, pr, snapshot, workspace } from "./fixtures";
 import { testQueue } from "./support/queue";
 import { tempDir } from "./support/store-temp-dir";
@@ -71,7 +71,7 @@ test("a fact from before the task's last word, or from before the switch, wakes 
 });
 
 type Agents = Record<string, RepairAgent | null | "unreachable">;
-async function studio(t: { after(f: () => unknown): void }, w: Workspace | Workspace[], o: { mode?: WakeMode; deliver?: (to: string) => void; releases?: () => Promise<void> } = {}) {
+async function studio(t: { after(f: () => unknown): void }, w: Workspace | Workspace[], o: { mode?: WakeMode; deliver?: (to: string) => void; releases?: (wakes: boolean) => Promise<void> } = {}) {
   const directory = await tempDir(t, "wait-wakes-");
   const state = { version: 2, workspaces: [w].flat() } as unknown as State;
   const agents: Agents = { potter: { title: "Potter", busy: false }, glazer: { title: "Glazer", busy: false }, lead: { title: "Lead", busy: false } };
@@ -79,7 +79,7 @@ async function studio(t: { after(f: () => unknown): void }, w: Workspace | Works
   const { queue, timers, delivered } = await testQueue(directory, { start: clock, ...(o.deliver ? { deliver: async target => { o.deliver!(target.recipients[0]!); return target.recipients[0]!; } } : {}) });
   const make = () => {
     const wakes = new WaitWakes(directory, {
-      snapshot: async () => state, mode: async () => x.mode, held: () => x.held, now: () => x.now, releases: async () => { await o.releases?.(); },
+      snapshot: async () => state, mode: async () => x.mode, held: () => x.held, now: () => x.now, releases: async (_state, wakes) => { await o.releases?.(wakes); },
       agent: async id => { const a = agents[id]; if (a === "unreachable") throw new Error("no answer"); return a ?? null; },
     });
     wakes.attachQueue(queue);
@@ -297,6 +297,37 @@ test("a task that waits for the release says so, comes due with it, and isn't cl
   w.prs[0]!.release = { state: "out", version: "v2.1.0", at: iso(at + MIN) };
   assert.equal(taskDue(o, w, now)!.label, "Due · #1 released");
   assert.equal(planCloses([w], emptyLandedBook(), LANDED_DEFAULTS, {}, [], now).lines.length, 1);
+  // Out only now, long after the merge: the settle time starts there.
+  w.prs[0]!.release = { ...w.prs[0]!.release!, at: iso(now - MIN) };
+  assert.equal(planCloses([w], emptyLandedBook(), LANDED_DEFAULTS, {}, [], now).lines.length, 0);
+  assert.equal(planCloses([w], emptyLandedBook(), LANDED_DEFAULTS, {}, [], now - MIN + LANDED_DEFAULTS.settleHours * HOUR).lines.length, 1);
+});
+
+test("releases are read for every task that names one, waiting or not, also with wakes off", async t => {
+  const at = clock + MIN, wanted = (o: Partial<Obligation>, wakes: boolean) => releasesWanted([kiln([task(o)], [onPr(1, merged(at))])], at + MIN, wakes).length;
+  const released = { dependencyStage: "deployed" as const, untilReleased: true };
+  for (const status of ["waiting", "pending", "working"] as const) for (const wakes of [true, false]) assert.equal(wanted({ ...released, status }, wakes), 1, `${status} ${wakes}`);
+  assert.equal(wanted({ ...released, status: "done" }, true), 0);
+  assert.deepEqual([true, false].map(on => wanted({ dependencyStage: "deployed" }, on)), [1, 0], "a wait for a deploy needs it only for its wake");
+  assert.equal(wanted({ dependencyStage: "deployed", status: "working" }, true), 0);
+  const asked: boolean[] = [], s = await studio(t, kiln([task(released)], [onPr(1, merged(at))]), { mode: "off", releases: async wakes => { asked.push(wakes); } });
+  await s.run(3 * MIN);
+  assert.ok(asked.length > 0 && asked.every(on => !on)); assert.deepEqual([s.delivered.length, await s.log()], [0, []]);
+});
+
+test("a task the developer set to Auto off wakes nobody, planned or queued, and stays in the main agent's message", async t => {
+  const manualTasks = ["obligation:aaaaaaaa-1"], at = clock + MIN;
+  const s = await studio(t, kiln([task()], [onPr(1, merged(at))], { manualTasks }));
+  await s.run(HOUR); assert.equal(s.delivered.length, 0);
+  assert.equal(openTasks(s.state.workspaces[0]!, s.x.now, { wakesSince: s.wakes.liveSince }).filter(x => x.kind === "obligation").length, 1);
+  delete s.state.workspaces[0]!.manualTasks; await s.run(2 * MIN); assert.equal(s.delivered.length, 1, "on again: it goes");
+  // Switched off while the message waits for the agent's turn to end.
+  const q = await studio(t, kiln([task()], [onPr(1, merged(at))]));
+  let asked = 0; const free: RepairAgent = { title: "Potter", busy: false };
+  Object.defineProperty(q.agents, "potter", { get: () => ++asked === 1 ? free : { ...free, busy: true, turn: true }, configurable: true });
+  await q.run(6 * MIN); assert.equal(q.queue.list().items.length, 1);
+  q.state.workspaces[0]!.manualTasks = manualTasks; Object.defineProperty(q.agents, "potter", { value: free, configurable: true });
+  await q.run(HOUR); assert.equal(q.delivered.length, 0);
 });
 
 test("a task's own agent may say what it waits for and set its trigger", () => {

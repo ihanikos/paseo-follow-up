@@ -40,7 +40,9 @@ export class PrOpeners {
   }
   async note(agentId: string, keys: readonly string[]): Promise<void> {
     if (!keys.length) return;
-    const all = await this.load(), news = keys.map(mergedKey).filter(k => !all[k]);
+    const read = await this.load();
+    // Another call may have noted some while this one waited, and the first one said stays.
+    const all = this.value ?? read, news = keys.map(mergedKey).filter(k => !all[k]);
     if (!news.length) return;
     const from = this.now() - OPENER_KEPT_MS;
     const kept = Object.entries(all).filter(([, v]) => v.at > from).slice(-(OPENERS_MAX - news.length));

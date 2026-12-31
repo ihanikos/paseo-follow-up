@@ -14,7 +14,8 @@
    2026-12-27; before, any PR its queue couldn't land was the main agent's). Another agent that waits on the PR
    (`wait_for_checks`) is told who has it and starts nothing (`queueRepairer`), unless nobody gets one (Auto-send off, a hold). An
    opener that is archived, gone, failed or not in use lately is stood in for by the nearest live agent above it with an open
-   task here, then its linked task's agent, then the main agent. One Paseo can't be asked about keeps it two hours at most. Everything
+   task here, then its linked task's agent, then the main agent; the PRs of two such openers are two repairs, one after the other. An agent that works on its repair again
+   has the PR to itself again. A repair an older version had put on its way goes as it was planned. One Paseo can't be asked about keeps it two hours at most. Everything
    Auto-send wouldn't send by itself (off, a hold, the backlog, a repair set to stay with the developer, a developer's
    Send) is the main agent's as before, and so is a PR the opener's own followed workspace repairs. It reads on every surface as the main agent's does
    (`a-repair-with-the-prs-agent-reads-as-handled`). It counts in Auto-send's turns at once until its agent's turn is over, and in the hourly pace,

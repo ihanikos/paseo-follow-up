@@ -698,7 +698,7 @@ export default function contribute(host: PluginServerContext) {
     mode: async () => await gate("parked-wakes:facts") ? (await agentSettings.parkedWakeSettings()).dryRun ? "dry-run" : "live" : "off",
     agent: id => gateway.repairAgent(id, { fresh: true }),
     held: () => engine.autoSendsHeld(),
-    releases: state => prReleases.pass(state),
+    releases: (state, wakes) => prReleases.pass(state, wakes),
   });
   engine.waitWakes = waitWakes;
   nothingMovingOf = w => stopClock.nothingMoving(w.id);
