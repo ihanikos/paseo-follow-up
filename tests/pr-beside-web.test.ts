@@ -26,6 +26,8 @@ class Page {
   boxes = 0;
   /** The page's observers, each told only of a change in what it watches, as a real one is: on screen or not, or the size. */
   watched = new Set<{ of: () => unknown; last: unknown; tell: () => void }>(); IntersectionObserver: unknown; ResizeObserver: unknown;
+  /** Lines of code painted as chosen in the panel. */
+  lines = 0;
   /** What a chat holds that can take the focus. */
   found: unknown[] = [];
   /** What the page draws, by the selector that finds it. */
@@ -102,7 +104,7 @@ async function onPage(body: (page: Page, copy: (scrollers?: unknown[], at?: At, 
         const slot = panel.usePanelSlot(c ? c.label : null, c, "", c?.draw ?? (() => null), () => set(null)); closeDialog = slot.close;
         return c && !slot.beside ? c.draw({ width: 390, sheet: true, onClose: () => set(null) }) as never : null;
       }
-      const mount = async (within: unknown[]) => { let view!: Rendered; await act(async () => { const root = rootOf(within, within === scrollers ? at : undefined); view = create(as === "beside" ? createElement(Beside, null) : createElement(Surface, { root }), { createNodeMock: (el: { props: { testID?: string; style?: { display?: string } } }) => el.props.style?.display === "none" ? { parentElement: root } : el.props.testID === "follow-up-pr-panel" ? page.boxes++ >= 0 && { getClientRects: () => at.hidden ? [] : [1], contains: (n: { inPanel?: boolean } | null) => !!n?.inPanel, compareDocumentPosition: () => 0, focus() { page.focused++; } } : null }); }); views.push(view); return view; };
+      const mount = async (within: unknown[]) => { let view!: Rendered; await act(async () => { const root = rootOf(within, within === scrollers ? at : undefined); view = create(as === "beside" ? createElement(Beside, null) : createElement(Surface, { root }), { createNodeMock: (el: { props: { testID?: string; style?: { display?: string } } }) => el.props.style?.display === "none" ? { parentElement: root } : el.props.testID === "follow-up-pr-panel" ? page.boxes++ >= 0 && { getClientRects: () => at.hidden ? [] : [1], contains: (n: { inPanel?: boolean } | null) => !!n?.inPanel, compareDocumentPosition: () => 0, focus() { page.focused++; }, querySelectorAll: (s: string) => ({ length: s === "[data-on]" ? page.lines : 0 }) } : null }); }); views.push(view); return view; };
       const view = await mount(scrollers);
       // `also`: another view of the same copy, on screen beside the first. `resize`: the first view gets another width.
       return { panel, view, also: async within => { const first = laid; await mount(within); laid = first; }, resize: width => act(async () => { at.width = width; laid(width); page.layout(); }), dialog: c => act(async () => { setDialog(c); }), dropOwner: () => act(async () => { dropOwner(); }), closeDialog: gone => act(async () => { closeDialog(); if (gone) dropOwner(); }), redraw: () => act(async () => { redraw(); }),
@@ -418,6 +420,20 @@ test("an Esc used inside the panel gets there and no further, its keyup too; one
     for (const target of [outside, { tagName: "TEXTAREA" }, { tagName: "DIV", isContentEditable: true }]) { await act(async () => { const e = page.esc({ target }); assert.ok(e.down && e.up(), `${target.tagName} in the view`); }); assert.equal(shown(), 1); }
     await act(async () => { assert.equal(page.esc({ target: { tagName: "BUTTON" } }).down, false, "anything else in the view: the panel closes"); }); assert.equal(shown(), 0);
     await act(async () => { panel.closePanel(); });
+  });
+});
+
+test("Esc in the panel ends what is chosen in the code, or a comment's box open on it, before it closes the panel", async () => {
+  await onPage(async (page, copy) => {
+    const { panel, shown } = await copy(); (page.document as { body?: unknown }).body = {};
+    const button = { inPanel: true, tagName: "DIV" }, body = (page.document as { body?: unknown }).body;
+    for (const target of [button, body]) {
+      await open(panel); page.lines = 2;
+      await act(async () => { const e = page.esc({ target }); assert.ok(e.down, "the code has it"); assert.equal(e.up(), false, "a dialog behind the panel never hears its keyup"); }); assert.equal(shown(), 1);
+      page.lines = 0; await act(async () => { assert.equal(page.esc({ target }).down, false); }); assert.equal(shown(), 0, "the next one closes it"); await tick();
+    }
+    // From the view behind it the panel closes, as without lines chosen.
+    await open(panel); page.lines = 2; await act(async () => { assert.equal(page.esc({ target: { tagName: "BUTTON" } }).down, false); }); assert.equal(shown(), 0);
   });
 });
 

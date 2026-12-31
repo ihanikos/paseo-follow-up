@@ -197,6 +197,28 @@ async function prInPlaceShots({ shoot, call, seeded, out }) {
     results.push({ shot: "keys", ok: true });
   }, { noWide: true });
 
+  // The files' keys work in it as on the Pull requests page: N goes to a thread in the code, and Esc puts away the comment box open on a line before it closes the panel.
+  await shoot("pr-in-place-file-keys", WIDE, "light", async page => {
+    page.keepFocus = true;
+    await reach(page, WIDE);
+    await other(page).click(); const panel = panelOf(page); await panel.getByText("example/app #2201").first().waitFor();
+    await panel.getByRole("tab", { name: /^Files/ }).click(); await visible(panel.getByRole("radio", { name: /^All/ })).click();
+    const line = panel.locator("[data-write] [data-ln] [data-no]").first(); await line.waitFor({ timeout: 30_000 }); await page.waitForTimeout(600);
+    const thread = () => page.evaluate(() => document.activeElement?.closest('[data-testid="follow-up-pr-panel"]') ? document.activeElement.closest('[id^="follow-up-line-"]')?.id ?? null : null);
+    const threads = await panel.locator('[id^="follow-up-line-"]').count();
+    await panel.evaluate(n => n.focus()); await page.keyboard.press("n"); await page.waitForTimeout(900);
+    const on = await thread(); check(!threads || on, "N did not go to a thread in the panel's code");
+    await line.scrollIntoViewIfNeeded(); await line.click();
+    const box = visible(panel.locator("#follow-up-line-code, textarea")); await box.waitFor({ timeout: 10_000 });
+    await box.focus(); await page.keyboard.press("Shift+Tab");
+    check(await page.evaluate(() => document.activeElement?.tagName !== "TEXTAREA" && !!document.activeElement?.closest('[data-testid="follow-up-pr-panel"]')), "the focus is not on a button of the box");
+    await shoot.now("pr-in-place-file-keys-open", page, "light");
+    await page.keyboard.press("Escape"); await box.waitFor({ state: "hidden", timeout: 5000 });
+    check(await panel.isVisible(), "Esc with a comment's box open closed the panel");
+    await panel.evaluate(n => n.focus()); await page.keyboard.press("Escape"); await panel.waitFor({ state: "hidden" });
+    results.push({ shot: "file-keys", ok: true, threads, on });
+  }, { noWide: true });
+
   // Reading on beside the PR: a scroll made with the wheel while it is open is the developer's, and every way out keeps it.
   await shoot("pr-in-place-scrolled", SHORT, "light", async page => {
     page.keepFocus = true;

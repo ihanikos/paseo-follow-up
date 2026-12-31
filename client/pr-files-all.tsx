@@ -21,6 +21,7 @@ import { ALL_PATCH_LINES, CHUNK_ROWS, chunkHeights, diffRows, GAP_H, guessedHeig
 import { hangThreads, stepThread, threadHeight, type Hung, type Spot } from "../shared/line-threads";
 import { asThread, BOX, isMine, NOTE, pickLines, sideOf } from "../shared/line-notes";
 import { CodeSelection } from "./code-selection";
+import { FRONT } from "./list-keys";
 import { HOLD_MS, HOLD_PX, useLinePress, type LineWriting } from "./line-press";
 import { askDone, landOn, threadOn, typingIn, useAsked, useThreadSteps } from "./thread-keys";
 import { FILL } from "./full-window";
@@ -312,7 +313,7 @@ export function FilesAll({ ctx, s, files, tree, filter, layout: wanted, width, c
     });
   };
   // The next PR of a review session is drawn out of sight on the same page: the keys aren't for it.
-  useThreadSteps(() => { const el = dom(root.current); return el?.closest('[aria-hidden="true"]') ? null : el?.closest('[data-testid="follow-up-prs-page"]') ?? scroller.current; }, by => {
+  useThreadSteps(() => { const el = dom(root.current); return el?.closest('[aria-hidden="true"]') ? null : el?.closest(FRONT) ?? scroller.current; }, by => {
     const all = spots(), on = goal.current?.id ?? threadOn(), to = stepThread(all, on, band.current.from + room.held + HEAD_H, by); if (!to) return;
     goal.current = to; lines.clear(true); const f = files.find(x => x.path === to.path)!; if (shut(f)) setFold(to.path, false); redraw();
   }, () => { goal.current = null; });

@@ -328,3 +328,16 @@ test("on GitLab, where none goes by itself: an add or an edit that should go at 
   await assert.rejects(act({ op: "add", id: "a", quote, body: "Each user?", now: true }), /Only a comment on GitHub can go by itself/); assert.deepEqual((await w.r.view(key)).comments, [], "not kept behind an error");
   await act({ op: "add", id: "a", quote, body: "Each user?" }); await assert.rejects(act({ op: "edit", id: "a", body: "Each address?", now: true }), /Only a comment on GitHub/); assert.deepEqual((await w.r.view(key)).comments.map(c => c.body), ["Each user?"]);
 });
+
+for (const from of ["the page", "an agent"] as const) test(`Submit pressed as a review's 8 seconds end (${from}): its comment is on GitHub once, whichever of the two goes`, async t => {
+  // The timer at every step Submit takes: before it the held review goes, after it Submit has replaced that one.
+  const ways = new Set<string>();
+  for (let step = 0; step < 60; step++) {
+    const { g, w } = await start(t); await w.act(add("a", "Why twelve?")); await w.act({ key: KEY, op: "hold", event: "comment", hold: "h", summary: "", head: HEAD });
+    const submit = w.act({ key: KEY, op: "submit", event: "approve", summary: "", head: HEAD, ...(from === "the page" ? { shown: ["a"] } : {}) }).then(() => "sent", e => (e as Error).message);
+    for (let i = 0; i < step; i++) await null;
+    if (w.timers.pending.length) void w.timers.fire();
+    const said = await submit; await w.settled(); ways.add(`${said}: ${JSON.stringify(out(g))}`);
+  }
+  assert.deepEqual([...ways], [`This review is already on its way to GitHub.: ${JSON.stringify([["COMMENT", "", ["Why twelve?"]]])}`, `sent: ${JSON.stringify([["APPROVE", "", ["Why twelve?"]]])}`]);
+});

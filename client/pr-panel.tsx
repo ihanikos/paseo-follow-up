@@ -37,7 +37,7 @@ type El = {
 };
 type Win = {
   history?: { state: Record<string, unknown> | null; pushState(s: unknown, t: string, u: string): void; back(): void }; location?: { href: string };
-  document?: { activeElement: El | null; querySelectorAll(s: string): ArrayLike<El> };
+  document?: { body?: unknown; activeElement: El | null; querySelectorAll(s: string): ArrayLike<El> };
   addEventListener(t: string, f: (e: never) => void, capture?: boolean): void; removeEventListener(t: string, f: (e: never) => void, capture?: boolean): void;
 };
 /** `chat`: a chat row, which Paseo drops while its chat stays. `stays`: one that outlives the rows and only draws for them. */
@@ -325,8 +325,10 @@ function escape(e: { key: string; repeat?: boolean; isComposing?: boolean; targe
   if (!d || !shown(node) || previewing || covered(d)) return;
   // A recording's (client/dictation.tsx, whichever copy's, on screen) first, then an input method's or a field's, in the panel or behind it.
   const box = Array.from(d.querySelectorAll("[data-dictating]")).find(shown), inside = node!.contains(box ?? e.target);
-  const on = e.target as El | null, used = !!box || !!e.isComposing || !!on?.isContentEditable || /^(INPUT|TEXTAREA)$/.test(on?.tagName ?? "");
-  if (used && !inside) return;
+  const on = e.target as El | null;
+  // Lines of code chosen in the panel, or a comment's box open on them (client/line-press.ts): Esc ends those first.
+  const lines = !box && (inside || !on || on === d.body) && !!node!.querySelectorAll("[data-on]").length, used = lines || !!box || !!e.isComposing || !!on?.isContentEditable || /^(INPUT|TEXTAREA)$/.test(on?.tagName ?? "");
+  if (used && !inside && !lines) return;
   if (used) kept = e; else eat(e);
   // React Native Web's Modal (a question's dialog) closes on Esc's keyup: this Esc was the panel's.
   const w = win()!;

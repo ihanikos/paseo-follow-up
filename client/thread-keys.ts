@@ -9,7 +9,7 @@ import { keyIsMine } from "./list-keys";
  */
 type El = { id: string; isConnected: boolean; style: { outline: string; outlineOffset: string }; closest(s: string): El | null; hasAttribute(n: string): boolean; setAttribute(n: string, v: string): void; focus(o: { preventScroll: boolean }): void; addEventListener(t: "blur", f: () => void, o: { once: boolean }): void };
 type Key = { key: string; metaKey: boolean; ctrlKey: boolean; altKey: boolean; shiftKey: boolean; target: unknown; currentTarget: unknown; preventDefault(): void };
-type Doc = { body: unknown; activeElement: El | null; getElementById(id: string): El | null; addEventListener(t: string, f: (e: Key) => void): void; removeEventListener(t: string, f: (e: Key) => void): void };
+type Doc = { body: unknown; activeElement: El | null; getElementById(id: string): El | null; addEventListener(t: string, f: (e: Key) => void, capture?: boolean): void; removeEventListener(t: string, f: (e: Key) => void, capture?: boolean): void };
 const doc = () => (globalThis as unknown as { document: Doc }).document;
 const WEB = Platform.OS === "web", ID = "follow-up-line-";
 const plain = (e: Key) => !e.metaKey && !e.ctrlKey && !e.altKey;
@@ -54,6 +54,7 @@ export function useThreadSteps(page: () => unknown, step: (by: 1 | -1) => void, 
   const now = useRef({ page, step, touched }); now.current = { page, step, touched };
   useEffect(() => {
     if (!WEB) return;
+    // While capturing: the PR panel lets no key pressed in it on to the page.
     const hear = (e: Key) => {
       const t = e.target as { tagName?: string; isContentEditable?: boolean } | null, root = now.current.page() as { closest(s: string): unknown } | null;
       if (e.key.toLowerCase() !== "n" || !plain(e)) { if (e.key !== "Shift") now.current.touched(); return; }
@@ -61,8 +62,8 @@ export function useThreadSteps(page: () => unknown, step: (by: 1 | -1) => void, 
       e.preventDefault(); now.current.step(e.shiftKey ? -1 : 1);
     };
     const touch = () => { last = null; now.current.touched(); }, d = doc();
-    d.addEventListener("keydown", hear); d.addEventListener("pointerdown", touch); d.addEventListener("wheel", touch);
-    return () => { d.removeEventListener("keydown", hear); d.removeEventListener("pointerdown", touch); d.removeEventListener("wheel", touch); };
+    d.addEventListener("keydown", hear, true); d.addEventListener("pointerdown", touch); d.addEventListener("wheel", touch);
+    return () => { d.removeEventListener("keydown", hear, true); d.removeEventListener("pointerdown", touch); d.removeEventListener("wheel", touch); };
   }, []);
 }
 

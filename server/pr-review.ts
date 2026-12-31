@@ -622,7 +622,10 @@ export class PrReviews {
       case "submit": {
         await this.wentAlready(a.key, a.head || draft.head, a.event ?? "comment", a.summary ?? draft.summary, actorBy(actor));
         // One that waits is replaced by this one, and one that came back is over.
-        if ((await this.held.get(a.key))?.state === "held") await this.held.undo(a.key); else await this.held.clear(a.key);
+        const waiting = (await this.held.get(a.key))?.state;
+        // Its 8 seconds ended since this Submit was checked: it takes these words along, so they never go a second time.
+        if (waiting === "sending") throw new Error(ON_ITS_WAY);
+        if (waiting === "held") await this.held.undo(a.key); else await this.held.clear(a.key);
         // Never at the same moment as a comment by itself or a held review: GitHub has room for one open review.
         return this.held.inLine(async () => {
           const draft = await this.rest(a.key, this.value?.[a.key] ?? rest);

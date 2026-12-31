@@ -362,6 +362,14 @@ test("with this copy's host down and the Assistant's host not chosen yet, a PR i
   } finally { noteFleetHost(was ?? "kiln"); }
 });
 
+test("the open PR pressed again under its name in another case is still that PR: nothing of it starts over", async () => {
+  await surface(async r => {
+    const at = (repo: string) => act(async () => { link.openPrBeside({ key: `${repo}#430`, repo, number: 430, url: `https://github.com/${repo}/pull/430` }); });
+    // What the body keeps (its tab, folds, drafts) and reads goes by the name it was opened under.
+    for (const [press, shows] of [["example/web", "example/web #430"], ["Example/Web", "example/web #430"], ["example/api", "example/api #430"]] as const) { await at(press); assert.ok(texts(panels(r)[0]).includes(shows), `${press}: ${texts(panels(r)[0])}`); }
+  });
+});
+
 test("another PR replaces the one open: never two panels", async () => {
   await surface(async (r, pages) => {
     await draft(r);

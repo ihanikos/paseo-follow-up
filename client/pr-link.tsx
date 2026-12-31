@@ -21,7 +21,7 @@ import { PEEK_CLOSED, peekStep, peekWait } from "../shared/peek";
 import { linkPressGoes, prLinkOf, previewPlace, type LinkPress, type PrLinkTarget } from "../shared/pr-link";
 import { landed, linkedRow, mergeState, type PrInboxView } from "../shared/pr-inbox";
 import { subjectOfInbox, type PrSubject } from "../shared/pr-subject";
-import { changeNoun, prSites, prUrl, refOf } from "../shared/forge";
+import { changeNoun, prSites, prUrl, refOf, samePrKey } from "../shared/forge";
 
 /**
  * Every PR link in Follow-up (invariants 461 `a-pr-link-previews-its-pr` and 462 `a-pr-link-opens-its-page`), one
@@ -75,6 +75,8 @@ export function pressPrLink(target: PrLinkTarget, e: unknown, browser: () => voi
   if (page && openPage) { noteLinkPush(); openPage(target); } else browser();
 }
 
+/** The PR opened there last, as it was named then. */
+let last: PrLinkTarget | null = null;
 /**
  * One PR beside the view, which stays as it is (`a-pr-opens-beside-its-context`). A link in the Pull requests page's own
  * pane opens in that pane. False while the developer hasn't chosen it, or with no surface to draw it: the caller opens
@@ -83,6 +85,8 @@ export function pressPrLink(target: PrLinkTarget, e: unknown, browser: () => voi
 export function openPrBeside(target: PrLinkTarget): boolean {
   if (!prsBesideNow()) return false;
   if (takenByPane(target.key)) return true;
+  // The same PR written another way (Acme/App#9) is drawn as it was named first, so it keeps its tab, scroll and draft.
+  if (last && samePrKey(last.key, target.key)) target = last; else last = target;
   const label = `${changeNoun([target.repo]).One} ${refOf(target.repo, target.number)}`;
   return openPanel({ label, pr: target.key, draw: p => <PrPanel key={target.key} target={target} {...p} /> });
 }
