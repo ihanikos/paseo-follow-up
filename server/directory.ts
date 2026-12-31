@@ -573,6 +573,8 @@ export class DaemonDirectory {
     const extra = ids.flatMap(id => { const a = this.archived.get(id); if (!a || have.has(id)) return []; this.archived.delete(id); this.archived.set(id, a); return [a]; });
     return extra.length ? [...agents, ...extra] : [...agents];
   }
+  /** Whether this agent's archive is still remembered: its next turn ends that. Only looks. */
+  remembersArchive(id: string): boolean { return this.archived.has(id); }
   /** The rows as they stand (never waits or asks the daemon), plus the remembered archived agents among `ids`. */
   snapshotFor(ids: readonly string[]): DirectoryRows | null {
     const rows = this.rows;

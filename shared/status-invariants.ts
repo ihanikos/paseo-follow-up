@@ -18,7 +18,7 @@ import { decodeLastKnown, encodeLastKnown } from "./last-known";
 import { answerMessage, chatPick, commandRunning, duplicateOpenQuestions, findTaskCover, isOpen, isOther, pointedQuestions, TASK_DONE, taskCardsFor, taskNeed, turnQuestions, parseAnswerMessage, parseAnswersMessage } from "./questions";
 import { BRIEF_KINDS, BRIEF_STATES, askExpired, briefAnswer, briefAnswers, briefAsks, briefStep, pickBrief, quietDone, reviewersBriefPr, shouldReopen, shownBrief, stillAsked, selectsFirst, pickedCount, sendBar, type Brief } from "./brief";
 import { workspaceHeadline, sayNew, repeatsRow, flagHeadline, HEADLINE_WORD, FYI_KEYS, isAsk } from "./headline";
-import { endedPrs, finishOutlived, flagFate, holdsOwnAlert, inboxParent, ownAlert, reportsTo, inboxRowSchema, newEntry, prEndEvent, REASONS, reduce, subagentsOf, type InboxEvent, type InboxRow } from "./inbox";
+import { endedPrs, finishOutlived, flagFate, holdsOwnAlert, inboxParent, ownAlert, inboxRowSchema, newEntry, prEndEvent, REASONS, reduce, subagentsOf, type InboxEvent, type InboxRow } from "./inbox";
 import { blockedOnDeveloper, completionCheck, liveWorkingTask, summary, type Pr } from "./model";
 import { isDismissedNeed, liveLine, liveNeedItems, needsYou, needsYouShown, reviewersAskStands, type NeedItem } from "./attention";
 import { alertLive, alertNeedKey } from "./alerts";
@@ -130,8 +130,6 @@ export const INVARIANTS: Invariant[] = [
     why: "2026-12-23, review of the cross-host fix: a child's alert recorded while its parent's lookup hung stayed on the child, but once the parent resolved as local, turns and permissions went to the parent. An open permission was cleared, and a failure stayed after the child recovered. The first fix counted a PR flag as such an alert, so a subagent with red CI kept its failures from its parent, and an archived parent swallowed those of a child brought back without it.",
     check() {
       const at = "2026-12-23T00:00:00Z";
-      const child = { id: "child", workspaceId: "work", parentAgentId: "parent" };
-      const byId = new Map<string, { id: string; workspaceId: string; parentAgentId?: string }>([["child", child], ["parent", { id: "parent", workspaceId: "work" }]]);
       const failed = reduce(newEntry("child"), { type: "crash", detail: "" }, at);
       if (!holdsOwnAlert(failed) || !holdsOwnAlert(reduce(newEntry("child"), { type: "permission", requestId: "p", detail: "" }, at))) return "a child's unhandled alert went to its parent";
       if (holdsOwnAlert(reduce(failed, { type: "message", from: "automation" }, at))) return "a handled alert kept the child apart from its parent";
@@ -143,9 +141,6 @@ export const INVARIANTS: Invariant[] = [
         if (ownAlert(both).needs?.reasons.map(r => r.reason).join() !== "error") return `a subagent's row showed a flag about its PR (${pr.type})`;
       }
       if (holdsOwnAlert(reduce(failed, { type: "archive" }, at))) return "an archived entry, which takes no flag, kept its agent's alerts from the parent";
-      const holders = reportsTo(child, byId);
-      if (!holders.has("child") || !holders.has("parent")) return "a permission's holder was not looked at";
-      if (reportsTo(child, new Map([["parent", { id: "parent", workspaceId: "other" }]])).has("parent")) return "a permission went to a parent in another workspace";
       return null;
     },
   },

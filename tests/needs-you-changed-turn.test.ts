@@ -100,11 +100,15 @@ test("the turn-end event agrees: no nudge after a words-only turn, one after a F
 test("what Paseo itself writes in a turn is no change: no turn-end message, as the Stop hook sees no tool", () => {
   const prompt = { type: "user_message", text: "is the build done?" };
   const base = (items: unknown[]): TurnEndInput => ({ provider: "pi", entry: { role: "main", workspaceId: "w1" }, items, startedAt: 1000, syncedAt: null, needsYouAt: null, nudge: true, receipt: {}, now: 5000 });
+  // As Paseo 0.17.1 writes them (server/agent/agent-messages/envelope.js, claude/task-notification-tool-call.js): only a
+  // provider's own note carries `synthetic`, so what Paseo delivered is told by its call id.
+  const delivered = { type: "tool_call", status: "completed", error: null };
   const written = [
-    { type: "tool_call", callId: "task_notification_1", name: "task_notification", status: "completed", metadata: { synthetic: true, source: "claude_task_notification" } },
-    { type: "tool_call", callId: "paseo-agent-message:m1", name: "agent_finished", status: "completed" },
-    { type: "tool_call", callId: "paseo-change-request:m2", name: "change_request_update", status: "completed" },
+    { ...delivered, callId: "task_notification_1", name: "task_notification", metadata: { synthetic: true, source: "claude_task_notification" } },
+    { ...delivered, callId: "paseo-agent-message:m1", name: "agent_message", agentMessage: { event: "message", sender: { id: "helper" }, text: "Done" }, detail: { type: "plain_text", text: "Done", icon: "bot" } },
+    { ...delivered, callId: "paseo-change-request:m2", name: "change_request_update", detail: { type: "plain_text", label: "https://github.com/acme/app/pull/1", text: "Checks passed" } },
+    { ...delivered, callId: "paseo-system:m3", name: "heartbeat", detail: { type: "plain_text", text: "Look at the build", icon: "sparkles" } },
   ];
-  assert.equal(turnEndCheck(base([prompt, ...written])).text, null);
+  for (const item of written) assert.equal(turnEndCheck(base([prompt, item])).text, null, item.name);
   assert.match(turnEndCheck(base([prompt, ...written, { type: "tool_call", callId: "e1", name: "edit" }])).text ?? "", /sync_workspace/, "an edit beside them");
 });

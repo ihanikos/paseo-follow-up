@@ -66,7 +66,7 @@ export function daemonDirectory(shared: DaemonDirectory = new DaemonDirectory(),
       // again, or not followed any more. One looked up before it was that is asked again.
       if (agent?.background && !agent.listed) { if (!shared.followsMain(id)) return kept.archivedAt === undefined ? agent : { ...agent, archivedAt: kept.archivedAt }; }
       // An archived parent that ran since is live again: the directory forgets its archive at the turn's start.
-      else if (!agent?.archivedAt || shared.withArchived([id], []).length) return agent;
+      else if (!agent?.archivedAt || shared.remembersArchive(id)) return agent;
       if (parents.get(id) === kept) parents.delete(id);
       return find(id, purpose);
     }

@@ -12,6 +12,7 @@ import { WORKSPACE_STATE_KEY, type WorkspaceState } from "../shared/workspace-st
 import { HistoryCache } from "../server/history-cache";
 import { SessionGuard } from "../server/session-guard";
 import type { State } from "../shared/model";
+import { pickBrief } from "../shared/brief";
 import { clock, workspace } from "./fixtures";
 
 /**
@@ -563,10 +564,10 @@ test("a main agent counts as a followed background workspace's only once Paseo s
   assert.equal(f.directory.followsMain("bot"), true);
 });
 
-test("a followed main agent's old failure or quota stop ends with its next turn, also one that ran while nobody followed it", async t => {
+test("a followed main agent's old failure, its card or a quota stop ends with its next turn, also one that ran while nobody followed it", async t => {
   const main = { id: "bot", workspaceId: "w-bot", parentAgentId: null } as unknown as Parameters<Inbox["turnEnded"]>[0];
   for (const [name, patch] of [["a plain agent", {}], ["a background agent", { background: true }], ["a helper label", { labels: { "acme.helper": "1" } }]] as const) await t.test(name, async () => {
-    const i = await inboxOf([agent("bot", "w-bot", patch as Partial<Agent>), childOf("bot")]);
+    const i = await inboxOf([agent("bot", "w-bot", patch as Partial<Agent>), childOf("bot")], undefined, { briefs: { sink: async () => {}, pr: async () => null, call: async () => null } });
     await i.inbox.turnEnded(main, failed, "t1"); assert.deepEqual(await i.rows(), [["bot", "error"]]);
     i.follow(false); await i.rows(); i.follow(true); assert.deepEqual(await i.rows(), [["bot", "error"]], "no turn since");
     i.follow(false); await i.rows();
@@ -576,6 +577,11 @@ test("a followed main agent's old failure or quota stop ends with its next turn,
     await i.inbox.turnEnded(main, { kind: "failed", error: { message: "You've hit your usage limit" } }, "t2"); assert.equal(await quota(), true, "a quota stop");
     i.follow(false); await i.rows();
     await i.inbox.turnStarted(main, "t3"); assert.equal(await quota(), false);
+    // A card whose flag went before it: an archive kept past its time drops the flag alone.
+    await i.inbox.apply([{ agentId: "bot", event: { type: "crash", detail: "Failed" }, brief: (_prev, next) => ({ type: "create", id: "b", turnId: "t3", content: pickBrief({ error: { message: "Failed" } }), flagged: true, seq: next.seq, questionIds: [], workspaceId: "w-bot" }) }]);
+    await i.inbox.store.mutate(s => { s.entries.bot!.needs = null; });
+    await i.inbox.turnStarted(main, "t4");
+    assert.equal((await i.inbox.store.snapshot()).entries.bot?.brief?.state, "superseded");
   });
 });
 

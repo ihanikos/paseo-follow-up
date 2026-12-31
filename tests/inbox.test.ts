@@ -914,6 +914,73 @@ test("D3: a prompt holds the row it is on wherever its agent moved, until Paseo 
     } finally { await done(); }
   });
 });
+// The table above Inbox.reconcilePermissions. As in the daemon, the list keeps an archived agent, with the prompts it
+// had, until its next full read (DaemonDirectory.agentArchived), and never has a helper or a deleted agent.
+test("D3: a permission row holds or clears by who asked, what Paseo shows of them, and its own agent", async t => {
+  type Case = { asked: "listed" | "helper" | "restart" | "import"; now?: Partial<AgentInfo> | "gone" | "fails"; also?: Partial<AgentInfo>; root?: Partial<AgentInfo> | "gone"; left: boolean; reads?: number };
+  const open = { pendingPermissionIds: ["p"] }, answered = { pendingPermissionIds: [] }, unknown = { pendingPermissionIds: null }, archived = { archivedAt: at(2) }; // still with its old prompts
+  const known = (asked: "listed" | "helper"): Record<string, Case> => { const reads = asked === "helper" ? 1 : 0; return {
+    [`a ${asked} asker, open`]: { asked, now: open, left: true, reads }, [`a ${asked} asker, answered`]: { asked, now: answered, left: false, reads },
+    [`a ${asked} asker, prompts unknown`]: { asked, now: unknown, left: true, reads }, [`a ${asked} asker, archived`]: { asked, now: archived, left: false, reads },
+    [`a ${asked} asker, deleted`]: { asked, now: "gone", left: false, reads: 1 }, [`a ${asked} asker, open, its row's agent archived`]: { asked, now: open, root: archived, left: true, reads: 0 },
+    [`a ${asked} asker, answered, its row's agent archived`]: { asked, now: answered, root: archived, left: true, reads: 0 }, [`a ${asked} asker, answered, its row's agent not listed`]: { asked, now: answered, root: "gone", left: true, reads: 0 },
+    [`a ${asked} asker, answered, another subagent's prompts unknown`]: { asked, now: answered, also: { parentAgentId: "main", ...unknown }, left: false, reads },
+    [`a ${asked} asker, answered, an agent behind a lost parent with unknown prompts`]: { asked, now: answered, also: { parentAgentId: "lost", ...unknown }, left: false, reads },
+  }; };
+  const unseen = (asked: "restart" | "import"): Record<string, Case> => ({
+    [`${asked}, a subagent open`]: { asked, now: open, left: true }, [`${asked}, a subagent answered`]: { asked, now: answered, left: false },
+    [`${asked}, a subagent's prompts unknown`]: { asked, now: unknown, left: true }, [`${asked}, a subagent archived`]: { asked, now: archived, left: false },
+    [`${asked}, another agent of the workspace open`]: { asked, now: answered, also: open, left: false }, [`${asked}, another agent's prompts unknown`]: { asked, now: answered, also: unknown, left: false },
+    [`${asked}, an agent whose parent is deleted, prompts unknown`]: { asked, now: answered, also: { parentAgentId: "lost", ...unknown }, left: false },
+    [`${asked}, answered, its row's agent archived`]: { asked, now: answered, root: archived, left: true },
+  });
+  const cases = { ...known("listed"), ...known("helper"), "a helper asker, no answer from Paseo": { asked: "helper", now: "fails", left: true, reads: 1 } as Case, ...unseen("restart"), ...unseen("import") };
+  for (const [name, { asked, now, also, root, left, reads: expected = 0 }] of Object.entries(cases)) await t.test(name, async () => {
+    const clock = { now: Date.parse(at(1)) }, main = agent({ id: "main", pendingPermissionIds: [] }), sub = agent({ id: "sub", parentAgentId: "main", ...(asked === "helper" ? { background: true } : {}), ...open });
+    let agents = [main, sub, ...also ? [agent({ id: "also", pendingPermissionIds: [], ...also })] : []], reads = 0, fails = false;
+    const { inbox, done } = await unlisted(agents, { now: () => clock.now, directory: { agents: async () => agents.filter(a => !a.background),
+      agent: async (id, purpose) => { if (!purpose) reads++; if (fails) throw new Error("Unavailable"); return agents.find(a => a.id === id) ?? null; } } });
+    const flagged = async () => needs((await inbox.store.snapshot()).entries.main).includes("permission");
+    try {
+      if (asked === "restart" || asked === "import") await inbox.apply([{ agentId: "main", event: { type: "permission", requestId: asked === "import" ? "import" : "p", detail: "Push?" } }]);
+      else await inbox.permissionRequested(sub, { id: "p", title: "Push?" });
+      assert.equal(await flagged(), true);
+      if (now === "gone") agents = agents.filter(a => a !== sub); else if (now === "fails") fails = true; else Object.assign(sub, now);
+      if (root === "gone") agents = agents.filter(a => a !== main); else Object.assign(main, root);
+      clock.now += 31_000; reads = 0;
+      await inbox.reconcilePermissions();
+      assert.deepEqual([await flagged(), reads], [left, expected]);
+    } finally { await done(); }
+  });
+});
+test("D3: an answer keeps another subagent's flag with the same request id, also for a prompt this worker didn't record", async t => {
+  await t.test("asked before a restart", async () => {
+    const [one, two] = ["one", "two"].map(id => agent({ id, parentAgentId: "main", pendingPermissionIds: ["p"] })) as [AgentInfo, AgentInfo];
+    const { inbox, rows, done } = await unlisted([agent({ id: "main", pendingPermissionIds: [] }), one, two]);
+    try {
+      await inbox.apply([{ agentId: "main", event: { type: "permission", requestId: "p", detail: "Push?" } }]); // one's, by the last worker
+      await inbox.permissionRequested(two, { id: "p", title: "Push?" });
+      await inbox.permissionResolved(one, "p");
+      assert.deepEqual([await rows(), inbox.pendingPermissions()], [[["main", "permission"]], ["main"]]);
+      await inbox.permissionResolved(two, "p");
+      assert.deepEqual([(await rows()).flatMap(r => r.slice(1)), inbox.pendingPermissions()], [[], []]);
+    } finally { await done(); }
+  });
+  await t.test("answered while its card is still being made", async () => {
+    let release!: () => void, making!: () => void, first = true;
+    const gate = new Promise<void>(resolve => { release = resolve; }), made = new Promise<void>(resolve => { making = resolve; });
+    const [one, two] = ["one", "two"].map(id => agent({ id, parentAgentId: "main", pendingPermissionIds: ["p"] })) as [AgentInfo, AgentInfo], agents = [agent({ id: "main", pendingPermissionIds: [] }), one, two];
+    const { inbox, rows, done } = await unlisted(agents, { directory: { agent: async id => { if (id === "main" && first) { first = false; making(); await gate; } return agents.find(a => a.id === id) ?? null; } } });
+    try {
+      const asking = inbox.permissionRequested(one, { id: "p", title: "Push?" });
+      await made;
+      await inbox.permissionRequested(two, { id: "p", title: "Push?" });
+      await inbox.permissionResolved(one, "p");
+      release(); await asking;
+      assert.deepEqual([await rows(), inbox.pendingPermissions()], [[["main", "permission"]], ["main"]]);
+    } finally { await done(); }
+  });
+});
 test("D3: a permission stays while the prompts of an agent behind a helper are unknown or open", async t => {
   await t.test("unknown", async () => {
     const { inbox, leaf, rows, later, done } = await behindHelper({ pendingPermissionIds: null });
@@ -1637,22 +1704,22 @@ test("D3: a prompt from before Follow-up started clears once answered, whatever 
   });
 });
 test("D3: an answered permission clears though an unrelated agent's prompt has the same id", async t => {
-  // `restarted`: this worker never saw the request, so it can't tell whose prompt the row holds.
-  for (const holder of ["an unrelated agent", "the agent that asked", "another subagent", "an agent that left the family since", "anyone, after a restart"]) await t.test(holder, async () => {
+  for (const holder of ["an unrelated agent", "the agent that asked", "another subagent that asked", "an agent that left the family since", "an unrelated agent, after a restart", "a subagent, after a restart"]) await t.test(holder, async () => {
     let now = Date.parse(at(1));
     const main = agent({ id: "main", pendingPermissionIds: [] }), other = agent({ id: "other", pendingPermissionIds: [] });
     const mid = agent({ id: "mid", parentAgentId: "main", pendingPermissionIds: [] });
     const sub = agent({ id: "sub", parentAgentId: "mid", pendingPermissionIds: ["p"] }), second = agent({ id: "second", parentAgentId: "main", pendingPermissionIds: [] });
     const { inbox, rows, done } = await unlisted([main, other, mid, sub, second], { now: () => now });
     try {
-      if (holder === "anyone, after a restart") await inbox.apply([{ agentId: "main", event: { type: "permission", requestId: "p", detail: "Push?" } }]);
+      if (holder.endsWith("after a restart")) await inbox.apply([{ agentId: "main", event: { type: "permission", requestId: "p", detail: "Push?" } }]);
       else await inbox.permissionRequested(sub, { id: "p", title: "Push?" });
-      const shows = { "an unrelated agent": other, "the agent that asked": sub, "another subagent": second, "an agent that left the family since": sub, "anyone, after a restart": other }[holder]!;
+      if (holder === "another subagent that asked") await inbox.permissionRequested(second, { id: "p", title: "Push?" });
+      const shows = holder.startsWith("an unrelated agent") ? other : holder === "another subagent that asked" ? second : sub;
       if (holder === "an agent that left the family since") mid.workspaceId = "w2";
       sub.pendingPermissionIds = []; shows.pendingPermissionIds = ["p"];
       now += 31_000;
       await inbox.reconcilePermissions();
-      assert.deepEqual(await rows(), holder === "an unrelated agent" ? [] : [["main", "permission"]]);
+      assert.deepEqual(await rows(), holder.startsWith("an unrelated agent") ? [] : [["main", "permission"]]);
       shows.pendingPermissionIds = [];
       await inbox.reconcilePermissions();
       assert.deepEqual(await rows(), []);

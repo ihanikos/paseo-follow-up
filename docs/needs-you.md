@@ -147,18 +147,18 @@ one-group filter, keyboard walk, Display's filters, search, phones), but its num
     turns, permissions and pauses (`holdsOwnAlert`, `shared/inbox.ts`), so what ends the alert reaches it: its next turn
     for a failure or a pause, the answer for a permission, and for an ask the answer or a later turn as below. Then its
     parent reports for it again. An answered permission leaves the entry it was recorded on, and a pause is
-    flagged once whichever entry it was on. Reconciliation never clears a permission on a guess: while the list lacks
-    a parent in between (`reportsTo`), an agent whose prompts are unknown holds the row back, and an agent that asked
-    holds the row it is on wherever it moved since, until Paseo shows its prompt no longer. One the list lacks (a
-    helper) is itself asked about, at most once per 30 seconds, and no answer holds too. The same decides how long a
-    prompt is remembered once its flag was cleared another way (no Stop-hook nudge meanwhile). The worker remembers
-    who asked only until it restarts: after that, a helper's own prompt leaves its parent's row at the next check,
-    also while the helper still shows it. Two agents' prompts with one request id are one flag on a shared row: it stays
-    until both are over, with the words of the last one asked (after a restart, the first answer clears it). A prompt from before Follow-up started ("import") waits for every agent that
-    may report to the row's agent, and only Paseo's answer about each parent rules one out (`mayReportTo`). When the
-    worker saw the prompt asked, another agent whose prompt has the same request id holds the row only if the list
-    can't rule out that it reports to the row's agent: a child whose parent the list lacks still holds it. A check
-    clears only the flag it read, never one raised since.
+    flagged once whichever entry it was on. Reconciliation follows one table (above `reconcilePermissions`,
+    `server/inbox.ts`). A row whose agent is archived or not listed is left alone. When the worker saw who asked, only
+    they count, wherever they moved since: the row holds until Paseo shows their prompt no longer. An archived or deleted
+    asker is over; unknown prompts or no answer hold. One the list lacks (a helper) is itself asked about, at most once
+    per 30 seconds. The same decides how long a prompt is remembered once its flag was cleared another way (no Stop-hook
+    nudge meanwhile). The worker remembers who asked only until it restarts. For a prompt from before that ("import", or
+    a request the last worker recorded), the row holds while a live agent of its workspace that may report to the row's
+    agent shows it or has unknown prompts, and only Paseo's answer about each parent rules one out (`mayReportTo`). So
+    after a restart a helper's own prompt leaves its parent's row at the next check, also while the helper still shows
+    it. Two agents' prompts with one request id are one flag on a shared row: it stays until both are over, with the
+    words of the last one asked (of two asked before a restart, the first answer clears it). A check clears only the
+    flag it read, never one raised since.
   - **A subagent has a row only for an alert it holds** (`holdsOwnAlert`), and the row shows that alert alone
     (`ownAlert`). A flag about its PR (red CI, threads, reviewers, merged or closed) draws no row, and never moves its
     turns: its parent still reports its failures, permissions and pauses. A finish left on the subagent's entry draws

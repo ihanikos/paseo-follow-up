@@ -18,7 +18,7 @@ import { deepFreeze } from "./store";
 import { copyOnAccess, detach, peek, type Changes } from "./cow";
 import { z } from "zod";
 import { countStates } from "../shared/agent-tree";
-import { AGENT_TREE_MAX, besideAlert, holdsOwnAlert, inboxParent, ownAlert, reportsTo, resolvedBy, type InboxAgent, type AgentTreeNode, type SubagentCounts } from "../shared/inbox";
+import { AGENT_TREE_MAX, besideAlert, holdsOwnAlert, inboxParent, ownAlert, resolvedBy, type InboxAgent, type AgentTreeNode, type SubagentCounts } from "../shared/inbox";
 import { finishedAgent } from "../shared/finished";
 import { BRIEF_ORIGINS_MAX, briefOriginSchema, emptyInbox, entrySchema, expired, inboxStateSchema, newEntry, reduce, StaleSignOff, type Entry, type InboxEvent, type InboxRow, type InboxState, type Reason, liveFlag, withoutReasons, withoutRunState, FACT_REASONS, doneOutlived, endedCardKinds, standingFlag, type StandingFact, endedPrs, prEndEvent, reviewersBriefPr, markNotified, notDone, notifiedBefore, prNotice, pruneNotified } from "../shared/inbox";
 import type { State as FollowState, Workspace as FollowWorkspace } from "../shared/model";
@@ -420,6 +420,8 @@ async function eachAtOnce<T>(items: readonly T[], work: (item: T) => Promise<voi
   const queue = items.values();
   await Promise.all(Array.from({ length: PARENTS_AT_ONCE }, async () => { for (const item of queue) await work(item); }));
 }
+/** Its open card only reports a failed or paused turn: over once the agent runs again, also when its flag went before. */
+const openRunCard = (e: Entry | undefined) => e?.brief?.state === "open" && ["error", "paused"].includes(e.brief.kind);
 const stub = (a: InboxAgent): AgentInfo => ({ id: a.id, workspaceId: a.workspaceId, parentAgentId: a.parentAgentId ?? null, title: null, status: "", archivedAt: null, updatedAt: null, lastUserMessageAt: null, requiresAttention: false, attentionReason: null });
 const one = (text: string, max = 140) => { const line = text.replace(/\s+/g, " ").trim(); return line.length > max ? `${line.slice(0, max - 1)}…` : line; };
 const lastLine = (text: string) => one(text.split(/\n+/).map(l => l.trim()).filter(Boolean).at(-1) ?? "");
@@ -651,7 +653,7 @@ export class Inbox {
   private async clearLeftover(agentId: string): Promise<void> {
     const finished = (e: Entry) => !!e.needs?.reasons.some(r => r.reason === "finished");
     const due = (e: Entry | undefined): e is Entry => !!e && !e.goneAt && !holdsOwnAlert(e)
-      && (finished(e) || e.brief?.state === "open" && ["error", "paused"].includes(e.brief.kind));
+      && (finished(e) || openRunCard(e));
     if (!due((await this.store.snapshot()).entries[agentId])) return;
     const at = this.iso();
     const appends: Append[] = [];
@@ -710,7 +712,7 @@ export class Inbox {
    * a quota stop from then: this turn ends it, as any agent's does, so it isn't back once the workspace is followed again. */
   private async helperStarted(agentId: string): Promise<void> {
     const e = (await this.store.snapshot()).entries[agentId];
-    if (e?.needs || e?.quota) await this.apply([{ agentId, event: { type: "message", from: "automation" }, brief: () => ({ type: "turn_start" }) }]);
+    if (e?.needs || e?.quota || openRunCard(e)) await this.apply([{ agentId, event: { type: "message", from: "automation" }, brief: () => ({ type: "turn_start" }) }]);
   }
 
   async turnStarted(agent: InboxAgent, turnId?: string | null): Promise<void> {
@@ -916,10 +918,11 @@ export class Inbox {
     if (pending) { clearTimeout(pending.timer); this.grace.delete(key); pending.done(); return; }
     // The root now may not be the entry it was recorded on, which only this worker remembers. After a restart the root
     // is the best guess (an agent that holds its own prompt is its own root); reconcilePermissions clears any other.
-    const on = this.pending.get(key)?.on;
+    const asked = this.pending.get(key);
+    const on = asked?.on ?? (await this.root(agent)).rootId;
     // Another agent's prompt with the same id is on that entry too: its flag stays until that one is over (reconcilePermissions).
-    if (on && [...this.pending].some(([other, asked]) => other !== key && asked.on === on && other.slice(other.indexOf(":") + 1) === requestId)) { this.pending.delete(key); return; }
-    await this.clearPermissions([{ agentId: on ?? (await this.root(agent)).rootId, requestId }]);
+    if ([...this.pending].some(([other, { on: at }]) => other !== key && at === on && other.slice(other.indexOf(":") + 1) === requestId)) { if (asked) this.pending.delete(key); return; }
+    await this.clearPermissions([{ agentId: on, requestId }]);
   }
   private async clearPermissions(answered: { agentId: string; requestId: string; at?: string }[]): Promise<void> {
     const asked = [...this.pending];
@@ -933,7 +936,15 @@ export class Inbox {
   /**
    * A permission row whose prompt Paseo no longer shows is cleared, for resolves the hook never delivered (a mode change,
    * a provider that answers on its own, a worker restart). Reads only the daemon's agent list, never a timeline, and only
-   * when a permission row has been up past the settle time. An agent whose pending prompts are unknown keeps its row.
+   * when a permission row has been up past the settle time. The list keeps an archived agent until its next full read.
+   *
+   * | Row's agent             | Who asked     | The row |
+   * | archived, or not listed | any           | is left alone, and nobody is asked about |
+   * | live                    | known         | holds while one of them may still ask (`stillAsks`); no one else counts |
+   * | live                    | not known (*) | holds while a live agent of its workspace that may report to it shows the prompt, or has unknown prompts |
+   *
+   * `stillAsks`: archived or gone, no; else its prompts say, and unknown prompts or no answer are a yes.
+   * (*) "import", or a request from before a restart: `pending` is in memory only.
    */
   async reconcilePermissions(): Promise<void> {
     const now = this.now();
@@ -949,8 +960,7 @@ export class Inbox {
     if (!open.length && !unflagged.length) return;
     const agents = await this.o.directory.agents();
     const byId = new Map(agents.map(a => [a.id, a]));
-    // Only a row whose agent the list has can clear here: an archived one's asker isn't asked about.
-    const rows = open.filter(o => byId.has(o.rootId));
+    const rows = open.filter(o => { const a = byId.get(o.rootId); return !!a && !a.archivedAt; });
     // An asker the list lacks (a helper) is asked about itself: once a pass however many prompts it has, and not again
     // within the settle time.
     const askedOf = prompts().filter(p => !byId.has(p.agentId) && cacheAge(now, p.asked.lookedAt ?? -Infinity) >= settle
@@ -969,18 +979,11 @@ export class Inbox {
     for (const p of unflagged) if (this.pending.get(p.key) === p.asked && !stillAsks(p)) this.pending.delete(p.key);
     const answered: { agentId: string; requestId: string; at: string }[] = [];
     for (const { rootId, requestId, at } of rows) {
-      const here = agents.filter(a => a.workspaceId === byId.get(rootId)!.workspaceId);
-      // A chain that ends in a parent the list lacks (a helper) may lead to this root, so it holds the row back too.
-      const family = here.filter(a => [...reportsTo(a, byId)].some(id => id === rootId || !byId.has(id)));
-      // Whose prompt the row holds, when this worker saw it asked. Then an agent outside the family with the same request
-      // id holds nothing back.
       const askers = prompts().filter(p => p.asked.on === rootId && p.requestId === requestId);
-      if (askers.some(stillAsks)) continue;
-      if (here.some(a => a.pendingPermissionIds?.includes(requestId) && (!askers.length || family.includes(a)))) continue;
-      if (family.some(a => !a.pendingPermissionIds)) continue;
+      let held = askers.some(stillAsks);
       // "import" stands for whatever prompt was up when the worker started; it clears once none is.
-      let held = false;
-      if (requestId === "import") await eachAtOnce(family.filter(a => a.pendingPermissionIds!.length), async a => { if (await this.mayReportTo(a, rootId)) held = true; });
+      const shows = ({ pendingPermissionIds: ids }: AgentInfo) => !ids || (requestId === "import" ? ids.length > 0 : ids.includes(requestId));
+      if (!askers.length) await eachAtOnce(agents.filter(a => !a.archivedAt && a.workspaceId === byId.get(rootId)!.workspaceId && shows(a)), async a => { if (await this.mayReportTo(a, rootId)) held = true; });
       if (held) continue;
       answered.push({ agentId: rootId, requestId, at });
     }

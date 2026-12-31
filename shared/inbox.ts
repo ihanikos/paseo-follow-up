@@ -833,19 +833,6 @@ export const holdsOwnAlert = (e: Pick<Entry, "needs" | "brief" | "goneAt"> | und
 /** What a subagent's row shows: the alert it holds, never a flag or Follow-up's card about its PR. */
 export const ownAlert = (e: Entry): Entry => ({ ...e, brief: e.brief?.source === "followup" ? null : e.brief,
   needs: withoutReasons(e.needs, REASONS.filter(r => r !== "finished" && !TURN_REASONS.includes(r))) });
-/** The agents one's permission may be recorded on, as far as the list knows: its own and every agent it reports to in its
- * workspace. A parent the list lacks ends the chain and is included, so a caller can tell the chain is incomplete. */
-export function reportsTo(agent: InboxAgent, byId: ReadonlyMap<string, InboxAgent>): Set<string> {
-  const ids = new Set([agent.id]);
-  for (let at = agent; at.parentAgentId && !ids.has(at.parentAgentId);) {
-    const parent = byId.get(at.parentAgentId);
-    if (parent && inboxParent(at, parent) !== "subagent") break;
-    ids.add(at.parentAgentId);
-    if (!parent) break;
-    at = parent;
-  }
-  return ids;
-}
 
 /** An inbox row's agent is at work (invariant 240): the one rule Home's running count and the view's "N working" read. */
 export const agentRunning = (row: Pick<InboxRow, "status">): boolean => row.status === "running" || row.status === "initializing";
