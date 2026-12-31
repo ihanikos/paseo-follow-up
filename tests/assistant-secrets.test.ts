@@ -147,7 +147,8 @@ test("a phone opens the Assistant's panel for a secret that waits alone, as for 
 test("every tool the Assistant lists that acts on the caller's own workspace asks the one check", async () => {
   const { toolList, withOverseer } = await import("../server/mcp.mjs" as string) as { toolList(...a: unknown[]): [string, string, string][]; withOverseer(...a: unknown[]): [string, string, string][] };
   // Tools with a call of their own (the rest go through agent-act or overseer-act, which name their target), plus request_secrets.
-  const own = withOverseer(toolList(false, false, true, true, true), true, true).filter(t => !["follow.agent-act", "follow.overseer-act", "local.find-action"].includes(t[2])).map(t => t[0]).sort();
+  // tell_me_when only reads the PRs it names, wherever they are followed; without one the Assistant is asked which (tests/tell-me-when.test.ts).
+  const own = withOverseer(toolList(false, false, true, true, true), true, true).filter(t => !["follow.agent-act", "follow.overseer-act", "local.find-action", "follow.tell-me-when"].includes(t[2])).map(t => t[0]).sort();
   assert.deepEqual(own, ["needs_you", "record_answer", "show_card", "withdraw_question"], "a new one: resolve the caller with server/assistant-caller.ts and add it here");
   const source = readFileSync(new URL("../index.server.ts", import.meta.url), "utf8");
   const part = (from: string) => { const at = source.indexOf(from); assert.ok(at > 0, from); return source.slice(at, at + 1800); };

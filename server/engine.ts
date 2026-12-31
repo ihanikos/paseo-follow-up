@@ -350,7 +350,7 @@ export class Engine {
     // A PR an agent's answer waits for (a-person-wait-ends-with-its-pr) is read beside the workspace's own, and kept the same way.
     const waitsFor = new Map(current.workspaces.filter(w => w.enable_tracking && !w.archived && !w.dormant).map(w => [w.id, parkedOutside(w)] as const));
     const outside = new Map([...waitsFor.values()].flat().map(p => [p.key, p] as const));
-    if (!o.affected) { const all = current.workspaces; this.github.keepTracked?.(() => new Set([...all.flatMap(w => w.enable_tracking && !w.archived ? w.prs.map(p => p.key) : []), ...(this.checkWatches?.watched().keys() ?? []), ...outside.keys()])); }
+    if (!o.affected) { const all = current.workspaces; this.github.keepTracked?.(() => new Set([...all.flatMap(w => w.enable_tracking && !w.archived ? w.prs.map(p => p.key) : []), ...(this.checkWatches?.watched().keys() ?? []), ...(this.checkWatches?.outsideKeys?.() ?? []), ...outside.keys()])); }
     const active = current.workspaces.filter(w => w.enable_tracking && !w.archived && !w.dormant);
     // A workspace's last pass goes with it. One that comes back has a new state object, so its first pass is a full one anyway.
     if (!o.affected) { const ids = new Set(active.map(w => w.id)); for (const id of this.observedPass.keys()) if (!ids.has(id)) this.observedPass.delete(id); this.statusCheck.keep?.(ids); }
@@ -360,6 +360,7 @@ export class Engine {
     // sends). Before 2.0.1-beta.2 it read nothing, so a stale PR error there outlived every Refresh.
     const asleep = o.workspaceId ? current.workspaces.find(w => w.id === o.workspaceId && w.enable_tracking && !w.archived && w.dormant) : undefined;
     if (asleep) await this.refreshPrs(asleep);
+    await this.readAwaited(current.workspaces, o.affected);
     if (!active.length) { await this.afterPass(o.affected); this.error = null; return; }
     // Busy workspaces keep every-tick PR reads: their agent may push or answer review at any moment.
     const keys = (ws: Workspace[]) => new Set(ws.flatMap(w => w.prs.map(p => p.key)));
@@ -524,7 +525,7 @@ export class Engine {
    * Wait for checks (server/check-watches.ts): agents waiting on a PR's checks hear from the reads this pass just made,
    * never from a read of their own (waiting-for-checks-adds-no-github-read). A nudge's pass judges only its workspaces.
    */
-  checkWatches: Pick<CheckWatches, "watched" | "evaluate"> | null = null;
+  checkWatches: (Pick<CheckWatches, "watched" | "evaluate"> & Partial<Pick<CheckWatches, "outsideKeys" | "awaited">>) | null = null;
   /** Scheduled tasks (server/scheduled-tasks.ts): a task's time trigger fires from the pass its due time started. */
   scheduledTasks: Pick<ScheduledTasks, "evaluate"> | null = null;
   /** Since when nothing moves each task (server/stop-clock.ts): read after every pass, at most once a minute. */
@@ -539,6 +540,21 @@ export class Engine {
   outdatedAsks: Pick<OutdatedAsks, "evaluate"> | null = null;
   /** The git part of `finished` (server/finish-git.ts): a few checkouts read after every pass, each at most every 10 min. */
   finishGit: { evaluate(): Promise<void> } | null = null;
+  /**
+   * The PRs of resting workspaces that an agent waits on with tell_me_when, at their usual pace. The workspace keeps resting:
+   * somebody else's question is no use of it, so its agents aren't looked at and a parked Auto-send stays parked.
+   */
+  private async readAwaited(workspaces: readonly Workspace[], affected?: ReadonlySet<string>): Promise<void> {
+    const keys = this.checkWatches?.awaited?.();
+    if (!keys?.size) return;
+    const resting = workspaces.filter(w => w.dormant && w.enable_tracking && !w.archived && (!affected || affected.has(w.id)) && w.prs.some(p => keys.has(p.key)));
+    if (!resting.length) return;
+    const seen = await this.github.observe(resting.flatMap(w => w.prs.filter(p => keys.has(p.key))), { background: true, watched: this.checkWatches!.watched() });
+    const news = (p: Workspace["prs"][number]) => { const o = keys.has(p.key) ? seen.get(p.key) : undefined; return o && (o.error !== p.error || !!o.snapshot && JSON.stringify(o.snapshot) !== JSON.stringify(p.snapshot)) ? o : null; };
+    for (const { id } of resting.filter(w => w.prs.some(news))) await this.store.mutateWorkspace(id, w => {
+      for (const p of w.prs) { const o = news(p); if (!o) continue; p.error = o.error; if (o.snapshot) recordSnapshot(p, o.snapshot, this.now()); }
+    });
+  }
   private restingDeploys = new RestingDeploys();
   /**
    * Resting workspaces' unconfirmed deploys (a-resting-workspace-still-learns-its-deploy): only the deploy check is
@@ -1079,16 +1095,20 @@ export class Engine {
   }
   /**
    * Every start: a batch its record shows as going out (sending, uncertain) with no queue item joins the queue as
-   * `uncertain`, so the chat is read before it goes again (the upgrade from 2.0's sender, or a lost queue.json).
+   * `uncertain`, so the chat is read before it goes again (the upgrade from 2.0's sender, or a lost queue.json). A repair
+   * on its way to a PR's own agent too (OwnerRepairs.missing).
    */
   async adoptBatches(): Promise<void> {
     if (!this.queue) return;
     const queue = this.queue;
     const inputs: QueueItemInput[] = [];
     const at = new Date(this.now()).toISOString();
-    for (const w of (await this.store.snapshot()).workspaces) for (const b of w.batches) {
-      if (!["sending", "uncertain"].includes(b.state) || queue.get(repairItemId(w.id, b.id))) continue;
-      inputs.push({ ...this.repairItem(w, b, false), state: "uncertain", nextAt: at, envelope: { messageId: b.messageId, to: b.recipientAgentId, at: b.sentAt ?? b.createdAt }, createdAt: b.createdAt });
+    for (const w of (await this.store.snapshot()).workspaces) {
+      for (const b of w.batches) {
+        if (!["sending", "uncertain"].includes(b.state) || queue.get(repairItemId(w.id, b.id))) continue;
+        inputs.push({ ...this.repairItem(w, b, false), state: "uncertain", nextAt: at, envelope: { messageId: b.messageId, to: b.recipientAgentId, at: b.sentAt ?? b.createdAt }, createdAt: b.createdAt });
+      }
+      inputs.push(...this.ownerRepairs.missing(w, at));
     }
     await queue.adopt("batches-v1", inputs);
   }

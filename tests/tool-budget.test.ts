@@ -73,6 +73,8 @@ test("each role's tool list stays inside its token budget", () => {
 // 2026-12-23 (any-agent-starts-a-workspace): total 17,400 → 18,100 for start_workspace, listed directly (~735 B, ~185
 // tokens): an agent the developer asked for a workspace searched three times and read Paseo's documentation twice to
 // find the tools for it, so this one is there without a search.
+// 2026-12-28 (a-wait-ends-with-one-message-and-its-note): the total stays. tell_me_when takes a little more than
+// wait_for_checks, its old name, and update_obligation gave up what it said about sleep loops, CI and due tasks.
 const TOOL_BYTES = { total: 18_100, perTool: 3_000, description: 850 };
 const sent = (t: { name: string; description: string; inputSchema: unknown }) => JSON.stringify({ name: `mcp__paseo__follow_${t.name}`, description: t.description, input_schema: t.inputSchema }).length;
 

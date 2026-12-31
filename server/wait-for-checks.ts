@@ -25,7 +25,7 @@ type Deps = {
   /** Why GitHub is off on the host (works-without-github), or null: then nothing is watched and the answer says so. */
   githubOff?: () => Promise<GithubOff | null>;
 };
-type Answer = { text: string; waiting: string[]; done: { pr: string; result: string; text: string }[]; notFollowed: string[] };
+export type Answer = { text: string; waiting: string[]; done: { pr: string; result: string; text: string }[]; notFollowed: string[] };
 
 /** GitHub off (works-without-github): nothing is watched, and the answer says what's missing and how to turn it on. */
 export function githubOffChecksAnswer(off: GithubOff, prs?: string[]): Answer {

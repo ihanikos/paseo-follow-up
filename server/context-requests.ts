@@ -2,7 +2,7 @@ import { clipText } from "../shared/clip-text";
 import { join } from "node:path";
 import { randomBytes } from "node:crypto";
 import type { LookBack, LookedBack } from "./turn-timeline";
-import { WriteBehind } from "./write-behind";
+import { unlocked, WriteBehind } from "./write-behind";
 import { compactionOnly } from "./inbox-classifier";
 import { answerInChat, answerInTurn, type TurnAnswer } from "./turn-answer";
 import { compactionFailed } from "../shared/full-conversation";
@@ -103,6 +103,10 @@ export class ContextRequests {
   }
   async flush(): Promise<void> { await this.persist.flush(); }
 
+  /**
+   * What an older version's file says is given back in the new form at once, and written by the first read after the lock:
+   * until then the previous worker may still save it (nothing-from-before-the-lock-is-kept), and a read never fails for that.
+   */
   private async load(): Promise<ContextFile> {
     if (this.value) return this.value;
     let value: ContextFile;
@@ -116,9 +120,15 @@ export class ContextRequests {
     const at = new Date(this.now()).toISOString();
     const stuck = value.requests.some(r => r.target === "overseer" && r.state === "asking");
     this.value = stuck ? { version: CONTEXT_VERSION, notes: value.notes, requests: value.requests.map(r => r.target === "overseer" && r.state === "asking" ? { ...r, state: "chat" as const, settledAt: at } : r) } : value;
-    if (stuck || migrated) this.persist.set(this.value);
+    if ((stuck || migrated) && !this.persist.waiting) this.persist.set(this.value);
     return this.value;
   }
+  /**
+   * What a change starts from, taken once load() is done and never from what load() returns: of two changes in one tick,
+   * both would get the same copy, and the second save would lose the first. Gone again when the other one was refused
+   * during the wait for the lock, so this one is too.
+   */
+  private latest(): ContextFile { if (!this.value) throw unlocked(); return this.value; }
   private save(requests: ContextRequest[], notes: SentNote[] = this.value?.notes ?? []): void {
     this.value = contextFileSchema.parse({ version: CONTEXT_VERSION, requests: pruneContext(requests, this.now()), notes: pruneNotes(notes, this.now()) });
     this.persist.set(this.value);
@@ -136,7 +146,7 @@ export class ContextRequests {
 
   /** Records a note from Catch up as queued; the caller enqueues it under the note's id. */
   async sendNote(input: { workspaceId: string | null; agentId: string; cardKey: string; words: string }, by: string): Promise<SentNote> {
-    const { requests, notes = [] } = await this.load();
+    await this.load(); const { requests, notes = [] } = this.latest();
     let id: string;
     do id = `note-${randomBytes(4).toString("hex")}`; while (notes.some(n => n.id === id));
     const note: SentNote = { id, workspaceId: input.workspaceId, agentId: input.agentId, cardKey: input.cardKey, words: clipText(input.words.trim(), 200), by, state: "queued", at: new Date(this.now()).toISOString(), sentAt: null, error: null };
@@ -144,7 +154,7 @@ export class ContextRequests {
     return note;
   }
   private async updateNote(id: string, change: (n: SentNote) => SentNote): Promise<SentNote | null> {
-    const { requests, notes = [] } = await this.load();
+    await this.load(); const { requests, notes = [] } = this.latest();
     const i = notes.findIndex(n => n.id === id);
     if (i < 0) return null;
     const next = change(notes[i]);
@@ -167,7 +177,7 @@ export class ContextRequests {
    * own): asking again while it's open returns that one (`fresh: false`). A free question (no card) is always new.
    */
   async ask(input: AskInput, by: string, askedOf: string | null): Promise<{ request: ContextRequest; fresh: boolean }> {
-    const { requests } = await this.load();
+    await this.load(); const { requests } = this.latest();
     const card = input.cardKey;
     const open = card ? requests.find(r => r.state === "asking" && sameCard(r, { workspaceId: input.workspaceId, cardKey: card })) : undefined;
     if (open) return { request: open, fresh: false };
@@ -195,7 +205,7 @@ export class ContextRequests {
   private async noteOnly(input: { workspaceId: string; agentId: string; question: string }): Promise<{ request: ContextRequest; already: boolean }> {
     const ask = clipText(plainQuestion(input.question), 2000);
     if (!ask) throw new Error("note_question: give question, the developer's words.");
-    const { requests } = await this.load();
+    await this.load(); const { requests } = this.latest();
     const open = requests.findLast(r => r.state === "asking" && r.askedOf === input.agentId && (r.via === "chat" || !!r.deliveredAt && sameWords(r.ask, ask)));
     if (open) {
       if (open.via !== "chat" || open.ask === ask) return { request: open, already: true };
@@ -211,7 +221,7 @@ export class ContextRequests {
   }
 
   private async update(id: string, change: (r: ContextRequest) => ContextRequest | null): Promise<ContextRequest | null> {
-    const { requests } = await this.load();
+    await this.load(); const { requests } = this.latest();
     const i = requests.findIndex(r => r.id === id);
     if (i < 0) return null;
     const next = change(requests[i]);

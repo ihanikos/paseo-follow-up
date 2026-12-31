@@ -234,6 +234,12 @@ export function parsePrRef(ref: string): { repo: string | null; number: number; 
   return bare ? { repo: null, number: Number(bare[1]), forge: "github" } : null;
 }
 
+/** `owner/repo:branch`, for a branch that may have no PR yet. GitHub only: no PR reference of any forge looks like this. */
+export function parseBranchRef(ref: string): { repo: string; branch: string } | null {
+  const m = new RegExp(`^(${SEG}/${SEG}):([^\\s:~^?*[\\\\]{1,250})$`).exec(ref.trim());
+  return m ? { repo: m[1]!, branch: m[2]! } : null;
+}
+
 /** GitHub paths under github.com that aren't a repository. */
 const NOT_A_REPO = new Set(["orgs", "settings", "notifications", "pulls", "issues", "marketplace", "explore", "topics", "search", "sponsors", "login", "new", "users", "apps", "features", "enterprise"]);
 /**

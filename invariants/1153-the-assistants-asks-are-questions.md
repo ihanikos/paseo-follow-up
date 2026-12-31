@@ -4,7 +4,7 @@
    sees it). Every surface answers that one question: the top of its side panel ("Asks you", Home's `NeedsYouBlock`),
    its chat card, its sidebar row ("Asks you · 2 · <first ask>") and the Telegram or Slack message. An answer on any one
    settles the others, and the answer goes to the Assistant itself (`workspaceId: null` on the queue target, matched by
-   agent). Its tools and prompt carry no workspace-agent leftovers: no `wait_for_checks`, `make_main_agent` or Wait, no
+   agent). Its tools and prompt carry no workspace-agent leftovers: no `make_main_agent` or Wait, no
    done-per-turn `needs_you` paragraph, and `show_card` and `needs_you` describe its own chat.
    2026-12-21, the developer: the Assistant "can ask me questions and ... needs you ... inside the transcript. And on
    the sidebar it displays [one]. But I can't see in the assistant, in one place, all the stuff that need me." Its

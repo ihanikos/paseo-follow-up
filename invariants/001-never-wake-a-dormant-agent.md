@@ -12,7 +12,7 @@
    (`sendWait` `stale`, "this agent hasn't been in use lately, so it waits for you"), and the limit of invariant 133
    paces the rest. **A working agent is in use** (`a-working-agent-is-in-use`): use is the developer's last message or
    the main agent's own work (`recentlyUsed`, `Workspace.mainUseAt`, marked hourly at most by `markInUse`): its own
-   Follow-up calls (`OWN_USE_CALLS`: cards, tasks, sync, `register_pr`, questions, `wait_for_checks`), a turn another
+   Follow-up calls (`OWN_USE_CALLS`: cards, tasks, sync, `register_pr`, questions, `tell_me_when`), a turn another
    agent or its own schedule started (`ownTurn`), and a message it asked for (`OWN_USE_KINDS`: a time trigger, a
    `wait_for_checks` verdict, an answer). Follow-up's repair, recovery and bookkeeping turns never count, nor any call
    made in one, so a forgotten agent can't keep itself in use. Every signal is one Follow-up already has (its RPCs,

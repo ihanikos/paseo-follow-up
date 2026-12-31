@@ -58,6 +58,17 @@ export function openFlags(o: { recovery: boolean; root: boolean; overseer: boole
   return { recovery: o.recovery, brief: !o.recovery && (o.mainBrief || (o.root && o.inbox)), root: o.root && !o.recovery, overseer: o.overseer && !o.recovery, off: o.off };
 }
 
+/**
+ * an-old-tool-name-still-works. A session's model keeps calling the names its tools had when it opened, and Paseo serves a
+ * tool only when it is attached. An agent whose record is older than the rename (`names` missing) keeps the old name
+ * attached for good; one that opens for the first time never lists it.
+ */
+export const nativeRecord = (instance: string, renamed: boolean) => ({ instance, names: 2, ...(renamed ? { renamed: true } : {}) });
+export async function openedWithOldNames(file: string): Promise<boolean> {
+  const before = await readFile(file, "utf8").then(t => JSON.parse(t) as { names?: number; renamed?: boolean } | null).catch(() => null);
+  return !!before && (before.renamed === true || !before.names);
+}
+
 /** The records kept per agent: which worker attached its tools, what each role can call, the instructions a turn-end message brought. */
 export const SESSION_FILE = /^(?:native|tools|message)-([\w-]+)\.json$/;
 /** A record younger than this is kept even for an agent Paseo doesn't list yet (an agent's first session: invariant 118). */

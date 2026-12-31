@@ -155,6 +155,7 @@ const SKIP = [/-source\.ts$/, /^server\/report-issue\//, /^server\/call-plugin\/
 /** Files that may keep their own GitHub-only parse, with why. Each must still need it. */
 const EXEMPT: Record<string, string> = {
   "shared/changelog.ts": "reads the plugin's own package.json repository field, which names Follow-up's GitHub repository",
+  "server/agent-hook.mjs": "names the PR a gh polling loop looks at (pollFor): GitHub's own commands and URLs, in a plain JS hook that can't import the TypeScript module",
 };
 const RULES: [string, RegExp][] = [
   ["an owner/name regex", /\[\\w\.-\][+*]\)?\\\/\(?\[\\w\.-\]/],

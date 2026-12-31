@@ -9,7 +9,7 @@ import { featureToolsOff } from "./features.mjs";
 
 // Tool names that read unambiguously in prose: the underscore names a session can list (server/mcp.mjs ROLE_TOOLS and
 // the Overseer's; a test checks it). Action names stay bare: they run through run_action, never as follow_<name>.
-export const TOOL_NAMES = ["workspace_status", "workspace_now", "sync_workspace", "enroll_workspace", "register_pr", "exclude_stack", "update_obligation", "acknowledge_batch", "ask_question", "record_answer", "withdraw_question", "show_card", "link_item", "unlink_item", "needs_you", "declare_done", "agent_digest", "route_candidates", "send_to_agent", "start_workspace", "make_main_agent", "note_question", "context_reply", "wait_for_checks", "find_action", "run_action"];
+export const TOOL_NAMES = ["workspace_status", "workspace_now", "sync_workspace", "enroll_workspace", "register_pr", "exclude_stack", "update_obligation", "acknowledge_batch", "ask_question", "record_answer", "withdraw_question", "show_card", "link_item", "unlink_item", "needs_you", "declare_done", "agent_digest", "route_candidates", "send_to_agent", "start_workspace", "make_main_agent", "note_question", "context_reply", "tell_me_when", "find_action", "run_action"];
 const atToolPattern = /* @__PURE__ */ (() => new RegExp(`(?<![\\w])(${TOOL_NAMES.join("|")})(?![\\w])`, "g"))();
 /** Names Follow-up's tools the way the agent has them: follow_<name> for native tools, the bare name on the bridge. */
 export function named(text, isNative) { return isNative ? text.replace(atToolPattern, "follow_$1") : text; }
@@ -194,18 +194,26 @@ export const elsewhereLine = workflow => (workflow?.elsewhere ?? []).map(e => `I
  * shell command polls GitHub for CI: said at most once per turn, never blocking (the-polling-nudge-never-blocks).
  * The hook already runs on every PostToolUse (no matcher), so this costs no new process.
  */
-export const checksLine = "To wait for CI after pushing, call wait_for_checks and end your turn; don't poll GitHub (gh pr checks --watch, gh run watch, sleep loops).";
-export const pollNudge = "That command polls GitHub for CI, which spends the developer's shared GitHub budget. Stop it, call wait_for_checks with the PR (no prs = every open PR of this workspace) and end your turn: Follow-up messages you once when the checks finish, from reads it already makes. A single gh pr checks to look once is fine.";
-/** checksLine and pollNudge for a GitLab workspace (mode "gitlab"): its pipelines, glab's commands. */
-export const checksLineGitlab = "To wait for CI after pushing, call wait_for_checks and end your turn; don't poll GitLab (glab ci status --live, glab ci view, sleep loops).";
-export const pollNudgeGitlab = "That command polls GitLab for CI. Stop it, call wait_for_checks with the merge request (no prs = every open one of this workspace) and end your turn: Follow-up messages you once when the pipeline finishes, from reads it already makes. A single glab ci status to look once is fine.";
+export const checksLine = "To wait for CI after pushing, call tell_me_when and end your turn; don't poll GitHub (gh pr checks --watch, gh run watch, sleep loops).";
+/**
+ * The nudge for a loop that polls a forge (an-agent-is-told-the-call-it-needs): it names the exact call for what the loop
+ * looks for, with the PRs or the branch the command names. `ask`: pollFor's answer (server/agent-hook.mjs).
+ */
+export const pollNudge = (ask = { events: [], about: [] }, { lab = false } = {}) => {
+  const about = ask.about.length ? { about: ask.about } : ask.events.some(e => e !== "checks") ? { about: ["<the PR>"] } : {};
+  const lead = lab ? "That command polls GitLab. Stop it" : "That command polls GitHub, which spends the developer's shared GitHub budget. Stop it";
+  const events = ask.events.length && String(ask.events) !== "checks" ? { events: ask.events } : {};
+  return `${lead}, call tell_me_when(${JSON.stringify({ ...about, ...events })}) and end your turn: Follow-up messages you once when it happened, at once when something goes wrong${about.about ? "" : " (no about: every open PR of this workspace)"}. Looking once is fine (${lab ? "a single glab ci status" : "a single gh pr checks"}).`;
+};
+/** checksLine for a GitLab workspace (mode "gitlab"): its pipelines, glab's commands. */
+export const checksLineGitlab = "To wait for CI after pushing, call tell_me_when and end your turn; don't poll GitLab (glab ci status --live, glab ci view, sleep loops).";
 /** The checks line for this workspace's mode. */
 export const checksLineFor = workflow => {
   // Each repository keeps its own (#796, invariant 818): a workspace on both forges hears both.
   const labs = [workflow?.mode, ...(workflow?.elsewhere ?? []).map(e => e.mode)].map(m => m === "gitlab");
   return labs.every(Boolean) ? checksLineGitlab : labs.some(Boolean) ? checksLineBoth : checksLine;
 };
-export const checksLineBoth = "To wait for CI after pushing, call wait_for_checks and end your turn; don't poll GitHub or GitLab (gh pr checks --watch, glab ci status --live, sleep loops).";
+export const checksLineBoth = "To wait for CI after pushing, call tell_me_when and end your turn; don't poll GitHub or GitLab (gh pr checks --watch, glab ci status --live, sleep loops).";
 /**
  * update_obligation's rules that matter only once a field is set (invariant 208, agent-text-has-one-home): said in the
  * reply of the call that sets it, never in the tool's description or the session text.
@@ -322,7 +330,7 @@ export const waitWakeLine = ({ id, title, fact }) => `Task ${id} "${oneLine(titl
 export const waitWakeText = ({ lines, more = 0, forMain = false }) => `Follow-up: what ${lines.length + more > 1 ? "these tasks" : "this task"} waited for happened${forMain ? `, and the agent that had ${lines.length + more > 1 ? "them" : "it"} is gone, so it comes to you` : ""}.\n\n${lines.map(l => `- ${l}`).join("\n")}${more ? `\n- and ${more} more, which you'll hear next.` : ""}\n\nDo what was waiting for it. Then close the task with evidence, or say what it waits for next (update_obligation).`;
 /** A routed PR's watch message to the agent that asked (pr-events-go-to-the-pr-owner): who has it, so it doesn't fix it too. */
 export const routedVerdictLine = (who, failing) => `With ${who}${failing ? ", who gets the repair" : ""}; merges are yours.`;
-/** wait_for_checks' reply line for routed PRs: the coordinator hears too; the caller ends its turn as usual. */
+/** tell_me_when's reply line for routed PRs: the coordinator hears too; the caller ends its turn as usual. */
 export const routedWaitLine = refs => `With their coordinators, who also get their results and repairs: ${refs.join(", ")}. Merges are yours.`;
 /**
  * a-hand-off-carries-its-task (shared/task-links.ts): the hook's one line after a create_agent or `paseo run` whose brief
