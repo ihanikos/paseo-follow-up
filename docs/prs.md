@@ -1432,7 +1432,7 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
   to that same page's owner there, and to the view's own host everywhere else, as they did before. So with several hosts
   the merged page's box holds only its owner's review: one started in a view on another host isn't in it, and one
   started on the page leaves it when the owner changes (another host's workspace tracks the PR, or none does and
-  another host becomes the Assistant's). It stays on its host. Submit names the comments the box shows (`shown`), and a host that lacks one refuses it. A call that names its host (`at`, invariant 1465.4) goes there or nowhere, whoever owns the PR. On the Pull requests page a link in a PR's description opens in the page's own pane, whose Close returns
+  another host becomes the Assistant's). It stays on its host. Submit names the comments the box shows (`shown`), with the setting on or off: a host that lacks one, or has one more (added in a second window or by an agent since), refuses it, and the box shows the current list. A call that names its host (`at`, invariant 1465.4) goes there or nowhere, whoever owns the PR. On the Pull requests page a link in a PR's description opens in the page's own pane, whose Close returns
   to the PR it was read from; picking another PR (a row, a key, a stack's switch) starts over, so Close then closes the
   pane (`usePaneTrail`). A surface with no host at all falls back to the page.
 - **Reviews on the description** (invariants 384, 385; `shared/pr-review.ts`, `server/pr-review.ts`,

@@ -490,7 +490,7 @@ export function usePanelSlot(key: string | null, press: object | null, label: st
     const was = mine.current; mine.current = null;
     // A second live copy of the owner (Paseo can mount a popover's content twice) leaves the press to the one that has it open, and is drawn again without it.
     if (spent() && open?.content.by === press) { by.current = null; setStranded({}); return; }
-    if (!key || spent()) { by.current = null; if (was) closePanel(was); if (key) onClose(); return; }
+    if (!key || spent()) { by.current = null; setStranded(false); if (was) closePanel(was); if (key) onClose(); return; }
     if (press) presses.add(by.current = press);
     const c = content(), ok = openPanel(c);
     if (ok) mine.current = c; else if (was) dropPanel(was);

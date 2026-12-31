@@ -333,7 +333,15 @@ test("a copy knows its host from its place in the merged list before any surface
   rpc.reply = () => Promise.resolve({ key: "example/app#142", comments: [], summary: "" });
   function Read() { read = usePrRpc(prReviewRpc as never) as never; return null; }
   await act(async () => { r = create(createElement(Read, null)); });
-  try { assert.equal((await read({ key: "example/app#142" })).host, "kiln"); } finally { rpc.reply = was; await act(async () => { r.unmount(); }); }
+  // And an answer this copy gives for an owner that never got the call says that it is this copy's.
+  const { registerSettingsCopy } = await import("../client/settings-host"); let detail!: (i: unknown) => Promise<{ pr: { host?: string } }>;
+  const copies = ["harbor", "kiln"].map(host => registerSettingsCopy({ workspaceIds: () => [], subscribe: () => () => undefined, knownHost: () => host, open: () => undefined, tracksPr: () => host === "harbor", rpc: async () => { throw new Error("Paseo host is disconnected: srv_harbor"); } } as never));
+  function Detail() { detail = usePrRpc(prDetailRpc as never) as never; return null; }
+  try {
+    assert.equal((await read({ key: "example/app#142" })).host, "kiln");
+    rpc.reply = () => Promise.resolve({ pr: { key: "example/app#142" } }); await act(async () => { r.update(createElement(Detail, null)); });
+    assert.equal((await detail({ key: "example/app#142" })).pr.host, "kiln");
+  } finally { copies.forEach(c => c.remove()); rpc.reply = was; await act(async () => { r.unmount(); }); }
 });
 
 test("another PR replaces the one open: never two panels", async () => {

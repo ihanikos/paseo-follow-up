@@ -598,7 +598,7 @@ const WAYS: Record<string, { /** Built for each row, as Home's pane; else one fo
   "the owner first, then the host": { away: [{ owner: false }, { host: false }], back: [{ host: true, owner: true }] },
   "the host alone": { away: [{ host: false }], back: [{ host: true }] },
   "another screen": { away: [{ screen: 0 }], back: [{ screen: 1 }], navigates: true },
-  "Paseo's rebuild across 768 px": { away: [], back: [{ screen: 2 }] },
+  "Paseo's rebuild of the view": { away: [], back: [{ screen: 2 }] },
   "the PR left the workspace and returned": { away: [{ prs: false }], back: [{ prs: true }] },
 };
 test("only a press opens a workspace's PR: whichever way its view went, back there nothing opens and nothing starts", async () => {
@@ -734,6 +734,7 @@ test("a press opens its PR once while the popover's content is mounted twice, an
       for (const n of [1, 2]) {
         await pill.press(intent); await tick(60);
         assert.deepEqual([pill.plain.prOpen(), pill.drawn(), pill.kept()], [true, 1, true], `${at}: press ${n} opens one`);
+        if (width === 1440) assert.equal(pill.checks(), intent ? n : 0, `${at}: press ${n} reads its merge plan once`);
         await act(async () => { pill.plain.closePanel(); }); await tick(60);
         assert.deepEqual([pill.plain.prOpen(), pill.drawn(), pill.kept()], [false, 0, false], `${at}: closed for good`);
       }
