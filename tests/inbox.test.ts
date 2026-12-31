@@ -877,6 +877,15 @@ test("D3: of two subagents' prompts with one request id, answering either leaves
     } finally { await done(); }
   });
 });
+test("D3: two parents' subagents with one request id: answering one clears its own parent's flag", async () => {
+  const [one, two] = ["one", "two"].map(id => agent({ id, parentAgentId: `main-${id}`, pendingPermissionIds: ["p"] })) as [AgentInfo, AgentInfo];
+  const { inbox, rows, done } = await unlisted([...["main-one", "main-two"].map(id => agent({ id, pendingPermissionIds: [] })), one, two]);
+  try {
+    for (const sub of [one, two]) await inbox.permissionRequested(sub, { id: "p", title: "Push?" });
+    await inbox.permissionResolved(one, "p");
+    assert.deepEqual([(await rows()).filter(r => r.length > 1), inbox.pendingPermissions()], [[["main-two", "permission"]], ["main-two"]]);
+  } finally { await done(); }
+});
 test("D3: a helper's prompt is asked about only while the row it is on can clear: not once that agent is archived, and again when it is back", async () => {
   const clock = { now: Date.parse(at(1)) }, main = agent({ id: "main", pendingPermissionIds: [] }), helper = agent({ id: "helper", parentAgentId: "main", background: true, pendingPermissionIds: ["p"] });
   let reads = 0;

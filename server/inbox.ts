@@ -706,10 +706,11 @@ export class Inbox {
     return background ? null : current;
   }
 
-  /** A helper's turn raises nothing. One that was a followed workspace's main agent may still hold a failure or a pause
-   * from then: this turn ends it, as any agent's does, so it isn't back once the workspace is followed again. */
+  /** A helper's turn raises nothing. One that was a followed workspace's main agent may still hold a failure, a pause or
+   * a quota stop from then: this turn ends it, as any agent's does, so it isn't back once the workspace is followed again. */
   private async helperStarted(agentId: string): Promise<void> {
-    if ((await this.store.snapshot()).entries[agentId]?.needs) await this.apply([{ agentId, event: { type: "message", from: "automation" }, brief: () => ({ type: "turn_start" }) }]);
+    const e = (await this.store.snapshot()).entries[agentId];
+    if (e?.needs || e?.quota) await this.apply([{ agentId, event: { type: "message", from: "automation" }, brief: () => ({ type: "turn_start" }) }]);
   }
 
   async turnStarted(agent: InboxAgent, turnId?: string | null): Promise<void> {

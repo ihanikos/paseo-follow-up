@@ -153,7 +153,8 @@ one-group filter, keyboard walk, Display's filters, search, phones), but its num
     helper) is itself asked about, at most once per 30 seconds, and no answer holds too. The same decides how long a
     prompt is remembered once its flag was cleared another way (no Stop-hook nudge meanwhile). The worker remembers
     who asked only until it restarts: after that, a helper's own prompt leaves its parent's row at the next check,
-    also while the helper still shows it. A prompt from before Follow-up started ("import") waits for every agent that
+    also while the helper still shows it. Two agents' prompts with one request id are one flag on a shared row: it stays
+    until both are over, with the words of the last one asked (after a restart, the first answer clears it). A prompt from before Follow-up started ("import") waits for every agent that
     may report to the row's agent, and only Paseo's answer about each parent rules one out (`mayReportTo`). When the
     worker saw the prompt asked, another agent whose prompt has the same request id holds the row only if the list
     can't rule out that it reports to the row's agent: a child whose parent the list lacks still holds it. A check
