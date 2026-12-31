@@ -5,6 +5,9 @@
    A turn that already ran when the message joined it had it only if the Assistant wrote in that conversation, or called
    a tool after it: else the message waits for its own turn, two minutes from that end, and then goes again
    with no line and no outage, later each time it is missed.
+   The end of a turn is told only once its rows are read. Until then it isn't known yet, never "none": only two minutes
+   after the last turn was seen running does the message count as never started, so an end that never comes still sends
+   it again. An end told later than that still counts, unless the message went again already.
    A finished turn that couldn't be read may have only compacted: the message is done if the Assistant wrote in that
    conversation, else the turn is read again for two minutes, and the message goes again if that shows no answer.
    A failed or stopped turn sends it again: after the usage limit's reset, else after 5, 15, 30, 60 minutes, or as soon

@@ -140,6 +140,8 @@ export class LineOwed {
   private timer: ReturnType<typeof setTimeout> | null = null;
   private stopped = false;
   private last: OwedTurnEnd | null = null;
+  /** Since when no turn of the Assistant's was seen running, 0 when this worker saw none yet; null while one runs. */
+  private idle: number | null = 0;
   private readonly now: () => number;
   private readonly scale: number;
   constructor(private readonly o: LineOwedOptions) { this.now = o.now ?? Date.now; this.scale = o.scale ?? 1; }
@@ -179,6 +181,8 @@ export class LineOwed {
   private ended(s: State, o: Owed, end: OwedTurnEnd): void {
     if (o.left === null || o.agent !== end.agent || o.left > end.endedAt) return;
     if (end.compacted) return; // it answered nothing: the agent's next turn has the message
+    // Told late: what was taken for no turn at all was this one.
+    if (o.stopped?.kind === "unseen" && end.endedAt <= o.stopped.at) Object.assign(o, { stopped: null, due: null });
     // The turn that ran when it came, and never had it: its own comes next.
     if ((o.behind || end.forSend) && end.startedAt !== null && end.startedAt < o.left) { o.since = Math.max(o.since, end.endedAt); return; }
     // The same slack as in queued(): a turn this close before the message is the one it started.
@@ -265,6 +269,7 @@ export class LineOwed {
     let next = Infinity;
     const at = (when: number) => { next = Math.min(next, when); return when <= now; };
     const agent = await this.o.agent(), turn = agent ? this.o.turn(agent) : null;
+    this.idle = turn ? null : this.idle ?? now;
     for (const o of [...s.owed]) {
       const theirs = await this.o.theirs(o.line, o.chat);
       if (theirs === false) { this.done(s, o); continue; } // the line is someone else's now
@@ -281,8 +286,9 @@ export class LineOwed {
       if (o.unread) { if (!turn) at(o.unread.next); continue; }
       if (!s.owed.includes(o)) continue;
       if (o.left === null) await this.waiting(s, o, agent, turn, at, t);
-      else if (!o.stopped && !turn && at(Math.max(o.left, o.since) + t(OWED_START_MS + (o.missed && o.again ? againMs(o) : 0)))) {
-        // No turn, and none seen ending: it never started, or it ended while this worker didn't run.
+      else if (!o.stopped && !turn && at(Math.max(o.left, o.since, this.idle!) + t(OWED_START_MS + (o.missed && o.again ? againMs(o) : 0)))) {
+        // No turn, and none seen ending: it never started, or it ended while this worker didn't run. A turn's end
+        // is told only once its rows are read, so for that long after one ran it isn't known yet; an end that never comes counts as none.
         if (o.spoke) this.done(s, o);
         else if (o.missed) Object.assign(o, { due: now, stopped: { at: now, kind: "unseen", why: null, provider: null, until: null, planned: true } });
         else o.stopped = { at: now - t(OWED_SETTLE_MS), kind: "unseen", why: null, provider: null, until: null, planned: false };

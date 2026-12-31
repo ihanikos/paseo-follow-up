@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { againText, AGAIN_LINE, chatOfKey, LineOwed, OWED_FILE, OWED_READ_MS, OWED_SETTLE_MS, OWED_START_MS, OWED_STRAIGHT_MS, type LineOwedOptions, type OwedItem, type OwedMessage, type OwedTurnEnd } from "../server/line-owed";
+import { OWED_AGAIN_MS, againText, AGAIN_LINE, chatOfKey, LineOwed, OWED_FILE, OWED_READ_MS, OWED_SETTLE_MS, OWED_START_MS, OWED_STRAIGHT_MS, type LineOwedOptions, type OwedItem, type OwedMessage, type OwedTurnEnd } from "../server/line-owed";
 import { channelInput, isUnproven } from "../shared/channel";
 import { answerReport } from "../shared/answer-report";
 import { decisionReport } from "../shared/decision-report";
@@ -362,6 +362,39 @@ test("a message Paseo queued behind a long turn gets its moment to start when th
   const m = message(1); await take(m); await reach(m.key, { behind: true }); await pass(10 * MIN); const said = f.said.length;
   await end("completed"); await pass(1_000); f.turn = { at: f.now }; await pass(MIN); await end("completed");
   assert.deepEqual([await kept(), f.sent.length, f.said.length], [[], 0, said]);
+});
+
+test("the end of a turn that is still being read isn't known yet: no line, and the message isn't sent again", async t => {
+  for (const reading of [2_000, OWED_START_MS - 1_000]) {
+    const { f, message, take, reach, end, kept, pass } = await fixture(t);
+    f.turn = { at: START - 10 * MIN };
+    const m = message(1); await take(m); await reach(m.key); await pass(5 * MIN); const said = f.said.length, at = f.turn.at;
+    f.turn = null; await pass(0); await pass(reading); // Paseo says the turn is over; its rows aren't read yet
+    assert.deepEqual([await kept(), f.sent.length, f.said.length], [[m.key], 0, said]);
+    f.turn = { at }; await end("completed");
+    await pass(24 * 60 * MIN); assert.deepEqual([await kept(), f.sent.length, f.said.length], [[], 0, said]);
+  }
+});
+
+test("a turn whose end never comes: after two minutes the message goes again, also when the worker restarted in between", async t => {
+  for (const restarted of [false, true]) {
+    const { f, message, take, reach, kept, pass, restart } = await fixture(t);
+    f.turn = { at: START - 10 * MIN };
+    const m = message(1); await take(m); await reach(m.key); await pass(5 * MIN); const said = f.said.length;
+    f.turn = null; await pass(0); // the read hangs, fails, or the agent is gone: nobody tells its end
+    if (restarted) await restart();
+    await pass(OWED_START_MS); await pass(OWED_AGAIN_MS[0]!);
+    assert.deepEqual([f.sent.map(x => x.key), f.said.length, await kept()], [[`${m.key}:again:1`], said + 1, [m.key]]);
+  }
+});
+
+test("an end told after those two minutes still counts: the message that turn answered isn't sent again", async t => {
+  const { f, message, take, reach, end, kept, pass } = await fixture(t);
+  const at = START - 10 * MIN; f.turn = { at };
+  const m = message(1); await take(m); await reach(m.key); await pass(5 * MIN);
+  f.turn = null; await pass(0); await pass(OWED_START_MS); const said = f.said.length;
+  f.now -= OWED_START_MS; f.turn = { at }; const told = end("completed"); f.now += OWED_START_MS; await told;
+  await pass(24 * 60 * MIN); assert.deepEqual([await kept(), f.sent.length, f.said.length], [[], 0, said]);
 });
 
 test("a turn Paseo stopped to make room for the message isn't the message's: nothing is said and it isn't sent again", async t => {
