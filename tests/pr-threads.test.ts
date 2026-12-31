@@ -144,6 +144,16 @@ test("a thread that was reopened on GitHub is resolved again, also when the kept
   assert.match(calls.at(-1)!.query, /resolveReviewThread/, "GitHub was told");
 });
 
+test("the read before an answer goes out says which comments this account wrote; what GitHub doesn't say isn't known", async t => {
+  const dir = await tempDir(t, "pr-threads-"), d = deps({ dir, calls: [] }), kept = d.repoApi.graphql, asked: string[] = [];
+  const three = [true, false, undefined].map((mine, i) => ({ ...comment(`c${i}`, "rin-q", "Renamed.", "2026-03-08T09:00:00Z"), ...(mine === undefined ? {} : { viewerDidAuthor: mine }) }));
+  d.repoApi = checkedApi({ ...d.repoApi, graphql: async (...a: Parameters<typeof kept>) => a[1].includes("nodes(ids:")
+    ? (asked.push(a[1]), { data: { repository: { pullRequest: { state: "OPEN" } }, nodes: [{ id: "PRRT_one", isResolved: false, viewerCanReply: true, viewerCanResolve: true, comments: { nodes: three } }] } }) : kept(...a) } as typeof d.repoApi);
+  const inbox = trackPersistence(dir, new PrInbox(d));
+  assert.deepEqual((await inbox.threadTails(KEY, ["PRRT_one"])).threads.get("PRRT_one")!.comments.map(c => c.own), [true, false, undefined]);
+  assert.match(asked[0]!, /comments\(last: \d+\) \{ nodes \{[^}]*\bviewerDidAuthor\b/, "GitHub is asked for it");
+});
+
 test("a read of a thread that ends after a write on it doesn't bring the older state back", async t => {
   const dir = await tempDir(t, "pr-threads-"), d = deps({ dir, calls: [] }), kept = d.repoApi.graphql;
   let go = () => {}, reading = false; const held = new Promise<void>(r => { go = r; });

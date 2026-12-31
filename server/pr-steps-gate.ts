@@ -316,7 +316,7 @@ export class StepGate {
         return { out, ...(comment ? { comment } : {}) };
       };
       const out = seen ? await this.d.answers.direct(key, thread, { act: reply ? "reply" : "resolve", ...(reply ? { body } : {}), by, saw: seen, ...(by === "setting" ? { may: () => this.allowed(act, "reply") } : {}) }, write) : (await write()).out;
-      await this.d.answers.done(key, thread).catch(() => undefined);
+      await this.d.answers.done(key, thread, reply ? "reply" : "resolve").catch(() => undefined);
       return out;
     };
   }

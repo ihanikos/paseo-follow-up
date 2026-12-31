@@ -529,7 +529,9 @@ instructions say the same whatever the setting (invariant `answers-wait-on-one-c
 - **Each goes out once** (invariant `an-answer-goes-out-once`): one queue in `PrAnswers` sends for the press and for the
   tool, one after another (`send`, `direct`), and reads the thread right before each post, since a worker that is being
   replaced may still be sending. Its very text there already as the newest comment: nothing is posted, the agent hears that
-  and goes on to the resolve. A `pr_reply` or `pr_resolve` goes by the thread as its dry run showed it (`newest`): when somebody wrote
+  and goes on to the resolve. A press does the same when the text is from the account that answers here (`own`), and resolves the thread if its
+  card said so, also when the agent sent that text while they pressed (`done` leaves what is pressed to the press). A press that comes after
+  that is told that the thread isn't resolved. A `pr_reply` or `pr_resolve` goes by the thread as its dry run showed it (`newest`): when somebody wrote
   since, or another answer went out there, nothing is sent and the agent reads again. Follow-up's own answer in between doesn't stop a
   resolve. A read that fails posts nothing. An answer an agent writes with `gh`, where the setting allows it, doesn't pass here.
 - **Agents may answer by now**: once the developer turns that on, the answers that wait go out by themselves, those that
