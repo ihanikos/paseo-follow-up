@@ -692,6 +692,8 @@ export class Inbox {
    * provided it still describes this launch. */
   private async turnAgent(agent: InboxAgent): Promise<InboxAgent | null> {
     let current = agent;
+    // The rows have it, and answer for it: it may have been a helper before its workspace was followed.
+    if (this.o.directory.status?.(agent.id)) this.backgroundAgents.forget([agent.id]);
     const background = await this.backgroundAgents.check(agent.id, async id => {
       const snapshot = await this.o.directory.agent(id);
       if (snapshot?.id === id && snapshot.workspaceId === agent.workspaceId &&
@@ -951,7 +953,12 @@ export class Inbox {
       if (here.some(a => a.pendingPermissionIds?.includes(requestId) && (!askers.length || askers.includes(a.id) || family.includes(a)))) continue;
       if (family.some(a => !a.pendingPermissionIds)) continue;
       // "import" stands for whatever prompt was up when the worker started; it clears once none is.
+      // An asker the list lacks (a helper) is asked about itself. No answer is no "answered".
       let held = false;
+      await eachAtOnce(askers.filter(id => !byId.has(id)), async id => {
+        const a = await withDeadline(this.o.directory.agent(id), this.parentMs, "Paseo didn't answer about an agent's prompt in time").catch(() => undefined);
+        if (a === undefined || a && !a.archivedAt && (a.pendingPermissionIds?.includes(requestId) ?? true)) held = true;
+      });
       if (requestId === "import") await eachAtOnce(family.filter(a => a.pendingPermissionIds!.length), async a => { if (await this.mayReportTo(a, rootId)) held = true; });
       if (held) continue;
       answered.push({ agentId: rootId, requestId, at });

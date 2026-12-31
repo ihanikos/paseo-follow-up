@@ -5,6 +5,7 @@ import { PaseoGateway, type Agent, type Daemon, type withDaemon } from "../serve
 import { DaemonDirectory } from "../server/directory";
 import { Inbox, type GuardPause } from "../server/inbox";
 import { daemonDirectory } from "../server/inbox-directory";
+import { isRowless } from "../server/background-agents";
 import { AgentCommands, CommandsStore } from "../server/agent-commands";
 import { SETTLE_MS, WorkspaceStatePublisher } from "../server/workspace-state";
 import { WORKSPACE_STATE_KEY, type WorkspaceState } from "../shared/workspace-state";
@@ -513,4 +514,32 @@ test("a background agent that just became its main agent takes its child's alert
   assert.deepEqual(await i.rows(), [["bot", "error"]]);
   i.directory.follows = async () => []; await i.directory.read({ fresh: true });
   assert.equal((await i.inboxDirectory.agent("bot", "parent"))?.listed, undefined, "the answer from before isn't kept");
+});
+
+test("a followed main agent with a plugin's helper label keeps its own turns, also when one ran before it was followed: its next turn clears what its child raised", async t => {
+  const main = { id: "bot", workspaceId: "w-bot", parentAgentId: null } as unknown as Parameters<Inbox["turnEnded"]>[0];
+  for (const before of [false, true]) await t.test(before ? "a turn before it was followed" : "followed from the start", async () => {
+    const i = await inboxOf([agent("bot", "w-bot", { labels: { "acme.helper": "1" } }), childOf("bot")]);
+    if (before) { i.follow(false); await i.rows(); await i.inbox.turnStarted(main, "t0"); await i.inbox.turnEnded(main, { kind: "completed" }, "t0"); i.follow(true); await i.rows(); }
+    await i.inbox.turnEnded(child, failed, "t1");
+    assert.deepEqual(await i.rows(), [["bot", "error"]]);
+    await i.inbox.turnStarted(main, "t2");
+    assert.deepEqual(await i.rows(), []);
+    await i.inbox.turnEnded(main, failed, "t2");
+    assert.deepEqual(await i.rows(), [["bot", "error"]], "its own failure");
+  });
+});
+
+test("a followed main agent looked up while archived is read again once it runs", async t => {
+  for (const [name, patch] of [["a background agent", { background: true }], ["a helper label", { labels: { "acme.helper": "1" } }]] as const) for (const still of [true, false]) await t.test(`${name}, ${still ? "still followed" : "not followed any more"}`, async () => {
+    const bot = agent("bot", "w-bot", { ...patch, archivedAt: iso(clock) } as Partial<Agent>), i = await inboxOf([agent("other", "w-bot"), bot, childOf("bot")]);
+    const looked = () => i.inboxDirectory.agent("bot", "parent");
+    assert.equal((await looked())?.archivedAt, iso(clock));
+    i.follow(still); await i.directory.read({ fresh: true });
+    assert.equal(i.directory.cached("bot"), undefined, "the list leaves an archived agent out");
+    assert.equal((await looked())?.archivedAt, iso(clock));
+    bot.archivedAt = null; i.directory.turnStarted({ id: "bot", workspaceId: "w-bot" } as never, "t1");
+    const now = (await looked())!;
+    assert.deepEqual([now.archivedAt, isRowless(now), !!i.directory.cached("bot")], [null, !still, still]);
+  });
 });

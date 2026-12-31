@@ -210,6 +210,29 @@ test("a Run that starts holds only the cards for its own command, in its own wor
   });
 });
 
+test("a command has an end to tell exactly when a look tells one: every state of its tab", async t => {
+  const dir = await tempDir(t, "terminal-runs-"), start = (at: number) => `start ${at} ${b64("make deploy")}\n`; let n = 0;
+  const ends = { "no end": [], "failed, told": [2], "failed": [2], "worked": [0], "stopped with Ctrl+C": [130], "failed twice, the first told": [2, 2], "failed and told, then worked": [2, 0] } as Record<string, number[]>;
+  for (const run of [false, true]) for (const [name, codes] of Object.entries(ends)) for (const last of ["", "runs", "another command"]) for (const closed of [false, true]) for (const marked of run ? [false, true] : [false]) for (const halted of run && last === "runs" ? [false, true] : [false]) {
+    const at = [run ? "a Run" : "a tab", name, last, closed && "closed", marked && "marked", halted && "halted"].filter(Boolean).join(", ");
+    let now = 60_000, up = true; const told: string[] = [], say = (what: string) => async () => { told.push(what); };
+    const home = join(dir, String(n++)), over = { shell: () => "/bin/bash", now: () => now, alive: () => up, asked: async () => true, worked: say("worked"), failed: say("failed"), stopped: say("stopped"), lost: say("lost"), watch: () => ({ look: async () => false, quiet: false }) };
+    const first = new TerminalRuns(home, over), folder = (await first.prepare(ask))!.args[1]!, events = join(folder, "events"); await first.stop();
+    let text = "ready 1 42\n"; codes.forEach((code, i) => { text += `${start(51_000 + i * 1_000)}end ${51_500 + i * 1_000} ${code}\n`; });
+    text += last === "runs" ? start(59_000) : last ? "other 59000\n" : "";
+    const save = async (more: object) => writeFile(join(folder, "run.json"), JSON.stringify({ ...ask, createdAt: 50_000, told: name.includes("told") ? 1 : 0, at: now, ...(run ? { terminal: "t1" } : {}), ...more }));
+    await writeFile(events, text); await save({ ...(marked ? { marked: 1 } : {}), ...(halted ? { halted: 59_500 } : {}) });
+    const runs = new TerminalRuns(home, over); await runs.restore(); up = !closed;
+    const before = await readFile(join(folder, "run.json"), "utf8"), pending = await runs.pending(ask.workspaceId, ask.command);
+    assert.equal(await readFile(join(folder, "run.json"), "utf8"), before, `${at}: asking changes nothing`);
+    // What is left to happen without a new press: a typed command starts, a tab that was opened for it gets it, and what runs ends.
+    if (!closed && (last === "runs" || marked || !run && !codes.length)) await writeFile(events, `${text}${last === "runs" ? "" : start(61_000)}end 62000 2\n`);
+    now += RETRY_WAIT_MS + 5_000; await runs.read(); await runs.read(); await runs.stop();
+    assert.equal(pending, told.length > 0, `${at}: told ${told.join(", ") || "nothing"}`);
+  }
+  assert.ok(n > 100, `${n} states`);
+});
+
 test("a closed tab, or an ask that is gone, claims nothing", async t => {
   const dir = join(await tempDir(t, "terminal-runs-"), "terminal-runs"); let asked = true, up = true;
   const { runs, heard } = harness(dir, "/bin/zsh", { asked: () => asked, alive: () => up }); t.after(() => runs.stop());

@@ -11,7 +11,8 @@ import { withDeadline } from "./delivery";
 import { localServerId } from "./workspace-agent";
 
 type Snapshot = Agent & { updatedAt?: string; parentAgentId?: string | null; requiresAttention?: boolean; attentionReason?: string | null; attentionTimestamp?: string | null };
-/** `listed`: read from the shared rows, which hold a background agent only as a followed workspace's main agent. */
+/** `listed`: read from the shared rows, which hold a background agent only as a followed workspace's main agent. One that
+ * is a helper by its label alone is no helper there: the developer works with it, so its own turns count. */
 const info = (a: Snapshot, listed: boolean): AgentInfo => ({
   id: a.id, workspaceId: a.workspaceId ?? null, parentAgentId: a.parentAgentId ?? a.labels?.["paseo.parent-agent-id"] ?? null,
   // A re-import can leave labels for a different parent. Never attach its host to the current parent.
@@ -19,7 +20,7 @@ const info = (a: Snapshot, listed: boolean): AgentInfo => ({
     ? null : a.labels?.["paseo.parent-server-id"] ?? null,
   title: a.title ?? null, status: liveStatus(a), archivedAt: a.archivedAt ?? null, updatedAt: a.updatedAt ?? null,
   lastUserMessageAt: a.lastUserMessageAt ?? null, requiresAttention: !!a.requiresAttention, attentionReason: a.attentionReason ?? null,
-  attentionTimestamp: a.attentionTimestamp ?? null, createdAt: a.createdAt ?? null, ...(isBackgroundAgent(a) ? { background: true, ...(listed ? { listed } : {}) } : {}),
+  attentionTimestamp: a.attentionTimestamp ?? null, createdAt: a.createdAt ?? null, ...(a.background === true || !listed && isBackgroundAgent(a) ? { background: true, ...(listed ? { listed } : {}) } : {}),
   ...(waitingCount(a) ? { backgroundWork: waitingCount(a) } : {}),
   pendingPermissionIds: Array.isArray(a.pendingPermissions) ? a.pendingPermissions.flatMap(p => typeof (p as { id?: unknown })?.id === "string" ? [(p as { id: string }).id] : []) : null,
 });
@@ -61,7 +62,8 @@ export function daemonDirectory(shared: DaemonDirectory = new DaemonDirectory(),
     const kept = parents.get(id);
     if (kept) {
       const agent = await kept.read;
-      if (agent?.background) return kept.archivedAt === undefined ? agent : { ...agent, archivedAt: kept.archivedAt };
+      // A followed workspace's main agent that runs again may be in the rows again, or not followed any more: asked again.
+      if (agent?.background && !(agent.listed && kept.archivedAt === null)) return kept.archivedAt === undefined ? agent : { ...agent, archivedAt: kept.archivedAt };
       // An archived parent that ran since is live again: the directory forgets its archive at the turn's start.
       if (!agent?.archivedAt || shared.withArchived([id], []).length) return agent;
       if (parents.get(id) === kept) parents.delete(id);
