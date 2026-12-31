@@ -5,7 +5,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
-import { mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, stat, unlink, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { RETRY_WAIT_MS, TerminalRuns, type TerminalRun } from "../server/terminal-runs";
@@ -142,7 +142,7 @@ test("a delegated child's card stays exactly while the asked command has an end 
     const at = (await runs.prepare(ask))!.args[1]!, events = join(at, "events");
     if (c.shown) await inbox.commandIs("child", asked.brief!.id, { running: { terminal: "t9", at: asked.brief!.at } });
     if (c.told) { await writeFile(events, failed); now = 52_000 + RETRY_WAIT_MS; await runs.read(); }
-    await (c.lines === null ? rm(events) : writeFile(events, c.lines)); up = !c.closed;
+    await (c.lines === null ? unlink(events) : writeFile(events, c.lines)); up = !c.closed;
     if (c.run) await writeFile(join(at, "run.json"), JSON.stringify({ ...JSON.parse(await readFile(join(at, "run.json"), "utf8")), terminal: "t9", at: now, ...c.run }));
     if (c.beside) for (const other of [{ ...ask, command: "make lint" }, { ...ask, workspaceId: "ws-2" }]) await runs.prepare(other);
     if (restarted) { await runs.stop(); runs = open(); void runs.restore(); }
