@@ -43,7 +43,7 @@ const parts = (was: unknown, now: unknown, path: string): string[] => isRecord(w
   ? [...new Set([...Object.keys(isRecord(was) ? was : {}), ...Object.keys(isRecord(now) ? now : {})])].flatMap(k => parts(isRecord(was) ? was[k] : undefined, isRecord(now) ? now[k] : undefined, `${path} ${k.replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase()}`))
   : JSON.stringify(was) === JSON.stringify(now) ? [] : [`${path}: ${plain(now)} (now ${plain(was)})`];
 
-export type WorkflowWords = { label: string; detail: string; exact: unknown; /** What of the label isn't about letting agents do more. */ besides: string; /** Something besides that changes too, not only the way it is set. */ other: boolean };
+export type WorkflowWords = { label: string; detail: string; exact: unknown; /** What of the label isn't about letting agents do more. */ besides: string; /** Something besides that changes too, not only the way it is set. */ other: boolean; /** Each setting that changes without letting agents do more: its name, and from what to what. */ rest: { name: string; text: string }[] };
 /** What is still to do of a change, with the saved parts it doesn't name: what the card says, and what its press saves. */
 function leftOf(change: SetPrWorkflowInput, config: PrWorkflowConfig): SetPrWorkflowInput {
   const given = { ...workflowInput(config, change) };
@@ -59,6 +59,14 @@ function leftOf(change: SetPrWorkflowInput, config: PrWorkflowConfig): SetPrWork
 }
 /** All that is set for one repository. */
 const ofRepo = (c: PrWorkflowConfig, repo: string, logins: readonly string[]): Record<string, unknown> => { const e = c.repos[repoKey(repo)]; return { ...settingsOf(workflowFor(c, repo, logins).workflow), ...(e?.deploy ? { deploy: e.deploy } : {}), ...(e?.mergeQueue ? { mergeQueue: e.mergeQueue } : {}) }; };
+/** The workflows once a change is saved. */
+export function afterChange(change: SetPrWorkflowInput, { config, logins }: Workflows): PrWorkflowConfig {
+  const next = structuredClone(config);
+  applyChange(next, leftOf(change, config), logins);
+  return next;
+}
+/** Several places by a few names and how many more: the whole list is in `exact`. */
+const PLACES_MAX = 4, someOf = (where: readonly string[]) => where.length <= PLACES_MAX ? andList(where) : `${where.slice(-2).join(", ")} and ${where.length - 2} more repositories`;
 /** The words, null when it is all that way already, or why it can't be done. */
 export function workflowWords(change: SetPrWorkflowInput, { config, logins }: Workflows): WorkflowWords | null | string {
   const next = structuredClone(config);
@@ -80,21 +88,21 @@ export function workflowWords(change: SetPrWorkflowInput, { config, logins }: Wo
     groups.set(id, { field, was: p.was[field], now: p.now[field], where: [...groups.get(id)?.where ?? [], p.name] });
   }
   const steps = new Map<string, SettableStep[]>();
-  const lets: { label: string; was: string }[] = [], rest: { text: string; where: string; /** No setting of its own any more: Review decides it. */ freed?: true }[] = [];
+  const lets: { label: string; was: string }[] = [], rest: { name: string; text: string; where: string; /** No setting of its own any more: Review decides it. */ freed?: true }[] = [];
   for (const g of groups.values()) {
-    const where = andList(g.where);
+    const where = someOf(g.where);
     if (g.field === "review" && g.now === "none") lets.unshift({ label: `let agents merge their own pull requests in ${where} without asking you`, was: MERGES });
     else if (g.field === "reviewComments" && g.now === "reply") lets.push({ label: `let agents reply and close review threads on GitHub in ${where} by themselves`, was: g.was === "off" ? "Now they are sent no review comments." : g.was === "prepare" ? "Now they prepare the replies and you send them." : "Now they only push the fix, and people write the comments." });
-    else if (g.field === "deploy" || g.field === "mergeQueue") for (const text of parts(g.was, g.now, g.field === "deploy" ? "Deploy check" : "Merge queue")) rest.push({ text, where });
-    else if (g.field === "replies") { const is = (v?: string) => v === "agent" ? "by themselves" : v ? "after asking" : "not chosen yet"; rest.push({ text: `Replies to review comments: ${is(g.now)} (now ${is(g.was)})`, where }); }
+    else if (g.field === "deploy" || g.field === "mergeQueue") for (const text of parts(g.was, g.now, g.field === "deploy" ? "Deploy check" : "Merge queue")) rest.push({ name: fieldName(g.field), text, where });
+    else if (g.field === "replies") { const is = (v?: string) => v === "agent" ? "by themselves" : v ? "after asking" : "not chosen yet"; rest.push({ name: fieldName(g.field), text: `Replies to review comments: ${is(g.now)} (now ${is(g.was)})`, where }); }
     else if (stepOf(g.field)) { const id = JSON.stringify([g.was ?? null, g.now ?? null, where]); steps.set(id, [...steps.get(id) ?? [], stepOf(g.field)!]); }
-    else { const f = g.field as keyof typeof words; rest.push({ text: `${FIELDS.find(([k]) => k === f)![1]}: ${words[f](g.now)} (now ${words[f](g.was)})`, where }); }
+    else { const f = g.field as keyof typeof words; rest.push({ name: fieldName(g.field), text: `${FIELDS.find(([k]) => k === f)![1]}: ${words[f](g.now)} (now ${words[f](g.was)})`, where }); }
   }
 
   for (const [id, of] of steps) {
     const [was, now, where] = JSON.parse(id) as [string | null, string | null, string], can = andList(of.map(s => SWITCH_CAN[s])), is = (v: string | null) => v === "agent" ? "by themselves" : v === null ? "as Review says" : "after asking";
     if (now === "agent") lets.push({ label: `let agents ${can} in ${where} by themselves`, was: was === null ? "Now that isn't set, so they ask first unless Review says No review." : "Now they ask first." });
-    else rest.push({ text: `Agents ${can} ${is(now)} (now ${is(was)})`, where, ...(now === null ? { freed: true as const } : {}) });
+    else rest.push({ name: `Agents ${can}`, text: `Agents ${can} ${is(now)} (now ${is(was)})`, where, ...(now === null ? { freed: true as const } : {}) });
   }
 
   // The workflows it names: what each holds, and what goes away.
@@ -125,7 +133,7 @@ export function workflowWords(change: SetPrWorkflowInput, { config, logins }: Wo
   const label = [...lets.map(l => l.label), ...besides], sentence = (of: string[]) => of.length ? `${of[0]![0]!.toUpperCase()}${of.join(", and ").slice(1)}` : "";
   // Where stands on each line, unless the label says that very place.
   const lines = alone ? [] : [...now, ...new Set(lets.map(l => l.was)), ...rest.map(r => `${r.text}${one && !does.length ? "" : ` for ${r.where}`}.`), ...held];
-  return { label: sentence(label), detail: lines.join(" "), besides: sentence(besides), other: rest.some(r => !r.freed),
+  return { label: sentence(label), detail: lines.join(" "), besides: sentence(besides), other: rest.some(r => !r.freed), rest: rest.map(r => ({ name: r.name, text: `${r.text} for ${r.where}.` })),
     exact: { places: places.map(p => [p.name, p.was, p.now]), flows: flows.map(({ id: _id, ...w }) => w), was, gone: gone ?? null, ...(pick ? { pick: [picks(config), picks(next)] } : {}), lets: places.map(p => [p.name, gained(p.was, p.now)]) } };
 }
 

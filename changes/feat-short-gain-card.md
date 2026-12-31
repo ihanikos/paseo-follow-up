@@ -1,0 +1,1 @@
+- A card that lets agents do more on pull requests in many repositories at once now fits: a short title, the steps as a list, and repositories as a count.

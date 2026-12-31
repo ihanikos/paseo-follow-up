@@ -15,7 +15,8 @@ import type { SetPrWorkflowInput } from "../shared/workflows";
 import type { AgentTool } from "./agent-actions";
 import { speaksOfActing } from "./their-word";
 import { NO_WAY_BACK } from "../shared/relay";
-import { changesTo, workflowWords, type Workflows } from "./workflow-words";
+import { workflowSaid } from "./workflow-gains";
+import { changesTo, type Workflows } from "./workflow-words";
 
 /**
  * a-press-runs-any-plan (docs/ai-roles.md#one-press-does-it): what a press on the Assistant's card can do besides
@@ -371,7 +372,7 @@ export const ON_A_CARD: Partial<Record<CardTool, OnCard>> = {
     const { shown: _shown, ...to } = reply.change ?? {}, bad = refusedField("set_pr_workflow", to);
     if (bad) return bad;
     if (!world.workflows) return SETTING_UNREAD;
-    const said = workflowWords(to as SetPrWorkflowInput, world.workflows);
+    const said = workflowSaid(to as SetPrWorkflowInput, world.workflows);
     return typeof said === "string" ? said : !said ? NOTHING : { label: said.label, detail: said.detail, items: [{ key: "workflow", name: "changing how pull requests ship", exact: json(said.exact) }] };
   } },
   set_feature: change("set_feature", (to, before) => {
