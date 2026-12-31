@@ -537,7 +537,7 @@ test("a followed main agent looked up while archived is read again once it runs"
     assert.equal((await looked())?.archivedAt, iso(clock));
     i.follow(still); await i.directory.read({ fresh: true });
     assert.equal(i.directory.cached("bot"), undefined, "the list leaves an archived agent out");
-    assert.equal((await looked())?.archivedAt, iso(clock));
+    assert.equal((await i.cost(async () => { for (let n = 0; n < 3; n++) assert.equal((await looked())?.archivedAt, iso(clock)); })).agent, 0, "asked once while it stays archived");
     bot.archivedAt = null; i.directory.turnStarted({ id: "bot", workspaceId: "w-bot" } as never, "t1");
     const now = (await looked())!;
     assert.deepEqual([now.archivedAt, isRowless(now), !!i.directory.cached("bot")], [null, !still, still]);

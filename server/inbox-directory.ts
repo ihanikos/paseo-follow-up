@@ -62,8 +62,9 @@ export function daemonDirectory(shared: DaemonDirectory = new DaemonDirectory(),
     const kept = parents.get(id);
     if (kept) {
       const agent = await kept.read;
-      // A followed workspace's main agent that runs again may be in the rows again, or not followed any more: asked again.
-      if (agent?.background && !(agent.listed && kept.archivedAt === null)) return kept.archivedAt === undefined ? agent : { ...agent, archivedAt: kept.archivedAt };
+      // A followed workspace's main agent is kept as any other archived parent (below): once it runs it may be in the rows
+      // again, or not followed any more.
+      if (agent?.background && !agent.listed) return kept.archivedAt === undefined ? agent : { ...agent, archivedAt: kept.archivedAt };
       // An archived parent that ran since is live again: the directory forgets its archive at the turn's start.
       if (!agent?.archivedAt || shared.withArchived([id], []).length) return agent;
       if (parents.get(id) === kept) parents.delete(id);

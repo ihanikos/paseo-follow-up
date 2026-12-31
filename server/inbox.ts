@@ -952,13 +952,13 @@ export class Inbox {
       const askers = [...this.pending].filter(([key, { on }]) => on === rootId && key.slice(key.indexOf(":") + 1) === requestId).map(([key]) => key.slice(0, key.indexOf(":")));
       if (here.some(a => a.pendingPermissionIds?.includes(requestId) && (!askers.length || askers.includes(a.id) || family.includes(a)))) continue;
       if (family.some(a => !a.pendingPermissionIds)) continue;
-      // "import" stands for whatever prompt was up when the worker started; it clears once none is.
       // An asker the list lacks (a helper) is asked about itself. No answer is no "answered".
       let held = false;
       await eachAtOnce(askers.filter(id => !byId.has(id)), async id => {
         const a = await withDeadline(this.o.directory.agent(id), this.parentMs, "Paseo didn't answer about an agent's prompt in time").catch(() => undefined);
         if (a === undefined || a && !a.archivedAt && (a.pendingPermissionIds?.includes(requestId) ?? true)) held = true;
       });
+      // "import" stands for whatever prompt was up when the worker started; it clears once none is.
       if (requestId === "import") await eachAtOnce(family.filter(a => a.pendingPermissionIds!.length), async a => { if (await this.mayReportTo(a, rootId)) held = true; });
       if (held) continue;
       answered.push({ agentId: rootId, requestId, at });

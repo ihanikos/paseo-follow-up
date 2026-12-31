@@ -813,13 +813,16 @@ test("D3: an answered permission leaves the main agent at once when its agent be
   });
 });
 test("D3: a helper's own prompt holds its parent's row until Paseo shows it no longer", async t => {
-  for (const [name, over, left] of [["answered", { pendingPermissionIds: [] }, false], ["archived", { archivedAt: at(2) }, false], ["its prompts unknown", { pendingPermissionIds: null }, true]] as const) await t.test(name, async () => {
+  for (const [name, over, left] of [["answered", { pendingPermissionIds: [] }, false], ["archived", { archivedAt: at(2) }, false], ["deleted", null, false], ["its prompts unknown", { pendingPermissionIds: null }, true], ["no answer from Paseo", new Error("Paseo didn't answer"), true]] as const) await t.test(name, async () => {
     const clock = { now: Date.parse(at(1)) }, helper = agent({ id: "helper", parentAgentId: "main", background: true, pendingPermissionIds: ["p"] });
-    const { inbox, rows, done } = await unlisted([agent({ id: "main", pendingPermissionIds: [] }), helper], { now: () => clock.now });
+    const agents = [agent({ id: "main", pendingPermissionIds: [] }), helper];
+    let ask = async (id: string) => agents.find(a => a.id === id) ?? null;
+    const { inbox, rows, done } = await unlisted(agents, { now: () => clock.now, directory: { agent: id => ask(id) } });
     try {
       await inbox.permissionRequested(helper, { id: "p", title: "Push?" });
       for (let pass = 0; pass < 2; pass++) { clock.now += 31_000; await inbox.reconcilePermissions(); assert.deepEqual(await rows(), [["main", "permission"]], "Paseo still shows it"); }
-      Object.assign(helper, over); await inbox.reconcilePermissions();
+      if (over instanceof Error) ask = async () => { throw over; }; else if (over) Object.assign(helper, over); else agents.pop();
+      await inbox.reconcilePermissions();
       assert.deepEqual(await rows(), left ? [["main", "permission"]] : [["main"]].slice(1));
     } finally { await done(); }
   });
