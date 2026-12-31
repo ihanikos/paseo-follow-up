@@ -251,7 +251,7 @@ export class Engine {
       .map(repo => this.github.waitUntil!(repo)).filter((t): t is number => t !== null && t > this.now());
     return until.length ? new Date(Math.min(...until)).toISOString() : null;
   }
-  /** Reads one workspace's PRs fresh and records what came back, nothing else (a Refresh of a dormant workspace). */
+  /** Reads one workspace's PRs fresh, records what came back and settles the presses it ends, nothing else (a Refresh of a dormant workspace). */
   private async refreshPrs(w: Workspace): Promise<void> {
     // GitHub off (works-without-github) is one fact for the host; observe reads nothing then.
     const off = (await this.github.off?.().catch(() => null)) ?? null;
@@ -263,6 +263,7 @@ export class Engine {
         p.error = observed.error;
         if (observed.snapshot) recordSnapshot(p, observed.snapshot, this.now());
       }
+      settleEndedPresses(current);
     });
   }
   /**

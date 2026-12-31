@@ -63,3 +63,12 @@ test("a press leaves Needs you on the pass that sees its PR merged", async t => 
   const w = await f.get();
   assert.equal(w.prActions[0]!.state, "submitted"); assert.equal(checks(w), 0);
 });
+
+test("Refresh of a dormant workspace settles it too", async t => {
+  const w0 = workspace({ dormant: true, prs: [one(1, "OPEN")], prActions: [press()] });
+  const f = await engine(t, w0);
+  f.observe(snapshot({ state: "MERGED", mergedAt: new Date(clock).toISOString() }));
+  await f.made.tick({ workspaceId: w0.id });
+  const w = await f.get();
+  assert.equal(w.prs[0]!.snapshot!.state, "MERGED"); assert.equal(w.prActions[0]!.state, "submitted"); assert.equal(checks(w), 0);
+});

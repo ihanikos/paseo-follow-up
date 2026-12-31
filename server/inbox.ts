@@ -20,7 +20,7 @@ import { z } from "zod";
 import { countStates } from "../shared/agent-tree";
 import { AGENT_TREE_MAX, besideAlert, inboxParent, type InboxAgent, type AgentTreeNode, type SubagentCounts } from "../shared/inbox";
 import { finishedAgent } from "../shared/finished";
-import { BRIEF_ORIGINS_MAX, briefOriginSchema, emptyInbox, entrySchema, expired, inboxStateSchema, newEntry, reduce, StaleSignOff, type Entry, type InboxEvent, type InboxRow, type InboxState, type Reason, liveFlag, withoutRunState, FACT_REASONS, doneOutlived, endedCardKinds, standingFlag, type StandingFact, endedPrs, prEndEvent, reviewersBriefPr, markNotified, notifiedBefore, prNotice, pruneNotified } from "../shared/inbox";
+import { BRIEF_ORIGINS_MAX, briefOriginSchema, emptyInbox, entrySchema, expired, inboxStateSchema, newEntry, reduce, StaleSignOff, type Entry, type InboxEvent, type InboxRow, type InboxState, type Reason, liveFlag, withoutRunState, FACT_REASONS, doneOutlived, endedCardKinds, standingFlag, type StandingFact, endedPrs, prEndEvent, reviewersBriefPr, markNotified, notDone, notifiedBefore, prNotice, pruneNotified } from "../shared/inbox";
 import type { State as FollowState, Workspace as FollowWorkspace } from "../shared/model";
 import { reviewersAskStands } from "../shared/attention";
 import { followUpObligations } from "../shared/follow-up";
@@ -1409,7 +1409,7 @@ export class Inbox {
           if (!batch || Date.parse(batch.expires) < now) break;
           for (const b of batch.entries) {
             const e = state.entries[b.agentId];
-            if (e && !e.needs) { state.entries[b.agentId] = { ...e, needs: b.prev, snooze: b.prevSnooze, undo: null, signedOffAt: null, seq: e.seq + 1 }; this.step(state, b.agentId, { type: "undo" }, at, appends); }
+            if (e && !e.needs) { state.entries[b.agentId] = { ...e, needs: b.prev, notified: notDone(e.notified, b.prev), snooze: b.prevSnooze, undo: null, signedOffAt: null, seq: e.seq + 1 }; this.step(state, b.agentId, { type: "undo" }, at, appends); }
             results.push({ agentId: b.agentId, ok: true, cameBack: false });
           }
           if (batch.unsorted) state.unsorted = batch.unsorted;

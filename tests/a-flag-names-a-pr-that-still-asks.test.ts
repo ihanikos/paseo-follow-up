@@ -15,7 +15,7 @@ import { pr, snapshot, workspace } from "./fixtures";
 const T0 = "2026-12-30T09:00:00.000Z";
 const at = (min: number) => new Date(Date.parse(T0) + min * 60_000).toISOString();
 const agentInfo = (id: string): AgentInfo => ({ id, workspaceId: "w1", parentAgentId: null, title: id, status: "idle", archivedAt: null, updatedAt: null, lastUserMessageAt: null, requiresAttention: false, attentionReason: null });
-const directory: Directory = { agent: async (id: string) => agentInfo(id), tail: async () => [] } as unknown as Directory;
+const directory: Directory = { agent: async (id: string) => agentInfo(id), tail: async () => [], clearAttention: async () => {} } as unknown as Directory;
 const none = { prompt: async () => null, lastUserMessageAt: async () => null } as never;
 
 const people = (requested: string[]) => ({ author: "alice", requested, teams: [], reviewed: [], complete: true });
@@ -186,6 +186,66 @@ for (const [name, away] of [["taken over by another agent", { by: "a2", follow: 
     assert.deepEqual(await step(true, {}), []);
     assert.deepEqual(await step(false, {}), [], "back with the same head: still done with");
   });
+
+/** Passes over one agent's PRs; `taken`: another agent has that one now. */
+async function asks(t: { after(fn: () => unknown): void }) {
+  const box = await inbox(t);
+  return { box, step: async (...prs: object[]) => { await box.observeFollowUp(follow(prs) as never); return reasons(box); } };
+}
+const taken = (n: number, o: object = {}) => ({ ...needs(n), ...o, registeredAgentId: "a2" });
+for (const [order, between] of [["while it is away", [taken(1), needs(2), has(3)]], ["before it goes", [needs(1), needs(2), has(3)]]] as const)
+  test(`reviewers: a PR the developer was done with stays gone after another agent had it, another ask ended ${order}`, async t => {
+    const { box, step } = await asks(t);
+    await step(needs(1), has(2), has(3)); await done(box);
+    assert.deepEqual(await step(needs(1), needs(2), needs(3)), ["reviewers: #3"]);
+    assert.deepEqual(await step(...between), ["reviewers: #2"]);
+    assert.deepEqual(await step(taken(1), needs(2), has(3)), ["reviewers: #2"]);
+    assert.deepEqual(await step(taken(1), has(2), has(3)), []);
+    assert.deepEqual(await step(needs(1), has(2), has(3)), [], "back and unchanged: still done with");
+    await step(has(1), has(2), has(3));
+    assert.deepEqual(await step(needs(1), has(2), has(3)), ["reviewers: #1"], "its reviewers were removed: a new ask");
+  });
+
+test("reviewers removed again after Done and an answer are a new ask", async t => {
+  const { box, step } = await asks(t);
+  await step(needs(1)); await done(box);
+  assert.deepEqual(await step(needs(1)), []); assert.deepEqual(await step(has(1)), []);
+  assert.deepEqual(await step(needs(1)), ["reviewers: #1"]);
+});
+
+test("a PR the developer was done with that comes back changed is flagged", async t => {
+  const { box, step } = await asks(t);
+  await step(needs(1), has(2), has(3)); await done(box);
+  await step(needs(1), needs(2), needs(3)); await step(taken(1), needs(2), has(3)); await step(taken(1), has(2), has(3));
+  const red = needs(1, { snapshot: { failedChecks: ["lint"], head: "h1-new" } });
+  assert.deepEqual(await step(red, has(2), has(3)), ["ci: #1 lint"], "red checks are news, the same missing reviewers are not");
+  assert.deepEqual(await step(has(1), has(2), has(3)), []);
+  assert.deepEqual(await step(needs(1), has(2), has(3)), ["reviewers: #1"]);
+});
+for (const [kind, { on, says }] of Object.entries(FACTS)) test(`${kind}: a PR the developer was done with is flagged when it comes back with a new one`, async t => {
+  const { box, step } = await asks(t); setReviewerConfig(emptyReviewerConfig());
+  await step(own(1, on("h1")), own(2)); await done(box);
+  assert.deepEqual(await step(own(1, on("h1")), own(2, on("h2"))), [says(2)]);
+  await step(own(1, on("h1"), "a2"), own(2, on("h2")));
+  assert.deepEqual(await step(own(1, on("h1"), "a2"), own(2)), []);
+  assert.deepEqual(await step(own(1, on("h1-new")), own(2)), [says(1)]);
+});
+
+test("Undo of Done on several agents at once brings back what each flag may move to", async t => {
+  const box = await inbox(t);
+  const step = async (second: object) => { await box.observeFollowUp({ version: 1, workspaces: [
+    workspace({ id: "w1", mainAgentId: "a1", prs: [needs(1), second] as never }), workspace({ id: "w2", mainAgentId: "a2", prs: [needs(3)] as never }),
+  ] } as never); };
+  await step(needs(2));
+  assert.deepEqual([await reasons(box), await reasons(box, "a2")], [["reviewers: #2"], ["reviewers: #3"]]);
+  await box.act({ action: "sign_off", agentIds: ["a1", "a2"] });
+  await step(needs(2));
+  assert.deepEqual([await reasons(box), await reasons(box, "a2")], [[], []]);
+  await box.act({ action: "batch_undo" });
+  assert.deepEqual([await reasons(box), await reasons(box, "a2")], [["reviewers: #2"], ["reviewers: #3"]]);
+  await step(has(2));
+  assert.deepEqual([await reasons(box), await reasons(box, "a2")], [["reviewers: #1"], ["reviewers: #3"]], "#1 still asks: its reminder isn't lost");
+});
 
 test("a PR that couldn't be read, or an archived workspace, withdraws nothing", async t => {
   const box = await inbox(t);

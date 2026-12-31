@@ -300,6 +300,11 @@ function markDone(e: Entry): void {
   const flagged = factKinds(e.needs);
   if (flagged.length) eachNotified(e, kinds => ({ ...kinds, ...Object.fromEntries(flagged.filter(k => k in kinds).map(k => [k + DONE, kinds[k]!])) }));
 }
+/** Undo, of one agent or of several at once: what comes back isn't done with. */
+export function notDone(notified: Entry["notified"], back: Entry["needs"]): Entry["notified"] {
+  const marks = factKinds(back).map(k => k + DONE);
+  return notified && marks.length ? Object.fromEntries(Object.entries(notified).map(([pr, kinds]) => [pr, without(kinds, k => marks.includes(k))])) : notified;
+}
 const doneWith = (notified: Entry["notified"], key: string): boolean => { const n = prNotice(key); return !!n && notified?.[n.pr]?.[n.kind + DONE] === n.value; };
 /** A fact by its PR and kind: a repair's push or one resolved thread gives the same red checks or threads a new key. */
 const factSlot = (key: string): string => { const n = prNotice(key); return n ? `${n.pr} ${n.kind}` : key; };
@@ -507,13 +512,14 @@ export function reduce(prev: Entry, event: InboxEvent, now: string): Entry {
     case "facts_live": {
       const dead = FACT_REASONS.filter(r => !event.live.includes(r));
       const away = new Set(event.unfollowed);
-      if (event.still) { const holds = new Set(event.still.map(f => factSlot(f.key))); eachNotified(e, (kinds, pr) => away.has(pr) ? kinds : without(kinds, k => k.endsWith(DONE) && !holds.has(`${pr} ${k.slice(0, -DONE.length)}`))); }
+      // A done mark ends with its fact. "reviewers" has no newer key to come back under, so what was told goes with it.
+      if (event.still) { const holds = new Set(event.still.map(f => factSlot(f.key))); eachNotified(e, (kinds, pr) => away.has(pr) ? kinds : without(kinds, k => (k.endsWith(DONE) || k === "reviewers" && k + DONE in kinds) && !holds.has(`${pr} ${k.replace(DONE, "")}`))); }
       if (e.needs) {
         const flagged = factKinds(e.needs);
         // A PR that no longer asks may ask again (Undo on No review, reviewers removed): forget its key, so the same PR
         // can. CI and threads key on the head or the threads, so a new fact already has a new key.
         const asking = new Set((event.still ?? []).filter(f => f.reason === "reviewers").map(f => prNotice(f.key)?.pr));
-        if (flagged.includes("reviewers") && (event.still || dead.includes("reviewers"))) eachNotified(e, (kinds, pr) => asking.has(pr) ? kinds : without(kinds, k => k === "reviewers"));
+        if (flagged.includes("reviewers") && (event.still || dead.includes("reviewers"))) eachNotified(e, (kinds, pr) => asking.has(pr) || away.has(pr) && kinds["reviewers" + DONE] === kinds.reviewers ? kinds : without(kinds, k => k === "reviewers"));
         // Stop following withdrew the flag, not its fact: forget the notified state of those PRs' withdrawn kinds, so
         // following again flags a still-current conflict, red head or threads once (invariant 1142). Merged/closed stay,
         // and so does what the developer was done with. The same for a PR another agent took over, once it comes back.
@@ -559,8 +565,7 @@ export function reduce(prev: Entry, event: InboxEvent, now: string): Entry {
         e.undo = null;
         break;
       }
-      const back = factKinds(u.prev).map(k => k + DONE); // what comes back isn't done with
-      if (back.length) eachNotified(e, kinds => without(kinds, k => back.includes(k)));
+      e.notified = notDone(e.notified, u.prev);
       if (!e.needs) { e.needs = u.prev; e.snooze = u.prevSnooze; }
       else if (u.prev) {
         // Something new flagged since: keep it and bring the signed-off reasons back too.
