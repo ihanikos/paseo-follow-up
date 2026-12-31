@@ -17,7 +17,8 @@ import { parseRelay, relayPrompt } from "../shared/relay";
 import { refusedMessages } from "../shared/full-conversation";
 import { developerText } from "../shared/turn-checks.mjs";
 import { tailLines } from "../server/about";
-import { channelInput } from "../shared/channel";
+import { channelInput, isUnproven } from "../shared/channel";
+import { againText } from "../server/line-owed";
 import { tempDir } from "./support/store-temp-dir";
 
 // heard-words-allow-nothing: words a program heard are the developer's, but alone they allow and answer nothing. Invented data only.
@@ -112,6 +113,37 @@ test("record_answer: only heard since it was asked is no answer; a typed word, o
   await assert.rejects(requireAnswerNotHeard(reader([asked, slack]), ME, sourcesOf(by), at(0), NOW, "Q1"), /Q1 is still open.*somebody else runs.*answer it in Paseo/);
   await requireAnswerNotHeard(reader([asked, slack, TYPED]), ME, sourcesOf(by), at(0), NOW, "Q1");
   await assert.rejects(requireAnswerNotHeard(async () => { throw new Error("Timeout"); }, ME, sourcesOf(), at(0), NOW, "Q1"), /Nothing was recorded.*Try again/);
+  // Sent again after a stopped turn, it says the same.
+  const again: Line = { user: againText(slack.user!), id: `${UUID}8` };
+  assert.deepEqual([isUnproven(slack.user!), isUnproven(again.user!), isUnproven(slack.user!.split("\n").slice(2).join("\n"))], [true, true, false], "the line alone, as somebody quotes it, says nothing");
+  await assert.rejects(requireAnswerNotHeard(reader([asked, again]), ME, sourcesOf([{ ...by[0]!, messageId: `${UUID}8` }]), at(0), NOW, "Q1"), /somebody else runs/);
+});
+
+test("record_answer: what the Assistant passed on without knowing whose words it is answers nothing", async () => {
+  const asked: Line = { assistant: "Which plates?" }, check = (lines: Line[], since = at(0)) => requireAnswerNotHeard(reader(lines), ME, sourcesOf(), since, NOW, "Q1");
+  const note = (text: string): Line => ({ item: { type: "tool_call", name: "agent_message", callId: "paseo-agent-message:m1", agentMessage: { event: "message", text, sender: { id: "ov" } } } });
+  const marked = (text: string): Line => ({ user: `${text}\n\n<paseo-message kind="agent-message" message-id="m1" source-agent-id="ov" source-agent-title="Assistant" length="${text.length}"/>`, id: `${UUID}4` });
+  for (const [words, why] of [[unprovenText, /Q1 is still open.*somebody else runs.*answer it in Paseo/], [uncheckedText, /Q1 is still open.*couldn't check whether the developer wrote it.*answer it in Paseo/]] as const) {
+    const text = words("take the blue one");
+    for (const [n, line] of ([{ user: text, id: `${UUID}4` }, marked(text), note(text), { user: envelopeText(["Follow-up tasks batch b1\n\nCheck the plates", text]), id: `${UUID}4` }] as Line[]).entries()) {
+      await assert.rejects(check([asked, line]), why);
+      await assert.rejects(check([asked, line, { user: "Go on.", id: `${UUID}2` }]), why, "a program's message after it");
+      await check([asked, line, TYPED]); await check([asked, TYPED, line]);
+      await check([line, asked], at(1)); // passed on before the question
+      if (n < 3) assert.deepEqual((await theirMessages(reader([asked, line]), ME, sourcesOf(), null, NOW, undefined, true)).filter(m => m.unproven || m.text.includes("blue")), [], "to every other reader it is the Assistant's own message");
+    }
+  }
+  await check([asked, note("I'm done with the plates")]);
+  await check([asked, note(`They sent me "${unprovenText("x")}"`)]);
+});
+
+test("record_answer looks as far back as the question, and records nothing when it can't", async () => {
+  const asked: Line = { assistant: "Which plates?" }, long = (n: number) => Array.from({ length: n }, (): Line => ({ tool: true })), late = NOW + 10_000_000;
+  const check = (lines: Line[]) => requireAnswerNotHeard(reader(lines), ME, sourcesOf(), at(0), late, "Q1");
+  await assert.rejects(check([asked, SPOKEN, ...long(500)]), /only spoke/);
+  await check([asked, TYPED, ...long(500)]); await check([asked, ...long(500)]);
+  await assert.rejects(check([asked, SPOKEN, ...long(1_300)]), /Q1 is still open: it stands too far back/);
+  await check([asked, SPOKEN, ...long(1_300), TYPED]);
 });
 
 async function assistant(t: TestContext, lines: Line[] | null, away = false, /** Reads of the Assistant's chat that fail first. */ fails = 0) {
@@ -179,6 +211,8 @@ test("a message that says nobody could check, or can say, who wrote it is nobody
   }
   const answer = "Follow-up answer Q1 (Which plates?): A";
   assert.deepEqual(envelopeParts(envelopeText([answer, plain])), [answer, plain], "a part of its own beside an answer");
+  const slack = channelInput({ channel: "slack", name: "", items: [{ kind: "text", text: "take it", at: NOW }], unproven: true });
+  assert.deepEqual(refusedMessages([{ type: "user_message", messageId: "m2", text: slack }, { type: "error", message: "prompt is too long" }].map((item, i) => ({ seqStart: i, item })) as never).map(m => [m.text, m.by]), [[slack, "follow-up"]], "nor one from a Slack app that somebody else runs");
   // A full conversation sends it again as it was, and not as the developer's.
   const refused = refusedMessages([{ type: "user_message", messageId: "m1", text: plain }, { type: "error", message: "prompt is too long" }].map((item, i) => ({ seqStart: i, item })) as never);
   assert.deepEqual(refused.map(m => [m.text, m.from, m.by]), [[plain, null, "follow-up"]]);

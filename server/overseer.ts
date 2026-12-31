@@ -704,9 +704,13 @@ export class Overseer {
     if (pressed) return { sender: "follow-up", text: args.text, standing: {} };
     const at = this.d.turnStart?.(me) ?? null, now = this.now(), sender = forwardedSender({ replyToAsk: !!args.reply_to_ask, targetFlagged: flagged });
     const read = (limit: number) => chatTail(options => paseo.agents.ref(me).timeline.refetch(options), limit), sources = this.d.sources ?? NO_SOURCES;
-    const look = () => theirMessages(read, me, sources, at === null ? null : { id: null, at }, now).catch(() => null), said = await look() ?? await look();
+    const look = () => theirMessages(read, me, sources, at === null ? null : { id: null, at }, now).catch(() => null);
+    let said = await look() ?? await look();
     const heard = !!said?.some(m => m.heard), text = heard ? passedOn(args.text, now) : args.text, theirs = !!said?.some(m => !m.maybe);
-    if (said?.some(m => m.unproven) || said && !theirs && await lastUnproven(read, me, sources, now)) return { sender: "follow-up", text, mark: "unproven", standing: sender === "developer" ? { askOpen: true, askOpenWhy: "Somebody else runs this Slack app, so nobody can say that the developer wrote it. Their answer counts in Paseo." } : {} };
+    const before = () => lastUnproven(read, me, sources, now).catch(() => null), last = said && !theirs && !said.some(m => m.unproven) ? await before() ?? await before() : false;
+    // Nobody could look at what came before: the same as a chat that can't be read.
+    if (last === null) said = null;
+    if (last || said?.some(m => m.unproven)) return { sender: "follow-up", text, mark: "unproven", standing: sender === "developer" ? { askOpen: true, askOpenWhy: "Somebody else runs this Slack app, so nobody can say that the developer wrote it. Their answer counts in Paseo." } : {} };
     if (!said) return { sender: "follow-up", text, mark: "unchecked", standing: sender === "developer" ? { askOpen: true, askOpenWhy: "Your chat with the developer couldn't be read." } : {} };
     if (sender !== "developer" || !heard && theirs) return { sender, text, standing: {} };
     return { sender: "follow-up", text, standing: { askOpen: true, askOpenWhy: heard ? "The developer spoke it, and spoken words can be misheard." : "No message of the developer's that counts is in what you are answering now." } };

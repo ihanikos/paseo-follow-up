@@ -1,5 +1,6 @@
 import { onBehalfOf } from "./actor";
 import { conversationFull, refusesNothing } from "./full-words";
+import { isUnproven } from "./channel";
 import { ASSISTANT_PREFIXES, agentNoteId, forwardNote, isAgentNote, messageSender } from "./message-sender";
 import { isCompactCommand } from "./status";
 
@@ -83,7 +84,7 @@ function refused(raw: Item): RefusedMessage | null {
   // The Assistant's own, from where Paseo couldn't name it (ASSISTANT_PREFIXES): it goes again as it was, never as the developer's.
   if (s.kind === "agent" && !s.agentId && ASSISTANT_PREFIXES.some(p => s.text.startsWith(p))) return { ...base, text: s.text, from: null, by: "follow-up" };
   if (s.kind === "agent") return s.event === "message" && s.agentId && s.text.trim() ? { ...base, text: s.text, from: s.agentId, by: `agent:${s.agentId}` } : null;
-  if (s.kind === "developer") return !s.text.trim() || isCompactCommand(s.text) || s.text.startsWith(RETRY_TEXT) || s.text.startsWith(RESUME_TEXT) ? null : { ...base, text: s.text, from: null, by: "developer" };
+  if (s.kind === "developer") return !s.text.trim() || isCompactCommand(s.text) || s.text.startsWith(RETRY_TEXT) || s.text.startsWith(RESUME_TEXT) ? null : { ...base, text: s.text, from: null, by: isUnproven(s.text) ? "follow-up" : "developer" };
   // An answer another agent gave for the developer stays that agent's.
   if (s.kind === "overseer-forward" || s.kind === "follow-up" && s.what === "answer") { const agent = onBehalfOf(item.text); return { ...base, text: item.text, from: null, by: agent ? `agent:${agent.agentId}` : "developer" }; }
   return null;

@@ -276,7 +276,8 @@ it answers itself, bigger work goes to a new workspace.
   plain message opening `From the developer via the Assistant:`. Either way the agent knows whose words they are.
   When the Assistant's own chat couldn't be read, twice, it opens `From the Assistant. Follow-up couldn't check whether
   the developer wrote this:` instead (`UNCHECKED_PREFIX`), and the tool's reply says so. That is the Assistant's message
-  everywhere, also as plain text (`ASSISTANT_PREFIXES`), and answers no ask.
+  everywhere, also as plain text (`ASSISTANT_PREFIXES`), and answers no ask. The same goes for what it passes on of a
+  message nobody can say they wrote (`UNPROVEN_PREFIX`), and `record_answer` refuses when only such words came since the ask.
 - **Past conversations.** Transcript Search's native tools (`transcript_search_conversations`,
   `transcript_read_conversation`) reach the Assistant like any interactive Claude or Codex agent with a workspace;
   Follow-up adds nothing. The prompt points "when did we decide X" questions at them with scope `host`, since the

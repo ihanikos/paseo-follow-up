@@ -40,7 +40,7 @@ import { PluginMove } from "./server/plugin-move";
 import { recordDrop } from "./server/client-drops";
 import { TelegramChannel } from "./server/telegram";
 import type { OutPicture } from "./server/telegram-pictures";
-import type { ChannelAuthor, ChannelTarget } from "./shared/channel";
+import { isUnproven, type ChannelAuthor, type ChannelTarget } from "./shared/channel";
 import { searchRows } from "./shared/search";
 import { moveData, dataDirs, writeLegacyHeartbeat, type DataMove } from "./server/data-move";
 import { lastingApi, type LastingApi } from "./server/lasting-api";
@@ -2535,7 +2535,7 @@ export default function contribute(host: PluginServerContext) {
    * agent known not to take them gets the words, and the line tells the developer (invariant 1282).
    */
   const deliverLine = async (target: ChannelTarget, text: string, key: string, images: ImageRef[], at?: number, /** Whoever runs the app could have written it (shared/slack-line.ts). */ unproven = false): Promise<{ noImages: string } | void> => {
-    if (target.kind === "agent") return handLine(target.agentId, text, key, images, false, at);
+    if (target.kind === "agent") return handLine(target.agentId, text, key, images, false, at, unproven);
     const line = key.startsWith("slack:") ? "slack" as const : "telegram" as const, [{ chatOfKey }, { threadsOf }] = await Promise.all([import("./server/line-owed"), import("./shared/channel")]);
     // Kept first: whatever happens to the hand-over or the turn, it's answered or said (a-line-message-is-kept-until-answered).
     await (await lineOwed()).took({ key, line, chat: chatOfKey(key), thread: line === "slack" ? threadsOf(text).at(-1) ?? null : null, text, images });
@@ -2554,8 +2554,9 @@ export default function contribute(host: PluginServerContext) {
     const { batchFor } = await import("./server/line-images");
     const batch = batchFor(agent, text, images);
     // Never sent as theirs, and never in one envelope with a message that is: so it allows nothing (only-their-message-counts).
-    const item = messageItem(agentId, batch.text, key, unproven ? undefined : "developer", batch.images);
-    await queue.enqueueOnce(key, { ...item, ...(unproven ? { ref: { ...item.ref, alone: "1" } } : {}), ...(at ? { createdAt: new Date(at).toISOString() } : {}) });
+    // The message says so itself, also when it is kept and goes again (server/line-owed.ts).
+    const nobodys = unproven || isUnproven(text), item = messageItem(agentId, batch.text, key, nobodys ? undefined : "developer", batch.images);
+    await queue.enqueueOnce(key, { ...item, ...(nobodys ? { ref: { ...item.ref, alone: "1" } } : {}), ...(at ? { createdAt: new Date(at).toISOString() } : {}) });
     if (batch.noImages) return { noImages: batch.noImages };
   };
   // Built on first use (telegram-stays-off-start-up): a paired bot's first update, or saved inbound work at start. With
