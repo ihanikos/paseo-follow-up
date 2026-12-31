@@ -695,12 +695,15 @@ test("a workspace's PR sheet in a small window: closing takes its history entry 
   });
 });
 
+/** What the popover reads together with its workspace (client/joined-reads.ts): one left without an answer would hold the workspace back too. */
+const JOINED = new Set(["follow.cards", "follow.reviewer-settings"]);
+
 test("the composer pill's popover, opened again, shows no PR that was open as it closed", async () => {
   const [{ PillPopover }, plain, { writeKept, readKept }, { QueryClientProvider }, { testQueryClient }, { rpc }, { until }] = await Promise.all([import("../client/pill"), import("../client/pr-panel"), import("../client/kept"), import("@tanstack/react-query"), import("./support/query-client"), import("./support/native/plugin-client.mjs" as string), import("./support/until")]);
   const w = await tracked("Retry declined cards", [142]), key = `pill:${w.id}:sheet`, client = testQueryClient(), was = rpc.reply; let checks = 0; w.prs[0]!.snapshot!.reviewDecision = "APPROVED";
   // A question of its own, so the popover has something to draw.
   (w as { questions: unknown[] }).questions = [{ id: "Q1", title: "Which TTL", question: "How long should a retry wait?", options: [{ letter: "A", label: "An hour" }, { letter: "B", label: "A day" }], askedBy: w.mainAgentId, at: new Date().toISOString(), via: "ask" }];
-  rpc.reply = (n: string) => { if (n === "follow.prepare-pr-action") checks++; return n === "follow.get" ? Promise.resolve({ workspace: w, revision: 1, error: null }) : new Promise(() => undefined); };
+  rpc.reply = (n: string) => { if (n === "follow.prepare-pr-action") checks++; return n === "follow.get" ? Promise.resolve({ workspace: w, revision: 1, error: null }) : JOINED.has(n) ? Promise.reject(new Error("not in this test")) : new Promise(() => undefined); };
   const none = () => () => undefined, deps = { inbox: { rows: () => [], subagents: () => ({}), recent: () => null, doneWindow: () => false, subscribe: none, version: () => 0 }, live: { all: () => [w], get: () => w, revisionOf: () => 1, subscribe: none, version: () => 0, refresh() {} }, openPanel() {}, openNext() {} };
   const Canvas = ({ children }: { children?: unknown }) => createElement("View", null, children as never);
   try {
@@ -723,7 +726,7 @@ async function pillPopover() {
   const asks = [{ id: "Q1", title: "Which TTL", question: "How long should a retry wait?", options: [{ letter: "A", label: "An hour" }, { letter: "B", label: "A day" }], askedBy: w.mainAgentId, at: new Date().toISOString(), via: "ask" }];
   const mine = w as unknown as { questions: unknown[] };
   let checks = 0, rows: unknown[] = [], undo = false, v = 0, client = testQueryClient(), r: Rendered | null = null; const heard = new Set<() => void>();
-  rpc.reply = (n: string) => { if (n === "follow.prepare-pr-action") checks++; return n === "follow.get" ? Promise.resolve({ workspace: { ...w }, revision: 1, error: null }) : new Promise(() => undefined); };
+  rpc.reply = (n: string) => { if (n === "follow.prepare-pr-action") checks++; return n === "follow.get" ? Promise.resolve({ workspace: { ...w }, revision: 1, error: null }) : JOINED.has(n) ? Promise.reject(new Error("not in this test")) : new Promise(() => undefined); };
   const none = () => () => undefined, Canvas = ({ children }: { children?: unknown }) => createElement("View", null, children as never);
   const deps = { inbox: { rows: () => rows, subagents: () => ({}), recent: () => undo ? { agentIds: [w.mainAgentId], at: Date.now() } : null, doneWindow: () => false, subscribe: (f: () => void) => { heard.add(f); return () => { heard.delete(f); }; }, version: () => v }, live: { all: () => [w], get: () => w, revisionOf: () => 1, subscribe: none, version: () => 0, refresh() {} }, openPanel() {}, openNext() {} };
   const now = new Date().toISOString(), row = (flagged: boolean) => ({ agentId: w.mainAgentId, status: "idle", needs: flagged ? { reasons: [{ reason: "finished", at: now, detail: "" }], since: now } : null, snooze: null, brief: null, signedOffAt: null, undoable: undo, seq: 1, muteTurn: false, enable_finish_flags: true, delegatedFrom: null });
