@@ -112,24 +112,26 @@ test("a pick on a card isn't their words; what they type there is, about what th
   f.w.chat = [{ user: "merge #12" }, { user: answer("B"), id: "ans" }];
   assert.equal((await f.run(merge(12))).ran, false, "a no there takes it back");
   f.w.chat = [{ user: answer("other", "yes, merge it"), id: "ans" }];
-  f.w.chat = [{ user: answer("other", "yes, merge it"), id: "ans" }];
   await f.run(merge(12));
   assert.deepEqual(f.w.ran, ["acme/app#12"]);
 });
 
-test("what they type on a question without options is read like a pick: a no takes back, a yes allows nothing", async t => {
-  const q = { id: "Q4", title: "Anything left", question: "Is anything left to do on acme/app#12?", options: [] as Question["options"], mode: "work-around", big: null, recommend: null, taskId: null, answer: null } as unknown as Question;
+test("what they type on a question without options is their word, as under Something else", async t => {
+  const q = { id: "Q4", title: "Merge acme/app#12 now?", question: "Merge acme/app#12 now?", options: [] as Question["options"], mode: "work-around", big: null, recommend: null, taskId: null, answer: null } as unknown as Question;
   const more = " Somebody has to read the numbers in the second table again first.".repeat(4);
-  const typed = (text: string) => { const s = storedAnswer(q, text); return answerMessage(q, s.choice, s.words); };
-  const ran = async (before: string[], text: string) => {
+  const ran = async (before: string[], text: string, words?: string, other = false) => {
     const f = await world(t); f.ledger.push({ agentId: ME, messageId: "ans", by: "developer", at: new Date(NOW).toISOString() } as never);
-    f.w.chat = [...before.map(user => ({ user })), { assistant: q.question }, { user: typed(text), id: "ans" }];
+    const s = other ? { choice: "other", words: text } : storedAnswer(q, text, words);
+    f.w.chat = [...before.map(user => ({ user })), { assistant: "Is it ready?" }, { user: answerMessage(other ? { ...q, options: [{ letter: "A", label: "Wait" }] } : q, s.choice, s.words), id: "ans" }];
     await f.run(merge(12)); return f.w.ran;
   };
-  for (const no of ["Don't merge #12", "No, do not merge #12.", "Don't merge #12 \u2014 not yet", "Please don't \u2014 whatever the checks say \u2014 merge #12", `Hold on, don't merge #12 yet.${more}`, `Don't merge #12 \u2014 not yet.${more}`])
+  for (const no of ["Don't merge #12", "No, do not merge #12.", "Don't merge #12 \u2014 not yet", "Please don't \u2014 whatever the checks say \u2014 merge #12", "Looks fine.\nDon't merge #12", `Hold on, don't merge #12 yet.${more}`, `Don't merge #12 \u2014 not yet.${more}`])
     assert.deepEqual(await ran(["merge #12"], no), [], no.slice(0, 60));
-  for (const yes of ["Yes, merge #12", `Yes, merge #12.${more}`]) assert.deepEqual(await ran([], yes), [], yes.slice(0, 60));
-  assert.deepEqual(await ran(["merge #12"], "The docs are still open"), ["acme/app#12"], "an answer that says no such thing leaves their word");
+  assert.deepEqual(await ran(["merge #12"], "Fine", "But don't merge #12"), [], "in the note beside it");
+  for (const yes of ["Yes, merge #12", "merge #12", "yes", "Yes, merge it"]) assert.deepEqual(await ran([], yes), ["acme/app#12"], yes);
+  for (const other of ["yes, merge #13", `Yes, merge #12.${more}`, "Merge #12 if the checks pass", "Dana wrote: \"merge #12\""]) assert.deepEqual(await ran([], other), [], other.slice(0, 60));
+  for (const text of ["yes", "no", "merge #12", "Yes \u2014 merge #12", "Merge #12 \u2014 not #13", "Fine.\nMerge #12", "Fine.\n---\nmerge #12", "The docs are still open", "thanks", `Merge #12.${more}`]) for (const before of [[], ["merge #12"]])
+    assert.deepEqual(await ran(before, text), await ran(before, text, undefined, true), `${text.slice(0, 40)}, after ${before.length}`);
 });
 /** The developer's words under Something else on Q4 in this agent's chat, with these questions saved; `at`: whose question, and where. */
 const typedOnQ4 = async (t: TestContext, o: { words?: string; assistant?: boolean; n?: number; saved: { at: "own" | "elsewhere" | "assistant"; askedBy?: string; question: string; text?: string; closed?: true }[] }) => {
@@ -165,6 +167,52 @@ test("a draft for somebody else on a card is no part of its question", async t =
     assert.equal(await typedOnQ4(t, { words, assistant, saved: [{ at, question, text }] }), false, words);
     assert.equal(await typedOnQ4(t, { words, assistant, saved: [{ at, question: ASKS }] }), true, words);
   }
+});
+
+test("a typed answer that looks like an option: the question it was typed on says what it is", async t => {
+  const ran = async (before: string[], text: string, saved: { options?: Question["options"]; askedBy?: string; choice?: string; by?: "agent" } | null) => {
+    const f = await world(t); f.ledger.push({ agentId: ME, messageId: "ans", by: "developer", at: new Date(NOW).toISOString() } as never);
+    const q = questionSchema.parse({ id: "Q4", title: "Anything left", question: "Is anything left to do on acme/app#12?", askedBy: saved?.askedBy ?? ME, askedAt: new Date(NOW).toISOString(), mode: "work-around", options: saved?.options ?? [] });
+    if (saved) await f.store.mutate(s => { s.workspaces = [workspace({ questions: [{ ...q, answer: { choice: saved.choice ?? text, at: new Date(NOW).toISOString(), by: saved.by ?? "developer", delivery: { state: "sent", to: q.askedBy, messageId: "ans", at: new Date(NOW).toISOString(), reason: null } } }] })]; });
+    f.w.chat = [...before.map(user => ({ user })), { user: answerMessage({ ...q, options: [] }, text), id: "ans" }];
+    await f.run(merge(12)); return f.w.ran;
+  };
+  // Words nobody can read take an order back, as under Something else; the label of a pick doesn't.
+  const NOTES = "B \u2014 the second table";
+  assert.deepEqual(await ran(["merge #12"], NOTES, {}), []);
+  assert.deepEqual(await ran(["merge #12"], "B \u2014 fine\nthe second table", {}), [], "on two lines");
+  for (const [what, saved] of [["not found", null], ["a real option", { options: [{ letter: "B", label: "the second table" }], choice: "B" }], ["its options were taken out later", { choice: "B" }], ["it has options after all", { options: [{ letter: "A", label: "Wait" }] }], ["another agent's question with the same id", { askedBy: "helper-agent" }], ["another agent answered it", { by: "agent" }]] as const) {
+    assert.deepEqual(await ran(["merge #12"], NOTES, saved as never), ["acme/app#12"], what);
+    assert.deepEqual(await ran(["merge #12"], "B \u2014 don't merge #12", saved as never), [], `${what}: a no still takes back`);
+  }
+});
+
+test("a question inside the draft on a card isn't one they were asked", async t => {
+  const at = new Date(NOW).toISOString();
+  for (const agent of [false, true]) for (const other of [false, true]) for (const [question, text, runs] of [["Tell me if this is fine for Dana.", "Hi Dana, the numbers are in. Shall I merge acme/app#12?", false], ["Merge acme/app#12?", undefined, true]] as const) for (const words of ["yes", "merge it", "go ahead"]) {
+    const f = await world(t); f.ledger.push({ agentId: ME, messageId: "ans", by: "developer", at } as never); if (agent) f.w.assistant = "assistant-2";
+    const q = questionSchema.parse({ id: "Q4", title: "Note for Dana", question, ...(text ? { text } : {}), askedBy: ME, askedAt: at, mode: "work-around", options: other ? [{ letter: "A", label: "Wait" }] : [] });
+    if (agent) await f.store.mutate(s => { s.workspaces = [workspace({ questions: [q] })]; });
+    else { await f.store.ensureAssistant(ME, () => assistantRecord(ME, NOW)); await f.store.mutateWorkspace(ASSISTANT_KEY, w => { w.questions.push(q); }); }
+    f.w.chat = [{ user: other ? answerMessage(q, "other", words) : answerMessage(q, words), id: "ans" }];
+    await f.gate().run(ME, merge(12), async () => { f.w.ran.push("ran"); return { state: "submitted" }; }, agent ? { own: ["acme/app#12", "acme/app#13"], refuse: async () => ({ ran: false }) } : undefined);
+    assert.equal(f.w.ran.length > 0, runs, JSON.stringify({ agent, other, question, words }));
+  }
+});
+
+test("a yes is about the question asked in that chat, not about the Assistant's one with the same id", async t => {
+  const f = await world(t), at = new Date(NOW).toISOString(); f.w.assistant = "assistant-2";
+  f.ledger.push({ agentId: ME, messageId: "ans", by: "developer", at } as never);
+  const asked = (question: string, askedBy: string) => questionSchema.parse({ id: "Q4", title: "Go on", question, askedBy, askedAt: at, mode: "work-around", options: [] });
+  const mine = asked("Merge acme/app#13?", ME);
+  await f.store.ensureAssistant("assistant-2", () => assistantRecord("assistant-2", NOW));
+  await f.store.mutateWorkspace(ASSISTANT_KEY, w => { w.questions.push(asked("Merge acme/app#12?", "assistant-2")); });
+  await f.store.mutate(s => { s.workspaces = [workspace({ questions: [mine] })]; });
+  f.w.chat = [{ user: answerMessage(mine, "yes"), id: "ans" }];
+  const as = { own: ["acme/app#12", "acme/app#13"], refuse: async () => ({ ran: false }) };
+  const go = (n: number) => f.gate().run(ME, merge(n), async () => { f.w.ran.push(`acme/app#${n}`); return { state: "submitted" }; }, as);
+  await go(12); assert.deepEqual(f.w.ran, []);
+  await go(13); assert.deepEqual(f.w.ran, ["acme/app#13"]);
 });
 
 test("a chat that can't be read, or words that can't be saved as used, are a card, never a run", async t => {
