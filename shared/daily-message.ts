@@ -17,6 +17,7 @@ import type { BriefRead, Evidence } from "./source-display";
 import { lazySchema } from "./lazy-schema";
 import { english, type Tr } from "./i18n";
 import { dateText } from "./kept-intl";
+import { wordsIn } from "./words";
 
 /** Where a line goes when tapped: a Home row, an issue (Dispatch, Start…), or a link. */
 export type MessageOpen = { kind: "row"; key: string } | { kind: "issue"; key: string; url: string | null; /** What starts it, if not the key. */ start?: string } | { kind: "url"; url: string };
@@ -211,7 +212,7 @@ export function askWhy(who: string | null, where: string, label: string | null =
  */
 export function quoteSaysMore(title: string, quote: string | null): boolean {
   if (!quote) return false;
-  const words = (s: string) => s.toLowerCase().replace(/[’']/g, "").split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+  const words = (s: string) => wordsIn(s.replace(/[’']/g, ""));
   const said = new Set(words(title));
   return words(quote).some(w => !said.has(w));
 }

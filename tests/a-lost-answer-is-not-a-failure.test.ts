@@ -167,11 +167,11 @@ test("the agent is there without its words and the send isn't answered: nothing 
 test("a cancel is out when its retry comes due: no agent starts in the workspace being archived", async t => {
   const f = await setup(t, { agent: async (_action, starting) => { if (starting && down) throw refused(); return { config: { provider: "claude" }, label: "Claude" }; } }); let down = true;
   const id = await f.start(); assert.equal((await f.record()).state, "queued"); down = false;
-  const real = f.p.paseo.workspaces.archive; let go = () => {}, asked = () => {}; const open = new Promise<void>(r => { go = r; }), out = new Promise<void>(r => { asked = r; });
-  f.p.paseo.workspaces.archive = async w => { asked(); await open; return real(w); };
+  const real = f.p.paseo.workspaces.archive; let go = () => {}, asked = () => {}, archives = 0; const open = new Promise<void>(r => { go = r; }), out = new Promise<void>(r => { asked = r; });
+  f.p.paseo.workspaces.archive = async w => { archives++; asked(); await open; return real(w); };
   const cancelled = f.service.cancel(id); await out;
   f.clock.now += RETRY_MS.at(-1)! + 1; await f.service.retryDue();
-  await assert.rejects(f.service.cancel(id), /already/, "a second press waits its turn");
-  go(); assert.equal((await cancelled).state, "cancelled"); await f.service.settle();
+  const second = f.service.cancel(id);
+  go(); assert.deepEqual([(await cancelled).state, (await second).state, archives], ["cancelled", "cancelled", 1], "a second press is the same cancel"); await f.service.settle();
   assert.equal((await f.record()).state, "cancelled"); assert.equal(f.p.agents.size, 0); assert.ok([...f.p.workspaces.values()].every(w => w.archivedAt));
 });

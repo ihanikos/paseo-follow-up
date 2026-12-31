@@ -108,7 +108,7 @@ export function JobRows({ theme, compact, order, extra, preselect = false, brief
   // Settings says it only when there is something to do; setup always says what it picked.
   const say = brief || !!action || header.tone === "warning";
   return <View>
-    {say && <View style={{ flexDirection: compact ? "column" : "row", alignItems: compact ? "flex-start" : "center", gap: compact ? 8 : 12, paddingHorizontal: compact ? 14 : 16, paddingVertical: 12, [brief ? "borderBottomWidth" : "borderTopWidth"]: 1, borderColor: c.border }}>
+    {say && <View style={{ flexDirection: compact ? "column" : "row", alignItems: compact ? "flex-start" : "center", gap: compact ? 8 : 12, paddingHorizontal: 16, paddingVertical: 12, [brief ? "borderBottomWidth" : "borderTopWidth"]: 1, borderColor: c.border }}>
       <View style={{ flex: compact ? undefined : 1, flexDirection: "row", alignItems: "center", gap: 8 }}>
         {/* Still reading the catalog: the line's shape, never the words "Reading…" (invariant 819); a reader hears them. */}
         {loadingHeader(header) ? <View style={{ flex: 1 }}><AfterDelay><SkeletonText lines={1} lineHeight={t.meta.lineHeight} color={skeletonColor(c)} widths={["38%"]} label={header.text} /></AfterDelay></View>
@@ -190,7 +190,7 @@ export function JobLine({ row, r, catalog, loading, theme, compact, busy, open, 
       : <Text numberOfLines={2} style={[t.meta, { flex: 1 }]}>{pick}</Text>}
     {change}
   </View>;
-  return <View style={{ borderTopWidth: first ? 0 : 1, borderTopColor: c.border, paddingHorizontal: compact ? 14 : 16, paddingVertical: compact ? 6 : 12, gap: compact ? 0 : 6 }}>
+  return <View style={{ borderTopWidth: first ? 0 : 1, borderTopColor: c.border, paddingHorizontal: 16, paddingVertical: compact ? 6 : 12, gap: compact ? 0 : 6 }}>
     {compact
       ? <><View style={{ flexDirection: "row", alignItems: "center", gap: 10, minHeight: 40 }}><Text accessibilityRole="header" style={[t.label, { flex: 1 }]}>{row.title}</Text>{toggle}</View>{model}</>
       : <View style={{ flexDirection: "row", alignItems: "center", gap: 12, minHeight: 32 }}>

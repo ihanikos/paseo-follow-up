@@ -927,6 +927,19 @@ test("an-ask-can-be-taken-back: after a done the older ask stands, and withdraw_
   await assert.rejects(later.inbox.withdrawCard("main", "Settled."), /asks Q4: call withdraw_question with that question's id/);
   await s.done(); await later.done();
 });
+test("a card that closes after a later turn sealed it leaves the hook's note of open asks, and its collapsed line says it was taken back", async () => {
+  for (const how of ["withdraw", "reply"] as const) {
+    const asks: string[][] = [];
+    const s = await service([agent({ id: "main" })], { calls: { main: { at: Date.parse(at(1)), turnId: "t1", call: { ask: "Approve the harbor map", kind: "action" as const } } } });
+    (s.inbox as unknown as { o: { briefs: { asks(a: string, ids: string[]): Promise<void> } } }).o.briefs.asks = async (_a, ids) => { asks.push(ids); };
+    await s.inbox.turnStarted(main, "t1"); await s.inbox.turnEnded(main, { kind: "completed" }, "t1"); assert.deepEqual(asks.at(-1), ["card"]);
+    await s.inbox.turnStarted(main, "t2");
+    const b = how === "withdraw" ? await s.inbox.withdrawCard("main", "It merged") : await s.inbox.recordReply("main");
+    assert.deepEqual(asks.at(-1), [], how);
+    if (how === "withdraw") assert.equal(collapsedLine(b), "The agent took this back \u00b7 It merged");
+    await s.done();
+  }
+});
 test("invariant 432: record_answer \"card\" takes exactly the cards a developer message notes", async () => {
   for (const [call, takes] of [[{ ask: "Rotate the staging API key", kind: "action" as const }, true], [{ ask: "Nothing needed: the export runs nightly now", kind: "done" as const }, false]] as const) {
     const replied: [string, string[]][] = [];

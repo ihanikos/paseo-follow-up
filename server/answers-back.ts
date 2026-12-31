@@ -1,6 +1,7 @@
 import { join } from "node:path";
 import { answerReport, type AnswerEvent } from "../shared/answer-report";
 import type { RelayOrigin } from "../shared/relay";
+import { backoffMs } from "../shared/channel";
 import { cacheAge } from "../shared/cache-age";
 import { writeFileAtomic } from "./atomic-write";
 import { jsonIfThere as json } from "./kept-file";
@@ -30,6 +31,8 @@ export const ANSWER_SLOW_MS = 10 * 60_000;
 /** A message that couldn't be queued (no Assistant right now) is tried again this much later, then twice that, at most an hour. */
 export const ANSWER_RETRY_MS = 60_000;
 const RETRY_MAX_MS = 3_600_000;
+/** A file that couldn't be read is read again this much later, then longer each time, at most a minute (a-failed-read-is-not-nothing). */
+const READ_RETRY_MS = 2_000;
 const KEPT = 300;
 const KEEP_MS = 7 * 24 * 3_600_000;
 
@@ -56,6 +59,10 @@ export class AnswersBack {
   private timer: ReturnType<typeof setTimeout> | null = null;
   private stopped = false;
   private failures = 0;
+  /** Failed reads in a row: their waits grow to a minute, apart from the ones after a failed send. */
+  private unread = 0;
+  /** How each agent's newest turn ended, until that is in the state: a file that can't be read now never loses it. */
+  private readonly ends = new Map<string, { how: "finished" | "stopped" | "failed"; at: number }>();
   private readonly now: () => number;
   constructor(private readonly o: AnswersBackOptions) { this.now = o.now ?? Date.now; }
 
@@ -75,23 +82,33 @@ export class AnswersBack {
 
   /** A turn of an agent ended: what it owes waits for nothing while that turn was cut short and no other runs. */
   async turnEnded(agentId: string, how: "finished" | "stopped" | "failed", at: number): Promise<void> {
-    await this.running;
-    const owed = this.latest.filter(r => mine(r) && r.state === "asking" && r.askedOf === agentId && !!r.deliveredAt && Date.parse(r.deliveredAt) <= at);
-    if (!owed.length || this.stopped) return;
-    const s = await this.read();
+    await this.running?.catch(() => undefined);
+    if (this.stopped || !this.owes(agentId, at).length) return;
+    this.ends.set(agentId, { how, at });
+    const s = await this.read(); // a failed one: `sweep` is already due again, and takes it in then
+    if (this.takeEnds(s)) { await this.save(s); await this.changed(this.latest); }
+  }
+  private owes(agentId: string, at: number): AnswerRequest[] { return this.latest.filter(r => mine(r) && r.state === "asking" && r.askedOf === agentId && !!r.deliveredAt && Date.parse(r.deliveredAt) <= at); }
+  private takeEnds(s: State): boolean {
     let dirty = false;
-    for (const a of s.asked) if (owed.some(r => r.id === a.id) && a.told === null && !a.ended?.told && (how !== "finished" || a.ended)) { a.ended = how === "finished" ? null : { how, at, told: false }; dirty = true; }
-    if (dirty) { await this.save(s); await this.changed(this.latest); }
+    for (const [agentId, { how, at }] of this.ends) {
+      const owed = this.owes(agentId, at);
+      for (const a of s.asked) if (owed.some(r => r.id === a.id) && a.told === null && !a.ended?.told && (how !== "finished" || a.ended)) { a.ended = how === "finished" ? null : { how, at, told: false }; dirty = true; }
+    }
+    this.ends.clear();
+    return dirty;
   }
 
   private async sweep(requests: readonly AnswerRequest[]): Promise<void> {
-    const s = await this.read().catch(error => { this.lookIn(this.retryMs(++this.failures)); throw error; }); // unreadable isn't "nothing asked": again later
+    const s = await this.read().catch(error => { this.lookIn(backoffMs(++this.unread, { min: READ_RETRY_MS, max: ANSWER_RETRY_MS })); throw error; }); // unreadable isn't "nothing asked": again later
+    this.unread = 0;
     const now = this.now();
     let dirty = false, due = Infinity, failed = false;
     // Every open one is on disk before anything is told, so a restart in between still knows it was open.
     for (const r of requests) if (r.state === "asking" && !s.asked.some(a => a.id === r.id)) { s.asked.push({ id: r.id, at: now, told: null, slow: null }); dirty = true; }
     // A correction of one whose entry is gone (settled long ago, before entries were kept as long as their request).
     for (const r of requests) if (r.late && r.state !== "asking" && !s.asked.some(a => a.id === r.id)) { s.asked.push({ id: r.id, at: now, told: now, slow: null }); dirty = true; }
+    if (this.takeEnds(s)) dirty = true;
     if (dirty) await this.save(s);
     for (const r of requests) {
       const a = s.asked.find(x => x.id === r.id);

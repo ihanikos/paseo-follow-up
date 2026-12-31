@@ -88,3 +88,25 @@ test("a card says which steps, where, and what is so now", () => {
   assert.match(words({ repo: REPO, steps: { labels: "ask" } }, on).label, /Agents change labels and assignees after asking \(now by themselves\)/);
   assert.match(words({ define: { name: "Second", steps: { close: "agent" } } }).detail, /agents may close and reopen by themselves/);
 });
+
+test("a card says the choice about replies, the first one too, and nothing once it is so", () => {
+  const said = (change: SetPrWorkflowInput, config: PrWorkflowConfig) => { const w = workflowWords(change, { config, logins: [] }); return w && typeof w !== "string" ? w.label : w; };
+  const ask = { repo: REPO, steps: { reply: "ask" as const } }, asked = after(existing(), ask);
+  assert.match(said(ask, existing())!, /Replies to review comments: after asking \(now not chosen yet\)/);
+  assert.match(said({ repo: REPO, steps: { reply: "agent" } }, asked)!, /repl(y|ies)/i);
+  assert.equal(said(ask, asked), null);
+  // Another step's "ask" is compared as it is saved, so it was always said.
+  for (const step of SETTABLE_STEPS.filter(s => s !== "reply")) assert.match(said({ repo: REPO, steps: { [step]: "ask" } }, existing())!, /after asking \(now as Review says\)/, step);
+  assert.match(said(ask, after(existing(), { repo: REPO, reviewComments: "fix" }))!, /after asking/, "also where it has no effect yet");
+  // Review comments itself changes: said once, there.
+  assert.doesNotMatch(said({ repo: REPO, reviewComments: "fix" }, asked)!, /Replies to review comments/);
+});
+
+test("a workflow made with some steps is known again with the ones it took over, or without one that was taken back", () => {
+  const start = after(existing(), { edit: { workflow: "team-review", steps: { labels: "agent" } } });
+  for (const steps of [{ close: "agent" }, { labels: null }, undefined] as const) {
+    const define = { define: { name: "Copy", from: "team-review", mergeMethod: "rebase" as const, ...(steps ? { steps } : {}) } } as SetPrWorkflowInput;
+    assert.equal(workflowWords(define, { config: after(start, define), logins: [] }), null, JSON.stringify(steps));
+    assert.ok(workflowWords(define, { config: start, logins: [] }));
+  }
+});

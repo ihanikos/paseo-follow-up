@@ -40,6 +40,8 @@ export class WorkspaceStatePublisher {
   private pending = new Map<string, { value: WorkspaceState | null; since: number }>();
   /** A value whose write failed: not retried until the next reconcile, so a gone workspace isn't asked again. */
   private failed = new Map<string, WorkspaceState | null>();
+  /** Ids a read couldn't speak for: what they carry is kept until one shows them, or until their key is off (one try). */
+  private unlisted = new Set<string>();
   private timer: unknown = null;
   private timerAt = Infinity;
   private running: Promise<void> | null = null;
@@ -64,13 +66,14 @@ export class WorkspaceStatePublisher {
 
   /**
    * A full read of Paseo's workspace list, started at `readStartedAt`: what every workspace carries now. A row this
-   * worker wrote after the read started keeps the written value.
+   * worker wrote after the read started keeps the written value, and so does one the read can't speak for (`unknown`).
    */
-  async reconcile(rows: readonly MetadataRow[], readStartedAt: number): Promise<void> {
+  async reconcile(rows: readonly MetadataRow[], readStartedAt: number, unknown: readonly string[] = []): Promise<void> {
     if (this.stopped || !await this.deps.enabled().catch(() => false)) return;
     const seen = new Set<string>();
+    for (const id of unknown) this.unlisted.add(id);
     for (const row of rows) {
-      seen.add(row.id);
+      seen.add(row.id); this.unlisted.delete(row.id);
       if ((this.writtenAt.get(row.id) ?? -Infinity) >= readStartedAt) continue;
       const raw = row.metadata && typeof row.metadata === "object" ? (row.metadata as Record<string, unknown>)[WORKSPACE_STATE_KEY] : undefined;
       const parsed = parseWorkspaceState(raw);
@@ -79,7 +82,7 @@ export class WorkspaceStatePublisher {
       else { this.held.delete(row.id); this.foreign.delete(row.id); }
     }
     // A workspace gone from the list carries nothing any more.
-    for (const id of [...this.held.keys(), ...this.foreign]) if (!seen.has(id)) { this.held.delete(id); this.foreign.delete(id); }
+    for (const id of [...this.held.keys(), ...this.foreign]) if (!seen.has(id) && !this.unlisted.has(id)) { this.held.delete(id); this.foreign.delete(id); }
     this.failed.clear();
     this.reconciled = true;
     await this.run();
@@ -144,5 +147,6 @@ export class WorkspaceStatePublisher {
       this.stats.failures++;
       this.failed.set(id, value);
     }
+    if (!value) this.unlisted.delete(id);
   }
 }

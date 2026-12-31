@@ -31,8 +31,8 @@ import {
   overseerStateSchema, pageRows, type DigestFile, routeDecision, scoreCandidates, workspaceTitleFor, workstreams, type OverseerState, type WorkstreamRow,
 } from "../shared/overseer";
 import { overseerPrompt } from "./overseer-prompt-source";
-import { BRIEF_MAX, HANDOFF_ACTION, HANDOFF_LINE, ISSUES_MAX, alsoLine, briefLines, parseSource, titleFor, type Said } from "../shared/dispatch";
-import { askedKeys } from "./dispatch";
+import { AS_IS, BRIEF_MAX, HANDOFF_ACTION, HANDOFF_LINE, ISSUES_MAX, alsoLine, briefLines, parseSource, titleFor, type Said } from "../shared/dispatch";
+import { askedKeys, withNotes } from "./dispatch";
 import { findQuote, noQuoteLine, REQUEST_USED, shortFor, useOf, type Found, type Quote, type RequestUse } from "./open-requests";
 import { handoffNote, type HandoffOrigin } from "../shared/handoff";
 import { isLoaded, type LoadSignals } from "../shared/agent-load";
@@ -257,7 +257,7 @@ const clip = (s: string, n: number) => clipText(s, n);
  */
 /** One read of the Assistant's chat: the developer's latest message, theirs newest first, the cards, and what was started on their words. */
 /** What a start stands on: why it can't go, or what it uses up, and the words it was asked for in. */
-type Grounds = { refusal: string | null; said?: Said; /** The message quoted, as it came. */ prompt?: string; note: string | null; presses: UsedPress[]; requests: RequestUse[] };
+type Grounds = { refusal: string | null; said?: Said; /** The message quoted, as it came. */ prompt?: string; /** What they said for the new agent, in the order they wrote it. */ notes: string[]; presses: UsedPress[]; requests: RequestUse[] };
 
 export class Overseer {
   private plans = new Map<string, { expiresAt: number; /** With the confirming call's own client: the dry run's is closed by then (an-rpc-s-client-ends-with-it). */ run: (paseo: OverseerPaseo, asked?: string) => Promise<unknown>; /** What a card's option can hold (server/held-plans.ts). */ frozen?: FrozenPlan; /** The developer's words the dry run was given. */ asked?: string }>();
@@ -839,9 +839,9 @@ export class Overseer {
   }
 
   /** a-true-quote-starts-it: why the Assistant can't start this, and what the developer wrote. `keys` null: work without an issue. */
-  async newWorkspaceGate(paseo: OverseerPaseo, keys: string | readonly string[] | null, asked?: string, /** What the start is about (AskedStart.work). */ work = ""): Promise<Pick<Grounds, "refusal" | "said">> {
+  async newWorkspaceGate(paseo: OverseerPaseo, keys: string | readonly string[] | null, asked?: string, /** What the start is about (AskedStart.work). */ work = ""): Promise<Pick<Grounds, "refusal" | "said" | "notes">> {
     const s = await this.known();
-    return s.agentId ? this.grounds(paseo, s, keys, asked, work) : { refusal: null };
+    return s.agentId ? this.grounds(paseo, s, keys, asked, work) : { refusal: null, notes: [] };
   }
   /**
    * Read once for the gate and again by the claim. A start stands on their press on a card, or on their own words, quoted;
@@ -855,7 +855,7 @@ export class Overseer {
     const pressed = press.flatMap(({ k, p }) => p && "id" in p ? [{ k, p }] : []), missing = press.filter(({ p }) => !p || "used" in p);
     const presses = pressed.map(({ k, p }) => ({ questionId: p.id, key: k ? startKeyOf(k) : "", once: p.once }));
     const said = quote ? { said: { text: quote.text, at: quote.at === null ? null : new Date(quote.at).toISOString() } } : {};
-    const refuse = (refusal: string): Grounds => ({ refusal, ...said, note: null, presses: [], requests: [] });
+    const refuse = (refusal: string): Grounds => ({ refusal, ...said, notes: [], presses: [], requests: [] });
     // The quote covers what no press does; one that is true but short may cover only some of the issues.
     const short = quote ? all.map(k => ({ k, why: shortFor(quote, k, teams) })) : [], covered = short.filter(x => !x.why).map(x => x.k);
     if (missing.length) {
@@ -877,8 +877,9 @@ export class Overseer {
       return refuse(was ? `${REQUEST_USED} It is "${was.title}"${was.workspaceId ? ` (workspace ${was.workspaceId})` : ""}.` : REQUEST_USED);
     }
     // The new agent gets what they said for it: the quote as they wrote it, and what they typed beside a pick.
-    const note = [...new Set([...quote && !quote.short ? [quote.said] : [], ...pressed.flatMap(({ p }) => p.note && !isImageLine(p.note) ? [p.note] : [])])].join("\n\n") || null;
-    return { refusal: null, ...said, ...(quote ? { prompt: quote.prompt } : {}), note, presses, requests };
+    const words = [...quote && !quote.short ? [{ text: quote.said, at: quote.at ?? 0, card: -1 }] : [], ...pressed.flatMap(({ p }) => p.note && !isImageLine(p.note) ? [{ text: p.note, at: p.at, card: cards.findIndex(c => c.id === p.id) }] : [])];
+    const notes = [...new Set(words.sort((a, b) => a.at - b.at || a.card - b.card).map(w => w.text))];
+    return { refusal: null, ...said, ...(quote ? { prompt: quote.prompt } : {}), notes, presses, requests };
   }
   /** Looks for the quote in this chat, then in those of the agents it ran as before, where Paseo has them stored. */
   private quote(paseo: OverseerPaseo, s: OverseerState, asked: string): Promise<Found> {
@@ -947,7 +948,7 @@ export class Overseer {
     const input = { source, ...(args.asked ? { asked: args.asked } : {}), ...(note && note !== source.trim() ? { note } : {}), actionId: args.pr === false ? HANDOFF_ACTION : "pr", ...(project ? { projectId: project.id } : {}), ...(args.base ? { base: args.base } : {}), ...(args.title ? { title: args.title } : {}), ...(agentPickOf(args) ? { agent: agentPickOf(args) } : {}) };
     const actor = agentActor(s.agentId!, OVERSEER_TITLE);
     if (where.kind === "other") { const { agent, asked, ...rest } = input; return this.planRemote(paseo, where, asked, { ...rest, ...(agent ? { agent } : {}), ...(args.project ? { projectId: project?.name ?? args.project } : {}) }, keys, [alsoLine(also, input.actionId), brief], project?.id ?? null); }
-    const full = { ...input, ...(also.length ? { also } : {}), ...(brief ? { context: brief } : {}) };
+    const full = { ...input, noted: true as const, ...(also.length ? { also } : {}), ...(brief ? { context: brief } : {}) };
     // What it would pick by itself: the card names only what was picked and differs. Unknown, it names each pick.
     const { title: _t, base: _b, agent: _a, ...bare } = full, picked = args.title || args.base || full.agent;
     const [planned, alone] = await Promise.all([dispatcher.preview(full, actor), picked ? dispatcher.preview(bare, DEVELOPER).catch(() => null) : null]);
@@ -955,7 +956,7 @@ export class Overseer {
     const origin = args.pr === false ? await this.relayOrigin(paseo, s.agentId!, args.task ?? "") : null;
     if (wanted && !project) blockers.unshift(`No project "${args.project}".`);
     const plan = { title: p.title, branch: p.branch, base: p.base?.name ?? null, project: p.where.projectName, ...(p.agent ? { agent: p.agent } : {}), firstMessage: p.instructions };
-    const { note: _said, context: _brief, asked: _asked, ...rest } = full;
+    const { note: _said, noted: _noted, context: _brief, asked: _asked, ...rest } = full;
     const usual = picked ? alone : p;
     const own = [...(args.title && keys.length && usual?.title !== p.title ? ["name" as const] : []), ...(usual?.base?.name !== p.base?.name ? ["base" as const] : []), ...(usual?.agent !== p.agent ? ["agent" as const] : [])];
     // a-press-runs-its-plan: what the card names is picked now, so the press starts that and nothing else.
@@ -994,7 +995,7 @@ export class Overseer {
     const brief = key ? briefLines(args.task, keys) : "";
     if (brief && args.task!.length > BRIEF_MAX) throw new Error(`start_workspace: with ${keys.join(", ")}, task takes at most ${BRIEF_MAX} characters (this one has ${args.task!.length}). The new agent reads the issues itself: keep only what they don't say.`);
     // `gateRef`: work without a Linear key is looked up by the reference that path's gate asks about, so both find the same press.
-    const { note } = await this.grounds(paseo, s, keys.length ? keys : gateRef(args.task!), args.asked, [args.title, args.task].filter(Boolean).join("\n"));
+    const { notes } = await this.grounds(paseo, s, keys.length ? keys : gateRef(args.task!), args.asked, [args.title, args.task].filter(Boolean).join("\n")), note = notes.join("\n\n") || null;
     return { key, keys, also, brief, note, teams };
   }
 
@@ -1010,12 +1011,13 @@ export class Overseer {
    */
   private async planRemote(paseo: OverseerPaseo, target: { hostId: string; label: string }, asked: string | undefined, input: NonNullable<OutboxItem["dispatch"]>, keys: readonly string[], more: readonly string[], projectHere: string | null) {
     const blockers: string[] = [], ask = keys.length ? keys : taskRef(input.source);
-    const work = [input.title, input.source].filter(Boolean).join("\n"), { refusal, said } = await this.newWorkspaceGate(paseo, ask, asked, work);
+    const work = [input.title, input.source].filter(Boolean).join("\n"), { refusal, said, notes } = await this.newWorkspaceGate(paseo, ask, asked, work);
     if (refusal) blockers.push(refusal);
     // That host's copy may be older than several issues and the brief: they go after the words, in the same message.
     const extra = more.filter(Boolean).join("\n\n");
-    if (extra) input = { ...input, note: [input.note, extra].filter(Boolean).join("\n\n") };
-    if (extra && input.note!.length > 4000) blockers.push("The brief is too long to go to another host with the developer's words. Shorten task.");
+    const note = [input.actionId === AS_IS ? input.note : withNotes(input.note, input.source, notes), extra].filter(Boolean).join("\n\n");
+    if (note) input = { ...input, note };
+    if (note.length > 4000) blockers.push(`The ${extra ? "brief" : "note"} is too long to go to another host with the developer's words. Shorten ${extra ? "task" : "note"}.`);
     if (!this.d.fleet?.queueDispatch) blockers.push("This Follow-up can't queue for another host.");
     const planId = blockers.length ? null : randomUUID();
     if (planId) this.plans.set(planId, { expiresAt: this.now() + 10 * 60_000, ...(asked ? { asked } : {}), run: async (paseo, asked) => {

@@ -9,12 +9,16 @@ import { DatabaseSync } from "node:sqlite";
 import { CardActs } from "../server/card-runner";
 import { allowSaid, PrShellGuard, shellAct, ShellFacts, type FactDeps, type PrFact } from "../server/pr-shell-guard";
 import { SHELL_STEP, stepAct, StepGate, stepSaid, type StepArgs, type StepContext } from "../server/pr-steps-gate";
-import { developerAnswer } from "../server/questions";
+import { pressedLine, withoutPlans } from "../server/held-plans";
+import { developerAnswer, dismissQuestion, undoDismiss } from "../server/questions";
+import { dismissItem } from "../server/dismiss";
+import { GONE_MS, LostCards, lostCards } from "../server/step-cards-together";
 import { PERMISSIONS_FILE, StepPermissions } from "../server/step-permissions";
 import type { Verb } from "../server/their-word";
 import { Store } from "../server/store";
 import { TheirWord } from "../server/their-word-gate";
-import { type Question } from "../shared/questions";
+import { DEVELOPER } from "../shared/actor";
+import { closeAsk, OTHER, type Question } from "../shared/questions";
 import { applyChange, emptyPrWorkflowConfig, workflowFor } from "../shared/workflows";
 import { clock, pr, workspace } from "./fixtures";
 import { tempDir, testStore } from "./support/store-temp-dir";
@@ -30,7 +34,7 @@ type Steps = Record<string, "agent" | "ask">;
 async function world(t: TestContext, o: { people?: { login: string; name: string }[]; config?: Config; steps?: Steps; mine?: (key: string) => boolean | null; followed?: boolean; git?: FactDeps["git"]; mergeLabels?: string[] } = {}) {
   const dir = await tempDir(t, "pr-shell-guard-"), store = testStore(Store, dir);
   await store.mutate(s => { s.workspaces = [workspace({ prs: [pr()], ...(o.followed === false ? { enable_tracking: false } : {}) })]; });
-  const w = { now: clock, chat: [] as { text: string; id: string }[], config: o.config ?? config(), steps: o.steps, prs: [] as PrFact[], reads: [] as string[], branch: "login" as string | null, down: false, issues: [] as number[], pressed: [] as string[], sent: [] as string[], logs: [] as string[], saved: [] as unknown[] };
+  const w = { now: clock, chat: [] as { text: string; id: string }[], config: o.config ?? config(), steps: o.steps, prs: [] as PrFact[], reads: [] as string[], branch: "login" as string | null, down: false, issues: [] as number[], pressed: [] as string[], sent: [] as string[], logs: [] as string[], saved: [] as unknown[], /** While a press is at it, once it began. */ during: null as null | (() => Promise<void>) };
   const add = (n: number, more: Partial<PrFact> = {}) => { w.prs.push({ key: key(n), open: true, draft: true, headBranch: `branch-${n}`, ...more }); };
   add(1, { headBranch: "login" });
   const word = new TheirWord({
@@ -49,15 +53,15 @@ async function world(t: TestContext, o: { people?: { login: string; name: string
   const cards: CardActs = new CardActs({ at: "workspace", store, reachable: async () => true, asked: () => undefined, send: async id => { w.sent.push(id); }, retryMs: 5,
     dry: async (_tool, a) => {
       const args = a as StepArgs;
-      if (args.tool === SHELL_STEP) return guard.plan(args) as never;
+      if (args.tool === SHELL_STEP) { const plan = await guard.plan(args); return { ...plan, run: async (began: () => void) => { const out = await plan.run(began); await w.during?.(); return out; } } as never; }
       const built = await stepAct("pr_batch", args.args, context) as { act: any };
-      return { reply: { said: stepSaid(built.act, new Map()) }, run: async () => { w.pressed.push(JSON.stringify(args.args)); return { results: (args.args.keys as string[]).map(k => ({ key: k, state: "submitted" })) }; } };
+      return { reply: { said: stepSaid(built.act, new Map()) }, run: async (began: () => void) => { began(); w.pressed.push(JSON.stringify(args.args)); await w.during?.(); return { results: (args.args.keys as string[]).map(k => ({ key: k, state: "submitted" })) }; } };
     },
     world: async () => ({ state: await store.snapshot(), rows: [], now: clock, timeZone: null, workflows: null }) });
-  const run = async (command: string, agent = ME, cwd = CWD, more: { id?: string; repo?: string } = {}) => { const a = await guard.check({ agent, command, cwd, ...more }); return a.allow ? null : a.reason; };
+  const run = async (command: string, agent = ME, cwd = CWD, more: { id?: string; repo?: string } = {}, gone?: () => boolean) => { const a = await guard.check({ agent, command, cwd, ...more }, gone); return a.allow ? null : a.reason; };
   const questions = async () => (await store.snapshot()).workspaces[0]!.questions as Question[];
   const press = async (id: string, choice = "A") => { await store.mutateWorkspace("workspace", x => { developerAnswer(x, id, choice, undefined, "send", clock); }); await cards.run(id); await cards.settle(); };
-  return { dir, w, facts, add, run, questions, press, say: (text: string) => { w.chat.push({ text, id: `msg_1766000000000_line${w.chat.length}` }); }, restart: () => { guard = made(); }, outcome: async (id: string) => ((await questions()).find(q => q.id === id)!.acts as { outcome?: string }[])[0]!.outcome };
+  return { dir, w, store, workspace: async () => (await store.snapshot()).workspaces[0]!, facts, add, run, questions, press, say: (text: string) => { w.chat.push({ text, id: `msg_1766000000000_line${w.chat.length}` }); }, restart: () => { guard = made(); }, outcome: async (id: string) => ((await questions()).find(q => q.id === id)!.acts as { outcome?: string }[])[0]!.outcome };
 }
 
 test("what is no step on a pull request always runs, whatever is down", async t => {
@@ -83,8 +87,53 @@ test("the current branch, a branch's name and a number in a variable", async t =
   assert.equal((await f.questions()).length, 1, "one card for all of them");
   assert.match((await f.run("gh pr ready $PR"))!, /marks a pull request ready for review, but not which one can be told from the text\. Write it with the plain number instead of a variable, and run it again\./);
   assert.match((await f.run("gh pr ready $PR", ME, "/elsewhere"))!, /plain number and the repository \(-R owner\/repo\)/);
-  f.w.config = config({ review: "none" });
-  assert.equal(await f.run("gh pr ready $PR"), null, "where it is allowed anyway, the number doesn't matter");
+});
+
+test("a comment by its own id: the agent hears that nobody can tell where it is, and isn't asked for a number it wrote already", async t => {
+  const f = await world(t, { config: config({ review: "none" }) });
+  for (const c of ["gh api -X DELETE repos/example/app/pulls/comments/99", "gh api -X PATCH repos/example/app/issues/comments/99 -f body=Done", "gh api -X DELETE repos/example/app/pulls/comments/$ID", "gh api -X DELETE repos/{owner}/{repo}/pulls/comments/99"]) {
+    const said = (await f.run(c))!;
+    assert.match(said, /by the comment's own id\. That id doesn't say which pull request the comment is on/, c);
+    assert.match(said, /tell the developer at the end of your turn which comment it is \(its link\)/, c);
+    assert.doesNotMatch(said, /plain number|variable|run it again/, c);
+  }
+  assert.deepEqual(await f.questions(), []);
+  assert.match((await f.run("gh pr comment $PR -b Done"))!, /Write it with the plain number instead of a variable/, "a variable is still asked for");
+});
+
+test("a setting holds for the developer's own pull requests, so one that can't be told stops there too", async t => {
+  const f = await world(t, { config: config({ review: "none" }), mine: k => k !== key(2) });
+  f.w.issues = [30];
+  for (const c of ["gh pr ready $PR", "read -r N; gh pr merge \"$N\"", "gh pr edit $PR --add-label docs"]) assert.match((await f.run(c))!, /not which one can be told from the text\. Write it with the plain number instead of a variable/, c);
+  f.w.branch = "nobody-knows";
+  assert.match((await f.run("gh pr merge"))!, /finds no pull request for this branch\. Write it with the plain number/);
+  f.w.branch = "login";
+  assert.equal(await f.run("gh pr merge"), null);
+  f.w.down = true;
+  assert.match((await f.run("gh pr merge other-branch"))!, /couldn't read just now which pull request/);
+  f.w.down = false;
+  for (const c of ["gh pr view $PR", "gh pr merge $PR --disable-auto", "gh issue close 30", "gh issue edit 30 --add-label docs", "gh pr create --draft --fill && gh pr edit --add-label docs"]) assert.equal(await f.run(c), null, c);
+  assert.deepEqual(await f.questions(), []);
+});
+
+test("a check nobody waits for any more uses nothing up", async t => {
+  const f = await world(t);
+  await f.run("gh pr close 1"); await f.press("Q1");
+  let gone = false;
+  const left = await f.run("gh pr close 1", ME, CWD, { id: "call-1" }, () => gone = true);
+  assert.ok(left, "it says no to nobody");
+  assert.equal(await f.run("gh pr close 1", ME, CWD, { id: "call-1" }), null, "asked again, the permission is there");
+  assert.ok(await f.run("gh pr close 1"), "once");
+  f.say("Mark #1 ready");
+  assert.ok(await f.run("gh pr ready 1", ME, CWD, {}, () => true));
+  assert.equal(await f.run("gh pr ready 1"), null, "and so are their words");
+});
+
+test("one call asked about twice counts while one of the two still waits", async t => {
+  const f = await world(t);
+  await f.run("gh pr close 1"); await f.press("Q1");
+  const [a, b] = await Promise.all([f.run("gh pr close 1", ME, CWD, { id: "call-1" }, () => true), f.run("gh pr close 1", ME, CWD, { id: "call-1" })]);
+  assert.deepEqual([a, b], [null, null]);
 });
 
 test("No review: its own pull requests go through, somebody else's never", async t => {
@@ -177,6 +226,261 @@ test("Allow once: a permission that wasn't used ends after 7 days", async t => {
     f.w.now += 7 * 86_400_000 + ms;
     assert.equal(await f.run("gh pr close 1") === null, runs);
   }
+});
+
+const BOTH = "gh pr close 1 && gh pr reopen 1", NOW = "Nothing ran yet: run your command again now. This allows it once.";
+const cant = (why: string) => `Your command can't run whole: ${why}. Run a part of it only if that is right without the rest.${/^the developer/.test(why) ? " Don't ask for it again." : ""}`;
+const told = async (f: Awaited<ReturnType<typeof world>>, id: string) => pressedLine((await f.questions()).find(q => q.id === id)!);
+
+test("two cards of one command: the first press says to wait for the other, the second that it runs", async t => {
+  const f = await world(t);
+  await f.run(BOTH); await f.press("Q1");
+  assert.equal(await told(f, "Q1"), "Still waiting for Q2. Run your command again when that is allowed too.");
+  assert.ok(await f.run(BOTH), "tried too early: only the other one is asked about");
+  assert.equal((await f.questions()).length, 2);
+  await f.press("Q2");
+  assert.equal(await told(f, "Q2"), NOW);
+  assert.equal(await f.run(BOTH), null);
+});
+
+test("cards of two commands don't wait for each other, and the last command counts", async t => {
+  const f = await world(t);
+  await f.run("gh pr close 1"); await f.run("gh pr comment 1 -b x"); await f.press("Q1");
+  assert.equal(await told(f, "Q1"), NOW);
+  const g = await world(t);
+  await g.run(BOTH); await g.run("gh pr close 1"); await g.press("Q1");
+  assert.equal(await told(g, "Q1"), NOW, "it runs the close alone now");
+});
+
+test("a card that is refused: the command can't run whole, whichever press comes first", async t => {
+  const f = await world(t);
+  await f.run(BOTH); await f.press("Q2", "B"); await f.press("Q1");
+  assert.equal(await told(f, "Q1"), cant("the developer said no to Q2"));
+  const g = await world(t);
+  await g.run(BOTH); await g.press("Q1"); await g.run(BOTH); await g.press("Q2", "B");
+  assert.equal(await told(g, "Q2"), cant("the developer said no to Q2"));
+  assert.deepEqual(lostCards(await g.workspace(), clock + GONE_MS).lost, [], "that answer said it");
+  await g.run("gh pr comment 1 -b x"); await g.press("Q3", "B");
+  assert.equal(await told(g, "Q3"), null, "a command with one card needs no word more");
+});
+
+test("a card answered in the developer's own words: the other one says to read them, never that the command may run", async t => {
+  const READ = "The developer answered Q2 in their own words: read that first, and run your command again only if it says so.";
+  const own = (f: Awaited<ReturnType<typeof world>>, id: string) => f.store.mutateWorkspace("workspace", x => { developerAnswer(x, id, OTHER, "Do not run that step", "send", clock); });
+  const f = await world(t);
+  await f.run(BOTH); await own(f, "Q2"); await f.press("Q1");
+  assert.equal(await told(f, "Q1"), READ);
+  const g = await world(t);
+  await g.run(`${BOTH} && gh pr comment 1 -b x`); await own(g, "Q2"); await g.press("Q1");
+  assert.equal(await told(g, "Q1"), `Still waiting for Q3. ${READ}`);
+  await g.press("Q3");
+  assert.equal(await told(g, "Q3"), READ);
+});
+
+/** What tells the waiting agents, with a queue that takes a key once, and its clock. `start` is a worker that starts again. */
+function telling(f: Awaited<ReturnType<typeof world>>) {
+  const sent: { key: string; agent: string; text: string }[] = [], taken = new Set<string>(), at = { now: clock }, logs: string[] = [];
+  let due: { fn: () => void; at: number } | null = null, breaks = false, looking: Promise<void> = Promise.resolve(), cards: LostCards;
+  const store = { snapshot: () => f.store.snapshot(), mutateWorkspace: (async (id: string, work: never) => { if (breaks) { breaks = false; throw new Error("stopped"); } return f.store.mutateWorkspace(id, work); }) as typeof f.store.mutateWorkspace };
+  const make = () => new LostCards({ store, holders: s => s.workspaces, log: l => { logs.push(l); }, now: () => at.now,
+    send: async ({ key, agent, text }) => { if (!taken.has(key)) { taken.add(key); sent.push({ key, agent, text }); } },
+    timers: { set: (fn, ms) => due = { fn, at: at.now + ms }, clear: () => { due = null; } } });
+  const start = async () => { due = null; cards = make(); await cards.start(); };
+  f.store.onChanged = async state => { looking = Promise.all([looking, cards.look(state)]).then(() => undefined); };
+  return { sent, logs, start, breakOnce: () => { breaks = true; }, armed: () => due !== null,
+    pass: async (ms: number) => { at.now += ms; if (due && due.at <= at.now) { const { fn } = due; due = null; fn(); } for (let i = 0; i < 3; i++) { await looking; await f.store.snapshot(); await new Promise(done => setImmediate(done)); } } };
+}
+const remove = (f: Awaited<ReturnType<typeof world>>, id: string) => f.store.mutateWorkspace("workspace", w => dismissItem(w, `question:${id}`, DEVELOPER, clock));
+
+test("a card that is dismissed or closes while the agent waits for it: one message once Undo is over, and none when nobody waits", async t => {
+  for (const [how, why] of [["dismissed", "the developer dismissed Q2"], ["closed", "Q2 is closed"]] as const) {
+    const f = await world(t), tell = telling(f);
+    await tell.start();
+    await f.run(BOTH); await f.press("Q1"); await tell.pass(GONE_MS);
+    assert.equal(tell.sent.length, 0, "it is still open");
+    await f.store.mutateWorkspace("workspace", w => { closeAsk(w.questions[1]!, how === "dismissed" ? { at: clock + GONE_MS, reason: "x", by: "developer", dismissed: true } : { at: clock + GONE_MS, reason: "example/app#1 is closed.", by: null, auto: "step" }); });
+    await tell.pass(GONE_MS - 1);
+    assert.equal(tell.sent.length, 0, "Undo may still bring it back");
+    await tell.pass(1); await tell.pass(GONE_MS); await tell.start();
+    assert.deepEqual(tell.sent, [{ key: "cards:workspace:Q1", agent: ME, text: cant(why) }]);
+    assert.equal(tell.armed(), false);
+  }
+  const g = await world(t), quiet = telling(g);
+  await quiet.start(); await g.run(BOTH);
+  assert.deepEqual(await remove(g, "Q2"), { name: "Q2" });
+  await quiet.pass(GONE_MS);
+  assert.equal(quiet.sent.length, 0, "nobody was told to wait");
+  await g.press("Q1");
+  assert.equal(await told(g, "Q1"), cant("the developer dismissed Q2"));
+});
+
+test("Remove and Undo: no message, and the agent still waits for that card", async t => {
+  const f = await world(t), tell = telling(f);
+  await tell.start(); await f.run(BOTH); await f.press("Q1");
+  assert.deepEqual(await remove(f, "Q2"), { name: "Q2", told: true }, "the toast doesn't say that the agent wasn't messaged");
+  assert.equal((await f.questions())[1]!.closed!.told, true);
+  await tell.pass(GONE_MS / 2);
+  await f.store.mutateWorkspace("workspace", w => { undoDismiss(w, "Q2"); });
+  await tell.pass(GONE_MS); await tell.pass(GONE_MS);
+  assert.equal(tell.sent.length, 0);
+  assert.equal((await f.questions())[0]!.together!.waits, true);
+  await f.press("Q2");
+  assert.equal(await told(f, "Q2"), NOW);
+  assert.equal(await f.run(BOTH), null);
+});
+
+test("Remove and a worker that starts again: one message, also when it stopped between the message and its note", async t => {
+  const f = await world(t), tell = telling(f);
+  await tell.start(); await f.run(BOTH); await f.press("Q1"); await remove(f, "Q2");
+  await tell.pass(1); await tell.start(); await tell.pass(GONE_MS);
+  assert.equal(tell.sent.length, 1);
+  const g = await world(t), late = telling(g);
+  await late.start(); await g.run(BOTH); await g.press("Q1"); await remove(g, "Q2");
+  late.breakOnce(); await late.pass(GONE_MS);
+  assert.equal((await g.questions())[0]!.together!.waits, true, "the note isn't written");
+  assert.equal(late.logs.length, 1);
+  await late.start();
+  assert.equal((await g.questions())[0]!.together!.waits, undefined);
+  assert.equal(late.sent.length, 1);
+});
+
+test("two cards that wait for the same third one: the agent hears once that it is gone", async t => {
+  const f = await world(t), tell = telling(f), three = `${BOTH} && gh pr comment 1 -b x`;
+  await tell.start(); await f.run(three); await f.press("Q1"); await f.press("Q2"); await remove(f, "Q3");
+  await tell.pass(GONE_MS); await tell.pass(GONE_MS);
+  assert.deepEqual(tell.sent.map(m => m.text), [cant("the developer dismissed Q3")]);
+});
+
+test("an Undo while another message is on its way counts: that agent isn't told, and still waits", async t => {
+  const f = await world(t), at = { now: clock }, sent: string[] = [];
+  f.add(2); await f.run(BOTH); await f.run(BOTH.replaceAll("1", "2"), "helper-agent");
+  for (const [one, two] of [["Q1", "Q2"], ["Q3", "Q4"]] as const) { await f.press(one); await remove(f, two); }
+  const undo = (id: string) => f.store.mutateWorkspace("workspace", w => { undoDismiss(w, id); });
+  const cards = new LostCards({ store: f.store, holders: s => s.workspaces, log: l => assert.fail(l), now: () => at.now, timers: { set: () => 0, clear: () => {} },
+    send: async m => { if (sent.push(m.agent) === 1) { await undo("Q2"); await undo("Q4"); } } });
+  at.now += GONE_MS; await cards.start(); cards.stop();
+  assert.deepEqual(sent, [ME]);
+  assert.deepEqual((await f.questions()).filter(q => q.together?.waits).map(q => q.id), ["Q1", "Q3"], "both cards are back, and both agents wait for them");
+});
+
+/** The next press on it comes to nothing, once; `again`: a new card offers it again. */
+const fails = (f: Awaited<ReturnType<typeof world>>, again: boolean) => {
+  const real = f.facts.number.bind(f.facts); let first = true;
+  f.facts.number = async (repo, n) => { const pr = await real(repo, n); if (!pr || (again && !first)) return pr; first = false; return { ...pr, open: false }; };
+};
+const TWO = "gh pr close 1 && gh pr comment 1 -b x";
+
+test("a press that came to nothing: its new card takes its place in the command", async t => {
+  const f = await world(t);
+  await f.run(TWO); fails(f, true); await f.press("Q1");
+  assert.match((await told(f, "Q1"))!, /The developer has a new card about it, Q3\.$/);
+  assert.deepEqual((await f.questions()).map(q => q.together?.cards), [undefined, ["Q3", "Q2"], ["Q3", "Q2"]]);
+  await f.press("Q3");
+  assert.equal(await told(f, "Q3"), "Still waiting for Q2. Run your command again when that is allowed too.");
+  await f.press("Q2");
+  assert.equal(await told(f, "Q2"), NOW);
+  assert.equal(await f.run(TWO), null);
+});
+
+const open = async (f: Awaited<ReturnType<typeof world>>) => (await f.questions()).filter(q => !q.answer && !q.closed);
+test("the command runs again while a press fails: one card for that step, and it says why", async t => {
+  const f = await world(t), real = f.facts.number.bind(f.facts); let first = true;
+  await f.run(TWO);
+  f.facts.number = async (repo, n) => { const pr = await real(repo, n); if (!pr || !first) return pr; first = false; await f.run(TWO); return { ...pr, open: false }; };
+  await f.press("Q1");
+  assert.deepEqual((await open(f)).map(q => [q.id, q.title, q.background, q.together?.cards]), [["Q2", "Comment on example/app#1?", (await open(f))[0]!.background, ["Q4", "Q2"]], ["Q4", "Close example/app#1 didn't happen", "example/app#1 isn't open any more.", ["Q4", "Q2"]]]);
+  assert.match((await told(f, "Q1"))!, /The developer has a new card about it, Q4\.$/);
+  await f.press("Q4");
+  assert.equal(await told(f, "Q4"), "Still waiting for Q2. Run your command again when that is allowed too.");
+  await f.press("Q2");
+  assert.equal(await told(f, "Q2"), NOW);
+  assert.equal(await f.run(TWO), null);
+});
+
+test("the command runs again while a press breaks off: one card, and it says that nobody knows and to look first", async t => {
+  // The shell's Allow once, and a tool's Do it.
+  for (const c of [TWO, "gh pr ready 1 && gh pr comment 1 -b x"]) {
+    const f = await world(t), tell = telling(f);
+    await tell.start(); await f.run(c); await f.press("Q2");
+    f.w.during = async () => { f.w.during = null; await f.run(c); throw new Error("The line dropped."); };
+    await f.press("Q1");
+    const cards = await open(f), card = cards.at(-1)!;
+    assert.equal(cards.length, 1, c);
+    assert.match(card.title, /^Nobody knows whether this was done: /, c);
+    assert.match(card.background!, /The line dropped\..* Look there first\./, c);
+    assert.equal(card.recommend, "B"); assert.match(card.options[0]!.label, /^Again: /);
+    await tell.pass(GONE_MS); await tell.pass(GONE_MS);
+    assert.equal(tell.sent.length, 0, "the card that went tells nobody anything");
+    await f.press(card.id, "B");
+    assert.equal(await told(f, card.id), cant(`the developer said no to ${card.id}`));
+  }
+});
+
+test("the command runs again while a press fails for good: only that news stays", async t => {
+  const f = await world(t), real = f.facts.number.bind(f.facts), tell = telling(f); let first = true;
+  await tell.start(); await f.run(TWO); await f.press("Q2");
+  f.facts.number = async (repo, n) => { const pr = await real(repo, n); if (!pr) return pr; if (first) { first = false; await f.run(TWO); } return { ...pr, open: false }; };
+  await f.press("Q1");
+  assert.deepEqual((await open(f)).map(q => [q.title, q.background, q.options.map(o => o.label)]), [["Close example/app#1 didn't happen", "example/app#1 isn't open any more.", ["OK"]]]);
+  assert.ok((await told(f, "Q1"))!.endsWith(cant("Q1 came to nothing")));
+  await tell.pass(GONE_MS); await tell.pass(GONE_MS);
+  assert.equal(tell.sent.length, 0);
+});
+
+test("a press that fails leaves another agent's card for the same step alone", async t => {
+  const f = await world(t), real = f.facts.number.bind(f.facts); let first = true;
+  await f.run("gh pr close 1");
+  f.facts.number = async (repo, n) => { const pr = await real(repo, n); if (!pr || !first) return pr; first = false; await f.run("gh pr close 1", "helper-agent"); return { ...pr, open: false }; };
+  await f.press("Q1");
+  assert.deepEqual((await open(f)).map(q => [q.id, q.askedBy]), [["Q2", "helper-agent"], ["Q3", ME]]);
+});
+
+test("the command runs again while a press does its step: nothing asks for that step a second time", async t => {
+  const c = "gh pr ready 1 && gh pr comment 1 -b x", f = await world(t);
+  await f.run(c);
+  f.w.during = async () => { f.w.during = null; await f.run(c); };
+  await f.press("Q1");
+  assert.deepEqual((await open(f)).map(q => q.id), ["Q2"]);
+  assert.match((await told(f, "Q1"))!, /Don't do it again\. Still waiting for Q2\./);
+  await f.press("Q2");
+  assert.equal(await told(f, "Q2"), "Run your command again now, without what Q1 did. This allows it once.");
+});
+
+test("a no to the new card says that the command can't run whole, and nothing says it twice", async t => {
+  const f = await world(t);
+  await f.run(TWO); await f.press("Q2"); fails(f, true); await f.press("Q1"); await f.press("Q3", "B");
+  assert.equal(await told(f, "Q3"), cant("the developer said no to Q3"));
+  assert.deepEqual(lostCards(await f.workspace(), clock + GONE_MS).lost, []);
+});
+
+test("a press that came to nothing without a new way to do it: that answer says that the command can't run whole", async t => {
+  const f = await world(t);
+  await f.run(TWO); await f.press("Q2"); fails(f, false); await f.press("Q1");
+  assert.ok((await told(f, "Q1"))!.endsWith(cant("Q1 came to nothing")));
+  assert.deepEqual(lostCards(await f.workspace(), clock + GONE_MS).lost, []);
+});
+
+test("a step the press does itself is left out of the command, in either order", async t => {
+  const c = "gh pr ready 1 && gh pr comment 1 -b x";
+  const f = await world(t);
+  await f.run(c); await f.press("Q1");
+  assert.match((await told(f, "Q1"))!, /Don't do it again\. Still waiting for Q2\. Run your command again when that is allowed too, without this step\.$/);
+  await f.press("Q2");
+  assert.equal(await told(f, "Q2"), "Run your command again now, without what Q1 did. This allows it once.");
+  assert.equal(await f.run("gh pr comment 1 -b x"), null);
+  const g = await world(t);
+  await g.run(c); await g.press("Q2"); await g.press("Q1");
+  assert.match((await told(g, "Q1"))!, /Don't do it again\. Run your command again now, without what Q1 did\. This allows it once\.$/);
+  const h = await world(t);
+  await h.run("gh pr ready 1 && gh pr merge 1"); await h.press("Q1"); await h.press("Q2");
+  assert.match((await told(h, "Q2"))!, /Don't do it again\.$/, "the presses did all of it");
+});
+
+test("a step that gets no card stops the whole command for good, and what the cards hold stays in the worker", async t => {
+  const f = await world(t);
+  await f.run("gh pr comment 1 -b x && gh pr review 1 --approve"); await f.press("Q1");
+  assert.equal(await told(f, "Q1"), cant("another step in it isn't allowed"));
+  assert.equal("together" in withoutPlans((await f.questions())[0]!), false);
 });
 
 test("a base branch counts letter for letter, a login doesn't", async t => {
@@ -298,6 +602,18 @@ test("Not now holds for the shell too, and Allow once says when the pull request
   await f.press("Q2");
   assert.match((await f.outcome("Q2"))!, /isn't open any more/);
   assert.ok(await f.run("gh pr comment 1 -b x"));
+});
+
+test("a removed card holds for the shell too, until Undo", async t => {
+  const f = await world(t);
+  await f.run("gh pr close 1");
+  await f.store.mutateWorkspace("workspace", w => { dismissQuestion(w, "Q1", DEVELOPER, f.w.now); });
+  assert.match((await f.run("gh pr close 1"))!, /The developer removed the card for this \(Q1\)/);
+  await f.store.mutateWorkspace("workspace", w => { undoDismiss(w, "Q1"); });
+  assert.ok(await f.run("gh pr close 1"));
+  assert.equal((await f.questions()).length, 1);
+  await f.press("Q1");
+  assert.equal(await f.run("gh pr close 1"), null);
 });
 
 test("opening: a draft is free, one that is ready says how", async t => {

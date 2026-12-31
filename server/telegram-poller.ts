@@ -47,7 +47,7 @@ export const DONE_KEPT = 1000;
 /** Whose file it is: the token's `botKey`, and the one it had before the last renewal, in case the token's own file wasn't written after it. */
 type Owner = { bot: string; was?: string };
 type Saved = { version: 1; offset: number } & Owner;
-type Entry = { update: TgUpdate; tries: number; state: "pending" | "failed"; at: number; error?: string };
+type Entry = { update: TgUpdate; tries: number; state: "pending" | "failed"; at: number; error?: string; /** Failed reads in a row (NotRead): they only make the wait longer, and are no try of its own. */ unread?: number };
 type Journal = { version: 1; entries: Entry[]; done: number[] } & Owner;
 
 /** A short, one-way id for a token: tells bots apart without keeping the token. */
@@ -228,11 +228,12 @@ export class TelegramPoller {
           } catch (error) {
             const message = redact(String((error as Error)?.message ?? error), token).slice(0, 200);
             // What couldn't be read is no fault of the message's: it is never set aside for that.
-            entry.tries = error instanceof NotRead ? Math.min(entry.tries + 1, MAX_TRIES - 1) : entry.tries + 1; entry.error = message;
+            if (error instanceof NotRead) entry.unread = (entry.unread ?? 0) + 1; else { entry.tries++; delete entry.unread; }
+            entry.error = message;
             if (entry.tries >= MAX_TRIES) entry.state = "failed";
             await this.locked(() => this.saveJournal(j));
-            this.o.log?.(`telegram: handling update ${entry.update.update_id} failed (try ${entry.tries}): ${message}${entry.state === "failed" ? "; set aside" : ""}`);
-            if (entry.state === "pending") { this.retryLater(token, entry.tries); return; }
+            this.o.log?.(`telegram: handling update ${entry.update.update_id} failed (try ${entry.unread ?? entry.tries}): ${message}${entry.state === "failed" ? "; set aside" : ""}`);
+            if (entry.state === "pending") { this.retryLater(token, entry.unread ?? entry.tries); return; }
           }
         }
       } while (this.drainAgain && this.running);

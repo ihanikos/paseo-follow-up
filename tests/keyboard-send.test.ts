@@ -74,7 +74,7 @@ test("every submit-style primary action in a dialog or card has the shortcut, in
       if (b.shortcut) wired++;
       else if (submits && !EXEMPT[`${f}:${literal}`]) missing.push(`${f}:${b.line} ${literal}`);
     }
-    if (/\bshortcut\b/.test(source) && f !== "kit.tsx") assert.match(source, /<SubmitScope\b/, `${f} marks a shortcut button but has no SubmitScope`);
+    if (/\bshortcut\b/.test(source) && f !== "kit.tsx") assert.match(source, /<(SubmitScope|SendScope)\b/, `${f} marks a shortcut button but has no SubmitScope`);
   }
   assert.deepEqual(missing, [], "Wrap the dialog in <SubmitScope> and mark its primary Button with `shortcut`, or add an EXEMPT reason");
   assert.ok(wired >= 8, `only ${wired} wired actions found; the scan is broken`);

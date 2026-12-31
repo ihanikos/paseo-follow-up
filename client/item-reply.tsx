@@ -9,6 +9,7 @@ import { ownerPaseoForAgent, useRoutedRpc as useRpc } from "./fleet";
 import { replyItemRpc } from "../shared/contracts";
 import { REPLY_MAX, replyDraftKey, type ReplyTarget } from "../shared/item-reply";
 import { keyIn } from "../shared/secret-shape";
+import { saysMore } from "../shared/words";
 import { FIELD_VALUE_MAX } from "../shared/alerts";
 import type { ImageUpload } from "../shared/images";
 import { errorText } from "../shared/errors";
@@ -160,7 +161,7 @@ function OpenForm({ reply, theme, compact, style }: { reply: ItemReplyOf; theme:
     if (!found || tooLong || !reply.secret || !putInField(reply.secret.id, found)) return;
     const rest = words.split(found).join("").trim();
     // What is left of "KEY=" or a pair of quotes says nothing on its own.
-    if (/[A-Za-z]{2,}\s+\S/.test(rest)) setDraft({ words: rest }); else clearDraft(key);
+    if (saysMore(rest)) setDraft({ words: rest }); else clearDraft(key);
   };
   return <SubmitScope message compact={compact} enabled={ready} onSubmit={() => void press()} style={{ gap: 8, width: "100%", ...style }}>
     <View {...PRIMARY_FORM} style={{ gap: 8 }}>

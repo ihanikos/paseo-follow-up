@@ -7,6 +7,7 @@ import { z } from "zod";
 import { heldFixture, NOW } from "./support/held-plans";
 import { channelInput } from "../shared/channel";
 import { typedId } from "./support/typed";
+import { agentActor, DEVELOPER } from "../shared/actor";
 
 // Invariant a-true-quote-starts-it: the Assistant starts what the developer asked for on their own words, quoted, however
 // they arrived and whatever came after. Follow-up checks where the words stand, never what they mean. Invented data only.
@@ -206,6 +207,12 @@ test("the words on a card aren't theirs, what they typed on it is", async t => {
   await f.press(id, "A", "rather tidy up the billing glossary first"); await f.settle();
   await card(work(f, QUOTE), /Nothing started/);
   assert.deepEqual((await work(f, "tidy up the billing glossary first", "Tidy the billing glossary")).blockers, []);
+  // Beside a pick too, a line they quoted or pasted is somebody else's, as in a chat message.
+  for (const [i, note] of [`> ${QUOTE}`, `<pasted_content id="a1"> ${QUOTE} </pasted_content id="a1">`].entries()) {
+    const g = await heldFixture(t), card2 = await g.card(`Is anything left for the importer, part ${i}?`, [{ label: "Not now" }, { label: "Skip" }]);
+    await g.press(card2, "A", note); await g.settle();
+    await card(work(g, QUOTE), /Nothing started/, note);
+  }
 });
 
 test("a yes that replies to an older message or to an agent's is about that, not the Assistant's newest question", async t => {
@@ -369,6 +376,14 @@ test("words in quote marks are the Assistant's however far back it said them", a
   const theirsLast = [user("what needs me?"), replied("Nothing now."), user(`You said "${QUOTE}". Why?`)];
   assert.equal((await findQuote(QUOTE, [paged([theirsLast, [replied(`I could ${QUOTE}.`)]])], none, NOW)).kind, "others");
   assert.equal((await findQuote(QUOTE, [paged([theirsLast, [user("morning")]])], none, NOW)).kind, "found", "nobody else said them");
+  for (const said of [`\u2018${QUOTE}\u2019`, `'${QUOTE}'`, `\u2018the agents\u2019 list, then ${QUOTE}\u2019`]) {
+    const inside = said.slice(1, -1), quoting = [user(`You wrote ${said}. Why?`)];
+    assert.equal((await findQuote(QUOTE, [paged([quoting, [replied(`I could do this: ${inside}.`)]])], none, NOW)).kind, "others", said);
+    assert.equal((await findQuote(QUOTE, [paged([quoting, [user("morning")]])], none, NOW)).kind, "found", said);
+  }
+  // An apostrophe is no quote mark: these are their own words, though the Assistant said the same before.
+  const own = "Go over the agents' fixtures and sort out the stale ones, the users' too, and don't stop";
+  assert.equal((await findQuote("fixtures and sort out the stale ones", [paged([[user(own)], [replied(`Shall I? ${own}`)]])], none, NOW)).kind, "found");
 });
 
 test("how far back it looks doesn't depend on where a page ends", async () => {
@@ -461,6 +476,27 @@ test("the new agent gets the quote as they wrote it, not what they said since", 
   const p = await issue(f, "ACME-12", "start acme-12, keep the old csv headers");
   assert.match(p.plan.firstMessage, /keep the old CSV headers/);
   assert.doesNotMatch(p.plan.firstMessage, /billing glossary|the call/);
+});
+
+test("dispatch gives the new agent the quote too, here and on another host, once", async t => {
+  const f = await heldFixture(t), { overseer, assistant, dispatch } = f.parts, actor = agentActor(assistant, "Assistant"), laptop = { hostId: "srv-lap", label: "laptop" };
+  const asked = "start acme-12, keep the old csv headers", wrote = "Start ACME-12, keep the old CSV headers", times = (text: string) => text.split("keep the old CSV headers").length - 1;
+  theirs(f, `${wrote}. And how was the call?`);
+  const here = (input: object, by = actor) => dispatch.preview({ source: "ACME-12", actionId: "pr", asked, ...input } as never, by).then(p => p.instructions);
+  assert.match(await here({}), /Note from the developer: Start ACME-12, keep the old CSV headers/); assert.doesNotMatch(await here({}), /the call/);
+  assert.match(await here({ note: "Use the small fixture." }), /keep the old CSV headers\s+Use the small fixture\./);
+  assert.equal(times(await here({ note: `${wrote}, with the small fixture.` })), 1, "in the note already");
+  assert.equal(times(await here({ source: wrote })), 1, "the source is what they wrote");
+  assert.equal(times(await here({ actionId: "as-is" })), 0, "Send as is adds nothing");
+  assert.equal(times(await here({}, DEVELOPER)), 0, "nobody else's start");
+  const plan = await dispatch.preview({ source: "ACME-12", actionId: "pr", asked } as never, actor);
+  await dispatch.dispatch({ source: "ACME-12", actionId: "pr", asked, expectHash: plan.hash } as never, actor); await f.settle();
+  assert.equal(times(f.made[0]!.prompt), 1, "the start sends what the dry run showed");
+  theirs(f, "Start ACME-14, with the small fixture");
+  const there = async (input: object) => overseer.dispatchElsewhere(f.paseo, assistant, laptop, "start ACME-14, with the small fixture", { source: "ACME-14", actionId: "pr", ...input } as never) as Promise<Reply>;
+  assert.match((await there({ note: "x".repeat(3_990) })).blockers.join(" "), /too long to go to another host/);
+  const p = await there({}); assert.deepEqual(p.blockers, []); await f.confirm(p.planId!);
+  assert.equal((f.queued[0] as { note?: string }).note, "Start ACME-14, with the small fixture");
 });
 
 test("dispatch on another host goes through the same check, and only for the Assistant", async t => {

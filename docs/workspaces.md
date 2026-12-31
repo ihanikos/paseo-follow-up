@@ -36,7 +36,18 @@
   `server/turn-events.ts`, which also ends a Done, so new scope makes the workspace working again), any of its tool
   calls (`reopenForCaller` in `index.server.ts`, before `callerWorkspaceId` and `needs_you`), and the engine's pass over
   archived workspaces each tick (`Engine.reopenArchived` through `PaseoGateway.reopenable`, from the directory's rows
-  only). `observe` reads such a workspace as live, so it isn't archived again. Reopening also clears the main agent's
+  only). `observe` reads such a workspace as live, so it isn't archived again. A workspace another plugin made with
+  `background: true` is missing from Paseo's plain lists with its agents, which doesn't make it archived. After each full
+  read the directory asks for the followed ones the plain list left out (`follows`, `askAsides`; `withFollowed` for one
+  followed since), only when Paseo's `features.backgroundWorkspaces` says it knows `includeBackground`. Up to three are
+  asked by id, two requests each; more are found in one list of the background workspaces, and only when more than three
+  are there do their agents come from one list of every agent. Nobody pays for one that isn't followed. One Paseo has no
+  workspace for (often a record whose main agent was never archived) isn't asked about again on full reads: only when
+  its agent's turn, its tool call or an event names it (`heardOf`), or a look at it ten minutes later. The answers stay apart in `DirectoryRows.background` and `backgroundAgents`: `followedRow` and
+  `allAgents` read them for that workspace's own look, its Needs you row and an agent named by its id; no list, count,
+  search or discovery does, so Follow-up finds no PRs in such a workspace's chats by itself (`register_pr` works). A
+  request that fails keeps what was known and is asked again: it never reads as archived. Tests:
+  `tests/followed-background-workspace.test.ts`, `tests/background-agent-gets-its-message.test.ts` and, on a real Paseo, `scripts/check-followed-background.mjs`. Reopening also clears the main agent's
   Needs-you row (`Inbox.reopen`). While Paseo still has the workspace archived, every write tool (`agentWorkspace`
   with `write`: `ask_question`, `update_obligation`, `register_pr`, ...) refuses with why and what to call
   (`archivedAskError`: `needs_you` kind=decision, and ask the developer to unarchive it), never an ok that records an
@@ -777,6 +788,9 @@ waiting one, and a waiting one says what moves it ("Check alert emails in stagin
   agent's exact whole title updates its task (a repeated write); a similar one (0.5 or more) is refused with up to 3 lines,
   `Similar open task: <id> "<title>" (<status>). Update it by id, or pass new=true for a separate task.`, and `new: true`
   adds it anyway. Clean writes add nothing. Renames keep the id and are never checked.
+- **Words of people's text** (invariant 1649, `a-word-is-a-word-in-any-script`) are split in one place, `shared/words.ts`,
+  for every script: questions, tasks, asks, look-alike issues, the Assistant's routing and agent names. Never split
+  them on `[^a-z0-9]`; `tests/words.test.ts` lists the places that may.
 - **Task ids** (invariant `a-task-id-resolves-or-names-the-open-tasks`, `resolveTask` in `shared/task-dup.ts`). A unique
   prefix of 8 or more characters names a task (`update_obligation` `id`, `ask_question` `task`). An unknown id is
   refused with the open tasks' full ids, titles and status, so the agent can retry with the right one.
@@ -941,7 +955,8 @@ open question card (the panel's Needs you, Home's detail pane, the question dial
 ⇧D does it), and the `dismiss_item` / `dismiss_question` agent tools for another agent's question. `follow.dismiss`
 (key `question:Qn`; `follow.dismiss-question` for the alias tool) closes it as dismissed
 (`closed.dismissed`, `closed.by` "developer" or "agent:<id>"; `dismissQuestion` in `server/questions.ts`) and queues and
-sends nothing, so the agent spends no turn and no tokens on it. It leaves Needs you and every count at once; the toast's
+sends nothing, so the agent spends no turn and no tokens on it (one exception: an agent that was told to wait for a card of
+its stopped command hears that it is gone, docs/prs.md#the-shell). It leaves Needs you and every count at once; the toast's
 Undo (`undo: true`) reopens it exactly as it was. The card reads "Dismissed by you" (`closedLine`), never an agent's
 "Withdrawn"; a brief whose questions were all dismissed closes as "You dismissed this question".
 

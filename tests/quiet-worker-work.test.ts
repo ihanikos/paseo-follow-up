@@ -42,6 +42,22 @@ test("a pass asks once per workspace whether a moved read time counts, however m
   assert.equal(lots, few, `${lots} scans of the messages with 60 PRs, ${few} with 3`);
 });
 
+test("which checks still run is kept current for a pull request an agent waits on, and costs the others nothing", async t => {
+  for (const waited of [true, false]) {
+    const store = testStore(Store, await tempDir(t, "follow-running-"), 60_000);
+    const p = pr({ key: "example/app#7", number: 7, snapshot: snapshot({ checksRunning: true, runningChecks: ["unit", "lint"] }) });
+    await store.mutate(s => { s.migrations = [ACTIVE_SCOPE_MIGRATION]; s.workspaces.push(workspace({ id: "w1", prs: [p] })); });
+    let now = clock, running = ["unit", "lint"];
+    const gateway: Gateway = { prepareRecovery: async () => ({ agentId: "r", contextPath: "/r.json" }), observe: async () => ({ busy: false, reason: null, archived: false, mainLoaded: true, mainRecent: true }), send: async () => {}, label: async () => {} };
+    const github = { observe: async (list: Pr[]) => new Map(list.map(x => [x.key, { snapshot: { ...p.snapshot!, runningChecks: running, observedAt: new Date(now).toISOString() }, error: null }])) };
+    const engine = new Engine(store, github as never, gateway, () => now);
+    engine.checkWatches = { watched: () => new Map(waited ? [[p.key, clock]] : []), evaluate: async () => {} };
+    await engine.tick(); await engine.tick();
+    now += 15_000; running = ["unit"]; await engine.tick();
+    assert.deepEqual((await store.snapshot()).workspaces[0].prs[0].snapshot!.runningChecks, waited ? ["unit"] : ["unit", "lint"]);
+  }
+});
+
 const rule = INVARIANTS.find(i => i.id === "a-checks-action-names-its-own-pr")!;
 
 test("the check of a card's checks actions costs a workspace's open PRs, not every PR it ever had", () => {

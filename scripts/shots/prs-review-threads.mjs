@@ -71,13 +71,13 @@ async function threadShots({ shoot, call }) {
     await open(page, MID, false);
     await visible(page.getByLabel("Pending comment 1")).evaluate(el => el.scrollIntoView({ block: "center" })); await page.waitForTimeout(500);
     const s = await state(page);
-    record(`prs-review-threads-pending-1440-${theme}`, s, /From the description/i.test(s.text) && s.text.includes("Submit review · 2"));
+    record(`prs-review-threads-pending-1440-${theme}`, s, /From the description/i.test(s.text) && s.text.includes("2 comments not sent yet"));
   }, { noWide: true });
 
   // Landing from the review box: before (the box's list), after (the quote marked, the block pulsing).
   for (const step of ["before", "after"]) await shoot(`prs-review-threads-land-text-${step}-1440-${theme}`, MID, theme, async page => {
     await open(page, MID, false); await toBottom(page); await page.waitForTimeout(300);
-    await visible(page.getByRole("button", { name: /Submit review · 2/ })).click(); await page.waitForTimeout(400);
+    await visible(page.getByRole("button", { name: "Approve…", exact: true })).click(); await page.waitForTimeout(400);
     if (step === "after") { await visible(page.getByRole("button", { name: /^Comment 1:/ })).click(); await page.waitForTimeout(450); }
     const s = await state(page);
     record(`prs-review-threads-land-text-${step}-1440-${theme}`, s, step === "before" || s.on > 0, { marked: s.on });
@@ -105,7 +105,7 @@ async function threadShots({ shoot, call }) {
   const before = PRS_REVIEWS_SENT.length;
   await shoot(`prs-review-threads-sent-1440-${theme}`, MID, theme, async page => {
     await open(page, MID, false);
-    await visible(page.getByRole("button", { name: /Submit review · 2/ })).click(); await page.waitForTimeout(400);
+    await visible(page.getByRole("button", { name: "Approve…", exact: true })).click(); await page.waitForTimeout(400);
     await visible(page.getByRole("radio", { name: /^Comment/ })).click();
     await visible(page.getByRole("button", { name: /^Submit(?! review)/ }).last()).click();
     await visible(page.getByText(/Commented on #\d+ with 2 comments/)).waitFor({ timeout: 30_000 });

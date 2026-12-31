@@ -2,7 +2,7 @@ import { clipText } from "../shared/clip-text";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { writeFileAtomic } from "./atomic-write";
-import { jsonIfThere, NotRead } from "./kept-file";
+import { jsonIfThere, NotRead, whenReadable } from "./kept-file";
 import { backoffMs, channelInput, firstWords, threadPost, toldPost, type ChannelAuthor, type ChannelItem, type ChannelTarget, type ThreadContext, type ThreadPost } from "../shared/channel";
 import { UnreadableVoice, type VoiceResult } from "./telegram-voice";
 import type { InboundMessage, InboundPress } from "./telegram";
@@ -196,6 +196,8 @@ export class TelegramInbound {
   private retries = new Map<number, ReturnType<typeof setTimeout>>();
   private pumping: Promise<void> | null = null;
   private stopped = false;
+  /** Ends an answer that waits for a file when the line stops. */
+  private readonly stopping = new AbortController();
   private failures = new Map<number, number>();
   private flushing = new Map<number, Promise<unknown>>();
   private readonly retryMs: number;
@@ -257,6 +259,7 @@ export class TelegramInbound {
 
   stop(): void {
     this.stopped = true;
+    this.stopping.abort();
     if (this.restart) clearTimeout(this.restart);
     this.restart = null;
     for (const timer of [...this.timers.values(), ...this.retries.values()]) clearTimeout(timer);
@@ -311,7 +314,7 @@ export class TelegramInbound {
     this.notes.kick();
     if (fresh.kind === "command") { await this.once(m.updateId, () => this.command(m.chatId, fresh.text)); return; }
     if (fresh.kind === "letter") {
-      await this.once(m.updateId, async () => { const say = await this.o.decide!.typed(m.chatId, replyTo, fresh.text); if (say) await this.send(m.chatId, say, { reply_to_message_id: m.messageId }); });
+      await this.once(m.updateId, async () => { const say = await this.o.decide!.typed(m.chatId, replyTo, fresh.text); if (say) await this.say(m.chatId, say, { reply_to_message_id: m.messageId }); });
       return;
     }
     if (fresh.kind === "nothing") return;
@@ -349,7 +352,8 @@ export class TelegramInbound {
    */
   private async once(updateId: number, run: () => Promise<void>): Promise<void> {
     try { await run(); } catch (error) {
-      await this.locked(async () => { const s = await this.current(); s.seen = s.seen.filter(id => id !== updateId); await this.save(); });
+      // `read`, not `current`: when it is the bot that can't be read, this must be unmarked all the same.
+      await this.locked(async () => { const s = await this.read(); s.seen = s.seen.filter(id => id !== updateId); await this.save(); });
       throw error;
     }
   }
@@ -553,17 +557,17 @@ export class TelegramInbound {
     const verb = word.replace(/@\w+$/, "").toLowerCase();
     const arg = rest.join(" ").trim();
     if (verb === "send") { await this.flush(chatId, true); return; }
-    if (verb === "start") { await this.send(chatId, botText.alreadyPaired); return; }
+    if (verb === "start") { await this.say(chatId, botText.alreadyPaired); return; }
     if (verb === "to") {
       if (arg) { await this.route(chatId, null, arg); return; }
       const choices = (await this.o.targets()).slice(0, 8);
       // A button's label is outgoing text too: it passes the filter hook (redaction), and one it drops isn't offered.
       const labels = await Promise.all(choices.map(async c => this.o.filter ? await this.o.filter(c.label, "plain") : c.label));
       const keyboard = [[{ text: "Assistant", callback_data: "to:assistant" }], ...choices.flatMap((c, i) => labels[i] === null ? [] : [[{ text: clipText(labels[i]!, 60), callback_data: `to:${c.agentId}` }]])];
-      await this.send(chatId, "Where should your messages go?", { reply_markup: { inline_keyboard: keyboard } });
+      await this.say(chatId, "Where should your messages go?", { reply_markup: { inline_keyboard: keyboard } });
       return;
     }
-    await this.send(chatId, "Write or send voice notes: they go to your Assistant once you pause. /to picks a workspace instead, /send sends now.");
+    await this.say(chatId, "Write or send voice notes: they go to your Assistant once you pause. /to picks a workspace instead, /send sends now.");
   }
 
   /** `/to <words>`, a picker button, or `assistant`. */
@@ -572,13 +576,26 @@ export class TelegramInbound {
     if (choice.toLowerCase() !== "assistant") {
       // A picker button carries the agent id, which a name search never finds: match it exactly first.
       const hit = (await this.o.targets()).find(c => c.agentId === choice) ?? (await this.o.targets(choice))[0];
-      if (!hit) { await this.send(chatId, "No workspace matches that. /to shows them."); return; }
+      if (!hit) { await this.say(chatId, "No workspace matches that. /to shows them."); return; }
       target = { kind: "agent", agentId: hit.agentId, label: hit.label };
     }
     await this.locked(async () => { const s = await this.read(); this.chat(s, chatId, name ?? "").to = target.kind === "assistant" ? null : target; await this.save(); });
-    await this.send(chatId, target.kind === "assistant" ? "Messages go to your Assistant." : `Messages go to ${escape(target.label)} now. /to assistant goes back.`);
+    await this.say(chatId, target.kind === "assistant" ? "Messages go to your Assistant." : `Messages go to ${escape(target.label)} now. /to assistant goes back.`);
   }
 
+  /**
+   * Change a voice note that is being transcribed, saved. It is found again in the state as it is now: a change that
+   * failed meanwhile dropped the one in memory, and with it the note read before the wait. False when it's gone.
+   */
+  private note(updateId: number, change: (item: Item) => void): Promise<boolean> {
+    return this.locked(async () => {
+      const item = (await this.read()).chats.flatMap(c => c.items).find(i => i.updateId === updateId && i.state === "transcribing");
+      if (!item) return false;
+      change(item);
+      await this.save();
+      return true;
+    });
+  }
   /** Transcribe waiting voice notes, one at a time, in arrival order. */
   private pump(): void {
     if (this.pumping || this.stopped) return;
@@ -587,8 +604,9 @@ export class TelegramInbound {
         if (this.stopped) return;
         const s = await this.read();
         const chat = s.chats.find(c => c.items.some(i => i.state === "transcribing"));
-        const item = chat?.items.find(i => i.state === "transcribing");
-        if (!chat || !item) return;
+        const found = chat?.items.find(i => i.state === "transcribing");
+        if (!chat || !found) return;
+        const item = { ...found }; // only read here: each change goes through `note`
         // The note stays "transcribing" (so no batch is sent without it) until its echo and ack are out: its thumbs-up from
         // the delivery must be the last reaction it gets. `heard` keeps a transcript across a restart.
         let echo: string | null = null;
@@ -596,14 +614,16 @@ export class TelegramInbound {
         if (item.heard === undefined) {
           try {
             const voice = await this.o.transcribe(item.fileId!);
-            await this.locked(async () => { item.text = voice.text; item.seconds = voice.seconds; item.heard = !!voice.text; await this.save(); });
+            const heard = { text: voice.text, seconds: voice.seconds, heard: !!voice.text };
+            if (!await this.note(item.updateId, i => { Object.assign(i, heard); })) continue;
+            Object.assign(item, heard);
           } catch (error) {
             if (error instanceof NotRead) throw error; // no try of this note: it waits until the line's files can be read
             const unreadable = error instanceof UnreadableVoice;
             const tries = (item.tries ?? 0) + 1;
             this.o.log?.(`telegram: voice note ${item.updateId}: ${String((error as Error)?.message ?? error)}`);
             if (!unreadable && tries < VOICE_TRIES) {
-              await this.locked(async () => { item.tries = tries; await this.save(); });
+              await this.note(item.updateId, i => { i.tries = tries; });
               await new Promise(resolve => setTimeout(resolve, backoffMs(tries, { min: 2_000, max: 30_000 })));
               continue;
             }
@@ -622,7 +642,7 @@ export class TelegramInbound {
             // A note that won't be delivered is only ever answered here: the developer must hear about it, so a
             // failed answer goes again (a transcript's echo is a courtesy: its words go in the batch anyway).
             const echoTries = (item.echoTries ?? 0) + 1;
-            await this.locked(async () => { item.echoTries = echoTries; await this.save(); });
+            await this.note(item.updateId, i => { i.echoTries = echoTries; });
             await new Promise(resolve => setTimeout(resolve, backoffMs(echoTries, { min: 2_000, max: 30_000 })));
             continue;
           } else if (settled !== "ready") {
@@ -633,10 +653,10 @@ export class TelegramInbound {
           }
         }
         await this.react(chat.chatId, item.messageId, settled === "ready" ? ACK.received : null);
-        await this.locked(async () => { item.echoed = true; item.state = settled;
+        await this.note(item.updateId, i => { i.echoed = true; i.state = settled;
           // Its caption still goes: only the recording couldn't be read.
-          if (settled !== "ready" && item.caption) { item.kind = "text"; item.text = item.caption; delete item.caption; item.undelivered = [...(item.undelivered ?? []), item.origin ? "a forwarded voice note" : "a voice note"]; item.state = "ready"; }
-          await this.save(); });
+          if (settled !== "ready" && i.caption) { i.kind = "text"; i.text = i.caption; delete i.caption; i.undelivered = [...(i.undelivered ?? []), i.origin ? "a forwarded voice note" : "a voice note"]; i.state = "ready"; }
+        });
         this.unread = 0;
         this.schedule(chat.chatId);
       }
@@ -806,12 +826,29 @@ export class TelegramInbound {
 
   /** Send through the filter hook; the sent message's id, or null (dropped, not connected or failed). */
   private async send(chatId: number, text: string, options: SendOptions = {}): Promise<number | null> {
-    try {
-      const kept = this.o.filter ? await this.o.filter(text, "html") : text;
-      if (kept === null) return null;
-      const sent = await this.o.withApi(api => api.sendMessage(chatId, kept, { parse_mode: "HTML", link_preview_options: { is_disabled: true }, ...options }));
-      return sent?.message_id ?? null;
-    } catch (error) { this.o.log?.(`telegram: sending failed: ${String((error as Error)?.message ?? error)}`); return null; }
+    try { return await this.sendNow(chatId, text, options); } catch (error) { this.sendFailed(error); return null; }
+  }
+  private sendFailed(error: unknown): void { this.o.log?.(`telegram: sending failed: ${String((error as Error)?.message ?? error)}`); }
+  private async sendNow(chatId: number, text: string, options: SendOptions): Promise<number | null> {
+    const kept = this.o.filter ? await this.o.filter(text, "html") : text;
+    if (kept === null) return null;
+    const sent = await this.o.withApi(api => api.sendMessage(chatId, kept, { parse_mode: "HTML", link_preview_options: { is_disabled: true }, ...options }));
+    return sent?.message_id ?? null;
+  }
+  /**
+   * The answer to a command, a press or a letter. When a file it needs can't be read now, it goes by itself once it can
+   * (through the same bot only): what it answers is done and never runs again for it.
+   */
+  private async say(chatId: number, text: string, options: SendOptions = {}): Promise<void> {
+    try { await this.sendNow(chatId, text, options); } catch (error) {
+      this.sendFailed(error);
+      if (!(error instanceof NotRead)) return;
+      let bot: string | null | undefined; // as saved: what is in memory may just have been dropped by the failed read
+      void whenReadable(async () => {
+        if (bot === undefined) bot = (await this.read()).bot ?? null;
+        if (((await this.locked(() => this.current())).bot ?? null) === bot) await this.sendNow(chatId, text, options);
+      }, this.stopping.signal, this.retryMs).catch(e => this.sendFailed(e));
+    }
   }
 
   /**
@@ -881,6 +918,7 @@ export class TelegramInbound {
   private async save(): Promise<void> {
     // After stop the next worker owns inbound.json: a late save from this one would overwrite its state.
     if (this.stopped) throw new Error("Telegram inbound stopped.");
+    if (!this.state) throw new Error("Telegram inbound has nothing loaded to save."); // never "null" over what waits
     const path = join(this.o.directory, "inbound.json");
     const text = JSON.stringify(this.state);
     if (this.o.write) await this.o.write(path, text); else await writeFileAtomic(path, text, { mkdir: true });

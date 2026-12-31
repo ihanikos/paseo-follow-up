@@ -76,3 +76,21 @@ test("a lettered pick with a note sends the note; a pick without one sends no wo
   assert.deepEqual(answers().map(i => [i.choice, i.words]), [["A", "Only for card_declined"]]);
   c.unmount();
 });
+
+test("Always in this repository is only being saved when the press comes back, so its toast is no success yet", async t => {
+  const { rpc } = await import("./support/native/plugin-client.mjs" as string) as { rpc: { reply: (name: string, input: unknown) => unknown } };
+  const { toastsNow, dismissToast } = await import("../client/toast-store");
+  const always = "Saving it: agents mark ready for review and back to draft by themselves in example/app from now on.";
+  const step: Question = { ...question, options: question.options.map(o => o.letter === "C" ? { ...o, label: "Always in this repository", always } : o) };
+  const before = rpc.reply, seen = toastsNow().map(x => x.id);
+  t.after(() => { rpc.reply = before; for (const x of toastsNow()) dismissToast(x.id); });
+  rpc.reply = (name, input) => name === "follow.answer-question"
+    ? { question: { ...step, answer: { choice: "C", at: new Date(clock).toISOString(), by: "developer", delivery: { state: "queued", to: "main-agent", messageId: null, at: null, reason: null } } } } : before(name, input);
+  const c = await card({ question: step });
+  try {
+    await c.press(/Always in this repository/);
+    await c.press(/^Send your Q5 answer/);
+    await c.settle();
+    assert.deepEqual(toastsNow().filter(x => !seen.includes(x.id)).map(x => [x.tone, x.message, x.actions.map(a => a.label)]), [["info", always, ["Open Settings"]]]);
+  } finally { c.unmount(); }
+});

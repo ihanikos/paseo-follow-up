@@ -5,6 +5,10 @@
    - **It doesn't vanish.** The workspace's row is under Working with "Running" and the command, after what its agent does.
      Its card stays in the chat and in the workspace's view, with the terminal and Stop, titled Running, last and
      uncounted (`needsYouBlock` `runs`).
+     The Overview browses it after the asks (`boardAsks`) and stays on it when Run was pressed there; "1 of 2" counts asks
+     alone (`readerPlace`). Run changes nothing about which chat card draws an ask.
+   - **A settled ask never runs**, also before the worker cleared its mark; nor does "stopped until you answer" show while
+     the command runs.
    - **It comes back** when it asks (invariant 1558), when it fails, or when its terminal closed and nobody pressed Stop.
    - **He stopped it:** Stop goes through the worker (`TerminalRuns.halt`), and Ctrl+C typed in its terminal counts too.
      However the command then ends, that is no failure: the ask closes, nothing comes back, and the agent

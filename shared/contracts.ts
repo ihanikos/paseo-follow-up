@@ -346,8 +346,8 @@ export const dismissRpc = defineRpc({ name: "follow.dismiss", input: lazySchema(
   alert: z.string().min(3).max(200).optional(), undo: z.boolean().optional() })
   .refine(i => [!!i.agentId, !!(i.workspaceId && i.key), !!i.issue, !!i.compass, !!i.alert].filter(Boolean).length === 1, "Give workspaceId and key for a Needs-you item, agentId for an agent's brief, issue for a Nobody's-on-it row, compass for a Compass suggestion, or alert for another plugin's Home-level row.")),
   /** `owner`: an outside run's item was hidden in Follow-up only and its owner still shows it open ("Progress"). `note`: what
-   * removing another plugin's row did beyond hiding it (the plugin was told, or it still has it). */
-  output: lazySchema(() => z.object({ name: z.string(), owner: z.string().optional(), note: z.string().optional() })) });
+   * removing another plugin's row did beyond hiding it (the plugin was told, or it still has it). `told`: an agent waits for this card and hears that it is gone. */
+  output: lazySchema(() => z.object({ name: z.string(), owner: z.string().optional(), told: z.boolean().optional(), note: z.string().optional() })) });
 /** `questionId`: Follow-up's "Q1", or an outside run's ask, "Progress Q1" (server/outside-answers.ts). */
 export const answerQuestionRpc = defineRpc({ name: "follow.answer-question", input: lazySchema(() => z.object({ workspaceId: idSchema, questionId: z.string().regex(QUESTION_REF), choice: z.string().trim().min(1).max(200), words: z.string().trim().max(2000).optional(), action: z.enum(["send", "resend"]),
   /** Pasted images (shared/images.ts): they ride the answer's message, on Send only. */
@@ -765,8 +765,10 @@ export const prStatsRpc = defineRpc({ name: "follow.pr-stats", input: prStatsInp
 export const prStatsSettingsRpc = defineRpc({ name: "follow.pr-stats-settings", input: lazySchema(() => z.object({ repo: statsRepoName.optional(), estimate: z.boolean().optional() })), output: statsSettingsViewSchema });
 export const setPrStatsRpc = defineRpc({ name: "follow.set-pr-stats", input: setPrStatsInputSchema, output: statsSettingsViewSchema });
 export const prWorkflowRpc = defineRpc({ name: "follow.pr-workflow", input: lazySchema(() => z.object({ refresh: z.boolean().optional() })), output: prWorkflowViewSchema });
+/** What a card keeps of the workflows it names and every place they are used, in characters. */
+const SHOWN_MAX = 1_000_000;
 /** `{ repo, setting }` sets one repository (`setting: null` inherits the default); `default` sets the default. */
-export const setPrWorkflowRpc = defineRpc({ name: "follow.set-pr-workflow", input: lazySchema(() => setPrWorkflowInputSchema.extend({ /** From a card: what it said this does (server/workflow-words.ts). */ shown: z.string().max(64).optional(), /** Their "Always in this repository" on a step's card. No tool takes it. */ answered: z.literal(true).optional() })), output: prWorkflowViewSchema });
+export const setPrWorkflowRpc = defineRpc({ name: "follow.set-pr-workflow", input: lazySchema(() => setPrWorkflowInputSchema.extend({ /** From a card: all of what it said this does, as it kept it (server/workflow-words.ts). */ shown: z.string().max(SHOWN_MAX).optional(), /** Their "Always in this repository" on a step's card. No tool takes it. */ answered: z.literal(true).optional() })), output: prWorkflowViewSchema });
 /** What's new and the release notes: this host's version record and every shipped note. Never polled. */
 export const releaseNotesRpc = defineRpc({ name: "follow.release-notes", input: lazySchema(() => z.object({ start: z.boolean().optional() })), output: releaseNotesViewSchema });
 /** What's new was closed for `version`: the host-wide record, for apps without local storage. Only moves forward. */

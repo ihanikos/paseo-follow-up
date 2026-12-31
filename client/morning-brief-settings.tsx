@@ -164,7 +164,7 @@ export function InputsFoot({ sources, compass, theme, compact }: Look & { source
   const tr = useText(); const c = theme.colors; const t = text(c, compact); const look = { theme, compact };
   const { query, change } = sources; const data = query.data;
   if (query.error) return <SubBody {...look}><Warning text={`Couldn't read the built-in sources: ${errorText(query.error)}`} action={<Button title={tr("settings.connections.retry")} kind="ghost" {...look} onPress={() => void query.refetch()} />} {...look} /></SubBody>;
-  if (!data) return <View style={{ borderTopWidth: 1, borderTopColor: c.border }}><AfterDelay><SkeletonRows rows={3} rowHeight={compact ? 56 : 44} inset={compact ? 14 : 12} color={skeletonColor(c)} label="Checking sources" /></AfterDelay></View>;
+  if (!data) return <View style={{ borderTopWidth: 1, borderTopColor: c.border }}><AfterDelay><SkeletonRows rows={3} rowHeight={compact ? 56 : 44} inset={16} color={skeletonColor(c)} label="Checking sources" /></AfterDelay></View>;
   const notRead = data.sources.filter(r => r.kind === "skipped");
   const checking = !!data.checking || !!(change.isPending && change.variables?.check);
   return <>
@@ -176,7 +176,7 @@ export function InputsFoot({ sources, compass, theme, compact }: Look & { source
         {row.canToggle && <Switch {...look} label="" accessibilityLabel={`Read ${row.label}`} value={row.on} onChange={on => change.mutate({ on: { [row.id]: on } })} />}
       </View>} /></SubBody>
     </MoreRow>}
-    <View style={{ gap: 8, borderTopWidth: 1, borderTopColor: c.border, paddingHorizontal: compact ? 14 : 16, paddingVertical: 8 }}>
+    <View style={{ gap: 8, borderTopWidth: 1, borderTopColor: c.border, paddingHorizontal: 16, paddingVertical: 8 }}>
       {data.error && <Warning text={data.error} {...look} />}
       <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
         <Button title={tr("settings.connections.lookAgain")} icon="RotateCcw" kind="ghost" {...look} loading={checking} onPress={() => change.mutate({ check: true })} />

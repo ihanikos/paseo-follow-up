@@ -107,13 +107,15 @@ follows the record:
 - **starting**: the agent, with the rendered instructions as its first message.
 - **created**: Undo is offered for `UNDO_WINDOW_MS` (10 minutes) and archives the workspace. A start of the Assistant's
   has an hour (`ASSISTANT_UNDO_MS`, `undoMs` on the record), and its Undo loses nothing (`stopAndCheck`, `server/started-undo.ts`): it stops the agent, then keeps
-  the workspace when git shows work that isn't committed or pushed, when another agent or a terminal is in it, or when any of that can't be read, and
-  the record says which (`leftBehind`). The source is linked to it.
+  the workspace when git shows work that isn't committed or pushed, when it holds a file git ignores that the project's own checkout doesn't have
+  with the same content (packages, build output, caches and links don't count), when another agent or a terminal is in it, or when any of that can't be
+  read, and the record says which (`leftBehind`). The source is linked to it.
 - **failed**: Paseo refused the workspace (nothing was created), or the agent couldn't start, in which case the
   workspace just created is archived again (`a-failed-dispatch-leaves-nothing-behind`). The record says what was left.
 - **queued** again while Paseo can't be reached, or didn't answer, retried after 15 s, 1 min, then every 5 min. Undo on
   a queued dispatch cancels it, unless Paseo was already asked and hasn't answered: then it may be there, and Undo comes
-  once it answers. A list of projects, a model or a mode that couldn't be read because Paseo was away waits too, with the
+  once it answers. Undo in the moment a try is just ending, or hasn't said yet whether it starts anything, waits for it
+  (5 seconds at most) and reads the record again; a start that really began is never cancelled. A list of projects, a model or a mode that couldn't be read because Paseo was away waits too, with the
   workspace it already has: only a list that was read can say the project is gone.
 
 Each create goes out under one key, with the workspace's and the agent's id picked before Paseo is asked, both kept on

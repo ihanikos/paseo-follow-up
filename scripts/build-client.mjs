@@ -74,7 +74,8 @@ function readExternalsOnce({ types: t }) {
  * minifier never makes such a pair; two came after it: a `let` in a block at a module's top level, which block-scoping
  * hoists there as a `var`, and a function expression's own name (`forwardRef(function Text() {})`), which esbuild counts
  * as top-level too. So a top-level name that a scope inside also has gets one of its own, and a function
- * expression's name nothing reads goes. Runs after block-scoping, on the scopes it left.
+ * expression's name nothing reads or writes goes (one only a direct `eval` reads goes too: the client has none). Runs
+ * after block-scoping, on the scopes it left.
  */
 export function keepShortNames() {
   return {
@@ -83,7 +84,7 @@ export function keepShortNames() {
         path.scope.crawl();
         const inner = new Set();
         path.traverse({
-          FunctionExpression(fn) { const { id } = fn.node; if (id && !fn.scope.getOwnBinding(id.name)?.referenced) { fn.node.id = null; fn.scope.removeOwnBinding(id.name); } },
+          FunctionExpression(fn) { const { id } = fn.node, own = id && fn.scope.getOwnBinding(id.name); if (own && !own.referenced && !own.constantViolations.length) { fn.node.id = null; fn.scope.removeOwnBinding(id.name); } },
           Scope(at) { for (const name of Object.keys(at.scope.bindings)) inner.add(name); },
         });
         for (const name of Object.keys(path.scope.bindings)) if (inner.has(name)) path.scope.rename(name);
@@ -99,12 +100,12 @@ export const TEXT_AREA_FILE = /[\\/]shared[\\/]text[\\/][^\\/]+\.ts$/;
  * Translator notes never ship (`translator-notes-never-ship`, invariant 1027). Each UI string is `[English, note]`
  * (shared/text/define.ts) and the note is for translators only: `npm run i18n:export` reads it from source through tsx,
  * and nothing in the client reads `textNotes()`. So the client bundle loads each area file with every leaf cut to
- * `[English]` (`textOf` reads `[0]`, `isLeaf` asks only for an array): 1,303 notes, ~145 KB of source, 2026-12-17.
+ * its English, a plain string (`textOf` takes it as it is): 1,303 notes, ~145 KB of source, 2026-12-17.
  * The build walks each file's `texts(() => ({ ... }))` table: every value must be a nested table or a leaf written in
  * place whose parts are plain strings (a literal, or a template with no `${}`). Anything else (a leaf held in a
  * variable, a spread, a computed key, a file with no table) fails the build, so a note can't slip through in another shape.
  *
- * With `ids` (textKeyIds), the table is also flattened to `{ <short id>: [English] }` (invariant 1092,
+ * With `ids` (textKeyIds), the table is also flattened to `{ <short id>: English }` (invariant 1092,
  * `text-keys-ship-short`): shortenTextKeys gives every call site the same ids.
  */
 export function stripTranslatorNotes(babel, ids) {
@@ -118,6 +119,9 @@ export function stripTranslatorNotes(babel, ids) {
     },
   };
 }
+
+/** Marks a flattened table until shortenTextKeys, which knows the keys the client asks for, takes the others out. */
+const TABLE_MARK = "$texts";
 
 /** One area file read through the table walk: its code with notes cut (and, with `ids`, the table flattened), and its full keys in order. */
 async function loadTextArea(babel, file, ids) {
@@ -142,7 +146,7 @@ async function loadTextArea(babel, file, ids) {
           const [text, note] = value.node.elements;
           if (value.node.elements.length !== 2 || !plain(text) || !plain(note))
             fail(value, "a text leaf is [English, note], two plain string literals");
-          value.node.elements = [text];
+          value.replaceWith(text);
           keys.push({ key: `${prefix}${name}`, text });
         }
       };
@@ -154,11 +158,11 @@ async function loadTextArea(babel, file, ids) {
           const fn = path.get("arguments.0");
           if (!fn?.isArrowFunctionExpression() || !fn.get("body").isObjectExpression()) fail(path, "an area file exports default texts(() => ({ ... }))");
           table(fn.get("body"), ""); seen = true;
-          if (ids) fn.get("body").replaceWith(t.objectExpression(keys.map(({ key, text }) => {
+          if (ids) fn.get("body").replaceWith(t.objectExpression([t.objectProperty(t.identifier(TABLE_MARK), t.numericLiteral(0)), ...keys.map(({ key, text }) => {
             const id = ids.get(key);
             if (!id) fail(fn, `no short id for the text key ${key}`);
-            return t.objectProperty(t.isValidIdentifier(id) ? t.identifier(id) : t.stringLiteral(id), t.arrayExpression([text]));
-          })));
+            return t.objectProperty(t.isValidIdentifier(id) ? t.identifier(id) : t.stringLiteral(id), text);
+          })]));
         },
       } };
     }],
@@ -229,6 +233,8 @@ export async function textKeyIds(babel, dir = join(root, "shared", "text")) {
  * `{ __proto__: null, mine: "<id>", ... }[d] || ""`, which reads no key ("" → nothing shown) for a value outside them,
  * as the full key would. A key the build can't see fails it: a literal ending in `.` that starts keys (a key built with
  * `+`), or a template that starts like a key and spells none, so nothing reaches the client unresolved.
+ * So the pass sees every key the bundle can ask for, and the texts of the others (the worker's own, and those of
+ * components nothing in the bundle draws) leave the tables: a full key the worker sent could never be read here, the tables hold short ids.
  */
 export function shortenTextKeys(ids) {
   const keys = [...ids.keys()];
@@ -236,12 +242,19 @@ export function shortenTextKeys(ids) {
   const spaces = new Set(keys.map(k => `${k.split(".")[0]}.`));
   /** Every `a.`, `a.b.` a key starts with: a literal that is one of them is half a key. */
   const heads = new Set(keys.flatMap(k => k.split(".").slice(0, -1).map((_, i, parts) => `${parts.slice(0, i + 1).join(".")}.`)));
-  return ({ types: t }) => ({
+  return ({ types: t }) => { const read = new Set(), tables = []; return {
     visitor: {
+      Program: { exit() {
+        for (const table of tables) table.properties = table.properties.filter(p => {
+          const id = p.key.name ?? p.key.value;
+          return id !== TABLE_MARK && (read.has(id) || read.has(id.replace(PLURAL_FORM, "")));
+        });
+      } },
+      ObjectExpression({ node }) { const first = node.properties[0]; if (first && t.isObjectProperty(first) && t.isIdentifier(first.key, { name: TABLE_MARK })) tables.push(node); },
       StringLiteral(path) {
         const value = path.node.value;
         const id = ids.get(value);
-        if (id) { path.replaceWith(t.stringLiteral(id)); path.skip(); return; }
+        if (id) { read.add(id); path.replaceWith(t.stringLiteral(id)); path.skip(); return; }
         if (value.includes(".") && heads.has(value.endsWith(".") ? value : `${value}.`) && !path.parentPath.isImportDeclaration())
           throw path.buildCodeFrameError(`scripts/build-client.mjs: "${value}" looks like part of a text key built from parts; write the key as one literal or a template (invariant 1092)`);
       },
@@ -250,7 +263,7 @@ export function shortenTextKeys(ids) {
         const quasis = path.node.quasis.map(q => q.value.cooked ?? q.value.raw);
         const head = quasis[0];
         if (path.node.expressions.length === 0) { // a plain template is a literal
-          if (ids.has(head)) { path.replaceWith(t.stringLiteral(ids.get(head))); path.skip(); }
+          if (ids.has(head)) { read.add(ids.get(head)); path.replaceWith(t.stringLiteral(ids.get(head))); path.skip(); }
           else if (head.includes(".") && heads.has(head.endsWith(".") ? head : `${head}.`))
             throw path.buildCodeFrameError(`scripts/build-client.mjs: \`${head}\` looks like part of a text key built from parts (invariant 1092)`);
           return;
@@ -260,6 +273,7 @@ export function shortenTextKeys(ids) {
         const shape = new RegExp(`^${quasis.map(escape).join("([^]+?)")}$`);
         const spelled = keys.filter(k => shape.test(k));
         if (!spelled.length) throw path.buildCodeFrameError(`scripts/build-client.mjs: this template starts with a text area's name but spells no text key (invariant 1092)`);
+        for (const k of spelled) read.add(ids.get(k));
         const rest = path.node.quasis.map((q, i) => i === 0 ? t.templateElement({ raw: "", cooked: "" }) : t.cloneNode(q));
         const lookup = quasis.length === 2 && quasis[1] === "" ? path.node.expressions[0] : t.templateLiteral(rest, path.node.expressions);
         const table = t.objectExpression([
@@ -270,7 +284,7 @@ export function shortenTextKeys(ids) {
         path.skip();
       },
     },
-  });
+  }; };
 }
 
 /** Built-ins that only make a value of what they are given, and methods that only make one of what they are called on. */
@@ -334,14 +348,10 @@ function dropUnread({ types: t }) {
   };
 }
 
-/**
- * The shipped client entry's source text: index.client.tsx bundled (ESM, externals kept), text keys shortened
- * (invariant 1092), then block-scoping lowered. `stdin` builds another entry through the same steps (tests).
- */
-export async function buildClientEntry({ stdin } = {}) {
+/** The client bundled, its text keys still whole: what buildClientEntry shortens, and what tells a test which keys it names. */
+export async function bundleClient(ids, { stdin } = {}) {
   const { build } = await import("esbuild");
   const babel = await import("@babel/core");
-  const ids = await textKeyIds(babel);
   const bundled = await build({
     ...(stdin ? { stdin } : { entryPoints: [`${root}index.client.tsx`] }), absWorkingDir: root, bundle: true, format: "esm", jsx: "automatic", platform: "neutral",
     target: "es2020", mainFields: ["module", "main"], external: CLIENT_EXTERNALS, write: false, logLevel: "silent", legalComments: "none",
@@ -351,7 +361,17 @@ export async function buildClientEntry({ stdin } = {}) {
     define: { FOLLOW_UP_SHADOW_PARSE: "false" },
     plugins: [stripTranslatorNotes(babel, ids), markDefinitionsPure()],
   });
-  const lowered = await babel.transformAsync(bundled.outputFiles[0].text, {
+  return bundled.outputFiles[0].text;
+}
+
+/**
+ * The shipped client entry's source text: index.client.tsx bundled (ESM, externals kept), text keys shortened
+ * (invariant 1092), then block-scoping lowered. `stdin` builds another entry through the same steps (tests).
+ */
+export async function buildClientEntry({ stdin } = {}) {
+  const babel = await import("@babel/core");
+  const ids = await textKeyIds(babel);
+  const lowered = await babel.transformAsync(await bundleClient(ids, { stdin }), {
     babelrc: false, configFile: false, sourceType: "module", compact: false, comments: false,
     plugins: [shortenTextKeys(ids), readExternalsOnce, ["@babel/plugin-transform-block-scoping", { tdz: false, throwIfClosureRequired: false }], dropUnread, keepShortNames],
   });

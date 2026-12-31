@@ -324,6 +324,7 @@ test("the harness time scale counts only for a data dir under the temp dir: a st
 
 test("Paseo unreachable: one connect-only probe every 15 s, 60 s after 10 min, none once nothing waits; a probe that connects sends at once", async t => {
   let up = false; let probes = 0; let sends = 0;
+  const lines: string[] = []; t.mock.method(console, "warn", (line: string) => { lines.push(line); });
   const f = await setup(t, { deliver: async target => { sends++; if (!up) throw new DeliveryDeferred("Paseo unreachable"); return target.recipients[0]!; }, probe: async () => { probes++; return up; } });
   await f.engine.answer(f.wid, "Q1", "A", undefined, "send"); await f.engine.idle();
   assert.equal(sends, 1);
@@ -335,6 +336,7 @@ test("Paseo unreachable: one connect-only probe every 15 s, 60 s after 10 min, n
   assert.deepEqual(waits.slice(fast), Array(waits.length - fast).fill(PROBE_SLOW_MS), "backs off to 60 s after 10 min down");
   assert.equal(sends, 1, "a failed probe sends nothing: it only connects");
   assert.equal(probes, waits.length);
+  assert.equal(lines.filter(l => /Paseo can't be reached/.test(l)).length, 1, "the log says it once, not on each try");
   const d = await f.delivery();
   assert.equal(d.state, "queued"); assert.equal(Date.parse(d.nextAt!), Date.parse("2026-11-16T09:00:00.000Z") + f.timers.now + PROBE_SLOW_MS, "the card's 'Next try at' is the next probe");
   up = true;

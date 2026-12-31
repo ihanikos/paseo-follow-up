@@ -70,6 +70,10 @@ export class SettingsSync {
   onChange: (() => void) | null = null;
   constructor(private d: { directory: string; adapters: readonly SyncAdapter[]; here: () => string | null; tracked: () => Promise<number>; now?: () => number }) { this.lock = untilLock(d.directory, () => { this.loaded = null; return this.load(); }); }
   private lock: BeforeLock;
+  /** Values an update saved here by itself, until the next reading: nobody chose them, so they are as old as can be. */
+  private kept = new Map<string, string>();
+  /** `fields` of a store are being saved as on to keep what this host had (keepInstallDefaults). Call it before the next reading. */
+  keptHere(store: "display", fields: readonly string[]): void { for (const f of fields) this.kept.set(fieldKey(store, f), hashValue(true)); }
   private now() { return this.d.now?.() ?? Date.now(); }
   private get path() { return join(this.d.directory, "settings-sync.json"); }
   load(): Promise<void> {
@@ -147,7 +151,7 @@ export class SettingsSync {
       if (this.unreadable(values, key)) continue;
       const value = values[key] ?? null;
       const h = hashValue(value);
-      const was = fields[key];
+      const was = fields[key], kept = this.kept.get(key) === h; this.kept.delete(key);
       if (was?.h === h) continue;
       if (!was && value === null) continue;
       const entries = values[`@${familyOf(key)}`] as StoredEntries | undefined;
@@ -158,7 +162,7 @@ export class SettingsSync {
       // Set before, and only readable now: as old as what is there. One this host once took for cleared goes just after
       // that clear, so it comes back and still loses to anything set since.
       if (value !== null && entries && (!was || was.h === NONE) && this.matched(entries, key)) fields[key] = was ? { h, at: was.at + 1, host: this.d.here() } : { h, at: 0, host: null };
-      else fields[key] = first ? { h, at: 0, host: null } : { h, at: this.now(), host: this.d.here() };
+      else fields[key] = first || kept ? { h, at: 0, host: null } : { h, at: this.now(), host: this.d.here() };
     }
     const projects = this.remember(values);
     if (changed || first || canonical(projects) !== canonical(this.file.projects)) { this.file = { ...this.file, baselined: true, fields, projects }; this.save(); }

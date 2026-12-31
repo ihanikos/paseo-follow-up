@@ -88,8 +88,9 @@ test("a-dropped-reply-is-not-an-answer: an update that never lands is failed, wi
 
 test("a-dropped-reply-is-not-an-answer: a Paseo that stops answering is never called failed with nothing checked", async () => {
   const r = await install({ lose: [TO], silent: true });
-  assert.equal(r.events.at(-1), "rollback-failed");
-  assert.match(r.reason!, /stopped answering/);
+  // Watched to the end of the wait first (a-restart-is-not-a-bad-version): going back needs Paseo.
+  assert.deepEqual(r.events, ["installing", "applied", "failed"]);
+  assert.match(r.reason!, /stopped answering before the watch ended/);
 });
 
 test("a-dropped-reply-is-not-an-answer: a rollback whose reply was lost reads as rolled back", async () => {

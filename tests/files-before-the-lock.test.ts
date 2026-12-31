@@ -15,6 +15,7 @@ import { GithubUsage } from "../server/github-usage";
 import { HelperWorkspaces } from "../server/helper-workspaces";
 import { JobRuns } from "../server/job-runs";
 import { OnboardingStore } from "../server/onboarding";
+import { SessionCapabilities } from "../server/session-capabilities";
 import { SettingsSync, type SyncAdapter } from "../server/settings-sync";
 import { Store } from "../server/store";
 import { stopWorker } from "../server/teardown";
@@ -184,6 +185,19 @@ test("an update asked for before the lock is refused before anything starts", as
   await release();
 });
 
+test("a worker that stops while the files are read anew never says the lock is held, and nothing saves after it", async t => {
+  const { dir, state } = await shared(t);
+  let land!: () => void, reading = false, held = false;
+  const lock = untilLock(dir, () => { reading = true; return new Promise<void>(r => { land = r; }); });
+  void lock.held().then(() => { held = true; });
+  const locked = assert.rejects(state.lock(), /stopping/);
+  await until(() => reading, "the files are read anew");
+  await state.close(0); state.releaseLock(); // the next worker may take it and save from here on
+  land(); await locked; await new Promise(done => setImmediate(done));
+  assert.equal(held, false, "what waited for the lock never runs");
+  assert.equal(lock.waiting, true); assert.throws(() => lock.check(), /nothing was saved/);
+});
+
 test("what was counted before the lock joins the previous worker's last counts", async t => {
   const dir = await tempDir(t, "follow-files-before-lock-"), now = () => 1_800_000_000_000, m = now() / 60_000;
   const request = { path: "other", bucket: "core", account: "alice", outcome: "ok" } as const;
@@ -198,6 +212,114 @@ test("what was counted before the lock joins the previous worker's last counts",
   const of = (id: string) => jobs.list().find(j => j.id === id)!;
   assert.deepEqual([of("pr-check").running, of("pr-check").lastStartedAt, of("pr-check").lastOkAt, of("pr-check").runs], [true, now() + 5, now(), 1]);
   assert.deepEqual([of("updates").running, of("updates").failure, of("updates").failures], [false, "No network", 1]);
+});
+
+for (const [first, mine, theirs] of [["the previous worker's", 1, 9], ["the new worker's", 9, 1]] as const) test(`of two times for the same thing the later one stays: ${first} came last`, async t => {
+  const dir = await tempDir(t, "follow-files-before-lock-"), T = 1_800_000_000_000;
+  const request = { path: "other", bucket: "core", account: "alice" } as const;
+  const worker = (at: number, where?: string) => { const o = { ...(where ? { dir: where } : {}), now: () => T + at }; return { usage: trackPersistence(dir, new GithubUsage(o)), jobs: trackPersistence(dir, new JobRuns(o)) }; };
+  const run = ({ usage, jobs }: ReturnType<typeof worker>, by: string) => {
+    usage.record({ ...request, outcome: "ok" }); usage.record({ ...request, outcome: "failed" });
+    for (const id of ["pr-check", "updates"] as const) jobs.start(id);
+    // One job fails here and works there, the other the other way round.
+    if (by === "mine") { jobs.fail("pr-check", "No network"); jobs.ok("updates"); } else { jobs.ok("pr-check"); jobs.fail("updates", "Not signed in"); }
+  };
+  const old = worker(theirs, dir); run(old, "theirs"); await old.usage.flush(); await old.jobs.flush();
+  const next = worker(mine); run(next, "mine"); await next.usage.attach(dir); await next.jobs.attach(dir); await next.usage.flush(); await next.jobs.flush();
+  const [times] = JSON.parse(await text(dir, "github-usage.json")).times;
+  assert.deepEqual([times.lastOkAt - T, times.lastFailedAt - T], [9, 9]);
+  const job = (id: string) => { const j = next.jobs.list().find(j => j.id === id)!; return [j.lastStartedAt! - T, j.lastOkAt! - T, j.lastFailedAt! - T, j.failure]; };
+  const late = theirs > mine;
+  assert.deepEqual(job("pr-check"), [9, theirs, mine, late ? null : "No network"], "why it fails is what its latest run said");
+  assert.deepEqual(job("updates"), [9, mine, theirs, late ? "Not signed in" : null]);
+});
+
+test("a hold both workers saw keeps when it began", async t => {
+  const dir = await tempDir(t, "follow-files-before-lock-"), T = 1_800_000_000_000;
+  const old = trackPersistence(dir, new GithubUsage({ dir, now: () => T })); old.noteHold("alice", "core", T + 60_000, "spent"); await old.flush();
+  const next = trackPersistence(dir, new GithubUsage({ now: () => T + 5 })); next.noteHold("alice", "core", T + 90_000, "spent");
+  await next.attach(dir); await next.flush();
+  const [hold] = JSON.parse(await text(dir, "github-usage.json")).holds;
+  assert.deepEqual([hold.since - T, hold.until - T], [0, 90_000]);
+});
+
+test("a hold that was over before the previous worker's next one began doesn't lengthen it", async t => {
+  const { dir } = await shared(t), T = Date.now();
+  const old = trackPersistence(dir, new GithubUsage({ dir, now: () => T + 20_000 })); old.noteHold("alice", "core", T + 30_000, "spent"); await old.flush();
+  let clock = T; const next = trackPersistence(dir, new GithubUsage({ now: () => clock })); next.noteHold("alice", "core", T + 10_000, "spent");
+  clock = T + 25_000; await next.attach(dir); await next.flush();
+  const [hold] = JSON.parse(await text(dir, "github-usage.json")).holds;
+  assert.deepEqual([hold.since - T, hold.until - T], [20_000, 30_000]);
+});
+
+/** Codex sessions as Paseo opens them: with every tool, or with one the tool policy blocks. */
+const opened = (blocked: string[] = []) => ({ capabilities: { tools: true, disabledTools: blocked, appendSystemPrompt: true, mcpServers: true } });
+test("a session that says what was known already is still newer than what the previous worker saved before it", async t => {
+  const { dir, state } = await shared(t), file = join(dir, "provider-capabilities.json"), put = (at: number, blocked: string[]) => writeFile(file, JSON.stringify({ providers: { codex: { appendSystemPrompt: true, blockedTools: blocked, at } } }));
+  await put(10, []);
+  let clock = 50; const seen = trackPersistence(dir, new SessionCapabilities(file, () => clock));
+  seen.record("codex", opened(), ["needs_you"]);
+  await put(30, ["needs_you"]); clock = 60;
+  const release = await state.lock(); await seen.flush();
+  assert.deepEqual([seen.get("codex")!.blockedTools, seen.get("codex")!.at], [[], 50]);
+  assert.deepEqual(JSON.parse(await text(dir, "provider-capabilities.json")).providers.codex.blockedTools, []);
+  await release();
+});
+
+test("a session before the lock that opened before the previous worker's last one, or says the same as it, writes nothing", async t => {
+  for (const [openedAt, blocked] of [[20, []], [50, ["needs_you"]]] as [number, string[]][]) {
+    const { dir, state } = await shared(t), file = join(dir, "provider-capabilities.json");
+    await writeFile(file, JSON.stringify({ providers: { codex: { appendSystemPrompt: true, blockedTools: [], at: 10 } } }));
+    const seen = trackPersistence(dir, new SessionCapabilities(file, () => 50));
+    // Recorded late: it waited to be confirmed the developer's.
+    seen.record("codex", opened(blocked), ["needs_you"], null, { openedAt });
+    const last = `${JSON.stringify({ providers: { codex: { appendSystemPrompt: true, blockedTools: ["needs_you"], at: 30 } } })}\n`;
+    await writeFile(file, last);
+    const release = await state.lock(); await seen.flush();
+    assert.equal(await readFile(file, "utf8"), last, `opened at ${openedAt}`); assert.deepEqual(seen.get("codex")!.blockedTools, ["needs_you"]);
+    await release();
+  }
+});
+
+test("a session that says what is known already is still newer than one that opened before it and is recorded later", async t => {
+  // Before the lock: the previous worker's last save says the same as the newer session.
+  const { dir, state } = await shared(t), file = join(dir, "provider-capabilities.json"), put = (at: number, blocked: string[]) => writeFile(file, JSON.stringify({ providers: { codex: { appendSystemPrompt: true, blockedTools: blocked, at } } }));
+  await put(10, ["needs_you"]);
+  let clock = 40; const seen = trackPersistence(dir, new SessionCapabilities(file, () => clock));
+  const both = (s: SessionCapabilities) => { clock = 40; s.record("codex", opened(), ["needs_you"]); clock = 50; s.record("codex", opened(["needs_you"]), ["needs_you"], null, { openedAt: 35 }); };
+  both(seen); await put(30, []); const last = await text(dir, "provider-capabilities.json");
+  const release = await state.lock(); await seen.flush();
+  assert.deepEqual(seen.get("codex")!.blockedTools, [], "before the lock");
+  assert.equal(await text(dir, "provider-capabilities.json"), last, "nothing new, so nothing is written");
+  await release();
+  // And while the worker runs.
+  const running = trackPersistence(dir, new SessionCapabilities(null, () => clock)); clock = 30; running.record("codex", opened(), ["needs_you"]);
+  both(running);
+  assert.deepEqual(running.get("codex")!.blockedTools, [], "while it runs");
+});
+
+test("what helper workspaces two workers saw stays within the limit, the oldest out first", async t => {
+  const { dir, state } = await shared(t), put = (...ids: string[]) => writeFile(join(dir, "helper-workspaces.json"), JSON.stringify({ version: 1, workspaces: Object.fromEntries(ids.map(id => [id, { helper: true, real: false }])) }));
+  await put("ws-a", "ws-b");
+  const helpers = trackPersistence(dir, new HelperWorkspaces(dir, () => undefined, 3));
+  helpers.see([{ id: "agent-new", workspaceId: "ws-new" } as never]);
+  await put("ws-a", "ws-b", "ws-c");
+  const release = await state.lock(); await helpers.flush();
+  assert.deepEqual(Object.keys(helpers.snapshot()), ["ws-b", "ws-c", "ws-new"]);
+  assert.deepEqual(Object.keys(JSON.parse(await text(dir, "helper-workspaces.json")).workspaces), ["ws-b", "ws-c", "ws-new"]);
+  await release();
+});
+
+test("the crash helper ends with the test that started it, however that one ends", { timeout: 60_000 }, async t => {
+  const dir = await tempDir(t, "follow-save-crash-");
+  // Its stdout is this test's pipe, so the pipe ends only once both are gone.
+  const start = `const c = require("node:child_process").spawn(process.execPath, ["--import", "tsx", ${JSON.stringify(join(import.meta.dirname, "support", "save-crash.ts"))}], { stdio: ["ignore", "inherit", "inherit"] }); console.log("pid " + c.pid); setInterval(() => {}, 1e6);`;
+  const parent = spawn(process.execPath, ["-e", start], { env: { ...process.env, SAVE_DIR: dir, SAVE_CRASH: "answered" }, stdio: ["ignore", "pipe", "inherit"] });
+  let said = "", ended = false; parent.stdout!.on("data", d => { said += d; }).on("close", () => { ended = true; });
+  t.after(() => { parent.kill("SIGKILL"); const pid = Number(/pid (\d+)/.exec(said)?.[1]); if (pid && !ended) try { process.kill(pid, "SIGKILL"); } catch { /* gone */ } });
+  await until(() => said.includes("answered"), "the helper runs", 45_000);
+  parent.kill("SIGKILL");
+  await until(() => ended, "the helper ends too", 10_000);
 });
 
 test("what was counted before the lock is saved within the minute, without another count", async t => {

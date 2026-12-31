@@ -30,26 +30,33 @@ type Rnd = () => number;
 
 /** What the developer presses at random, and how often against one another. */
 const PRESSES: [title: RegExp, often: number][] = [
-  [/^(Add|Save|Add reply)$/, 8], [/^(Comment|Approve|Request changes)$/, 4], [/^(Reply( · draft)?|Edit)$/, 4], [/^Undo( |$)/, 5], [/^(Delete|Cancel)$/, 1], [/^(Close|Skip|Suggest a change|Just a comment|Keep)$/, 0.6],
-  [/^(Put it on another line|New commits came in)/, 4], [/^(Cap each card|Next$|Back to the list$|Go through)/, 1.5], [/^(More ways to review|Comment…|Submit review ·)/, 2], [/^Submit$/, 5], [/^Discard \d/, 6], [/^Discard review$/, 1.5],
+  [/^(Add to review|Save|Send now)$/, 8], [/^(Comment|Approve|Request changes)$/, 4], [/^(Reply( · draft)?|Edit)$/, 4], [/^Undo( |$)/, 5], [/^(Delete|Cancel)$/, 1], [/^(Close|Skip|Suggest a change|Just a comment|Keep)$/, 0.6],
+  [/^(Put it on another line|New commits came in)/, 4], [/^(Cap each card|Next$|Back to the list$|Go through)/, 1.5], [/^(More ways to review|Comment…|Approve…|Send( all)?$)/, 2], [/^Submit$/, 5], [/^Discard \d/, 6], [/^Discard review$/, 1.5],
 ];
 type Kind = { windows: number[]; faults: boolean; pushes: boolean };
 const KINDS: Kind[] = [{ windows: [0], faults: true, pushes: false }, { windows: [0], faults: true, pushes: true }, { windows: [0, 1], faults: true, pushes: true }, { windows: [0, 2], faults: true, pushes: true }, { windows: [0], faults: false, pushes: true }, { windows: [0, 1, 2], faults: true, pushes: true }];
 /** What people do next, and how much more often than by chance: a review is opened to be sent or thrown away, and what was just added is changed again. */
 const HABITS: [after: RegExp, then: RegExp, more: number][] = [
-  [/^line/, /^type$/, 4], [/^type/, /^(Add|Save|Add reply)$/, 4], [/^type/, /^net slow$/, 16], [/^net slow/, /^(Add|Save|Add reply)$/, 14], [/^press (Save|Add reply)$/, /^key$/, 60], [/^full/, /^type$/, 3], [/^type/, /^(full|close)$/, 3], [/^(close|full|net gone)/, /^(full|net gone)$/, 16], [/^(close|full|net gone)/, /^open$/, 3], [/^open/, /^(Comment|Request changes)$/, 3], [/^press (Comment|Request changes)$/, /^type$/, 3], [/^press Edit$/, /^full$/, 3], [/^press (Add|Save|Add reply)$/, /^Edit$/, 14], [/^press (Add|Save|Add reply)$/, /^(key|Submit review · [1-9].*)$/, 5], [/^key/, /^Edit$/, 15], [/^key/, /^Delete$/, 6], [/^press Edit$/, /^type$/, 8],
-  [/^press Submit review · [1-9]/, /^(Discard review|Submit)$/, 5], [/^press Discard review$/, /^Discard \d/, 20], [/^press Discard \d/, /^restart$/, 5],
+  [/^line/, /^type$/, 4], [/^type/, /^(Add to review|Save|Send now)$/, 4], [/^type/, /^net slow$/, 16], [/^net slow/, /^(Add to review|Save|Send now)$/, 14], [/^press (Save|Add to review|Send now)$/, /^key$/, 60], [/^full/, /^type$/, 3], [/^type/, /^(full|close)$/, 3], [/^(close|full|net gone)/, /^(full|net gone)$/, 16], [/^(close|full|net gone)/, /^open$/, 3], [/^open/, /^(Comment|Request changes)$/, 3], [/^press (Comment|Request changes)$/, /^type$/, 3], [/^press Edit$/, /^full$/, 3], [/^press (Add to review|Save|Send now)$/, /^Edit$/, 14], [/^press (Add to review|Save|Send now)$/, /^(key|Approve…|Send( all)?)$/, 5], [/^key/, /^Edit$/, 15], [/^key/, /^Delete$/, 6], [/^press Edit$/, /^type$/, 8],
+  // Sent by itself: another one after it, a verdict right after it, Undo, or an answer that never comes.
+  [/^press Send now$/, /^(Send now|Undo)$/, 8], [/^press Send now$/, /^(line|github)$/, 4], [/^press Send now$/, /^(Comment|Approve|Request changes)$/, 5], [/^press Send now$/, /^pass$/, 6], [/^github/, /^(pass|Send now|github)$/, 6], [/^pass/, /^(Send now|restart)$/, 3], [/^restart/, /^(pass|Send( all)?|Comment|Send now)$/, 4],
+  [/^press (Approve…|Send( all)?)$/, /^(Discard review|Submit)$/, 5], [/^press Discard review$/, /^Discard \d/, 20], [/^press Discard \d/, /^restart$/, 5],
 ];
 /**
  * Half the runs keep to one place where words are typed and to three things that go wrong. With everything allowed, the
  * few steps that a fault needs in a row hardly ever come in a row.
  */
-const PLACES: RegExp[] = [/^press (Comment|Approve|Request changes|Submit|More ways|Submit review|Comment…|Discard|Undo)/, /^(line|press (Add|Save|Edit|Cancel|Put it|New commits)$)/, /^press (Reply|Add reply|Edit|Cancel)/];
+const PLACES: RegExp[] = [/^press (Comment|Approve|Request changes|Submit|More ways|Send|Approve…|Comment…|Discard|Undo)/, /^(line|press (Add to review|Send now|Save|Edit|Cancel|Put it|New commits)$)/, /^(line|press (Add to review|Send now|Undo|Comment|Approve|Send)$)/, /^press (Reply|Add to review|Send now|Undo|Edit|Cancel)/];
 const TROUBLES: RegExp[] = [/^net/, /^full|^room/, /^restart/, /^push/, /^github/, /^(leave|esc)/, /^hear/, /^(away|back)/, /^(key|toast)/];
 function narrowed(rnd: Rnd): (s: Step) => boolean {
   if (rnd() < 0.5) return () => true;
   const place = PLACES[Math.floor(rnd() * PLACES.length)]!, left = [...TROUBLES], some = [1, 2, 3].map(() => left.splice(Math.floor(rnd() * left.length), 1)[0]!);
   return s => { const is = s[0] === "press" ? `press ${s[2]}` : String(s[0]); return /^(open|close|type|pass|land)/.test(is) || place.test(is) || some.some(x => x.test(is)); };
+}
+/** Two comments on their way by themselves, and two things that go wrong there: by chance alone that hardly ever comes together. */
+function twoGoing(rnd: Rnd, at: number): Step[] {
+  const n = (x: number) => Math.floor(rnd() * x), how = () => ["lost", "fail", "lost", "fail", "late"][n(5)]!, one = (i: number): Step[] => [["line", at, i, "x"], ["type", at, 0, "new"], ["press", at, "Send now", 0]];
+  return [["open", at, "session"], ...one(3), ...one(5), ["github", how(), n(3)], ["github", how(), n(3)], ["pass", 9000], ...[[["restart", rnd() < 0.5 ? "stop" : "kill"]], [["restart", "kill"]], [["pass", 60_000]], []][n(4)] as Step[]];
 }
 /** One more step, of those that can be done now. */
 function next(w: World, k: Kind, rnd: Rnd, taste: (name: string) => number, last: Step | undefined): Step {
@@ -61,19 +68,19 @@ function next(w: World, k: Kind, rnd: Rnd, taste: (name: string) => number, last
     const fields = w.fields(win).filter(f => f.props.editable !== false).length, titles = w.titles(win);
     // What is typed while an answer is on its way is where words were lost before.
     if (fields) can.push([(w.held ? 20 : 9) * habit("type"), () => ["type", at, n(fields), of(["add", "add", "new", "clear"])]], [0.7 * taste("key") * habit("key"), () => ["key", at, n(fields)]]);
-    can.push([fields ? 1.5 : 10, () => ["line", at, n(9), rnd() < 0.4 ? "move" : "x"]], [0.5, () => ["esc", at]], [0.6 * taste("leave"), () => ["leave", at]], [0.4, () => ["open", at, win.view === "page" ? "session" : "page"]], [1.5, () => ["hear", at]]);
+    can.push([(fields ? 1.5 : 10) * habit("line"), () => ["line", at, n(9), rnd() < 0.4 ? "move" : "x"]], [0.5, () => ["esc", at]], [0.6 * taste("leave"), () => ["leave", at]], [0.4, () => ["open", at, win.view === "page" ? "session" : "page"]], [1.5, () => ["hear", at]]);
     for (const title of new Set(titles)) { const often = PRESSES.find(p => p[0].test(title))?.[1]; if (often) can.push([often * taste(title) * habit(title), () => ["press", at, title, rnd() < 0.5 ? 0 : -1]]); }
     if (w.toasts(win).some(x => x.actions?.some(a => a.label === "Undo"))) can.push([3, () => ["toast", at]]);
   }
   if (win.app) can.push([taste("close") * habit("close"), () => ["close", at]]);
-  can.push([1.2, () => ["pass", of([700, 3500, 9000, 9000, 60_000])]], [0.1, () => ["pass", 26 * 3600_000]]);
+  can.push([1.2 * habit("pass"), () => ["pass", of([700, 3500, 9000, 9000, 60_000])]], [0.1, () => ["pass", 26 * 3600_000]]);
   if (w.held) can.push([3, () => ["land"]]);
   if (k.pushes) can.push([1, () => ["push", of(["above", "base", "change", "onto"]), n(5)]]);
   if (k.faults) {
     if (win.app) can.push([1.5 * taste("net"), () => ["net", at, of(["lost", "gone", "stuck"])]], [taste("net") * habit("net slow"), () => ["net", at, "slow"]], [win.away ? 2 : 0.3, () => [win.away ? "back" : "away", at]]);
     // The app is opened and its first change doesn't arrive.
     if (!win.app) can.push([0.5 * taste("net") * habit("net gone"), () => ["net", at, "gone"]]);
-    const c = at === 2 ? 1 : 0; can.push([w.computers[c]!.full ? 2 : 0.5 * taste("full") * habit("full"), () => [w.computers[c]!.full ? "room" : "full", c]], [0.7 * taste("restart") * habit("restart"), () => ["restart", of(["stop", "kill"])]], [0.8 * taste("github"), () => ["github", of(["lost", "fail", "late"])]]);
+    const c = at === 2 ? 1 : 0; can.push([w.computers[c]!.full ? 2 : 0.5 * taste("full") * habit("full"), () => [w.computers[c]!.full ? "room" : "full", c]], [0.7 * taste("restart") * habit("restart"), () => ["restart", of(["stop", "kill"])]], [0.8 * taste("github") * habit("github"), () => ["github", of(["lost", "fail", "late"]), n(3)]]);
   }
   if (![...w.words.values()].some(o => o.place === "other PR")) can.push([taste("other"), () => ["other"]]);
   let r = rnd() * can.reduce((s, c) => s + c[0], 0); for (const [often, step] of can) if ((r -= often) < 0) return step();
@@ -104,7 +111,7 @@ async function send(w: World, n: number, view: "session" | "page"): Promise<stri
   // Words put away under a thread, or over a comment that waits, are where they were typed: behind its Reply or Edit.
   for (const title of ["Reply · draft", tr("prs.lines.edit")]) for (let i = 0; x.r && i < w.buttons(x, title).length; i++) {
     const had = w.fields(x).length; await w.do(["press", n, title, i]); if (w.fields(x).length <= had) continue;
-    const go = ["prs.lines.addReply", "prs.lines.save"].map(tr).find(can); await w.do(["press", n, go ?? tr("prs.lines.cancel"), -1]); await w.do(["pass", 1500]);
+    const go = ["prs.lines.add", "prs.lines.save"].map(tr).find(can); await w.do(["press", n, go ?? tr("prs.lines.cancel"), -1]); await w.do(["pass", 1500]);
   }
   let same = 0, last = "", asked = 0, looked = false;
   for (let i = 0; i < 60 && x.r; i++) {
@@ -112,7 +119,7 @@ async function send(w: World, n: number, view: "session" | "page"): Promise<stri
     const now = w.screen(x) + w.titles(x).join(); same = now === last ? same + 1 : 0; last = now;
     // Nothing to comment with: an approval still leads to words that were put away on a line.
     if (same > 1) { if (asked > 2 || view === "page" || !can("Approve")) break; asked++; if (can("Close")) await w.do(["press", n, "Close", 0]); await w.do(["press", n, "Approve", 0]); await w.do(["pass", 1500]); continue; }
-    const fields = w.fields(x), add = ["prs.lines.add", "prs.lines.save", "prs.lines.addReply"].map(tr).find(can);
+    const fields = w.fields(x), add = ["prs.lines.add", "prs.lines.save"].map(tr).find(can);
     if (can(tr("prs.session.newCommits"))) { await w.do(["press", n, tr("prs.session.newCommits"), 0]); continue; }
     // "Sent or deleted already": the developer looks whether it is on GitHub.
     if (add && w.toasts(x).some(t => t.message.includes(ALREADY)) && went(World.has(fields.map(f => String(f.props.value)).join(" ")))) { await w.do(["press", n, tr("prs.lines.cancel"), 0]); continue; }
@@ -133,7 +140,7 @@ async function send(w: World, n: number, view: "session" | "page"): Promise<stri
     // "Sent already": the developer sees them on GitHub, and lets go of them here.
     if (fields.length && [w.screen(x), ...w.toasts(x).map(t => t.message)].some(m => m.includes("These very words were sent already")) && went(World.has(String(fields[0]!.props.value)), false)) { await w.do(["type", n, 0, "clear"]); await w.do(["pass", 3500]); continue; }
     if (view === "page") {
-      const open = w.titles(x).find(t => /^(Submit review · [1-9]|Comment…)/.test(t));
+      const open = w.titles(x).find(t => /^(Send( all)?|Approve…|Comment…)$/.test(t));
       if (can("Submit")) await w.do(["press", n, "Submit", 0]); else if (open) await w.do(["press", n, open, 0]);
       // A Summary that was typed here and not saved is in its box, also when nothing else waits.
       else if (!looked && can("More ways to review")) { looked = true; await w.do(["press", n, "More ways to review", 0]); } else break;
@@ -185,13 +192,14 @@ async function random(t: TestContext, seed: number, first: Step[] = [], only?: K
   // Some runs keep to what people do next, others hardly.
   const close = [0.5, 1, 1.7][Math.floor(rnd() * 3)]!;
   // Every run likes some steps more and leaves others out, so that rare ones meet.
-  const taste = (name: string) => { if (name === "habits") return close; const k = name.replace(/\d+/g, ""); if (!tastes.has(k)) tastes.set(k, [0.2, 1, 1, 4][Math.floor(rnd() * 4)]!); return tastes.get(k)!; };
+  const taste = (name: string) => { if (name === "habits") return close; if (!only && seed % 3 === 1 && ["Send now", "github", "restart"].includes(name)) return name === "restart" ? 3 : 6; const k = name.replace(/\d+/g, ""); if (!tastes.has(k)) tastes.set(k, [0.2, 1, 1, 4][Math.floor(rnd() * 4)]!); return tastes.get(k)!; };
   const kept = only ? (s: Step) => /^(open|close|type)$/.test(String(s[0])) || s[0] === "press" && PLACES[0]!.test(`press ${s[2]}`) : narrowed(mulberry(seed * 40503 + 7));
   for (const s of first) if (await w.do(s)) steps.push(s);
+  if (!only && kind.faults && seed % 3 === 1) for (const s of twoGoing(mulberry(seed * 7919), kind.windows[0]!)) { try { if (await w.do(s)) steps.push(s); } catch (e) { return broke(w, [...steps, s], e); } }
   for (let i = 0; i < long; i++) { let s = next(w, kind, rnd, taste, steps.at(-1)); for (let k = 0; k < 60 && !kept(s); k++) s = next(w, kind, rnd, taste, steps.at(-1)); try { if (await w.do(s)) { steps.push(s); if (only) { await w.do(MOMENT); steps.push(MOMENT); } } } catch (e) { return broke(w, [...steps, s], e); } }
   // What a worker wrote is only known to be good once another one has read it.
   if (kind.faults && rnd() < 0.4) { const s: Step = ["restart", "stop"]; if (await w.do(s)) steps.push(s); }
-  if (steps.some((s, i) => s[0] === "press" && /^(Save|Add reply)$/.test(String(s[2])) && steps.slice(Math.max(0, i - 3), i).some(x => x[0] === "net" && x[2] === "slow") && /press,\d,Edit.*;type/.test(steps.slice(i + 1, i + 7).join(";")))) over++;
+  if (steps.some((s, i) => s[0] === "press" && /^(Save|Add to review|Send now)$/.test(String(s[2])) && steps.slice(Math.max(0, i - 3), i).some(x => x[0] === "net" && x[2] === "slow") && /press,\d,Edit.*;type/.test(steps.slice(i + 1, i + 7).join(";")))) over++;
   return end(w, steps);
 }
 /** The same fault, of words in the same kind of box, in fewer steps: halves, quarters, … are left out for as long as it stays. */
@@ -245,6 +253,14 @@ for (const verdict of ["Comment", "Approve"] as const) test(`a Summary of the PR
 // After a no the PR shows the other window's review on its way, with an Undo of its own. The words this window typed are none of its.
 test("a verdict is refused as another window's waits; an Undo that comes too late for that one never takes these words with it", async t => {
   const run = await replay(t, [...BOTH, ["press", 0, "Comment", 0], ["type", 0, 0, "add"], ["press", 0, "Comment", -1], ["press", 1, "Comment", 0], ["pass", 6500], ["type", 1, 0, "new"], ["press", 1, "Comment", -1], ["pass", 300], ["press", 1, "Undo #4417", 0]]);
+  assert.deepEqual(run.bad, []);
+});
+
+// A verdict that never went puts its words back as typed. They say what the worker had then (client/review-session.tsx `follow`): their
+// save may have to wait for another window's verdict, and by then the worker has that window's newer words, which nobody here has seen.
+test("a verdict never went, and another window's waits: the words put back never go over what that window typed meanwhile", async t => {
+  const run = await replay(t, [["open", 1, "session"], ["open", 0, "session"], ["press", 0, "Comment", 0], ["type", 0, 0, "add"], ["press", 0, "Comment", -1], ["open", 0, "page"], ["press", 0, "More ways to review", 0], ["press", 0, "Comment…", -1], ["press", 0, "Approve", -1], ["type", 0, 0, "clear"],
+    ["press", 0, "Submit", 0], ["press", 1, "Approve", -1], ["pass", 4000], ["press", 1, "Undo", -1], ["press", 1, "Comment", -1], ["type", 1, 0, "new"]]);
   assert.deepEqual(run.bad, []);
 });
 

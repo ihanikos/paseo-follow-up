@@ -30,17 +30,17 @@ function refuseOwn(w: Workspace, actor: Actor): void {
     throw new Error("This is your own workspace's Needs you: what it asks is the developer's to dismiss. dismiss_item dismisses another workspace's items for the developer.");
 }
 
-export function dismissItem(w: Workspace, key: string, actor: Actor, now: number): { name: string; owner?: string } {
+export function dismissItem(w: Workspace, key: string, actor: Actor, now: number): { name: string; owner?: string; told?: boolean } {
   // alike-asks-are-one-row: a group's x removes each of its members still in Needs you, as one Remove with one Undo.
   if (isGroupKey(key)) {
     const g = needsYou(w, now).find(i => i.key === key);
     if (g?.kind !== "group") throw new Error(`${key} is already gone from Needs you.`);
     refuseOwn(w, actor);
-    for (const m of g.members) dismissItem(w, m.key, actor, now);
-    return { name: dismissName(g) };
+    const told = g.members.map(m => dismissItem(w, m.key, actor, now)).some(r => r.told);
+    return { name: dismissName(g), ...(told ? { told } : {}) };
   }
   const question = /^question:(Q\d+)$/.exec(key)?.[1];
-  if (question) { dismissQuestion(w, question, actor, now); return { name: question }; }
+  if (question) { const told = dismissQuestion(w, question, actor, now).closed?.told; return { name: question, ...(told ? { told } : {}) }; }
   const item = allNeeds(w, now).find(i => i.key === key);
   // Moot, not failed: the item left Needs you by itself (merged, sent, resumed) before the click landed.
   if (!item) throw new Error(`${key} is already gone from Needs you.`);

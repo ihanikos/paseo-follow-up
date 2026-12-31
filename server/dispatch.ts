@@ -124,7 +124,7 @@ export type DispatchDeps = {
    * for any other caller. `key`: the source's key, or every key of a start with several; null for any other source.
    * A check that fails blocks the start.
    */
-  gate?(actor: Actor, key: string | readonly string[] | null, asked?: string, /** Its task and title: the same work starts once. */ work?: string): Promise<{ refusal: string | null; said?: Said } | null>;
+  gate?(actor: Actor, key: string | readonly string[] | null, asked?: string, /** Its task and title: the same work starts once. */ work?: string): Promise<{ refusal: string | null; said?: Said; /** What the developer said for this start: its new agent gets it. */ notes?: readonly string[] } | null>;
   /**
    * Right before a start is recorded, for every caller: throws when this work is starting already; else what the start
    * settles is settled in one write (server/held-plans.ts). Returns how to give it back when nothing was recorded.
@@ -173,6 +173,8 @@ export type DispatchInput = {
   context?: string;
   /** The developer's words the Assistant quotes for this start (`gate`); the dispatch tool passes it on. */
   asked?: string;
+  /** start_workspace put what the developer said into `note` itself: nothing is added to it. */
+  noted?: true;
   /** More Linear keys for the same workspace, approved, listed to the agent and linked like the source's. */
   also?: readonly string[];
   /**
@@ -213,6 +215,12 @@ export const checked = <T>(check: Promise<T>, ms: number): Promise<T> => withDea
 /** The action with this dispatch's own agent pick laid over its own. */
 const withAgent = (action: DispatchAction, pick: ActionAgent | null | undefined): DispatchAction => pick ? { ...action, agent: pick } : action;
 
+/** The note with what the developer said for this start before it, in the order they said it: each once, and none that the note or the source holds already. */
+export const withNotes = (note: string | undefined, source: string, said: readonly string[] = []): string | undefined => {
+  const kept = said.filter(s => (s === note || !note?.includes(s)) && !source.includes(s));
+  return [...kept, ...note && !kept.includes(note) ? [note] : []].join("\n\n") || undefined;
+};
+
 /** The source's key of either kind (a Linear key, or a GitHub issue's or PR's owner/repo#N, invariant 417) with a start's other issues. */
 export const askedKeys = (source: DispatchSource, also: readonly string[]): string | readonly string[] | null => {
   const ref = source.kind === "text" ? null : source.key ?? null;
@@ -234,6 +242,8 @@ const PASEO_UNSURE = /_request_(outcome_unknown|key_conflict)\b/;
 const PASEO_STOPPED = /_request_outcome_unknown\b|is shutting down/;
 const ANEW_MAX = 5;
 const newIds = () => ({ workspaceId: `wks_${randomBytes(8).toString("hex")}`, agentId: randomUUID() });
+/** How long an Undo waits for a run that hasn't said yet whether it starts anything. */
+const UNDO_WAIT_MS = 5_000;
 const ALREADY_STARTING = "It's already starting; use Undo once it's created.";
 const CHECK_SIDEBAR = "Check Paseo's sidebar before starting it again.";
 /** What Paseo answers an archive it didn't do: no date (it warns first about work that isn't saved). */
@@ -258,8 +268,12 @@ function withoutPath(error: unknown): unknown {
 /** What a start is about: its name, an issue's title or the task's words, and the brief. Never the developer's note. */
 const workOf = (title: string, source: DispatchSource, brief: string | undefined) => [title, source.title, source.kind === "text" ? source.body : "", brief ?? ""].filter(Boolean).join("\n");
 
+/** A dispatch being worked on. `begins` resolves once its record says creating or starting; `ending`: it is being put off, so it starts nothing any more. */
+type Run = { over: Promise<void>; begins: Promise<void>; begin(): void; ending: boolean };
+
 export class DispatchService {
-  private running = new Map<string, Promise<void>>();
+  private running = new Map<string, Run>();
+  private cancelling = new Map<string, Promise<DispatchRecord>>();
   private timer: ReturnType<typeof setTimeout> | null = null;
   private stopped = false;
   constructor(private d: DispatchDeps) {}
@@ -396,14 +410,14 @@ export class DispatchService {
     const repo = source.repo ?? project?.repo ?? project?.name ?? "";
     // `{why}` (an-action-is-data): a Compass suggestion's quote, who and date; empty for anything else.
     const why = source.key ? (await this.d.compass?.().catch(() => []) ?? []).find(x => x.key === source.key!.toUpperCase())?.why ?? "" : "";
-    const rendered = action ? renderAction(action, {
-      title: source.title !== source.key ? source.title : "", url: source.url, key: source.key ?? "", body: source.body, words: source.kind === "text" ? source.body : "", kind: KIND_WORD[source.kind],
-      team: source.team, repo, base: base?.name ?? "", branch: branch ?? (pr ? `the PR's branch` : ""), why, input: input.source,
-    }, input.note) : "";
-    const instructions = input.instructions ?? (rendered && [rendered, ...action?.id === AS_IS ? [] : [alsoLine(also, action?.id), input.context]].filter(Boolean).join("\n\n"));
     const ask = askedKeys(source, also);
     const gate = await this.d.gate?.(actor, ask, input.asked, workOf(title, source, input.context)).catch(error => { blockers.push(errorLine(error)); return null; });
     if (gate?.refusal) blockers.push(gate.refusal);
+    const rendered = action ? renderAction(action, {
+      title: source.title !== source.key ? source.title : "", url: source.url, key: source.key ?? "", body: source.body, words: source.kind === "text" ? source.body : "", kind: KIND_WORD[source.kind],
+      team: source.team, repo, base: base?.name ?? "", branch: branch ?? (pr ? `the PR's branch` : ""), why, input: input.source,
+    }, action.id === AS_IS || input.noted ? input.note : withNotes(input.note, input.source, gate?.notes)) : "";
+    const instructions = input.instructions ?? (rendered && [rendered, ...action?.id === AS_IS ? [] : [alsoLine(also, action?.id), input.context]].filter(Boolean).join("\n\n"));
     // This dispatch's own agent (the Agent chip, dispatch's `agent`, start_workspace's provider/model/thinking): ids or
     // labels, checked against Paseo's catalog by the one check (invariant 369).
     // A partial pick keeps the configured rest: it's laid over the agent this action would start without it.
@@ -501,16 +515,22 @@ export class DispatchService {
 
   private kick(id: string, source: DispatchSource | null, action: DispatchAction | null) {
     if (this.stopped || this.running.has(id)) return;
-    const run = this.run(id, source, action).catch(error => this.d.log?.(`dispatch ${id}: ${errorLine(error)}`)).finally(() => { this.running.delete(id); this.schedule(); });
+    this.hold(id, () => this.run(id, source, action).catch(error => this.d.log?.(`dispatch ${id}: ${errorLine(error)}`)));
+  }
+  /** One piece of work on a dispatch at a time: held until it is over. */
+  private hold(id: string, work: () => Promise<unknown>) {
+    let begin = () => {};
+    const begins = new Promise<void>(done => { begin = done; }), run: Run = { over: Promise.resolve(), begins, begin, ending: false };
     this.running.set(id, run);
+    run.over = work().then(() => undefined, () => undefined).finally(() => { this.running.delete(id); this.schedule(); });
   }
   /** Waits for the dispatches in flight (tests, stop). */
-  async settle(): Promise<void> { while (this.running.size) await Promise.all([...this.running.values()]); }
+  async settle(): Promise<void> { while (this.running.size) await Promise.all([...this.running.values()].map(r => r.over)); }
 
   /** A dispatch's record once it has started its agent, failed or been put off, or as it stands after `ms`. */
   async wait(id: string, ms: number): Promise<DispatchRecord | null> {
     let timer: ReturnType<typeof setTimeout> | undefined;
-    await Promise.race([this.running.get(id), new Promise<void>(done => { timer = setTimeout(done, ms); })]);
+    await Promise.race([this.running.get(id)?.over, new Promise<void>(done => { timer = setTimeout(done, ms); })]);
     clearTimeout(timer);
     const r = (await this.d.store.read()).records[id];
     return r ? this.view(r) : null;
@@ -535,6 +555,7 @@ export class DispatchService {
       for (const [k, v] of Object.entries(change)) if ((r as Record<string, unknown>)[k] !== v) (r as Record<string, unknown>)[k] = v;
       return { ...r };
     });
+    if (change.state === "creating" || change.state === "starting") this.running.get(id)?.begin();
     if (done.length) await this.d.images?.remove(done);
     this.d.onChange?.();
     return next;
@@ -642,7 +663,9 @@ export class DispatchService {
   }
 
   private async retryLater(r: DispatchRecord, why: string) {
-    const attempts = Math.max(r.attempts, 1);
+    const attempts = Math.max(r.attempts, 1), run = this.running.get(r.id);
+    // Before the record says so: whoever reads "queued" from here on knows this run is only ending.
+    if (run) run.ending = true;
     await this.patch(r.id, { state: "queued", step: "Waiting for Paseo", error: why, attempts, nextTryAt: this.iso(this.now() + retryDelay(attempts)) });
   }
 
@@ -685,14 +708,34 @@ export class DispatchService {
   }
   stop() { this.stopped = true; if (this.timer) clearTimeout(this.timer); this.timer = null; }
 
-  /** Cancel a dispatch still waiting for Paseo. */
-  async cancel(dispatchId: string): Promise<DispatchRecord> {
-    this.cancellable((await this.d.store.read()).records[dispatchId]);
-    if (this.running.has(dispatchId)) throw new Error(ALREADY_STARTING);
+  /** Cancel a dispatch still waiting for Paseo. Two presses at once are one cancel. */
+  cancel(dispatchId: string): Promise<DispatchRecord> {
+    const going = this.cancelling.get(dispatchId);
+    if (going) return going;
+    const work = this.cancelWaiting(dispatchId).finally(() => { this.cancelling.delete(dispatchId); });
+    this.cancelling.set(dispatchId, work);
+    return work;
+  }
+  /**
+   * A record can say "queued" while a run still holds it: one that was just put off, or a try that may be. That run is
+   * waited for and the record read again. One that really starts it is never cancelled here.
+   */
+  private async cancelWaiting(dispatchId: string): Promise<DispatchRecord> {
+    let timer: ReturnType<typeof setTimeout> | undefined, late = false;
+    const limit = new Promise<void>(done => { timer = setTimeout(() => { late = true; done(); }, UNDO_WAIT_MS); });
+    try {
+      for (;;) {
+        this.cancellable((await this.d.store.read()).records[dispatchId]);
+        const run = this.running.get(dispatchId);
+        if (!run) break;
+        if (late) throw new Error(ALREADY_STARTING);
+        await Promise.race(run.ending ? [run.over, limit] : [run.over, run.begins, limit]);
+      }
+    } finally { clearTimeout(timer); }
     // Held as a run is while its workspace is archived, so a retry coming due meanwhile doesn't start an agent in it.
     const work = this.cancelNow(dispatchId);
-    this.running.set(dispatchId, work.then(() => undefined, () => undefined));
-    try { return await work; } finally { this.running.delete(dispatchId); this.schedule(); }
+    this.hold(dispatchId, () => work);
+    return work;
   }
   private cancellable(r: StoredRecord | undefined): StoredRecord {
     if (!r) throw new Error("No such dispatch. It may be older than the last 50.");
@@ -710,7 +753,16 @@ export class DispatchService {
    * Undo: cancel a dispatch still waiting for Paseo, or archive the workspace a dispatch created, within UNDO_WINDOW_MS (the developer's click or an agent's confirmed
    * plan; Paseo can bring an archived workspace back from its History).
    */
-  async undo(dispatchId: string): Promise<DispatchRecord> {
+  undo(dispatchId: string): Promise<DispatchRecord> {
+    // Two presses at once are one Undo: the later check would read a workspace that is already gone.
+    const going = this.undoing.get(dispatchId);
+    if (going) return going;
+    const work = this.undoNow(dispatchId).finally(() => { this.undoing.delete(dispatchId); });
+    this.undoing.set(dispatchId, work);
+    return work;
+  }
+  private undoing = new Map<string, Promise<DispatchRecord>>();
+  private async undoNow(dispatchId: string): Promise<DispatchRecord> {
     const r = (await this.d.store.read()).records[dispatchId];
     if (!r) throw new Error("No such dispatch. It may be older than the last 50.");
     // Still waiting for Paseo: nothing exists yet, so Undo is a cancel.

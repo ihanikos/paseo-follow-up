@@ -17,6 +17,7 @@ import { lazySchema } from "./lazy-schema";
 import { rowChips, type RowChips } from "./row-chips";
 import { ASSISTANT_KEY } from "./assistant-key";
 import { ownWords } from "./agent-text.mjs";
+import { nameWords } from "./words";
 
 /**
  * The Overseer (1.4.0-beta.0): one long-lived agent the developer talks to about the work and the other agents.
@@ -270,7 +271,7 @@ export function digestFile(agentId: string, rows: WorkstreamRow[], now: number, 
 // ---------- routing ----------
 
 const STOP = /* @__PURE__ */ (() => new Set("the a an and or to of in on for with on at by from is are be it this that these those please can could would should you your my me we our all any some just now then them its pr prs agent agents workspace workspaces tell ask say send let make do get go look looks good".split(" ")))();
-const words = (text: string | null | undefined) => (text ?? "").toLowerCase().split(/[^a-z0-9]+/).filter(w => w.length >= 3 && !STOP.has(w));
+const words = (text: string | null | undefined) => nameWords(text ?? "", STOP);
 
 export type Candidate = { workspaceId: string; agentId: string | null; title: string; score: number; reasons: string[] };
 /**
@@ -636,7 +637,7 @@ export const holds = (keys: readonly string[], k: string | null) => k ? keys.som
  * counts, and nothing said elsewhere ends it: whether it still stands is the Assistant's to read. A pick that names no
  * issue counts only while it is their newest message (`latest`: the cards answered in it), and for one start.
  */
-export function pressFor(key: string | null, cards: readonly PressCard[], latest: readonly string[], teams?: Teams): { id: string; once: boolean; note: string | null } | { used: string } | null {
+export function pressFor(key: string | null, cards: readonly PressCard[], latest: readonly string[], teams?: Teams): { id: string; once: boolean; note: string | null; /** When they answered. */ at: number } | { used: string } | null {
   const k = key ? startKeyOf(key) : null;
   let used: string | null = null;
   // Newest answer first; of two in the same millisecond, the later card.
@@ -650,7 +651,7 @@ export function pressFor(key: string | null, cards: readonly PressCard[], latest
     if (!keys || keys.length > 1 && !startKeys([label], teams).length) continue;
     if (!(keys.length ? !!k && holds(keys, k) : latest.includes(c.id) && !(k && forOther(label, teams)))) continue;
     if (keys.length ? c.used.some(x => sameStart(startKeyOf(x), k!)) : c.used.length) { used ??= c.id; continue; }
-    return { id: c.id, once: !keys.length, note: c.answer.words };
+    return { id: c.id, once: !keys.length, note: c.answer.words, at: c.answer.at };
   }
   return used ? { used } : null;
 }

@@ -7,7 +7,7 @@ import { View } from "react-native";
 import { Text } from "./text";
 import type { PluginSurfaceProps } from "@getpaseo/plugin/client";
 import { useRoutedRpc as useRpc } from "./fleet";
-import { SettingsAction, SettingsCard, SettingsRow, SettingsSection, SettingsSelect, useToast } from "@getpaseo/plugin/client/ui";
+import { SettingsAction, SettingsCard, SettingsRow, SettingsSelect, useToast } from "@getpaseo/plugin/client/ui";
 import { openLink } from "./open-link";
 import { GithubSignInLink } from "./github-signin";
 import { DATA_ACCESS_URL } from "../shared/github-setup";
@@ -22,7 +22,7 @@ import { ReviewerSettings } from "./reviewers";
 import { agentSettingsKey } from "./agents";
 import { AgentsCategory, followKey } from "./agents-page";
 import { ShippingSettings } from "./shipping";
-import { Lined, MoreRow, RowsCard, SubRow } from "./settings-rows";
+import { Lined, MoreRow, RowsCard, SettingsSection, SubRow } from "./settings-rows";
 import { briefSettingsKey, briefSourcesKey } from "./morning-brief-settings";
 import type { SourcesView } from "../shared/brief-sources";
 import { briefSummary, type BriefSettingsView } from "../shared/morning-brief";
@@ -46,13 +46,13 @@ import { SettingsHostBar } from "./settings-host";
 function PullRequestsCategory({ theme, compact, openConnections }: { theme: Theme; compact: boolean; openConnections: () => void }) {
   const tr = useText();
   return <>
-    <GithubSignInLink open={openConnections} />
-    <SettingsSection title={tr("settings.prsPage.title")}><RowsCard theme={theme}>
+    <GithubSignInLink open={openConnections} theme={theme} compact={compact} />
+    <SettingsSection title={tr("settings.prsPage.title")} theme={theme} compact={compact}><RowsCard theme={theme}>
       <PrsSettings theme={theme} compact={compact} />
       <IssueTriageSettings theme={theme} compact={compact} />
     </RowsCard></SettingsSection>
     <ShippingSettings theme={theme} compact={compact} />
-    <SettingsSection title={tr("settings.reviewers.reviewerLists")} info={tr("settings.reviewers.whoAddReviewersAsksOnAPR")}><ReviewerSettings theme={theme} compact={compact} /></SettingsSection>
+    <SettingsSection title={tr("settings.reviewers.reviewerLists")} info={tr("settings.reviewers.whoAddReviewersAsksOnAPR")} theme={theme} compact={compact}><ReviewerSettings theme={theme} compact={compact} /></SettingsSection>
     <PrStatsSettings theme={theme} compact={compact} />
   </>;
 }
@@ -64,10 +64,10 @@ function PullRequestsCategory({ theme, compact, openConnections }: { theme: Them
 function GeneralCategory({ theme, compact, setup, openReport, hostLabel }: { theme: Theme; compact: boolean; setup?: { entry: SetupEntry; open: () => void }; openReport?: () => void; hostLabel?: string }) {
   const tr = useText(); const look = { theme, compact };
   return <>
-    {setup?.entry.resume && <SettingsSection title={tr("settings.general.setup")}><RowsCard theme={theme}><SetupRow {...look} setup={setup} /></RowsCard></SettingsSection>}
+    {setup?.entry.resume && <SettingsSection title={tr("settings.general.setup")} theme={theme} compact={compact}><RowsCard theme={theme}><SetupRow {...look} setup={setup} /></RowsCard></SettingsSection>}
     <UpdatesSections theme={theme} compact={compact} hostLabel={hostLabel} />
     <LanguageAndKeys theme={theme} compact={compact} />
-    <SettingsSection title={tr("settings.general.help")} info={tr("settings.hints.undoLine")}><RowsCard theme={theme}>
+    <SettingsSection title={tr("settings.general.help")} info={tr("settings.hints.undoLine")} theme={theme} compact={compact}><RowsCard theme={theme}>
       {setup && !setup.entry.resume && <SetupRow {...look} setup={setup} />}
       {openReport && <ReportRow {...look} openReport={openReport} />}
       {/* The welcome page's lines on what it changes (setup-says-what-it-changes, invariant 436) are in setup; this is the page that says all of it. */}
@@ -210,7 +210,7 @@ export function FollowSettings({ theme, layout, host, openSetup, openReport, ope
   const lead = line && category !== "general" && category !== "brief" ? <Text style={[t.meta, !only && !compact ? { marginTop: -6 } : null]}>{line}</Text> : null;
   // One category under Paseo's own tabs: no tabs, list or back row of Follow-up's own, and no column or gutter of its
   // own either. Paseo's plugin page scrolls and sets the width, so the category lines up with its tabs. The line sits
-  // on the section titles' inset at a readable measure, and a section's worth of space parts the last card from
+  // on the section titles' rail at a readable measure, and a section's worth of space parts the last card from
   // Paseo's own Details below.
   // Settings search (client/settings-search.tsx): one field on every category, searching all of them. Under Paseo's
   // tabs a pick opens the other category's own screen; with Follow-up's own tabs it picks the tab (and drills in on a phone).
@@ -220,7 +220,7 @@ export function FollowSettings({ theme, layout, host, openSetup, openReport, ope
   if (only) return <View style={{ paddingTop: 12, paddingBottom: 40 }}>
     {hostBar && <View style={{ marginBottom: 14 }}>{hostBar}</View>}
     <SettingsSearch theme={theme} compact={compact} category={category} open={openCategory}>
-      {lead && <View style={{ paddingHorizontal: 5, maxWidth: 680 }}>{lead}</View>}
+      {lead && <View style={{ maxWidth: 680 }}>{lead}</View>}
       {content}
     </SettingsSearch>
   </View>;

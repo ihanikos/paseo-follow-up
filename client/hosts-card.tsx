@@ -94,7 +94,7 @@ export function HostsCard({ hosts, ownId, assistantId, title, lines, notice, the
   const actionTitle = (a: HostRow["action"]) => a === "update" ? tr("settings.hosts.update") : a === "update-anyway" ? tr("settings.hosts.anyway") : tr("settings.hosts.retry");
 
   return <View testID="follow-up-hosts-card" style={{ gap: 10 }}>
-    <View style={{ gap: 2, paddingHorizontal: compact ? 0 : 5, maxWidth: 680 }}>
+    <View style={{ gap: 2, maxWidth: 680 }}>
       <Text accessibilityRole="header" style={t.label}>{title}</Text>
       {lines.map((l, i) => <Text key={i} testID={l.same ? "follow-up-settings-same" : undefined} style={t.meta}>{l.text}</Text>)}
       {!!notice && <Text testID="follow-up-settings-assistant-notice" style={[t.meta, { color: c.foreground }]}>{notice}</Text>}
@@ -120,10 +120,10 @@ export function HostsCard({ hosts, ownId, assistantId, title, lines, notice, the
           : null}
       </View>)}
     </SettingsCard>
-    {behind.length >= 2 && target && <View style={{ flexDirection: compact ? "column" : "row", alignItems: compact ? "stretch" : "center", gap: compact ? 6 : 12, paddingHorizontal: compact ? 0 : 5 }}>
+    {behind.length >= 2 && target && <View style={{ flexDirection: compact ? "column" : "row", alignItems: compact ? "stretch" : "center", gap: compact ? 6 : 12 }}>
       <Button testID="follow-up-hosts-update-all" theme={theme} compact={compact} kind="primary" title={one ? tr("settings.hosts.updateAll", { target: one }) : tr("settings.hosts.updateAllOwn")} loading={busy === "all"} disabled={!!busy} onPress={updateAll} />
       <Text style={[t.meta, { flexShrink: 1 }]}>{tr("settings.hosts.updateAllHint", { count: behind.length })}</Text>
     </View>}
-    <Text style={[t.small, { paddingHorizontal: compact ? 0 : 5, maxWidth: 680 }]}>{tr("settings.hosts.footer")}</Text>
+    <Text style={[t.small, { maxWidth: 680 }]}>{tr("settings.hosts.footer")}</Text>
   </View>;
 }

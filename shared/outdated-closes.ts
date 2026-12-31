@@ -116,7 +116,7 @@ export function prsToRead(asks: readonly FoundAsk[], book: OutdatedBook, tracked
   const keys = new Set(asks.filter(a => !a.mirror && !book.undone[a.id]).flatMap(a => namedPrs(a).keys));
   return [...keys].filter(k => {
     const repo = parsePrKey(k)?.repo; if (!repo || forgeOf(repo) !== "github" || trackedOpen.has(k)) return false;
-    const had = book.prs[k]; return !had || (had.state === "OPEN" || had.state === "MISSING") && now - had.readAt >= PR_REREAD_MS;
+    const had = book.prs[k]; return !had || had.state !== "MERGED" && now - had.readAt >= PR_REREAD_MS;
   }).slice(0, max);
 }
 
@@ -132,7 +132,7 @@ export function planOutdated(asks: readonly FoundAsk[], answered: readonly Answe
   const open = new Set(asks.map(a => a.id));
   const named = new Set(asks.filter(a => !a.mirror).flatMap(a => namedPrs(a).keys));
   const prs = new Map<string, PrFact>();
-  for (const k of named) { const r = prior.prs[k]; if (trackedOpen.has(k)) prs.set(k, { state: "OPEN", endedAt: null, openedAt: null }); else if (r && r.state !== "MISSING") prs.set(k, { state: r.state, endedAt: r.endedAt, openedAt: r.openedAt, title: r.title }); }
+  for (const k of named) { const r = prior.prs[k]; if (trackedOpen.has(k)) prs.set(k, { state: "OPEN", endedAt: null, openedAt: null }); else if (r && r.state !== "MISSING") prs.set(k, { state: r.state, endedAt: r.endedAt, openedAt: r.openedAt, title: r.title, ...(r.state === "CLOSED" && r.readAt !== o.now ? { stale: true as const } : {}) }); }
   // One that is open again was brought back, wherever its Undo was pressed.
   const back = prior.closes.filter(c => open.has(c.id));
   // Kept whether or not this pass sees the ask: a short list, or a workspace unfollowed for a while, must not close it again.

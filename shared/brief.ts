@@ -479,7 +479,7 @@ export const outcomeLabel = (outcome: string | null): string | null => outcome =
 export const reportsStoppedPrompt = (b: Pick<Brief, "source" | "ask"> & { mono?: string | null }): boolean => b.source === "error" && (promptNeverChecked(b.mono) || promptNeverChecked(b.ask));
 
 export function collapsedLine(b: Pick<Brief, "state" | "source" | "outcome" | "ask">): string {
-  if (b.state === "superseded" && b.outcome && OWN_OUTCOMES.includes(b.outcome)) return outcomeLabel(b.outcome)!;
+  if (b.state === "superseded" && b.outcome && (OWN_OUTCOMES.includes(b.outcome) || b.outcome.startsWith(`${RESOLVED.takenBack} \u00b7 `))) return outcomeLabel(b.outcome)!;
   if (b.outcome === PERMISSION_ANSWERED) return `${PERMISSION_ANSWERED} · ${pastAsk(b.ask).replace(/^Accept or deny: /, "")}`;
   if (b.state === "superseded") return b.source === "none" ? "No ask was stated · the agent kept going" : `Earlier ask, the agent kept going: ${pastAsk(b.ask)}`;
   return `${outcomeLabel(b.outcome)} · ${pastAsk(b.ask)}`;

@@ -32,7 +32,7 @@ type Word = { place: Place; /** The load of the page it was typed in. */ by: { y
 // ---------- the page, run anew for each window ----------
 
 const PAGE = `
-  export { ReviewSessionScreen } from "./client/review-session"; export { Files } from "./client/pr-detail"; export { FilesRoomContext } from "./client/pr-files-all"; export { ReviewButton } from "./client/pr-review";
+  export { ReviewSessionScreen } from "./client/review-session"; export { Files } from "./client/pr-detail"; export { FilesRoomContext } from "./client/pr-files-all"; export { ReviewButton, Unsent, useReview } from "./client/pr-review";
   export { PrsFleetRouter } from "./client/prs-fleet"; export { toastsNow, dismissToast } from "./client/toast-store"; export { textNow } from "./client/i18n"; export { QueryClient, QueryClientProvider } from "@tanstack/react-query";`;
 /** The files drawn as a plain list: which rows are near the screen is no part of this. The threads, boxes and words in them are the page's own. */
 const PLAIN_FILES = `export * from "./pr-files-all.tsx?real"; import { patchAllKey } from "./pr-files-all.tsx?real"; import { useQuery } from "@tanstack/react-query"; import { createElement } from "react"; import { View } from "react-native"; import { usePrRpc } from "./prs-fleet"; import { prPatchRpc } from "../shared/contracts";
@@ -55,11 +55,11 @@ type App = Record<string, any>;
 type Computer = { files: Map<string, string>; full: boolean; room: number };
 const size = (c: Computer) => [...c.files].reduce((n, [k, v]) => n + k.length + v.length, 0);
 /** `hears`: the commit its list last read. `app`: this load of the page; null: closed. */
-type Win = { n: number; on: Computer; app: App | null; view: "session" | "page"; r: Rendered | null; dead: { yes: boolean }; hears: number; client: any; armed: string[]; away: boolean; told: boolean; setOpen?: unknown; /** The view of the field typed in last. */ focus?: object | undefined; /** Words typed anywhere before it was loaded. */ since?: number };
+type Win = { n: number; on: Computer; app: App | null; view: "session" | "page"; r: Rendered | null; dead: { yes: boolean }; hears: number; client: any; armed: string[]; away: boolean; told: boolean; /** What Paseo's own toasts said since the last press. */ host: string[]; /** Comments on lines that were on GitHub when it last read the PR: threads on the real page. */ sees: string; setOpen?: unknown; /** The view of the field typed in last. */ focus?: object | undefined; /** Words typed anywhere before it was loaded. */ since?: number };
 
 // ---------- the PR's one file, commit by commit ----------
 
-const VERDICT = /^(Comment|Approve|Request changes|Submit)$/;
+const VERDICT = /^(Comment|Approve|Request changes|Submit|Send( all)?)$/;
 type Line = [" " | "+" | "-", string];
 const FIRST: Line[] = [[" ", "export function cap(card) {"], ["-", "  const most = 10;"], ["-", "  log(card);"], ["+", "  const most = 40;"], ["+", "  charge(card);"], ["+", "  retry(card);"], [" ", "  done(card);"], ["+", "  audit(card);"], [" ", "}"]];
 const OTHER = "acme/app#4418", PATH = "src/limiter.ts", sha = (n: number) => `c0ffee${(n + 1).toString(16)}`, headOf = (s: string) => parseInt(s.slice(6), 16) - 1;
@@ -78,9 +78,9 @@ export class World {
   /** Comments that were deleted with changed words put away under them. */
   private readonly dropped: { body: string[]; over: string[] }[] = [];
   readonly computers: Computer[] = [0, 1].map(() => ({ files: new Map(), full: false, room: 0 }));
-  readonly wins: Win[]; private hubFault: string | null = null;
+  readonly wins: Win[]; /** What goes wrong at GitHub, one after the other: `skip` calls that change something there go well before each. */ private hubFaults: { how: string; skip: number }[] = [];
   constructor(private d: Dir, private source: string) {
-    this.wins = [0, 1, 2].map(n => ({ n, on: this.computers[n === 2 ? 1 : 0]!, app: null, view: "session", r: null, dead: { yes: true }, hears: 0, client: null, armed: [], away: false, told: false }));
+    this.wins = [0, 1, 2].map(n => ({ n, on: this.computers[n === 2 ? 1 : 0]!, app: null, view: "session", r: null, dead: { yes: true }, hears: 0, client: null, armed: [], away: false, told: false, host: [], sees: "" }));
     this.hub.g.head = sha(0); this.onto(0); this.start();
   }
   /** What the PR goes into, and how often that was changed or rewritten: what a deleted line is counted on. */
@@ -105,12 +105,13 @@ export class World {
     let more = false; for (const w of this.wins) if (w.r && await this.measure(w)) more = true;
     if (more) await this.rest();
   }
-  async pass(ms: number) { const end = this.now + ms; for (let t; (t = this.due(end));) { this.now = Math.max(this.now, t[1].at); await this.rest(); } this.now = end; await this.rest(); }
+  private readonly loops = new Map<number, number>(); /** How long the wait is that is being passed. */ private span = 0;
+  async pass(ms: number) { this.span = ms; const end = this.now + ms; for (let t; (t = this.due(end));) { this.now = Math.max(this.now, t[1].at); await this.rest(); } this.now = end; await this.rest(); this.span = 0; }
 
   // ---------- the worker ----------
   private start() {
     const gen = this.gen = { yes: false }, { graphql } = this.hub.api as { graphql: Ask };
-    this.hub.g.on = () => { const how = this.hubFault; this.hubFault = null; if (how === "late") this.set({ yes: false }, () => { void this.hub.g.land(); }, 5000); return how as never; };
+    this.hub.g.on = () => { const next = this.hubFaults[0]; if (!next || next.skip-- > 0) return undefined as never; this.hubFaults.shift(); const how = next.how; if (how === "late") this.set({ yes: false }, () => { void this.hub.g.land(); }, 5000); return how as never; };
     this.worker = this.d.track(new PrReviews({ dir: this.d.dir, now: () => this.now, timers: { set: (f, ms) => this.set(gen, f, ms), clear: id => { this.timers.delete(id as number); } }, kept: () => ({ body: BODY, pending: null, base: this.base }),
       ...checkedApi({ graphql: async (r: string, q: string, v: Record<string, string>) => { if (gen.yes) return new Promise<never>(() => undefined); this.busy++; try { return await graphql(r, q, v) as never; } finally { this.busy--; } } }) }));
     void this.worker.held.start();
@@ -151,22 +152,26 @@ export class World {
       setItem: (k, v) => { if (dead.yes) return; if (on.full && size(on) - (files.has(k) ? k.length + files.get(k)!.length : 0) + k.length + v.length > on.room) throw new Error("QuotaExceededError"); if (files.get(k) !== v) { files.set(k, v); this.wrotes(w, k); told(k); } }, removeItem: k => { if (!dead.yes && files.delete(k)) { this.wrotes(w, k); told(k); } } };
     const real = Date, world = this; class Clock extends real { constructor(...a: []) { if (a.length) super(...a); else super(world.now); } static override now() { return world.now; } }
     const setT = (f: () => void, ms?: number) => this.set(dead, f, ms), clear = (id: number) => { this.timers.delete(id); };
+    // The page looks again by itself while a comment is on its way. A long wait has fewer of those looks: they are all the same.
+    const every = (f: () => void, ms: number) => { let on = 0; const id = -(++this.ids), again = () => { on = this.set(dead, () => { again(); f(); }, Math.max(Number(ms) || 0, this.span / 40)); this.loops.set(id, on); }; again(); return id; }, stop = (id: number) => { this.timers.delete(this.loops.get(id)!); this.loops.delete(id); };
     let n = 0; const crypto = { getRandomValues: (b: Uint8Array) => { for (let i = 0; i < b.length; i++) b[i] = (w.n * 71 + this.ids * 13 + ++n * 37) & 255; this.ids++; return b; }, randomUUID: () => `00000000-0000-4000-8000-${String(++this.ids).padStart(12, "0")}` };
     const Rand = Object.create(Math, { random: { value: () => (++this.ids * 0.61803398875) % 1 } });
-    const page = Object.create(globalThis, Object.fromEntries(Object.entries({ localStorage, addEventListener: (t: string, f: (e: { key: string }) => void) => { if (t === "storage") heard.set(w, { dead, f }); }, crypto, performance: { now: () => world.now - 1.7e12 }, Date: Clock, setTimeout: setT, clearTimeout: clear }).map(([k, value]) => [k, { value, writable: true, configurable: true }]))) as Record<string, any>, callers = new Map<string, (i: unknown) => unknown>();
-    const client = { ...natives["@getpaseo/plugin/client"] as object, useRpc: (c: { name: string }) => { if (!callers.has(c.name)) callers.set(c.name, i => this.call(c.name, structuredClone(i), w, dead)); return callers.get(c.name); } };
+    const page = Object.create(globalThis, Object.fromEntries(Object.entries({ localStorage, addEventListener: (t: string, f: (e: { key: string }) => void) => { if (t === "storage") heard.set(w, { dead, f }); }, crypto, performance: { now: () => world.now - 1.7e12 }, Date: Clock, setTimeout: setT, clearTimeout: clear, setInterval: every, clearInterval: stop }).map(([k, value]) => [k, { value, writable: true, configurable: true }]))) as Record<string, any>, callers = new Map<string, (i: unknown) => unknown>();
+    w.host = []; const hosted = { error: (m: string) => { w.host.push(m); }, show() {}, success() {}, info() {} };
+    const ui = { ...natives["@getpaseo/plugin/client/ui"] as object, useToast: () => hosted }, client = { ...natives["@getpaseo/plugin/client"] as object, useToast: () => hosted, useRpc: (c: { name: string }) => { if (!callers.has(c.name)) callers.set(c.name, i => this.call(c.name, structuredClone(i), w, dead)); return callers.get(c.name); } };
     const req = createRequire(join(process.cwd(), "tests/x.js")), m = { exports: {} as App };
-    new Function("module", "exports", "require", "__page", "Date", "performance", "setTimeout", "clearTimeout", "crypto", "Math", "localStorage", this.source)(m, m.exports, (id: string) => id === "@getpaseo/plugin/client" ? client : natives[id] ?? req(id), page, Clock, page.performance, setT, clear, crypto, Rand, localStorage);
+    new Function("module", "exports", "require", "__page", "Date", "performance", "setTimeout", "clearTimeout", "setInterval", "clearInterval", "crypto", "Math", "localStorage", this.source)(m, m.exports, (id: string) => id === "@getpaseo/plugin/client" ? client : id === "@getpaseo/plugin/client/ui" ? ui : natives[id] ?? req(id), page, Clock, page.performance, setT, clear, every, stop, crypto, Rand, localStorage);
     w.app = m.exports; w.client = new w.app.QueryClient({ defaultOptions: { queries: { retry: false } } }); w.client.setQueryData(["follow-up", "prs"], {});
   }
   private row(w: Win) { return { ...listed({ number: 4417, repo: "acme/app", title: "Cap each card", author: { login: "rin-q", name: "Rin Quill" }, requested: "you", reviewers: [{ login: "kai-dev", state: "waiting" }], headSha: sha(w.hears), updatedAt: NOW - 1e6 + w.hears, pushedAt: NOW - 2e6 + w.hears }) }; }
   private detail(_: Win) { return { key: KEY, base: this.base, body: BODY, images: {}, links: {}, assignees: [], linked: [], checks: [], checksTotal: 0, reviews: [], threadsTotal: 1, threadsCursor: null, filesTotal: 1, filesCursor: null, mine: false, state: "OPEN", files: [{ path: PATH, change: "modified", additions: 4, deletions: 2 }],
-    threads: [{ id: "PRRT_kw1", path: PATH, line: 5, side: "new", resolved: false, outdated: false, canReply: true, canResolve: false, canUnresolve: false, more: 0, comments: [{ id: "first", author: "rin-q", name: "Rin Quill", body: "Fine like this?", at: NOW - 1e6, url: "" }] }] }; }
+    threads: [{ id: "PRRT_kw1", path: PATH, line: 5, side: "new", resolved: false, outdated: false, canReply: true, canResolve: false, canUnresolve: false, more: 0, comments: [{ id: "first", author: "rin-q", name: "Rin Quill", body: "Fine like this?", at: NOW - 1e6, url: "" }, ...this.sent().filter(c => c.reply === "PRRT_kw1").map((c, i) => ({ id: `sent${i}`, author: "kai-dev", name: "Kai", body: c.body, at: NOW, url: "" }))] }] }; }
   private tree(w: Win) {
+    w.sees = this.sent().filter(c => c.place === "comment").map(c => c.body).join(" ");
     const A = w.app!, p = this.row(w), ctx = { theme, compact: false, now: this.now, openLink() {} };
     const pane = (head: string) => ce(A.FilesRoomContext.Provider, { value: { all: true, held: 0 } }, ce(A.Files, { ctx, s: { key: KEY, repo: "acme/app", number: 4417, url: p.url, headSha: head, updatedAt: p.updatedAt, me: ["kai-dev"] }, detail: this.detail(w), queryKey: ["detail"] }));
     const inbox = buildInbox({ now: NOW, logins: ["kai-dev"], prs: [p] }), target = { key: KEY, repo: "acme/app", headSha: p.headSha, url: p.url, mine: false, review: true, open: true };
-    const Page = w.setOpen as undefined | ((x: { target: object }) => unknown) ?? (w.setOpen = ({ target }: { target: object }) => { const [open, setOpen] = (createRequire(import.meta.url)("react") as typeof import("react")).useState(null); return ce(A.ReviewButton, { ctx, pr: target, approve() {}, open, setOpen }); });
+    const Page = w.setOpen as undefined | ((x: { target: object }) => unknown) ?? (w.setOpen = ({ target }: { target: object }) => { const [open, setOpen] = (createRequire(import.meta.url)("react") as typeof import("react")).useState(null); const { waits } = A.useReview(target); return ce("View", {}, ce(A.ReviewButton, { ctx, pr: target, approve() {}, open, setOpen }), ce(A.Unsent, { ctx, k: KEY, all: waits, onSubmit: () => (setOpen as unknown as (v: string) => void)("comment") })); });
     const body = w.view === "page" ? ce("View", {}, ce(Page, { target }), pane(p.headSha)) : ce(A.ReviewSessionScreen, { theme, compact: false, now: this.now, rows: inbox.sections.find(s => s.id === "review")!.rows, stacks: inbox.stacks, all: inbox.rows, prs: [p], logins: ["kai-dev"], onSeen() {}, sort: "updated", onSort() {}, openLink() {}, onOpen() {}, onExit() {}, pane: (row: { pr: { headSha: string } }) => pane(row.pr.headSha) });
     return ce(A.QueryClientProvider, { client: w.client }, ce(A.PrsFleetRouter, { fleet: null }, body));
   }
@@ -203,7 +208,7 @@ export class World {
   private texts(w: Win): string[] { const out: string[] = []; const walk = (n: TestNode | string) => { if (typeof n === "string") { out.push(n); return; } if (n.type === "TextInput") out.push(String(n.props.value ?? "")); n.children.forEach(walk); }; walk(w.r!.root); return out; }
   /** All that is read on it outside the fields. */
   private read(w: Win): string { const out: string[] = []; const walk = (n: TestNode | string) => { if (typeof n === "string") out.push(n); else if (n.type !== "TextInput") n.children.forEach(walk); }; walk(w.r!.root); return out.join(" | "); }
-  toasts(w: Win): { id: string; message: string; actions?: { label: string; onPress(): void }[] }[] { return w.app!.toastsNow(); }
+  toasts(w: Win): { id: string; message: string; actions?: { label: string; onPress(): void }[] }[] { return [...w.app!.toastsNow(), ...w.host.map((message, i) => ({ id: `host${i}`, message }))]; }
   private up(n: TestNode | null, f: (p: any) => boolean) { for (; n; n = n.parent) if (f(n.props ?? {})) return n; return null; }
   /** Whose text a field holds: the box or reply it is in, and the words of the comment it changes. */
   private about(n: TestNode): { place: Place; was: string; line?: CodeLine; key: string } {
@@ -221,7 +226,7 @@ export class World {
   private let(go: Iterable<string>, why: string) { for (const x of go) { const o = this.words.get(x); if (o) o.free = why; } }
   private async press(w: Win, b: TestNode | undefined) {
     if (!b) return false;
-    this.now += 700; await act(async () => { b.props.onPress?.({ stopPropagation() {}, preventDefault() {} }); }); await this.rest(); return true;
+    w.host = []; this.now += 700; await act(async () => { b.props.onPress?.({ stopPropagation() {}, preventDefault() {} }); }); await this.rest(); return true;
   }
   private async type(w: Win, i: number, how: string) {
     const f = this.fields(w)[i]; if (!f || f.props.editable === false) return false;
@@ -240,25 +245,28 @@ export class World {
     await this.blur(w);
     const t = (k: string) => this.tr(w, k), b = this.buttons(w, title).at(i); if (!b) return true;
     const box = this.up(b, p => !!p.box && !!p.onGone) ?? this.up(b, p => !!p.n && !!p.redraw) ?? this.up(b, p => !!p.thread && !!p.onAct), all = box?.findAll(n => n.type === "TextInput") ?? [], f = all[0], now = World.has(all.map(x => x.props.value).join(" ")), was = f ? World.has(this.about(f).was) : [];
+    // One that went by itself stands on the page as a thread while its box is still open: more typed there and added is a second text; the very same words again are a fault.
     // Named limit: this window showed the words as waiting or sent, beside the field they are in as well, before this press. Pressed all the same, they go twice as asked.
-    const shown = this.read(w), gone = World.has([box ? await this.waiting() : "", ...this.sent().map(c => c.body)].join(" "));
-    for (const x of World.has((box ? all : this.fields(w)).map(n => n.props.value).join(" "))) { const o = this.words.get(x)!; if ((o.shared || o.on !== w.on) && gone.includes(x) && World.has(shown).includes(x)) { o.twice = "pressed again"; if (f && title === t("prs.lines.add")) o.again = { place: this.about(f).place, body: String(f.props.value).trim() }; } }
+    const shown = `${this.read(w)} ${w.sees}`, gone = World.has([box ? await this.waiting() : "", ...this.sent().map(c => c.body)].join(" "));
+    for (const x of World.has((box ? all : this.fields(w)).map(n => n.props.value).join(" "))) { const o = this.words.get(x)!; if ((o.shared || o.on !== w.on || !!box && World.has(w.sees).includes(x) && !this.sent().some(c => c.body.trim() === String(f?.props.value).trim())) && gone.includes(x) && World.has(shown).includes(x)) { o.twice = "pressed again"; if (f && [t("prs.lines.add"), t("prs.lines.now")].includes(title)) o.again = { place: this.about(f).place, body: String(f.props.value).trim() }; } }
     // Named limit: a changed comment and what it was changed from can both stay, as two texts. Only when both, unlike each other, are on this screen as the verdict is pressed.
-    if (VERDICT.test(title)) { const texts = [...new Set(this.texts(w))]; for (const [x, o] of this.words) if (texts.filter(s => World.has(s).includes(x)).length > 1) o.twice ??= "two versions shown"; }
+    if (VERDICT.test(title)) { const out = new Set(this.sent().map(c => c.body)), texts = [...new Set(this.texts(w))].filter(s => !out.has(s)); for (const [x, o] of this.words) if (texts.filter(s => World.has(s).includes(x)).length > 1) o.twice ??= "two versions shown"; }
     if (title === t("prs.lines.cancel") && f) { const there = World.has(await this.waiting()); this.let(now.filter(x => !was.includes(x) && !there.includes(x) && !this.went(x)), "Cancel"); for (const x of now) delete this.words.get(x)!.moved; }
-    if (f && [t("prs.lines.add"), t("prs.lines.save"), t("prs.lines.addReply")].includes(title)) { this.let(was.filter(x => !now.includes(x)), "saved without them"); for (const x of now) { const o = this.words.get(x)!; if (o.moved) { o.place = o.moved; delete o.moved; } } }
+    if (f && [t("prs.lines.add"), t("prs.lines.save"), t("prs.lines.now")].includes(title)) { this.let(was.filter(x => !now.includes(x)), "saved without them"); for (const x of now) { const o = this.words.get(x)!; if (o.moved) { o.place = o.moved; delete o.moved; } } }
     if (title === t("prs.lines.justComment") && f) this.let(World.has(String(f.props.value)), "Just a comment");
     // Told that these very words went out already, the developer adds them once more.
-    if (f && title === t("prs.lines.add") && this.toasts(w).some(x => x.message.includes(ALREADY))) for (const x of now) this.words.get(x)!.twice = "pressed again";
+    if (f && [t("prs.lines.add"), t("prs.lines.now")].includes(title) && this.toasts(w).some(x => x.message.includes(ALREADY))) for (const x of now) this.words.get(x)!.twice = "pressed again";
     if (title === t("prs.lines.delete")) {
       // What was typed over it and put away goes with it, and comes back with its Undo.
       const id = this.up(b, x => !!x.n?.body)?.props.n.id, body = World.has(this.deleting(b)), over = id ? World.has([...w.on.files].filter(([k]) => k.endsWith(`:${id}`) && k.includes(":edit-")).map(([, v]) => v).join(" ")).filter(x => !body.includes(x) && !this.went(x)) : [];
       if (over.length) this.dropped.push({ body, over }); this.let([...body, ...over], "Delete");
     }
     // The Summary in the review's own box goes with it, also what the worker didn't have yet: it is on screen beside the button.
-    if (/^Discard \d/.test(title)) this.let(World.has([await this.waiting(), ...(this.up(b, p => !!p.review && !!p.start && !!p.onClose)?.findAll(n => n.type === "TextInput") ?? []).map(n => String(n.props.value))].join(" ")), "Discard");
+    if (/^Discard \d/.test(title)) this.let(World.has([await this.ending(), ...(this.up(b, p => !!p.review && !!p.start && !!p.onClose)?.findAll(n => n.type === "TextInput") ?? []).map(n => String(n.props.value))].join(" ")), "Discard");
     return this.press(w, b);
   }
+  /** What Discard throws away: not the comments that are on their way by themselves. */
+  private async ending() { const v = await this.view().catch(() => null); return v ? [v.summary, ...v.comments.filter(c => !c.alone || c.alone.state === "returned").map(c => c.body)].join(" ") : ""; }
   /** The text a Delete stands under. */
   private deleting(b: TestNode) { const p = this.up(b, x => !!x.n?.body || !!x.x?.key)?.props; return p?.n?.body ?? p?.x?.words ?? ""; }
   private async line(w: Win, i: number, move: boolean) {
@@ -276,7 +284,7 @@ export class World {
   }
   async stop() { await this.worker.close(); this.gen.yes = true; }
   /** Nothing goes wrong from here on. */
-  calm() { this.hubFault = null; for (const w of this.wins) { w.armed = []; w.away = false; } for (const c of this.computers) c.full = false; }
+  calm() { this.hubFaults = []; for (const w of this.wins) { w.armed = []; w.away = false; } for (const c of this.computers) c.full = false; }
   get held() { return this.late.length; }
   /** The commit whose lines are on its screen: that of the patch it read, which may be newer than the page's. */
   private subject(w: Win): string {
@@ -311,7 +319,7 @@ export class World {
       const x = `w${++this.seq}`; this.words.set(x, { place: "other PR", by: { yes: true }, on: this.computers[0]!, safe: true });
       await this.worker.act({ key: OTHER, op: "add", id: `other${x}`, line: { path: PATH, side: "new", line: 1, code: ["export {};"] }, head: sha(0), body: `${x}.` } as never, DEVELOPER); await this.rest(); out = `${x}.`;
     }
-    else if (op === "github") this.hubFault = String(a[0]);
+    else if (op === "github") this.hubFaults.push({ how: String(a[0]), skip: Number(a[1] ?? 0) });
     else if (op === "push") this.push(String(a[0]), Number(a[1]));
     else throw new Error(`no such step: ${op}`);
     if (out !== false) this.log.push(`${step.join(" ")}${typeof out === "string" ? ` -> ${out}` : ""}`);
@@ -333,9 +341,12 @@ export class World {
   }
   /** Which words are kept somewhere by now: from here on they may never be lost, whatever the page says. */
   private async look() {
+    for (const c of this.sent().slice(this.stood.length)) this.stood.push(this.stands(c));
     const all = [await this.waiting(), ...this.computers.flatMap(c => [...c.files.values()]), ...this.sent().map(s => s.body)].join(" "); for (const x of World.has(all)) { const o = this.words.get(x); if (o) o.safe = true; } }
   /** All that went out: each review's own words, and each comment. */
-  sent() { return this.hub.g.sent.flatMap(r => [...r.body ? [{ body: r.body, place: "summary" as const, commit: r.commit, line: null as number | null, side: undefined as string | undefined, reply: undefined as string | undefined }] : [], ...r.comments.map(c => ({ body: c.body, place: "comment" as const, commit: r.commit, line: c.line, side: c.side, reply: c.reply }))]); }
-  /** The code a sent comment stands on. */
-  codeAt(c: { commit: string; line: number | null; side?: string | undefined }) { const s: Side = c.side === "LEFT" ? "old" : "new"; return c.line === null ? null : { side: s, code: side(this.heads[headOf(c.commit)]!, s)[c.line - 1] }; }
+  sent() { return this.hub.g.sent.flatMap(r => [...r.body ? [{ body: r.body, place: "summary" as const, commit: r.commit, line: null as number | null, side: undefined as string | undefined, reply: undefined as string | undefined }] : [], ...r.comments.map(c => ({ body: c.body, place: "comment" as const, commit: r.commit, line: c.line, side: c.side, reply: c.reply }))]).map((c, at) => ({ ...c, at })); }
+  /** The code each sent comment stood on when it went: another base may come after it. */
+  private readonly stood: ({ side: Side; code: string | undefined } | null)[] = [];
+  codeAt(c: { at: number }) { return this.stood[c.at] ?? null; }
+  private stands(c: { commit: string; line: number | null; side?: string | undefined }) { const s: Side = c.side === "LEFT" ? "old" : "new"; return c.line === null ? null : { side: s, code: side(this.heads[headOf(c.commit)]!, s)[c.line - 1] }; }
 }

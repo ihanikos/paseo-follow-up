@@ -152,3 +152,38 @@ test("which one \"it\" is, is kept for each chat", async t => {
   assert.equal(await f.may("child", "merge", other), false, "the parent's was named in another chat");
   assert.equal(await f.may("child", "merge"), true);
 });
+
+test("a word given before an agent was started is one to it: the prompt it was started with takes nothing back", async t => {
+  const ID = "8f14e45f-ceea-467f-a0e6-9d2c1f3b7a55", BRIEF = "Read the plan and build the first part. Don't touch the tests. Send me the hash when it is done.";
+  // `brief`: how the child was started, 40 seconds ago; the lead got its word 20 seconds before that.
+  const make = async (brief: Partial<Line> = {}, before: Line[] = []) => {
+    const f = await world(t);
+    f.say("lead", "Mark #1 ready", clock - 60 * SEC);
+    f.chats.child = [...before, { user: BRIEF, id: ID, at: clock - 40 * SEC, ...brief }, { assistant: "On it.", at: clock - 39 * SEC }];
+    return f;
+  };
+  assert.equal(await (await make()).may("child"), true);
+  assert.equal(await (await make({ user: "/compact Keep the plan." }, [])).may("child"), true);
+  const deep = await make(); deep.chats.grandchild = [{ user: BRIEF, id: ID.replace("8", "9"), at: clock - 30 * SEC }];
+  assert.equal(await deep.may("grandchild"), true, "each agent on the way down was started like that");
+  const back = await make(); back.say("lead", "Don't mark #1 ready", clock - 20 * SEC);
+  assert.equal(await back.may("child"), false, "taken back later: the child has nothing");
+  const stop = await make(); stop.say("child", "Stop", clock - 20 * SEC);
+  assert.equal(await stop.may("child"), false, "to the child too");
+  assert.equal(await (await make({ user: "Don't do that yet", id: `msg_${clock - 40 * SEC}_new` })).may("child"), false, "typed by them, it is their word");
+  // Only the very first one, and only when the chat was read from its start.
+  const second = await make(); second.chats.child!.push({ user: BRIEF, id: ID.replace("8", "7"), at: clock - 20 * SEC });
+  assert.equal(await second.may("child"), false, "a second one nobody can place");
+  assert.equal(await (await make({}, [{ assistant: "Hello.", at: clock - 50 * SEC }])).may("child"), false, "something stands before it");
+  const long = await make(); long.chats.child!.push(...Array.from({ length: 1_500 }, (_, i) => ({ tool: true as const, at: clock - 30 * SEC + i })));
+  assert.equal(await long.may("child"), false, "its start wasn't read");
+  // Several messages Paseo joined in the first row: one of them can be theirs.
+  const row = (...bodies: string[]) => bodies.map((b, i) => `${b}\n\n<paseo-message kind="user-message" message-id="m${i}" length="${b.length}"/>`).join("\n");
+  assert.equal(await (await make({ user: row(BRIEF) })).may("child"), true, "one marked message is still the start");
+  assert.equal(await (await make({ user: row(BRIEF, "Don't mark #1 ready") })).may("child"), false, "a no joined to it counts");
+  // It allows nothing, and in a chat nobody started from another agent everything is as before.
+  const asks = await world(t); asks.chats.child = [{ user: "Mark #1 ready", id: ID, at: clock - 40 * SEC }];
+  assert.equal(await asks.may("child"), false);
+  const alone = await world(t); alone.chats.lead = [{ user: BRIEF, id: ID, at: clock - 60 * SEC }]; alone.say("lead", "Mark #1 ready", clock - 40 * SEC);
+  assert.deepEqual([await alone.may("lead"), await alone.may("stranger")], [true, false]);
+});

@@ -370,3 +370,17 @@ test("a step's card closes when its pull request is closed without merging, what
   assert.deepEqual(w.questions.map(isOpen), [false, false, true]);
   assert.match(w.questions[0]!.closed!.reason, /#12 was closed/); assert.match(w.questions[1]!.closed!.reason, /#12 closed without merging/);
 });
+
+test("a pull request that was closed is read again before an ask closes over it: it can be open again", async t => {
+  const w = ws([ask("Q1", "Merge #12 and #13")]), closed = { ...merged(), state: "CLOSED" as const }, open = { state: "OPEN" as const, endedAt: null, openedAt: ago(9) };
+  const f = await worker(t, { workspaces: [w], prs: { "acme/app#12": closed, "acme/app#13": open } });
+  await f.asks.pass(); assert.equal(isOpen(w.questions[0]!), true);
+  // #12 is opened again, and then #13 merges.
+  f.w.prs["acme/app#12"] = open; f.w.prs["acme/app#13"] = merged(1);
+  await f.asks.pass(clock + DAY + HOUR);
+  assert.deepEqual([f.reads.at(-1)!.sort(), isOpen(w.questions[0]!)], [["acme/app#12", "acme/app#13"], true]);
+  // Closed for good, but the read fails: what an earlier read said closes nothing.
+  f.w.prs["acme/app#12"] = closed; f.w.fail = true;
+  await f.asks.pass(clock + 3 * DAY); assert.equal(isOpen(w.questions[0]!), true);
+  f.w.fail = false; await f.asks.pass(clock + 4 * DAY); assert.equal(isOpen(w.questions[0]!), false);
+});

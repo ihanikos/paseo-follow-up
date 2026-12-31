@@ -24,6 +24,9 @@ export function githubContext(): Required<GithubContext> {
   return { priority: c?.priority ?? "background", path: c?.path ?? "other" };
 }
 
+/** Of the times two workers saw for the same thing, the later one: the previous worker goes on while the new one waits for its lock. */
+export const laterOf = (a: number | null | undefined, b: number | null | undefined): number | null => a == null ? b ?? null : b == null ? a : Math.max(a, b);
+
 const FILE = "github-usage.json";
 const SAVE_MS = 60_000;
 const savedSchema = z.object({ v: z.literal(1), rows: z.array(minuteRowSchema), budgets: z.array(budgetSchema), commands: z.array(commandRowSchema), holds: z.array(holdSchema).default([]), times: z.array(pathTimesSchema).default([]) });
@@ -127,8 +130,13 @@ export class GithubUsage {
       if (!same || same.at <= b.at) this.counters.set(key, capCounters([...now.filter(c => c !== same), b]));
     }
     for (const c of parsed.data.commands) { const key = `${c.m}|${c.command}`; this.commands.set(key, { ...c, count: c.count + (this.commands.get(key)?.count ?? 0) }); }
-    for (const h of parsed.data.holds) { const key = `${h.account}|${h.bucket}`; if (!((this.holdsNow.get(key)?.until ?? 0) > h.until)) this.holdsNow.set(key, h); }
-    for (const t of parsed.data.times) { const key = `${t.path}|${t.bucket}`, now = this.times.get(key); this.times.set(key, { ...t, lastOkAt: now?.lastOkAt ?? t.lastOkAt, lastFailedAt: now?.lastFailedAt ?? t.lastFailedAt }); }
+    for (const h of parsed.data.holds) {
+      const key = `${h.account}|${h.bucket}`, now = this.holdsNow.get(key);
+      // One hold both workers saw began when the first of them saw it; two apart from each other stay apart, the later one kept.
+      const last = now && now.until > h.until ? now : h, one = now && h.until > now.since && now.until > h.since;
+      this.holdsNow.set(key, one ? { ...last, since: Math.min(now.since, h.since) } : last);
+    }
+    for (const t of parsed.data.times) { const key = `${t.path}|${t.bucket}`, now = this.times.get(key); this.times.set(key, { ...t, lastOkAt: laterOf(now?.lastOkAt, t.lastOkAt), lastFailedAt: laterOf(now?.lastFailedAt, t.lastFailedAt) }); }
     this.prune();
   }
   async save(): Promise<void> {

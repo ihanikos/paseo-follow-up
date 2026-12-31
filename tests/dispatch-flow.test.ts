@@ -174,6 +174,70 @@ test("a queued dispatch can be cancelled; a created one can't", async t => {
   await assert.rejects(service.cancel(dispatchId), /Only a dispatch waiting for Paseo/);
 });
 
+/** A moment the test holds and lets go. */
+const gate = () => { let resolve = () => {}; return { promise: new Promise<void>(done => { resolve = done; }), resolve: () => resolve() }; };
+/** Holds the writer of a record that was just put off: it reads "queued", and its run isn't over. */
+function heldWhenPutOff(deps: DispatchDeps) {
+  const store = deps.store, mutate = store.mutate.bind(store), held = gate(), putOff = gate();
+  store.mutate = (async (change: Parameters<typeof mutate>[0]) => {
+    const out = await mutate(change), r = Object.values((await store.read()).records)[0];
+    if (r?.state === "queued" && r.attempts > 0) { putOff.resolve(); await held.promise; }
+    return out;
+  }) as typeof store.mutate;
+  return { putOff: putOff.promise, release: () => held.resolve() };
+}
+
+test("Undo in the moment a start is put off waits for its run and cancels it, once for two presses", async t => {
+  // Its workspace is made, then Paseo goes away before it says which model.
+  const { service, fake, deps } = await setup(t, { agent: async (_a, starting) => { if (starting) throw new Error("Transport not connected"); return { config: { provider: "claude" }, label: "Claude" }; } });
+  const moment = heldWhenPutOff(deps);
+  const { dispatchId } = await service.dispatch({ source: "ACME-142", projectId: "web" });
+  await moment.putOff;
+  assert.equal((await service.record(dispatchId))!.state, "queued", "what the developer sees when they press");
+  const presses = Promise.allSettled([service.undo(dispatchId), service.cancel(dispatchId)]);
+  moment.release();
+  assert.deepEqual((await presses).map(p => p.status === "fulfilled" ? p.value.state : String(p.reason)), ["cancelled", "cancelled"]);
+  await service.settle();
+  assert.deepEqual([fake.archived, fake.agents.length], [["ws-1"], 0]);
+});
+
+test("Undo while a retry asks for Paseo: put off again it is cancelled, really starting it is not", async t => {
+  for (const back of [false, true]) {
+    let asked = gate(), answer = gate(), hold = false;
+    const { service, fake, clock, deps, down, upAgain } = await setup(t);
+    const paseo = deps.paseo;
+    deps.paseo = async () => { if (hold) { asked.resolve(); await answer.promise; } return paseo(); };
+    down();
+    const { dispatchId } = await service.dispatch({ source: "ACME-142", projectId: "web" });
+    await service.settle();
+    clock.now += RETRY_MS[0]; hold = true;
+    await service.retryDue(); await asked.promise;
+    if (back) upAgain();
+    const press = service.undo(dispatchId).then(r => r.state, (e: Error) => e.message);
+    hold = false; answer.resolve();
+    assert.equal(await press, back ? "It's already starting; use Undo once it's created." : "cancelled");
+    await service.settle();
+    assert.deepEqual([(await service.record(dispatchId))!.state, fake.creates.length, fake.archived], back ? ["created", 1, []] : ["cancelled", 0, []]);
+  }
+});
+
+test("Undo waits 5 seconds at most for a try that Paseo doesn't answer", async t => {
+  const asked = gate(), answer = gate();
+  const { service, deps, down } = await setup(t);
+  const paseo = deps.paseo;
+  deps.paseo = async () => { asked.resolve(); await answer.promise; return paseo(); };
+  down();
+  const { dispatchId } = await service.dispatch({ source: "ACME-142", projectId: "web" });
+  await asked.promise;
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const press = assert.rejects(service.cancel(dispatchId), /already starting/);
+  t.mock.timers.tick(5_000);
+  await press;
+  t.mock.timers.reset();
+  answer.resolve(); await service.settle();
+  assert.equal((await service.cancel(dispatchId)).state, "cancelled", "put off by now: the next press cancels it");
+});
+
 test("Undo archives within 10 minutes, and not after", async t => {
   const { service, fake, clock } = await setup(t);
   const first = await service.dispatch({ source: "ACME-142", projectId: "web" });

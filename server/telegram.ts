@@ -5,7 +5,7 @@ import { lstat, readFile, realpath, rm } from "node:fs/promises";
 import { join, resolve, sep } from "node:path";
 import { writeFileAtomic } from "./atomic-write";
 import { botKey, TelegramPoller } from "./telegram-poller";
-import { jsonIfThere, textIfThere } from "./kept-file";
+import { jsonIfThere, textIfThere, whenReadable } from "./kept-file";
 import { redact, telegramApi, TELEGRAM_API, withRetries, worthRetry, type TelegramApi, type TgMessage, type TgUpdate, type TgUser } from "./telegram-api";
 import { REDACTION_OFF, redactionSchema, type Redaction, type TelegramCode, type TelegramPaste, type TelegramStatus } from "../shared/channel";
 import { cacheAge } from "../shared/cache-age";
@@ -153,8 +153,10 @@ export class TelegramChannel {
     });
   }
 
-  start(): void { this.poller.start(); }
-  stop(): Promise<void> { return this.poller.stop(); }
+  start(): void { if (this.stopping.signal.aborted) this.stopping = new AbortController(); this.poller.start(); }
+  stop(): Promise<void> { this.stopping.abort(); return this.poller.stop(); }
+  /** Ends a pairing answer that waits for a file when the line stops. */
+  private stopping = new AbortController();
 
   /** The Bot API for `token`. Only this module and the poller hold a token. */
   api(token: string): TelegramApi { return telegramApi({ token, base: this.o.base ?? process.env.FOLLOW_UP_TELEGRAM_API ?? TELEGRAM_API, fetch: this.o.fetch }); }
@@ -494,10 +496,12 @@ export class TelegramChannel {
    * first one that is retried would else come after the next ("1 try left" under "it no longer works").
    */
   private answer(chatId: number, text: string): void {
+    const stopping = this.stopping.signal;
     const got = this.token(); got.catch(() => undefined); // now, not when its turn comes: another bot may be connected by then
     const sent = (this.answers.get(chatId) ?? Promise.resolve()).then(async () => {
       const bot = await got;
-      const kept = bot ? await this.outgoing(text, "plain") : null; // sent without parse_mode
+      // Unchecked it never goes: while the settings can't be read it waits, and goes once they can. Sent without parse_mode.
+      const kept = bot ? await whenReadable(() => this.outgoing(text, "plain").catch(error => { this.o.log?.(`telegram: a pairing reply waits: ${String((error as Error)?.message ?? error)}`); throw error; }), stopping, this.o.poll?.backoff?.min) : null;
       if (!bot || kept === null) return;
       await withRetries(() => this.withApi((api, token) => token === bot ? api.sendMessage(chatId, kept) : Promise.resolve(null)));
     }).catch(error => this.o.log?.(`telegram: pairing reply failed: ${String((error as Error)?.message ?? error)}`))

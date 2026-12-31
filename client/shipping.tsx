@@ -4,7 +4,7 @@ import { PagedRows } from "./paged-list";
 import { View } from "react-native";
 import { Text } from "./text";
 import { useRoutedRpc as useRpc } from "./fleet";
-import { SettingsAction, SettingsCard, SettingsSection, SettingsSelect, useToast } from "@getpaseo/plugin/client/ui";
+import { SettingsAction, SettingsCard, SettingsSelect, useToast } from "@getpaseo/plugin/client/ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { z } from "zod";
 import { prWorkflowRpc, setPrWorkflowRpc } from "../shared/contracts";
@@ -20,7 +20,7 @@ import { replyChoice, stepAllowed, STEP_SWITCHES } from "../shared/pr-steps";
 import { Button, errorText, text, type Theme, SubmitScope } from "./kit";
 import { Disclosure } from "./settings-shell";
 import { readable } from "./theme";
-import { Lined, MoreRow, OpenRow, RowsCard, SubBody, SubRow, SwitchRow } from "./settings-rows";
+import { Lined, MoreRow, OpenRow, RowsCard, SettingsSection, SubBody, SubRow, SwitchRow } from "./settings-rows";
 import { RepoAdd } from "./repo-add";
 import { useOptimisticSetting } from "./optimistic-setting";
 import type { SettingSpec } from "./setting-mutation";
@@ -86,7 +86,7 @@ export function ShippingSettings({ theme, compact }: { theme: Theme; compact: bo
   const listed = (r: RepoWorkflowView) => r.workflowFrom === "repo" || queueLineShown(r) || !!r.deploy || added.includes(r.repo);
   for (const r of data?.repos ?? []) seen[r.repo] = r;
   const shown = Object.values(seen).flatMap(r => data!.repos.includes(r) ? listed(r) ? r : [] : added.includes(r.repo) ? onRule(data!, r) : []);
-  return <SettingsSection title={tr("settings.shipping.title")} info={shippingInfo(data)}>
+  return <SettingsSection title={tr("settings.shipping.title")} info={shippingInfo(data)} theme={theme} compact={compact}>
     {query.isPending && <SettingsSkeleton rows={2} control="select" c={c} label="Loading how PRs ship" />}
     {query.error && <SettingsCard><SettingsAction label="Couldn't load how PRs ship" hint={errorText(query.error)} actionLabel="Retry" onPress={() => void query.refetch()} /></SettingsCard>}
     {data && <RowsCard theme={theme}>
@@ -208,21 +208,21 @@ function WorkflowFields({ w, view, theme, compact, busy, change }: { w: Workflow
     {w.steps && <StepRows w={w} view={view} theme={theme} compact={compact} edit={edit} />}
     <Lined {...sub}>
     {naming ? <SubmitScope enabled={nameOk} onSubmit={() => { edit({ name: name.trim() }, `renamed to ${name.trim()}`); setNaming(false); }}
-      style={compact ? { gap: 8, paddingHorizontal: 16, paddingVertical: 12 } : { flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 14, paddingVertical: 10 }}>
+      style={compact ? { gap: 8, paddingHorizontal: 16, paddingVertical: 12 } : { flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 16, paddingVertical: 10 }}>
       <Field accessibilityLabel={`Name for ${w.name}`} value={name} onChangeText={setName} maxLength={40} autoFocus placeholderTextColor={c.foregroundMuted}
         style={{ flex: compact ? undefined : 1, minWidth: 0, minHeight: compact ? 44 : 32, paddingHorizontal: 10, borderRadius: 6, borderWidth: 1, borderColor: name && !nameOk ? c.statusDanger : c.border, color: c.foreground, fontSize: compact ? 15 : 13, backgroundColor: c.surface0 }} />
       <View style={{ flexDirection: "row", gap: 8 }}>
         <Button shortcut theme={theme} compact={compact} grow={compact} kind="primary" title="Save" disabled={!nameOk} onPress={() => { edit({ name: name.trim() }, `renamed to ${name.trim()}`); setNaming(false); }} />
         <Button theme={theme} compact={compact} grow={compact} kind={compact ? "secondary" : "ghost"} title="Cancel" onPress={() => { setName(w.name); setNaming(false); }} />
       </View>
-    </SubmitScope> : <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, paddingHorizontal: compact ? 16 : 14, paddingVertical: 10 }}>
+    </SubmitScope> : <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, paddingHorizontal: 16, paddingVertical: 10 }}>
       <Button theme={theme} compact={compact} grow={compact} title="Rename" onPress={() => { setName(w.name); setNaming(true); }} />
       <Button theme={theme} compact={compact} grow={compact} title="Duplicate" disabled={busy} onPress={() => change({ define: { from: w.id, name: `${w.name} copy` } }, `Added ${w.name} copy`)} />
       <Button theme={theme} compact={compact} grow={compact} kind="ghost" title="Delete" disabled={busy || !!cantDelete}
         onPress={() => change({ delete: { workflow: w.id } }, w.repos ? `Deleted ${w.name}. Its repositories went back to the rule.` : `Deleted ${w.name}`)} />
     </View>}
-    {naming && taken && <Text style={[t.meta, { color: c.statusDanger, paddingHorizontal: compact ? 16 : 14, paddingBottom: 10 }]}>There is already a workflow with that name.</Text>}
-    {!naming && cantDelete && view.workflows.length > 1 && <Text style={[t.meta, { paddingHorizontal: compact ? 16 : 14, paddingBottom: 10 }]}>{cantDelete}</Text>}
+    {naming && taken && <Text style={[t.meta, { color: c.statusDanger, paddingHorizontal: 16, paddingBottom: 10 }]}>There is already a workflow with that name.</Text>}
+    {!naming && cantDelete && view.workflows.length > 1 && <Text style={[t.meta, { paddingHorizontal: 16, paddingBottom: 10 }]}>{cantDelete}</Text>}
     </Lined>
   </>;
 }
@@ -263,7 +263,7 @@ function ReviewFixSelect({ label, value, theme, compact, onSave }: { label: stri
       options={[{ value: "builtin", label: "Built-in steps" }, { value: "command", label: value.kind === "command" ? commandName(value)! : "A skill or command…" }]}
       onValueChange={next => { if (next === "command") { setEditing(true); return; } setEditing(false); onSave({ kind: "builtin" }); }} />
     {/* Phones: the field gets the full width and Save / Cancel split the row under it. */}
-    {editing && <SubmitScope enabled={valid} onSubmit={() => { onSave({ kind: "command", command: draft.trim() }); setEditing(false); }} style={compact ? { gap: 8, paddingHorizontal: 16, paddingBottom: 12 } : { flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 14, paddingBottom: 12 }}>
+    {editing && <SubmitScope enabled={valid} onSubmit={() => { onSave({ kind: "command", command: draft.trim() }); setEditing(false); }} style={compact ? { gap: 8, paddingHorizontal: 16, paddingBottom: 12 } : { flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 16, paddingBottom: 12 }}>
       <Field accessibilityLabel="Skill or command for review comments" value={draft} onChangeText={setDraft} placeholder="/fix-pr" placeholderTextColor={c.foregroundMuted} autoCapitalize="none" autoCorrect={false} autoFocus
         style={{ flex: 1, minWidth: 0, minHeight: compact ? 44 : 32, paddingHorizontal: 10, borderRadius: 6, borderWidth: 1, borderColor: draft && !valid ? c.statusDanger : c.border, color: c.foreground, fontSize: compact ? 15 : 13, backgroundColor: c.surface0, fontFamily: "monospace", ...(compact ? { flex: undefined } : {}) }} />
       <View style={{ flexDirection: "row", gap: 8 }}>
@@ -271,7 +271,7 @@ function ReviewFixSelect({ label, value, theme, compact, onSave }: { label: stri
         <Button theme={theme} compact={compact} grow={compact} kind={compact ? "secondary" : "ghost"} title="Cancel" onPress={() => setEditing(false)} />
       </View>
     </SubmitScope>}
-    {editing && draft !== "" && !valid && <Text style={[t.meta, { color: c.statusDanger, paddingHorizontal: compact ? 16 : 14, paddingBottom: 10 }]}>Use a name like /fix-pr: letters, digits, dashes, dots or colons.</Text>}
+    {editing && draft !== "" && !valid && <Text style={[t.meta, { color: c.statusDanger, paddingHorizontal: 16, paddingBottom: 10 }]}>Use a name like /fix-pr: letters, digits, dashes, dots or colons.</Text>}
   </View>;
 }
 
@@ -318,7 +318,7 @@ function QueueSelect({ row, theme, compact, onSave }: { row: RepoWorkflowView; t
   // What GitHub says of the repository's labels, best first: a press fills the field; only Save sets it (invariant 1234).
   const suggest = (words: string, labels: readonly string[], value: string, pick: (l: string) => void) => {
     const left = labels.filter(l => l !== value.trim()); if (editing !== "label" || !left.length || words !== tr("prs.queue.settings.likely") && value.trim()) return null;
-    return <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8, paddingHorizontal: compact ? 16 : 14, paddingBottom: 12 }}>
+    return <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8, paddingHorizontal: 16, paddingBottom: 12 }}>
       <Text style={t.meta}>{words}</Text>
       {left.map(l => <Button key={l} theme={theme} compact={compact} kind="secondary" title={l} onPress={() => pick(l)} />)}
     </View>;
@@ -334,7 +334,7 @@ function QueueSelect({ row, theme, compact, onSave }: { row: RepoWorkflowView; t
         setEditing(null);
         onSave(next === "auto" ? null : { kind: next }, next === "auto" ? tr("prs.queue.settings.auto") : next === "none" ? tr("prs.queue.settings.none") : tr("prs.queue.settings.github"));
       }} />
-    {editing && <SubmitScope enabled={valid} onSubmit={save} style={{ gap: 8, paddingHorizontal: compact ? 16 : 14, paddingBottom: 12 }}>
+    {editing && <SubmitScope enabled={valid} onSubmit={save} style={{ gap: 8, paddingHorizontal: 16, paddingBottom: 12 }}>
       <View style={pair}>
         {editing === "other" ? field(tr("prs.queue.settings.check"), check, setCheck, tr("prs.queue.settings.checkNeeded"), { max: 100, focus: true }) : field(tr("prs.queue.settings.label"), draft, setDraft, editing === "label" ? tr("prs.queue.settings.mergeLabel") : tr("prs.queue.settings.labelHint"), { max: 50, focus: true, bad: !!draft && (!named(draft) || twice(draft)) })}
         {editing === "label" && field(tr("prs.queue.settings.check"), check, setCheck, tr("prs.queue.settings.checkHint"), { max: 100 })}
@@ -345,13 +345,13 @@ function QueueSelect({ row, theme, compact, onSave }: { row: RepoWorkflowView; t
         {field(tr("prs.queue.settings.fast"), fast, setFast, tr("prs.queue.settings.fastHint"), { max: 50, bad: twice(fast) })}
       </View>}
       {!!clashes.length && <Text accessibilityLiveRegion="polite" style={[t.meta, { color: c.statusDanger }]}>{tr("prs.queue.settings.clash")}</Text>}
-      {editing === "label" && <View style={{ marginHorizontal: compact ? -16 : -14 }}>
+      {editing === "label" && <View style={{ marginHorizontal: -16 }}>
         <SettingsSelect<"top" | "every"> label={tr("prs.queue.settings.goesOn")} value={every ? "every" : "top"} onValueChange={v => setEvery(v === "every")}
           options={[{ value: "top", label: tr("prs.queue.settings.goesOnTop") }, { value: "every", label: tr("prs.queue.settings.goesOnEvery") }]} />
       </View>}
       {editing !== "graphite" && buttons}
     </SubmitScope>}
-    {editing === "graphite" && <Text style={[t.meta, { paddingHorizontal: compact ? 16 : 14, paddingBottom: 10 }]}>{tr("prs.queue.settings.labelHint")}</Text>}
+    {editing === "graphite" && <Text style={[t.meta, { paddingHorizontal: 16, paddingBottom: 10 }]}>{tr("prs.queue.settings.labelHint")}</Text>}
     {suggest(tr("prs.queue.settings.likely"), row.queueLabels ?? [], draft, setDraft)}
     {suggest(tr("prs.queue.settings.needsYou"), row.queueOthers?.needsYou ?? [], needsYou, setNeedsYou)}
     {suggest(tr("prs.queue.settings.fast"), row.queueOthers?.fast ?? [], fast, setFast)}

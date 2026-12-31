@@ -32,7 +32,7 @@ export const BATCH_VERB: Record<BatchKind, Verb | "label" | null> = {
   ready: null, add_reviewers: null, draft: null, auto_merge_off: null, remove_reviewers: null, send_fix: null, rerun_checks: null, dequeue: null, retarget: null, unretarget: null,
   remove_labels: null, add_assignees: null, remove_assignees: null,
 };
-export const REVIEW_SENDS: Record<ReviewOp, boolean> = { submit: true, hold: true, add: false, edit: false, remove: false, summary: false, discard: false, undo: false };
+export const REVIEW_SENDS: Record<ReviewOp, boolean> = { submit: true, hold: true, send: true, add: false, edit: false, remove: false, summary: false, discard: false, undo: false };
 export const DECISION_CLOSES: Record<Decision, Act["reason"] | null> = { duplicate: "duplicate", not_planned: "not_planned", completed: "completed", mine: null, agent: null };
 
 /** What a label does in the repositories it is put on: their queue's label merges, its fast one fast-tracks. One whose labels can't be read stops it. */
