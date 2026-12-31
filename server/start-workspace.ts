@@ -82,8 +82,8 @@ export function saidBefore(chat: ChatTail, row: number, agentId: string, sources
   const earlier = () => chat.entries.slice(0, row).flatMap(e => {
     const i = e.item as (PromptItem & { part?: true }) | null;
     if (i?.type !== "user_message" || typeof i.text !== "string" || idsOf(i).some(id => own.includes(id))) return [];
-    const parts = partsOf(i.text), alone = parts.length === 1 && !i.part;
-    return parts.map(p => ({ text: p.text, app: alone && idsOf(i).some(id => APP_MESSAGE_ID.test(id)), at: timeOf(e) }));
+    const parts = markedMessages(i.text.trim())?.map(m => m.body) ?? [i.text], alone = parts.length === 1 && !i.part;
+    return parts.map(text => ({ text, app: alone && idsOf(i).some(id => APP_MESSAGE_ID.test(id)), at: timeOf(e) }));
   });
   const said: SaidBefore = {
     unread: false,

@@ -182,6 +182,9 @@ test("dictated words count for the first message that has them, and each recordi
   // Paseo joined the first one with another message: that row allows nothing, and it had the recording all the same.
   const marked = (body: string, n: number) => `${body}\n\n<paseo-message kind="user-message" message-id="${id(n)}" length="${body.length}"/>`;
   assert.deepEqual(await f.theirs({ user: `${marked("Hello there", 3)}\n\n${marked(said, 1)}`, id: id(4), at: AT }, row(2, 20_000)), []);
+  // The same when the other one is an agent's, before it or after it.
+  const agents = `The build is green\n\n<paseo-message kind="agent-message" message-id="${id(3)}" source-agent-id="${id(5)}" length="18"/>`;
+  for (const user of [`${marked(said, 1)}\n\n${agents}`, `${agents}\n\n${marked(said, 1)}`]) assert.deepEqual(await f.theirs({ user, id: id(4), at: AT }, row(2, 20_000)), [], user.slice(0, 20));
   // Its recording can't be found any more, or nobody can look: the words never count without it.
   const looks = (recording: typeof f.sources.recording) => async (...rows: ReturnType<typeof row>[]) => (await theirMessages(chat(true, ...rows), ME, { ...f.sources, recording }, { id: "t1", at: null }, AT + 30_000)).filter(m => !m.maybe).map(m => m.id);
   assert.deepEqual(await looks(async () => { throw new Error("EIO"); })(row(1, 0), row(2, 20_000)), []);
