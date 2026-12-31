@@ -37,3 +37,20 @@ test("a test file's home and Paseo home are its own", () => {
   assert.match(homedir(), /fu-home-/);
   assert.equal(process.env.PASEO_HOME, join(homedir(), ".paseo"));
 });
+
+test("running the account test directly leaves both CLI settings files untouched", { timeout: 90_000 }, async t => {
+  const home = await tempDir(t, "fu-developer-");
+  const claude = join(home, ".claude"), codex = join(home, ".codex");
+  mkdirSync(claude); mkdirSync(codex);
+  const settings = join(claude, "settings.json"), config = join(codex, "config.toml");
+  writeFileSync(settings, '{"theme":"dark"}');
+  writeFileSync(config, 'model = "example"\n');
+  // A direct invocation has no hermetic-env preload. Never give the child the real home.
+  const run = spawnSync(process.execPath, ["--import", "tsx", "--test", "--test-name-pattern=which account a provider", "tests/background-ai-with-room.test.ts"], {
+    env: { PATH: process.env.PATH, HOME: home, USERPROFILE: home, PASEO_HOME: join(home, ".paseo"), CLAUDE_CONFIG_DIR: claude, CODEX_HOME: codex },
+    encoding: "utf8", timeout: 60_000,
+  });
+  assert.deepEqual([readFileSync(settings, "utf8"), readFileSync(config, "utf8")], ['{"theme":"dark"}', 'model = "example"\n']);
+  assert.equal(run.status, 0, run.stdout + run.stderr);
+  assert.match(run.stdout, /which account a provider/);
+});
