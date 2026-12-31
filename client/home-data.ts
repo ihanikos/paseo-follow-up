@@ -11,7 +11,7 @@ import type { InboxStore } from "./inbox-store";
 import type { LiveStore } from "./live";
 import type { HomeExtras } from "./home-view";
 import { z } from "zod";
-import { notedHost, recallLastKnown, registerLastKnown } from "./last-known";
+import { noteFleetHost, notedHost, recallLastKnown, registerLastKnown } from "./last-known";
 import { countedAlerts } from "../shared/source-setup";
 import { workspaceBusy } from "../shared/agent-load";
 import { useText } from "./i18n";
@@ -69,6 +69,7 @@ const fromHost = (w: HostWorkspace): Descriptor => ({ id: w.id, projectId: w.pro
  */
 export function createPaseoWorkspaces(client: PluginClientContext, hooks: { onAdd?: (id: string) => void; onRemove?: (id: string) => void } = {}) {
   const map = new Map<string, PaseoWorkspaceLite>();
+  let adopted = false;
   /**
    * background-only-workspaces-never-list: workspaces that only ever held helper agents (the worker's memo, on the
    * home feed). Every row `all` and `get` hand out for one is a background workspace, so it lists only with Show
@@ -102,6 +103,10 @@ export function createPaseoWorkspaces(client: PluginClientContext, hooks: { onAd
     const out = withPendingPatches(w, p, PASEO); drawn.set(w, { p, out });
     return out;
   };
+  // a-copy-adopts-only-its-own-host: with several hosts, the surfaces whose state waits until this copy's own
+  // connection named a workspace, which says which host is its own.
+  const waiting = new Set<() => void>();
+  const fromPaseo = (w: Descriptor) => { seeded.delete(w.id); put(w); for (const read of [...waiting]) read(); };
   const put = (w: Descriptor) => {
     const detailed = bare.delete(w.id);
     if (w.archivingAt) { archiving.add(w.id); hideArchived(w.id); remove(w.id); return; }
@@ -117,6 +122,7 @@ export function createPaseoWorkspaces(client: PluginClientContext, hooks: { onAd
   // their header buttons at once; a kept row the host's state (or the first whole listing) doesn't name is removed then.
   // On the phone the records arrive a moment later (invariant 873): seeded then, unless the list was settled first.
   const seeded = new Set<string>();
+  const proven = (id: string) => map.has(id) && !seeded.has(id);
   let hadKept = false;
   const seed = (kept: PaseoWorkspaceLite[]) => { for (const w of kept) if (!map.has(w.id)) { hadKept = true; map.set(w.id, w); seeded.add(w.id); hooks.onAdd?.(w.id); } };
   const recalled = recallLastKnown("paseo", keptLite, v => { if (stopped) return; seed(v as PaseoWorkspaceLite[]); emit(); });
@@ -125,13 +131,13 @@ export function createPaseoWorkspaces(client: PluginClientContext, hooks: { onAd
   const unsubscribe = client.paseo.workspaces.subscribe(update => {
     // Paseo removes a workspace once its archive is done: the hiding entry now waits only for Follow-up's own list.
     if (update.kind === "remove") { archiving.delete(update.id); confirmRemoval(update.id, ARCHIVED); remove(update.id); }
-    else { seeded.delete(update.workspace.id); put(update.workspace as Descriptor); }
+    else fromPaseo(update.workspace as Descriptor);
   });
   void (async () => {
     const page = await client.paseo.workspaces.list({ subscribe: {}, page: { limit: PASEO_FIRST_PAGE } });
     if (stopped) { await page.subscription.release(); return; }
     release = () => page.subscription.release();
-    for (const w of page.entries) { seeded.delete((w as Descriptor).id); put(w as Descriptor); }
+    for (const w of page.entries) fromPaseo(w as Descriptor);
   })().catch(() => undefined);
 
   // Every workspace, page by page, without a subscription: a host without client state, or many rows lacking details.
@@ -158,18 +164,22 @@ export function createPaseoWorkspaces(client: PluginClientContext, hooks: { onAd
     asked.add(id);
     void client.paseo.workspaces.ref(id).refresh().then(w => { if (w && bare.has(id) && !stopped) put(w as unknown as Descriptor); }, () => { asked.delete(id); });
   };
-  let adopted = false;
   // A client with nothing kept (a first open, cleared storage) and no surface on screen still needs its header
   // buttons: it lists once, after the open.
   // On the phone kept records arrive late (invariant 873), so whether any came is asked when the timer fires.
-  { const t = setTimeout(() => { timers.delete(t); if (!adopted && !stopped && !hadKept) { adopted = true; void listWhole(); } }, PASEO_LIST_FALLBACK_MS); timers.add(t); }
+  // So does a copy that still can't tell which of several hosts is its own: it asks its own, and a surface may still
+  // hand the state over when that host doesn't answer.
+  { const t = setTimeout(() => { timers.delete(t); if (adopted || stopped || hadKept && !waiting.size) return; const unsure = waiting.size > 0;
+    adopted = true; void listWhole().then(() => { if (unsure && !listedAll) adopted = false; }); }, PASEO_LIST_FALLBACK_MS); timers.add(t); }
   /**
    * Which workspaces exist, from Paseo's client state (a mounted surface hands it over, `useHostWorkspaces`). Read
    * until it first names a workspace on this host (the replica may still be loading), then left: updates come from the
    * subscription. `state` null (a host before 0.21) lists every workspace once instead; undefined (a surface outside
-   * the host's state provider) waits for another surface.
+   * the host's state provider) waits for another surface. `several`: the app knows several hosts. A copy not told its
+   * own (`hostId` null) then takes only the host of a workspace its own connection named (a-copy-adopts-only-its-own-host):
+   * the state may have loaded nothing but another host's workspaces so far.
    */
-  const adopt = (state: HostState | null | undefined, hostId?: string | null): (() => void) => {
+  const adopt = (state: HostState | null | undefined, hostId?: string | null, several = false): (() => void) => {
     if (adopted || stopped || state === undefined) return () => undefined;
     if (!state || typeof state.getSnapshot !== "function") { adopted = true; void listWhole(); return () => undefined; }
     let off: (() => void) | null = null;
@@ -177,9 +187,12 @@ export function createPaseoWorkspaces(client: PluginClientContext, hooks: { onAd
       if (adopted || stopped) return;
       const all = state.getSnapshot!().workspaces ?? [];
       const hosts = new Set(all.map(w => w.hostId).filter(Boolean));
-      const mine = hostId ? all.filter(w => !w.hostId || w.hostId === hostId) : hosts.size <= 1 ? all : null;
+      const own = hostId || (several ? all.find(w => proven(w.id))?.hostId : null);
+      const mine = own ? all.filter(w => !w.hostId || w.hostId === own) : hosts.size <= 1 && !several ? all : null;
       if (!mine?.length) return;
-      adopted = true; off?.(); off = null;
+      adopted = true; off?.(); off = null; waiting.clear();
+      // The rows kept for this host come in now, so the state is read over them.
+      if (several) noteFleetHost(own);
       const named = new Set<string>();
       for (const w of mine) {
         if (w.archivingAt) continue;
@@ -199,8 +212,9 @@ export function createPaseoWorkspaces(client: PluginClientContext, hooks: { onAd
       listedAll = true; emit();
     };
     off = state.subscribe(read);
+    if (several) waiting.add(read);
     read();
-    return () => { off?.(); off = null; };
+    return () => { off?.(); off = null; waiting.delete(read); };
   };
 
   /**
@@ -224,6 +238,8 @@ export function createPaseoWorkspaces(client: PluginClientContext, hooks: { onAd
     subscribe(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener); }; },
     version: () => version,
     watchHost,
+    /** The workspaces known to be on this copy's host: not the rows only the last client kept (which host is this copy?). */
+    ids: () => [...map.keys()].filter(proven),
     all: () => [...map.values()].map(w => dressed(view(w))!),
     listed: () => listedAll,
     get: (id: string) => dressed(view(map.get(id))),
@@ -260,11 +276,12 @@ function HostWorkspacesProbe({ paseo, hostId }: { paseo: Pick<PaseoWorkspaces, "
   const seen = useRef(new Map<string, HostWorkspace>());
   const query = useMemo(() => ({ ...(hostId ? { hosts: [hostId] } : {}), where: (w: HostWorkspace) => { seen.current.set(w.id, w); return true; } }), [hostId]);
   const refs = (hostWorkspacesHook() as UseWorkspaces)(query);
+  const several = ((pluginClient as { useHosts?(): readonly unknown[] }).useHosts?.() ?? []).length > 1;
   useEffect(() => {
     const workspaces = refs.map(r => seen.current.get((r as { id: string }).id)).filter((w): w is HostWorkspace => !!w);
     paseo.watchHost?.(workspaces.filter(w => !w.archivingAt).map(w => w.id));
-    return paseo.adopt({ subscribe: () => () => undefined, getSnapshot: () => ({ workspaces }) }, hostId);
-  }, [paseo, refs, hostId]);
+    return paseo.adopt({ subscribe: () => () => undefined, getSnapshot: () => ({ workspaces }) }, hostId, several);
+  }, [paseo, refs, hostId, several]);
   return null;
 }
 class ProbeBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {

@@ -1,6 +1,6 @@
 import { useSettingsSync, type SettingsSyncCopy } from "./settings-sync";
 import * as sdk from "@getpaseo/plugin/client";
-import { useCallback, useEffect, useMemo, useReducer, useState, useSyncExternalStore, type ComponentType, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useReducer, useState, useSyncExternalStore, type ComponentType, type ReactNode } from "react";
 import { View } from "react-native";
 import { assignHostSections, FLEET_CONTRACT, hostOfflineLine, type SidebarHost } from "../shared/sidebar-hosts";
 import { createFleetSources, setFleetRouter, type FleetCopy, type FleetSources, type PlainWorkspace } from "./fleet";
@@ -177,6 +177,8 @@ export function FleetFoot({ lines, theme, touch, inset }: { lines: readonly stri
 export function FleetCore({ hosts, own, openView: ownView, dockSide: ownDock, children }: { hosts: readonly SidebarHost[]; own: HomeSources; openView(id: string): void; dockSide(id: string): void; children: (f: FleetView) => ReactNode }) {
   const refs = sdk as unknown as RefSdk;
   const all = refs.useWorkspaces({});
+  const byId = useRef<ReadonlyMap<string, string>>(new Map());
+  byId.current = useMemo(() => new Map(all.map(r => [r.id, r.hostId])), [all]);
   const sections = useSections();
   const placed = assignHostSections(hosts, all, [...sections].map(([key, s]) => ({ key, workspaceIds: s.workspaceIds(), knownHost: s.knownHost() })))
     .map(p => {
@@ -239,7 +241,7 @@ export function FleetCore({ hosts, own, openView: ownView, dockSide: ownDock, ch
   const assistantLabel = useAssistantHostLabel();
   const chosenHost = assistantLabel ? assistantChoice()?.hostId ?? null : null;
   const chosen = chosenHost ? copies.find(c => c.hostId === chosenHost) ?? null : null;
-  const fleet = useMemo(() => lead ? createFleetSources(lead, copies, hosts, plain, chosen, !!chosenHost && !chosen) : null, [lead, copyKey, hostKey, plain, chosenHost, chosen?.key]); // eslint-disable-line react-hooks/exhaustive-deps
+  const fleet = useMemo(() => lead ? createFleetSources(lead, copies, hosts, plain, chosen, !!chosenHost && !chosen, id => byId.current.get(id)) : null, [lead, copyKey, hostKey, plain, chosenHost, chosen?.key]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => (fleet ? setFleetRouter(fleet) : undefined), [fleet]);
   const rowsOn = (hostId: string) => (copies.find(x => x.hostId === hostId)?.sources.paseo.all().length ?? 0) + plain.filter(r => r.hostId === hostId).length;
   const lines = [

@@ -74,7 +74,7 @@ export type FleetSources = HomeSources & {
   hosts: readonly SidebarHost[];
 };
 
-export function createFleetSources(lead: FleetCopy, given: readonly FleetCopy[], hosts: readonly SidebarHost[], plain: readonly PlainWorkspace[], chosen: FleetCopy | null = null, away = false): FleetSources {
+export function createFleetSources(lead: FleetCopy, given: readonly FleetCopy[], hosts: readonly SidebarHost[], plain: readonly PlainWorkspace[], chosen: FleetCopy | null = null, away = false, onHost: (workspaceId: string) => string | undefined = () => undefined): FleetSources {
   // The mounted copy first: on a duplicate id (never expected, ids are random per host) its own row wins.
   const copies = [lead, ...given.filter(c => c !== lead)];
   const statusOf = new Map(hosts.map(h => [h.serverId, h.status]));
@@ -120,8 +120,12 @@ export function createFleetSources(lead: FleetCopy, given: readonly FleetCopy[],
   // `away`: its host has no copy on this page, so nothing is said of it; the mounted copy would name the one it had before.
   const assistant = chosen ?? lead;
   const assistantState = () => away ? null : (assistant.sources.extras as Partial<HomeSources["extras"]>).overseer?.() ?? null;
-  const ownerOf = (workspaceId: string): FleetCopy | null =>
-    copies.find(c => c.sources.live.get(workspaceId) || c.sources.paseo.get(workspaceId)) ?? (assistantState()?.workspaceId === workspaceId ? assistant : null);
+  // a-press-goes-to-its-own-host: Paseo says which host a workspace is on (`onHost`); a copy's own lists only answer for
+  // one Paseo doesn't name (archived), or for a copy not placed on its host yet.
+  const ownerOf = (workspaceId: string): FleetCopy | null => {
+    const at = onHost(workspaceId);
+    return (at ? copies.find(c => c.hostId === at) : null) ?? copies.find(c => (!at || !c.hostId) && (c.sources.live.get(workspaceId) || c.sources.paseo.get(workspaceId) || !at && c.sources.live.archived?.().some(w => w.id === workspaceId))) ?? (assistantState()?.workspaceId === workspaceId ? assistant : null);
+  };
   const ownerOfAgent = (agentId: string): FleetCopy | null =>
     copies.find(c => c.sources.inbox.rows().some(r => r.agentId === agentId) || c.sources.live.all().some(w => w.mainAgentId === agentId)) ?? (assistantState()?.agentId === agentId ? assistant : null);
   /** Splits agent ids by owner and runs `run` once per copy; unknown ids go to the mounted copy, as before. */
@@ -228,7 +232,7 @@ export function createFleetSources(lead: FleetCopy, given: readonly FleetCopy[],
     // reads nothing again (a-mount-reads-each-thing-once, invariant 142).
     firstRead: () => Promise.all(copies.map(c => { const x = extrasOf(c); if (contextRead.has(x)) return undefined; contextRead.add(x); return x.refreshContext?.(); })).then(() => undefined),
   }) as HomeSources["extras"];
-  const hostOf = (id: string): string | null => ownerOf(id)?.hostId || plain.find(x => x.workspace.id === id)?.hostId || null;
+  const hostOf = (id: string): string | null => onHost(id) || ownerOf(id)?.hostId || plain.find(x => x.workspace.id === id)?.hostId || null;
   return {
     paseo, live, inbox, extras,
     ownerOf, ownerOfAgent, lead, hostOf, assistant, copies, hosts,
@@ -282,16 +286,20 @@ export function ownerRpcFor(input: unknown, contract?: unknown): PluginClientCon
   // The Assistant's own cards are on its host (invariant 478).
   if ((about as { workspaceId?: unknown }).workspaceId === ASSISTANT_CARDS) return assistantRpc();
   const { workspaceId, agentId } = about as { workspaceId?: unknown; agentId?: unknown };
+  if (typeof workspaceId === "string" && hostUnknown(workspaceId)) return notSent as never;
   return (typeof workspaceId === "string" ? otherHost(workspaceId) : typeof agentId === "string" ? otherHostOfAgent(agentId) : null)?.rpc ?? null;
 }
 /** The copy on another host that owns a workspace or an agent; null: the mounted host's own, or no fleet drawn. */
 const other = (owner: FleetCopy | null | undefined) => (owner && owner !== router!.lead ? owner : null);
 const otherHost = (workspaceId: string) => other(router?.ownerOf(workspaceId)), otherHostOfAgent = (agentId: string) => other(router?.ownerOfAgent(agentId));
+/** With several hosts on screen, a workspace no copy of Follow-up here is known to own: nothing about it is sent to a guess. */
+export const hostUnknown = (workspaceId: string): boolean => !!router && workspaceId !== ASSISTANT_CARDS && !router.ownerOf(workspaceId);
+export const notSent = async (): Promise<never> => { throw new Error(textNow()("needsYou.yourQuestions.followUpIsnTConnectedYet")); };
 /** Paseo's API on the host that owns a workspace (archive, pin), or null for the mounted host's own. */
 export const ownerPaseoFor = (workspaceId: string): PluginClientContext["paseo"] | null => otherHost(workspaceId)?.paseo ?? null;
 
 /** The id of the host that owns a workspace: another host's from the fleet, else the mounted host's (null: not known yet). */
-export const hostIdFor = (workspaceId: string, mounted: string | null): string | null => otherHost(workspaceId)?.hostId || mounted;
+export const hostIdFor = (workspaceId: string, mounted: string | null): string | null => hostUnknown(workspaceId) ? null : otherHost(workspaceId)?.hostId || mounted;
 
 /** Paseo's API on the host that owns an agent (its live handle: permissions, a reply), or null for the mounted host's. */
 export const ownerPaseoForAgent = (agentId: string): PluginClientContext["paseo"] | null => otherHostOfAgent(agentId)?.paseo ?? null;

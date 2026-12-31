@@ -1,5 +1,5 @@
 import type { z } from "zod";
-import { LARGE_KEEP_MS, LAST_KNOWN_MAX_AGE_MS, LAST_KNOWN_MAX_CHARS, LAST_KNOWN_MAX_LARGE_CHARS, LAST_KNOWN_MAX_TOTAL_CHARS, LAST_KNOWN_PREFIX, LEGACY_LAST_KNOWN_PREFIX, decodeLastKnown, decodeFleetMark, encodeFleetMark, fleetMarkKey, isFleetMarkKey, readFleetMarks, encodeLargeMark, encodeLastKnown, isLargeMark, fleetMarked, hostOfKey, hostShare, hostedKey, isHostedKey, keptHost, lastKnownAllowed, routeHost } from "../shared/last-known";
+import { LARGE_KEEP_MS, LAST_KNOWN_MAX_AGE_MS, LAST_KNOWN_MAX_CHARS, LAST_KNOWN_MAX_LARGE_CHARS, LAST_KNOWN_MAX_TOTAL_CHARS, LAST_KNOWN_PREFIX, LEGACY_LAST_KNOWN_PREFIX, decodeLastKnown, decodeFleetMark, encodeFleetMark, fleetMarkKey, isFleetMarkKey, readFleetMarks, encodeLargeMark, encodeLastKnown, isLargeMark, fleetMarked, hostOfKey, hostShare, hostedKey as keyOn, isHostedKey, keptHost, lastKnownAllowed, routeHost } from "../shared/last-known";
 import { largeStorage, pruneLarge, readLarge, writeLarge } from "./kept-large";
 import { pageStorage, tabStorage } from "../shared/page-storage";
 
@@ -82,6 +82,9 @@ const pathname = (): string | null => { try { return (globalThis as { location?:
  * whichever host is on screen. Stores that asked before it knew wait here (`late`), like the phone's records.
  */
 let fleetHost: string | null = null;
+/** Marks records kept by a copy sure of its host; the ones without it (2.12.0-beta.18 and older) are never read, and go at the next keep. */
+const SURE = "own:";
+const hostedKey = (id: string, name: string) => keyOn(id, SURE + name);
 /** Whether the fleet marker was on when this client started (its records are waited for, not drawn at once). */
 let markedAtStart: boolean | null = null;
 const pending = new Set<() => boolean>();
@@ -108,13 +111,7 @@ export function startLastKnownClient(): () => void {
   return () => { a.count = Math.max(0, a.count - 1); pending.clear(); };
 }
 
-/**
- * Whether this client should ask its worker which host it is (`fleet.here`): only with several hosts, so a page with
- * one host makes no extra call.
- */
-export const needsFleetHost = (): boolean => fleetMode() && !fleetHost;
-
-/** This copy's host, learned after start (its place in the merged list, or its worker's `fleet.here`). */
+/** This copy's host, learned after start (a workspace of its own in the app's list, or its place in the merged list). */
 export function noteFleetHost(id: string | null | undefined): void {
   if (!id || fleetHost === id) return;
   fleetHost = id;
@@ -261,7 +258,7 @@ function keepHosted(s: KeptStorage, now: number): void {
       // A mark past its age goes (each entry its own key, so removing another host's stale one drops nothing live).
       if (isFleetMarkKey(k)) { if (decodeFleetMark(s.getItem(k), now) === null) s.removeItem(k); continue; }
       const of = hostOfKey(k);
-      if (of === null ? !isHostedKey(k) : !hosts.has(of)) s.removeItem(k);
+      if (of === null ? !isHostedKey(k) : !hosts.has(of) || !k.includes(`:${SURE}`)) s.removeItem(k);
     }
     if (largeMarks(s) < marked) prune();
     s.setItem(fleetMarkKey(id), encodeFleetMark(now));

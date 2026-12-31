@@ -3,7 +3,7 @@ import { displayValues } from "./display-store";
 import { useEffect, useMemo, useRef } from "react";
 import type { RpcInput } from "@getpaseo/plugin";
 import { usePaseo } from "@getpaseo/plugin/client";
-import { ownerPaseoFor, useRoutedRpc as useRpc } from "./fleet";
+import { hostUnknown, notSent, ownerPaseoFor, useRoutedRpc as useRpc } from "./fleet";
 import { copyText, useToast } from "@getpaseo/plugin/client/ui";
 import { useQueryClient } from "@tanstack/react-query";
 import { controlRpc, sendRpc, setFollowSettingsRpc, workspaceAboutRpc } from "../shared/contracts";
@@ -80,9 +80,10 @@ export function useRowMenu(host: RowMenuHost) {
   // Read through a ref so build and pick stay one stable pair: the list's memoised rows compare them by identity.
   // A row another host owns (the merged sidebar list): that host's own Paseo API (fleet-sources-route-to-the-owner).
   const apiFor = (id: string) => (ownerPaseoFor(id) as unknown as typeof paseoApi) ?? paseoApi;
-  const archiveWorkspace = typeof paseoApi?.workspaces?.archive === "function" ? (id: string) => apiFor(id)!.workspaces!.archive!(id) : null;
+  const archiveWorkspace = typeof paseoApi?.workspaces?.archive === "function" ? (id: string) => hostUnknown(id) ? notSent() : apiFor(id)!.workspaces!.archive!(id) : null;
   // Pin to top / Unpin: Paseo's own setWorkspacePinned, on hosts whose workspace handle has it.
   const setPinned = typeof paseoApi?.workspaces?.ref === "function" ? (id: string, pinned: boolean) => {
+    if (hostUnknown(id)) return notSent();
     const ref = apiFor(id)!.workspaces!.ref!(id);
     if (typeof ref?.setPinned !== "function") throw new Error(textNow()("needsYou.rowActions.thisPaseoCanTPinWorkspaces"));
     return ref.setPinned(pinned);
