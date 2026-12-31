@@ -516,17 +516,24 @@ test("a background agent that just became its main agent takes its child's alert
   assert.equal((await i.inboxDirectory.agent("bot", "parent"))?.listed, undefined, "the answer from before isn't kept");
 });
 
-test("a followed main agent with a plugin's helper label keeps its own turns, also when one ran before it was followed: its next turn clears what its child raised", async t => {
+test("a followed main agent that is a helper elsewhere keeps its own turns, also when one ran before it was followed: its next turn clears what its child raised", async t => {
   const main = { id: "bot", workspaceId: "w-bot", parentAgentId: null } as unknown as Parameters<Inbox["turnEnded"]>[0];
-  for (const before of [false, true]) await t.test(before ? "a turn before it was followed" : "followed from the start", async () => {
-    const i = await inboxOf([agent("bot", "w-bot", { labels: { "acme.helper": "1" } }), childOf("bot")]);
-    if (before) { i.follow(false); await i.rows(); await i.inbox.turnStarted(main, "t0"); await i.inbox.turnEnded(main, { kind: "completed" }, "t0"); i.follow(true); await i.rows(); }
-    await i.inbox.turnEnded(child, failed, "t1");
-    assert.deepEqual(await i.rows(), [["bot", "error"]]);
-    await i.inbox.turnStarted(main, "t2");
-    assert.deepEqual(await i.rows(), []);
+  for (const [name, patch] of [["a background agent", { background: true }], ["a helper label", { labels: { "acme.helper": "1" } }]] as const) for (const before of [false, true]) await t.test(`${name}, ${before ? "a turn before it was followed" : "followed from the start"}`, async () => {
+    const i = await inboxOf([agent("bot", "w-bot", patch as Partial<Agent>), childOf("bot")]);
+    if (before) { i.follow(false); await i.rows(); await i.inbox.turnStarted(main, "t0"); await i.inbox.turnEnded(main, { kind: "completed" }, "t0"); i.follow(true); assert.deepEqual(await i.rows(), [], "a helper nobody follows finishes quietly"); }
+    for (const raise of ["error", "crash", "paused"]) {
+      if (raise === "error") await i.inbox.turnEnded(child, failed, "t1");
+      if (raise === "crash") { await i.inbox.turnStarted(child, "t1"); await i.inbox.closed(child); }
+      if (raise === "paused") { i.pauses.push({ id: "p", agentId: "child", turnId: "t1", phase: "attention", dismissed: false } as unknown as GuardPause); await i.inbox.observeGuard(); }
+      assert.deepEqual(await i.rows(), [["bot", raise === "crash" ? "error" : raise]]);
+      await i.inbox.turnStarted(main, "t2");
+      assert.deepEqual(await i.rows(), [], raise);
+    }
     await i.inbox.turnEnded(main, failed, "t2");
     assert.deepEqual(await i.rows(), [["bot", "error"]], "its own failure");
+    await i.inbox.turnStarted(main, "t3"); i.follow(false); await i.rows();
+    await i.inbox.turnEnded(main, { kind: "completed" }, "t3"); i.follow(true);
+    assert.deepEqual(await i.rows(), [], "not followed any more: quiet again");
   });
 });
 

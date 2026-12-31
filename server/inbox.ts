@@ -698,7 +698,8 @@ export class Inbox {
       const snapshot = await this.o.directory.agent(id);
       if (snapshot?.id === id && snapshot.workspaceId === agent.workspaceId &&
           (!agent.parentAgentId || snapshot.parentAgentId === agent.parentAgentId)) current = snapshot;
-      return snapshot;
+      // One with a row of its own (`isRowless`) is no helper here: what its child raised on that row ends with its turns.
+      return snapshot && !isRowless(snapshot) ? null : snapshot;
     });
     return background ? null : current;
   }
@@ -929,18 +930,29 @@ export class Inbox {
     const open = Object.entries(state.entries).flatMap(([rootId, e]) => (e.needs?.reasons ?? [])
       .filter(r => r.reason === "permission" && now - Date.parse(r.at) >= settle)
       .map(r => ({ rootId, requestId: r.dedupeKey.replace(/^permission:/, ""), at: r.at })));
-    // A flag cleared another way (the developer's message, a sign-off) leaves its prompt remembered: forgotten here once
-    // Paseo no longer shows it.
-    const unflagged = [...this.pending].map(([key, asked]) => ({ key, asked, agentId: key.slice(0, key.indexOf(":")), requestId: key.slice(key.indexOf(":") + 1) }))
-      .filter(({ asked, requestId }) => !state.entries[asked.on]?.needs?.reasons.some(r => r.dedupeKey === `permission:${requestId}`));
+    // Every prompt this worker saw asked, of an agent named in its key. A flag cleared another way (the developer's
+    // message, a sign-off) leaves its prompt remembered: forgotten here once Paseo no longer shows it.
+    const prompts = () => [...this.pending].map(([key, asked]) => ({ key, asked, agentId: key.slice(0, key.indexOf(":")), requestId: key.slice(key.indexOf(":") + 1) }));
+    const unflagged = prompts().filter(({ asked, requestId }) => !state.entries[asked.on]?.needs?.reasons.some(r => r.dedupeKey === `permission:${requestId}`));
     if (!open.length && !unflagged.length) return;
     const agents = await this.o.directory.agents();
     const byId = new Map(agents.map(a => [a.id, a]));
-    for (const { key, asked, agentId, requestId } of unflagged) {
-      if (this.pending.get(key) !== asked) continue; // asked again since
-      const a = byId.get(agentId);
-      if (!a || a.pendingPermissionIds && !a.pendingPermissionIds.includes(requestId)) this.pending.delete(key);
-    }
+    // An asker the list lacks (a helper) is asked about itself: once a pass however many prompts it has, and not again
+    // within the settle time.
+    const askedOf = prompts().filter(p => !byId.has(p.agentId) && cacheAge(now, p.asked.lookedAt ?? -Infinity) >= settle
+      && (unflagged.some(u => u.key === p.key) || open.some(o => o.rootId === p.asked.on && o.requestId === p.requestId)));
+    const unlisted = new Map<string, AgentInfo | null | undefined>();
+    await eachAtOnce([...new Set(askedOf.map(p => p.agentId))], async id => {
+      unlisted.set(id, await withDeadline(this.o.directory.agent(id), this.parentMs, "Paseo didn't answer about an agent's prompt in time").catch(() => undefined));
+    });
+    for (const { asked } of askedOf) asked.lookedAt = now;
+    /** Whether an asker may still show its prompt, wherever it is now. Not asked, no answer, or prompts unknown, is no "answered". */
+    const stillAsks = ({ agentId, requestId }: { agentId: string; requestId: string }) => {
+      const a = byId.get(agentId) ?? unlisted.get(agentId);
+      return a === undefined || !!a && !a.archivedAt && (a.pendingPermissionIds?.includes(requestId) ?? true);
+    };
+    // Not one asked again since.
+    for (const p of unflagged) if (this.pending.get(p.key) === p.asked && !stillAsks(p)) this.pending.delete(p.key);
     const answered: { agentId: string; requestId: string; at: string }[] = [];
     for (const { rootId, requestId, at } of open) {
       if (!byId.has(rootId)) continue;
@@ -949,16 +961,12 @@ export class Inbox {
       const family = here.filter(a => [...reportsTo(a, byId)].some(id => id === rootId || !byId.has(id)));
       // Whose prompt the row holds, when this worker saw it asked. Then an agent outside the family with the same request
       // id holds nothing back.
-      const askers = [...this.pending].filter(([key, { on }]) => on === rootId && key.slice(key.indexOf(":") + 1) === requestId).map(([key]) => key.slice(0, key.indexOf(":")));
-      if (here.some(a => a.pendingPermissionIds?.includes(requestId) && (!askers.length || askers.includes(a.id) || family.includes(a)))) continue;
+      const askers = prompts().filter(p => p.asked.on === rootId && p.requestId === requestId);
+      if (askers.some(stillAsks)) continue;
+      if (here.some(a => a.pendingPermissionIds?.includes(requestId) && (!askers.length || family.includes(a)))) continue;
       if (family.some(a => !a.pendingPermissionIds)) continue;
-      // An asker the list lacks (a helper) is asked about itself. No answer is no "answered".
-      let held = false;
-      await eachAtOnce(askers.filter(id => !byId.has(id)), async id => {
-        const a = await withDeadline(this.o.directory.agent(id), this.parentMs, "Paseo didn't answer about an agent's prompt in time").catch(() => undefined);
-        if (a === undefined || a && !a.archivedAt && (a.pendingPermissionIds?.includes(requestId) ?? true)) held = true;
-      });
       // "import" stands for whatever prompt was up when the worker started; it clears once none is.
+      let held = false;
       if (requestId === "import") await eachAtOnce(family.filter(a => a.pendingPermissionIds!.length), async a => { if (await this.mayReportTo(a, rootId)) held = true; });
       if (held) continue;
       answered.push({ agentId: rootId, requestId, at });
@@ -967,8 +975,8 @@ export class Inbox {
   }
 
   /** Each open prompt (`agent:request`) and the entry it was recorded on: a new object each time it is asked. Request ids
-   * can repeat across agents. */
-  private pending = new Map<string, { on: string }>();
+   * can repeat across agents. `lookedAt`: when Paseo was last asked about an asker the list lacks. */
+  private pending = new Map<string, { on: string; lookedAt?: number }>();
   /** Root agents with a permission prompt showing, for the Stop-hook nudge to skip (R2). */
   pendingPermissions(): string[] { return [...new Set([...this.pending.values()].map(p => p.on))]; }
 
@@ -1696,7 +1704,7 @@ export class Inbox {
   async showsCard(agentId: string): Promise<boolean> {
     if (!this.o.full || !await this.on()) return false;
     const agent = await this.o.directory.agent(agentId);
-    if (!agent || agent.archivedAt || await this.backgroundAgents.check(agentId, id => this.o.directory.agent(id))) return false;
+    if (!agent || agent.archivedAt || isRowless(agent)) return false;
     return !(await this.root(agent)).subagent;
   }
   /** The agents whose conversation is being compacted now, from the saved entries. */

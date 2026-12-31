@@ -822,8 +822,41 @@ test("D3: a helper's own prompt holds its parent's row until Paseo shows it no l
       await inbox.permissionRequested(helper, { id: "p", title: "Push?" });
       for (let pass = 0; pass < 2; pass++) { clock.now += 31_000; await inbox.reconcilePermissions(); assert.deepEqual(await rows(), [["main", "permission"]], "Paseo still shows it"); }
       if (over instanceof Error) ask = async () => { throw over; }; else if (over) Object.assign(helper, over); else agents.pop();
-      await inbox.reconcilePermissions();
+      clock.now += 31_000; await inbox.reconcilePermissions();
       assert.deepEqual(await rows(), left ? [["main", "permission"]] : [["main"]].slice(1));
+    } finally { await done(); }
+  });
+});
+test("D3: a prompt whose flag was signed off is remembered until Paseo shows it no longer, a helper's too, asked about once per settle time", async t => {
+  for (const [name, background, over] of [["a listed child, answered", false, { pendingPermissionIds: [] }], ["a helper, answered", true, { pendingPermissionIds: [] }], ["a helper, archived", true, { archivedAt: at(2) }], ["a helper, deleted", true, null]] as const) await t.test(name, async () => {
+    const clock = { now: Date.parse(at(1)) }, asker = agent({ id: "asker", parentAgentId: "main", ...(background ? { background } : {}), pendingPermissionIds: ["p", "q"] }), agents = [agent({ id: "main", pendingPermissionIds: [] }), asker];
+    let reads = 0;
+    const { inbox, rows, done } = await unlisted(agents, { now: () => clock.now, directory: { agent: async (id, purpose) => { if (id === "asker" && !purpose) reads++; return agents.find(a => a.id === id) ?? null; } } });
+    try {
+      for (const id of ["p", "q"]) await inbox.permissionRequested(asker, { id, title: "Push?" });
+      await inbox.apply([{ agentId: "main", event: { type: "sign_off" } }]);
+      assert.deepEqual(await rows(), [["main"]], "no flag");
+      reads = 0;
+      for (let tick = 0; tick < 6; tick++) { clock.now += 15_000; await inbox.reconcilePermissions(); assert.deepEqual(inbox.pendingPermissions(), ["main"], `tick ${tick}`); }
+      assert.equal(reads, background ? 3 : 0);
+      if (over) Object.assign(asker, over); else agents.pop();
+      clock.now += 31_000; await inbox.reconcilePermissions();
+      assert.deepEqual(inbox.pendingPermissions(), []);
+    } finally { await done(); }
+  });
+});
+test("D3: a prompt holds the row it is on wherever its agent moved, until Paseo shows it no longer", async t => {
+  for (const moved of ["under another parent", "to another workspace"]) for (const prompts of [["p"], null]) await t.test(`${moved}, ${prompts ? "still open" : "unknown"}`, async () => {
+    const clock = { now: Date.parse(at(1)) }, child = agent({ id: "child", parentAgentId: "main", pendingPermissionIds: ["p"] });
+    const { inbox, rows, done } = await unlisted([agent({ id: "main", pendingPermissionIds: [] }), agent({ id: "other", pendingPermissionIds: [] }), child], { now: () => clock.now });
+    try {
+      await inbox.permissionRequested(child, { id: "p", title: "Push?" });
+      Object.assign(child, moved === "under another parent" ? { parentAgentId: "other" } : { workspaceId: "w2" }, { pendingPermissionIds: prompts });
+      clock.now += 31_000; await inbox.reconcilePermissions();
+      assert.deepEqual((await rows()).find(r => r[0] === "main"), ["main", "permission"]);
+      child.pendingPermissionIds = [];
+      clock.now += 31_000; await inbox.reconcilePermissions();
+      assert.equal((await rows()).find(r => r[0] === "main"), undefined);
     } finally { await done(); }
   });
 });
@@ -1684,7 +1717,7 @@ test("R2: a prompt whose flag went stays while Paseo shows it or can't say, and 
   };
   for (const [name, [listed, left]] of Object.entries(lists)) await t.test(name, async () => {
     let agents = [agent({ id: "main", pendingPermissionIds: ["p"] })];
-    const { inbox, done } = await service(agents, { directory: { agents: async () => agents } });
+    const { inbox, done } = await service(agents, { directory: { agents: async () => agents, agent: async id => agents.find(a => a.id === id) ?? null } });
     try {
       await mark(inbox);
       await inbox.permissionRequested(agents[0]!, { id: "p", title: "Push?" });

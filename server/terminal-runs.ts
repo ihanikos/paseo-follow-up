@@ -207,7 +207,7 @@ export class TerminalRuns {
       const events = await this.events(id); if (!events) { if (run.marked !== undefined) return true; continue; }
       const ends = terminalEnds(events).filter(e => isTheCommand(command, e.command)), untold = ends.length > run.told, runs = starts(run, events.at(-1));
       // Closed while it ran again: a success before that is told, a failure isn't.
-      if (await this.gone(id, run, events, false) ? (!runs ? untold : untold ? ends.at(-1)!.code === 0 : !!run.terminal) : untold || runs || (run.terminal ? run.marked !== undefined : !ends.length)) return true;
+      if (await this.gone(id, run, events, false) ? (!runs ? untold : untold ? ends.at(-1)!.code === 0 : !!run.terminal) : untold || runs || (run.terminal ? run.marked !== undefined && this.now() - run.at! < STARTED_WITHIN_MS : !ends.length)) return true;
     }
     return false;
   }

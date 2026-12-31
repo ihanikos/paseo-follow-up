@@ -147,26 +147,28 @@ one-group filter, keyboard walk, Display's filters, search, phones), but its num
     turns, permissions and pauses (`holdsOwnAlert`, `shared/inbox.ts`), so what ends the alert reaches it: its next turn
     for a failure or a pause, the answer for a permission, and for an ask the answer or a later turn as below. Then its
     parent reports for it again. An answered permission leaves the entry it was recorded on, and a pause is
-    flagged once whichever entry it was on. Reconciliation never clears a permission on a guess: while the list lacks a
-    parent in between (`reportsTo`), an agent whose prompts are unknown holds the row back, and a helper that asked is
-    itself asked about (no answer holds the row too). The worker remembers who asked only until it restarts: after that,
-    a helper's own prompt leaves its parent's row at the next check, also while the helper still shows it. A prompt
-    from before Follow-up started ("import") waits for every agent that may report to the row's agent, and only Paseo's answer about
-    each parent rules one out (`mayReportTo`). When the worker saw the prompt asked, another agent whose prompt has the
-    same request id holds the row only if the list can't rule out that it reports to the row's agent: a child whose
-    parent the list lacks still holds it. A check clears only the flag it read, never one raised since.
+    flagged once whichever entry it was on. Reconciliation never clears a permission on a guess: while the list lacks
+    a parent in between (`reportsTo`), an agent whose prompts are unknown holds the row back, and an agent that asked
+    holds the row it is on wherever it moved since, until Paseo shows its prompt no longer. One the list lacks (a
+    helper) is itself asked about, at most once per 30 seconds, and no answer holds too. The same decides how long a
+    prompt is remembered once its flag was cleared another way (no Stop-hook nudge meanwhile). The worker remembers
+    who asked only until it restarts: after that, a helper's own prompt leaves its parent's row at the next check,
+    also while the helper still shows it. A prompt from before Follow-up started ("import") waits for every agent that
+    may report to the row's agent, and only Paseo's answer about each parent rules one out (`mayReportTo`). When the
+    worker saw the prompt asked, another agent whose prompt has the same request id holds the row only if the list
+    can't rule out that it reports to the row's agent: a child whose parent the list lacks still holds it. A check
+    clears only the flag it read, never one raised since.
   - **A subagent has a row only for an alert it holds** (`holdsOwnAlert`), and the row shows that alert alone
     (`ownAlert`). A flag about its PR (red CI, threads, reviewers, merged or closed) draws no row, and never moves its
     turns: its parent still reports its failures, permissions and pauses. A finish left on the subagent's entry draws
     nothing either. On Home the row stands for its workspace like any other agent's own alert.
   - **A helper parent** (`background`, or a `<plugin>.helper` label) has no row, so its child reports to the first
-    agent above the helper that can have one in this workspace (`lookupParent`, `server/inbox.ts`). The exception is the
-    main agent of a followed background workspace: the lists carry it (`isRowless`), so it takes its child's failures,
-    crashes, pauses and permissions. One that Paseo itself runs in the background (`background: true`) has no turns here
-    (invariant 9), so its next turn clears nothing: its child's alert ends with its own cause. An alert the
-    child raised before the workspace was followed stays on the child's own row until it is handled. With none, the
-    child's asks, failures and permissions show on the child, and its routine finishes stay quiet: they are the helper's
-    to read.
+    agent above the helper that can have one in this workspace (`lookupParent`, `server/inbox.ts`). The exception is
+    the main agent of a followed background workspace: the lists carry it (`isRowless`), so it takes its child's
+    failures, crashes, pauses and permissions as any parent, and its own turns count and clear them, also when it is a
+    background agent itself. An alert the child raised before the workspace was followed stays on the child's own row
+    until it is handled. With none, the child's asks, failures and permissions show on the child, and its routine
+    finishes stay quiet: they are the helper's to read.
   - **An old ask gives way** as a plain agent's does: the child's next turn that changed something and called no
     `needs_you` ends it ("The agent kept going"), an ask put off with Later too. Such a turn never ends a
     card that links a stored question (`brief-follows-questions`), also after the developer has written to the child:
