@@ -124,7 +124,8 @@ export async function theirMessages(read: (limit: number) => Promise<ChatTail>, 
     // A pick isn't their words, so it allows nothing; one that says no still takes back what they said before it.
     for (const a of answers) {
       const typed = a.typed ?? (a.either && typedOn(a.id, a.either) ? a.either : null);
-      out.push(typed ? { id: `${id}:${a.id}`, text: typed, before: questionOf(a.id) ?? a.question, ...(unsure ? { maybe: true as const } : {}), ...when } : { id: `${id}:${a.id}`, text: a.picked, before: "", picked: true, ...when });
+      const asked = questionOf(a.id);
+      out.push(typed ? { id: `${id}:${a.id}`, text: typed, before: asked ?? a.question, ...(asked === null ? {} : { card: true as const }), ...(unsure ? { maybe: true as const } : {}), ...when } : { id: `${id}:${a.id}`, text: a.picked, before: "", picked: true, ...when });
     }
   }
   return out;

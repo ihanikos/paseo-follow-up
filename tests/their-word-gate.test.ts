@@ -134,7 +134,7 @@ test("what they type on a question without options is their word, as under Somet
     assert.deepEqual(await ran(before, text), await ran(before, text, undefined, true), `${text.slice(0, 40)}, after ${before.length}`);
 });
 /** The developer's words under Something else on Q4 in this agent's chat, with these questions saved; `at`: whose question, and where. */
-const typedOnQ4 = async (t: TestContext, o: { words?: string; assistant?: boolean; n?: number; saved: { at: "own" | "elsewhere" | "assistant"; askedBy?: string; title?: string; question: string; text?: string; closed?: true }[] }) => {
+const typedOnQ4 = async (t: TestContext, o: { words?: string; assistant?: boolean; n?: number; /** Merged in the same call. */ also?: string; saved: { at: "own" | "elsewhere" | "assistant"; askedBy?: string; title?: string; question: string; text?: string; closed?: true }[] }) => {
   const f = await world(t), at = new Date(NOW).toISOString(), options = [{ letter: "A", label: "Wait" }]; if (!o.assistant) f.w.assistant = "assistant-2";
   f.ledger.push({ agentId: ME, messageId: "ans", by: "developer", at } as never);
   const made = o.saved.map(s => ({ at: s.at, q: questionSchema.parse({ id: "Q4", title: s.title ?? "Go on", question: s.question, ...(s.text ? { text: s.text } : {}), askedBy: s.askedBy ?? (s.at === "assistant" ? f.w.assistant : s.at === "own" ? ME : "helper-agent"), askedAt: at, mode: "work-around", options, ...(s.closed ? { closed: { at, reason: "Not needed any more.", by: null } } : {}) }) }));
@@ -143,7 +143,8 @@ const typedOnQ4 = async (t: TestContext, o: { words?: string; assistant?: boolea
   await f.store.mutateWorkspace(ASSISTANT_KEY, w => { w.questions.push(...of("assistant")); });
   await f.store.mutate(s => { s.workspaces = [workspace({ id: "elsewhere", questions: of("elsewhere") }), workspace({ questions: of("own") })]; });
   f.w.chat = [{ user: answerMessage(made[0]?.q ?? questionSchema.parse({ id: "Q4", title: "Go on", question: "Go on?", askedBy: ME, askedAt: at, mode: "work-around", options }), "other", o.words ?? "yes"), id: "ans" }];
-  await f.gate().run(ME, merge(o.n ?? 12), async () => { f.w.ran.push("ran"); return { state: "submitted" }; }, o.assistant ? undefined : { own: ["acme/app#12", "acme/app#13"], refuse: async () => ({ ran: false }) });
+  const act = merge(o.n ?? 12); if (o.also) act.targets = [...act.targets, { kind: "pr", key: o.also, name: o.also }];
+  await f.gate().run(ME, act, async () => { f.w.ran.push("ran"); return { state: "submitted" }; }, o.assistant ? undefined : { own: ["acme/app#12", "acme/app#13"], refuse: async () => ({ ran: false }) });
   return f.w.ran.length > 0;
 };
 const ASKS = "Merge acme/app#12?", OTHER_ASK = "Is the export fine as it is?";
@@ -165,6 +166,22 @@ test("a card with the same words as title and question asks once", async t => {
   for (const question of [ASKS, "merge acme/app#12?", " Merge  acme/app#12? "]) assert.equal(await typedOnQ4(t, { saved: [{ at: "own", title: ASKS, question }] }), true, question);
   assert.equal(await typedOnQ4(t, { saved: [{ at: "own", title: OTHER_ASK, question: ASKS }] }), false, "two different questions: nobody can say which one the yes is for");
   assert.equal(await typedOnQ4(t, { saved: [{ at: "own", title: "Go on", question: "I'm not sure about this. Merge acme/app#12?" }] }), false, "a question that differs is still read whole");
+});
+
+test("a title and a question that both ask: a yes counts when each alone asks for the same", async t => {
+  const TWO = "Merge acme/app#12 and acme/app#13?";
+  for (const [title, question, runs] of [
+    [ASKS, "Shall I merge acme/app#12?", true], [ASKS, "The checks are green. Merge it?", true], ["Merge it?", ASKS, true], [ASKS, "Shall I merge #12?", true],
+    [ASKS, "Merge acme/app#13?", false], [ASKS, TWO, false], [TWO, ASKS, false], [ASKS, "Close acme/app#12?", false], [ASKS, "Merge other/app#12?", false],
+    [ASKS, "Merge it once the checks pass?", false], ["Merge acme/app#12 once the checks pass?", "Merge it?", false], [ASKS, "I'm not sure about this. Merge it?", false], [TWO, "Merge it?", false],
+    [ASKS, "Dana asks: merge it?", false], [ASKS, "Dana asks: shall I merge acme/app#12?", false], [ASKS, "Merge acme/app#12? Or wait for Dana?", false], ["Merge it?", "Shall I merge it?", false], [ASKS, OTHER_ASK, false],
+  ] as const) assert.equal(await typedOnQ4(t, { saved: [{ at: "own", title, question }] }), runs, `${title} | ${question}`);
+  assert.equal(await typedOnQ4(t, { words: "no", saved: [{ at: "own", title: ASKS, question: "Shall I merge it?" }] }), false);
+  // Two in one call: named by only one of the two isn't enough.
+  for (const [also, title, question, runs] of [
+    ["acme/app#13", TWO, "Shall I merge acme/app#12 and acme/app#13?", true], ["acme/app#13", ASKS, TWO, false], ["acme/app#13", TWO, ASKS, false], ["acme/app#13", TWO, "Merge it?", false],
+    ["other/app#12", ASKS, "Merge other/app#12?", false],
+  ] as const) assert.equal(await typedOnQ4(t, { also, saved: [{ at: "own", title, question }] }), runs, `both: ${title} | ${question}`);
 });
 
 test("a draft for somebody else on a card is no part of its question", async t => {
