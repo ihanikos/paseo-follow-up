@@ -461,6 +461,15 @@ test("D3: a refresh stops asking about parents that hang, keeps what it knew, an
     assert.deepEqual([reads.length, new Set(reads).size], [16, 16], "a hung parent is not asked again, and the next eight are");
   } finally { await done(); }
 });
+test("D3: agents a refresh had no time for are asked about first by the next one, so slow failures hold nobody back", async () => {
+  const children = Array.from({ length: 20 }, (_, i) => launched(`child-${i}`, `parent-${i}`));
+  const { inbox, reads, done } = await slowParents(children, () => new Promise((_, reject) => setTimeout(reject, 60, new Error("Unavailable"))), 5_000);
+  try {
+    inbox.parentsMs = 30;
+    for (let i = 0; i < 3; i++) await inbox.refreshDirectory();
+    assert.deepEqual([reads.length, new Set(reads).size], [24, 20], "every parent is asked about within three refreshes of eight");
+  } finally { await done(); }
+});
 test("D3: a refresh starts no lookup further up a chain of helpers once its time is up", async t => {
   // The child's parent and its parent are helpers here; the one above them is on another host.
   const helper = (id: string, above: string) => ({ ...agent({ id, parentAgentId: above }), background: true, parentServerId: "host-a" });
@@ -1201,7 +1210,7 @@ test("D3: a parent's archived row opens again only when its child raises somethi
   const parent = async () => {
     const child = agent({ id: "child", parentAgentId: "main" }), pauses: GuardPause[] = [];
     const result = await unlisted([agent({ id: "main" }), child], { pauses });
-    await result.inbox.apply([{ agentId: "main", event: { type: "reconcile", detail: "Finished" } }, { agentId: "main", event: { type: "permission", requestId: "p", detail: "Push?" } }]);
+    await result.inbox.apply([{ agentId: "main", event: { type: "reconcile", detail: "Finished" } }, { agentId: "main", event: { type: "permission", requestId: "child:p", detail: "Push?" } }]);
     await result.inbox.workspaceArchived("w1");
     return { ...result, child, pauses };
   };
@@ -1504,6 +1513,33 @@ test("R2: an answer forgets only its own prompt, not one whose request id ends t
     assert.deepEqual(inbox.pendingPermissions(), []);
   } finally { await done(); }
 });
+test("D3: a parent and its subagent can ask with the same request id, and each answer clears only its own", async t => {
+  for (const first of ["sub", "main"]) for (const how of ["answered", "gone from Paseo", "gone from Paseo, after a restart"]) await t.test(`${first} ${how}`, async () => {
+    let now = Date.parse(at(1));
+    const main = agent({ id: "main", pendingPermissionIds: ["p"] }), sub = agent({ id: "sub", parentAgentId: "main", pendingPermissionIds: ["p"] });
+    const { inbox, rows, done } = await unlisted([main, sub], { now: () => now });
+    const details = async () => (await inbox.store.snapshot()).entries.main.needs?.reasons.map(r => r.detail) ?? [];
+    const clear = async (a: AgentInfo) => {
+      a.pendingPermissionIds = [];
+      if (how === "answered") return inbox.permissionResolved(a, "p");
+      if (how.endsWith("restart")) (inbox as unknown as { pending: Map<string, unknown> }).pending.clear();
+      now += 31_000;
+      await inbox.reconcilePermissions();
+    };
+    try {
+      await inbox.permissionRequested(main, { id: "p", title: "Push?" });
+      await inbox.permissionRequested(sub, { id: "p", title: "Delete?" });
+      assert.deepEqual(await details(), ["Push?", "Subagent asks · Delete?"]);
+      await clear(first === "sub" ? sub : main);
+      if (first === "main" && how.endsWith("restart")) assert.equal((await details()).length, 2, "nobody knows whose the plain id was, so it waits for both");
+      else assert.deepEqual(await details(), first === "sub" ? ["Push?"] : ["Subagent asks · Delete?"]);
+      assert.deepEqual((await rows()).map(r => r[0]), ["main"], "the other prompt still shows");
+      if (!how.endsWith("restart")) assert.deepEqual(inbox.pendingPermissions(), ["main"]);
+      await clear(first === "sub" ? main : sub);
+      assert.deepEqual([await details(), inbox.pendingPermissions()], [[], []]);
+    } finally { await done(); }
+  });
+});
 test("D3: a prompt from before Follow-up started clears once answered, whatever a child that reports elsewhere shows", async t => {
   const parents: Record<string, { parent: AgentInfo | null; above?: AgentInfo[]; host?: string; fails?: boolean; stays: boolean }> = {
     "its parent is on another host": { parent: null, host: "host-a", stays: false },
@@ -1535,7 +1571,7 @@ test("D3: a prompt from before Follow-up started clears once answered, whatever 
     } finally { await done(); }
   });
 });
-test("D3: an answered permission clears though an unrelated agent's prompt has the same id", async t => {
+test("D3: an answered permission clears though another agent's prompt has the same id", async t => {
   // `restarted`: this worker never saw the request, so it can't tell whose prompt the row holds.
   for (const holder of ["an unrelated agent", "the agent that asked", "another subagent", "an agent that left the family since", "anyone, after a restart"]) await t.test(holder, async () => {
     let now = Date.parse(at(1));
@@ -1551,7 +1587,7 @@ test("D3: an answered permission clears though an unrelated agent's prompt has t
       sub.pendingPermissionIds = []; shows.pendingPermissionIds = ["p"];
       now += 31_000;
       await inbox.reconcilePermissions();
-      assert.deepEqual(await rows(), holder === "an unrelated agent" ? [] : [["main", "permission"]]);
+      assert.deepEqual(await rows(), ["an unrelated agent", "another subagent"].includes(holder) ? [] : [["main", "permission"]]);
       shows.pendingPermissionIds = [];
       await inbox.reconcilePermissions();
       assert.deepEqual(await rows(), []);

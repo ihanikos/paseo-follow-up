@@ -416,6 +416,9 @@ async function eachAtOnce<T>(items: readonly T[], work: (item: T) => Promise<voi
   const queue = items.values();
   await Promise.all(Array.from({ length: PARENTS_AT_ONCE }, async () => { for (const item of queue) await work(item); }));
 }
+/** A prompt (`agent:request`) as the row it is on names it. The row's own agent's is the plain request id; a subagent's keeps
+ * its agent, since request ids can repeat across agents and each answer clears only its own. */
+const askedOn = (rootId: string, key: string) => key.startsWith(`${rootId}:`) ? key.slice(rootId.length + 1) : key;
 const stub = (a: InboxAgent): AgentInfo => ({ id: a.id, workspaceId: a.workspaceId, parentAgentId: a.parentAgentId ?? null, title: null, status: "", archivedAt: null, updatedAt: null, lastUserMessageAt: null, requiresAttention: false, attentionReason: null });
 const one = (text: string, max = 140) => { const line = text.replace(/\s+/g, " ").trim(); return line.length > max ? `${line.slice(0, max - 1)}…` : line; };
 const lastLine = (text: string) => one(text.split(/\n+/).map(l => l.trim()).filter(Boolean).at(-1) ?? "");
@@ -432,6 +435,9 @@ export class Inbox {
   /** How long the first list (no snapshot yet) waits for Paseo's directory before answering "still loading". */
   firstListMs = 300;
   parentsMs = PARENTS_MS;
+  /** Agents the last refresh had no time to look up a parent for, in order. The next one starts with them, so parents that
+   * fail slowly each time never keep the others from being asked about. */
+  private unasked: string[] = [];
   /** The list alone can omit a local parent. Look it up as `root` does, during refresh, never on the path that draws
    * the rows. A local row always takes precedence over the host label. */
   private async directorySnapshot() {
@@ -439,11 +445,15 @@ export class Inbox {
     const byId = new Map(agents.map(a => [a.id, a]));
     const parents = new Map<string, ReturnType<typeof inboxParent>>();
     const until = performance.now() + this.parentsMs;
-    await eachAtOnce(agents.filter(a => a.parentAgentId && !a.archivedAt), async a => {
+    const first = new Map(this.unasked.map((id, i) => [id, i])), turn = (a: AgentInfo) => first.get(a.id) ?? first.size;
+    const unasked: string[] = [];
+    await eachAtOnce(agents.filter(a => a.parentAgentId && !a.archivedAt).sort((a, b) => turn(a) - turn(b)), async a => {
       const parent = byId.get(a.parentAgentId!);
-      parents.set(a.id, parent && !parent.background ? inboxParent(a, parent)
-        : (await this.lookupParent(a, until)).kind ?? this.cache?.parents.get(a.id) ?? "independent");
+      const kind = parent && !parent.background ? inboxParent(a, parent) : (await this.lookupParent(a, until)).kind;
+      if (!kind) unasked.push(a.id);
+      parents.set(a.id, kind ?? this.cache?.parents.get(a.id) ?? "independent");
     });
+    this.unasked = unasked;
     return { agents, workspaces, parents };
   }
   /** One directory read at a time, capped so a silent daemon can't keep it in flight forever. */
@@ -878,12 +888,12 @@ export class Inbox {
           const question = one(request.title || request.description || request.name || "Permission requested");
           const turn = this.turns.get(root.rootId) ?? this.turns.get(agent.id);
           const stated = await this.sources(root.rootId, turn?.at ?? null, turn?.turnId ?? null);
-          const brief = await this.creator(root.rootId, turn?.turnId ?? null, `:permission:${request.id}`, "permission", { ...stated, permission: { title: question, subagent: root.subagent ? { id: agent.id, title: root.subagent.title } : null } });
+          const brief = await this.creator(root.rootId, turn?.turnId ?? null, `:permission:${askedOn(root.rootId, key)}`, "permission", { ...stated, permission: { title: question, subagent: root.subagent ? { id: agent.id, title: root.subagent.title } : null } });
           const opens = await this.forAlert(root);
           // Answered while the brief was being built: its resolve already ran against an unflagged entry, so flagging now would stick.
           if (this.resolved.has(key)) return;
           this.pending.set(key, { on: root.rootId });
-          await this.apply([...opens, { agentId: root.rootId, event: { type: "permission", requestId: request.id, detail: root.subagent ? `Subagent asks · ${question}` : question }, brief }]);
+          await this.apply([...opens, { agentId: root.rootId, event: { type: "permission", requestId: askedOn(root.rootId, key), detail: root.subagent ? `Subagent asks · ${question}` : question }, brief }]);
         })().catch(() => undefined).finally(resolve);
       }, this.o.graceMs ?? 3_000) });
     });
@@ -896,7 +906,8 @@ export class Inbox {
     if (pending) { clearTimeout(pending.timer); this.grace.delete(key); pending.done(); return; }
     // The root now may not be the entry it was recorded on, which only this worker remembers. After a restart the root
     // is the best guess (an agent that holds its own prompt is its own root); reconcilePermissions clears any other.
-    await this.clearPermissions([{ agentId: this.pending.get(key)?.on ?? (await this.root(agent)).rootId, requestId }]);
+    const on = this.pending.get(key)?.on ?? (await this.root(agent)).rootId;
+    await this.clearPermissions([{ agentId: on, requestId: askedOn(on, key) }]);
   }
   private async clearPermissions(answered: { agentId: string; requestId: string; at?: string }[]): Promise<void> {
     const asked = [...this.pending];
@@ -904,7 +915,7 @@ export class Inbox {
     const { entries } = await this.store.snapshot();
     // Asked again since: the new prompt is still open.
     const over = answered.filter(({ agentId, requestId }) => !entries[agentId]?.needs?.reasons.some(resolvedBy({ requestId })));
-    for (const { agentId, requestId } of over) for (const [key, was] of asked) if (was.on === agentId && key.slice(key.indexOf(":") + 1) === requestId && this.pending.get(key) === was) this.pending.delete(key);
+    for (const { agentId, requestId } of over) for (const [key, was] of asked) if (was.on === agentId && askedOn(agentId, key) === requestId && this.pending.get(key) === was) this.pending.delete(key);
   }
 
   /**
@@ -922,7 +933,7 @@ export class Inbox {
     // A flag cleared another way (the developer's message, a sign-off) leaves its prompt remembered: forgotten here once
     // Paseo no longer shows it.
     const unflagged = [...this.pending].map(([key, asked]) => ({ key, asked, agentId: key.slice(0, key.indexOf(":")), requestId: key.slice(key.indexOf(":") + 1) }))
-      .filter(({ asked, requestId }) => !state.entries[asked.on]?.needs?.reasons.some(r => r.dedupeKey === `permission:${requestId}`));
+      .filter(({ key, asked }) => !state.entries[asked.on]?.needs?.reasons.some(resolvedBy({ requestId: askedOn(asked.on, key) })));
     if (!open.length && !unflagged.length) return;
     const agents = await this.o.directory.agents();
     const byId = new Map(agents.map(a => [a.id, a]));
@@ -937,10 +948,10 @@ export class Inbox {
       const here = agents.filter(a => a.workspaceId === byId.get(rootId)!.workspaceId);
       // A chain that ends in a parent the list lacks (a helper) may lead to this root, so it holds the row back too.
       const family = here.filter(a => [...reportsTo(a, byId)].some(id => id === rootId || !byId.has(id)));
-      // Whose prompt the row holds, when this worker saw it asked. Then an agent outside the family with the same request
-      // id holds nothing back.
-      const askers = [...this.pending].filter(([key, { on }]) => on === rootId && key.slice(key.indexOf(":") + 1) === requestId).map(([key]) => key.slice(0, key.indexOf(":")));
-      if (here.some(a => a.pendingPermissionIds?.includes(requestId) && (!askers.length || askers.includes(a.id) || family.includes(a)))) continue;
+      // A plain id is the root's own when this worker saw it ask. After a restart nobody knows, so any agent here with that
+      // id holds the row back.
+      const own = this.pending.get(`${rootId}:${requestId}`)?.on === rootId;
+      if (here.some(a => a.pendingPermissionIds?.some(id => `${a.id}:${id}` === requestId || id === requestId && (!own || a.id === rootId)))) continue;
       if (family.some(a => !a.pendingPermissionIds)) continue;
       // "import" stands for whatever prompt was up when the worker started; it clears once none is.
       let held = false;

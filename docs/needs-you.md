@@ -133,7 +133,8 @@ one-group filter, keyboard walk, Display's filters, search, phones), but its num
     helper, an archived one, one on another host) is asked for once, with eight waits at a time, and its answer is kept 10 minutes
     (an archived one is asked for again once it runs; a helper's archive and its next turn are written on the kept
     answer from their events, `onArchiveMoved`, since no list or memo holds a helper). One refresh of the list starts
-    lookups for `PARENTS_MS` (5 s) at most: the rest keep what the last refresh knew, or stand on their own, and the next refresh asks about them.
+    lookups for `PARENTS_MS` (5 s) at most: the rest keep what the last refresh knew, or stand on their own, and the next refresh asks about them
+    first.
     A parent further up a chain of helpers counts too. A wait that ran out leaves its request open, one per parent,
     until Paseo answers or the client gives it up.
     Each lookup takes `PARENT_LOOKUP_MS` (2 s) at most, its wait for the agent list included, counted from the request,
@@ -148,7 +149,8 @@ one-group filter, keyboard walk, Display's filters, search, phones), but its num
     its parent) when the parent turns out to share its workspace: until it is handled, the child is its own root for
     turns, permissions and pauses (`holdsOwnAlert`, `shared/inbox.ts`), so what ends the alert reaches it: its next turn
     for a failure or a pause, the answer for a permission, and for an ask the answer or a later turn as below. Then its
-    parent reports for it again. An answered permission leaves the entry it was recorded on, and a pause is
+    parent reports for it again. An answered permission leaves the entry it was recorded on (a subagent's
+    is kept there under its agent and request id, so one with its parent's id clears alone), and a pause is
     flagged once whichever entry it was on. Reconciliation never clears a permission on a guess: while the list lacks a
     parent in between (`reportsTo`), an agent whose prompts are unknown holds the row back. A prompt from before
     Follow-up started ("import") waits for every agent that may report to the row's agent, and only Paseo's answer about
