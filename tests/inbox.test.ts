@@ -401,6 +401,22 @@ test("D3: an alert arrives while its parent's lookup hangs, and Paseo is asked o
     assert.deepEqual(reads, ["parent"]);
   } finally { await done(); }
 });
+test("D3: a parent whose lookup hangs is asked again once that request failed, and its late answer counts", async t => {
+  for (const [name, end, asked] of [["failed", (_: (a: Agent) => void, no: (e: Error) => void) => no(new Error("Request timed out")), 2], ["answered late", (yes: (a: Agent) => void) => yes({ ...raw("parent", "helpers"), background: true }), 1]] as const) await t.test(name, async () => {
+    let over = () => {}, reads = 0;
+    const client = { fetchAgents: async () => ({ entries: [], pageInfo: { hasMore: false } }), fetchWorkspaces: async () => ({ entries: [], pageInfo: { hasMore: false } }), listProjects: async () => ({ projects: [] }),
+      fetchAgent: () => ++reads > 1 ? Promise.resolve({ agent: { ...raw("parent", "helpers"), background: true } }) : new Promise((yes, no) => { over = () => end(agent => yes({ agent }), no); }) } as unknown as Daemon;
+    const connect: typeof withDaemon = async work => work(client), held = setInterval(() => {}, 1_000);
+    try {
+      const directory = daemonDirectory(new DaemonDirectory(connect), connect, undefined, undefined, 20);
+      for (let i = 0; i < 2; i++) await assert.rejects(directory.agent("parent", "parent"), /in time/);
+      assert.equal(reads, 1, "no second request beside one that is still out");
+      over(); await new Promise(resolve => setImmediate(resolve));
+      assert.equal((await directory.agent("parent", "parent"))?.id, "parent");
+      assert.equal(reads, asked);
+    } finally { clearInterval(held); }
+  });
+});
 test("D3: many hung parents are asked a few at a time, and every child keeps its row", async () => {
   const children = Array.from({ length: 20 }, (_, i) => launched(`child-${i}`, `parent-${i}`));
   const { inbox, reads, running, done } = await slowParents([...children, launched("quiet", "answers")], id => id === "answers" ? Promise.resolve(null) : never());
@@ -843,6 +859,21 @@ test("D3: a prompt whose flag was signed off is remembered until Paseo shows it 
       if (over) Object.assign(asker, over); else agents.pop();
       clock.now += 31_000; await inbox.reconcilePermissions();
       assert.deepEqual(inbox.pendingPermissions(), []);
+    } finally { await done(); }
+  });
+});
+test("D3: of two subagents' prompts with one request id, answering either leaves the other's flag until it is answered too", async t => {
+  for (const [first, last] of [["one", "two"], ["two", "one"]]) for (const by of ["its event", "no event"]) await t.test(`${first}, then ${last} by ${by}`, async () => {
+    const clock = { now: Date.parse(at(1)) }, subs = Object.fromEntries(["one", "two"].map(id => [id, agent({ id, parentAgentId: "main", pendingPermissionIds: ["p"] })]));
+    const { inbox, rows, done } = await unlisted([agent({ id: "main", pendingPermissionIds: [] }), ...Object.values(subs)], { now: () => clock.now });
+    try {
+      for (const sub of Object.values(subs)) await inbox.permissionRequested(sub, { id: "p", title: `Push ${sub.id}?` });
+      subs[first]!.pendingPermissionIds = []; await inbox.permissionResolved(subs[first]!, "p");
+      clock.now += 31_000; await inbox.reconcilePermissions();
+      assert.deepEqual([await rows(), inbox.pendingPermissions()], [[["main", "permission"]], ["main"]]);
+      subs[last]!.pendingPermissionIds = [];
+      if (by === "its event") await inbox.permissionResolved(subs[last]!, "p"); else await inbox.reconcilePermissions();
+      assert.deepEqual([(await rows()).flatMap(r => r.slice(1)), inbox.pendingPermissions()], [[], []]);
     } finally { await done(); }
   });
 });

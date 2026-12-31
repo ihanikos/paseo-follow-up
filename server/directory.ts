@@ -343,6 +343,8 @@ export class DaemonDirectory {
   }
   /** Without helpers, as every list; a followed workspace's main agent counts, also one made in the background itself. */
   private ownAgents(agents: { agent: Agent }[]) { this.onAgentsSeen(agents.map(row => row.agent)); return agents.filter(({ agent }) => !isBackgroundAgent(agent) || this.isFollowedMain(agent)); }
+  /** Whether it is the main agent of a followed background workspace now, also before a read brings its row. */
+  followsMain(id: string): boolean { return [...this.asides].some(([workspaceId, { mainAgentId }]) => mainAgentId === id && this.isAside(workspaceId)); }
   private isFollowedMain(agent: Agent): boolean { return this.isAside(agent.workspaceId) && this.asides.get(agent.workspaceId!)?.mainAgentId === agent.id; }
   /**
    * The rows with this followed workspace in them, also when Paseo's plain list leaves it out: the full read asked, or it

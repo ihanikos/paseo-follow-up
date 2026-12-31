@@ -264,6 +264,8 @@ export interface Directory {
    * A map read, no request (invariant 276, status-never-waits-on-a-cache-ttl).
    */
   status?(id: string): string | null;
+  /** Whether it is a followed background workspace's main agent now, also before a read brings its row. No request. */
+  followsMain?(id: string): boolean;
   /** Recent timeline items, oldest first. */
   tail(id: string, limit: number): Promise<unknown[]>;
   /** A tail read off a turn: re-checks the agent is loaded with a fresh fetch first (never wakes one). */
@@ -692,8 +694,8 @@ export class Inbox {
    * provided it still describes this launch. */
   private async turnAgent(agent: InboxAgent): Promise<InboxAgent | null> {
     let current = agent;
-    // The rows have it, and answer for it: it may have been a helper before its workspace was followed.
-    if (this.o.directory.status?.(agent.id)) this.backgroundAgents.forget([agent.id]);
+    // It may have been a helper before its workspace was followed.
+    if (this.o.directory.followsMain?.(agent.id)) this.backgroundAgents.forget([agent.id]);
     const background = await this.backgroundAgents.check(agent.id, async id => {
       const snapshot = await this.o.directory.agent(id);
       if (snapshot?.id === id && snapshot.workspaceId === agent.workspaceId &&
@@ -913,7 +915,10 @@ export class Inbox {
     if (pending) { clearTimeout(pending.timer); this.grace.delete(key); pending.done(); return; }
     // The root now may not be the entry it was recorded on, which only this worker remembers. After a restart the root
     // is the best guess (an agent that holds its own prompt is its own root); reconcilePermissions clears any other.
-    await this.clearPermissions([{ agentId: this.pending.get(key)?.on ?? (await this.root(agent)).rootId, requestId }]);
+    const on = this.pending.get(key)?.on;
+    // Another agent's prompt with the same id is on that entry too: its flag stays until that one is over (reconcilePermissions).
+    if (on && [...this.pending].some(([other, asked]) => other !== key && asked.on === on && other.slice(other.indexOf(":") + 1) === requestId)) { this.pending.delete(key); return; }
+    await this.clearPermissions([{ agentId: on ?? (await this.root(agent)).rootId, requestId }]);
   }
   private async clearPermissions(answered: { agentId: string; requestId: string; at?: string }[]): Promise<void> {
     const asked = [...this.pending];

@@ -63,10 +63,10 @@ export function daemonDirectory(shared: DaemonDirectory = new DaemonDirectory(),
     if (kept) {
       const agent = await kept.read;
       // A followed workspace's main agent is kept as any other archived parent (below): once it runs it may be in the rows
-      // again, or not followed any more.
-      if (agent?.background && !agent.listed) return kept.archivedAt === undefined ? agent : { ...agent, archivedAt: kept.archivedAt };
+      // again, or not followed any more. One looked up before it was that is asked again.
+      if (agent?.background && !agent.listed) { if (!shared.followsMain(id)) return kept.archivedAt === undefined ? agent : { ...agent, archivedAt: kept.archivedAt }; }
       // An archived parent that ran since is live again: the directory forgets its archive at the turn's start.
-      if (!agent?.archivedAt || shared.withArchived([id], []).length) return agent;
+      else if (!agent?.archivedAt || shared.withArchived([id], []).length) return agent;
       if (parents.get(id) === kept) parents.delete(id);
       return find(id, purpose);
     }
@@ -83,6 +83,7 @@ export function daemonDirectory(shared: DaemonDirectory = new DaemonDirectory(),
     serverId: localServerId,
     agents: async () => (await all()).agents,
     workspaces: async () => (await all()).workspaces,
+    followsMain: id => shared.followsMain(id),
     status(id) { const known = shared.cached(id); return known ? liveStatus(known as Snapshot) : null; },
     // The whole parent lookup is bounded, the agent list it reads first included. A parent the last list had answers
     // from there once time is up: lifecycle events patch that row (an archive too).

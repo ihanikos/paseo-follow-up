@@ -537,6 +537,29 @@ test("a followed main agent that is a helper elsewhere keeps its own turns, also
   });
 });
 
+test("a helper that becomes a followed main agent counts from its next turn, before any read lists it: its turn ends an old failure, and its child's alert is its own", async t => {
+  const main = { id: "bot", workspaceId: "w-bot", parentAgentId: null, provider: "claude", cwd: "/fixture", title: null };
+  for (const [name, patch] of [["a background agent", { background: true }], ["a helper label", { labels: { "acme.helper": "1" } }]] as const) for (const how of ["followed while it was archived", "made the main agent"]) await t.test(`${name}, ${how}`, async () => {
+    const archived = how !== "made the main agent", bot = agent("bot", "w-bot", { ...patch, ...(archived ? { archivedAt: iso(clock) } : {}) } as Partial<Agent>), i = await inboxOf([agent("old", "w-bot"), bot, childOf("bot")]);
+    i.directory.follows = async () => archived ? [] : [{ ...followed, mainAgentId: "old" }]; await i.rows();
+    await i.inbox.turnStarted(main, "t0"); await i.inboxDirectory.agent("bot", "parent"); // a helper so far
+    await i.directory.withFollowed(followed);
+    assert.equal(i.directory.cached("bot"), undefined, "no read lists it yet");
+    bot.archivedAt = null; Object.assign(bot, running);
+    i.directory.turnStarted(main, "t1");
+    assert.equal(isRowless((await i.inboxDirectory.agent("bot", "parent"))!), false, "as a parent");
+  });
+  await t.test("its own turn", async () => {
+    const i = await inboxOf([agent("old", "w-bot"), agent("bot", "w-bot", { background: true } as Partial<Agent>)]);
+    i.directory.follows = async () => [{ ...followed, mainAgentId: "old" }]; await i.rows();
+    await i.inbox.turnStarted(main, "t0");
+    await i.directory.withFollowed(followed);
+    i.directory.turnStarted(main, "t1"); await i.inbox.turnStarted(main, "t1"); await i.inbox.turnEnded(main, failed, "t1");
+    i.directory.follows = async () => [followed];
+    assert.deepEqual(await i.rows(), [["bot", "error"]]);
+  });
+});
+
 test("a followed main agent's old failure or pause ends with its next turn, also one that ran while nobody followed it", async t => {
   const main = { id: "bot", workspaceId: "w-bot", parentAgentId: null } as unknown as Parameters<Inbox["turnEnded"]>[0];
   for (const [name, patch] of [["a plain agent", {}], ["a background agent", { background: true }], ["a helper label", { labels: { "acme.helper": "1" } }]] as const) await t.test(name, async () => {
