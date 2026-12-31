@@ -16,7 +16,7 @@ import { ENVELOPE_SEPARATOR } from "../shared/queue";
 import { WATCH_HEADER } from "../shared/check-watch";
 import { BATCH_PREFIX } from "../shared/legacy";
 import { SCHEDULED_HEADER } from "../shared/task-trigger";
-import { isTheirs, programSent, vouchedFor } from "./sent-records";
+import { APP_MESSAGE_ID, isTheirs, programSent, vouchedFor } from "./sent-records";
 
 /**
  * start_workspace for any followed main agent (any-agent-starts-a-workspace, docs/dispatch.md): the developer asks an
@@ -48,14 +48,15 @@ export type PromptItem = { type: "user_message"; text: string; messageId?: strin
  * The developer's own words in one prompt of an agent's chat, or null when it is anyone else's or holds none of theirs.
  * Every permission reads them here, and anything but a message of theirs asks first (only-their-message-counts).
  */
-export async function theirOwn(item: PromptItem, at: number, agentId: string, sources: Sources, /** Whether an earlier message had the words of New (`saidInNew`). */ again: (() => Promise<boolean>) | null = null): Promise<string | null> {
+export async function theirOwn(item: PromptItem, at: number, agentId: string, sources: Sources, /** Whether an earlier message had these words already (`saidBefore`). */ before: SaidBefore | null = null): Promise<string | null> {
   // Paseo gives each message its own row, so one that holds several is nobody's to vouch for.
   if (partsOf(item.text).length > 1) return null;
   // spoken-counts-as-typed.
   if (isHeard(item.text)) return ownWords((await vouchedFor(item, agentId, sources))?.words ?? "") || null;
   // What they typed in New (not the template or the issue around it), or spoke and sent with Dictation.
   let typed = await sources.typed?.(agentId, item.text, at).catch(() => null);
-  if (typed && await again?.()) typed = await sources.typed?.(agentId, item.text, at, true).catch(() => null);
+  if (typed && await before?.inNew()) typed = await sources.typed?.(agentId, item.text, at, true).catch(() => null);
+  if (typed && await before?.dictated(item.text, at)) typed = null;
   if (typed) return ownWords(typed) || null;
   const text = isResent(item) ? item.text.replace(NO_IMAGE, "") : item.text, sender = messageSender(text), message = { text, messageId: item.messageId ?? null, clientMessageId: item.clientMessageId ?? null };
   // The developer's own message, or their click on an answer (the ledger says whose click it was).
@@ -68,17 +69,35 @@ export async function theirOwn(item: PromptItem, at: number, agentId: string, so
 
 /**
  * What they typed in New is in the first message of the chat and counts for that one alone: a later message with the same
- * text is a copy that somebody else may have sent. One that Smart Session sends again is the same message (`idsOf`).
+ * text is a copy that somebody else may have sent. Words sent with Dictation count for the first message that has them, each
+ * recording for one. One that Smart Session sends again is the same message (`idsOf`).
  */
-export const saidInNew = (chat: ChatTail, row: number, agentId: string, sources: Sources) => async (): Promise<boolean> => {
-  if (!chat.start) return true;
-  const own = idsOf(chat.entries[row]!.item as Prompt ?? {});
-  for (const e of chat.entries.slice(0, row)) {
-    const i = e.item as Prompt;
-    if (i?.type === "user_message" && typeof i.text === "string" && !idsOf(i).some(id => own.includes(id)) && await sources.typed?.(agentId, i.text, Date.parse(e.timestamp ?? "") || 0).catch(() => null)) return true;
-  }
-  return false;
-};
+export type SaidBefore = { inNew(): Promise<boolean>; dictated(text: string, at: number): Promise<boolean>; /** An earlier one can stand in the part of the chat that wasn't read: a longer read can tell. */ unread: boolean };
+export function saidBefore(chat: ChatTail, row: number, agentId: string, sources: Sources): SaidBefore {
+  const own = idsOf(chat.entries[row]!.item as Prompt ?? {}), timeOf = (e: TailRow) => Date.parse(e.timestamp ?? "");
+  const earlier = () => chat.entries.slice(0, row).flatMap(e => { const i = e.item as Prompt; return i?.type === "user_message" && typeof i.text === "string" && !idsOf(i).some(id => own.includes(id)) ? [{ item: i as PromptItem & { part?: true }, at: timeOf(e) }] : []; });
+  const said: SaidBefore = {
+    unread: false,
+    async inNew() {
+      if (!chat.start) return true;
+      for (const e of earlier()) if (await sources.typed?.(agentId, e.item.text, e.at || 0).catch(() => null)) return true;
+      return false;
+    },
+    async dictated(text, at) {
+      const mine = await sources.recording?.(agentId, text, at).catch(() => null);
+      if (!mine) return false;
+      for (const e of earlier()) {
+        // One typed in the app has its own proof, and a part of a joined row never had the recording.
+        if (e.item.part || idsOf(e.item).some(id => APP_MESSAGE_ID.test(id)) || !sameWords(e.item.text, text)) continue;
+        // Without a time nobody knows which recording it goes with.
+        if (!Number.isFinite(e.at) || (await sources.recording!(agentId, e.item.text, e.at).catch(() => mine))?.id === mine.id) return true;
+      }
+      return said.unread = !chat.start && !(timeOf(chat.entries[0]!) < mine.from);
+    },
+  };
+  return said;
+}
+const sameWords = (a: string, b: string) => a.replace(/\s+/g, " ").trim() === b.replace(/\s+/g, " ").trim();
 
 /** A request to compact the chat, with or without instructions: it is for the program, and those are about what to keep. */
 const COMPACT_REQUEST = /^\s*\/compact(?:\s|$)/;
@@ -200,7 +219,8 @@ export async function developerTurns(read: (limit: number) => Promise<ChatTail>,
       // A message they forwarded isn't their words (invariant 1282): it asks for nothing and is never quoted as theirs.
       if (shownBefore(entries, i)) { open = null; continue; }
       // Without a time nobody knows how old it is: it asks for nothing.
-      const at = Date.parse(entries[i]!.timestamp ?? "") || null, own = await theirOwn(item as PromptItem, at ?? now, agentId, sources, saidInNew(tail, i, agentId, sources));
+      const at = Date.parse(entries[i]!.timestamp ?? "") || null, before = saidBefore(tail, i, agentId, sources), own = await theirOwn(item as PromptItem, at ?? now, agentId, sources, before);
+      if (before.unread && limit !== TAILS.at(-1)) break;
       // It may change or take back anything before it, so nothing older is read as asked for.
       if (own ? at === null || await judgedAt(tail, i, agentId, sources) === null : await maybeTheirs(item as PromptItem, agentId, sources)) { stopped = true; break; }
       if (!own) { if (open?.proposal || sender.kind === "developer") open = null; continue; }

@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { Store } from "../server/store";
 import { turnEnded } from "../server/turn-events";
+import type { Ledger, Sources } from "../server/inbox-classifier";
 import { needsYou } from "../shared/attention";
 import { answerMessage, answeredInChat, chatPick, dropUnsentAnswers, questionSchema, type Question } from "../shared/questions";
 import { answerQuestionRpc } from "../shared/contracts";
@@ -22,7 +23,9 @@ const question = (patch: Partial<Question> = {}): Question => questionSchema.par
   id: "Q4", title: "Where should the nightly export land?", question: "Which bucket gets the nightly ledger export?", askedBy: "main-agent",
   askedAt: new Date(clock).toISOString(), mode: "stop", options: [{ letter: "A", label: "The cold archive" }, { letter: "B", label: "The shared reports bucket" }], ...patch,
 });
-const tail = (...texts: string[]) => [...texts.map(text => ({ type: "user_message", text })), { type: "assistant_message", text: "On it." }];
+const APP = "msg_1766000000000_ab";
+const tail = (texts: string[], messageId = APP) => [...texts.map(text => ({ type: "user_message", text, messageId })), { type: "assistant_message", text: "On it." }];
+const sourcesWith = (ledger: Ledger = []): Sources => { const no = async () => false; return { ledger: async () => ledger, defer: no, session: no, schedule: no }; };
 
 async function storeWith(t: { after: (fn: () => unknown) => void }, q: Question = question()) {
   const root = await tempDir(t, "follow-draft-");
@@ -30,7 +33,7 @@ async function storeWith(t: { after: (fn: () => unknown) => void }, q: Question 
   await store.mutate(s => { s.migrations = [ACTIVE_SCOPE_MIGRATION]; s.workspaces.push(workspace({ id: "w1", questions: [q] })); });
   return { store, q: async () => (await store.snapshot()).workspaces[0].questions[0], w: async () => (await store.snapshot()).workspaces[0] };
 }
-const end = (s: { store: Store }, turnId: string, ...texts: string[]) => turnEnded(s.store, "main-agent", { kind: "completed" }, turnId, tail(...texts), { interruption: null, guarded: false });
+const end = (s: { store: Store }, turnId: string, ...texts: string[]) => turnEnded(s.store, "main-agent", { kind: "completed" }, turnId, tail(texts), { interruption: null, guarded: false, sources: sourcesWith() });
 const asksStill = (w: ReturnType<typeof workspace>) => needsYou(w, clock).some(i => i.kind === "question" && i.key.includes("Q4"));
 
 test("invariant 292: Put in the message box and Copy record nothing on the server; the client only fills the box or the clipboard", () => {
@@ -58,6 +61,21 @@ test("invariant 292: put in the box, then sent: the message settles the question
   assert.equal(q.answer?.delivery.state, "sent");
   assert.equal(q.answer?.delivery.to, "main-agent");
   assert.equal(asksStill(await s.w()), false);
+});
+
+test("invariant 292: at a turn's end only a message of the developer's settles a question", async t => {
+  const plain = "8f14e45f-ceea-467f-a0e6-9d2c1f3b7a55", at = new Date(clock).toISOString(), text = answerMessage(question(), "A");
+  const settled = async (messageId: string | undefined, sources: Sources) => {
+    const s = await storeWith(t), items = messageId ? tail([text], messageId) : [{ type: "user_message", text }];
+    await turnEnded(s.store, "main-agent", { kind: "completed" }, "t1", items, { interruption: null, guarded: false, sources });
+    return (await s.q()).answer?.choice ?? null;
+  };
+  assert.equal(await settled(APP, sourcesWith()), "A", "typed in the app");
+  assert.equal(await settled(plain, sourcesWith([{ agentId: "main-agent", messageId: plain, at, by: "developer" }])), "A", "delivered for them");
+  assert.equal(await settled(plain, sourcesWith([{ agentId: "main-agent", messageId: plain, at, by: "agent" }])), null, "delivered for somebody else");
+  assert.equal(await settled(plain, sourcesWith()), null, "nobody can say who sent it");
+  assert.equal(await settled(undefined, sourcesWith()), null);
+  assert.equal(await settled(APP, { ...sourcesWith(), sent: async () => ({ ids: [], texts: [text] }) }), null, "a record says that a program sent it");
 });
 
 test("invariant 292: the developer's own draft around it and an edited note still count; the note is what was sent", async t => {

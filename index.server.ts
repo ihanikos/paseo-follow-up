@@ -6061,7 +6061,7 @@ export default function contribute(host: PluginServerContext) {
       const compaction = event.outcome.kind === "canceled" && await compactionJustDelivered(event.agent.id, Date.parse(interruption!.at)).catch(() => false);
       // Invariant 247: a cancel right after Follow-up's own send to this agent is that send's, never the developer's Stop, unless the send began this turn.
       const ourSend = event.outcome.kind === "canceled" && ourSendCanceled(queue.lastSendTo(event.agent.id), Date.parse(interruption!.at), startedAt);
-      const nudged = await turnEnded(store, event.agent.id, event.outcome, event.turnId ?? null, items, { interruption, guarded, newerTurn, compaction, ourSend });
+      const nudged = await turnEnded(store, event.agent.id, event.outcome, event.turnId ?? null, items, { interruption, guarded, newerTurn, compaction, ourSend, sources: senderSources });
       if (nudged) void engine.nudge(nudged);
       // a-working-agent-is-in-use: a turn the main agent started on its own (another agent, its schedule, a message it
       // asked for) counts as use; Follow-up's repair, recovery and bookkeeping turns never do.

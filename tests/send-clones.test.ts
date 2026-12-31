@@ -19,6 +19,7 @@ import { clock, pr, snapshot, workspace } from "./fixtures";
  * Invariant a-send-never-clones-the-whole-state.
  */
 const N = 20;
+const sources = { ledger: async () => [], defer: async () => false, session: async () => false, schedule: async () => false };
 
 async function fleet(t: { after: (fn: () => unknown) => void }) {
   const root = await tempDir(t, "follow-send-");
@@ -56,7 +57,7 @@ test("a-send-never-clones-the-whole-state: an auto-send, its acknowledgment and 
   const batch = (await store.snapshot()).workspaces[0].batches.find(b => b.state === "sent")!;
   await turnStarted(store, { id: "a0", workspaceId: "w0" }, "turn-1");
   await engine.acknowledge("a0", batch.id, "completed", "Rebased onto main");
-  await turnEnded(store, "a0", { kind: "completed" }, "turn-1", null, { interruption: null, guarded: false });
+  await turnEnded(store, "a0", { kind: "completed" }, "turn-1", null, { interruption: null, guarded: false, sources });
   assert.equal(copies() - before, 0, "whole-state store.mutate calls on the send path");
   const after = (await store.snapshot()).workspaces;
   assert.equal(after[0].batches.find(b => b.id === batch.id)!.state, "completed");
@@ -83,7 +84,7 @@ test("a-send-never-clones-the-whole-state: a turn event touches only its own wor
   const saved = (await store.snapshot()).workspaces;
   const before = copies();
   await turnStarted(store, { id: "a3", workspaceId: "w3" }, "new");
-  await turnEnded(store, "a5", { kind: "canceled", reason: "user" }, "t5", null, { interruption: { turnId: "t5", at: new Date(clock).toISOString(), kind: "canceled" }, guarded: false, newerTurn: () => false, compaction: false });
+  await turnEnded(store, "a5", { kind: "canceled", reason: "user" }, "t5", null, { interruption: { turnId: "t5", at: new Date(clock).toISOString(), kind: "canceled" }, guarded: false, newerTurn: () => false, compaction: false, sources });
   assert.equal(copies() - before, 0, "whole-state store.mutate calls for turn events");
   const after = (await store.snapshot()).workspaces;
   assert.equal(after[3].hold, null, "the superseded hold lifted");

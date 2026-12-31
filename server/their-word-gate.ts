@@ -12,7 +12,7 @@ import { TEXT_MAX } from "../shared/ask-text";
 import { writeFileAtomic } from "./atomic-write";
 import { agentDid, idsOf, type Sources } from "./inbox-classifier";
 import type { ChatTail, TailRow } from "./chat-tail";
-import { BARE_COMPACT, judgedAt, maybeTheirs, replyWords, saidInNew, seenBefore, sentAt, shownBefore, theirOwn, type PromptItem } from "./start-workspace";
+import { BARE_COMPACT, judgedAt, maybeTheirs, replyWords, saidBefore, seenBefore, sentAt, shownBefore, theirOwn, type PromptItem } from "./start-workspace";
 import { coveredBy, type Act, type Cover, type Known, type Said, type Target, type Verb } from "./their-word";
 
 /**
@@ -47,10 +47,11 @@ export type Read = Said & { first?: true };
  * The developer's messages since the Assistant's last finished answer, oldest first: every one of this turn, and the ones
  * still unanswered when it began. Not knowing when the turn began, only the chat's newest prompt can count.
  */
-export async function theirMessages(read: (limit: number) => Promise<ChatTail>, agentId: string, sources: Sources, turn: TurnNow, now: number, questionOf: (id: string) => string | null = () => null, /** Not only this turn's: what an agent was asked for holds until it is done. */ all: boolean | number = false): Promise<Read[]> {
+export async function theirMessages(read: (limit: number) => Promise<ChatTail>, agentId: string, sources: Sources, turn: TurnNow, now: number, questionOf: (id: string) => string | null = () => null, /** Not only this turn's: what an agent was asked for holds until it is done. */ all: boolean | number = false, tails: readonly number[] = TAILS): Promise<Read[]> {
   let entries: Entry[] = [], from = 0, start = false;
-  for (const limit of typeof all === "number" ? [all] : all ? TAILS.slice(-1) : TAILS) {
-    const tail = await read(limit);
+  let last = 0;
+  for (const limit of typeof all === "number" ? [all] : all ? tails.slice(-1) : tails) {
+    const tail = await read(last = limit);
     entries = tail.entries.flatMap(apart); start = tail.start;
     if (all) break;
     const earlier = (e: Entry) => turn!.id && e.turnId ? e.turnId !== turn!.id : turn!.at === null || !(Date.parse(e.timestamp ?? "") >= turn!.at);
@@ -81,7 +82,10 @@ export async function theirMessages(read: (limit: number) => Promise<ChatTail>, 
     if (at !== undefined && now - at >= USED_KEPT_MS) continue;
     // Nobody knows how old it is, so it may have been used too: it allows nothing, and a no in it, or on a card, still takes back.
     const unsure = how === "maybe" || arrived === undefined;
-    const own = (item as { part?: true }).part ? null : await theirOwn(item as PromptItem, arrived ?? now, agentId, sources, saidInNew({ entries, start }, i, agentId, sources)), text = own ?? await maybeTheirs(item as PromptItem, agentId, sources), when = { ...(at === undefined ? {} : { at }), ...(sent === null ? {} : { sent }) };
+    const before = saidBefore({ entries, start }, i, agentId, sources), own = (item as { part?: true }).part ? null : await theirOwn(item as PromptItem, arrived ?? now, agentId, sources, before);
+    // Only a longer read can tell whether an earlier message had this recording.
+    if (before.unread && !all && last !== tails.at(-1)) return theirMessages(read, agentId, sources, turn, now, questionOf, all, tails.slice(-1));
+    const text = own ?? await maybeTheirs(item as PromptItem, agentId, sources), when = { ...(at === undefined ? {} : { at }), ...(sent === null ? {} : { sent }) };
     const raw = (item as { text: string }).text, unproven = isUnproven(raw);
     if (!text && !unproven) continue;
     const reply = replyWords(raw) !== raw;

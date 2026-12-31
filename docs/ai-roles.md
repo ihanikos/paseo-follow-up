@@ -318,7 +318,7 @@ it answers itself, bigger work goes to a new workspace.
     question was there in full before they pressed Send (`seenBefore`). A Reply answers the row it quotes, and one on Slack or Telegram the message it is about (`aboutAnother`), so there it isn't one.
   - *Whose words:* `theirOwn` says who wrote the message (`only-their-message-counts`), so a program's message without a
     mark, the Assistant's own continue note too, never counts. One sent with Dictation counts
-    when the recorded words are all of it. A message that reads like theirs while nobody can tell who wrote all of it, or when or in what order (`maybeTheirs`, `judgedAt`),
+    when the recorded words are all of it, each recording for the first message that has them (`saidBefore`). A message that reads like theirs while nobody can tell who wrote all of it, or when or in what order (`maybeTheirs`, `judgedAt`),
     starts nothing, and an older question isn't answered past it. In one of theirs, a forwarded or pasted part,
     a quoted line and the words on a card aren't theirs, and neither is something in quote marks that the Assistant had said, however far back; what they typed on a card is.
   - *How far back:* this chat page by page, 4,000 rows or 14 days (`QUOTE_ROWS`, `QUOTE_BACK_MS`); the first page of 40 usually has it. Then the
@@ -492,7 +492,7 @@ it answers itself, bigger work goes to a new workspace.
     Something else counts, about what the card asked.
   - *Whose words they are* (`theirOwn`, `only-their-message-counts`): a message counts as theirs when they typed it in Paseo's app or
     Follow-up delivered it for them (a line, an answer). In an agent started from New the words they typed there count, for its first message alone, and
-    with Dictation the words they sent with its Send, when those are the whole message. Anything else, a message sent from a terminal too, asks first. It allows
+    with Dictation the words they sent with its Send, when those are the whole message: each recording counts for one message, the first that has its words (`saidBefore`). Anything else, a message sent from a terminal too, asks first. It allows
     nothing and answers nothing, but taking back needs no proof of who wrote it (`maybeTheirs`): a no in it still takes back what they
     asked for before, and no older request for a workspace stands behind it. Only a message that a program is known to have sent says nothing at all. What an agent (`overseer_ask`) or Follow-up itself tells the Assistant is noted with its sender for that.
     *What they say through Paseo by Voice* counts like what they type (`spoken-counts-as-typed`), everywhere this check is asked. The worker asks
