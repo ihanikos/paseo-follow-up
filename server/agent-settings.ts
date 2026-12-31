@@ -1,9 +1,8 @@
 import { LOAD } from "../shared/coordination";
-import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { WriteBehind } from "./write-behind";
 import {
-  AGENT_ROLES, EMPTY_AGENT_SETTINGS, hasSame, isJobRole, parseAgentSettings, resolveRole, turnDispositionSettings, taskUpdateSettings, outdatedAskSettings, type TaskUpdateSettingsFile, type OutdatedAskSettingsFile,
+  AGENT_ROLES, EMPTY_AGENT_SETTINGS, hasSame, isJobRole, parseAgentSettings, resolveRole, turnDispositionSettings, taskUpdateSettings, parkedWakeSettings, outdatedAskSettings, type TaskUpdateSettingsFile, type ParkedWakeSettingsFile, type OutdatedAskSettingsFile,
   type AgentRole, type AgentSettingsFile, type Catalog, type CatalogProvider, type RoleConfig, type SavedRole, type TurnDispositionSettingsFile,
 } from "../shared/agent-settings";
 import { landedSettings, mergeLandedSettings, type LandedSettings, type LandedSettingsFile } from "../shared/landed-closes";
@@ -22,7 +21,7 @@ export class AgentSettingsStore {
   readonly persist: WriteBehind<AgentSettingsFile>;
   /** `delayMs`: WriteBehind's window (0: right after the reply). A test that asserts a save is still pending passes a
    * long one, so only flush() or the worker's stop writes it (a 0 ms timer would race the test's next await). */
-  constructor(readonly directory: string, { delayMs = 0 }: { delayMs?: number } = {}) { this.persist = new WriteBehind({ path: this.path, encode: file => JSON.stringify(file, null, 2), delayMs }); }
+  constructor(readonly directory: string, { delayMs = 0 }: { delayMs?: number } = {}) { this.persist = new WriteBehind({ path: this.path, encode: file => JSON.stringify(file, null, 2), forget: () => { this.cached = null; }, delayMs }); }
   private get path() { return join(this.directory, "agents.json"); }
   /** Waits for the changes in flight, then writes what is pending; the worker's stop calls it. */
   async flush(): Promise<void> { await this.tail; await this.persist.flush(); }
@@ -30,7 +29,7 @@ export class AgentSettingsStore {
   async load(): Promise<{ file: AgentSettingsFile; invalid: AgentRole[] }> {
     if (this.cached) return this.cached;
     let raw: unknown = null;
-    try { raw = JSON.parse(await readFile(this.path, "utf8")); } catch { /* missing or unreadable: defaults */ }
+    try { raw = JSON.parse(await this.persist.read()); } catch { /* missing or unreadable: defaults */ }
     this.cached = raw === null ? { file: structuredClone(EMPTY_AGENT_SETTINGS), invalid: [] } : parseAgentSettings(raw);
     return this.cached;
   }
@@ -233,6 +232,22 @@ export class AgentSettingsStore {
       const copy: AgentSettingsFile = { ...structuredClone(file) };
       const dry = change === null ? undefined : change.dry_run ?? copy.task_updates?.dry_run;
       if (dry === false) copy.task_updates = { dry_run: false }; else delete copy.task_updates;
+      this.cached = { file: copy, invalid };
+      this.persist.set(copy);
+      return copy;
+    });
+    this.tail = next.catch(() => undefined);
+    return next;
+  }
+  /** Waking waiting tasks' agents (shared/wait-wakes.ts): its dry run in use (on unless saved off). */
+  async parkedWakeSettings(): Promise<{ dryRun: boolean }> { return parkedWakeSettings((await this.load()).file.parked_wakes); }
+  /** A change saved; dry_run back to its default (or null) leaves the file. */
+  setParkedWakeSettings(change: ParkedWakeSettingsFile | null): Promise<AgentSettingsFile> {
+    const next = this.tail.then(async () => {
+      const { file, invalid } = await this.load();
+      const copy: AgentSettingsFile = { ...structuredClone(file) };
+      const dry = change === null ? undefined : change.dry_run ?? copy.parked_wakes?.dry_run;
+      if (dry === false) copy.parked_wakes = { dry_run: false }; else delete copy.parked_wakes;
       this.cached = { file: copy, invalid };
       this.persist.set(copy);
       return copy;

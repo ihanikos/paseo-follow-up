@@ -160,7 +160,7 @@ test("an-ack-never-waits-on-the-disk: a failing write logs, retries with backoff
   const blocked = join(d, "blocked");
   await writeFile(blocked, "a file where the folder should be"); // every write fails (ENOTDIR) until it goes
   const logs: string[] = []; const health = new WriteHealth(); const waits: number[] = [];
-  const file = trackPersistence(blocked, new WriteBehind<{ n: number }>({ path: join(blocked, "settings.json"), encode: v => JSON.stringify(v), retryMs: attempt => { waits.push(attempt); return 20; }, health, log: line => logs.push(line) }));
+  const file = trackPersistence(blocked, new WriteBehind<{ n: number }>({ path: join(blocked, "settings.json"), encode: v => JSON.stringify(v), forget: () => undefined, retryMs: attempt => { waits.push(attempt); return 20; }, health, log: line => logs.push(line) }));
   file.set({ n: 1 });
   await until(() => file.attempts >= SURFACE_AFTER);
   assert.equal(health.message() !== null, true, `after ${SURFACE_AFTER} attempts the worker's error line names it`);
@@ -181,7 +181,7 @@ test("an-ack-never-waits-on-the-disk: the worker shows a save that keeps failing
   assert.equal(source.match(/loadError \?\? hookError \?\? writeHealth\.message\(\) \?\? engine\.error/g)?.length, 3, "follow.list, follow.get and the workspaces feed carry it");
   assert.match(source, /for \(const file of \[store, contextRequests\.persist, reviewerStore\.persist, agentSettings\.persist, prWorkflow\.persist, inbox\.store\.persist, deviceZone\.persist\]\) file\.health = writeHealth;/);
   assert.match(source, /new HostsSeenStore\(directory\); hostsSeen\.persist\.health = writeHealth;/);
-  assert.match(source, /stopWorker\(\{[^}]*?\bfiles: \[contextRequests, checkWatches, reviewerStore, agentSettings, prWorkflow, labelQueues, queue, prStats, alerts, deviceZone, hostsSeen, prInboxFile, githubUsage\(\), jobRuns\(\)\]/, "the message queue, the waits for checks, PR stats, other plugins' items and the job register land their last write at stop too");
+  assert.match(source, /stopWorker\(\{[^}]*?\bfiles: \[contextRequests, checkWatches, reviewerStore, agentSettings, prWorkflow, labelQueues, queue, prStats, alerts, deviceZone, hostsSeen, prInboxFile, githubUsage\(\), jobRuns\(\), prOpeners\]/, "the message queue, the waits for checks, PR stats, other plugins' items and the job register land their last write at stop too");
 });
 
 test("an-ack-never-waits-on-the-disk: a failing state.json write retries, surfaces after SURFACE_AFTER attempts, and clears once it lands", async t => {

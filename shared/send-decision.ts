@@ -113,8 +113,8 @@ export function autoTurnRunning(w: Pick<Workspace, "id" | "mainBusy" | "runtimeB
 /** Invariant 133: Auto-send turns running now, across every workspace. */
 export const runningAutoTurns = (ws: readonly Workspace[], now: number, inFlight: InFlight) =>
   ws.reduce((n, w) => n + w.batches.filter(b => !recoveryBatch(b) && autoTurnRunning(w, b, now, inFlight)).length
-    // A repair with the PR's own agent holds its turn until it settles (at most minutes after that turn).
-    + (w.enable_tracking && !w.archived && !w.dormant ? (w.ownerRepairs ?? []).filter(r => ["sending", "sent"].includes(r.state)).length : 0), 0);
+    // A repair with the PR's own agent holds its turn until that turn is over (OwnerRepair.triedAt), at most minutes after.
+    + (w.enable_tracking && !w.archived && !w.dormant ? (w.ownerRepairs ?? []).filter(r => ["sending", "sent"].includes(r.state) && !r.triedAt).length : 0), 0);
 const iso = (ms: number) => new Date(ms).toISOString();
 /** The reason the settle gives: why "in a minute" and not now (Tom, 2026-11-12: "sending in a moment? why not now?"). */
 export const SETTLE_REASON = "waits a minute so new changes join the same message";

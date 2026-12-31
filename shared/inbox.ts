@@ -1,14 +1,15 @@
 import type { TreeCounts } from "./agent-tree";
 import { realPrError } from "./pr-error";
 import { z } from "zod";
-import { briefAsks, briefSchema, cardHoldsRow, closedByFollowUp, BRIEF_KINDS, BRIEF_SOURCES, BRIEF_STATES, reviewersBriefPr, reviewersBriefWithdrawn } from "./brief";
+import { type Brief, briefAsks, briefSchema, cardHoldsRow, closedByFollowUp, BRIEF_KINDS, BRIEF_SOURCES, BRIEF_STATES, reviewersBriefPr, reviewersBriefWithdrawn } from "./brief";
 import { dateFormat, dateText } from "./kept-intl";
 export { reviewersBriefPr, reviewersBriefWithdrawn };
 import { agentMergesKey, developerMerges } from "./pr-workflow";
 import { parsePrKey, refOf, prRef, KEY_PREFIX_SOURCE } from "./forge";
 import { lazySchema } from "./lazy-schema";
-import type { Quiet } from "./questions";
+import { runsNow, type Quiet } from "./questions";
 import { LOAD_TURNS_MAX } from "./coordination";
+import { plainWords } from "./words";
 
 /**
  * The "Needs you" inbox: one flag per root agent that only the developer clears, by signing it off or
@@ -44,7 +45,9 @@ export const reasonEntrySchema = lazySchema(() => z.object({ reason: z.enum(REAS
   prKey: z.string().optional(),
   /** pr_closed and pr_merged: the PR's title. The headline reads it rather than `detail` ("#240 merged"), which only repeats
    * the PR chip beside it (say-it-once). Flags stored before it existed have none. */
-  title: z.string().optional() }));
+  title: z.string().optional(),
+  /** Follow-up's PR facts (FACT_REASONS): the dedupe key of the one it names (standingFlag). Older flags have none. */
+  key: z.string().optional() }));
 export type ReasonEntry = z.infer<typeof reasonEntrySchema>;
 export const needsSchema = lazySchema(() => z.object({ reasons: z.array(reasonEntrySchema), since: isoSchema }));
 export type Needs = z.infer<typeof needsSchema>;
@@ -188,9 +191,10 @@ export type InboxEvent =
   | { type: "pr_closed"; dedupeKey: string; detail: string; prKey: string; merged?: boolean; quiet?: boolean; title?: string }
   /** The outside facts (FACT_REASONS) that still hold for this agent's PRs: a flag whose fact ended is withdrawn. */
   | { type: "facts_live"; live: Reason[]; /** PRs with a review request sent or in flight: their reviewers card was answered, not moved on. */ requested?: string[];
-      /** The agent's PRs on workspaces the developer stopped following: a flag withdrawn for that may come back on following again (invariant 1142). */ unfollowed?: string[] }
+      /** The PRs it was told about that are away from it: on workspaces the developer stopped following (invariant 1142), or taken over by another agent. A flag withdrawn for that may come back with them. */ unfollowed?: string[];
+      /** Each fact behind `live`, in the order the PRs are read: a flag that names another PR's ended fact moves to one of these. */ still?: StandingFact[] }
   /** The agent's open ask whose linked PRs all ended (shared/brief.ts askExpired): its finish stops asking. */
-  | { type: "ask_ended"; briefId: string; why?: string }
+  | { type: "ask_ended"; briefId: string; why?: string; /** Its agent took it back, and why. */ withdrawn?: string }
   /** Undo on an ask Follow-up closed on a fact (server/outdated-asks.ts): its card and its flag are back. */
   | { type: "ask_back"; briefId: string }
   /** Still needed? takes the agent's old ask over, or gives it back (null): its card alone changes, the flag stays. */
@@ -231,9 +235,9 @@ export class StaleSignOff extends Error {
   constructor() { super("This agent changed since you looked. Its newest flag is still showing."); }
 }
 
-function add(e: Entry, reason: Reason, detail: string, dedupeKey: string, at: string, extra: { prKey?: string; title?: string } = {}) {
+function add(e: Entry, reason: Reason, detail: string, dedupeKey: string, at: string, extra: { prKey?: string; title?: string; key?: string } = {}) {
   const reasons = (e.needs?.reasons ?? []).filter(r => r.dedupeKey !== dedupeKey);
-  reasons.push({ reason, at, detail, dedupeKey, ...(extra.prKey ? { prKey: extra.prKey } : {}), ...(extra.title ? { title: extra.title } : {}) });
+  reasons.push({ reason, at, detail, dedupeKey, ...(extra.prKey ? { prKey: extra.prKey } : {}), ...(extra.title ? { title: extra.title } : {}), ...(extra.key ? { key: extra.key } : {}) });
   e.needs = { reasons, since: e.needs?.since ?? at };
 }
 /** A PR flag's dedupe key ("owner/repo#7:<head>:checks", "...#7:MERGED"), split into its PR, flag kind and state. */
@@ -288,11 +292,64 @@ export const RUN_STATE_REASONS: readonly Reason[] = ["error", "paused"];
  * withdrawn (`facts_live`), so a merged PR never leaves "Add reviewers" behind. Status invariant outside-fact-is-live.
  */
 export const FACT_REASONS: readonly Reason[] = ["ci", "review", "reviewers"];
+/** One PR fact that holds now: its flag kind, its event's dedupe key and what the flag says about it. `paused`: its agent is on it, so it asks nobody for now. */
+export type StandingFact = { reason: Reason; key: string; detail: string; prKey?: string; paused?: boolean };
+/** What each fact flag is told by, as `notified` records it (prNotice). */
+const FACT_KINDS: Partial<Record<Reason, readonly string[]>> = { ci: ["checks"], review: ["threads", "conflict"], reviewers: ["reviewers"] };
+const factKinds = (needs: Needs | null): string[] => (needs?.reasons ?? []).flatMap(r => FACT_KINDS[r.reason] ?? []);
+/** The mark beside a told fact that the developer was done with (Done, or their message): `<kind>:done`. */
+const DONE = ":done";
+const eachNotified = (e: Entry, f: (kinds: Record<string, string>, pr: string) => Record<string, string>): void => { if (e.notified) e.notified = Object.fromEntries(Object.entries(e.notified).map(([pr, kinds]) => [pr, f(kinds, pr)])); };
+const without = (kinds: Record<string, string>, drop: (k: string) => boolean) => Object.fromEntries(Object.entries(kinds).filter(([k]) => !drop(k)));
+/** The developer cleared the row: every fact its flags could have named is done with, until it ends or changes. */
+function markDone(e: Entry): void {
+  const flagged = factKinds(e.needs);
+  if (flagged.length) eachNotified(e, kinds => ({ ...kinds, ...Object.fromEntries(flagged.filter(k => k in kinds).map(k => [k + DONE, kinds[k]!])) }));
+}
+/** Undo, of one agent or of several at once: what comes back isn't done with. */
+export function notDone(notified: Entry["notified"], back: Entry["needs"]): Entry["notified"] {
+  const marks = factKinds(back).map(k => k + DONE);
+  return notified && marks.length ? Object.fromEntries(Object.entries(notified).map(([pr, kinds]) => [pr, without(kinds, k => marks.includes(k))])) : notified;
+}
+const doneWith = (notified: Entry["notified"], key: string): boolean => { const n = prNotice(key); return !!n && notified?.[n.pr]?.[n.kind + DONE] === n.value; };
+/** A fact by its PR and kind: a repair's push or one resolved thread gives the same red checks or threads a new key. */
+const factSlot = (key: string): string => { const n = prNotice(key); return n ? `${n.pr} ${n.kind}` : key; };
+/** Whether a done mark outlived its fact: that fact is news again if it comes back. A PR that is `away` (another agent's now, or not followed) keeps its mark: its fact didn't end. */
+export const doneOutlived = (notified: Entry["notified"], still: readonly StandingFact[], away: ReadonlySet<string>): boolean => {
+  if (!Object.values(notified ?? {}).some(kinds => Object.keys(kinds).some(k => k.endsWith(DONE)))) return false;
+  const holds = new Set(still.map(f => factSlot(f.key)));
+  return Object.entries(notified!).some(([pr, kinds]) => !away.has(pr) && Object.keys(kinds).some(k => k.endsWith(DONE) && !holds.has(`${pr} ${k.slice(0, -DONE.length)}`)));
+};
+const needsOf = (reasons: ReasonEntry[]): Needs | null => reasons.length ? { reasons, since: reasons.map(r => r.at).sort()[0]! } : null;
+/**
+ * A flag against the facts that hold now (a-flag-names-a-pr-that-still-asks): the same object while the fact it names
+ * asks, one that names another PR's once that one ended or paused, or null when none asks. Any fact of its kind will do,
+ * except one the developer was done with: a fact can be told without a flag (its agent was on it, or it ended and came
+ * back), and no event tells it again.
+ */
+export function standingFlag(r: ReasonEntry, still: readonly StandingFact[], notified?: Entry["notified"]): ReasonEntry | null {
+  if (!FACT_REASONS.includes(r.reason)) return r;
+  const asks = still.filter(f => f.reason === r.reason && !f.paused);
+  const key = r.key ?? (r.reason === "reviewers" && r.prKey ? `${r.prKey}:reviewers` : null);
+  const named = asks.find(f => key ? factSlot(f.key) === factSlot(key) : f.detail === r.detail);
+  if (named && (!key || named.key === key)) return r;
+  const next = named ?? asks.findLast(f => !doneWith(notified, f.key));
+  if (!next) return null;
+  const { prKey: _, ...rest } = r;
+  return { ...rest, detail: next.detail, ...(next.prKey ? { prKey: next.prKey } : {}), key: next.key };
+}
+/** Which of Follow-up's own PR cards ended: the PR it is about has no such fact any more, whatever its agent's other PRs show. A paused one hasn't ended. */
+export function endedCardKinds(b: Pick<Brief, "kind" | "moves" | "factsPr"> | null | undefined, live: readonly Reason[], still?: readonly StandingFact[]): ("reviewers" | "review")[] {
+  const holds = (pr: string | null | undefined, kinds: readonly Reason[]) => live.some(r => kinds.includes(r)) && (!still || !pr || still.some(f => kinds.includes(f.reason) && prNotice(f.key)?.pr === pr));
+  return [...holds(b?.kind === "reviewers" ? reviewersBriefPr(b) : null, ["reviewers"]) ? [] : ["reviewers" as const], ...holds(b?.kind === "review" ? b.factsPr : null, ["ci", "review"]) ? [] : ["review" as const]];
+}
 /**
  * What a row shows for an agent: a running agent has outlived its last turn's run-state flags and the card that only
  * reported them (`running-is-not-stale`). A card with open questions stays: only the developer closes it.
  */
-export function liveFlag<B extends { kind: string; state: string; questionIds?: string[]; at?: string; source?: string }>(status: string, needs: Needs | null, brief: B | null, turnStartedAt: string | null = null, background = false, waiting = false): { needs: Needs | null; brief: B | null } {
+export function liveFlag<B extends { kind: string; state: string; questionIds?: string[]; at?: string; source?: string; running?: boolean; asks?: boolean }>(status: string, needs: Needs | null, brief: B | null, turnStartedAt: string | null = null, background = false, waiting = false): { needs: Needs | null; brief: B | null } {
+  // a-running-command-needs-nobody: the card stays, its flag doesn't count until the command asks, fails or stops.
+  if (brief?.state === "open" && runsNow(brief)) needs = withoutReasons(needs, ["finished"]);
   // Paseo 0.16 background work still live: the agent isn't finished yet, so a finish waits (shown, not erased).
   if (background) needs = withoutReasons(needs, ["finished"]);
   // The main agent declared a wait (a working or waiting task in its workspace): a finish that states no ask is that
@@ -404,7 +461,7 @@ const plainCopy = <T>(v: T): T => { try { return structuredClone(v); } catch { r
 export function reduce(prev: Entry, event: InboxEvent, now: string): Entry {
   const e: Entry = plainCopy(prev);
   const before = JSON.stringify(e);
-  const flag = (reason: Reason, detail: string, dedupeKey: string, extra: { prKey?: string; title?: string } = {}) => {
+  const flag = (reason: Reason, detail: string, dedupeKey: string, extra: { prKey?: string; title?: string; key?: string } = {}) => {
     if (e.goneAt) return;
     add(e, reason, detail, dedupeKey, now, extra);
     e.lastEventAt = now;
@@ -455,7 +512,7 @@ export function reduce(prev: Entry, event: InboxEvent, now: string): Entry {
       // Invariant 280: an open card that asks keeps its row through the developer's message (cardHoldsRow): a chat
       // message settles nothing, so only its run-state flags go; Done, the card's Reply or record_answer clear it.
       if (e.quota) e.quota = null; // invariant 494: the agent runs again.
-      if (event.from === "tom") { e.needs = cardHoldsRow(e.brief) ? withoutRunState(e.needs) : null; e.snooze = null; e.muteTurn = false; e.dismissedAsk = null; e.lastTomMessageAt = now; }
+      if (event.from === "tom") { if (!cardHoldsRow(e.brief)) markDone(e); e.needs = cardHoldsRow(e.brief) ? withoutRunState(e.needs) : null; e.snooze = null; e.muteTurn = false; e.dismissedAsk = null; e.lastTomMessageAt = now; }
       else { e.needs = withoutRunState(e.needs); if (!e.needs) e.snooze = null; }
       break;
     case "permission": flag("permission", event.detail, `permission:${event.requestId}`); break; // #4
@@ -468,25 +525,29 @@ export function reduce(prev: Entry, event: InboxEvent, now: string): Entry {
       break;
     case "crash": flag("error", event.detail, "error"); break; // #6
     case "paused": if (!seen(e, `paused:${event.pauseId}`)) flag("paused", event.detail, "paused"); break; // #7
-    case "ci": if (!seen(e, event.dedupeKey) && !event.suppressed) flag("ci", event.detail, "ci"); break; // #8
-    case "review": if (!seen(e, event.dedupeKey) && !event.suppressed) flag("review", event.detail, "review"); break; // #9
-    case "reviewers": if (!seen(e, event.dedupeKey)) flag("reviewers", event.detail, "reviewers", { prKey: event.prKey }); break;
-    case "facts_live":
+    case "ci": if (!seen(e, event.dedupeKey) && !event.suppressed) flag("ci", event.detail, "ci", { key: event.dedupeKey }); break; // #8
+    case "review": if (!seen(e, event.dedupeKey) && !event.suppressed) flag("review", event.detail, "review", { key: event.dedupeKey }); break; // #9
+    case "reviewers": if (!seen(e, event.dedupeKey)) flag("reviewers", event.detail, "reviewers", { prKey: event.prKey, key: event.dedupeKey }); break;
+    case "facts_live": {
+      const dead = FACT_REASONS.filter(r => !event.live.includes(r));
+      const away = new Set(event.unfollowed);
+      // A done mark ends with its fact. "reviewers" has no newer key to come back under, so what was told goes with it.
+      if (event.still) { const holds = new Set(event.still.map(f => factSlot(f.key))); eachNotified(e, (kinds, pr) => away.has(pr) ? kinds : without(kinds, k => (k.endsWith(DONE) || k === "reviewers" && k + DONE in kinds) && !holds.has(`${pr} ${k.replace(DONE, "")}`))); }
       if (e.needs) {
-        const dead = FACT_REASONS.filter(r => !event.live.includes(r));
-        // A withdrawn "Add reviewers" may come back (Undo on No review, reviewers removed): forget its key so the same
-        // PR can ask again. CI and threads key on the head or the threads, so a new fact already has a new key.
-        // No PR of this agent asks any more, so every "<pr>:reviewers" key goes.
-        if (dead.includes("reviewers") && e.needs.reasons.some(r => r.reason === "reviewers"))
-          e.notified = Object.fromEntries(Object.entries(e.notified ?? {}).map(([pr, kinds]) => { const { reviewers: _, ...rest } = kinds; return [pr, rest]; }));
+        const flagged = factKinds(e.needs);
+        // A PR that no longer asks may ask again (Undo on No review, reviewers removed): forget its key, so the same PR
+        // can. CI and threads key on the head or the threads, so a new fact already has a new key.
+        const asking = new Set((event.still ?? []).filter(f => f.reason === "reviewers").map(f => prNotice(f.key)?.pr));
+        if (flagged.includes("reviewers") && (event.still || dead.includes("reviewers"))) eachNotified(e, (kinds, pr) => asking.has(pr) || away.has(pr) && kinds["reviewers" + DONE] === kinds.reviewers ? kinds : without(kinds, k => k === "reviewers"));
         // Stop following withdrew the flag, not its fact: forget the notified state of those PRs' withdrawn kinds, so
-        // following again flags a still-current conflict, red head or threads once (invariant 1142). Merged/closed stay.
-        const forget = [...dead.includes("ci") && e.needs.reasons.some(r => r.reason === "ci") ? ["checks"] : [], ...dead.includes("review") && e.needs.reasons.some(r => r.reason === "review") ? ["threads", "conflict"] : []];
-        if (forget.length && event.unfollowed?.some(pr => e.notified?.[pr]))
-          e.notified = Object.fromEntries(Object.entries(e.notified ?? {}).map(([pr, kinds]) => [pr, event.unfollowed!.includes(pr) ? Object.fromEntries(Object.entries(kinds).filter(([k]) => !forget.includes(k))) : kinds]));
-        e.needs = withoutReasons(e.needs, dead); if (!e.needs) e.snooze = null;
+        // following again flags a still-current conflict, red head or threads once (invariant 1142). Merged/closed stay,
+        // and so does what the developer was done with. The same for a PR another agent took over, once it comes back.
+        if (away.size) eachNotified(e, (kinds, pr) => away.has(pr) ? without(kinds, k => k !== "reviewers" && flagged.includes(k) && kinds[k + DONE] !== kinds[k]) : kinds);
+        e.needs = event.still ? needsOf(e.needs.reasons.flatMap(r => standingFlag(r, event.still!, e.notified) ?? [])) : withoutReasons(e.needs, dead);
+        if (!e.needs) e.snooze = null;
       }
       break;
+    }
     case "ask_ended": {
       const brief = e.brief;
       if (brief?.state !== "open" || brief.id !== event.briefId || brief.questionIds.length || !brief.flagged || !e.needs) break;
@@ -510,7 +571,7 @@ export function reduce(prev: Entry, event: InboxEvent, now: string): Entry {
     case "sign_off": { // #13
       if (event.seq !== undefined && event.seq !== e.seq) throw new StaleSignOff();
       if (e.needs || e.snooze) e.undo = { kind: "sign_off", seq: e.seq + 1, prev: e.needs, prevSnooze: e.snooze, set: null, expires: new Date(Date.parse(now) + UNDO_MS).toISOString() };
-      e.needs = null; e.snooze = null; e.signedOffAt = now;
+      markDone(e); e.needs = null; e.snooze = null; e.signedOffAt = now;
       if (event.muteTurn) e.muteTurn = true;
       if (event.dismissed && e.brief?.ask) e.dismissedAsk = { ask: e.brief.ask, kind: e.brief.kind, at: now };
       break;
@@ -523,6 +584,7 @@ export function reduce(prev: Entry, event: InboxEvent, now: string): Entry {
         e.undo = null;
         break;
       }
+      e.notified = notDone(e.notified, u.prev);
       if (!e.needs) { e.needs = u.prev; e.snooze = u.prevSnooze; }
       else if (u.prev) {
         // Something new flagged since: keep it and bring the signed-off reasons back too.
@@ -717,7 +779,9 @@ export const inboxRowSchema = lazySchema(() => z.object({
   /** The open or collapsed brief's one-liner, so every surface says the same thing (section 4). */
   brief: z.object({ kind: z.enum(BRIEF_KINDS), source: z.enum(BRIEF_SOURCES), state: z.enum(BRIEF_STATES), ask: z.string(), questionIds: z.array(z.string()).optional(), at: z.string().optional(),
     /** An add-reviewers brief's PR, so the client withdraws it with the PR's reviewers flag (`withoutWithdrawnAsks`). */ prKey: z.string().optional(),
-    /** Still needed? asks about it (Brief.quiet). */ quiet: z.boolean().optional() }).nullable().optional(),
+    /** Still needed? asks about it (Brief.quiet). */ quiet: z.boolean().optional(),
+    /** When its command last started, asked or ended (`run-on-the-card`): an open card reads its brief again when this moves. */ commandAt: z.string().optional(),
+    /** Its command runs now, so no row offers Done. */ running: z.boolean().optional(), /** And waits for the developer. */ asks: z.boolean().optional(), /** The command that runs. */ command: z.string().optional() }).nullable().optional(),
   /** When the agent's current turn started, if the worker saw it start (status invariant running-is-not-stale). */
   turnStartedAt: z.string().nullable().optional(),
   /** Paseo 0.16: the agent's live background work (shells, tasks); absent means none or a 0.15 host. */
@@ -895,8 +959,7 @@ export function endedPrs(workspaces: readonly { enable_tracking: boolean; archiv
  * the same words once case, punctuation and spacing are set aside. A different ask is news and flags as usual.
  */
 export function sameAsk(a: string, b: string): boolean {
-  const norm = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}#]+/gu, " ").trim();
-  return !!norm(a) && norm(a) === norm(b);
+  return !!plainWords(a) && plainWords(a) === plainWords(b);
 }
 /** What needs_you tells an agent whose restated ask the developer had dismissed. */
 export const DISMISSED_ASK_NOTE = "The developer dismissed this ask: it no longer needs them, so it wasn't flagged again and nothing was sent. Don't raise it again; if something really changed, say what changed in a new ask.";

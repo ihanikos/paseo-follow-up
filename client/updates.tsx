@@ -11,7 +11,7 @@ import { useRoutedRpc as useRpc } from "./fleet";
 import { displayPreferences } from "../shared/display";
 import { OUTSIDE_RUNS_GUIDE, runNotice } from "../shared/outside-run";
 import { READ_WORD } from "../shared/read";
-import { Icon, SettingsAction, SettingsCard, SettingsSection, SettingsSelect, SettingsSwitch, copyText, useToast } from "@getpaseo/plugin/client/ui";
+import { Icon, SettingsAction, SettingsCard, SettingsSelect, SettingsSwitch, copyText, useToast } from "@getpaseo/plugin/client/ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useOptimisticSetting } from "./optimistic-setting";
 import { agentSettingsRpc, dismissUpdateNoticeRpc, installUpdateRpc, retryMoveRpc, setUpdatesRpc, updatesRpc } from "../shared/contracts";
@@ -23,7 +23,7 @@ import { Button, errorText, space, SubmitScope, text, useNow, type Theme } from 
 import { Spinner } from "./motion";
 import { Disclosure } from "./settings-shell";
 import { withAlpha } from "./theme";
-import { Lined, MoreRow, Row, RowsCard, SubBody, SubRow } from "./settings-rows";
+import { Lined, MoreRow, Row, RowsCard, SettingsSection, SubBody, SubRow } from "./settings-rows";
 import { OptionCard } from "./questions";
 import { OptionList } from "./option-list";
 import { ReleaseNotesSheet, VersionNotes, releaseNotesKey, updatesKey } from "./release-notes";
@@ -247,13 +247,13 @@ export function UpdatesSections({ theme, compact, hostLabel }: { theme: Theme; c
   const save = useOptimisticSetting({ queryKey: updatesKey, write: (input: UpdatesChange) => write(input), apply: (v: UpdatesView, input: UpdatesChange) => ({ ...v, ...input }), onSuccess: (_v, input) => { if (input.enable_whats_new != null) void cache.invalidateQueries({ queryKey: releaseNotesKey }); } });
   const view = query.data;
   if (query.isLoading) return <SettingsSkeleton rows={2} control="select" c={c} label="Loading updates" />;
-  if (!view) return <SettingsSection title="Updates"><Text accessibilityRole="alert" style={{ color: c.statusDanger }}>{query.error ? errorText(query.error) : "Couldn't load updates."}</Text></SettingsSection>;
+  if (!view) return <SettingsSection title="Updates" theme={theme} compact={compact}><Text accessibilityRole="alert" style={{ color: c.statusDanger }}>{query.error ? errorText(query.error) : "Couldn't load updates."}</Text></SettingsSection>;
   const updatable = selfUpdates(view.installKind);
   // The title names this host, so what is the same on every host says so.
   const everyHost = (hint: string) => !multi ? hint : `${hint} ${tr("settings.hosts.same")}`;
   const look = { theme, compact }, last = updatable ? view.history[0] : undefined;
   return <>
-    <SettingsSection title={!multi ? tr("settings.updates.title") : tr("settings.hosts.updatesOn", { host: hostLabel })}>
+    <SettingsSection title={!multi ? tr("settings.updates.title") : tr("settings.hosts.updatesOn", { host: hostLabel })} theme={theme} compact={compact}>
       <RowsCard theme={theme}>
         <StatusCard view={view} theme={theme} compact={compact} onWhatsNew={() => setSheet(true)} />
         {/* Never hidden (invariant 469): an install that can't update itself shows both, disabled, with why. */}

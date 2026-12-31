@@ -132,7 +132,7 @@ test("above the options stands only what is still to be started, and all of it a
     const id = await f.card("Start both?", [{ label: "Yes", approves: [x.askPlanId!, y.askPlanId!] }, { label: "Not now" }], context ? { context } : {});
     const before = await f.question(id);
     assert.match(before.background!, /Start with the parser/); assert.match(before.background!, /Keep the old totals/);
-    f.typed("start ACME-12 in a new workspace");
+    f.asks("start ACME-12 in a new workspace");
     let fail = () => {}; const begun = new Promise<void>(reached => { f.world.creating = () => { reached(); return new Promise((_done, no) => { fail = () => no(new Error("no space left")); }); }; });
     await f.confirm(x.askPlanId!);
     const half = await f.question(id);
@@ -157,7 +157,7 @@ test("a card that comes back says what the new agent is told once, however often
     const before = await f.question(id);
     assert.equal(before.background!.split("Step 3:").length - 1, left ? 2 : 1);
     for (let n = 0; n < 3; n++) {
-      f.typed(GO);
+      f.asks(GO);
       let fail = () => {}; const begun = new Promise<void>(reached => { f.world.creating = () => { f.world.creating = null; reached(); return new Promise((_done, no) => { fail = () => no(new Error("no space left")); }); }; });
       const plan = await f.plan(task);
       await f.confirm(plan.planId!); await begun;
@@ -180,7 +180,7 @@ test("a card as full as it can be comes back too", async t => {
   const before = await f.question(id);
   assert.ok(before.background!.length > 3_900 && before.background!.length <= 4_000, String(before.background!.length));
   for (let n = 0; n < 3; n++) {
-    f.typed(GO); f.world.creating = () => { f.world.creating = null; throw new Error("no space left"); };
+    f.asks(GO); f.world.creating = () => { f.world.creating = null; throw new Error("no space left"); };
     await f.confirm((await f.plan(task)).planId!); await f.settle();
     const back = await f.question(id);
     assert.equal(back.closed, null); assert.equal(back.background, before.background);

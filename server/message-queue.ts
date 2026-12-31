@@ -1,8 +1,7 @@
-import { readFile } from "node:fs/promises";
 import { isAbsolute, join, relative } from "node:path";
 import { realpathNearest } from "./write-through";
 import { tmpdir } from "node:os";
-import { envelopeRank, MESSAGE_STUCK_MS, PASEO_UNREACHABLE, PROBE_MS, PROBE_SLOW_MS, PROBE_BACKOFF_AFTER_MS, envelopeText, ambiguousDelay, GONE_REASON, QUEUE_ATTEMPT_MS, QUEUE_CAP_MS, QUEUE_QUIET_MS, QUEUE_HANDED, QUEUE_RECENT, neverLeftDelay, queueFileSchema, queueItemSchema, type QueueFile, type QueueItem, type QueueItemInput, type NewQueueItem, type QueueKind, type DeliveryReceipt, deliveryReceipt } from "../shared/queue";
+import { envelopeRank, MESSAGE_STUCK_MS, PASEO_UNREACHABLE, PROBE_MS, PROBE_SLOW_MS, PROBE_BACKOFF_AFTER_MS, envelopeText, ambiguousDelay, GONE_REASON, QUEUE_ATTEMPT_MS, QUEUE_CAP_MS, QUEUE_QUIET_MS, QUEUE_HANDED, QUEUE_RECENT, neverLeftDelay, queueItemSchema, readQueue, writtenQueue, type QueueFile, type QueueItem, type QueueItemInput, type NewQueueItem, type QueueKind, type DeliveryReceipt, deliveryReceipt } from "../shared/queue";
 import { ConversationGone, DeliveryDeferred, idRefused, realTimers, stableMessageId, withDeadline, type Timers } from "./delivery";
 import { WriteBehind, type WriteHealth } from "./write-behind";
 import type { Workspace } from "../shared/model";
@@ -132,7 +131,7 @@ export class MessageQueue {
   constructor(readonly directory: string, private courier: Courier, o: { health?: WriteHealth; writeMs?: number; images?: QueueImages } = {}) {
     this.scale = queueTimeScale(directory);
     this.images = o.images ?? null;
-    this.writer = new WriteBehind<QueueFile>({ path: join(directory, QUEUE_FILE), encode: v => JSON.stringify(v), delayMs: o.writeMs ?? 1_000, health: o.health });
+    this.writer = new WriteBehind<QueueFile>({ path: join(directory, QUEUE_FILE), encode: v => JSON.stringify(writtenQueue(v)), forget: () => undefined /* read once, by start-up, with the lock held; nothing is saved before that */, delayMs: o.writeMs ?? 1_000, health: o.health });
   }
 
   register(kind: QueueKind, channel: Channel): void { this.channels.set(kind, channel); }
@@ -144,7 +143,7 @@ export class MessageQueue {
    */
   async load(): Promise<void> {
     let file: QueueFile = { version: 1, items: [], recent: [], handed: [], migrations: [] };
-    try { file = queueFileSchema.parse(JSON.parse(await readFile(join(this.directory, QUEUE_FILE), "utf8"))); }
+    try { file = readQueue(JSON.parse(await this.writer.read())); }
     catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") console.warn(`[follow-up] queue.json unreadable, starting empty: ${error instanceof Error ? error.message : String(error)}`); }
     for (const item of file.items) {
       // A stopped task's wake an older version left waiting: nothing sends those any more.
@@ -215,6 +214,10 @@ export class MessageQueue {
    * `recent`). Every return, the first or a repeat, waits for queue.json to hold it: a failed write throws, so the
    * caller keeps its copy and tries again; a quiet return means the batch is on disk. False when the key was taken before.
    */
+  /** When the oldest part of the message that goes out under this id was written. */
+  writtenAt(messageId: string): string | undefined {
+    return [...this.items.values()].filter(i => i.envelope?.messageId === messageId).map(i => i.createdAt).sort()[0];
+  }
   async enqueueOnce(handoff: string, input: NewQueueItem): Promise<boolean> {
     const first = !this.handed.includes(handoff);
     if (first) {
@@ -465,7 +468,11 @@ export class MessageQueue {
   private async neverLeft(item: QueueItem, reason: string): Promise<void> {
     item.attempts++;
     const unreachable = reason === PASEO_UNREACHABLE && !item.envelope && !!this.courier.probe;
-    if (unreachable) this.outageSince ??= this.now();
+    if (unreachable && this.outageSince === null) {
+      this.outageSince = this.now();
+      // Once per outage: the tries after it are the probe's, and say nothing.
+      console.warn("[follow-up] Paseo can't be reached: a message waits in the queue and goes when Paseo is back");
+    }
     Object.assign(item, { state: item.envelope ? "uncertain" : "queued", reason, nextAt: this.iso(unreachable ? this.probeDelay() : neverLeftDelay(item.attempts) * this.scale) });
     await this.project(item); this.save();
     if (unreachable) this.armProbe();

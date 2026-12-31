@@ -1,9 +1,10 @@
-import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { answerReport, type AnswerEvent } from "../shared/answer-report";
 import type { RelayOrigin } from "../shared/relay";
+import { backoffMs } from "../shared/channel";
 import { cacheAge } from "../shared/cache-age";
 import { writeFileAtomic } from "./atomic-write";
+import { jsonIfThere as json } from "./kept-file";
 import { RELAY_FILE, type RelayRequest } from "./relay-return";
 
 /**
@@ -11,16 +12,17 @@ import { RELAY_FILE, type RelayRequest } from "./relay-return";
  * developer comes back to the Assistant as a message, wherever they asked (Slack, Telegram, its chat in Paseo), and the
  * Assistant tells them. One when the request settles (the answer, or why there is none), and one when an agent has had
  * it for ten minutes, which says so when its turn was stopped or failed; one stopped after that is told once more, ten
- * minutes after it stopped. A withdrawn request says nothing.
+ * minutes after it stopped. A withdrawn request says nothing, whatever its agent still replies. An answer that comes after that (`late`) is told as a
+ * correction, once for each, however long after: what the Assistant said before may be wrong.
  *
  * Only a request seen while it was asking is told: `answers.json` keeps the ids, so an old answer is never told again.
  * Without a request through the Assistant nothing is read, written or timed.
  */
 
-export type AnswerRequest = Omit<RelayRequest, "origin"> & { ask: string; via?: string; origin?: RelayOrigin | null };
+export type AnswerRequest = Omit<RelayRequest, "origin"> & { ask: string; via?: string; origin?: RelayOrigin | null; late?: number; withdrawn?: boolean };
 
 /** `ended`: its agent's last turn was cut short, and whether that was told (an-agent-that-stopped-says-so). */
-type Asked = { id: string; at: number; told: number | null; slow: number | null; ended?: { how: "stopped" | "failed"; at: number; told: boolean } | null };
+type Asked = { id: string; at: number; told: number | null; slow: number | null; ended?: { how: "stopped" | "failed"; at: number; told: boolean } | null; /** The last correction it was told (AnswerRequest.late). */ late?: number };
 type State = { version: 1; asked: Asked[] };
 
 export const ANSWERS_FILE = "answers.json";
@@ -29,6 +31,8 @@ export const ANSWER_SLOW_MS = 10 * 60_000;
 /** A message that couldn't be queued (no Assistant right now) is tried again this much later, then twice that, at most an hour. */
 export const ANSWER_RETRY_MS = 60_000;
 const RETRY_MAX_MS = 3_600_000;
+/** A file that couldn't be read is read again this much later, then longer each time, at most a minute (a-failed-read-is-not-nothing). */
+const READ_RETRY_MS = 2_000;
 const KEPT = 300;
 const KEEP_MS = 7 * 24 * 3_600_000;
 
@@ -55,6 +59,10 @@ export class AnswersBack {
   private timer: ReturnType<typeof setTimeout> | null = null;
   private stopped = false;
   private failures = 0;
+  /** Failed reads in a row: their waits grow to a minute, apart from the ones after a failed send. */
+  private unread = 0;
+  /** How each agent's newest turn ended, until that is in the state: a file that can't be read now never loses it. */
+  private readonly ends = new Map<string, { how: "finished" | "stopped" | "failed"; at: number }>();
   private readonly now: () => number;
   constructor(private readonly o: AnswersBackOptions) { this.now = o.now ?? Date.now; }
 
@@ -74,25 +82,37 @@ export class AnswersBack {
 
   /** A turn of an agent ended: what it owes waits for nothing while that turn was cut short and no other runs. */
   async turnEnded(agentId: string, how: "finished" | "stopped" | "failed", at: number): Promise<void> {
-    await this.running;
-    const owed = this.latest.filter(r => mine(r) && r.state === "asking" && r.askedOf === agentId && !!r.deliveredAt && Date.parse(r.deliveredAt) <= at);
-    if (!owed.length || this.stopped) return;
-    const s = await this.read();
+    await this.running?.catch(() => undefined);
+    if (this.stopped || !this.owes(agentId, at).length) return;
+    this.ends.set(agentId, { how, at });
+    const s = await this.read(); // a failed one: `sweep` is already due again, and takes it in then
+    if (this.takeEnds(s)) { await this.save(s); await this.changed(this.latest); }
+  }
+  private owes(agentId: string, at: number): AnswerRequest[] { return this.latest.filter(r => mine(r) && r.state === "asking" && r.askedOf === agentId && !!r.deliveredAt && Date.parse(r.deliveredAt) <= at); }
+  private takeEnds(s: State): boolean {
     let dirty = false;
-    for (const a of s.asked) if (owed.some(r => r.id === a.id) && a.told === null && !a.ended?.told && (how !== "finished" || a.ended)) { a.ended = how === "finished" ? null : { how, at, told: false }; dirty = true; }
-    if (dirty) { await this.save(s); await this.changed(this.latest); }
+    for (const [agentId, { how, at }] of this.ends) {
+      const owed = this.owes(agentId, at);
+      for (const a of s.asked) if (owed.some(r => r.id === a.id) && a.told === null && !a.ended?.told && (how !== "finished" || a.ended)) { a.ended = how === "finished" ? null : { how, at, told: false }; dirty = true; }
+    }
+    this.ends.clear();
+    return dirty;
   }
 
   private async sweep(requests: readonly AnswerRequest[]): Promise<void> {
-    const s = await this.read();
+    const s = await this.read().catch(error => { this.lookIn(backoffMs(++this.unread, { min: READ_RETRY_MS, max: ANSWER_RETRY_MS })); throw error; }); // unreadable isn't "nothing asked": again later
+    this.unread = 0;
     const now = this.now();
     let dirty = false, due = Infinity, failed = false;
     // Every open one is on disk before anything is told, so a restart in between still knows it was open.
     for (const r of requests) if (r.state === "asking" && !s.asked.some(a => a.id === r.id)) { s.asked.push({ id: r.id, at: now, told: null, slow: null }); dirty = true; }
+    // A correction of one whose entry is gone (settled long ago, before entries were kept as long as their request).
+    for (const r of requests) if (r.late && r.state !== "asking" && !s.asked.some(a => a.id === r.id)) { s.asked.push({ id: r.id, at: now, told: now, slow: null }); dirty = true; }
+    if (this.takeEnds(s)) dirty = true;
     if (dirty) await this.save(s);
     for (const r of requests) {
       const a = s.asked.find(x => x.id === r.id);
-      if (!a || a.told !== null) continue;
+      if (!a || a.told !== null && (r.late ?? 0) <= (a.late ?? 0)) continue;
       const event = settled(r);
       if (event === "asking") {
         if (!r.deliveredAt) continue;
@@ -106,16 +126,21 @@ export class AnswersBack {
         a.slow ??= now;
         if (ended) ended.told = true;
       } else {
-        if (event && !await this.tell(r, event, `answer:${r.id}`)) { failed = true; continue; }
+        if (event && !await this.tell(r, r.late && event.kind === "answered" ? { ...event, late: true } : event, `answer:${r.id}${r.late ? `:${r.late}` : ""}`)) { failed = true; continue; }
         a.told = now;
+        if (r.late) a.late = r.late;
       }
       await this.save(s);
     }
     this.failures = failed ? this.failures + 1 : 0;
-    if (failed) due = Math.min(due, now + Math.min(RETRY_MAX_MS, ANSWER_RETRY_MS * 2 ** (this.failures - 1)));
+    if (failed) due = Math.min(due, now + this.retryMs(this.failures));
+    this.lookIn(due - now);
+  }
+  private retryMs(failures: number): number { return Math.min(RETRY_MAX_MS, ANSWER_RETRY_MS * 2 ** (failures - 1)); }
+  private lookIn(ms: number): void {
     if (this.timer) { clearTimeout(this.timer); this.timer = null; }
-    if (this.stopped || due === Infinity) return;
-    this.timer = setTimeout(() => { this.timer = null; void this.changed(this.latest).catch(error => this.o.log?.(`an answer for the Assistant waits: ${why(error)}`)); }, Math.max(0, due - now));
+    if (this.stopped || ms === Infinity) return;
+    this.timer = setTimeout(() => { this.timer = null; void this.changed(this.latest).catch(error => this.o.log?.(`an answer for the Assistant waits: ${why(error)}`)); }, Math.max(0, ms));
     (this.timer as { unref?: () => void }).unref?.();
   }
 
@@ -136,17 +161,19 @@ export class AnswersBack {
   }
   private async save(s: State): Promise<void> {
     const now = this.now();
-    s.asked = s.asked.filter(a => a.told === null ? cacheAge(now, a.at) < 31 * 24 * 3_600_000 : cacheAge(now, a.told) < KEEP_MS).slice(-KEPT);
+    // One whose request is still kept stays: a correction can come as long.
+    const kept = new Set(this.latest.filter(mine).map(r => r.id));
+    s.asked = s.asked.filter(a => kept.has(a.id) || (a.told === null ? cacheAge(now, a.at) < 31 * 24 * 3_600_000 : cacheAge(now, a.told) < KEEP_MS)).filter((a, i, all) => kept.has(a.id) || i >= all.length - KEPT);
     await writeFileAtomic(join(this.o.directory, ANSWERS_FILE), JSON.stringify(s), { mkdir: true });
   }
 }
 
 const why = (error: unknown) => String((error as Error)?.message ?? error).slice(0, 200);
-const json = async <T>(path: string): Promise<T | null> => { try { return JSON.parse(await readFile(path, "utf8")) as T; } catch { return null; } };
 
 /** What the Assistant hears about a request as it is now; null once the developer withdrew it. */
 function settled(r: AnswerRequest): AnswerEvent | "asking" | null {
   if (r.state === "asking") return "asking";
+  if (r.withdrawn) return null;
   if (r.state === "failed") return { kind: "failed", why: r.error };
   if (r.state !== "answered" && r.state !== "chat") return null;
   return r.answer?.trim() ? { kind: "answered", answer: r.answer } : { kind: "unread" };

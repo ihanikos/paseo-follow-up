@@ -55,12 +55,12 @@ export const landedOnScreen = (was: ContextRequest["state"] | undefined, r: Pick
 export const ANSWER_LINES = 3;
 export const clampsAnswer = (r: Pick<ContextRequest, "via" | "answer">) => r.via === "chat" && !!r.answer;
 /** How a question ended, in a word, for the history list and `context_requests`. */
-export function questionOutcome(r: Pick<ContextRequest, "state" | "answer" | "done" | "task"> & { via?: ContextRequest["via"] }): string {
+export function questionOutcome(r: Pick<ContextRequest, "state" | "answer" | "done" | "task"> & Partial<Pick<ContextRequest, "via" | "late">>): string {
   if (r.task) return "Made a task";
   if (r.state === "asking") return "Asking";
   if (r.state === "withdrawn") return r.via === "chat" ? "Removed" : "Withdrawn";
   if (r.state === "failed") return "Couldn't ask";
-  const how = r.state === "chat" ? r.answer ? "Answered · from its chat" : "Answered in its chat" : "Answered";
+  const how = r.late ? "Answered · corrected" : r.state === "chat" ? r.answer ? "Answered · from its chat" : "Answered in its chat" : "Answered";
   return r.done ? `${how} · done` : how;
 }
 

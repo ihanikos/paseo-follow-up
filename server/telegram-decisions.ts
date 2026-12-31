@@ -1,16 +1,16 @@
 import { createHash } from "node:crypto";
-import { readFile } from "node:fs/promises";
+import { jsonIfThere } from "./kept-file";
 import { join } from "node:path";
 import { writeFileAtomic } from "./atomic-write";
 import { OTHER, cameBack, questionText, replacedBy, underTitle } from "../shared/questions";
 import { clipText } from "../shared/clip-text";
-import { linkify, type TextRun } from "../shared/links";
+import { clipLinked, linkify, type TextRun } from "../shared/links";
 import { askPrs } from "../shared/presentation";
 import { NotWhole, wholeInChat } from "./card-acts";
 import { CardChanged, onALine, startButton, startsOf, type Shown } from "./held-plans";
-import { buttonLabels, hasLine, namesOption, parts, recommendedIn, SHOWS, sideBySide, startsWithTitle } from "./line-decision";
+import { buttonLabels, hasLine, namesOption, optionsApart, parts, recommendedIn, SHOWS, sideBySide, startsWithTitle } from "./line-decision";
 import { botText } from "./telegram-text";
-import type { OutPicture } from "./telegram-pictures";
+import { missingNote, type OutPicture } from "./telegram-pictures";
 
 /**
  * a-decision-asked-on-telegram-is-answered-there: a decision an agent opens (ask_question, a needs_you decision)
@@ -41,7 +41,7 @@ export type DecisionQuestion = {
   links?: readonly { card?: string; url?: string; label?: string }[];
   /** The starts its options run (a-press-runs-its-plan): said in the message. */
   plans?: unknown[];
-  /** Not on a line, but for why a card came back when that stands there (`cameBack`). */
+  /** Not on a line, but for why it asks when the question only says its title again, and why a card came back (`cameBack`). */
   background?: string | null;
 };
 
@@ -59,6 +59,10 @@ export type DecisionText = {
   copied: (text: string) => string;
   /** What a decision asks, as a line of its own above its words. */
   asks: (title: string) => string;
+  /** How many characters the line takes in one message, less room for the line added once it is answered. */
+  max?: number;
+  /** How many it takes with that line in it. */
+  most?: number;
   /** The line has a style for the recommended option's button. */
   highlights?: boolean;
   /** A message as the developer reads it. */
@@ -114,8 +118,19 @@ type Open<C> = {
 };
 /** A decision to put under the Assistant's message; `question` null when there is none by that id. `text`: its own words, when several go. */
 export type PutDecision = { workspaceId: string; questionId: string; question: DecisionQuestion | null; text?: string };
-/** `messages`: each as the developer reads it, with its buttons and what stands behind them. `notSent`: which didn't go, and why. */
-export type Put<C> = { id: C | null; messages: string[]; duplicate?: true; notSent?: string[] };
+/**
+ * `messages`: each that goes with this send, as the developer reads it, with its buttons and what stands behind them. One
+ * that went out before under the key isn't among them: `duplicate` when that is all of them, else `before` names it.
+ * `sent`: something is out, the opening line too. `notSent`: which didn't go, and why.
+ */
+export type Put<C> = { id: C | null; sent: boolean; messages: string[]; duplicate?: true; before?: string[]; notSent?: string[] };
+/**
+ * What a send put on the line, as its redaction left it then: the words, the captions in their order, and the labels of
+ * the buttons that went. The read-back shows these; filtering again could give what later rules make of them.
+ */
+export type SentWords = { text: string; captions?: readonly string[]; labels?: readonly { text: string; data: string }[] };
+/** A message that is out: its id, what went (`read`), and with pictures how many went and the notes about the others. `before`: it went earlier, under the same key. */
+export type Out<C> = { id: C; pictures?: number; notes?: readonly string[]; before?: boolean; read?: SentWords };
 /** Some of it went out and the rest didn't: the same key sends only the rest. */
 export class PartlySent extends Error {}
 /** What became of a message for the line itself. */
@@ -137,15 +152,15 @@ export type DecisionsOptions<C extends number | string = number> = {
   directory: string;
   /** The connected bot, or null. A message sent by another bot is never edited or answered through this one. */
   bot: () => Promise<string | null>;
-  /** Through the line's one outgoing path (filter, once per key); a reply to it threads to `agentId`. Null: not sent. */
+  /** Through the line's one outgoing path (filter, once per key); a reply to it threads to `agentId`. The id alone: all of it went, now. Null: not sent. */
   send: (route: DecisionRoute<C>, text: string, key: string, agentId: string, buttons: Button[][], pictures: readonly OutPicture[],
     /** The words are the developer's text to copy: a line with markup of its own (Slack) sends them as plain text. */
-    plain?: boolean) => Promise<C | null>;
+    plain?: boolean) => Promise<Out<C> | C | null>;
   /**
    * What the line shows of a text once it hid what it must (redaction); null: it can't say. A press does only what stood
-   * there whole, so without this no option that does something is pressed on the line.
+   * there whole, so without this no option that does something is pressed on the line. `plain`: a button's label or a note, no markup.
    */
-  shown?: (text: string) => Promise<string | null>;
+  shown?: (text: string, plain?: boolean) => Promise<string | null>;
   /** The question as it is now, for what a press shows of it. */
   question?: (workspaceId: string, questionId: string) => Promise<DecisionQuestion | null>;
   /** The most characters one message holds, and one that must stay in one piece to be copied. */
@@ -219,15 +234,21 @@ export class TelegramDecisions<C extends number | string = number> {
     // an-ask-shows-its-links: what the words name is a link in them; every other page the question links stands under it.
     const known = askPrs(this.o.prs ? await this.o.prs(workspaceId).catch(() => []) : [], q.links ?? []);
     // a-card-that-came-back says why above its question, and the question only when it says more than the title.
-    const back = cameBack(q), said = underTitle(q.question, q.title);
+    // Why it asks stands under a title that says it all; without one, nothing does.
+    const back = cameBack(q), under = underTitle(q.question, q.title), said = back ? under : under || q.background || "";
     const question = back && !said.startsWith(back) ? [back, said].filter(Boolean).join("\n") : said;
     const links = questionText(question, q.links ?? [], false, known.changes).below.flatMap(l => l.url ? [{ url: l.url, label: l.label?.trim() || l.url }] : []);
     const name = await this.o.name(workspaceId);
-    const text = (marked ? `${this.text.straight(name)}\n` : "") + this.text.decision(name, { title: q.title, question, options: q.options.map(o => { const { label, under } = onALine(q, o); return { letter: o.letter, label, under }; }), recommend: q.recommend ?? null, cards, asked: linkify(question, known), links, ...(again ? { again: true } : {}) });
+    const written = (question: string) => (marked ? `${this.text.straight(name)}\n` : "") + this.text.decision(name, { title: q.title, question, options: q.options.map(o => { const { label, under } = onALine(q, o); return { letter: o.letter, label, under }; }), recommend: q.recommend ?? null, cards, asked: linkify(question, known), links, ...(again ? { again: true } : {}) });
+    // Too long for the line: what stands under the title gets shorter, never the title, the options or how to answer.
+    let text = written(question);
+    const over = () => this.text.read(text).length - (this.text.max ?? Infinity);
+    for (let keep = question.length; keep && over() > 0;) { keep = Math.max(0, keep - over()); text = written(keep > 1 ? clipLinked(question, keep, known) : ""); }
     const buttons = this.buttons(token, options, q), shows = showsOf(q);
     await this.hide(options, text, q);
-    const messageId = await this.withAlbum(album.pictures, with_ => this.o.send(route, text, key, agentId, buttons, with_));
-    if (messageId === null) return "refused";
+    const out = await this.withAlbum(album.pictures, with_ => this.out(route, text, key, agentId, buttons, with_));
+    if (out === null) return "refused";
+    const messageId = out.id;
     await this.keep(s, [{ token, chatId: route.chatId, bot: route.bot, messageId, ...(this.o.threadOf ? { thread: this.o.threadOf(route, messageId) } : {}), workspaceId, questionId: q.id, agentId, text, options, at: this.now(), settled: null, ...(shows.length ? { shows } : {}), ...(again ? { again } : {}) }]);
     // a-press-runs-its-plan: what its older messages showed is over. One that saw the card close said "Closed in Paseo", which is no longer so.
     if (again) await this.endStale(s, here.filter(x => (x.settled === null || x.closed && !x.stale) && x.bot === route.bot), s.open.at(-1)!);
@@ -275,7 +296,11 @@ export class TelegramDecisions<C extends number | string = number> {
    * The album failing (a network error, or anything else that throws) never keeps the question off the line: it goes
    * alone under the same key (a refused album already falls back to its words inside the send).
    */
-  private withAlbum(pictures: readonly OutPicture[], send: (with_: readonly OutPicture[]) => Promise<C | null>): Promise<C | null> {
+  private async out(...what: Parameters<DecisionsOptions<C>["send"]>): Promise<Out<C> | null> {
+    const r = await this.o.send(...what);
+    return r === null ? null : typeof r === "object" ? r : { id: r, pictures: what[5].length };
+  }
+  private withAlbum(pictures: readonly OutPicture[], send: (with_: readonly OutPicture[]) => Promise<Out<C> | null>): Promise<Out<C> | null> {
     return send(pictures).catch(error => {
       if (!pictures.length) throw error;
       this.o.log?.(`${this.line}: a decision's pictures couldn't go; the question goes alone: ${why(error)}`);
@@ -321,30 +346,25 @@ export class TelegramDecisions<C extends number | string = number> {
       for (const x of each) if (!sent(x) && !over.some(y => y.workspaceId === x.workspaceId && y.questionId === x.questionId)) ready.push(await this.compose(route, by, x.key, x.workspaceId, x.questionId, x.question!, x.words));
       let went = had.length > 0, id: C | null = null;
       if (several && text.trim() && !had.length) {
-        messages.push(await this.asRead(text.trim()));
-        if (!o.dry) { if (await this.o.send(route, text.trim(), `${key}:opening`, by, [], []) === null) return null; went = true; }
+        const out = o.dry ? null : await this.out(route, text.trim(), `${key}:opening`, by, [], []);
+        if (!o.dry) { if (out === null) return null; went = true; }
+        if (!out?.before) messages.push(await this.asRead(text.trim(), [], null, 0, [], out?.read));
       }
-      const out: string[] = [];
+      const out: string[] = [], before = had.map(y => `${y.questionId} in ${y.workspaceId}`);
       for (const x of each) {
         const kept = sent(x), name = `${x.questionId} in ${x.workspaceId}`;
-        if (kept) {
-          id ??= kept.messageId;
-          const asks = s.open.filter(y => y.put === kept.put), drawn = this.draw(asks);
-          const buttons = asks.length > 1 ? drawn.buttons : kept.settled === null && x.question ? this.buttons(kept.token, kept.options, x.question) : [];
-          const words = await this.asRead(drawn.text, buttons, asks.length > 1 ? null : x.question);
-          if (!messages.includes(words)) messages.push(words);
-          continue;
-        }
+        if (kept) { id ??= kept.messageId; continue; }
         const next = ready.find(y => y.open.workspaceId === x.workspaceId && y.open.questionId === x.questionId);
         if (!next) continue;
         const { open, pictures, buttons } = next;
-        const words = await this.asRead(open.text.trimEnd(), buttons, x.question, pictures.length);
-        if (o.dry) { messages.push(words); continue; }
+        const words = (pictures: number, notes: readonly string[] = [], went?: SentWords) => this.asRead(open.text.trimEnd(), buttons, x.question, pictures, notes, went);
+        if (o.dry) { const note = missingNote(pictures); messages.push(await words(pictures.filter(p => "bytes" in p).length, note ? [note] : [])); continue; }
         try {
-          const messageId = await this.withAlbum(pictures, with_ => this.o.send(route, open.text.trimEnd(), x.key, by, buttons, with_));
-          if (messageId === null) { notSent.push(`${name} was held back by this line's redaction.`); continue; }
-          open.messageId = messageId; if (this.o.threadOf) open.thread = this.o.threadOf(route, messageId);
-          went = true; id ??= messageId; out.push(name); messages.push(words);
+          const gone = await this.withAlbum(pictures, with_ => this.out(route, open.text.trimEnd(), x.key, by, buttons, with_));
+          if (gone === null) { notSent.push(`${name} was held back by this line's redaction.`); continue; }
+          open.messageId = gone.id; if (this.o.threadOf) open.thread = this.o.threadOf(route, gone.id);
+          went = true; id ??= gone.id; out.push(name);
+          if (gone.before) before.push(name); else messages.push(await words(gone.pictures ?? 0, gone.notes, gone.read));
           await this.keep(s, [open]);
         } catch (error) {
           if (!went || !several) throw error;
@@ -352,7 +372,8 @@ export class TelegramDecisions<C extends number | string = number> {
         }
       }
       if (!o.dry && !went) return null;
-      return { id, messages, ...(had.length === each.length && !saves ? { duplicate: true as const } : {}), ...(notSent.length ? { notSent } : {}) };
+      const all = had.length === each.length && !saves;
+      return { id, sent: !o.dry, messages, ...(all ? { duplicate: true as const } : before.length ? { before } : {}), ...(notSent.length ? { notSent } : {}) };
     });
   }
   /** One decision's message: what it asks, the words, a line for each option they don't name, what stays in Paseo, and its buttons. */
@@ -363,7 +384,7 @@ export class TelegramDecisions<C extends number | string = number> {
     const letters = q.options.map(o => o.letter), pick = letters.find(l => l === q.recommend && !startsOf(q as Startable, l) && namesOption(words, l)), marked = pick ? recommendedIn(words, pick, letters) : words;
     const lines = q.options.filter(o => startsOf(q as Startable, o.letter) || !namesOption(words, o.letter) || marked === null && !hasLine(words, o.letter, letters)).map(o => { const { label, under } = onALine(q, o); return { line: `${o.letter}. ${label}${q.recommend === o.letter ? " (Recommended)" : ""}`, under }; });
     const title = q.title.replace(/\s+/g, " ").trim();
-    const text = [...(startsWithTitle(this.text.read(words), title) ? [] : [this.text.asks(title)]), marked ?? words, ...(lines.length ? [this.text.escaped(lines.map(l => [l.line, l.under].filter(Boolean).join("\n")).join(lines.some(l => l.under) ? "\n\n" : "\n"))] : []), ...(missing.length ? [missing.map(m => this.text.escaped(`In Paseo: ${m}`)).join("\n")] : []), ""].join("\n\n");
+    const text = [...(startsWithTitle(this.text.read(words), title) ? [] : [this.text.asks(title)]), optionsApart(marked ?? words, letters), ...(lines.length ? [this.text.escaped(lines.map(l => [l.line, l.under].filter(Boolean).join("\n")).join(lines.some(l => l.under) ? "\n\n" : "\n"))] : []), ...(missing.length ? [missing.map(m => this.text.escaped(`In Paseo: ${m}`)).join("\n")] : []), ""].join("\n\n");
     if (this.text.read(text).length + ENDING_ROOM > (this.o.longest ?? Infinity)) throw new Error(`Nothing was sent: the message for ${questionId} in ${workspaceId} is longer than this line takes. Say it in fewer words.`);
     const token = handle(key, workspaceId, questionId);
     await this.hide(options, text.trimEnd(), q);
@@ -380,14 +401,16 @@ export class TelegramDecisions<C extends number | string = number> {
       ...sideBySide(shows.map((w): Button => ({ text: w === TEXT ? this.text.showText : this.text.showTold(starting > 1 ? w : null), data: `qs:${token}:${w}` }))),
     ];
   }
-  /** A message for the one who sends it: as the developer reads it, then its buttons and what each of the others shows. */
-  private async asRead(text: string, buttons: readonly (readonly Button[])[] = [], q: DecisionQuestion | null = null, pictures = 0): Promise<string> {
-    const seen = this.o.shown ? await this.o.shown(text).catch(() => null) : text;
+  /** A message for the one who sends it: as the developer reads it, then its buttons and what each of the others shows. `went`: what the send says went; without it (a dry run) the line's redaction as it is now. */
+  private async asRead(text: string, buttons: readonly (readonly Button[])[] = [], q: DecisionQuestion | null = null, pictures = 0, notes: readonly string[] = [], went?: SentWords): Promise<string> {
+    const seen = went ? went.text : this.o.shown ? await this.o.shown(text).catch(() => null) : text;
     if (seen === null) return "(This line's redaction holds this message back.)";
-    const rows = buttons.map(row => row.map(b => `[${b.text}${b.primary && this.text.highlights ? " (highlighted)" : ""}]`).join(" ")).join("\n");
+    // A label and a note pass the line's redaction on their own, as they do when they go out: one it drops isn't there.
+    const plain = async (t: string) => this.o.shown ? this.o.shown(t, true).catch(() => null) : t;
+    const rows = (await Promise.all(buttons.map(async row => (await Promise.all(row.map(async b => { const label = went ? went.labels?.find(l => l.data === b.data)?.text ?? null : await plain(b.text); return label === null ? "" : `[${label}${b.primary && this.text.highlights ? " (highlighted)" : ""}]`; }))).filter(Boolean).join(" ")))).filter(Boolean).join("\n");
     const behind = [];
     if (q) for (const b of buttons.flat()) if (b.data.startsWith("qs:")) { const it = await this.behind(q, b.data.slice(b.data.lastIndexOf(":") + 1)); if (it) behind.push(`[${b.text}] shows:\n${"refused" in it ? this.text.showRefused : it.messages.map(m => m.text).join("\n")}`); }
-    return [pictures ? `(${pictures} ${pictures === 1 ? "picture" : "pictures"} just before it)` : "", this.text.read(seen).trimEnd(), rows, ...behind].filter(Boolean).join("\n\n");
+    return [pictures ? `(${pictures} ${pictures === 1 ? "picture" : "pictures"} just before it)` : "", ...(went ? notes : await Promise.all(notes.map(plain))).map(n => n ?? ""), this.text.read(seen).trimEnd(), rows, ...behind].filter(Boolean).join("\n\n");
   }
   /**
    * What a button shows of a card, whole, as the messages it goes in (unescaped; `plain`: every character stays as it is),
@@ -428,9 +451,9 @@ export class TelegramDecisions<C extends number | string = number> {
       let told: string | null = null;
       try {
         for (const [i, m] of it.messages.entries()) {
-          const sent = await this.o.send({ chatId: x.chatId, bot: x.bot, replyTo: x.thread ?? x.messageId }, m.plain ? t.decisionCopy(m.text) : t.escaped(m.text), `show:${x.token}:${id}:${i}`, x.agentId, [], [], m.plain);
+          const sent = await this.out({ chatId: x.chatId, bot: x.bot, replyTo: x.thread ?? x.messageId }, m.plain ? t.decisionCopy(m.text) : t.escaped(m.text), `show:${x.token}:${id}:${i}`, x.agentId, [], [], m.plain);
           if (sent === null) { told = t.showRefused; break; }
-          if (!now.ids.includes(sent)) now.ids.push(sent);
+          if (!now.ids.includes(sent.id)) now.ids.push(sent.id);
         }
         if (!told) now.done = true;
       } catch (error) { this.o.log?.(`${this.line}: what a decision shows couldn't go: ${why(error)}`); told = t.showFailed; }
@@ -567,7 +590,7 @@ export class TelegramDecisions<C extends number | string = number> {
         const how = q?.answer ? { by: x.put && q.answer.by === "agent" ? "agent" as const : "paseo" as const, letter: option?.letter ?? null, label: option?.label ?? null, words: q.answer.words ?? null } : "closed" as const;
         if (how === "closed") x.closed = true;
         if (x.put) { x.outcome = this.outcome(how); redraw.set(x.put, x); }
-        else try { await this.o.edit(x.chatId, x.messageId, this.text.decided(x.text, how)); } catch (error) { this.o.log?.(`${this.line}: a decision's message couldn't be updated: ${String((error as Error)?.message ?? error).slice(0, 200)}`); }
+        else try { await this.o.edit(x.chatId, x.messageId, this.decided(x.text, how)); } catch (error) { this.o.log?.(`${this.line}: a decision's message couldn't be updated: ${String((error as Error)?.message ?? error).slice(0, 200)}`); }
         const next = q?.answer ? null : replacedBy(q?.closed);
         if (next) x.replacedBy = next;
         x.settled = this.now(); dirty = true;
@@ -605,11 +628,18 @@ export class TelegramDecisions<C extends number | string = number> {
       await this.save(s);
       for (const y of same) await this.redraw(s, y);
       if (same.length) await this.save(s);
-      if (!x.put) await this.o.edit(x.chatId, x.messageId, this.text.decided(x.text, how)).catch(() => undefined);
+      if (!x.put) await this.o.edit(x.chatId, x.messageId, this.decided(x.text, how)).catch(() => undefined);
       return option ? this.text.decisionSent(letter, option.label) : null;
     });
   }
 
+  /** Its message with how it ended. Words of theirs that don't fit in it are shown shorter; the recorded answer has them whole. */
+  private decided(text: string, how: Parameters<DecisionText["decided"]>[1]): string {
+    const all = this.text.decided(text, how), over = this.text.read(all).length - (this.text.most ?? Infinity);
+    if (over <= 0 || typeof how === "string" || !how.words) return all;
+    const keep = new Intl.Segmenter().segment(how.words).containing(Math.max(0, how.words.length - over - 1))?.index ?? 0;
+    return this.text.decided(text, { ...how, words: clipText(how.words, keep + 1) });
+  }
   /** How one ended, as a line of its own; the developer's own words cut to a line. */
   private outcome(how: Parameters<DecisionText["decided"]>[1]): string {
     return this.text.decided("", typeof how === "string" ? how : { ...how, label: how.label && clipText(how.label, TITLE_MAX), words: how.words && clipText(how.words.replace(/\s+/g, " ").trim(), TITLE_MAX) });
@@ -653,11 +683,8 @@ export class TelegramDecisions<C extends number | string = number> {
   }
   private async read(): Promise<State<C>> {
     if (this.state) return this.state;
-    try {
-      const s = JSON.parse(await readFile(join(this.o.directory, DECISIONS_FILE), "utf8")) as State<C>;
-      this.state = s?.version === 1 && Array.isArray(s.open) ? s : { version: 1, open: [] };
-    } catch { this.state = { version: 1, open: [] }; }
-    return this.state;
+    const s = await jsonIfThere<State<C>>(join(this.o.directory, DECISIONS_FILE));
+    return this.state ??= s?.version === 1 && Array.isArray(s.open) ? s : { version: 1, open: [] };
   }
   /** The last save failed: what is known here isn't all on disk yet. */
   private unsaved = false;

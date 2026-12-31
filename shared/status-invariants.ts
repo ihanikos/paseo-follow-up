@@ -15,7 +15,7 @@ import { BATCH_PREFIXES, RECOVERY_TITLES } from "./legacy";
 import { applyEntryPatch, diffEntry, listEntrySchema, sameJson, type ListWorkspace as Workspace } from "./list";
 import { z } from "zod";
 import { decodeLastKnown, encodeLastKnown } from "./last-known";
-import { answerMessage, chatPick, duplicateOpenQuestions, findTaskCover, isOpen, isOther, pointedQuestions, TASK_DONE, taskCardsFor, taskNeed, turnQuestions, parseAnswerMessage, parseAnswersMessage } from "./questions";
+import { answerMessage, chatPick, commandRunning, duplicateOpenQuestions, findTaskCover, isOpen, isOther, pointedQuestions, TASK_DONE, taskCardsFor, taskNeed, turnQuestions, parseAnswerMessage, parseAnswersMessage } from "./questions";
 import { BRIEF_KINDS, BRIEF_STATES, askExpired, briefAnswer, briefAnswers, briefAsks, briefStep, pickBrief, quietDone, reviewersBriefPr, shouldReopen, shownBrief, stillAsked, selectsFirst, pickedCount, sendBar, type Brief } from "./brief";
 import { workspaceHeadline, sayNew, repeatsRow, flagHeadline, HEADLINE_WORD, FYI_KEYS, isAsk } from "./headline";
 import { endedPrs, finishOutlived, flagFate, holdsOwnAlert, inboxParent, ownAlert, reportsTo, inboxRowSchema, newEntry, prEndEvent, REASONS, reduce, subagentsOf, type InboxEvent, type InboxRow } from "./inbox";
@@ -765,8 +765,8 @@ export const INVARIANTS: Invariant[] = [
       const working = followUpObligations(w).find(o => o.status === "working" && !running(o.workingAgentId));
       const live = liveLine(w, now);
       if (working && live.icon === "spinner" && live.text.startsWith(working.title)) return `live line spins on "${working.title}" with no live working agent`;
-      if (summary(w, now).status === "handling" && !w.runtimeBusy && !inFlight(w) && !liveWorkingTask(w)) return `"${summary(w, now).label}: ${summary(w, now).reason}" with no live working agent`;
-      if (trackedGroup(w, now) === "running" && !w.runtimeBusy) return "Home's running group with no live working agent";
+      if (summary(w, now).status === "handling" && !w.runtimeBusy && !commandRunning(w.questions) && !inFlight(w) && !liveWorkingTask(w)) return `"${summary(w, now).label}: ${summary(w, now).reason}" with no live working agent`;
+      if (trackedGroup(w, now) === "running" && !w.runtimeBusy && !commandRunning(w.questions)) return "Home's running group with no live working agent";
       return null;
     },
   },
@@ -1222,12 +1222,14 @@ export const INVARIANTS: Invariant[] = [
   },
   {
     id: "a-checks-action-names-its-own-pr",
-    why: "2026-12-17, the developer: an action card asking them to renew a login (a task with no PR) showed \"Rerun failed checks\", because the card fell back to its workspace's only failing PR. A card's checks actions speak only for the PR the card names; a card naming none gets them only when it states no ask of its own (cardChecksPr).",
+    why: "2026-12-17, the developer: an action card asking them to renew a login (a task with no PR) showed \"Rerun failed checks\", because the card fell back to its workspace's only failing PR. A card's checks actions speak only for the PR the card names; a card naming none gets them only when it states no ask of its own (cardChecksPr). Asked for open PRs only.",
     check(w) {
+      // The PRs somebody can still act on: every kind times every PR a big workspace ever had was the check's largest cost.
+      const open = w.prs.filter(p => p.snapshot?.state !== "MERGED" && p.snapshot?.state !== "CLOSED");
       for (const kind of BRIEF_KINDS) {
         const own = cardChecksPr({ kind, factsPr: null, moves: [], links: [] }, w.prs);
         if (own && kind !== "unknown") return `a ${kind} card naming no PR offers checks actions for ${own.key}`;
-        for (const named of w.prs) {
+        for (const named of open) {
           const got = cardChecksPr({ kind, factsPr: null, moves: [], links: [{ pr: named.key }] }, w.prs);
           if (got && got.key !== named.key) return `a ${kind} card about ${named.key} offers checks actions for ${got.key}`;
         }
@@ -1915,7 +1917,9 @@ export function factFlagViolations(rows: Pick<InboxRow, "agentId" | "needs">[], 
     if (!flag) continue;
     const prs = workspaces.filter(w => w.enable_tracking && !w.archived).flatMap(w => w.prs.filter(p => (p.registeredAgentId ?? w.mainAgentId) === row.agentId).map(p => ({ p, w })));
     if (prs.some(({ p }) => realPrError(p.error) || !p.snapshot?.complete)) continue;
-    if (!prs.some(({ p, w }) => p.snapshot!.state === "OPEN" && reviewersAskStands(p, w))) out.push({ id: "outside-fact-is-live", detail: `${row.agentId} still flags "Add reviewers ${flag.detail}" but none of its PRs asks for reviewers` });
+    const asking = prs.filter(({ p, w }) => p.snapshot!.state === "OPEN" && reviewersAskStands(p, w)).map(({ p }) => p.key);
+    if (!asking.length) out.push({ id: "outside-fact-is-live", detail: `${row.agentId} still flags "Add reviewers ${flag.detail}" but none of its PRs asks for reviewers` });
+    else if (flag.prKey && !asking.includes(flag.prKey)) out.push({ id: "a-flag-names-a-pr-that-still-asks", detail: `${row.agentId} flags "Add reviewers ${flag.detail}", but only its other PRs ask for reviewers` });
   }
   return out;
 }

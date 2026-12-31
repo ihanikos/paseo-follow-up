@@ -16,7 +16,7 @@ import { agentRunning, flagFate, quietFinish, rowTitle, sectionOf, withoutQuietA
 import { settled, summary } from "./model";
 import { prTotal } from "./lite-list";
 import type { ListPr as Pr, ListWorkspace as Workspace } from "./list";
-import { isOpen as questionOpen, deferredNow } from "./questions";
+import { isOpen as questionOpen, deferredNow, commandRunning, runningLine, runsNow } from "./questions";
 import { withSettledBrief } from "./optimistic-answers";
 import { taskSchedule } from "./task-trigger";
 import { agentFacts, lowerLead, nowOf, positionText, type NowWorkspace } from "./now";
@@ -583,7 +583,10 @@ function agentLine(w: Workspace | undefined, agentId: string, row: InboxRow | un
   const n = nowOf(ws, agentFacts(ws, agentId, role, row), now);
   const work = n.work && (!stated || n.work.source === "stated") ? n.work : null;
   const state = stated || !n.state.text ? fallback : n.state.text;
-  return { lead: work ? { text: work.text, position: positionText(work) } : null, line: work && state ? lowerFirst(state) : state };
+  const line = work && state ? lowerFirst(state) : state;
+  // a-running-command-needs-nobody: the command he ran shows on the row while it runs, after what the agent does.
+  const runs = runsNow(row?.brief) ? runningLine(row!.brief!.command ?? "a command") : commandRunning(w?.questions);
+  return { lead: work ? { text: work.text, position: positionText(work) } : null, line: !runs || line.toLowerCase() === runs.toLowerCase() ? line : line ? `${line} \u00b7 ${lowerFirst(runs)}` : runs };
 }
 
 /**
@@ -617,7 +620,7 @@ export function trackedGroup(w: Workspace, now: number, items: NeedItem[] = need
 }
 const groupWithoutNeeds = perSnapshot((w, now): HomeGroupId => {
   if (sendingOf(w, now)) return "sending";
-  if (w.runtimeBusy) return "running";
+  if (w.runtimeBusy || commandRunning(w.questions)) return "running";
   const state = summary(w, now);
   if (state.status === "done") return "quiet";
   // In-flight work the agent tracks (a working or waiting task, an open PR) reads Waiting, never Quiet.
@@ -744,6 +747,9 @@ export function buildHome(input: { rows: InboxRow[]; tracked: Workspace[]; paseo
       // a-full-conversation-is-compacted-never-retried: nothing for the developer while it runs, so it is work, also
       // in the moments with no turn: before the /compact starts, and Codex, which runs it outside any.
       out.push(make({ ...base, group: "running", tier: null, icon: "LoaderCircle", tone: "running", word: null, line: tr("home.compacting"), badges: [], pr: prChip(w), at: row.lastActivityAt }));
+      if (row.workspaceId && !(w && eligible(w).length)) covered.add(row.workspaceId);
+    } else if (row.brief && runsNow(row.brief)) {
+      out.push(make({ ...base, group: "running", tier: null, icon: "LoaderCircle", tone: "running", word: null, line: runningLine(row.brief.command ?? "a command"), badges: [], pr: prChip(w), at: row.lastActivityAt }));
       if (row.workspaceId && !(w && eligible(w).length)) covered.add(row.workspaceId);
     } else if (row.quota) {
       // Invariant 494 (a-quota-stop-waits): a turn the provider's usage limit stopped waits under Waiting on others,

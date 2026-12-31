@@ -9,7 +9,7 @@ import { z } from "zod";
 import type { ListPr as Pr, ListWorkspace as Workspace } from "./list";
 import { agentMergesKey } from "./pr-workflow";
 import { reviewersAsk } from "./reviewers";
-import { CLOSED_BY_FOLLOW_UP, closedByFollowUpLine, ANSWER_PREFIX, CONTINUE_LINES, NOT_AN_OPTION, OTHER_LABEL, answerLabel, answerTitle, answerWords, isArchivedAsk, isOther, quietSchema, repeatsTitle, type Question, type Quiet } from "./questions";
+import { CLOSED_BY_FOLLOW_UP, closedByFollowUpLine, ANSWER_PREFIX, CONTINUE_LINES, NOT_AN_OPTION, OTHER_LABEL, answerLabel, answerTitle, answerWords, isArchivedAsk, isOther, quietSchema, repeatsTitle, runsNow, type Question, type Quiet } from "./questions";
 import { imageRefSchema } from "./images";
 import { numberOfKey, prRef, refsIn } from "./forge";
 import { lazySchema } from "./lazy-schema";
@@ -84,6 +84,10 @@ export const briefSchema = lazySchema(() => z.object({
   mono: z.string().nullable().default(null),
   /** An Action's one-line command the developer runs (`ask-to-run-shows-the-command`): Copy and Open in terminal. */
   command: z.string().nullable().default(null),
+  /** Its command ran in the tab Open in terminal opened and failed (`a-typed-command-reports-its-end`). */
+  ran: z.object({ code: z.number().nullable(), ms: z.number(), at: z.string(), signIn: z.boolean().optional() }).optional(),
+  /** Its command runs now, from the card's Run (`run-on-the-card`). */
+  running: z.object({ terminal: z.string(), at: z.string(), asks: z.boolean().optional() }).optional(),
   /** What the developer sends or pastes, whole (an-ask-carries-its-text): drawn with Copy. */
   text: z.string().nullable().optional(),
   facts: z.array(briefFactSchema).default([]),
@@ -442,6 +446,7 @@ export const RESOLVED = {
   replaced: "Replaced by a newer card",
   movedOn: "No longer needed · the agent moved on",
   withdrawn: "The agent withdrew this question",
+  takenBack: "The agent took this back",
   dismissed: "You dismissed this question",
   archived: "The workspace was archived",
   factEnded: "No longer needed · the PR moved on",
@@ -474,7 +479,7 @@ export const outcomeLabel = (outcome: string | null): string | null => outcome =
 export const reportsStoppedPrompt = (b: Pick<Brief, "source" | "ask"> & { mono?: string | null }): boolean => b.source === "error" && (promptNeverChecked(b.mono) || promptNeverChecked(b.ask));
 
 export function collapsedLine(b: Pick<Brief, "state" | "source" | "outcome" | "ask">): string {
-  if (b.state === "superseded" && b.outcome && OWN_OUTCOMES.includes(b.outcome)) return outcomeLabel(b.outcome)!;
+  if (b.state === "superseded" && b.outcome && (OWN_OUTCOMES.includes(b.outcome) || b.outcome.startsWith(`${RESOLVED.takenBack} \u00b7 `))) return outcomeLabel(b.outcome)!;
   if (b.outcome === PERMISSION_ANSWERED) return `${PERMISSION_ANSWERED} · ${pastAsk(b.ask).replace(/^Accept or deny: /, "")}`;
   if (b.state === "superseded") return b.source === "none" ? "No ask was stated · the agent kept going" : `Earlier ask, the agent kept going: ${pastAsk(b.ask)}`;
   return `${outcomeLabel(b.outcome)} · ${pastAsk(b.ask)}`;
@@ -543,7 +548,7 @@ export type BriefEvent =
   /** The PR facts a Follow-up card reported no longer hold (shared/inbox.ts FACT_REASONS): its card of these kinds closes. */
   | { type: "fact_ended"; kinds: BriefKind[]; /** PRs a review request went out for: an Add reviewers card on one ends "Reviewers requested". */ requested?: string[] }
   /** Every PR the agent's open Review or Action links has ended (askExpired): that ask closes. */
-  | { type: "ask_ended"; briefId: string; /** Why Follow-up closed it on a fact (shared/outdated-closes.ts), as its card says it. */ why?: string }
+  | { type: "ask_ended"; briefId: string; /** Why Follow-up closed it on a fact (shared/outdated-closes.ts), as its card says it. */ why?: string; /** Its agent took it back (withdraw_question "card"), and why. */ withdrawn?: string }
   /** Undo on an ask Follow-up closed that way: the same card, open again. */
   | { type: "ask_back"; briefId: string }
   /** Still needed? takes the ask over, or gives it back (null). */
@@ -650,7 +655,7 @@ export function briefStep(prev: Brief | null, event: BriefEvent, now: string): {
       { const b = collapse(prev, "superseded", "The agent kept going"); return { brief: b, appends: [b] }; }
     case "ask_ended": {
       if (prev?.state !== "open" || prev.id !== event.briefId || prev.questionIds.length) return keep;
-      const b = collapse(prev, "superseded", event.why ? closedByFollowUpLine(event.why) : RESOLVED.factEnded);
+      const b = collapse(prev, "superseded", event.withdrawn ? `${RESOLVED.takenBack} · ${event.withdrawn.replace(/\.$/, "")}` : event.why ? closedByFollowUpLine(event.why) : RESOLVED.factEnded);
       return { brief: b, appends: [b] };
     }
     case "ask_back": {
@@ -886,9 +891,11 @@ export const notedCount = (picks: Record<string, string>, notes: Record<string, 
  * a-done-brief-is-never-an-ask: whether the agent's open brief is an ask in Needs you (the panel's and Home's block,
  * counted there). The row must be flagged; "No ask stated" (source none) only repeats the chat; and kind "done" says
  * nothing is needed, so a row flagged for something else (a merged PR) shows that reason, never "Nothing needed" as 1.
+ * A card whose command runs keeps its place without a flag (a-running-command-needs-nobody): drawn, never counted.
  */
-export function briefAsks<B extends Pick<Brief, "state" | "kind" | "source">>(brief: B | null | undefined, row: { needs?: unknown } | null | undefined): brief is B {
-  return !!row?.needs && !!liveBrief(brief) && brief!.source !== "none" && brief!.kind !== "done";
+export function briefAsks<B extends Pick<Brief, "state" | "kind" | "source">>(brief: B | null | undefined, row: { needs?: unknown; brief?: object | null } | null | undefined): brief is B {
+  // The row says it first: the stored card is read again a moment after its command starts.
+  return (!!row?.needs || runsNow(brief) || runsNow(row?.brief)) && !!liveBrief(brief) && brief!.source !== "none" && brief!.kind !== "done";
 }
 
 /**

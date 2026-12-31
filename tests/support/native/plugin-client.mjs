@@ -12,8 +12,11 @@ export const rpcCalls = [];
 export const rpc = { reply: (_name, _input) => ({ question: { answer: { delivery: { state: "sent" } } } }) };
 // Stable per contract, as Paseo's own useRpc is (a useCallback): an effect that depends on it doesn't re-run each render.
 const callers = new Map();
+const one = async (name, input) => { rpcCalls.push({ name, input }); return rpc.reply(name, input); };
+/** `follow.reads` answers each read by its own name, as the worker does (index.server.ts): a test's reply never sees it. */
+const joinedReply = async ({ reads }) => ({ answers: await Promise.all(reads.map(r => one(r.name, r.input).then(output => ({ output }), () => ({})))) });
 export const useRpc = contract => {
-  if (!callers.has(contract)) callers.set(contract, async input => { rpcCalls.push({ name: contract?.name, input }); return rpc.reply(contract?.name, input); });
+  if (!callers.has(contract)) callers.set(contract, async input => contract?.name === "follow.reads" ? joinedReply(input) : one(contract?.name, input));
   return callers.get(contract);
 };
 /** What useSettings returns: inert by default; `settingsHost.set(state)` hands a saved document. */
@@ -72,3 +75,10 @@ export let useWorkspaces = listWorkspaces;
 export const clientStateHost = { set(present) { useWorkspaces = present ? listWorkspaces : undefined; } };
 export const useWorkspace = ref => refState.titles[ref.id] != null ? { title: refState.titles[ref.id], name: refState.titles[ref.id] } : null;
 export const useAgents = () => [];
+/**
+ * Paseo's plugin subscriptions and terminal list (tests/run-on-the-card.test.ts): absent by default, as before Paseo
+ * 0.16 and 0.21. Set them before the client module that reads them loads.
+ */
+export let useSubscription = undefined;
+export let useTerminals = undefined;
+export const terminalHost = { set(hooks) { ({ useSubscription, useTerminals } = hooks); } };

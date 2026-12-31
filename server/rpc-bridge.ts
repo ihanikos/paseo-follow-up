@@ -1,5 +1,6 @@
 import type { Actor } from "../shared/actor";
 import { outsideCode } from "../shared/approvals";
+import { PR_WRITES } from "./pr-steps-gate";
 
 type Handler = { input: { parseAsync(input: unknown): Promise<unknown> }; run: (input: unknown, context: never) => unknown };
 
@@ -35,19 +36,23 @@ export function withoutNulls(method: string, input: unknown): { input: unknown; 
 
 export function rpcBridge(handlers: ReadonlyMap<string, Handler>, context: () => Record<string, unknown>) {
   const parse = async (h: Handler, method: string, given: unknown) => { const { input, back } = withoutNulls(method, given); return back(await h.input.parseAsync(input)); };
-  const callAs = async (method: string, input: unknown, actor: Actor | undefined, approved: boolean) => {
+  const callAs = async (method: string, input: unknown, actor: Actor | undefined, approved: boolean, step = false) => {
     const h = handlers.get(method); if (!h) throw new Error(`Unknown Follow-up method ${method}.`);
     const parsed = await (actor ? parse(h, method, input) : h.input.parseAsync(input));
     if (actor?.kind === "agent" && !approved) {
       const outside = outsideCode(method, parsed);
       if (outside) throw new Error(`${outside.what} ${outside.why ?? "installs or starts outside code"} (${outside.from}), so it needs the developer's approval in Needs you.`);
     }
+    // a-pr-step-needs-permission: the backstop for every path that doesn't come through the gate.
+    if (actor?.kind === "agent" && PR_WRITES.has(method) && !step) throw new Error("A step on a pull request runs only through its own Follow-up tool, which asks the developer first.");
     return h.run(parsed, { ...context(), ...(actor ? { actor, parts: true } : {}) } as never);
   };
   return {
     /** A tool's call, checked before its dry run. */
     async validate(method: string, input: unknown) { const h = handlers.get(method); if (!h) throw new Error(`Unknown Follow-up method ${method}.`); return parse(h, method, input); },
     call: (method: string, input: unknown, actor?: Actor) => callAs(method, input, actor, false),
+    /** A step on a pull request that passed the gate (server/pr-steps-gate.ts), the only way an agent's call gets to `PR_WRITES`. */
+    callStep: (method: string, input: unknown, actor?: Actor) => callAs(method, input, actor, false, true),
     /** Only for the developer's Approve of an agent's request. */
     callApproved: (method: string, input: unknown, actor: Actor) => callAs(method, input, actor, true),
   };

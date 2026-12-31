@@ -26,6 +26,10 @@ transport files and nothing else, so another channel fits later without new conc
 - **Backoff.** A failed request waits 1 s, doubling up to 60 s with jitter. Telegram's 429 `retry_after` wins when
   it is longer. A 409 (another poller or a webhook holds the bot) is `conflict` and waits the maximum. A 401/404
   (the token is wrong or revoked) is `unauthorized`: polling stops until the token changes.
+- **A failed read.** Only a missing token file means no bot. One that can't be read now is a `backoff` too: said in the
+  log and in `lastError` by its kind, and read again. The same holds for every file of both lines (who is paired, what
+  waits, the redaction rules): nothing is sent unchecked, set aside or saved over meanwhile (invariant 1633,
+  `server/kept-file.ts`).
 - **Every call has a limit.** 15 s, plus the long-poll wait for `getUpdates` and time for an upload's size. It covers
   the answer's body, so an answer that stalls after its headers ends too and counts as a network failure.
 - **The token never leaves the API module.** It is part of every request URL (`/bot<token>/...`), so every error,
@@ -284,6 +288,10 @@ Your-questions request (`via: "assistant"`), and its message follows one contrac
   `shared/answer-report.ts`, key `answer:<id>`): where it was asked, their question, the workspace and agent, the
   answer, and how to answer there (`slack_send` with the thread, `telegram_send`, or its chat). It is told to read it,
   ask the agent again if it is unclear, and say what matters in its own words.
+- **The real answer always arrives.** A `context_reply` that comes after the request had settled (`late`: its chat was taken
+  for the answer, the ask failed, or the agent corrects itself) is one more notice, key `answer:<id>:<n>`, marked as a
+  correction. It goes however long after, as long as the request is kept. The same text again
+  isn't told, nor is any reply to a question the developer withdrew.
 - **Why there is none, too.** An ask that failed, or was answered in a chat that couldn't be read, comes back the same
   way. A withdrawn one says nothing.
 - **Never silence.** Ten minutes after the agent got the question without an answer, the Assistant hears so once
@@ -432,6 +440,8 @@ Assistant's messages and for those Follow-up posts by itself:
   text. Answered, closed or changed since: it says that, and shows nothing. It answers nothing.
 - **Never cut.** A text to paste that is longer than one message isn't split, because half a command does something else:
   the press says to open the card. Instructions too long for one message go on in further ones, split at line ends.
+  A decision too long for Telegram has less under its title, never part of a link (`clipLinked`). An answer that doesn't fit in
+  its message is shown shorter there; the recorded one is whole.
 - **Hidden parts.** Everything passes the line's redaction. When it hid a part, the line over the text says so. When it hid a
   part of the message, or of what the new agent is told, a press on an option that does something does nothing and says to
   open the card. So does a start whose names don't fit.
@@ -465,8 +475,11 @@ The Assistant's message with its buttons (`buttons-under-the-assistants-message`
 - **Several go one after the other**, in order, in the same thread, each kept in `decisions.json` as soon as it is out
   under a key of its own. When one fails, or Paseo stops in between, what went out stays answerable, the error says
   which that is, and the same call again sends only the rest. One that closed meanwhile is then left out and named (`notSent`).
-- **The sender sees what went out.** The answer's `messages` are the messages as the developer reads them, after redaction,
-  with their buttons and what stands behind them. `dry_run: true` gives the same and sends nothing, for any message.
+- **The sender sees what went out.** The answer's `messages` are the messages as the developer reads them, as redaction left
+  them when they went (a dry run: as it is now), with their buttons and what stands behind them: the pictures that really went, and the note about one that didn't.
+  The same key again answers `duplicate` without them, and after a send that broke off `before` names what was out
+  already. `sent` is true as soon as anything went, the opening line too. `dry_run: true` gives the messages and sends
+  nothing, for any message.
 - **A press** records the developer's answer as the card does and starts no Assistant turn. The message then says "You
   chose B. JSON." under the words. The same
   decision put in two messages is settled in both.
@@ -512,6 +525,14 @@ One that goes to the line itself (`a-decision-asked-on-telegram-is-answered-ther
   buttons.
 - **Kept per bot.** `telegram/decisions.json` keeps what was sent; another bot connected since never answers or edits.
 - **Off is zero work.** Nothing loads before the first decision goes, or at start unless `decisions.json` is there.
+
+### A start is said there
+
+`the-start-is-said-where-they-asked` (`server/handoffs.ts`). When the Assistant starts something on words from Slack or Telegram, the claim keeps
+the line and thread of the quoted message before anything is created (`Overseer.claimStart`). Once the workspace is there, Follow-up posts one
+line: what started, as a link to it, and an **Undo** button (`undo:<dispatch id>`). The Assistant's tool reply says so, so it doesn't say it too.
+The button works in the chat its line stands in, for an hour, and does what Undo does in Paseo. After an Undo, from there or from Paseo, the line
+says what became of the workspace. When the line is off, or Follow-up doesn't know whose Telegram chat it was, the Assistant is told instead.
 
 ### Two hosts
 
@@ -592,7 +613,7 @@ member stay while off.
   per worker; with no token nothing runs.
 - **States.** `connected` once Slack says hello, `backoff` while (re)connecting after a failure (1 s doubling to 60 s
   with jitter, Slack's Retry-After when longer), `unauthorized` when Slack refuses the token (nothing runs until it
-  changes), `off` with no token. Slack's `disconnect` (it refreshes connections every few hours) reconnects at once
+  changes), `off` with no token (one that can't be read now is `backoff`, read again). Slack's `disconnect` (it refreshes connections every few hours) reconnects at once
   and isn't a failure. A socket that doesn't say hello within 15 s counts as failed.
 - **Why it reconnects.** A backoff carries `reason`, a short code: Slack's error code, `server_error` for a 5xx,
   `network` for no answer, `closed` or `no_hello` for the socket. `slackBackoffReason` (`shared/slack.ts`) names the
@@ -777,7 +798,7 @@ or at start when `slack/inbound.json` is there; with the switch off it never loa
   `[undelivered] `. The line is saved with the message (`notes` in `slack/inbound.json`) and sent again until Slack takes
   it (`server/line-notes.ts`), across restarts too.
 - **Someone else's words.** The checks that ask what the developer asked, approved or answered read one function (`ownWords`,
-  `shared/agent-text.mjs`: `startApproval`, `asksForWork`, `developerNote`, the open card, the hook's turn start, a pick in the chat); it skips the marked
+  `shared/agent-text.mjs`: `startApproval`, `findQuote`, the open card, the hook's turn start, a pick in the chat); it skips the marked
   lines and Paseo's envelope, and a message with a forward never answers a decision.
 
 ### Images on a line

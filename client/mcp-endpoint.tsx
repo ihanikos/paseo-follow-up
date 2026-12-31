@@ -73,13 +73,13 @@ export function EndpointFold({ data, busy, onChange, onView, warn, theme, compac
           secureTextEntry autoCapitalize="none" autoCorrect={false} autoComplete="off" spellCheck={false} editable={!checking} maxLength={16_000} placeholder={own && !moved ? "••••••••" : undefined} placeholderTextColor={c.foregroundMuted} style={[...box, said && !said.ok ? { borderColor: c.statusDanger } : null]} />
       </SettingsRow>
       <View accessibilityLiveRegion="polite" testID="endpoint-key-answer">
-        {(checking || said) && <Text style={[t.meta, { paddingHorizontal: compact ? 16 : 14, paddingBottom: 8 }, said && !checking ? { color: readable(said.ok ? c.statusSuccess : c.statusDanger, c) } : null]}>{checking ? tr("compass.endpoint.checking") : said!.text}</Text>}
+        {(checking || said) && <Text style={[t.meta, { paddingHorizontal: 16, paddingBottom: 8 }, said && !checking ? { color: readable(said.ok ? c.statusSuccess : c.statusDanger, c) } : null]}>{checking ? tr("compass.endpoint.checking") : said!.text}</Text>}
       </View>
       <Disclosure id="brief.endpoint.file" title={tr("compass.endpoint.other")} defaultOpen={false} theme={theme} compact={compact} framed={false}>
         <SettingsRow label={tr("compass.endpoint.keyFile")} hint={tr("compass.endpoint.keyFileHint")}>{input(tr("compass.endpoint.keyFile"), keyFile, setKeyFile)}</SettingsRow>
         <SettingsRow label={tr("compass.endpoint.header")} hint={tr("compass.endpoint.headerHint")}>{input(tr("compass.endpoint.header"), header, setHeader)}</SettingsRow>
       </Disclosure>
-      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, padding: compact ? 16 : 14 }}>
+      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, padding: 16 }}>
         <Button title={tr("compass.endpoint.save")} kind="secondary" theme={theme} compact={compact} loading={busy || checking} disabled={!url.trim() || !(key.trim() || file)} onPress={save} />
         {set && <Button title={tr("compass.endpoint.stop")} kind="ghost" theme={theme} compact={compact} disabled={busy || checking} onPress={() => { hold(""); setSaid(null); onChange({ endpoint: null }); }} />}
       </View>

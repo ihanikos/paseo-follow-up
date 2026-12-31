@@ -113,7 +113,7 @@ test("set_pr_workflow review: none and team move the repository to a workflow wi
   assert.equal(store.current().repos["example/app"].workflow, "agent-merges", "the one-field change picks the workflow that matches: Agent merges");
   assert.equal(store.agentWorkflow("example/app").noReview, true);
   assert.equal(store.agentWorkflow("example/web").noReview, undefined, "team repositories' agent text is unchanged");
-  // "This repository has no review" only when every repository the workspace touches is No review; mixed names each (#796).
+  // "No review is set here" only when every repository the workspace touches is No review; mixed names each (#796).
   assert.equal(store.agentWorkflow("example/app", ["example/app", "example/web"]).noReview, undefined, "one team repository keeps the team wording");
   assert.equal(store.agentWorkflow("example/web", ["example/app"]).noReview, true);
   const view = await store.view(["example/app", "example/web"]);
@@ -134,15 +134,18 @@ test("set_pr_workflow review: none and team move the repository to a workflow wi
   assert.ok(!setPrWorkflowInputSchema.safeParse({ repo: "example/app", review: "solo" }).success);
 });
 
-test("agent text: a No review repository tells the agent to merge its own PR once CI is green; team wording is unchanged", () => {
-  assert.equal(hook.mergeLine({ mode: "github", reviewFix: null }), "Merging and archiving remain the developer's actions.");
-  assert.equal(hook.mergeLine(undefined), "Merging and archiving remain the developer's actions.");
-  assert.match(hook.mergeLine({ mode: "github", reviewFix: null, noReview: true }), /merge your own PR once CI is green/);
+test("agent text: a No review repository tells the agent to merge its own PR once CI is green; elsewhere the steps are the developer's", () => {
+  const asks = agentText.STEPS_ASK;
+  assert.equal(hook.mergeLine({ mode: "github", reviewFix: null }), asks);
+  assert.equal(hook.mergeLine(undefined), asks);
+  assert.match(hook.mergeLine({ mode: "github", reviewFix: null, noReview: true }), /mark your own PR ready and merge it once CI is green/);
+  // The setting's own name, never a claim about the repository: its rules or its merge queue can still wait for a person.
+  for (const text of [hook.mergeLine({ mode: "github", reviewFix: null, noReview: true }), agentText.batchInstructions({ mode: "github", reviewFix: null, noReview: true } as never)]) { assert.match(text, /No review is set here: /); assert.doesNotMatch(text, /has no review/); }
   for (const wf of [{ mode: "github", reviewFix: null }, { mode: "graphite", reviewFix: "/fix-pr" }]) {
-    assert.match(agentText.batchInstructions(wf as never), /Leave merging and archiving to the developer\.$/);
+    assert.match(agentText.batchInstructions(wf as never), /Marking a PR ready, its reviewers, [^]*which asks them\.$/);
     const own = agentText.batchInstructions({ ...wf, noReview: true } as never);
-    assert.match(own, /merge your own PR once CI is green/);
-    assert.doesNotMatch(own, /Leave merging and archiving to the developer/);
+    assert.match(own, /mark your own PR ready and merge it once CI is green/);
+    assert.doesNotMatch(own, /Marking a PR ready, its reviewers/);
   }
 });
 

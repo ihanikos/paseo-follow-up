@@ -17,6 +17,7 @@ import { act, create, createElement, theme } from "./support/render";
 type Node = { type: unknown; props: Record<string, unknown> };
 type Root = { root: { findAll(f: (n: Node) => boolean): Node[] }; unmount(): void };
 const { rpc, rpcCalls } = await import("./support/native/plugin-client.mjs" as string) as { rpc: { reply: (name: string, input: unknown) => unknown }; rpcCalls: { name: string; input: unknown }[] };
+(await import("../client/joined-reads")).setAppStarted(true);
 const { SetupGate, FinishSetupLine, resetSetupSession } = await import("../client/setup-gate");
 
 const view = (over: Partial<OnboardingView> = {}): OnboardingView => ({ install: "fresh", status: "new", step: "intro", show: true, offer: false, holdsAutoSends: true, closed: false, reopened: false, ...over });

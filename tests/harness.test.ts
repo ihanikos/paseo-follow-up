@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { MEMORY_PRESSURE_CONSTRAINED } from "../shared/resources";
 import { spawn, type ChildProcess } from "node:child_process";
 import { chmod, mkdir, writeFile } from "node:fs/promises";
 import { delimiter, join, resolve } from "node:path";
@@ -117,7 +118,7 @@ test("HARNESS_SLOT_HELD runs at once, like the wrapper's re-entry; a held slot e
   assert.equal(fresh.stdout.trim(), "held 1", "a script that takes a slot exports HARNESS_SLOT_HELD to what it starts");
 });
 
-test("no slot while Paseo's working set is over 75% of its cap; reclaimable cache doesn't count", { skip: slots }, async t => {
+test("no slot while Paseo's memory in use is over 75% of its cap; file cache, active or not, doesn't count", { skip: slots }, async t => {
   const f = await fixture(t);
   const { mkdir } = await import("node:fs/promises");
   const cgroup = join(f.dir, "no-cgroup"); await mkdir(cgroup, { recursive: true });
@@ -126,8 +127,23 @@ test("no slot while Paseo's working set is over 75% of its cap; reclaimable cach
   await writeFile(join(cgroup, "memory.stat"), "anon 700\ninactive_file 100\nslab_reclaimable 20\n");
   const a = f.run(); await until(() => a.out.stderr.includes("waiting for a harness slot"), "waits at 78%");
   await new Promise(r => setTimeout(r, 300)); assert.equal(a.out.stdout, "");
-  await writeFile(join(cgroup, "memory.stat"), "anon 600\ninactive_file 200\nslab_reclaimable 20\n");
-  await until(() => a.out.stdout.includes("slot 1"), "runs at 68%, the cache being reclaimable");
+  await writeFile(join(cgroup, "memory.stat"), "anon 210\nactive_file 640\ninactive_file 30\nslab_reclaimable 20\n");
+  await until(() => a.out.stdout.includes("slot 1"), "runs at 21%, the rest being cache the kernel can drop");
+});
+
+test("no slot under sustained memory pressure, however little memory is in use: cache that is really used can't make room", async t => {
+  const { memoryBusy, HARNESS_MEMORY_PRESSURE } = await import(helper) as { memoryBusy: (cgroup: string) => boolean; HARNESS_MEMORY_PRESSURE: number };
+  assert.equal(HARNESS_MEMORY_PRESSURE, MEMORY_PRESSURE_CONSTRAINED, "the harness and the governor wait at the same pressure");
+  const cgroup = (await fixture(t)).dir;
+  const pressure = (some: number) => writeFile(join(cgroup, "memory.pressure"), `some avg10=0.00 avg60=${some.toFixed(2)} avg300=0.00 total=1\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=0\n`);
+  await writeFile(join(cgroup, "memory.high"), "80\n");
+  await writeFile(join(cgroup, "memory.current"), "72\n");
+  await writeFile(join(cgroup, "memory.stat"), "anon 17\nactive_file 51\ninactive_file 2\nslab_reclaimable 2\n");
+  assert.equal(memoryBusy(cgroup), false, "21% in use and no pressure to read");
+  await pressure(15); assert.equal(memoryBusy(cgroup), true, "waits at pressure 15");
+  await pressure(2); assert.equal(memoryBusy(cgroup), false, "runs once the pressure is gone");
+  await writeFile(join(cgroup, "memory.stat"), "anon 62\nactive_file 6\ninactive_file 2\nslab_reclaimable 2\n");
+  assert.equal(memoryBusy(cgroup), true, "78% that can't be dropped waits without any pressure");
 });
 
 test("a paseo CLI on PATH below the plugin's floor stops the run before it takes a slot; a good one is printed once", { skip: slots }, async t => {
@@ -148,13 +164,21 @@ test("a paseo CLI on PATH below the plugin's floor stops the run before it takes
   assert.ok(good.out.stderr.includes(`paseo 0.16.0-beta.1 at ${join(beta, "paseo")}\n`), good.out.stderr);
 });
 
-test("waitUntil: the deadline scales with load, so a wait sized for an idle VM survives load 30 on 8 cores", async () => {
+test("waitUntil: the deadline scales with load, so a wait sized for an idle VM survives load 30 on 8 cores", async t => {
   const { loadFactor, waitUntil } = await import(helper);
   assert.equal(loadFactor(2, 8), 1, "an idle VM keeps the base budget");
   assert.equal(loadFactor(30, 8), 3.75);
   assert.equal(loadFactor(500, 8), 6, "capped, so a broken run still ends");
-  // Ready after ~120 ms: a 50 ms budget fails at factor 1 and passes at factor 4.
-  const readyAt = (ms: number) => { const at = Date.now() + ms; return async () => Date.now() >= at && "ready"; };
-  await assert.rejects(waitUntil("not yet", readyAt(120), { baseMs: 50, everyMs: 10, factor: () => 1 }), /not yet \(waited 0 s; budget 0 s at load factor 1\.0\)/);
-  assert.equal(await waitUntil("not yet", readyAt(120), { baseMs: 50, everyMs: 10, factor: () => 4 }), "ready");
+  // Ready after 120 ms: a 50 ms budget fails at factor 1 and passes at factor 4. The clock is the test's own, so a pause
+  // of the test itself takes no time from either budget.
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  const wait = async (factor: number) => {
+    const at = Date.now() + 120; let over = false;
+    const waited = waitUntil("not yet", async () => Date.now() >= at && "ready", { baseMs: 50, everyMs: 10, factor: () => factor }).finally(() => { over = true; });
+    waited.catch(() => undefined);
+    for (let i = 0; !over && i < 100; i++) { await new Promise(done => setImmediate(done)); t.mock.timers.tick(10); }
+    return waited;
+  };
+  await assert.rejects(wait(1), /not yet \(waited 0 s; budget 0 s at load factor 1\.0\)/);
+  assert.equal(await wait(4), "ready");
 });

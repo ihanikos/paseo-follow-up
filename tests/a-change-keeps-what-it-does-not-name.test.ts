@@ -19,14 +19,14 @@ import { NOT_SETTINGS } from "./support/settings-places";
 import { until } from "./support/until";
 
 type Args = Record<string, any>;
-type Case = { /** Everything the tool can set, saved to begin with, none of it a default. */ saved: Args[]; read: string; at?: (view: any) => unknown;
+type Case = { /** Everything the tool can set, saved to begin with, none of it a default. */ saved: Args[]; /** What only they can turn on, saved in Settings before that: values by document. */ theirs?: Record<string, Args>; read: string; at?: (view: any) => unknown;
   /** One call for each field, and the only paths it may change. */ change: [Args, RegExp][] };
 const REPO = "example/app";
 const role = (role: string, saved: Args, change: Args[]): Case => ({ saved: [{ role, entry: saved }], read: "follow.agent-settings", at: v => v.roles.map(({ summary: _s, isDefault: _d, ...r }: Args) => ({ id: r.role, ...r })),
   change: change.map(c => [{ role, entry: c }, new RegExp(`^\\[${role}\\]\\.(${[...Object.keys(c), ...c.model ? ["thinking"] : []].join("|")})$`)]) });
 const ACTION = { id: "tidy", name: "Tidy", icon: "wrench", description: "Small things", instructions: "Tidy {title}.", agent: { provider: "claude", model: "m-1", mode: "plan", thinking: "high" }, workspace: "worktree", branch: "title", follow: { goalFromSource: true, specFromArtifact: false, askWhenPlanReady: true }, appliesTo: ["issue"], hidden: true };
-const AGENTS = { agent_messages_per_hour: 33, landed_closes: { dry_run: false, settle_hours: 9, release_sources: [{ repo: REPO, kind: "github-release" }] }, turn_dispositions: { dry_run: false }, task_updates: { dry_run: false }, outdated_asks: { dry_run: true } };
-const settings = (v: any) => ({ agentMessagesPerHour: v.agentMessagesPerHour, landedCloses: v.landedCloses, turnDispositions: v.turnDispositions, taskUpdates: v.taskUpdates, outdatedAsks: v.outdatedAsks, roles: v.roles });
+const AGENTS = { agent_messages_per_hour: 33, landed_closes: { dry_run: false, settle_hours: 9, release_sources: [{ repo: REPO, kind: "github-release" }] }, turn_dispositions: { dry_run: false }, task_updates: { dry_run: false }, parked_wakes: { dry_run: false }, outdated_asks: { dry_run: true } };
+const settings = (v: any) => ({ agentMessagesPerHour: v.agentMessagesPerHour, landedCloses: v.landedCloses, turnDispositions: v.turnDispositions, taskUpdates: v.taskUpdates, parkedWakes: v.parkedWakes, outdatedAsks: v.outdatedAsks, roles: v.roles });
 const QUEUE = { states: ["started"], sweepAt: "08:15", timeZone: "Europe/Lisbon", workdays: ["Mon", "Tue"], since: "workday", chatHours: 72, calendarDays: 2 };
 const LABELS = { kind: "label", label: "ship it", check: "queue / gate", needsYou: "held", fast: "hurry", every: true };
 const DEPLOY = { gcpProject: "acme-prod", serviceLabel: "app=shop", servicePrefix: "acme-shop-", roles: ["web"], registry: "us-docker.pkg.dev", imagePath: "acme-prod/images", images: ["web"], buildShaEnv: "BUILT_FROM" };
@@ -45,7 +45,7 @@ const CASES: Record<string, Case[]> = {
     role("ranker", { model: "m-1", dailyCap: 2, cadenceMinutes: 600, maxPromptChars: 8_000 }, [{ model: "m-2" }, { cadenceMinutes: 540 }, { dailyCap: 3 }]),
     { saved: [AGENTS], read: "follow.agent-settings", at: settings, change: [
       [{ agent_messages_per_hour: 34 }, /^agentMessagesPerHour$/], [{ landed_closes: { settle_hours: 8 } }, /^landedCloses\.settleHours$/], [{ landed_closes: { dry_run: true } }, /^landedCloses\.dryRun$/], [{ landed_closes: { release_sources: [] } }, /^landedCloses\.releaseSources/],
-      [{ turn_dispositions: { dry_run: true } }, /^turnDispositions\.dryRun$/], [{ task_updates: { dry_run: true } }, /^taskUpdates\.dryRun$/], [{ outdated_asks: { dry_run: false } }, /^outdatedAsks\.dryRun$/]] },
+      [{ turn_dispositions: { dry_run: true } }, /^turnDispositions\.dryRun$/], [{ task_updates: { dry_run: true } }, /^taskUpdates\.dryRun$/], [{ parked_wakes: { dry_run: true } }, /^parkedWakes\.dryRun$/], [{ outdated_asks: { dry_run: false } }, /^outdatedAsks\.dryRun$/]] },
   ],
   set_dispatch_actions: [{ saved: [{ change: { op: "upsert", action: ACTION } }], read: "follow.dispatch-actions", at: v => v.actions.map(({ by: _by, ...a }: Args) => a), change: [
     [{ change: { op: "upsert", action: { ...ACTION, agent: { model: "m-2" } } } }, /^\[tidy\]\.agent\.(model|thinking)$/], [{ change: { op: "upsert", action: { ...ACTION, agent: { provider: "claude", model: "m-3" } } } }, /^\[tidy\]\.agent\.model$/],
@@ -56,10 +56,12 @@ const CASES: Record<string, Case[]> = {
     { saved: [{ repo: REPO, deploy: DEPLOY, mergeQueue: LABELS }], read: "follow.pr-workflow", at: repoRow, change: [
       [{ repo: REPO, mergeQueue: { kind: "label", label: "merge it" } }, /queue.*label$/i],
       ...Object.entries({ check: "queue / door", needsYou: "wait", fast: "first", every: false }).map(([k, v]): [Args, RegExp] => [{ repo: REPO, mergeQueue: { kind: "label", label: "merge it", [k]: v } }, new RegExp(`queue.*${k}$`, "i")]),
-      [{ repo: REPO, deploy: { ...NO_ENV, roles: ["web", "jobs"] } }, /^deploy\.roles/], [{ repo: REPO, deploy: { ...DEPLOY, roles: ["web", "jobs"], buildShaEnv: "MADE_FROM" } }, /^deploy\.buildShaEnv$/], [{ repo: REPO, mergeMethod: "rebase" }, SHIPS], [{ repo: REPO, setting: "github" }, SHIPS], [{ repo: REPO, review: "none" }, SHIPS], [{ repo: REPO, reviewComments: "off" }, SHIPS]] },
+      [{ repo: REPO, deploy: { ...NO_ENV, roles: ["web", "jobs"] } }, /^deploy\.roles/], [{ repo: REPO, deploy: { ...DEPLOY, roles: ["web", "jobs"], buildShaEnv: "MADE_FROM" } }, /^deploy\.buildShaEnv$/], [{ repo: REPO, mergeMethod: "rebase" }, SHIPS], [{ repo: REPO, setting: "github" }, SHIPS], [{ repo: REPO, reviewComments: "off" }, SHIPS]] },
     { saved: [{ define: { name: "Mine", ship: "github" } }, { define: { name: "Theirs", ship: "github" } }, { rule: { own: "Mine", other: "Theirs" } }], read: "follow.pr-workflow", at: v => v.rule, change: [[{ rule: { own: "Theirs" } }, /^own$/], [{ rule: { other: "Mine" } }, /^other$/]] },
     { saved: [{ define: { name: "Slow", ship: "github", mergeMethod: "merge", review: "team", reviewComments: "off", reviewFix: { kind: "builtin" } } }], read: "follow.pr-workflow", at: v => v.workflows.map(({ line: _l, repos: _r, ...w }: Args) => w), change: [
       [{ edit: { workflow: "Slow", mergeMethod: "squash" } }, /\.mergeMethod$/], [{ edit: { workflow: "Slow", review: "none" } }, /\.review$/], [{ edit: { workflow: "Slow", reviewComments: "reply" } }, /\.reviewComments$/]] },
+    { saved: [{ define: { name: "Steps", steps: { ready: "agent", reviewers: "ask", comment: "agent", labels: "ask", retarget: "agent", close: "ask", reply: "agent" } } }], read: "follow.pr-workflow", at: v => v.workflows.map(({ line: _l, repos: _r, ...w }: Args) => w), change:
+      Object.entries({ ready: "ask", reviewers: "agent", comment: "ask", labels: "agent", retarget: "ask", close: "agent", reply: "ask" }).map(([k, v]): [Args, RegExp] => [{ edit: { workflow: "Steps", steps: { [k]: v } } }, new RegExp(`\\.steps\\.${k}$`)]) },
   ],
   set_pr_stats: [{ saved: [{ repo: REPO, enable: true, windowDays: 30, team: { kind: "people", logins: ["dana"] }, ignore: ["*-bot"], slice: 0.05, clock: "working", hours: { days: [1, 2], from: 540, to: 1290 }, timeZone: "Europe/Lisbon", weekStart: 0, enable_stack_aware: false }], read: "follow.pr-stats-settings",
     at: v => { const { repos, ...s } = v.settings, { status: _s, estimate: _e, ...own } = repos[REPO]; return { ...s, own }; }, change: [
@@ -81,8 +83,8 @@ const CASES: Record<string, Case[]> = {
   set_updates: [{ saved: [{ mode: "off", enable_whats_new: false }], read: "follow.updates", at: v => ({ mode: v.mode, channel: v.channel, enable_whats_new: v.enable_whats_new }), change: [[{ mode: "notify" }, /^mode$/], [{ enable_whats_new: true }, /^enable_whats_new$/]] }],
   telegram_act: [{ saved: [{ action: "redaction", enable_redaction: false, rules: [{ pattern: "acme-\\d+", replace: "[id]" }] }, { action: "reactions", enable_reactions: false }, { action: "questions", enable_questions: false }], read: "follow.telegram-status", at: v => ({ redaction: v.redaction, reactions: v.reactions, questions: v.questions }), change: [
     [{ action: "redaction", enable_redaction: true }, /^redaction\.enable_redaction$/], [{ action: "redaction", rules: [] }, /^redaction\.rules/], [{ action: "reactions", enable_reactions: true }, /^reactions$/], [{ action: "questions", enable_questions: true }, /^questions$/]] }],
-  set_question_mode: [{ saved: [{ mode: "stop", secret_lifetime: "30d", still_needed_after: "60d" }], read: "question_settings", at: v => ({ mode: v.mode, secret_lifetime: v.secret_lifetime, still_needed_after: v.still_needed_after, hidden: v.still_needed_hidden_until }), change: [
-    [{ mode: "keep-building" }, /^mode$/], [{ secret_lifetime: "1d" }, /^secret_lifetime$/], [{ still_needed_after: "30d" }, /^still_needed_after$/], [{ still_needed_hide: "2w" }, /^hidden$/]] }],
+  set_question_mode: [{ saved: [{ mode: "stop", secret_lifetime: "30d", still_needed_after: "60d" }], theirs: { questions: { own_ideas: "do" } }, read: "question_settings", at: v => ({ mode: v.mode, own_ideas: v.own_ideas, secret_lifetime: v.secret_lifetime, still_needed_after: v.still_needed_after, hidden: v.still_needed_hidden_until }), change: [
+    [{ mode: "keep-building" }, /^mode$/], [{ secret_lifetime: "1d" }, /^secret_lifetime$/], [{ still_needed_after: "30d" }, /^still_needed_after$/], [{ still_needed_hide: "2w" }, /^hidden$/], [{ own_ideas: "ask" }, /^own_ideas$/]] }],
   set_display: [{ saved: [{ values: { home_sort: "name", sidebar_sort: "recent", home_active: "7", enable_cards: false, home_view: { grouping: "project", labels: ["billing"], show: { branch: true } }, issue_triage: { repos: [REPO], queue: "open", labels: ["bug"], decisions: ["mine"], lookalikes: false }, view_choices: { stats_period: "30d", prs_files: "all" }, notices_seen: { welcome: "1" } } }], read: "display_settings", at: v => v.values, change: [
     [{ values: { enable_cards: true } }, /^enable_cards$/], [{ values: { home_sort: "oldest" } }, /^home_sort$/], [{ values: { sidebar_sort: "priority" } }, /^sidebar_sort$/], [{ values: { home_view: { grouping: "status" } } }, /^home_view\.grouping$/], [{ values: { home_view: { show: { branch: false } } } }, /^home_view\.show\.branch$/],
     [{ values: { issue_triage: { queue: "unassigned" } } }, /^issue_triage\.queue$/], [{ values: { issue_triage: { repos: [REPO, "example/site"] } } }, /^issue_triage\.repos/], [{ values: { view_choices: { stats_period: "90d" } } }, /^view_choices\.stats_period$/], [{ values: { notices_seen: { tips: "1" } } }, /^notices_seen\.tips$/]] }],
@@ -122,6 +124,7 @@ test("a change keeps every saved field it doesn't name, in every settings tool",
   const wrong: string[] = [];
   for (const [tool, cases] of Object.entries(CASES)) for (const c of cases) {
     const read = async () => { const v = c.read.startsWith("follow.") ? await call(c.read, {}) : await act(c.read, {}); return structuredClone(c.at ? c.at(v) : v); };
+    for (const [id, values] of Object.entries(c.theirs ?? {})) { const doc = docs.get(id)!; docs.set(id, { revision: String(Number(doc.revision) + 1), values: { ...doc.values, ...values } }); }
     try { for (const args of c.saved) await set(tool, args); } catch (e) { wrong.push(`${tool}: the start wasn't saved: ${(e as Error).message}`); continue; }
     for (const [given, may] of c.change) {
       // A source is changed by the id it got.
@@ -362,6 +365,8 @@ const has = (args: unknown, path: string) => path.split(".").reduce<any>((v, k) 
 const ALONE: Record<string, string> = {
   ...Object.fromEntries(["name", "ship", "mergeMethod", "review", "reviewComments", "reviewFix.kind", "reviewFix.command", "from"].map(f => [`set_pr_workflow.define.${f}`, "a new workflow"])),
   ...Object.fromEntries(["workflow", "edit.workflow", "edit.name", "edit.ship", "edit.reviewFix.kind", "edit.reviewFix.command", "delete.workflow", "delete.moveTo", "reviewFix.kind", "reviewFix.command", "default"].map(f => [`set_pr_workflow.${f}`, "a workflow's name or one more of its fields, all through editWorkflow and changeRepo, as the ones above"])),
+  ...Object.fromEntries(["ready", "reviewers", "comment", "labels", "retarget", "close", "reply"].flatMap(s => [[`set_pr_workflow.define.steps.${s}`, "a new workflow"], [`set_pr_workflow.steps.${s}`, "one repository's, through changeRepo with the same merge (tests/pr-step-settings.test.ts)"]])),
+  "set_pr_workflow.review": "\"none\" lets agents merge, so an agent's call of it takes the press (tests/pr-steps-gate.test.ts)",
   "set_dispatch_actions.change.id": "which one", "set_dispatch_actions.change.to": "its place in the list",
   ...Object.fromEntries(["set_pr_stats.team.logins", "set_pr_stats.team.team", "set_compass.source.who.person.id", "set_compass.source.who.person.name", "set_compass.source.who.people"].map(f => [f, "whose: one value, said whole"])),
   "set_pr_stats.repo": "which one", "set_pr_stats.enable": "saved to begin with", "set_pr_stats.delete": "deletes, as it says", ...Object.fromEntries(["days", "from", "to"].map(f => [`set_pr_stats.hours.${f}`, "one value: a call without all three is refused"])),
@@ -395,9 +400,10 @@ const typeOf = (schema: unknown): string | undefined => { let s = schema as { de
 /** Why an optional field doesn't take null. A new one: let null clear it (CLEARS in server/rpc-bridge.ts), or say why here. */
 const VALUE = "always has a value: the default is one more to name", ACT = "what the call does, or to which one: nothing saved";
 const NO_NULL: [reason: string, tool: string, ...fields: string[]][] = [
-  [ACT, "set_agent_setting", "role"], [VALUE, "set_agent_setting", ...["same", "dailyCap", "maxPromptChars", "cadenceMinutes", "renameWords", "renameChars"].map(k => `entry.${k}`), "landed_closes.dry_run", "landed_closes.settle_hours", "landed_closes.release_sources", "turn_dispositions.dry_run", "task_updates.dry_run", "outdated_asks.dry_run"],
+  [ACT, "set_agent_setting", "role"], [VALUE, "set_agent_setting", ...["same", "dailyCap", "maxPromptChars", "cadenceMinutes", "renameWords", "renameChars"].map(k => `entry.${k}`), "landed_closes.dry_run", "landed_closes.settle_hours", "landed_closes.release_sources", "turn_dispositions.dry_run", "task_updates.dry_run", "parked_wakes.dry_run", "outdated_asks.dry_run"],
   [ACT, "set_dispatch_actions", "change"], ["a list: said whole, {} for none", "set_dispatch_settings", "rules", "bases"], [VALUE, "set_dispatch_settings", "noTeam"],
   [ACT, "set_pr_workflow", "repo", "define", "define.name", "define.from", "edit", "delete", "delete.moveTo", "rule"], ["a workflow always has each of these; the merge method alone can be the repository's own, and takes null", "set_pr_workflow", ...["ship", "review", "reviewComments", "reviewFix"].flatMap(k => [`define.${k}`, `edit.${k}`]), "edit.name", "rule.own", "rule.other", "default"],
+  ["a step inside takes null; for replies only the developer's first answer ends that nobody chose", "set_pr_workflow", ...["define.", "edit.", ""].flatMap(p => [...p ? [`${p}steps`] : [], `${p}steps.reply`])],
   [ACT, "set_pr_stats", "repo", "enable", "delete"], [VALUE, "set_pr_stats", "windowDays", "team", "ignore", "slice", "clock", "enable_stack_aware"],
   [VALUE, "set_brief_settings", "states", "sweepAt", "since", "chatHours", "calendarDays"],
   [ACT, "set_compass", "source", "source.id", "remove", "plan", "plan.find", "inputs", "inputs.on", "inputs.retry", "inputs.check", "inputs.preview"],
@@ -406,7 +412,7 @@ const NO_NULL: [reason: string, tool: string, ...fields: string[]][] = [
   [VALUE, "set_follow_settings", "enable_follow_every", "enable_auto_sends_default", "activeWindowDays", "maxAutoSends", "workspace.follow", "workspace.enable_auto_sends"], [ACT, "set_follow_settings", "workspace", "workspaces"],
   [VALUE, "set_updates", "mode", "channel", "enable_whats_new", "reviewed_only"],
   [ACT, "telegram_act", "action", "secret_file", "who"], [VALUE, "telegram_act", "enable_redaction", "enable_reactions", "enable_questions", "rules"],
-  [VALUE, "set_question_mode", "mode", "secret_lifetime", "still_needed_after"], [ACT, "set_question_mode", "still_needed_hide"],
+  [VALUE, "set_question_mode", "mode", "secret_lifetime", "still_needed_after", "own_ideas"], [ACT, "set_question_mode", "still_needed_hide"],
   ["the settings to change, each with its own null (server/agent-actions.ts displayTool)", "set_display", "values"],
   [ACT, "set_project_tracking", "projectId"], [VALUE, "set_project_tracking", "enable_default_tracking"], [ACT, "set_feature", "id"], [VALUE, "set_feature", "on"], [VALUE, "set_wait_for_jobs", "enable_wait"], [VALUE, "set_outside_runs", "progress"],
   [ACT, "set_onboarding", "action", "step"], [VALUE, "use_sidebar_view", "view"], ["a list: [] for none", "save_reviewers", "reviewers"],

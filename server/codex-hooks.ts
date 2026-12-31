@@ -18,8 +18,8 @@ import { shellPath } from "./agent-hooks";
 
 /** One hook as Codex's `hooks/list` gives it (only the fields read here). */
 export type ListedHook = { key: string; eventName: string; command?: string | null; enabled?: boolean; trustStatus?: string };
-/** Follow-up's four Codex hooks (server/agent-hooks.ts), as `hooks/list` names their events. */
-export const FOLLOW_UP_CODEX_EVENTS = ["sessionStart", "userPromptSubmit", "postToolUse", "stop"] as const;
+/** Follow-up's five Codex hooks (server/agent-hooks.ts), as `hooks/list` names their events. */
+export const FOLLOW_UP_CODEX_EVENTS = ["sessionStart", "userPromptSubmit", "postToolUse", "stop", "preToolUse"] as const;
 export type CodexHookCheck = {
   /** Codex runs Follow-up's Stop hook: the hook gives the turn-end checks; false: the turn-end event does. */
   stopRuns: boolean;

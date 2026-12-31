@@ -16,6 +16,7 @@ const WORDS = /Text$|Title$|^Marked$/;
 
 /** Icon-only controls that need no hover title of their own, and why. A new one fails until it is listed or titled. */
 const ALLOWED: Record<string, string> = {
+  "client/card-blocks.tsx:Thumb": "A picture on a card, not an icon: what it shows is its content, and its label and caption are written under it.",
   "client/hint.tsx:HintIcon": "The ? opens its hint bubble on hover (invariant 287's allowed hover); a title would draw a second box over it.",
   "client/kit.tsx:PrLinkButton": "Hover opens the PR's preview (invariant 461), which names it; the title is set only where there is no preview.",
 };

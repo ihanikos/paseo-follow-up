@@ -1,3 +1,4 @@
+import { stopReason, WHY_STOPPED } from "./pr-steps-gate";
 import { randomUUID } from "node:crypto";
 import { archiveAllConfirm } from "../shared/finish";
 import { REVIEW_ACTIONS, archiveReviewSettingSchema, type ReviewView } from "../shared/archive-review";
@@ -19,7 +20,7 @@ import { MAX_IMAGES } from "../shared/images";
 import { QUESTION_REF } from "../shared/outside-run";
 import { z } from "zod";
 import { REDACTION_RULES_MAX, redactionRuleSchema } from "../shared/channel";
-import { AGENT_ROLES, agentMessagesPerHourSchema, savedRoleSchema, taskUpdateSettingsSchema, outdatedAskSettingsSchema, turnDispositionSettingsSchema } from "../shared/agent-settings";
+import { AGENT_ROLES, agentMessagesPerHourSchema, savedRoleSchema, taskUpdateSettingsSchema, parkedWakeSettingsSchema, outdatedAskSettingsSchema, turnDispositionSettingsSchema } from "../shared/agent-settings";
 import { landedSettingsSchema } from "../shared/landed-closes";
 import { ONBOARDING_ACTIONS, stepSchema } from "../shared/onboarding";
 import { setPrWorkflowInputSchema } from "../shared/workflows";
@@ -176,7 +177,7 @@ export const RPC_TOOLS: readonly RpcTool[] = [
   { name: "pr_resolve", rpc: "follow.pr-thread", kind: "planned", before: { rpc: "follow.pr-thread-plan", input: a => ({ key: a.key, thread: a.thread, action: a.resolved === false ? "unresolve" : "resolve" }) },
     input: z.strictObject({ key: prKeySchema("Use owner/repo#number keys from pr_inbox."), thread: id, resolved: z.boolean().default(true), ...confirm }), toRpc: a => ({ key: a.key, thread: a.thread, action: a.resolved === false ? "unresolve" : "resolve" }) },
   // pr_review writes and sends the review on a PR's description (invariants 384, 385), the pane's own path, planned.
-  { name: "pr_review", rpc: "follow.pr-review-act", kind: "planned", before: { rpc: "follow.pr-review-plan", input: a => reviewArgs(a) }, pin: out => typeof out?.was === "string" ? out.op === "edit" || out.op === "remove" ? { was: out.was } : { seen: [out.was] } : {},
+  { name: "pr_review", rpc: "follow.pr-review-act", kind: "planned", before: { rpc: "follow.pr-review-plan", input: a => reviewArgs(a) }, pin: out => typeof out?.was === "string" ? out.op === "edit" || out.op === "remove" || out.op === "send" ? { was: out.was } : { seen: [out.was] } : {},
     input: z.strictObject({ key: prKeySchema("Use owner/repo#number keys from pr_inbox."), op: z.enum(REVIEW_OPS), quote: z.string().trim().min(1).max(QUOTE_MAX).optional(),
       image: z.number().int().min(1).max(REVIEW_IMAGES_MAX).optional(), box: boxSchema.strict().optional(), path: z.string().min(1).max(1000).optional(), line: z.number().int().min(1).optional(), from: z.number().int().min(1).optional(), side: z.enum(["old", "new"]).optional(), thread: id.optional(), body: z.string().trim().min(1).max(REPLY_MAX).optional(),
       id: z.string().min(1).max(64).optional(), event: z.enum(REVIEW_EVENTS).optional(), summary: z.string().max(REPLY_MAX).optional(), head: z.string().trim().min(1).max(200).optional(), ...confirm })
@@ -184,7 +185,8 @@ export const RPC_TOOLS: readonly RpcTool[] = [
   { name: "pr_batch", rpc: "follow.pr-batch", kind: "planned", before: { rpc: "follow.pr-batch-plan", input: a => ({ action: a.action, keys: a.keys, ...batchNames(a), by: "agent" }) },
     toRpc: a => ({ action: a.action, keys: a.keys, ...batchNames(a), by: "agent" }),
     input: z.strictObject({ action: z.enum(BATCH_ACTIONS), keys: z.array(prKeySchema("Use owner/repo#number keys from pr_inbox.")).min(1).max(BATCH_KEYS_MAX), reviewers: z.array(reviewerLoginSchema).min(1).max(MAX_REVIEWERS).optional(),
-      labels: z.array(z.string().trim().min(1).max(100)).min(1).max(MAX_REVIEWERS).optional(), assignees: z.array(reviewerLoginSchema).min(1).max(MAX_REVIEWERS).optional(), ...confirm })
+      labels: z.array(z.string().trim().min(1).max(100)).min(1).max(MAX_REVIEWERS).optional(), assignees: z.array(reviewerLoginSchema).min(1).max(MAX_REVIEWERS).optional(), reason: stopReason, ...confirm })
+      .refine(a => !["auto_merge_off", "dequeue"].includes(a.action) || !!a.reason, { message: WHY_STOPPED })
       .refine(a => !!a.labels === a.action.endsWith("_labels") && !!a.assignees === a.action.endsWith("_assignees"), { message: "labels goes with add_labels and remove_labels (and is needed there), assignees with add_assignees and remove_assignees." })
       .refine(a => !a.reviewers || a.action === "add_reviewers" || a.action === "remove_reviewers", { message: "reviewers goes only with add_reviewers (Pick reviewers…) or remove_reviewers." })
       .refine(a => a.action !== "remove_reviewers" || !!a.reviewers?.length, { message: "remove_reviewers needs reviewers: the logins whose review request to take back." }) },
@@ -214,7 +216,7 @@ export const RPC_TOOLS: readonly RpcTool[] = [
   { name: "set_agent_setting", rpc: "follow.set-agent-setting", kind: "planned", changes: agentSettingChanges,
     // A role left on its default runs on a provider this computer has, so what a change does to one is said from the catalog.
     before: { rpc: "follow.agent-settings", input: a => a.role ? { catalog: true } : {} },
-    input: z.strictObject({ role: z.enum(AGENT_ROLES).optional(), entry: savedRoleSchema.nullable().optional(), agent_messages_per_hour: agentMessagesPerHourSchema.nullable().optional(), landed_closes: landedSettingsSchema.nullable().optional(), turn_dispositions: turnDispositionSettingsSchema.nullable().optional(), task_updates: taskUpdateSettingsSchema.nullable().optional(), outdated_asks: outdatedAskSettingsSchema.nullable().optional(), ...confirm }) },
+    input: z.strictObject({ role: z.enum(AGENT_ROLES).optional(), entry: savedRoleSchema.nullable().optional(), agent_messages_per_hour: agentMessagesPerHourSchema.nullable().optional(), landed_closes: landedSettingsSchema.nullable().optional(), turn_dispositions: turnDispositionSettingsSchema.nullable().optional(), task_updates: taskUpdateSettingsSchema.nullable().optional(), parked_wakes: parkedWakeSettingsSchema.nullable().optional(), outdated_asks: outdatedAskSettingsSchema.nullable().optional(), ...confirm }) },
   { name: "set_wait_for_jobs", rpc: "follow.set-wait", kind: "planned", before: { rpc: "follow.agent-settings", input: () => ({}) },
     input: z.strictObject({ enable_wait: z.boolean().optional(), ...confirm }) },
   // The big features' switches (shared/features.mjs, invariant 242): the same RPC Settings and the usage page call.
@@ -448,6 +450,8 @@ export const PARITY: Record<string, { tools: readonly string[]; note?: string } 
   "follow.follow-settings": { tools: ["follow_settings"] },
   "follow.archive-finished": { tools: ["archive_finished"] },
   "follow.archive-review-act": { tools: ["archive_review_act"], note: "The card's Keep, x and Try again. archive only retries what the developer picked; any other id is marked suggested." },
+  "follow.terminal-run": { exempt: "Prepares the tab the developer opens to run an ask's command themselves (a-typed-command-reports-its-end); only a person runs one. An agent opens a terminal with Paseo's create_terminal." },
+  "follow.command-run": { exempt: "Runs an ask's command on its card: a person's own press, never an agent's (run-on-the-card). An agent runs commands itself, or in a terminal with Paseo's create_terminal." },
   "follow.archive-review-pick": { exempt: "The archive review card's Archive: the developer's own pick, never an agent's (invariant review-archives-only-picks). archive_review_act retries a pick or marks a row suggested." },
   "follow.set-follow-settings": { tools: ["set_follow_settings"] },
   "follow.report-destination": { tools: ["set_report_destination"], note: "its dry run shows the current destination as before" },
@@ -550,6 +554,7 @@ export const PARITY: Record<string, { tools: readonly string[]; note?: string } 
   "follow.slack-token": { exempt: "A Slack token typed into Settings' masked box goes to the worker only, and Change there drops it again (invariant 930: no secret passes through an agent). An agent connects with slack_act connect and the files request_secrets wrote." },
   "follow.secret-reveal": { exempt: "A given secret's eye and Copy return its value to the developer's screen only (invariant 1020, and invariant 930: no value reaches an agent). The agent that gave it has its store path from show_card's reply; any agent reads that path with workspace_cards and uses the file by path." },
   "follow.card-act": { tools: ["card_action", "show_card"], note: "The card's ⋯ menu: Remove (with Undo) and Keep are card_action's remove, undo, keep and unkeep; the card's own agent removes it with show_card remove: true and keeps it current by showing it again." },
+  "follow.reads": { exempt: "Several of the app's own reads in one call (client/joined-reads.ts), each listed here by its own name; an agent calls the one it wants." },
   "follow.card-media": { exempt: "The image and video bytes a card draws. An agent reads the card with workspace_cards and has the source files it showed." },
   "follow.linked-index": { tools: ["link_items"], note: "Home's search over every workspace's links; an agent reads them per workspace with link_items." },
   "follow.workspace-spec": { tools: ["set_workspace_spec"] },

@@ -8,11 +8,12 @@ import { randomUUID } from "node:crypto";
 import { AUTO_BASELINE_MAX, AUTO_BASELINE_SETTLE_MS, completionBlockers, completionCheck, completionGate, DONE_CHECK_DECLARED, revokesDone, type CompletionGate, type Workspace, type State, type Batch, type Task, ASSISTANT_KEY, holderOf, questionHolders } from "../shared/model";
 import { Store } from "./store";
 import { Github } from "./github";
-import { forgeOf, sameRepo } from "../shared/forge";
+import { forgeOf, samePrKey, sameRepo } from "../shared/forge";
 import { prRoutes } from "../shared/coordination";
-import { dueOwnerRepairs, ownerPrs, planOwnerRepairs, repairAgentIds, withOwner, type RepairAgent, type RepairAgents } from "../shared/owner-repairs";
+import { dueOwnerRepairs, ownerPrs, planOwnerRepairs, repairAgentIds, withOwner, type RepairAgent, type RepairAgents, type RepairLeads } from "../shared/owner-repairs";
 import { OwnerRepairs } from "./owner-repairs";
-import { batchPrompt, messageText, openTasks, tasksFor, isRecovery, needsPrObservations, type TaskWording } from "./tasks";
+import type { PrOpeners } from "./pr-openers";
+import { batchPrompt, messageText, openTasks, tasksFor, isRecovery, needsPrObservations, type TaskWording, sentForThisRequest } from "./tasks";
 import { isDue, pressedLine, withoutPlans, type Shown } from "./held-plans";
 import { answerRecipients, archivedAnswerError, developerAnswer, dismissQuestion, undoDismiss, syncTaskQuestions, type AnswerAction } from "./questions";
 import { answerMessage, isOther, isOpen as isOpenQuestion, type Question } from "../shared/questions";
@@ -24,6 +25,7 @@ import type { CheckWatches } from "./check-watches";
 import type { ScheduledTasks } from "./scheduled-tasks";
 import type { StopClock } from "./stop-clock";
 import type { TaskUpdates } from "./task-updates";
+import type { WaitWakes } from "./wait-wakes";
 import type { LandedCloses } from "./landed-closes";
 import type { OutdatedAsks } from "./outdated-asks";
 import type { MessageQueue, Resolution, Target } from "./message-queue";
@@ -73,6 +75,8 @@ export interface Runtime {
 const GONE_REASON = "The main agent's conversation no longer exists, so Follow-up stopped sending to it. Start a new agent in this workspace to continue.";
 /** A batch that asks the agent to verify it's finished and declare Done. These never go out on their own. */
 export { interruptionHold };
+/** What a pass read for its owner repairs: the agents, and who is above each. */
+type RepairRead = { agents: RepairAgents; leads: RepairLeads };
 export interface Gateway {
   /** `scope`: a nudge's pass, only those workspaces and only reads already in hand (a-nudge-costs-its-workspace). */
   discover?(state: State, workspaceId?: string, scope?: { workspaces: ReadonlySet<string> }): Promise<DiscoveredWorkspace[]>;
@@ -105,6 +109,8 @@ export interface Gateway {
    * can't take one (archived, gone, failed, or not in use lately). Throws when Paseo couldn't say. Absent: none are sent.
    */
   repairAgent?(agentId: string, o?: { fresh?: boolean }): Promise<RepairAgent | null>;
+  /** The agent that started this one. */
+  parentOf?(agentId: string): Promise<string | null>;
 }
 
 /**
@@ -133,7 +139,7 @@ export const NUDGE_MS = 2_000;
  * `ignoreReadTimes` (a workspace that isn't hot): a read that only moved observedAt is no change; the full pass every
  * OBSERVE_FULL_MS records the read time (store-writes-only-real-changes treats it as volatile too).
  */
-export function sameSnapshot(a: object | null | undefined, b: object | null | undefined, ignoreReadTimes = false): boolean {
+export function sameSnapshot(a: object | null | undefined, b: object | null | undefined, ignoreReadTimes = false, waited = false): boolean {
   if (a === b) return true;
   if (!a || !b) return false;
   const x = a as Record<string, unknown>, y = b as Record<string, unknown>;
@@ -141,7 +147,8 @@ export function sameSnapshot(a: object | null | undefined, b: object | null | un
   if (keys.length !== Object.keys(y).length) return false;
   for (const k of keys) {
     const u = x[k], v = y[k];
-    if (u === v || ignoreReadTimes && k === "observedAt") continue;
+    // Which checks still run is only said by a wait: without one (`waited`), one of several finishing is no change by itself.
+    if (u === v || ignoreReadTimes && (k === "observedAt" || k === "runningChecks" && !waited)) continue;
     if (!u || !v || typeof u !== "object" || typeof v !== "object") return false;
     if (ignoreReadTimes && k === "deployment") { if (JSON.stringify({ ...u, observedAt: null }) !== JSON.stringify({ ...v, observedAt: null })) return false; continue; }
     if (JSON.stringify(u) !== JSON.stringify(v)) return false;
@@ -160,6 +167,8 @@ export function isHot(w: Workspace): boolean {
 /** The longest an untouched workspace goes without a full observation pass (its time-based rules run then). */
 export const OBSERVE_FULL_MS = 60_000;
 
+/** How long who started an agent is kept: a detached agent has none any more. */
+const PARENT_KEPT_MS = 10 * 60_000;
 /** activate()'s refusal when the workspace was opted out while its discovery ran. */
 export const FOLLOW_TURNED_OFF = "A newer Follow choice replaced this one";
 
@@ -197,6 +206,8 @@ export class Engine {
       }
 
       for (const w of state.workspaces) for (const a of w.prActions) if (a.state === "sending") { a.state = "uncertain"; a.result = `Follow-up reloaded before ${a.kind === "request_reviewers" ? "GitHub confirmed the review request" : w.prs.some(p => a.prs.includes(p.key) && p.snapshot?.prWorkflow === "github") ? "GitHub confirmed the action" : "Graphite confirmed the action"}. Check state before sending another request.`; }
+      // Then the ones whose PRs ended meanwhile: no tick reads a finished PR again, so an old press would wait for good.
+      for (const w of state.workspaces) settleEndedPresses(w);
       // 2.0 betas before Q49 blocked a batch whose capped condition went out twice; the cap is per task now.
       for (const w of state.workspaces) for (const b of w.batches) if (b.state === "blocked" && b.unacknowledged) b.state = "completed";
       // The retired 3-strike rule blocked a message before it went out; the per-task cap decides now, so it is re-formed.
@@ -211,8 +222,8 @@ export class Engine {
   wording: TaskWording = {};
   private runningBackground = false;
   /** Per workspace: the state object its last tick left, that tick's runtime (JSON) and when it last observed in full. */
-  /** The discovery rows (JSON) the last tick applied, and the state that write left. */
-  private lastDiscovery: { rows: string; state: State; at: number } | null = null;
+  /** The discovery rows (JSON) the last tick applied, and the state that write left: only to know it again, so held weakly. */
+  private lastDiscovery: { rows: string; state: WeakRef<State>; at: number } | null = null;
   private observedPass = new Map<string, { w: Workspace; runtime: string; at: number; dueAt: number }>();
   /** The outside run each workspace's tick last read (by identity: the reader returns the same object until it changes). */
   private outsideSeen = new Map<string, OutsideRun | null | undefined>();
@@ -249,7 +260,7 @@ export class Engine {
       .map(repo => this.github.waitUntil!(repo)).filter((t): t is number => t !== null && t > this.now());
     return until.length ? new Date(Math.min(...until)).toISOString() : null;
   }
-  /** Reads one workspace's PRs fresh and records what came back, nothing else (a Refresh of a dormant workspace). */
+  /** Reads one workspace's PRs fresh, records what came back and settles the presses it ends, nothing else (a Refresh of a dormant workspace). */
   private async refreshPrs(w: Workspace): Promise<void> {
     // GitHub off (works-without-github) is one fact for the host; observe reads nothing then.
     const off = (await this.github.off?.().catch(() => null)) ?? null;
@@ -261,6 +272,7 @@ export class Engine {
         p.error = observed.error;
         if (observed.snapshot) recordSnapshot(p, observed.snapshot, this.now());
       }
+      settleEndedPresses(current);
     });
   }
   /**
@@ -323,16 +335,17 @@ export class Engine {
       // ~150 small objects, so their JSON is cheap.
       const rowsKey = JSON.stringify(discovered);
       const lastDiscovery = this.lastDiscovery;
-      const fresh = !lastDiscovery || lastDiscovery.rows !== rowsKey || lastDiscovery.state !== saved || cacheAge(this.now(), lastDiscovery.at) >= OBSERVE_FULL_MS;
+      const fresh = !lastDiscovery || lastDiscovery.rows !== rowsKey || lastDiscovery.state.deref() !== saved || cacheAge(this.now(), lastDiscovery.at) >= OBSERVE_FULL_MS;
       if (fresh) await this.store.mutate(state => {
         applyDiscovery(state, discovered.filter(row => followsByDefault(state, row) || saved.workspaces.some(w => w.id === row.id && w.enable_tracking && !w.archived)), this.now());
         migrateActiveScope(state, new Set(discovered.filter(row => row.active !== false).map(row => row.id)));
       });
-      this.lastDiscovery = { rows: rowsKey, state: await this.store.snapshot(), at: fresh ? this.now() : lastDiscovery!.at };
+      this.lastDiscovery = { rows: rowsKey, state: new WeakRef(await this.store.snapshot()), at: fresh ? this.now() : lastDiscovery!.at };
     }
     // Dormant workspaces stay listed but cost nothing: no PR or agent observation until they're active again.
     let current = await this.store.snapshot();
     if (this.gateway.reopenable && current.workspaces.some(w => w.enable_tracking && w.archived) && await this.reopenArchived(current)) current = await this.store.snapshot();
+    if (await this.openers?.stamp(current, (id, work) => this.store.mutateWorkspace(id, work)).catch(() => false)) current = await this.store.snapshot();
     // a-map-by-id-forgets-what-is-gone: a PR an agent waits on is kept too, tracked or not.
     // A PR an agent's answer waits for (a-person-wait-ends-with-its-pr) is read beside the workspace's own, and kept the same way.
     const waitsFor = new Map(current.workspaces.filter(w => w.enable_tracking && !w.archived && !w.dormant).map(w => [w.id, parkedOutside(w)] as const));
@@ -354,7 +367,8 @@ export class Engine {
     const read = o.affected ? active.filter(w => o.affected!.has(w.id)) : active;
     // GitHub off (works-without-github) is one fact for the host; observe reads nothing then.
     const off = (await this.github.off?.().catch(() => null)) ?? null;
-    const observations = await this.github.observe(read.flatMap(w => [...w.prs, ...waitsFor.get(w.id) ?? []]), o.background || o.workspaceId ? { background: true, hot, fresh: keys(active.filter(w => w.id === o.workspaceId)), watched: this.checkWatches?.watched() } : {});
+    const watched = this.checkWatches?.watched();
+    const observations = await this.github.observe(read.flatMap(w => [...w.prs, ...waitsFor.get(w.id) ?? []]), o.background || o.workspaceId ? { background: true, hot, fresh: keys(active.filter(w => w.id === o.workspaceId)), watched } : {});
     // A nudge observes only its workspaces (a-nudge-costs-its-workspace); the timer's tick observes every active one.
     for (const original of o.affected ? read : active) {
       if (this.stopped) return;
@@ -376,7 +390,7 @@ export class Engine {
       const rerouted = (original.prRoutes || routed) ? JSON.stringify(original.prRoutes ?? {}) !== JSON.stringify(routed ?? {}) : false;
       const waited = (waitsFor.get(original.id) ?? []).map(p => ({ key: p.key, snapshot: observations.get(p.key)?.snapshot ?? null }));
       const untouched = !rerouted && !(waited.length && endedWaits(original, waited, this.now()).length) && (original.githubWait?.until ?? null) === githubWait && (original.githubOff ?? null) === githubOff && !!last && last.w === original && last.runtime === runtimeKey && cacheAge(this.now(), last.at) < OBSERVE_FULL_MS && this.now() < last.dueAt && o.workspaceId !== original.id &&
-        original.prs.every(p => { const seen = observations.get(p.key); return !seen || seen.error === p.error && sameSnapshot(seen.snapshot, p.snapshot, !isHot(original) && !awaitsRead(original)); });
+        sameReads(original, observations, watched);
       if (!untouched) this.observationWrites++;
       if (!untouched) await this.store.mutateWorkspace(original.id, w => {
         w.runtimeBusy = runtime.busy; w.runtimeReason = runtime.reason; w.taskAgents = runtime.taskAgents; if (runtime.taskMovers === false) w.taskMovers = false; else if (runtime.taskMovers === true) delete w.taskMovers; if (runtime.parkedWakes === false) w.parkedWakes = false; else delete w.parkedWakes;
@@ -405,7 +419,7 @@ export class Engine {
         reconcileSubmittedStacks(w);
         inferBaseChains(w);
         if (w.archived) return;
-        this.reconcile(w, repairAgents ?? undefined);
+        this.reconcile(w, repairAgents ?? undefined, saved);
         pruned.push(...pruneUnsent(w));
         syncTaskQuestions(w, this.now());
         const unacknowledged = w.batches.find(b => b.state === "sent" && !isRecovery(b));
@@ -475,7 +489,7 @@ export class Engine {
             if (b?.state === "pending") b.refusal = { reason, at: new Date(this.now()).toISOString() };
           });
         });
-      if (repairAgents) await this.sendOwnerRepairs(findWorkspace(await this.store.snapshot(), original.id), repairAgents);
+      if (repairAgents) await this.sendOwnerRepairs(findWorkspace(await this.store.snapshot(), original.id), repairAgents.agents);
       // A repair the queue holds for its agent (a running turn, Session Guard, a permission prompt) goes as soon as this
       // tick sees the agent free, never on the retry ladder's next step (up to 5 min later; 2026-11-16 harness: a repair
       // held by Session Guard, and once one held by a turn, waited out the ladder after the agent was idle). The holds
@@ -517,6 +531,8 @@ export class Engine {
   stopClock: Pick<StopClock, "evaluate"> | null = null;
   /** The task is the report (server/task-updates.ts): looked at after every pass, at most once a minute. */
   taskUpdates: Pick<TaskUpdates, "evaluate"> | null = null;
+  /** A waiting task wakes its own agent (server/wait-wakes.ts): looked at after every pass, at most once a minute. */
+  waitWakes: Pick<WaitWakes, "evaluate"> | null = null;
   /** Landed work closes itself (server/landed-closes.ts): planned after every pass, at most every 5 min. */
   landedCloses: Pick<LandedCloses, "evaluate"> | null = null;
   /** Asks a fact settled (server/outdated-asks.ts): planned after every pass, at most every 5 min. */
@@ -560,6 +576,7 @@ export class Engine {
     if (this.scheduledTasks && !this.stopped) await this.scheduledTasks.evaluate(affected).catch(error => console.warn(`[follow-up] couldn't send the scheduled tasks: ${error instanceof Error ? error.message : String(error)}`));
     if (this.stopClock && !this.stopped) await this.stopClock.evaluate();
     if (this.taskUpdates && !this.stopped) await this.taskUpdates.evaluate();
+    if (this.waitWakes && !this.stopped) await this.waitWakes.evaluate();
     if (this.landedCloses && !this.stopped) await this.landedCloses.evaluate();
     if (this.outdatedAsks && !this.stopped) await this.outdatedAsks.evaluate();
     if (this.finishGit && !this.stopped) await this.finishGit.evaluate().catch(error => console.warn(`[follow-up] couldn't read git for finished workspaces: ${error instanceof Error ? error.message : String(error)}`));
@@ -622,14 +639,41 @@ export class Engine {
     return runningAutoTurns(live, now, inFlight) + ahead < limit;
   }
   /** The agents this workspace's owner repairs need, as Paseo's list has them now. Null: none to plan for. */
-  private async repairAgents(w: Workspace): Promise<RepairAgents | null> {
+  private async repairAgents(w: Workspace): Promise<RepairRead | null> {
     if (!this.gateway.repairAgent) return null;
     const ids = repairAgentIds(w);
-    if (!ids.length) return w.ownerRepairs ? {} : null;
-    const out: Record<string, RepairAgent | null> = {};
-    for (const id of ids) { const a = await this.gateway.repairAgent(id).catch(() => undefined); if (a !== undefined) out[id] = a; }
-    return out;
+    if (!ids.length) return w.ownerRepairs ? { agents: {}, leads: {} } : null;
+    const agents: Record<string, RepairAgent | null> = {}, leads: Record<string, string[]> = {}, asked = new Set<string>();
+    const read = async (id: string) => {
+      if (!asked.has(id)) { asked.add(id); const a = await this.gateway.repairAgent!(id).catch(() => undefined); if (a !== undefined) agents[id] = a; }
+      return agents[id];
+    };
+    for (const id of ids) {
+      await read(id);
+      // Up to the main agent: whoever stands in for this one, or hears when nothing moves, is on the way.
+      const above: string[] = [], seen = new Set([id]);
+      for (let at = await this.parentOf(id); at && !seen.has(at) && seen.size < 9; at = await this.parentOf(at)) {
+        seen.add(at);
+        if (at === w.mainAgentId || await read(at)) above.push(at);
+        if (at === w.mainAgentId) break;
+      }
+      if (above.length) leads[id] = above;
+    }
+    return { agents, leads };
   }
+  /** Who started each agent rarely changes (an agent can be detached), so Paseo is asked every ten minutes. Emptied when it grows past any list of agents in use. */
+  private parents = new Map<string, { id: string | null; at: number }>();
+  private async parentOf(id: string): Promise<string | null> {
+    const known = this.parents.get(id);
+    if (known && cacheAge(this.now(), known.at) < PARENT_KEPT_MS || !this.gateway.parentOf) return known?.id ?? null;
+    const parent = await this.gateway.parentOf(id).catch(() => undefined);
+    if (parent === undefined) return known?.id ?? null;
+    if (this.parents.size >= 2_000) this.parents.clear();
+    this.parents.set(id, { id: parent, at: this.now() });
+    return parent;
+  }
+  /** Who opened each PR (server/pr-openers.ts), put on the PRs before a pass plans. */
+  openers: Pick<PrOpeners, "stamp"> | null = null;
   /** Repairs to PRs' own agents: the queue's `pr-repair` channel. */
   private ownerRepairs = new OwnerRepairs({
     snapshot: () => this.store.snapshot(), mutate: (id, work) => this.store.mutateWorkspace(id, work),
@@ -703,7 +747,8 @@ export class Engine {
     // before sending, retries what never left, and reads the chat before resending what may have.
     const recorded = findWorkspace(await this.store.snapshot(), workspaceId).questions.find(q => q.id === questionId)!;
     // a-press-runs-its-plan: the starts it approved run first, and the answer then says what became of them.
-    if (isDue(recorded)) void this.pressed?.(questionId);
+    if (!isDue(recorded) && recorded.acts) void this.turnedDown?.(workspaceId);
+    if (isDue(recorded)) void this.pressed?.(workspaceId, questionId);
     // Kept for later: no answer, so nothing goes to the agent.
     else if (this.queue && (action === "send" && recorded.answer || action === "resend")) {
       const id = answerItemId(workspaceId, recorded);
@@ -797,7 +842,9 @@ export class Engine {
     await this.store.mutateWorkspace(w.id, x => { comebacks(x, agentId, startedAt); });
   }
   /** Runs the starts a press made due (server/held-plans.ts; index.server.ts sets it). */
-  pressed?: (questionId: string) => Promise<void>;
+  pressed?: (workspaceId: string, questionId: string) => Promise<void>;
+  /** A card that does something was answered with something else, so nothing of it runs. */
+  turnedDown?: (workspaceId: string) => Promise<void>;
   /** The recorded answer to a card whose starts have run goes to the Assistant. */
   async sendAnswer(workspaceId: string, questionId: string): Promise<void> {
     const q = holderOf(await this.store.snapshot(), workspaceId)?.questions.find(q => q.id === questionId);
@@ -1070,8 +1117,9 @@ export class Engine {
    * a PR it just merged ("Restack #3 after #2 merged") stayed in Tasks and Needs you until the nudged tick.
    */
   settleTasks(w: Workspace): void { if (w.enable_tracking && !w.archived) this.reconcile(w); }
-  private reconcile(w: Workspace, repairAgents?: RepairAgents): void {
-    let tasks = openTasks(w, this.now(), this.wording);
+  private reconcile(w: Workspace, repairAgents?: RepairRead, all?: State): void {
+    // Before anything plans a send, the main agent's or the PR's own agent's.
+    let tasks = openTasks(w, this.now(), this.wording).filter(t => !sentForThisRequest(w, t));
     // Invariant 203: Auto-send's baseline. Turned on (an install, or the switch), it takes the conditions its first
     // complete PR read finds; those wait for the developer's Send. Off, the baseline goes, so on again takes a new one.
     if (!w.enable_auto_sends) { if (w.autoSendsBaseline) delete w.autoSendsBaseline; }
@@ -1092,7 +1140,7 @@ export class Engine {
       }
     }
     // a-repair-goes-to-the-prs-agent: only a pass that read the agents plans; any other keeps what they have.
-    if (repairAgents) planOwnerRepairs(w, tasks, repairAgents, { now: this.now(), held: this.autoSendsHeld(), onQueue: id => this.ownerRepairs.onQueue(w.id, id), unsent: id => this.ownerRepairs.unsent(w.id, id), delivered: id => this.ownerRepairs.delivered(w.id, id), mainQueued: id => ["queued", "sending", "uncertain"].includes(this.queue?.get(repairItemId(w.id, id))?.state ?? ""), id: randomUUID });
+    if (repairAgents) planOwnerRepairs(w, tasks, repairAgents.agents, { leads: repairAgents.leads, elsewhere: (agentId, key) => !!all?.workspaces.some(x => x.id !== w.id && x.mainAgentId === agentId && x.enable_tracking && !x.archived && !x.dormant && x.enable_auto_sends && x.prs.some(p => samePrKey(p.key, key))), now: this.now(), held: this.autoSendsHeld(), onQueue: id => this.ownerRepairs.onQueue(w.id, id), unsent: id => this.ownerRepairs.unsent(w.id, id), delivered: id => this.ownerRepairs.delivered(w.id, id), mainQueued: id => ["queued", "sending", "uncertain"].includes(this.queue?.get(repairItemId(w.id, id))?.state ?? ""), id: randomUUID });
     if (w.ownerRepairs) { const theirs = withOwner(w); tasks = tasks.filter(t => !theirs.has(conditionId(t))); }
     // Hysteresis: a queued Done check survives the agent's own turns; only a real change (new work, Done) ends it.
     const queuedCheck = w.batches.find(b => b.state === "pending" && completionCheck(b));
@@ -1103,6 +1151,7 @@ export class Engine {
     // A stuck batch re-checks what it asked for like a queued one: once nothing still applies, it settles and leaves
     // Needs you (a-batch-item-leaves-once-nothing-applies).
     settleMoot(w, tasks, this.now());
+    settleEndedPresses(w);
     // A person part leaves with its task: once GitHub no longer shows the condition, nothing of it waits on a person
     // (a-person-part-leaves-with-its-task), and it stays gone if the condition comes back as new work.
     settleGoneParts(w);
@@ -1269,6 +1318,11 @@ function awaitsRead(w: Workspace): boolean {
   return w.batches.some(b => b.state === "completed" && !b.unacknowledged && !!b.settledAt &&
     b.tasks.some(t => isRepair(t) && !!w.prs.find(p => p.key === t.target)?.snapshot && !readSince(w, t, b.settledAt)));
 }
+/** No PR read that says something new. What decides whether a moved read time counts is asked once, not per PR. */
+function sameReads(w: Workspace, observations: ReadonlyMap<string, { snapshot: object | null; error: string | null }>, watched?: ReadonlyMap<string, number>): boolean {
+  const ignoreReadTimes = !isHot(w) && !awaitsRead(w);
+  return w.prs.every(p => { const seen = observations.get(p.key); return !seen || seen.error === p.error && sameSnapshot(seen.snapshot, p.snapshot, ignoreReadTimes, watched?.has(p.key)); });
+}
 /** The earliest scheduled task due after `now` (Infinity when none): the untouched-pass skip ends there. */
 function nextDue(w: Workspace, now: number): number {
   let next = Infinity;
@@ -1298,6 +1352,24 @@ function settleMoot(w: Workspace, open: readonly Task[], now: number): void {
     if (agentAnswered(b)) { b.movedOn = { at, why, reason }; b.settledAt ??= at; continue; }
     b.state = "cancelled"; b.result = reason; b.settledAt ??= at;
     if (why === "changed") b.movedOn = { at, why, reason };
+  }
+}
+
+/**
+ * An unconfirmed press on PRs that have all merged or closed is over (a-press-ends-with-its-prs): nothing is left to
+ * check, so it leaves Needs you and holds neither Done nor the next press. What it became is what Check would say
+ * (server/pr-actions.ts check): a merge or a switch whose PRs didn't all merge didn't happen. A PR this workspace no
+ * longer lists, or never read, could still be open: that press waits.
+ */
+export function settleEndedPresses(w: Workspace): void {
+  for (const a of w.prActions) {
+    if (a.state !== "uncertain" || !a.prs.length) continue;
+    const ends = a.prs.map(key => { const s = w.prs.find(p => p.key === key)?.snapshot; return s?.complete && s.state !== "OPEN" ? s.state : null; });
+    if (ends.includes(null)) continue;
+    const merged = ends.every(s => s === "MERGED"); const them = a.prs.length === 1 ? "the PR" : "its PRs";
+    a.state = merged || a.kind === "request_reviewers" ? "submitted" : "failed";
+    a.result = merged ? `Over: ${them} merged.` : `Over: ${them} closed.`;
+    if (merged && a.kind === "merge") a.merge = "merged";
   }
 }
 

@@ -102,6 +102,29 @@ test("GitHub's answer to adding one is lost, the worker starts anew, and the rev
     assert.notEqual(await s.submit("comment", HEAD), "ok", "nothing is left to send"); assert.deepEqual(s.g.sent.map(x => x.comments.map(c => c.body)), [[...adds]]);
   }
 });
+/** A review of three comments breaks off: GitHub's answer to the second is lost, `there` or not, and the third is never asked for. Then it is finished on github.com. */
+async function brokeOff(t: TestContext, { restart = false, there = true, event = "COMMENT", say = "" } = {}) {
+  const s = await start(t); for (const [i, body] of ["One.", "Two.", "Three."].entries()) await s.act({ op: "add", line: { path: "src/limiter.ts", side: "new", line: 5 + i, code: [`l${i}`] }, head: HEAD, body });
+  let n = 0; s.g.on = op => op === "addPullRequestReviewThread" && ++n === 2 ? there ? "lost" : "late" : undefined; assert.notEqual(await s.submit("comment", HEAD), "ok"); s.g.on = () => undefined; if (restart) await s.w.again();
+  s.g.sent.push({ id: s.g.pending!.id, event, body: say, comments: s.g.pending!.comments, commit: HEAD }); s.g.pending = null; s.clock.ms += LANDING_MS; return s;
+}
+const left = async (s: Awaited<ReturnType<typeof start>>) => (await s.all()).map(c => c.body);
+test("a-review-that-broke-off-keeps-the-rest: finished on github.com, it is said what went, and what never got there stays and goes once", async t => {
+  for (const o of [{}, { restart: true }, { event: "APPROVE", say: "Fine." }]) {
+    const s = await brokeOff(t, o); assert.equal(await s.submit("comment", HEAD), "Your review is on GitHub with 2 comments from here. 1 comment isn't there and still waits here: src/limiter.ts line 7. Submit again to send it.");
+    assert.deepEqual(await left(s), ["Three."]); assert.equal(await s.submit("comment", HEAD), "ok"); assert.deepEqual(bodies(s.g), [["One.", "Two."], ["Three."]]); assert.deepEqual(await left(s), []);
+  }
+  const s = await brokeOff(t, { there: false }); assert.equal(await s.submit("comment", HEAD), "Your review is on GitHub with 1 comment from here. 2 comments aren't there and still wait here: src/limiter.ts line 6, src/limiter.ts line 7. Submit again to send them.");
+  assert.equal(await s.submit("comment", HEAD), "ok"); assert.deepEqual(bodies(s.g), [["One."], ["Two.", "Three."]]);
+});
+test("a-review-that-broke-off-keeps-the-rest: while GitHub can't be read, or not to the end, nothing counts as sent and it is said", async t => {
+  for (const down of [() => true, (v: Record<string, string>) => !!v.review]) {
+    const s = await brokeOff(t); s.g.down = down; for (let i = 0; i < 3; i++) { assert.match(await s.submit("comment", HEAD), /socket hang up/); assert.deepEqual(await left(s), ["One.", "Two.", "Three."]); }
+    assert.equal(s.g.sent.length, 1); s.g.down = () => false; assert.match(await s.submit("comment", HEAD), /with 2 comments from here/); assert.deepEqual(await left(s), ["Three."]);
+  }
+  const s = await brokeOff(t); s.g.hidden = [s.g.sent[0]!.comments[1]!.id]; for (let i = 0; i < 2; i++) { assert.match(await s.submit("comment", HEAD), /isn't clear which of yours went with it\. All of them are still here/); assert.deepEqual(await left(s), ["One.", "Two.", "Three."]); }
+  assert.equal(s.g.sent.length, 1); s.g.hidden = []; assert.match(await s.submit("comment", HEAD), /with 2 comments from here/); await s.submit("comment", HEAD); assert.deepEqual(bodies(s.g), [["One.", "Two."], ["Three."]]);
+});
 test("Add pressed in two windows at the same moment is one comment, on a line and in a thread; a while later, elsewhere or by an agent it is another", async t => {
   const s = await start(t), line = { path: "src/limiter.ts", side: "new" as const, line: 12, code: ["const cap = 40;"] }, on = (id: string, more: object = {}) => s.act({ op: "add", id, line, head: HEAD, body: "Why 40?", ...more } as never);
   await Promise.all([on("w1"), on("w2")]); assert.equal((await s.all()).length, 1);
@@ -251,7 +274,7 @@ test("GitHub took the review but its answer was lost: the next Submit finds it a
 });
 test("GitHub took the review, its answer was lost and the worker started anew: nothing goes twice, and what was written since stays", async t => {
   const s = await start(t); await s.code(12, "One."); s.g.on = op => op === "submitPullRequestReview" ? "lost" : undefined; await s.submit(); s.g.on = () => undefined; await s.w.again(); await s.code(13, "Two.");
-  assert.match(await s.submit(), /arrived on the first try/); assert.deepEqual((await s.all()).map(c => c.body), ["Two."]); assert.equal(await s.submit(), "ok"); assert.deepEqual(bodies(s.g), [["One."], ["Two."]]);
+  assert.match(await s.submit(), /on GitHub with 1 comment from here\. 1 comment isn't there and still waits here: src\/limiter\.ts line 13/); assert.deepEqual((await s.all()).map(c => c.body), ["Two."]); assert.equal(await s.submit(), "ok"); assert.deepEqual(bodies(s.g), [["One."], ["Two."]]);
 });
 test("written after a Submit that had arrived: kept, said, and only that goes with the next one", async t => {
   const s = await start(t); await s.code(12, "One."); s.g.on = op => op === "submitPullRequestReview" ? "lost" : undefined; await s.submit(); s.g.on = () => undefined; await s.code(13, "Two.");

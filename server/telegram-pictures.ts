@@ -2,6 +2,9 @@ import { open } from "node:fs/promises";
 import { sniffImageType } from "../shared/images";
 import { resolveInside } from "./cards";
 import type { TgUpload } from "./telegram-api";
+import type { SentWords } from "./telegram-decisions";
+import { untag } from "./telegram-html";
+import { botText } from "./telegram-text";
 
 /**
  * telegram_send's images (docs/channels.md#outbound, invariant 1077): each a path in the sender's own folder or a
@@ -11,6 +14,25 @@ import type { TgUpload } from "./telegram-api";
 export type PictureInput = { path?: string; hash?: string; caption?: string };
 /** A picture ready to upload, or the reason it can't be. */
 export type OutPicture = (TgUpload & { caption?: string }) | { missing: string; name: string; caption?: string };
+
+/** What the developer is told about pictures that couldn't be read; null when all could. */
+export function missingNote(pictures: readonly OutPicture[]): string | null {
+  const missing = pictures.flatMap(p => "missing" in p ? [p.missing] : []);
+  return missing.length ? botText.picturesFailed(missing.length, missing.join("; ")) : null;
+}
+
+/** A message's lines for its sender: the words and captions without their markup, how many pictures, and the notes about the others. */
+const lines = (words: readonly string[], pictures: number, notes: readonly string[]) => [...words.map(untag), ...(pictures ? [`(${pictures} ${pictures === 1 ? "picture" : "pictures"})`] : []), ...notes];
+
+/** A message without decisions as the developer would read it (a dry run), once the line's redaction (`outgoing`) is done with it. Null: held back. */
+export async function asReadThere(outgoing: (text: string, mode: "html" | "plain") => Promise<string | null>, text: string | undefined, pictures: readonly OutPicture[]): Promise<string[] | null> {
+  const seen = await Promise.all([text, ...pictures.map(p => p.caption)].flatMap(t => t?.trim() ? [outgoing(t, "html")] : [])), words = seen.filter(t => t !== null);
+  if (words.length < seen.length) return null;
+  const note = missingNote(pictures), told = note && await outgoing(note, "plain");
+  return lines(words, pictures.filter(p => "bytes" in p).length, told ? [told] : []);
+}
+/** One that went, from what its send says went: filtering it again could show what later rules make of it. */
+export const asItWent = (went: { read: SentWords; pictures?: number; notes?: readonly string[] }) => lines([went.read.text, ...went.read.captions ?? []].filter(Boolean), went.pictures ?? 0, went.notes ?? []);
 
 /** Telegram's limit for a photo upload. */
 export const PHOTO_BYTES = 10 * 1024 * 1024;

@@ -11,7 +11,7 @@ import { tasksFor } from "../server/tasks";
 import { needsRepair } from "../shared/attention";
 import { prPresentation } from "../shared/pr-status";
 import { prTone } from "../shared/pr-tone";
-import { changeRequestAnswer, developersPr, reviewAsks, threadsToFix } from "../shared/pr-ownership";
+import { changeRequestAnswer, developersPr, reviewAsks, threadsToFix, waitsOnReviewer } from "../shared/pr-ownership";
 import { taskGone } from "../shared/send-decision";
 import { sectionOf, type InboxPr } from "../shared/pr-inbox";
 import type { Snapshot, Workspace } from "../shared/model";
@@ -119,6 +119,31 @@ test("report 1: once the developer answered, it waits on the reviewer and no fix
     const f = await engineFixture(t, workspace({ enable_auto_sends: true, prs: [pr({ snapshot: clean })] }));
     await f.settle();
     assert.deepEqual(f.sends, [], `${name}: no fix batch`);
+  }
+});
+
+test("only a reply written after the change request that stands now answers it", async t => {
+  const second = { ...changes("acme-reviewer"), submittedAt: "2026-01-01T10:00:00Z" };
+  // `edited`: the old reply touched after the request; it was still written before it.
+  const replied = (id: string, createdAt: string | undefined, edited = createdAt) => ({ ...thread(id, "acme-reviewer", { lastMine: true }), comments: { nodes: [{ ...(createdAt ? { createdAt } : {}), updatedAt: edited ?? "2026-01-01T09:30:00Z", viewerDidAuthor: true }] } });
+  const old = replied("T1", "2026-01-01T09:30:00Z"), fresh = replied("T2", "2026-01-01T10:30:00Z");
+  const cases: [string, any[], "replied" | null][] = [
+    ["a review with only a body, the first one's thread answered", [old], null],
+    ["the old reply edited since", [replied("T1", "2026-01-01T09:30:00Z", "2026-01-01T11:00:00Z")], null],
+    ["its own thread answered too", [old, fresh], "replied"],
+    ["its own thread still open", [old, thread("T3", "acme-reviewer")], null],
+    ["GitHub gave no time: as before", [old, replied("T4", undefined)], "replied"],
+  ];
+  for (const [name, threads, how] of cases) {
+    const s: Snapshot = { ...read(node({ mine: true, reviews: [second], threads })), conflict: false, failedChecks: [], mergeStateStatus: "BLOCKED" };
+    assert.equal(changeRequestAnswer(s), how, name);
+    assert.equal(waitsOnReviewer(s), how && "acme-reviewer", name);
+    assert.equal(prPresentation(pr({ snapshot: s })).label, how ? "Waiting on acme-reviewer" : threadsToFix(s).length ? "2 review threads" : "Changes requested", name);
+    const w = workspace({ enable_auto_sends: true, prs: [pr({ snapshot: s })] });
+    assert.deepEqual(tasksFor(w).map(t => t.kind), how ? [] : ["review"], name);
+    const f = await engineFixture(t, w); await f.settle();
+    assert.equal(f.sends.length, how ? 0 : 1, name);
+    assert.deepEqual(violations(await f.get(), f.now()), [], name);
   }
 });
 

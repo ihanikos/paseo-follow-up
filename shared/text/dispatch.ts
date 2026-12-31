@@ -3,6 +3,11 @@ import { texts } from "./define";
 
 export default texts(() => ({
   dispatch: {
+    reply: {
+      too: ["Reply to them too", "Dispatch, for the user's own pull request with open review comments, where agents otherwise ask before they reply. A switch under the note for the agent. \"Them\": the review comments."],
+      hint: ["The agent may answer and resolve the review comments that are open now, once each. Off: it asks you first.", "Under that switch in Dispatch: what it allows, and what happens without it."],
+      asks: ["The agent will ask before it replies: Follow-up couldn't read any open review comments.", "Toast after a start with that switch on, when nothing could be allowed. The agent started anyway."],
+    },
     host: {
       label: ["Host",
         "Dispatch's Host row label (shown only when Follow-up runs on two hosts or more): the machine the new workspace and its agent start on."],
@@ -38,6 +43,12 @@ export default texts(() => ({
     actions: {
       "readingThePlan": ["Reading the plan",
         "Dispatch, the action row. Screen-reader label on the button-shaped placeholders while the plan for the picked work is still being read; the buttons replace them."],
+    },
+    asIs: {
+      exactly: ["The agent gets exactly what you wrote.",
+        "Dispatch's preview when the first button is Send as is, where other actions have Show instructions: the first message is the typed words, nothing added."],
+      noteAfter: ["goes after your words",
+        "Muted words beside Add a note for the agent in Dispatch's preview, when the first button is Send as is."],
     },
     iconLabel: {
       readAgain: ["Read Linear again",

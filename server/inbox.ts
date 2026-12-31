@@ -1,3 +1,4 @@
+import { clipText } from "../shared/clip-text";
 import { endsOnStoppedPrompt } from "../shared/stopped-prompt";
 import type { TurnLoad } from "./turn-load";
 import { realPrError } from "../shared/pr-error";
@@ -19,7 +20,7 @@ import { z } from "zod";
 import { countStates } from "../shared/agent-tree";
 import { AGENT_TREE_MAX, besideAlert, holdsOwnAlert, inboxParent, ownAlert, reportsTo, resolvedBy, type InboxAgent, type AgentTreeNode, type SubagentCounts } from "../shared/inbox";
 import { finishedAgent } from "../shared/finished";
-import { BRIEF_ORIGINS_MAX, briefOriginSchema, emptyInbox, entrySchema, expired, inboxStateSchema, newEntry, reduce, StaleSignOff, type Entry, type InboxEvent, type InboxRow, type InboxState, type Reason, liveFlag, withoutReasons, withoutRunState, FACT_REASONS, endedPrs, prEndEvent, reviewersBriefPr, markNotified, notifiedBefore, prNotice, pruneNotified } from "../shared/inbox";
+import { BRIEF_ORIGINS_MAX, briefOriginSchema, emptyInbox, entrySchema, expired, inboxStateSchema, newEntry, reduce, StaleSignOff, type Entry, type InboxEvent, type InboxRow, type InboxState, type Reason, liveFlag, withoutReasons, withoutRunState, FACT_REASONS, doneOutlived, endedCardKinds, standingFlag, type StandingFact, endedPrs, prEndEvent, reviewersBriefPr, markNotified, notDone, notifiedBefore, prNotice, pruneNotified } from "../shared/inbox";
 import type { State as FollowState, Workspace as FollowWorkspace } from "../shared/model";
 import { reviewersAskStands } from "../shared/attention";
 import { followUpObligations } from "../shared/follow-up";
@@ -81,7 +82,7 @@ export class InboxStore {
   /** `writeMs` 0 writes each real change through at once (tools, tests); the worker passes INBOX_WRITE_MS. */
   constructor(readonly directory: string, private now: () => number = Date.now, private writeMs = 0) {
     this.persist = new WriteBehind({
-      path: this.path, delayMs: writeMs, encode: inboxJsonParts,
+      path: this.path, delayMs: writeMs, encode: inboxJsonParts, forget: () => { this.saved = this.unsaved = null; },
       onWritten: state => { this.written = { at: this.now() }; this.saved = state; if (this.unsaved === state) this.unsaved = null; this.writes++; },
     });
   }
@@ -96,7 +97,7 @@ export class InboxStore {
     if (this.unsaved) return this.unsaved;
     if (this.saved) return this.saved;
     let state: InboxState;
-    try { state = inboxStateSchema.parse(JSON.parse(await readFile(this.path, "utf8"))); }
+    try { state = inboxStateSchema.parse(JSON.parse(await this.persist.read())); }
     catch (error) {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") return emptyInbox();
       throw new Error("The Needs-you inbox could not be read. Restore inbox.json or remove it to start fresh.");
@@ -370,12 +371,10 @@ export function autoBrief(event: InboxEvent, prev?: Entry): BriefEvent | null {
   if (event.type === "permission_resolved") return event.at && !prev?.needs?.reasons.some(resolvedBy(event)) ? null : { type: "permission_resolved" };
   // A Follow-up PR card closes with its fact: reviewers on its own, a review card once neither CI nor threads hold.
   if (event.type === "facts_live") {
-    const kinds: BriefKind[] = [];
-    if (!event.live.includes("reviewers")) kinds.push("reviewers");
-    if (!event.live.includes("ci") && !event.live.includes("review")) kinds.push("review");
+    const kinds: BriefKind[] = endedCardKinds(prev?.brief, event.live, event.still);
     return kinds.length ? { type: "fact_ended", kinds, ...(event.requested?.length ? { requested: event.requested } : {}) } : null;
   }
-  if (event.type === "ask_ended") return { type: "ask_ended", briefId: event.briefId, ...(event.why ? { why: event.why } : {}) };
+  if (event.type === "ask_ended") return { type: "ask_ended", briefId: event.briefId, ...(event.why ? { why: event.why } : {}), ...(event.withdrawn ? { withdrawn: event.withdrawn } : {}) };
   if (event.type === "ask_back") return { type: "ask_back", briefId: event.briefId };
   if (event.type === "ask_quiet") return { type: "ask_quiet", briefId: event.briefId, quiet: event.quiet };
   return null;
@@ -389,6 +388,16 @@ export function pauseSource(p: GuardPause): { note: string | null; resetsAt: str
 export type Root = { rootId: string; subagent: AgentInfo | null; delegated: boolean };
 const DAY = 24 * 3_600_000;
 /** A cached directory snapshot younger than this answers a list without asking Paseo again. */
+/**
+ * The deliveries Follow-up remembers: an hour of them, newest 200, and what it delivered for the developer for 30 days, so a
+ * request they sent from a line still counts as theirs when the work takes days (only-their-message-counts).
+ */
+const LEDGER_MS = 3_600_000, THEIRS_MS = 30 * 86_400_000, LEDGER_MAX = 200, THEIRS_MAX = 400;
+export function keptLedger<L extends { at: string; by?: string; action?: string; messageId: string | null }>(ledger: readonly L[], now: number): L[] {
+  const recent = new Set(ledger.filter(l => now - Date.parse(l.at) < LEDGER_MS).slice(-LEDGER_MAX));
+  const theirs = new Set(ledger.filter(l => l.by === "developer" && !l.action && l.messageId && now - Date.parse(l.at) < THEIRS_MS).slice(-THEIRS_MAX));
+  return ledger.filter(l => recent.has(l) || theirs.has(l));
+}
 const LIST_FRESH_MS = 3_000;
 /** The longest one directory call (list agents, clear the unread dot) may stay in flight. */
 const DIRECTORY_MS = 20_000;
@@ -998,17 +1007,17 @@ export class Inbox {
   }
 
   /** Written before Follow-up sends, so the classifier recognises its own messages. */
-  async noteDelivery(agentId: string, messageId: string | null, by?: "developer" | `agent:${string}`): Promise<void> {
-    const at = this.iso();
+  async noteDelivery(agentId: string, messageId: string | null, by?: "developer" | `agent:${string}`, /** When they wrote it, for one that waited. */ written?: string): Promise<void> {
+    const at = written ?? this.iso();
     // One entry per message: a resend (or the send after the click noted it) keeps the first, which says who sent it.
     if (messageId && (await this.store.snapshot()).ledger.some(l => l.agentId === agentId && l.messageId === messageId)) return;
-    await this.store.mutate(state => { state.ledger = [...state.ledger.filter(l => this.now() - Date.parse(l.at) < 3_600_000), { agentId, messageId, at, ...(by ? { by } : {}) }].slice(-200); });
+    await this.store.mutate(state => { state.ledger = keptLedger([...state.ledger, { agentId, messageId, at, ...(by ? { by } : {}) }], this.now()); });
   }
 
   /** An agent's Follow-up action (agent parity), kept beside the deliveries as `by: "agent:<id>"`. Not a message. */
   async noteAction(by: string, agentId: string, action: string): Promise<void> {
     const at = this.iso();
-    await this.store.mutate(state => { state.ledger = [...state.ledger.filter(l => this.now() - Date.parse(l.at) < 3_600_000), { agentId, messageId: null, at, by, action }].slice(-200); });
+    await this.store.mutate(state => { state.ledger = keptLedger([...state.ledger, { agentId, messageId: null, at, by, action }], this.now()); });
   }
 
   /**
@@ -1023,7 +1032,7 @@ export class Inbox {
    * recorded answer instead of sending it twice. The messageId is derived from it, so Paseo's own receipts also make a
    * resend a no-op.
    */
-  async briefAction(agentId: string, input: { briefId: string; decisionId?: string; choice?: string; words?: string; choices?: { decisionId: string; choice: string; words?: string }[]; move?: "retry" | "done"; answerId?: string; images?: ImageRef[]; reply?: string }, actor: Actor = DEVELOPER): Promise<Brief> {
+  async briefAction(agentId: string, input: { briefId: string; decisionId?: string; choice?: string; words?: string; choices?: { decisionId: string; choice: string; words?: string }[]; move?: "retry" | "done"; answerId?: string; images?: ImageRef[]; reply?: string; /** What Follow-up saw of the command, with Done (invariant 1537). */ note?: string }, actor: Actor = DEVELOPER): Promise<Brief> {
     const state = await this.store.snapshot();
     const b = state.entries[agentId]?.brief;
     // The same answer again (Retry after a lost reply, a double click): what was recorded, and delivery resumed if it had failed.
@@ -1064,7 +1073,7 @@ export class Inbox {
       text = briefReply(b.ask, input.reply); event = { type: "reply" };
     } else if (input.move === "done") {
       if (b.kind !== "action") throw new Error("Only an Action brief can be marked done. Answer a decision with its options.");
-      text = `Done: ${b.ask}`; event = { type: "done" };
+      text = `Done: ${b.ask}${input.note ? `\n${input.note}` : ""}`; event = { type: "done" };
     } else if (input.choices) {
       // A multi-decision card sends every pick in one message; at least one, each a real option of its decision.
       const picks: Record<string, string> = {}; const words: Record<string, string> = {};
@@ -1127,6 +1136,21 @@ export class Inbox {
     }
     this.after(() => this.flush(appends));
     return result;
+  }
+
+  /** Open asks of this workspace that show this command (invariant 1537). */
+  async commandBriefs(workspaceId: string, command: string): Promise<{ agentId: string; brief: Brief }[]> {
+    return Object.entries((await this.store.snapshot()).entries).flatMap(([agentId, e]) => e.brief?.state === "open" && e.brief.command === command && e.brief.workspaceId === workspaceId ? [{ agentId, brief: e.brief }] : []);
+  }
+  /** Its command is running from the card (`running`), or how it ended (`ran`): one takes the other's place. */
+  async commandIs(agentId: string, briefId: string, now: Pick<Brief, "ran" | "running">): Promise<void> {
+    await this.store.mutate(s => { const b = s.entries[agentId]?.brief; if (b?.id === briefId && b.state === "open") { b.ran = now.ran; b.running = now.running; } });
+  }
+  /** No brief says this terminal's command runs any more, whatever became of the brief (`running-means-heard`). */
+  async notRunning(terminal: string): Promise<boolean> {
+    const has = (b: Brief | null | undefined) => b?.running?.terminal === terminal;
+    if (!Object.values((await this.store.snapshot()).entries).some(e => has(e.brief))) return false;
+    await this.store.mutate(s => { for (const e of Object.values(s.entries)) if (has(e.brief)) delete e.brief!.running; }); return true;
   }
 
   /** Background work after an RPC replied; failures are kept on the record, never thrown at nobody. Tests await `idle()`. */
@@ -1252,23 +1276,27 @@ export class Inbox {
     const pruned = Object.keys(before).filter(id => pruneNotified(before[id]!, tracked) !== before[id]);
     if (pruned.length) await this.store.mutate(s => { for (const id of pruned) if (s.entries[id]) s.entries[id] = pruneNotified(s.entries[id], tracked); });
     // Then withdraw the flags (and Follow-up's PR cards) whose fact ended since: merged, fixed, reviewed, or the agent is on it.
-    const live = liveFacts(follow, events);
+    const { entries } = await this.store.snapshot();
+    const live = liveFacts(follow, events, Object.values(entries).filter(e => e.needs?.reasons.some(r => FACT_REASONS.includes(r.reason))).map(e => e.agentId));
+    const standing = standingFacts(events);
+    const holders = new Map<string, Set<string>>();
+    for (const w of follow.workspaces) if (w.enable_tracking && !w.archived) for (const pr of w.prs) { const id = pr.registeredAgentId ?? w.mainAgentId; if (id) (holders.get(id) ?? holders.set(id, new Set()).get(id)!).add(pr.key); }
     const unfollowed = unfollowedPrs(follow, live);
     const asked = reviewersAskedOn(follow.workspaces);
+    const away = (agentId: string) => new Set([...unfollowed.get(agentId) ?? [], ...Object.keys(entries[agentId]?.notified ?? {}).filter(pr => !holders.get(agentId)?.has(pr))]);
     // Only the open reviewers card's own PR rides on the event, never every request on record.
     const requestedFor = (agentId: string) => { const b = entries[agentId]?.brief; return b?.state === "open" && b.kind === "reviewers" ? b.moves.flatMap(m => m.kind === "add_reviewers" && m.prKey && asked.has(m.prKey) ? [m.prKey] : []) : []; };
-    const entries = (await this.store.snapshot()).entries;
     const stale = [...live].filter((pair): pair is [string, Reason[]] => {
       const [agentId, facts] = pair; const e = entries[agentId];
       if (!facts || !e) return false;
-      const dead = (r: Reason) => FACT_REASONS.includes(r) && !facts.includes(r);
-      const card = e.brief?.state === "open" && e.brief.source === "followup";
-      return !!e.needs?.reasons.some(r => dead(r.reason)) || card && (e.brief!.kind === "reviewers" ? dead("reviewers") : dead("ci") && dead("review"));
+      const still = standing.get(agentId) ?? [];
+      const card = e.brief?.state === "open" && e.brief.source === "followup" ? e.brief : null;
+      return !!e.needs?.reasons.some(r => standingFlag(r, still, e.notified) !== r) || doneOutlived(e.notified, still, away(agentId)) || !!card && endedCardKinds(card, facts, still).includes(card.kind === "reviewers" ? "reviewers" : "review");
     });
     await this.apply([
       ...stale.map(([agentId, facts]) => {
-        const requested = requestedFor(agentId); const off = unfollowed.get(agentId);
-        return { agentId, event: { type: "facts_live" as const, live: facts, ...(requested.length ? { requested } : {}), ...(off?.length ? { unfollowed: off } : {}) } };
+        const requested = requestedFor(agentId); const off = [...away(agentId)];
+        return { agentId, event: { type: "facts_live" as const, live: facts, still: standing.get(agentId) ?? [], ...(requested.length ? { requested } : {}), ...(off.length ? { unfollowed: off } : {}) } };
       }),
       ...this.prAskExpiry(follow, entries),
     ]);
@@ -1472,7 +1500,7 @@ export class Inbox {
           if (!batch || Date.parse(batch.expires) < now) break;
           for (const b of batch.entries) {
             const e = state.entries[b.agentId];
-            if (e && !e.needs) { state.entries[b.agentId] = { ...e, needs: b.prev, snooze: b.prevSnooze, undo: null, signedOffAt: null, seq: e.seq + 1 }; this.step(state, b.agentId, { type: "undo" }, at, appends); }
+            if (e && !e.needs) { state.entries[b.agentId] = { ...e, needs: b.prev, notified: notDone(e.notified, b.prev), snooze: b.prevSnooze, undo: null, signedOffAt: null, seq: e.seq + 1 }; this.step(state, b.agentId, { type: "undo" }, at, appends); }
             results.push({ agentId: b.agentId, ok: true, cameBack: false });
           }
           if (batch.unsorted) state.unsorted = batch.unsorted;
@@ -1509,6 +1537,24 @@ export class Inbox {
     await this.flush(appends);
     await this.o.briefs?.replied?.(agentId, []).catch(() => undefined);
     return (await this.store.snapshot()).entries[agentId]?.brief ?? b;
+  }
+
+  /**
+   * withdraw_question with id "card" (an-ask-can-be-taken-back): the agent's own open card asks for something that is
+   * done or no longer matters. A card that asks stored questions closes through them, as with recordReply.
+   */
+  async withdrawCard(agentId: string, reason: string): Promise<Brief> {
+    const b = (await this.store.snapshot()).entries[agentId]?.brief;
+    if (!b || !cardHoldsRow(b)) throw new Error("You have no open card to withdraw. withdraw_question with id \"card\" takes back your own open needs_you card.");
+    if (b.questionIds.length) throw new Error(`Your card asks ${b.questionIds.join(", ")}: call withdraw_question with that question's id instead.`);
+    await this.apply([{ agentId, event: { type: "ask_ended", briefId: b.id, withdrawn: clipText(reason.replace(/\s+/g, " ").trim(), 200) } }]);
+    await this.o.briefs?.replied?.(agentId, []).catch(() => undefined);
+    return (await this.store.snapshot()).entries[agentId]?.brief ?? b;
+  }
+  /** The agent's own card that still asks while it says nothing is needed: one without stored questions, which a finish never closes (F7). */
+  async standingCard(agentId: string): Promise<Brief | null> {
+    const e = (await this.store.snapshot()).entries[agentId], b = e?.brief;
+    return b && e.needs && b.source === "agent" && !b.questionIds.length && cardHoldsRow(b) ? b : null;
   }
 
   /**
@@ -1712,7 +1758,7 @@ export class Inbox {
       // (a-running-agent-is-not-finished, running-is-not-stale).
       const running = ["running", "initializing"].includes(agent.status);
       const turnStartedAt = !running ? null : turn ? new Date(turn.at).toISOString() : agent.lastUserMessageAt ?? null;
-      const flagged = liveFlag(agent.status, e?.needs ?? null, e?.brief ? { kind: e.brief.kind, source: e.brief.source, state: e.brief.state, ask: e.brief.ask, questionIds: e.brief.questionIds, at: e.brief.at, ...(reviewersBriefPr(e.brief) ? { prKey: reviewersBriefPr(e.brief)! } : {}), ...(e.brief.quiet ? { quiet: true } : {}) } : null, turnStartedAt, !!agent.backgroundWork, this.waitingMains.has(agent.id));
+      const flagged = liveFlag(agent.status, e?.needs ?? null, e?.brief ? { kind: e.brief.kind, source: e.brief.source, state: e.brief.state, ask: e.brief.ask, questionIds: e.brief.questionIds, at: e.brief.at, ...(reviewersBriefPr(e.brief) ? { prKey: reviewersBriefPr(e.brief)! } : {}), ...(e.brief.quiet ? { quiet: true } : {}), ...(e.brief.running || e.brief.ran ? { commandAt: `${(e.brief.running ?? e.brief.ran)!.at}${e.brief.running?.asks ? " asks" : ""}`, ...(e.brief.running ? { running: true, ...(e.brief.command ? { command: clipText(e.brief.command, 200) } : {}), ...(e.brief.running.asks ? { asks: true } : {}) } : {}) } : {}) } : null, turnStartedAt, !!agent.backgroundWork, this.waitingMains.has(agent.id));
       const live = alerted.has(agent.id) ? besideAlert(flagged) : flagged;
       return {
       agentId: agent.id, workspaceId: agent.workspaceId, title: agent.title || "Agent",
@@ -1844,7 +1890,7 @@ export function reviewersAskedOn(workspaces: readonly Pick<FollowWorkspace, "prA
   return new Set(workspaces.flatMap(w => w.prActions.filter(a => a.kind === "request_reviewers" && (a.state === "submitted" || a.state === "sending")).flatMap(a => a.prs)));
 }
 
-export function liveFacts(follow: FollowState, events: { agentId: string; event: InboxEvent }[]): Map<string, Reason[] | null> {
+export function liveFacts(follow: FollowState, events: { agentId: string; event: InboxEvent }[], flagged: readonly string[] = []): Map<string, Reason[] | null> {
   const out = new Map<string, Reason[] | null>();
   for (const w of follow.workspaces.filter(w => w.enable_tracking && !w.archived)) for (const pr of w.prs) {
     const agentId = pr.registeredAgentId ?? w.mainAgentId;
@@ -1855,9 +1901,21 @@ export function liveFacts(follow: FollowState, events: { agentId: string; event:
   // following (invariant 1142, stop-following-ends-follow-ups-flags). An agent still on a followed workspace keeps its facts.
   for (const w of follow.workspaces.filter(w => !w.enable_tracking && !w.archived))
     for (const id of [w.mainAgentId, ...w.prs.map(p => p.registeredAgentId)]) if (id && !out.has(id)) out.set(id, []);
+  // A flagged agent whose PRs all went to another agent (its subagent's PR taken over) has no fact left of its own:
+  // nothing else would look at its flag again. One of an archived workspace keeps what it had, for its unarchive.
+  const shelved = new Set(follow.workspaces.filter(w => w.archived).flatMap(w => [w.mainAgentId, ...w.prs.map(p => p.registeredAgentId)]));
+  for (const id of flagged) if (!out.has(id) && !shelved.has(id)) out.set(id, []);
+  for (const [agentId, facts] of standingFacts(events)) { const live = out.get(agentId); if (live) live.push(...new Set(facts.filter(f => !f.paused).map(f => f.reason))); }
+  return out;
+}
+
+/** Every outside fact that holds now, per agent (a-flag-names-a-pr-that-still-asks): one the agent already repairs is paused, not the developer's for now. */
+export function standingFacts(events: readonly { agentId: string; event: InboxEvent }[]): Map<string, StandingFact[]> {
+  const out = new Map<string, StandingFact[]>();
   for (const { agentId, event } of events) {
-    const live = out.get(agentId);
-    if (live && FACT_REASONS.includes(event.type as Reason) && !("suppressed" in event && event.suppressed) && !live.includes(event.type as Reason)) live.push(event.type as Reason);
+    if (event.type !== "ci" && event.type !== "review" && event.type !== "reviewers") continue;
+    const list = out.get(agentId) ?? out.set(agentId, []).get(agentId)!;
+    list.push({ reason: event.type, key: event.dedupeKey, detail: event.detail, ...(event.type === "reviewers" ? { prKey: event.prKey } : event.suppressed ? { paused: true } : {}) });
   }
   return out;
 }

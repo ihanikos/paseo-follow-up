@@ -1,0 +1,1 @@
+- Settings and Home no longer say agents on a provider get none of Follow-up's tools when a newer session there has them.

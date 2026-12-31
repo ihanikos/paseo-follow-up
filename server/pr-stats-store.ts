@@ -173,7 +173,7 @@ export class StatsStore {
     if (!path) return;
     let writer = this.writers.get(repo);
     if (!writer) {
-      writer = new WriteBehind<RepoStats>({ path, encode: encodeStats, health: this.o.health, log: this.o.log, onWritten: () => { if (!this.loaded.has(repo) && !this.writers.get(repo)?.dirty) this.writers.delete(repo); } });
+      writer = new WriteBehind<RepoStats>({ path, encode: encodeStats, forget: () => this.drop(repo), health: this.o.health, log: this.o.log, onWritten: () => { if (!this.loaded.has(repo) && !this.writers.get(repo)?.dirty) this.writers.delete(repo); } });
       this.writers.set(repo, writer);
     }
     writer.set({ meta: stats.meta, records: new Map(stats.records) });

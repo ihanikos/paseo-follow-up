@@ -9,7 +9,7 @@ import { workspace, clock } from "./fixtures";
 /**
  * Invariant `a-task-s-agent-updates-its-task` (docs/coordination.md). 2026-12-17: agents named on a task couldn't update
  * it, so every status change went through the root agent (12 of its 14 turns in one hour). The task's working agent, or
- * any agent it started (at any depth), may now update that one task's status, evidence, recheck, afterPrs and waitsFor, and
+ * any agent it started (at any depth), may now update that one task's status, evidence, recheck, afterPrs, dependencyStage, trigger and waitsFor, and
  * nothing else: never create, reassign or waive. Each such write is audited on the task with the caller.
  */
 const tracked = () => {
@@ -39,7 +39,7 @@ test("a-task-s-agent-updates-its-task: the working agent and its descendants fin
   assert.equal(find(state, "builder-9", ["builder-9"], short(owned.id)), null, "a finished task takes no more writes");
 });
 
-test("a-task-s-agent-updates-its-task: such a write may set status, evidence, recheck, afterPrs and waitsFor only; never create, reassign or waive", () => {
+test("a-task-s-agent-updates-its-task: such a write may set status, evidence, recheck, afterPrs, dependencyStage, trigger and waitsFor only; never create, reassign or waive", () => {
   const { owned } = tracked();
   const match = (id: string) => owned.id.startsWith(id);
   const ok = linkedUpdate({ id: short(owned.id), status: "waiting" as const, evidence: "Waits on review", recheck: "2026-01-05", afterPrs: [] as string[] }, owned, match, "owner");
@@ -49,7 +49,7 @@ test("a-task-s-agent-updates-its-task: such a write may set status, evidence, re
   assert.equal(linkedUpdate({ id: short(owned.id), status: "waiting" as const, evidence: "Waits on upstream", waitsFor: "https://github.com/acme/engine/issues/41" }, owned, match, "owner").waitsFor, "https://github.com/acme/engine/issues/41");
   assert.throws(() => linkedUpdate({ id: short(owned.id), status: "waived" as const, evidence: "Not needed" }, owned, match, "owner"), /can't waive/);
   assert.throws(() => linkedUpdate({ id: short(owned.id), status: "working" as const, workingAgentId: "someone-else" }, owned, match, "owner"), /can't reassign/);
-  assert.throws(() => linkedUpdate({ id: short(owned.id), status: "working" as const, title: "A new title" }, owned, match, "owner"), /only status, evidence, recheck, afterPrs and waitsFor/);
+  assert.throws(() => linkedUpdate({ id: short(owned.id), status: "working" as const, title: "A new title" }, owned, match, "owner"), /only status, evidence, recheck, afterPrs, dependencyStage, trigger and waitsFor/);
   assert.throws(() => linkedUpdate({ status: "working" as const, title: "Something new" }, owned, () => false, "owner"), /update_obligation \{id:/);
 });
 

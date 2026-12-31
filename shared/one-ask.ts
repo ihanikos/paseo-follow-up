@@ -11,6 +11,7 @@
  *  - A list of asks is a list of items: a surface that shows several asks draws each as its own row with its own
  *    move, never their titles joined into one line.
  */
+import { wordsIn } from "./words";
 
 /** Words that start a second ask after a comma ("…, then add the scopes"). */
 const THEN = /,?\s+(?:and\s+)?then\s+/i;
@@ -73,6 +74,8 @@ export function foldedLinksNote(shown: readonly { id: string; taskId?: string | 
   return `Shown as the question's own card, which shows only that question's ${names}: your ${names} ${names === "text" ? "isn't" : "aren't"} on it. Put ${them} ${how.join(", or ")}.`;
 }
 
+/** What needs_you kind=done says of the agent's older card that still asks (an-ask-can-be-taken-back). `doubt`: why Follow-up didn't close it by itself. */
+export const standingCardNote = (ask: string, doubt: string | null): string => `Your earlier ask is still open in Needs you: "${ask}".${doubt ? ` Follow-up can't tell whether it is settled: ${doubt}` : ""} If it is done or no longer matters, call withdraw_question with id "card" and the reason; if they answered it in chat, record_answer with id "card". Else it stays.`;
 /** What needs_you says when it folded the call into question cards it found itself (a pointer, a task card) and its context isn't shown. */
 export const FOLDED_CONTEXT_NOTE = "Shown as the question's own card, which shows only that question: your context isn't on it. "
   + "If the context names something else the developer must do, make that its own task (update_obligation status=blocked need=action).";
@@ -90,7 +93,7 @@ export function carriesBriefWords(item: { kind: string }, brief: { source?: stri
 
 /** Words an item's title uses for what to do, never for what it is about: "Sign in to", "failed", "again". */
 const ACTION_WORDS = new Set("sign signin log login logged into the for and with your you from again failed needed needs need required requires approve allow trust connect reconnect finish open set setup please now this that card chat link server mcp access agent agents tools waiting wait pending authorize authorise auth".split(" "));
-const wordSet = (s: string) => new Set(s.toLowerCase().replace(/[\u2019']/g, "").split(/[^\p{L}\p{N}]+/u).filter(Boolean));
+const wordSet = (s: string) => new Set(wordsIn(s.replace(/[\u2019']/g, "")));
 /** What an item names (a server, a service): its title's words left after the action words. "Sign in to Skyhost" names "skyhost". */
 export const itemNames = (title: string): string[] => [...wordSet(title)].filter(w => w.length >= 3 && !ACTION_WORDS.has(w));
 

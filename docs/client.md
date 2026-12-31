@@ -69,6 +69,9 @@ still controls focus. `tests/move-testids.test.ts` pins the strings, every rende
   web unless it labels a control-role `Pressable`; `tests/selectable-text.test.ts` keeps every surface on it. Content
   inside a control (an option card's description) opts back in with `copyable`. An explicit `selectable` is only
   needed for native, where the default is unchanged.
+- **A paragraph reads by its letters** (`a-paragraph-reads-by-its-letters`, `readsAs` in `shared/text-direction.ts`).
+  `RichText` and `CopyText` give each paragraph with Hebrew or Arabic in it its own direction, a list, a quote and a
+  table one direction as a whole, and code none of it. A text without those letters gets no style of ours.
 - **Agent-written text renders through `RichText`** (`client/rich-text.tsx`). Root cause of the unclickable artifact
   link: every surface put agent-written text in a plain `<Text>`. `linkify` in `shared/links.ts` turns http(s) URLs
   and `owner/repo#123` into links (no markdown). `tests/rich-text.test.ts` fails when a field an agent or the
@@ -139,6 +142,7 @@ still controls focus. `tests/move-testids.test.ts` pins the strings, every rende
 | `client/kept-large.ts` | Where a list too long for `localStorage` is kept on web and desktop: IndexedDB, with a marker in `localStorage` ([Feeds](#feeds), `a-big-list-is-kept-too`). |
 | `client/feeds.ts` | `openFeed`, `hasFeeds`: the stores subscribe to the worker's feeds on Paseo 0.16 (resubscribing after a worker restart) and poll on 0.15. See [Feeds](#feeds). |
 | `client/shared-read.ts` | `sharedRead`: a read the client's modules make together at mount (the Display document on Paseo 0.15, the usage meters, the Pull requests badge) goes out once; a caller joins the read in flight or, for `freshMs`, reuses its answer (one-read-per-key-at-mount, invariant 142). On Paseo 0.16 the feeds' first events are the documents, so Home's order and the search shortcut read none, and each feed is subscribed once: Home's order follows the Display store's feed (`followDisplayDoc`, `client/display-store.ts`). |
+| `client/joined-reads.ts` | `joinedRead`, `useJoinedRpc`: reads that start together go as one `follow.reads` call (reads-that-start-together-are-one-call). "now": the first screen's, and an opened workspace's own read, its cards and the reviewer settings; "painted": setup, the release notes and the Pull requests badge, once that screen is drawn. A read alone, on an older host, or without an answer is its own call. |
 | `client/home-list.tsx`, `shared/list-entries.ts` | The one virtualised list, used by Home and the sidebar view; `listEntries` builds what it draws, in order. A desktop row's badges and PR chip sit in `ChipRail`, which yields (shrinks, drops the last chip in `railChips`' red-amber-green-grey order, truncates) before the time column moves (invariant `row-chips-never-cover-the-time`, `tests/row-chips.test.ts`). A red chip (Conflict, failed checks) never folds: the rail holds its width (`railHolds`, capped by the room the row leaves, `holdsCss`) and the line gives way first (invariant `a-red-chip-never-folds`, `tests/red-chip-never-folds.test.ts`). A phone row draws the same chips as text in its meta line, badges and the PR in the rail's order, from `metaChips` (`shared/home.ts`); the sidebar view's one-line rows keep the PR alone (invariant `a-phone-row-says-what-the-desktop-row-says`, `tests/phone-row-says-the-rail.test.ts`). A row draws again only when what it shows moved: `Row` compares its search hit by value (`sameHit`), the result pick is one stable callback, and `ChipRail` and the time are memoised on the row's `sig`, so a key in the search redraws only rows whose highlight moved (invariant `typing-never-redraws-unchanged-rows`, `tests/search-rows.test.ts`). |
 | `client/home-chrome.tsx` | Omnibox (the field takes each key at once; results follow the typed query through `useDeferredValue`, and Enter reads the typed query's own results with `enterItem`), Display menu (`DisplayMenu`) and its filter line, status strip, provider and memory meters. |
 | `client/off-screen-hold.tsx` | The sidebar view while it is off screen: Paseo keeps it mounted under a closed phone drawer or a collapsed sidebar, so `HoldWhileHidden` holds its list in React's `Activity` (hidden) while the host says `visible: false` or, on web, an IntersectionObserver can't see it; the list catches up in one render when it shows. A host that says neither, or a React without `Activity`, draws as before (invariant 949, `tests/off-screen-hold.test.ts`). |
@@ -927,7 +931,8 @@ group no longer counts it, the same as the Done card (a transform can only repla
   shows only when there is something to say: the workspace's first open question, up to two PR chips, or its live
   line. An agent's card shows it only when that agent is the workspace's main agent.
 - **`start_workspace` too:** its result with a `workspaceId` draws the same card (direct, through Codex, or through
-  `run_action`); a dry run stays Paseo's plain row. A workspace's card says "Open" beside its chevron.
+  `run_action`); a dry run stays Paseo's plain row. A start of the Assistant's answers before its workspace exists: it draws Dispatch's own row
+  (`DispatchRows`) from the record, with the workspace, how it went and Undo while it is offered. A workspace's card says "Open" beside its chevron.
   Once a turn ends, Paseo folds its calls, these cards included, behind the turn's summary row; the agent's reply has the link.
 - **States:** starting and creating (Follow-up's spinner); working and idle (tappable); closed, a session Paseo ended
   (the idle unload or a plugin reload), reads "Closed · Open chat" with a hollow dot and stays tappable, since the
@@ -1385,7 +1390,7 @@ menu and Settings → Sidebar list one Follow-up item instead of four.
   that is on, in the four rows' order (Catch up, Dispatch, Pull requests), then Settings (`oneRowButtons`). Each row's switch and feature still decide: Dispatch
   off, or the Pull requests page not offered, takes its button. Each keeps its row's icon (`ROW_ICONS`).
 - **Counts** sit on the button's corner, so the row never changes width: Catch up's Needs-you count (amber) and Pull
-  requests' Needs your review (muted, amber once one waited over a day). With no Catch up button the count sits on the
+  requests' Needs your review (muted, amber once one waited over a day; none while that section is hidden on the page). With no Catch up button the count sits on the
   row, as in four rows (invariant 333).
 - **What's open is lit** (`oneRowLit`): Dispatch while it is open, Pull requests while its page is on screen, Catch up
   for Home's Catch up view, else the row for Home. Settings is Paseo's screen, which a plugin is never told about, so

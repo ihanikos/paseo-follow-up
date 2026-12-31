@@ -1,5 +1,5 @@
 import { isBotActor } from "../shared/bot";
-import { CHECK_COUNTS, CHECK_SOURCE, checkName, checkVerdict, latestChecks } from "../shared/latest-checks";
+import { CHECK_COUNTS, CHECK_SOURCE, checkName, checkVerdict, latestChecks, waitsForStack } from "../shared/latest-checks";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import type { Graphite } from "./graphite";
@@ -66,7 +66,7 @@ function threadOf(t: Node, observedAt: string): Snapshot["threads"][number] {
     id: t.id, updatedAt: last?.updatedAt ?? observedAt,
     ...(typeof first?.author?.login === "string" ? { by: first.author.login } : {}),
     ...(first?.viewerDidAuthor === true ? { own: true } : {}),
-    ...(last?.viewerDidAuthor === true ? { answered: true } : {}),
+    ...(last?.viewerDidAuthor === true ? { answered: true, ...(typeof last.createdAt === "string" ? { answeredAt: last.createdAt } : {}) } : {}),
   };
 }
 /** The workflow run a check belongs to; null for a status, another app's check, or a read without it. */
@@ -74,8 +74,8 @@ const runOf = (c: Node): { workflow: number; run: number } | null => {
   const r = c.checkSuite?.workflowRun;
   return typeof r?.databaseId === "number" && typeof r.workflow?.databaseId === "number" ? { workflow: r.workflow.databaseId, run: r.databaseId } : null;
 };
-/** `queue`: the repository's merge queue, whose own check is taken out of the PR's (invariant 1234) and read as its line. */
-export function parsePr(pr: Node, trunk: string, observedAt: string, required: string[], queue: RepoQueue | null = null): Snapshot {
+/** `queue`: the repository's merge queue, whose own check is taken out of the PR's (invariant 1234) and read as its line. `stacked`: its base is an open PR's branch. */
+export function parsePr(pr: Node, trunk: string, observedAt: string, required: string[], queue: RepoQueue | null = null, stacked = false): Snapshot {
   const threads = pr.reviewThreads;
   // The head comes from headRefOid, the checks from the PR's last listed commit: two fields GitHub updates apart. After
   // a push the commit list can still end at the old head, whose results then read as the new head's
@@ -96,6 +96,8 @@ export function parsePr(pr: Node, trunk: string, observedAt: string, required: s
   const otherFailedChecks: string[] = [];
   const cancelledChecks: string[] = [];
   const optionalCancelled: Node[] = [];
+  const runningChecks = new Set<string>();
+  const stackChecks = new Set<string>();
   let checksPending = false;
   let checksRunning = false;
   let checksSeen = 0;
@@ -110,7 +112,7 @@ export function parsePr(pr: Node, trunk: string, observedAt: string, required: s
       continue;
     }
     if (verdict !== "skipped") checksSeen++;
-    if (verdict === "running") checksRunning = true;
+    if (verdict === "running") { checksRunning = true; (stacked && waitsForStack(c) ? stackChecks : runningChecks).add(name); }
     if (!requiredSet.has(name)) {
       if (verdict === "failed") otherFailedChecks.push(name);
       continue;
@@ -127,7 +129,7 @@ export function parsePr(pr: Node, trunk: string, observedAt: string, required: s
     // when a newer run of the same workflow is on the head (a draft's run cancelled by the ready PR's): that one decides.
     const newest = new Map<number, number>();
     for (const c of checks) { const r = runOf(c); if (r) newest.set(r.workflow, Math.max(newest.get(r.workflow) ?? 0, r.run)); }
-    if (!checksRunning) cancelledChecks.push(...new Set(optionalCancelled.filter(c => { const r = runOf(c); return !r || r.run >= newest.get(r.workflow)!; }).map(c => c.name ?? c.context)));
+    if (!runningChecks.size) cancelledChecks.push(...new Set(optionalCancelled.filter(c => { const r = runOf(c); return !r || r.run >= newest.get(r.workflow)!; }).map(c => c.name ?? c.context)));
   }
   if (foreign) { checksPending = true; checksRunning = true; }
   const cancelled = cancelledChecks.filter(name => !failedChecks.includes(name));
@@ -150,7 +152,7 @@ export function parsePr(pr: Node, trunk: string, observedAt: string, required: s
     // Coordination's lanes and hot files: an open PR's changed paths (none kept once it merges or closes).
     ...(pr.state === "OPEN" && Array.isArray(pr.files?.nodes) ? { files: pr.files.nodes.map((f: Node) => String(f?.path ?? "")).filter((f: string) => f && f.length <= 500).slice(0, 100) } : {}),
     // Names, once each: two workflows' checks of one name can both fail, or one fail and one be cancelled.
-    failedChecks: [...new Set(failedChecks)], otherFailedChecks: [...new Set(otherFailedChecks)], ...(cancelled.length ? { cancelledChecks: cancelled } : {}), ...(missing.length && !checksRunning && !foreign ? { missingChecks: missing } : {}), checksPending, checksRunning, ...(checksHead ? { checksHead } : {}), checksSeen,
+    failedChecks: [...new Set(failedChecks)], otherFailedChecks: [...new Set(otherFailedChecks)], ...(cancelled.length ? { cancelledChecks: cancelled } : {}), ...(missing.length && !runningChecks.size && !foreign ? { missingChecks: missing } : {}), checksPending, checksRunning, ...(runningChecks.size ? { runningChecks: [...runningChecks] } : {}), ...(stackChecks.size ? { stackChecks: [...stackChecks] } : {}), ...(checksHead ? { checksHead } : {}), checksSeen,
     // Merged or closed is final whatever is missing (`an-unread-pr-never-spins`): nothing on it feeds a repair.
     complete: pr.state !== "OPEN" || !threads.pageInfo.hasNextPage && !contexts?.pageInfo.hasNextPage && pr.mergeable !== "UNKNOWN", observedAt,
     ...(typeof pr.mergeStateStatus === "string" ? { mergeStateStatus: pr.mergeStateStatus } : {}),
@@ -223,7 +225,7 @@ export function queueFactsOf(pr: Node): Pick<Snapshot, "queueEntry" | "labels" |
 /** Ruleset rules for a ref (GraphQL `Ref.rules`), the same set REST `rules/branches/<branch>` returns, and the approvals asked for (server/pr-approvals.ts). */
 const RULES = "rules(first:100){pageInfo{hasNextPage} nodes{type repositoryRuleset{enforcement} parameters{...on RequiredStatusChecksParameters{requiredStatusChecks{context}} ...on PullRequestParameters{requiredApprovingReviewCount requireCodeOwnerReview}}}} refUpdateRule{requiredApprovingReviewCount requiresCodeOwnerReviews}";
 /** One review thread and one check as every page of a full read asks for them. */
-const THREAD_NODE = "id isResolved first:comments(first:1){nodes{author{login} viewerDidAuthor}} comments(last:1){nodes{updatedAt viewerDidAuthor}}";
+const THREAD_NODE = "id isResolved first:comments(first:1){nodes{author{login} viewerDidAuthor}} comments(last:1){nodes{createdAt updatedAt viewerDidAuthor}}";
 const CHECK_NODE = `...on CheckRun{name status conclusion title detailsUrl databaseId startedAt ${CHECK_SOURCE}} ...on StatusContext{context state description targetUrl}`;
 const fields = `number title url state updatedAt viewerDidAuthor headRefOid headRefName baseRefName isDraft mergeable mergeStateStatus reviewDecision mergedAt closedAt mergeCommit{oid} isInMergeQueue autoMergeRequest{enabledAt}
 author{login}
@@ -558,12 +560,12 @@ export class Github {
     const inActions = (r: Run) => r.app?.slug === "github-actions";
     // REST doesn't say a check run's workflow: asked only when a failed job shares its name with another run's.
     const shared = all.some(r => failing(r) && inActions(r) && all.some(o => inActions(o) && o.name === r.name && o.check_suite?.id !== r.check_suite?.id));
-    const workflows = new Map<number, number>();
+    const workflows = new Map<number, { databaseId?: number; workflow: { databaseId: number } }>();
     if (shared) {
-      const read = await withGithub({ path: "pr-actions" }, () => this.api.rest(pr.repo, `repos/${pr.repo}/actions/runs?head_sha=${head}&per_page=${PAGE}`)) as { workflow_runs?: { check_suite_id?: number; workflow_id?: number }[] };
-      for (const w of read.workflow_runs ?? []) if (w.check_suite_id && w.workflow_id) workflows.set(w.check_suite_id, w.workflow_id);
+      const read = await withGithub({ path: "pr-actions" }, () => this.api.rest(pr.repo, `repos/${pr.repo}/actions/runs?head_sha=${head}&per_page=${PAGE}`)) as { workflow_runs?: { id?: number; check_suite_id?: number; workflow_id?: number }[] };
+      for (const w of read.workflow_runs ?? []) if (w.check_suite_id && w.workflow_id) workflows.set(w.check_suite_id, { databaseId: w.id, workflow: { databaseId: w.workflow_id } });
     }
-    const failed = latestChecks(all.map(r => ({ ...r, checkSuite: { app: { databaseId: r.app?.id }, workflowRun: { workflow: { databaseId: workflows.get(r.check_suite?.id ?? 0) } } } }))).filter(failing);
+    const failed = latestChecks(all.map(r => ({ ...r, checkSuite: { app: { databaseId: r.app?.id }, workflowRun: workflows.get(r.check_suite?.id ?? 0) } }))).filter(failing);
     const runs = new Map<string, string[]>(); const suites = new Map<number, string[]>();
     for (const r of failed) {
       const name = r.name ?? "check";
@@ -1026,7 +1028,7 @@ export class Github {
             // The merge queue the repository uses (invariant 829): the developer's setting, GitHub's queue, what the
             // repository itself shows, or Graphite's label. Known before the checks are, since its own check isn't one.
             const queue = resolveQueue({ setting, githubQueue: !!repository.mergeQueue?.id, labels: repository.queueLabels?.nodes ?? null, graphite: !!this.workflow && modes.get(repo) !== "github", found });
-            const snapshot = parsePr(data, trunk, askedAt, required, queue);
+            const snapshot = parsePr(data, trunk, askedAt, required, queue, stacked(data));
             snapshot.queue = queue;
             if (!data.files) { const kept = keptFiles(p.snapshot, data); if (kept) snapshot.files = kept; }
             // Whether the base is another open PR's branch: a stack may land on a base no PR owns (invariant 419).

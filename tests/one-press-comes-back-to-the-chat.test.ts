@@ -29,7 +29,7 @@ for (const [channel, text] of [["telegram", botText], ["slack", slackText]] as c
   assert.equal(await forward(await f.question(id)), false, "an ordinary card goes once");
 
   const failsInChat = async () => {
-    f.typed(GO);
+    f.asks(GO);
     const plan = await f.plan({ task: "Move the export's old settings page, and test it.", title: "Export settings page", project: "acme/app" });
     f.world.creating = async () => { f.world.creating = null; await seen(); throw new Error("no space left"); };
     await f.confirm(plan.planId!); await f.settle(); await seen();

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Icon, SettingsSection } from "@getpaseo/plugin/client/ui";
+import { Icon } from "@getpaseo/plugin/client/ui";
 import { useIsFetching, useQueryClient } from "@tanstack/react-query";
 import { GITHUB_SOURCE } from "../shared/brief-sources";
 import { CompassReading, CompassRows, CompassWhen, NewCompassSource, compassChanged, compassKey, useCompassView } from "./compass-settings";
@@ -11,7 +11,7 @@ import { useText } from "./i18n";
 import { Button, type Theme } from "./kit";
 import { EndpointRow, InputRows, InputsFoot, PlanRow, ReadTimeRow, SlackReadRows, WhenRows, briefChanged, briefSourcesKey, inputBad, listedInputs, slackInput, slackReadLine, useBriefSettings, useSourcesView } from "./morning-brief-settings";
 import { SendToPaseoRow } from "./send-to-paseo";
-import { MoreRow, OpenRow, RowsCard, SubBody, SwitchRow } from "./settings-rows";
+import { MoreRow, OpenRow, RowsCard, SettingsSection, SubBody, SwitchRow } from "./settings-rows";
 import { SlackSettings } from "./slack-settings";
 import { openOverseerPanel, useStartSetup } from "./source-setup";
 import { TelegramSettings } from "./telegram-settings";
@@ -48,7 +48,7 @@ export function ConnectionsCategory({ theme, compact }: { theme: Theme; compact:
   const add = () => { if (!on) feature.set(true); setAdding(true); openFold(ANOTHER); };
   const first = !rows.length && !picked && !slack?.on;
   return <>
-    <SettingsSection title={tr("settings.connections.connected")} info={tr("settings.hints.connections")}>
+    <SettingsSection title={tr("settings.connections.connected")} info={tr("settings.hints.connections")} theme={theme} compact={compact}>
       <RowsCard theme={theme} none={unread ? null : tr("settings.connections.none")}>
         <GithubSignIn {...look} place="connected">
           {reviews && <SwitchRow {...look} fold="brief.github" label={tr("settings.connections.reviews")} hint={reviews.on && reviews.detail ? reviews.detail : tr("settings.connections.reviewsHint")}
@@ -61,7 +61,7 @@ export function ConnectionsCategory({ theme, compact }: { theme: Theme; compact:
         {on && <InputsFoot {...look} sources={sources} compass={compass} />}
       </RowsCard>
     </SettingsSection>
-    <SettingsSection title={tr("settings.connections.add")}>
+    <SettingsSection title={tr("settings.connections.add")} theme={theme} compact={compact}>
       <RowsCard theme={theme} testID="follow-up-connect-tools">
         <GithubSignIn {...look} place="add" />
         <SlackSettings {...look} place="add" reads={reads} />
@@ -78,7 +78,7 @@ export function ConnectionsCategory({ theme, compact }: { theme: Theme; compact:
         </OpenRow>
       </RowsCard>
     </SettingsSection>
-    <SettingsSection title={tr("settings.connections.decides")}>
+    <SettingsSection title={tr("settings.connections.decides")} theme={theme} compact={compact}>
       <RowsCard theme={theme}>
         <FeatureSwitch id="compass" label={tr("settings.connections.rank")} look={{ ...look, lead: true }} />
         {on && settings && <>
@@ -93,7 +93,7 @@ export function ConnectionsCategory({ theme, compact }: { theme: Theme; compact:
         </>}
       </RowsCard>
     </SettingsSection>
-    <SettingsSection title={tr("onboarding.worksWell.title")}>
+    <SettingsSection title={tr("onboarding.worksWell.title")} theme={theme} compact={compact}>
       <RowsCard theme={theme}><SendToPaseoRow {...look} /><WorksWellRows {...look} /></RowsCard>
     </SettingsSection>
   </>;

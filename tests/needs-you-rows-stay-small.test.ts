@@ -17,7 +17,7 @@ import { DEPLOY_CHECK_KEY } from "../shared/deploy-wait";
 import { buildHome } from "../shared/home";
 import { backlogLine, backlogTitle } from "../shared/list-entries";
 import { secretRowKey } from "../shared/secret-requests";
-import { INVITE_DETAIL, INVITE_KEY, INVITE_TITLE } from "../shared/source-setup";
+import { INVITE_DETAIL, INVITE_KEY, INVITE_TITLE, SOURCES_OFF_DETAIL, SOURCES_OFF_KEY, SOURCES_OFF_TITLE } from "../shared/source-setup";
 import type { ReviewRow, ReviewView } from "../shared/archive-review";
 
 const { AlertRows } = await import("../client/alert-rows");
@@ -55,6 +55,7 @@ const ALERTS: Record<string, Alert> = {
   "the deploy check": alert({ source: "follow-up", key: DEPLOY_CHECK_KEY, detail: say(ROW_DETAIL_MAX) }),
   "an approval": approvalAlert({ id: "p1", what: say(119), from: say(200), agentId: "a1", agentTitle: "Build agent", since: at, expiresAt: at, failed: say(300) } as never),
   "the sources invite": alert({ source: "follow-up", key: INVITE_KEY, title: INVITE_TITLE, detail: INVITE_DETAIL, action: action({ label: "Set up" }), canReply: false }),
+  "Sources off since an update": alert({ source: "follow-up", key: SOURCES_OFF_KEY, title: SOURCES_OFF_TITLE, detail: SOURCES_OFF_DETAIL, action: action({ label: "Turn on" }), canReply: false }),
   "the archive review": review(),
   "a failed archive review": review({ state: "failed", reason: say(300), rows: [] }),
   "old tasks": old({ tasks: Array.from({ length: 40 }, (_, i) => task(i)) }),

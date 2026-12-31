@@ -13,7 +13,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { build } from "esbuild";
 // @ts-expect-error: a plain .mjs build script, no types
-import { buildClientEntry, CLIENT_EXTERNALS, stripTranslatorNotes, textKeyIds, shortenTextKeys } from "../scripts/build-client.mjs";
+import { buildClientEntry, bundleClient, CLIENT_EXTERNALS, keepShortNames, stripTranslatorNotes, textKeyIds, shortenTextKeys } from "../scripts/build-client.mjs";
 import { paseoCompile, sizeOf, growthBase, baseSizeAt, assertNotMissingGenerated, addedReasons, judgeClientSize, parseReason, parseCap, capAt, trainMembers, trainGrowth, trainAllowed, judgeMaybeTrain, judgePlannedTrain, GROWTH_ALLOWANCE, CAP_FILE } from "../scripts/client-size.mjs";
 import * as babel from "@babel/core";
 import { english, englishText, flatKeys, textNotes } from "../shared/i18n";
@@ -400,6 +400,41 @@ test("the shipped entry reads each external once, into one namespace, and import
   assert.equal(new Set(from).size, from.length, "one import per external");
 });
 
+// The compile keeps names, so a local whose name also stands at the top level is written `e2`, `e22`, ... instead of `e`.
+test("no short name in the shipped entry stands both at the top level and in a scope inside (invariant 1568)", async () => {
+  const clashes: string[] = [];
+  babel.transformSync(shipped, { babelrc: false, configFile: false, sourceType: "module", code: false, compact: false, plugins: [{ visitor: { Program(path: any) {
+    const inner = new Set<string>();
+    path.traverse({
+      Scope(at: any) { for (const name of Object.keys(at.scope.bindings)) inner.add(name); },
+      FunctionExpression(fn: any) { const name = fn.node.id?.name, own = name && fn.scope.getOwnBinding(name); if (own && !own.referenced && !own.constantViolations.length) clashes.push(`function ${name}`); },
+    });
+    for (const name of Object.keys(path.scope.bindings)) if (inner.has(name)) clashes.push(name);
+  } } }] });
+  assert.deepEqual(clashes, [], "Paseo's compile renames these everywhere: scripts/build-client.mjs (keepShortNames) missed them");
+});
+
+test("Paseo's compile keeps a parameter's short name past the two clashes that lengthened it (invariant 1568)", async () => {
+  const param = "export const add = (e) => e + 1;\n";
+  const clash = {
+    "a block at the top level": "if (globalThis.fern) { var e = setTimeout(() => {}, 1); e.unref(); }\n",
+    "a function expression's name": "export const drawn = globalThis.moss(function e(t) { return t; });\n",
+  };
+  const compiledAs = async (code: string) => /(\w+)\s*=>\s*\1\s*\+\s*1/.exec(await paseoCompile(code, root, CLIENT_EXTERNALS))?.[1];
+  assert.equal(await compiledAs(param), "e");
+  for (const [what, code] of Object.entries(clash)) {
+    assert.notEqual(await compiledAs(code + param), "e", `${what}: Paseo's compile no longer renames, so keepShortNames may go`);
+    const kept = babel.transformSync(code + param, { babelrc: false, configFile: false, sourceType: "module", plugins: [keepShortNames] })!.code!;
+    assert.equal(await compiledAs(kept), "e", what);
+  }
+});
+
+test("a function expression that writes to its own name keeps it, and still refuses the write (invariant 1568)", async () => {
+  const code = "export const run = function fern() { try { fern = 1; return 'written'; } catch (e) { return e.name; } };\n";
+  const kept = babel.transformSync(code, { babelrc: false, configFile: false, sourceType: "module", plugins: [keepShortNames] })!.code!;
+  for (const js of [code, kept]) assert.equal((await import(`data:text/javascript,${encodeURIComponent(js)}`)).run(), "TypeError");
+});
+
 test("the shipped entry's own names are minified", () => {
   // A long internal name in the bundle means minifyIdentifiers was dropped. Exported names, the host's (`_e2.useMemo`)
   // and object keys stay; a top-level function of ours never does.
@@ -412,13 +447,17 @@ const compiled: string = await paseoCompile(shipped, root, CLIENT_EXTERNALS);
 const unescaped = compiled.replace(/\\u\{([0-9a-f]+)\}|\\u([0-9a-f]{4})|\\x([0-9a-f]{2})|\\(.)/gi, (_, cp, u, x, ch) =>
   cp || u || x ? String.fromCodePoint(parseInt(cp || u || x, 16)) : ({ n: "\n", t: "\t", r: "\r" } as Record<string, string>)[ch] ?? ch);
 
-test("translator notes never ship: no note reaches the compiled client, every English string does (invariant 1027)", () => {
+test("translator notes never ship: no note reaches the compiled client, every English string it asks for does (invariant 1027)", { timeout: 120_000 }, async () => {
   const notes = Object.entries(textNotes());
   assert.ok(notes.length > 1000, "the tables still carry their notes in source, for npm run i18n:export");
   const shipped = notes.filter(([, note]) => unescaped.includes(note)).map(([key]) => key);
   assert.deepEqual(shipped, [], "notes in the compiled client: strip them in scripts/build-client.mjs (stripTranslatorNotes)");
-  const leaves = (o: object): string[] => Object.values(o).flatMap(v => typeof v === "string" ? [v] : leaves(v));
-  const missing = leaves(englishText()).filter(text => !unescaped.includes(text));
+  // The bundle before its keys were shortened names every key it can ask for: as a literal, or by a template's start.
+  const bundle: string = await bundleClient(await textKeyIds(babel)), starts = [...bundle.matchAll(/`((?:[a-zA-Z]+\.)+[^`$]*)\$\{/g)].map(m => m[1]!);
+  const names = (key: string) => [key, key.replace(/_(one|other)$/, "")].some(k => bundle.includes(`"${k}"`) || bundle.includes(`\`${k}\``)) || starts.some(s => key.startsWith(s));
+  const asked = notes.map(([key]) => key).filter(names);
+  assert.ok(asked.length > notes.length * 0.9 && asked.length < notes.length, `${asked.length} of ${notes.length} are asked for`);
+  const missing = asked.filter(key => !unescaped.includes(key.split(".").reduce<any>((o, part) => o[part], englishText())));
   assert.deepEqual(missing, [], "English the client lost with its notes");
 });
 
@@ -439,13 +478,33 @@ test("a definition only the worker uses never ships: every contract and schema i
   assert.deepEqual(called.filter(([, name]) => !compiled.includes(`"${name}"`)).map(([name]) => name), [], "a contract the client calls is missing");
 });
 
+test("what nothing in the client reads leaves it, with what only it read; what does something as it is made stays (invariant 1420)", { timeout: 60_000 }, async () => {
+  const contents = `
+    const verbs = "acme-start acme-open".split(" "), stop = new Set(["acme-stop", ...verbs]), either = String.raw\`(?:\${verbs.join("|")})\`;
+    const starts = new RegExp(either, "i"), labels = Object.freeze(Object.fromEntries(verbs.map(v => [v, "acme-label " + v])));
+    const onlyForTheWorker = (text: string) => starts.test(text) && !stop.has(text) ? labels[text] : onlyForTheWorkerToo(text);
+    function onlyForTheWorkerToo(text: string): string { return onlyForTheWorkerToo("acme-again " + text); }
+    const made: string[] = [], register = (name: string) => { made.push(name); return name; };
+    const first = register("acme-called"), second = ["acme-mapped"].map(name => register(name)), third = ["acme-pushed"].map(name => made.push(name)), fourth = ["acme-block"].map(name => { made.push(name); return name; }), fifth = ["acme-named"].map(register);
+    const sixth = [undefined].map((v = register("acme-default")) => v), seventh = [{}].map(({ v = register("acme-taken-apart") }: { v?: string }) => v), eighth = { [register("acme-method")]() {} };
+    const used = new Set("acme-kept acme-too".split(" "));
+    globalThis.acmeRead = () => ({ made, kept: [...used] });`;
+  const text: string = await buildClientEntry({ stdin: { contents, resolveDir: root, loader: "ts" } });
+  for (const gone of ["acme-start", "acme-stop", "acme-label", "acme-again"]) assert.ok(!text.includes(gone), `${gone} is only the worker's`);
+  await import(`data:text/javascript;base64,${Buffer.from(text).toString("base64")}`);
+  const g = globalThis as unknown as { acmeRead?: () => unknown }; try { assert.deepEqual(g.acmeRead!(), { made: ["acme-called", "acme-mapped", "acme-pushed", "acme-block", "acme-named", "acme-default", "acme-taken-apart", "acme-method"], kept: ["acme-kept", "acme-too"] }); } finally { delete g.acmeRead; }
+});
+
 test("stripping a table's notes leaves its English unchanged and only cuts notes", { timeout: 60_000 }, async () => {
   const root = fileURLToPath(new URL("..", import.meta.url));
   const out = await build({ entryPoints: [`${root}shared/i18n.ts`], bundle: true, format: "esm", platform: "neutral", write: false,
     logLevel: "silent", external: CLIENT_EXTERNALS, plugins: [stripTranslatorNotes(babel)] });
   const stripped = await import(`data:text/javascript;base64,${Buffer.from(out.outputFiles[0]!.text).toString("base64")}`) as typeof import("../shared/i18n");
   assert.deepEqual(stripped.englishText(), englishText());
-  assert.ok(Object.values(stripped.textNotes()).every(note => note === undefined), "every note is gone");
+  const leaves = (at: unknown): unknown[] => at && typeof at === "object" && !Array.isArray(at) ? Object.values(at).flatMap(leaves) : [at];
+  const left = Object.values(stripped.AREAS).flatMap(area => leaves(area()));
+  assert.equal(left.length, Object.keys(textNotes()).length);
+  assert.ok(left.every(leaf => typeof leaf === "string"), "every leaf is its English alone: its note is gone");
 });
 
 test("a text leaf that isn't two plain strings fails the client build instead of shipping its note", async t => {
@@ -489,6 +548,17 @@ test("every key, plural forms too, reads the same English through the packed cli
   const want = [...leafKeys.map(k => english(k as never)), ...pluralBases.flatMap(k => [1, 2].map(n => english(k as never, { count: n })))];
   assert.deepEqual(mod.read(), want);
   assert.ok(Object.keys(mod.table()).every(id => /^[A-Za-z][A-Za-z0-9]*(_[a-z]+)?$/.test(id)), "the packed table is flat, keyed by short ids");
+});
+
+test("a text the bundle never asks for never ships: the tables hold the keys the client can ask for (invariant 1092)", async () => {
+  const contents = `import { english, englishText } from "./shared/i18n";\nexport const read = (d: string) => [english("prs.session.undo"), english("prs.session.files", { count: 2 }), english(\`laterChoices.\${d}\` as "laterChoices.hour")];\nexport const table = () => englishText();\n`;
+  const text: string = await buildClientEntry({ stdin: { contents, resolveDir: root, loader: "ts" } });
+  const mod = await import(`data:text/javascript;base64,${Buffer.from(text).toString("base64")}`) as { read: (d: string) => string[]; table: () => Record<string, unknown> };
+  assert.deepEqual(mod.read("tonight"), [english("prs.session.undo"), english("prs.session.files", { count: 2 }), english("laterChoices.tonight")]);
+  const later = leafKeys.filter(k => /^laterChoices\.[^.]+$/.test(k)).length;
+  assert.equal(Object.keys(mod.table()).length, 1 + 2 + later, "one text, both plural forms and every key the template can spell");
+  assert.ok(!unescaped.includes(english("settings.toolPolicy.turnOn.from")), "said by the worker alone (shared/approvals.ts)");
+  assert.doesNotMatch(compiled, /\$texts/);
 });
 
 test("a key built at run time resolves from the keys it can be, and one the build can't see fails it (invariant 1092)", async t => {

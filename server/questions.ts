@@ -8,7 +8,8 @@ type NeedsYouLink = { label?: string; url?: string; path?: string; pr?: string; 
 import { DEVELOPER, actorBy, type Actor } from "../shared/actor";
 import { randomUUID } from "node:crypto";
 import { onePlanOneCard, keepOwnWords, onlyWhatItShowed, otherPlans, ownWords, pressPlans, recordedPlans, type Arrived, type FrozenPlan, type HeldPlan, type Shown } from "./held-plans";
-import type { CardAct, FrozenAct } from "./card-acts";
+import { actsOf, isStepCard, ONLY_THEIR_PRESS, type CardAct, type FrozenAct } from "./card-acts";
+import { isWaitedFor, refusedLine } from "./step-cards-together";
 import { ASSISTANT_KEY, blockedOnDeveloper, type Workspace } from "../shared/model";
 import { followUpObligations } from "../shared/follow-up";
 import { resolveTask } from "../shared/task-dup";
@@ -51,6 +52,8 @@ export type AskOutcome = {
   of: string | null;
   /** The open question this new one repeats but for a word or two swapped. */
   near?: Question;
+  /** duplicate: what this ask said otherwise and the open card doesn't show. */
+  left?: string[];
 };
 
 /**
@@ -86,6 +89,7 @@ export function replacedBy(w: Pick<Workspace, "questions">, ids: readonly string
   return [...new Set(ids ?? [])].map(id => {
     const q = w.questions.find(q => q.id === id);
     if (!q) throw new Error(`No question ${id} in this workspace, so nothing was asked. Leave it out of replaces.`);
+    if (isStepCard(q)) throw new Error(ONLY_THEIR_PRESS(id));
     if (!isOpen(q) && !isDismissed(q)) throw new Error(`${id} is already ${q.answer ? "answered" : "closed"}, so nothing was asked. ${q.answer ? "Read its answer first, then ask" : "Ask"} without it in replaces.`);
     return q;
   });
@@ -99,7 +103,7 @@ export function stillOpenNote(w: Pick<Workspace, "questions">, mine: readonly st
   return open.length ? `Also still open: ${open.map(q => `${q.id} "${clipText(q.title, 80)}"`).join(", ")}. If one is answered, call record_answer; if one no longer matters, withdraw_question.` : null;
 }
 
-export function askQuestion(w: Workspace, agentId: string, input: AskInput, mode: QuestionMode, now: number, opts: { via?: "ask" | "needs_you"; /** The open questions this one replaces, the first the one whose links and text it keeps. */ supersedes?: string | readonly string[]; /** The Assistant: its cards live in its chat, so none can be linked. */ canShow?: boolean; /** Questions other decisions of this call already are. */ taken?: readonly string[] } = {}): AskOutcome {
+export function askQuestion(w: Workspace, agentId: string, input: AskInput, mode: QuestionMode, now: number, opts: { via?: "ask" | "needs_you"; /** The open questions this one replaces, the first the one whose links and text it keeps. */ supersedes?: string | readonly string[]; /** The Assistant: its cards live in its chat, so none can be linked. */ canShow?: boolean; /** Questions other decisions of this call already are. */ taken?: readonly string[]; /** needs_you: the questions it replaces (`named`), and the ones its earlier call this turn made. One of them that reads the same makes way when this ask says something else. */ renews?: { named: readonly string[]; made: readonly string[] } } = {}): AskOutcome {
   // Decisions belong to the main agent, like goal, tasks and completion. Contributors keep PR tools only.
   if (w.mainAgentId !== agentId) throw new Error("Only this workspace's main agent can ask the developer questions. Ask the main agent to raise it.");
   const problem = askInputProblem(input);
@@ -109,34 +113,43 @@ export function askQuestion(w: Workspace, agentId: string, input: AskInput, mode
   let taskId = input.task ? resolveTask(w, input.task).id : null;
   const shape = { title: input.title.trim(), question: input.question.trim(), options };
   const given = checkedText(input.text);
+  // Another ask never stands for a step's card, takes its place or is taken for it.
+  const others = w.questions.filter(q => !isStepCard(q));
   let replace: Question | null = null;
   /** The open question this one repeats with another text: the new card takes everything else the ask left out from it. */
   let corrected: Question | null = null;
+  /** The question whose place this one takes with other facts, or which it asks again after a dismissal: what the call has no field for comes along. */
+  let renewed: Question | null = null;
   const replaced = replacedBy(w, typeof opts.supersedes === "string" ? [opts.supersedes] : opts.supersedes);
   if (replaced.length) replace = replaced[0]!;
   else {
     // dismissing-a-question-sends-the-agent-nothing: what the developer dismissed doesn't come back as a new card.
-    const dismissed = findDismissedMatch(w.questions, shape, agentId, opts.taken);
-    if (dismissed && !findOpenMatch(w.questions, shape, agentId, opts.taken)) return { question: dismissed, outcome: "dismissed", of: dismissed.id, instruction: dismissedInstruction(dismissed) };
-    const match = findOpenMatch(w.questions, shape, agentId, opts.taken);
+    const dismissed = findDismissedMatch(others, shape, agentId, opts.taken), match = findOpenMatch(others, shape, agentId, opts.taken);
+    if (dismissed && !match) {
+      if (!opts.renews?.named.includes(dismissed.id)) return { question: dismissed, outcome: "dismissed", of: dismissed.id, instruction: dismissedInstruction(dismissed) };
+      replace = renewed = dismissed;
+    }
+    const left = match?.verdict === "same" ? saysOtherwise(match.question, input) : [];
+    // a-card-shows-what-was-asked-last: it takes the card's place whole, as one ask_question replaces does.
+    if (left.length && [...opts.renews?.named ?? [], ...opts.renews?.made ?? []].includes(match!.question.id)) replace = renewed = match!.question;
     // an-ask-carries-its-text: another text is a changed question, so every surface (Telegram and Slack too) gets it.
-    if (match?.verdict === "same" && textChanged(match.question, given)) replace = corrected = match.question;
+    else if (match?.verdict === "same" && textChanged(match.question, given)) replace = corrected = match.question;
     // a-press-runs-its-plan: a card's plans are never edited, so other plans make another card and this one closes.
     else if (match?.verdict === "same" && (input.plans?.length || input.acts?.length) && otherPlans(match.question, input.plans ?? [], input.acts)) replace = match.question;
     else if (match?.verdict === "same") {
       const open = match.question;
       const rule = QUESTION_MODE_RULES[open.mode].rule({ recommend: open.recommend, big: open.big });
-      return { question: open, outcome: "duplicate", of: open.id,
-        instruction: `Already open as ${open.id} (${open.title}), not asked again. Its answer arrives in this chat as "Follow-up answer ${open.id} …". To point at it at the end of a turn, call needs_you with questions=["${open.id}"] instead of restating it. To change its options, ask again with replaces=["${open.id}"]. If yours is a different decision, ask again and name in the title what it is about. Until then: ${rule}` };
+      return { question: open, outcome: "duplicate", of: open.id, ...(left.length ? { left } : {}),
+        instruction: `Already open as ${open.id} (${open.title}), not asked again. ${left.length ? `${leftLine(open.id, left)} ` : ""}Its answer arrives in this chat as "Follow-up answer ${open.id} …". To point at it at the end of a turn, call needs_you with questions=["${open.id}"] instead of restating it. To change its options, ask again with replaces=["${open.id}"]. If yours is a different decision, ask again and name in the title what it is about. Until then: ${rule}` };
     }
     if (match?.verdict === "changed") replace = match.question;
   }
-  const near = findNearMatch(w.questions, shape, agentId, [...(opts.taken ?? []), ...(replace ? [replace.id] : [])]);
+  const near = findNearMatch(others, shape, agentId, [...(opts.taken ?? []), ...(replace ? [replace.id] : [])]);
   // an-ask-carries-what-it-points-at: words that point at something outside the question need it linked. Read before
   // anything is recorded, so a refused ask leaves the workspace (and the question it would replace) as it was.
   // A replaced question's text stays on the new one unless this ask gives its own ("" clears it): it never goes missing unsaid.
   const text = given ?? replace?.text;
-  taskId ??= corrected?.taskId ?? null;
+  taskId ??= (corrected ?? renewed)?.taskId ?? null;
   const words = [input.title, input.question, input.background, input.big, ...options.flatMap(o => [o.label, o.consequence])];
   const toLinks = pointsAtLinks(pointsOutside(input));
   const find = (given: readonly AskLink[] | undefined) => askLinksFor(w, { words, task: taskId ? w.obligations.find(o => o.id === taskId) : null, given, allPages: toLinks });
@@ -150,16 +163,17 @@ export function askQuestion(w: Workspace, agentId: string, input: AskInput, mode
   const links = [...own, ...find(own).links].slice(0, 10);
   // Never what a start says of its plan (a-press-runs-its-plan): that is the worker's, of that one plan.
   const starting = (plans: readonly unknown[] | undefined, letter: string) => !!plans?.some(p => (p as HeldPlan).letter === letter);
-  if (corrected) for (const o of options) if (!o.consequence && !starting([...input.plans ?? [], ...input.acts ?? []], o.letter)) { const was = corrected.options.find(x => x.label === o.label); if (was?.consequence && !starting([...corrected.plans ?? [], ...corrected.acts ?? []], was.letter)) o.consequence = was.consequence; }
+  const before = corrected ?? renewed;
+  if (before) for (const o of options) if (!o.consequence && !starting([...input.plans ?? [], ...input.acts ?? []], o.letter)) { const was = before.options.find(x => x.label === o.label); if (was?.consequence && !starting([...before.plans ?? [], ...before.acts ?? []], was.letter)) o.consequence = was.consequence; }
   // What the worker wrote there was about the replaced card's plans (a-press-runs-its-plan).
-  const background = input.background?.trim() || (corrected && !input.plans?.length && ownWords(corrected)) || null;
+  const background = input.background?.trim() || (before && !input.plans?.length && ownWords(before)) || null;
   const question: Question = {
     id: nextQuestionId(w.questions), title: questionTitle(input.title), question: input.question.trim(), options, recommend,
-    big: input.big?.trim() || corrected?.big || null, background, links,
-    prKey: input.pr ? resolvePr(w, input.pr) : corrected?.prKey ?? null, taskId, taskRevision: null,
+    big: input.big?.trim() || (corrected ?? renewed)?.big || null, background, links,
+    prKey: input.pr ? resolvePr(w, input.pr) : (corrected ?? renewed)?.prKey ?? null, taskId, taskRevision: null,
     askedBy: agentId, askedAt: new Date(now).toISOString(), mode, answer: null, closed: null, via: corrected?.via ?? opts.via ?? "ask", ...(text ? { text } : {}), ...(input.plans?.length ? { plans: input.plans } : {}), ...(input.acts?.length ? { acts: input.acts } : {}),
-    // The developer put it off: a corrected text doesn't bring it back early.
-    ...(corrected?.later ? { later: corrected.later } : {}),
+    // The developer put it off: a corrected text or fact doesn't bring it back early.
+    ...((corrected ?? renewed)?.later ? { later: (corrected ?? renewed)!.later } : {}),
   };
   if (replace && !isDismissed(replace)) keepOwnWords(question, replace);
   w.questions.push(question);
@@ -181,6 +195,31 @@ const nearLine = (id: string, near: { id: string; title: string }) =>
   `${id} reads almost like ${near.id} ("${clipText(near.title, 80)}"), still open. If they are the same decision, withdraw one with withdraw_question.`;
 
 /** Whether an ask gives an open question another text. None given: it has no say. */
+/**
+ * a-card-shows-what-was-asked-last: what `input` says otherwise than the open question it repeats, by the name a reply
+ * gives it. What a repeat leaves out is no change. A start's option and the words for it are the worker's (a-press-runs-its-plan).
+ */
+function saysOtherwise(open: Question, input: Pick<AskInput, "question" | "options" | "recommend" | "background" | "big" | "plans" | "acts">): string[] {
+  const flat = (s: string | null | undefined) => (s ?? "").replace(/\s+/g, " ").trim(), other = (given: string | null | undefined, has: string | null | undefined) => !!flat(given) && flat(given) !== flat(has);
+  const mine = input.options ?? [], starts = [...input.plans ?? [], ...input.acts ?? []] as { letter?: string }[], out: string[] = [];
+  let labels = !!mine.length && mine.length !== open.options.length, means = false;
+  for (const [i, o] of mine.entries()) {
+    if (starts.some(p => p.letter === o.letter)) continue;
+    const was = open.options.find(x => flat(x.label) === flat(o.label));
+    if (!was) labels = true;
+    if (other(o.consequence, (was ?? open.options[i])?.consequence)) means = true;
+  }
+  const picked = (options: readonly { letter: string; label: string }[], letter: string | null | undefined) => options.find(o => o.letter === letter)?.label;
+  if (other(input.question, open.question)) out.push("text");
+  if (labels) out.push("options");
+  if (means) out.push("option consequences");
+  if (!labels && !starts.length && other(picked(mine, input.recommend), picked(open.options, open.recommend))) out.push("recommendation");
+  if (other(input.plans?.length ? ownWords({ plans: input.plans, background: input.background ?? null }) : input.background, open.plans?.length ? ownWords(open) : open.background) || other(input.big, open.big)) out.push("background");
+  return out;
+}
+/** What the agent hears then: its new facts aren't on the card, and the one call that puts them there. */
+const leftLine = (id: string, left: readonly string[]) => `Its card still shows its earlier ${left.length > 1 ? `${left.slice(0, -1).join(", ")} and ${left.at(-1)}` : left[0]}, not yours. If something changed since, ask again with replaces=["${id}"], so the developer doesn't decide on what was true before.`;
+
 const textChanged = (q: Pick<Question, "text">, given: string | undefined) => given !== undefined && given !== (q.text ?? "");
 
 /** An open question's links with the ones it lacks from a repeat of it, up to a question's ten. */
@@ -193,6 +232,7 @@ function withLinks(have: Question["links"] | undefined, more: AskInput["links"])
 function owned(w: Workspace, agentId: string, id: string): Question {
   const q = w.questions.find(q => q.id === id);
   if (!q) throw new Error(`No question ${id} in this workspace.`);
+  if (isStepCard(q)) throw new Error(ONLY_THEIR_PRESS(id));
   if (w.mainAgentId !== agentId) throw new Error(`Only the main agent can change ${id}.`);
   return q;
 }
@@ -231,9 +271,10 @@ export function dismissQuestion(w: Workspace, id: string, actor: Actor, now: num
   const q = w.questions.find(q => q.id === id);
   if (!q) throw new Error(`No question ${id} in this workspace.`);
   if (!isOpen(q)) throw new Error(`${id} is already ${q.answer ? "answered" : isDismissed(q) ? "dismissed" : "closed"}.`);
+  if (actor.kind === "agent" && isStepCard(q)) throw new Error(ONLY_THEIR_PRESS(id));
   if (actor.kind === "agent" && (actor.agentId === q.askedBy || actor.agentId === w.mainAgentId))
     throw new Error(`${id} is your own question: use withdraw_question with a reason. dismiss_question dismisses another agent's question for the developer.`);
-  closeAsk(q, { at: now, reason: DISMISS_REASON, by: actorBy(actor), dismissed: true });
+  closeAsk(q, { at: now, reason: DISMISS_REASON, by: actorBy(actor), dismissed: true, told: isWaitedFor(w, id) });
   return q;
 }
 
@@ -242,6 +283,8 @@ export function undoDismiss(w: Workspace, id: string): Question {
   const q = w.questions.find(q => q.id === id);
   if (!q) throw new Error(`No question ${id} in this workspace.`);
   if (!isDismissed(q) && !(q.closed?.auto && !q.answer)) throw new Error(`${id} isn't dismissed, so there is nothing to undo.`);
+  // answers-wait-on-one-card: a minute after Dismiss its texts go (server/pr-answers.ts).
+  if (actsOf(q).some(a => a.tool === "pr_answers" && a.args.over)) throw new Error(`${id} can't come back: the answers on it are deleted. Ask the agent to answer the comments if you want them after all.`);
   reopenAsk(q);
   return q;
 }
@@ -270,6 +313,7 @@ export function developerAnswer(w: Workspace, id: string, choice: string, words:
   const q = w.questions.find(q => q.id === id);
   if (!q) throw new Error(`No question ${id} in this workspace.`);
   if (isDismissed(q)) throw new Error(`${id} was dismissed, so nothing was sent.`);
+  if (actor.kind === "agent" && isStepCard(q)) throw new Error(ONLY_THEIR_PRESS(id));
   if (isArchivedAsk(q)) throw new Error(archivedAnswerError(id));
   if (q.closed) throw new Error(`${id} was withdrawn: ${q.closed.reason}`);
   const at = new Date(now).toISOString();
@@ -303,6 +347,8 @@ export function developerAnswer(w: Workspace, id: string, choice: string, words:
   // a-press-is-remembered: from here on, what is started on this answer is kept; one without it can't be remembered.
   if (w.id === ASSISTANT_KEY && actor.kind === "developer") q.used = [];
   if (q.plans || q.acts) pressPlans(w, q, actor, bare, !!opts.shown?.whole);
+  const refused = refusedLine(w, q);
+  if (refused) q.together = { cards: [], ...q.together, said: refused };
   return q;
 }
 
@@ -356,6 +402,7 @@ export function syncTaskQuestions(w: Workspace, now: number): boolean {
     const command = need === "action" ? o.command : undefined;
     if (open && !cover && open.question === ask && open.command !== command) {
       if (command) open.command = command; else delete open.command;
+      delete open.ran; delete open.running;
       changed = true;
     }
     if (open && (cover || open.question !== ask)) {
@@ -518,12 +565,12 @@ export function needsYouLinks(call: { kind: string; ask: string; context?: strin
 }
 
 /** What became of a needs_you decision that is no new card of its own, that closed an open one, or that reads almost like one. */
-export type MergedDecision = { how: "twice" | "open" | "replaced" | "dismissed" | "near"; question: string; id: string; /** The question it was read as, replaced, or reads almost like. */ title?: string; of?: string };
+export type MergedDecision = { how: "twice" | "open" | "replaced" | "dismissed" | "near"; question: string; id: string; /** The question it was read as, replaced, or reads almost like. */ title?: string; of?: string; /** open: what the card shows otherwise (saysOtherwise). */ left?: string[] };
 /** What needs_you tells the agent about them: nothing it asked goes missing unsaid. Null when every decision is its own new card. */
 export function mergedDecisionsNote(merged: readonly MergedDecision[]): string | null {
   const said = (text: string) => `"${clipText(text.replace(/\s+/g, " ").trim(), 80)}"`;
   const lines = merged.map(m => m.how === "twice" ? `${said(m.question)} was in this call twice, so it is on the card once, as ${m.id}.`
-    : m.how === "open" ? `${said(m.question)} was read as ${m.id}, already open${m.title && m.title !== m.question ? ` (${said(m.title)})` : ""}, so it made no new card.`
+    : m.how === "open" ? `${said(m.question)} was read as ${m.id}, already open${m.title && m.title !== m.question ? ` (${said(m.title)})` : ""}, so it made no new card.${m.left?.length ? ` ${leftLine(m.id, m.left)}` : ""}`
     : m.how === "dismissed" ? `${said(m.question)} was read as ${m.id} (${said(m.title ?? "")}), which the developer dismissed. If it is a different decision, ask it with ask_question and replaces=["${m.id}"]; ${m.id} stays dismissed.`
     : m.how === "near" ? nearLine(m.id, { id: m.of!, title: m.title ?? "" })
     : `${said(m.question)} is ${m.id} and replaced ${m.of} (${said(m.title ?? "")}), which is closed.`);
@@ -536,6 +583,8 @@ export function needsYouQuestions(w: Workspace, agentId: string, call: { kind?: 
   const questionIds: string[] = [], createdIds: string[] = [], decisions: NeedsYouDecision[] = [], dismissed: string[] = [], pointed: string[] = [], merged: MergedDecision[] = [];
   const asked: { d: NeedsYouDecision; id: string }[] = [];
   const replaced = replacedBy(w, call.replaces);
+  // The last call of a turn wins: what the first one made shows what this one says.
+  const renews = { named: replaced.map(q => q.id), made: previous?.createdIds ?? [] };
   for (const id of call.questions ?? []) {
     const q = w.questions.find(q => q.id === id);
     if (!q) throw new Error(`No question ${id} in this workspace.`);
@@ -563,7 +612,7 @@ export function needsYouQuestions(w: Workspace, agentId: string, call: { kind?: 
     const r = askQuestion(w, agentId, { title: clipText(d.question.replace(/\s+/g, " ").trim(), QUESTION_ASK_TITLE_MAX), question: d.question, options, ...(d.options?.length ? { recommend: String.fromCharCode(65 + d.recommend!) } : {}), ...((d.background ?? call.context)?.trim() ? { background: (d.background ?? call.context)!.trim() } : {}), ...(plans.length ? { plans } : {}), ...(acts.length ? { acts } : {}),
       // Its links too (ask-links-reach-the-card): the brief that holds them is drawn as this question's card.
       // `links: []` goes along as it is: the agent's word that there is nothing to link (an-ask-carries-what-it-points-at).
-      ...(call.links ? { links: linked.links } : {}), ...(linked.pr ? { pr: linked.pr } : {}), ...(call.text ? { text: call.text } : {}) }, mode, now, { via: "needs_you", canShow: !opts.actionCard && opts.canShow !== false, taken: [...asked.map(x => x.id), ...[...own].flatMap(([x, ids]) => x === d ? [] : ids.filter(id => !own.get(d)!.includes(id)))] });
+      ...(call.links ? { links: linked.links } : {}), ...(linked.pr ? { pr: linked.pr } : {}), ...(call.text ? { text: call.text } : {}) }, mode, now, { via: "needs_you", canShow: !opts.actionCard && opts.canShow !== false, renews, taken: [...asked.map(x => x.id), ...[...own].flatMap(([x, ids]) => x === d ? [] : ids.filter(id => !own.get(d)!.includes(id)))] });
     asked.push({ d, id: r.question.id });
     // A decision the developer dismissed doesn't come back on the card.
     if (r.outcome === "dismissed") {
@@ -573,8 +622,9 @@ export function needsYouQuestions(w: Workspace, agentId: string, call: { kind?: 
     }
     // One this call points at (questions=["Q1"]) is on the card beside it on purpose.
     if (r.near && !questionIds.includes(r.near.id)) merged.push({ how: "near", question: d.question, id: r.question.id, of: r.near.id, title: r.near.title });
-    if (r.outcome === "duplicate") merged.push({ how: "open", question: d.question, id: r.question.id, title: r.question.title });
-    if (r.outcome === "superseded" && r.of) merged.push({ how: "replaced", question: d.question, id: r.question.id, of: r.of, title: w.questions.find(q => q.id === r.of)?.title ?? "" });
+    if (r.outcome === "duplicate") merged.push({ how: "open", question: d.question, id: r.question.id, title: r.question.title, ...(r.left ? { left: r.left } : {}) });
+    // One it named, or made itself this turn, is no news to it.
+    if (r.outcome === "superseded" && r.of && ![...renews.named, ...renews.made].includes(r.of)) merged.push({ how: "replaced", question: d.question, id: r.question.id, of: r.of, title: w.questions.find(q => q.id === r.of)?.title ?? "" });
     if (questionIds.includes(r.question.id)) continue;
     // Restated as an open question: that question's card is the one shown, so a link it lacks goes onto it.
     if (r.outcome === "duplicate" && linked.links.length) r.question.links = withLinks(r.question.links, linked.links);
@@ -588,14 +638,17 @@ export function needsYouQuestions(w: Workspace, agentId: string, call: { kind?: 
   if (opts.actionCard && call.kind === "action" && call.ask?.trim() && !questionIds.length && !asksOpenSecret(w, agentId, call.ask, now)) {
     const ask = call.ask.replace(/\s+/g, " ").trim();
     const title = questionTitle(clipText(ask, QUESTION_ASK_TITLE_MAX));
-    const same = w.questions.find(q => q.need === "action" && q.title === title && (isOpen(q) || isDismissed(q)));
+    const alike = w.questions.filter(q => q.need === "action" && q.title === title), same = alike.find(isOpen) ?? alike.find(isDismissed);
     // Asked again without its context: the open card's stays, as everything a repeat leaves out does.
     const question = call.context?.trim() || (same && isOpen(same) ? same.question : ask);
-    if (same && isDismissed(same)) dismissed.push(same.id);
-    else if (same && !textChanged(same, call.text)) { questionIds.push(same.id); decisions.push(decisionOf(same)); }
+    // Its text to send too, as a decision's (an-ask-carries-its-text): only "" takes it off.
+    const text = checkedText(call.text) ?? same?.text;
+    const left = !!same && isOpen(same) && question !== same.question, again = !!same && (renews.named.includes(same.id) && (isDismissed(same) || left) || renews.made.includes(same.id) && left);
+    if (same && isDismissed(same) && !again) dismissed.push(same.id);
+    else if (same && !again && !textChanged(same, call.text)) { questionIds.push(same.id); decisions.push(decisionOf(same)); if (left) merged.push({ how: "open", question: title, id: same.id, title: same.title, left: ["text"] }); }
     else {
       const q: Question = { id: nextQuestionId(w.questions), title, question, options: [{ ...TASK_DONE }], recommend: null, big: null, background: null, links: same ? withLinks(same.links, linked.links) : linked.links, prKey: null,
-        taskId: null, taskRevision: null, askedBy: agentId, askedAt: new Date(now).toISOString(), mode, answer: null, closed: null, via: "needs_you", need: "action", ...(call.text ? { text: call.text } : {}) };
+        taskId: null, taskRevision: null, askedBy: agentId, askedAt: new Date(now).toISOString(), mode, answer: null, closed: null, via: "needs_you", need: "action", ...(text ? { text } : {}) };
       w.questions.push(q);
       // Asked again with another text: the new card takes the open one's place, as a decision's does.
       if (same) { closeAsk(same, { at: now, reason: `Superseded by ${q.id}.`, by: agentId }); if (same.later) q.later = same.later; }

@@ -81,7 +81,7 @@ export function rowCards(s: Workstream, { rows, items, answers, open, mainAgent,
     // The agent's ask is a card only while it asks (shared briefAsks, the check Home and the side panel draw it by):
     // flagged and not in Later. A workspace's row names its main agent, so without it a dismissed ask (needs cleared,
     // the brief still stored) was dealt again there, its x refused, and the row's other cards never came.
-    const asking = row && !row.snooze && briefAsks(row.brief, row) ? row.brief : null;
+    const asking = row?.needs && !row.snooze && briefAsks(row.brief, row) ? row.brief : null;
     const brief = asking as { kind?: string; source?: string; ask?: string; questionIds?: string[] } | null;
     const pointsAtQuestion = !!brief?.questionIds?.some(id => linkable.some(i => i.kind === "question" && i.questionId === id));
     // Follow-up's own PR-event brief folds into the Send row that holds its repair (shared/needs-block.ts): no card of its own.
@@ -284,7 +284,7 @@ export const CATCH_UP_KEYS: readonly { key: string; what: string; action: CatchU
   { key: "⌘↵", what: "Ask the agent", action: "ask", combos: ["Cmd+Enter", "Ctrl+Enter"], when: "more" },
   { key: "N", what: "Add a note", action: "note", combos: ["N"] },
   // D alone picks option D, so Dismiss takes Shift.
-  { key: "⇧D", what: "Remove it (the agent isn't messaged)", action: "dismiss", combos: ["Shift+D"] },
+  { key: "⇧D", what: "Remove it", action: "dismiss", combos: ["Shift+D"] },
   { key: "V", what: "Dictate your answer, and stop", action: "dictate", combos: ["V"], needs: "dictation" },
   { key: "L", what: "Later", action: "later", combos: ["L"] },
   { key: "O", what: "Open chat", action: "chat", combos: ["O"] },
@@ -441,6 +441,10 @@ export const contextRequestSchema = lazySchema(() => z.object({
    * Telegram, and Slack's thread. The Assistant gets the answer with it, and tells them there. Null: asked in Paseo.
    */
   origin: z.object({ channel: z.enum(CHANNELS), thread: z.string().max(40).nullish() }).nullable().default(null),
+  /** How often `context_reply` brought another answer after this one had settled: each is news again (the-real-answer-always-arrives). */
+  late: z.number().int().optional(),
+  /** Withdrawn before its first answer: what the agent still replies is kept to read back and is news to nobody. */
+  withdrawn: z.boolean().optional(),
 }));
 export type ContextRequest = z.infer<typeof contextRequestSchema>;
 /** `context.json`. v1 (no `version`) had card-bound asks only; it is migrated on load (`migrateContext`). */

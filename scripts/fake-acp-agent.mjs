@@ -14,7 +14,8 @@
 // FAKE_ACP_CONTROL names a JSON file read at every prompt: `{"error": "<text>"}` fails the turn with that text (with `errorIf`, only one whose prompt has that),
 // `{"errorAfter": "<text>"}` fails it after the tool call its prompt asked for, and `{"hold": true}` keeps it running until the file says otherwise or the turn is cancelled;
 // `{"holdIf": "<text>"}` holds only a turn whose prompt has that text.
-// Used by scripts/check-multi-host.mjs and scripts/check-assistant-out.mjs.
+// `{"rows": <n>}` makes a turn n tool calls long, which is how a chat gets long here.
+// Used by scripts/check-multi-host.mjs, scripts/check-assistant-out.mjs and scripts/check-assistant-starts.mjs.
 import { appendFileSync, readFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 
@@ -65,6 +66,14 @@ async function callTool(servers, tool, args = {}) {
   return { listed, result, error };
 }
 
+/** The arguments written after a tool's name: none, as they are, or as a Paseo that escapes its prompts (0.15) hands them over. Null: not JSON. */
+function argumentsOf(written) {
+  if (!written) return {};
+  const unescaped = written.replace(/&quot;/g, '"').replace(/&apos;|&#39;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
+  for (const t of [written, unescaped]) try { return JSON.parse(t); } catch { /* the next form */ }
+  return null;
+}
+
 async function prompt(id, params) {
   const text = (params.prompt ?? []).filter(b => b.type === "text").map(b => b.text).join("\n");
   record("prompt", { sessionId: params.sessionId, text, blocks: params.prompt?.length ?? 0 });
@@ -77,11 +86,13 @@ async function prompt(id, params) {
   // "call follow_x {json}": the JSON object after the tool's name (same line) is its arguments.
   const match = /\b(follow_[a-z_]+)\b(?:[ \t]+(\{[^\n]*\}))?/.exec(text);
   if (match) {
-    let args = {}; try { if (match[2]) args = JSON.parse(match[2]); } catch { /* not JSON: no arguments */ }
-    const out = await callTool(sessions.get(params.sessionId)?.mcpServers ?? [], match[1], args);
+    const args = argumentsOf(match[2]);
+    // A call without the arguments it was given would look like the plugin's fault: said instead.
+    const out = args ? await callTool(sessions.get(params.sessionId)?.mcpServers ?? [], match[1], args) : { error: `its arguments aren't JSON: ${match[2].slice(0, 200)}` };
     record("mcp", { tool: match[1], ...out });
     reply = out.result ? `Called ${match[1]}: ${out.result.content?.[0]?.text?.slice(0, 200) ?? "(no text)"}` : `Couldn't call ${match[1]}${out.error ? `: ${out.error}` : ""}.`;
   }
+  for (let i = 0; i < (control().rows ?? 0); i++) notify("session/update", { sessionId: params.sessionId, update: { sessionUpdate: "tool_call", toolCallId: `row-${id}-${i}`, title: `Read menu ${i}`, kind: "read", status: "completed" } });
   if (control().errorAfter) throw new Error(control().errorAfter);
   notify("session/update", { sessionId: params.sessionId, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: reply } } });
   send({ id, result: { stopReason: "end_turn" } });

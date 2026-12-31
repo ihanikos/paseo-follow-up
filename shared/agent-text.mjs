@@ -28,7 +28,7 @@ export function toolsMissingLine(tools, provider) {
 }
 /** The one sentence about reporting (invariant 470); the tool's own procedure still comes only from its first call. */
 export const REPORT_LINE = "Report plugin bugs with the plugin's report tool (Follow-up's: report_issue), never gh issue create.";
-export const quietInstruction = "Do routine bookkeeping silently. Don't announce tracker calls or recap the sidebar; put receipts and evidence in the tools. Tell the developer about the work, or a decision or blocker that is theirs; talk about the sidebar only when asked. If a continuation is bookkeeping only, use the tools and finish without another recap or repeating your answer.";
+export const quietInstruction = "Do routine bookkeeping silently. Don't announce tracker calls or recap the sidebar; put receipts and evidence in the tools. Tell the developer about the work, or a decision or blocker of theirs. If a continuation is bookkeeping only, finish without another recap.";
 export const stopReason = "Silently complete this workspace's sidebar bookkeeping before finishing.";
 // What the Stop hook and the turn-end message say to a root agent that ended its turn without needs_you.
 /**
@@ -146,38 +146,48 @@ export const FIX_ONLY_LINE_GITLAB = "push the fix only and leave every GitLab co
  * PR-workflow mode "gitlab" (a workspace whose repository is a GitLab project; agent-facing only): the glab commands
  * that stand in for gh's, so a GitLab agent is never told to run gh. `submit`, `restack` and `threads` per mode.
  */
-const GITLAB_SUBMIT = "push the branch (glab mr create --fill --yes for a new merge request, glab mr update --ready when it leaves draft)";
-const GITHUB_SUBMIT = "push the branch (gh pr create for a new PR, gh pr ready when it leaves draft)";
+const GITLAB_SUBMIT = "push the branch (glab mr create --draft --fill --yes for a new merge request)";
+const GITHUB_SUBMIT = "push the branch (gh pr create --draft for a new PR)";
+const GRAPHITE_SUBMIT = "submit with Graphite (gt submit --draft for a new PR)";
+/** a-pr-step-needs-permission: what the developer decides on a pull request, said wherever an agent hears how to ship. */
+export const STEPS_ASK = "Marking a PR ready, its reviewers, labels, assignees and base branch, closing, merging and archiving are the developer's: unless asked for it, run Follow-up's action, which asks them.";
 const fixOnly = mode => mode === "gitlab" ? FIX_ONLY_LINE_GITLAB : FIX_ONLY_LINE;
+/**
+ * answers-wait-on-one-card: one short text whatever the setting says. The tools themselves send the answer or keep it for
+ * the developer's card, and their replies say which, so a changed setting never leaves an agent with old words.
+ */
+export const ANSWER_THREADS = "answer threads only with pr_reply/pr_resolve";
+/** GitLab has no such tools. `gitlabReplies` (the developer picked "Agents do it"): with glab, else the answers stay in the chat. */
+export const GITLAB_ANSWERS_WAIT = "leave the merge request's discussions unanswered and unresolved, with your answers in your last message";
+const answerThreads = workflow => workflow?.mode !== "gitlab" ? ANSWER_THREADS : workflow.gitlabReplies ? "reply to each addressed discussion and resolve it with glab api" : GITLAB_ANSWERS_WAIT;
 export function batchParagraph(workflow) {
   const mode = workflow?.mode ?? "graphite";
   const fix = workflow === undefined || workflow === null ? "/fix-pr" : workflow.reviewFix ?? null;
   const comments = workflow?.reviewComments ?? "reply";
   const steps = "Follow-up batches contain a batch ID and task list. Read workspace_status and refresh live conditions before acting; skip resolved tasks. Process dependent PRs bottom to top, one PR fully before the next.";
-  const submit = mode === "graphite" ? "submit through Graphite with --publish" : mode === "gitlab" ? GITLAB_SUBMIT : GITHUB_SUBMIT;
+  const submit = mode === "graphite" ? GRAPHITE_SUBMIT : mode === "gitlab" ? GITLAB_SUBMIT : GITHUB_SUBMIT;
   const restack = mode === "graphite" ? "Follow the repository's safe reparent procedure for merged parents"
-    : mode === "gitlab" ? "Keep stacked merge requests as a chain of target branches: restack with git rebase --update-refs and push with --force-with-lease, and when a parent merges retarget its child with glab mr update --target-branch if GitLab didn't already"
-    : "Keep stacked PRs as a chain of base branches: restack with git rebase --update-refs and push with --force-with-lease, and when a parent merges retarget its child with gh pr edit --base if GitHub didn't already";
+    : mode === "gitlab" ? "Keep stacked merge requests as a chain of target branches: restack with git rebase --update-refs and push with --force-with-lease, and when a parent merges and GitLab didn't retarget its child, tell the developer"
+    : "Keep stacked PRs as a chain of base branches: restack with git rebase --update-refs and push with --force-with-lease, and when a parent merges and GitHub didn't retarget its child, use pr_batch retarget";
   // Off: Follow-up sends no review-comment repairs, so the paragraph says nothing of review comments.
   if (comments === "off") return `${steps} Validate each change, ${submit}. ${restack} and preserve uncommitted work.`;
   const threads = mode === "gitlab" ? "read the merge request's unresolved discussions with glab api (projects/:id/merge_requests/:iid/discussions)" : comments === "fix" ? "read the PR's open threads with gh" : "read the PR's unresolved threads with gh";
   const review = fix ? `Use the repository's ${fix} workflow, validate feedback, verify changes,` : `For review comments, ${threads}, validate the feedback, fix it and verify the change,`;
   if (comments === "fix") return `${steps} ${review} then ${fixOnly(mode)}: ${submit}. ${restack} and preserve uncommitted work.`;
-  const reply = fix ? "reply/resolve addressed threads" : "reply to each addressed thread and resolve it";
-  return `${steps} ${review} ${submit}, and ${reply}. ${restack} and preserve uncommitted work.`;
+  return `${steps} ${review} ${submit}, and ${answerThreads(workflow)}. ${restack} and preserve uncommitted work.`;
 }
 /** A No review repository (pr-workflow.json review: "none", in scopes.json as workflow.noReview): the agent merges its own PRs. */
-export const NO_REVIEW_MERGE = "This repository has no review: merge your own PR once CI is green, without asking the developer. Archiving remains the developer's action.";
+export const NO_REVIEW_MERGE = "No review is set here: mark your own PR ready and merge it once CI is green, without asking the developer. Reviewers and archiving remain the developer's.";
 /** Who merges, closing the batch paragraph: the developer (team review, unchanged text), or the agent in a No review repository. */
-export const mergeLine = workflow => workflow?.noReview ? NO_REVIEW_MERGE : someNoReview(workflow) ? `${noReviewIn(workflow)} Merging elsewhere and archiving remain the developer's actions.` : "Merging and archiving remain the developer's actions.";
+export const mergeLine = workflow => workflow?.noReview ? NO_REVIEW_MERGE : someNoReview(workflow) ? `${noReviewIn(workflow)} Elsewhere: ${STEPS_ASK}` : STEPS_ASK;
 /**
  * A workspace whose repositories don't share one rule (#796, invariant 818): each keeps its own, named here. Only some
  * repositories No review (`noReviewRepos`), and the repositories whose workflow or review command differs from the
  * main one (`elsewhere`).
  */
 const someNoReview = workflow => !workflow?.noReview && workflow?.noReviewRepos?.length ? workflow.noReviewRepos : null;
-const noReviewIn = workflow => `No review in ${someNoReview(workflow).join(", ")}: merge your own PRs there once CI is green, without asking the developer.`;
-const submitFor = mode => mode === "graphite" ? "submit through Graphite with --publish" : mode === "gitlab" ? GITLAB_SUBMIT : GITHUB_SUBMIT;
+const noReviewIn = workflow => `No review in ${someNoReview(workflow).join(", ")}: mark your own PRs there ready and merge them once CI is green, without asking the developer.`;
+const submitFor = mode => mode === "graphite" ? GRAPHITE_SUBMIT : mode === "gitlab" ? GITLAB_SUBMIT : GITHUB_SUBMIT;
 export const elsewhereLine = workflow => (workflow?.elsewhere ?? []).map(e => `In ${e.repo}, ${submitFor(e.mode)}${e.mode === "graphite" ? "" : `, stacked as a chain of ${e.mode === "gitlab" ? "target" : "base"} branches`}, and for review comments ${e.reviewFix ? `use its ${e.reviewFix} workflow` : "read the threads yourself"}.`).join(" ");
 /**
  * Wait for checks (docs/wait-for-checks.md). One SessionStart line for root agents, and a PostToolUse nudge when a
@@ -274,6 +284,7 @@ export const dispositionLine = (time, turn) => `Follow-up: the developer asked f
 export const NOTHING_NAMED_NOTE = "Saved as waiting, but nothing named wakes it: no open PR, question, trigger or waitsFor. Add waitsFor (the issue or PR link) or a trigger (a time, or merge/deploy of its PRs); otherwise Follow-up counts it as idle.";
 /** a-deploy-check-that-cant-work-says-so: said in the reply of the call that makes a task wait for a deploy. */
 export const deployNotWorkingNote = faults => `The deploy check isn't working for ${faults.map(f => `${f.repo} (${f.reason})`).join(", ")}, so this task won't come due on its deploy. Fix the check with set_pr_workflow, or wait for the merge (dependencyStage "merged") or a recheck date instead.`;
+export const noReleasesNote = repos => `${repos.join(", ")} publishes no releases on GitHub, so Follow-up can't see one there. Wait for the merge (dependencyStage "merged") or a time instead.`;
 export const deployNoCheckNote = repos => `No deploy check is set up for ${repos.join(", ")}, so a deploy trigger never fires there. Use a merge trigger or a time instead, or set one up with set_pr_workflow.`;
 export const secondAskLine = title => `This adds a second ask to "${title}": give it its own task unless it is the same work.`;
 export const nothingMovingAsk = "For each: pick it up yourself or with the agent that had it, hand it on, record what it waits for (update_obligation with waitsFor, a trigger or a recheck date), or mark it done with evidence if it is finished.";
@@ -302,9 +313,13 @@ export const taskUpdateLine = ({ id, title, state, by, evidence }) => `${UPDATE_
 export const taskUpdatesText = lines => [`Follow-up: ${lines.length === 1 ? "1 task was updated" : `${lines.length} tasks were updated`} since you last heard:`, ...lines.slice(0, UPDATES_SHOWN).map(l => `- ${l}`), ...(lines.length > UPDATES_SHOWN ? [`- and ${lines.length - UPDATES_SHOWN} more, which you'll hear next.`] : [])].join("\n");
 /**
  * A repair to the PR's own agent (a-repair-goes-to-the-prs-agent). It has no batch to acknowledge: GitHub shows a fix,
- * and a try that leaves it open passes to the main agent, so it only says why on its task.
+ * and what nothing moves for an hour passes on, so it only says why on its task. `lead`: the agent above the one that had it.
  */
-export const ownerRepairText = ({ lines, task }) => `Follow-up: your PR needs work.\n\n${lines}\n\nFix it, push, and end your turn; there is nothing to acknowledge. What is still open then, or fails again on a rerun, goes to the main agent.${task ? ` If you can't fix it, say why on task ${task} with update_obligation.` : ""}`;
+export const ownerRepairText = ({ lines, task, lead }) => `Follow-up: ${lead ? "nothing moved for an hour on a repair an agent of yours has" : "your PR needs work"}.\n\n${lines}\n\n${lead ? "Get it moving again or fix it yourself" : "Fix it, push, and end your turn"}; there is nothing to acknowledge. What stays open with nothing moving for an hour goes to ${lead ? "the main agent" : "the agent above you, or the main agent"}.${task ? ` If you can't fix it, say why on task ${task} with update_obligation.` : ""}`;
+/** What a waiting task waited for, in one line of its own agent's message (a-waiting-task-wakes-its-own-agent). */
+export const waitWakeLine = ({ id, title, fact }) => `Task ${id} "${oneLine(title, 90)}": ${fact}.`;
+/** `forMain`: the agent that had these tasks is gone. */
+export const waitWakeText = ({ lines, more = 0, forMain = false }) => `Follow-up: what ${lines.length + more > 1 ? "these tasks" : "this task"} waited for happened${forMain ? `, and the agent that had ${lines.length + more > 1 ? "them" : "it"} is gone, so it comes to you` : ""}.\n\n${lines.map(l => `- ${l}`).join("\n")}${more ? `\n- and ${more} more, which you'll hear next.` : ""}\n\nDo what was waiting for it. Then close the task with evidence, or say what it waits for next (update_obligation).`;
 /** A routed PR's watch message to the agent that asked (pr-events-go-to-the-pr-owner): who has it, so it doesn't fix it too. */
 export const routedVerdictLine = (who, failing) => `With ${who}${failing ? ", who gets the repair" : ""}; merges are yours.`;
 /** wait_for_checks' reply line for routed PRs: the coordinator hears too; the caller ends its turn as usual. */
@@ -376,19 +391,19 @@ function workspaceParagraphs({ contributor, workflow, clientEntry, bridge }) {
     `Prefer native Follow-up tools. CLI fallback: FOLLOW_UP_CLIENT_ENTRY=${atQuote(clientEntry)} node ${atQuote(bridge)} call <tool> '<json>' --compact. Do not ask the developer to maintain the sidebar.`,
   ];
   return [
-    "Maintain this tracked workspace's Follow-up sidebar as you work, unprompted: read workspace_status now and after compaction, register each PR you submit with register_pr, set the goal once with enroll_workspace (the whole job; again only when the developer changes it), and keep real follow-up tasks (update_obligation) current.",
+    "Maintain this tracked workspace's Follow-up sidebar unprompted: read workspace_status now and after compaction, register each PR you submit with register_pr, set the goal once with enroll_workspace (the whole job; again only when the developer changes it), and keep real follow-up tasks (update_obligation) current.",
     quietInstruction,
     REPORT_LINE,
     ask,
-    "Ask each decision once, with ask_question. Answers arrive as messages starting \"Follow-up answer Q<n>\" and are already recorded; Something else — \"…\" is the developer's own answer. " + ENVELOPE_GUIDANCE,
+    "Ask each decision once, with ask_question. Answers arrive as messages starting \"Follow-up answer Q<n>\"; Something else — \"…\" is the developer's own answer. " + ENVELOPE_GUIDANCE,
     secrets,
     // any-agent-starts-a-workspace: the one line that stands in for a search of the tools and their documentation.
     "Asked for a new workspace? start_workspace with the developer's words, not Paseo's create tools.",
     linkInstruction,
     "What the developer should see to decide or follow along (renders, results, progress, a report) goes in show_card, not chat or a page.",
     batchParagraph(workflow) + (elsewhereLine(workflow) ? " " + elsewhereLine(workflow) : "") + " Post-deploy work waits for a verified serving revision that contains every dependency. Acknowledge the batch with acknowledge_batch before finishing. " + mergeLine(workflow),
-    "Before your final reply after changes, sync the sidebar: sync_workspace {summary: \"<one line>\"}. Call declare_done once the whole goal is verified; a finished step isn't the goal. Bookkeeping never launches recovery, starts queued repairs, merges or archives. Subagents report to the main agent.",
-    `Prefer the native follow-up MCP tools. workspace_status's summary is enough; detail=full only for full history. CLI compatibility fallback: FOLLOW_UP_CLIENT_ENTRY=${atQuote(clientEntry)} node ${atQuote(bridge)} call <tool> '<json>' --compact. Omit --compact only when an existing script needs the full response. Never ask the developer to maintain the sidebar or run this bridge.`,
+    "Before your final reply after changes, sync the sidebar: sync_workspace {summary: \"<one line>\"}. Call declare_done once the whole goal is verified; a finished step isn't the goal. Bookkeeping never launches recovery or starts queued repairs. Subagents report to the main agent.",
+    `Prefer native Follow-up tools. workspace_status's summary is enough; detail=full only for full history. CLI fallback: FOLLOW_UP_CLIENT_ENTRY=${atQuote(clientEntry)} node ${atQuote(bridge)} call <tool> '<json>' --compact. Never ask the developer to maintain the sidebar.`,
   ];
 }
 /** The old main's notice, within a day of losing the role: who took over, why, and what to do. Null otherwise. */
@@ -481,14 +496,16 @@ export function makesWorkspace(toolName, input, ownWorkspaceId) {
   if (/(?:^|__|[./:])create_agent$/.test(name)) return typeof i.workspaceId === "string" && !!i.workspaceId && i.workspaceId !== ownWorkspaceId;
   return /^(?:Bash|shell|exec_command)$/.test(name) && typeof i.command === "string" && /(?:^|[\s;&|(])paseo\s+(?:workspace\s+create\b|(?:run|agent\s+(?:create|run))\b[^\n]*--(?:worktree|new-workspace)\b)/.test(i.command);
 }
-export const overseerInstruction = "You are Follow-up's Assistant. Answer status questions yourself; route the rest with route_candidates and send_to_agent; ask with needs_you kind=decision when unsure; start_workspace only when the developer asked or approved, passing the keys, never your summary of an issue (the new agent reads it itself). Never merge, post to people or archive.";
+export const overseerInstruction = "You are Follow-up's Assistant. Answer status questions yourself; route the rest with route_candidates and send_to_agent; ask with needs_you kind=decision when unsure; start_workspace at once when the developer asked, with their words quoted in asked and the keys, never your summary of an issue; your own idea goes on a card when its dry run gives an askPlanId. Never merge, post to people or archive.";
 /** The action tools' role text (agent parity): every root agent. */
 export const actionInstruction = "Follow-up's actions do anything the developer can click, in any tracked workspace or Settings tab: find one with find_action, run it with run_action. Read freely; act only when the developer asks (\"assign reviewers on all\": list_prs {needs_reviewers: true}, then add_reviewers with those keys, then confirm the plan), including for other agents. Never sign yourself off or answer your own brief.";
 
+/** Closes the batch rules where the developer merges. */
+const LEAVE = STEPS_ASK;
 // The stdio bridge's batch rules (its MCP initialize reply).
-const atBatchMain = "Follow-up batches contain a header with the batchId and ordered tasks. A batch can arrive as one part of a message, after an answer, separated by a line holding only ---; the part starts with its own header. Read workspace_status and refresh live conditions; skip resolved tasks. Process PRs bottom to top, one fully before the next, using the repository's /fix-pr and safe reparent workflow. Validate feedback, verify changes, submit with Graphite --publish, reply/resolve addressed threads and preserve uncommitted work. Post-deploy tasks require verified serving revisions and existing production permissions. Stakeholder update requests are follow-up tasks: retain the original thread, recipient and developer authorization in communication. Use current evidence, distinguish fixed/deployed/verified, and read existing replies before posting. Record the sent replyUrl; a draft or uncertain send stays blocked and must be checked before retrying. Auto authorizes agent delivery only. Acknowledge the header's batchId with acknowledge_batch before finishing (completed with the result, in_progress when you or your subagent are already on it, or blocked with the reason; add humanOnly=true when only a person can move it, such as a stale review the reviewer must re-review or dismiss), before declare_done for completion batches; a Done check that finds work left is answered completed with what remains, recorded as tasks. Declare Done only after the whole goal and post-merge work are verified. Leave merging and archiving to the developer.";
-/** A No review repository (Settings → Pull requests → How they ship): nobody else reviews, so the agent merges its own PRs. */
-const atNoReviewMerge = "This repository has no review: merge your own PR once CI is green, without asking the developer. Leave archiving to the developer.";
+const atBatchMain = `Follow-up batches contain a header with the batchId and ordered tasks. A batch can arrive as one part of a message, after an answer, separated by a line holding only ---; the part starts with its own header. Read workspace_status and refresh live conditions; skip resolved tasks. Process PRs bottom to top, one fully before the next, using the repository's /fix-pr and safe reparent workflow. Validate feedback, verify changes, submit with Graphite (gt submit --draft for a new PR), ${ANSWER_THREADS} and preserve uncommitted work. Post-deploy tasks require verified serving revisions and existing production permissions. Stakeholder update requests are follow-up tasks: retain the original thread, recipient and developer authorization in communication. Use current evidence, distinguish fixed/deployed/verified, and read existing replies before posting. Record the sent replyUrl; a draft or uncertain send stays blocked and must be checked before retrying. Auto authorizes agent delivery only. Acknowledge the header's batchId with acknowledge_batch before finishing (completed with the result, in_progress when you or your subagent are already on it, or blocked with the reason; add humanOnly=true when only a person can move it, such as a stale review the reviewer must re-review or dismiss), before declare_done for completion batches; a Done check that finds work left is answered completed with what remains, recorded as tasks. Declare Done only after the whole goal and post-merge work are verified. ` + LEAVE;
+/** A No review repository (Settings → Pull requests → How they ship): the agent merges its own PRs, as far as the repository's rules let it. */
+const atNoReviewMerge = "No review is set here: mark your own PR ready and merge it once CI is green, without asking the developer. Leave reviewers and archiving to the developer.";
 /**
  * The batch rules for this workspace's PR workflow. Graphite with /fix-pr (and any agent from before workflows
  * existed) gets the original text unchanged; plain GitHub never mentions Graphite, gt or a review command it doesn't have.
@@ -496,24 +513,24 @@ const atNoReviewMerge = "This repository has no review: merge your own PR once C
 export function batchInstructions(workflow) {
   const mode = workflow?.mode ?? "graphite";
   const fix = workflow === undefined || workflow === null ? "/fix-pr" : workflow.reviewFix ?? null;
-  const merging = workflow?.noReview ? atNoReviewMerge : someNoReview(workflow) ? `${noReviewIn(workflow)} Leave merging elsewhere and archiving to the developer.` : null;
+  const merging = workflow?.noReview ? atNoReviewMerge : someNoReview(workflow) ? `${noReviewIn(workflow)} Elsewhere: ${STEPS_ASK}` : null;
   const comments = workflow?.reviewComments ?? "reply";
   const elsewhere = elsewhereLine(workflow);
-  const text = batchMain(mode, fix, comments, merging);
+  const text = batchMain(mode, fix, comments, merging, answerThreads(workflow));
   return elsewhere ? text.replace(" Post-deploy tasks require", ` ${elsewhere} Post-deploy tasks require`) : text;
 }
-function batchMain(mode, fix, comments, merging) {
-  if (mode === "graphite" && fix === "/fix-pr" && comments === "reply") return merging ? atBatchMain.replace("Leave merging and archiving to the developer.", merging) : atBatchMain;
+function batchMain(mode, fix, comments, merging, answers) {
+  if (mode === "graphite" && fix === "/fix-pr" && comments === "reply") return merging ? atBatchMain.replace(LEAVE, merging) : atBatchMain;
   const fixing = comments === "off" ? null : fix ? `using the repository's ${fix} workflow for review comments` : mode === "gitlab" ? "reading each merge request's unresolved discussions with glab api" : comments === "fix" ? "reading each PR's open review threads with gh" : "reading each PR's unresolved review threads with gh";
   const restack = mode === "graphite" ? "the repository's safe reparent workflow"
-    : mode === "gitlab" ? "target branches kept in a chain (restack with git rebase --update-refs, push with --force-with-lease, and after a parent merges retarget its child with glab mr update --target-branch if GitLab didn't)"
-    : "base branches kept in a chain (restack with git rebase --update-refs, push with --force-with-lease, and after a parent merges retarget its child with gh pr edit --base if GitHub didn't)";
-  const submit = mode === "graphite" ? "submit with Graphite --publish" : mode === "gitlab" ? GITLAB_SUBMIT : GITHUB_SUBMIT;
-  const reply = comments === "fix" ? fixOnly(mode) : fix ? "reply/resolve addressed threads" : "reply to each addressed thread and resolve it";
+    : mode === "gitlab" ? "target branches kept in a chain (restack with git rebase --update-refs, push with --force-with-lease, and after a parent merges tell the developer when GitLab didn't retarget its child)"
+    : "base branches kept in a chain (restack with git rebase --update-refs, push with --force-with-lease, and after a parent merges use pr_batch retarget when GitHub didn't retarget its child)";
+  const submit = mode === "graphite" ? GRAPHITE_SUBMIT : mode === "gitlab" ? GITLAB_SUBMIT : GITHUB_SUBMIT;
+  const reply = comments === "fix" ? fixOnly(mode) : answers;
   return atBatchMain
     .replace("using the repository's /fix-pr and safe reparent workflow.", fixing ? `${fixing}, with ${restack}.` : `with ${restack}.`)
-    .replace("Validate feedback, verify changes, submit with Graphite --publish, reply/resolve addressed threads", comments === "off" ? `Verify changes, ${submit}` : `Validate feedback, verify changes, ${submit}, ${reply}`)
-    .replace("Leave merging and archiving to the developer.", merging ?? "Leave merging and archiving to the developer.");
+    .replace(`Validate feedback, verify changes, submit with Graphite (gt submit --draft for a new PR), ${ANSWER_THREADS}`, comments === "off" ? `Verify changes, ${submit}` : `Validate feedback, verify changes, ${submit}, ${reply}`)
+    .replace(LEAVE, merging ?? LEAVE);
 }
 
 /** The stdio bridge's MCP instructions (its initialize reply), for the session's role, the inbox, actions and the Overseer. */

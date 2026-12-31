@@ -73,6 +73,12 @@ export class TurnTimeline {
   /** Timeline requests and entries fetched, for tests and the scale check. */
   requests = 0;
   entries = 0;
+  /**
+   * Every entry of a turn at its end, from its prompt on, for what a cut read would miss. `ended` hands its readers the
+   * turn from the last message that joined it, and at most TURN_READ_CAP entries: a PR opened before another agent's
+   * message joined was in none of them (2026-12-28).
+   */
+  whole: ((id: string, items: unknown[]) => void) | null = null;
   constructor(private now = Date.now) {}
 
   /** How many agents and turn reads are in memory, for tests. */
@@ -120,7 +126,8 @@ export class TurnTimeline {
       const kept = !read.length && !state.prompt.length ? this.fresh(id) : null;
       const again = kept && (!turnId || !kept.turnId || kept.turnId === turnId) ? kept : null;
       if (again) return ownTurn(again.entries, turnId).map(e => e.item);
-      const turn = fromTurnStart(mergeReads(state.prompt, read));
+      const all = mergeReads(state.prompt, read), turn = fromTurnStart(all);
+      if (this.whole) try { this.whole(id, ownTurn(all, turnId).map(e => e.item)); } catch { /* the turn's readers go on */ }
       state.prompt = [];
       const first = turn[0]; const end = state.end;
       this.dropOldReads();
@@ -242,8 +249,11 @@ export async function readTurn(client: Daemon, id: string, turnId: string): Prom
 
 /** A look back at a chat for questions an agent owes: what they are, when the first left, and the turn that ended (null: none runs). */
 export type LookBack = { ids: readonly string[]; since: number; turnId: string | null };
-/** The chat up to that turn's end, and which questions aren't in it at all: only known when the look reached back to when they left. */
-export type LookedBack = { items: unknown[]; missing: string[] };
+/**
+ * The chat up to that turn's end, each row with its turn (`turns`, null where Paseo gave none), and which questions aren't
+ * in it at all: only known when the look reached back to when they left. `whole`: it starts at the chat's first row.
+ */
+export type LookedBack = { items: unknown[]; missing: string[]; turns?: (string | null)[]; whole?: boolean };
 const LOOK_PAGES = 10;
 /** A message can't be in the chat before it left; this much earlier covers a clock that is a little off. */
 const LOOK_SLACK_MS = 60_000;
@@ -254,17 +264,19 @@ const LOOK_SLACK_MS = 60_000;
  * began meanwhile are left out: its work is no answer yet. A turn with no rows of its own did nothing, so nothing counts.
  */
 export async function lookBack(client: Daemon, id: string, o: LookBack): Promise<LookedBack> {
-  let entries: Entry[] = [], cursor: Cursor | null = null, missing = [...o.ids], reached = false;
-  for (let pageIndex = 0; pageIndex < LOOK_PAGES && missing.length; pageIndex++) {
+  let entries: Entry[] = [], cursor: Cursor | null = null, missing = [...o.ids], reached = false, whole = false;
+  // Also the row before the first question: it says whether the question began its turn or joined it.
+  for (let pageIndex = 0; pageIndex < LOOK_PAGES && (missing.length || !whole && o.ids.some(q => questionAt([entries[0]?.item], q) === 0)); pageIndex++) {
     const page = await client.fetchAgentTimeline(id, { direction: cursor ? "before" : "tail", ...(cursor ? { cursor } : {}), limit: AFTER_PAGE, projection: "canonical", timeout: 10_000 });
     if (page.error) throw new Error(page.error);
     const read: Entry[] = [...page.entries].sort((a, b) => a.seqStart - b.seqStart), items = read.map(e => e.item);
     entries = [...read, ...entries];
     missing = missing.filter(q => questionAt(items, q) < 0);
-    reached = !page.hasOlder || read.some(e => !!e.timestamp && Date.parse(e.timestamp) < o.since - LOOK_SLACK_MS);
-    if (reached || !page.startCursor) break;
+    whole = !page.hasOlder;
+    reached = whole || read.some(e => !!e.timestamp && Date.parse(e.timestamp) < o.since - LOOK_SLACK_MS);
+    if (reached && missing.length || whole || !page.startCursor) break;
     cursor = page.startCursor;
   }
   if (o.turnId && entries.some(e => e.turnId)) entries = entries.slice(0, entries.findLastIndex(e => e.turnId === o.turnId) + 1);
-  return { items: entries.map(e => e.item), missing: reached ? missing : [] };
+  return { items: entries.map(e => e.item), missing: reached ? missing : [], turns: entries.map(e => e.turnId ?? null), whole };
 }

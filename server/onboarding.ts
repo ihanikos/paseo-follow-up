@@ -1,4 +1,5 @@
 import { writeFileAtomic } from "./atomic-write";
+import { untilLock, type BeforeLock } from "./write-behind";
 import { sweptNativeCount } from "./session-tools";
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -15,7 +16,8 @@ import { GithubAuthError } from "./github-api";
 export class OnboardingStore {
   private tail: Promise<unknown> = Promise.resolve();
   private cached: OnboardingFile | null = null;
-  constructor(readonly directory: string, private now = () => new Date()) {}
+  private lock: BeforeLock;
+  constructor(readonly directory: string, private now = () => new Date()) { this.lock = untilLock(directory, () => { this.cached = null; this.initing = null; }); }
   private get path() { return join(this.directory, "onboarding.json"); }
 
   private initing: Promise<OnboardingFile> | null = null;
@@ -46,18 +48,20 @@ export class OnboardingStore {
       await this.write(repaired).catch(() => { this.cached = repaired; });
       return repaired;
     }
-    const files = present ?? await readdir(this.directory).catch(() => [] as string[]);
-    const file = initialOnboarding(classifyInstall(files), this.now());
-    await this.write(file);
+    const listed = present ?? await this.lock.reading(readdir(this.directory)).catch(e => (e as NodeJS.ErrnoException).code === "ENOENT" ? [] as string[] : null);
+    // A folder that can't be read, or one where a version was recorded, doesn't say this is a first start.
+    const file = initialOnboarding(classifyInstall(listed ?? []), this.now(), !!listed && !listed.includes("versions.json"));
+    if (!this.lock.waiting) await this.write(file); // before the lock it is only an answer: start-up decides it again
     return file;
   }
   private async load(): Promise<OnboardingFile | null> {
     if (this.cached) return this.cached;
-    try { this.cached = onboardingFileSchema.parse(JSON.parse(await readFile(this.path, "utf8"))); return this.cached; }
+    try { this.cached = onboardingFileSchema.parse(JSON.parse(await this.lock.reading(readFile(this.path, "utf8")))); return this.cached; }
     // Missing: not initialised yet. Unreadable: treat as an existing install that finished, never force the flow.
     catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return null; this.cached = { ...initialOnboarding("existing", this.now()), status: "done", offerDismissed: true }; return this.cached; }
   }
   private async write(file: OnboardingFile) {
+    this.lock.check();
     await writeFileAtomic(this.path, JSON.stringify(file, null, 2));
     this.cached = file;
   }
@@ -66,12 +70,18 @@ export class OnboardingStore {
     this.tail = next.catch(() => undefined);
     return next;
   }
+  /** Whether the one-time Sources default is still to be written (`sourcesDefault`). */
+  async sourcesDue(): Promise<boolean> { return (await this.init()).sourcesDefault === "due"; }
+  /** It was written, or the switch was set: never again. */
+  async sourcesSettled(): Promise<void> { if (await this.sourcesDue()) await this.mutate(f => ({ ...f, sourcesDefault: "done" })); }
+  /** When this install began, if it was new then and that was before `sourcesDefault` was kept; null otherwise or when it can't be told. */
+  async beganBeforeSourcesDefault(): Promise<string | null> { const f = await this.init(); return f.install === "fresh" && f.sourcesDefault === null ? f.createdAt : null; }
   /** Whether the engine holds auto-sends (fresh install mid-setup). Synchronous: reads what init or the last write cached. */
   holdsAutoSends(): boolean { return holdsAutoSends(this.cached); }
   /** The client's view. The first time the existing-install offer is shown, its day starts. */
   async view(): Promise<OnboardingView> {
     let file = (await this.load()) ?? await this.init();
-    if (offerVisible(file, this.now().getTime()) && !file.offeredAt) file = await this.mutate(f => ({ ...f, offeredAt: this.now().toISOString() }));
+    if (offerVisible(file, this.now().getTime()) && !file.offeredAt && !this.lock.waiting) file = await this.mutate(f => ({ ...f, offeredAt: this.now().toISOString() }));
     return onboardingView(file, this.now().getTime());
   }
   async act(action: OnboardingAction, step: OnboardingStep | null = null): Promise<OnboardingView> {

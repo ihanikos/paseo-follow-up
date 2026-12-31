@@ -19,10 +19,11 @@ import type { TreeRow } from "../shared/file-tree";
 import { fileName, gutterDigits, hangingIndent, patchLines, PATCHES_PER_READ, type PatchLine, type PrFile, type PrPatch, type ReviewThread } from "../shared/pr-inbox";
 import { ALL_PATCH_LINES, CHUNK_ROWS, chunkHeights, diffRows, GAP_H, guessedHeight, inBand, LINE_H, openMore, type DiffLayout, type DiffRow } from "../shared/diff-rows";
 import { hangThreads, stepThread, threadHeight, type Hung, type Spot } from "../shared/line-threads";
-import { BOX, isMine, NOTE, pickLines, sideOf } from "../shared/line-notes";
+import { asThread, BOX, isMine, NOTE, pickLines, sideOf } from "../shared/line-notes";
 import { CodeSelection } from "./code-selection";
 import { HOLD_MS, HOLD_PX, useLinePress, type LineWriting } from "./line-press";
 import { askDone, landOn, threadOn, typingIn, useAsked, useThreadSteps } from "./thread-keys";
+import { FILL } from "./full-window";
 
 /**
  * Files' All view (invariant `all-files-read-in-one-scroll`): every file's diff under the last one, as Graphite's Files
@@ -354,7 +355,7 @@ export function FilesAll({ ctx, s, files, tree, filter, layout: wanted, width, c
   const [retry] = useState(() => () => actions.current.retry());
   const [boxRef] = useState(() => (path: string, v: View | null) => { if (v) boxes.current.set(path, v); else boxes.current.delete(path); });
 
-  const talkers = useMemo(() => new Map([...byFile].map(([p, ts]) => [p, { open: ts.filter(t => !t.resolved && !isMine(t)).length, waits: ts.filter(t => t.id.startsWith(NOTE)).length }])), [byFile]);
+  const talkers = useMemo(() => new Map([...byFile].map(([p, ts]) => [p, { open: ts.filter(t => !t.resolved && !isMine(t)).length, waits: ts.filter(t => t.id.startsWith(NOTE) && !(t as ReturnType<typeof asThread>).sending).length }])), [byFile]);
   const diffs = <WriteContext.Provider value={writing}><ThreadContext.Provider value={thread}><View ref={root} testID="follow-up-pr-files-all" {...{ dataSet: { ...(threads.some(t => !t.resolved && t.id !== BOX) ? { threads: "" } : {}), ...(writing ? { write: "" } : {}) } } as object} style={{ flex: 1, minWidth: 0 }}>
     {placed.out.map(({ f, d, talk, tall, body, near, a, b }) => <FileDiff key={f.path} ctx={ctx} file={f} drawn={d} talk={talk} tall={near ? 0 : tall} body={body} near={near} from={a} to={b} folded={shut(f)} viewed={viewedOf(f, marks)} held={room.held}
       why={d ? null : patchOf(f.path)?.why ?? null} error={failed.current.get(f.path) ?? null} url={s.url} site={changeNoun([s.repo]).site} onFold={fold} onView={view} onRetry={retry} boxRef={boxRef} />)}
@@ -517,7 +518,8 @@ const Chunk = memo(function Chunk({ c, d, talk, index, compact }: { c: Colors; d
   const start = index * CHUNK_ROWS;
   const code = { fontFamily: MONO, fontSize: 12, lineHeight: LINE_H };
   const empty = { flex: 1, ...hatch(c) };
-  const line = (i: number, side: "old" | "new" | "both") => {
+  /** `held`: with the offer to comment under it. The browser's page is painted instead (`useLinePress`). */
+  const line = (i: number, side: "old" | "new" | "both", held = false) => {
     const l = d.lines[i]!; const tone = ink[l.kind];
     const paint = linePainter(l.text, d.patch.marks?.[i], d.patch.changed?.[i], palette, tone ? withAlpha(tone, light ? 0.3 : 0.42) : null);
     const number = side === "both" ? compact || d.sole ? `${l.new ?? l.old}` : `${pad(l.old, d)} ${pad(l.new, d)}` : `${side === "old" ? l.old : l.new}`;
@@ -525,19 +527,20 @@ const Chunk = memo(function Chunk({ c, d, talk, index, compact }: { c: Colors; d
     return createElement(WEB ? "div" : View as never, { key: side, ...(WEB ? { "data-ln": `${side} ${i}` } : write ? touch(() => write.open(pickLines(d.path, d.lines, side === "both" ? sideOf(d.lines, i) : side, i))) : {}), style: { ...SIDE, ...(!tone ? {} : WEB && d.sole ? { background: `linear-gradient(${wash(tone)}, ${wash(tone)}) 0 0 / ${d.tint}px 100% no-repeat` } : { backgroundColor: wash(tone) }) } } as never,
       WEB ? createElement("div", { key: "n", "data-no": "", "aria-hidden": true, style: { ...num, fontFamily: MONO, flexShrink: 0, boxSizing: "border-box", whiteSpace: "pre", userSelect: "none" } } as never, said)
         : <Text key="n" accessibilityElementsHidden importantForAccessibility="no" style={{ ...num, ...code }}>{said}</Text>,
-      WEB ? webCode(l.text, cap, paint) : <CodeText key="code" text={l.text} code cap={cap} color={c.foreground} paint={paint} />);
+      WEB ? webCode(l.text, cap, paint) : <CodeText key="code" text={l.text} code cap={cap} color={c.foreground} paint={paint} />,
+      !WEB && held && <View key="held" pointerEvents="none" style={{ ...FILL, borderLeftWidth: 3, borderColor: c.accent, backgroundColor: withAlpha(c.accent, 0.16) }} />);
   };
-  const row = (r: DiffRow, k: number) => {
+  const row = (r: DiffRow, k: number, held?: boolean) => {
     if (r.kind === "gap") return <Gap key={`gap${r.from}`} c={c} r={r} height={GAP_H * d.lineH / LINE_H} open={d.open} />;
     if (r.kind === "note") return <Text key={k} style={{ ...code, paddingLeft: d.gutter, color: c.foregroundMuted }} numberOfLines={1}>{d.lines[r.line]!.text}</Text>;
-    if (d.layout === "one") return el(k, ROW, line(r.new ?? r.old!, "both"));
+    if (d.layout === "one") return el(k, ROW, line(r.new ?? r.old!, "both", held));
     return el(k, ROW, r.old === null ? el("old", empty) : line(r.old, "old"), el("edge", { width: 1, backgroundColor: c.border }), r.new === null ? el("new", empty) : line(r.new, "new"));
   };
   return <View style={WEB ? { contain: "content", fontSize: d.size, lineHeight: d.lineH, color: c.foreground, tabSize: 4, userSelect: "text" } as object : undefined} onLayout={e => { const h = e.nativeEvent.layout.height; if (Math.abs(h - d.heights[index]!) > 0.5) d.heights[index] = h; }}>
     {d.rows.slice(start, start + CHUNK_ROWS).map((r, k) => {
       const h = talk?.get(start + k); if (!h) return row(r, k);
       const all = [...h.old, ...h.new];
-      return <Fragment key={k}>{row(r, k)}{d.layout === "one" || r.kind === "gap" ? <Said c={c} at={r.kind === "gap" ? "hidden" : "line"} threads={all} />
+      return <Fragment key={k}>{row(r, k, compact && all.some(t => t.id === BOX))}{d.layout === "one" || r.kind === "gap" ? <Said c={c} at={r.kind === "gap" ? "hidden" : "line"} threads={all} />
         : <View style={{ flexDirection: "row" }}>{([h.old, h.new]).map((ts, i) => <View key={i} style={{ flex: 1, minWidth: 0, borderLeftWidth: i, borderLeftColor: c.border, ...(ts.length ? {} : hatch(c)) } as object}>{ts.length > 0 && <Said c={c} at="line" threads={ts} />}</View>)}</View>}</Fragment>;
     })}
   </View>;

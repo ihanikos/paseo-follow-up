@@ -2,6 +2,14 @@
 
 What changed in each version of Follow-up, newest first. Follow-up shows "What's new" after an update that brings new release notes: the curated part of each stable release since you last looked (betas install quietly; Settings → General can turn it off), and every version's notes from Home's version line.
 
+## 2.11.2 (2026-12-30)
+
+We fixed most of what stopped working with Paseo 0.23.
+
+- **New and the Assistant:** starting work from New no longer fails with "Nothing was created", the Assistant comes back by itself, and the archive review archives what you pick.
+- **Recover:** it starts again. Paseo 0.23 doesn't hand out an agent's MCP servers, so the recovery agent works without the ones your main agent has.
+- **Not fixed yet:** on Paseo 0.23, Follow-up can't read a chat that isn't open in Paseo, so its summary, link titles and the archive review can miss what was said there. 2.12.0 fixes that.
+
 ## 2.11.1 (2026-12-28)
 
 We fixed signing in to GitHub, pull requests that were missing from Needs your review, and a few small things.

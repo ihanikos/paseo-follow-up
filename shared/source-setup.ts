@@ -111,8 +111,10 @@ export function inviteShown(i: { hasData: boolean; anyOn: boolean; everOn: boole
   return i.hasData && !i.anyOn && !i.everOn && !i.removedAt && !i.defaultsOn && i.setupOn;
 }
 export const INVITE_KEY = "sources-invite";
-/** The sources invite's row (source "follow-up", key INVITE_KEY). */
-export const isInvite = (a: { source: string; key: string }): boolean => a.source === "follow-up" && a.key === INVITE_KEY;
+/** The other suggestion in its place: Sources is off since an update, on an install that has sources. */
+export const SOURCES_OFF_KEY = "sources-off";
+/** A suggestion about sources (source "follow-up"): the invite, or Sources off since an update. */
+export const isInvite = (a: { source: string; key: string }): boolean => a.source === "follow-up" && (a.key === INVITE_KEY || a.key === SOURCES_OFF_KEY);
 /**
  * The Home-level rows that count: everything but the invite. The invite is a suggestion: its row sits last in Needs
  * you, but no number counts it (Needs you's, the sidebar badge, the strip, the brief), so every count agrees.
@@ -124,6 +126,13 @@ export const drawnAlerts = <A extends { source: string; key: string; review?: Re
 export const lastAlerts = <A extends { source: string; key: string; review?: ReviewView }>(alerts: readonly A[]): A[] => [...alerts.filter(a => a.review && reviewShows(a.review)), ...alerts.filter(isInvite)];
 export const INVITE_TITLE = "Connect Slack, Linear or your calendar to your day";
 export const INVITE_DETAIL = "Asks to you, raised issues and your meetings, in the Assistant each morning";
+/**
+ * Versions 2.8.0 to 2.11.x turned Sources off at the update on an install that began before 2.8.0
+ * (a-new-default-is-for-new-installs). They wrote "off" without keeping what was there, so an "off" chosen by hand
+ * before the update looks the same: the row asks and nothing turns it on by itself.
+ */
+export const SOURCES_OFF_TITLE = "Sources is off";
+export const SOURCES_OFF_DETAIL = "An update may have turned it off. Your connected tools aren't read until it's on.";
 
 // ---------- the cards in the chat ----------
 

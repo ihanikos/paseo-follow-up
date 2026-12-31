@@ -1,10 +1,14 @@
 import { createHash } from "node:crypto";
 import type { State, Workspace } from "../shared/model";
 import { diffEntry, listEntry, splitReadStamps, type EntryPatch, type ListEntry, type ReadStamps } from "../shared/list";
+import { withoutPlans } from "./held-plans";
 import { LIST_FINGERPRINT } from "../shared/list-fingerprint";
 
 /** A patch is sent instead of the whole entry only when it is at most this share of the entry's bytes. */
 export const PATCH_MAX_SHARE = 0.5;
+
+/** The app presses an option by what it was sent: which acts are on it (`starts`) and the text it sends whole, never the acts themselves. */
+const sayingWhatOptionsDo = (w: Workspace): Workspace => w.questions.some(q => q.plans || q.acts) ? { ...w, questions: w.questions.map(withoutPlans) } : w;
 
 /** What tells one version of an entry from the next: its JSON's digest and length. The JSON itself is never kept (~9 KB a workspace). */
 type Print = { digest: string; length: number };
@@ -25,13 +29,14 @@ const printOf = (text: string): Print => ({ digest: createHash("sha256").update(
  * in `reads`, and `stampsOnly` tells the feed it may hold them (READS_PUSH_MS).
  */
 export class ListCache {
-  private state: State | null = null;
+  /** The state last read, and below its workspaces: only to know them again, so held weakly (the store's old states go). */
+  private state: WeakRef<State> | null = null;
   // Revisions start at boot time, so a token from before a worker restart is always older than `floor`.
   private revision = Date.now();
   /** Each listed entry's print, to see a change; never its serialised copy. */
   private prints = new Map<string, Print>();
   /** The workspace object each `prints` entry was made from: the same frozen object needs no new serialisation. */
-  private objects = new Map<string, Workspace>();
+  private objects = new Map<string, WeakRef<Workspace>>();
   private changedAt = new Map<string, number>();
   /** Each workspace's read stamps (JSON, to compare), the stamps, and the revision they last moved at. */
   private stampJson = new Map<string, string>();
@@ -53,8 +58,8 @@ export class ListCache {
   private floor = this.revision;
   constructor(private select: (state: State) => Workspace[] = state => state.workspaces.filter(w => w.enable_tracking)) {}
   private update(state: State): void {
-    if (state === this.state) return;
-    this.state = state;
+    if (state === this.state?.deref()) return;
+    this.state = new WeakRef(state);
     const next: ListEntry[] = [];
     const seen = new Set<string>();
     let changed = false;
@@ -66,9 +71,9 @@ export class ListCache {
       // serialised again. 2026-11-13 (run W, live copy under live load): every state change stringified every tracked
       // workspace (1.4 MB) to find the one a turn touched, 23 MB of garbage every 5 minutes.
       const held = this.entries.get(w.id);
-      if (held && this.objects.get(w.id) === w && Object.isFrozen(w)) { next.push(held); continue; }
-      this.objects.set(w.id, w);
-      const { bare: entry, stamps } = splitReadStamps(listEntry(w));
+      if (held && this.objects.get(w.id)?.deref() === w && Object.isFrozen(w)) { next.push(held); continue; }
+      this.objects.set(w.id, new WeakRef(w));
+      const { bare: entry, stamps } = splitReadStamps(listEntry(sayingWhatOptionsDo(w)));
       const print = printOf(JSON.stringify(entry));
       const before = this.entries.get(w.id);
       this.entries.set(w.id, entry);

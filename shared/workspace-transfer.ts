@@ -114,7 +114,7 @@ export function importWorkspace(state: State, input: ImportInput): Omit<ImportRe
   w.enable_tracking = bundle.workspace.enable_tracking; w.enable_auto_sends = bundle.workspace.enable_auto_sends;
   if (bundle.workspace.important) w.important = { at, by: "transfer" };
   w.obligations = bundle.tasks.map(o => remapTask(o, map));
-  w.prs = bundle.prs.map(({ registeredAgentId, ...pr }) => { const id = map.optional(registeredAgentId); return { ...pr, ...(id ? { registeredAgentId: id } : {}), snapshot: null, error: null }; });
+  w.prs = bundle.prs.map(({ registeredAgentId, openedBy, ...pr }) => { const id = map.optional(registeredAgentId), by = map.optional(openedBy); return { ...pr, ...(id ? { registeredAgentId: id } : {}), ...(by ? { openedBy: by } : {}), snapshot: null, error: null }; });
   w.spec = bundle.spec;
   w.updatedAt = at;
   return { tasks: w.obligations.length, prs: w.prs.length, tracked: w.enable_tracking };

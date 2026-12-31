@@ -19,6 +19,8 @@ export const finishedPr = (p: StatePr): boolean => { const s = prState(p); retur
 export const recordedSettled = (p: StatePr): boolean => !p.snapshot?.complete && (p.recordedState === "MERGED" || p.recordedState === "CLOSED");
 /** Done, waived, or moved with its workspace to another host (`movedTo`): live there, finished here. */
 export const finishedTask = (o: { status: string; movedTo?: unknown }): boolean => o.status === "done" || o.status === "waived" || !!o.movedTo;
+/** What a task's PRs have to reach, as update_obligation takes it (`dependencyStage`); absent means deployed. */
+export const taskStage = (o: { dependencyStage?: "merged" | "deployed"; untilReleased?: boolean }): "merged" | "deployed" | "released" => o.untilReleased ? "released" : o.dependencyStage ?? "deployed";
 /**
  * Why a message about a task must not go out any more (`a-task-message-rechecks-its-task`, invariant 349), or null
  * while the task is open. Every queued message that asks an agent to work a task (a repair's tasks, a scheduled

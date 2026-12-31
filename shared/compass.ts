@@ -7,6 +7,7 @@ import { GUARDED_PHRASE } from "./provider-support";
 import { GITHUB_REF_IN_TEXT, GITHUB_REPO } from "./forge";
 import { lazySchema } from "./lazy-schema";
 import { chatJsonMessages } from "./brief-sources";
+import { wordsIn } from "./words";
 
 /**
  * Compass (docs/compass.md): Follow-up takes the developer's priorities from where the developer takes them. A
@@ -261,7 +262,7 @@ export type ApplyContext = {
   workspaceExists?: (id: string) => boolean;
 };
 
-const issueRef = new RegExp(`^(?:[A-Z][A-Z0-9]*-\\d+|${GITHUB_REF_IN_TEXT.source})$`);
+const issueRef = /* @__PURE__ */ (() => new RegExp(`^(?:[A-Z][A-Z0-9]*-\\d+|${GITHUB_REF_IN_TEXT.source})$`))();
 
 /** The settings after a change, or why it's refused. Nothing a change carries can add a tool, a destination or a cap. */
 export function applyCompassChange(s: CompassSettings, c: CompassChange, ctx: ApplyContext): { ok: true; settings: CompassSettings; touched: string | null } | { ok: false; error: string } {
@@ -617,7 +618,7 @@ export type PlaceIndex = {
 };
 
 const STOP = new Set(["the", "a", "an", "and", "or", "of", "to", "for", "in", "on", "with", "is", "it", "this", "that", "we", "our", "my", "your", "be", "by", "at", "from", "as", "up", "fix", "add"]);
-export const tokens = (s: string | null | undefined): Set<string> => new Set((s ?? "").toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(t => t.length > 1 && !STOP.has(t)));
+export const tokens = (s: string | null | undefined): Set<string> => new Set(wordsIn(s ?? "").filter(t => t.length > 1 && !STOP.has(t)));
 const overlap = (a: Set<string>, b: Set<string>) => { if (!a.size || !b.size) return 0; let n = 0; for (const t of a) if (b.has(t)) n++; return n / a.size; };
 
 /**

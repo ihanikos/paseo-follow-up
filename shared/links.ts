@@ -1,3 +1,4 @@
+import { clipText, ELLIPSIS } from "./clip-text";
 import { changeLabel, refsNamed, type Change } from "./change-refs";
 import { GITHUB_KEY_IN_TEXT, prOfUrl, prUrl, REF_SOURCE, refOf } from "./forge";
 /**
@@ -74,6 +75,20 @@ export function linkify(input: string, prs?: KnownPrs): TextRun[] {
   }
   if (at < text.length || !runs.length) runs.push({ text: text.slice(at) });
   return runs;
+}
+
+/** `clipText` for words that are shown with their links: a link that doesn't fit whole is left out, never cut to another address. */
+export function clipLinked(text: string, max: number, prs?: KnownPrs): string {
+  const cut = clipText(text, max);
+  if (cut === text) return text;
+  const kept = cut.length - ELLIPSIS.length;
+  let from = 0;
+  for (const run of linkify(text, prs)) {
+    const end = from + run.text.length;
+    if (run.url && from < kept && end > kept) { const before = text.slice(0, from).trimEnd(); return before && `${before}${ELLIPSIS}`; }
+    from = end;
+  }
+  return cut;
 }
 
 /** Whether the text has anything to link, so a surface can skip the extra elements when it doesn't. */

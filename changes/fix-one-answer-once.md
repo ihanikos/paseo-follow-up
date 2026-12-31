@@ -1,0 +1,3 @@
+- An answer on a review comment goes out once: the button on the card and the agent take turns, and look at the thread right before they post. When somebody wrote there meanwhile, the agent reads it first.
+- Let agents answer review comments by themselves, and the answers that waited for your press go out without it, as long as they still fit their thread.
+- The card for a setting that lets agents do more on pull requests has a short title that isn't cut, and says that the setting stays until you change it.
