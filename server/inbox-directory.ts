@@ -4,7 +4,7 @@ import { BACKSTOP_REFRESH_MS, DaemonDirectory, allAgents } from "./directory";
 import { cacheAge } from "../shared/cache-age";
 import type { AgentInfo, Directory } from "./inbox";
 import { isLoaded, liveStatus, waitingCount } from "./agent-load";
-import { isBackgroundAgent } from "./background-agents";
+import { isBackgroundAgent, isRowless } from "./background-agents";
 import { lookBack, readTurn, TurnTimeline } from "./turn-timeline";
 import { chatTail } from "./chat-tail";
 import { withDeadline } from "./delivery";
@@ -55,7 +55,7 @@ export function daemonDirectory(shared: DaemonDirectory = new DaemonDirectory(),
     const rows = await shared.read().catch(() => null);
     const known = shared.cached(id);
     if (known) return info(known as Snapshot, true);
-    const fetch = () => connect(async client => { const agent = await shared.live(client, id); return agent ? info(agent as Snapshot, false) : null; });
+    const fetch = () => connect(async client => { const agent = await shared.live(client, id); return agent ? info(agent as Snapshot, !!shared.cached(id)) : null; });
     if (purpose !== "parent" || !rows) return fetch();
     forgetParents();
     const kept = parents.get(id);
@@ -73,7 +73,7 @@ export function daemonDirectory(shared: DaemonDirectory = new DaemonDirectory(),
     const entry = { at: now(), read: inTime(read) };
     parents.set(id, entry);
     const forget = () => { if (parents.get(id) === entry) parents.delete(id); };
-    read.then(a => { if (a && !a.background && !a.archivedAt) forget(); else entry.read = read; }, forget);
+    read.then(a => { if (a && !isRowless(a) && !a.archivedAt) forget(); else entry.read = read; }, forget);
     return entry.read;
   };
   return {

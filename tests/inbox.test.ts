@@ -1307,6 +1307,27 @@ test("D3: a finish that stated no ask leaves no open card once its child reports
     } finally { await done(); }
   });
 });
+test("D3: a child's ask recorded before its parent was known gives way at its next changing turn, flagged, put off or sealed; one never flagged draws nowhere", async t => {
+  const edit = [{ type: "tool_call", name: "Edit", status: "completed", detail: { type: "edit", filePath: "a.ts" } }];
+  for (const how of ["flagged", "put off with Later", "sealed by a later turn", "never flagged"]) await t.test(how, async () => {
+    let now = Date.parse(at(1)), stated = true, known = false;
+    const parent = agent({ id: "main" }), child = agent({ id: "child", parentAgentId: "main" });
+    const { inbox, rows, done } = await unlisted([parent, child], { now: () => now,
+      briefs: { sink: async () => {}, pr: async () => null, call: async () => stated ? { at: now, turnId: "t1", call: { kind: "action", ask: "Confirm the staging deployment" } } : null },
+      directory: { turnItems: async () => edit, agent: async id => { if (id === "child") return child; if (!known) throw new Error("Timed out"); return parent; } } });
+    try {
+      if (how === "never flagged") await inbox.apply([{ agentId: "child", event: { type: "set_finish_flags", value: false } }]);
+      await inbox.turnEnded(child, { kind: "completed" }, "t1");
+      if (how.startsWith("put off")) await inbox.apply([{ agentId: "child", event: { type: "snooze", until: at(50) } }]);
+      known = true; stated = false; now += 60_000;
+      if (how.startsWith("sealed")) await inbox.turnStarted(child, "t2");
+      await inbox.turnEnded(child, { kind: "completed" }, "t2");
+      const e = (await inbox.store.snapshot()).entries.child;
+      assert.deepEqual([needs(e), e.brief!.state], [[], how === "never flagged" ? "open" : "superseded"]);
+      assert.deepEqual((await rows()).filter(([id]) => id === "child"), []);
+    } finally { await done(); }
+  });
+});
 test("D3: a delegated child's offline ask settles with its stored question", async () => {
   const child = agent({ ...childEvent, requiresAttention: true, attentionReason: "finished", attentionTimestamp: at(2) });
   const briefs: BriefHost = { sink: async () => {}, pr: async () => null, workspaceId: async () => childEvent.workspaceId, call: async () => ({ at: Date.parse(at(1)), turnId: "t1", call: { kind: "action", ask: "Confirm the staging deployment" }, questionIds: ["Q1"] }) };

@@ -169,7 +169,9 @@ export type InboxEvent =
        */
       asked?: boolean;
       /** The turn changed something and stated nothing, so a delegated child's older ask is over (newest-brief-decides). */
-      moved?: boolean }
+      moved?: boolean;
+      /** The open card's command, run on it or opened in a terminal, has an end to tell, and only the open card brings it. */
+      commandPending?: boolean }
   | { type: "turn_end"; outcome: "failed"; detail: string }
   | { type: "turn_end"; outcome: "canceled"; guard: "attention" | "waiting" | null; detail: string;
       /** Invariant 494: a failed turn the provider's usage limit stopped, on Session Guard's waiting path (no flag). */
@@ -493,8 +495,8 @@ export function reduce(prev: Entry, event: InboxEvent, now: string): Entry {
         if (event.delegated && !event.hasAsk) {
           // Its open card still waits on a stored question, and only the answer closes that (brief-follows-questions): a
           // finish flagged now would bring a card that asks nothing, which no surface draws (quietFinish). One whose command
-          // runs stays too: how the command ends reaches the agent through its open card alone.
-          if (e.brief?.state === "open" && (e.brief.questionIds.length || e.brief.running)) break;
+          // has an end to tell stays too: that reaches the agent through its open card alone.
+          if (e.brief?.state === "open" && (e.brief.questionIds.length || event.commandPending)) break;
           // A delegated child's finish is its parent's to read, and one that moved on takes the finish of its older ask along.
           // An archived one keeps its ask for its return.
           if (!e.lastTomMessageAt) {

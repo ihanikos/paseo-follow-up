@@ -831,12 +831,11 @@ export class Inbox {
       const status = await this.settledStatus(agent.id);
       const quiet = finishIsQuiet(stated.agent?.kind ?? null, status);
       // The ask replaces the reply's last line as the reason's detail (§4); the fallback keeps the old detail.
-      // A delegated child's card stays while its command has an end to tell: that end reaches the child through it alone.
-      const moved = !stated.agent && changingTurn(items) && !(root.delegated && await this.commandPending(root.rootId));
+      const moved = !stated.agent && changingTurn(items), commandPending = root.delegated && await this.commandPending(root.rootId);
       const create = await this.creator(root.rootId, turnId, "", "finished", stated, !quiet || stated.agent?.kind === "done", quiet, !stated.agent && !moved);
       const finished = (e: Entry) => !!e.needs?.reasons.some(r => r.reason === "finished");
       const brief: BriefDecider = (prev, next, at) => create(prev, next, at) ?? (finished(prev) && !finished(next) && (prev.brief?.source === "none" || briefAsks(prev.brief, prev) && prev.brief.source === "agent") ? { type: "moved_on" } : null);
-      await this.apply([{ agentId: root.rootId, event: { type: "turn_end", outcome: "completed", detail: reply?.text ? lastLine(reply.text) : "", delegated: root.delegated, hasAsk: !!stated.agent && !quiet, quiet, moved, ...(stated.agent?.kind === "done" ? { done: true, ...(asked ? { asked: true } : {}) } : {}) }, brief }]);
+      await this.apply([{ agentId: root.rootId, event: { type: "turn_end", outcome: "completed", detail: reply?.text ? lastLine(reply.text) : "", delegated: root.delegated, hasAsk: !!stated.agent && !quiet, quiet, moved, commandPending, ...(stated.agent?.kind === "done" ? { done: true, ...(asked ? { asked: true } : {}) } : {}) }, brief }]);
     } else if (outcome.kind === "failed" && quotaStop(outcome.error.message, (agent as { provider?: string }).provider)) {
       // Invariant 494 (a-quota-stop-waits): the provider's usage limit stopped the turn. Session Guard's waiting path: no
       // flag and no error brief, so Needs you and Catch up skip it; the row waits under Waiting on others.
@@ -861,9 +860,10 @@ export class Inbox {
     }
   }
 
+  /** Whether its open card's command has an end to tell: its Run says so on the card, a terminal's tab in its own run. */
   private async commandPending(agentId: string): Promise<boolean> {
     const b = (await this.store.snapshot()).entries[agentId]?.brief;
-    return b?.state === "open" && !!b.command && !!b.workspaceId && !!await this.o.commandPending?.(b.workspaceId, b.command).catch(() => false);
+    return b?.state === "open" && (!!b.running || !!b.command && !!b.workspaceId && !!await this.o.commandPending?.(b.workspaceId, b.command).catch(() => false));
   }
 
   /**

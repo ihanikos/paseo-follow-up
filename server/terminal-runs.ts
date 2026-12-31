@@ -193,12 +193,17 @@ export class TerminalRuns {
   cameBack(terminal: string): string[] { return [...this.runs].flatMap(([id, r]) => r.terminal === terminal ? [...this.signIns.get(id)?.past ?? []].filter(k => siteName(k) && endsAt(k)) : []); }
   /** This terminal showed a sign-in. */
   async signedIn(terminal: string): Promise<void> { for (const [id, run] of this.runs) if (run.terminal === terminal && !run.signIn) { run.signIn = true; await this.save(id, run); } }
-  /** Whether an ask's command, run on its card or typed by Open in terminal, still has an end to tell. */
+  /**
+   * Whether an ask's command, opened in a terminal, still has an end to tell: it didn't run yet, it runs, or it ended and
+   * that isn't told. Once its tab is gone, only an end the next look tells. A Run says so on its card (`marked`).
+   */
   async pending(workspaceId: string, command: string): Promise<boolean> {
+    await this.restoring;
     for (const [id, run] of this.runs) {
-      if (run.worked || run.workspaceId !== workspaceId || run.command !== command) continue;
-      const events = await this.events(id);
-      if (events && (events.at(-1)?.kind !== "end" || terminalEnds(events).filter(e => isTheCommand(command, e.command)).length > run.told)) return true;
+      if (run.terminal || run.workspaceId !== workspaceId || run.command !== command) continue;
+      const events = await this.events(id); if (!events) continue;
+      const ends = terminalEnds(events).filter(e => isTheCommand(command, e.command)).length, untold = ends > run.told, runs = starts(run, events.at(-1));
+      if (await this.gone(id, run, events) ? untold && !runs : !ends || untold || runs) return true;
     }
     return false;
   }
@@ -225,7 +230,9 @@ export class TerminalRuns {
     return { id, run, start: { command: "/bin/sh", args: [join(this.dir, "shell", "launch.sh"), at, word, terminalName(input.command)] } };
   }
   /** The runs an earlier worker left, picked up where it stopped. */
-  async restore(): Promise<void> {
+  restore(): Promise<void> { return this.restoring = this.readBack(); }
+  private restoring: Promise<void> | null = null;
+  private async readBack(): Promise<void> {
     for (const id of (await readdir(this.dir).catch(() => [] as string[])).filter(n => ID.test(n))) {
       const run = await readFile(join(this.dir, id, "run.json"), "utf8").then(t => JSON.parse(t) as TerminalRun).catch(() => null);
       if (run?.command && run.workspaceId) this.runs.set(id, run); else await this.drop(id);
@@ -254,7 +261,7 @@ export class TerminalRuns {
     if (events === null) { if (run.marked !== undefined && await this.o.asked(run)) await this.o.lost?.(run, run.at!); return this.drop(id); }
     const ends = terminalEnds(events).filter(e => isTheCommand(run.command, e.command));
     const ready = events.find(e => e.kind === "ready");
-    const gone = ready ? !await this.up(id, run, ready.pid) : this.now() - run.createdAt > READY_WITHIN_MS;
+    const gone = await this.gone(id, run, events);
     const end = ends.at(-1), last = events.at(-1);
     if (run.worked) {
       if (!gone && last?.kind === "end" && cacheAge(this.now(), last.at) < CLOSE_AFTER_MS) return;
@@ -301,6 +308,10 @@ export class TerminalRuns {
     if (lines && !out) { run.signIn = true; return this.save(id, run); }
     if (await this.o.asked(run)) await this.o.still?.(run, start.at, out?.text ? await this.o.save!(run, { command: start.command, startedAt: start.at, endedAt: start.at, code: 0 }, { ...out, text: withoutSecrets(out.text) }).catch(() => null) : null);
     run.still = true; await this.save(id, run);
+  }
+  private async gone(id: string, run: TerminalRun, events: readonly TerminalEvent[]): Promise<boolean> {
+    const ready = events.find(e => e.kind === "ready");
+    return ready ? !await this.up(id, run, ready.pid) : this.now() - run.createdAt > READY_WITHIN_MS;
   }
   /** Whether the tab's shell is still there: that process, not another one with its number. Compared once a worker, since a number is only given again after it ended. */
   private async up(id: string, run: TerminalRun, pid: number): Promise<boolean> {

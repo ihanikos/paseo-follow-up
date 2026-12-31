@@ -437,7 +437,7 @@ async function inboxOf(agents: Agent[], workspaces: Row[] = [plain, bot]) {
     return (await inbox.list()).rows.filter(r => r.needs).map(r => [r.agentId, ...r.needs!.reasons.map(x => x.reason)]).sort();
   };
   await rows();
-  return { ...f, inbox, rows, pauses, follow: (on: boolean) => { follows.now = on ? [followed] : []; } };
+  return { ...f, inboxDirectory: f.inbox, inbox, rows, pauses, follow: (on: boolean) => { follows.now = on ? [followed] : []; } };
 }
 const child = { id: "child", workspaceId: "w-bot", parentAgentId: "bot" };
 const childOf = (parent: string, patch: Partial<Agent> = {}) => agent("child", "w-bot", { labels: { "paseo.parent-agent-id": parent }, pendingPermissions: [], ...patch } as Partial<Agent>);
@@ -500,4 +500,17 @@ test("followed or not followed any more while its child's alert is open: the ale
     await i.inbox.permissionResolved(child, "p");
     i.follow(true); assert.deepEqual(await i.rows(), []);
   });
+});
+
+test("a background agent that just became its main agent takes its child's alert at the first look, and has no row once unfollowed", async () => {
+  const agents = [agent("old", "w-bot"), agent("bot", "w-bot", { background: true } as Partial<Agent>)], i = await inboxOf(agents);
+  i.directory.follows = async () => [{ ...followed, mainAgentId: "old" }]; await i.rows();
+  agents.push(childOf("bot"));
+  await i.directory.withFollowed(followed);
+  assert.equal(i.directory.cached("bot"), undefined, "no list carries it yet");
+  await i.inbox.turnEnded(child, failed, "t1");
+  i.directory.follows = async () => [followed];
+  assert.deepEqual(await i.rows(), [["bot", "error"]]);
+  i.directory.follows = async () => []; await i.directory.read({ fresh: true });
+  assert.equal((await i.inboxDirectory.agent("bot", "parent"))?.listed, undefined, "the answer from before isn't kept");
 });
