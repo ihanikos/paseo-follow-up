@@ -233,6 +233,7 @@ test("the open PR pressed again keeps its tab and scroll, whatever width its sur
       mounts = 0; await press("Pull request #142"); await resize(to); const was = layers();
       await press("Pull request #142");
       assert.deepEqual([mounts, shown(), layers()], [1, 1, was], `${from} to ${to}`);
+      assert.ok(view.root.findAll(n => n.props.testID === "follow-up-pr-panel" && !!(n.props.dataSet as { followPrPanel?: string } | undefined)?.followPrPanel).length, "marked data-follow-pr-panel, so the page's ⌘F leaves it alone (client/page-find.ts)");
       await press("Pull request #215");
       assert.deepEqual([shown(), layers()], [1, to === 300 ? 1 : 0], `${from} to ${to}: another PR has the place its view has now`);
       await act(async () => { panel.closePanel(); }); await tick();
@@ -296,6 +297,19 @@ test("a workspace's PR that changes while its panel is open keeps the view's own
     await dialog(content("Pull request #215")); assert.equal(shown(), 1); await tick(320);
     await act(async () => { panel.closePanel(); });
     assert.equal(list.scrollTop, 300);
+  });
+});
+
+test("a workspace's PR is drawn again once for each render of its owner, never by itself", async () => {
+  await onPage(async (_page, copy) => {
+    let draws = 0;
+    // The owner hands its panel new content on every render: were it drawn again by that, the two would never stop.
+    const draw = () => { if (++draws > 50) throw new Error("drawn without end"); return null; };
+    const { panel, dialog, redraw, shown } = await copy();
+    await dialog({ label: "Pull request #142", draw }); await tick(320); assert.equal(shown(), 1);
+    for (let n = 1; n <= 3; n++) { draws = 0; await redraw(); await tick(50); assert.ok(draws >= 1 && draws <= 3, `render ${n}: drawn ${draws} times`); }
+    draws = 0; await tick(300); assert.equal(draws, 0, "nothing is drawn at rest");
+    await act(async () => { panel.closePanel(); });
   });
 });
 

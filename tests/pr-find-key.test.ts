@@ -88,6 +88,8 @@ test("in the PR beside the list it is the browser's find; the desktop app has no
 test("in the PR panel docked in the page it stays the panel's, on the desktop too, as in a dialog", () => {
   const w = world(), panel = new El(w.root, "DIV", "[data-follow-pr-panel]");
   for (const desktop of [false, true]) for (const at of [panel, new El(panel, "BUTTON")]) assert.deepEqual(w.press(at, {}, { mac: true, desktop }), LEFT);
+  w.caretIn({ parentElement: panel });
+  for (const desktop of [false, true]) assert.deepEqual(w.press(w.body, {}, { mac: true, desktop }), LEFT, "clicked on its text");
   assert.deepEqual(w.press(w.row), TAKEN, "back on a row");
 });
 
