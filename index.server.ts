@@ -342,6 +342,7 @@ import { PLUGIN_NAME, releaseNotesViewSchema, versionsOnly, type ReleaseNote, ty
 import { BRIEF_KIND, BRIEF_VERSION, cardHoldsRow, closedByFollowUp, prState, prStates, validateNeedsYou, type NeedsYouRecord } from "./shared/brief";
 import { POINTER_FOLD_MIGRATION, foldedAsk } from "./shared/needs-block";
 import { cardItemKeys } from "./shared/card-items";
+import { allAgents, followedRow } from "./server/directory";
 import { ARCHIVED_NEEDS_YOU_NOTE, paseoShowsLive } from "./shared/reopen";
 import { ImageStore, lineImageIds, readAttachmentImage } from "./server/image-store";
 import type { ImageRef, ImageUpload } from "./shared/images";
@@ -816,6 +817,8 @@ export default function contribute(host: PluginServerContext) {
   // background-only-workspaces-never-list: every agent the directory sees (helpers too) tells the memo its workspace's
   // kind; a helper-only workspace is a background workspace everywhere (Home's feed), listed only with Show background on.
   const helperWorkspaces = new HelperWorkspaces(directory, () => feeds.home());
+  // `peek` first: a read may run inside a change of the store, which `snapshot` would wait for.
+  gateway.directory.follows = async () => (store.peek() ?? await store.snapshot()).workspaces.filter(w => w.enable_tracking && !w.archived);
   gateway.directory.onAgentsSeen = agents => helperWorkspaces.see(agents);
   /** The helper-only workspaces now: from the memo, the directory's live agents and the workspaces Follow-up tracks. */
   const helperOnlyNow = async (): Promise<string[]> => {
@@ -924,7 +927,7 @@ export default function contribute(host: PluginServerContext) {
     await ready; const rows = gateway.directory.snapshot();
     if (stopped || loadError || !rows || !(await contextRequests.owing()).size) return;
     await answersChanged().catch(() => undefined); // what is open is known before it closes
-    await contextRequests.closeGone(rows.agents, id => withDaemon(client => gateway.directory.live(client, id)));
+    await contextRequests.closeGone(allAgents(rows), id => withDaemon(client => gateway.directory.live(client, id)));
   };
   let ranker: Ranker | null = null;
   let linearQueue: LinearQueue | null = null;
@@ -1120,7 +1123,8 @@ export default function contribute(host: PluginServerContext) {
     async resolve(item) {
       const rows = await gateway.directory.read().catch(() => null);
       if (!rows) return { defer: "Paseo unreachable" };
-      const agent = rows.agents.find(r => r.agent.id === item.ref.agentId)?.agent;
+      const agent = allAgents(rows).find(r => r.agent.id === item.ref.agentId)?.agent;
+      if (!agent && gateway.directory.unanswered()) return { defer: "Paseo unreachable" };
       if (!agent || agent.archivedAt) return { cancel: AGENT_ARCHIVED };
       // Invariant 247: a turn-end check never interrupts a running turn, and one a newer turn followed is dropped.
       if (isTurnEndItem(item.id)) {
@@ -1509,12 +1513,12 @@ export default function contribute(host: PluginServerContext) {
     // is woken, and nothing waits on it (context-never-blocks-the-deck).
     void (async () => {
       const rows = await gateway.directory.read().catch(() => null);
-      const status = new Map((rows?.agents ?? []).map(({ agent }) => [agent.id, agent.status]));
+      const status = new Map((rows ? allAgents(rows) : []).map(({ agent }) => [agent.id, agent.status]));
       await answersChanged().catch(() => undefined); // first: what is open now is known before any of it settles
       await contextRequests.reconcile(r => {
         const item = queue.get(`message:${r.askedOf}:${r.id}`);
         return { sent: item?.state === "sent" ? leftAt(item) : null, failed: item?.state === "cancelled" || item?.state === "failed" && item.gone ? item.reason ?? "The ask couldn't reach the agent." : null,
-          idle: rows ? status.get(r.askedOf!) !== "running" && !turnsSeen.open(r.askedOf!) : false };
+          idle: rows && (status.has(r.askedOf!) || !gateway.directory.unanswered()) ? status.get(r.askedOf!) !== "running" && !turnsSeen.open(r.askedOf!) : false };
       });
     })().catch(error => console.warn(`[follow-up] couldn't re-check open context asks: ${error instanceof Error ? error.message : String(error)}`));
   })().catch(() => { loadError = "Follow-up could not start. Check its saved state and worker lock."; });
@@ -1665,7 +1669,7 @@ export default function contribute(host: PluginServerContext) {
   void (async () => { await ready; if (stopped || loadError) return; void inbox.refreshDirectory().catch(() => undefined).then(async () => {
     // Invariant 921: a gone agent's session records (native-, tools-<agent>.json) are swept once per worker start, from the directory read just made.
     const rows = await gateway.directory.read().catch(() => null);
-    await sweepSessionFiles(join(directory, "hook-state"), rows ? new Set(rows.agents.filter(r => !r.agent.archivedAt).map(r => r.agent.id)) : null).catch(() => undefined);
+    await sweepSessionFiles(join(directory, "hook-state"), rows && !gateway.directory.unanswered() ? new Set(allAgents(rows).filter(r => !r.agent.archivedAt).map(r => r.agent.id)) : null).catch(() => undefined);
   }); if (governor.allowsExtras()) void usage.refresh(); await inbox.start().catch(error => { inboxError = error instanceof Error ? error.message : String(error); }); void inboxLoop(); })();
   const changed = (w: Workspace) => { w.completion = null; w.declaration = null; w.updatedAt = new Date().toISOString(); };
 
@@ -1675,10 +1679,11 @@ export default function contribute(host: PluginServerContext) {
    * did it). True when the workspace is (now) followed; false when Paseo still has it archived.
    */
   const reopenForCaller = async (agent: { id: string; workspaceId?: string | null; archivedAt?: string | null }): Promise<boolean> => {
+    gateway.directory.heardOf(agent.workspaceId);
     const record = (await store.snapshot()).workspaces.find(w => w.id === agent.workspaceId);
     if (!record?.archived || !record.enable_tracking || record.mainAgentId !== agent.id) return !record?.archived;
     const rows = await gateway.directory.read().catch(() => null);
-    if (!paseoShowsLive(record.id, rows?.workspaces.find(row => row.id === record.id), agent)) return false;
+    if (!paseoShowsLive(record.id, followedRow(rows, record.id), agent)) return false;
     await store.mutateWorkspace(record.id, w => { if (w.archived) { w.archived = false; w.updatedAt = new Date().toISOString(); } });
     await inbox.reopen(agent.id).catch(() => false);
     feeds.inbox();
@@ -3727,7 +3732,7 @@ export default function contribute(host: PluginServerContext) {
   const busyNow = async (fresh: boolean) => {
     const busy: Busy[] = [];
     const rows = await gateway.directory.read(fresh ? { fresh: "agents" } : {});
-    const agents = busyAgents(rows.agents.map(({ agent }) => ({ status: agent.status, archivedAt: agent.archivedAt, hasFollowTools: true })));
+    const agents = busyAgents(allAgents(rows).map(({ agent }) => ({ status: agent.status, archivedAt: agent.archivedAt, hasFollowTools: true })));
     if (agents) busy.push({ kind: "agent", count: agents });
     if (ranker?.isRunning()) busy.push({ kind: "ranker" });
     else if (aiJobs.active > 0) busy.push({ kind: "about" });
@@ -4663,8 +4668,8 @@ export default function contribute(host: PluginServerContext) {
     holder: async agentId => (await assistantHolder(await wordAgent(agentId), currentAssistant, store))!,
     over: async (kind, keys) => {
       if (kind === "workspace") {
-        const live = (await gateway.directory.read()).workspaces;
-        return new Map(live.length ? keys.filter(k => !live.some(w => w.id === k && !w.archivingAt)).map(k => [k, "archived"] as const) : []);
+        const rows = await gateway.directory.read(), live = (k: string) => { const row = followedRow(rows, k); return !!row && !row.archivingAt; };
+        return new Map(rows.workspaces.length && !gateway.directory.unanswered() ? keys.filter(k => !live(k)).map(k => [k, "archived"] as const) : []);
       }
       // A followed pull request's state is known; another one, or an issue, is read twice an hour at most.
       const prs = new Map((await store.snapshot()).workspaces.flatMap(w => w.prs.map(p => [p.key.toLowerCase(), p.snapshot?.state ?? null] as const))), now = Date.now();
@@ -4945,7 +4950,7 @@ export default function contribute(host: PluginServerContext) {
     caller: async agentId => {
       const agent = (await api.agents.ref(agentId).refresh().catch(() => null))?.agent as { title?: string | null; provider?: string; workspaceId?: string | null; currentModeId?: string | null; runtimeInfo?: { modeId?: string | null } | null } | null | undefined;
       if (!agent?.workspaceId) return null;
-      const w = (await gateway.directory.read().catch(() => null))?.workspaces.find(w => w.id === agent.workspaceId);
+      const w = followedRow(await gateway.directory.read().catch(() => null), agent.workspaceId);
       return { title: w?.name || agent.title || null, projectId: w ? w.projectId ?? null : undefined, provider: String(agent.provider ?? "").split("/")[0]!, mode: agent.currentModeId ?? agent.runtimeInfo?.modeId ?? null };
     },
     turns: agentId => developerTurns(limit => chatTail(options => api.agents.ref(agentId).timeline.refetch(options as never), limit), agentId, senderSources, Date.now()),
@@ -4958,7 +4963,7 @@ export default function contribute(host: PluginServerContext) {
   });
   const agentActionDeps: AgentActionDeps = { startWorkspace, assistantElsewhere: async (caller, target, asked, input) => await overseer?.dispatchElsewhere(api, caller, target, asked, input) ?? null,
     theirWord: { applies: caller => theirWord.applies(caller), run: (caller, act, work) => theirWord.run(caller, act, work),
-      workspace: async id => { const w = (await gateway.directory.read()).workspaces.find(w => w.id === id) as { title?: string | null; name?: string | null } | undefined; return { title: w?.title || w?.name || id, url: workspaceLink(await serverIdFrom(paseoHome)(), id) }; },
+      workspace: async id => { const w = followedRow(await gateway.directory.read(), id) as { title?: string | null; name?: string | null } | undefined; return { title: w?.title || w?.name || id, url: workspaceLink(await serverIdFrom(paseoHome)(), id) }; },
       mergeLabels: async repo => {
         const read = await labelQueues.mergeLabels(repo), row = (await prWorkflowView()).repos.find(r => repoKey(r.repo) === repoKey(repo)), all = (...ls: (string | null | undefined)[]) => ls.filter((l): l is string => !!l);
         return read && { unsure: read.unsure && !row?.queueSetting, merge: all(...read.merge, row?.queue?.label, row?.queueSetting && "label" in row.queueSetting ? row.queueSetting.label : null, ...row?.queueLabels ?? []), fast: all(...read.fast, row?.queue?.fast, row?.queueSetting && "fast" in row.queueSetting ? row.queueSetting.fast : null, ...row?.queueOthers?.fast ?? []) };
@@ -5011,7 +5016,7 @@ export default function contribute(host: PluginServerContext) {
       return (await store.snapshot()).workspaces.find(w => w.id === id && w.enable_tracking && !w.archived) ?? null;
     },
     family: async caller => {
-      const { agents } = await gateway.directory.read(), state = await store.snapshot();
+      const agents = allAgents(await gateway.directory.read()), state = await store.snapshot();
       const above = await agentsAbove(caller, id => agents.find(r => r.agent.id === id)?.agent, { loaded: id => isLoaded(gateway.directory.cached(id)), assistant: a => assistantCaller(a, currentAssistant) });
       return above.map(a => ({ agent: a.id, holder: state.workspaces.find(w => w.id === a.workspaceId && w.enable_tracking && !w.archived) ?? null }));
     },
@@ -5210,13 +5215,13 @@ export default function contribute(host: PluginServerContext) {
     workspace: async id => (await store.snapshot()).workspaces.find(w => w.id === id) ?? null,
     agents: async (id, fresh) => {
       const { rows, absent } = fresh ? await gateway.directory.workspaceAgents(id) : { rows: await gateway.directory.read(), absent: null };
-      return rows.agents.map(r => r.agent).filter(a => a.workspaceId === id && !absent?.has(a.id));
+      return allAgents(rows).map(r => r.agent).filter(a => a.workspaceId === id && !absent?.has(a.id));
     },
     // Metadata only, never a load. Paseo also answers to the start of an id and to a title.
     agent: id => withDaemon(async client => { const a = (await client.fetchAgent(id))?.agent; return a?.id === id ? a : null; }),
     cwds: reviewFolders,
-    knowsFolder: id => knowsFolder(id, gateway.workspaceCwds, pressFolders, async () => { const { rows, absent } = await gateway.directory.workspaceAgents(id); return { ...rows, agents: rows.agents.filter(r => !absent.has(r.agent.id)) }; }),
-    folderStays: async id => keepsFolder((await gateway.directory.read()).workspaces.find(w => w.id === id)),
+    knowsFolder: id => knowsFolder(id, gateway.workspaceCwds, pressFolders, async () => { const { rows, absent } = await gateway.directory.workspaceAgents(id); return { ...rows, agents: allAgents(rows).filter(r => !absent.has(r.agent.id)) }; }),
+    folderStays: async id => keepsFolder(followedRow(await gateway.directory.read(), id)),
     readGit: w => finishGit.read(w, reviewFolders(w.id)),
     restoreMcp: id => restoreMcpConfig(reviewFolders(id)),
     refreshPrs: w => engine.readPrsNow(w),
@@ -5488,8 +5493,8 @@ export default function contribute(host: PluginServerContext) {
     }),
   });
   for (const name of ["workspaces", "inbox", "home"] as const) { const push = feeds[name]; feeds[name] = () => { push(); workspaceStates.changed(); }; }
-  gateway.directory.onWorkspacesRead = (rows, startedAt) => { void workspaceStates.reconcile(rows, startedAt); void closeGoneAsks(); };
-  { const rows = gateway.directory.snapshot(); if (rows) void workspaceStates.reconcile(rows.workspaces, 0); }
+  gateway.directory.onWorkspacesRead = (rows, startedAt, unknown) => { void workspaceStates.reconcile(rows, startedAt, unknown); void closeGoneAsks(); };
+  { const rows = gateway.directory.snapshot(); if (rows) void workspaceStates.reconcile([...rows.workspaces, ...rows.background ?? []], 0); }
   alerts.onHomeChanged = feeds.home;
   // Secret requests start once the store is ready: the guard's lease, the first sweep, the rows, then every 10 minutes.
   // The stop waits for this start, then stops the guard: a stop that lands mid-start would leave its socket listening.

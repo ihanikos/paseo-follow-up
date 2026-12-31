@@ -139,7 +139,7 @@ test("the worker closes it on the archive's own event, on a gone conversation, a
   const source = await readFile("index.server.ts", "utf8");
   assert.match(source, /server\.on\("agent\.archived", async event => \{ await ready; if \(!stopped && !loadError\) await contextRequests\.gone\(event\.agent\.id, ASKED_ARCHIVED\)/);
   assert.match(source, /event\.outcome\.kind === "failed" && conversationGone\(event\.outcome\.error\)\) await contextRequests\.gone\(event\.agent\.id, GONE_REASON\)/);
-  assert.match(source, /onWorkspacesRead = \(rows, startedAt\) => \{ void workspaceStates\.reconcile\(rows, startedAt\); void closeGoneAsks\(\); \}/);
+  assert.match(source, /onWorkspacesRead = \(rows, startedAt, unknown\) => \{ void workspaceStates\.reconcile\(rows, startedAt, unknown\); void closeGoneAsks\(\); \}/);
   assert.match(source, /server\.on\("agent\.closed", async event => \{ await ready; if \(!stopped && !loadError && \(await contextRequests\.owing\(\)\)\.has\(event\.agent\.id\)\) gateway\.directory\.markDirty\(\)/);
 });
 
