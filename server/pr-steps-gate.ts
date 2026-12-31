@@ -190,7 +190,7 @@ export type StepGateDeps = {
   /** The agents that started this one, nearest first, by Paseo's parent link (never what the agent says), each with the workspace that holds its cards. */ family?(caller: string): Promise<readonly { agent: string; holder: Workspace | null }[]>;
   /** The saved workflow of a repository. */ workflow(repo: string): Promise<StepSettings | null>;
   /** Answers on review comments that wait for the developer's press (server/pr-answers.ts). */
-  answers: Pick<PrAnswers, "prepare" | "use" | "direct" | "done" | "newest">;
+  answers: Pick<PrAnswers, "prepare" | "use" | "unused" | "direct" | "done" | "newest">;
   /** What the developer allowed this agent for single threads of a pull request when they started it: `id` is that permission's own. */
   allows?(caller: string, key: string): Promise<Allowed | null>;
   /** Whether the developer opened it, from any of their accounts; null: not known. */ mine(key: string): Promise<boolean | null>;
@@ -267,7 +267,10 @@ export class StepGate {
     if (flow?.reviewComments && flow.reviewComments !== "reply") return work();
     if (await this.allowed(act, "reply").catch(() => false)) return heard(noting("setting"));
     const given = reopens ? null : await this.d.allows?.(caller, key).catch(() => null), on = given?.threads.find(t => t.id === thread);
-    if (given && on && await this.d.answers.use(given.id, key, thread, what, on.last).catch(() => false)) return heard(noting(given.id));
+    if (given && on && await this.d.answers.use(given.id, key, thread, what, on.last).catch(() => false)) return heard(() => noting(given.id)().catch(async error => {
+      if ((error as { posted?: unknown } | null)?.posted === false) await this.d.answers.unused(given.id, thread, what).catch(() => undefined);
+      throw error;
+    }));
     const assistant = await this.d.assistant(caller), holder = await this.d.holder(caller).catch(() => null);
     const since = await this.d.answers.newest(key, thread).catch(() => null) ?? Infinity;
     const its = await this.itsPrs(caller, holder, assistant), said = (as: Act, refuse: () => Promise<unknown>) => heard(() => this.d.word(caller, as, noting("word"), { ...its, refuse }));

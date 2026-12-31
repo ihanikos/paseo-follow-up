@@ -242,6 +242,10 @@ export class PrAnswers {
       return true;
     });
   }
+  /** Nothing went out after all, so that permission still stands. */
+  async unused(by: string, thread: string, act: Used["act"]): Promise<void> {
+    await this.turn(() => this.change(f => { f.used = f.used.filter(u => !(u.by === by && u.thread === thread && u.act === act && !u.comment)); }));
+  }
   /** It was answered or resolved another way: what was kept for that thread goes, and an open card is made again without it. */
   async done(key: string, thread: string): Promise<void> {
     const held = (await this.load()).groups.filter(g => same(g.key, key) && g.answers.some(a => a.thread === thread && a.state !== "sending"));
@@ -335,7 +339,9 @@ export class PrAnswers {
         const waiting = (await this.group(workspaceId, key))?.answers.filter(a => a.state === "waiting") ?? [];
         // Unread, everything stays as it is, the card too: the next pass tries again.
         const now = waiting.length ? await this.d.tails(key, waiting.map(a => a.thread)).catch(() => null) : null;
-        if (!now || !holderOf(await this.d.store.snapshot(), workspaceId)) return false;
+        const holder = holderOf(await this.d.store.snapshot(), workspaceId);
+        // Read again here: its turn and the threads took a while, and they may have taken it back meanwhile.
+        if (!now || !holder || holder.archived || !await this.d.allowed(key).catch(() => false)) return false;
         const dismissed = await this.d.store.mutateWorkspace(workspaceId, w => {
           const cards = w.questions.filter(q => cardOf(q) && same(cardOf(q)!.key, key));
           // Whatever they pressed meanwhile decides.
@@ -390,6 +396,8 @@ export class PrAnswers {
       if (there && there.id !== t.comments.at(-1)!.id) { await end(a, "The answer is there already, and somebody wrote after it, so the thread isn't resolved.", "gone", !!read); continue; }
       const why = noLongerFits(there ? { ...rest, last: there.id } : a, now);
       if (why) { await end(a, `Not sent. ${why}`, "gone", !!read); continue; }
+      // Nobody pressed, so it goes by the setting as it is now. The rest waits for a press.
+      if (read && !await this.d.allowed(key).catch(() => false)) break;
       if (!waits.has(a.id)) { await end(a, "Not sent. The agent changed this answer after you pressed.", "gone", !!read); continue; }
       this.mine.add(a.id);
       try {

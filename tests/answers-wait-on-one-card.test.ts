@@ -73,7 +73,7 @@ async function world(t: TestContext, o: { threads?: number; config?: ReturnType<
     read: async (agent: string) => ({ entries: w.chat.filter(l => (l.to ?? ME) === agent).map((l, i) => ({ seqStart: i, timestamp: new Date(l.at).toISOString(), turnId: "t1", item: { type: "user_message", text: l.user, messageId: l.id } })), start: true }) as never });
   let word = words();
   const any = z.any(), bridge = rpcBridge(new Map<string, any>([["follow.pr-thread-plan", { input: any, run: (i: any) => ({ where: `on ${i.thread}`, action: i.action, newest: w.threads.get(i.thread)?.long ? w.threads.get(i.thread)!.comments.at(-1)!.id : seen.get(i.thread), resolved: !!w.threads.get(i.thread)?.resolved }) }], ["follow.pr-thread", { input: any, run: (i: any) => act(i.thread, i.action, i.body) }]]), () => ({}));
-  const gate = new StepGate({ assistant: async () => !!o.assistant, holder: async () => o.assistant ? (await store.snapshot()).assistant! : (await store.snapshot()).workspaces.find(x => x.enable_tracking) ?? null, workflow: async repo => workflowFor(w.config, repo, ["sam"]).workflow, mine: async () => w.mine, answers: { prepare: (...a) => answers.prepare(...a), use: (...a) => answers.use(...a), direct: (...a) => answers.direct(...a), done: (...a) => answers.done(...a), newest: (...a) => answers.newest(...a) }, allows: async () => w.allows,
+  const gate = new StepGate({ assistant: async () => !!o.assistant, holder: async () => o.assistant ? (await store.snapshot()).assistant! : (await store.snapshot()).workspaces.find(x => x.enable_tracking) ?? null, workflow: async repo => workflowFor(w.config, repo, ["sam"]).workflow, mine: async () => w.mine, answers: { prepare: (...a) => answers.prepare(...a), use: (...a) => answers.use(...a), unused: (...a) => answers.unused(...a), direct: (...a) => answers.direct(...a), done: (...a) => answers.done(...a), newest: (...a) => answers.newest(...a) }, allows: async () => w.allows,
     family: async () => { const holder = (await store.snapshot()).workspaces[0]!; return w.above.map(agent => ({ agent, holder })); },
     word: (c, a, work, as) => word.run(c, a, work, as), freeze: async () => { throw new Error("unused"); }, store, mode: async () => "work-around", asked: () => undefined, now: () => w.now });
   const context: Pick<StepContext, "saved" | "into"> = { saved: () => [], into: async () => null };
@@ -451,6 +451,14 @@ test("what they allowed at the start covers the threads of then: one reply and o
   assert.equal((await h.reply("T1")).ran, false); assert.deepEqual(h.w.sent, [], "a read that fails sends nothing");
 });
 
+test("a permission for one thread isn't used up by an answer that wasn't sent", async t => {
+  const f = await world(t, { threads: 1 }); f.w.allows = { id: "start-1", threads: [{ id: "T1", last: "c1" }] };
+  f.w.downAfter = 1; const no = await f.reply("T1"); f.w.down = false; f.w.downAfter = null;
+  assert.equal(no.ran, false); assert.match(no.why!, /couldn't be read/);
+  await f.reply("T1"); assert.deepEqual([f.w.sent, await f.open()], [["T1: Renamed T1."], []], "the same permission still stands");
+  assert.equal((await f.reply("T1", "Once more.")).prepared, true, "and is used once"); assert.equal(f.w.sent.length, 1);
+});
+
 test("the tick in New is that agent's, on that pull request only, whatever the case of its name", () => {
   const ticked = { step: "reply" as const, pr: "Example/App#7", threads: [{ id: "T1", last: "c1" }] };
   assert.deepEqual(startAllows("agent-1", "example/app#7", ticked), { id: "start:agent-1", threads: ticked.threads });
@@ -742,6 +750,18 @@ test("once agents may answer there, what waited goes out by itself and its card 
   assert.match((await f.questions()).find(x => x.id === q.id)!.closed!.reason!, /Agents may answer review comments here by themselves now/);
   assert.equal((await f.pull()).answering?.T2, undefined, "T2 is the agent's again");
   assert.deepEqual(JSON.parse(await f.file()).groups, [], "and nothing of it is kept");
+});
+
+test("agents may no longer answer there while what waited goes out: the rest waits for a press, and an archived workspace sends nothing", async t => {
+  const f = await world(t, { threads: 2 }); await f.reply("T1"); await f.reply("T2"); await f.end(); const q = await f.card();
+  let go = () => {}; f.w.wait = new Promise<void>(r => { go = r; }); f.w.config = picked("agent");
+  const pass = f.answers().pass(); await until(() => f.w.waits === 1, "the threads are being read"); f.w.config = picked("ask"); go(); await pass;
+  assert.deepEqual([f.w.sent, (await f.card()).id], [[], q.id], "taken back before the first one: the card stays as it is");
+  f.w.config = picked("agent"); f.w.during = async () => { f.w.config = picked("ask"); }; await f.answers().pass();
+  assert.deepEqual(f.w.sent, ["T1: Renamed T1."]); assert.match(text(await f.card()), /Renamed T2/); assert.doesNotMatch(text(await f.card()), /Renamed T1/);
+  const a = await world(t, { threads: 1 }); await a.reply("T1"); await a.end();
+  await a.store.mutateWorkspace("workspace", x => { x.archived = true; }); a.w.config = picked("agent"); await a.answers().pass();
+  assert.deepEqual([a.w.sent, JSON.parse(await a.file()).groups], [[], []]);
 });
 
 test("the setting is turned on in the same moment as the press on Send them: each thread gets its answer once, whichever comes first", async t => {
