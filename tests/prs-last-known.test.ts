@@ -148,7 +148,7 @@ test("a-click-draws-in-its-frame: with several hosts the list is kept under this
   kept.notePrsRead("host-a|host-b", base);
   seam.keepLastKnown();
   assert.equal(store.getItem(LAST_KNOWN_PREFIX + "prs"), null, "never as one host's record");
-  const hosted = store.getItem(hostedKey("host-a", "prs"));
+  const hosted = store.getItem(hostedKey("host-a", "own:prs"));
   assert.ok(hosted, "under host-a's own key");
   const decoded = decodeLastKnown(hosted, (await import("zod")).z.object({ hosts: (await import("zod")).z.string().nullable() }).passthrough(), Date.now(), undefined, "host-a");
   assert.equal(decoded?.hosts, "host-a|host-b", "with the hosts it merged");

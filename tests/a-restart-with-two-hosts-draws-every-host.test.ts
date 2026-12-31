@@ -3,7 +3,9 @@ import assert from "node:assert/strict";
 import { bundleStores, bundleStoresCopy, fakeHost, settle, type Stores } from "./client-stores";
 import { listEntry } from "../shared/list";
 import { workspace as fixture } from "./fixtures";
-import { isFleetMarkKey, readFleetMarks, LAST_KNOWN_MAX_AGE_MS, LAST_KNOWN_MAX_TOTAL_CHARS, LAST_KNOWN_PREFIX, hostOfKey, hostShare, hostedKey, isHostedKey } from "../shared/last-known";
+import { isFleetMarkKey, readFleetMarks, LAST_KNOWN_MAX_AGE_MS, LAST_KNOWN_MAX_TOTAL_CHARS, LAST_KNOWN_PREFIX, hostOfKey, hostShare, hostedKey as keyOn, isHostedKey } from "../shared/last-known";
+/** Records kept by a copy that was sure of its host (client/last-known.ts). */
+const hostedKey = (host: string, name: string) => keyOn(host, `own:${name}`);
 
 /**
  * a-restart-with-two-hosts-draws-every-host (amends invariant 213). With Follow-up on two hosts the page runs two
@@ -106,8 +108,7 @@ test("after a restart with two hosts each copy draws its own host's last rows on
     try {
       assert.deepEqual(titles(a), [], "before a copy knows its host it draws nothing (the route is not its host)");
       assert.deepEqual(titles(b), [], "the kiln copy doesn't draw the route host's rows");
-      assert.ok(harbor.needsFleetHost() && kiln.needsFleetHost(), "each copy asks its worker which host it is");
-      // Each learns its host: harbor's worker answers fleet.here first, kiln's surface mounts.
+      // Each learns its host: harbor finds one of its own workspaces in the app's list, kiln's surface mounts.
       harbor.noteFleetHost(HARBOR);
       kiln.noteLastKnownHost(KILN);
       mock.timers.tick(10); await settle();
@@ -116,13 +117,31 @@ test("after a restart with two hosts each copy draws its own host's last rows on
       assert.deepEqual(a.inbox.rows().map(r => r.agentId), ["a1"], "and its own Needs you");
       assert.deepEqual(b.inbox.rows().map(r => r.agentId), ["a7"]);
       assert.deepEqual(a.workspaces.all().map(w => w.name).sort(), ["Lantern repair"], "Paseo's rows (the header buttons) too");
-      assert.ok(!harbor.needsFleetHost() && !kiln.needsFleetHost());
 
       // The feeds then replace what was kept, as with one host.
       b.host.push("follow.workspaces-feed", { revision: 9, full: true, workspaces: [workspace("w8", "Quarry log")], removed: [], error: null });
       mock.timers.tick(100); await settle();
       assert.deepEqual(titles(b), ["Quarry log"]);
     } finally { await a.stop(); await b.stop(); }
+  });
+});
+
+test("a-copy-adopts-only-its-own-host: rows an earlier version saved under the wrong host's name are never drawn or taken, and go", { timeout: 60_000 }, async () => {
+  const harbor = await bundleStores(); const kiln = await bundleStoresCopy();
+  await withStorage(async g => {
+    harbor.clearLastKnown();
+    await firstPage(harbor, kiln);
+    // A bad load of an earlier version kept harbor's rows as kiln's.
+    for (const name of ["paseo", "workspaces", "inbox"]) { const v = g.localStorage.getItem(hostedKey(HARBOR, name)); if (v) g.localStorage.setItem(keyOn(KILN, name), v.replaceAll(HARBOR, KILN)); g.localStorage.removeItem(hostedKey(KILN, name)); }
+    assert.ok(g.localStorage.getItem(keyOn(KILN, "workspaces"))!.includes("Lantern repair"));
+    const b = await start(kiln, [lite("w7", "Kiln schedule")], Promise.resolve());
+    try {
+      kiln.noteFleetHost(KILN); mock.timers.tick(100); await settle();
+      assert.deepEqual([titles(b), b.inbox.rows()], [[], []]);
+      assert.deepEqual(b.workspaces.all().map(w => w.name), ["Kiln schedule"], "only what its own host listed");
+      b.keep();
+      assert.equal(g.localStorage.getItem(keyOn(KILN, "workspaces")), null, "dropped");
+    } finally { await b.stop(); }
   });
 });
 
@@ -149,12 +168,11 @@ test("a feed that answers before the copy knows its host wins; a copy that never
   });
 });
 
-test("one host is unchanged: drawn on the first read, the same keys, no host question", { timeout: 60_000 }, async () => {
+test("one host is unchanged: drawn on the first read, the same keys", { timeout: 60_000 }, async () => {
   const harbor = await bundleStores();
   await withStorage(async g => {
     harbor.clearLastKnown();
     const a = await start(harbor, [lite("w1", "Lantern repair")], Promise.resolve());
-    assert.equal(harbor.needsFleetHost(), false, "one host never asks its worker which host it is");
     await settle();
     a.host.push("follow.workspaces-feed", { revision: 4, full: true, workspaces: [workspace("w1", "Lantern repair")], removed: [], error: null });
     mock.timers.tick(100); await settle();
@@ -167,7 +185,6 @@ test("one host is unchanged: drawn on the first read, the same keys, no host que
     const again = await start(harbor, [], never);
     try {
       assert.deepEqual(titles(again), ["Lantern repair"], "drawn on the first read, before anything else");
-      assert.equal(harbor.needsFleetHost(), false);
     } finally { await again.stop(); }
   });
 });
@@ -184,12 +201,11 @@ test("back to one host: once the other host's mark ages out the records are one 
     harbor.noteLastKnownHost(HARBOR); mock.timers.tick(10); await settle();
     assert.deepEqual(titles(a), ["Harbor map", "Lantern repair"]);
     a.keep(); await a.stop();
-    // Days later kiln's mark is past the age limit: harbor is alone, one host again (no host question), and its keep
+    // Days later kiln's mark is past the age limit: harbor is alone, one host again, and its keep
     // writes one host's records and drops the marker and the hosted ones.
     mock.timers.setTime(NOW + LAST_KNOWN_MAX_AGE_MS + 2 * 3600_000);
     const b = await start(harbor, [], never);
     try {
-      assert.equal(harbor.needsFleetHost(), false, "one host marked recently: back to one host");
       await settle();
       b.host.push("follow.workspaces-feed", { revision: 6, full: true, workspaces: [workspace("w1", "Lantern repair")], removed: [], error: null });
       mock.timers.tick(100); await settle();
