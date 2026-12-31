@@ -81,7 +81,17 @@ export const noTokenSays = (keyring = hasKeyring()): string => `The GitHub CLI d
 
 type TokenSource = (owner: string) => Promise<string>;
 type GhRun = (bin: string, args: string[], env: NodeJS.ProcessEnv) => Promise<string>;
-const ghRun: GhRun = async (bin, args, env) => (await exec(bin, args, { env, timeout: 15_000 })).stdout;
+/** How long an answer of gh about logins is waited for. */
+const GH_WAIT_MS = 15_000;
+/**
+ * Ends the wait by itself: gh from 2.105 doesn't let itself be stopped while it renews a login. It then finishes and keeps
+ * the new one, and the next question gets it.
+ */
+const atMost = <T>(answer: Promise<T>, ms: number): Promise<T> => new Promise((resolve, reject) => {
+  const late = setTimeout(() => reject(Object.assign(new Error("gh didn't answer in time"), { killed: true })), ms);
+  answer.then(resolve, reject).finally(() => clearTimeout(late));
+});
+export const ghRun = (bin: string, args: string[], env: NodeJS.ProcessEnv, ms = GH_WAIT_MS): Promise<string> => atMost(exec(bin, args, { env, timeout: ms }).then(said => said.stdout), ms + 250);
 
 /** gh's environment for everything about logins: no token of its own, and a dead bus when there is none. */
 export function ghEnv(environment: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
@@ -173,7 +183,7 @@ export interface AccountReads {
  * the reads only guessed, and kept for the reads after it. Throws when that can't be told: a write never goes out on a guess.
  */
 export interface OwnerToken {
-  /** That account's token, for the gh CLI's writes (server/github.ts). */
+  /** That account's token, asked of gh for each write (server/github.ts, server/box-picture.ts). None: UnsettledError, and never another account's. */
   tokenFor(repo: string): Promise<string>;
   /** Decides it now, before a read whose answer is about the reader (its own pending review, what it may do) and leads to a write. Null: the one login there is. */
   settle(repo: string): Promise<string | null>;
@@ -220,16 +230,17 @@ export function httpApi(o: { usage?: GithubUsage; setup?: Pick<GithubSetup, "cur
   // GithubOffError at once, with nothing spawned, retried or logged. A lookup that fails while GitHub reads as on asks
   // the setup to check again, so a sign-out is noticed once, not on every read.
   const setup = o.setup === undefined ? null : o.setup;
+  const lookup = (key: string) => key.startsWith("@") ? accountToken(key.slice(1) || null) : tokens(key);
   const token = async (key: string): Promise<string> => {
     if (setup) { const state = await setup.current(); if (!state.on) throw new GithubOffError(state.off); }
     let value = cache.get(key);
     if (!value) {
-      value = key.startsWith("@") ? accountToken(key.slice(1) || null) : tokens(key); cache.set(key, value);
+      value = lookup(key); cache.set(key, value);
       void value.catch(error => { cache.delete(key); if (error instanceof GithubAuthError) setup?.invalidate(); });
     }
     return value;
   };
-  const status = o.status ?? (async () => { const { env, bin } = realGh(process.env); return new Promise<string>(resolve => execFile(bin, ["auth", "status", "--hostname", "github.com"], { env, timeout: 15_000 }, (_e, stdout, stderr) => resolve(`${stdout ?? ""}${stderr ?? ""}`))); });
+  const status = o.status ?? (async () => { const { env, bin } = realGh(process.env); return atMost(new Promise<string>(resolve => execFile(bin, ["auth", "status", "--hostname", "github.com"], { env, timeout: GH_WAIT_MS }, (_e, stdout, stderr) => resolve(`${stdout ?? ""}${stderr ?? ""}`))), GH_WAIT_MS + 250).catch(() => ""); });
   let accounts: { until: number; value: Promise<string[]> } | null = null;
   // The last list gh gave: a status that timed out or printed nothing is not "no accounts" (invariant 394).
   let known: string[] | null = null;
@@ -408,8 +419,35 @@ export function httpApi(o: { usage?: GithubUsage; setup?: Pick<GithubSetup, "cur
     if (at < 0) throw new UnsettledError(`None of the GitHub accounts signed in here can see ${repo}. Nothing was sent.`);
     known!.settledAt = now(); return `@${known!.account}`;
   };
+  /** Whose a write is, by name also when the computer has one login: another one signed in meanwhile is not that one. */
+  const as = async (repo: string): Promise<string> => {
+    const key = await writer(repo), { unmapped } = tokens as Partial<{ unmapped(owner: string): Promise<boolean> }>;
+    if (key.startsWith("@") || !probe || !unmapped || !await unmapped(key).catch(() => false)) return key;
+    const [only] = await readAccounts();
+    return only ? `@${only}` : key;
+  };
+  // A kept token may have stopped working: gh renews a login that expires, and ends the old one then. Writes at the same time share one question.
+  const asking = new Map<string, Promise<string>>();
+  const fresh = (key: string): Promise<string> => {
+    let answer = asking.get(key);
+    if (!answer) {
+      asking.set(key, answer = lookup(key));
+      // Reads go on with what they have while gh doesn't answer.
+      void answer.then(() => { cache.set(key, answer!); }, () => undefined).then(() => { asking.delete(key); });
+    }
+    return answer;
+  };
+  const tokenFor = async (repo: string): Promise<string> => {
+    if (setup) { const state = await setup.current(); if (!state.on) throw new GithubOffError(state.off); }
+    const key = await as(repo);
+    return fresh(key).catch(error => {
+      if (!(error instanceof GithubAuthError)) throw error;
+      setup?.invalidate(); accounts = null; // the next try asks who is signed in now
+      throw new UnsettledError(`The GitHub CLI gave no login for ${key.startsWith("@") ? key.slice(1) : repo}. Nothing was sent. Try again; if it stays so, sign in to GitHub again.`);
+    });
+  };
   /** A write goes out once, as the account that is settled: never tried again as another. */
-  const ask = async (repo: string, url: string, init: { method: string; body?: string }, write: boolean, raw = false) => write ? call(await writer(repo), repo, url, init, false, raw) : read(repo, url, init, raw);
+  const ask = async (repo: string, url: string, init: { method: string; body?: string }, write: boolean, raw = false) => write ? call(await as(repo), repo, url, init, false, raw) : read(repo, url, init, raw);
   const query = (text: string, variables: Record<string, unknown>) => ({ method: "POST", body: JSON.stringify({ query: text, variables }) });
   return {
     graphql: async (repo, text, variables) => ask(repo, `${base}/graphql`, query(text, variables), /^\s*mutation\b/.test(text)) as Promise<Node>,
@@ -437,7 +475,7 @@ export function httpApi(o: { usage?: GithubUsage; setup?: Pick<GithubSetup, "cur
     },
     accounts: readAccounts,
     forget: () => { cache.clear(); kept.clear(); last.clear(); accounts = null; known = null; },
-    tokenFor: async repo => token(await writer(repo)),
+    tokenFor,
     settle: async repo => { const key = await writer(repo); return key.startsWith("@") ? key.slice(1) : null; },
     restAs: (account, path) => call(`@${account ?? ""}`, `@${account ?? "active account"}`, `${base}/${path.replace(/^\//, "")}`, { method: "GET" }),
     graphqlAs: async (account, text, variables) => call(`@${account ?? ""}`, `@${account ?? "active account"}`, `${base}/graphql`, query(text, variables)) as Promise<Node>,

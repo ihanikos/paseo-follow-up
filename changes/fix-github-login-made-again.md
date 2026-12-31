@@ -1,0 +1,1 @@
+- Merging a pull request or asking for a review no longer fails after a while when you signed in to GitHub with a new GitHub CLI.

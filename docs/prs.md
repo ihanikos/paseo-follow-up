@@ -640,7 +640,7 @@ repositories. GitHub repositories make no Graphite calls.
 resolved once, like the developer's gh wrapper: an explicit `GH_TOKEN`/`GITHUB_TOKEN`, else the account
 `~/.config/gh/account-map` names for the owner (`gh auth token --user`, run on the real gh with a dead
 `DBUS_SESSION_BUS_ADDRESS` so no keyring daemon leaks), and it's resolved again after a 401. Writes (merge, retarget,
-reviewers) still run `gh`. `FOLLOW_UP_GITHUB_API` points the client at a fake for harness runs.
+reviewers) still run `gh`, with the token gh gives for that account at that moment (`tokenFor`), or nothing is sent. `FOLLOW_UP_GITHUB_API` points the client at a fake for harness runs.
 
 **Several accounts signed in, and no map line for the owner** (invariant 394): never gh's active account. They have a
 fixed order, the login equal to the owner first, then by name; [added ones](#another-account) always last.
