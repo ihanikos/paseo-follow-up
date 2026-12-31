@@ -336,7 +336,8 @@ own job, and only while Wait for background jobs is on (`mainBusy` `jobs`: "send
 ends").
 
 Two scopes, one read (Q96 = A, 2026-11-18). `runtimeBusy` and `backgroundBusy` are the whole workspace: every
-non-recovery member's turn and background work, and, only when Done, a sent message's turn or a Done check going out
+non-recovery member's turn and background work, and, only when Done, a sent message's turn, an `in_progress` answer that
+still holds its items (`inProgressHolds`) or a Done check going out
 needs it, the provider subagents of idle loaded members. They decide Done and its check (`QUIET_WAIT`), the status
 lines ("Agent handling", Home's running group), a sent message's acknowledgment clock and how hot a workspace's PR
 reads are, because each of those means "all work finished". `mainBusy` is the main agent's own work and decides only

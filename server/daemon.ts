@@ -23,7 +23,7 @@ import { readSharedJson } from "./shared-file";
 import { createRequire } from "node:module";
 import type { Workspace, Batch } from "../shared/model";
 import type { Gateway, Runtime } from "./engine";
-import { MAIN_WAIT, QUIET_WAIT, repairWait } from "../shared/send-decision";
+import { inProgressHolds, MAIN_WAIT, QUIET_WAIT, repairWait } from "../shared/send-decision";
 import type { State } from "../shared/model";
 import { projectFollowed, noProjectSetting, followsEvery, optedOut, projectSetting, type Project } from "../shared/settings";
 import { recoveryHandoff } from "./recovery-handoff";
@@ -773,11 +773,14 @@ export class PaseoGateway implements Gateway {
     // A Done declaration is waiting to be accepted: Done needs the whole workspace quiet, subagents included.
     const subagentsMatter = !!w.completion || !!w.declaration || w.batches.some(b => !b.tasks.every(t => t.kind === "inventory") && (b.state === "sent" || doneCheckGoing(b)));
     const idleLoaded = members.filter(agent => isLoaded(agent) && !["running", "initializing"].includes(agent.status));
-    if (subagentsMatter && !backgroundBusy && idleLoaded.length) await this.connect(async client => {
+    // So does the end of the work an in_progress answer told of: Paseo counts a provider subagent as neither work nor an
+    // agent (#1668). Asked for that alone, a failed read is no reason to hold anything else: work seen before goes on.
+    const held = w.batches.filter(b => inProgressHolds(w, b, this.now()));
+    if ((subagentsMatter || held.length) && !backgroundBusy && idleLoaded.length) await this.connect(async client => {
       for (const listed of idleLoaded) {
         if (await subagentsRunning(client, listed, "Subagent observation unavailable", this.directory)) { busy = true; backgroundBusy = true; break; }
       }
-    });
+    }).catch(error => { if (subagentsMatter) throw error; if (held.some(b => b.workSeen)) busy = backgroundBusy = true; });
     return { taskAgents, taskMovers, parkedWakes, ...context, busy, reason: null, archived: false, backgroundBusy, mainBusy, mainLoaded, mainRecent };
   }
   /**
