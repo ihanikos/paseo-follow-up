@@ -143,19 +143,19 @@ export function sentReader(paseoHome: string): (agentId: string) => Promise<Sent
 
 /** Dictation marks a recording as sent right after Paseo took the message. */
 const SENT_WITHIN = 60_000;
+/** `from`: no message with this recording can be earlier. Each recording counts for one message (`saidBefore`), so its words come with its id. */
+export type Recording = { id: string; words: string; from: number };
 /**
  * The words the developer sent to this agent with Dictation's Send: its recording says that it was stopped with Send for
  * this very agent. They count when they are the whole message, spaces aside: what else stood in the box can turn them
  * around ("Please don't"). Dictation keeps its record for a day, so only what allows something may depend on it.
  */
-export const dictated = (paseoHome: string) => async (agentId: string, text: string, at: number): Promise<string | null> => (await recorded(paseoHome, agentId, text, at))?.words ?? null;
+export const recordingOf = (paseoHome: string) => async (agentId: string, text: string, at: number): Promise<Recording | null> => {
+  const r = await recorded(paseoHome, agentId, text, at);
+  return r && { id: r.id, words: r.words, from: Math.max(r.began ?? -Infinity, r.insertedAt - SENT_WITHIN) };
+};
 /** When that recording began, by this host's clock. Its record doesn't hold the press of Send, which came after this. */
 export const dictatedAfter = (paseoHome: string) => async (agentId: string, text: string, at: number): Promise<number | null> => (await recorded(paseoHome, agentId, text, at))?.began ?? null;
-/** Which recording a message goes with, and a time no message with it can be earlier than: each one counts for one message (`saidBefore`). */
-export const recordingOf = (paseoHome: string) => async (agentId: string, text: string, at: number): Promise<{ id: string; from: number } | null> => {
-  const r = await recorded(paseoHome, agentId, text, at);
-  return r && { id: r.id, from: Math.max(r.began ?? -Infinity, r.insertedAt - SENT_WITHIN) };
-};
 /** The same words can be recorded twice: never one that began after the message came, and of the rest the one sent nearest to it. */
 async function recorded(paseoHome: string, agentId: string, text: string, at: number): Promise<{ id: string; words: string; began: number | null; insertedAt: number } | null> {
   const directory = join(paseoHome, "dictation", "recordings"), said = flat(text);

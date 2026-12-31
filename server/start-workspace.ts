@@ -16,7 +16,7 @@ import { ENVELOPE_SEPARATOR } from "../shared/queue";
 import { WATCH_HEADER } from "../shared/check-watch";
 import { BATCH_PREFIX } from "../shared/legacy";
 import { SCHEDULED_HEADER } from "../shared/task-trigger";
-import { APP_MESSAGE_ID, isTheirs, programSent, vouchedFor } from "./sent-records";
+import { APP_MESSAGE_ID, isTheirs, programSent, vouchedFor, type Recording } from "./sent-records";
 
 /**
  * start_workspace for any followed main agent (any-agent-starts-a-workspace, docs/dispatch.md): the developer asks an
@@ -55,8 +55,11 @@ export async function theirOwn(item: PromptItem, at: number, agentId: string, so
   if (isHeard(item.text)) return ownWords((await vouchedFor(item, agentId, sources))?.words ?? "") || null;
   // What they typed in New (not the template or the issue around it), or spoke and sent with Dictation.
   let typed = await sources.typed?.(agentId, item.text, at).catch(() => null);
-  if (typed && await before?.inNew()) typed = await sources.typed?.(agentId, item.text, at, true).catch(() => null);
-  if (typed && await before?.dictated(item.text, at)) typed = null;
+  if (typed && await before?.inNew()) typed = null;
+  if (!typed) {
+    const recording = await sources.recording?.(agentId, item.text, at).catch(() => null);
+    if (recording && !await before?.dictated(recording, item.text)) typed = recording.words;
+  }
   if (typed) return ownWords(typed) || null;
   const text = isResent(item) ? item.text.replace(NO_IMAGE, "") : item.text, sender = messageSender(text), message = { text, messageId: item.messageId ?? null, clientMessageId: item.clientMessageId ?? null };
   // The developer's own message, or their click on an answer (the ledger says whose click it was).
@@ -72,27 +75,33 @@ export async function theirOwn(item: PromptItem, at: number, agentId: string, so
  * text is a copy that somebody else may have sent. Words sent with Dictation count for the first message that has them, each
  * recording for one. One that Smart Session sends again is the same message (`idsOf`).
  */
-export type SaidBefore = { inNew(): Promise<boolean>; dictated(text: string, at: number): Promise<boolean>; /** An earlier one can stand in the part of the chat that wasn't read: a longer read can tell. */ unread: boolean };
+export type SaidBefore = { inNew(): Promise<boolean>; dictated(recording: Recording, text: string): Promise<boolean>; /** An earlier one can stand in the part of the chat that wasn't read: a longer read can tell. */ unread: boolean };
 export function saidBefore(chat: ChatTail, row: number, agentId: string, sources: Sources): SaidBefore {
   const own = idsOf(chat.entries[row]!.item as Prompt ?? {}), timeOf = (e: TailRow) => Date.parse(e.timestamp ?? "");
-  const earlier = () => chat.entries.slice(0, row).flatMap(e => { const i = e.item as Prompt; return i?.type === "user_message" && typeof i.text === "string" && !idsOf(i).some(id => own.includes(id)) ? [{ item: i as PromptItem & { part?: true }, at: timeOf(e) }] : []; });
+  /** Every earlier message, also one that Paseo joined with others in one row. */
+  const earlier = () => chat.entries.slice(0, row).flatMap(e => {
+    const i = e.item as (PromptItem & { part?: true }) | null;
+    if (i?.type !== "user_message" || typeof i.text !== "string" || idsOf(i).some(id => own.includes(id))) return [];
+    const parts = partsOf(i.text), alone = parts.length === 1 && !i.part;
+    return parts.map(p => ({ text: p.text, app: alone && idsOf(i).some(id => APP_MESSAGE_ID.test(id)), at: timeOf(e) }));
+  });
   const said: SaidBefore = {
     unread: false,
     async inNew() {
       if (!chat.start) return true;
-      for (const e of earlier()) if (await sources.typed?.(agentId, e.item.text, e.at || 0).catch(() => null)) return true;
+      // Not knowing is yes: then these words don't count.
+      for (const e of earlier()) if (await sources.typed?.(agentId, e.text, e.at || 0).catch(() => true)) return true;
       return false;
     },
-    async dictated(text, at) {
-      const mine = await sources.recording?.(agentId, text, at).catch(() => null);
-      if (!mine) return false;
+    async dictated(recording, text) {
       for (const e of earlier()) {
-        // One typed in the app has its own proof, and a part of a joined row never had the recording.
-        if (e.item.part || idsOf(e.item).some(id => APP_MESSAGE_ID.test(id)) || !sameWords(e.item.text, text)) continue;
-        // Without a time nobody knows which recording it goes with.
-        if (!Number.isFinite(e.at) || (await sources.recording!(agentId, e.item.text, e.at).catch(() => mine))?.id === mine.id) return true;
+        // One typed in the app has its own proof; what is joined in one row has none, so there it can be this recording's.
+        if (e.app || !sameWords(e.text, text)) continue;
+        const its = await sources.recording?.(agentId, e.text, e.at).catch(() => null);
+        // Not found, or without a time: it can be this recording's, unless it came before that began.
+        if (its ? its.id === recording.id : !(e.at < recording.from)) return true;
       }
-      return said.unread = !chat.start && !(timeOf(chat.entries[0]!) < mine.from);
+      return said.unread = !chat.start && !(timeOf(chat.entries[0]!) < recording.from);
     },
   };
   return said;

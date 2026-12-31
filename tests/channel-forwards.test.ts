@@ -326,13 +326,13 @@ test("Needs you: a forward isn't read as an answer to the open card; the develop
   assert.equal(await state(), "open");
   sent.length = replied.length = 0;
   for (const [i, text] of [forwardOf("A"), paseo(forwardOf("A")), paseo(forwardOf("A"), forwardOf("use the daily job"))].entries()) {
-    tail = [{ type: "user_message", text }];
+    tail = [{ type: "user_message", text, messageId: "msg_1766000000000_ab" }];
     now += 60_000; await inbox.turnStarted(main, `f${i}`);
     assert.equal(await state(), "open", "someone else's A is no answer");
     assert.deepEqual([sent, replied], [[], []]);
     await inbox.turnEnded(main, { kind: "completed" }, `f${i}`);
   }
-  tail = [{ type: "user_message", text: paseo(forwardOf("A", "go with the daily job")) }];
+  tail = [{ type: "user_message", text: paseo(forwardOf("A", "go with the daily job")), messageId: "msg_1766000000000_cd" }];
   now += 60_000; await inbox.turnStarted(main, "t3");
   assert.deepEqual(sent, ["go with the daily job"], "only their own words are read");
   assert.equal(replied.length, 1);

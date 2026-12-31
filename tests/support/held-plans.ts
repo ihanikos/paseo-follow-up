@@ -59,7 +59,7 @@ export async function heldFixture(t: T, o: { /** Since when Follow-up remembers 
     projects: { list: async () => ({ entries: world.projects.map(p => ({ projectId: p.id, projectName: p.name })) }) },
   } as unknown as OverseerPaseo;
   const sources = { ledger: async () => ledger, defer: async () => false, session: async () => false, schedule: async () => false,
-    sent: async () => { if (!world.sent) throw new Error("a record that can't be read"); return world.sent; }, typed: async (_agentId: string, text: string) => world.dictated.find(words => text === words) ?? null };
+    sent: async () => { if (!world.sent) throw new Error("a record that can't be read"); return world.sent; }, recording: async (_agentId: string, text: string, at: number) => world.dictated.includes(text) ? { id: `rec-${at}`, words: text, from: at - 500 } : null };
   const stops: (() => Promise<void> | void)[] = [];
 
   await writeFile(join(root, ASKED_FILE), JSON.stringify({ version: 1, since: o.since ?? NOW - 72 * 60 * 60_000, uses: [] }));

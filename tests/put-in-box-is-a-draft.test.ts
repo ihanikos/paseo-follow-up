@@ -3,7 +3,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { Store } from "../server/store";
-import { turnEnded } from "../server/turn-events";
+import { settleFromChat, turnEnded } from "../server/turn-events";
+import { Inbox, type AgentInfo } from "../server/inbox";
+import type { NeedsYouCall, NeedsYouRecord } from "../shared/brief";
 import type { Ledger, Sources } from "../server/inbox-classifier";
 import { needsYou } from "../shared/attention";
 import { answerMessage, answeredInChat, chatPick, dropUnsentAnswers, questionSchema, type Question } from "../shared/questions";
@@ -76,6 +78,38 @@ test("invariant 292: at a turn's end only a message of the developer's settles a
   assert.equal(await settled(plain, sourcesWith()), null, "nobody can say who sent it");
   assert.equal(await settled(undefined, sourcesWith()), null);
   assert.equal(await settled(APP, { ...sourcesWith(), sent: async () => ({ ids: [], texts: [text] }) }), null, "a record says that a program sent it");
+});
+
+test("invariant 292: at a turn's start a message of the developer's settles it at once; any other leaves it open for the agent", async t => {
+  const plain = "8f14e45f-ceea-467f-a0e6-9d2c1f3b7a55", text = answerMessage(question(), "A"), ME = "main-agent";
+  const run = async (messageId: string, o: { before?: "developer" | `agent:${string}`; after?: "developer" } = {}) => {
+    const s = await storeWith(t), replied: string[][] = [], no = async () => false;
+    const main: AgentInfo = { id: ME, workspaceId: "w1", parentAgentId: null, title: "Main", status: "idle", archivedAt: null, updatedAt: new Date(clock).toISOString(), lastUserMessageAt: null, requiresAttention: false, attentionReason: null };
+    let items: unknown[] = [{ type: "user_message", text: "Set up the export", messageId: APP }, { type: "assistant_message", text: "Which one?" }], call: NeedsYouRecord | null = null, now = clock;
+    const sources: Sources = { ledger: async () => (await inbox.store.snapshot()).ledger, defer: no, session: no, schedule: no };
+    const inbox: Inbox = testStore(Inbox, await tempDir(t, "follow-draft-inbox-"), {
+      enabled: async () => ({ enable_inbox: true, enable_finish_flags: true }), sources, now: () => now, graceMs: 5, settleMs: 20, settleStepMs: 5,
+      directory: { agents: async () => [main], agent: async () => main, tail: async () => items, workspaces: async () => new Map() },
+      briefs: { sink: async () => undefined, call: async () => call, pr: async () => null, prs: async () => [], sentByDeveloper: async (id: string, words: string) => settleFromChat(s.store, "w1", id, [words]), replied: async (_id: string, ids: string[]) => { replied.push(ids); } },
+    } as never);
+    const choice = async () => (await s.q()).answer?.choice ?? null;
+    await inbox.turnStarted(main, "t1");
+    const ask: NeedsYouCall = { ask: "Pick a bucket", kind: "decision", decisions: [{ question: "Bucket", options: [{ label: "The cold archive" }, { label: "The shared reports bucket" }], recommend: 0 }] };
+    call = { at: now, turnId: "t1", call: ask }; await inbox.turnEnded(main, { kind: "completed" }, "t1");
+    now += 60_000; replied.length = 0;
+    if (o.before) await inbox.noteDelivery(ME, messageId, o.before);
+    items = [{ type: "user_message", text, messageId }];
+    await inbox.turnStarted(main, "t2");
+    const start = await choice(), asked = replied.length;
+    if (o.after) await inbox.noteDelivery(ME, messageId, o.after);
+    await turnEnded(s.store, ME, { kind: "completed" }, "t2", [...items, { type: "assistant_message", text: "On it." }], { interruption: null, guarded: false, sources });
+    return { start, end: await choice(), asked };
+  };
+  assert.deepEqual(await run(APP), { start: "A", end: "A", asked: 0 }, "sent from the message box");
+  assert.deepEqual(await run(plain, { before: "developer" }), { start: "A", end: "A", asked: 0 }, "delivered for them");
+  assert.deepEqual(await run(plain, { after: "developer" }), { start: null, end: "A", asked: 1 }, "Follow-up's list knew it only later: nothing is lost");
+  assert.deepEqual(await run(plain), { start: null, end: null, asked: 1 }, "nobody can say who sent it: the agent records it, and is told");
+  assert.deepEqual(await run(plain, { before: "agent:a2" }), { start: null, end: null, asked: 0 });
 });
 
 test("invariant 292: the developer's own draft around it and an edited note still count; the note is what was sent", async t => {

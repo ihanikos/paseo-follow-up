@@ -179,6 +179,13 @@ test("dictated words count for the first message that has them, and each recordi
   assert.equal(await allows(chat(true, row(1, 0), no, row(2, 20_000))), false, "what they took back stays taken back");
   assert.deepEqual(await f.theirs(row(1, 0), { ...row(1, 20_000), id: `smart-session-resend-0f1e2d3c-1111-4222-8333-444455556666-${id(1)}` }), [said], "sent again by Smart Session it is the same message");
   assert.deepEqual(await f.theirs({ user: said, id: app(-2_000), at: AT - 2_000 }, row(1, 0)), [said, said], "typed in the app, it has a record of its own");
+  // Paseo joined the first one with another message: that row allows nothing, and it had the recording all the same.
+  const marked = (body: string, n: number) => `${body}\n\n<paseo-message kind="user-message" message-id="${id(n)}" length="${body.length}"/>`;
+  assert.deepEqual(await f.theirs({ user: `${marked("Hello there", 3)}\n\n${marked(said, 1)}`, id: id(4), at: AT }, row(2, 20_000)), []);
+  // Its recording can't be found any more, or nobody can look: the words never count without it.
+  const looks = (recording: typeof f.sources.recording) => async (...rows: ReturnType<typeof row>[]) => (await theirMessages(chat(true, ...rows), ME, { ...f.sources, recording }, { id: "t1", at: null }, AT + 30_000)).filter(m => !m.maybe).map(m => m.id);
+  assert.deepEqual(await looks(async () => { throw new Error("EIO"); })(row(1, 0), row(2, 20_000)), []);
+  assert.deepEqual(await looks(async (a, text, at) => at === AT ? null : f.sources.recording!(a, text, at))(row(1, 0), row(2, 20_000)), []);
   // The chat goes on before what was read: whether these are the first depends on whether that reaches back to the recording.
   assert.equal(await allows(chat(false, row(1, 0))), false, "an earlier one may stand in the part nobody read");
   assert.equal(await allows(chat(false, { user: "Hello", id: app(-6_000), at: AT - 6_000 }, row(1, 0))), true);

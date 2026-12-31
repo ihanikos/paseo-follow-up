@@ -73,9 +73,9 @@ test("the same words in another agent's chat, or in a later message, aren't thei
   assert.equal(await f.own(a.id, a.prompt.replace("login", "logout")), null, "a changed first message");
 });
 
-test("the words of New count for one message, the first that carries them; dictated ones each time", async t => {
+test("the words of New count for one message, the first that carries them; dictated ones once for each recording", async t => {
   const f = await setup(t), a = await f.start({ source: WORDS, typed: ["words"] }), FIRST = "8f14e45f-ceea-467f-a0e6-9d2c1f3b7a55", COPY = "0f1e2d3c-1111-4222-8333-444455556666";
-  const sources = { ...f.sources, typed: async (id: string, text: string, at: number, again?: boolean) => (again ? null : await f.service.typedFor(id, text, at)) ?? (text === "Thanks" ? text : null) };
+  const sources = { ...f.sources, recording: async (_id: string, text: string, at: number) => text === "Thanks" ? { id: `rec-${at}`, words: text, from: at - 500 } : null };
   const read = async (rows: { text: string; id: string }[], start = true) => {
     const chat = async () => ({ start, entries: rows.map((r, i) => ({ seqStart: i, turnId: "t1", timestamp: new Date(NOW + i * 1_000).toISOString(), item: { type: "user_message", text: r.text, messageId: r.id } })) });
     const said = (await theirMessages(chat, a.id, sources, { id: "t1", at: null }, NOW + 60_000, () => null, true)).filter(m => !m.maybe).map(m => [m.id, m.text]);
@@ -86,7 +86,7 @@ test("the words of New count for one message, the first that carries them; dicta
   assert.deepEqual(await read([first, copy]), [[[FIRST, WORDS]], []], "a copy is nobody's word, and nothing older stands behind it for a start");
   assert.deepEqual(await read([copy], false), [[], []], "the chat goes on before it, so it isn't the first");
   assert.deepEqual(await read([first, { text: a.prompt, id: `smart-session-resend-0f1e2d3c-1111-4222-8333-444455556666-${FIRST}` }]), [[[FIRST, WORDS]], [WORDS]], "sent again by Smart Session it is the same message");
-  assert.deepEqual((await read([first, thanks("d1"), thanks("d2")]))[1], ["Thanks", "Thanks", WORDS], "dictated words count each time");
+  assert.deepEqual((await read([first, thanks("d1"), thanks("d2")]))[1], ["Thanks", "Thanks", WORDS], "spoken twice, they count twice");
 });
 
 test("the record keeps places, never the words, and the app's copy has neither", async t => {
