@@ -194,16 +194,17 @@ export class TerminalRuns {
   /** This terminal showed a sign-in. */
   async signedIn(terminal: string): Promise<void> { for (const [id, run] of this.runs) if (run.terminal === terminal && !run.signIn) { run.signIn = true; await this.save(id, run); } }
   /**
-   * Whether an ask's command, opened in a terminal, still has an end to tell: it didn't run yet, it runs, or it ended and
-   * that isn't told. Once its tab is gone, only an end the next look tells. A Run says so on its card (`marked`).
+   * Whether an ask's command, run on a card or opened in a terminal, still has an end to tell: it was typed or its tab
+   * opened and it didn't run yet, it runs, or it ended and that isn't told. Once its tab is gone, only what the next look
+   * tells. Asked of the run and not of the card: a later card for the same command hears this run's end too.
    */
   async pending(workspaceId: string, command: string): Promise<boolean> {
     await this.restoring;
     for (const [id, run] of this.runs) {
-      if (run.terminal || run.workspaceId !== workspaceId || run.command !== command) continue;
-      const events = await this.events(id); if (!events) continue;
+      if (run.worked || run.workspaceId !== workspaceId || run.command !== command) continue;
+      const events = await this.events(id); if (!events) { if (run.marked !== undefined) return true; continue; }
       const ends = terminalEnds(events).filter(e => isTheCommand(command, e.command)).length, untold = ends > run.told, runs = starts(run, events.at(-1));
-      if (await this.gone(id, run, events) ? untold && !runs : !ends || untold || runs) return true;
+      if (await this.gone(id, run, events) ? (runs ? !!run.terminal && !untold : untold) : untold || runs || (run.terminal ? run.marked !== undefined : !ends)) return true;
     }
     return false;
   }

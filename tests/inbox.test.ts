@@ -191,10 +191,10 @@ function fake(agents: AgentInfo[], tails: Record<string, unknown[]> = {}, pauses
   return { directory, none, cleared, pauses };
 }
 const agent = (patch: Partial<AgentInfo> & { id: string }): AgentInfo => ({ workspaceId: "w1", parentAgentId: null, title: "Main", status: "idle", archivedAt: null, updatedAt: T0, lastUserMessageAt: null, requiresAttention: false, attentionReason: null, ...patch });
-async function service(agents: AgentInfo[], options: { directory?: Partial<Directory>; briefs?: BriefHost; tails?: Record<string, unknown[]>; sources?: Partial<Sources>; pauses?: GuardPause[]; now?: () => number; enable_inbox?: boolean; dir?: string } = {}) {
+async function service(agents: AgentInfo[], options: { directory?: Partial<Directory>; briefs?: BriefHost; tails?: Record<string, unknown[]>; sources?: Partial<Sources>; pauses?: GuardPause[]; now?: () => number; enable_inbox?: boolean; dir?: string; commandPending?: () => Promise<boolean> } = {}) {
   const dir = options.dir ?? fileTempDir("inbox-");
   const f = fake(agents, options.tails, options.pauses ?? null);
-  const inbox = testStore(Inbox, dir, { enabled: async () => ({ enable_inbox: options.enable_inbox ?? true, enable_inbox_pr_closed: true }), directory: { ...f.directory, ...options.directory }, briefs: options.briefs, sources: { ...f.none, ...options.sources }, guard: async () => options.pauses ?? null, graceMs: 5, now: options.now ?? (() => Date.parse(at(1))) });
+  const inbox = testStore(Inbox, dir, { enabled: async () => ({ enable_inbox: options.enable_inbox ?? true, enable_inbox_pr_closed: true }), directory: { ...f.directory, ...options.directory }, briefs: options.briefs, commandPending: options.commandPending, sources: { ...f.none, ...options.sources }, guard: async () => options.pauses ?? null, graceMs: 5, now: options.now ?? (() => Date.parse(at(1))) });
   return { inbox, cleared: f.cleared, done: () => rm(dir, { recursive: true, force: true }) };
 }
 const mark = async (inbox: Inbox) => inbox.store.mutate(s => { s.importedAt = T0; s.lastSeen = at(1); s.primedAt = T0; s.notifiedAt = T0; });
@@ -1060,10 +1060,10 @@ test("D3: a delegated child that moved on leaves no finish and closes its card, 
 test("D3: a delegated child's card stays while its command runs, so the child hears how it ended", async t => {
   const edit = [{ type: "tool_call", name: "Edit", status: "completed", detail: { type: "edit", filePath: "a.ts" } }];
   for (const wrote of [false, true]) for (const asks of [false, true]) await t.test(`${asks ? "the command waits for the developer" : "it runs"}${wrote ? ", the developer wrote to the child" : ""}`, async () => {
-    let now = Date.parse(at(1)), stated = true;
+    let now = Date.parse(at(1)), stated = true, pending = true;
     const child = agent({ ...childEvent });
     const briefs: BriefHost = { sink: async () => {}, pr: async () => null, workspaceId: async () => childEvent.workspaceId, call: async () => stated ? { at: now, turnId: "t1", call: { kind: "action", ask: "Rotate the staging API key", command: "make rotate" }, questionIds: [] } : null };
-    const { inbox, done } = await service([agent({ id: "parent" }), child], { briefs, now: () => now, directory: { turnItems: async () => edit } });
+    const { inbox, done } = await service([agent({ id: "parent" }), child], { briefs, now: () => now, commandPending: async () => pending, directory: { turnItems: async () => edit } });
     const hears = async () => (await inbox.commandBriefs(childEvent.workspaceId, "make rotate")).map(b => b.agentId);
     const flagged = async () => { await inbox.refreshDirectory(); return (await inbox.list()).rows.filter(r => r.needs).map(r => r.agentId); };
     try {
@@ -1077,7 +1077,7 @@ test("D3: a delegated child's card stays while its command runs, so the child he
       const during = (await inbox.store.snapshot()).entries.child.brief!;
       assert.deepEqual([during.id, during.state, await hears()], [id, "open", ["child"]]);
       // It failed: the ask is back, and the next turn that changes something ends it as any other.
-      await inbox.commandIs("child", id, { ran: { code: 2, ms: 900, at: at(3) } });
+      await inbox.commandIs("child", id, { ran: { code: 2, ms: 900, at: at(3) } }); pending = false;
       if (!wrote) assert.deepEqual(await flagged(), ["child"]);
       now += 60_000;
       await inbox.turnEnded(child, { kind: "completed" }, "t3");

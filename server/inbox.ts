@@ -352,7 +352,7 @@ export type InboxOptions = {
   settleMs?: number; settleStepMs?: number;
   /** The Overseer's agent id: it never counts in Needs you; list() returns its row apart (1.4.0-beta.0). */
   overseer?: () => Promise<string | null>;
-  /** Whether an ask's command, typed in a terminal, still has an end to tell (TerminalRuns.pending). */
+  /** Whether an ask's command still has an end to tell (TerminalRuns.pending). */
   commandPending?: (workspaceId: string, command: string) => Promise<boolean>;
   /** Agents a live alert names (server/alerts.ts): their own paused inference steps aside (`besideAlert`, invariant 262). */
   alerted?: () => Promise<ReadonlySet<string>>;
@@ -860,10 +860,10 @@ export class Inbox {
     }
   }
 
-  /** Whether its open card's command has an end to tell: its Run says so on the card, a terminal's tab in its own run. */
+  /** Whether its open card's command has an end to tell. */
   private async commandPending(agentId: string): Promise<boolean> {
     const b = (await this.store.snapshot()).entries[agentId]?.brief;
-    return b?.state === "open" && (!!b.running || !!b.command && !!b.workspaceId && !!await this.o.commandPending?.(b.workspaceId, b.command).catch(() => false));
+    return b?.state === "open" && !!b.command && !!b.workspaceId && !!await this.o.commandPending?.(b.workspaceId, b.command).catch(() => false);
   }
 
   /**
