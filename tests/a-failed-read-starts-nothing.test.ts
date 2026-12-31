@@ -2,10 +2,13 @@
 // on (fleet.json): a read that failed for a moment never starts a second Assistant, and nothing is saved over the file.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFile, writeFile } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { link, lstat, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Overseer, type OverseerPaseo } from "../server/overseer";
 import type { CardClick } from "../shared/card-prs";
+import { AgentActions } from "../server/agent-actions";
 import { FleetStore } from "../server/fleet";
 import { rm, tempDir, trackPersistence } from "./support/store-temp-dir";
 import { unreadable } from "./support/unreadable";
@@ -99,6 +102,36 @@ test("a press on a card while the presses can't be read keeps the earlier ones a
   await f.overseer.turnStarted("ov-1"); assert.equal(await cards(), 0, "each once");
 });
 
+/** Gives whatever reads or saves meanwhile the time to get as far as it can. `done`: it can't get any further. */
+async function asFarAsItGets(f: { path: string }, done: () => boolean) { for (let i = 0; i < 500 && !done(); i++) await lstat(f.path); }
+
+test("a read of the Assistant from before it was replaced never makes the old one the last known", async t => {
+  const f = await assistant(t); f.archived.add("ov-1"); let replaced = false, old: Promise<unknown> | null = null, letGo: Promise<void> | null = null;
+  const create = f.paseo.workspaces.create.bind(f.paseo.workspaces);
+  f.paseo.workspaces.create = (async (...args: Parameters<typeof create>) => {
+    // A pipe in the file's place: this read holds until something is written into it.
+    const text = await readFile(f.path, "utf8"), pipe = `${f.path}.pipe`; execFileSync("mkfifo", [pipe]); await link(pipe, `${pipe}.link`); await rename(`${pipe}.link`, f.path);
+    old = f.overseer.state(); letGo = asFarAsItGets(f, () => replaced).then(() => writeFile(pipe, text));
+    return create(...args);
+  }) as typeof create;
+  await f.overseer.ensure(f.paseo); replaced = true; await Promise.all([old, letGo]);
+  assert.equal((await json(f.path)).agentId, "ov-2"); await unreadable(f.path);
+  assert.equal((await f.overseer.state()).agentId, "ov-2");
+});
+
+test("an earlier try's message that goes while the Assistant is replaced doesn't bring the old one back", async t => {
+  const f = await assistant(t); await writeFile(f.path, JSON.stringify({ ...f.saved, error: "An invented earlier failure" }));
+  let replaced = false, restart: Promise<unknown> | null = null;
+  const save = (f.overseer as unknown as { save(s: unknown): Promise<void> }).save.bind(f.overseer);
+  (f.overseer as unknown as { save(s: { agentId: string }): Promise<void> }).save = async s => {
+    // Between the read that cleared the message and its save, the developer replaces the Assistant.
+    if (s.agentId === "ov-1" && !restart) { restart = f.overseer.restart(f.paseo).then(() => { replaced = true; }); await asFarAsItGets(f, () => replaced); }
+    await save(s);
+  };
+  assert.equal(await f.overseer.ensure(f.paseo), "alive"); assert.ok(restart, "the message was cleared"); await restart;
+  assert.deepEqual([(await json(f.path)).agentId, (await f.overseer.state()).agentId, f.made], ["ov-2", "ov-2", ["workspace", "agent"]]);
+});
+
 // ---------- which host the Assistant lives on (server/fleet.ts) ----------
 
 const record = (assistantHost: string) => ({ assistantHost, assistantLabel: assistantHost === "srv-lap" ? "laptop" : "dev-box", here: "srv-dev", hosts: [{ id: "srv-dev", label: "dev-box" }, { id: "srv-lap", label: "laptop" }], at: NOW });
@@ -137,4 +170,19 @@ test("a host that doesn't know yet where the Assistant lives starts none and tel
 test("rows from the other hosts that can't be read are no reason to stop: the app hands them over again", async t => {
   const f = await hosts(t, "srv-dev"), path = join(f.dir, "fleet-rows.json"); await writeFile(path, JSON.stringify({ version: 1, hosts: [] })); await unreadable(path);
   await f.fleet.known(); assert.equal(f.fleet.runsHere(), true);
+});
+
+test("a start that names its host is refused while the hosts can't be read, and never runs here instead", async t => {
+  const f = await hosts(t, "srv-dev"), back = await unreadable(f.path); await f.fleet.load();
+  for (const host of ["laptop", "srv-lap", "dev-box", "nowhere"]) assert.throws(() => f.fleet.recordFor(host), /couldn't read fleet\.json/, host);
+  for (const host of [undefined, "", " "]) assert.equal(f.fleet.recordFor(host), null, "no host named: here, as before");
+  // The three tools that take a host, each with nothing it could start.
+  const never = new Proxy({}, { get: (_t, name) => { throw new Error(`went on to ${String(name)}`); } }), fleet = { record: (host?: string) => f.fleet.recordFor(host), queueDispatch: () => { throw new Error("queued"); } };
+  const agent = new AgentActions({ rpc: never, fleet } as never);
+  await assert.rejects(agent.run("a1", "dispatch", { source: "Descale the kettle", host: "laptop" }), /couldn't read fleet\.json/);
+  await back(); await f.fleet.known();
+  assert.equal(f.fleet.recordFor("laptop")?.hosts.length, 2);
+  const none = trackPersistence(f.dir, new FleetStore({ directory: join(f.dir, "none"), now: () => NOW })); await none.load();
+  assert.equal(none.recordFor("laptop"), null, "no file is one host: here");
+  assert.doesNotMatch(readFileSync(new URL("../index.server.ts", import.meta.url), "utf8"), /record: \(\) => fleet\.record\(\)/, "every tool that takes a host asks with it");
 });

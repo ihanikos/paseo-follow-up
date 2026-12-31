@@ -188,8 +188,8 @@ export type OverseerDeps = {
     merged(rows: readonly WorkstreamRow[]): WorkstreamRow[];
     hostOfAgent(agentId: string): { hostId: string; label: string; at: number; rows?: readonly { agentId: string | null; ask: string | null; title?: string | null }[] } | null;
     queue(host: { hostId: string; label: string }, agentId: string, text: string, by?: "developer"): Promise<{ id: string }>;
-    /** start_workspace's `host` (dispatch-starts-on-the-chosen-host, invariant 505): the hosts, and the queue for another's. */
-    record?(): FleetRecord | null;
+    /** start_workspace's `host` (dispatch-starts-on-the-chosen-host, invariant 505): the hosts (throws for a named one while they can't be read), and the queue for another's. */
+    record?(host?: string): FleetRecord | null;
     queueDispatch?(host: { hostId: string; label: string }, input: NonNullable<OutboxItem["dispatch"]>, text: string, start?: OutboxItem["start"]): Promise<{ id: string }>;
   };
 };
@@ -322,7 +322,12 @@ export class Overseer {
   }
   private last: OverseerState | null = null;
   /** The same for whoever starts, recreates, archives or saves one: throws when the file can't be read now (a-failed-read-is-not-nothing). */
-  async kept(): Promise<OverseerState> {
+  kept(): Promise<OverseerState> { return this.withFile(() => this.readState()); }
+  /** overseer.json's reads and saves go one after another: an older read never becomes the last known after a newer save, nor is it saved over one. Holds the file only, never a start. */
+  private fileLock: Promise<unknown> = Promise.resolve();
+  private withFile<T>(fn: () => Promise<T>): Promise<T> { const run = this.fileLock.then(fn, fn); this.fileLock = run.catch(() => undefined); return run; }
+  /** Only inside withFile, as `save`. */
+  private async readState(): Promise<OverseerState> {
     const read = overseerStateSchema.safeParse(await jsonIfThere(this.path));
     return { ...this.last = read.success ? read.data : { ...EMPTY_OVERSEER } };
   }
@@ -361,15 +366,17 @@ export class Overseer {
       const next: OverseerState = { version: 1, agentId: agent.id, workspaceId: workspace.id, startedAt: new Date(this.now()).toISOString(), generation: current.generation + 1, error: null,
         ...(current.agentId ? { before: [current.agentId, ...current.before ?? []].slice(0, BEFORE_MAX) } : {}),
         agent: { key: chosen.key, provider: chosen.provider.split("/")[0], model: chosen.provider.split("/").slice(1).join("/"), thinking: chosen.thinking, mode: chosen.mode } };
-      await this.save(next);
+      await this.withFile(() => this.save(next));
       await this.writeAsks().catch(() => undefined);
       await this.writeDigest().catch(() => undefined);
       // Off the reply path: follow.overseer-start awaits start(), and a stalled Paseo write must never hold it.
       this.nameLater(workspace.id, agent.id);
       return next;
     })().catch(async error => {
-      const s = await this.kept().catch(() => null);
-      if (s?.agentId) await this.save({ ...s, error: error instanceof Error ? error.message : String(error) }).catch(() => undefined);
+      await this.withFile(async () => {
+        const s = await this.readState();
+        if (s.agentId) await this.save({ ...s, error: error instanceof Error ? error.message : String(error) });
+      }).catch(() => undefined);
       throw error;
     }).finally(() => { this.starting = null; });
     return this.starting;
@@ -454,11 +461,13 @@ export class Overseer {
   private async recovered(s: OverseerState): Promise<OverseerState> {
     if (!s.error) return s;
     try {
-      const now = await this.kept();
-      if (now.agentId !== s.agentId || !now.error) return now;
-      const clear = { ...now, error: null };
-      await this.save(clear);
-      return clear;
+      return await this.withFile(async () => {
+        const now = await this.readState();
+        if (now.agentId !== s.agentId || !now.error) return now;
+        const clear = { ...now, error: null };
+        await this.save(clear);
+        return clear;
+      });
     } catch { return s; }
   }
 
@@ -941,7 +950,7 @@ export class Overseer {
     // The developer's words go to the new agent as theirs, and the issues by their keys: the agent reads those itself
     // (the-overseer-starts-what-the-developer-asked). The Assistant's task goes along as its own brief, never as the
     // developer's note. Work with no issue has no other home, so its task text is the source.
-    const where = resolveDispatchHost(args.host, this.d.fleet?.record?.() ?? null, "start_workspace");
+    const where = resolveDispatchHost(args.host, this.d.fleet?.record?.(args.host) ?? null, "start_workspace");
     if (where.kind === "refused") throw new Error(where.message);
     const { key, keys, also, brief, note } = await this.startWords(paseo, s, args, where.kind === "other" ? taskRef : task => askedKeys(parseSource(task), []));
     const source = key ?? args.task!;

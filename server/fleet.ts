@@ -104,6 +104,8 @@ export class FleetStore {
   flush(): Promise<void> { return this.writing; }
 
   record(): FleetRecord | null { return this.file.record; }
+  /** The same for a start that may name its host: while the hosts can't be read, a named one throws and never reads as this one. */
+  recordFor(host: string | undefined): FleetRecord | null { if (host?.trim() && this.unread) throw this.unread; return this.file.record; }
   /** Whether this worker runs the one-host jobs (the Assistant, the brief, Compass, the ranker, PR statistics). */
   runsHere(): boolean { return !this.unread && runsOneHostJobs(this.file.record); }
   /** The host the Assistant lives on when that isn't this one, by its label. Throws while that isn't known. */
