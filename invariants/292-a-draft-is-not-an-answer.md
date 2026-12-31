@@ -5,7 +5,7 @@
    starts with `Follow-up answer Qn (` and still names one answer: a letter alone or with that option's own label,
    "Something else" with words, or a question without options' words; the note and any words around it are read as
    sent (`chatPick`, `answeredInChat`). It settles at the turn's start (`BriefHost.sentByDeveloper`) and at its end
-   (`turnEnded`'s tail); an unrelated or ambiguous message leaves it open for the agent's `record_answer`. While the
+   (`settlePicks` on the turn's items, before the finished card is written, so a snooze the answer ends isn't kept), both only from a message of theirs (`only-their-message-counts`); an unrelated or ambiguous message leaves it open for the agent's `record_answer`. While the
    text really sits in the composer the chat's card shows a quiet "In <agent>'s message box, not sent yet" line,
    read live and never stored. The one-time repair `drop-unsent-answers` drops answers stored as `copied` or
    `in-chat` before 2.7. Supersedes invariant 20's waiting-to-be-sent part. The message that

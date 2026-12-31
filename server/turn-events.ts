@@ -2,7 +2,8 @@ import type { Store } from "./store";
 import type { State, Workspace } from "../shared/model";
 import { automaticHold, holdOnTurnEnd, holdSuperseded, liftHold } from "../shared/status";
 import { applyHistory, extractHistory } from "./discovery";
-import { turnPrompt } from "./inbox-classifier";
+import { turnPrompt, type Message, type Sources } from "./inbox-classifier";
+import { isTheirs } from "./sent-records";
 import { messageSender, wordsIn, isHeard, partsOf } from "../shared/message-sender";
 import { conversationGone } from "./agent-load";
 import { answeredInChat, anyAnsweredInChat } from "../shared/questions";
@@ -51,16 +52,13 @@ export async function turnStarted(store: Store, agent: { id: string; workspaceId
  * `newerTurn` is asked as the hold is written and once after: the turn that took this one's place can start in between,
  * and its own start then found no hold to lift (a-stopped-prompt-is-not-a-failed-turn).
  */
-export async function turnEnded(store: Store, agentId: string, outcome: TurnOutcome, turnId: string | null, items: unknown[] | null, o: { interruption: { turnId: string | null; at: string; kind: string } | null; guarded: boolean; newerTurn?: () => boolean; compaction?: boolean; ourSend?: boolean }): Promise<string | null> {
+export async function turnEnded(store: Store, agentId: string, outcome: TurnOutcome, turnId: string | null, items: unknown[] | null, o: { interruption: { turnId: string | null; at: string; kind: string } | null; guarded: boolean; newerTurn?: () => boolean; compaction?: boolean; ourSend?: boolean; sources: Sources }): Promise<string | null> {
   const w = agentTrackedWorkspace(await store.snapshot(), agentId);
   if (!w) return null;
   if (items) await store.mutateWorkspace(w.id, current => {
     if (tracksAgent(current, agentId)) applyHistory(current, extractHistory(items, current.inventory?.historyComplete ?? false, current.inventory?.historyError ?? null), null);
   });
-  // Invariant 292: a message the developer sent that carries a question's pick (Put in chat or Copy, then sent, edited
-  // or not) answers it, from the tail just read. No read of its own; the turn start does the same when the inbox reads.
-  const sent = items ? userTexts(items) : [];
-  if (anyAnsweredInChat(w.questions, sent)) await settleFromChat(store, w.id, agentId, sent);
+  if (items) await settlePicks(store, agentId, items, o.sources);
   const interruption = o.interruption;
   if ((outcome.kind === "canceled" || outcome.kind === "failed") && !o.guarded && interruption && w.mainAgentId === agentId) {
     const prompt = items ? turnPrompt(items).message?.text ?? null : null;
@@ -73,6 +71,20 @@ export async function turnEnded(store: Store, agentId: string, outcome: TurnOutc
     if (interruption.turnId && o.newerTurn?.()) await store.mutateWorkspace(w.id, current => { if (current.interruption?.turnId === interruption.turnId && automaticHold(current)) liftHold(current); });
   }
   return w.id;
+}
+
+/**
+ * Invariant 292: a message the developer sent that carries a question's pick (Put in chat or Copy, then sent, edited or
+ * not) answers it, from the turn just read (`items`). No read of its own; the turn start does the same when the inbox reads.
+ * Only from a message that is theirs (only-their-message-counts); who sent it is looked up only when one carries a pick.
+ * Both readers of a turn's end call it, and the second one finds nothing left to settle.
+ */
+export async function settlePicks(store: Store, agentId: string, items: readonly unknown[], sources: Sources): Promise<void> {
+  const w = agentTrackedWorkspace(await store.snapshot(), agentId);
+  if (!w || !anyAnsweredInChat(w.questions, userTexts([...items]))) return;
+  const theirs = await Promise.all(items.map(async i => userTexts([i]).length > 0 && await isTheirs(i as Message, agentId, sources)));
+  const sent = userTexts(items.filter((_, n) => theirs[n]));
+  if (anyAnsweredInChat(w.questions, sent)) await settleFromChat(store, w.id, agentId, sent);
 }
 
 /** Records the picks `texts` (the developer's messages to `agentId`) carry on the workspace's open questions (invariant 292). */

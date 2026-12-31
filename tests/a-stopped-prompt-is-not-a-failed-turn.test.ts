@@ -21,6 +21,7 @@ import { testQueue } from "./support/queue";
 import { testStore, tempDir } from "./support/store-temp-dir";
 
 const T0 = "2026-12-20T09:00:00.000Z";
+const sources = { ledger: async () => [], defer: async () => false, session: async () => false, schedule: async () => false };
 const FAILED = { kind: "failed" as const, error: { message: "prompt_check: the turn was stopped before its prompt was checked" } };
 const agent = (patch: Partial<AgentInfo> & { id: string }): AgentInfo => ({ workspaceId: "w1", parentAgentId: null, title: "Ferry times", status: "idle", archivedAt: null, updatedAt: T0, lastUserMessageAt: null, requiresAttention: false, attentionReason: null, ...patch });
 
@@ -216,7 +217,7 @@ for (const starts of ["before the end is read", "just before the hold is written
     if (starts === "while the hold is written" && asked === 1) start();
     return newer;
   };
-  await turnEnded(store, "main", { kind: "canceled", reason: "Interrupted" }, "t1", [], { interruption: { turnId: "t1", at: T0, kind: "canceled" }, guarded: false, newerTurn });
+  await turnEnded(store, "main", { kind: "canceled", reason: "Interrupted" }, "t1", [], { interruption: { turnId: "t1", at: T0, kind: "canceled" }, guarded: false, newerTurn, sources });
   await started;
   const w = (await store.snapshot()).workspaces[0]!;
   assert.equal(!!w.hold, starts === "never"); assert.equal(!!w.interruption, starts === "never");
@@ -226,10 +227,10 @@ for (const starts of ["before the end is read", "just before the hold is written
 for (const hold of ["the developer's Stop of the newer turn", "a hold that is already there"] as const) test(`a late failure of an older turn leaves ${hold} alone`, async t => {
   const store = testStore(Store, await tempDir(t, "stopped-late-"));
   await store.mutate(s => { s.workspaces.push(workspace({ id: "w1", mainAgentId: "main", ...(hold.startsWith("a hold") ? { hold: "Waiting for the new map" } : {}) })); });
-  if (!hold.startsWith("a hold")) await turnEnded(store, "main", { kind: "canceled", reason: "Interrupted" }, "t2", [], { interruption: { turnId: "t2", at: T0, kind: "canceled" }, guarded: false, newerTurn: () => false });
+  if (!hold.startsWith("a hold")) await turnEnded(store, "main", { kind: "canceled", reason: "Interrupted" }, "t2", [], { interruption: { turnId: "t2", at: T0, kind: "canceled" }, guarded: false, newerTurn: () => false, sources });
   const before = (await store.snapshot()).workspaces[0]!;
   assert.ok(before.hold);
-  await turnEnded(store, "main", { kind: "failed", error: { message: "Provider overloaded (529)" } }, "t1", [], { interruption: { turnId: "t1", at: T0, kind: "failed" }, guarded: false, newerTurn: () => true });
+  await turnEnded(store, "main", { kind: "failed", error: { message: "Provider overloaded (529)" } }, "t1", [], { interruption: { turnId: "t1", at: T0, kind: "failed" }, guarded: false, newerTurn: () => true, sources });
   const w = (await store.snapshot()).workspaces[0]!;
   assert.deepEqual([w.hold, w.interruption], [before.hold, before.interruption]);
 });

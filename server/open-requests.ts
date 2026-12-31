@@ -3,7 +3,7 @@ import { z } from "zod";
 import { JsonFileStore } from "./json-file-store";
 import type { ChatTail, TailRow } from "./chat-tail";
 import { idsOf, isResent, type Sources } from "./inbox-classifier";
-import { judgedAt, maybeTheirs, replyWords, saidInNew, seenBefore, sentAt, shownBefore, theirOwn, type PromptItem } from "./start-workspace";
+import { judgedAt, maybeTheirs, replyWords, saidBefore, seenBefore, sentAt, shownBefore, theirOwn, type PromptItem } from "./start-workspace";
 import { aboutAnother } from "./their-word-gate";
 import { textHash } from "../shared/dispatch";
 import { ownWords } from "../shared/agent-text.mjs";
@@ -152,7 +152,8 @@ export async function findQuote(asked: string, chats: readonly Chat[], sources: 
   for (const chat of chats) {
     const rows: TailRow[] = [];
     let start = false;
-    const own = (i: number) => theirOwn(itemOf(rows[i]!) as PromptItem, timeOf(rows[i]!) ?? now, chat.agentId, sources, saidInNew({ entries: rows, start }, i, chat.agentId, sources));
+    const saidAt = (i: number) => saidBefore({ entries: rows, start }, i, chat.agentId, sources);
+    const own = (i: number, earlier = saidAt(i)) => theirOwn(itemOf(rows[i]!) as PromptItem, timeOf(rows[i]!) ?? now, chat.agentId, sources, earlier);
     /** What the Assistant said right before a row, up to the message before it. `whole`: that was reached. */
     const before = async (i: number): Promise<{ said: string; whole: boolean }> => {
       const answer = (rows[i]!.item as { text?: unknown } | null)?.text;
@@ -202,7 +203,9 @@ export async function findQuote(asked: string, chats: readonly Chat[], sources: 
         // The same limit wherever a page happens to end.
         if (now - (timeOf(rows[i]!) ?? now) > QUOTE_BACK_MS) { seen = rows.length; back = now - QUOTE_BACK_MS; break; }
         if (item?.type !== "user_message" || typeof item.text !== "string" || places(wordsIn(item.text), quote).next().done) continue;
-        const theirs = await own(i);
+        const earlier = saidAt(i), theirs = await own(i, earlier);
+        // An earlier message can have this recording: the page before this one tells.
+        if (earlier.unread && !last) { seen--; return null; }
         // What nobody can tell is theirs is "can't be checked", not "isn't theirs": sent with Dictation while more stood in the box, too.
         if (!theirs && !hitsIn(item.text, quote).next().done && await maybeTheirs(item as PromptItem, chat.agentId, sources)) { unsure = true; continue; }
         // Only a part of it can be theirs: what they typed in New.
