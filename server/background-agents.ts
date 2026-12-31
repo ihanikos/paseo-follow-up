@@ -45,6 +45,7 @@ export class BackgroundAgents {
     return !isRecovery(request.labels) && await this.check(request.agentId, async () => request) || await this.check(request.agentId, refresh);
   }
   get ids() { return [...this.known]; }
+  forget(ids: Iterable<string>) { for (const id of ids) this.known.delete(id); }
   /** Agents found before a restart (background-agents.json), so the hook keeps skipping them. They count as older than those known already. */
   seed(ids: unknown) { if (Array.isArray(ids)) this.known = new Set([...new Set([...ids.filter((id): id is string => typeof id === "string"), ...this.known])].slice(-this.limit)); }
 }
@@ -54,7 +55,7 @@ export class BackgroundAgents {
  * what is saved into `agents` and returns the save. An agent found before the lock was held is said once
  * (nothing-from-before-the-lock-is-kept): nothing is written yet, and it joins what the previous worker saved last.
  */
-export function backgroundAgentsFile(directory: string, agents: Pick<BackgroundAgents, "ids" | "seed">): () => Promise<void> {
+export function backgroundAgentsFile(directory: string, agents: Pick<BackgroundAgents, "ids" | "seed" | "forget">): () => Promise<void> {
   const path = join(directory, "background-agents.json");
   const read = () => { try { agents.seed((JSON.parse(readFileSync(path, "utf8")) as { agents?: unknown } | null)?.agents); } catch { /* none yet */ } };
   let writing = Promise.resolve();
@@ -69,6 +70,6 @@ export function backgroundAgentsFile(directory: string, agents: Pick<BackgroundA
   };
   read();
   const before = new Set(agents.ids);
-  const lock = untilLock(directory, () => { const found = agents.ids.some(id => !before.has(id)); read(); return found ? save() : undefined; });
+  const lock = untilLock(directory, () => { const found = agents.ids.some(id => !before.has(id)); agents.forget(before); read(); return found ? save() : undefined; });
   return save;
 }

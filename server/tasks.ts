@@ -19,7 +19,7 @@ import { addedChecks, changeRequestOnly, conditionId, inProgressHolds, isCapped,
 import { onlyOlderReplies } from "../shared/pr-ownership";
 import { prQueueState, queueProblem, queueStuck } from "../shared/merge-queue";
 import { FIX_ONLY_LINE, type ReviewComments } from "../shared/pr-workflow";
-import { fullRefOf } from "../shared/forge";
+import { forgeOf, fullRefOf } from "../shared/forge";
 import { parkedNote } from "../shared/person-wait";
 
 function fingerprint(value: unknown): string { return createHash("sha256").update(JSON.stringify(value)).digest("hex"); }
@@ -30,6 +30,7 @@ function fingerprint(value: unknown): string { return createHash("sha256").updat
 export type TaskWording = { reviewFix?: (repo: string) => string | null; github?: (repo: string) => boolean;
   /** The repository's Review comments setting (shared/pr-workflow.ts REVIEW_COMMENTS). Undefined: "reply". */
   reviewComments?: (repo: string) => ReviewComments;
+  /** Whether agents answer on this GitLab project themselves (server/pr-workflow.ts). Undefined: no. */ gitlabReplies?: (repo: string) => boolean;
   /** Since when a waiting task's fact goes to its own agent (shared/wait-wakes.ts). Null or undefined: it doesn't (off, or its dry run). */
   wakesSince?: () => number | null };
 /** What the main agent's messages may carry: every open task but the repairs a PR's own agent has (shared/owner-repairs.ts). */
@@ -102,7 +103,7 @@ export function openTasks(w: Workspace, now = Date.now(), wording: TaskWording =
       // Fix only: the title asks for the fix and says people own every comment; no word of a reply reaches the agent.
       const title = comments === "fix"
         ? (fix ? `Use ${fix} for ${fullRefOf(pr.repo, pr.number)} (${reason}): ${FIX_ONLY_LINE}` : `Address review comments on ${fullRefOf(pr.repo, pr.number)} (${reason}): read the open threads, fix, then ${FIX_ONLY_LINE}`)
-        : fix ? `Use ${fix} for ${fullRefOf(pr.repo, pr.number)} (${reason})` : `Address review comments on ${fullRefOf(pr.repo, pr.number)} (${reason}): read the unresolved threads, fix, push, then reply and resolve`;
+        : fix ? `Use ${fix} for ${fullRefOf(pr.repo, pr.number)} (${reason})` : `Address review comments on ${fullRefOf(pr.repo, pr.number)} (${reason}): read the unresolved threads, fix, push, then ${forgeOf(pr.repo) !== "gitlab" ? "answer with pr_reply and pr_resolve" : wording.gitlabReplies?.(pr.repo) ? "reply and resolve" : "put your answers in your last message"}`;
       // Invariant 305: a change request with no open thread is the review itself, never the head, so the agent's own push
       // doesn't make the same review new work; a newer review is. Without the review's identity (older snapshots) the head stands in.
       const identity = !threads.length && s.changesRequested ? ["changes-requested", s.changesRequested.at] : s.head;

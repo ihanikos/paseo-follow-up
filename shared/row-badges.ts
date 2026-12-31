@@ -5,6 +5,7 @@ import { sendingOf, sinceWords } from "./sending";
 import { sendDecision } from "./send-decision";
 import { queuedWords } from "./view-r";
 import { FYI_KEYS, rowHeadline } from "./headline";
+import { runsNow } from "./questions";
 import { flagFate, withoutQuietAsk, type InboxRow } from "./inbox";
 
 /**
@@ -26,14 +27,14 @@ const asks = (rows: readonly InboxRow[], id: string, now: number): boolean => ro
 
 /**
  * Done on the row when Home shows the workspace as Done (`summary` says "done": declared, nothing blocking, nothing
- * waiting on the developer) and no agent there has an ask open (`rows`, the inbox's), with Home's icon and tone for that
- * row. Null otherwise, and for workspaces Follow-up doesn't follow.
+ * waiting on the developer) and no agent there has an ask open or a card's command running (`rows`, the inbox's), with
+ * Home's icon and tone for that row. Null otherwise, and for workspaces Follow-up doesn't follow.
  */
 export function doneBadge(w: ListWorkspace | undefined, now: number, rows: readonly InboxRow[] = []): RowBadge | null {
   if (!w || !w.enable_tracking || w.archived) return null;
   // finished-is-one-function: a declared Done or a finished workspace reads "Finished" (the id stays "done", so the
   // developer's Show-menu choice carries over).
-  if (summary(w, now).status !== "done" && !finished(w).finished || asks(rows, w.id, now)) return null;
+  if (summary(w, now).status !== "done" && !finished(w).finished || asks(rows, w.id, now) || rows.some(r => r.workspaceId === w.id && runsNow(r.brief))) return null;
   return { icon: DONE_BADGE.icon, label: FINISHED_WORD, tone: "success", accessibilityLabel: DONE_BADGE.title };
 }
 

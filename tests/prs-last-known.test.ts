@@ -3,13 +3,13 @@
 // copy never acts (invariant 489): a press on it is held (tests/prs-held-press.test.ts). Invented data only.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { act } from "./support/render";
+import { act, type TestNode } from "./support/render";
 import { until } from "./support/until";
 import { decodeLastKnown, hostedKey, LAST_KNOWN_MAX_CHARS, LAST_KNOWN_PREFIX } from "../shared/last-known";
 import type { PrInboxView } from "../shared/pr-inbox";
-import { NOW } from "./support/inbox-pr";
+import { NOW, pr as inboxPr } from "./support/inbox-pr";
 
-const { KEY, baseView, keptRecord, node, pageText, rpcCalls, slowPage, withReviewers, withStorage } = await import("./support/slow-prs-page");
+const { KEY, baseView, keptRecord, node, pageText, rpcCalls, slowPage, textOf, withReviewers, withStorage } = await import("./support/slow-prs-page");
 const seam = await import("../client/last-known");
 
 test("a-click-draws-in-its-frame: the page's first frame draws the list kept from the last visit, before its read answers", async t => {
@@ -152,4 +152,32 @@ test("a-click-draws-in-its-frame: with several hosts the list is kept under this
   assert.ok(hosted, "under host-a's own key");
   const decoded = decodeLastKnown(hosted, (await import("zod")).z.object({ hosts: (await import("zod")).z.string().nullable() }).passthrough(), Date.now(), undefined, "host-a");
   assert.equal(decoded?.hosts, "host-a|host-b", "with the hosts it merged");
+});
+
+for (const phone of [false, true]) test(`a merge an agent stopped says why on the row, in up to three lines with its link (${phone ? "a phone" : "a wide page"})`, async t => {
+  await withReviewers(t); withStorage(t);
+  const URL = "https://ci.example.com/runs/import", why = `By an agent: the \`import\` tests fail, see ${URL}\n\n- the base branch moved\n- and it needs a new run`, base = { ...await baseView(t), at: Date.now() };
+  const { r, client, release } = await slowPage(t, { ...base, outcomes: { [KEY]: { action: "auto_merge_off", state: "submitted", result: why, why, at: Date.now() } } }, phone ? { compact: true } : {});
+  await act(async () => { release(); await until(() => !client.isFetching(), "the page's read"); });
+  // The renderer measures nothing, so the wide list is told its width.
+  const lists = r.root.findAll((n: TestNode) => typeof n.type !== "string" && (n.type as { name?: string }).name === "ListColumn").flatMap(l => l.findAll((n: TestNode) => typeof n.props.onLayout === "function"));
+  if (!phone) await act(async () => { lists[0]!.props.onLayout({ nativeEvent: { layout: { x: 0, y: 0, width: 2560, height: 1440 } } }); });
+  const drawn = (name: string) => r.root.findAll((n: TestNode) => typeof n.type !== "string" && (n.type as { name?: string }).name === name);
+  assert.deepEqual([drawn("WideRow").length > 0, drawn("NarrowRow").length > 0], [!phone, phone], "the row of this width");
+  assert.match(pageText(r), /Auto-merge off/);
+  const line = r.root.findAll((n: TestNode) => n.type === "Text" && n.props.numberOfLines !== undefined && textOf(n).includes("the import tests fail"));
+  assert.equal(line.length, 1, pageText(r).slice(0, 600)); assert.equal(line[0]!.props.numberOfLines, 3, "whole on a phone, and never longer than that");
+  assert.equal(line[0]!.findAll((n: TestNode) => n.type === "Text" && n.props.href === URL || typeof n.type === "string" && n.props.accessibilityRole === "link" && textOf(n).includes(URL)).length, 1, "its link opens");
+});
+
+for (const width of [420, 2560]) test(`a row of Needs your review says the whole wait on hover, ${width < 1000 ? "narrow" : "wide"} too`, async t => {
+  await withReviewers(t); withStorage(t); const { hoverTextOf } = await import("../client/hover-title"), H = 3600_000, now = Date.now();
+  const waits = inboxPr({ number: 61, author: { login: "dana-l", name: "Dana Lee" }, decision: "required", requested: "you", reviewers: [{ login: "kai-dev", state: "waiting" }], updatedAt: now - 5 * H, pushedAt: now - 4 * H - 60_000, waitsSince: now - 72 * H - 60_000 });
+  const { r, client, release } = await slowPage(t, { ...await baseView(t), at: now, logins: ["kai-dev"], prs: [waits] });
+  await act(async () => { release(); await until(() => !client.isFetching(), "the page's read"); });
+  const lists = r.root.findAll((n: TestNode) => typeof n.type !== "string" && (n.type as { name?: string }).name === "ListColumn").flatMap(l => l.findAll((n: TestNode) => typeof n.props.onLayout === "function"));
+  await act(async () => { lists[0]!.props.onLayout({ nativeEvent: { layout: { x: 0, y: 0, width, height: 1440 } } }); });
+  assert.equal(r.root.findAll((n: TestNode) => (n.type as { name?: string }).name === (width < 1000 ? "NarrowRow" : "WideRow")).length, 1);
+  const said = r.root.findAll((n: TestNode) => n.props.ref && textOf(n) === "waiting 3d").map(n => hoverTextOf(n.props.ref)).filter(Boolean);
+  assert.deepEqual([...new Set(said)], ["Waiting for you 3 days · last commit 4 hours ago"]);
 });

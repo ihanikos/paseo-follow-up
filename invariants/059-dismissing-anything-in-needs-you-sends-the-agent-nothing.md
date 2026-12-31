@@ -13,7 +13,8 @@
    `closedLine`: display only, the stored "Dismissed" / `closed.dismissed` stay); internal names (`dismiss_item`, `follow.dismiss`, `DismissX`) stay. No pop-up. An
    agent dismisses for the developer with `dismiss_item` (planned, audited; never its own brief, question or
    workspace; `dismiss_question` is the question alias). It leaves Needs you and every count at once, and nothing is
-   queued or sent, so no agent spends a turn on it; nothing Follow-up holds is dropped (a queued batch stays queued, a
+   queued or sent, so no agent spends a turn on it (but an agent that Follow-up told to wait for that card hears once that
+   it is gone: `server/step-cards-together.ts`); nothing Follow-up holds is dropped (a queued batch stays queued, a
    paused workspace stays paused). A workspace item is pinned to what it is about (`dismissPrint`): a new head, a new
    failure, a new batch brings it back. A question closes as dismissed (re-asking returns it as dismissed:
    `findDismissedMatch`); an agent's brief is signed off as dismissed and a `needs_you` restating the same ask

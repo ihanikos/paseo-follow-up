@@ -20,7 +20,7 @@ import type { Store } from "./store";
  */
 export type GitRun = (cwd: string, args: string[]) => Promise<string>;
 const GIT_TIMEOUT_MS = 5_000;
-export const runGit: GitRun = (cwd, args) => new Promise((resolve, reject) => execFile("git", ["-C", cwd, ...args], { timeout: GIT_TIMEOUT_MS, maxBuffer: 4 << 20, env: { ...process.env, GIT_OPTIONAL_LOCKS: "0", GIT_TERMINAL_PROMPT: "0" } },
+export const runGit: GitRun = (cwd, args) => new Promise((resolve, reject) => execFile("git", ["-C", cwd, ...args], { timeout: GIT_TIMEOUT_MS, maxBuffer: 4 << 20, env: { ...process.env, GIT_OPTIONAL_LOCKS: "0", GIT_TERMINAL_PROMPT: "0", LC_ALL: "C" } },
   (error, stdout) => error ? reject(error) : resolve(String(stdout))));
 
 /** Merged PRs of a workspace as the git read needs them: the branch each came from and when it merged. */

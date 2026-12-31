@@ -1,6 +1,7 @@
 import { readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
+import { laterOf } from "./github-usage";
 import { JOB_IDS, jobRunSchema, type JobHold, type JobId, type JobRun } from "../shared/activity-page";
 
 /**
@@ -26,6 +27,9 @@ function countHour(j: JobRun, at: number, failed: boolean): void {
   else j.hours.push({ h, runs: 1, failures: failed ? 1 : 0 });
   while (j.hours.length && j.hours[0]!.h < h - KEEP_HOURS * HOUR_MS) j.hours.shift();
 }
+
+/** When a job's latest run ended, well or not; -1 before its first. */
+const endedAt = (j: JobRun): number => laterOf(j.lastOkAt, j.lastFailedAt) ?? -1;
 
 export class JobRuns {
   private jobs = new Map<JobId, JobRun>();
@@ -60,14 +64,21 @@ export class JobRuns {
     if (!this.o.dir || this.timer) return;
     this.timer = setTimeout(() => { this.timer = null; void this.save(); }, SAVE_MS); this.timer.unref?.();
   }
-  /** Keeps the register in `dir` (job-runs.json), read back now. A job that was running when the worker stopped isn't. */
-  async attach(dir: string): Promise<void> { this.o.dir = dir; await this.load(); }
+  /** Keeps the register in `dir` (job-runs.json), read back once: it joins what ran since this worker started. A job that was running when the previous worker stopped isn't. */
+  async attach(dir: string): Promise<void> { this.o.dir = dir; await this.load(); if (this.dirty) this.touch(); }
   async load(): Promise<void> {
     if (!this.o.dir) return;
     const raw = await readFile(join(this.o.dir, FILE), "utf8").catch(() => null);
     const parsed = raw ? savedSchema.safeParse((() => { try { return JSON.parse(raw); } catch { return null; } })()) : null;
     if (!parsed?.success) return;
-    for (const j of parsed.data.jobs) this.jobs.set(j.id, { ...j, running: false });
+    for (const j of parsed.data.jobs) {
+      const now = this.jobs.get(j.id);
+      if (!now) { this.jobs.set(j.id, { ...j, running: false }); continue; }
+      const hours = new Map(j.hours.map(h => [h.h, h]));
+      for (const h of now.hours) { const was = hours.get(h.h); hours.set(h.h, was ? { h: h.h, runs: was.runs + h.runs, failures: was.failures + h.failures } : h); }
+      this.jobs.set(j.id, { ...now, lastStartedAt: laterOf(now.lastStartedAt, j.lastStartedAt), lastOkAt: laterOf(now.lastOkAt, j.lastOkAt), lastFailedAt: laterOf(now.lastFailedAt, j.lastFailedAt),
+        failure: endedAt(now) >= endedAt(j) ? now.failure : j.failure, nextAt: now.nextAt ?? j.nextAt, runs: j.runs + now.runs, failures: j.failures + now.failures, hours: [...hours.values()].sort((a, b) => a.h - b.h) });
+    }
   }
   async save(): Promise<void> {
     if (!this.o.dir || !this.dirty) return;

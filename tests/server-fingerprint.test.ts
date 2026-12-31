@@ -72,6 +72,7 @@ test("harnessFiles follows the scale check's imports and the files it starts, in
   const files = f.harnessFiles(root);
   for (const want of ["scripts/scale-check.mjs", "scripts/scale-paired.mjs", "scripts/scale-budget.mjs", "scripts/scale-seed.ts", "scripts/fixture-provider.ts", "scripts/scale-retain.cjs", "scripts/fake-github.mjs", "scripts/harness-env.mjs", "scripts/paired-base.mjs", "scripts/server-fingerprint.mjs"]) assert.ok(files.includes(want), want);
   assert.ok(files.every(p => p.startsWith("scripts/")), "the worker's own modules are the bundle's");
+  assert.ok(files.includes("scripts/build-server.mjs"), "how the packed server is written changes what the worker runs (the-package-ships-a-built-server)");
   for (const build of f.BUILD_FILES) assert.ok(!files.includes(build), `${build} is the build's, hashed through the bundle: a client build change is no harness change`);
   assert.deepEqual(files, [...files].sort());
 });

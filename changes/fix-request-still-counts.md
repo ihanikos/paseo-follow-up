@@ -1,1 +1,0 @@
-- When you ask the Assistant for a workspace, your request counts until it is done or you take it back. Before, a message from an agent right after it, or another message of yours, could make the Assistant ask you again.

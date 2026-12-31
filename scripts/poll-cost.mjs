@@ -123,7 +123,7 @@ const gcloud = a => a[0] === "auth" ? "registry-token" : a[1] === "services" ? $
   await writeFile(join(fixture, "index.server.ts"), await readFile("scripts/fixture-provider.ts", "utf8"));
   if (!plugin) {
     plugin = join(root, "plugin"); await mkdir(plugin);
-    const packed = JSON.parse((await exec("npm", ["pack", "--json", "--ignore-scripts", "--pack-destination", root], { timeout: 60_000 })).stdout)[0];
+    const packed = JSON.parse((await exec("npm", ["pack", "--json", "--pack-destination", root], { timeout: 300_000, maxBuffer: 8 << 20 })).stdout)[0];
     await exec("tar", ["-xzf", join(root, packed.filename), "--strip-components=1", "-C", plugin]);
     await linkRuntimeDeps(plugin);
   }

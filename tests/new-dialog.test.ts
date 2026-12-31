@@ -216,6 +216,31 @@ test("D-P2-1: on a phone, an unknown project is asked in the dock on the list sc
   } finally { rpc.reply = before; r?.unmount(); }
 });
 
+test("the switch that allows replies is off again once another pull request is pasted over the first", async () => {
+  const before = rpc.reply, sent: Record<string, unknown>[] = [], previewed: unknown[] = [], pr = (n: number) => `https://github.com/example/app/pull/${n}`;
+  rpc.reply = (name: string, input?: unknown) => {
+    if (name === "follow.dispatch-preview") { previewed.push((input as { source: unknown }).source); return { ...plan, mayReply: true }; }
+    if (name === "follow.dispatch") sent.push(input as Record<string, unknown>);
+    return before(name, input as never);
+  };
+  const { forgetKept } = await import("../client/kept");
+  forgetKept("dispatch:");
+  let r: Awaited<ReturnType<typeof render>>["r"] | undefined;
+  try {
+    r = (await render(createElement(NewDialog, { request: { source: pr(318) }, theme, layout: { compact: false } as never, onClose: () => {} }))).r;
+    const tick = () => r!.root.findAll(n => typeof n.props.onChange === "function" && n.props.accessibilityLabel === "Reply to them too")[0]!;
+    const paste = async (value: string) => { await act(async () => { (r!.root.findAll(n => typeof n.props.onChangeText === "function" && n.props.nativeID)[0]!.props.onChangeText as (v: string) => void)(value); }); await until(async () => { await settle(); return previewed.at(-1) === value; }, "its preview"); await settle(); };
+    await until(async () => { await settle(); return !!tick(); }, "the switch");
+    await act(async () => { (tick().props.onChange as (on: boolean) => void)(true); });
+    assert.equal(tick().props.value, true);
+    await paste(pr(319));
+    assert.equal(tick().props.value, false, "the press was about the first one");
+    await press(byLabel(r, "Create PR")[0]);
+    await until(async () => { await settle(); return sent.length > 0; }, "the start");
+    assert.deepEqual(sent.map(s => [s.source, s.reply]), [[pr(319), undefined]]);
+  } finally { rpc.reply = before; closeNew(); r?.unmount(); }
+});
+
 test("Dispatch's keys run this render's actions, never the ones from when it opened", async () => {
   // The desktop key listener is bound once per open ([compact]), so an action it calls directly is the first render's
   // closure: Enter would start the source and choices on screen when Dispatch opened. Every action goes through `live`.

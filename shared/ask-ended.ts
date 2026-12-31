@@ -4,7 +4,7 @@
  * block, the optimistic brief resolve and the brief card all read it.
  */
 export type AskCopy = {
-  questions?: readonly { id: string; answer?: unknown; closed?: unknown }[];
+  questions?: readonly { id: string; answer?: unknown; closed?: unknown; running?: { asks?: boolean } }[];
   settledQuestions?: readonly { id: string }[];
   /** Present on a lite entry only: it carries every settled question in `settledQuestions`. */
   settled?: unknown;

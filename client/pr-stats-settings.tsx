@@ -7,13 +7,13 @@ import { View } from "react-native";
 import { AfterDelay, SkeletonRows, skeletonColor } from "./motion";
 import { SettingsSkeleton } from "./settings-skeleton";
 import { Text } from "./text";
-import { Icon, Modal, SettingsAction, SettingsCard, SettingsSection, SettingsSelect, SettingsSwitch, useToast } from "@getpaseo/plugin/client/ui";
+import { Icon, Modal, SettingsAction, SettingsCard, SettingsSelect, SettingsSwitch, useToast } from "@getpaseo/plugin/client/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useOptimisticSetting } from "./optimistic-setting";
 import { prStatsSettingsRpc, setPrStatsRpc } from "../shared/contracts";
 import { estimateBlocked, estimateLines, sizeWords, statsRepoLine, statsRepoWait, statsRepoWaitTone, type SetPrStatsInput, type StatsSettingsView, type StatsTeam } from "../shared/pr-stats-settings";
 import { Button, errorText, SubmitScope, Switch, text, type Theme } from "./kit";
-import { Lined, MoreRow, OpenRow, RowsCard, SubBody, SubRow, type RowTone } from "./settings-rows";
+import { Lined, MoreRow, OpenRow, RowsCard, type RowTone, SettingsSection, SubBody, SubRow } from "./settings-rows";
 import { RepoAdd } from "./repo-add";
 import { Field } from "./field";
 import { DialogFrame } from "./dialog-frame";
@@ -56,7 +56,7 @@ export function PrStatsSettings({ theme, compact, onPage = false }: { theme: The
   // The fold is named by what is set in it.
   const rest = g && [tr("settings.stats.limitWords", { percent: slice }), tr(g.clock === "working" ? "settings.stats.workingHours" : "settings.stats.calendarTime"), g.enable_stack_aware && tr("settings.stats.stacksFairly")].filter(Boolean).join(" · ");
   const cantAdd = (repo: string) => isGithubRepo(repo) ? null : isRepo(repo) && forgeOf(repo) === "gitlab" ? tr("settings.stats.pRStatisticsArenTOnGitLabYet") : tr("settings.stats.useOwnerRepoLikeExampleApp");
-  return <SettingsSection title={tr("settings.stats.pRStatistics")} info={tr("settings.stats.pRStatisticsShowWhoOpensPRsAnd")}>
+  return <SettingsSection title={tr("settings.stats.pRStatistics")} info={tr("settings.stats.pRStatisticsShowWhoOpensPRsAnd")} theme={theme} compact={compact}>
     {/* Still reading: the card's own shape, a switch row per repository (invariant 819). */}
     {query.isPending && <SettingsSkeleton rows={2} c={c} label={tr("settings.stats.loadingPRStatisticsSettings")} />}
     {query.error && <SettingsCard><SettingsAction label={tr("settings.stats.couldnTLoadPRStatistics")} hint={errorText(query.error)} actionLabel={tr("settings.stats.retry")} onPress={() => void query.refetch()} /></SettingsCard>}

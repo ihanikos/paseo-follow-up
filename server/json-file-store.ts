@@ -1,7 +1,8 @@
-import { mkdir, readFile, rename, stat, unlink, writeFile } from "node:fs/promises";
+import { mkdir, rename, stat, unlink, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import { randomUUID } from "node:crypto";
 import type { z } from "zod";
+import { NotRead, textIfThere } from "./kept-file";
 import { copyOnAccess, deepFreeze, detach, type Collection } from "./cow";
 
 /**
@@ -29,19 +30,30 @@ export class JsonFileStore<T extends object> {
     /** How the temporary file replaces the real one (default fs.rename). */
     move?: (from: string, to: string) => Promise<void>;
   }) {}
-  /** The saved value, shared and frozen: read it, never change it (strict mode throws). */
+  /**
+   * The saved value, shared and frozen: read it, never change it (strict mode throws). A file that can't be read now gives
+   * the last value read, or an empty one that isn't kept: the next read asks the disk again (a-failed-read-is-not-nothing).
+   */
   async read(): Promise<T> {
+    try { return await this.current(); } catch (error) {
+      if (!(error instanceof NotRead)) throw error;
+      return this.saved ?? deepFreeze(this.o.empty());
+    }
+  }
+  /** The same for a change: throws when the file can't be read, so nothing is saved over what it holds. */
+  private async current(): Promise<T> {
     const print = await this.print();
     if (this.saved && print === this.seen) return this.saved;
+    const text = await textIfThere(this.o.path);
     let value: T;
-    try { value = this.o.schema.parse(JSON.parse(await readFile(this.o.path, "utf8"))); } catch { value = this.o.empty(); }
+    try { value = text === null ? this.o.empty() : this.o.schema.parse(JSON.parse(text)); } catch { value = this.o.empty(); }
     this.saved = deepFreeze(value); this.seen = print;
     return this.saved;
   }
   private print(): Promise<string | null> { return stat(this.o.path).then(s => `${s.mtimeMs}:${s.size}`, () => null); }
   mutate<R>(fn: (file: T) => R): Promise<R> {
     const next = this.tail.then(async () => {
-      const current = await this.read();
+      const current = await this.current();
       const { draft, finish } = copyOnAccess(current, this.o.collections ?? {});
       const value = fn(draft);
       const done = finish();

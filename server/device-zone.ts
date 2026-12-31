@@ -18,9 +18,10 @@ export class DeviceZoneStore {
     this.value = read();
     this.persist = new WriteBehind({ path, encode: timeZone => JSON.stringify({ timeZone }), forget: () => { this.value = read(); } });
   }
-  /** False for a name this host doesn't know. */
+  /** False for a name this host doesn't know. Before the lock even the zone it has is refused, so the device reports it again: the previous worker may save another. */
   set(timeZone: string): boolean {
     if (!isTimeZone(timeZone)) return false;
+    this.persist.check();
     if (timeZone !== this.value) { this.value = timeZone; this.persist.set(timeZone); }
     return true;
   }

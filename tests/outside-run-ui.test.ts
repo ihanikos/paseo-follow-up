@@ -149,6 +149,7 @@ test("Remove on an owner's item says it's still open there, and sends nothing", 
   assert.equal(dismissItem(w, `stuck:${stuck.id}`, DEVELOPER, clock).owner, "Progress");
   assert.equal(removedMessage("Progress Q1", "Progress"), "Removed Progress Q1. Progress still shows it open; the agent wasn't messaged.");
   assert.equal(removedMessage("Q3"), "Removed Q3. The agent wasn't messaged.");
+  assert.equal(removedMessage("Q3", undefined, true), "Removed Q3.", "an agent waits for it and hears that it is gone");
   assert.deepEqual(needsYou(w, clock), [], "both hidden in Follow-up");
   assert.equal(allQuestions(w).length, 1, "the ask is still the owner's, open there");
 });

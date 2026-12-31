@@ -931,7 +931,8 @@ group no longer counts it, the same as the Done card (a transform can only repla
   shows only when there is something to say: the workspace's first open question, up to two PR chips, or its live
   line. An agent's card shows it only when that agent is the workspace's main agent.
 - **`start_workspace` too:** its result with a `workspaceId` draws the same card (direct, through Codex, or through
-  `run_action`); a dry run stays Paseo's plain row. A workspace's card says "Open" beside its chevron.
+  `run_action`); a dry run stays Paseo's plain row. A start of the Assistant's answers before its workspace exists: it draws Dispatch's own row
+  (`DispatchRows`) from the record, with the workspace, how it went and Undo while it is offered. A workspace's card says "Open" beside its chevron.
   Once a turn ends, Paseo folds its calls, these cards included, behind the turn's summary row; the agent's reply has the link.
 - **States:** starting and creating (Follow-up's spinner); working and idle (tappable); closed, a session Paseo ended
   (the idle unload or a plugin reload), reads "Closed · Open chat" with a hollow dot and stays tappable, since the
@@ -1389,7 +1390,7 @@ menu and Settings → Sidebar list one Follow-up item instead of four.
   that is on, in the four rows' order (Catch up, Dispatch, Pull requests), then Settings (`oneRowButtons`). Each row's switch and feature still decide: Dispatch
   off, or the Pull requests page not offered, takes its button. Each keeps its row's icon (`ROW_ICONS`).
 - **Counts** sit on the button's corner, so the row never changes width: Catch up's Needs-you count (amber) and Pull
-  requests' Needs your review (muted, amber once one waited over a day). With no Catch up button the count sits on the
+  requests' Needs your review (muted, amber once one waited over a day; none while that section is hidden on the page). With no Catch up button the count sits on the
   row, as in four rows (invariant 333).
 - **What's open is lit** (`oneRowLit`): Dispatch while it is open, Pull requests while its page is on screen, Catch up
   for Home's Catch up view, else the row for Home. Settings is Paseo's screen, which a plugin is never told about, so

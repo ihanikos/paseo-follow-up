@@ -52,11 +52,11 @@ const open = (code: string, words: string) => { const b = { line: { ...on(code),
 
 test("a-comment-says-what-it-changes: the answer to Add is lost. The page looks: it is there, and its box is done", async t => {
   forgetKept(); const w = await worker(t); open("charge(card);", "Only once."); const p = await page(t, { rpc: over(w, () => HEAD, i => i.op === "add") });
-  await p.press("Add"); assert.deepEqual(p.fields(), []); assert.deepEqual(await bodies(w), ["Only once."]); assert.deepEqual(p.api.review.comments.map((c: any) => c.body), ["Only once."]);
+  await p.press("Add to review"); assert.deepEqual(p.fields(), []); assert.deepEqual(await bodies(w), ["Only once."]); assert.deepEqual(p.api.review.comments.map((c: any) => c.body), ["Only once."]);
 });
 test("the answer to Add is lost and so is the look: pressed again it is one comment, and other words are another one", async t => {
   for (const change of [false, true]) { forgetKept(); const w = await worker(t); let n = 0; open("charge(card);", "Only once."); const p = await page(t, { rpc: over(w, () => HEAD, i => i.op === "add" && n++ === 0, true) });
-    await p.press("Add"); assert.deepEqual(p.fields(), ["Only once."], "the box stays with its words"); if (change) await p.type("Only once, please."); await p.press("Add"); assert.equal(n, 2);
+    await p.press("Add to review"); assert.deepEqual(p.fields(), ["Only once."], "the box stays with its words"); if (change) await p.type("Only once, please."); await p.press("Add to review"); assert.equal(n, 2);
     assert.deepEqual(await bodies(w), ["Only once.", ...change ? ["Only once, please."] : []]); assert.deepEqual(p.fields(), []); p.close(); }
 });
 const add = (body: string) => ({ op: "add", reply: "PRRT_kw1", body });
@@ -72,13 +72,13 @@ test("the same words once more after the first were sent or deleted are never sa
 });
 test("words put away before a newer version of that comment was saved never go over it: both are there", async t => {
   forgetKept(); const w = await worker(t); let n = 0; open("charge(card);", "First words."); const p = await page(t, { rpc: over(w, () => HEAD, i => i.op === "add" && n++ === 0, true) });
-  await p.press("Add"); const [c] = (await w.r.view(KEY)).comments; await w.r.act({ key: KEY, op: "edit", id: c!.id, body: "Longer words from the laptop." }, DEVELOPER); await p.press("Add"); assert.deepEqual(await bodies(w), ["Longer words from the laptop.", "First words."]);
+  await p.press("Add to review"); const [c] = (await w.r.view(KEY)).comments; await w.r.act({ key: KEY, op: "edit", id: c!.id, body: "Longer words from the laptop." }, DEVELOPER); await p.press("Add to review"); assert.deepEqual(await bodies(w), ["Longer words from the laptop.", "First words."]);
 });
 test("a change made from words that are others by now is refused, and both are in view", async t => {
   for (const reply of [false, true]) { forgetKept(); const w = await worker(t), p = await page(t, { rpc: over(w, () => HEAD) }); await p.do(() => p.api.act(reply ? add("Why here?") : { op: "add", line: on("charge(card);"), head: HEAD, body: "Why here?" }));
     await p.press("Edit"); await p.type("Why here, and not later?"); const [c] = p.api.review.comments; await w.r.act({ key: KEY, op: "edit", id: c.id, body: "From the laptop." }, DEVELOPER); await p.press("Save");
     assert.match(toasts().at(-1)!.message, /changed meanwhile/); assert.deepEqual(await bodies(w), ["From the laptop."]); assert.deepEqual(p.fields(), ["Why here, and not later?"]); assert.ok(p.texts().includes("From the laptop."));
-    await p.press(reply ? "Add reply" : "Add"); assert.deepEqual(await bodies(w), ["From the laptop.", "Why here, and not later?"]); assert.deepEqual(p.fields(), []); p.close(); }
+    await p.press("Add to review"); assert.deepEqual(await bodies(w), ["From the laptop.", "Why here, and not later?"]); assert.deepEqual(p.fields(), []); p.close(); }
 });
 test("the answer to Save is lost and the review was sent with those words: they are never offered as a new comment", async t => {
   for (const reply of [false, true]) { forgetKept(); const w = await worker(t); let n = 0; const p = await page(t, { rpc: over(w, () => HEAD, i => i.op === "edit" && n++ === 0, true) }); await p.do(() => p.api.act(reply ? add("Why here?") : { op: "add", line: on("charge(card);"), head: HEAD, body: "Why here?" }));
@@ -110,11 +110,11 @@ test("asking-changes-nothing: half a change is typed, not saved, and the page lo
 test("the question what became of a comment isn't answered: the next Save finds out, and then its words can be added", async t => {
   for (const reply of [false, true]) { forgetKept(); const w = await worker(t); let cut = false; const net = over(w, () => HEAD), p = await page(t, { rpc: async (n, i) => { if (cut && i.of) throw new Error("The connection was lost."); return net(n, i); } });
     await p.do(() => p.api.act(reply ? add("Why here?") : { op: "add", line: on("charge(card);"), head: HEAD, body: "Why here?" })); await p.press("Edit"); await p.type("Why here, and not later?"); await w.r.act({ key: KEY, op: "submit", event: "comment", head: HEAD }, DEVELOPER); cut = true; await p.read(); assert.deepEqual(p.fields(), ["Why here, and not later?"]);
-    await p.press("Save"); assert.deepEqual(p.fields(), ["Why here, and not later?"]); await p.press(reply ? "Add reply" : "Add"); assert.deepEqual(await bodies(w), ["Why here, and not later?"]); assert.deepEqual(p.fields(), []); p.close(); }
+    await p.press("Save"); assert.deepEqual(p.fields(), ["Why here, and not later?"]); await p.press("Add to review"); assert.deepEqual(await bodies(w), ["Why here, and not later?"]); assert.deepEqual(p.fields(), []); p.close(); }
 });
 test("left words whose Add was answered by nobody, sent since: pressed again they say so, and once more they are added", async t => {
   for (const reply of [false, true]) { forgetKept(); const w = await worker(t); let lose = false; const p = await page(t, { rpc: over(w, () => HEAD, i => lose && i.op === "add", true) });
-    await p.do(() => p.api.act(reply ? add("Yes.") : { op: "add", line: on("charge(card);"), head: HEAD, body: "Yes." })); await p.press("Edit"); await p.type("Yes, per client."); await w.r.act({ key: KEY, op: "remove", id: p.api.review.comments[0].id }, DEVELOPER); await p.read(); const go = () => p.press(reply ? "Add reply" : "Add");
+    await p.do(() => p.api.act(reply ? add("Yes.") : { op: "add", line: on("charge(card);"), head: HEAD, body: "Yes." })); await p.press("Edit"); await p.type("Yes, per client."); await w.r.act({ key: KEY, op: "remove", id: p.api.review.comments[0].id }, DEVELOPER); await p.read(); const go = () => p.press("Add to review");
     lose = true; await go(); lose = false; await w.r.act({ key: KEY, op: "submit", event: "comment", head: HEAD }, DEVELOPER); await p.read(); await go(); assert.match(toasts().at(-1)!.message, /Press again/); assert.deepEqual(await bodies(w), []);
     await go(); assert.deepEqual(await bodies(w), ["Yes, per client."]); assert.deepEqual(p.fields(), []); p.close(); }
 });
@@ -122,7 +122,7 @@ test("words left from a comment that went out from one computer are added on the
   for (const reply of [false, true]) for (const seen of [true, false]) { forgetKept(); const kiln = await worker(t), harbor = await worker(t); let at = "kiln"; const fleet = both(kiln, harbor, () => false, () => at);
     const p = await page(t, { fleet: await fleet() }); await p.read(); await p.do(() => p.api.act(reply ? add("First.") : { op: "add", line: on("charge(card);"), head: HEAD, body: "First." })); await p.press("Edit"); await p.type("Second thoughts."); await kiln.r.act({ key: KEY, op: "submit", event: "comment", head: HEAD }, DEVELOPER); if (seen) await p.read(); p.close();
     at = "harbor"; await harbor.r.act({ key: KEY, op: "add", id: "agents-own", line: on("d();"), head: HEAD, body: "On harbor." } as never, DEVELOPER);
-    const q = await page(t, { fleet: await fleet() }), mark = JSON.stringify([reply, seen]); assert.deepEqual(q.api.review.comments.map((c: any) => c.body), ["On harbor."], `the review that waits stays on screen ${mark}`); await q.press(reply ? "Add reply" : "Add"); assert.deepEqual([await bodies(kiln), await bodies(harbor)], [[], ["On harbor.", "Second thoughts."]], mark); q.close(); }
+    const q = await page(t, { fleet: await fleet() }), mark = JSON.stringify([reply, seen]); assert.deepEqual(q.api.review.comments.map((c: any) => c.body), ["On harbor."], `the review that waits stays on screen ${mark}`); await q.press("Add to review"); assert.deepEqual([await bodies(kiln), await bodies(harbor)], [[], ["On harbor.", "Second thoughts."]], mark); q.close(); }
 });
 test("an Add nobody answered on one computer, pressed again once the review waits on another: one review, on that one", async t => {
   for (const arrived of [false, true]) { forgetKept(); const kiln = await worker(t), harbor = await worker(t); let at = "kiln", cut = false; const a = { op: "add", line: on("charge(card);"), head: HEAD, body: "First." };
@@ -174,7 +174,7 @@ test("a comment sent or deleted elsewhere while it is edited here: its words sta
     await w.r.act({ key: KEY, op: how, ...(how === "submit" ? { event: "comment", head: HEAD } : { id: c.id }) }, DEVELOPER); await p.read();
     if (!shut) { assert.deepEqual(p.fields(), [words]); assert.ok(W.openBox(KEY, p.api.review.comments)?.words); }
     let asks = false; await p.do(() => { asks = W.unadded(KEY, p.api.review.comments, ((k: string) => k) as never); }); assert.equal(asks, true); assert.deepEqual(p.fields(), [words]);
-    await p.press("Add"); assert.deepEqual(await bodies(w), [words]); assert.equal(keptKeys(`pr-review:${KEY}:`).filter(k => /:(line|edit-line):/.test(k)).length, 0); p.close(); }
+    await p.press("Add to review"); assert.deepEqual(await bodies(w), [words]); assert.equal(keptKeys(`pr-review:${KEY}:`).filter(k => /:(line|edit-line):/.test(k)).length, 0); p.close(); }
 });
 test("a verdict asks about a changed comment whose box was put away", async t => {
   forgetKept(); const w = await worker(t), p = await page(t, { rpc: over(w, () => HEAD) }); await p.do(() => p.api.act({ op: "add", line: on("charge(card);"), head: HEAD, body: "Why here?" })); await p.press("Edit"); await p.type("Better."); await p.do(() => p.api.l.press.close()); assert.deepEqual(p.fields(), []);
@@ -183,7 +183,7 @@ test("a verdict asks about a changed comment whose box was put away", async t =>
 test("a waiting reply sent elsewhere while it is edited here: its words stay in its thread, and go as a new reply", async t => {
   forgetKept(); const w = await worker(t), p = await page(t, { rpc: over(w, () => HEAD) }); await p.do(() => p.api.act({ op: "add", reply: "PRRT_kw1", body: "Yes." })); await p.press("Edit"); await p.type("Yes, per client.");
   await w.r.act({ key: KEY, op: "submit", event: "comment", head: HEAD }, DEVELOPER); await p.read(); assert.deepEqual(p.fields(), ["Yes, per client."]); assert.deepEqual(W.openBox(KEY, p.api.review.comments), { at: "PRRT_kw1", words: "Yes, per client." });
-  await p.press("Add reply"); assert.deepEqual((await w.r.view(KEY)).comments.map(c => [c.reply, c.body]), [["PRRT_kw1", "Yes, per client."]]); assert.deepEqual(p.fields(), []); assert.equal(W.openBox(KEY, p.api.review.comments), null);
+  await p.press("Add to review"); assert.deepEqual((await w.r.view(KEY)).comments.map(c => [c.reply, c.body]), [["PRRT_kw1", "Yes, per client."]]); assert.deepEqual(p.fields(), []); assert.equal(W.openBox(KEY, p.api.review.comments), null);
 });
 test("one read of the list misses a computer: a review stays whole on the one it was started on", async t => {
   forgetKept(); const kiln = await worker(t), harbor = await worker(t); let heard = true;
@@ -203,9 +203,9 @@ test("a comment is saved in the review on one computer while the one on screen i
   for (const change of [false, true]) { forgetKept(); quiet(); const kiln = await worker(t), harbor = await worker(t); let at = "kiln", cut = false;
     const net = (w: Worker) => async (c: unknown, i: any) => { if (c === prInboxRpc) return LIST(w === kiln ? "kiln" : "harbor", at); if (cut && w === kiln && c !== prPatchRpc) { if (i.op) await answer(w, c, i, HEAD); throw new Error("lost"); } return answer(w, c, i, HEAD); };
     const f = createPrsFleet([{ hostId: "harbor", rpc: net(harbor) }, { hostId: "kiln", rpc: net(kiln) }] as never, () => "harbor")!; await f.read({} as never); if (!change) open("charge(card);", "First."); let p = await page(t, { fleet: f });
-    if (change) { await p.read(); await p.do(() => p.api.act({ op: "add", line: on("charge(card);"), head: HEAD, body: "First." })); await p.press("Edit"); await p.type("Second."); p.close(); } else { cut = true; await p.press("Add"); cut = false; }
+    if (change) { await p.read(); await p.do(() => p.api.act({ op: "add", line: on("charge(card);"), head: HEAD, body: "First." })); await p.press("Edit"); await p.type("Second."); p.close(); } else { cut = true; await p.press("Add to review"); cut = false; }
     assert.equal(told().length, 0, "nothing to say yet"); at = "harbor"; await agents(harbor); await f.read({} as never); if (change) p = await page(t, { fleet: f }); await p.read();
-    await p.press(change ? "Save" : "Add"); assert.deepEqual([await bodies(kiln), await bodies(harbor)], [[change ? "Second." : "First."], ["On harbor."]]); assert.deepEqual(p.api.review.comments.map((c: any) => c.body), ["On harbor."]); assert.equal(told().length, 1, `change: ${change}`);
+    await p.press(change ? "Save" : "Add to review"); assert.deepEqual([await bodies(kiln), await bodies(harbor)], [[change ? "Second." : "First."], ["On harbor."]]); assert.deepEqual(p.api.review.comments.map((c: any) => c.body), ["On harbor."]); assert.equal(told().length, 1, `change: ${change}`);
     // One saved in the review on screen says nothing.
     quiet(); await p.do(() => p.api.act({ op: "add", line: on("a();"), head: HEAD, body: "Here." })); assert.deepEqual(await bodies(harbor), ["On harbor.", "Here."]); assert.equal(told().length, 0); p.close(); }
 });

@@ -19,7 +19,7 @@ import { AnswerImages } from "./answer-images";
 import type { Workspace } from "../shared/model";
 import type { ListQuestion, ListWorkspace } from "../shared/list";
 import { ASSISTANT_KEY } from "../shared/assistant-key";
-import { CommandRow } from "./command-row";
+import { CommandRow, useLeadsWithRun } from "./command-row";
 import { useText } from "./i18n";
 import { CopyText } from "./copy-text";
 import { OTHER, OTHER_LABEL, answerMarker, closedLine, isArchivedAsk, isDismissed, answerDraft, answerHeading, answerLabel, answerStatus, answerHasActions, resendTitle, isOpen, isOther, isDoneOnly, questionState, questionText, repeatsTitle, underTitle, TASK_DONE, type Question, deferredNow } from "../shared/questions";
@@ -49,6 +49,8 @@ import { QuestionTitle } from "./question-title";
 import { AskRefs, useAskPrs } from "./ask-refs";
 import { questionSpoken } from "../shared/question-title";
 import { notice, openQuestion, runAction } from "./toasts";
+import { pushToast } from "./toast-store";
+import { openSettingsAt } from "./settings-screens";
 import { DismissX, useDismiss } from "./dismiss";
 import { putInChatOrCopy } from "../shared/put-in-chat";
 import { useChatComposer } from "./put-in-chat";
@@ -115,13 +117,13 @@ function deliveryLine(w: ListWorkspace, q: ListQuestion, now: number): { icon: s
  * row tints and `children` (the note, or Something else's answer) opens inside it, so the block has one text field
  * and it sits where the choice is. Setup's Updates choice uses it with no letter.
  */
-export function OptionCard({ theme, letter, label, consequence, recommended, selected, disabled, onPress, compact, dense = false, own = false, textRole, clamp, reader = false, children }: { theme: Theme; letter?: string; own?: boolean;
+export function OptionCard({ theme, letter, quiet, label, consequence, recommended, selected, disabled, onPress, compact, dense = false, own = false, textRole, clamp, reader = false, children }: { theme: Theme; letter?: string; own?: boolean;
   /** Follow-up's own choices (setup's Updates step) pass `ui`; an agent's option leaves it unset (OptionRow). */ textRole?: TextRoleName;
   /** The new view's reader: every consequence reads whole (consequenceLines). */ reader?: boolean;
   /** Lines of the consequence while not picked (an option: 2, so the pill still shows what sets it apart); picked, it reads in full. */ clamp?: number; label: string; consequence?: string; recommended: boolean; selected: boolean; disabled: boolean; onPress: () => void; compact: boolean; dense?: boolean;
   /** Opens inside the row while it is picked: the note on a letter, the answer on Something else. */
-  children?: ReactNode }) {
-  return <OptionRow c={theme.colors} letter={letter} own={own} textRole={textRole} label={label} consequence={consequence} consequenceLines={consequenceLines({ selected, reader, badge: !!(letter || own), clamp })}
+  children?: ReactNode; /** The lighter one: it does more than was asked. */ quiet?: boolean }) {
+  return <OptionRow c={theme.colors} muted={quiet && !selected} letter={letter} own={own} textRole={textRole} label={label} consequence={consequence} consequenceLines={consequenceLines({ selected, reader, badge: !!(letter || own), clamp })}
     recommended={recommended} selected={selected} disabled={disabled} onPress={onPress} compact={compact} dense={dense}>{children}</OptionRow>;
 }
 
@@ -286,6 +288,8 @@ function QuestionBodyBody({ workspace: w, question: q, theme, compact, now = Dat
   // one-request-one-item: another plugin's item this card carries. On a Done card its button and Done share one row: the
   // plugin's button is primary (what the developer does next), Done beside it secondary (they say it's done after).
   const carried = useMemo(() => open ? alertsOnCards(w, now).get(q.id) ?? [] : [], [open, w, now, q.id]);
+  /** Its command runs on the card: no Done until it ended (run-on-the-card). */
+  const waits = doneOnly && !!q.running;
   const carriedRow = doneOnly && carried.some(a => a.action);
   // Done keeps its ⌘↵ hint where the row fits Done, the hint and Reply on one line, plus the carried plugin button when
   // there is one; a narrower row drops the hint so Reply doesn't wrap. Ctrl+Enter sends Done either way.
@@ -294,7 +298,8 @@ function QuestionBodyBody({ workspace: w, question: q, theme, compact, now = Dat
   const [carriedWidth, setCarriedWidth] = useState(0);
   // Done goes alone: a Done card shows no field, so words or images left in a closed Reply never go along unseen
   // (what-you-typed-is-what-gets-sent), and an image still loading there never holds Done back.
-  const done = () => quick("send", { choice: TASK_DONE.letter });
+  const done = () => waits ? undefined : quick("send", { choice: TASK_DONE.letter });
+  const runs = useLeadsWithRun(w.id, q.command);
   const run = useMutation({
     mutationFn: async (action: "send" | "resend") => {
       return answerRpc({ workspaceId: w.id, questionId: q.id, choice: q.answer?.choice ?? answer!, words: q.answer?.words ?? sentWords, action });
@@ -362,6 +367,9 @@ function QuestionBodyBody({ workspace: w, question: q, theme, compact, now = Dat
         recorded => ({ question: recorded }) as unknown as Awaited<ReturnType<typeof answerRpc>>); },
       success: result => {
         const d = result.question.answer?.delivery;
+        const always = q.options.find(o => o.letter === chosen)?.always;
+        // Said with the way back to it (a-pr-step-needs-permission). It is only being saved now; when it can't be, a new card says so.
+        if (always && d?.state !== "failed" && d?.state !== "cancelled") { pushToast("info", always, [{ kind: "open", label: tr("app.alertRows.openSettings"), onPress: () => openSettingsAt("reviewers") }]); return null; }
         if (d?.state === "sent") return { message: `Sent to ${agent}` };
         if (d?.state === "failed" || d?.state === "cancelled") return { tone: "warning", message: deliveryStatus({ state: d.state, reason: d.reason }).detail };
         // Recorded and queued: Follow-up sends it within seconds and retries on its own.
@@ -390,7 +398,7 @@ function QuestionBodyBody({ workspace: w, question: q, theme, compact, now = Dat
   // The footer's Send calls the latest quick through a ref, so it never sends a stale choice or words.
   // On an action card the form's Send is Done (one-done-button), wherever it is pressed from.
   const quickRef = useRef(quick); quickRef.current = doneOnly ? () => done() : quick;
-  const canSend = open && (doneOnly || !!answer && !img.blocked && !img.reading);
+  const canSend = open && !waits && (doneOnly || !!answer && !img.blocked && !img.reading);
   useEffect(() => { onSendReady?.(canSend ? { send: () => quickRef.current("send"), busy: run.isPending } : null); }, [canSend, run.isPending]);
   useEffect(() => () => onSendReady?.(null), []);
   // What the agent does meanwhile, only when it isn't the usual "keeps working on the rest" (one-question-block).
@@ -447,7 +455,7 @@ function QuestionBodyBody({ workspace: w, question: q, theme, compact, now = Dat
   // Split (the new view's wide reader): the form stands beside the text only in the newspaper (see its return below).
   const twoCols = !!paper;
   const options = !!q.options.length && !doneOnly && <OptionList c={c} radio label={`Options for ${q.id}`}>
-    {q.options.map(o => <OptionCard key={o.letter} theme={theme} compact={compact} dense={dense || twoCols} reader={split || footSticky} letter={o.letter} label={o.label} consequence={isDoneOnly(q) ? TASK_DONE.consequence : o.consequence} recommended={q.recommend === o.letter}
+    {q.options.map(o => <OptionCard key={o.letter} theme={theme} compact={compact} dense={dense || twoCols} reader={split || footSticky || !!o.always} letter={o.letter} quiet={!!o.always} label={o.label} consequence={isDoneOnly(q) ? TASK_DONE.consequence : o.consequence} recommended={q.recommend === o.letter}
       selected={(open ? choice : q.answer?.choice) === o.letter} disabled={!open || run.isPending} onPress={() => setChoice(o.letter)}>{open && choice === o.letter ? <>{!!o.sends && <View style={{ marginBottom: 8 }}><CopyText unfolded text={o.sends.text} theme={theme} compact={compact} /></View>}{draft.field === "note" ? input : null}</> : null}</OptionCard>)}
     {/* Built in on every question with options, after the agent's own: the developer's own answer, written in place. */}
     {(open || isOther(q.answer?.choice)) && <OptionCard theme={theme} compact={compact} dense={dense || twoCols} reader={split || footSticky} own label={OTHER_LABEL} recommended={false}
@@ -465,7 +473,7 @@ function QuestionBodyBody({ workspace: w, question: q, theme, compact, now = Dat
   // terminal, while it's open.
   // an-ask-carries-its-text: what they send or paste, whole, with Copy, in the same place.
   const commandRow = open && (q.command || q.text) ? <View style={{ gap: 10 }}>
-    {!!q.command && <CommandRow command={q.command} workspaceId={w.id} theme={theme} compact={compact} />}
+    {!!q.command && <CommandRow command={q.command} ran={q.ran} running={q.running} workspaceId={w.id} theme={theme} compact={compact} />}
     {!!q.text && <CopyText text={q.text} theme={theme} compact={compact} />}
   </View> : null;
   // The newspaper's lead is drawn above both columns, so the left column starts with the rest of the question.
@@ -488,7 +496,7 @@ function QuestionBodyBody({ workspace: w, question: q, theme, compact, now = Dat
     {open && <CardAlert workspace={w} questionId={q.id} theme={theme} compact={compact} now={now} part={carriedRow ? "notes" : "all"} />}
     {q.closed && <View style={{ flexDirection: "row", gap: 6 }}>
       <View style={{ paddingTop: 2 }}><Icon name={isDismissed(q) ? "X" : "MessageCircleOff"} size={12} color={c.foregroundMuted} /></View>
-      <Text style={[t.meta, { flex: 1 }]}>{isDismissed(q) ? `${closedLine(q)} ${ago(q.closed.at, now)}. The agent wasn't messaged.` : isArchivedAsk(q) ? `The workspace was archived ${ago(q.closed.at, now)}, so this question closed. Unarchive it in Paseo to answer.` : `Withdrawn ${ago(q.closed.at, now)}: ${q.closed.reason}`}</Text>
+      <Text style={[t.meta, { flex: 1 }]}>{isDismissed(q) ? `${closedLine(q)} ${ago(q.closed.at, now)}.${q.closed.told ? "" : " The agent wasn't messaged."}` : isArchivedAsk(q) ? `The workspace was archived ${ago(q.closed.at, now)}, so this question closed. Unarchive it in Paseo to answer.` : `Withdrawn ${ago(q.closed.at, now)}: ${q.closed.reason}`}</Text>
     </View>}
     {/* The question's own context (its note, links, PR, task), then More context: one block on every surface that
         shows a question, the brief card in the chat included (one-answer-flow-for-every-question). */}
@@ -537,7 +545,7 @@ function QuestionBodyBody({ workspace: w, question: q, theme, compact, now = Dat
   const actions = (open || q.answer && answerHasActions(q.answer.delivery)) && <View style={{ gap: 6 }}>
     <View onLayout={doneOnly ? e => setRowWidth(e.nativeEvent.layout.width) : undefined} style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
       {carriedRow && <View onLayout={e => setCarriedWidth(e.nativeEvent.layout.width)}><CardAlert workspace={w} questionId={q.id} theme={theme} compact={compact} now={now} part="buttons" /></View>}
-      {doneOnly && <Button shortcut={rowWidth >= DONE_HINT_MIN_WIDTH + (carriedRow ? carriedWidth + 8 : 0)} theme={theme} compact={compact} grow={compact && !carriedRow} kind={carriedRow ? "secondary" : "primary"} icon="Check" title="Done" accessibilityLabel={`Done: tell the agent you did ${q.id}`} accessibilityHint="Sends Done to the agent at once" disabled={run.isPending} onPress={done} />}
+      {doneOnly && !waits && <Button shortcut={rowWidth >= DONE_HINT_MIN_WIDTH + (carriedRow ? carriedWidth + 8 : 0)} theme={theme} compact={compact} grow={compact && !carriedRow} kind={carriedRow || runs ? "secondary" : "primary"} icon="Check" title="Done" accessibilityLabel={`Done: tell the agent you did ${q.id}`} accessibilityHint="Sends Done to the agent at once" disabled={run.isPending} onPress={done} />}
       {doneOnly && <NoteLink icon="Reply" label="Reply" a11y={`Reply to ${q.id}`} disabled={run.isPending} c={c} compact={compact} onPress={() => { setKept({ ...base, choice: OTHER, noteOpen: false }); }} />}
       {open && !doneOnly && <WhyDisabled why={sendWhy} onWhy={() => sendWhy && toast.show(sendWhy, { variant: "info" })} grow={compact}><Button shortcut testID={ASK_SEND} theme={theme} compact={compact} grow={compact} kind="primary" icon={starts ? "Play" : "Send"} title={starts ? startLabel : "Send to agent"} accessibilityLabel={starts ? tr(does ? "needsYou.doItLabel" : "needsYou.startItLabel", { question: q.id }) : `Send your ${q.id} answer to the agent`} accessibilityHint={sendWhy ?? (compact ? `Puts your answer straight into the asking agent's chat, even mid-turn. Follow-up keeps it under ${q.id}.` : undefined)} disabled={!answer || run.isPending || !!img.blocked} onPress={() => quick("send")} /></WhyDisabled>}
       {/* More context and the quiet ways out (Put in chat, Copy) are icons at the row's end, never rows of their own. */}

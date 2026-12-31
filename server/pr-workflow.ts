@@ -15,6 +15,7 @@ import {
 } from "../shared/workflows";
 import { cacheAge } from "../shared/cache-age";
 import { forgeOf } from "../shared/forge";
+import { stepAllowed } from "../shared/pr-steps";
 
 /**
  * The PR workflow setting (`pr-workflow.json`, owner-only, next to state.json) and its auto-detection. Detection
@@ -214,7 +215,7 @@ export class PrWorkflowStore {
     const comments = workspaceReviewComments((all.length ? all : [repo]).map(r => reviewCommentsFor(this.current(), r)));
     const fixOf = (r: string | null) => commandName(reviewFixFor(this.current(), r));
     // "reply" is today's text, so it isn't written: scopes.json and the hook stay byte-for-byte what they were.
-    const workflow: AgentWorkflow = { mode: this.agentMode(repo), reviewFix: fixOf(repo), ...(comments !== "reply" ? { reviewComments: comments } : {}) };
+    const workflow: AgentWorkflow = { mode: this.agentMode(repo), reviewFix: fixOf(repo), ...(comments !== "reply" ? { reviewComments: comments } : {}), ...(comments === "reply" && repo && this.gitlabReplies(repo) ? { gitlabReplies: true as const } : {}) };
     const main = repo ? repoKey(repo) : null;
     const elsewhere = all.filter(r => r !== main).map(r => ({ repo: r, mode: this.agentMode(r), reviewFix: fixOf(r) })).filter(e => e.mode !== workflow.mode || e.reviewFix !== workflow.reviewFix);
     if (elsewhere.length) workflow.elsewhere = elsewhere;
@@ -224,6 +225,8 @@ export class PrWorkflowStore {
     return workflow;
   }
   reviewFix(repo: string | null): ReviewFix { return reviewFixFor(this.current(), repo); }
+  /** Whether agents answer the discussions of this GitLab project themselves, with glab. */
+  gitlabReplies(repo: string): boolean { return this.agentMode(repo) === "gitlab" && stepAllowed(workflowFor(this.current(), repo).workflow, "reply"); }
   reviewComments(repo: string | null): ReviewComments { return reviewCommentsFor(this.current(), repo); }
 
   /** The developer's merge queue setting for a repository (invariant 829); null: detect. */
@@ -246,7 +249,8 @@ export class PrWorkflowStore {
       });
     }
     // A workflow's count: the known repositories on it, picked or by the rule.
-    const workflows = config.workflows.map(w => ({ ...w, repos: rows.filter(r => r.workflow === w.id).length }));
+    // `steps` is always there, empty when nothing is set: that is how the app knows this version keeps them.
+    const workflows = config.workflows.map(w => ({ ...w, steps: w.steps ?? {}, ...(w.answered ? { answered: w.answered.filter(r => config.repos[r]?.workflow === w.id) } : {}), repos: rows.filter(r => r.workflow === w.id).length }));
     const other = workflowById(config, config.rule.other);
     return { gt: { installed: machine.gtInstalled, signedIn: machine.signedIn }, workflows, rule: { ...config.rule }, logins: [...reviewRules().logins], default: other.ship, reviewFix: other.reviewFix, reviewComments: other.reviewComments, repos: rows };
   }

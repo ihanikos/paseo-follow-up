@@ -17,7 +17,7 @@ export function Disclosure({ id, title, summary, defaultOpen, theme, compact, ch
   const c = theme.colors; const t = text(c, compact);
   const { open, toggle } = useFold(id, defaultOpen);
   const header = <FoldButton open={open} onToggle={toggle} label={`${title}${summary ? `, ${summary}` : ""}`} theme={theme} chevron="lead"
-    style={(hovered, pressed) => ({ flexDirection: "row", alignItems: "center", gap: 8, minHeight: compact ? 48 : 36, paddingLeft: framed ? (compact ? 16 : 14) : 36, paddingRight: compact ? 16 : 14, paddingVertical: 6,
+    style={(hovered, pressed) => ({ flexDirection: "row", alignItems: "center", gap: 8, minHeight: compact ? 48 : 36, paddingLeft: framed ? 16 : 36, paddingRight: 16, paddingVertical: 6,
       backgroundColor: pressed ? c.surface2 : hovered ? (framed ? c.surface2 : c.surface1) : "transparent" })}>
     <Text numberOfLines={1} style={[t.label, { flexShrink: 0 }]}>{title}</Text>
     <Text numberOfLines={1} style={[t.meta, { flex: 1, minWidth: 0 }]}>{summary ?? ""}</Text>

@@ -58,6 +58,8 @@ test("work that outlives its RPC keeps a client that lasts", { timeout: 240_000 
   // ---- Paseo: one state behind every connection, the worker's own and each RPC's. ----
   const page = { hasMore: false, nextCursor: null }, calls: { who: "worker" | "rpc"; name: string; args: any[] }[] = [], late: string[] = [];
   const chats = new Map<string, Args[]>([[me, []], ["main-busy", [{ type: "user_message", text: "Build the refunds page", messageId: "b0" }]]]);
+  /** When the host first had a message. */
+  const came = new Map<Args, string>(), cameAt = (item: Args) => came.get(item) ?? came.set(item, new Date().toISOString()).get(item)!;
   const workspaces = new Map<string, Args>([[home, { name: "Assistant", workspaceDirectory: busy }], ["w-done", { name: "Rounding fix, renamed", workspaceDirectory: done }], ["w-busy", { name: "Refunds page, renamed", workspaceDirectory: busy }]].map(([id, w]) => [id as string, { id, projectId: "p", archivedAt: null, ...w as object }]));
   let hold: Promise<void> | null = null;
   const idOf = (x: unknown) => typeof x === "string" ? x : (x as { agentId: string }).agentId;
@@ -71,7 +73,7 @@ test("work that outlives its RPC keeps a client that lasts", { timeout: 240_000 
     archiveWorkspace: async id => { workspaces.get(id)!.archivedAt = new Date().toISOString(); return { archivedAt: workspaces.get(id)!.archivedAt }; },
     sendMessage: async (id, text, o) => { chats.get(id)?.push({ type: "user_message", text, messageId: o?.messageId }); return {}; },
     sendAgentMessage: async (id, text, o) => { chats.get(id)?.push({ type: "user_message", text, messageId: o?.messageId }); return {}; },
-    fetchAgentTimeline: async (id, o) => { const rows = (chats.get(id) ?? []).map((item, i) => ({ seqStart: i + 1, seqEnd: i + 1, item })); return { entries: o?.direction === "after" && o.cursor ? rows.filter(r => r.seqStart > o.cursor.seq) : o?.direction === "before" ? [] : rows,
+    fetchAgentTimeline: async (id, o) => { const rows = (chats.get(id) ?? []).map((item, i) => ({ seqStart: i + 1, seqEnd: i + 1, timestamp: cameAt(item), item })); return { entries: o?.direction === "after" && o.cursor ? rows.filter(r => r.seqStart > o.cursor.seq) : o?.direction === "before" ? [] : rows,
       startCursor: rows.length ? { epoch: "e", seq: 1 } : null, endCursor: rows.length ? { epoch: "e", seq: rows.length } : null, epoch: "e", reset: false, hasOlder: false, hasNewer: false, error: null, gap: false, staleCursor: false }; },
   };
   /** One connection. `open` false: what it is asked for fails as on 0.23, and is noted even if the caller swallows it. */
@@ -128,12 +130,13 @@ test("work that outlives its RPC keeps a client that lasts", { timeout: 240_000 
   // Before the line's message and the press: the gate reads the newest message in the Assistant's chat.
   await t.test("a plan of the Assistant is confirmed on the confirming call, also past its 30 seconds", async () => {
     const act = (args: Args, o?: { timedOut: boolean }) => call("follow.overseer-act", { agentId: me, tool: "start_workspace", args }, o);
-    chats.get(me)!.push({ type: "user_message", text: "Compare the two csv parsers and fix the slower one.", messageId: "msg_1766000000000_m9" });
-    const dry = await act({ task: "Compare the two csv parsers", title: "Csv parsers", project: "acme/app", pr: false });
+    chats.get(me)!.push({ type: "user_message", text: "Compare the two csv parsers and fix the slower one.", messageId: `msg_${Date.now()}_csvparser` });
+    const asked = "compare the two csv parsers";
+    const dry = await act({ task: "Compare the two csv parsers", title: "Csv parsers", project: "acme/app", pr: false, asked });
     assert.ok(dry.planId, JSON.stringify(dry.blockers));
     // What it checks today it still checks: the plan runs once.
-    assert.equal((await act({ confirm: true, planId: dry.planId }, { timedOut: true })).started, true);
-    await assert.rejects(act({ confirm: true, planId: dry.planId }), /expired or was used/);
+    assert.equal((await act({ confirm: true, planId: dry.planId, asked }, { timedOut: true })).started, true);
+    await assert.rejects(act({ confirm: true, planId: dry.planId, asked }), /expired or was used/);
     await started("Csv parsers");
     assert.equal(made().filter(x => x === "Csv parsers").length, 1);
   });
@@ -141,7 +144,15 @@ test("work that outlives its RPC keeps a client that lasts", { timeout: 240_000 
   await t.test("a message on a line reaches the Assistant", async () => {
     await call("follow.telegram-status", {}); await call("follow.overseer-status", {});
     tg.push({ message: { message_id: 5, date: Math.floor(Date.now() / 1e3), chat: { id: 7, type: "private" }, from: { id: 7, is_bot: false, first_name: "Dana" }, text: "How far is the refunds page?" } as never });
-    await until(() => chats.get(me)!.some(m => /How far is the refunds page/.test(m.text)), "the Assistant has it", 15_000);
+    const sent = calls.length, began = Date.now(), kept = async (f: string): Promise<Args> => { try { return JSON.parse(await readFile(join(host.directory, f), "utf8")); } catch (e) { return { unread: (e as { code?: string }).code ?? "no JSON" }; } };
+    // On a red, where the message was: with the poll, on the line, in the queue (why, and its next try) or with the Assistant.
+    const where = async () => {
+      const inbox = await kept("telegram/inbox.json"), line = await kept("telegram/inbound.json"), queue = await kept("queue.json"), a = agents.get(me)!;
+      return JSON.stringify({ polls: tg.calls.filter(c => c.method === "getUpdates").length, open: tg.open(), state: (await call("follow.telegram-status", {})).transport,
+        journal: inbox.unread ?? inbox.entries.map((e: Args) => [e.state, e.tries, e.error]), line: line.unread ?? line.chats.map((c: Args) => ({ collecting: c.items.length, handingOver: c.batches?.length ?? 0, for: Date.now() - c.lastAt })), delivered: line.delivered?.length,
+        queue: queue.unread ?? queue.items.map((i: Args) => ({ kind: i.kind, state: i.state, attempts: i.attempts, reason: i.reason, nextInMs: i.nextAt && Date.parse(i.nextAt) - Date.now() })), assistant: [a.status, a.activeTurn], sends: calls.slice(sent).filter(c => /send/i.test(c.name)).length, afterMs: Date.now() - began });
+    };
+    await until(() => chats.get(me)!.some(m => /How far is the refunds page/.test(m.text)), "the Assistant has it", 15_000).catch(async error => { throw new Error(`${(error as Error).message}; the message: ${await where()}`); });
   });
 
   await t.test("a pressed card starts what it holds", async () => {

@@ -2,10 +2,10 @@ import { liveAlerts, type NeedItem } from "./attention";
 import { alertId } from "./alerts";
 import { secretRequestIdOf } from "./secret-requests";
 import type { Workspace } from "./model";
-import { pointedQuestions, type Question } from "./questions";
+import { pointedQuestions, runsNow, type Question } from "./questions";
 import { repairBriefPrs, reviewersBriefPr, type Brief } from "./brief";
 import { askEnded, type AskCopy } from "./ask-ended";
-type AskQuestion = { id: string; answer?: unknown; closed?: unknown };
+type AskQuestion = { id: string; answer?: unknown; closed?: unknown; running?: { asks?: boolean } };
 
 /**
  * What one surface's Needs you block shows (the workspace panel, Home's detail pane): one "Needs you · N" frame whose
@@ -29,14 +29,14 @@ type AskQuestion = { id: string; answer?: unknown; closed?: unknown };
  * panel, Home, the pill, the chat card and the brief all clear together.
  */
 export type AskCard =
-  | { kind: "brief" }
+  | { kind: "brief"; /** Its command runs: drawn, last and not counted (a-running-command-needs-nobody). */ runs?: boolean }
   /** A question card shows only that question's own fields: never the brief's ask or context (one-needs-you-item-per-ask). */
-  | { kind: "question"; questionId: string; expanded: boolean };
+  | { kind: "question"; questionId: string; expanded: boolean; runs?: boolean };
 
 export type NeedsBlock = { cards: AskCard[]; rows: NeedItem[]; count: number; /** The row a folded brief rides on (its Send or reviewers row): it carries the brief's context. */ foldedInto?: string };
 
 /** `items`: needsYou(w) (or the snooze-aware activeNeeds). `brief`: the agent's open brief this surface would show, or null. */
-export type BlockBrief = { questionIds: readonly string[]; kind?: string; prKey?: string; moves?: readonly { kind: string; prKey?: string | null }[]; source?: string; factsPr?: string | null; ask?: string;
+export type BlockBrief = { questionIds: readonly string[]; kind?: string; prKey?: string; moves?: readonly { kind: string; prKey?: string | null }[]; source?: string; factsPr?: string | null; ask?: string; running?: { asks?: boolean };
   /** The agent whose ask it is: a secret ask folds only into that agent's own secret row. */ agentId?: string | null };
 /**
  * `copy`: the questions this surface holds, as the workspace copy (lite or whole) or its question list; required, so a
@@ -45,6 +45,8 @@ export type BlockBrief = { questionIds: readonly string[]; kind?: string; prKey?
 export function needsYouBlock(items: readonly NeedItem[], brief: BlockBrief | null, copy: AskCopy | readonly AskQuestion[] | null): NeedsBlock {
   const asks: AskCopy | null = Array.isArray(copy) ? { questions: copy as readonly AskQuestion[] } : copy as AskCopy | null;
   const open = items.filter((i): i is Extract<NeedItem, { kind: "question" }> => i.kind === "question").map(i => i.questionId);
+  const runs = new Set(asks?.questions?.filter(q => !q.answer && !q.closed && runsNow(q)).map(q => q.id));
+  for (const id of runs) if (!open.includes(id)) open.push(id);
   const linked = brief ? brief.questionIds.filter((id, i, all) => open.includes(id) && all.indexOf(id) === i) : [];
   // Every question the brief points at is answered or withdrawn: the brief is resolving (briefQuestionsEvent), so the
   // answered question never comes back as the brief's own card while the server catches up.
@@ -58,11 +60,11 @@ export function needsYouBlock(items: readonly NeedItem[], brief: BlockBrief | nu
     ?? (repairPrs ? items.find(i => i.kind === "send" && (i.prKeys ?? []).some(repairPrs)) : undefined)
     ?? (brief?.kind === "action" ? items.find(i => namesSecret(brief, i)) : undefined);
   const folded = !!into;
-  const cards: AskCard[] = brief && !linked.length && !resolving && !folded ? [{ kind: "brief" }] : [];
-  const order = [...linked, ...open.filter(id => !linked.includes(id))];
-  order.forEach((questionId, i) => cards.push({ kind: "question", questionId, expanded: i === 0 }));
+  const cards: AskCard[] = brief && !linked.length && !resolving && !folded ? [{ kind: "brief", ...(runsNow(brief) ? { runs: true } : {}) }] : [];
+  const order = [...linked, ...open.filter(id => !linked.includes(id))].sort((a, b) => Number(runs.has(a)) - Number(runs.has(b)));
+  order.forEach((questionId, i) => cards.push({ kind: "question", questionId, expanded: i === 0, ...(runs.has(questionId) ? { runs: true } : {}) }));
   const rows = items.filter(i => i.kind !== "question");
-  return { cards, rows, count: cards.length + rows.length, ...(into && !linked.length && !resolving ? { foldedInto: into.key } : {}) };
+  return { cards, rows, count: cards.filter(c => !c.runs).length + rows.length, ...(into && !linked.length && !resolving ? { foldedInto: into.key } : {}) };
 }
 
 /**

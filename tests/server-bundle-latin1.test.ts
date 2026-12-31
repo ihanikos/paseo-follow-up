@@ -16,12 +16,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { appendFile, cp, mkdir } from "node:fs/promises";
+import { appendFile, cp, mkdir, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 // @ts-expect-error: a plain .mjs build script, no types
 import { CLIENT_EXTERNALS } from "../scripts/build-client.mjs";
+// @ts-expect-error: a plain .mjs build script, no types
+import { buildServerEntry } from "../scripts/build-server.mjs";
 import { tempDir } from "./support/store-temp-dir";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
@@ -46,13 +48,14 @@ async function packedCopy(to: string): Promise<void> {
   const [pack] = JSON.parse(execFileSync("npm", ["pack", "--dry-run", "--json", "--ignore-scripts"], { cwd: root, encoding: "utf8", maxBuffer: 1 << 26, stdio: ["ignore", "pipe", "ignore"] })) as { files: { path: string }[] }[];
   const files = pack!.files.map(f => f.path).filter(f => !f.startsWith("client/") && !f.startsWith("docs/"));
   for (const directory of new Set(files.map(f => dirname(join(to, f))))) await mkdir(directory, { recursive: true });
-  await Promise.all(files.map(f => cp(join(root, f), join(to, f))));
+  // The source entry isn't packed: the server is built from it at pack time (the-package-ships-a-built-server).
+  await Promise.all([...files, "index.server.ts"].map(f => cp(join(root, f), join(to, f))));
 }
 
-/** The server bundle, as Paseo compiles it. */
-async function compiled(at: string): Promise<string> {
+/** The server bundle, as Paseo compiles it: from the source (an install from a folder), or from the built entry the package ships. */
+async function compiled(at: string, entry = "index.server.ts"): Promise<string> {
   const result = await build({
-    entryPoints: [join(at, "index.server.ts")], absWorkingDir: at, bundle: true, format: "cjs", platform: "node", target: "node20",
+    entryPoints: [join(at, entry)], absWorkingDir: at, bundle: true, format: "cjs", platform: "node", target: "node20",
     loader: { ".svg": "text" }, external: SERVER_EXTERNALS, treeShaking: true, write: false, logLevel: "silent",
   });
   return result.outputFiles[0]!.text;
@@ -65,6 +68,11 @@ test("server-bundle-is-latin1: the server bundle Paseo compiles from the packed 
   assert.ok(bundle.length > 1_000_000, "the bundle was built");
   const wide = wideCharacters(bundle);
   assert.deepEqual(wide, [], `${wide.length} bundle lines hold characters above U+007F, so the worker keeps the whole bundle two bytes a character. Write comments in ASCII (-> ... -) and regex characters as \\u escapes; build a dependency through scripts/vendor-ascii.mjs:\n${wide.slice(0, 20).map(w => `  ${w.file}: ${w.chars}  ${w.line}`).join("\n")}`);
+
+  await writeFile(join(at, "index.server.tsx"), (await buildServerEntry(at)).text);
+  const shipped = await compiled(at, "index.server.tsx");
+  assert.ok(shipped.length > 1_000_000, "the built entry was compiled");
+  assert.deepEqual(wideCharacters(shipped), [], "the package's built entry stays plain ASCII too");
 
   // The check catches what it's for: one character V8 would still keep in one byte, in a place esbuild copies as written.
   await appendFile(join(at, "server/telegram-voice.ts"), "\n(globalThis as Record<string, unknown>).planted = [/caf\u00e9/, String.raw`na\u00efve`];\n");

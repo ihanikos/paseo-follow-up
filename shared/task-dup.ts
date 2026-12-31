@@ -2,6 +2,7 @@ import { clipText } from "./clip-text";
 import { finishedTask } from "./finished";
 import type { Obligation, Workspace } from "./model";
 import { followUpObligations } from "./follow-up";
+import { plainWords } from "./words";
 
 // a-new-task-is-checked-once. 2026-11-22 live audit: 3-4 true duplicate tasks, and 66 tasks renamed in place (21 three or
 // more times). The only place a duplicate is checked is the write that would make it: update_obligation without an id,
@@ -16,8 +17,8 @@ export const DUP_SIMILARITY = 0.5;
 export const DUP_MAX = 3;
 
 const open = (o: Obligation) => !finishedTask(o);
-/** Case, spacing and punctuation don't make a different task. The whole title: the exact-title rule compares this. */
-export const normTitle = (title: string) => title.toLowerCase().replace(/[^\p{L}\p{N}#]+/gu, " ").trim();
+/** Case, spacing and punctuation don't make a different task; a title with no words is compared as written. The whole title: the exact-title rule compares this. */
+export const normTitle = (title: string) => plainWords(title) || title.trim();
 /** The similarity score reads only the first 60 characters, what an agent names a task by. */
 const tokens = (title: string) => new Set(normTitle(title.slice(0, DUP_TITLE_CHARS)).split(" ").filter(Boolean)); // blind-cut-ok: words compared for likeness, never shown
 

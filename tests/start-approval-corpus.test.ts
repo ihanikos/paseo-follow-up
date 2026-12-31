@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { workAsked, approvalCovers, developerNote, startApproval, startAsk, startRefusal } from "../shared/overseer";
+import { workAsked, approvalCovers, startApproval, startAsk } from "../shared/overseer";
 import { briefAnswer, briefAnswers } from "../shared/brief";
 import { ENVELOPE_SEPARATOR } from "../shared/queue";
 
@@ -94,7 +94,6 @@ test("a declined key is refused even when the rest is approved", () => {
   const a = startApproval("start ACME-12 but not ACME-14", "")!;
   assert.equal(approvalCovers(a, "ACME-12"), true);
   assert.equal(approvalCovers(a, "ACME-14"), false);
-  assert.match(startRefusal(a, "ACME-14"), /said no to ACME-14/);
 });
 
 const card = (picks: Record<string, string>, words: Record<string, string> = {}) => briefAnswers("Start workspaces for ACME-12 and ACME-14?", [
@@ -114,27 +113,6 @@ test("card answers approve exactly the decisions answered New workspace", () => 
   assert.deepEqual(keys(briefAnswer("D1", "Start a new workspace for ACME-12?", "B", "Skip")), null);
   assert.deepEqual(keys("Follow-up answer D1 (Which agent should take it?): C — New workspace\nContinue with this choice."), { keys: null, declined: [] });
   assert.equal(keys("Follow-up answer D1 (Which agent should take it?): A — Moss\nContinue with this choice."), null);
-});
-
-test("the refusal names what counts and one plain ask, never 'only the card'", () => {
-  for (const r of [startRefusal(null, "ACME-12"), startRefusal(startApproval("start ACME-14")!, "ACME-12")]) {
-    assert.match(r, /request in chat/);
-    assert.match(r, /"Start a workspace for ACME-12\?"/);
-    assert.doesNotMatch(r, /only (approval|an answer|a click) (from|on) (its|your)( own)? card|card only/i);
-  }
-  assert.match(startRefusal(startApproval("start ACME-14")!, "ACME-12"), /approved ACME-14, not ACME-12/);
-});
-
-test("the developer's note: their words minus the keys and the request itself", () => {
-  const cases: [string, string | null][] = [
-    ["Can you create workspaces for these: ACME-12 ACME-14", null],
-    ["Can you create workspaces for these:\nACME-12\nACME-14", null],
-    ["start ACME-12, focus on the API timeout first", "focus on the API timeout first"],
-    ["go ahead, and keep the old endpoint working", "keep the old endpoint working"],
-    ["start ACME-12. The flaky test is in billing", "The flaky test is in billing"],
-    ["yes", null],
-  ];
-  for (const [message, want] of cases) assert.equal(developerNote(message, "ACME-12"), want, message);
 });
 
 test("the goal is the work asked for, not the request around it", () => {

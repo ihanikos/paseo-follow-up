@@ -2,7 +2,8 @@
 // exactly as the publish job does (`npm pack`, prepack and postpack included), opens the tarball and fails when the
 // package has `dependencies` but no npm-shrinkwrap.json that pins every package of their tree (version, registry URL,
 // sha512 integrity, the same as package-lock.json) and nothing else. A package with no runtime dependencies passes
-// without one. In `npm run test:install`, which PR CI and the publish job run.
+// without one. The same tarball's server entry is checked against the source (scripts/build-server.mjs serverProblems).
+// In `npm run test:install`, which PR CI and the publish job run.
 //
 //   node scripts/check-pinned-tree.mjs [--pack <tgz>]
 import { execFile } from "node:child_process";
@@ -12,6 +13,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
+import { BUILT_ENTRY, SOURCE_COPY, serverProblems } from "./build-server.mjs";
 import { SHRINKWRAP, runtimeClosure } from "./shrinkwrap.mjs";
 
 /**
@@ -57,6 +59,9 @@ if ((() => { try { return !!process.argv[1] && realpathSync(process.argv[1]) ===
     await exec("tar", ["-xzf", tgz, "-C", root]);
     const problems = pinProblems(join(root, "package"), JSON.parse(readFileSync(join(repo, "package-lock.json"), "utf8")));
     if (existsSync(join(repo, SHRINKWRAP))) problems.push(`npm pack left ${SHRINKWRAP} in the checkout; postpack must remove it`);
+    // the-package-ships-a-built-server: the same tarball's server is this source, built into one file.
+    problems.push(...await serverProblems(join(root, "package")));
+    for (const file of [BUILT_ENTRY, SOURCE_COPY]) if (existsSync(join(repo, file))) problems.push(`npm pack left ${file} in the checkout; postpack must remove it`);
     if (problems.length) {
       failed = true;
       console.error(`pinned-tree: FAIL\n${problems.map(p => `  - ${p}`).join("\n")}`);

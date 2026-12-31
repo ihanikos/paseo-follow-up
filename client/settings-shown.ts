@@ -38,8 +38,8 @@ export function shippingShown(v: PrWorkflowView, i: SetPrWorkflowInput): PrWorkf
   const rule = { ...v.rule, ...i.rule };
   // Setup's default is the shipping tool of the rule's workflow for other repositories.
   const edit = i.edit ?? (i.default && !i.repo ? { workflow: rule.other, ship: i.default } : null);
-  const { workflow: edited, ...fields } = edit ?? { workflow: null };
-  const workflows = v.workflows.map(w => w.id === edited ? { ...w, ...fields } : w);
+  const { workflow: edited, steps, ...fields } = edit ?? { workflow: null, steps: undefined };
+  const workflows = v.workflows.map(w => w.id === edited ? { ...w, ...fields, ...(steps && { steps: { ...w.steps, ...steps } as Record<string, string> }) } : w);
   const repos = v.repos.map(r => {
     const mine = i.repo === r.repo; const back = isOwnRepo(r.repo, v.logins) ? "own" : "other";
     const from = mine && i.workflow !== undefined ? i.workflow === null ? back : "repo" : r.workflowFrom;

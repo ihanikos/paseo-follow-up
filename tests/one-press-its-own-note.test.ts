@@ -1,9 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { withNotes } from "../server/dispatch";
 import { heldFixture } from "./support/held-plans";
 
 // a-press-is-remembered: a start on an earlier press takes the note of that press along, and of every press it stands
-// on, never what they said since. And what ends a press is read from the chat as it is at one moment. Invented data only.
+// on, never what they said since. Invented data only.
 
 const START = [{ label: "New workspace" }, { label: "Skip" }];
 type F = Awaited<ReturnType<typeof heldFixture>>;
@@ -29,7 +30,7 @@ for (const since of [FOOTER, "also make the footer green"]) test(`a GitHub issue
 
 test("work that only mentions the issue, asked for in chat: that request's words, not the note of a press the gate doesn't count", async t => {
   const f = await heldFixture(t);
-  await press(f, ISSUE, "preserve the old export"); f.typed("start a new workspace for the churn report, with the small fixture");
+  await press(f, ISSUE, "preserve the old export"); f.asks("start a new workspace for the churn report, with the small fixture");
   const told = await started(f, { task: `Churn report, after ${ISSUE}` });
   assert.match(told, /with the small fixture/); assert.doesNotMatch(told, /preserve the old export/);
 });
@@ -49,12 +50,12 @@ test("a press without a note, and other words since: no note at all", async t =>
   assert.doesNotMatch(await started(f, { linear_keys: ["ACME-12"] }), /footer/);
 });
 
-test("two issues approved on two cards: both notes, once each, in the order they were written", async t => {
+test("two issues approved on two cards: both notes, once each", async t => {
   const f = await heldFixture(t);
   await press(f, "ACME-12", "preserve the old export"); await press(f, "ACME-14", "use the small fixture"); f.typed(FOOTER);
   const told = await started(f, { linear_keys: ["ACME-14", "ACME-12"] });
-  assert.match(told, /preserve the old export\s+use the small fixture/);
   assert.equal(told.split("preserve the old export").length, 2, "once"); assert.equal(told.split("use the small fixture").length, 2, "once");
+  assert.ok(told.indexOf("preserve the old export") < told.indexOf("use the small fixture"), "in the order they were written, not the issues'");
   assert.doesNotMatch(told, /footer/);
 });
 
@@ -68,37 +69,25 @@ test("one card for both issues: its note goes along once", async t => {
 
 test("one on a press, the other asked for in chat since: both take their words along", async t => {
   const f = await heldFixture(t);
-  await press(f, "ACME-12", "preserve the old export"); f.typed("start ACME-14 in a new workspace, with the small fixture");
-  assert.match(await started(f, { linear_keys: ["ACME-12", "ACME-14"] }), /preserve the old export\s+with the small fixture/);
+  await press(f, "ACME-12", "preserve the old export"); f.asks("start ACME-14 in a new workspace, with the small fixture");
+  const told = await started(f, { linear_keys: ["ACME-12", "ACME-14"] });
+  assert.match(told, /preserve the old export/); assert.match(told, /with the small fixture/);
 });
 
-for (const words of ["thanks, but no", "Thanks, no", "looks good, but no", "nice work. stop", "thanks, but no, start ACME-14 instead", "good. wait, ACME-14 first"]) test(`taken back further on: ${words}`, async t => {
-  const f = await heldFixture(t);
-  await press(f, "ACME-12"); f.typed(words); f.typed("what's next?");
-  const d = await dry(f, { linear_keys: ["ACME-12"] });
-  assert.equal(d.planId, null); assert.match(d.blockers.join(" "), /doesn't count any more/); assert.ok(d.askPlanId, "one more press starts it");
-});
-
-for (const words of ["no rush, start it", "looks good, no notes", "Looks good. No notes.", "looks good, but no rush", "thanks. no problem", "thanks, but don't start ACME-14", "Looks good. No ACME-14 today."]) test(`still a yes: ${words}`, async t => {
+// Whether it still stands is the Assistant's to read: no word of a later message ends a press by itself.
+for (const words of ["looks good, no notes", "thanks, but don't start ACME-14"]) test(`said after a press, and it still stands: ${words}`, async t => {
   const f = await heldFixture(t);
   await press(f, "ACME-12"); f.typed(words); f.typed("what's next?");
   const d = await dry(f, { linear_keys: ["ACME-12"] });
   assert.ok(d.planId, d.blockers.join(" "));
 });
 
-test("a no that comes in between two reads of the chat is seen, whichever read it comes before", async t => {
-  for (let nth = 1, reached = true; reached; nth++) {
-    assert.ok(nth < 12, "it ends");
-    const f = await heldFixture(t);
-    // A long turn before it: the first read is too short, so there is a longer one.
-    for (let i = 0; i < 50; i++) f.tail.push({ type: "assistant_message", text: `Step ${i}.` });
-    f.typed("start ACME-12 in a new workspace");
-    const d = await dry(f, { linear_keys: ["ACME-12"] });
-    assert.ok(d.planId, d.blockers.join(" "));
-    let deep = 0; reached = false;
-    f.reads.push = (limit: number) => { if (limit > 40 && ++deep === nth) { reached = true; f.typed("not now"); } return 0; };
-    const out = await f.confirm(d.planId).then(() => "started", () => "refused"); await f.settle();
-    assert.equal(out, reached ? "refused" : "started", `before long read ${nth}`);
-    assert.equal(f.made.length, reached ? 0 : 1);
-  }
+
+test("a note that repeats one of theirs keeps its place: what they said stays in the order they said it", () => {
+  const said = ["keep the old export", "start with the small fixture"];
+  assert.equal(withNotes("keep the old export", "", said), said.join("\n\n"));
+  assert.equal(withNotes("start with the small fixture", "", said), said.join("\n\n"));
+  assert.equal(withNotes("name it harbor", "", said), [...said, "name it harbor"].join("\n\n"));
+  assert.equal(withNotes("keep the old export", "Move it, keep the old export", said), "start with the small fixture\n\nkeep the old export", "the source has it: only the note given is repeated");
+  assert.equal(withNotes(undefined, "", said), said.join("\n\n")); assert.equal(withNotes(undefined, ""), undefined);
 });

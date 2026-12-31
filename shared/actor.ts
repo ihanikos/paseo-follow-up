@@ -11,6 +11,8 @@ export type Actor = { kind: "developer" } | { kind: "agent"; agentId: string; ti
 export const DEVELOPER: Actor = { kind: "developer" };
 
 export const agentActor = (agentId: string, title?: string | null): Actor => ({ kind: "agent", agentId, title: title?.trim() || null });
+/** Follow-up itself, for an answer nobody gave: Done when a command worked (`a-done-nobody-pressed-allows-nothing`). Signed like an agent's, so no reader takes it, or the note with it, for the developer's word. */
+export const FOLLOW_UP: Actor = agentActor("follow-up", "Follow-up");
 export function actorOf(context: unknown): Actor {
   const a = (context as { actor?: Actor } | null)?.actor;
   return a && a.kind === "agent" && typeof a.agentId === "string" ? a : DEVELOPER;

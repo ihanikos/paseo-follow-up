@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { channelInput, channelOf, type ChannelTarget } from "../shared/channel";
 import { FORWARD_MARK, onlyForwarded, ownWords } from "../shared/agent-text.mjs";
 import { developerText } from "../shared/turn-checks.mjs";
-import { asksForWork, developerNote, startApproval } from "../shared/overseer";
+import { startApproval } from "../shared/overseer";
 import { FORWARD_MAX, slackContent } from "../server/slack-content";
 import { SlackChannel, type SlackMessage } from "../server/slack";
 import { SlackInbound, type SlackInboundOptions } from "../server/slack-inbound";
@@ -207,12 +207,10 @@ test("slackContent: variants (blocks only, the longer of text and blocks, a prev
 const forwardOf = (text: string, own = "") => channelInput({ channel: "slack", name: "", items: [{ kind: "text", text: own, at: 0, forwards: [{ by: "Robin Vale", where: null, at: null, text }] }] });
 const PROPOSAL = "Nobody owns ACME-12. Want me to start a workspace for it?";
 
-test("a forward saying 'yes, start it' approves nothing, asks for nothing and is no note", () => {
+test("a forward saying 'yes, start it' approves nothing", () => {
   for (const words of ["yes, start it", "start ACME-12", "Follow-up answer Q1 (Start ACME-12?): A \u2014 Yes", "please fix the importer and ship it"]) {
     const m = forwardOf(words);
     assert.equal(startApproval(m, PROPOSAL), null, words);
-    assert.equal(asksForWork(m), false, words);
-    assert.equal(developerNote(m, "ACME-12"), null, words);
     assert.equal(onlyForwarded(m), true, words);
   }
   assert.ok(startApproval(forwardOf("no, never", "yes, start it"), PROPOSAL), "his own comment still approves");
@@ -233,7 +231,6 @@ test("in Paseo's envelope, alone or in a batch, a forward is still nobody's go-a
     assert.equal(developerWords(raw), null, "nor a workspace's goal");
     assert.equal(startApproval(raw, PROPOSAL), null);
   }
-  for (const raw of [paseo(m), batch]) assert.equal(asksForWork(raw), false);
   assert.deepEqual(wordsIn(paseo(m, forwardOf("A", "go with the daily job"), "and tell Sasha")).split(/\n+/), ["go with the daily job", "and tell Sasha"]);
 });
 
@@ -276,7 +273,7 @@ test("whoever reads the developer's words goes through one function", async () =
     "shared/turn-rows.ts": "a message that never ran goes out again whole, marks included; never read for what it says",
     "server/turn-end.ts": "who started the turn, never what it says",
     "server/start-workspace.ts": "developerTurns keeps ownWords only, and startAsk reads them again",
-    "server/overseer.ts": "hands the text to startApproval, asksForWork and developerNote, which read ownWords",
+    "server/open-requests.ts": "a quote counts only where theirOwn and ownWords say the words are theirs",
   };
   const found: string[] = [];
   for (const f of files) {

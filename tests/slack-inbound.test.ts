@@ -20,7 +20,7 @@ const msg = (text: string, o: Partial<SlackMessage> = {}): SlackMessage => {
   return { channel: "slack", key: `ev:Ev${ts}`, dm: DM, ts, threadTs: null, user: FAKE_DEVELOPER, text, at: Date.now(), ...o };
 };
 
-async function rig(t: { after(fn: () => unknown): void }, fake: FakeSlack, o: { app?: string; fail?: () => boolean; quietMs?: number; firstMs?: number; member?: () => string | null; write?: (path: string, text: string) => Promise<void> } = {}) {
+async function rig(t: { after(fn: () => unknown): void }, fake: FakeSlack, o: { app?: string; fail?: () => boolean; quietMs?: number; firstMs?: number; member?: () => string | null; filter?: (text: string) => string | null; write?: (path: string, text: string) => Promise<void> } = {}) {
   const dir = await tempDir(t as never, "slack-in-");
   const delivered: { text: string; key: string }[] = [];
   const api = slackApi({ token: fake.botToken, base: fake.base });
@@ -28,7 +28,7 @@ async function rig(t: { after(fn: () => unknown): void }, fake: FakeSlack, o: { 
   const make = () => new SlackInbound({
     directory: join(dir, "slack"), app: async () => app, withApi: fn => fn(api),
     deliver: async (text, key) => { if (o.fail?.()) throw new Error("queue down"); if (!delivered.some(d => d.key === key)) delivered.push({ text, key }); },
-    filter: text => text.includes("SECRET") ? null : text,
+    filter: o.filter ?? (text => text.includes("SECRET") ? null : text),
     quietMs: o.quietMs ?? 200, firstMs: o.firstMs ?? 20, retryMs: 20,
     ...(o.member ? { member: async () => o.member!() } : {}), ...(o.write ? { write: o.write } : {}),
   });
@@ -188,6 +188,19 @@ test("slack inbound: the filter can drop an answer, and nothing is sent before t
   assert.equal(fake.posts().length, 0);
 });
 
+test("slack inbound: a send hands back the words and labels that went, once: rules changed meanwhile don't touch them", async t => {
+  const fake = await fakeSlack(); t.after(() => fake.close());
+  let rules = (body: string): string | null => body === "Drop" ? null : body.replaceAll("acme", "[hidden]");
+  const r = await rig(t, fake, { filter: body => rules(body) });
+  await r.inbound.message(msg("hi"));
+  const send = () => r.inbound.reply("*acme* is ready", "k1", { kind: "assistant" }, undefined, [{ text: "Ship acme", data: "qa:t:A", primary: true }, { text: "Drop", data: "qa:t:B" }]);
+  const went = await send();
+  rules = () => null;
+  assert.deepEqual(went.read, { text: "*[hidden]* is ready", labels: [{ text: "Ship [hidden]", data: "qa:t:A" }] });
+  const again = await send();
+  assert.deepEqual([again.duplicate, again.read], [true, undefined]);
+});
+
 test("slack inbound: a file with no words gets one note that names it and goes nowhere", async t => {
   const fake = await fakeSlack(); t.after(() => fake.close());
   const r = await rig(t, fake);
@@ -275,6 +288,8 @@ test("slack inbound: a press from anyone but the member never reaches the decisi
   assert.deepEqual(pressed, []);
   await inbound.press({ channel: "slack", key: "in:x2", dm: DM, ts: "1700000999.000100", user: FAKE_DEVELOPER, value: "qa:tok:A" });
   assert.deepEqual(pressed, ["qa:tok:A"]);
+  await inbound.press({ channel: "slack", key: "in:x3", dm: DM, ts: "1700000999.000100", user: FAKE_DEVELOPER, value: "undo:d-1" });
+  assert.deepEqual(pressed, ["qa:tok:A", "undo:d-1"], "Undo under a start's line too");
 });
 
 test("slack inbound: long text is split into sections, never cut, and 26 options are all pressable", () => {

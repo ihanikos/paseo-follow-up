@@ -7,6 +7,7 @@ import { DEFAULT_SEARCH_SHORTCUT, NEW_SHORTCUTS, SEARCH_SHORTCUTS } from "./sear
 import { SAVED_FILES_VIEWS } from "./file-tree";
 import { viewChoicesSchema } from "./view-choices";
 import { lazySchema } from "./lazy-schema";
+import { compareVersions, parseVersion } from "./version";
 import { SPLIT_FIELDS, type SplitField } from "./split";
 
 /** Home's right pane as a share of Home's width: the default and the range set_display and the divider accept. */
@@ -33,6 +34,35 @@ export function followUpRowMigration<T extends { enable_follow_up_sidebar_row?: 
   if (values.showSidebar === undefined) return null;
   const { showSidebar, ...rest } = values;
   return { ...rest, enable_follow_up_sidebar_row: values.enable_follow_up_sidebar_row ?? showSidebar } as T;
+}
+
+/**
+ * a-new-default-is-for-new-installs: the switches whose unset value depends on the install and that an update keeps on,
+ * with the first version that started new installs with them off. Before it, unset was on everywhere.
+ *
+ * `enable_trust_bypass` is left out on purpose, don't add it: no update saves "on" for a switch that approves prompts for
+ * the developer when they never chose it. On an install begun before 2.8.0 it reads off after the update; the worst case is
+ * one more prompt, and one press turns it on.
+ */
+export const INSTALL_DEFAULTS = { enable_ranker: "2.7.0-beta.0" } as const;
+/**
+ * "fresh" is decided at an install's first start and never changes, so an install that began before one of these defaults
+ * would lose the switch at its update. This keeps what it had: the values to save, and the earlier version that says so
+ * (`VersionsStore.carried` notes it, so it happens once). With no readable earlier version nothing changes.
+ */
+export function keepInstallDefaults(values: Record<string, unknown>, install: "fresh" | "existing" | null, versions: { running?: unknown; previous?: unknown; carried?: unknown }): { values: Record<string, unknown>; from: string | null; /** The fields it saved. */ kept: string[] } {
+  const kept: string[] = [];
+  if (install !== "fresh") return { values, from: null, kept };
+  // `running` is still the earlier version until this one is recorded.
+  const earlier = [versions.running, versions.previous].filter((v): v is string => typeof v === "string" && v !== versions.carried && !!parseVersion(v));
+  let from: string | null = null, next = values;
+  for (const [field, since] of Object.entries(INSTALL_DEFAULTS)) {
+    const before = earlier.find(v => compareVersions(v, since) < 0);
+    if (!before) continue;
+    from = before;
+    if (next[field] === undefined) { next = { ...next, [field]: true }; kept.push(field); }
+  }
+  return { values: next, from, kept };
 }
 
 export const rankerEnabled = (values: { enable_ranker?: boolean } | null | undefined, install: "fresh" | "existing" | null | undefined): boolean =>

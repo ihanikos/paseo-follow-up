@@ -14,6 +14,7 @@ import { defineSettings } from "@getpaseo/plugin";
 import { lazySchema } from "./lazy-schema";
 import { optionWords } from "./option-label";
 import { imageRefSchema, wordsOrImages } from "./images";
+import { wordsIn } from "./words";
 
 export const QUESTION_MODES = ["stop", "work-around", "keep-building"] as const;
 export type QuestionMode = (typeof QUESTION_MODES)[number];
@@ -30,7 +31,9 @@ export const questionPreferences = defineSettings({
     /** one-row-for-old-tasks (shared/still-needed.ts): how long a task goes untouched before the Still needed? row asks about it. */
     still_needed_after: z.enum(STILL_NEEDED_CHOICES).default(DEFAULT_STILL_NEEDED),
     /** The row's x, "Hide for 2 weeks" (the-still-needed-row-can-be-hidden): no row until this time; null: shown. */
-    still_needed_hidden_until: z.string().nullable().default(null) })),
+    still_needed_hidden_until: z.string().nullable().default(null),
+    /** What the Assistant does with work the developer didn't ask for: a card first, or start it. Only they turn on "do". */
+    own_ideas: z.enum(["ask", "do"]).default("ask") })),
 });
 
 const HOLD = "Build no option before the answer, not even your recommendation. Keep working on everything the question doesn't affect. If nothing else is left, end your turn and say in chat which question you're waiting on.";
@@ -65,7 +68,8 @@ const text = lazySchema(() => z.string().trim().min(1));
 const httpUrl = lazySchema(() => z.string().url().refine(v => /^https?:\/\//i.test(v), "Use an HTTP or HTTPS link"));
 export const questionOptionSchema = lazySchema(() => z.object({ letter: z.string().regex(/^[A-Z]$/), label: text.max(200), consequence: z.string().trim().max(600).optional(),
   /** Picking it starts work (a-press-runs-its-plan): which starts, said by the worker when the question leaves it, never stored. A press gives it back. */ starts: z.string().optional(),
-  /** Picking it sends this message (a-press-runs-any-plan): whom to and the whole text, said by the worker when the question leaves it. Drawn whole where it is pressed. */ sends: z.object({ to: z.string(), text: z.string() }).optional() }));
+  /** Picking it sends this message (a-press-runs-any-plan): whom to and the whole text, said by the worker when the question leaves it. Drawn whole where it is pressed. */ sends: z.object({ to: z.string(), text: z.string() }).optional(),
+  /** "Always in this repository" on a step's card: what is said once it was pressed. Drawn quieter. */ always: z.string().optional() }));
 // card: a card the asking agent showed in the workspace view (shared/cards.ts); the question card points at it.
 export const questionLinkSchema = lazySchema(() => z.object({ url: httpUrl.optional(), path: z.string().trim().min(1).max(1000).optional(), card: z.string().trim().min(1).max(40).optional(), label: z.string().trim().max(200).optional() })
   .refine(link => [link.url, link.path, link.card].filter(Boolean).length === 1, "Give a link, a file path or a card id"));
@@ -136,6 +140,7 @@ export const questionSchema = lazySchema(() => z.object({
    * (or an agent for them, `by` "agent:<id>"): it no longer matters, and the agent was sent nothing.
    */
   closed: z.object({ at: z.string(), reason: z.string(), by: z.string().nullable(), dismissed: z.boolean().optional(),
+    /** Dismissed while its agent was told to wait for it, so the agent hears that it is gone (server/step-cards-together.ts). */ told: z.boolean().optional(),
     /** Follow-up closed it on a fact (shared/outdated-closes.ts), by this rule; Undo opens it again for a week. */ auto: z.string().optional() }).nullable().default(null),
   /** Which path created it (1.4.0-beta.25): ask_question, a needs_you decision, or a blocked task. Older records: null. */
   via: z.enum(["ask", "needs_you", "task"]).nullable().optional(),
@@ -156,6 +161,10 @@ export const questionSchema = lazySchema(() => z.object({
   follows: z.string().optional(),
   /** A Done card's command, from its task (`ask-to-run-shows-the-command`): drawn with Copy and Open in terminal. */
   command: z.string().max(2000).optional(),
+  /** Its command ran in the tab Open in terminal opened and failed (`a-typed-command-reports-its-end`). */
+  ran: z.object({ code: z.number().nullable(), ms: z.number(), at: z.string(), signIn: z.boolean().optional() }).optional(),
+  /** Its command runs now, from the card's Run (`run-on-the-card`). */
+  running: z.object({ terminal: z.string(), at: z.string(), asks: z.boolean().optional() }).optional(),
   /** What the developer sends or pastes, whole (an-ask-carries-its-text): drawn with Copy. */
   text: z.string().max(TEXT_MAX).optional(),
   /** the-assistant-acts-on-their-word: what a card of the Assistant's waits for the developer to do, so it closes once that happened (server/their-word-gate.ts). */
@@ -164,6 +173,8 @@ export const questionSchema = lazySchema(() => z.object({
   plans: z.array(z.unknown()).optional(),
   /** a-press-runs-any-plan: what else its options do, the worker's own (server/card-acts.ts); no surface reads them. */
   acts: z.array(z.unknown()).optional(),
+  /** The cards one stopped command waits on, this one too, the worker's own (server/step-cards-together.ts). `stuck`: a step in it has no card. `waits`: its agent was told to wait for the others. `said`: what goes with a no. */
+  together: z.object({ cards: z.array(z.string()), stuck: z.boolean().optional(), waits: z.boolean().optional(), said: z.string().optional() }).optional(),
   /** What the Assistant started on the developer's answer to it (a-press-is-remembered): the issue, or "" for work without one, and the start's id. `open`: that start can still fail, and the answer then counts again. */
   used: z.array(z.object({ key: z.string(), by: z.string(), open: z.literal(true).optional() })).optional(),
   /**
@@ -176,9 +187,21 @@ export type Question = z.infer<typeof questionSchema>;
 export type Answer = z.infer<typeof answerSchema>;
 
 export const isOpen = (q: Pick<Question, "answer" | "closed">) => !q.answer && !q.closed;
-/** parked-names-its-wake: a question answered "later" (shared/question-later.ts) whose time is still ahead: open, out of Needs you. */
+/**
+ * a-running-command-needs-nobody: the ask's command runs and asks nothing, so the ask is out of Needs you and every count
+ * until it asks, fails or stops. The one rule, read off a question, a brief, or a row's copy of its brief. A settled one
+ * never runs, though its mark stays until the worker's next look.
+ */
+export const runsNow = (of: object | null | undefined): boolean => { const x = of as { running?: boolean | { asks?: boolean }; asks?: boolean; state?: string; answer?: unknown; closed?: unknown } | null | undefined; return !!x?.running && (x.state ?? "open") === "open" && !x.answer && !x.closed && !x.asks && !(x.running as { asks?: boolean }).asks; };
+/** What such a workspace says while nothing else moves in it. */
+export const runningLine = (command: string) => `Running ${clipText(command.replace(/\s+/g, " "), 80)}`;
+/** The first of a workspace's own asks whose command runs, as that line. */
+export const commandRunning = (questions: readonly Pick<Question, "answer" | "closed" | "running" | "command">[] | undefined): string | null => {
+  const q = questions?.find(q => isOpen(q) && runsNow(q)); return q ? runningLine(q.command ?? "a command") : null;
+};
+/** An open question that is out of Needs you: answered "later" (parked-names-its-wake, shared/question-later.ts) with its time still ahead, or its command runs (runsNow). */
 export const deferredNow = (q: { later?: { until: string } | null; answer?: unknown; closed?: unknown }, now: number) =>
-  !!q.later && !q.answer && !q.closed && Date.parse(q.later.until) > now;
+  !q.answer && !q.closed && (runsNow(q) || !!q.later && Date.parse(q.later.until) > now);
 /**
  * A task blocked on the developer: blocked with a real question for them (`ask`). Only these become questions, flag
  * Needs you or count as the developer's. A task blocked on a PR or another agent has no ask (agents use waiting).
@@ -210,9 +233,9 @@ export function taskQuestion<Q extends { id: string; taskId?: string | null; tas
  * null for Follow-up itself). Only an open ask closes: an answer stands, and a closed one keeps its first reason.
  * Returns whether it closed. No other code sets `closed`.
  */
-export function closeAsk(q: Pick<Question, "answer" | "closed">, how: { reason: string; by: string | null; at: string | number; dismissed?: true; auto?: string }): boolean {
+export function closeAsk(q: Pick<Question, "answer" | "closed">, how: { reason: string; by: string | null; at: string | number; dismissed?: true; told?: boolean; auto?: string }): boolean {
   if (!isOpen(q)) return false;
-  q.closed = { at: typeof how.at === "number" ? new Date(how.at).toISOString() : how.at, reason: how.reason, by: how.by, ...(how.dismissed ? { dismissed: true } : {}), ...(how.auto ? { auto: how.auto } : {}) };
+  q.closed = { at: typeof how.at === "number" ? new Date(how.at).toISOString() : how.at, reason: how.reason, by: how.by, ...(how.dismissed ? { dismissed: true } : {}), ...(how.told ? { told: true } : {}), ...(how.auto ? { auto: how.auto } : {}) };
   return true;
 }
 /**
@@ -475,9 +498,9 @@ const stem = (t: string) => t.length > 4 ? t.replace(/(ations|ation|ings|ing|ed|
 export function questionTokens(text: string, keepStop = false): Set<string> {
   return tokensOf(wordsOf(text), keepStop);
 }
-const wordsOf = (text: string) => text.toLowerCase().replace(/^[a-z][:.)]\s+/, "").replace(/['\u2019]s\b/g, "").split(/[^\p{L}\p{M}\p{N}]+/u).filter(Boolean);
+const wordsOf = (text: string) => wordsIn(text.replace(/^[a-z][:.)]\s+/i, "").replace(/['\u2019]s\b/gi, ""));
 const tokensOf = (words: string[], keepStop: boolean) => new Set(words.filter(w => keepStop || !STOP.has(w)).map(stem));
-const jaccard = (a: Set<string>, b: Set<string>) => { if (!a.size && !b.size) return 1; let n = 0; for (const t of a) if (b.has(t)) n++; return n / (a.size + b.size - n); };
+const jaccard = (a: Set<string>, b: Set<string>) => { if (!a.size && !b.size) return 0; let n = 0; for (const t of a) if (b.has(t)) n++; return n / (a.size + b.size - n); };
 const contained = (a: Set<string>, b: Set<string>) => { const [small, big] = a.size <= b.size ? [a, b] : [b, a]; if (!small.size) return 0; let n = 0; for (const t of small) if (big.has(t)) n++; return n / small.size; };
 
 /**
@@ -521,7 +544,8 @@ function featuresOf(x: QuestionShape): Features {
 /** How alike two questions read: 0-1 over the title, the question and both together. */
 export function textSimilarity(a: QuestionShape, b: QuestionShape): number {
   const fa = featuresOf(a), fb = featuresOf(b);
-  const both = jaccard(fa.both, fb.both);
+  // Without a word on either side ("🚀?") nothing is known: only the very same text is the same question (a stored title has a capital).
+  const both = fa.both.size || fb.both.size ? jaccard(fa.both, fb.both) : questionTitle(a.title) === questionTitle(b.title) && a.question.trim() === b.question.trim() ? 1 : 0;
   // A title of a word or two ("Merge it?") says nothing about which ask it is, so it never carries a match by itself.
   const title = Math.min(fa.t.size, fb.t.size) >= 3 ? jaccard(fa.t, fb.t) : 0;
   // Nor does the same body ("OK to go ahead?") under titles that share nothing with the other ask.
@@ -548,9 +572,10 @@ function asksApart(a: QuestionShape, b: QuestionShape, swaps: Swaps = "apart"): 
 export function optionOverlap(a: QuestionShape, b: QuestionShape): number {
   if (!a.options.length && !b.options.length) return 1;
   if (!a.options.length || !b.options.length) return 0;
-  const bs = featuresOf(b).options;
+  const fa = featuresOf(a), fb = featuresOf(b);
   let hits = 0;
-  for (const t of featuresOf(a).options) if (bs.some(x => contained(t, x) >= 0.5)) hits++;
+  // A label with no words ("❤️") has only itself to go by: the whole label.
+  fa.options.forEach((t, i) => { if (fb.options.some((x, j) => contained(t, x) >= 0.5 || fa.labels[i] === fb.labels[j])) hits++; });
   return hits / Math.max(a.options.length, b.options.length);
 }
 /**
@@ -788,7 +813,7 @@ export function pointedQuestions<Q extends Pick<Question, "id" | "answer" | "clo
   if (!call.ask || call.kind === "done" || call.decisions?.length || call.questions?.length) return [];
   const open = questionRefs(call.ask).flatMap(id => questions.filter(q => q.id === id && isOpen(q)));
   if (!open.length) return [];
-  const rest = call.ask.replace(/\bQ\d+\b/g, " ").replace(new RegExp(REF_SOURCE, "g"), " ").toLowerCase().replace(/[\u2019']/g, "").split(/[^a-z0-9]+/).filter(Boolean);
+  const rest = wordsIn(call.ask.replace(/\bQ\d+\b/g, " ").replace(new RegExp(REF_SOURCE, "g"), " ").replace(/[\u2019']/g, ""));
   return rest.every(w => POINTER_WORDS.has(w)) ? open : [];
 }
 

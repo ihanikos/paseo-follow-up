@@ -1,0 +1,2 @@
+- Settings → Pull requests says what agents may do on your pull requests without asking: mark ready, reviewers, comments, labels, base branch, close. A card about one step can also answer "Always in this repository".
+- Review comments has a new choice: agents fix, and ask before they reply. When you send an agent to a pull request with open comments, "Reply to them too" allows the replies for that one start.

@@ -3,7 +3,7 @@ import { useSettings } from "@getpaseo/plugin/client";
 import { displayFeed } from "../shared/contracts";
 import { SettingsSkeleton } from "./settings-skeleton";
 import { openFeed } from "./feeds";
-import { SettingsAction, SettingsCard, SettingsRow, SettingsSection, SettingsSelect } from "@getpaseo/plugin/client/ui";
+import { SettingsAction, SettingsCard, SettingsRow, SettingsSelect } from "@getpaseo/plugin/client/ui";
 import { useKeyBadge } from "./key-badge";
 import { NEW_ACTION, SEARCH_ACTION } from "./anywhere-actions";
 import { isMac, searchShortcutOf, searchShortcutOptions, type SearchShortcut , isDesktopApp, newShortcutHint, newShortcutOptions, newShortcutPreset, type NewShortcut} from "../shared/search-key";
@@ -15,7 +15,7 @@ import { followUpRowOn, DEFAULT_OPEN_WORKSPACE_ON, headerButtonOpens, type Heade
 import { sidebarVisibility } from "./sidebar-visibility";
 import { SidebarSetup } from "./sidebar-rows";
 import { useDisplaySettings } from "./display-settings";
-import { Lined, MoreRow, Row, RowsCard, SwitchRow } from "./settings-rows";
+import { Lined, MoreRow, Row, RowsCard, SettingsSection, SwitchRow } from "./settings-rows";
 import { AgentsPillSetup } from "./agent-tree";
 import { appVisible, onVisible } from "./visibility";
 import { NEW_NAME } from "../shared/new-name";
@@ -51,7 +51,7 @@ export function LanguageAndKeys({ theme, compact }: Pick<PluginSurfaceProps, "th
   const searchOwned = paseoKeys && searchShortcutOf(values.search_shortcut) !== "none";
   const newOwned = !!newBadge && newShortcutPreset(values.new_shortcut, isDesktopApp()) !== "none";
   const save = (patch: Partial<Display>) => void settings.save({ ...values, ...patch }, settings.revision);
-  return <SettingsSection title={!language ? tr("settings.language.keys") : keys ? tr("settings.language.andKeys") : tr("settings.language.label")} info={keys ? tr("settings.display.followUpSKeyNeverTakesOne") : undefined}>
+  return <SettingsSection title={!language ? tr("settings.language.keys") : keys ? tr("settings.language.andKeys") : tr("settings.language.label")} info={keys ? tr("settings.display.followUpSKeyNeverTakesOne") : undefined} theme={theme} compact={compact}>
     <RowsCard theme={theme}>
       {language && <Lined {...look}><SettingsSelect label={tr("settings.language.label")} hint={tr("settings.language.hint")} value={isLanguageChoice(values.language, locales) ? values.language : SAME_AS_PASEO} options={languageOptions(tr, locales, app)} disabled={settings.saving}
         onValueChange={(language: string) => save({ language })} /></Lined>}
@@ -99,10 +99,10 @@ export function DisplaySections({ theme, compact = false }: Pick<PluginSurfacePr
   const ages = ACTIVE_WINDOWS.map(w => ({ value: w, label: ACTIVE_LABEL[w] }));
   return <>
     {settings.saveError && <Text accessibilityRole="alert" style={{ color: theme.colors.statusDanger }}>{settings.saveError}</Text>}
-    <SettingsSection title={tr("settings.display.inTheSidebar")} info={!dispatchOn || values.enable_new_sidebar_row === false ? tr("app.sidebarRows.info") : `${tr("app.sidebarRows.info")} ${tr("app.sidebarRows.paseoNewRow", { dispatch: NEW_NAME })}`}>
+    <SettingsSection title={tr("settings.display.inTheSidebar")} info={!dispatchOn || values.enable_new_sidebar_row === false ? tr("app.sidebarRows.info") : `${tr("app.sidebarRows.info")} ${tr("app.sidebarRows.paseoNewRow", { dispatch: NEW_NAME })}`} theme={theme} compact={compact}>
       <SidebarSetup theme={theme} compact={compact} />
     </SettingsSection>
-    <SettingsSection title={tr("settings.display.inYourChats")} info={tr("settings.display.whatFollowUpAddsToYourAgents")}><RowsCard theme={theme}>
+    <SettingsSection title={tr("settings.display.inYourChats")} info={tr("settings.display.whatFollowUpAddsToYourAgents")} theme={theme} compact={compact}><RowsCard theme={theme}>
       <SwitchRow {...look} lead label={tr("settings.display.pillAboveTheMessageBox")} hint={tr("settings.display.showsOnlyWhileThatAgentOrIts")}
         value={values.enable_composer_pill} disabled={settings.saving} onChange={enable_composer_pill => save({ enable_composer_pill })} />
       <SwitchRow {...look} lead label={tr("settings.display.cardsInChats")} hint={tr("settings.display.theCardAtTheEndOfA")}
@@ -113,7 +113,7 @@ export function DisplaySections({ theme, compact = false }: Pick<PluginSurfacePr
         value={values.enable_chat_questions} disabled={settings.saving} onChange={enable_chat_questions => save({ enable_chat_questions })} />
       <AgentsPillSetup {...look} />
     </RowsCard></SettingsSection>
-    <SettingsSection title={tr("settings.display.openingFromTheSidebarAndHome")}><RowsCard theme={theme}>
+    <SettingsSection title={tr("settings.display.openingFromTheSidebarAndHome")} theme={theme} compact={compact}><RowsCard theme={theme}>
       <Lined {...look}><SettingsSelect label={tr("settings.display.openAWorkspaceOn")} hint={tr("settings.display.aWorkspaceInFollowUpSSidebar")}
         value={values.open_workspace_on ?? DEFAULT_OPEN_WORKSPACE_ON} options={[{ value: "view", label: tr("settings.display.itsOverview") }, { value: "chat", label: tr("settings.display.mainAgentSChat") }]}
         disabled={settings.saving} onValueChange={(open_workspace_on: OpenWorkspaceOn) => save({ open_workspace_on })} /></Lined>
@@ -124,7 +124,7 @@ export function DisplaySections({ theme, compact = false }: Pick<PluginSurfacePr
       <SwitchRow {...look} lead label={tr("settings.display.showFollowUpBesideTheChat")} hint={tr("settings.display.openingAChatFromFollowUpAlso")}
         value={values.enable_dock_beside_chat} disabled={settings.saving} onChange={enable_dock_beside_chat => save({ enable_dock_beside_chat })} />
     </RowsCard></SettingsSection>
-    <SettingsSection title={tr("settings.display.lists")} info={tr("settings.display.commandKCtrlKOnWindowsAnd")}><RowsCard theme={theme}>
+    <SettingsSection title={tr("settings.display.lists")} info={tr("settings.display.commandKCtrlKOnWindowsAnd")} theme={theme} compact={compact}><RowsCard theme={theme}>
       <SwitchRow {...look} lead label={tr("settings.display.flagAgentsThatNeedYou")} hint={tr("settings.display.eachAgentThatNeedsYouGetsIts")}
         value={values.enable_inbox} disabled={settings.saving} onChange={enable_inbox => save({ enable_inbox })} />
       <SwitchRow {...look} lead label={tr("settings.display.flagMergedAndClosedPRs")} hint={tr("settings.display.movesAWorkspaceToTheBottomOnce")}
@@ -137,7 +137,7 @@ export function DisplaySections({ theme, compact = false }: Pick<PluginSurfacePr
           options={ages} disabled={settings.saving} onValueChange={(sidebar_active: ActiveWindow) => save({ sidebar_active })} /></Lined>
       </MoreRow>
     </RowsCard></SettingsSection>
-    <SettingsSection title={tr("settings.display.tryNewThings")} info={tr("settings.display.featuresStillBeingShapedEachIsOff")}><RowsCard theme={theme}>
+    <SettingsSection title={tr("settings.display.tryNewThings")} info={tr("settings.display.featuresStillBeingShapedEachIsOff")} theme={theme} compact={compact}><RowsCard theme={theme}>
       <SwitchRow {...look} lead label={tr("settings.display.newWorkspaceViewBeta")} hint={tr("settings.display.everythingInTheWorkspaceAsAList")}
         value={values.enable_workspace_view_beta} disabled={settings.saving} onChange={enable_workspace_view_beta => save({ enable_workspace_view_beta })} />
     </RowsCard></SettingsSection>

@@ -39,3 +39,15 @@ test("7: an Action card has one Done in the chat, the workspace tab, Home's pane
   assert.equal(await done({ embedded: true, bare: true }), 1, "Home's detail pane (1280 and 390)");
   assert.equal(await done({ embedded: true }), 1, "Catch up's card");
 });
+
+test("a-running-command-needs-nobody: the card's kind is amber while it asks, quiet while its command only runs", async () => {
+  const amber = async (over: object) => {
+    let r!: Rendered; const data = { ...b, flagged: true, command: "npm run dev", ...over }; rpc.reply = name => name === "follow.inbox-brief" ? { brief: data } : null;
+    await act(async () => { r = create(createElement(QueryClientProvider, { client: clients[clients.push(testQueryClient({ defaultOptions: { queries: { retry: false } } })) - 1] }, createElement(BriefCard, { item: { data }, theme: { colors: hues }, layout: { compact: false }, agentId: "main-agent", deps, bare: true }))); });
+    try { const kind = r.root.findAll(n => n.type === "Text" && n.props.children === "Action")[0]!, style = Object.assign({}, ...[n(kind)].flat(3)) as { color: string }; return style.color === hues.statusWarning; }
+    finally { await act(() => r.unmount()); }
+  };
+  const hues = new Proxy(colors as Record<string, string>, { get: (t, k) => k === "statusWarning" ? "#c08a2b" : t[k as string] });
+  const n = (x: Node) => x.props.style as object, running = { terminal: "t1", at };
+  assert.deepEqual([await amber({}), await amber({ running }), await amber({ running: { ...running, asks: true } }), await amber({ ran: { code: 1, ms: 1_000, at } })], [true, false, true, true]);
+});

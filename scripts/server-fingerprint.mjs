@@ -116,8 +116,11 @@ export function scaleJobs(workflows) {
  */
 export const BUILD_FILES = ["scripts/build.mjs", "scripts/build-client.mjs", "scripts/inline.mjs", "scripts/settings-index.mjs", "scripts/list-fingerprint.ts", "scripts/invariants.mjs"];
 
-/** The harness's entry points (INPUTS "scale harness"). */
-export const HARNESS_ENTRIES = ["scripts/scale-check.mjs", "scripts/scale-paired.mjs"];
+/**
+ * The harness's entry points (INPUTS "scale harness"), and the script that writes the packed server the check installs
+ * (the-package-ships-a-built-server): the server bundle above is the source's, so a change of how it is packed shows only here.
+ */
+export const HARNESS_ENTRIES = ["scripts/scale-check.mjs", "scripts/scale-paired.mjs", "scripts/build-server.mjs"];
 
 /**
  * The harness files, from its entries: each relative import, dynamic import and named file a script starts or reads
@@ -127,7 +130,7 @@ export const HARNESS_ENTRIES = ["scripts/scale-check.mjs", "scripts/scale-paired
  * are the build's. node_modules is the lockfile's.
  */
 export function harnessFiles(root, entries = HARNESS_ENTRIES) {
-  const found = new Set(); const queue = [...entries];
+  const found = new Set(); const queue = entries.filter(e => e !== "scripts/build-server.mjs" || existsSync(join(root, e))); // a base from before it has none, which differs
   const resolveFrom = (from, spec) => {
     const base = spec.startsWith(".") ? resolve(root, dirname(from), spec) : spec.startsWith("scripts/") ? resolve(root, spec) : resolve(root, dirname(from), spec);
     for (const c of [base, `${base}.ts`, `${base}.mjs`, `${base}.js`, join(base, "index.ts")]) if (existsSync(c) && !c.includes("node_modules") && c.startsWith(join(root, "scripts") + "/")) try { readFileSync(c); return relative(root, c); } catch {}

@@ -59,7 +59,7 @@ export const FEATURES = [
     ],
   },
   {
-    // Shown as "Sources" (setup by conversation); `compass` stays the internal id. A fresh install starts off, written
+    // Shown as "Sources" (setup by conversation); `compass` stays the internal id. A new install starts off, written
     // once at its first start (server/source-setup.ts freshDefault), and turning a source on turns it on.
     id: "compass", label: "Sources", category: "brief", store: "display", field: "enable_compass", default: true,
     does: "Your connected tools (Slack, Linear, your calendar…), read each workday and while Follow-up is open, set your priorities.",
