@@ -43,7 +43,8 @@ const SLACK_STAND_IN = `import { defineRpc } from "@getpaseo/plugin";
 import { z } from "zod";
 const status = defineRpc({ name: "slack.status", input: z.any(), output: z.any() });
 export default function contribute(host) {
-  return host.handle(status, () => ({ connected: false, state: "off", app: null, person: null, chat: null, shared: true }));
+  host.handle(status, () => ({ connected: false, state: "off", app: null, person: null, chat: null, shared: true }));
+  return () => {};
 }
 `;
 async function installSlackStandIn(cli, home) {
