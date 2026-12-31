@@ -7,6 +7,9 @@
    no reply to the card's others, so the turn-end check doesn't ask about them. Words inside an answer are never read as
    Follow-up's own lines: a line of the developer's note that looks like one (`---`, an answer's head, another agent's
    byline) goes out quoted (`answerWords`, `shared/questions.ts`) and the parsers take the mark off again. The new
-   agent gets the note of the decision that started it, never a skipped one's (`decisionStart`, `shared/overseer.ts`). 2026-12-23, on 2.10.1: the developer
+   agent gets the note of the decision that started it, never a skipped one's (`decisionStart`, `shared/overseer.ts`). What
+   they type on a question without options reads like their words in the chat. A typed "yes" starts something only when the
+   question asks for the start or the answer says "in a new workspace", and an answer that keeps the work here ("no new
+   workspace", "do it here"), typed or picked, starts nothing. 2026-12-23, on 2.10.1: the developer
    approved a start on one decision of the Assistant's card, and `start_workspace` answered that their latest message
    didn't ask for one. Guarded by `tests/a-card-answer-is-the-developers.test.ts`, from the card to the gate.

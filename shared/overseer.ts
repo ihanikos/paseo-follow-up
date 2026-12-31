@@ -514,8 +514,22 @@ const asksStart = (question: string, teams?: Teams) => {
       // Work without an issue: "Start the refunds column after all?"
       || (!issue && /^start \S/.test(c) && !SAYS_WORKSPACE.test(c))));
 };
+/**
+ * "No new workspace", "here instead", "yes, but in this workspace": an answer that keeps the work where it is, whatever
+ * else it says. A wrong hit ("New workspace for chats without a workspace") only means that a card asks.
+ */
+const STAYS = /* @__PURE__ */ (() => {
+  const room = "(?:workspace|worktree|agent)s?", here = String.raw`(?:right )?(?:here|in (?:this|your|the (?:same|current|existing|old)) (?:workspace|worktree|chat))\b(?!['\u2019]s| (?:is|are)\b)`;
+  return new RegExp([
+    String.raw`\b(?:no|not|not in|no need for|without|instead of|rather than|(?:don['\u2019]?t|do not) (?:start|open|create|make|use|need|want))(?: (?:an?|any|the|its own))? (?:${NEW_WORD} )*${room}\b`,
+    String.raw`(?:^|[,;.!?\n(\u2013\u2014-]\s*|\b(?:and|but|yes|ok|okay|sure|just|please|do|start|continue|keep|go|on|ahead|stay|run|handle|leave|finish|fix|work|working|it|this|that|them) )${here}`,
+    String.raw`\b(?:re)?use (?:this|your|the (?:same|current|existing|old)) (?:workspace|worktree)\b`,
+  ].join("|"), "i");
+})();
+/** "Go ahead with ACME-13 in a new workspace". */
+const INTO_NEW = /* @__PURE__ */ (() => new RegExp(String.raw`\bin(?:to)? (?:an?|its own) (?:${NEW_WORD} )*(?:workspace|worktree)\b`, "i"))();
 /** A card decision's pick that starts a workspace: "New workspace", or a yes to a question that asks for the start (a label that asks for it itself is one too). */
-const startsWork = (label: string | null, question: string, teams?: Teams) => !!label && (/\bnew (workspace|worktree|agent)s?\b/i.test(label)
+const startsWork = (label: string | null, question: string, teams?: Teams) => !!label && !STAYS.test(label) && (/\bnew (workspace|worktree|agent)s?\b/i.test(label)
   || (/^(yes|start|go|do it)\b/i.test(label) && /\b(start|new|workspace|worktree)\b/i.test(question) && (asksStart(question, teams) || (startKeys([label], teams).length > 0 && requests(label.toLowerCase())))));
 /** "New workspace for the docs cleanup": says what the workspace is for, and names no issue, so it isn't for the question's. */
 const forOther = (label: string | null | undefined, teams?: Teams) => !!label && !startKeys([label], teams).length
@@ -555,12 +569,13 @@ const otherWords = (d: AnsweredDecision) => d.choice === OTHER_LABEL ? d.words ?
 const freeWords = (d: AnsweredDecision) => d.choice && d.choice !== OTHER_LABEL && !/^[A-Z]$/.test(d.choice) ? [d.choice, d.label].filter(Boolean).join(" \u2014 ") : null;
 /** The whole of a typed answer that reads like a pick ("B \u2014 not that one"): only the question's own options tell which it is. */
 const eitherWords = (d: AnsweredDecision) => d.label && /^[A-Z]$/.test(d.choice ?? "") ? [`${d.choice} \u2014 ${d.label}`, d.words].filter(Boolean).join("\n") : null;
+/** The words they wrote instead of a pick, on Something else or on a question without options. */
+const typedWords = (d: AnsweredDecision) => otherWords(d) ?? ([freeWords(d), freeWords(d) && d.words].filter(Boolean).join("\n") || null);
 /**
- * What the developer picked or typed on each question of one answer; `typed`: the words they wrote instead of a pick, on
- * Something else or on a question without options. Null: no answer of theirs.
+ * What the developer picked or typed on each question of one answer; `typed`: typedWords. Null: no answer of theirs.
  */
 export const answersOf = (text: string): { id: string; question: string; typed: string | null; /** eitherWords */ either: string | null; /** What they wrote beside a pick. */ note: string | null; picked: string }[] | null =>
-  answeredDecisions(text, true)?.map(d => ({ id: d.id, question: d.question, typed: otherWords(d) ?? ([freeWords(d), freeWords(d) && d.words].filter(Boolean).join("\n") || null), either: eitherWords(d), note: d.words, picked: [d.label, d.words].filter(Boolean).join(". ") })) ?? null;
+  answeredDecisions(text, true)?.map(d => ({ id: d.id, question: d.question, typed: typedWords(d), either: eitherWords(d), note: d.words, picked: [d.label, d.words].filter(Boolean).join(". ") })) ?? null;
 /** The issues an option starts, [] for work without one, or null when it starts nothing. Issues on its label win over the question's, and "not ACME-12" there takes it out (a-press-is-remembered). */
 const optionKeys = (label: string | null, asks: string, teams?: Teams): string[] | null => {
   if (!startsWork(label, asks, teams)) return null;
@@ -573,16 +588,23 @@ const optionKeys = (label: string | null, asks: string, teams?: Teams): string[]
  * The gate and the note that goes to the new agent both read this, so a skipped decision's note never goes along.
  */
 export function decisionStart(d: AnsweredDecision, teams?: Teams): string[] | null {
-  const words = otherWords(d);
-  // "Something else" reads like a chat message about that decision.
+  const words = typedWords(d);
+  // What they typed reads like a chat message about that decision.
   const own = words ? startApproval(words, d.question, teams) : null;
-  if (words !== null && !own) return null;
+  if (words !== null && (!own || STAYS.test(words))) return null;
+  // "yes" is the plain answer to any question, so it starts only what a picked "Yes" would, or what it says itself.
+  if (own?.via === "yes" && !startsWork("yes", d.question, teams) && !INTO_NEW.test(words!)) return null;
   return own ? own.keys ?? (forOther(words, teams) ? [] : startKeys([d.question], teams)) : optionKeys(d.label, d.question, teams);
 }
 
-/** Whether a decision answered with a start is about a workspace: never another decision in the message, or a report after it. */
-const cardStartsWorkspace = (text: string, teams?: Teams) => !!answeredDecisions(text)?.some(d =>
-  decisionStart(d, teams) && SAYS_WORKSPACE.test([d.question, d.label, d.words].join(" ").toLowerCase()));
+/**
+ * Whether a decision answered with a start is about a workspace: never another decision in the message, or a report after
+ * it. Typed on a question without options it has to ask plainly, or answer one that asks for the start, like in the chat.
+ */
+const cardStartsWorkspace = (text: string, teams?: Teams) => !!answeredDecisions(text)?.some(d => {
+  const free = freeWords(d) && typedWords(d);
+  return decisionStart(d, teams) && SAYS_WORKSPACE.test([d.question, free ?? d.label, d.words].join(" ").toLowerCase()) && (!free || plainlyAsks(free) || startsWork("yes", d.question, teams));
+});
 
 /** A Follow-up answer from the Overseer's own card: exactly the decisions answered with a start pick. */
 function cardApproval(text: string, teams?: Teams): StartApproval | null | undefined {
@@ -592,7 +614,7 @@ function cardApproval(text: string, teams?: Teams): StartApproval | null | undef
   const starts = decisions.map(d => decisionStart(d, teams));
   const keys = starts.flatMap(k => k ?? []); const unnamed = starts.some(k => k?.length === 0);
   const declined = decisions.flatMap((d, i) => starts[i] ? [] : startKeys([d.question], teams));
-  const other = decisions.flatMap((d, i) => starts[i] && forOther(otherWords(d) ?? d.label, teams) ? startKeys([d.question], teams) : []).filter(k => !keys.includes(k));
+  const other = decisions.flatMap((d, i) => starts[i] && forOther(typedWords(d) ?? d.label, teams) ? startKeys([d.question], teams) : []).filter(k => !keys.includes(k));
   if (!keys.length && !unnamed) return null;
   return { keys: unnamed ? null : [...new Set(keys)], declined: declined.filter(k => !keys.includes(k)), via: "card", ...(other.length ? { other: [...new Set(other)] } : {}) };
 }
