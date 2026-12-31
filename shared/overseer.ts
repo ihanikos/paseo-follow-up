@@ -551,9 +551,11 @@ export function answeredDecisions(text: string, plans = false): AnsweredDecision
 
 /** "Something else" in the developer's own words, or null for any other pick. */
 const otherWords = (d: AnsweredDecision) => d.choice === OTHER_LABEL ? d.words ?? d.label?.replace(/^"|"$/g, "") ?? null : null;
+/** A question without options takes the answer itself as `choice`, cut at its first dash like an option from its label: whole again. */
+const freeWords = (d: AnsweredDecision) => d.choice && d.choice !== OTHER_LABEL && !/^[A-Z]$/.test(d.choice) ? [d.choice, d.label].filter(Boolean).join(" \u2014 ") : null;
 /** What the developer picked or typed on each question of one answer; `typed`: the words they wrote instead of a pick. Null: no answer of theirs. */
 export const answersOf = (text: string): { id: string; question: string; typed: string | null; /** What they wrote beside a pick. */ note: string | null; picked: string }[] | null =>
-  answeredDecisions(text, true)?.map(d => ({ id: d.id, question: d.question, typed: otherWords(d), note: d.words, picked: [d.label, d.words].filter(Boolean).join(". ") })) ?? null;
+  answeredDecisions(text, true)?.map(d => ({ id: d.id, question: d.question, typed: otherWords(d), note: d.words, picked: [freeWords(d) ?? d.label, d.words].filter(Boolean).join(". ") })) ?? null;
 /** The issues an option starts, [] for work without one, or null when it starts nothing. Issues on its label win over the question's, and "not ACME-12" there takes it out (a-press-is-remembered). */
 const optionKeys = (label: string | null, asks: string, teams?: Teams): string[] | null => {
   if (!startsWork(label, asks, teams)) return null;

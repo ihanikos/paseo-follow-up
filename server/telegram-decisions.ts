@@ -555,8 +555,7 @@ export class TelegramDecisions<C extends number | string = number> {
     if (replied) {
       if (letter && replied.options.some(o => o.letter === letter)) return this.pick(chatId, replied, letter);
       if (letter && replied.options.length) return this.text.decisionNoSuchOption(replied.options.map(o => o.letter));
-      await this.choose(chatId, x => x.token === replied.token, OTHER, text.trim());
-      return null;
+      return this.choose(chatId, x => x.token === replied.token, OTHER, text.trim());
     }
     const offering = open.filter(x => !!letter && x.options.some(o => o.letter === letter));
     if (replyTo !== null || !letter || !offering.length) return null;

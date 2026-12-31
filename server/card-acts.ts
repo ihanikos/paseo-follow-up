@@ -9,7 +9,7 @@ import { lazySchema } from "../shared/lazy-schema";
 import type { State, Workspace } from "../shared/model";
 import type { BatchKind } from "../shared/pr-inbox";
 import type { Question } from "../shared/questions";
-import { isDismissed } from "../shared/questions";
+import { isDismissed, isOther } from "../shared/questions";
 import { answerLanded } from "../shared/optimistic-answers";
 import { repoKey } from "../shared/reviewers";
 import type { SetPrWorkflowInput } from "../shared/workflows";
@@ -276,7 +276,7 @@ export const ON_A_CARD: Partial<Record<CardTool, OnCard>> = {
     if (q.answer) return q.answer.by === "agent" && (!world.state.assistant || q.answer.agentId === world.state.assistant.mainAgentId) && answerLanded(q, { choice: String(args.choice), words: args.words }) === "landed" ? NOTHING : "It was answered meanwhile.";
     if (q.closed) return "It is closed.";
     if (args.images?.length) return "A card can't show the pictures that would go along. Send it without a card.";
-    const option = q.options.find(o => o.letter === String(args.choice).trim().toUpperCase()), said = [option ? `${option.letter}. ${option.label}` : null, args.words?.trim()].filter(Boolean).join("\n");
+    const option = q.options.find(o => o.letter === String(args.choice).trim().toUpperCase()), said = [option ? `${option.letter}. ${option.label}` : isOther(String(args.choice)) ? null : String(args.choice).trim(), args.words?.trim()].filter(Boolean).join("\n");
     const own = `Tell them in words: the question is "${clipText(q.title, 80)}", in the workspace ${name(w.title, 60)}, and they answer it on its own card there.`;
     if ([q.title, q.question, q.text, q.background, said, args.choice, ...q.options.flatMap(o => [o.label, o.consequence])].some(t => t && speaksOfActing(String(t)))) return `That question asks to merge, post, close or archive, or may. ${own}`;
     const detail = `It asks: "${q.question.trim()}"${q.text ? ` With the text: "${q.text.trim()}"` : ""}`;

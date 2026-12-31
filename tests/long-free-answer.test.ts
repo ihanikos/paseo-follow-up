@@ -14,6 +14,7 @@ import { answeredInChat, answerHeading, answerLabel, answerMessage, chatPick, pa
 import { answerQuestionRpc, recordAnswerRpc } from "../shared/contracts";
 import { answerLanded } from "../shared/optimistic-answers";
 import { seedDraft } from "../shared/question-draft";
+import { imageLine } from "../shared/images";
 import { liteHistory as liteWorkspace } from "../shared/lite-list";
 import { momentView } from "../shared/moments";
 import { INVARIANTS } from "../shared/status-invariants";
@@ -148,6 +149,18 @@ for (const text of ["B", "Slowly", long(2000)]) test(`refused: what was typed is
   assert.ok(await field(free()) === text, "the field holds what was typed");
   if (text !== "B") { draftUnsent(W, "Q1"); assert.ok(await field(free()) === text, "as a draft too"); }
   clearPendingAnswer(W, "Q1"); forgetDrafts();
+});
+test("an answer that is saved already seeds the field with its text, long or short; an image alone seeds nothing", () => {
+  for (const n of [20, 200, 201, 2000]) {
+    const w = workspace({ questions: [free()] }), text = long(n), saved = developerAnswer(w, "Q1", text, undefined, "send", clock).answer!;
+    assert.equal(saved.choice === "other", n > 200);
+    assert.deepEqual(seedDraft(saved, true), { choice: null, words: text });
+    assert.deepEqual(seedDraft({ ...saved, images: 1 }, true), { choice: null, words: text }, "words beside an image are theirs");
+  }
+  assert.deepEqual(seedDraft({ choice: imageLine("answer", 1), images: 1 }, true), { choice: null, words: "" });
+  const own = { choice: "other", words: long(900) };
+  assert.deepEqual(seedDraft(own, false), own, "Something else on a question with options stays that");
+  assert.deepEqual(seedDraft(own), own);
 });
 test("a picked letter and Something else come back as they were", () => {
   assert.deepEqual(seedDraft({ choice: "B", words: "a note" }), { choice: "B", words: "a note" });
