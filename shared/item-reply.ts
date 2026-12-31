@@ -76,6 +76,8 @@ export type ReplyImageTarget = z.infer<typeof replyImageTargetSchema>;
 export const issueRef = (n: { key: string; ref?: string }): string => n.ref ?? n.key;
 /** What the same row was called before: by its bare key (an older version or app), or with no organization while nothing linked it. */
 export const oldIssueRefs = (n: { key: string; ref?: string }): string[] => [n.key, `/${n.key.toUpperCase()}`].filter(x => x !== issueRef(n));
+/** Whether no other row shown has its key: only then can what was kept under an old name be about it alone. */
+export const onlyOfKey = (n: { key: string }, rows: readonly { key: string }[]): boolean => rows.filter(x => x.key.toUpperCase() === n.key.toUpperCase()).length === 1;
 /** One key per item, for its mark and its draft. */
 export const replyKey = (t: ReplyTarget): string =>
   "alert" in t ? t.alert : "issue" in t ? `issue:${t.issue}` : "permission" in t ? `permission:${t.request ?? t.permission}` : "key" in t ? t.key : "task" in t ? `task:${t.task}` : `card:${t.card}`;

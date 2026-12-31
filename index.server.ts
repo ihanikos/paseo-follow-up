@@ -233,7 +233,7 @@ import { conversationGone, isLoaded, activeWindowMs, DEFAULT_ACTIVE_WINDOW_DAYS,
 import { DEFAULT_MAX_AUTO_SENDS } from "./shared/send-decision";
 import { ACTIVE_SCOPE_MIGRATION, PRUNE_MIGRATION, turnAutoSendOn, autoSendsByDefault, FOLLOW_EVERY_MIGRATION, followsByDefault, followsEvery, migrateFollowEvery, optedOut } from "./shared/settings";
 import { Overseer, OVERSEER_TOOLS, type OverseerPaseo, type OverseerTool, providerModel } from "./server/overseer";
-import { OVERSEER_LABEL } from "./shared/overseer";
+import { OVERSEER_LABEL, type WorkstreamRow } from "./shared/overseer";
 import { askWorkspaceRefusal, assistantCaller, assistantHolder } from "./server/assistant-caller";
 import { mayAct } from "./server/may-act";
 import { withDaemon } from "./server/daemon";
@@ -3884,16 +3884,21 @@ export default function contribute(host: PluginServerContext) {
     return Promise.all(rows.map(async p => ({ id: p.projectId, name: p.projectCustomName || p.projectDisplayName, repo: await gitProjectRepo({ kind: p.projectKind, key: p.projectKey, path: p.projectRootPath }), worktree: p.projectKind === "git", path: p.projectRootPath })));
   };
   const linkedOf = async () => Object.entries((await linkedStore.read()).workspaces);
+  // The issues linked by a link, which says whose each is; another host's rows bring their own (follow.fleet-rows-out).
+  const withLinks = async (rows: WorkstreamRow[]): Promise<WorkstreamRow[]> => {
+    const links = new Map((await linkedOf()).map(([id, l]) => [id, l.items.filter(i => i.byLink).map(i => ({ key: i.key, url: i.url }))]));
+    return rows.map(w => ({ ...w, links: w.links ?? links.get(w.workspaceId) ?? [] }));
+  };
   // a-taken-issue-is-not-a-suggestion: the one "which live workspace has this issue" map (shared/issue-workspace.ts):
   // a link or a tracked PR whose branch or title names the key. Built per read from state already in hand.
   const issueHolders = async () => {
-    const [state, linked] = await Promise.all([store.snapshot(), linkedOf()]);
+    const [state, linked, orgs] = await Promise.all([store.snapshot(), linkedOf(), linearQueue?.knownOrgs().catch(() => undefined)]);
     const latest = (w: (typeof state.workspaces)[number]) => [w.mainWorkAt ?? "", ...w.batches.map(b => b.activityAt ?? b.sentAt ?? b.createdAt)].reduce((a, b) => b > a ? b : a, "");
     return issueWorkspaces({
       workspaces: state.workspaces.map(w => ({ id: w.id, title: w.title, archived: w.archived, enable_tracking: w.enable_tracking, activityAt: latest(w), prs: w.prs })),
       // Every linked item's key (a-source-names-its-own-repo-and-holder): a GitHub issue or a link is held like a Linear key.
       // Its link says which organization's, when someone gave one (`byLink`); one found by its key alone doesn't.
-      links: linked.map(([id, l]) => [id, l.items.filter(i => i.key).map(i => ({ key: i.key, url: i.byLink ? i.url : null }))] as const),
+      links: linked.map(([id, l]) => [id, l.items.filter(i => i.key).map(i => ({ key: i.key, url: i.byLink ? i.url : null }))] as const), ...(orgs ? { orgs } : {}),
     });
   };
   // New's view of it: each holder with the project it's in (Paseo's directory, cached), for resolveWhere.
@@ -4167,11 +4172,7 @@ export default function contribute(host: PluginServerContext) {
   // the page does (invariant 328), and with the feature off it reads GitHub alone, so there is one search, never two.
   const rankSources = liveRankSources(aiJobs, { reviews: async o => (await (await prInbox()).reviewRequests(o)).map(p => ({ repo: p.repo, number: p.number, title: p.title, url: p.url, author: p.author.login })), queue: linearQueue, gate: async id => await gate("compass:inputs") ? briefSources!.gate(id) : { on: false }, model: async () => { const r = await rankerRole(); return r.provider === "claude" ? r.model : null; } });
   ranker = new Ranker({ directory, jobs: aiJobs, priorities: priorityStore, role: rankerRole, enabled: rankerOn, tight: async () => !governor.allowsBackground(),
-    workstreams: async () => {
-      const [rows, linked] = await Promise.all([overseer!.workstreams(), linkedOf()]);
-      const links = new Map(linked.map(([id, l]) => [id, l.items.filter(i => i.byLink).map(i => ({ key: i.key, url: i.url }))]));
-      return rows.map(w => ({ ...w, links: links.get(w.workspaceId) ?? [] }));
-    },
+    workstreams: async () => withLinks(await overseer!.workstreams()),
     planningUrl: () => morningBrief!.planUrl(), clock: briefClock,
     windows: async () => { const q = await morningBrief!.settings(); return { chatHours: q.chatHours, calendarDays: q.calendarDays }; },
     sources: { ...rankSources, asks: async () => await gate("compass:inputs") ? briefSources!.askedItems() : [], compass: async () => compass && await gate("compass:show") ? compass.forRanker() : [] } });
@@ -4362,7 +4363,7 @@ export default function contribute(host: PluginServerContext) {
     return { runsHere, retired };
   });
   // This host's own queued dispatches ride along (invariant 505): the Assistant's host hands its own over in fleetRows.
-  handle(rpc.fleetRowsOutRpc, async () => { await requireReady(); return { rows: (await overseer!.ownWorkstreams()).slice(0, SCALE.workspaces), outbox: (await fleet.due()).filter(i => i.dispatch) }; });
+  handle(rpc.fleetRowsOutRpc, async () => { await requireReady(); return { rows: await withLinks((await overseer!.ownWorkstreams()).slice(0, SCALE.workspaces)), outbox: (await fleet.due()).filter(i => i.dispatch) }; });
   handle(rpc.fleetRowsRpc, async ({ hosts }) => {
     await requireReady();
     if (!oneHost()) return { outbox: [] };
@@ -5461,7 +5462,7 @@ export default function contribute(host: PluginServerContext) {
     // Its Reply goes to the Assistant (everything-in-needs-you-takes-a-reply).
     const rows = nobodyNeeds(q?.raised ?? [], list);
     const canReply = !!rows.length && !!await replyAssistant();
-    const needs = await Promise.all(rows.map(async n => { const at = await alerts.repliedToIssue(n); return { ...n, ...startForOlderApp(n), canReply, ...(at ? { repliedAt: at } : {}) }; }));
+    const needs = await Promise.all(rows.map(async n => { const at = await alerts.repliedToIssue(n, rows); return { ...n, ...startForOlderApp(n), canReply, ...(at ? { repliedAt: at } : {}) }; }));
     return { needs, timeZone: q?.timeZone ?? (await briefClock()).timeZone, heard,
       revision: `${q?.revision ?? ""}|${list.map(x => `${x.note}${x.urgent ? "!" : ""}`).join(",")}` };
   };

@@ -22,6 +22,8 @@ export type QuestionDraft = {
    * whatever the device's clock says (a-re-sent-ask-keeps-its-draft).
    */
   on?: number;
+  /** Kept under its item's old name while other words took its place under the new one: it never moves there by itself. Typing in it ends that. */
+  passed?: boolean;
 };
 
 /** Words are capped like the field (maxLength). */
@@ -98,5 +100,5 @@ export function readDraft(raw: unknown, max = DRAFT_WORDS_MAX): QuestionDraft | 
   const r = raw as Record<string, unknown>;
   if (r.choice !== null && typeof r.choice !== "string") return undefined;
   if (typeof r.words !== "string" || typeof r.at !== "number") return undefined;
-  return { choice: r.choice as string | null, words: r.words.slice(0, max), noteOpen: r.noteOpen === true, at: r.at, ...(typeof r.on === "number" ? { on: r.on } : {}) };
+  return { choice: r.choice as string | null, words: r.words.slice(0, max), noteOpen: r.noteOpen === true, at: r.at, ...(typeof r.on === "number" ? { on: r.on } : {}), ...(r.passed === true ? { passed: true } : {}) };
 }

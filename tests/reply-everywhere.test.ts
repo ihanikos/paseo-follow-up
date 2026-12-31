@@ -190,18 +190,21 @@ test("two organizations' issues with one key: the reply names, reaches and marks
 
 test("a Nobody's-on-it row keeps the reply and the draft it had under its bare key", async t => {
   const { NobodyRows } = await import("../client/brief-since");
-  const { setDraft, getDraft, clearDraft } = await import("../client/question-draft");
+  const { setDraft, getDraft, clearDraft, moveDraft } = await import("../client/question-draft");
   const raise = (org: string) => ({ key: "EX-7", title: "Renewal email is broken", url: `https://linear.app/${org}/issue/EX-7`, priority: 1, priorityBefore: 4, due: null, at: t0, source: org });
   const rows = nobodyNeeds([raise("acme"), raise("globex")] as never, []), one = rows.slice(0, 1), old = replyDraftKey({ issue: "EX-7" });
   // The worker: marked by an older version, under the key.
   const { Alerts } = await import("../server/alerts");
   const store = testStore(Alerts, await tempDir(t, "issue-mark-"), {} as never, (async () => ({})) as never);
   await store.markReplied("issue:EX-7", one[0]!.title, t0);
-  assert.equal(await store.repliedToIssue(one[0]!), t0);
-  assert.equal(await store.repliedToIssue({ ...one[0]!, title: "Another issue" }), null);
+  assert.equal(await store.repliedToIssue(one[0]!, one), t0);
+  assert.equal(await store.repliedToIssue({ ...one[0]!, title: "Another issue" }, one), null);
+  assert.deepEqual(await Promise.all(rows.map(n => store.repliedToIssue(n, rows))), [null, null], "two rows: nothing says which one it was about");
+  await store.markReplied(replyKey({ issue: issueRef(one[0]!) }), one[0]!.title, t0);
+  assert.deepEqual(await Promise.all(rows.map(n => store.repliedToIssue(n, rows))), [t0, null], "a mark that names its organization is that row's");
   // Marked while no link said whose it was.
   await store.markReplied("issue:/EX-7", "No link yet", t0);
-  assert.equal(await store.repliedToIssue({ ...one[0]!, title: "No link yet" }), t0);
+  assert.equal(await store.repliedToIssue({ ...one[0]!, title: "No link yet" }, one), t0);
   // The app: words and pictures from before go along to the row's own name, once it is the only one they can be about.
   const { keptImages, setImages } = await import("../client/reply-draft");
   const now = replyDraftKey({ issue: issueRef(one[0]!) }), other = replyDraftKey({ issue: issueRef(rows[1]!) }), picture = { data: "aGk=", mimeType: "image/png" };
@@ -210,20 +213,48 @@ test("a Nobody's-on-it row keeps the reply and the draft it had under its bare k
   const view = (needs: typeof rows) => createElement(QueryClientProvider, { client }, createElement(NobodyRows, { theme, compact: false, data: { needs: needs.map(n => ({ ...n, canReply: true })), timeZone: "UTC", revision: "1" } as never, onDismissed: () => {} }));
   const shows = (words: string) => r.root.findAll((n: TestNode) => n.props?.value === words).length > 0;
   const r = await draw(view(rows));
-  assert.ok(!shows("Leave it for Dana") && !!getDraft(old), "two rows: nothing says whose the words are");
-  await act(async () => { r.update(view(one)); });
-  assert.ok(shows("Leave it for Dana"));
-  assert.deepEqual([getDraft(old), keptImages(old), keptImages(now)], [undefined, [], [picture]]);
-  // Another organization's row comes in while they type: the field stays open with its words.
-  await act(async () => { r.update(view(rows)); });
-  assert.ok(shows("Leave it for Dana") && !getDraft(other));
-  // Words typed since win over older ones.
-  setDraft(old, { noteOpen: true, words: "Older" });
-  await act(async () => { r.update(view(rows.slice(0, 1))); });
-  assert.ok(shows("Leave it for Dana") && !shows("Older"));
-  await press(r, /^Send reply$/);
-  assert.deepEqual(sentReplies().map(i => i.target), [{ issue: issueRef(one[0]!) }]);
-  await act(async () => { r.unmount(); }); clearDraft(old); setImages(now, []);
+  try {
+    assert.ok(!shows("Leave it for Dana") && !!getDraft(old), "two rows: nothing says whose the words are");
+    await act(async () => { r.update(view(one)); });
+    assert.ok(shows("Leave it for Dana"));
+    assert.deepEqual([getDraft(old), keptImages(old), keptImages(now)], [undefined, [], [picture]]);
+    // Another organization's row comes in while they type: the field stays open with its words.
+    await act(async () => { r.update(view(rows)); });
+    assert.ok(shows("Leave it for Dana") && !getDraft(other));
+    // Words typed since win over older ones.
+    setDraft(old, { noteOpen: true, words: "Older" });
+    await act(async () => { r.update(view(rows.slice(0, 1))); });
+    assert.ok(shows("Leave it for Dana") && !shows("Older"));
+    await press(r, /^Send reply$/);
+    assert.deepEqual(sentReplies().map(i => i.target), [{ issue: issueRef(one[0]!) }]);
+    // Those were passed over for good: Send emptied the row's draft, and they stay under the old name.
+    await act(async () => { r.update(view(rows.slice(0, 1))); });
+    assert.ok(!shows("Older") && !getDraft(now));
+    assert.equal(getDraft(old)?.words, "Older", "still kept");
+    const { readDraft } = await import("../shared/question-draft");
+    assert.equal(readDraft(JSON.parse(JSON.stringify(getDraft(old))))?.passed, true, "a reload remembers it");
+    // Another row with the key comes in while its pictures are read: nothing says whose the words are any more.
+    setDraft(old, { noteOpen: true, words: "For which?" });
+    let alone = true; const moving = moveDraft(old, now, () => alone); alone = false; await moving;
+    assert.deepEqual([getDraft(now), getDraft(old)?.words], [undefined, "For which?"]);
+    await moveDraft(old, now, () => true);
+    assert.equal(getDraft(now)?.words, "For which?", "typed in again since, it can move");
+    // An open field nobody typed in is no answer to them: they wait, and come once it is closed.
+    clearDraft(now); setDraft(old, { noteOpen: true, words: "Still mine" }); setDraft(now, { noteOpen: true });
+    await moveDraft(old, now); assert.deepEqual([getDraft(now)?.words, getDraft(old)?.passed], ["", undefined]);
+    clearDraft(now); await moveDraft(old, now); assert.equal(getDraft(now)?.words, "Still mine");
+    // Replied to on this row while both were there: what was typed before that isn't opened again once it is alone.
+    clearDraft(now); setDraft(old, { noteOpen: true, words: "Before the reply" }, Date.parse("2026-11-10T08:00:00.000Z"));
+    await act(async () => { r.update(view(rows)); });
+    const replied = { ...one[0]!, repliedAt: "2026-11-10T09:00:00.000Z" };
+    await act(async () => { r.update(view([replied])); });
+    assert.deepEqual([getDraft(now), getDraft(old)?.words], [undefined, "Before the reply"]);
+    await act(async () => { r.update(view([rows[1]!])); });
+    assert.equal(getDraft(other)?.words, "Before the reply", "it can still be the other row's");
+  } finally {
+    await act(async () => { r.unmount(); });
+    clearDraft(old); clearDraft(now); clearDraft(other); setImages(old, []); setImages(now, []);
+  }
 });
 
 test("each old task in Still needed? takes its own Reply", async () => {

@@ -69,7 +69,7 @@ export function whyText(n: Pick<CompassNote, "by" | "what" | "quote" | "until" |
  * Compass's suggestions: live notes about an issue (`match.issue`) that has no workspace (`taken`, invariant 95's one
  * predicate), not removed by the developer, one per issue (an urgent note first, then its soonest, then strongest). An ask
  * that names only a key says nothing about whose issue it is: beside asks that link their issue it is an ask on each of
- * those, and only with none of them is it an entry of its own, with no link. Every surface takes this list as it is, so
+ * those, and only with none of them is it an entry of its own, on the issue the queue lists with that key, if any. Every surface takes this list as it is, so
  * which of them stands is settled here. Urgent when routing sends
  * suggestions to Needs you, the source has its Needs-you switch on, the effective strength reaches
  * `routing.urgentStrength`, and the note's date is within `routing.urgentWithinWorkdays` workdays. `off`: none at all.
@@ -84,7 +84,7 @@ export function suggestions(notes: readonly CompassNote[], settings: Pick<Compas
   const sources = new Map<string, Pick<CompassSource, "label" | "enable_needs_you" | "enabled">>(settings.sources.map(s => [s.id, s]));
   const strong = (n: CompassNote) => { const s = effectiveStrength(n, ctx.now, settings.expiry); return settings.routing.urgentStrength === "high" ? s === "high" : s !== "low"; };
   // A key can be two organizations' issues: notes that link different ones are asks on different issues.
-  const urlOf = (n: CompassNote) => noteIssueUrl(n, ctx.orgs) ?? ctx.issue?.(n.match.issue!.toUpperCase())?.url ?? null;
+  const urlOf = (n: CompassNote) => noteIssueUrl(n, ctx.orgs);
   const isUrgent = (n: CompassNote) => settings.routing.suggestions === "needs-you-and-new" && !!sources.get(n.source)?.enable_needs_you && strong(n) && !!n.until && workdaysUntil(n.until, ctx.now, ctx.clock) <= settings.routing.urgentWithinWorkdays;
   const asks = notes.flatMap(n => {
     const key = n.match.issue?.toUpperCase(), url = key ? urlOf(n) : null;
@@ -102,8 +102,9 @@ export function suggestions(notes: readonly CompassNote[], settings: Pick<Compas
   for (const a of linked) offer(a);
   for (const a of asks.filter(a => !issueOrg(a.url))) {
     const on = linked.filter(l => l.key === a.key);
-    // On its own, any workspace with the key has it.
-    for (const { url } of on.length ? on : ctx.taken(a.key, a.url) ? [] : [a]) offer({ ...a, url });
+    // On its own it is the queue's issue with the key, and with none listed any workspace with the key has it.
+    const url = ctx.issue?.(a.key)?.url ?? null;
+    for (const x of on.length ? on : ctx.taken(a.key, url) ? [] : [{ url }]) offer({ ...a, url: x.url });
   }
   const out: Suggestion[] = [];
   for (const { n, key, url, urgent } of best.values()) {
@@ -143,9 +144,11 @@ export function nobodyNeeds(raised: readonly RaisedNeed[], urgent: readonly Sugg
     out.set(issueId(r), { key: r.key, title: r.title, url: r.url, ref: issueId(r), due: r.due, raisedTo: r.priority, at: r.at,
       reasons: [{ from: "queue", line: `Raised ${priorityName(r.priorityBefore ?? 0)} → ${priorityName(r.priority)}`, source: QUEUE_SOURCE, note: null }] });
   }
+  // A raise with no link can be one organization's issue only: asks on several with its key are none of them its own.
+  const several = (key: string) => new Set(asks.filter(a => a.key.toUpperCase() === key.toUpperCase()).flatMap(a => issueOrg(a.url) ?? [])).size > 1;
   for (const s of asks) {
     const reason: NobodyReason = { from: "compass", line: s.reason, source: s.source, note: s.note };
-    const was = [...out.values()].filter(n => mayBeSame(n, s));
+    const was = [...out.values()].filter(n => mayBeSame(n, s) && (issueOrg(n.url) || !issueOrg(s.url) || !several(s.key)));
     if (was.length) { for (const n of was) { n.reasons.push(reason); n.due ??= s.until; } continue; }
     // Never the ask itself: its `source` is a label, not a server.
     const ref = issueId({ key: s.key, url: s.url });

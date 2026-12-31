@@ -90,7 +90,7 @@ export function getDraft(key: string): QuestionDraft | undefined { return load(k
 export function setDraft(key: string, patch: Partial<Omit<QuestionDraft, "at">>, at = Date.now()): void {
   const prev = load(key);
   const next = patchDraft(prev, patch, at, replyDraftMax(key));
-  if (prev && prev.choice === next.choice && prev.words === next.words && prev.noteOpen === next.noteOpen && prev.on === next.on) return;
+  if (prev && prev.choice === next.choice && prev.words === next.words && prev.noteOpen === next.noteOpen && prev.on === next.on && prev.passed === next.passed) return;
   save(key, emptyDraft(next) ? undefined : next);
   emit();
 }
@@ -109,12 +109,19 @@ export function clearDraft(key: string, { before, words, upTo }: { before?: numb
   emit();
 }
 
-/** An item has a new name: its draft goes along with its images, unless one is there already. */
-export async function moveDraft(from: string, to: string): Promise<void> {
-  const free = () => !!load(from) && !load(to);
-  if (!free()) return;
-  const images = await loadImages(from);
-  if (!free()) return;
+/**
+ * An item has a new name: its draft goes along with its images. Not while the new name's field is open, and once that one
+ * holds words or images of its own the old draft stays under its old name for good, so sending those never brings it back.
+ * `sure`: whether the draft, last changed at `at`, is known to be this item's and not answered since.
+ */
+export async function moveDraft(from: string, to: string, sure: (at: number) => boolean = () => true): Promise<void> {
+  const waits = () => { const d = load(from); return !!d && !d.passed && sure(d.at); };
+  if (!waits()) return;
+  const [images, there] = await Promise.all([loadImages(from), loadImages(to)]); // the rows can change meanwhile
+  if (!waits()) return;
+  const now = load(to);
+  if (now?.words.trim() || there.length) setDraft(from, { passed: true }, load(from)!.at);
+  if (now || there.length) return;
   const { at, ...draft } = load(from)!;
   if (images.length) { setImages(to, images); setImages(from, []); }
   setDraft(to, draft, at); clearDraft(from);

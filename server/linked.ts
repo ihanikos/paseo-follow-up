@@ -318,7 +318,12 @@ export function liveLinkedSources(tools: SourceDirectory = sourceDirectory(), by
   const about = liveSources(tools);
   return {
     async reads(key, url) { return !!await byLink?.serverOf(key, url); },
-    async issue(key, url) { const server = url ? await byLink?.serverOf(key, url) : null; const i = server ? await byLink!.get(key, server) : await about.linear(key); return i ? { title: i.title, state: i.state, url: i.url } : null; },
+    async issue(key, url) {
+      const server = url && byLink ? await byLink.serverOf(key, url) : null;
+      // Turned off or signed out since `reads`: another server's issue with the key isn't this link's.
+      if (url && byLink && !server) throw new Error("No Linear server here lists this link's organization now.");
+      const i = server ? await byLink!.get(key, server) : await about.linear(key); return i ? { title: i.title, state: i.state, url: i.url } : null;
+    },
     async teams() {
       return parseLinearTeams(await tools.call("linear", "list_teams", {}, { reason: "which Linear keys are real", timeoutMs: 45_000, fit: false, trigger: "background" }));
     },

@@ -55,8 +55,8 @@ and, when someone links one on purpose, any other URL. PRs are not linked items,
     removal the developer takes back stands until the issue is linked, and an agent's link is told that it waits.
   - One that waited and is refused in the end goes: the reply it got says to link it again, which then says why.
   - A removal by key takes the shown issue and all that waits with the key, and keeps the key out for every organization
-    unless they all agree on one. Undo brings all of it back as it was, also while another link with the key waits, unless the key was linked again
-    since the removal. A removal by a link leaves what waits for another organization's issue.
+    unless they all agree on one. Undo brings all of it back as it was, also while a link with the key waits that was given before the
+    removal, unless the key was linked again since the removal or a newer link with it waits. A removal by a link leaves what waits for another organization's issue.
   - What differs from Linear being up: the developer's key isn't about an agent's link that waited and so never showed;
     a link that fits the issue shown is linked at once, before what waits; and a sighting while a link waits, or before
     one, isn't kept (it is no one's word, and is seen again).

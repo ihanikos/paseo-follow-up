@@ -73,6 +73,8 @@ export type IssueWorkspaceInput = {
    * A Linear issue's `url` says which organization's it is; null (or the key alone) when nothing does.
    */
   links: Iterable<readonly [string, readonly (string | { key: string; url: string | null })[]]>;
+  /** The organizations known here (`issueUrlIn`): a web link to one of their issues says whose the workspace's PRs with its key are. */
+  orgs?: ReadonlySet<string>;
 };
 
 /** An issue key's one spelling: Linear keys are case-insensitive (`acme-12` in a branch is ACME-12). */
@@ -108,7 +110,9 @@ export function issueWorkspaces(input: IssueWorkspaceInput): Map<string, IssueHo
     best.set(name, next);
   };
   const links = [...input.links].map(([id, items]) => [id, items.map(i => typeof i === "string" ? { key: issueKey(i), org: null } : { key: issueKey(i.key), org: issueOrg(i.url) })] as const);
-  const orgs = new Map(links.flatMap(([id, items]) => items.flatMap(i => i.org ? [[`${id} ${i.key}`, i.org] as const] : [])));
+  const pages = links.flatMap(([id, items]) => items.flatMap(i => { const page = issueLink(i.key); return page && input.orgs?.has(page.org) ? [[`${id} ${page.key}`, page.org] as const] : []; }));
+  // An issue linked as one says it before a web link does.
+  const orgs = new Map([...pages, ...links.flatMap(([id, items]) => items.flatMap(i => i.org ? [[`${id} ${i.key}`, i.org] as const] : []))]);
   const offer = (key: string, w: IssueWorkspaceInput["workspaces"][number], via: IssueHolder["via"]) => {
     const org = orgs.get(`${w.id} ${key}`);
     const next = { holder: { workspaceId: w.id, title: w.title, state: w.enable_tracking ? "tracked" as const : "untracked" as const, via, ...(org ? { org } : {}) }, at: w.activityAt ?? "" };

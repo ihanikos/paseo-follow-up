@@ -1,5 +1,5 @@
 import { filterWithLayouts, layoutHint } from "./layout-swap/index.mjs";
-import { mayBeSame } from "./issue-workspace";
+import { issueLink, mayBeSame } from "./issue-workspace";
 import { LIMITS, LINKED_FULL, LINKED_KINDS, classifyHere, classifyLink, type LinkedKind, type LinkedViewItem } from "./linked";
 import { dateText } from "./kept-intl";
 
@@ -121,7 +121,7 @@ export type PasteAdd =
   | { action: "refuse"; key: string; message: string };
 
 /** What a row's Remove names it by: its link when a link said whose issue it is (a derived row is no stored item, so its key alone would keep out every organization's), else its key: also when the issue moved to another team, so its link has a new key and the row the one it was linked by. */
-export const itemRef = (i: Pick<LinkedViewItem, "key" | "url" | "byLink">): string => i.byLink && i.url && classifyLink(i.url)?.key === i.key ? i.url : i.key;
+export const itemRef = (i: Pick<LinkedViewItem, "key" | "url" | "byLink">): string => i.byLink && i.url && (classifyLink(i.url)?.key === i.key || issueLink(i.url)?.key === i.key) ? i.url : i.key;
 
 /**
  * The field's "+ Add …" row: what's typed is a Linear key or a link (explicit, so any http(s) URL counts) that isn't in

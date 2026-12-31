@@ -13,6 +13,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { linkedIndexRpc, linkedItemsRpc, setLinkedItemsRpc, workspaceSpecRpc } from "../shared/contracts";
 import { runAction } from "./toast-store";
 import { workspaceKey } from "./keys";
+import { issueId } from "../shared/linear-queue";
 import type { LinkedKind, LinkedView, LinkedViewItem } from "../shared/linked";
 import type { ListWorkspace as Workspace } from "../shared/list";
 import { CHIP_MAX, LINKED_EMPTY, itemRef, linkedChip, linkedFilter, linkedGroups, linkedRow, linkedSpec, pasteToAdd, referencesShown, type LinkedChipModel, type RowGlyph } from "../shared/linked-display";
@@ -342,12 +343,12 @@ export function usePinResource(workspaceId: string): { pin: (i: Pick<LinkedViewI
   };
   return {
     pin: i => void runAction({ label: "Pin", toast, run: () => write({ workspaceId, action: "add", ref: i.url ?? i.key, ...(i.title ? { title: i.title } : {}) }),
-      success: r => r.message ?? `Pinned ${label(i)}`, onSuccess: ({ message: _m, ...view }) => settle(view as LinkedView), failure: `${label(i)} not pinned` }, `pin:${i.key}`),
+      success: r => r.message ?? `Pinned ${label(i)}`, onSuccess: ({ message: _m, ...view }) => settle(view as LinkedView), failure: `${label(i)} not pinned` }, `pin:${issueId(i)}`),
     unpin: i => {
       if (i.origin === "spec") void runAction({ label: "Unpin", toast, run: () => spec({ workspaceId, action: "remove" }), success: `Unpinned ${label(i)}`,
-        onSuccess: () => { settle(); void cache.invalidateQueries({ queryKey: workspaceKey(workspaceId) }); }, failure: `${label(i)} not unpinned` }, `pin:${i.key}`);
+        onSuccess: () => { settle(); void cache.invalidateQueries({ queryKey: workspaceKey(workspaceId) }); }, failure: `${label(i)} not unpinned` }, `pin:${issueId(i)}`);
       else void runAction({ label: "Unpin", toast, run: () => write({ workspaceId, action: "remove", ref: itemRef(i) }), success: `Unpinned ${label(i)}`,
-        onSuccess: ({ message: _m, ...view }) => settle(view as LinkedView), failure: `${label(i)} not unpinned` }, `pin:${i.key}`);
+        onSuccess: ({ message: _m, ...view }) => settle(view as LinkedView), failure: `${label(i)} not unpinned` }, `pin:${issueId(i)}`);
     },
   };
 }

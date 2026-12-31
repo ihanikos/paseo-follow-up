@@ -90,7 +90,7 @@ export function stableInputs(inputs: RankInputs): string {
   const names = keyNames(inputs);
   const stable = {
     w: [...inputs.workstreams].sort((a, b) => a.id.localeCompare(b.id)).map(w => [w.id, w.title, w.branch, w.group, w.ask, w.prs, names(w), w.dormant]),
-    l: [...inputs.linear].sort((a, b) => a.key.localeCompare(b.key) || (a.url ?? "").localeCompare(b.url ?? "")).map(i => [i.key, i.title, i.priority, i.status, i.due, i.project, i.milestone, i.change ?? null]),
+    l: [...inputs.linear].sort((a, b) => a.key.localeCompare(b.key) || (a.url ?? "").localeCompare(b.url ?? "")).map(i => [i.key, i.title, i.priority, i.status, i.due, i.project, i.milestone, i.change ?? null, issueOrg(i.url)]),
     s: inputs.slack.map(m => [m.where, m.who, m.text]).sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b))),
     g: [...inputs.github].sort((a, b) => prKeyOf(a.repo, a.number).localeCompare(prKeyOf(b.repo, b.number))).map(r => [r.repo, r.number, r.title]),
     p: inputs.planning ? inputs.planning.items.map(i => [i.level, i.title, i.keys]) : null,

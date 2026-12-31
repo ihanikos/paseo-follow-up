@@ -13,7 +13,7 @@ import { dispatchActionsRpc, dispatchRpc, linearQueueRpc, sweepQueueRpc } from "
 import { changeChip, openedLine, queueRowMeta, sinceBlock, type SinceChange, type SinceLine } from "../shared/brief-since";
 import type { ItemReplyOf } from "./item-reply";
 import { NeedsAsk } from "./needs-row";
-import { issueRef, oldIssueRefs, replyDraftKey } from "../shared/item-reply";
+import { issueRef, oldIssueRefs, onlyOfKey, replyDraftKey } from "../shared/item-reply";
 import { moveDraft } from "./question-draft";
 import { nobodyRow, type CompassSince } from "../shared/nobody";
 import { PriorityLine } from "./priority-line";
@@ -328,9 +328,15 @@ export function NobodyRows({ theme, compact, data, onDismissed }: { theme: Theme
   const dismiss = useDismiss(onDismissed);
   const dispatchOn = useFeatureOn("dispatch");
   // A reply typed while the row had another name goes along, once no other row could be the one it was about.
+  const shown = useRef(data.needs);
   useEffect(() => {
-    for (const n of data.needs) if (data.needs.filter(x => x.key === n.key).length === 1)
-      for (const old of oldIssueRefs(n)) void moveDraft(replyDraftKey({ issue: old }), replyDraftKey({ issue: issueRef(n) }));
+    shown.current = data.needs;
+    for (const n of data.needs) for (const old of oldIssueRefs(n))
+      void moveDraft(replyDraftKey({ issue: old }), replyDraftKey({ issue: issueRef(n) }), at => {
+        const row = shown.current.find(x => issueRef(x) === issueRef(n));
+        // Replied to since: the words were passed over then, or are the other row's.
+        return !!row && onlyOfKey(row, shown.current) && !(row.repliedAt && Date.parse(row.repliedAt) >= at);
+      });
   }, [data.needs]);
   const now = Date.now();
   return <PagedRows items={data.needs} theme={theme} compact={compact} noun="issues" row={r => {

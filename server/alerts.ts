@@ -1,7 +1,7 @@
 import { join } from "node:path";
 import { z } from "zod";
 import { ALERT_SOURCES_MAX, actionFailure, alertId, alertLive, alertOrder, alertSchema, applySet, linkReply, pressInput, withoutValue, type Alert, type AttentionSetInput } from "../shared/alerts";
-import { issueRef, oldIssueRefs, repliedAt, replyKey, repliesSchema, withReply, type Replies } from "../shared/item-reply";
+import { issueRef, oldIssueRefs, onlyOfKey, repliedAt, replyKey, repliesSchema, withReply, type Replies } from "../shared/item-reply";
 import { questionHolders, type State, type Workspace } from "../shared/model";
 import type { PluginCallResult } from "./call-plugin/index";
 import { WriteBehind, type WriteHealth } from "./write-behind";
@@ -83,9 +83,9 @@ export class Alerts {
   }
   /** When the developer last replied about this Home row. */
   async repliedAt(id: string, title: string): Promise<string | null> { await this.load(); return repliedAt(this.replies, id, title); }
-  /** A "Nobody's on it" row's: under its `ref`, or what it was called before (`oldIssueRefs`). */
-  async repliedToIssue(n: { key: string; ref?: string; title: string }): Promise<string | null> {
-    for (const issue of [issueRef(n), ...oldIssueRefs(n)]) { const at = await this.repliedAt(replyKey({ issue }), n.title); if (at) return at; }
+  /** A "Nobody's on it" row's: under its `ref`, or what it was called before (`oldIssueRefs`) while it is the only one of the `rows` with its key. */
+  async repliedToIssue(n: { key: string; ref?: string; title: string }, rows: readonly { key: string }[]): Promise<string | null> {
+    for (const issue of [issueRef(n), ...onlyOfKey(n, rows) ? oldIssueRefs(n) : []]) { const at = await this.repliedAt(replyKey({ issue }), n.title); if (at) return at; }
     return null;
   }
 

@@ -784,7 +784,7 @@ export class Compass {
    * row, and one that another of the `rows` shows too stays. Undo brings back what that row's Remove took (`by`).
    * Returns how many asks are on it, or for Undo how many came back.
    */
-  async removeIssue(ref: string, undo: boolean, rows: readonly { key: string; url: string | null; ref?: string }[] = []): Promise<number> {
+  async removeIssue(ref: string, undo: boolean, rows: readonly { key: string; url: string | null; ref?: string; reasons?: readonly { note: string | null }[] }[] = []): Promise<number> {
     const [file, orgs] = await Promise.all([this.d.store.read(), this.orgs()]);
     const prefix = orgOfRef(ref), k = keyOfRef(ref).toUpperCase();
     const notes = (file.notes as CompassNote[]).filter(n => n.state === "live" && n.match.issue?.toUpperCase() === k);
@@ -799,9 +799,12 @@ export class Compass {
     // Whose row it is says its link: a row with none goes by its server's name, which is no organization.
     const row = rows.find(r => sameRef(r.ref ?? r.key, ref)), org = row ? issueOrg(row.url) : prefix;
     const others = rows.filter(r => r !== row && r.key.toUpperCase() === k).map(r => issueOrg(r.url));
-    const known = prefix !== null ? (await this.d.issues?.().catch(() => null))?.get(k)?.url ?? null : null;
+    // A key-only ask is the queue's issue only while no ask here links one with that key (`suggestions`).
+    const gone = new Set(file.removed.map(r => r.note)), known = prefix !== null && !notes.some(n => !gone.has(n.id) && issueOrg(noteIssueUrl(n, orgs))) ? (await this.d.issues?.().catch(() => null))?.get(k)?.url ?? null : null;
     const on = (n: CompassNote) => { const its = issueOrg(noteIssueUrl(n, orgs) ?? known); return its && (org || !row) ? its === org : !others.some(o => !o || !its || o === its); };
-    const ids = notes.filter(n => prefix === null || on(n)).map(n => n.id);
+    // An ask this row alone shows always goes with it.
+    const shows = (r: typeof row, id: string) => !!r?.reasons?.some(x => x.note === id), own = (n: CompassNote) => shows(row, n.id) && !rows.some(r => r !== row && shows(r, n.id));
+    const ids = notes.filter(n => prefix === null || on(n) || own(n)).map(n => n.id);
     if (!ids.length) return 0;
     const when = new Date(this.now()).toISOString();
     await this.d.store.mutate(f => { f.removed = [...f.removed, ...ids.filter(id => !f.removed.some(r => r.note === id)).map(note => ({ note, at: when, by: ref }))].slice(-COMPASS.removed); });

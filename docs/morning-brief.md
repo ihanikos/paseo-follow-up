@@ -23,7 +23,7 @@ build on Dispatch's dialog and actions; every source the proxy can reach and Ask
   `list_issues` that wants a repository isn't one. Their issues are one queue, which AI priority, Compass and the brief read as before.
   - **One issue, once:** an issue is its organization (from its link, with the address when that isn't linear.app) and key (`issueId`). Two connections to one
     organization count it once; two organizations' ENG-42 are two issues. A "Nobody's on it" row is always named
-    that way (`ref`), also when no other row shares its key, so its Remove, its Undo and its Reply touch only its own issue. A "You replied" mark or a draft kept under the bare key from before still shows on its row (`repliedToIssue`; the draft moves to the `ref` once no other row has the key, `moveDraft`). A name counts in any case (`sameRef`).
+    that way (`ref`), also when no other row shares its key, so its Remove, its Undo and its Reply touch only its own issue. A "You replied" mark or a draft kept under the bare key from before still shows on its row while no other row has the key (`repliedToIssue`; the draft then moves to the `ref`, `moveDraft`, unless other words are there: it stays under the key for good). A name counts in any case (`sameRef`).
     Every reader of an issue's link goes by one form (`issueLink`, `issueOrg`, `issueUrlIn` in `shared/issue-workspace.ts`).
   - **Its own server:** each issue keeps the server that listed it (`source`). Its pages' cursors, the lookup when it
     leaves and the developer's user id are that server's. Start…, a suggestion in Dispatch and Try again send
@@ -41,7 +41,7 @@ build on Dispatch's dialog and actions; every source the proxy can reach and Ask
     hour while it doesn't, only when a link needs it, beside the linked items' own daily budget. A server with no
     issue, or that was never read, stays unknown.
   - **Compass's asks:** a note that links its issue (its source or its quote) is about that organization's, so it shows
-    on that row and only that row's Remove clears it (on a row with no link, only while its own organization has no row). One that names only a key shows on each row with that key, and
+    on that row and only that row's Remove clears it (on a row with no link, only while its own organization has no row and no other organization's ask has the key). One that names only a key shows on each row with that key, and
     goes with the last of them. Beside asks that link their issue it is an ask on each of those issues, never an entry
     of its own. One ask stands per issue, urgent first, then the soonest, then the strongest: `suggestions`
     (`shared/nobody.ts`) settles that once for Needs you, New, Dispatch's `{why}` and the Since block. Undo brings back what that row's own Remove took (`compass.json` `removed`'s `by`). A

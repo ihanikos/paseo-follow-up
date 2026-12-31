@@ -6,7 +6,7 @@ import { until } from "./support/until";
 import { LinearIssues } from "../server/linear-issues";
 import { LinearQueue, LinearQueueStore } from "../server/linear-queue";
 import { SourceDirectory, SourceOffError } from "../server/source-tools";
-import { whySuggestedRpc } from "../shared/contracts";
+import { fleetRowsOutRpc, whySuggestedRpc } from "../shared/contracts";
 import { RPC_TOOLS } from "../server/agent-parity";
 import { importLinks } from "../shared/workspace-transfer";
 import { noteIssueUrl } from "../shared/compass";
@@ -2216,9 +2216,11 @@ test("every-linear-server-feeds-the-queue: what a server answered holds while th
   const w = await signedIn(t, { "linear-a": { issues: [done("ENG-1", "acme-a")] }, "linear-b": { issues: [done("OPS-9", "acme-b")] } }), write = w.store.mutate;
   w.store.mutate = async () => { throw new Error("ENOSPC"); };
   const of = (org: string) => w.serverOf("ENG-7", link(org, "ENG-7"));
-  assert.deepEqual(await Promise.all([of("acme-b"), of("acme-a")]), ["linear-b", "linear-a"]); assert.equal(await of("acme-b"), "linear-b");
-  assert.deepEqual([await w.add(link("acme-b", "OPS-8")), w.asked().sort()], [{ ok: false, reason: "Linear has no issue OPS-8." }, ["linear-a", "linear-b"]], "asked once");
-  w.store.mutate = write; w.time.now += 25 * H; assert.equal(await of("acme-b"), "linear-b");
+  try {
+    assert.deepEqual(await Promise.all([of("acme-b"), of("acme-a")]), ["linear-b", "linear-a"]); assert.equal(await of("acme-b"), "linear-b");
+    assert.deepEqual([await w.add(link("acme-b", "OPS-8")), w.asked().sort()], [{ ok: false, reason: "Linear has no issue OPS-8." }, ["linear-a", "linear-b"]], "asked once");
+  } finally { w.store.mutate = write; }
+  w.time.now += 25 * H; assert.equal(await of("acme-b"), "linear-b");
   assert.deepEqual(Object.values((await w.store.read()).orgs).map(o => o.org), ["acme-a", "acme-b"].map(o => issueOrg(link(o, "ENG-1"))));
 });
 
@@ -3021,7 +3023,7 @@ test("every-linear-server-feeds-the-queue: a workspace started from a tracker's 
     assert.ok(late.ok && late.pending);
     w.servers["tracker-b"]!.fail = false; await w.linked.drain();
     assert.deepEqual(await w.items("ws-late"), [["linear", "ENG-42", THERE]]);
-    // The row names it by its key, and Remove and Undo take that one.
+    // Remove and Undo take the row's own.
     const view = (await w.linked.view("ws-b", { spec: null, artifacts: [] } as never)).items[0]!;
     assert.equal((await w.linked.unlink("ws-b", itemRef(view), "developer", null)).removed?.url, THERE);
     assert.equal(await w.linked.undo("ws-b", itemRef(view)), true);
@@ -3194,4 +3196,70 @@ test("every-linear-server-feeds-the-queue: Try again on a start of several issue
   assert.ok(again.includes(link("acme-b")));
   assert.deepEqual([source.kind, source.title, source.body], ["text", "ENG-42, ENG-43", again], "its name comes from the keys, and the agent gets the link");
   assert.equal(retryOf({ ...record, source: { ...record.source, url: null } }), "ENG-42, ENG-43");
+});
+
+test("every-linear-server-feeds-the-queue: a workspace's PRs are its tracker page's organization's, when that organization is known here", () => {
+  const page = "https://tracker.example/acme/issue/ENG-42", org = issueOrg(page)!, there = link("globex");
+  const map = (orgs?: ReadonlySet<string>, own: { key: string; url: string | null }[] = [{ key: page, url: null }]) => issueWorkspaces({ workspaces: [live("ws-page", "eng-42-retry"), live("ws-b")], links: [["ws-page", own], ["ws-b", [{ key: "ENG-42", url: there }]]], ...(orgs ? { orgs } : {}) });
+  assert.deepEqual([held(map(new Set([org])), there), held(map(new Set([org])), page)], ["ws-b", "ws-page"]);
+  // A page with an issue's form that no server here has says nothing about the PR.
+  assert.deepEqual([held(map(), there), held(map(new Set(["globex"])), there)], ["ws-page", "ws-page"]);
+  // Linked as an issue too: that says whose it is.
+  assert.equal(held(map(new Set([org]), [{ key: page, url: null }, { key: "ENG-42", url: link("acme-c") }]), link("acme-c")), "ws-page");
+});
+
+test("every-linear-server-feeds-the-queue: a tracker's row is removed by its link, so the other organization's waiting one stays", () => {
+  const url = "https://tracker.example/acme/issue/ENG-42";
+  assert.equal(itemRef({ key: "ENG-42", url, byLink: true }), url);
+  assert.equal(itemRef({ key: "ENG-42", url: "https://tracker.example/acme/issue/OPS-7", byLink: true }), "ENG-42", "moved to another team");
+});
+
+test("every-linear-server-feeds-the-queue: a key-only ask joins the ask that links its issue, whichever organization's the queue lists", async t => {
+  const chat = { ...ask("n-chat", null), until: "2026-11-10" }, issues = new Map([["ENG-42", { title: "Listed", url: link("acme-a") }]]);
+  const list = async (notes: CompassNote[], taken = (_: string, _u: string | null) => false) => suggestions(notes, compassSettingsSchema.parse({ sources: [DANA] }), { now: TUE, clock: await clock(), taken, removed: new Set(), issue: k => issues.get(k) ?? null });
+  assert.deepEqual((await list([ask("n-b", "acme-b"), chat])).map(s => [s.note, issueOrg(s.url)]), [["n-chat", "acme-b"]], "one entry, on the linked issue");
+  assert.deepEqual((await list([chat])).map(s => [s.note, issueOrg(s.url), s.title]), [["n-chat", "acme-a", "Listed"]], "alone: the listed one");
+  assert.deepEqual(await list([chat], (_, u) => issueOrg(u) === "acme-a"), [], "which a workspace has");
+  // Remove on that row takes both, and Undo brings both back.
+  const { compass, removed } = await compassOn(t, [ask("n-b", "acme-b"), chat], () => issues), rows = nobodyNeeds([], await compass.suggestions());
+  assert.deepEqual(rows.map(r => r.ref), ["acme-b/ENG-42"]);
+  await compass.removeIssue("acme-b/ENG-42", false, rows);
+  assert.deepEqual([await removed(), await compass.suggestions()], [["n-b", "n-chat"], []]);
+  await compass.removeIssue("acme-b/ENG-42", true);
+  assert.deepEqual(await removed(), []);
+  // A linked ask nobody is shown (its source is off) changes nothing: Remove takes what its row shows.
+  const off = await compassOn(t, [{ ...ask("n-b", "acme-b"), source: "s-off" }, chat], () => issues), both = nobodyNeeds([raise("acme-b")], await off.compass.suggestions());
+  assert.deepEqual(both.map(r => r.ref).sort(), ["acme-a/ENG-42", "acme-b/ENG-42"]);
+  assert.equal(await off.compass.removeIssue("acme-a/ENG-42", false, both), 1);
+  assert.deepEqual([await off.removed(), await off.compass.suggestions()], [["n-chat"], []]);
+});
+
+test("every-linear-server-feeds-the-queue: beside a raise with no link, two organizations' asks are a row each", async t => {
+  const bare = { ...raise("acme-c"), url: null, source: "linear-c" };
+  const { compass, removed } = await compassOn(t, [ask("n-a", "acme-a"), ask("n-b", "acme-b")]);
+  const rows = nobodyNeeds([bare], await compass.suggestions());
+  assert.deepEqual(rows.map(r => [r.ref, r.reasons.flatMap(x => x.note ?? [])]).sort(), [["acme-a/ENG-42", ["n-a"]], ["acme-b/ENG-42", ["n-b"]], ["linear-c/ENG-42", []]]);
+  await compass.removeIssue("linear-c/ENG-42", false, rows); assert.deepEqual(await removed(), []);
+  await compass.removeIssue("acme-a/ENG-42", false, rows); assert.deepEqual(await removed(), ["n-a"]);
+});
+
+test("every-linear-server-feeds-the-queue: an issue replaced by the other organization's alike one ranks again", () => {
+  const inputs = (org: string): RankInputs => ({ workstreams: [], linear: [{ key: "ENG-42", title: "x", priority: "Urgent", status: "Todo", due: null, project: null, milestone: null, url: link(org) }], slack: [], github: [], planning: null });
+  assert.notEqual(stableInputs(inputs("acme-a")), stableInputs(inputs("acme-b")));
+});
+
+test("every-linear-server-feeds-the-queue: a link whose server went off between the look and the read is tried again, never read by its key", async () => {
+  let keys = 0;
+  const live = liveLinkedSources({ call: async () => { keys++; return JSON.stringify({ title: "Another organization's", status: "Todo" }); } } as never, { serverOf: async () => null, get: async () => null });
+  await assert.rejects(live.issue("ENG-42", link("acme-b")), /No Linear server here/);
+  assert.equal(keys, 0);
+});
+
+test("every-linear-server-feeds-the-queue: rows from another host bring the links that say whose their issues are", async () => {
+  const server = await readFile(new URL("../index.server.ts", import.meta.url), "utf8");
+  assert.match(server, /handle\(rpc\.fleetRowsOutRpc,[^\n]*withLinks\(/, "the owning host adds them");
+  assert.match(server, /workstreams: async \(\) => withLinks\(await overseer!\.workstreams\(\)\)/);
+  assert.match(server, /links: w\.links \?\? links\.get\(w\.workspaceId\)/, "and the Assistant's host keeps them");
+  const out = fleetRowsOutRpc.output.parse({ rows: [{ workspaceId: "w1", links: [{ key: "ENG-42", url: link("acme-a") }] }] });
+  assert.deepEqual(out.rows[0]!.links, [{ key: "ENG-42", url: link("acme-a") }]);
 });
