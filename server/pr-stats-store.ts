@@ -2,6 +2,7 @@ import { readFile, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
 import { statsRecordSchema, STATS_PAGE_SIZE, type StatsRecord } from "../shared/pr-stats-records";
+import { ownBytes } from "./own-bytes";
 import { WriteBehind, type WriteHealth } from "./write-behind";
 import { githubRepoSchema, isGithubRepo } from "../shared/forge";
 
@@ -61,8 +62,9 @@ export function statsPath(directory: string, repo: string): string | null {
   return join(directory, "stats", owner!, `${name}.json`);
 }
 
+/** Kept as long as the record, so in memory of their own (a-kept-buffer-owns-its-memory). */
 const recordBytes = new WeakMap<StatsRecord, Buffer>();
-const bytesOf = (record: StatsRecord): Buffer => { let b = recordBytes.get(record); if (!b) { b = Buffer.from(JSON.stringify(record)); recordBytes.set(record, b); } return b; };
+const bytesOf = (record: StatsRecord): Buffer => { let b = recordBytes.get(record); if (!b) { b = ownBytes(JSON.stringify(record)); recordBytes.set(record, b); } return b; };
 const COMMA = Buffer.from(","), END = Buffer.from("]}");
 /** The file as parts: the meta, then each record's cached bytes. Byte for byte `JSON.stringify({ v, meta, records })`. */
 export function encodeStats(stats: RepoStats): Buffer[] {

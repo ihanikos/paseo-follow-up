@@ -10,6 +10,7 @@ import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { ProgressLog, reduceProgressRun, type ProgressRun } from "../../shared/progress-run.mjs";
 import { cacheAge } from "../../shared/cache-age";
+import { ownCopy } from "../own-bytes";
 
 export const PROGRESS_FILE = "progress.jsonl";
 /** Progress's per-user folder on this computer. */
@@ -73,10 +74,11 @@ async function feed(path: string, tail: Tail | undefined): Promise<Tail | null> 
       const end = all.lastIndexOf(0x0a);
       // A newline never falls inside a UTF-8 character, so cutting at the last one leaves whole characters on both sides.
       if (end >= 0) t.log.feed(all.subarray(0, end).toString("utf8").split("\n"));
-      t.rest = end >= 0 ? Buffer.from(all.subarray(end + 1)) : all;
+      // Both are kept until the file grows again: in memory of their own (a-kept-buffer-owns-its-memory).
+      t.rest = ownCopy(end >= 0 ? all.subarray(end + 1) : all);
       if (t.rest.length > REST_MAX) t.rest = Buffer.alloc(0);
       t.offset = from + bytesRead - t.rest.length;
-      t.seam = Buffer.from(Buffer.concat([t.seam, read]).subarray(-SEAM));
+      t.seam = ownCopy(Buffer.concat([t.seam, read]).subarray(-SEAM));
     }
   } finally { await handle.close(); }
   t.size = s.size; t.mtimeMs = s.mtimeMs;
