@@ -3,7 +3,7 @@ import { turnOnWords } from "../shared/tools-off";
 import { View } from "react-native";
 import { Text } from "./text";
 import type { PluginSurfaceProps } from "@getpaseo/plugin/client";
-import { SettingsSection, SettingsSelect } from "@getpaseo/plugin/client/ui";
+import { SettingsSelect } from "@getpaseo/plugin/client/ui";
 import { hasSame, isJobRole, type AgentRole, type AgentSettingsView, type SavedRole } from "../shared/agent-settings";
 import { defaultModeShown } from "../shared/launch-mode";
 import { NO_PROMPT_MODE, SETTINGS_ORDER, isReset, resetEntry } from "../shared/job-rows";
@@ -12,7 +12,7 @@ import { useText } from "./i18n";
 import { NAME_CHARS, NAME_WORDS } from "../shared/rename";
 import { JobRows, useAgentSettings, type JobExtra } from "./job-rows";
 import { Button, text, type Theme } from "./kit";
-import { Lined, RowsCard, SubBody, SubRow } from "./settings-rows";
+import { Lined, RowsCard, SettingsSection, SubBody, SubRow } from "./settings-rows";
 
 export { agentSettingsKey } from "./job-rows";
 /** Opens Follow-up's usage page (set by index.client.tsx, like PR stats' setOpenStats). */
@@ -37,16 +37,16 @@ export function AgentSettings({ theme, compact, openUsage }: Pick<PluginSurfaceP
   const notes = data?.catalog ? providerNotes(data.catalog.providers, data.roles.find(r => r.role === "about")?.provider ?? null, tr) : null;
   const more: JobExtra = (r, save, busy) => <RoleMore r={r} save={save} busy={busy} theme={theme} compact={compact} invalid={!!data?.invalid.includes(r.role)} />;
   const usage = openUsage ?? openUsagePage;
-  return <SettingsSection title="Follow-up's own agents" info={tr("settings.hints.ownAgents")}>
+  return <SettingsSection title="Follow-up's own agents" info={tr("settings.hints.ownAgents")} theme={theme} compact={compact}>
     <RowsCard theme={theme}>
       <JobRows theme={theme} compact={compact} order={SETTINGS_ORDER} extra={more} />
       {usage && <SubRow theme={theme} compact={compact} lead label={tr("settings.agents.whatFollowUpUsed")}><Button theme={theme} compact={compact} kind="ghost" title={tr("settings.agents.open")} onPress={usage} /></SubRow>}
     </RowsCard>
-    {!!notes?.length && <View style={{ gap: 4, paddingHorizontal: 4, maxWidth: 720 }}>
+    {!!notes?.length && <View style={{ gap: 4, maxWidth: 720 }}>
       {notes.map(line => <Text key={line} style={t.meta}>{line}</Text>)}
     </View>}
     {/* Turn on beside the reason, for a switch still off in Paseo's settings (tools-turn-on-waits-for-a-person). */}
-    {data?.toolsOff?.filter(r => r.turnOn?.length).map(r => <View key={r.provider} style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8, paddingHorizontal: 4, maxWidth: 720 }}>
+    {data?.toolsOff?.filter(r => r.turnOn?.length).map(r => <View key={r.provider} style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8, maxWidth: 720 }}>
       <Text style={t.meta}>{turnOnWords(r.turnOn ?? [], r.label, tr).what}</Text>
       <TurnOn row={r} theme={theme as Theme} compact={compact} />
     </View>)}
