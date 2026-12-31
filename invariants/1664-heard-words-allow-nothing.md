@@ -1,4 +1,4 @@
-1699. **Heard words allow nothing, unless the voice plugin vouches for them** (`heard-words-allow-nothing`). Vouched for, a spoken message is a typed
+1664. **Heard words allow nothing, unless the voice plugin vouches for them** (`heard-words-allow-nothing`). Vouched for, a spoken message is a typed
    one everywhere (`spoken-counts-as-typed`, `vouchedFor`): the plugin `voice` is asked each time about that very message, by id, agent and text, and
    nothing is taken from the text alone. No answer, an older plugin or its switch off mean no. What a spoken "yes" is about has to have stood there 5 seconds
    before the plugin got it. Known limit: that is what stood in the chat, not what was read out. Decided on 2026-12-30: spoken words do what typed ones do.
