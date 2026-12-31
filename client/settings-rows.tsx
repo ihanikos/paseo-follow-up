@@ -15,6 +15,8 @@ import { readable, withAlpha } from "./theme";
  * (scripts/settings-index.mjs), and opens them by `id`.
  */
 type Look = { theme: Theme; compact: boolean };
+/** Marks a row that stands at its parent's options' indent, so the pictures' check knows which rail is its own (scripts/settings-rail.mjs). */
+export const UNDER = { dataSet: { under: "1" } } as object;
 
 /**
  * One group of a settings page: its name, a tip, and what it holds (one-rail-for-every-row). Paseo's own SettingsSection
@@ -23,8 +25,10 @@ type Look = { theme: Theme; compact: boolean };
  */
 export function SettingsSection({ theme, compact, title, info, children }: Look & { title: string; info?: string; children: ReactNode }) {
   const hint = useHint(); const tr = useText();
-  return <View style={{ gap: 8 }}>
-    <View style={{ zIndex: hint.open ? 30 : undefined }}>
+  // The tip can reach past a short card, over the next group's: the group rises too, not only its name.
+  const up = { zIndex: hint.open ? 30 : undefined };
+  return <View style={[{ gap: 8 }, up]}>
+    <View style={up}>
       <View style={{ flexDirection: "row", alignItems: "center", gap: 8, minHeight: 20 }}>
         <Text accessibilityRole="header" style={{ color: theme.colors.foregroundMuted, fontSize: compact ? 13 : 12, lineHeight: compact ? 18 : 17 }}>{title}</Text>
         {/* On a phone the tip's 44 px box reaches past the line and takes no room of its own. */}
@@ -100,7 +104,7 @@ export function OpenRow({ id, children, startOpen = false, closed = false, ...p 
 export function SubRow({ theme, compact, label, hint, children, below, testID, lead = false, slot = false }: Look & { label: string; hint?: ReactNode; children?: ReactNode; below?: ReactNode; testID?: string;
   /** For Settings search alone: the fold it sits in, where that row's id is data. */ fold?: string; /** Kept out of search: one thing's own row (a person's messages), not a setting. */ unlisted?: boolean; /** A row of its own, not one under another. */ lead?: boolean; /** As a row's. */ slot?: boolean }) {
   const c = theme.colors; const t = text(c, compact);
-  return <View testID={testID} style={[pad(compact), { borderTopWidth: 1, borderTopColor: c.border, gap: 8 }, lead ? null : { paddingLeft: compact ? 24 : 56 }]}>
+  return <View {...(lead ? null : UNDER)} testID={testID} style={[pad(compact), { borderTopWidth: 1, borderTopColor: c.border, gap: 8 }, lead ? null : { paddingLeft: compact ? 24 : 56 }]}>
     <View style={{ flexDirection: "row", alignItems: "center", gap: compact ? 6 : 10 }}>
       <View style={{ flex: 1, minWidth: 0, gap: 1 }}><Text style={rowTitle(t)}>{label}</Text>{!!hint && <Text style={t.meta}>{hint}</Text>}</View>
       {children}
@@ -116,12 +120,12 @@ export const SwitchRow = ({ value, onChange, disabled, ...p }: Omit<Parameters<t
 
 /** One of Paseo's own setting rows in the card, with the line every row draws. */
 export function Lined({ theme, sub = false, compact, children }: Look & { sub?: boolean; children: ReactNode; /** As SubRow's. */ fold?: string }) {
-  return <View style={{ borderTopWidth: 1, borderTopColor: theme.colors.border, paddingLeft: sub ? compact ? 8 : 40 : 0 }}>{children}</View>;
+  return <View {...(sub ? UNDER : null)} style={{ borderTopWidth: 1, borderTopColor: theme.colors.border, paddingLeft: sub ? compact ? 8 : 40 : 0 }}>{children}</View>;
 }
 
 /** Anything else under a row, at its options' indent. */
 export function SubBody({ theme, compact, children, testID, plain = false }: Look & { children: ReactNode; testID?: string; /** Rows of their own, not under another. */ plain?: boolean }) {
-  return <View testID={testID} style={[pad(compact), { borderTopWidth: 1, borderTopColor: theme.colors.border, gap: 10 }, plain ? { paddingVertical: 0 } : { paddingLeft: compact ? 24 : 56 }]}>{children}</View>;
+  return <View {...(plain ? null : UNDER)} testID={testID} style={[pad(compact), { borderTopWidth: 1, borderTopColor: theme.colors.border, gap: 10 }, plain ? { paddingVertical: 0 } : { paddingLeft: compact ? 24 : 56 }]}>{children}</View>;
 }
 
 /** What few people change: `title` names what is inside, `changed` how many of them aren't as they came. */
@@ -130,7 +134,7 @@ export function MoreRow({ theme, compact, id, title, changed = 0, warn = false, 
   const { open, toggle } = useFold(id, false);
   if (flat) return <>{children}</>;
   const news = changed ? tr("settings.rows.changed", { count: changed }) : null;
-  return <View style={{ borderTopWidth: 1, borderTopColor: c.border }}>
+  return <View {...(sub ? UNDER : null)} style={{ borderTopWidth: 1, borderTopColor: c.border }}>
     <FoldButton open={open} onToggle={toggle} label={news ? `${title}, ${news}` : title} theme={theme} chevron="end"
       style={(hovered, pressed) => [pad(compact), { flexDirection: "row", alignItems: "center", gap: 10, minHeight: 44, backgroundColor: pressed || hovered ? c.surface2 : "transparent" }, sub && { paddingLeft: compact ? 24 : 56 }]}>
       <Text style={[t.meta, { flex: 1, minWidth: 0 }, warn && { color: readable(c.statusWarning, c) }]}>{title}</Text>

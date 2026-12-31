@@ -3,7 +3,7 @@
  * browser through page.evaluate, so it stands alone). A row is what draws a line on top across its card; the card's first
  * row draws none in Paseo's own cards, so those are read as rows by their place. What a row holds itself counts, not what
  * a row inside it holds. `inset`: from its card's edge to its first text, picture or control; `end`: from its last one to
- * the card's other edge.
+ * the card's other edge. `under`: it is another row's option, by the mark the row itself carries (client/settings-rows.tsx).
  */
 export function rowsOnPage() {
   const seen = el => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
@@ -31,10 +31,10 @@ export function rowsOnPage() {
         }
       };
       walk(row);
-      return left === Infinity ? null : { words: words.slice(0, 60), inset: Math.round(left - box.left), end: Math.round(box.right - right) };
+      return left === Infinity ? null : { words: words.slice(0, 60), inset: Math.round(left - box.left), end: Math.round(box.right - right), under: !!row.closest("[data-under]") };
     }).filter(Boolean) };
   });
 }
 
-/** The rows that don't stand on the page's rails: a row's content begins `own` from the card's edge, or `under` when it is another row's option, and ends at least `own` before the other edge. */
-export const offRail = (cards, { own, under }) => cards.flatMap(c => c.rows.map(r => ({ ...r, card: c.left }))).filter(r => ![own, under].some(at => Math.abs(r.inset - at) <= 1) || r.end < own - 1);
+/** The rows that don't stand on the page's rails: a row's content begins `own` from the card's edge, another row's option `under`, and ends at least `own` before the other edge. */
+export const offRail = (cards, { own, under }) => cards.flatMap(c => c.rows.map(r => ({ ...r, card: c.left }))).filter(r => Math.abs(r.inset - (r.under ? under : own)) > 1 || r.end < own - 1);

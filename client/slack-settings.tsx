@@ -12,7 +12,7 @@ import { FoldButton, openFold, useFold } from "./fold";
 import { Button, SubmitScope, errorText, text, type Theme } from "./kit";
 import { FeatureSwitch, useFeature } from "./features";
 import { BRAND_ICONS } from "./brand-icons";
-import { OpenRow, SubBody } from "./settings-rows";
+import { OpenRow, SubBody, UNDER } from "./settings-rows";
 import { useText } from "./i18n";
 import { Spinner } from "./motion";
 import { readable, withAlpha } from "./theme";
@@ -213,7 +213,7 @@ export const fieldStyle = ({ theme: { colors: c }, compact }: Kit) => ({ flex: 1
 /** One setup step: its number (a tick once done), its title and what to do. A later step is only its two lines. */
 export function Step({ kit: { theme, compact, t }, n, title, hint, state, children }: { kit: Kit; n: number | null; title: string; hint: string | null; state: "done" | "now" | "later"; children?: ReactNode }) {
   const c = theme.colors;
-  return <View style={{ flexDirection: "row", gap: 10, paddingLeft: compact ? 24 : 56, paddingRight: 16, paddingVertical: 14, borderTopWidth: 1, borderTopColor: c.border, opacity: state === "later" ? 0.6 : 1 }}>
+  return <View {...UNDER} style={{ flexDirection: "row", gap: 10, paddingLeft: compact ? 24 : 56, paddingRight: 16, paddingVertical: 14, borderTopWidth: 1, borderTopColor: c.border, opacity: state === "later" ? 0.6 : 1 }}>
     {n !== null && <View style={{ width: 22, height: 22, borderRadius: 11, alignItems: "center", justifyContent: "center", backgroundColor: c.surface2 }}>
       {state === "done" ? <Icon name="Check" size={13} color={readable(c.statusSuccess, c)} /> : <Text style={[t.meta, { color: c.foreground, fontWeight: "600" }]}>{n}</Text>}
     </View>}

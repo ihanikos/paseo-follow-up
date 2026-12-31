@@ -20,8 +20,10 @@ test("the card of rows is Paseo's own, which drops its frame inside another card
 });
 
 test("the measure names a row off the rail: at the card's edge, or its control past the other one", () => {
-  const row = (words: string, inset: number, end = 16) => ({ words, inset, end });
+  const row = (words: string, inset: number, end = 16, under = false) => ({ words, inset, end, under });
   const rail = { own: 16, under: 56 };
-  assert.deepEqual(offRail([{ left: 40, rows: [row("Updates", 16), row("Beta versions", 56), row("Half a pixel", 17)] }], rail), []);
+  assert.deepEqual(offRail([{ left: 40, rows: [row("Updates", 16), row("Beta versions", 56, 16, true), row("Half a pixel", 17)] }], rail), []);
   assert.deepEqual(offRail([{ left: 40, rows: [row("Ours", 16), row("Paseo's", 0, 0), row("Its switch", 16, 0)] }], rail).map((r: { words: string }) => r.words), ["Paseo's", "Its switch"]);
+  // Each on the other's rail.
+  assert.deepEqual(offRail([{ left: 40, rows: [row("Ours", 56), row("An option", 16, 16, true)] }], rail).map((r: { words: string }) => r.words), ["Ours", "An option"]);
 });

@@ -61,28 +61,30 @@ async function settingsPages({ shoot, out }) {
       results.push({ shot, tall, sideways: await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1), cards: [...new Set(cards.map(c => c.left))], rows: cards.flatMap(c => c.rows).length, off });
     }, { noWide: true });
   }
-  // A group's tip, open: its words lie over the rows below it, whole.
-  for (const hosts of ["", "-two"]) for (const [device, vp] of [["1440", DESKTOP], ["phone", PHONE]]) for (const theme of ["light", "dark"]) {
-    const shot = `settings-pages-tip${hosts}-${device}-${theme}`;
+  // A group's tip, open: its words lie over the rows below it, whole, and over the next group where its own card is short.
+  for (const [short, category, group] of [["", "general", "Keys"], ["-short", "connections", "Connected"]]) for (const hosts of ["", "-two"]) for (const [device, vp] of [["1440", DESKTOP], ["phone", PHONE]]) for (const theme of ["light", "dark"]) {
+    const shot = `settings-pages-tip${short}${hosts}-${device}-${theme}`;
     await shoot(shot, vp, theme, async page => {
       if (hosts) {
         await page.waitForFunction(key => JSON.parse(localStorage.getItem(key) ?? "[]").length > 0, SECOND[0]);
         await page.evaluate(addHost, SECOND);
       }
-      await openSettingsAt(page, "general", vp);
-      const tip = page.getByRole("button", { name: "About Keys", exact: true }).filter({ visible: true }).last();
+      await openSettingsAt(page, category, vp);
+      const tip = page.getByRole("button", { name: `About ${group}`, exact: true }).filter({ visible: true }).last();
       await tip.waitFor({ timeout: 60_000 });
       await tip.evaluate(el => el.scrollIntoView({ block: "center" }));
+      // Nothing connected and not read yet: the card draws no row and says nothing.
+      if (short) await tip.evaluate(el => { [...document.querySelectorAll('[data-testid="follow-up-rows"]')].find(card => el.compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING).parentElement.style.display = "none"; });
       await tip.click();
       await page.waitForTimeout(400);
-      const covered = await page.evaluate(() => {
-        const icon = [...document.querySelectorAll('[aria-label="About Keys"]')].at(-1), head = icon.parentElement.parentElement.parentElement.parentElement, bubble = [...head.children].at(-1), r = bubble.getBoundingClientRect();
+      const covered = await page.evaluate(name => {
+        const icon = [...document.querySelectorAll(`[aria-label="${name}"]`)].at(-1), head = icon.parentElement.parentElement.parentElement.parentElement, bubble = [...head.children].at(-1), r = bubble.getBoundingClientRect();
         // The bubble lets clicks through with an !important rule, so a plain style would leave it out of elementFromPoint.
         bubble.style.setProperty("pointer-events", "auto", "important");
         const at = [[r.left + 4, r.top + 4], [r.right - 4, r.bottom - 4]].map(([x, y]) => bubble.contains(document.elementFromPoint(x, y)));
         bubble.style.removeProperty("pointer-events");
         return { at, height: r.height, left: r.left, right: innerWidth - r.right };
-      });
+      }, `About ${group}`);
       if (covered.at.includes(false) || covered.height < 20 || covered.right < 0) throw new Error(`${shot}: the tip is cut or covered: ${JSON.stringify(covered)}`);
     }, { noWide: true });
   }
