@@ -1124,6 +1124,7 @@ export default function contribute(host: PluginServerContext) {
       const rows = await gateway.directory.read().catch(() => null);
       if (!rows) return { defer: "Paseo unreachable" };
       const agent = allAgents(rows).find(r => r.agent.id === item.ref.agentId)?.agent;
+      if (!agent && gateway.directory.unanswered()) return { defer: "Paseo unreachable" };
       if (!agent || agent.archivedAt) return { cancel: AGENT_ARCHIVED };
       // Invariant 247: a turn-end check never interrupts a running turn, and one a newer turn followed is dropped.
       if (isTurnEndItem(item.id)) {
@@ -1517,7 +1518,7 @@ export default function contribute(host: PluginServerContext) {
       await contextRequests.reconcile(r => {
         const item = queue.get(`message:${r.askedOf}:${r.id}`);
         return { sent: item?.state === "sent" ? leftAt(item) : null, failed: item?.state === "cancelled" || item?.state === "failed" && item.gone ? item.reason ?? "The ask couldn't reach the agent." : null,
-          idle: rows ? status.get(r.askedOf!) !== "running" && !turnsSeen.open(r.askedOf!) : false };
+          idle: rows && (status.has(r.askedOf!) || !gateway.directory.unanswered()) ? status.get(r.askedOf!) !== "running" && !turnsSeen.open(r.askedOf!) : false };
       });
     })().catch(error => console.warn(`[follow-up] couldn't re-check open context asks: ${error instanceof Error ? error.message : String(error)}`));
   })().catch(() => { loadError = "Follow-up could not start. Check its saved state and worker lock."; });
@@ -1668,7 +1669,7 @@ export default function contribute(host: PluginServerContext) {
   void (async () => { await ready; if (stopped || loadError) return; void inbox.refreshDirectory().catch(() => undefined).then(async () => {
     // Invariant 921: a gone agent's session records (native-, tools-<agent>.json) are swept once per worker start, from the directory read just made.
     const rows = await gateway.directory.read().catch(() => null);
-    await sweepSessionFiles(join(directory, "hook-state"), rows ? new Set(allAgents(rows).filter(r => !r.agent.archivedAt).map(r => r.agent.id)) : null).catch(() => undefined);
+    await sweepSessionFiles(join(directory, "hook-state"), rows && !gateway.directory.unanswered() ? new Set(allAgents(rows).filter(r => !r.agent.archivedAt).map(r => r.agent.id)) : null).catch(() => undefined);
   }); if (governor.allowsExtras()) void usage.refresh(); await inbox.start().catch(error => { inboxError = error instanceof Error ? error.message : String(error); }); void inboxLoop(); })();
   const changed = (w: Workspace) => { w.completion = null; w.declaration = null; w.updatedAt = new Date().toISOString(); };
 
@@ -3727,7 +3728,7 @@ export default function contribute(host: PluginServerContext) {
   const busyNow = async (fresh: boolean) => {
     const busy: Busy[] = [];
     const rows = await gateway.directory.read(fresh ? { fresh: "agents" } : {});
-    const agents = busyAgents(rows.agents.map(({ agent }) => ({ status: agent.status, archivedAt: agent.archivedAt, hasFollowTools: true })));
+    const agents = busyAgents(allAgents(rows).map(({ agent }) => ({ status: agent.status, archivedAt: agent.archivedAt, hasFollowTools: true })));
     if (agents) busy.push({ kind: "agent", count: agents });
     if (ranker?.isRunning()) busy.push({ kind: "ranker" });
     else if (aiJobs.active > 0) busy.push({ kind: "about" });
@@ -4657,8 +4658,8 @@ export default function contribute(host: PluginServerContext) {
     holder: async agentId => (await assistantHolder(await wordAgent(agentId), currentAssistant, store))!,
     over: async (kind, keys) => {
       if (kind === "workspace") {
-        const live = (await gateway.directory.read()).workspaces;
-        return new Map(live.length ? keys.filter(k => !live.some(w => w.id === k && !w.archivingAt)).map(k => [k, "archived"] as const) : []);
+        const rows = await gateway.directory.read(), live = (k: string) => { const row = followedRow(rows, k); return !!row && !row.archivingAt; };
+        return new Map(rows.workspaces.length && !gateway.directory.unanswered() ? keys.filter(k => !live(k)).map(k => [k, "archived"] as const) : []);
       }
       // A followed pull request's state is known; another one, or an issue, is read twice an hour at most.
       const prs = new Map((await store.snapshot()).workspaces.flatMap(w => w.prs.map(p => [p.key.toLowerCase(), p.snapshot?.state ?? null] as const))), now = Date.now();
@@ -5472,8 +5473,8 @@ export default function contribute(host: PluginServerContext) {
     }),
   });
   for (const name of ["workspaces", "inbox", "home"] as const) { const push = feeds[name]; feeds[name] = () => { push(); workspaceStates.changed(); }; }
-  gateway.directory.onWorkspacesRead = (rows, startedAt) => { void workspaceStates.reconcile(rows, startedAt); void closeGoneAsks(); };
-  { const rows = gateway.directory.snapshot(); if (rows) void workspaceStates.reconcile(rows.workspaces, 0); }
+  gateway.directory.onWorkspacesRead = (rows, startedAt, unknown) => { void workspaceStates.reconcile(rows, startedAt, unknown); void closeGoneAsks(); };
+  { const rows = gateway.directory.snapshot(); if (rows) void workspaceStates.reconcile([...rows.workspaces, ...rows.background ?? []], 0); }
   alerts.onHomeChanged = feeds.home;
   // Secret requests start once the store is ready: the guard's lease, the first sweep, the rows, then every 10 minutes.
   // The stop waits for this start, then stops the guard: a stop that lands mid-start would leave its socket listening.

@@ -55,7 +55,9 @@ so Follow-up writes only a real change (invariant 261, `workspace-state-writes-o
   then the directory's own re-reads) tells the publisher what each workspace carries. Nothing is written before the
   first one, so a start never rewrites a key that already matches; a stale or unknown-shape key is fixed or removed. A
   workspace a Transfer brings from another host shows up on a re-read carrying that host's word and is fixed the same
-  way. A list read that started before one of the worker's own writes doesn't undo it.
+  way. A list read that started before one of the worker's own writes doesn't undo it. A followed
+  background workspace is told from its own answer; one that wasn't answered, or was just unfollowed, keeps what it was
+  known to carry, so nothing is written twice and an unfollowed one's key still comes off.
 - **Removed when it no longer applies.** Quiet, unfollowed or archived: the key is set to `null` (removed).
 - **Never on an older host.** Without `entityMetadata` (or a client without `setWorkspaceMetadata`) nothing is read
   for it and nothing is written. A failed write (a workspace gone) isn't retried until the next list read.

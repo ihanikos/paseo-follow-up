@@ -4,6 +4,9 @@ import assert from "node:assert/strict";
 import { PaseoGateway, type Agent, type Daemon, type withDaemon } from "../server/daemon";
 import { DaemonDirectory } from "../server/directory";
 import { daemonDirectory } from "../server/inbox-directory";
+import { AgentCommands, CommandsStore } from "../server/agent-commands";
+import { SETTLE_MS, WorkspaceStatePublisher } from "../server/workspace-state";
+import { WORKSPACE_STATE_KEY, type WorkspaceState } from "../shared/workspace-state";
 import { HistoryCache } from "../server/history-cache";
 import { SessionGuard } from "../server/session-guard";
 import type { State } from "../shared/model";
@@ -18,7 +21,7 @@ import { clock, workspace } from "./fixtures";
 
 const iso = (ms: number) => new Date(ms).toISOString();
 const agent = (id: string, workspaceId: string, patch: Partial<Agent> = {}): Agent => ({ id, workspaceId, provider: "claude", cwd: "/fixture", createdAt: iso(clock - 60_000), status: "idle", activeTurn: null, labels: {}, lastUserMessageAt: iso(clock - 60_000), pendingPermissions: [], ...patch });
-type Row = { id: string; name: string; projectId: string | null; background?: boolean; archivingAt?: string | null };
+type Row = { id: string; name: string; projectId: string | null; background?: boolean; archivingAt?: string | null; metadata?: Record<string, unknown> };
 
 type Ask = { includeBackground?: boolean; filter?: { includeBackground?: boolean; query?: string; workspaceId?: string }; page?: { limit: number; cursor?: string } };
 
@@ -65,7 +68,16 @@ function fake(workspaces: Row[], agents: Agent[], old = false) {
     await work();
     return { workspaces: calls.workspaces.length - before.w, agents: calls.agents.length - before.a, agent: calls.agent - before.one };
   };
-  return { calls, fail, time, directory, gateway, inbox, cost };
+  const live = (id: string) => directory.live(client, id);
+  const confirm = async (id: string) => (await directory.confirmLoaded(client, directory.cached(id)!))?.id ?? null;
+  /** A read of the agent "bot" that has its answer already and lands only when the returned function is called. */
+  const held = () => {
+    let land!: () => void;
+    const wait = new Promise<void>(done => { land = done; });
+    const late = directory.live({ ...client, fetchAgent: async (id: string) => { const answer = await client.fetchAgent(id); await wait; return answer; } } as Daemon, "bot");
+    return async () => { land(); await late; };
+  };
+  return { calls, fail, time, directory, gateway, inbox, cost, live, confirm, held };
 }
 const bot = { id: "w-bot", name: "Acme helper", projectId: null, background: true };
 const plain = { id: "w-plain", name: "Billing retries", projectId: null };
@@ -289,4 +301,124 @@ test("one that comes back is seen: at once when it is heard of, else within ten 
     await f.directory.read({ fresh: true });
     assert.ok(f.directory.snapshot()!.background?.some(w => w.id === "w-bot"), `${how}: and full reads ask about it again`);
   }
+});
+
+test("a plain list never says its agent is loaded: it is asked by itself before anything would wake it", async () => {
+  const theirs = agent("bot", "w-bot"), f = fake([plain, bot], [agent("main", "w-plain"), theirs]);
+  f.directory.follows = async () => [followed];
+  await f.directory.read();
+  // Paseo unloads it and sends no event; then this tick lists the plain agents.
+  theirs.status = "closed";
+  f.directory.tickStarted();
+  await f.directory.read({ fresh: "agents" });
+  assert.equal(f.directory.freshThisTick("bot"), undefined);
+  assert.equal(f.directory.freshThisTick("main")?.id, "main");
+  assert.deepEqual(await f.cost(async () => assert.equal(await f.confirm("bot"), null)), { workspaces: 0, agents: 0, agent: 1 });
+  // The plain agent is answered by the list, and the background one by its own read, for the rest of the tick.
+  assert.deepEqual(await f.cost(async () => { assert.equal(await f.confirm("main"), "main"); assert.equal(await f.confirm("bot"), null); }), { workspaces: 0, agents: 0, agent: 0 });
+});
+
+test("an older read of its agent never replaces a newer one, also with a plain list in between", async () => {
+  const theirs = agent("bot", "w-bot", { title: "first" } as Partial<Agent>), f = fake([plain, bot], [agent("main", "w-plain"), theirs]);
+  f.directory.follows = async () => [followed];
+  await f.directory.read();
+  f.directory.tickStarted();
+  const older = f.held(); // asked now, answered last
+  (theirs as { title?: string }).title = "second";
+  await f.live("bot");
+  await f.directory.read({ fresh: "agents" });
+  await older();
+  assert.equal((f.directory.cached("bot") as { title?: string }).title, "second");
+});
+
+test("a full read tells what each followed background workspace carries, and which it can't speak for", async () => {
+  const f = fake([plain, bot], [agent("bot", "w-bot")]);
+  let follows = [followed];
+  f.directory.follows = async () => follows;
+  const told: [string[], readonly string[]][] = [];
+  f.directory.onWorkspacesRead = (rows, _at, unknown) => { told.push([rows.map(w => w.id), unknown]); };
+  const read = () => f.directory.read({ fresh: true });
+  await read();
+  f.fail.workspaces = true; await read(); f.fail.workspaces = false;
+  await read();
+  follows = []; await read(); await read(); // unfollowed: one read's time to take its key off
+  assert.deepEqual(told, [[["w-plain", "w-bot"], []], [["w-plain"], ["w-bot"]], [["w-plain", "w-bot"], []], [["w-plain"], ["w-bot"]], [["w-plain"], []]]);
+  // Gone from Paseo: it carries nothing any more.
+  const gone = fake([plain], []);
+  gone.directory.follows = async () => [followed];
+  gone.directory.onWorkspacesRead = (rows, _at, unknown) => { told.push([rows.map(w => w.id), unknown]); };
+  await gone.directory.read(); await gone.directory.read({ fresh: true });
+  assert.deepEqual(told.slice(5), [[["w-plain"], []], [["w-plain"], []]]);
+});
+
+test("the / list never starts its unloaded agent after a plain refresh", async () => {
+  for (const background of [true, false]) {
+    const theirs = agent("bot", "w-bot"), f = fake([plain, { ...bot, background }], [agent("main", "w-plain"), theirs]);
+    f.directory.follows = async () => [followed];
+    await f.directory.read();
+    let asked = 0;
+    const commands = new AgentCommands({
+      store: new CommandsStore(fileTempDir("follow-commands-")),
+      loaded: async id => !!await f.directory.find(id) && !!await f.confirm(id), // as index.server.ts asks
+      list: async () => { asked++; return { commands: [], error: null }; }, // Paseo loads the agent to answer this
+    });
+    theirs.status = "closed"; // unloaded, no event
+    f.directory.tickStarted(); await f.directory.read({ fresh: "agents" });
+    assert.equal((await commands.read("bot", { fresh: true })).source, "none", `background ${background}`);
+    assert.equal(asked, 0, `background ${background}`);
+  }
+});
+
+test("a Paseo without background workspaces: a plain list still answers for its agents, with no request more", async () => {
+  const f = fake([plain], [agent("main", "w-plain")], true);
+  f.directory.follows = async () => [followed];
+  const told: unknown[] = [];
+  f.directory.onWorkspacesRead = (rows, _at, unknown) => { told.push([rows.map(w => w.id), unknown]); };
+  await f.directory.read();
+  f.directory.tickStarted(); await f.directory.read({ fresh: "agents" });
+  assert.deepEqual(await f.cost(async () => { assert.equal(await f.confirm("main"), "main"); assert.equal((await f.directory.agentNow("main"))?.id, "main"); }), { workspaces: 0, agents: 0, agent: 0 });
+  await f.directory.read({ fresh: true });
+  assert.deepEqual(told, [[["w-plain"], []], [["w-plain"], []]]);
+  assert.equal(f.directory.unanswered(), false);
+});
+
+test("not answered is not \"gone\": it says so until Paseo answers", async () => {
+  const f = fake([plain, bot], [agent("bot", "w-bot")]);
+  f.directory.follows = async () => [followed];
+  f.fail.agents = true; await f.directory.read();
+  assert.equal(f.directory.unanswered(), true);
+  f.fail.agents = false; await f.directory.withFollowed(followed);
+  assert.equal(f.directory.unanswered(), false);
+  f.fail.agents = true; await f.directory.read({ fresh: true }); // what was known stays, so nothing is missing
+  assert.equal(f.directory.unanswered(), false);
+  assert.ok(f.directory.cached("bot"));
+});
+
+test("its published word: written once, never again by an unchanged or a failed read, and taken off when it is unfollowed", async () => {
+  const S = (label: string): WorkspaceState => ({ v: 1, label, tone: "attention" });
+  const rows: Row[] = [plain, { ...bot, metadata: {} }], f = fake(rows, [agent("bot", "w-bot")]);
+  let follows = [followed], wanted = new Map([["w-bot", S("Question")]]);
+  f.directory.follows = async () => follows;
+  const writes: [string, string | null][] = [];
+  let timer: { fn: () => void; at: number } | null = null, landed = Promise.resolve();
+  const states = new WorkspaceStatePublisher({
+    enabled: async () => true, wanted: async () => wanted, now: () => f.time.now,
+    write: async (id, value) => { writes.push([id, value?.label ?? null]); rows.find(w => w.id === id)!.metadata = value ? { [WORKSPACE_STATE_KEY]: value } : {}; },
+    setTimer: (fn, ms) => timer = { fn, at: f.time.now + ms }, clearTimer: () => { timer = null; },
+  });
+  f.directory.onWorkspacesRead = (list, at, unknown) => { landed = states.reconcile(list, at, unknown); };
+  const settled = async () => { for (let i = 0; i < 3; i++) { f.time.now += SETTLE_MS + 1; const due = timer; timer = null; due?.fn(); await states.settle(); } };
+  const read = async () => { f.time.now += 60_000; await f.directory.read({ fresh: true }); await landed; };
+  await read(); await settled();
+  assert.deepEqual(writes, [["w-bot", "Question"]]);
+  for (let i = 0; i < 3; i++) { await read(); await settled(); }
+  assert.equal(writes.length, 1, "an unchanged full read writes nothing");
+  // A new word is written; then a read of it fails, and the row kept from before still shows the old word.
+  wanted = new Map([["w-bot", S("Permission")]]); states.changed(); await settled();
+  f.fail.workspaces = true; await read(); await settled(); f.fail.workspaces = false;
+  assert.deepEqual(writes.slice(1), [["w-bot", "Permission"]]);
+  // Unfollowed: no read asks about it again, and its key still comes off, once.
+  follows = []; wanted = new Map(); await read(); await read(); await settled(); await read(); await settled();
+  assert.deepEqual(writes.slice(2), [["w-bot", null]]);
+  assert.deepEqual(rows[1]!.metadata, {});
 });

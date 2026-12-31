@@ -158,6 +158,27 @@ test("a list read older than this worker's own write keeps the written value", a
   assert.equal(h.writes.length, 1);
 });
 
+test("a workspace the read can't speak for keeps what it carries: no second write, and its key still comes off", async () => {
+  const h = harness(); h.want({ a: S("Question") });
+  await h.p.reconcile([row("a", S("Question"))], h.now - 1);
+  await h.p.reconcile([], h.now - 1, ["a"]);
+  await h.advance(SETTLE_MS); await h.advance(SETTLE_MS);
+  assert.deepEqual(h.writes, []);
+  h.want({}); h.p.changed();
+  await h.p.reconcile([], h.now - 1, ["a"]); // unfollowed, and two full reads land before the change settled
+  await h.p.reconcile([], h.now - 1);
+  await h.advance(SETTLE_MS); await h.advance(SETTLE_MS);
+  assert.deepEqual(h.writes, [["a", null]]);
+});
+
+test("a key that can't come off a workspace nobody lists is tried once, not after every read", async () => {
+  const h = harness({ failing: new Set(["a"]) }); h.want({ a: S("Question") });
+  await h.p.reconcile([row("a", S("Question"))], h.now - 1);
+  h.want({});
+  for (let read = 0; read < 4; read++) { await h.p.reconcile([], h.now - 1, read ? [] : ["a"]); await h.advance(SETTLE_MS + 1); }
+  assert.equal(h.p.stats.failures, 1);
+});
+
 test("a failed write isn't retried on every change, only after the next list read", async () => {
   const failing = new Set(["gone"]);
   const h = harness({ failing });

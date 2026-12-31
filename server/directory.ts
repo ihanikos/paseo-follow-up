@@ -106,8 +106,11 @@ const settleSince = (agent: Agent, since: Since | undefined): void => {
 export class DaemonDirectory {
   /** Discovery metadata changed; passive consumers can retry work for agents now loaded. */
   onAgentsChanged: () => void = () => {};
-  /** A full read of Paseo's workspace list landed (started at `startedAt`): what each workspace carries now. */
-  onWorkspacesRead: (workspaces: readonly WorkspaceRow[], startedAt: number) => void = () => {};
+  /**
+   * A full read of Paseo's workspaces landed (started at `startedAt`): what each one carries now, the followed background
+   * ones included. `unknown`: background ones it can't speak for, not answered or no longer followed since the last one.
+   */
+  onWorkspacesRead: (workspaces: readonly WorkspaceRow[], startedAt: number, unknown: readonly string[]) => void = () => {};
   /**
    * Every agent a read saw, helpers included, before helpers leave the rows: the helper-workspace memo
    * (server/helper-workspaces.ts, background-only-workspaces-never-list) learns each workspace's kind from it.
@@ -125,6 +128,8 @@ export class DaemonDirectory {
   private knownGone(id: string): boolean { return cacheAge(this.now(), this.none.get(id) ?? -Infinity) < BACKSTOP_REFRESH_MS; }
   /** Something says this workspace is there (its agent's turn or tool call, its event): the next look and full read ask again. */
   heardOf(workspaceId: string | null | undefined): void { if (workspaceId && this.none.delete(workspaceId)) this.asides.delete(workspaceId); }
+  /** Paseo hasn't answered for a followed workspace its plain list leaves out, and nothing is known of it: what these rows lack may still be there. */
+  unanswered(): boolean { return [...this.asides].some(([id, a]) => !a.read && !this.isAside(id)); }
   private isAside(workspaceId: string | null | undefined): boolean { return !!this.rows?.background?.some(w => w.id === workspaceId); }
   private rows: (DirectoryRows & { at: number; projectsAt: number }) | null = null;
   /**
@@ -222,10 +227,12 @@ export class DaemonDirectory {
   listedThisTick(): boolean { return this.tick > 0 && this.agentList.tick === this.tick; }
   /** Whether the rows may answer `confirmLoaded`: a list that started this tick, under 15 s ago (a paused engine holds its tick). */
   private trusted(): boolean { return this.listedThisTick() && cacheAge(this.now(), this.agentList.at) < TICK_MS; }
+  /** Whether a plain list speaks for this agent: never for one in a followed background workspace, which it leaves out. */
+  private inLists(id: string): boolean { return !this.isAside(this.cached(id)?.workspaceId); }
   /** The same for one agent, which a read of its workspace or of itself may have answered for. */
-  private trustedAgent(id: string): boolean { const s = this.seen.get(id); return this.trusted() || this.tick > 0 && s?.tick === this.tick && cacheAge(this.now(), s.at) < TICK_MS; }
+  private trustedAgent(id: string): boolean { const s = this.seen.get(id); return this.trusted() && this.inLists(id) || this.tick > 0 && s?.tick === this.tick && cacheAge(this.now(), s.at) < TICK_MS; }
   /** The row of an agent Paseo was asked about in this tick, in a list or by itself, patched by events since. Undefined: not asked. */
-  freshThisTick(id: string): Agent | undefined { return this.listedThisTick() || this.tick > 0 && this.seen.get(id)?.tick === this.tick ? this.cached(id) : undefined; }
+  freshThisTick(id: string): Agent | undefined { return this.listedThisTick() && this.inLists(id) || this.tick > 0 && this.seen.get(id)?.tick === this.tick ? this.cached(id) : undefined; }
   /** An agent's subagent answer from earlier in this tick, or undefined. */
   subagentsThisTick(id: string): boolean | undefined { const m = this.subagents.get(id); return this.tick > 0 && m?.tick === this.tick ? m.running : undefined; }
   rememberSubagents(id: string, running: boolean): void { if (this.tick > 0) this.subagents.set(id, { tick: this.tick, running }); }
@@ -275,7 +282,7 @@ export class DaemonDirectory {
     if (this.rows && list.order < this.agentList.order) return this.rows.agents;
     this.agentList = list;
     const newer = new Map<string, Agent>();
-    for (const [id, ask] of this.asked) { const row = ask > list.ask ? this.cached(id) : undefined; if (row) { if (!this.isAside(row.workspaceId)) newer.set(id, row); } else if (ask <= list.ask) this.asked.delete(id); }
+    for (const [id, ask] of this.asked) { const row = ask > list.ask ? this.cached(id) : undefined; if (row) { if (!this.isAside(row.workspaceId)) newer.set(id, row); } else if (ask <= list.ask && this.inLists(id)) this.asked.delete(id); }
     if (!newer.size) return agents;
     const kept = agents.map(row => { const agent = newer.get(row.agent.id); return agent && newer.delete(agent.id) ? { agent } : row; });
     return [...kept, ...[...newer.values()].map(agent => ({ agent }))];
@@ -409,7 +416,7 @@ export class DaemonDirectory {
       const { list, followed, answers, ...fresh } = withoutHelpers(await loading, this.onAgentsSeen);
       settle(fresh.agents); for (const a of answers) if (a.status === "fulfilled") settle(a.value.agents);
       this.rememberArchived(this.rows?.agents); this.rememberArchived(this.rows?.backgroundAgents); this.rememberArchived(fresh.agents);
-      const at = this.now(), was = this.rows;
+      const at = this.now(), was = this.rows, before = [...this.asides.keys()];
       this.rows = { ...fresh, agents: this.newest(fresh.agents, list), at, projectsAt: at }; this.notePending();
       this.asides = new Map(followed.map(({ id, mainAgentId }, i) => [id, { mainAgentId, read: answers[i]!.status === "fulfilled" ? Promise.resolve() : null }]));
       followed.forEach(({ id }, i) => {
@@ -419,7 +426,9 @@ export class DaemonDirectory {
         else if (row) this.place(id, { ask: -1, row, agents: [] }, was!);
       });
       this.onAgentsChanged();
-      this.onWorkspacesRead(fresh.workspaces, now);
+      const answered = new Set(followed.flatMap(({ id }, i) => answers[i]!.status === "fulfilled" ? [id] : [])), plain = new Set(fresh.workspaces.map(w => w.id));
+      this.onWorkspacesRead([...fresh.workspaces, ...this.rows.background?.filter(w => answered.has(w.id)) ?? []], now,
+        [...new Set([...before, ...followed.map(w => w.id)])].filter(id => !answered.has(id) && !plain.has(id) && !this.none.has(id)));
       if (failedProjects) this.projectsStale = true;
       return this.rows;
     } catch (error) { this.dirty = true; throw error; }
