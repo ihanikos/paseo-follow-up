@@ -813,7 +813,7 @@ test("D3: an answered permission leaves the main agent at once when its agent be
   });
 });
 test("D3: a helper's own prompt holds its parent's row until Paseo shows it no longer", async t => {
-  for (const [name, over, left] of [["answered", { pendingPermissionIds: [] }, false], ["archived", { archivedAt: at(2) }, false], ["deleted", null, false], ["its prompts unknown", { pendingPermissionIds: null }, true], ["no answer from Paseo", new Error("Paseo didn't answer"), true]] as const) await t.test(name, async () => {
+  for (const [name, over, left] of [["answered", { pendingPermissionIds: [] }, false], ["archived", { archivedAt: at(2) }, false], ["deleted", null, false], ["its prompts unknown", { pendingPermissionIds: null }, true], ["no answer from Paseo", new Error("Paseo didn't answer"), true], ["Paseo hangs", "hangs", true]] as const) await t.test(name, async () => {
     const clock = { now: Date.parse(at(1)) }, helper = agent({ id: "helper", parentAgentId: "main", background: true, pendingPermissionIds: ["p"] });
     const agents = [agent({ id: "main", pendingPermissionIds: [] }), helper];
     let ask = async (id: string) => agents.find(a => a.id === id) ?? null;
@@ -821,7 +821,8 @@ test("D3: a helper's own prompt holds its parent's row until Paseo shows it no l
     try {
       await inbox.permissionRequested(helper, { id: "p", title: "Push?" });
       for (let pass = 0; pass < 2; pass++) { clock.now += 31_000; await inbox.reconcilePermissions(); assert.deepEqual(await rows(), [["main", "permission"]], "Paseo still shows it"); }
-      if (over instanceof Error) ask = async () => { throw over; }; else if (over) Object.assign(helper, over); else agents.pop();
+      inbox.parentMs = 20;
+      if (over instanceof Error) ask = async () => { throw over; }; else if (over === "hangs") ask = () => new Promise(() => {}); else if (over) Object.assign(helper, over); else agents.pop();
       clock.now += 31_000; await inbox.reconcilePermissions();
       assert.deepEqual(await rows(), left ? [["main", "permission"]] : [["main"]].slice(1));
     } finally { await done(); }
@@ -844,6 +845,19 @@ test("D3: a prompt whose flag was signed off is remembered until Paseo shows it 
       assert.deepEqual(inbox.pendingPermissions(), []);
     } finally { await done(); }
   });
+});
+test("D3: a helper's prompt is asked about only while the row it is on can clear: not once that agent is archived, and again when it is back", async () => {
+  const clock = { now: Date.parse(at(1)) }, main = agent({ id: "main", pendingPermissionIds: [] }), helper = agent({ id: "helper", parentAgentId: "main", background: true, pendingPermissionIds: ["p"] });
+  let reads = 0;
+  const { inbox, rows, done } = await unlisted([main, helper], { now: () => clock.now, directory: { agent: async (id, purpose) => { if (id === "helper" && !purpose) reads++; return [main, helper].find(a => a.id === id) ?? null; } } });
+  try {
+    await inbox.permissionRequested(helper, { id: "p", title: "Push?" });
+    main.archivedAt = at(1); helper.pendingPermissionIds = []; reads = 0;
+    for (let tick = 0; tick < 6; tick++) { clock.now += 15_000; await inbox.reconcilePermissions(); }
+    assert.equal(reads, 0);
+    main.archivedAt = null; await inbox.reconcilePermissions();
+    assert.equal(reads, 1); assert.deepEqual((await rows()).flatMap(r => r.slice(1)), []);
+  } finally { await done(); }
 });
 test("D3: a prompt holds the row it is on wherever its agent moved, until Paseo shows it no longer", async t => {
   for (const moved of ["under another parent", "to another workspace"]) for (const prompts of [["p"], null]) await t.test(`${moved}, ${prompts ? "still open" : "unknown"}`, async () => {

@@ -426,11 +426,11 @@ test("its published word: written once, never again by an unchanged or a failed 
 });
 
 /** The inbox over that Paseo. `rows`: who has a row, and what flags it. */
-async function inboxOf(agents: Agent[], workspaces: Row[] = [plain, bot]) {
+async function inboxOf(agents: Agent[], workspaces: Row[] = [plain, bot], more: object = {}) {
   const f = fake(workspaces, agents), follows = { now: [followed] }, pauses: GuardPause[] = [];
   f.directory.follows = async () => follows.now;
   const inbox = testStore(Inbox, fileTempDir("followed-inbox-"), { enabled: async () => ({ enable_inbox: true, enable_inbox_pr_closed: true }), directory: { ...f.inbox, tail: async () => [], turnItems: async () => [], turnStart: async () => [] },
-    sources: { ledger: () => [], guardHandoffs: () => [], paseo: async () => [] }, guard: async () => pauses, graceMs: 0, settleMs: 0, now: () => f.time.now } as unknown as ConstructorParameters<typeof Inbox>[1]);
+    sources: { ledger: () => [], guardHandoffs: () => [], paseo: async () => [] }, guard: async () => pauses, graceMs: 0, settleMs: 0, now: () => f.time.now, ...more } as unknown as ConstructorParameters<typeof Inbox>[1]);
   await inbox.store.mutate(s => { s.importedAt = s.lastSeen = s.primedAt = s.notifiedAt = iso(clock); });
   const rows = async () => {
     f.time.now += 1_000;
@@ -535,6 +535,27 @@ test("a followed main agent that is a helper elsewhere keeps its own turns, also
     await i.inbox.turnEnded(main, { kind: "completed" }, "t3"); i.follow(true);
     assert.deepEqual(await i.rows(), [], "not followed any more: quiet again");
   });
+});
+
+test("a followed main agent's old failure or pause ends with its next turn, also one that ran while nobody followed it", async t => {
+  const main = { id: "bot", workspaceId: "w-bot", parentAgentId: null } as unknown as Parameters<Inbox["turnEnded"]>[0];
+  for (const [name, patch] of [["a plain agent", {}], ["a background agent", { background: true }], ["a helper label", { labels: { "acme.helper": "1" } }]] as const) await t.test(name, async () => {
+    const i = await inboxOf([agent("bot", "w-bot", patch as Partial<Agent>), childOf("bot")]);
+    await i.inbox.turnEnded(main, failed, "t1"); assert.deepEqual(await i.rows(), [["bot", "error"]]);
+    i.follow(false); await i.rows(); i.follow(true); assert.deepEqual(await i.rows(), [["bot", "error"]], "no turn since");
+    i.follow(false); await i.rows();
+    await i.inbox.turnStarted(main, "t2"); i.follow(true);
+    assert.deepEqual(await i.rows(), []);
+  });
+});
+
+test("a full conversation's card shows in a followed main agent's chat, also when it is a helper elsewhere, and in no helper's nobody follows", async () => {
+  for (const patch of [{}, { background: true }, { labels: { "acme.helper": "1" } }]) {
+    const helper = "background" in patch || "labels" in patch, i = await inboxOf([agent("bot", "w-bot", patch as Partial<Agent>)], undefined, { full: {} });
+    assert.equal(await i.inbox.showsCard("bot"), true, JSON.stringify(patch));
+    i.follow(false); await i.rows();
+    assert.equal(await i.inbox.showsCard("bot"), !helper, `${JSON.stringify(patch)}, not followed any more`);
+  }
 });
 
 test("a followed main agent looked up while archived is read again once it runs", async t => {

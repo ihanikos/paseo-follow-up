@@ -704,10 +704,16 @@ export class Inbox {
     return background ? null : current;
   }
 
+  /** A helper's turn raises nothing. One that was a followed workspace's main agent may still hold a failure or a pause
+   * from then: this turn ends it, as any agent's does, so it isn't back once the workspace is followed again. */
+  private async helperStarted(agentId: string): Promise<void> {
+    if ((await this.store.snapshot()).entries[agentId]?.needs) await this.apply([{ agentId, event: { type: "message", from: "automation" }, brief: () => ({ type: "turn_start" }) }]);
+  }
+
   async turnStarted(agent: InboxAgent, turnId?: string | null): Promise<void> {
     if (!await this.on()) { this.live.add(agent.id); return; }
     const current = await this.turnAgent(agent);
-    if (!current) return;
+    if (!current) return this.helperStarted(agent.id);
     this.live.add(agent.id);
     // A turn runs only once Paseo has unarchived the agent, so its start reopens an archived row (shared/reopen.ts).
     // A failure or pause from before the archive is over: left on, it would make a subagent its own root for this start.
@@ -937,10 +943,12 @@ export class Inbox {
     if (!open.length && !unflagged.length) return;
     const agents = await this.o.directory.agents();
     const byId = new Map(agents.map(a => [a.id, a]));
+    // Only a row whose agent the list has can clear here: an archived one's asker isn't asked about.
+    const rows = open.filter(o => byId.has(o.rootId));
     // An asker the list lacks (a helper) is asked about itself: once a pass however many prompts it has, and not again
     // within the settle time.
     const askedOf = prompts().filter(p => !byId.has(p.agentId) && cacheAge(now, p.asked.lookedAt ?? -Infinity) >= settle
-      && (unflagged.some(u => u.key === p.key) || open.some(o => o.rootId === p.asked.on && o.requestId === p.requestId)));
+      && (unflagged.some(u => u.key === p.key) || rows.some(o => o.rootId === p.asked.on && o.requestId === p.requestId)));
     const unlisted = new Map<string, AgentInfo | null | undefined>();
     await eachAtOnce([...new Set(askedOf.map(p => p.agentId))], async id => {
       unlisted.set(id, await withDeadline(this.o.directory.agent(id), this.parentMs, "Paseo didn't answer about an agent's prompt in time").catch(() => undefined));
@@ -954,8 +962,7 @@ export class Inbox {
     // Not one asked again since.
     for (const p of unflagged) if (this.pending.get(p.key) === p.asked && !stillAsks(p)) this.pending.delete(p.key);
     const answered: { agentId: string; requestId: string; at: string }[] = [];
-    for (const { rootId, requestId, at } of open) {
-      if (!byId.has(rootId)) continue;
+    for (const { rootId, requestId, at } of rows) {
       const here = agents.filter(a => a.workspaceId === byId.get(rootId)!.workspaceId);
       // A chain that ends in a parent the list lacks (a helper) may lead to this root, so it holds the row back too.
       const family = here.filter(a => [...reportsTo(a, byId)].some(id => id === rootId || !byId.has(id)));
