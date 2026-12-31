@@ -41,7 +41,7 @@ const settings = (tty: string): Promise<string> => new Promise((done, no) => { e
 
 /** One command's looks. `lines`: the end of its terminal. */
 export class AskWatch {
-  private sign = ""; private printed = ""; private judged = false; private asks = false;
+  private sign = ""; private printed = ""; private judged = false; private past = 0; private asks = false;
   constructor(private readonly shell: number, private readonly command: string, private readonly lines: () => Promise<readonly string[] | null>, private readonly platform: string = process.platform,
     /** The sign-in it shows, if any. */ private readonly signIn = new SignInWait(command)) {}
   /** Whether nothing was printed since the last look. */
@@ -52,7 +52,9 @@ export class AskWatch {
     const seen = await Promise.all(front.map(looks)), sign = seen.map(s => s.sign).join(), printed = seen.map(s => s.printed).join();
     const wrote = printed !== this.printed; this.quiet = !wrote; this.printed = printed;
     const same = sign === this.sign; this.sign = sign;
-    if (same && this.judged) return this.asks;
+    // Its sign-in can end without a word (a-sign-in-comes-back-to-its-command).
+    if (same && this.judged && this.signIn.past.size === this.past) return this.asks;
+    this.past = this.signIn.past.size;
     this.judged = false;
     // While it prints it asks nothing. Once it asked, each change is judged at once, so a menu keeps asking between keys.
     // A sign-in is read all the same: many draw a spinner until the page is done.

@@ -10,6 +10,8 @@ export const FAKE_TEAM = { id: "T0ACME0001", name: "Acme Example" };
 export const FAKE_APP = "A0ACME0042";
 export const FAKE_BOT_USER = "U0ACMEB0T1";
 export const FAKE_DEVELOPER = "U0DANA0007";
+export const FAKE_DM = "D0ACMEDM01";
+export type Stored = { type: string; user: string; text: string; ts: string; thread_ts?: string; bot_id?: string; team?: string; [f: string]: unknown };
 
 export type Call = { method: string; token: string | null; body: Record<string, unknown> };
 type Socket = { id: string; send(json: unknown): void; close(code?: number): void; acks: string[]; closed: boolean };
@@ -41,6 +43,10 @@ export type FakeSlack = {
   /** Withhold the hello on new sockets (a socket that never comes up). */
   holdHello(on: boolean): void;
   posts(): Call[];
+  /** What the developer writes in the DM: kept in its history, and sent to an open socket. With none open it only waits in the history. Returns its ts. */
+  say(text: string, o?: { thread_ts?: string; user?: string; files?: unknown[] }): string;
+  /** The DM's history, as conversations.history and conversations.replies read it. */
+  dm: Stored[];
   /** Another app-level token that works too (a second app). */
   accept(appToken: string): void;
   /** Another bot token in the same workspace that works too: `userId` is its bot (a second app's, or this app's after a reinstall). */
@@ -91,7 +97,10 @@ export async function fakeSlack({ port: wanted = 0 }: { port?: number } = {}): P
   const appTokens = new Set([appToken]), botTokens = new Map([[botToken, FAKE_BOT_USER]]);
   const slowed = new Map<string, number>(), stalls = new Map<string, number>();
   const holds = new Map<string, Promise<void>[]>();
-  let closing = false, revoked = false, hold = false, ts = 1_700_000_000;
+  let closing = false, revoked = false, hold = false, ts = 1_700_000_000, last = 0;
+  const dm: Stored[] = [];
+  /** Real times, each later than the one before. */
+  const nextTs = () => { last = Math.max(last + 1, Date.now() * 1000); return `${Math.floor(last / 1e6)}.${String(last % 1e6).padStart(6, "0")}`; };
   const raw = new Set<Duplex>();
   const scopes = ["chat:write", "im:history", "files:read"];
   const files = new Map<string, { bytes: Buffer; type: string; scope: boolean; lie: boolean }>();
@@ -118,7 +127,8 @@ export async function fakeSlack({ port: wanted = 0 }: { port?: number } = {}): P
     }
     const token = (req.headers.authorization ?? "").replace(/^Bearer /, "") || null;
     let body: Record<string, unknown> = {};
-    try { body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString("utf8")) : {}; } catch { body = {}; }
+    const said = Buffer.concat(chunks).toString("utf8");
+    try { body = !chunks.length ? {} : String(req.headers["content-type"]).startsWith("application/x-www-form-urlencoded") ? Object.fromEntries(new URLSearchParams(said)) : JSON.parse(said); } catch { body = {}; }
     calls.push({ method, token, body });
     const wait = slowed.get(method);
     if (wait) await new Promise(resolve => setTimeout(resolve, wait));
@@ -140,6 +150,13 @@ export async function fakeSlack({ port: wanted = 0 }: { port?: number } = {}): P
     if (!botTokens.has(token ?? "")) return reply(res, 200, { ok: false, error: "not_allowed_token_type" });
     if (method === "auth.test") return reply(res, 200, { ok: true, url: "https://acme-example.slack.invalid/", team: FAKE_TEAM.name, team_id: FAKE_TEAM.id, user: "follow-up", user_id: botTokens.get(token!), bot_id: "B0ACME0001", is_enterprise_install: false }, { "x-oauth-scopes": scopes.join(",") });
     if (method === "chat.postMessage") return reply(res, 200, { ok: true, channel: body.channel, ts: `${++ts}.000100`, message: { text: body.text, ts: `${ts}.000100` } });
+    if (method === "conversations.history" || method === "conversations.replies") {
+      const after = (m: Stored) => Number(m.ts) > Number(body.oldest ?? 0), root = String(body.ts ?? ""), replies = (of: string) => dm.filter(m => m.thread_ts === of && m.ts !== of);
+      const all = method === "conversations.replies" ? [...dm.filter(m => m.ts === root), ...replies(root).filter(after)]
+        : dm.filter(m => after(m) && (!m.thread_ts || m.thread_ts === m.ts)).reverse().map(m => { const r = replies(m.ts); return r.length ? { ...m, thread_ts: m.ts, reply_count: r.length } : m; });
+      const from = Number(body.cursor ?? 0), more = from + 3 < all.length; // small pages, so paging is always run
+      return reply(res, 200, { ok: true, messages: all.slice(from, from + 3), has_more: more, response_metadata: { next_cursor: more ? String(from + 3) : "" } });
+    }
     if (method === "chat.update") return reply(res, 200, { ok: true, channel: body.channel, ts: body.ts, text: body.text });
     return reply(res, 200, { ok: false, error: "unknown_method" });
   });
@@ -176,7 +193,13 @@ export async function fakeSlack({ port: wanted = 0 }: { port?: number } = {}): P
   const port = (server.address() as AddressInfo).port;
   const live = () => sockets.filter(s => !s.closed);
   return {
-    base: `http://127.0.0.1:${port}/api`, appToken, botToken, calls, sockets, scopes,
+    base: `http://127.0.0.1:${port}/api`, appToken, botToken, calls, sockets, scopes, dm,
+    say(text, o = {}) {
+      const ts = nextTs(), user = o.user ?? FAKE_DEVELOPER, m: Stored = { type: "message", user, text, ts, team: FAKE_TEAM.id, ...(o.thread_ts ? { thread_ts: o.thread_ts } : {}), ...(o.files ? { files: o.files } : {}) };
+      dm.push(m);
+      live().at(-1)?.send({ envelope_id: randomUUID(), type: "events_api", payload: { ...dmEvent(text, { user, ts }), event: { ...m, channel: FAKE_DM, channel_type: "im" } } });
+      return ts;
+    },
     open: () => live().length,
     acks: () => sockets.flatMap(s => s.acks),
     push(type, payload, over = {}) {
@@ -211,7 +234,7 @@ export function dmEvent(text: string, o: { user?: string; team?: string; channel
   const ts = o.ts ?? `${1_700_000_000 + Math.floor(Math.random() * 1e6)}.000200`;
   return {
     token: "unused", team_id: o.team ?? FAKE_TEAM.id, api_app_id: FAKE_APP, type: "event_callback", event_id: o.event_id ?? `Ev${randomUUID().replace(/-/g, "").slice(0, 10).toUpperCase()}`, event_time: 1_700_000_000,
-    event: { type: "message", channel: o.channel ?? "D0ACMEDM01", channel_type: o.channel_type ?? "im", user: o.user ?? FAKE_DEVELOPER, text, ts, team: o.team ?? FAKE_TEAM.id,
+    event: { type: "message", channel: o.channel ?? FAKE_DM, channel_type: o.channel_type ?? "im", user: o.user ?? FAKE_DEVELOPER, text, ts, team: o.team ?? FAKE_TEAM.id,
       ...(o.bot_id ? { bot_id: o.bot_id } : {}), ...(o.subtype ? { subtype: o.subtype } : {}), ...(o.thread_ts ? { thread_ts: o.thread_ts } : {}), ...(o.files ? { files: o.files } : {}) },
   };
 }

@@ -1,3 +1,4 @@
+import { cacheAge } from "../shared/cache-age";
 import { join } from "node:path";
 import { writeFileAtomic } from "./atomic-write";
 import { jsonIfThere, NotRead, whenReadable } from "./kept-file";
@@ -11,6 +12,8 @@ import { NeedsFfmpeg } from "./slack-voice";
 import { UnreadableVoice, type VoiceResult } from "./telegram-voice";
 import { worthRetry, type SlackApi, type SlackBlock } from "./slack-api";
 import { slackText } from "./slack-text";
+import { compareTs, isTs } from "./slack-ts";
+import type { Handled } from "../shared/slack-line";
 
 /**
  * The developer's Slack DMs, into Follow-up (docs/channels.md#slack-conversation): collected, routed, delivered once,
@@ -44,7 +47,7 @@ export type SlackInboundOptions = {
   /** `member`: who a send is for, checked by the line under its own lock right before the request goes. */
   withApi: <T>(fn: (api: SlackApi) => Promise<T>, member?: string | null) => Promise<T | null>;
   /** One batch to the Assistant, idempotent by `key`, with its images. `noImages`: who can't take them, so the words went alone. */
-  deliver: (text: string, key: string, images: ImageRef[], /** When the first of it was written. */ at: number) => Promise<{ noImages: string } | void>;
+  deliver: (text: string, key: string, images: ImageRef[], /** When the first of it was written. */ at: number, /** SlackMessage.unproven */ unproven: boolean) => Promise<{ noImages: string } | void>;
   /** Where fetched images are kept, and one's bytes from Slack; absent, an image is named as not delivered. */
   images?: Pick<LineImagesOptions, "store" | "load" | "ms">;
   /** The hook every outgoing text passes through (the tokens always cut out). Null drops it. */
@@ -74,7 +77,7 @@ export type SlackInboundOptions = {
 type Target = { kind: "assistant" };
 const ASSISTANT: Target = { kind: "assistant" };
 /** `app` and `dm`: the conversation it came from, so a batch never mixes two apps' messages. */
-type Item = { target: Target; key: string; ts: string; root: string; text: string; at: number; thread?: ThreadContext; kind?: "text" | "voice"; seconds?: number; transcribing?: SlackClip; app?: string | null; dm?: string; forwards?: Forward[]; undelivered?: string[]; /** Its images: still to fetch, then stored. */ fetching?: Picture[]; images?: LineImage[] };
+type Item = { target: Target; key: string; ts: string; root: string; text: string; at: number; thread?: ThreadContext; kind?: "text" | "voice"; seconds?: number; transcribing?: SlackClip; app?: string | null; dm?: string; forwards?: Forward[]; undelivered?: string[]; /** Its images: still to fetch, then stored. */ fetching?: Picture[]; images?: LineImage[]; /** SlackMessage.unproven */ unproven?: true };
 /** A line to the developer that must not get lost: for this member, in this DM, on this app only. */
 type Note = { key: string; dm: string; root: string; text: string; member: string | null; app: string | null };
 type Batch = { key: string; target: Target; items: Item[] };
@@ -90,6 +93,18 @@ type State = {
   /** The developer's newest message: its ts, and the thread an answer to it goes in. */
   last: { ts: string; root: string } | null;
   seen: string[]; delivered: string[]; threads: Thread[]; sent: Sent[]; notes?: Note[];
+  /** The ts of each message handled, oldest first: the Slack plugin and the read-back know a message by it, not by its event's id. */
+  stamps?: string[];
+  /** What the Slack plugin took before the app came back. Not read back, but some of it may still be on its way here, so it doesn't count as handled. */
+  theirs?: string[];
+  /** A gap in the connection that isn't read back yet: from here on messages may be missing (docs/channels.md#slack-moved). */
+  from?: string | null;
+  /** The Slack plugin was given the app, and hasn't said yet what it handled (`adopt`). */
+  lent?: true;
+  /** Everything up to here was handled: a file from before `stamps` doesn't name each one. */
+  old?: string;
+  /** Threads it handed back, whose replies are still to be read. */
+  adopted?: string[];
 };
 /** `read`: what went, as the filter left it; only of a send that went now. */
 export type SlackReplyResult = { sent: boolean; ts: string | null; duplicate?: true; filtered?: true; read?: SentWords };
@@ -100,9 +115,13 @@ const DECIDES = /^(?:q[as]|undo):/;
 
 export const QUIET_MS = 30_000;
 export const FIRST_MS = 3_000;
+/** A typed answer brought after a gap still answers a decision this long after it was written. */
+const ANSWER_MS = 10 * 60_000;
 /** One clip end to end (download, decode, the engine): past this it fails, so a stuck engine never holds the batches. */
 export const TRANSCRIBE_MAX_MS = 10 * 60_000;
-const SEEN_KEPT = 1000, DELIVERED_KEPT = 200, THREADS_KEPT = 500, SENT_KEPT = 500;
+const SEEN_KEPT = 1000, DELIVERED_KEPT = 200, THREADS_KEPT = 500, SENT_KEPT = 500, STAMPS_KEPT = 1000;
+/** Read back: the newest threads of this line, and as many of those the Slack plugin hands back. */
+const THREADS_READ = 20;
 /** An agent's messages kept per thread, and how many of the newest threads keep them whole. */
 const POSTS_KEPT = 5, WHOLE_KEPT = 50;
 /** A thread as saved until 2.11.0-beta.4: whoever answered in it last got the developer's next message. */
@@ -110,6 +129,12 @@ type OldThread = { root: string; target: ChannelAuthor };
 const fromOld = (t: Thread | OldThread): Thread[] => !("target" in t) ? [t]
   : t.target.kind === "agent" ? [{ root: t.root, words: "", posts: [{ agentId: t.target.agentId, label: t.target.label, text: null }] }] : [];
 const EMPTY = (): State => ({ version: 1, dm: null, items: [], batches: [], lastAt: 0, last: null, seen: [], delivered: [], threads: [], sent: [] });
+
+/** What a file from before `stamps` says of them: what waits, the batches that went (their keys end with first and last ts), the newest message. */
+function stampsOf(s: State): string[] {
+  const went = s.delivered.flatMap(k => /:(\d+\.\d{6})-(\d+\.\d{6})(?:\D\d+)?$/.exec(k)?.slice(1) ?? []);
+  return [...new Set([...went, ...[...s.items, ...s.batches.flatMap(b => b.items)].map(i => i.ts), ...(s.last ? [s.last.ts] : [])])].filter(isTs).sort(compareTs).slice(-STAMPS_KEPT);
+}
 
 /** Slack's caps: a section's text, buttons in one actions block, blocks in one message. */
 export const SECTION_MAX = 3000, ROW_MAX = 25, BLOCKS_MAX = 50;
@@ -191,7 +216,7 @@ export class SlackInbound {
         if ((s.app ?? null) !== note.app || s.dm !== note.dm) { o.log?.("slack: the line's app or member changed: a note meant for the one before wasn't sent"); return true; }
         const kept = (this.o.filter ? await this.o.filter(note.text) : note.text) ?? slackText.undeliveredPlain;
         if (!await this.stillMember(note.member)) return true;
-        return await this.o.withApi(api => api.postMessage({ channel: note.dm, text: kept, thread_ts: note.root }), this.sendFor(note.member)) !== null;
+        return await this.o.withApi(api => api.postMessage({ channel: note.dm, text: kept, thread_ts: note.root, key: `${note.app}:note:${note.key}` }), this.sendFor(note.member)) !== null;
       },
     });
   }
@@ -240,7 +265,9 @@ export class SlackInbound {
     const missing = slackText.undelivered(undelivered, m.cut);
     const root = m.threadTs ?? m.ts;
     // Words with a forward, a clip or an image beside them go on whole: only words on their own are an answer to a decision.
-    const decides = !!text && !forwards.length && !clip && !pictures.length && !!this.o.decide && await this.o.decide.claims(m.dm, m.threadTs, text);
+    // One that comes long after it was written could be for a question of that time: it goes on as words.
+    const old = !!m.late && cacheAge(this.now(), m.at) > ANSWER_MS;
+    const decides = !old && !!text && !forwards.length && !clip && !pictures.length && !!this.o.decide && await this.o.decide.claims(m.dm, m.threadTs, text);
     const clipKey = `${m.key}:clip`;
     // One item holds as many images as always fit one message to an agent; the rest follow as items of their own, a
     // forwarded one still under its forward.
@@ -257,20 +284,26 @@ export class SlackInbound {
         if (decides) { this.running.add(m.key); return { kind: "letter" as const }; }
         s.acting = (s.acting ?? []).filter(k => k !== m.key); await this.save(); return null; // settled meanwhile
       }
+      // The same message by another way: through the Slack plugin, or read back.
+      if (s.stamps?.includes(m.ts) || m.late && this.before(s, m.ts)) return null;
       s.seen = [...s.seen, m.key].slice(-SEEN_KEPT);
+      this.stamp(s, m.ts);
       s.dm = m.dm;
+      if (decides && m.unproven) { this.note(s, m.key, m.dm, root, slackText.unproven); await this.save(); return { kind: "nothing" as const }; }
       if (decides) { this.begin(s, m.key); await this.save(); return { kind: "letter" as const }; }
       if (missing) this.note(s, m.key, m.dm, root, missing);
       if (!text && !clip && !forwards.length && !pictures.length) { await this.save(); return { kind: "nothing" as const }; }
       const thread = this.replyTo(s, root, m.threadTs ? null : text || forwards[0]?.text || "");
-      const item = { ts: m.ts, root, at: m.at, target: ASSISTANT, thread, app: s.app ?? null, dm: m.dm };
+      const item = { ts: m.ts, root, at: m.at, target: ASSISTANT, thread, app: s.app ?? null, dm: m.dm, ...(m.unproven ? { unproven: true as const } : {}) };
       const extra = undelivered.length ? { undelivered } : {};
       const words = !!text || forwards.length > 0 || pictures.length > 0;
       if (words) for (const [i, p] of parts.entries()) s.items.push({ ...item, key: p.key, text: i ? "" : text, ...(p.forwards.length ? { forwards: p.forwards } : {}), ...(p.fetching ? { fetching: p.fetching } : {}), ...(i ? {} : extra) });
       if (clip) s.items.push({ ...item, key: clipKey, text: "", kind: "voice", transcribing: clip, ...(words ? {} : extra) });
       s.prevAt = s.lastAt;
       s.lastAt = this.now();
-      s.last = { ts: m.ts, root };
+      // One that comes late (passed on by the Slack plugin, or read back) takes its place among those that still wait.
+      if (m.key.startsWith("ts:")) s.items = s.items.map((i, at) => ({ i, at })).sort((a, b) => compareTs(a.i.ts, b.i.ts) || a.at - b.at).map(x => x.i);
+      if (!m.key.startsWith("ts:") || !s.last || compareTs(m.ts, s.last.ts) > 0) s.last = { ts: m.ts, root };
       await this.save();
       return { kind: "item" as const };
     });
@@ -278,7 +311,7 @@ export class SlackInbound {
     if (fresh.kind === "letter") {
       // Handled once (as Telegram's commands, invariant 1021): a throw unmarks it so the socket's retry runs it again.
       await this.once(m.key, async () => { const say = await this.o.decide!.typed(m.dm, m.threadTs, text); if (say) await this.post(m.dm, say, root, m.user);
-        if (missing) { await this.locked(async () => { this.note(await this.current(), m.key, m.dm, root, missing); await this.save(); }); this.notes.kick(); } });
+        if (missing) { await this.locked(async () => { this.note(await this.current(), m.key, m.dm, root, missing); await this.save(); }); this.notes.kick(); } }, m.ts);
       return;
     }
     this.notes.kick();
@@ -309,7 +342,7 @@ export class SlackInbound {
   /** The one-time code named the member: this DM is where answers go from now on, and it gets its first one at once. */
   async greet(m: { dm: string; ts: string; user: string }): Promise<void> {
     if (!await this.isMember(m.user)) return;
-    await this.locked(async () => { const s = await this.current(); s.dm = m.dm; s.last = { ts: m.ts, root: m.ts }; await this.save(); });
+    await this.locked(async () => { const s = await this.current(); s.dm = m.dm; s.last = { ts: m.ts, root: m.ts }; this.stamp(s, m.ts); await this.save(); });
     await this.post(m.dm, slackText.hello, null, m.user);
   }
 
@@ -322,10 +355,12 @@ export class SlackInbound {
       if (s.seen.includes(p.key) && !resumed) return false;
       if (resumed) { this.running.add(p.key); return true; }
       s.seen = [...s.seen, p.key].slice(-SEEN_KEPT);
+      if (p.unproven) { if (DECIDES.test(p.value)) this.note(s, p.key, p.dm, p.ts, slackText.unproven); await this.save(); return false; }
       if (this.o.decide && DECIDES.test(p.value)) this.begin(s, p.key);
       await this.save();
       return true;
     });
+    if (p.unproven) this.notes.kick();
     if (!fresh || !this.o.decide || !DECIDES.test(p.value)) return;
     await this.once(p.key, async () => {
       const say = await this.o.decide!.press(p.dm, p.value);
@@ -338,15 +373,55 @@ export class SlackInbound {
    * A decision answer, once: marked unfinished (saved) before it runs and finished after, so a worker that exits in
    * between runs it again when the socket replays the envelope; a throw unmarks it so the socket's retry runs it again.
    */
-  private async once(key: string, run: () => Promise<void>): Promise<void> {
+  private async once(key: string, run: () => Promise<void>, ts?: string): Promise<void> {
     try { await run(); } catch (error) {
       this.running.delete(key);
-      await this.locked(async () => { const s = await this.current(); s.seen = s.seen.filter(k => k !== key); s.acting = (s.acting ?? []).filter(k => k !== key); await this.save(); });
+      await this.locked(async () => { const s = await this.current(); s.seen = s.seen.filter(k => k !== key); if (ts) s.stamps = s.stamps?.filter(x => x !== ts); s.acting = (s.acting ?? []).filter(k => k !== key); await this.save(); });
       throw error;
     }
     this.running.delete(key);
     await this.locked(async () => { const s = await this.current(); s.acting = (s.acting ?? []).filter(k => k !== key); await this.save(); });
   }
+  private stamp(s: State, ts: string): void { if (isTs(ts)) s.stamps = [...s.stamps ?? [], ts].sort(compareTs).slice(-STAMPS_KEPT); }
+
+  private before(s: State, ts: string): boolean { return !!s.old && compareTs(ts, s.old) <= 0; }
+
+  /** The Slack plugin has the app from here on: what it handled is asked for when the app is back. */
+  async lend(): Promise<void> { await this.locked(async () => { const s = await this.current(); if (!s.lent) { s.lent = true; await this.save(); } }); }
+  /** The app was with the Slack plugin, which hasn't said yet what it handled. */
+  async lent(): Promise<boolean> { return this.locked(async () => !!(await this.current()).lent); }
+  /** Up to where the messages are handled here, for whoever has the app next. */
+  async handled(): Promise<Handled> {
+    const s = await this.locked(() => this.current()), seen = [...new Set([...s.stamps ?? [], ...s.theirs ?? []])].sort(compareTs).slice(-STAMPS_KEPT);
+    return { mark: s.from ?? seen.at(-1) ?? null, seen, threads: s.threads.map(t => t.root).filter(isTs).slice(-50) };
+  }
+  /** The app came back: what the other one handled, and from where nobody did. */
+  async adopt(h: Handled): Promise<void> {
+    await this.locked(async () => {
+      const s = await this.current();
+      s.theirs = [...new Set([...s.theirs ?? [], ...h.seen])].sort(compareTs).slice(-STAMPS_KEPT);
+      s.from = h.mark ?? s.from ?? null;
+      const fresh = h.threads.filter(root => !s.threads.some(t => t.root === root)).map(root => ({ root, words: "", posts: [] }));
+      s.threads = [...fresh, ...s.threads.slice(-(THREADS_KEPT - fresh.length))];
+      s.adopted = h.threads; delete s.lent;
+      await this.save();
+    });
+  }
+  /** Connected again after a gap: from where to read back, written down before anything new is handled. Null: nobody wrote yet. */
+  async gap(): Promise<{ dm: string; mark: string; threads: string[] } | null> {
+    return this.locked(async () => {
+      const s = await this.current(), mark = s.from ?? s.stamps?.at(-1) ?? null;
+      if (!s.dm || !mark) return null;
+      if (s.from !== mark) { s.from = mark; await this.save(); }
+      return { dm: s.dm, mark, threads: [...new Set([...(s.adopted ?? []).slice(-THREADS_READ), ...s.threads.map(t => t.root).filter(isTs).slice(-THREADS_READ)])] };
+    });
+  }
+  /** Everything since `mark` is read back. */
+  async caughtUp(mark: string): Promise<void> {
+    await this.locked(async () => { const s = await this.current(); if (s.from === mark) { s.from = null; delete s.lent; delete s.adopted; await this.save(); } });
+  }
+  async knowsMessage(ts: string): Promise<boolean> { const s = await this.read(); return !!s.stamps?.includes(ts) || !!s.theirs?.includes(ts) || this.before(s, ts); }
+
   private begin(s: State, key: string): void { s.acting = [...(s.acting ?? []).filter(k => k !== key), key].slice(-SEEN_KEPT); this.running.add(key); }
   private unfinished(s: State, key: string): boolean { return !!s.acting?.includes(key) && !this.running.has(key); }
   /**
@@ -388,7 +463,7 @@ export class SlackInbound {
       const labels = await this.labels(buttons);
       const thread = root === undefined ? s.last?.root ?? null : root;
       if (!await this.stillMember(s.member ?? null)) throw new Error("The line's member changed: nothing goes out until the new member writes to the Slack app.");
-      const posted = await this.o.withApi(api => api.postMessage({ channel: s.dm!, text: plain ? slackText.escaped(kept) : kept, ...(plain ? { mrkdwn: false as const } : {}), ...(thread ? { thread_ts: thread } : {}), blocks: messageBlocks(kept, labels, plain) }), this.sendFor(s.member ?? null));
+      const posted = await this.o.withApi(api => api.postMessage({ channel: s.dm!, text: plain ? slackText.escaped(kept) : kept, ...(plain ? { mrkdwn: false as const } : {}), ...(thread ? { thread_ts: thread } : {}), blocks: messageBlocks(kept, labels, plain), key: `${s.app}:${key}` }), this.sendFor(s.member ?? null));
       if (!posted) throw new Error("Slack isn't connected.");
       const at = thread ?? posted.ts;
       s.sent = [...s.sent, { key, ts: posted.ts, root: at }].slice(-SENT_KEPT);
@@ -578,7 +653,7 @@ export class SlackInbound {
         for (const item of s.items) {
           const last = out[out.length - 1];
           // One batch is one conversation: the same app and DM (an app switched meanwhile never merges).
-          if (last && from(last.items[0]) === from(item) && imagesFit(last.items, item)) last.items.push(item);
+          if (last && from(last.items[0]) === from(item) && last.items[0].unproven === item.unproven && imagesFit(last.items, item)) last.items.push(item);
           else out.push({ key: "", target: ASSISTANT, items: [item] });
         }
         for (const b of out) b.key = `slack:${from(b.items[0])}:${b.items[0].ts}-${b.items[b.items.length - 1].ts}`;
@@ -595,7 +670,7 @@ export class SlackInbound {
       const images = batch.items.flatMap(i => inOrder(i.images));
       if (!(await this.read()).delivered.includes(batch.key)) {
         try {
-          const done = await this.o.deliver(channelInput({ channel: "slack", name: "", items: batch.items.map(i => ({ kind: i.kind ?? "text", text: i.text, at: i.at, ...(i.seconds !== undefined ? { seconds: i.seconds } : {}), ...imageNames(i), ...(i.undelivered ? { undelivered: i.undelivered } : {}), ...(i.thread ? { thread: i.thread } : {}) })) }), batch.key, images.map(({ forward: _, ...ref }) => ref), Math.min(...batch.items.map(i => i.at)));
+          const done = await this.o.deliver(channelInput({ channel: "slack", name: "", items: batch.items.map(i => ({ kind: i.kind ?? "text", text: i.text, at: i.at, ...(i.seconds !== undefined ? { seconds: i.seconds } : {}), ...imageNames(i), ...(i.undelivered ? { undelivered: i.undelivered } : {}), ...(i.thread ? { thread: i.thread } : {}) })), unproven: !!batch.items[0]?.unproven }), batch.key, images.map(({ forward: _, ...ref }) => ref), Math.min(...batch.items.map(i => i.at)), !!batch.items[0]?.unproven);
           noImages = done?.noImages ?? null;
         } catch (error) {
           this.o.log?.(`slack: delivering a batch failed: ${String((error as Error)?.message ?? error)}`);
@@ -666,6 +741,7 @@ export class SlackInbound {
       item.target = ASSISTANT;
     }
     for (const batch of loaded.batches) batch.target = ASSISTANT;
+    if (!loaded.stamps) { loaded.stamps = stampsOf(loaded); loaded.old = loaded.stamps.at(-1); }
     this.state = loaded;
     // A clip saved as transcribing with nothing running here (a restart, a reload after a failed save) starts again.
     for (const item of loaded.items) if (item.transcribing || item.fetching) queueMicrotask(() => { this.clip(item.key); this.fetch(item.key); });
@@ -675,11 +751,11 @@ export class SlackInbound {
   private async current(): Promise<State> {
     const s = await this.read();
     const app = await this.o.app();
-    if (app !== null && (s.app ?? null) !== app) { s.seen = []; s.threads = []; s.delivered = []; s.sent = []; s.dm = null; s.last = null; s.app = app; s.member = null; }
+    if (app !== null && (s.app ?? null) !== app) { s.seen = []; s.threads = []; s.delivered = []; s.sent = []; s.dm = null; s.last = null; s.app = app; s.member = null; s.stamps = []; s.theirs = undefined; s.from = null; delete s.old; delete s.adopted; delete s.lent; }
     if (this.o.member) {
       // The DM answers go to belongs to the member who wrote it: another member set since means none until they write.
       const member = await this.o.member();
-      if ((s.member ?? null) !== member) { if ((s.member ?? null) !== null || member === null) { s.dm = null; s.last = null; s.threads = []; } s.member = member; }
+      if ((s.member ?? null) !== member) { if ((s.member ?? null) !== null || member === null) { s.dm = null; s.last = null; s.threads = []; s.stamps = []; s.theirs = undefined; s.from = null; delete s.old; delete s.adopted; } s.member = member; }
     }
     return s;
   }

@@ -113,8 +113,8 @@ export function autoTurnRunning(w: Pick<Workspace, "id" | "mainBusy" | "runtimeB
 /** Invariant 133: Auto-send turns running now, across every workspace. */
 export const runningAutoTurns = (ws: readonly Workspace[], now: number, inFlight: InFlight) =>
   ws.reduce((n, w) => n + w.batches.filter(b => !recoveryBatch(b) && autoTurnRunning(w, b, now, inFlight)).length
-    // A repair with the PR's own agent holds its turn until it settles (at most minutes after that turn).
-    + (w.enable_tracking && !w.archived && !w.dormant ? (w.ownerRepairs ?? []).filter(r => ["sending", "sent"].includes(r.state)).length : 0), 0);
+    // A repair with the PR's own agent holds its turn until that turn is over (OwnerRepair.triedAt), at most minutes after.
+    + (w.enable_tracking && !w.archived && !w.dormant ? (w.ownerRepairs ?? []).filter(r => ["sending", "sent"].includes(r.state) && !r.triedAt).length : 0), 0);
 const iso = (ms: number) => new Date(ms).toISOString();
 /** The reason the settle gives: why "in a minute" and not now (Tom, 2026-11-12: "sending in a moment? why not now?"). */
 export const SETTLE_REASON = "waits a minute so new changes join the same message";
@@ -444,15 +444,17 @@ export const IN_PROGRESS_MAX_MS = 2 * 60 * 60_000;
 /**
  * The agent said it is already on this condition (Batch.inProgress) and nothing shows that work is over: the answer is
  * under IN_PROGRESS_MAX_MS old, and no background work or wait for checks seen since (Batch.workSeen) has ended. The turn that gave the
- * answer always ends right after it, often to wait for checks, so a quiet workspace alone says nothing. The same
- * condition isn't sent again meanwhile; a changed one (a new fingerprint) is a new condition and goes out as usual.
+ * answer always ends right after it, often to wait for checks, so a quiet workspace alone says nothing. Nor does one
+ * whose agents couldn't be looked at (runtimeReason: a prompt, a pause, no answer from Paseo). While it holds, Follow-up
+ * also asks for the agents' own helpers (`observe`, an-answer-in-progress-sees-its-helper). The same condition isn't sent
+ * again meanwhile; a changed one (a new fingerprint) is a new condition and goes out as usual.
  */
-export function inProgressHolds(w: Pick<Workspace, "runtimeBusy" | "backgroundBusy">, b: Pick<Batch, "state" | "inProgress" | "settledAt" | "workSeen">, now: number): boolean {
+export function inProgressHolds(w: Pick<Workspace, "runtimeBusy" | "backgroundBusy" | "runtimeReason">, b: Pick<Batch, "state" | "inProgress" | "settledAt" | "workSeen">, now: number): boolean {
   if (b.state !== "completed" || !b.inProgress || !b.settledAt) return false;
-  return (!b.workSeen || w.runtimeBusy || w.backgroundBusy) && now - Date.parse(b.settledAt) < IN_PROGRESS_MAX_MS;
+  return (!b.workSeen || w.runtimeBusy || w.backgroundBusy || !!w.runtimeReason) && now - Date.parse(b.settledAt) < IN_PROGRESS_MAX_MS;
 }
 /** Marks the in-progress answers whose background work (a subagent, a job) is running now, so its end is known as one. */
-export function noteWorkSeen(w: Pick<Workspace, "runtimeBusy" | "backgroundBusy" | "batches">, now: number): void {
+export function noteWorkSeen(w: Pick<Workspace, "runtimeBusy" | "backgroundBusy" | "runtimeReason" | "batches">, now: number): void {
   if (w.backgroundBusy) for (const b of w.batches) if (!b.workSeen && inProgressHolds(w, b, now)) b.workSeen = true;
 }
 

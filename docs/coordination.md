@@ -298,16 +298,16 @@ How it works: [workspaces.md](workspaces.md#tasks-obligations), The task is the 
 
 Added 2026-12-22. #876 sent a PR's repairs away from the main agent only when a coordinator had registered it in a
 workspace of its own. Most agents a main agent starts have no workspace, so their failed checks still came to it, and it
-passed them on. They now go straight to the agent of the task that opened the PR, once per problem; the main agent hears
-only of what that try left open.
+passed them on. They now go straight to the agent that opened the PR, once per problem, and wait for it while it works;
+the agent above it, or else the main agent, hears only once nothing has moved for an hour.
 
-- **Why the registering agent, not the task's PR list.** A task also lists PRs it only waits for. A repair to that agent
-  would have it push to someone else's branch.
-- **Why also the agent that opened it** (2026-12-25). In practice the main agent registers nearly every PR, so the rule
-  above hardly ever applied. The agent that ran the command that opened a PR says as much as registering it, and a
-  replay never found two for one PR. An agent that registered the PR as its own still comes first.
+- **Why the agent that opened it.** It has the context. In practice the main agent registers nearly every PR, so who
+  registered it says little (2026-12-25), and most agents that open one have no task of their own (2026-12-29). A task
+  also lists PRs it only waits for: a repair to that agent would have it push to someone else's branch.
 - **Why one try.** The agent has the context, so its first try is the cheap one. A second one of the same problem is a
-  decision, which is the main agent's.
+  decision, which is made above it.
+- **Why an hour, and no limit on a busy agent.** Handing a repair back two minutes after the agent's turn, or because its
+  turn took two hours, sent the main agent work that was already moving.
 
 How it works: [workspaces.md](workspaces.md#tasks-obligations), A repair goes to the PR's own agent.
 
@@ -326,6 +326,10 @@ next, twice. It is gone, never having sent one.
   and the rule would have caught none: their main agent was gone, or they waited for a deploy that was never seen.
 - **What stays costs no turn.** A task's row says since when nothing moves it, and the main agent gets the list of such
   tasks at the end of a turn it was in anyway.
+
+- **A fact is something else.** A task that names the PRs it waits for says what should wake its agent. When they are
+  merged, deployed or released, that agent hears it by itself, so no lead has to remember to pass it on
+  ([workspaces.md](workspaces.md#tasks-obligations), A waiting task wakes its own agent).
 
 How the list works: [workspaces.md](workspaces.md#tasks-obligations), One list of tasks nothing moves.
 

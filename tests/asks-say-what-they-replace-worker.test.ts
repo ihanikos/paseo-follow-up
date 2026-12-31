@@ -24,7 +24,7 @@ test("the Assistant records, withdraws and replaces its own asks, and hears what
     "moss-assistant": { workspaceId: "wks-moss", labels: { [OVERSEER_LABEL]: "1" } }, "earlier-assistant": { workspaceId: "wks-moss", labels: { [OVERSEER_LABEL]: "1" } },
     [FIXTURE.agentId]: { workspaceId: FIXTURE.workspaceId, labels: {} }, stranger: { workspaceId: "wks-fern", labels: {} },
   };
-  const paseo = { agents: { ref: (id: string) => ({ refresh: async () => agents[id] ? { agent: { id, parentAgentId: null, provider: "pi", status: "idle", ...agents[id] } } : null }) } };
+  const paseo = { agents: { ref: (id: string) => ({ refresh: async () => agents[id] ? { agent: { id, parentAgentId: null, provider: "pi", status: "idle", ...agents[id] } } : null, timeline: { refetch: async () => ({ entries: [], hasOlder: false }) } }) } };
   t.after(serveWorkerPaseo(paseo));
   const call = (name: string, input: unknown) => { const h = handlers.get(name) as Registered; assert.ok(h, name); return h.input.parseAsync(input).then(i => h.run(i, { paseo })) as Promise<any>; };
   const me = { agentId: "moss-assistant" };

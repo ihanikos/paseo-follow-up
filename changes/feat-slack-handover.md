@@ -1,0 +1,3 @@
+- Your Slack app can move to the new plugin Paseo for Slack with one press on its page, and back. Your messages still reach the Assistant, and nothing changes if you don't use that plugin.
+- Settings → Connections → Slack says who has your Slack app. If that plugin is ever removed, Connect here again takes the app back.
+- On a Slack app your team shares, the Assistant can get your messages too. If somebody else runs the app, your answers there count only after you switch on "My answers in Slack count" in Paseo for Slack.

@@ -4,6 +4,7 @@ import { imageRefSchema, MAX_IMAGES } from "./images";
 import { lazySchema } from "./lazy-schema";
 import { STOPPED_REASON } from "./stopped-prompt";
 import { dateText } from "./kept-intl";
+import { ASSISTANT_PREFIXES } from "./message-sender";
 
 /**
  * The message queue (server/message-queue.ts): every message Follow-up sends to an agent is saved here before anything
@@ -14,8 +15,13 @@ import { dateText } from "./kept-intl";
  * blind: the agent's chat is read for it first.
  */
 /** `wake` is only read: an older version's file may hold one, and an unknown kind would drop the whole file. */
-export const QUEUE_KINDS = ["answer", "brief", "repair", "recovery", "message", "checks", "scheduled", "wake", "updates", "pr-repair"] as const;
+export const QUEUE_KINDS = ["answer", "brief", "repair", "recovery", "message", "checks", "scheduled", "wake", "updates", "pr-repair", "waited"] as const;
 export type QueueKind = typeof QUEUE_KINDS[number];
+/**
+ * Kinds 2.11 doesn't know, and the one it reads them as in the file (`ref.kind` has the real one): it takes such a message
+ * off its queue, and every other message stays.
+ */
+const SAVED_AS: Partial<Record<QueueKind, QueueKind>> = { waited: "updates" };
 
 /**
  * - queued: waiting to go out (fresh, or a send that never left: Paseo unreachable, no agent, a permission prompt).
@@ -134,6 +140,15 @@ export const queueFileSchema = lazySchema(() => z.object({
   migrations: z.array(z.string()).default([]),
 }));
 export type QueueFile = z.infer<typeof queueFileSchema>;
+export function writtenQueue(file: QueueFile): QueueFile {
+  const out = (i: QueueItem): QueueItem => { const as = SAVED_AS[i.kind]; return as ? { ...i, kind: as, ref: { ...i.ref, kind: i.kind } } : i; };
+  return { ...file, items: file.items.map(out), recent: file.recent.map(out) };
+}
+export function readQueue(raw: unknown): QueueFile {
+  const file = queueFileSchema.parse(raw);
+  for (const i of [...file.items, ...file.recent]) if (Object.hasOwn(SAVED_AS, i.ref.kind ?? "")) { i.kind = i.ref.kind as QueueKind; delete i.ref.kind; }
+  return file;
+}
 
 /**
  * One message can carry several parts for the same agent (an answer and the repairs that ride along): each part keeps its
@@ -141,7 +156,7 @@ export type QueueFile = z.infer<typeof queueFileSchema>;
  */
 export const ENVELOPE_SEPARATOR = "\n\n---\n\n";
 /** The headers a part starts with, any version's spelling (shared/legacy.ts keeps 1.x's). */
-export const PART_HEADERS: readonly string[] = ["Follow-up answer ", ...BATCH_PREFIXES.map(p => `${p} `), ...RECOVERY_TITLES.map(t => `${t} `), "From the developer via the Assistant:", "From the developer via Overseer:"];
+export const PART_HEADERS: readonly string[] = ["Follow-up answer ", ...BATCH_PREFIXES.map(p => `${p} `), ...RECOVERY_TITLES.map(t => `${t} `), "From the developer via the Assistant:", "From the developer via Overseer:", ...ASSISTANT_PREFIXES];
 export const envelopeText = (parts: readonly string[]) => parts.join(ENVELOPE_SEPARATOR);
 /**
  * An item's place in its envelope (invariant 36, answers first): the developer's answers (Q and brief answers), then

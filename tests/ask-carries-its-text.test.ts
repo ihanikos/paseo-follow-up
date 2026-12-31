@@ -11,6 +11,7 @@ import { TEXT_MAX, checkedText } from "../shared/ask-text";
 import { validateNeedsYou } from "../shared/brief";
 import { listEntry, type ListWorkspace } from "../shared/list";
 import { SlackInbound } from "../server/slack-inbound";
+import { slackAsks } from "../server/slack-asks";
 import { slackText } from "../server/slack-text";
 import { act, create, createElement, theme } from "./support/render";
 import { clock, workspace } from "./fixtures";
@@ -140,8 +141,8 @@ test("on Slack it goes as plain text, so its marks are copied as they are", asyn
   const inbound = new SlackInbound({ directory, app: async () => "app1", withApi: async fn => fn(api as never), deliver: async () => {}, quietMs: 60_000, firstMs: 60_000 });
   t.after(() => inbound.stop());
   await inbound.message({ channel: "slack", key: "ev:1", dm: "D0ACMEDM01", ts: "1700000000.000100", threadTs: null, user: "U0ACMEDEV1", text: "hello", at: Date.now() });
-  const d = new ChannelDecisions<string>({ directory, channel: "slack", text: slackText, cards: async () => [], bot: async () => "app1", edit: async () => {}, answer: async () => {}, name: async () => "acme", now: () => clock, shown: async words => words, question: async () => q,
-    send: async (route, text, key, agentId, buttons, _pictures, plain) => (await inbound.reply(text, key, { kind: "agent", agentId, label: "acme" }, route.replyTo ?? null, buttons.flat(), plain)).ts });
+  const d = new ChannelDecisions<string>({ directory, channel: "slack", text: slackText, cards: async () => [], bot: async () => "app1", answer: async () => {}, name: async () => "acme", now: () => clock, shown: async words => words, question: async () => q,
+    ...slackAsks({ answersCount: async () => true, link: async () => null, edit: async () => {}, reply: (text, key, agentId, root, buttons, plain) => inbound.reply(text, key, { kind: "agent", agentId, label: "acme" }, root, buttons, plain) }) });
   const text = "*Menu* is _final_: run `print` :tada:\n  a < b & c";
   const q = { id: "Q1", title: "Send this?", question: "Fine to send?", options: [{ letter: "A", label: "Yes" }], text };
   assert.equal(await d.forward({ chatId: "D0ACMEDM01", bot: "app1" }, MAIN, "ws-1", q), true);
@@ -152,7 +153,7 @@ test("on Slack it goes as plain text, so its marks are copied as they are", asyn
   assert.deepEqual(posts.map(p => p.mrkdwn), [undefined, undefined, false]);
   assert.equal((posts[1].blocks as { text: { type: string } }[])[0].text.type, "mrkdwn");
   // The worker's own line passes it on.
-  assert.match(await readFile("index.server.ts", "utf8"), /buttons\.flat\(\), plain\)/);
+  assert.match(await readFile("index.server.ts", "utf8"), /slackInbound\(\)\)\.reply\(text, key, await lineAuthor\(agentId\), root, buttons, plain\)/);
 });
 
 test("Copy text on a folded text copies all of it", async () => {

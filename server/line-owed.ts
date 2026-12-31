@@ -6,7 +6,7 @@ import { zoned } from "../shared/linear-queue";
 import { quotaStop } from "../shared/quota-stop";
 import { conversationFull } from "../shared/full-words";
 import { PASEO_UNREACHABLE } from "../shared/queue";
-import { THREAD_MARK } from "../shared/agent-text.mjs";
+import { AGAIN_LINE } from "../shared/channel";
 import { goesStraight, straightAnswer, straightNotice } from "../shared/straight";
 import { writeFileAtomic } from "./atomic-write";
 
@@ -116,8 +116,7 @@ export const OWED_SETTLE_MS = 15_000;
 export const OWED_READ_MS = 30_000;
 export const OWED_AGAIN_MS = [5, 15, 30, 60].map(m => m * 60_000);
 const MINUTE = 60_000, GUARD_CHECK_MS = 5 * MINUTE, KEPT = 200;
-/** Every message sent again says so under its first line: Follow-up's words, never theirs (invariant 1282). */
-export const AGAIN_LINE = `${THREAD_MARK}Follow-up sends this again: your turn on it stopped before it finished. Don't repeat what you already did or wrote; if you had already answered in full, write nothing more.`;
+export { AGAIN_LINE };
 export const againText = (text: string): string => { const at = text.indexOf("\n"); return at < 0 ? `${text}\n${AGAIN_LINE}` : `${text.slice(0, at)}\n\n${AGAIN_LINE}\n${text.slice(at + 1)}`; };
 const GIVEN_UP = "owed:stopped:";
 /** Open decisions on their way to the Assistant (server/decision-bundle.ts), by their key. */

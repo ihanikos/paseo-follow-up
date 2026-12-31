@@ -4,6 +4,7 @@ import { isImageLine } from "../shared/images";
 import { picksOwnMode, withoutFacts, type HelperLaunch } from "../shared/launch-mode";
 import { workspaceName } from "../shared/workspace-name";
 import { writeFileAtomic } from "./atomic-write";
+import { jsonIfThere, NotRead } from "./kept-file";
 import { CARD_CLICKS_MAX, clickLine, type CardClick } from "../shared/card-prs";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
@@ -26,7 +27,7 @@ import { CHANNEL_NAMES, type ChannelId } from "../shared/channel-id";
 import { NO_WAY_BACK, answerThere, noticeOrigin, noticeThreads, relayPrompt, type RelayOrigin } from "../shared/relay";
 import { channelOf, threadOf, threadsOf } from "../shared/channel";
 import {
-  EMPTY_OVERSEER, OVERSEER_LABEL, OVERSEER_TITLE, LEGACY_OVERSEER_TITLE, answersOf, pressFor, startKeyOf, workRefs, branchFor, digestFile, forwardText, pressedText, forwardedSender, linearKeys,
+  EMPTY_OVERSEER, OVERSEER_LABEL, OVERSEER_TITLE, LEGACY_OVERSEER_TITLE, answersOf, pressFor, startKeyOf, workRefs, branchFor, digestFile, forwardText, pressedText, uncheckedText, unprovenText, forwardedSender, linearKeys,
   overseerStateSchema, pageRows, type DigestFile, routeDecision, scoreCandidates, workspaceTitleFor, workstreams, type OverseerState, type WorkstreamRow,
 } from "../shared/overseer";
 import { overseerPrompt } from "./overseer-prompt-source";
@@ -40,6 +41,8 @@ import { transcriptTail } from "./transcript";
 import { modelName, resolveAgentPick, type AgentPick, type Catalog } from "../shared/agent-settings";
 import { refOf } from "../shared/forge";
 import { linearKey } from "../shared/linked";
+import { passedOn } from "../shared/message-sender";
+import { lastUnproven, theirMessages } from "./their-word-gate";
 import { developerTurns } from "./start-workspace";
 import { chatPages, chatTail, type TailPage } from "./chat-tail";
 import { recordOf } from "./agent-records";
@@ -179,7 +182,7 @@ export type OverseerDeps = {
   agentTitle?: (agentId: string) => Promise<string | null>;
   /**
    * one-assistant-on-one-host (invariant 478, server/fleet.ts): with two hosts or more, the label of the host the
-   * Assistant lives on when that isn't this one (null here or with one host), the other hosts' rows the app carried
+   * Assistant lives on when that isn't this one (null here or with one host; throws while it can't be read), the other hosts' rows the app carried
    * here, and the queue for a send to an agent on another host. Absent (tests, one host): this host's alone.
    */
   fleet?: {
@@ -187,8 +190,8 @@ export type OverseerDeps = {
     merged(rows: readonly WorkstreamRow[]): WorkstreamRow[];
     hostOfAgent(agentId: string): { hostId: string; label: string; at: number; rows?: readonly { agentId: string | null; ask: string | null; title?: string | null }[] } | null;
     queue(host: { hostId: string; label: string }, agentId: string, text: string, by?: "developer"): Promise<{ id: string }>;
-    /** start_workspace's `host` (dispatch-starts-on-the-chosen-host, invariant 505): the hosts, and the queue for another's. */
-    record?(): FleetRecord | null;
+    /** start_workspace's `host` (dispatch-starts-on-the-chosen-host, invariant 505): the hosts (throws for a named one while they can't be read), and the queue for another's. */
+    record?(host?: string): FleetRecord | null;
     queueDispatch?(host: { hostId: string; label: string }, input: NonNullable<OutboxItem["dispatch"]>, text: string, start?: OutboxItem["start"]): Promise<{ id: string }>;
   };
 };
@@ -243,6 +246,10 @@ export const OVERSEER_INPUT: Record<OverseerTool, z.ZodType> = {
 const BEFORE_MAX = 5;
 /** How long a dry run of send_to_agent can go on a card. */
 const SEND_PLAN_MS = 5 * 60_000;
+/** heard-words-allow-nothing: said with a reply that doesn't settle the ask it is about. */
+const ASK_STANDS = "That agent's ask is still open (askOpenWhy): never tell the developer it is answered. Say in one line that they can press it on its card or type it.";
+/** The Assistant's chat couldn't be read: what the agent was told, so it says no more than that. */
+const NOT_CHECKED = "Your chat with the developer couldn't be read, so the message says it comes from you and that Follow-up couldn't check whether the developer wrote it.";
 type SendArgs = { agentId: string; text: string; reply_to_ask?: boolean; question?: boolean; thread?: string; dry_run?: boolean };
 
 const ENSURE_EVERY_MS = 10 * 60_000;
@@ -286,26 +293,49 @@ export class Overseer {
    * the ones the current turn carried (`sentAt`, its build), kept until the next turn starts so a rebuild before the hook
    * reads (another press, the backstop) never drops them.
    */
-  async cardClicks(): Promise<(CardClick & { sentAt?: string })[]> {
-    try { const v = JSON.parse(await readFile(this.clicksPath, "utf8")); return Array.isArray(v?.clicks) ? v.clicks as CardClick[] : []; } catch { return []; }
+  async cardClicks(): Promise<(CardClick & { sentAt?: string })[]> { return this.keptClicks().catch(() => this.unsavedClicks); }
+  /** Presses not in the file yet: it couldn't be read, so nothing was saved over it. */
+  private unsavedClicks: CardClick[] = [];
+  /** The same for whoever saves them: throws when the file can't be read (a-failed-read-is-not-nothing). */
+  private async keptClicks(): Promise<(CardClick & { sentAt?: string })[]> {
+    const v = await jsonIfThere<{ clicks?: CardClick[] }>(this.clicksPath);
+    return [...Array.isArray(v?.clicks) ? v.clicks : [], ...this.unsavedClicks];
   }
   /** Keeps one press for the next turn's digest (the newest CARD_CLICKS_MAX) and rebuilds the digest so the hook sees it. */
   async recordCardClick(click: CardClick): Promise<void> {
-    await this.withClicks(async () => atomic(this.clicksPath, { version: 1, clicks: [...await this.cardClicks(), { ...click, id: click.id ?? randomUUID() }].slice(-CARD_CLICKS_MAX) }));
+    await this.withClicks(async () => {
+      this.unsavedClicks = [...this.unsavedClicks, { ...click, id: click.id ?? randomUUID() }].slice(-CARD_CLICKS_MAX);
+      await atomic(this.clicksPath, { version: 1, clicks: (await this.keptClicks()).slice(-CARD_CLICKS_MAX) });
+      this.unsavedClicks = [];
+    }).catch(error => { if (!(error instanceof NotRead)) throw error; }); // kept here: the next press or turn saves it
     await this.writeDigest().catch(() => undefined);
   }
   /** A turn's build: drops what the previous turn carried, marks what this one carries. Other builds read as is. */
   private turnClicks(builtAt: string): Promise<CardClick[]> {
     return this.withClicks(async () => {
-      const all = await this.cardClicks();
+      const all = await this.keptClicks().catch(error => { if (error instanceof NotRead) return null; throw error; });
+      if (!all) return []; // none is used up: the next turn carries them
       const kept = all.filter(c => !c.sentAt).map(c => ({ ...c, sentAt: builtAt }));
       if (kept.length || all.length) await atomic(this.clicksPath, { version: 1, clicks: kept });
+      this.unsavedClicks = [];
       return kept;
     });
   }
 
+  /** Who the Assistant is, to show or compare: the last known while the file can't be read. Never known yet: that throws, it isn't "none". */
   async state(): Promise<OverseerState> {
-    try { return overseerStateSchema.parse(JSON.parse(await readFile(this.path, "utf8"))); } catch { return { ...EMPTY_OVERSEER }; }
+    return this.kept().catch(error => { if (this.last) return { ...this.last }; throw error; });
+  }
+  private last: OverseerState | null = null;
+  /** The same for whoever starts, recreates, archives or saves one: throws when the file can't be read now (a-failed-read-is-not-nothing). */
+  kept(): Promise<OverseerState> { return this.withFile(() => this.readState()); }
+  /** overseer.json's reads and saves go one after another: an older read never becomes the last known after a newer save, nor is it saved over one. Holds the file only, never a start. */
+  private fileLock: Promise<unknown> = Promise.resolve();
+  private withFile<T>(fn: () => Promise<T>): Promise<T> { const run = this.fileLock.then(fn, fn); this.fileLock = run.catch(() => undefined); return run; }
+  /** Only inside withFile, as `save`. */
+  private async readState(): Promise<OverseerState> {
+    const read = overseerStateSchema.safeParse(await jsonIfThere(this.path));
+    return { ...this.last = read.success ? read.data : { ...EMPTY_OVERSEER } };
   }
   /** `state` for a start's checks: no file is no Assistant yet, but one that can't be read throws and never reads as none. */
   private async known(): Promise<OverseerState> {
@@ -318,7 +348,7 @@ export class Overseer {
   async isAssistant(actor: Actor): Promise<boolean> {
     return actor.kind === "agent" && (await this.known()).agentId === actor.agentId;
   }
-  private async save(state: OverseerState) { await atomic(this.path, state); }
+  private async save(state: OverseerState) { await atomic(this.path, state); this.last = state; }
 
   /** First start (the developer's one-time click) or a recreation with a handoff summary. Idempotent while alive. */
   start(paseo: OverseerPaseo, handoff: string | null = null, why = "which was archived or stopped"): Promise<OverseerState> {
@@ -327,8 +357,8 @@ export class Overseer {
       if (!await this.d.enabled()) throw new Error("The Assistant is off. Turn it on in Follow-up settings.");
       const away = this.d.fleet?.elsewhere();
       if (away) throw new Error(`The Assistant runs on ${away}. Open it there.`);
-      const current = await this.state();
-      if (current.agentId && !handoff && await this.alive(paseo, current)) return current;
+      const current = await this.kept();
+      if (current.agentId && !handoff && await this.alive(paseo, current)) return this.recovered(current);
       const home = this.home;
       await mkdir(home, { recursive: true, mode: 0o700 });
       await writeFile(join(home, "README.md"), "Follow-up's Assistant works here. It routes your asks to the agents that own them.\n").catch(() => undefined);
@@ -342,15 +372,17 @@ export class Overseer {
       const next: OverseerState = { version: 1, agentId: agent.id, workspaceId: workspace.id, startedAt: new Date(this.now()).toISOString(), generation: current.generation + 1, error: null,
         ...(current.agentId ? { before: [current.agentId, ...current.before ?? []].slice(0, BEFORE_MAX) } : {}),
         agent: { key: chosen.key, provider: chosen.provider.split("/")[0], model: chosen.provider.split("/").slice(1).join("/"), thinking: chosen.thinking, mode: chosen.mode } };
-      await this.save(next);
+      await this.withFile(() => this.save(next));
       await this.writeAsks().catch(() => undefined);
       await this.writeDigest().catch(() => undefined);
       // Off the reply path: follow.overseer-start awaits start(), and a stalled Paseo write must never hold it.
       this.nameLater(workspace.id, agent.id);
       return next;
     })().catch(async error => {
-      const s = await this.state();
-      if (s.agentId) await this.save({ ...s, error: error instanceof Error ? error.message : String(error) }).catch(() => undefined);
+      await this.withFile(async () => {
+        const s = await this.readState();
+        if (s.agentId) await this.save({ ...s, error: error instanceof Error ? error.message : String(error) });
+      }).catch(() => undefined);
       throw error;
     }).finally(() => { this.starting = null; });
     return this.starting;
@@ -386,9 +418,9 @@ export class Overseer {
   async begin(paseo: OverseerPaseo): Promise<OverseerState> {
     const away = await this.away();
     if (away) throw new Error(away);
-    let s = await this.state();
+    let s = await this.kept();
     if (!s.agentId) s = await this.start(paseo);
-    else if (!await this.alive(paseo, s)) { await this.ensure(paseo); s = await this.state(); }
+    else if (!await this.alive(paseo, s)) { await this.ensure(paseo); s = await this.kept(); }
     return s;
   }
 
@@ -421,11 +453,28 @@ export class Overseer {
    * steps the same way a recreation is (never a timeline read of an unloaded agent). The old agent is left as it is.
    */
   async restart(paseo: OverseerPaseo): Promise<OverseerState> {
-    const s = await this.state();
+    const s = await this.kept();
     if (!s.agentId) return this.start(paseo);
     const read = await this.steps(paseo, s.agentId, 12).catch(() => null);
     const configured = await this.setting();
     return this.start(paseo, handoffSummary(read?.steps ?? []), `which the developer replaced to run on ${configured.model ? modelName(configured.model) : configured.provider}`);
+  }
+
+  /**
+   * It runs, so what an earlier try said ("Couldn't bring it back") is over. Only on the state as it is now; one that can't
+   * be read or saved now stays as it is, and the next look clears it.
+   */
+  private async recovered(s: OverseerState): Promise<OverseerState> {
+    if (!s.error) return s;
+    try {
+      return await this.withFile(async () => {
+        const now = await this.readState();
+        if (now.agentId !== s.agentId || !now.error) return now;
+        const clear = { ...now, error: null };
+        await this.save(clear);
+        return clear;
+      });
+    } catch { return s; }
   }
 
   private async alive(paseo: OverseerPaseo, s: OverseerState): Promise<boolean> {
@@ -447,7 +496,7 @@ export class Overseer {
    * the fleet says it lives elsewhere, so the archive event recreates nothing.
    */
   async stepAside(paseo: OverseerPaseo): Promise<boolean> {
-    const s = await this.state();
+    const s = await this.kept();
     if (!s.workspaceId || !paseo.workspaces.archive) return false;
     return paseo.workspaces.archive(s.workspaceId).then(() => true, () => false);
   }
@@ -456,12 +505,13 @@ export class Overseer {
   async ensure(paseo: OverseerPaseo, { periodic = false } = {}): Promise<"absent" | "alive" | "recreated" | "off" | "later"> {
     // The archive events recreate it at once; the periodic check is only a backstop, every 10 minutes.
     if (periodic) { if (this.now() - this.checkedAt < ENSURE_EVERY_MS) return "later"; this.checkedAt = this.now(); }
-    const s = await this.state();
+    let s: OverseerState, away: string | null | undefined;
+    try { s = await this.kept(); away = this.d.fleet?.elsewhere(); } catch (error) { this.checkedAt = 0; throw error; } // not known: the next tick looks again
     if (!s.agentId) return "absent";
-    if (!await this.d.enabled() || this.d.fleet?.elsewhere()) return "off";
+    if (!await this.d.enabled() || away) return "off";
     // A worker's first check, before any ask changed: an install from before the file existed gets one.
     await this.writeAsks().catch(() => undefined);
-    if (await this.alive(paseo, s)) { this.nameLater(s.workspaceId, s.agentId); return "alive"; }
+    if (await this.alive(paseo, s)) { await this.recovered(s); this.nameLater(s.workspaceId, s.agentId); return "alive"; }
     const read = await this.steps(paseo, s.agentId, 12).catch(() => null);
     await this.start(paseo, handoffSummary(read?.steps ?? []));
     return "recreated";
@@ -689,26 +739,46 @@ export class Overseer {
     return this.send(paseo, await this.known(), rest, { origin: origin ?? null, began });
   }
 
+  /**
+   * heard-words-allow-nothing: whose words a message goes out as. An answer to that agent's ask counts as the developer's
+   * only when words of theirs that count are in what the Assistant is answering now, and none that were only heard or that
+   * somebody else could have written (`unproven`). `unchecked`: the chat couldn't be read, twice, so nobody looked.
+   */
+  private async whose(paseo: OverseerPaseo, me: string, args: SendArgs, flagged: boolean, pressed: boolean): Promise<{ sender: "developer" | "follow-up"; text: string; mark?: "unproven" | "unchecked"; standing: { askOpen?: true; askOpenWhy?: string } }> {
+    if (pressed) return { sender: "follow-up", text: args.text, standing: {} };
+    const at = this.d.turnStart?.(me) ?? null, now = this.now(), sender = forwardedSender({ replyToAsk: !!args.reply_to_ask, targetFlagged: flagged });
+    const read = (limit: number) => chatTail(options => paseo.agents.ref(me).timeline.refetch(options), limit), sources = this.d.sources ?? NO_SOURCES;
+    const look = () => theirMessages(read, me, sources, at === null ? null : { id: null, at }, now).catch(() => null);
+    let said = await look() ?? await look();
+    const heard = !!said?.some(m => m.heard), text = heard ? passedOn(args.text, now) : args.text, theirs = !!said?.some(m => !m.maybe);
+    const before = () => lastUnproven(read, me, sources, now).catch(() => null), last = said && !theirs && !said.some(m => m.unproven) ? await before() ?? await before() : false;
+    // Nobody could look at what came before: the same as a chat that can't be read.
+    if (last === null) said = null;
+    if (last || said?.some(m => m.unproven)) return { sender: "follow-up", text, mark: "unproven", standing: sender === "developer" ? { askOpen: true, askOpenWhy: "Somebody else runs this Slack app, so nobody can say that the developer wrote it. Their answer counts in Paseo." } : {} };
+    if (!said) return { sender: "follow-up", text, mark: "unchecked", standing: sender === "developer" ? { askOpen: true, askOpenWhy: "Your chat with the developer couldn't be read." } : {} };
+    if (sender !== "developer" || !heard && theirs) return { sender, text, standing: {} };
+    return { sender: "follow-up", text, standing: { askOpen: true, askOpenWhy: heard ? "The developer spoke it, and spoken words can be misheard." : "No message of the developer's that counts is in what you are answering now." } };
+  }
   /** Forward the developer's words. The inbox ledger records who sent it (the forwarded-message rule). */
   private async send(paseo: OverseerPaseo, s: OverseerState, args: SendArgs, /** From a card: where it was asked, kept with the card. */ pressed?: { origin: RelayOrigin | null; began: () => void }) {
-    const words = pressed ? pressedText : forwardText;
     if (args.agentId === s.agentId) throw new Error("That's you. Pick the agent that owns the work.");
+    const words = (text: string, mark?: "unproven" | "unchecked") => (pressed ? pressedText : mark === "unproven" ? unprovenText : mark ? uncheckedText : forwardText)(text);
     const agent = (await paseo.agents.ref(args.agentId).refresh().catch(() => null))?.agent;
     // An agent on another host (the app's rows say so): queued, delivered through that host's copy the next time the
     // app sees both (one-assistant-on-one-host). Its Needs-you row there clears when the developer's words arrive.
     const away = agent ? null : this.d.fleet?.hostOfAgent(args.agentId);
     if (away) {
-      const sender = forwardedSender({ replyToAsk: !!args.reply_to_ask, targetFlagged: !!away.rows?.find(r => r.agentId === args.agentId)?.ask });
+      const { sender, text: said, mark, standing } = await this.whose(paseo, s.agentId!, args, !!away.rows?.find(r => r.agentId === args.agentId)?.ask, !!pressed);
       pressed?.began();
-      await this.d.fleet!.queue(away, args.agentId, words(args.text), !pressed && sender === "developer" ? "developer" : undefined);
+      await this.d.fleet!.queue(away, args.agentId, words(said, mark), !pressed && sender === "developer" ? "developer" : undefined);
       // Queued isn't sent: it can still expire or be refused there, so a card that offers the same stays. Its answer has no way back.
       const asks = !args.reply_to_ask && (!!args.question || !!pressed?.origin);
-      return { sent: false, queued: true, agentId: args.agentId, host: away.label, ...(asks ? { answersBack: false, why: `It runs on ${away.label}.` } : {}),
-        next: `Tell the developer in one line: "Queued for ${away.label}; it goes out the next time the app sees ${away.label}."${asks ? ` ${NO_WAY_BACK}` : ""}` };
+      return { sent: false, queued: true, agentId: args.agentId, host: away.label, ...standing, ...(asks ? { answersBack: false, why: `It runs on ${away.label}.` } : {}),
+        next: `Tell the developer in one line: "Queued for ${away.label}; it goes out the next time the app sees ${away.label}."${mark === "unchecked" ? ` ${NOT_CHECKED}` : ""}${standing.askOpen ? ` ${ASK_STANDS}` : ""}${asks ? ` ${NO_WAY_BACK}` : ""}` };
     }
     if (!agent || agent.archivedAt) throw new Error(`Agent ${args.agentId} is gone or archived. Read workstreams again.`);
     const row = (await this.d.inbox.list()).rows.find(r => r.agentId === args.agentId);
-    const sender = pressed ? "follow-up" : forwardedSender({ replyToAsk: !!args.reply_to_ask, targetFlagged: !!row?.needs && !row.snooze });
+    const { sender, text: said, mark, standing } = await this.whose(paseo, s.agentId!, args, !!row?.needs && !row.snooze, !!pressed);
     // a-relay-carries-its-id-and-how-to-answer: what the developer asked (anything from a channel, or a question typed
     // to the Assistant, `question`) is a request with an id, and the message names it and the call that answers it, so
     // the answer comes back to the Assistant with where it was asked (answers-come-back-to-the-assistant). Where it was
@@ -719,7 +789,7 @@ export class Overseer {
     const developerAsked = !args.reply_to_ask && (!!origin || !!args.question);
     const relay = developerAsked && this.d.relay ? await this.d.relay({ agentId: args.agentId, ask: args.text, origin }) : null;
     const request = relay && "id" in relay ? relay.id : null;
-    const text = request ? relayPrompt({ id: request, ask: args.text, origin, ...(pressed ? { pressed: true } : {}) }) : words(args.text);
+    const text = request ? relayPrompt({ id: request, ask: said, origin, ...(pressed ? { pressed: true } : mark ? { [mark]: true } : {}) }) : words(said, mark);
     const messageId = request ?? randomUUID();
     try {
       pressed?.began();
@@ -750,10 +820,10 @@ export class Overseer {
     const next = !request ? `Tell the developer in one line: "Sent to ${where}${woke ? ` (waking ${who})` : ""}."`
       : args.question ? `D${later}` : `If this hands over work, tell the developer ${answerThere(origin)} in one line that ${where} is on it. If they asked a question, d${later}`;
     return {
-      sent: true, queued: !!this.d.enqueue, agentId: args.agentId, workspace: where, woke, clearsNeedsYou: sender === "developer",
+      sent: true, queued: !!this.d.enqueue, agentId: args.agentId, workspace: where, woke, clearsNeedsYou: sender === "developer", ...standing,
       ...(request ? { requestId: request, origin: origin?.channel ?? "paseo" } : {}),
       ...(relay && "refused" in relay ? { answersBack: false, why: relay.refused } : {}),
-      next: `${next}${relay && "refused" in relay ? ` ${NO_WAY_BACK}` : ""}`,
+      next: `${next}${mark === "unchecked" ? ` ${NOT_CHECKED}` : ""}${standing.askOpen ? ` ${ASK_STANDS}` : ""}${relay && "refused" in relay ? ` ${NO_WAY_BACK}` : ""}`,
     };
   }
 
@@ -906,7 +976,7 @@ export class Overseer {
     // The developer's words go to the new agent as theirs, and the issues by their keys: the agent reads those itself
     // (the-overseer-starts-what-the-developer-asked). The Assistant's task goes along as its own brief, never as the
     // developer's note. Work with no issue has no other home, so its task text is the source.
-    const where = resolveDispatchHost(args.host, this.d.fleet?.record?.() ?? null, "start_workspace");
+    const where = resolveDispatchHost(args.host, this.d.fleet?.record?.(args.host) ?? null, "start_workspace");
     if (where.kind === "refused") throw new Error(where.message);
     const { key, keys, also, brief, note } = await this.startWords(paseo, s, args, where.kind === "other" ? taskRef : task => askedKeys(parseSource(task), []));
     const source = key ?? args.task!;

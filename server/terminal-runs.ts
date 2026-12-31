@@ -3,7 +3,7 @@ import { mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { isTheCommand, leadWords, shellReports, terminalEnds, terminalEvents, type TerminalEnd, type TerminalEvent } from "../shared/terminal-run";
 import { checkedCommand, commandKey, terminalName } from "../shared/terminal-command";
-import { isSignIn, SCREEN_ROWS } from "../shared/terminal-screen";
+import { endsAt, isSignIn, SCREEN_ROWS, siteName } from "../shared/terminal-screen";
 import { outputOf, promptOf, withoutSecrets, type RunFrom, type SavedOutput } from "../shared/terminal-output";
 import { CANT_RUN, type LastingApi } from "./lasting-api";
 import { SHELL_FILES } from "./terminal-shell";
@@ -183,8 +183,14 @@ export class TerminalRuns {
     if (!out) { run.signIn = true; await this.save(id, run); return null; }
     return out.text ? this.o.save(run, end, { ...out, text: withoutSecrets(out.text) }).catch(() => null) : null;
   }
+  /** Its sign-in came back: it waits for nobody, also when the command prints nothing about it, unless it printed another one since. */
+  async answered(terminal: string, printed: string): Promise<void> {
+    for (const [id, run] of this.runs) if (run.terminal === terminal) { const s = this.signIns.get(id) ?? new SignInWait(run.command, run.over); this.signIns.set(id, s); s.over(printed); run.over = !s.open; await this.save(id, run); this.o.signInOver?.(terminal); }
+  }
   /** Whether this address on that terminal is a sign-in that is over. */
   signInOver(terminal: string, address: string): boolean { return [...this.runs].some(([id, r]) => r.terminal === terminal && !!this.signIns.get(id)?.past.has(address)); }
+  /** The printed addresses of that terminal's sign-ins that ended on this computer and are over. */
+  cameBack(terminal: string): string[] { return [...this.runs].flatMap(([id, r]) => r.terminal === terminal ? [...this.signIns.get(id)?.past ?? []].filter(k => siteName(k) && endsAt(k)) : []); }
   /** This terminal showed a sign-in. */
   async signedIn(terminal: string): Promise<void> { for (const [id, run] of this.runs) if (run.terminal === terminal && !run.signIn) { run.signIn = true; await this.save(id, run); } }
   /** Whether a card's command still has a run that will hear its end. */
@@ -275,6 +281,8 @@ export class TerminalRuns {
     if (!watch) this.watches.set(id, watch = (this.o.watch ?? ((pid, command, lines, signIn) => new AskWatch(pid, command, lines, undefined, signIn)))(ready.pid, run.command, () => this.lines(run, -SCREEN_ROWS), signIn));
     const over = signIn.past.size, asks = await watch.look();
     if (signIn.past.size !== over) { run.over = true; await this.save(id, run); this.o.signInOver?.(run.terminal!); }
+    // A new one since: after a restart it still waits.
+    else if (run.over && signIn.open) { run.over = false; await this.save(id, run); }
     // It ended while we looked: its end is told next, never that it asks.
     if ((await this.events(id))?.at(-1)?.kind !== "start") return;
     if (asks !== !!run.asks) { run.asks = asks; await this.save(id, run); await this.o.asks?.(run); }

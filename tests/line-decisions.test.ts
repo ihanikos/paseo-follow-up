@@ -452,6 +452,6 @@ test("the worker gives both lines the question as it is now, and passes a dry ru
   const src = await readFile("index.server.ts", "utf8");
   for (const tool of ["telegram", "slack"]) assert.match(src, new RegExp(`handle\\(rpc\\.${tool}SendRpc, async [^\\n]+\\n[^\\n]*await mustGo\\("${tool}_send"`), "a wrong call is told how before anything is read or sent, a dry run too");
   // What went comes back from the send, for the read-back only: nothing filters it a second time, and no tool answers it raw.
-  assert.equal(src.split("const { read, ...went } = await inbound.reply(").length, 3); assert.equal(src.split("before: !!r.duplicate, read: r.read }").length, 3);
+  assert.equal(src.split("const { read, ...went } = await inbound.reply(").length, 3); assert.equal((src + await readFile("server/slack-asks.ts", "utf8")).split("before: !!r.duplicate, read: r.read }").length, 3);
   assert.equal(src.split("question: decisionNow").length, 3); assert.equal(src.split("items, { dry })").length, 3);
 });

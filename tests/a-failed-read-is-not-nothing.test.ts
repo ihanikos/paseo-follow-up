@@ -3,7 +3,7 @@
 // nothing that was saved is written over. Local fakes and invented data only; a folder in the file's place stands in for the error.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { copyFile, lstat, mkdir, readFile, rename, symlink, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { TelegramChannel } from "../server/telegram";
 import { TelegramInbound } from "../server/telegram-inbound";
@@ -14,6 +14,7 @@ import { botKey } from "../server/telegram-poller";
 import { fakeTelegram } from "./support/fake-telegram";
 import { dmEvent, FAKE_APP, FAKE_BOT_USER, FAKE_DEVELOPER, FAKE_TEAM, fakeSlack } from "./support/fake-slack";
 import { tempDir, trackPersistence } from "./support/store-temp-dir";
+import { unreadable } from "./support/unreadable";
 import { until } from "./support/until";
 import { JsonFileStore } from "../server/json-file-store";
 import { NotRead } from "../server/kept-file";
@@ -22,11 +23,6 @@ import { BUNDLE_FILE, DecisionBundle } from "../server/decision-bundle";
 import { ANSWERS_FILE, AnswersBack } from "../server/answers-back";
 import { z } from "zod";
 
-/** The file can't be read until the returned function is called. Swapped in one step each way: it is never missing in between. */
-async function unreadable(path: string): Promise<() => Promise<void>> {
-  await copyFile(path, `${path}.away`); await mkdir(`${path}.folder`); await symlink(`${path}.folder`, `${path}.link`); await rename(`${path}.link`, path);
-  return async () => { assert.ok((await lstat(path)).isSymbolicLink(), "nothing was saved over it"); await rename(`${path}.away`, path); };
-}
 const save = async (path: string, value: unknown) => { await mkdir(dirname(path), { recursive: true }); await writeFile(path, typeof value === "string" ? value : JSON.stringify(value)); };
 const saved = async (path: string) => JSON.parse(await readFile(path, "utf8"));
 const FAST = { min: 20, max: 60 };

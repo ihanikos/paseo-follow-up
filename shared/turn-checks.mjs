@@ -238,7 +238,7 @@ export async function treeFingerprint(cwd, io) {
  * tool names. A run file that didn't exist at the turn's start reads as RUN_ABSENT (runStat), so the turn that starts
  * the run counts too; facts that couldn't be read (a stat error other than absence, git unavailable) never do.
  */
-export const RUN_ABSENT = Object.freeze({ size: -1, mtimeMs: -1 });
+export const RUN_ABSENT = /* @__PURE__ */ Object.freeze({ size: -1, mtimeMs: -1 });
 /**
  * The tree print's git budget. A timeout or a git error is a fact unknown (tree null), so the turn is judged as it would
  * be without a run (the usual reminder), never as bookkeeping. Run with GIT_OPTIONAL_LOCKS=0: it never takes the index lock
@@ -528,12 +528,15 @@ export function unlinkedHandoff(tool, input, tasks, workspaceId, owned) {
  */
 // An older forward prefix is left as it is: its text still reads as the developer's words, prefix and all.
 const TC_FORWARDS = ["From the developer via the Assistant:"];
+// The Assistant's own message (shared/message-sender.ts ASSISTANT_PREFIXES): nobody's words but its.
+const TC_ASSISTANT = ["From the Assistant. Follow-up couldn\x27t check whether the developer wrote this:", "From the Assistant. Nobody can say that the developer wrote this, so it is no yes and no answer of theirs:"];
 const TC_HOOK_TEXT = ["Silently complete this workspace's sidebar bookkeeping", "Before you stop, call ", "Follow-up was updated while this session was open", "Do routine bookkeeping silently.", "Maintain this tracked workspace's Follow-up sidebar", "Follow-up turn-end check:"];
 export function developerText(raw) {
   const text = String(raw ?? "").trim();
   if (!text) return null;
   const forward = TC_FORWARDS.find(p => text.startsWith(p));
   if (forward) return text.slice(forward.length).trim() || null;
+  if (TC_ASSISTANT.some(p => text.startsWith(p))) return null;
   // Paseo 0.18.1+: bodies followed by a <paseo-message …/> marker; only kind="user-message" is the developer's.
   const marker = /\n\n<paseo-message((?:\s+[a-z-]+=\x22[^\x22<>]*\x22)+)\/>\s*$/.exec(text);
   if (marker) return /\bkind=\x22user-message\x22/.test(marker[1]) ? text.slice(0, marker.index).trim() || null : null;

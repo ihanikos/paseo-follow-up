@@ -8,10 +8,11 @@ import { randomUUID } from "node:crypto";
 import { AUTO_BASELINE_MAX, AUTO_BASELINE_SETTLE_MS, completionBlockers, completionCheck, completionGate, DONE_CHECK_DECLARED, revokesDone, type CompletionGate, type Workspace, type State, type Batch, type Task, ASSISTANT_KEY, holderOf, questionHolders } from "../shared/model";
 import { Store } from "./store";
 import { Github } from "./github";
-import { forgeOf, sameRepo } from "../shared/forge";
+import { forgeOf, samePrKey, sameRepo } from "../shared/forge";
 import { prRoutes } from "../shared/coordination";
-import { dueOwnerRepairs, ownerPrs, planOwnerRepairs, repairAgentIds, withOwner, type RepairAgent, type RepairAgents } from "../shared/owner-repairs";
+import { dueOwnerRepairs, ownerPrs, planOwnerRepairs, repairAgentIds, withOwner, type RepairAgent, type RepairAgents, type RepairLeads } from "../shared/owner-repairs";
 import { OwnerRepairs } from "./owner-repairs";
+import type { PrOpeners } from "./pr-openers";
 import { batchPrompt, messageText, openTasks, tasksFor, isRecovery, needsPrObservations, type TaskWording, sentForThisRequest } from "./tasks";
 import { isDue, pressedLine, withoutPlans, type Shown } from "./held-plans";
 import { answerRecipients, archivedAnswerError, developerAnswer, dismissQuestion, undoDismiss, syncTaskQuestions, type AnswerAction } from "./questions";
@@ -24,6 +25,7 @@ import type { CheckWatches } from "./check-watches";
 import type { ScheduledTasks } from "./scheduled-tasks";
 import type { StopClock } from "./stop-clock";
 import type { TaskUpdates } from "./task-updates";
+import type { WaitWakes } from "./wait-wakes";
 import type { LandedCloses } from "./landed-closes";
 import type { OutdatedAsks } from "./outdated-asks";
 import type { MessageQueue, Resolution, Target } from "./message-queue";
@@ -73,6 +75,8 @@ export interface Runtime {
 const GONE_REASON = "The main agent's conversation no longer exists, so Follow-up stopped sending to it. Start a new agent in this workspace to continue.";
 /** A batch that asks the agent to verify it's finished and declare Done. These never go out on their own. */
 export { interruptionHold };
+/** What a pass read for its owner repairs: the agents, and who is above each. */
+type RepairRead = { agents: RepairAgents; leads: RepairLeads };
 export interface Gateway {
   /** `scope`: a nudge's pass, only those workspaces and only reads already in hand (a-nudge-costs-its-workspace). */
   discover?(state: State, workspaceId?: string, scope?: { workspaces: ReadonlySet<string> }): Promise<DiscoveredWorkspace[]>;
@@ -105,6 +109,8 @@ export interface Gateway {
    * can't take one (archived, gone, failed, or not in use lately). Throws when Paseo couldn't say. Absent: none are sent.
    */
   repairAgent?(agentId: string, o?: { fresh?: boolean }): Promise<RepairAgent | null>;
+  /** The agent that started this one. */
+  parentOf?(agentId: string): Promise<string | null>;
 }
 
 /**
@@ -161,6 +167,8 @@ export function isHot(w: Workspace): boolean {
 /** The longest an untouched workspace goes without a full observation pass (its time-based rules run then). */
 export const OBSERVE_FULL_MS = 60_000;
 
+/** How long who started an agent is kept: a detached agent has none any more. */
+const PARENT_KEPT_MS = 10 * 60_000;
 /** activate()'s refusal when the workspace was opted out while its discovery ran. */
 export const FOLLOW_TURNED_OFF = "A newer Follow choice replaced this one";
 
@@ -337,6 +345,7 @@ export class Engine {
     // Dormant workspaces stay listed but cost nothing: no PR or agent observation until they're active again.
     let current = await this.store.snapshot();
     if (this.gateway.reopenable && current.workspaces.some(w => w.enable_tracking && w.archived) && await this.reopenArchived(current)) current = await this.store.snapshot();
+    if (await this.openers?.stamp(current, (id, work) => this.store.mutateWorkspace(id, work)).catch(() => false)) current = await this.store.snapshot();
     // a-map-by-id-forgets-what-is-gone: a PR an agent waits on is kept too, tracked or not.
     // A PR an agent's answer waits for (a-person-wait-ends-with-its-pr) is read beside the workspace's own, and kept the same way.
     const waitsFor = new Map(current.workspaces.filter(w => w.enable_tracking && !w.archived && !w.dormant).map(w => [w.id, parkedOutside(w)] as const));
@@ -410,7 +419,7 @@ export class Engine {
         reconcileSubmittedStacks(w);
         inferBaseChains(w);
         if (w.archived) return;
-        this.reconcile(w, repairAgents ?? undefined);
+        this.reconcile(w, repairAgents ?? undefined, saved);
         pruned.push(...pruneUnsent(w));
         syncTaskQuestions(w, this.now());
         const unacknowledged = w.batches.find(b => b.state === "sent" && !isRecovery(b));
@@ -480,7 +489,7 @@ export class Engine {
             if (b?.state === "pending") b.refusal = { reason, at: new Date(this.now()).toISOString() };
           });
         });
-      if (repairAgents) await this.sendOwnerRepairs(findWorkspace(await this.store.snapshot(), original.id), repairAgents);
+      if (repairAgents) await this.sendOwnerRepairs(findWorkspace(await this.store.snapshot(), original.id), repairAgents.agents);
       // A repair the queue holds for its agent (a running turn, Session Guard, a permission prompt) goes as soon as this
       // tick sees the agent free, never on the retry ladder's next step (up to 5 min later; 2026-11-16 harness: a repair
       // held by Session Guard, and once one held by a turn, waited out the ladder after the agent was idle). The holds
@@ -522,6 +531,8 @@ export class Engine {
   stopClock: Pick<StopClock, "evaluate"> | null = null;
   /** The task is the report (server/task-updates.ts): looked at after every pass, at most once a minute. */
   taskUpdates: Pick<TaskUpdates, "evaluate"> | null = null;
+  /** A waiting task wakes its own agent (server/wait-wakes.ts): looked at after every pass, at most once a minute. */
+  waitWakes: Pick<WaitWakes, "evaluate"> | null = null;
   /** Landed work closes itself (server/landed-closes.ts): planned after every pass, at most every 5 min. */
   landedCloses: Pick<LandedCloses, "evaluate"> | null = null;
   /** Asks a fact settled (server/outdated-asks.ts): planned after every pass, at most every 5 min. */
@@ -565,6 +576,7 @@ export class Engine {
     if (this.scheduledTasks && !this.stopped) await this.scheduledTasks.evaluate(affected).catch(error => console.warn(`[follow-up] couldn't send the scheduled tasks: ${error instanceof Error ? error.message : String(error)}`));
     if (this.stopClock && !this.stopped) await this.stopClock.evaluate();
     if (this.taskUpdates && !this.stopped) await this.taskUpdates.evaluate();
+    if (this.waitWakes && !this.stopped) await this.waitWakes.evaluate();
     if (this.landedCloses && !this.stopped) await this.landedCloses.evaluate();
     if (this.outdatedAsks && !this.stopped) await this.outdatedAsks.evaluate();
     if (this.finishGit && !this.stopped) await this.finishGit.evaluate().catch(error => console.warn(`[follow-up] couldn't read git for finished workspaces: ${error instanceof Error ? error.message : String(error)}`));
@@ -627,14 +639,41 @@ export class Engine {
     return runningAutoTurns(live, now, inFlight) + ahead < limit;
   }
   /** The agents this workspace's owner repairs need, as Paseo's list has them now. Null: none to plan for. */
-  private async repairAgents(w: Workspace): Promise<RepairAgents | null> {
+  private async repairAgents(w: Workspace): Promise<RepairRead | null> {
     if (!this.gateway.repairAgent) return null;
     const ids = repairAgentIds(w);
-    if (!ids.length) return w.ownerRepairs ? {} : null;
-    const out: Record<string, RepairAgent | null> = {};
-    for (const id of ids) { const a = await this.gateway.repairAgent(id).catch(() => undefined); if (a !== undefined) out[id] = a; }
-    return out;
+    if (!ids.length) return w.ownerRepairs ? { agents: {}, leads: {} } : null;
+    const agents: Record<string, RepairAgent | null> = {}, leads: Record<string, string[]> = {}, asked = new Set<string>();
+    const read = async (id: string) => {
+      if (!asked.has(id)) { asked.add(id); const a = await this.gateway.repairAgent!(id).catch(() => undefined); if (a !== undefined) agents[id] = a; }
+      return agents[id];
+    };
+    for (const id of ids) {
+      await read(id);
+      // Up to the main agent: whoever stands in for this one, or hears when nothing moves, is on the way.
+      const above: string[] = [], seen = new Set([id]);
+      for (let at = await this.parentOf(id); at && !seen.has(at) && seen.size < 9; at = await this.parentOf(at)) {
+        seen.add(at);
+        if (at === w.mainAgentId || await read(at)) above.push(at);
+        if (at === w.mainAgentId) break;
+      }
+      if (above.length) leads[id] = above;
+    }
+    return { agents, leads };
   }
+  /** Who started each agent rarely changes (an agent can be detached), so Paseo is asked every ten minutes. Emptied when it grows past any list of agents in use. */
+  private parents = new Map<string, { id: string | null; at: number }>();
+  private async parentOf(id: string): Promise<string | null> {
+    const known = this.parents.get(id);
+    if (known && cacheAge(this.now(), known.at) < PARENT_KEPT_MS || !this.gateway.parentOf) return known?.id ?? null;
+    const parent = await this.gateway.parentOf(id).catch(() => undefined);
+    if (parent === undefined) return known?.id ?? null;
+    if (this.parents.size >= 2_000) this.parents.clear();
+    this.parents.set(id, { id: parent, at: this.now() });
+    return parent;
+  }
+  /** Who opened each PR (server/pr-openers.ts), put on the PRs before a pass plans. */
+  openers: Pick<PrOpeners, "stamp"> | null = null;
   /** Repairs to PRs' own agents: the queue's `pr-repair` channel. */
   private ownerRepairs = new OwnerRepairs({
     snapshot: () => this.store.snapshot(), mutate: (id, work) => this.store.mutateWorkspace(id, work),
@@ -1078,7 +1117,7 @@ export class Engine {
    * a PR it just merged ("Restack #3 after #2 merged") stayed in Tasks and Needs you until the nudged tick.
    */
   settleTasks(w: Workspace): void { if (w.enable_tracking && !w.archived) this.reconcile(w); }
-  private reconcile(w: Workspace, repairAgents?: RepairAgents): void {
+  private reconcile(w: Workspace, repairAgents?: RepairRead, all?: State): void {
     // Before anything plans a send, the main agent's or the PR's own agent's.
     let tasks = openTasks(w, this.now(), this.wording).filter(t => !sentForThisRequest(w, t));
     // Invariant 203: Auto-send's baseline. Turned on (an install, or the switch), it takes the conditions its first
@@ -1101,7 +1140,7 @@ export class Engine {
       }
     }
     // a-repair-goes-to-the-prs-agent: only a pass that read the agents plans; any other keeps what they have.
-    if (repairAgents) planOwnerRepairs(w, tasks, repairAgents, { now: this.now(), held: this.autoSendsHeld(), onQueue: id => this.ownerRepairs.onQueue(w.id, id), unsent: id => this.ownerRepairs.unsent(w.id, id), delivered: id => this.ownerRepairs.delivered(w.id, id), mainQueued: id => ["queued", "sending", "uncertain"].includes(this.queue?.get(repairItemId(w.id, id))?.state ?? ""), id: randomUUID });
+    if (repairAgents) planOwnerRepairs(w, tasks, repairAgents.agents, { leads: repairAgents.leads, elsewhere: (agentId, key) => !!all?.workspaces.some(x => x.id !== w.id && x.mainAgentId === agentId && x.enable_tracking && !x.archived && !x.dormant && x.enable_auto_sends && x.prs.some(p => samePrKey(p.key, key))), now: this.now(), held: this.autoSendsHeld(), onQueue: id => this.ownerRepairs.onQueue(w.id, id), unsent: id => this.ownerRepairs.unsent(w.id, id), delivered: id => this.ownerRepairs.delivered(w.id, id), mainQueued: id => ["queued", "sending", "uncertain"].includes(this.queue?.get(repairItemId(w.id, id))?.state ?? ""), id: randomUUID });
     if (w.ownerRepairs) { const theirs = withOwner(w); tasks = tasks.filter(t => !theirs.has(conditionId(t))); }
     // Hysteresis: a queued Done check survives the agent's own turns; only a real change (new work, Done) ends it.
     const queuedCheck = w.batches.find(b => b.state === "pending" && completionCheck(b));
