@@ -521,6 +521,8 @@ instructions say the same whatever the setting (invariant `answers-wait-on-one-c
   resolve. A read that fails posts nothing. An answer an agent writes with `gh`, where the setting allows it, doesn't pass here.
 - **Agents may answer by now**: once the developer turns that on, the answers that wait go out by themselves, those that
   still fit their thread, and the card closes. Never the Assistant's, nor those of a card they pressed, turned down or dismissed.
+  The setting is read again right before each answer, an agent's own too: turned off meanwhile, the rest waits for a press.
+  A workspace that is archived sends nothing by itself.
 - **Not now**, or Dismiss: the texts are deleted, and the thread isn't asked about again until somebody writes in it or edits
   its newest comment. Dismiss keeps them for one minute, so Undo brings the card back whole, also when the comment was edited meanwhile and a newer answer stands beside it; after that Undo says that they
   are gone. Words or a picture added to the press send nothing: the agent reads them and prepares its answers again.

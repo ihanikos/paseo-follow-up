@@ -457,6 +457,9 @@ test("a permission for one thread isn't used up by an answer that wasn't sent", 
   assert.equal(no.ran, false); assert.match(no.why!, /couldn't be read/);
   await f.reply("T1"); assert.deepEqual([f.w.sent, await f.open()], [["T1: Renamed T1."], []], "the same permission still stands");
   assert.equal((await f.reply("T1", "Once more.")).prepared, true, "and is used once"); assert.equal(f.w.sent.length, 1);
+  // Nobody knows whether this one went out, so it stays used.
+  const g = await world(t, { threads: 1 }); g.w.allows = f.w.allows; g.w.lose = "not"; await assert.rejects(g.reply("T1"), /socket hang up/); g.w.lose = null;
+  assert.deepEqual([(await g.reply("T1")).prepared, g.w.sent], [true, []]);
 });
 
 test("the tick in New is that agent's, on that pull request only, whatever the case of its name", () => {
@@ -759,9 +762,38 @@ test("agents may no longer answer there while what waited goes out: the rest wai
   assert.deepEqual([f.w.sent, (await f.card()).id], [[], q.id], "taken back before the first one: the card stays as it is");
   f.w.config = picked("agent"); f.w.during = async () => { f.w.config = picked("ask"); }; await f.answers().pass();
   assert.deepEqual(f.w.sent, ["T1: Renamed T1."]); assert.match(text(await f.card()), /Renamed T2/); assert.doesNotMatch(text(await f.card()), /Renamed T1/);
-  const a = await world(t, { threads: 1 }); await a.reply("T1"); await a.end();
-  await a.store.mutateWorkspace("workspace", x => { x.archived = true; }); a.w.config = picked("agent"); await a.answers().pass();
-  assert.deepEqual([a.w.sent, JSON.parse(await a.file()).groups], [[], []]);
+  // Their press on the rest doesn't go by the setting.
+  await f.press((await f.card()).id); assert.deepEqual(f.w.sent, ["T1: Renamed T1.", "T2: Renamed T2."]);
+  const u = await world(t, { threads: 1 }); await u.reply("T1"); await u.end(); const uq = await u.card();
+  u.w.wait = new Promise<void>(r => { go = r; }); u.w.config = picked("agent");
+  const unread = u.answers().pass(); await until(() => u.w.waits === 1, "the thread is being read"); u.w.config = null as never; go(); await unread;
+  assert.deepEqual([u.w.sent, (await u.card()).id], [[], uq.id], "a setting that can't be read is off");
+  const r = await world(t, { threads: 1 }); await r.reply("T1"); await r.resolve("T1"); await r.end();
+  r.w.config = picked("agent"); r.w.during = async () => { r.w.config = picked("ask"); }; await r.answers().pass();
+  assert.deepEqual(r.w.sent, ["T1: Renamed T1."], "the thread stays open"); assert.match((await r.card()).background ?? "", /Sent, but the thread isn't resolved/);
+});
+
+test("no answer goes out by itself for a workspace that is archived, before or in the middle", async t => {
+  const archive = (f: Awaited<ReturnType<typeof world>>) => f.store.mutateWorkspace("workspace", x => { x.archived = true; });
+  const a = await world(t, { threads: 1 }); await a.reply("T1"); await a.end(); await archive(a);
+  a.w.config = picked("agent"); await a.answers().pass(); assert.deepEqual([a.w.sent, JSON.parse(await a.file()).groups], [[], []]);
+  const b = await world(t, { threads: 1 }); await b.reply("T1"); await b.end();
+  let go = () => {}; b.w.wait = new Promise<void>(r => { go = r; }); b.w.config = picked("agent");
+  const pass = b.answers().pass(); await until(() => b.w.waits === 1, "the thread is being read"); await archive(b); go(); await pass;
+  assert.deepEqual([b.w.sent, JSON.parse(await b.file()).groups], [[], []]);
+  const c = await world(t, { threads: 2 }); await c.reply("T1"); await c.reply("T2"); await c.end(); const asked = c.w.asked.length;
+  c.w.config = picked("agent"); c.w.during = () => archive(c); await c.answers().pass();
+  assert.deepEqual([c.w.sent, await c.open(), c.w.asked.length], [["T1: Renamed T1."], [], asked], "and nobody is asked there");
+});
+
+test("an agent's own answer or resolve goes by the setting as it is right before it goes out", async t => {
+  for (const later of [picked("ask"), null as never]) for (const what of ["pr_reply", "pr_resolve"] as const) {
+    const f = await world(t, { threads: 1, config: picked("agent") }), confirm = await f.plans(what, { key: KEY, thread: "T1", ...(what === "pr_reply" ? { body: "Renamed T1." } : { resolved: true }) });
+    let go = () => {}; f.w.wait = new Promise<void>(r => { go = r; });
+    const sent = confirm(); await until(() => f.w.waits === 1, "the thread is being read"); f.w.config = later; go();
+    const out = await sent; assert.deepEqual([out.ran, out.prepared, f.w.sent], [false, true, []], what);
+    await f.end(); await f.press((await f.card()).id); assert.deepEqual(f.w.sent, [what === "pr_reply" ? "T1: Renamed T1." : "T1 resolved"]);
+  }
 });
 
 test("the setting is turned on in the same moment as the press on Send them: each thread gets its answer once, whichever comes first", async t => {

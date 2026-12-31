@@ -47,7 +47,7 @@ type File = { version: 1; groups: Group[]; used: Used[]; /** The comments Follow
 /** A thread as an agent's dry run showed it; no `newest`: that couldn't be read. */
 export type SeenThread = { newest?: string; resolved?: boolean };
 /** Nothing was written, so a permission that was used for it is given back (`posted`, server/their-word-gate.ts). */
-export class HeldBack extends Error { readonly posted = false; constructor(readonly reply: Record<string, unknown>) { super(String(reply.why)); } }
+export class HeldBack extends Error { readonly posted = false; constructor(readonly reply: Record<string, unknown>, /** The setting that allowed it is off by now. */ readonly off = false) { super(String(reply.why)); } }
 
 export type AnswersDeps = {
   directory: string;
@@ -196,7 +196,7 @@ export class PrAnswers {
    * presses, as every answer goes through this one queue, and reads the thread right before: `write` runs only while the
    * thread is as the agent's dry run showed it. Its very text there already: nothing is written, and it hears that.
    */
-  direct(key: string, thread: string, a: { act: "reply" | "resolve"; body?: string; by: string; saw: SeenThread }, write: () => Promise<{ out: unknown; comment?: string }>): Promise<unknown> {
+  direct(key: string, thread: string, a: { act: "reply" | "resolve"; body?: string; by: string; saw: SeenThread; /** By the setting: whether it still allows it. */ may?: () => Promise<boolean> }, write: () => Promise<{ out: unknown; comment?: string }>): Promise<unknown> {
     return this.turn(async () => {
       const no = (why: string, next = ""): never => { throw new HeldBack({ ran: false, why, next: [NOTHING_SENT, next, NO_OTHER_WAY].filter(Boolean).join(" ") }); };
       let now: Tails;
@@ -212,6 +212,7 @@ export class PrAnswers {
       const since = t.comments.slice(t.comments.findIndex(c => c.id === a.saw.newest) + 1), ours = new Set([...file.ours ?? [], ...file.used.map(u => ({ id: u.comment }))].map(c => c.id));
       if (last.id !== a.saw.newest && !(a.act === "resolve" && since.every(c => ours.has(c.id)))) return no("Somebody wrote in this thread since you read it, or another answer went out there.", "Read pr_detail again, then answer only what is still open.");
       if (a.act === "reply" && t.resolved && !a.saw.resolved) return no("The thread was resolved since you read it.", "Read pr_detail again, then answer only what is still open.");
+      if (a.may && !await a.may().catch(() => false)) throw new HeldBack({ ran: false, why: "The setting changed meanwhile: agents don't answer here by themselves any more.", next: `${NOTHING_SENT} Send it again.` }, true);
       const { out, comment } = await write();
       if (comment) await this.wrote(comment, a.by, thread).catch(error => this.failed(error));
       return out;
@@ -333,15 +334,14 @@ export class PrAnswers {
    */
   private async release(): Promise<void> {
     for (const { workspaceId, key } of [...(await this.load()).groups]) {
-      if (workspaceId === ASSISTANT_KEY || !(await this.group(workspaceId, key))?.answers.some(a => a.state === "waiting") || !await this.d.allowed(key).catch(() => false)) continue;
+      if (workspaceId === ASSISTANT_KEY || !(await this.group(workspaceId, key))?.answers.some(a => a.state === "waiting") || !await this.byItself(workspaceId, key)) continue;
       const went = await this.turn(async () => {
         await this.settle(workspaceId);
         const waiting = (await this.group(workspaceId, key))?.answers.filter(a => a.state === "waiting") ?? [];
         // Unread, everything stays as it is, the card too: the next pass tries again.
         const now = waiting.length ? await this.d.tails(key, waiting.map(a => a.thread)).catch(() => null) : null;
-        const holder = holderOf(await this.d.store.snapshot(), workspaceId);
         // Read again here: its turn and the threads took a while, and they may have taken it back meanwhile.
-        if (!now || !holder || holder.archived || !await this.d.allowed(key).catch(() => false)) return false;
+        if (!now || !await this.byItself(workspaceId, key)) return false;
         const dismissed = await this.d.store.mutateWorkspace(workspaceId, w => {
           const cards = w.questions.filter(q => cardOf(q) && same(cardOf(q)!.key, key));
           // Whatever they pressed meanwhile decides.
@@ -359,8 +359,13 @@ export class PrAnswers {
         await this.change(f => { const g = PrAnswers.of(f, workspaceId, key, this.iso()); for (const a of on) delete g.ended[a.id]; });
         return true;
       });
-      if (went) await this.ask(workspaceId, key);
+      if (went && !holderOf(await this.d.store.snapshot(), workspaceId)?.archived) await this.ask(workspaceId, key);
     }
+  }
+  /** Whether an answer may go out there right now though nobody pressed. A setting that can't be read is off. */
+  private async byItself(workspaceId: string, key: string): Promise<boolean> {
+    const holder = holderOf(await this.d.store.snapshot(), workspaceId);
+    return !!holder && !holder.archived && await this.d.allowed(key).catch(() => false);
   }
 
   /** Each answer that still fits, one after another. Nothing at all when the threads can't be read. `read`: nobody pressed, and this was just read. */
@@ -397,13 +402,13 @@ export class PrAnswers {
       const why = noLongerFits(there ? { ...rest, last: there.id } : a, now);
       if (why) { await end(a, `Not sent. ${why}`, "gone", !!read); continue; }
       // Nobody pressed, so it goes by the setting as it is now. The rest waits for a press.
-      if (read && !await this.d.allowed(key).catch(() => false)) break;
+      if (read && !await this.byItself(workspaceId, key)) break;
       if (!waits.has(a.id)) { await end(a, "Not sent. The agent changed this answer after you pressed.", "gone", !!read); continue; }
       this.mine.add(a.id);
       try {
         await patch(g => { const kept = g.answers.find(x => x.id === a.id); if (kept) { kept.state = "sending"; kept.sent = this.iso(); } });
         try { began(); } catch (error) { await patch(g => { const kept = g.answers.find(x => x.id === a.id); if (kept) kept.state = "waiting"; }); throw error; }
-        const went = await this.one(key, rest);
+        const went = await this.one(key, rest, read ? () => this.byItself(workspaceId, key) : undefined);
         await end(a, went.why, went.state);
       } finally { this.mine.delete(a.id); }
     }
@@ -411,7 +416,7 @@ export class PrAnswers {
     return { results };
   }
   /** Any error is checked against the thread first: only a refusal GitHub stated, with nothing there, means that it wasn't sent. */
-  private async one(key: string, a: Answer): Promise<{ why: string | null; state: "sent" | "gone" | "unknown" }> {
+  private async one(key: string, a: Answer, /** Asked once more before the resolve, when nobody pressed. */ may?: () => Promise<boolean>): Promise<{ why: string | null; state: "sent" | "gone" | "unknown" }> {
     const refused = (error: unknown) => (error as { posted?: unknown } | null)?.posted === false;
     if (a.body !== null) try {
       const comment = (await this.d.reply(key, a.thread, a.body) as { comments?: { id?: string }[] } | null | undefined)?.comments?.at(-1)?.id;
@@ -420,6 +425,7 @@ export class PrAnswers {
       const now = await this.look(key, a);
       if (!now?.text) return now && refused(error) ? { why: `Not sent. ${line(error)}`, state: "gone" } : { why: `Nobody knows whether it was sent: ${UNCLEAR} Look there first.`, state: "unknown" };
     }
+    if (a.resolve && a.body !== null && may && !await may()) return { why: "Sent, but the thread isn't resolved: agents don't answer here by themselves any more.", state: "gone" };
     if (a.resolve) try { await this.d.resolve(key, a.thread); } catch (error) {
       const now = await this.look(key, a), known = now && refused(error);
       if (now?.resolved) return { why: null, state: "sent" };

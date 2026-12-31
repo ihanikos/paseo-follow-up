@@ -265,7 +265,11 @@ export class StepGate {
     // Fix only and Off leave comments to people: the tool's own handler says so (server/pr-inbox.ts).
     const flow = repo ? await this.d.workflow(repo).catch(() => null) : null;
     if (flow?.reviewComments && flow.reviewComments !== "reply") return work();
-    if (await this.allowed(act, "reply").catch(() => false)) return heard(noting("setting"));
+    if (await this.allowed(act, "reply").catch(() => false)) return heard(() => noting("setting")().catch(error => {
+      // Taken back while it waited its turn: as if it were asked now.
+      if (error instanceof HeldBack && error.off) return this.reply(caller, act, call, work);
+      throw error;
+    }));
     const given = reopens ? null : await this.d.allows?.(caller, key).catch(() => null), on = given?.threads.find(t => t.id === thread);
     if (given && on && await this.d.answers.use(given.id, key, thread, what, on.last).catch(() => false)) return heard(() => noting(given.id)().catch(async error => {
       if ((error as { posted?: unknown } | null)?.posted === false) await this.d.answers.unused(given.id, thread, what).catch(() => undefined);
@@ -312,7 +316,7 @@ export class StepGate {
         const out = await work(answer => { saw?.(answer); if (reply) comment = (answer as { thread?: { comments?: { id: string }[] } } | null)?.thread?.comments?.at(-1)?.id; });
         return { out, ...(comment ? { comment } : {}) };
       };
-      const out = seen ? await this.d.answers.direct(key, thread, { act: reply ? "reply" : "resolve", ...(reply ? { body } : {}), by, saw: seen }, write) : (await write()).out;
+      const out = seen ? await this.d.answers.direct(key, thread, { act: reply ? "reply" : "resolve", ...(reply ? { body } : {}), by, saw: seen, ...(by === "setting" ? { may: () => this.allowed(act, "reply") } : {}) }, write) : (await write()).out;
       await this.d.answers.done(key, thread).catch(() => undefined);
       return out;
     };
