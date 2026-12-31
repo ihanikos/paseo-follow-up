@@ -142,15 +142,17 @@ const PR_FIELDS = `
 /**
  * Since when a PR waits for the developer's review: the newest request to them, or to `team`. Without one GitHub tells,
  * since it opened or left draft. Once they reviewed, since what came first after that: a new request, or the author's
- * next push; before either, it doesn't wait. A push alone never starts the wait again.
+ * next push; before either, it doesn't wait. A push alone never starts the wait again. Null too where events that decide it weren't read.
  */
 export function waitingSince(n: Node, me: (login: unknown) => boolean, team: string | null, reviewedAt: number | null): number | null {
   const events: Node[] = n.queueEvents?.nodes ?? [], newest = (at: number[]) => at.length ? Math.max(...at) : null;
-  const asked = newest(events.filter(e => e?.__typename === "ReviewRequestedEvent" && (me(e.requestedReviewer?.login) || !!team && `@${e.requestedReviewer?.combinedSlug}` === team)).map(e => ms(e.createdAt)));
+  const asks = events.filter(e => e?.__typename === "ReviewRequestedEvent" && (me(e.requestedReviewer?.login) || !!team && `@${e.requestedReviewer?.combinedSlug}` === team)).map(e => ms(e.createdAt)), asked = newest(asks);
   // Its earlier events weren't read: a request may be among them, so no start is made up.
   if (asked === null && events.length >= TIMELINE_READ && reviewedAt === null) return null;
   if (reviewedAt === null) return asked ?? newest([n.createdAt, ...events.filter(e => e?.__typename === "ReadyForReviewEvent").map(e => e.createdAt)].map(ms).filter(Boolean));
-  const after = [asked ?? 0, ...events.map(e => ms(e?.commit?.committedDate))].filter(at => at > reviewedAt);
+  // The same after a review, unless what was read goes back to it.
+  if (events.length >= TIMELINE_READ && !events.some(e => { const at = ms(e?.createdAt ?? e?.commit?.committedDate); return at > 0 && at <= reviewedAt; })) return null;
+  const after = [...asks, ...events.map(e => ms(e?.commit?.committedDate))].filter(at => at > reviewedAt);
   return after.length ? Math.min(...after) : null;
 }
 

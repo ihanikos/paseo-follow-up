@@ -10,7 +10,7 @@ import { useText } from "./i18n";
 import { AfterDelay, SkeletonText, skeletonColor } from "./motion";
 import { PRS_KEY } from "./prs-entry";
 import { Pressable, Text } from "./text";
-import { Button, errorText, IconButton, Segmented, SubmitScope, type Segment, Switch, text, focusRing, type Theme, hovered, focused } from "./kit";
+import { Button, errorText, IconButton, Segmented, type Segment, Switch, text, focusRing, type Theme, hovered, focused } from "./kit";
 import { floating, isLight, mergedColor, readable, withAlpha, type Colors } from "./theme";
 import { usePagedList } from "./paged-list";
 import { ReviewerPicker } from "./reviewers";
@@ -20,7 +20,7 @@ import { FileRun, LinkedText, PrLinksProvider, RichText } from "./rich-text";
 import { scaleSize, useRoleScale } from "./type-scale";
 import { PrImagesContext } from "./text-image";
 import { Raisable } from "./raise-over";
-import { Foot, forgetAdds, QuoteLink, ReviewBodyView, ReviewDescription, useReview, Words } from "./pr-review";
+import { Foot, forgetAdds, QuoteLink, ReviewBodyView, ReviewDescription, SendScope, useReview, Words } from "./pr-review";
 import { descriptionThread } from "../shared/pr-review";
 import { changeNoun, forgeOf, parsePrKey, refOf } from "../shared/forge";
 import { AddCheckToRepairs } from "./check-actions";
@@ -635,13 +635,13 @@ function ThreadCard({ ctx, s, thread: t, onAct, about, code }: { ctx: DetailCtx;
         </View>
       </View>)}
       {waits?.of(t.id).map(n => <WaitingReply key={n.id} ctx={ctx} k={s.key} n={n} act={waits.act} host={waits.host} redraw={waits.redraw} />)}
-      {replying && <SubmitScope enabled={!!words.trim() && !sending} onSubmit={() => void send()} onNow={waits ? () => void send(true) : undefined} compact={compact} style={{ gap: 8 }}>
+      {replying && <SendScope k={s.key} enabled={!!words.trim() && !sending} onSubmit={() => void send()} onNow={waits ? () => void send(true) : undefined} compact={compact} style={{ gap: 8 }}>
         <Words theme={theme} compact={compact} value={words} onChange={setWords} ask="Reply…" label={`Reply on ${threadWhere(t)}`} busy={sending} onEscape={() => setReplying(false)} />
         {waits ? <Foot ctx={ctx} k={s.key} title={tr("prs.lines.add")} off={!words.trim()} busy={sending} onCancel={() => { setWords(""); setReplying(false); forgetAdds(s.key); }} onGo={() => void send()} onNow={() => void send(true)} /> : <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
           <Button theme={theme} compact={compact} kind="primary" icon="Send" title="Reply" shortcut loading={sending} disabled={!words.trim() || sending} onPress={() => void send()} />
           <Button theme={theme} compact={compact} kind="ghost" title="Cancel" disabled={sending} onPress={() => setReplying(false)} />
         </View>}
-      </SubmitScope>}
+      </SendScope>}
       {!replying && <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
         {!replyWhy && <Button theme={theme} compact={compact} kind="secondary" icon="Reply" title={words.trim() ? "Reply · draft" : "Reply"} onPress={() => setReplying(true)} />}
         {!flipWhy && <Button theme={theme} compact={compact} kind="ghost" icon={t.resolved ? "RotateCcw" : "Check"} title={t.resolved ? "Unresolve" : "Resolve"} onPress={() => void onAct(t, flip)} />}
