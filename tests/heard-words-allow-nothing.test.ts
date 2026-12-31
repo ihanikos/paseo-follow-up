@@ -144,6 +144,10 @@ test("record_answer looks as far back as the question, and records nothing when 
   await check([asked, TYPED, ...long(500)]); await check([asked, ...long(500)]);
   await assert.rejects(check([asked, SPOKEN, ...long(1_300)]), /Q1 is still open: it stands too far back/);
   await check([asked, SPOKEN, ...long(1_300), TYPED]);
+  // A program's message read before that is nobody's word: it doesn't stand for the rest.
+  const program: Line = { user: "Tests are green.", id: `${UUID}5` };
+  for (const first of [SPOKEN, { user: channelInput({ channel: "slack", name: "", items: [{ kind: "text", text: "take it", at: NOW }], unproven: true }), id: `${UUID}6` }]) await assert.rejects(check([asked, first, ...long(1_300), program]), /Q1 is still open: it stands too far back/);
+  await check([asked, program]);
 });
 
 async function assistant(t: TestContext, lines: Line[] | null, away = false, /** Reads of the Assistant's chat that fail first. */ fails = 0) {

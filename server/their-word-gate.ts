@@ -133,8 +133,10 @@ async function nothingCounts(read: (limit: number) => Promise<ChatTail>, agentId
     if (whole || said.some(m => !m.maybe)) break;
   }
   if (!said.every(m => m.maybe)) return [];
-  if (!whole && !said.length && !passed.length) throw new TooFar();
-  return [...said, ...passed];
+  const none: NoAnswer[] = [...said, ...passed];
+  // A message of nobody's known (a program's) doesn't say what stood before it.
+  if (!whole && !none.some(m => m.heard || m.unproven || m.unchecked)) throw new TooFar();
+  return none;
 }
 /** The question stands further back in the chat than Follow-up reads, so nobody looked at all that was said since. */
 class TooFar extends Error {}
