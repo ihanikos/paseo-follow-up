@@ -405,7 +405,7 @@ test("a press on a link row closes its hover preview, whatever the setting", asy
     await act(async () => { r = create(createElement(QueryClientProvider, { client: testQueryClient() }, createElement(KeyboardRoom, { compact: false, theme }, row)), { createNodeMock: () => node }); });
     const previews = () => r.root.findAll(n => (n.type as unknown) === "View" && !!(n.props.dataSet as { followPrPreview?: unknown } | undefined)?.followPrPreview).length;
     try {
-      await act(async () => { heard.mouseenter!({}); }); for (let i = 0; i < 100 && !previews(); i++) await act(async () => { await new Promise(f => setTimeout(f, 20)); });
+      await act(async () => { heard.mouseenter!({}); }); await until(async () => { await act(async () => {}); return previews() === 1; }, "the preview");
       assert.equal(previews(), 1, `${on}: up`);
       await act(async () => { link.pressBeside(URL_OF(142), () => { went++; }); });
       assert.deepEqual([previews(), went], [0, on ? 0 : 1], `${on}`);
