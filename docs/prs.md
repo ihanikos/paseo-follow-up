@@ -390,8 +390,11 @@ the client doesn't wait: its inbox store hands every surface rows through `witho
 read the daemon's brief through `liveBrief` (`shared/brief.ts`, which `briefAsks` builds on, so the done-brief rule and this one compose in one place; both keyed by `agentMergesKey`), so the ask leaves the pill, the
 inbox row, Home and the panel count the moment the repository flips, and comes back on Undo. The agent's instructions
 follow the mode: `scopes.json` carries `workflow.noReview`, true only when every repository the workspace touches is
-No review, and the hook and the tools say "mark your own PR ready and merge it once CI is
-green" instead of who takes these steps otherwise (`STEPS_ASK` in `shared/agent-text.mjs`).
+No review, and the hook and the tools say when the agent merges instead of who takes these steps otherwise (`STEPS_ASK`):
+once every required check, or every check when none is required, passed or was skipped on the PR's newest commit. Missing,
+pending or cancelled is not passed. A repository that has no checks at all still merges; none reported yet after a push is
+not that. Stricter rules of the repository win: the agent says so and leaves the PR unmerged. The sentence is written
+once, `MERGE_ONCE` in `shared/agent-text.mjs`.
 
 Set it on the workflow, by picking a workflow for the repository, from the Needs-you reviewers or merge row ("Let the
 agent merge in <repo>", with Undo: `useSetReviewMode`, `client/review-mode.tsx`), or with `set_pr_workflow` (a dry run
