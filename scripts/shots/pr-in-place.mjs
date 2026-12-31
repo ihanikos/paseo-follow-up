@@ -461,7 +461,11 @@ async function prInPlaceShots({ shoot, call, seeded, out }) {
   }, { noWide: true });
 
   // Merge pressed in the popover opens the PR on its confirmation, one time; it stays while the popover does, whose section moves as the chat's row is read.
+  // The shots before this one read PRs all along on a clock that crawls, so their reads are all in Follow-up's last five
+  // minutes and use up its share for a PR it never read (a-full-read-never-bursts). This one starts six minutes later.
+  { const c = JSON.parse(await fs.readFile(kit.clockFile, "utf8")); await kit.setDaemonClock(Math.round(c.fake + (Date.now() - c.real) * c.rate) + 6 * 60_000); }
   await call("follow.register-pr", { agentId, repo: "example/app", number: READY, stack: "Delivery log" });
+  await kit.until(`#${READY}'s first read`, async () => !!(await call("follow.get", { workspaceId: wid })).workspace.prs.find(p => p.number === READY)?.snapshot);
   await shoot("pr-in-place-pill-merge", WIDE, "light", async page => {
     page.keepFocus = true;
     // Merge asks in the PR first only when what it takes can't be known: a PR under it that isn't tracked. The worker
