@@ -1,8 +1,8 @@
 import { readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
-import { endsAt, plainRows, signInSeen, screenChange, screenOf, SCREEN_MAX, SCREEN_ROWS, type DrawnRow, type Run, type Screen, type ScreenEvent } from "../shared/terminal-screen";
+import { addressBack, endsAt, plainRows, signInSeen, screenChange, screenOf, SCREEN_MAX, SCREEN_ROWS, type DrawnRow, type Run, type Screen, type ScreenEvent } from "../shared/terminal-screen";
 import type { Daemon } from "./daemon";
-import { answerLocally } from "./local-answer";
+import { ANSWER_WITHIN_MS, answerLocally } from "./local-answer";
 import { paseoGhostty } from "./terminal-ghostty";
 
 /**
@@ -109,7 +109,7 @@ class Drawn {
   private frame: ReturnType<typeof setTimeout> | null = null; private at = 0;
   private done: () => void = () => undefined; private readonly ended = new Promise<void>(r => { this.done = r; });
   private closed = false;
-  constructor(private readonly id: string, private readonly connect: Connect, private readonly code: () => Promise<TerminalCode | null>, private readonly signIn: (id: string) => void, private readonly over: (id: string, address: string) => boolean) { void this.run(); }
+  constructor(private readonly id: string, private readonly connect: Connect, private readonly code: () => Promise<TerminalCode | null>, private readonly signIn: (id: string) => void, private readonly over: (id: string, address: string) => boolean, private readonly came: (id: string) => string[]) { void this.run(); }
   /** The first sign-in seen on it: decided here once, so no card judges it again. */
   private sign: string | null = null;
   add(push: Push): void { this.cards.set(push, null); if (this.last) this.send(this.last); }
@@ -117,17 +117,14 @@ class Drawn {
   remove(push: Push): boolean { this.cards.delete(push); return !this.cards.size; }
   close(): void { this.closed = true; if (this.frame) clearTimeout(this.frame); this.done(); }
 
-  private asking = false;
-  /** The address a sign-in ended on, pasted: one request at a time, only where the address on this screen ends. The printed address it answered, or null. */
-  async answer(pasted: string): Promise<string | null> {
-    const printed = this.last?.back; if (this.asking || !printed) return null;
-    this.asking = true; try { return await answerLocally(pasted, endsAt(printed)) ? printed : null; } finally { this.asking = false; }
-  }
+  /** The printed address of the sign-in that still ends on this computer. */
+  get back(): string | null { return this.last?.back ?? null; }
   /** Its sign-in is over: nothing to open there any more. */
   again(): void { if (this.last) this.send(this.last); }
   private send(now: Screen): void {
     if (now.site && this.over(this.id, now.site)) now = { ...now, site: null, code: null };
     if (now.back && this.over(this.id, now.back)) now = { ...now, back: null };
+    const came = [...new Set(this.came(this.id).map(a => endsAt(a)!))]; if (came.length) now = { ...now, came };
     const was = this.sign; this.sign = signInSeen(was, now.rows, this.last ? screenChange(this.last, now)?.drop ?? 0 : 0);
     if (was === null && this.sign !== null) this.signIn(this.id);
     this.last = now;
@@ -182,7 +179,8 @@ export class TerminalScreens {
   private code: Promise<TerminalCode | null> | null = null;
   constructor(private readonly connect: Connect, private readonly load: () => Promise<TerminalCode | null> = paseoTerminal,
     /** Told once when a terminal shows a sign-in: only that it did. */ private readonly signIn: (id: string) => void = () => undefined,
-    /** Whether an address there is a sign-in that is over. */ private readonly over: (id: string, address: string) => boolean = () => false) {}
+    /** Whether an address there is a sign-in that is over. */ private readonly over: (id: string, address: string) => boolean = () => false,
+    /** The printed addresses there that ended on this computer and are over. */ private readonly came: (id: string) => string[] = () => [], private readonly within = ANSWER_WITHIN_MS) {}
   signInOver(id: string): void { this.drawn.get(id)?.again(); }
   /** Terminals drawn now, and whether the terminal code is held. */
   get size(): number { return this.drawn.size; }
@@ -190,11 +188,26 @@ export class TerminalScreens {
   /** One card, until the returned cleanup runs (server/subscription.ts). */
   serve(id: string, push: Push): () => void {
     let d = this.drawn.get(id);
-    if (!d) this.drawn.set(id, d = new Drawn(id, this.connect, () => this.code ??= this.load(), this.signIn, this.over));
+    if (!d) this.drawn.set(id, d = new Drawn(id, this.connect, () => this.code ??= this.load(), this.signIn, this.over, this.came));
     d.add(push);
     return () => { if (!d.remove(push) || this.drawn.get(id) !== d) return; d.close(); this.drawn.delete(id); if (!this.drawn.size) this.code = null; };
   }
-  /** Only for a terminal some card shows now. */
-  async answer(id: string, pasted: string): Promise<string | null> { return await this.drawn.get(id)?.answer(pasted) ?? null; }
+  /** The sign-ins being answered, by terminal and printed address, never what was pasted. Kept here, since a card can close and open meanwhile; each ends within `within`. */
+  private readonly asking = new Map<string, Promise<boolean>>();
+  /**
+   * The address a sign-in ended on, pasted, only for a terminal some card shows now and where the address on it ends.
+   * The printed address it answered, true for one that came back before, null when the command didn't take it. Pasted
+   * again meanwhile, it gets the same answer.
+   */
+  async answer(id: string, pasted: string): Promise<string | true | null> {
+    const d = this.drawn.get(id); if (!d) return null;
+    const printed = d.back, now = printed && addressBack(pasted, endsAt(printed)), state = (url: string) => new URL(url).searchParams.get("state");
+    // Two sign-ins of one command can end on the same port: their printed `state` tells whose this is.
+    if (this.came(id).some(a => { const was = addressBack(pasted, endsAt(a)); return was && (!now || state(was) !== state(printed) && state(was) === state(a)); })) return true;
+    if (!now) return null;
+    const key = JSON.stringify([id, printed]); let asked = this.asking.get(key);
+    if (!asked) this.asking.set(key, asked = answerLocally(pasted, endsAt(printed), this.within).finally(() => this.asking.delete(key)));
+    return await asked ? printed : null;
+  }
   stop(): void { for (const d of this.drawn.values()) d.close(); this.drawn.clear(); this.code = null; }
 }

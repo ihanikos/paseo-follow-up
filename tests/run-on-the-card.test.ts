@@ -230,6 +230,9 @@ test("the card: a sign-in that ends on localhost takes its last address where on
   assert.match(text(r.root), /Last page doesn't open\? Copy its address and paste it into the terminal\./);
   await paste("y"); await paste("http://localhost:9000/?code=x"); assert.deepEqual([sent(), typed.splice(0)], [[], ["y", "http://localhost:9000/?code=x"]], "another port is only text");
   await paste(`${last}\n`); assert.deepEqual([sent(), typed.splice(0)], [[{ terminal: "t7", address: last }], []], "the code never goes into the terminal");
+  // It came back: the card asks no more, and the same paste again is still the worker's to judge, never typed.
+  await act(async () => { subscribed.get("t7")!(screen({ sign: true, came: ["localhost:8085"] })); }); assert.doesNotMatch(text(r.root), /Last page/);
+  await paste(last); assert.deepEqual([sent().length, typed.splice(0)], [2, []]); await paste("http://localhost:9000/?code=x"); assert.deepEqual([sent().length, typed.splice(0)], [2, ["http://localhost:9000/?code=x"]]);
 });
 
 const drawnUntil = (what: string, done: () => boolean) => until(async () => { await act(async () => { await new Promise(f => setImmediate(f)); }); return done(); }, what, 5_000);

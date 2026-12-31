@@ -37,14 +37,21 @@ const PRESS = /\bpress\b/i;
  */
 export class SignInWait {
   /** Addresses and codes that are done with. */ readonly past = new Set<string>();
-  private key: string | null = null; private after: string | null = null; private waits = false; private typing = false; private before = false; private shown: string[] = [];
+  private key: string | null = null; private after: string | null = null; private waits = false; private typing = false; private before = false; private shown: string[] = []; private readonly seen = new Set<string>();
   /** `known`: one was over before this worker started, so what stands there now is done with. */
   constructor(private readonly command: string, private known = false) {}
-  /** `printed`: an address known to be done with, whether or not it was looked at yet. */
-  over(printed?: string): void { for (const k of printed ? [...this.shown, printed] : this.shown) this.past.add(k); this.waits = this.typing = false; this.key = null; }
+  /** Whether one that isn't over stands there. */
+  get open(): boolean { return this.shown.some(k => !this.past.has(k)); }
+  /** `printed`: the one that is done with, whether or not it was looked at yet, and what stood before it. A sign-in printed after it waits on. */
+  over(printed?: string): void {
+    const at = printed ? this.shown.indexOf(printed) : -1, after = !printed || at < 0 && !this.seen.has(printed) ? [] : this.shown.slice(at + 1).filter(k => signInsShown([k], false).length);
+    for (const k of this.shown) if (!after.includes(k)) this.past.add(k);
+    if (printed) this.past.add(printed);
+    if (!this.open) { this.waits = this.typing = false; this.key = null; }
+  }
   /** `quiet`: nothing happened since the last look. `wrote`: the program printed, so new words aren't the developer's own. `asked`: it asks in the terminal itself. */
   look(lines: readonly string[], { quiet, wrote, asked, cols }: { quiet: boolean; wrote: boolean; asked: boolean; cols?: number }): boolean {
-    const all = signInsShown(lines, isSignIn(this.command) && !this.past.size, cols); this.shown = all.map(s => s.key);
+    const all = signInsShown(lines, isSignIn(this.command) && !this.past.size, cols); this.shown = all.map(s => s.key); for (const k of this.shown) this.seen.add(k);
     // Its words can stand there a moment after they were written.
     const printed = wrote || this.before; this.before = wrote;
     if (this.known) { this.known = false; this.over(); }

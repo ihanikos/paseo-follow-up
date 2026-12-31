@@ -8,9 +8,9 @@ export type Run = { t: string; f?: number | string; b?: number | string; s?: num
 export type Row = Run[];
 /** `wrap`: the row goes on from the one above (one long line). */
 export type DrawnRow = { runs: Row; wrap: boolean; /** It may go on in the next row, nobody can tell: an address up to its end is no link. */ cut?: boolean };
-export type Screen = { rows: Row[]; /** Row and column, or null while hidden. */ cursor: [number, number] | null; /** The newest https address on screen, whole. */ site: string | null; /** A one-time code the tool printed to be typed on that page. */ code: string | null; /** The newest address on screen that ends on the computer the command runs on (`endsAt`), whole. */ back: string | null };
+export type Screen = { rows: Row[]; /** Row and column, or null while hidden. */ cursor: [number, number] | null; /** The newest https address on screen, whole. */ site: string | null; /** A one-time code the tool printed to be typed on that page. */ code: string | null; /** The newest address on screen that ends on the computer the command runs on (`endsAt`), whole. */ back: string | null; /** Where sign-ins that came back ended, such as localhost:8085: the same address pasted again is never typed. */ came?: string[] };
 /** One push: `drop` rows leave the top, then `set` replaces rows by index and `n` is how many there are. */
-export type ScreenEvent = { drop: number; n: number; set: [number, Row][]; cursor: Screen["cursor"]; site: string | null; code: string | null; /** Where that sign-in ends, such as localhost:8085. */ back: string | null; /** How many of the rows the card may still show once the command ended (`keptRows`), and whether a sign-in was seen. */ keep: number; sign: boolean };
+export type ScreenEvent = { drop: number; n: number; set: [number, Row][]; cursor: Screen["cursor"]; site: string | null; code: string | null; /** Where that sign-in ends, such as localhost:8085. */ back: string | null; came?: string[]; /** How many of the rows the card may still show once the command ended (`keptRows`), and whether a sign-in was seen. */ keep: number; sign: boolean };
 
 /** The rows a card gets: the screen and what just scrolled off it. Open in terminal has the rest. */
 export const SCREEN_ROWS = 24, SCREEN_MAX = 120;
@@ -120,8 +120,8 @@ export function screenChange(before: Screen | null, now: Screen, sign: string | 
   let drop = 0;
   if (was.length && is.length && was[0] !== is[0]) for (let k = 1; k < was.length; k++) if (was[k] === is[0] && was.slice(k, k + 5).every((r, i) => r === is[i])) { drop = k; break; }
   const set = is.flatMap((r, i): [number, Row][] => was[i + drop] === r ? [] : [[i, now.rows[i]!]]);
-  const same = before && !drop && !set.length && was.length === is.length && before.site === now.site && before.code === now.code && before.back === now.back && JSON.stringify(before.cursor) === JSON.stringify(now.cursor);
-  return same ? null : { drop, n: is.length, set, cursor: now.cursor, site: now.site, code: now.code, back: now.back && endsAt(now.back), keep: keptRows(now.rows, sign), sign: sign !== null };
+  const same = before && !drop && !set.length && was.length === is.length && before.site === now.site && before.code === now.code && before.back === now.back && before.came?.join() === now.came?.join() && JSON.stringify(before.cursor) === JSON.stringify(now.cursor);
+  return same ? null : { drop, n: is.length, set, cursor: now.cursor, site: now.site, code: now.code, back: now.back && endsAt(now.back), ...(now.came && { came: now.came }), keep: keptRows(now.rows, sign), sign: sign !== null };
 }
 /** The card's side of `screenChange`. Rows that didn't change stay the same objects, so only changed ones are painted. */
 export function applyChange(rows: readonly Row[], e: ScreenEvent): Row[] {

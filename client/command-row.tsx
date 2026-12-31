@@ -164,7 +164,7 @@ export function CommandRow({ command, workspaceId, theme, compact, ran, running 
   useEffect(() => { began.current = gestureNow(); if (!running && key && lastTerminal.current && TYPED.get(key) === lastTerminal.current) { TYPED.delete(key); CLAIM.delete(key); } }, [running?.at]); // eslint-disable-line react-hooks/exhaustive-deps
   const write = (d: string) => {
     // The address a sign-in ended on belongs to the command's own computer (a-sign-in-comes-back-to-its-command).
-    if (running && addressBack(d, painted?.back ?? null)) void answer({ terminal: running.terminal, address: d.trim() }).then(r => r.ok, () => false).then(ok => { if (!ok) notice(t("needsYou.command.backFailed")); });
+    if (running && [painted?.back ?? null, ...painted?.came ?? []].some(b => addressBack(d, b))) void answer({ terminal: running.terminal, address: d.trim() }).then(r => r.ok, () => false).then(ok => { if (!ok) notice(t("needsYou.command.backFailed")); });
     else handle()?.write(d);
   };
   const site = running ? painted?.site && new URL(painted.site).host : null, risks = canRun && !running ? here!.risks : [];
