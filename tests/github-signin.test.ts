@@ -232,7 +232,9 @@ test("github sign-in: the real gh signs in again over a refused login; its other
   await until(() => signIn.view().login === "refused", "the refused login noticed", 30_000);
   signIn.start(); await until(() => signIn.view().step?.state === "code", "gh's code", 30_000);
   const up = signIn.view();
-  assert.deepEqual([up.step!.state, up.step!.code, asked], ["code", CODE, ["repo read:org gist"]]);
+  // The scopes needed are asked for; gh adds its own as it likes (from 2.108 on offline_access, for a login that expires).
+  assert.deepEqual([up.step!.state, up.step!.code, asked.length], ["code", CODE, 1]);
+  assert.deepEqual(["repo", "read:org", "gist"].filter(s => !asked[0]!.split(" ").includes(s)), [], "every scope needed is asked for");
   // Someone signs in as carol in a terminal meanwhile: gh would write its own older list over that.
   await writeFile(join(config, "hosts.yml"), (await readFile(join(config, "hosts.yml"), "utf8")).replace("        bob:", "        carol:\n            oauth_token: invented-old-c\n        bob:"));
   await until(() => signIn.view().step?.state === "failed", "ours stopped", 30_000);

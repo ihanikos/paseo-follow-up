@@ -1,5 +1,4 @@
 import { cacheAge } from "../shared/cache-age";
-import { readFile } from "node:fs/promises";
 import { untilLock, type BeforeLock } from "./write-behind";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
@@ -8,6 +7,8 @@ import { lazySchema } from "../shared/lazy-schema";
 import { assistantStart } from "../shared/errors";
 import { fleetRecordSchema, OUTBOX_MAX, outboxItemSchema, RETIRED_LINE_MS, retiredLine, runsOneHostJobs, splitOutbox, withHostRows, type FleetRecord, type HostRows, type OutboxEnd, type OutboxItem } from "../shared/assistant-host";
 import type { WorkstreamRow } from "../shared/overseer";
+import { backoffMs } from "../shared/channel";
+import { jsonIfThere, NotRead } from "./kept-file";
 import { atomic } from "./overseer";
 
 /** How old the saved copy of another host's rows may get before an unchanged hand-over still rewrites it. */
@@ -42,17 +43,42 @@ export class FleetStore {
   /** Told of each item that left the outbox, once the file says so: what it does then can't meet the same item again. */
   onEnd: ((item: OutboxItem, end: OutboxEnd) => Promise<void>) | null = null;
   private lock: BeforeLock;
-  constructor(private d: { directory: string; now?: () => number }) { this.lock = untilLock(d.directory, () => { this.loaded = null; return this.load(); }); }
+  constructor(private d: { directory: string; now?: () => number; retryMs?: number }) { this.lock = untilLock(d.directory, () => { this.loaded = null; return this.load(); }); }
   private now() { return this.d.now?.() ?? Date.now(); }
   private get path() { return join(this.d.directory, "fleet.json"); }
   private get rowsPath() { return join(this.d.directory, "fleet-rows.json"); }
 
   load(): Promise<void> {
-    return this.loaded ??= this.lock.reading((async () => {
-      try { this.file = fileSchema.parse(JSON.parse(await readFile(this.path, "utf8"))); } catch { this.file = EMPTY; }
-      try { this.rows = rowsSchema.parse(JSON.parse(await readFile(this.rowsPath, "utf8"))).hosts as HostRows[]; } catch { this.rows = []; }
+    if (this.loaded) return this.loaded;
+    let mine: Promise<void> | null = null;
+    mine = this.lock.reading((async () => {
+      try {
+        const file = fileSchema.safeParse(await jsonIfThere(this.path));
+        this.file = file.success ? file.data : EMPTY; this.unread = null; this.tries = 0;
+      } catch (error) { if (this.loaded === mine) this.loaded = null; this.readLater(error as NotRead); }
+      // The app hands these over every minute, so a failed read only leaves them as they are until then.
+      const rows = await jsonIfThere(this.rowsPath).then(v => rowsSchema.safeParse(v), () => null);
+      if (rows) this.rows = rows.success ? rows.data.hosts as HostRows[] : [];
     })());
+    return this.loaded = mine;
   }
+  /**
+   * fleet.json couldn't be read (a-failed-read-is-not-nothing), so what the app said isn't known now. Until it is, this
+   * host doesn't take itself for the Assistant's, and nothing is handed out, dropped or saved over it.
+   */
+  private unread: NotRead | null = null;
+  private tries = 0;
+  private again: ReturnType<typeof setTimeout> | null = null;
+  private readLater(error: NotRead): void {
+    this.unread = error;
+    if (this.again) return;
+    const wait = backoffMs(++this.tries, { min: this.d.retryMs ?? 5_000, max: 60_000 });
+    console.warn(`[follow-up] ${error.message}; retrying in ${Math.round(wait / 1000)} s`);
+    this.again = setTimeout(() => { this.again = null; if (this.unread) void this.load(); }, wait);
+    this.again.unref?.();
+  }
+  /** `load` for whoever acts on what it says: throws while it can't be read. */
+  async known(): Promise<void> { await this.load(); if (this.unread) throw this.unread; }
   /** The last write of fleet.json failed, so the file is behind. */
   private behind = false;
   private save() { this.lock.check(); const value = this.file; this.writing = this.writing.then(() => atomic(this.path, value)).then(() => { this.behind = false; }, error => { this.behind = true; console.warn(`[follow-up] fleet.json: ${String((error as Error)?.message ?? error)}`); }); }
@@ -78,14 +104,21 @@ export class FleetStore {
   flush(): Promise<void> { return this.writing; }
 
   record(): FleetRecord | null { return this.file.record; }
+  /** The same for a start that may name its host: while the hosts can't be read, a named one throws and never reads as this one. */
+  recordFor(host: string | undefined): FleetRecord | null { if (host?.trim() && this.unread) throw this.unread; return this.file.record; }
   /** Whether this worker runs the one-host jobs (the Assistant, the brief, Compass, the ranker, PR statistics). */
-  runsHere(): boolean { return runsOneHostJobs(this.file.record); }
+  runsHere(): boolean { return !this.unread && runsOneHostJobs(this.file.record); }
+  /** The host the Assistant lives on when that isn't this one, by its label. Throws while that isn't known. */
+  elsewhere(): string | null {
+    if (this.unread) throw this.unread;
+    return this.runsHere() ? null : this.file.record?.assistantLabel || this.file.record?.assistantHost || null;
+  }
   /** Whether two hosts or more share Follow-up, as the app last said. */
   multiHost(): boolean { return (this.file.record?.hosts.length ?? 0) > 1; }
 
   /** The app's choice. Returns whether this host runs the one-host jobs now. */
   async set(record: FleetRecord): Promise<{ runsHere: boolean; changed: boolean }> {
-    await this.load();
+    await this.known();
     const was = this.file.record;
     const changed = !was || was.assistantHost !== record.assistantHost || was.here !== record.here;
     this.file = { ...this.file, record };
@@ -97,7 +130,7 @@ export class FleetStore {
   }
   /** This host's Assistant stepped aside for `record.assistantHost`'s. */
   async noteRetired(record: FleetRecord): Promise<void> {
-    await this.load();
+    await this.known();
     this.file = { ...this.file, retired: { at: this.now(), for: record.assistantHost, forLabel: record.assistantLabel } };
     this.save();
   }
@@ -112,7 +145,7 @@ export class FleetStore {
 
   /** The other hosts' rows, handed over by the app; a host it no longer lists is dropped. */
   async setRows(hosts: HostRows[]): Promise<void> {
-    await this.load();
+    await this.known();
     const here = this.file.record?.here;
     const next = hosts.filter(h => h.hostId !== here);
     // A write that changes nothing isn't a write: the courier hands the same rows over every minute, so the file is
@@ -135,7 +168,7 @@ export class FleetStore {
 
   /** A send for an agent on another host: kept until the app delivers it through that host's copy. */
   async queue(host: { hostId: string; label: string }, agentId: string, text: string, by?: "developer"): Promise<OutboxItem> {
-    await this.load();
+    await this.known();
     if (this.file.outbox.length >= OUTBOX_MAX) throw new Error(`${OUTBOX_MAX} sends already wait for other hosts; open ${host.label} so they go, then send again.`);
     const item: OutboxItem = { id: randomUUID(), hostId: host.hostId, hostLabel: host.label, agentId, text, at: this.now(), ...(by ? { by } : {}) };
     this.file = { ...this.file, outbox: [...this.file.outbox, item] };
@@ -147,7 +180,7 @@ export class FleetStore {
    * through that host's own copy. Same cap and day-long expiry as a send.
    */
   async queueDispatch(host: { hostId: string; label: string }, input: NonNullable<OutboxItem["dispatch"]>, text: string, start?: OutboxItem["start"]): Promise<OutboxItem> {
-    await this.load();
+    await this.known();
     if (this.file.outbox.length >= OUTBOX_MAX) throw new Error(`${OUTBOX_MAX} items already wait for other hosts; open ${host.label} so they go, then try again.`);
     // `start`: the Assistant made it. The id says so to that host, since an older copy refuses a field it doesn't know.
     const item: OutboxItem = { id: start ? assistantStart(randomUUID()) : randomUUID(), hostId: host.hostId, hostLabel: host.label, agentId: "", text, at: this.now(), dispatch: input, ...(start ? { start } : {}) };
@@ -157,14 +190,14 @@ export class FleetStore {
   }
   /** What the app should deliver now; items older than a day move to `expired` instead (edge 34). */
   async due(): Promise<OutboxItem[]> {
-    await this.load();
+    await this.known();
     if (this.owed.length) { if (this.behind) this.save(); await this.settle(); }
     const { due, expired } = splitOutbox(this.file.outbox, this.now());
     if (expired.length) { this.file = { ...this.file, outbox: due, expired: [...expired, ...this.file.expired].slice(0, EXPIRED_KEEP) }; this.save(); await this.ended(expired, () => ({ ok: false, error: null })); }
     return due;
   }
   async ack(delivered: readonly string[], failed: readonly { id: string; error: string }[] = [], trying: readonly string[] = []): Promise<void> {
-    await this.load();
+    await this.known();
     if (trying.length) {
       // It ended meanwhile, so what it used up may count again: a device that still holds it must not start it.
       if (!trying.every(id => this.file.outbox.some(i => i.id === id))) throw new Error("This left the queue meanwhile, so it doesn't go out any more.");

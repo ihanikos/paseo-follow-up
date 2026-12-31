@@ -22,12 +22,12 @@ import { monoFamily } from "./rich-text";
 const useFeed = (PluginClient as { useSubscription?: typeof PluginClient.useSubscription }).useSubscription;
 export const hasTerminalFeed = typeof useFeed === "function";
 
-export type Painted = { rows: Row[]; cursor: ScreenEvent["cursor"]; site: string | null; code: string | null; /** How many rows stay once it ended, and whether a sign-in was seen (the worker's words). */ keep: number; sign: boolean };
+export type Painted = { rows: Row[]; cursor: ScreenEvent["cursor"]; site: string | null; code: string | null; back: string | null; came?: string[]; /** How many rows stay once it ended, and whether a sign-in was seen (the worker's words). */ keep: number; sign: boolean };
 /** The last picture of each terminal, for this app session: what a failed command's card still shows. */
 const PICTURES = new Map<string, Painted>();
 /** How long an ended command's last screen may take. */
 const LAST_READ_MS = 2_000;
-const EMPTY: Painted = { rows: [], cursor: null, site: null, code: null, keep: 0, sign: false };
+const EMPTY: Painted = { rows: [], cursor: null, site: null, code: null, back: null, keep: 0, sign: false };
 /** Whether an ended command's card still has rows to show. */
 export const hasPicture = (terminal: string) => !!PICTURES.get(terminal)?.keep;
 

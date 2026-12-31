@@ -1,5 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { ANSWER_WITHIN_MS } from "../server/local-answer";
 import { fakeServer, hanging, hangingHost, settleTime, type Registered } from "./support/hanging-host";
 import { timeAck, TRIES } from "./support/ack-ratchet";
 import { clientRpcs } from "./support/client-rpcs";
@@ -27,6 +29,13 @@ import { slowFsync } from "./support/slow-disk";
  * Nothing here may lose the developer's input: none of them carries words the developer typed.
  */
 const ACK_MS = 500;
+/**
+ * Client RPCs that reply at once here and wait elsewhere: nothing in this test brings them to their wait. Each says why it
+ * may wait and how long at most, and names the test that reaches it.
+ */
+const WAITS_ELSEWHERE: Record<string, { why: string; atMostMs: number; test: string }> = {
+  "follow.sign-in-answer": { why: "The developer pasted a sign-in's last address and waits for this very answer: whether the command on this computer took it. Only for a terminal whose command runs and shows a sign-in that ends here. The address is never kept, so it can't be queued; after a failure the same paste works again.", atMostMs: ANSWER_WITHIN_MS, test: "a-sign-in-comes-back.test.ts" },
+};
 /** Longer than ACK_MS by far, so any reply that waits on an fsync is late every run, not on a loaded runner only. */
 const SLOW_FSYNC_MS = 2_000;
 
@@ -142,6 +151,11 @@ test("rpc ack: every RPC the client calls replies within ACK_MS while Paseo, the
   }
   t.diagnostic(timings.join("\n"));
   assert.deepEqual(Object.keys(EXEMPT).filter(name => !client.has(name) || !handlers.has(name)), [], "EXEMPT lists RPCs the client no longer calls: remove them");
+  for (const [name, w] of Object.entries(WAITS_ELSEWHERE)) {
+    assert.ok(client.has(name) && handlers.has(name) && !EXEMPT[name], `${name}: the client no longer calls it, or it is exempt already`);
+    assert.ok(w.atMostMs <= 10_000, `${name} may wait longer than its written limit`);
+    assert.match(await readFile(new URL(w.test, import.meta.url), "utf8"), /the exception in rpc-ack\.test\.ts/, `${name}: no test reaches its wait`);
+  }
   assert.deepEqual(late, [], `these client RPCs wait on Paseo, the daemon or GitHub before replying. Reply once the work is recorded and run the slow part after (see Inbox.briefAction), or add an EXEMPT entry with the reason`);
   assert.deepEqual(stale, [], "these exempt RPCs now reply in time: remove them from EXEMPT");
   assert.deepEqual(failed, [], "the developer's answers must be recorded, not refused");

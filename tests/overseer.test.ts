@@ -277,6 +277,15 @@ test("the Assistant is created once in its own labelled workspace, its digest is
   assert.match(String(f.created.filter(c => c.kind === "agent").at(-1)!.prompt), /^Handoff from the previous Assistant/);
 });
 
+test("a failed try's message goes once the Assistant is seen running, on its own check and on a press", async t => {
+  const f = await overseerFixture(t, [], {}), path = join(f.dir, "overseer.json");
+  for (const look of [() => f.overseer.ensure(f.paseo), () => f.overseer.start(f.paseo)]) {
+    await writeFile(path, JSON.stringify({ ...await f.overseer.state(), error: "An invented earlier failure" }));
+    await look();
+    const now = await f.overseer.state(); assert.equal(now.error, null); assert.equal(now.agentId, f.ov); assert.equal(now.generation, 1);
+  }
+});
+
 test("route_candidates, workstreams and agent_digest answer from Follow-up's state", async t => {
   const f = await overseerFixture(t, [row("a1", { workspaceId: "w1", needs: { reasons: [{ reason: "review", at: at(3), detail: "Ready for review", dedupeKey: "review" }], since: at(3) } }), row("a2", { workspaceId: "w2" })],
     { a1: [{ type: "user_message", messageId: typedId(), text: "fix the sync" }, { type: "tool_call", name: "Bash", detail: { command: "pnpm test" } }, { type: "assistant_message", text: "Fixed and pushed." }] });

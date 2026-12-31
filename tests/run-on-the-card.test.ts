@@ -177,7 +177,7 @@ const typed: string[] = [], terminals = { create: async () => ({ id: "t9" }), re
 native.paseoHost.set({ terminals });
 const { CommandRow } = await import("../client/command-row"); const { noteLastKnownHost } = await import("../client/last-known");
 
-const screen = (over: Partial<ScreenEvent> = {}): ScreenEvent => ({ drop: 0, n: 1, set: [[0, [{ t: "Apply? (y/N) " }]]], cursor: [0, 13], site: null, code: null, keep: 1, sign: false, ...over });
+const screen = (over: Partial<ScreenEvent> = {}): ScreenEvent => ({ drop: 0, n: 1, set: [[0, [{ t: "Apply? (y/N) " }]]], cursor: [0, 13], site: null, code: null, back: null, keep: 1, sign: false, ...over });
 /** The worker's answer about a command, by its own rules. */
 const answers = (name: string, input: any) => name === "follow.command-run" ? { can: true, host: "dev-box", folder: "~/acme-app", terminal: input.run ? "t1" : null, risks: risksOf(input.command), signIn: isSignIn(input.command), share: !SECRET_WORD.test(input.command), colours: TERMINAL_COLOURS } : {};
 const seen = { y: 100 };
@@ -220,6 +220,21 @@ test("the card: the output is shared unless switched off, Run again remembers it
   await act(async () => { toggle(token)!.props.onPress(); }); assert.equal(toggle(token)!.props["aria-checked"], true);
 });
 
+test("the card: a sign-in that ends on localhost takes its last address where one types", async t => {
+  native.rpc.reply = (name: string, input: any) => name === "follow.sign-in-answer" ? { ok: true } : answers(name, input);
+  const r = await draw(t, { running: { ...running, terminal: "t7" } }), paste = (v: string) => act(async () => { r.root.findAll(n => typeof n.props.onChangeText === "function")[0]!.props.onChangeText(`\u200b${v}`); });
+  const sent = () => native.rpcCalls.filter(c => c.name === "follow.sign-in-answer").map(c => c.input), last = "http://localhost:8085/?state=made-up&code=made-up-too"; typed.length = 0;
+  await act(async () => { subscribed.get("t7")!(screen()); }); assert.doesNotMatch(text(r.root), /Last page/);
+  await paste(last); assert.deepEqual([sent(), typed.splice(0)], [[], [last]], "nothing here ends on localhost: it is only text");
+  await act(async () => { subscribed.get("t7")!(screen({ site: "https://accounts.example.com/o/auth", back: "localhost:8085", sign: true })); });
+  assert.match(text(r.root), /Last page doesn't open\? Copy its address and paste it into the terminal\./);
+  await paste("y"); await paste("http://localhost:9000/?code=x"); assert.deepEqual([sent(), typed.splice(0)], [[], ["y", "http://localhost:9000/?code=x"]], "another port is only text");
+  await paste(`${last}\n`); assert.deepEqual([sent(), typed.splice(0)], [[{ terminal: "t7", address: last }], []], "the code never goes into the terminal");
+  // It came back: the card asks no more, and the same paste again is still the worker's to judge, never typed.
+  await act(async () => { subscribed.get("t7")!(screen({ sign: true, came: ["localhost:8085"] })); }); assert.doesNotMatch(text(r.root), /Last page/);
+  await paste(last); assert.deepEqual([sent().length, typed.splice(0)], [2, []]); await paste("http://localhost:9000/?code=x"); assert.deepEqual([sent().length, typed.splice(0)], [2, ["http://localhost:9000/?code=x"]]);
+});
+
 const drawnUntil = (what: string, done: () => boolean) => until(async () => { await act(async () => { await new Promise(f => setImmediate(f)); }); return done(); }, what, 5_000);
 test("the card reads the terminal only while the command runs and it is on screen, once more when it ended, and says how it ended", async t => {
   const r = await draw(t, { running }) as Rendered & { props(p: object): Promise<void> };
@@ -251,7 +266,7 @@ test("the card says it asks, in place of Running, and Running again once it goes
 });
 
 test("after a sign-in ended the card shows how it ended and nothing the terminal showed from its address on", async t => {
-  const url = "https://accounts.example.com/o/oauth2/auth?state=made-up", rows: ScreenEvent = { drop: 0, n: 3, set: [[0, [{ t: "Applying" }]], [1, [{ t: url, u: url }]], [2, [{ t: "Code: 4/made-up" }]]], cursor: [2, 15], site: url, code: null, keep: 1, sign: true };
+  const url = "https://accounts.example.com/o/oauth2/auth?state=made-up", rows: ScreenEvent = { drop: 0, n: 3, set: [[0, [{ t: "Applying" }]], [1, [{ t: url, u: url }]], [2, [{ t: "Code: 4/made-up" }]]], cursor: [2, 15], site: url, code: null, back: null, keep: 1, sign: true };
   native.rpc.reply = answers;
   const ran = { code: 3, ms: 900, at: new Date().toISOString() };
   for (const [command, terminal, stays] of [["make release", "s1", true], ["gcloud auth login", "s2", false]] as const) {

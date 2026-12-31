@@ -260,7 +260,7 @@ export type StartDeps = {
     wait(id: string, ms: number): Promise<DispatchRecord | null>;
     records(): Promise<DispatchRecord[]>;
   };
-  fleet?: { record(): FleetRecord | null; queueDispatch(host: { hostId: string; label: string }, input: NonNullable<OutboxItem["dispatch"]>, text: string): Promise<{ id: string }> };
+  fleet?: { /** Throws for a named `host` while the hosts can't be read. */ record(host?: string): FleetRecord | null; queueDispatch(host: { hostId: string; label: string }, input: NonNullable<OutboxItem["dispatch"]>, text: string): Promise<{ id: string }> };
   link(workspaceId: string): Promise<string | null>;
   waitMs?: number;
   now?: () => number;
@@ -353,7 +353,7 @@ export class StartWorkspace {
       brief ? `Background from that chat's agent (not the developer's words):\n${brief}` : null,
     ].filter(Boolean).join("\n\n");
 
-    const target = resolveDispatchHost(args.host, this.d.fleet?.record() ?? null, "start_workspace");
+    const target = resolveDispatchHost(args.host, this.d.fleet?.record(args.host) ?? null, "start_workspace");
     if (target.kind === "refused") throw new Error(target.message);
     const projects = await this.d.projects().catch(() => []);
     const byName = args.project?.trim().toLowerCase();
