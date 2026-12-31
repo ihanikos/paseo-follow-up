@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { workAsked, approvalCovers, startApproval, startAsk } from "../shared/overseer";
 import { briefAnswer, briefAnswers } from "../shared/brief";
 import { ENVELOPE_SEPARATOR } from "../shared/queue";
+import { answerMessage } from "../shared/questions";
 
 // One corpus of how the developer asks the Overseer for new work, and how they don't
 // (the-overseer-starts-what-the-developer-asked). Each row: the developer's message, what the Overseer said before it
@@ -253,6 +254,29 @@ test("only a plain request starts a workspace without a plan to confirm", () => 
   for (const [m, p] of PLAIN) { assert.equal(agent(m, p), true, m); assert.ok(startApproval(m, p), m); }
   for (const [m, p] of NOT_ASKED) { assert.equal(agent(m, p), false, m); assert.equal(startApproval(m, p), null, m); }
   for (const [m, p] of ASSISTANT_ONLY) { assert.equal(agent(m, p), false, m); assert.ok(startApproval(m, p), m); }
+});
+
+test("a yes with a condition, or with another answer behind it, starts nothing, in the chat and on a card", () => {
+  const ONE = "Should I start a new workspace for ACME-12?", TWO = "ACME-12 and ACME-14 have no workspace yet. Should I start a new workspace for each?";
+  const asked = { message: "Start a new workspace for ACME-12", proposal: "" };
+  const card = (typed: string) => startApproval(answerMessage({ id: "Q1", title: ONE, options: [] } as never, typed));
+  const picked = (label: string) => startApproval(briefAnswer("D1", ONE, "A", label));
+  for (const m of ["Yes, but wait for Dana", "yes. Wait for Dana", "yes if the checks pass", "yes, if the checks pass", "sure \u2014 after the release", "yes, only if it's quick", "go ahead with ACME-12 once Dana is back",
+    "start it when the checks pass", "sure, later", "yes maybe", "yes?", "go with the old one", "go to the docs first", "go over the open tasks", "all good, leave it", "all set", "ok, use the old one", "yes to the rename, no to the workspace",
+    "ok, forget it", "do it here", "do it in here", "yes, in this workspace"]) {
+    assert.equal(startApproval(m, ONE), null, m); assert.equal(startAsk([{ message: m, proposal: ONE }]), null, m); assert.equal(card(m), null, m);
+    assert.equal(startAsk([{ message: m, proposal: "" }, asked]), null, `${m}: no older request stands behind it`);
+  }
+  for (const label of ["Yes, once the checks pass", "Yes, start it after the release", "Yes, but later"]) assert.equal(picked(label), null, label);
+  for (const m of ["yes", "ok", "go!", "go for it", "go build it", "go fix it", "go with it", "go with ACME-12", "go with acme-12", "yes, after all", "yes, and use the small fixture", "yes, tell me when it's done", "yes and let me know when it's done", "yes, no rush",
+    "yes. If it fails, tell me", "yes. The bug shows when you scroll", "yes, and leave the scope broad", "yes, start it and archive the old one", "yes, start it, I'll keep working here", "yes, start it. I'll stay here"]) {
+    assert.deepEqual(startApproval(m, ONE)?.keys, ["ACME-12"], m); assert.deepEqual(card(m)?.keys, ["ACME-12"], m);
+  }
+  for (const label of ["Yes, start it today", "New workspace, don't continue here"]) assert.deepEqual(picked(label)?.keys, ["ACME-12"], label);
+  // The issue behind "but" or "except" is the one that isn't meant.
+  for (const m of ["all but ACME-14", "both, except for ACME-14"]) assert.equal(startApproval(m, TWO), null, m);
+  assert.equal(startApproval("all but #14", "Should I start a new workspace for each of acme/app#12 and acme/app#14?"), null);
+  assert.deepEqual(startApproval("sure, but not ACME-14", TWO)?.keys, ["ACME-12"]);
 });
 
 test("a request put off in the same message takes back an earlier one too", () => {
