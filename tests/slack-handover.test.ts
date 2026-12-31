@@ -15,6 +15,7 @@ import { slackAsks, type SlackAsk } from "../server/slack-asks";
 import { SlackHandover } from "../server/slack-handover";
 import { SlackInbound } from "../server/slack-inbound";
 import { slackText } from "../server/slack-text";
+import { CardChanged } from "../server/held-plans";
 import { ChannelDecisions } from "../server/telegram-decisions";
 import { coveredBy, type Act } from "../server/their-word";
 import { theirMessages } from "../server/their-word-gate";
@@ -29,7 +30,7 @@ const PERSON = { id: `${FAKE_TEAM.id}-${FAKE_DEVELOPER}`, user: FAKE_DEVELOPER, 
 const HERE: SlackPluginStatus & { shared: true } = { connected: true, state: "connected", app: FAKE_APP, person: { user: FAKE_DEVELOPER, team: FAKE_TEAM.id }, chat: "follow-up", shared: true };
 const ABSENT: PluginCallResult = { status: "absent", reason: "not-installed" }, OLD: PluginCallResult = { status: "absent", reason: "no-method" }, SLOW: PluginCallResult = { status: "unknown", reason: "timeout", message: "no answer" };
 
-async function rig(t: T, o: { connect?: boolean } = {}) {
+async function rig(t: T, o: { connect?: boolean; /** How long it waits for what the plugin handled before it reads back. */ takeWaitMs?: number; links?: (directory: string) => Promise<void> } = {}) {
   const fake = await fakeSlack(); t.after(() => fake.close());
   const dir = await tempDir(t as never, "slack-handover-"), secrets = join(dir, "secrets"), data = join(dir, "plugin-data"), directory = join(data, "follow-up", "slack"), record = join(data, "slack-line");
   await mkdir(secrets, { recursive: true });
@@ -38,15 +39,15 @@ async function rig(t: T, o: { connect?: boolean } = {}) {
   const got: string[] = [], delivered: { text: string; at: number; unproven: boolean }[] = [], messages: SlackMessage[] = [], asked: { rpc: string; input: any }[] = [], logs: string[] = [], decided: string[] = [];
   /** What the plugin answers, by RPC; one that isn't here is a plugin that isn't there. */
   const answers: Record<string, (input: any) => unknown> = { "slack.status": () => HERE };
-  const call = async (rpc: string, input: unknown): Promise<PluginCallResult> => { asked.push({ rpc, input }); const value = answers[rpc]?.(input); return value === undefined ? ABSENT : value === OLD || value === SLOW ? value as PluginCallResult : { status: "ok", value }; };
+  const call = async (rpc: string, input: unknown): Promise<PluginCallResult> => { asked.push({ rpc, input }); const value = await answers[rpc]?.(input); return value === undefined ? ABSENT : value === OLD || value === SLOW ? value as PluginCallResult : { status: "ok", value }; };
   const make = () => {
     let handover!: SlackHandover;
     const line = new SlackChannel({ directory, secretsDirectory: secrets, ownerDirectory: record, base: fake.base, log: l => logs.push(l), call: (rpc, input) => call(rpc, input),
-      onMessage: async m => { messages.push(m); await inbound.message(m); }, onPress: p => inbound.press(p), onPaired: m => inbound.greet(m), onGap: () => handover.connected(), socket: { backoff: { min: 20, max: 100 }, helloMs: 2_000 } });
+      onMessage: async m => { messages.push(m); await inbound.message(m); }, onPress: p => inbound.press(p), onPaired: m => inbound.greet(m), onGap: () => handover.connected(), ...(o.links ? { links: o.links } : {}), socket: { backoff: { min: 20, max: 100 }, helloMs: 2_000 } });
     const inbound = new SlackInbound({ directory, app: () => line.appKey(), member: async () => (await line.developer())?.user ?? null, withApi: (fn, member) => line.withApi(fn, member), quietMs: 20, firstMs: 10, retryMs: 20,
       deliver: async (text, key, _images, at, unproven) => { if (!got.some(g => g.startsWith(`${key}\n`))) { got.push(`${key}\n${text}`); delivered.push({ text, at, unproven }); } },
       decide: { press: async (_dm, value) => { decided.push(value); return null; }, claims: async (_dm, thread, text) => !!thread && /^[a-z]$/i.test(text), typed: async (_dm, _thread, text) => { decided.push(text); return null; } } });
-    handover = new SlackHandover({ line, inbound: async () => inbound, call: (_plugin, rpc, input) => call(rpc, input), retryMs: 20 });
+    handover = new SlackHandover({ line, inbound: async () => inbound, call: (_plugin, rpc, input) => call(rpc, input), retryMs: 20, takeWaitMs: o.takeWaitMs ?? 50 });
     t.after(async () => { handover.stop(); inbound.stop(); await line.stop(); });
     return { line, inbound, handover };
   };
@@ -433,4 +434,111 @@ test("slack moved: while answers don't count a decision has no buttons and a lin
   assert.equal(replies.find(r => r.text === "Two more.")!.text, "Two more.", "the opening line asks nothing");
   counts = true;
   await d.forward(at("Q6"), "a1", "ws-Q6", q("Q6")); assert.deepEqual(replies.at(-1)!.buttons, ["A. Ship it", "B. Changes first"]); assert.match(replies.at(-1)!.text, /Press an option, or reply in this thread/);
+});
+
+test("slack moved: switched off while a move waits for the plugin, nothing is given and the line stays off", async t => {
+  const r = await rig(t); let say!: () => void; const asked = new Promise<void>(resolve => { say = resolve; });
+  r.answers["slack.status"] = () => asked.then(() => HERE);
+  const giving = r.handover.answer({ ask: "give", to: "slack", ms: 60_000 }); await until(() => r.asked.length === 1, "the plugin asked");
+  r.handover.stop(); await r.line.stop(); say();
+  assert.equal((await giving).has, false);
+  assert.equal(existsSync(r.record), false);
+  assert.equal((r.line.socket as unknown as { running: boolean }).running, false);
+});
+test("slack moved: a line that stops while the app is being given stays stopped", async t => {
+  const r = await rig(t);
+  await Promise.allSettled([r.line.give("slack", 50), r.line.stop()]); r.line.look();
+  assert.equal((r.line.socket as unknown as { running: boolean }).running, false);
+  r.line.start(); await r.up();
+});
+test("slack moved: on the way back nothing is read back before the plugin said what it handled; new messages don't wait", async t => {
+  const r = await rig(t, { takeWaitMs: 600_000 });
+  r.fake.say("before"); await until(() => r.heard("before") === 1, "delivered"); await r.move();
+  const theirs = r.fake.say("the plugin had this"); r.fake.say("nobody had this");
+  await r.plugin.give(FAKE_APP, "follow-up", 60_000);
+  await r.handover.answer({ ask: "back" }); await r.up();
+  r.fake.say("a new one"); await until(() => r.heard("a new one") === 1, "new ones go on");
+  assert.deepEqual([r.heard("the plugin had this"), r.heard("nobody had this"), r.fake.calls.filter(c => c.method === "conversations.history").length], [0, 0, 0]);
+  await r.handover.answer({ ask: "take", app: FAKE_APP, handled: { mark: theirs, seen: [theirs], threads: [] } });
+  await until(() => r.heard("nobody had this") === 1, "read back");
+  await until(async () => (await r.plugin.read(FAKE_APP)).state === "settled", "confirmed after it");
+  assert.deepEqual([r.heard("the plugin had this"), r.heard("a new one")], [0, 1]);
+  assert.equal(JSON.parse(await readFile(join(r.directory, "inbound.json"), "utf8")).from, null, "the gap is closed");
+});
+test("slack moved: a restart on the way back still waits for what the plugin handled", async t => {
+  const r = await rig(t, { takeWaitMs: 600_000 });
+  r.fake.say("before"); await until(() => r.heard("before") === 1, "delivered"); await r.move();
+  const theirs = r.fake.say("the plugin had this"); await r.plugin.give(FAKE_APP, "follow-up", 60_000);
+  r.handover.stop(); r.inbound.stop(); await r.line.stop();
+  const next = r.make(); next.line.start(); await r.up(next.line);
+  r.fake.say("a new one"); await until(() => r.heard("a new one") === 1, "new ones go on");
+  assert.equal(r.heard("the plugin had this"), 0);
+  await next.handover.answer({ ask: "take", app: FAKE_APP, handled: { mark: theirs, seen: [theirs], threads: [] } });
+  await until(async () => (await r.plugin.read(FAKE_APP)).state === "settled", "confirmed");
+  assert.equal(r.heard("the plugin had this"), 0);
+});
+
+/** The line stopped, its saved state changed as `change` says, and one that starts from it, with a record that gives it the app. */
+async function restarted(r: Awaited<ReturnType<typeof rig>>, change: (state: any) => void) {
+  r.handover.stop(); r.inbound.stop(); await r.line.stop();
+  const file = join(r.directory, "inbound.json"), state = JSON.parse(await readFile(file, "utf8")); change(state); await writeFile(file, JSON.stringify(state));
+  await new LineOwner({ directory: r.record, me: "follow-up" }).claim(FAKE_APP);
+  return { file, next: r.make() };
+}
+test("slack moved: what a batch from before this version held in its middle isn't read back or taken again", async t => {
+  const r = await rig(t), all: string[] = [];
+  for (const words of ["the first", "the middle", "the last"]) { all.push(r.fake.say(words)); await until(() => r.heard(words) === 1, words); }
+  const { next } = await restarted(r, s => { delete s.stamps; s.delivered = [`slack:batch:${all[0]}-${all[2]}`]; });
+  r.fake.say("written meanwhile"); next.line.start(); await until(() => r.heard("written meanwhile") === 1, "read back");
+  await next.handover.passedOn(passed("the middle", { ts: all[1], late: true })); await next.handover.passedOn(passed("one more")); await until(() => r.heard("one more") === 1, "passed on");
+  assert.deepEqual(["the first", "the middle", "the last"].map(r.heard), [1, 1, 1]);
+});
+test("slack moved: replies in the threads the plugin hands back are read, and so are those in the line's own newest", async t => {
+  const r = await rig(t); r.fake.say("before"); await until(() => r.heard("before") === 1, "delivered");
+  const root = (kind: number, i: number) => `16000${kind}${String(i).padStart(4, "0")}.000100`, own = Array.from({ length: 500 }, (_, i) => root(1, i)), theirs = Array.from({ length: 30 }, (_, i) => root(0, i));
+  const { file, next } = await restarted(r, s => { s.threads = own.map(root => ({ root, words: "", posts: [] })); });
+  const handled = { mark: JSON.parse(await readFile(file, "utf8")).stamps.at(-1), seen: [], threads: theirs };
+  await next.inbound.adopt(handled);
+  r.fake.say("in one of theirs", { thread_ts: theirs.at(-1)! }); r.fake.say("in one of ours", { thread_ts: own.at(-1)! });
+  assert.deepEqual((await next.inbound.gap())!.threads, [...theirs.slice(-20), ...own.slice(-20)]);
+  const kept = JSON.parse(await readFile(file, "utf8")).threads.map((x: { root: string }) => x.root);
+  assert.equal(kept.length, 500); assert.ok(theirs.every(x => kept.includes(x)));
+  next.line.start(); await until(() => r.heard("in one of theirs") === 1 && r.heard("in one of ours") === 1, "both read back");
+  await until(async () => JSON.parse(await readFile(file, "utf8")).from === null, "caught up");
+  assert.deepEqual((await next.inbound.gap())!.threads.filter(x => theirs.includes(x)), [theirs.at(-1)], "asked once, not on every connection; the one with a new reply is among the line's newest now");
+});
+test("slack moved: keys put aside are for their own app only, never for another one the line has since", async t => {
+  const r = await rig(t); await r.move(); const other = "A0ELSE0001";
+  await r.plugin.claim(other); r.answers["slack.status"] = () => ({ ...HERE, app: other });
+  await r.handover.passedOn(passed("over the other app", { app: other })); await until(() => r.heard("over the other app") === 1, "delivered");
+  const opens = r.fake.calls.length; delete r.answers["slack.status"];
+  assert.deepEqual((await r.line.status()).moved, { state: "gone", back: false }, "no button that would connect the wrong app");
+  await assert.rejects(r.line.connectAgain(), /Connect needs app_token_file/);
+  await new LineOwner({ directory: r.record, me: "follow-up" }).claim(other); await r.line.status();
+  assert.equal(existsSync(join(r.directory, "app-token")), false); assert.equal(r.fake.calls.length, opens);
+});
+test("slack moved: with too much still to handle here the app isn't given, and what is given always fits", async t => {
+  const r = await rig(t), waiting = (count: number) => Array.from({ length: count }, (_, i) => ({ type: "events_api", payload: { event: { ts: `1700001000.${String(i).padStart(6, "0")}` } } }));
+  let count = 1_001; r.line.socket.waiting = () => waiting(count);
+  await assert.rejects(r.handover.answer({ ask: "give", to: "slack", ms: 60_000 }), /still handling/);
+  assert.equal(existsSync(r.record), false); assert.equal(r.fake.open(), 1, "still connected");
+  count = 1_000; r.inbound.handled = async () => ({ mark: "1700000999.000000", seen: Array.from({ length: 1_000 }, (_, i) => `1700000000.${String(i).padStart(6, "0")}`), threads: [] });
+  const first = await r.handover.answer({ ask: "give", to: "slack", ms: 60_000 }); slackHandoverRpc.output.parse(first);
+  assert.equal(first.given!.handled.seen.length, 2_000);
+});
+test("slack moved: on a disk that can't hold the record safely nothing is given, and it says why", async t => {
+  const r = await rig(t, { links: async () => { throw new Error("no hard links here"); } });
+  await assert.rejects(r.handover.answer({ ask: "give", to: "slack", ms: 60_000 }), /no hard links here/);
+  assert.equal(existsSync(join(r.record, `${FAKE_APP}.json`)), false); assert.equal(r.fake.open(), 1, "still connected");
+});
+test("slack moved: a decision that goes out again where answers don't count yet has no buttons either", async t => {
+  const replies: { text: string; buttons: string[] }[] = []; let counts = true;
+  const q = { id: "Q1", title: "Ship page one?", question: "Page one is ready.", options: [{ letter: "A", label: "Ship it" }, { letter: "B", label: "Changes first" }] };
+  const d = new ChannelDecisions<string>({ directory: await tempDir(t as never, "slack-anew-"), channel: "slack", text: slackText, bot: async () => "app1", name: async () => "acme", cards: async () => [], shown: async x => x, token: () => `tok${replies.length}`, answer: async () => { throw new CardChanged(q as never); }, threadOf: (route, ts) => route.replyTo ?? ts,
+    ...slackAsks({ answersCount: async () => counts, link: async id => `https://app.example.com/${id}`, reply: async (text, _key, _by, _root, buttons) => { replies.push({ text, buttons: buttons.map(b => b.text) }); return { sent: true, ts: `1700000600.00000${replies.length}` }; }, edit: async () => undefined }) });
+  const asks = [{ workspaceId: "ws-1", questionId: "Q1" }];
+  await d.forward({ chatId: FAKE_DM, bot: "app1", replyTo: null, asks } as SlackAsk, "a1", "ws-1", q as never);
+  counts = false; await d.press(FAKE_DM, "qa:tok0:A");
+  assert.deepEqual(replies.map(r => r.buttons.length), [2, 0]); assert.match(replies[1]!.text, /Answers here don't count yet/);
+  assert.deepEqual(((await d.lastOf("ws-1", "Q1"))!.route as SlackAsk).asks, asks);
 });

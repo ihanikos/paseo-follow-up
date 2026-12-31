@@ -636,10 +636,12 @@ other. The app can move to the Slack plugin (`paseo-slack`), so both read one sm
   did. It never writes one by itself.
 - **Not its app, no connection.** The socket is `held`: nothing is asked of Slack, and what was already in the journal is
   still handled. With a record, it is also read before each ack: an event that arrives after the app changed hands is
-  neither kept nor acked, so Slack sends it to the new owner.
+  neither kept nor acked, so Slack sends it to the new owner. Nor is one whose connection ended before it was saved, or
+  one nobody could say it for: then the connection closes and the record is asked again.
 - **A move is tried first.** The record then names the new owner, the old one and until when. The new one confirms by
   creating `<app id>.<trial>.decided`, which can be created only once. When the time is up unconfirmed, the old one
-  creates it instead and connects again, also when the new one was removed or crashed.
+  creates it instead and connects again, also when the new one was removed or crashed. It is linked into place whole, so on
+  a disk without hard links no app is given away, and the answer says why (`hardLinksWork`).
 - **A record that can't be read connects nobody.** The status says so, and it is read again with backoff.
 
 ### Slack: moved
@@ -651,7 +653,7 @@ there and back (invariant 1424, `slack-app-moves-whole`); without that plugin no
 - **There.** The plugin asks `follow.slack-handover` to `give`: the connection closes, the record names the plugin for the
   time it asked for, and the answer says which app, member and DM, where the tokens are, and which messages are handled
   (each by its `ts`; one that is saved and not yet delivered counts, and is delivered from here). Asked again during the
-  same move, the answer is the same. It is given to the plugin `slack` only. Once the plugin confirmed the record and
+  same move, the answer is the same. With over 1,000 messages still to handle here nothing is given yet. It is given to the plugin `slack` only. Once the plugin confirmed the record and
   nothing waits in the journal, the two tokens are renamed `*.moved`: kept for the way back, never connected with.
 - **A move that isn't confirmed** ends by itself (above) and the line connects with its own tokens.
 - **Then the plugin passes messages and presses on** to `follow.slack-in`, which answers once they are saved. They go the
@@ -677,14 +679,16 @@ there and back (invariant 1424, `slack-app-moves-whole`); without that plugin no
   try whose answer got lost is never posted twice. A message sent before the move is still changed with the kept bot
   token. A picture or voice clip is read from the copy the plugin made (`slack.file`), only inside its own folder.
 - **Back.** The plugin gives the record back and tells what it handled (`take`). The line connects, reads back and only
-  then confirms, so a way back that fails leaves the app with the plugin.
-- **Reading back** (`server/slack-read-back.ts`): after each connect with a record there, the DM and the newest 20 threads
-  are read from the last handled message, at most a day. A message that has the app's answer, the one-time code and what
-  the plugin still passes on stay out. Where to read from is saved before anything new is handled, so a restart goes on.
+  then confirms, so a way back that fails leaves the app with the plugin. New messages are handled as soon as it connects;
+  reading back waits for `take`, at most 30 seconds (`lent`), so what the plugin handled isn't handled here again.
+- **Reading back** (`server/slack-read-back.ts`): after each connect with a record there, the DM, the newest 20 threads
+  and as many of those the plugin handed back are read from the last handled message, at most a day. A message that has the app's answer, the one-time code and what
+  the plugin still passes on stay out. Where to read from is saved before anything new is handled, so a restart goes on;
+  when it can't be saved the connection closes and tries again.
 - **What the card says** (`moved` in `slack_status`): moving, connected through the plugin, another agent gets the
   messages, the plugin isn't connected, isn't running, or didn't answer. A plugin that couldn't be asked is never called
   gone. When it is gone or doesn't use the app, **Connect here again** (`slack_act` `connect` without files) takes the app
-  back with the kept tokens; while it uses the app, that and pasting the tokens again are refused with why.
+  back with the kept tokens, unless they are another app's than the line has now; while it uses the app, that and pasting the tokens again are refused with why.
 
 ### The tokens
 

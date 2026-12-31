@@ -49,7 +49,7 @@ export type DecisionQuestion = {
  * Where it goes: a chat, through the bot connected now (Telegram's numeric ids by default; Slack's DM and message ts
  * are strings). Kept here only; never printed.
  */
-export type DecisionRoute<C extends number | string = number> = { chatId: C; bot: string; replyTo?: C | null };
+export type DecisionRoute<C extends number | string = number> = { chatId: C; bot: string; replyTo?: C | null; /** The decisions its messages are about. */ asks?: readonly { workspaceId: string; questionId: string }[] };
 
 /** What the line says about a decision: Telegram's HTML by default (server/telegram-text.ts), Slack's mrkdwn (server/slack-text.ts). */
 export type DecisionText = {
@@ -269,18 +269,20 @@ export class TelegramDecisions<C extends number | string = number> {
    */
   private async sendAnew(s: State<C>, x: Open<C>, q: DecisionQuestion): Promise<string> {
     const shown = () => s.open.find(y => y !== x && y.settled === null && y.bot === x.bot && y.workspaceId === x.workspaceId && y.questionId === x.questionId && shows(y, q));
-    if (!shown()) await this.postNow({ chatId: x.chatId, bot: x.bot, replyTo: threadUnder(x) }, x.agentId, x.workspaceId, q, false, true).catch(error => this.o.log?.(`${this.line}: a changed decision couldn't go out again: ${why(error)}`));
+    if (!shown()) await this.postNow(this.routeOf(x), x.agentId, x.workspaceId, q, false, true).catch(error => this.o.log?.(`${this.line}: a changed decision couldn't go out again: ${why(error)}`));
     const now = shown();
     if (!now) return this.text.decisionStaleUnsent;
     if (x.settled === null) await this.endStale(s, [x], now);
     return this.stale(x);
   }
+  /** Where a decision's message is, for the next one about it. */
+  private routeOf(x: Open<C>): DecisionRoute<C> { return { chatId: x.chatId, bot: x.bot, replyTo: threadUnder(x), asks: [{ workspaceId: x.workspaceId, questionId: x.questionId }] }; }
   private stale(x: Open<C>): string { return x.stale === "elsewhere" ? this.text.decisionStaleElsewhere : this.text.decisionStale; }
   /** Where a question's last message here went, by the bot that is connected now: a card that comes back goes there. */
   async lastOf(workspaceId: string, questionId: string): Promise<{ at: number; route: DecisionRoute<C> } | null> {
     const bot = await this.o.bot();
     const x = (await this.read()).open.filter(x => x.bot === bot && x.workspaceId === workspaceId && x.questionId === questionId).reduce<Open<C> | null>((a, b) => a && a.at > b.at ? a : b, null);
-    return x && { at: x.at, route: { chatId: x.chatId, bot: x.bot, replyTo: threadUnder(x) } };
+    return x && { at: x.at, route: this.routeOf(x) };
   }
 
   /** Cards a question links whose pictures don't go along: named, so nothing it points at is missing. */
