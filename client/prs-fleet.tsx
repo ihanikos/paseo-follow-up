@@ -179,7 +179,7 @@ const useDownHosts = (): { current: Down } => {
  * Outside the page (a workspace's PR sheet, a PR link's preview, the panel beside a view) no router says which hosts there
  * are: a call goes to the PR's owner (`prOwner`), a review's to this copy's own host, one for another host to the copy
  * there or nowhere, and every answer still says whose it is. `forKey`: the PR a call is about that names none (an image
- * in its words). An owner that never got the call is replaced by this copy's own, except for `at` and a review's calls.
+ * in its words). A host that never got the call is replaced by this copy's own, or with that one away too by another that is up, except for `at` and a review's calls.
  */
 export function usePrRpc<C extends Parameters<typeof useRoutedRpc>[0]>(contract: C, forKey?: string): (input: Parameters<ReturnType<typeof useRoutedRpc<RpcIn<C>, RpcOut<C>>>>[0], at?: string) => ReturnType<ReturnType<typeof useRoutedRpc<RpcIn<C>, RpcOut<C>>>> {
   const plain = useRoutedRpc(contract) as unknown as (input: unknown) => Promise<unknown>;
@@ -197,7 +197,12 @@ export function usePrRpc<C extends Parameters<typeof useRoutedRpc>[0]>(contract:
     if (!rpc) throw new HostAway(textNow()("prs.session.away"));
     const from = (r: unknown, h: string | null | undefined) => !h ? r : contract as unknown === prReviewRpc ? { ...r as object, host: h } : withHost(r, h);
     try { return from(await rpc(contract, input), host); }
-    catch (error) { if (stays || !owner && !fleet || !notSent(error)) throw error; return from(await plain(input), copyHost()); }
+    catch (error) {
+      if (stays || alone !== undefined || !notSent(error)) throw error;
+      const mine = copyHost(), away = !!mine && (mine === host || down.current.has(mine)), other = away ? prOwner(key, new Set([...down.current, host ?? ""])) : null;
+      if (away && !other) throw error;
+      return other ? from(await other.rpc(contract as never, input as never), other.host) : from(await plain(input), mine);
+    }
   }, [fleet, alone, plain, contract, forKey, down]) as never;
 }
 type RpcIn<C> = C extends { input: infer I } ? I extends import("zod").ZodType ? I : never : never;

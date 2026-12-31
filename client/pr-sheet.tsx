@@ -206,7 +206,7 @@ const Reading = ({ theme, title }: { theme: Theme; title: string }) => <View acc
 export function openWorkspacePr(o: { workspaceId: string; pr: Pick<Pr, "key" | "repo" | "number">; intent: "merge" | "reviewers"; live: WorkspaceSource }): boolean {
   if (!prsBesideNow()) return false;
   const title = titleOf(o.pr);
-  return openPanel({ label: title, draw: p => <WorkspacePr key={o.pr.key} {...o} title={title} sheet={p.sheet} onClose={p.onClose} /> });
+  return openPanel({ label: title, pr: o.pr.key, draw: p => <WorkspacePr key={o.pr.key} {...o} title={title} sheet={p.sheet} onClose={p.onClose} /> });
 }
 function WorkspacePr({ workspaceId, pr: of, intent, live, title, sheet, onClose }: Parameters<typeof openWorkspacePr>[0] & { title: string; sheet: boolean; onClose: () => void }) {
   const theme = usePreviewTheme(), browserRead = useRpc(browserStatusRpc);

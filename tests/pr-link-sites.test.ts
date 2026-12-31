@@ -55,7 +55,7 @@ test("every surface outside a KeyboardRoom brings the panel: chat rows, the pill
 
 test("a PR link in the Pull requests page's own pane opens in that pane, and Close returns to the PR it was read from", () => {
   const s = src("client/prs.tsx");
-  assert.match(s, /setPrPane\(key => \{ if \(samePrKey\(key, open\)\) return; markSeen\(key\); follow\(key\); \}\)/);
+  assert.match(s, /return setPrPane\(key => \{ if \(samePrKey\(key, open\)\) return; markSeen\(key\); follow\(key\); \}\)/);
   // The pane is known whatever the setting says as it draws: openPrBeside reads the setting at the press.
   assert.doesNotMatch(s, /prsBesideNow/);
   // Each root that pane has is one takenByPane knows (client/pr-panel.tsx).

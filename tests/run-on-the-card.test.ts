@@ -280,6 +280,15 @@ test("after a sign-in ended the card shows how it ended and nothing the terminal
   await again.props({ command: "make release", ran }); assert.doesNotMatch(text(again.root), /4\/made-up/);
 });
 
+test("a link the command printed is pressed with its event, so Cmd-click still opens the browser", async t => {
+  const seam = await import("../client/pr-link-seam"), pressed: unknown[][] = [], click = { metaKey: true }, url = "https://github.com/example/app/pull/142";
+  seam.bindPrLinkSeam(() => null, (() => null) as never, () => ({}), (to, _browser, e) => { pressed.push([to, e]); }); t.after(() => seam.bindPrLinkSeam(() => null, (() => null) as never, () => ({}), (_to, browser) => browser()));
+  const r = await draw(t, { running: { ...running, terminal: "l1" } });
+  await act(async () => { subscribed.get("l1")!(screen({ set: [[0, [{ t: url, u: url }]]] })); });
+  await act(async () => { r.root.findAll(n => n.type === "Text" && n.props.accessibilityHint === url)[0]!.props.onPress(click); });
+  assert.deepEqual(pressed, [[url, click]]);
+});
+
 test("Stop asks the worker, an older worker's app presses Ctrl+C itself, and the second tap of a double tap on Run does neither", async t => {
   const now = performance.now; let clock = now.call(performance); performance.now = () => clock; t.after(() => { performance.now = now; });
   const stops = () => native.rpcCalls.filter(c => c.input.stop).map(c => [c.name, c.input.command]);

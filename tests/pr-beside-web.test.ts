@@ -237,6 +237,11 @@ test("the open PR pressed again keeps its tab and scroll, whatever width its sur
       await press("Pull request #215");
       assert.deepEqual([shown(), layers()], [1, to === 300 ? 1 : 0], `${from} to ${to}: another PR has the place its view has now`);
       await act(async () => { panel.closePanel(); }); await tick();
+      // Another repository's PR of the same number is another PR.
+      const of = (pr: string) => act(async () => { panel.openPanel({ label: "Pull request #142", pr, draw }); });
+      await resize(from); await of("example/app#142"); await resize(to); await of("example/APP#142"); assert.equal(layers(), was, `${from} to ${to}: the same PR`);
+      await of("example/lib#142"); assert.equal(layers(), to === 300 ? 1 : 0, `${from} to ${to}: the same number elsewhere`);
+      await act(async () => { panel.closePanel(); }); await tick();
     }
     // Closed, a PR has no place any more: opened again it gets the one its view has now.
     const { panel, view, resize } = await copy([], { left: 0, width: 1160 }), press = () => act(async () => { panel.openPanel({ label: "Pull request #142", draw }); });
@@ -389,7 +394,7 @@ test("Esc is the input method's while it composes and a recording's while it run
   await onPage(async (page, copy) => {
     const { panel, shown } = await copy(); await open(panel);
     await act(async () => { assert.ok(page.esc({ isComposing: true }).down); }); assert.equal(shown(), 1);
-    page.drawn = ["[data-dictating]"];
+    page.drawn = [{ as: "[data-dictating]", getClientRects: () => [1] } as never];
     await act(async () => { assert.ok(page.esc().down); }); assert.equal(shown(), 1);
     page.drawn = [];
     await act(async () => { assert.equal(page.esc().down, false); }); assert.equal(shown(), 0);
@@ -399,16 +404,16 @@ test("Esc is the input method's while it composes and a recording's while it run
 test("an Esc used inside the panel gets there and no further, its keyup too; one used behind the panel is left alone", async () => {
   await onPage(async (page, copy) => {
     const { panel, view, shown } = await copy(); await open(panel);
-    const field = { inPanel: true, tagName: "INPUT" }, outside = { tagName: "INPUT" }, mark = { as: "[data-dictating]", inPanel: true };
+    const field = { inPanel: true, tagName: "INPUT" }, outside = { tagName: "INPUT" }, mark = { as: "[data-dictating]", inPanel: true, getClientRects: () => [1] }, away = { as: "[data-dictating]", inPanel: false, getClientRects: () => [] };
     /** The panel's own handler, after React's in the field: whether the key went on to the page behind it. */
     const past = (e: object) => { let on = true; page.esc(e);
       view.root.findAll(n => n.type === "View" && n.props.testID === "follow-up-pr-panel")[0]!.props.onKeyDown({ key: "Escape", nativeEvent: page.last, stopPropagation() { on = false; } }); return on; };
-    for (const [what, e, drawn] of [["a field", { target: field }, []], ["an input method", { target: field, isComposing: true }, []], ["a recording", { target: field }, [mark]]] as const) {
+    for (const [what, e, drawn] of [["a field", { target: field }, []], ["an input method", { target: field, isComposing: true }, []], ["a recording", { target: field }, [mark]], ["a recording, with another in a hidden tab", { target: field }, [away, mark]]] as const) {
       page.drawn = [...drawn];
       await act(async () => { assert.equal(past(e), false, what); }); assert.equal(shown(), 1, what);
       assert.equal(page.fire("keyup", { key: "Escape", preventDefault() {} }), false, `${what}: a dialog behind it never hears the keyup`);
     }
-    page.drawn = [];
+    page.drawn = [away];
     await act(async () => { const e = page.esc({ target: outside, isComposing: true }); assert.ok(e.down && e.up(), "an input method in the view"); }); assert.equal(shown(), 1);
     for (const target of [outside, { tagName: "TEXTAREA" }, { tagName: "DIV", isContentEditable: true }]) { await act(async () => { const e = page.esc({ target }); assert.ok(e.down && e.up(), `${target.tagName} in the view`); }); assert.equal(shown(), 1); }
     await act(async () => { assert.equal(page.esc({ target: { tagName: "BUTTON" } }).down, false, "anything else in the view: the panel closes"); }); assert.equal(shown(), 0);
@@ -480,6 +485,11 @@ test("a link in the Pull requests page's pane opens in it, also when the list do
       assert.equal(panel.takenByPane("example/app#215"), taken, id);
     }
     assert.equal(went.length, 2);
+    // A page that leaves, or draws again, after another one set its pane.
+    const leave = panel.setPrPane(() => { went.push("the page that left"); }), last = panel.setPrPane(k => { went.push(k); }); leave();
+    page.fire("pointerdown", { target: control(undefined, ["follow-up-pr-pane"]) });
+    assert.equal(panel.takenByPane("example/app#7"), true); assert.equal(went.at(-1), "example/app#7");
+    last(); assert.equal(panel.takenByPane("example/app#8"), false, "no page is left");
   });
 });
 

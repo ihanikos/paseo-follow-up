@@ -27,8 +27,8 @@ import { besidePlace, dockPlace, floatPlace, COLUMN_MIN, PANEL_MIN, SHEET_BELOW,
  * full page.
  */
 export type PanelDraw = (p: { width: number; sheet: boolean; onClose: () => void }) => ReactNode;
-/** `label`: its accessible name. `own`: the caller draws its own sheet; the store only keeps it the one open. */
-export type PanelContent = { label: string; draw: PanelDraw; own?: boolean; closed?: () => void; /** The press an owner opened it for. */ by?: object | null };
+/** `label`: its accessible name. `pr`: the PR's key, which tells it from another repository's of the same number. `own`: the caller draws its own sheet; the store only keeps it the one open. */
+export type PanelContent = { label: string; pr?: string; draw: PanelDraw; own?: boolean; closed?: () => void; /** The press an owner opened it for. */ by?: object | null };
 
 type Rect = Span & { top: number; width: number };
 type El = {
@@ -104,7 +104,8 @@ function openerNow(): El | null {
 
 /** The Pull requests page's own pane (client/prs.tsx): a link in it opens there, never in a second panel beside it. */
 let pane: ((key: string) => void) | null = null;
-export const setPrPane = (f: typeof pane) => { pane = f; };
+/** Returns its end, which leaves a pane that another page set since. */
+export const setPrPane = (f: typeof pane) => { pane = f; return () => { if (pane === f) pane = null; }; };
 export function takenByPane(key: string): boolean {
   // `linked`: that pane for a PR the list doesn't hold.
   if (!pane || !openerNow()?.closest('[data-testid="follow-up-pr-pane"], [data-testid="follow-up-pr-linked"]')) return false;
@@ -322,8 +323,8 @@ function escape(e: { key: string; repeat?: boolean; isComposing?: boolean; targe
   release?.();
   const d = win()?.document;
   if (!d || !shown(node) || previewing || covered(d)) return;
-  // A recording's (client/dictation.tsx, whichever copy's) first, then an input method's or a field's, in the panel or behind it.
-  const box = d.querySelectorAll("[data-dictating]")[0], inside = node!.contains(box ?? e.target);
+  // A recording's (client/dictation.tsx, whichever copy's, on screen) first, then an input method's or a field's, in the panel or behind it.
+  const box = Array.from(d.querySelectorAll("[data-dictating]")).find(shown), inside = node!.contains(box ?? e.target);
   const on = e.target as El | null, used = !!box || !!e.isComposing || !!on?.isContentEditable || /^(INPUT|TEXTAREA)$/.test(on?.tagName ?? "");
   if (used && !inside) return;
   if (used) kept = e; else eat(e);
@@ -343,7 +344,8 @@ function boxesOf(opener: El | null, root: El | null): Rect[] {
   for (let n = opener; n && n !== root; n = n.parentElement ?? null) { const b = n.getBoundingClientRect(); if (b.width) out.push(b); }
   return out;
 }
-type Placed = { id: number; /** The PR: the open one pressed again stays in the place it has. */ label: string; spot: number; at: string; layer: boolean } & ({ dock: Dock } | { float: Float });
+type Placed = { id: number; /** The PR: the open one pressed again stays in the place it has. */ pr: string; spot: number; at: string; layer: boolean } & ({ dock: Dock } | { float: Float });
+const prOf = ({ content: c }: Open) => (c.pr ?? c.label).toLowerCase();
 /**
  * Where the panel goes. `layer`: drawn in a Layer over the page, beside a surface that has no room of its own; else in
  * its surface, docked or, too narrow for that, floating in it. The two are different places in the document, and a move
@@ -389,7 +391,7 @@ function useHost(frame: { current: unknown }, room: boolean, on: boolean, kind?:
   const [placed, setPlaced] = useState<Placed | null>(null);
   // Measured from the view as it is without the panel, before the browser paints. The panel itself stays mounted where
   // it was meanwhile (`measuring`: the view under it lies as if it weren't docked), so a resize keeps its tab, scroll and focus.
-  useLayoutEffect(() => { if (mine && !mine.sheet && !mine.content.own) setPlaced(p => ({ ...arrange(mine, view.width, p?.id === mine.id && (p.spot === mine.spot || p.label === mine.content.label) ? p : null), id: mine.id, label: mine.content.label, spot: mine.spot, at })); }, [at]); // eslint-disable-line react-hooks/exhaustive-deps
+  useLayoutEffect(() => { if (mine && !mine.sheet && !mine.content.own) setPlaced(p => ({ ...arrange(mine, view.width, p?.id === mine.id && (p.spot === mine.spot || p.pr === prOf(mine)) ? p : null), id: mine.id, pr: prOf(mine), spot: mine.spot, at })); }, [at]); // eslint-disable-line react-hooks/exhaustive-deps
   const place = placed && mine && placed.id === mine.id && !mine.sheet && !mine.content.own ? placed : null;
   const measuring = !!place && place.at !== at;
   useEffect(() => (mine && place ? settle(mine) : undefined), [place?.at]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -484,7 +486,7 @@ export function usePanelSlot(key: string | null, press: object | null, label: st
   const [draws, setDraws] = useState<string | null>(null);
   const mine = useRef<PanelContent | null>(null);
   const closed = useRef(onClose); closed.current = onClose;
-  const content = () => { const c: PanelContent = { label, draw, own, by: press, closed: () => { if (mine.current === c) { mine.current = null; closed.current(); } } }; return c; };
+  const content = () => { const c: PanelContent = { label, pr: key ?? undefined, draw, own, by: press, closed: () => { if (mine.current === c) { mine.current = null; closed.current(); } } }; return c; };
   // The press this one opened. A kept press that opened a PR before (its view, row or popover went, or the PR left) is spent.
   const by = useRef<object | null>(null), spent = () => !!key && !!press && presses.has(press) && by.current !== press;
   useEffect(() => {

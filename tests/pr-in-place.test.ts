@@ -304,6 +304,12 @@ test("on the merged page, and in a panel opened from it, a PR's words and its re
     await t.send(prThreadRpc, { action: "reply" }); assert.deepEqual(t.calls, [`slate:${prThreadRpc.name}`]);
     await assert.rejects(t.send(prReviewRpc)); assert.equal(t.calls.length, 1);
   });
+  // With this view's own host away as well, the one still up answers.
+  const { noteFleetHost } = await import("../client/last-known"); noteFleetHost("slate");
+  for (const merged of [true, false]) await threeHosts(async t => {
+    t.down.add("slate"); await t.mount(merged); t.down.add("kiln"); t.calls.length = 0;
+    await t.send(prThreadRpc, { action: "reply" }); assert.deepEqual(t.calls, [`harbor:${prThreadRpc.name}`], `merged: ${merged}`);
+  });
 });
 
 test("a call that may have been done is not made twice, and a host's own answer stands", async () => {

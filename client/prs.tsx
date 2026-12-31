@@ -453,8 +453,7 @@ function PrsPageBody({ theme, compact, params, deps, stats, fleet, sidebar, onSe
   // While the pane is drawn: also for a PR the list doesn't hold, before the list is read or with none to show.
   useEffect(() => {
     if (session || !on || view !== "list" || compact || !open) return;
-    setPrPane(key => { if (samePrKey(key, open)) return; markSeen(key); follow(key); });
-    return () => setPrPane(null);
+    return setPrPane(key => { if (samePrKey(key, open)) return; markSeen(key); follow(key); });
   });
   const openRow = (key: string) => { setCursor(key); markSeen(key); if (compact && deps.openPr && !params.item) deps.openPr(key); else show(key); };
   // The rows as the list draws them (folds and pages are the sections' own), read at the key press or click.

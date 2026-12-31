@@ -235,11 +235,11 @@ test("random orders of add, change, send, Undo, delete, Send all and Approve, wi
 
 // ---------- found by reading 1587's review: what is saved is built on the review as it is then, and an add names its comment ----------
 
-/** The worker's next description read is held until `go`; the send's own reads pass. */
+/** The worker's next description read is held until `open`, or fails with `fail`; the send's own reads pass. */
 const heldRead = (h: ReturnType<typeof hub>) => {
-  const { graphql } = h.api; let open!: () => void, at!: () => void, armed = false; const go = new Promise<void>(r => { open = r; }), asked = new Promise<void>(r => { at = r; });
+  const { graphql } = h.api; let open!: () => void, fail!: () => void, at!: () => void, armed = false; const go = new Promise<void>((r, no) => { open = r; fail = () => no(new Error("GitHub didn't answer")); }), asked = new Promise<void>(r => { at = r; });
   h.api.graphql = (async (repo: string, query: string, vars: Record<string, string>) => { if (!armed || query.startsWith("mutation")) return graphql(repo, query, vars); armed = false; const out = await graphql(repo, query, vars); at(); await go; return out; }) as never;
-  return { arm: () => { armed = true; }, asked, open };
+  return { arm: () => { armed = true; }, asked, open, fail };
 };
 const AGENT = agentActor("a-1", "Reviewer");
 
@@ -250,6 +250,21 @@ test("Submit sends the comments the page shows while another one is on its way b
   assert.deepEqual([submit.shown, (await w.r.plan(submit, DEVELOPER)).refused], [["a"], null]);
   await w.act(submit); await w.pass();
   assert.deepEqual(out(g).map(x => x[2]), [["Why twelve?"], ["Is zero right?"]]); assert.deepEqual(await w.words(), {});
+});
+
+for (const back of ["Undo", "it couldn't be sent"] as const) test(`a comment on its own way comes back while Submit waits its turn (${back}): the page didn't show it, so nothing is sent`, async t => {
+  const h = hub(), g = h.g, gate = heldRead(h), w = worker(await tempDir(t, "one-"), h);
+  await w.act(add("a", "Why twelve?"));
+  // One is being sent, so Submit waits behind it. With Undo it is another one that comes back.
+  await w.act(add("b", "Is zero right?", { now: true, line: { ...LINE, line: 14 } })); gate.arm(); const going = w.timers.fire(); await gate.asked;
+  if (back === "Undo") await w.act(add("c", "Is one right?", { now: true, line: { ...LINE, line: 16 } }));
+  const shown = unsent((await w.r.view(KEY)).comments).map(c => c.id); assert.deepEqual(shown, ["a"]);
+  const submit = w.act({ key: KEY, op: "submit", event: "approve", summary: "", head: HEAD, shown }).then(() => "sent", e => (e as Error).message);
+  await new Promise(r => setImmediate(r));
+  if (back === "Undo") { await w.act({ key: KEY, op: "undo", id: "c" }); gate.open(); } else gate.fail();
+  await going; assert.match(await submit, /added to this review since you looked/); await w.settled();
+  assert.deepEqual(out(g).map(x => x[0]), back === "Undo" ? ["COMMENT"] : []);
+  assert.deepEqual(await w.words(), back === "Undo" ? { "Why twelve?": "waits", "Is one right?": "waits" } : { "Why twelve?": "waits", "Is zero right?": "returned" });
 });
 
 for (const where of ["waits for Undo", "is on its way", "went"] as const) test(`pressed again on a page that still says "not sent yet" while the comment ${where}: GitHub gets it once`, async t => {

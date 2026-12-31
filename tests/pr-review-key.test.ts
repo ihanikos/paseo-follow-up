@@ -44,7 +44,8 @@ test("C comments on the selected text in the panel beside a view, where a key st
 test("the review box sends the comments it shows, and keeps a summary its host couldn't take", async () => {
   const { ReviewBox } = await import("../client/pr-review");
   const pr = { key: "acme/app#4418", repo: "acme/app", headSha: "abc123", url: "https://github.com/acme/app/pull/4418", mine: false, review: true, open: true };
-  const review = { key: pr.key, summary: "", head: "abc123", onGithub: 0, comments: [{ id: "c1", quote: { exact: "retry", prefix: "", suffix: "" }, body: "Why?", at: 1, by: "developer", found: true }] };
+  const review = { key: pr.key, summary: "", head: "abc123", onGithub: 0, comments: [{ id: "c1", quote: { exact: "retry", prefix: "", suffix: "" }, body: "Why?", at: 1, by: "developer", found: true },
+    { id: "c2", quote: { exact: "limit", prefix: "", suffix: "" }, body: "On its way by itself", at: 2, by: "developer", found: true, alone: { state: "held", left: 5_000 } }] };
   const acts: { op: string; shown?: string[]; summary?: string }[] = []; let up = false;
   const send = async (a: { op: string }) => { acts.push(a); if (!up) throw new Error("offline"); return { review, sent: { event: "approve", comments: 1, url: null } }; };
   const open = async () => { let r!: Rendered; await act(async () => { r = create(createElement(QueryClientProvider, { client: testQueryClient() }, createElement(ReviewBox, { ctx: { theme: { colors }, compact: false, openLink() {} }, pr, review, act: send, start: "approve", onClose() {} } as never))); }); return r; };

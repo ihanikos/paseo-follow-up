@@ -626,6 +626,9 @@ export class PrReviews {
         // Never at the same moment as a comment by itself or a held review: GitHub has room for one open review.
         return this.held.inLine(async () => {
           const draft = await this.rest(a.key, this.value?.[a.key] ?? rest);
+          // While this one waited for its turn, a comment on its way by itself can have come back (Undo, or it wasn't sent), or one the box listed can have gone.
+          const since = a.shown ? this.localRefusal(a, draft) : null;
+          if (since) throw new Error(since);
           const h: HeldReview = { id: "", key: a.key, state: "sending", event: a.event ?? "comment", head: a.head || draft.head, summary: a.summary ?? draft.summary, at: this.now(), sendAt: 0, by: actorBy(actor) };
           const had = new Set(draft.comments.map(c => c.id + c.body));
           try { return await this.submit(a, draft, undefined, async mark => { Object.assign(h, mark); }); }
