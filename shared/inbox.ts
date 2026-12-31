@@ -492,8 +492,9 @@ export function reduce(prev: Entry, event: InboxEvent, now: string): Entry {
         if (!e.enable_finish_flags) break;
         if (event.delegated && !event.hasAsk) {
           // Its open card still waits on a stored question, and only the answer closes that (brief-follows-questions): a
-          // finish flagged now would bring a card that asks nothing, which no surface draws (quietFinish).
-          if (e.brief?.state === "open" && e.brief.questionIds.length) break;
+          // finish flagged now would bring a card that asks nothing, which no surface draws (quietFinish). One whose command
+          // runs stays too: how the command ends reaches the agent through its open card alone.
+          if (e.brief?.state === "open" && (e.brief.questionIds.length || e.brief.running)) break;
           // A delegated child's finish is its parent's to read, and one that moved on takes the finish of its older ask along.
           // An archived one keeps its ask for its return.
           if (!e.lastTomMessageAt) {

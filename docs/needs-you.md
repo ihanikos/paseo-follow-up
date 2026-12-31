@@ -132,7 +132,7 @@ one-group filter, keyboard walk, Display's filters, search, phones), but its num
   - **Looking the parent up** (`agent(id, "parent")`, `server/inbox-directory.ts`): a parent the agent list lacks (a
     helper, an archived one, one on another host) is asked for once, eight at a time, and its answer is kept 10 minutes
     (an archived one is asked for again once it runs; a helper's archive and its next turn are written on the kept
-    answer from their events, `onArchiveMoved`, since no list or memo holds a helper). One refresh of the list starts
+    answer from their events, `onArchiveMoved`, since no list or memo holds a helper without a row). One refresh of the list starts
     lookups for `PARENTS_MS` (5 s) at most: the rest keep what the last refresh knew, or stand on their own, and the next refresh asks about them.
     Each lookup takes `PARENT_LOOKUP_MS` (2 s) at most, its wait for the agent list included, counted from the request,
     so children of one hung parent wait together (`parentMs` in `server/inbox.ts`, 5 s, bounds any other directory). A
@@ -157,15 +157,18 @@ one-group filter, keyboard walk, Display's filters, search, phones), but its num
     (`ownAlert`). A flag about its PR (red CI, threads, reviewers, merged or closed) draws no row, and never moves its
     turns: its parent still reports its failures, permissions and pauses. A finish left on the subagent's entry draws
     nothing either. On Home the row stands for its workspace like any other agent's own alert.
-  - **A helper parent** (`background`, or a `<plugin>.helper` label) never has a row, so its child reports to the first
-    agent above the helper that can have one in this workspace (`lookupParent`, `server/inbox.ts`). With none, the
+  - **A helper parent** (`background`, or a `<plugin>.helper` label) has no row, so its child reports to the first
+    agent above the helper that can have one in this workspace (`lookupParent`, `server/inbox.ts`). The exception is the
+    main agent of a followed background workspace: the lists carry it (`isRowless`), so it takes its child's failures,
+    crashes, pauses and permissions as any parent. An alert the child raised before the workspace was followed stays on
+    the child's own row until it is handled. With none, the
     child's asks, failures and permissions show on the child, and its routine finishes stay quiet: they are the helper's
     to read.
   - **An old ask gives way** as a plain agent's does: the child's next turn that changed something and called no
     `needs_you` ends it ("The agent kept going"), an ask put off with Later too. Such a turn never ends a
     card that links a stored question (`brief-follows-questions`), also after the developer has written to the child:
     it stays until that question is answered or closed, the developer closes the card, or a newer card of the child
-    replaces it. No finish is flagged in its place: the parent reads that one.
+    replaces it. A card whose command runs stays the same way until the command ends, so the child hears the result. No finish is flagged in its place: the parent reads that one.
     Without such a card, a child the developer has written to gets a finish flag: Home leaves it out of Needs you
     (`quietFinish`) but shows it in Later when it is put off, and the child's pill and its workspace's update show it. A
     turn that changed nothing, or one that ends in `done`, keeps an ask the developer hasn't answered (F7). What Paseo

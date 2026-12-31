@@ -13,7 +13,7 @@ import { stableMessageId, withDeadline } from "./delivery";
 import type { MessageQueue, Resolution } from "./message-queue";
 import { wordsOrImages, type ImageRef } from "../shared/images";
 import { deliveryOf, envelopeParts, type QueueItem, type QueueItemInput } from "../shared/queue";
-import { BackgroundAgents } from "./background-agents";
+import { BackgroundAgents, isRowless } from "./background-agents";
 import { deepFreeze } from "./store";
 import { copyOnAccess, detach, peek, type Changes } from "./cow";
 import { z } from "zod";
@@ -251,6 +251,8 @@ export type AgentInfo = InboxAgent & {
   attentionTimestamp?: string | null; createdAt?: string | null;
   /** Paseo 0.16 background agent (a plugin's helper): its turns never raise rows. Absent on 0.15. */
   background?: boolean;
+  /** A background agent the lists carry all the same: the main agent of a followed background workspace. It can have a row. */
+  listed?: boolean;
   /** Ids of the permission prompts Paseo shows for this agent right now. Absent or null: unknown, so nothing is cleared. */
   pendingPermissionIds?: string[] | null;
   /** Paseo 0.16: live background work; `status` already reads "running" while it's above 0 (liveStatus). */
@@ -439,7 +441,7 @@ export class Inbox {
     const until = performance.now() + this.parentsMs;
     await eachAtOnce(agents.filter(a => a.parentAgentId && !a.archivedAt), async a => {
       const parent = byId.get(a.parentAgentId!);
-      parents.set(a.id, parent && !parent.background ? inboxParent(a, parent)
+      parents.set(a.id, parent && !isRowless(parent) ? inboxParent(a, parent)
         : performance.now() < until ? (await this.lookupParent(a)).kind : this.cache?.parents.get(a.id) ?? "independent");
     });
     return { agents, workspaces, parents };
@@ -603,8 +605,9 @@ export class Inbox {
 
   /** How long one parent lookup may take. An unanswered one never says "delegated", so it silences nothing. */
   parentMs = 5_000;
-  /** Whom an agent reports to. A helper never has a row, so its child reports to the first agent above it that can have
-   * one in this workspace. With none, the child's alerts are its own and its routine finishes stay the helper's to read.
+  /** Whom an agent reports to. A helper without a row (`isRowless`) passes its child on to the first agent above it that
+   * can have one in this workspace. With none, the child's alerts are its own and its routine finishes stay the helper's
+   * to read. The main agent of a followed background workspace has a row, so it takes its child's alerts as any parent.
    * `parent` is undefined when Paseo gave no answer, null when there is none on this host. */
   private async lookupParent(agent: InboxAgent) {
     let at = agent;
@@ -613,7 +616,7 @@ export class Inbox {
         ? await withDeadline(this.o.directory.agent(at.parentAgentId, "parent"), this.parentMs, "Paseo didn't answer about the parent in time").catch(() => undefined) : null;
       const local = parent === null && at.parentServerId ? await this.o.directory.serverId?.().catch(() => null) : null;
       const kind = inboxParent(at, parent, local);
-      if (kind !== "subagent" || !parent?.background) return { parent, kind: at !== agent && kind === "independent" ? "delegated" as const : kind };
+      if (kind !== "subagent" || !parent || !isRowless(parent)) return { parent, kind: at !== agent && kind === "independent" ? "delegated" as const : kind };
       at = parent;
     }
     return { parent: undefined, kind: "delegated" as const };

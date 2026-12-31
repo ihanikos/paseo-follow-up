@@ -116,8 +116,8 @@ export class DaemonDirectory {
    * (server/helper-workspaces.ts, background-only-workspaces-never-list) learns each workspace's kind from it.
    */
   onAgentsSeen: (agents: readonly Agent[]) => void = () => {};
-  /** An agent was archived (when), or its turn started (null), which unarchived it. The rows never hold a helper, so
-   * whoever keeps one patches its own copy. */
+  /** An agent was archived (when), or its turn started (null), which unarchived it. The rows hold no helper but a
+   * followed workspace's main agent, so whoever keeps another patches its own copy. */
   onArchiveMoved: (agentId: string, archivedAt: string | null) => void = () => {};
   /** What Follow-up follows (index.server.ts sets it): a full read asks about the ones Paseo's plain list leaves out. */
   follows: () => Promise<readonly Followed[]> = async () => [];
