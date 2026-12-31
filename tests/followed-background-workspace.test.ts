@@ -1,4 +1,4 @@
-import { fileTempDir } from "./support/store-temp-dir";
+import { fileTempDir, testStore } from "./support/store-temp-dir";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { PaseoGateway, type Agent, type Daemon, type withDaemon } from "../server/daemon";
@@ -358,7 +358,7 @@ test("the / list never starts its unloaded agent after a plain refresh", async (
     await f.directory.read();
     let asked = 0;
     const commands = new AgentCommands({
-      store: new CommandsStore(fileTempDir("follow-commands-")),
+      store: testStore(CommandsStore, fileTempDir("follow-commands-")),
       loaded: async id => !!await f.directory.find(id) && !!await f.confirm(id), // as index.server.ts asks
       list: async () => { asked++; return { commands: [], error: null }; }, // Paseo loads the agent to answer this
     });
