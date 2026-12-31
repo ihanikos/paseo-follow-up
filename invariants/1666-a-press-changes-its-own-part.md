@@ -1,4 +1,4 @@
-9999. **A press on a setting's card changes only what the card names, on the settings as they are then.**
+1666. **A press on a setting's card changes only what the card names, on the settings as they are then.**
    (`a-press-changes-its-own-part`) Two cards about one repository's pull request settings can be open at once, and
    what the first press changed never stops the second. The press goes by the fields its card names, each from what to
    what: one that still has its old value is written, one that already has the new value counts as done. With a third
