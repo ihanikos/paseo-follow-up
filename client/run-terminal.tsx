@@ -57,10 +57,13 @@ function Feed({ terminal, onEvent }: { terminal: string; onEvent: (e: ScreenEven
 const PROMPT = /[$#%>\u276f\u279c\u00bb\u03bb]/;
 /** How many first rows are only the prompt and the command typed after it: the card shows the command right above them. */
 export function echoRows(rows: readonly Row[], command: string): number {
-  const bare = (s: string) => s.replace(/\s/g, ""), want = bare(command), first = bare((rows[0] ?? []).map(r => r.t).join(""));
+  const said = (row: Row | undefined) => (row ?? []).map(r => r.t).join(""), bare = (s: string) => s.replace(/\s/g, ""), want = bare(command), first = said(rows[0]);
   for (let k = 0; k < first.length; k++) {
-    if (!PROMPT.test(first[k]!) || k + 1 === first.length || !want.startsWith(first.slice(k + 1))) continue;
-    let had = first.slice(k + 1), n = 1; while (had.length < want.length && n < rows.length) had += bare(rows[n++]!.map(r => r.t).join(""));
+    let had = bare(first.slice(k + 1)), n = 1, more: string;
+    // Two plain words before the mark are a sentence the program printed ("Build failed > make deploy"), not a prompt.
+    if (!PROMPT.test(first[k]!) || !had || !want.startsWith(had) || first.slice(0, k).split(/\s+/).filter(w => /^\p{L}+[:,.]?$/u.test(w)).length > 1) continue;
+    // An empty row is never part of a command that wraps.
+    while (had.length < want.length && (more = bare(said(rows[n])))) { had += more; n++; }
     if (had === want) return n;
   }
   return 0;

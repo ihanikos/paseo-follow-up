@@ -13,6 +13,7 @@ import { notice } from "./toast-store";
 import { hostIdFor, ownerPaseoFor, useRoutedRpc } from "./fleet";
 import { commandRunRpc, signInAnswerRpc, terminalRunRpc } from "../shared/contracts";
 import { took, type CommandEnd, type CommandRun } from "../shared/terminal-run";
+import { asksInWords } from "../shared/terminal-asks";
 import type { Risk } from "../shared/hard-to-undo";
 import { openLink } from "./open-link";
 import { scaleSize, useRoleScale } from "./type-scale";
@@ -205,9 +206,11 @@ export function CommandRow({ command, workspaceId, theme, compact, ran, running 
       .finally(() => setBusy(false));
   };
   const said = (words: string, color = c.foregroundMuted, live = false) => <Text {...(live ? { accessibilityLiveRegion: "polite" as const } : {})} style={{ ...line(color), ...(color === c.statusWarning ? { fontWeight: "600" as const } : {}) }}>{words}</Text>;
-  // A sign-in in the browser, and nothing to type here: the cursor stands on an empty row, and no question stands over it.
+  // A sign-in in the browser, and nothing to type here: the cursor stands on an empty row, and the last thing said is that
+  // it waits, or the page or code itself. In doubt it asks: a sign-in that is over may be followed by a question.
   const lines = painted?.sign ? painted.rows.map(r => r.map(x => x.t).join("").trim()) : [];
-  const elsewhere = !!painted?.sign && !!painted.cursor && !lines[painted.cursor[0]] && !/[?:>)\]]$/.test(lines.filter(Boolean).at(-1) ?? "");
+  const end = lines.map(Boolean).lastIndexOf(true), saysSo = end >= 0 && (/\bwaiting\b/i.test(lines[end]!) || !!painted!.code && lines[end]!.includes(painted!.code) || painted!.rows[end]!.some(r => !!r.u && r.u === painted!.site));
+  const elsewhere = saysSo && !!painted!.cursor && !lines[painted!.cursor[0]] && !asksInWords(lines.filter(Boolean));
   // On a phone the one main button has a row of its own, over the quiet ones.
   const main = site ? <Button theme={theme} compact={compact} grow={compact} kind="primary" icon="ExternalLink" shortTitle={painted!.code ? t("needsYou.command.copyAndOpenShort") : undefined} title={t(painted!.code ? "needsYou.command.copyAndOpen" : "needsYou.command.openSite", { site })} onPress={openSite} />
     : canRun && !running && <Button theme={theme} compact={compact} grow={compact} kind={risks.length ? "risk" : "primary"} icon="Play" title={t(ran ? "needsYou.command.runAgain" : "needsYou.command.run")} accessibilityHint={t("needsYou.command.runHint")} loading={starting} disabled={starting} onPress={run} />;

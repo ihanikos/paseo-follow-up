@@ -324,12 +324,15 @@ test("the typed command is left out only where the first row is a prompt with ex
   assert.equal(echoRows(rows("dev-box:app$ make deploy", "Reading"), "make deploy"), 1); assert.equal(echoRows(rows("dev-box:app$ make de", "ploy", "Reading"), "make deploy"), 2, "wrapped"); assert.equal(echoRows(rows("~/app \u276f make deploy"), "make deploy"), 1);
   assert.equal(echoRows(rows("$ echo $HOME > a"), "echo $HOME > a"), 1);
   for (const l of [["Reading cmake deploy"], ["make deploy"], ["app$ make deploy --all"], ["app$ make de"], ["Reading", "app$ make deploy"], []]) assert.equal(echoRows(rows(...l), "make deploy"), 0, l.join("|"));
+  for (const l of [["app$ make de", "", "ploy"], ["Build failed > make deploy"], ["Error: no build > make deploy"]]) assert.equal(echoRows(rows(...l), "make deploy"), 0, `output, not the typed command: ${l.join("|")}`);
+  assert.equal(echoRows(rows("dana@dev-box acme %  make deploy"), "make deploy"), 1, "a prompt with a space in it");
 });
 
 test("a sign-in in the browser says it waits for that; a question in the terminal says it asks", async t => {
   native.rpc.reply = answers; const r = await draw(t, { running: { ...running, terminal: "f3", asks: true } }), show = (rows: string[], over: Partial<ScreenEvent>) => act(async () => { subscribed.get("f3")!(screen({ n: rows.length, set: rows.map((t, i) => [i, [{ t }]]), cursor: [rows.length - 1, rows.at(-1)!.length], site: "https://login.example.com/device", sign: true, ...over })); });
   await show(["Your one-time code: WXYZ-2345", "Waiting for the sign-in...", ""], { code: "WXYZ-2345" }); assert.match(text(r.root), /Waiting for your sign-in/); assert.doesNotMatch(text(r.root), /It asks|Press the terminal/); assert.ok(button(r, /^Copy code and open login\.example\.com$/));
-  for (const rows of [["Open the page", "Enter the code: "], ["Signed in.", "Pick a project:", ""]]) { await show(rows, {}); assert.match(text(r.root), /It asks you something/, rows.join("|")); assert.doesNotMatch(text(r.root), /Waiting for your/); }
+  for (const rows of [["Open the page", "Enter the code: "], ["Signed in.", "Pick a project:", ""], ["Signed in.", "Press Enter to continue...", ""], ["Signed in.", "? Pick a project", "  shop", "  menu", ""], ["Signed in.", "Pick a project", "  shop", "  menu", ""]]) { await show(rows, {}); assert.match(text(r.root), /It asks you something/, rows.join("|")); assert.match(text(r.root), /Press the terminal to type/); assert.doesNotMatch(text(r.root), /Waiting for your/); }
+  const url = "https://login.example.com/device"; await act(async () => { subscribed.get("f3")!(screen({ n: 3, set: [[0, [{ t: "Your one-time code: WXYZ-2345" }]], [1, [{ t: "Open " }, { t: url, u: url }]], [2, []]], cursor: [2, 0], site: url, sign: true })); }); assert.match(text(r.root), /Waiting for your sign-in/, "the page to open is the last thing said");
 });
 
 test("on a phone the main button fills its own row, over the quiet ones", async t => {
