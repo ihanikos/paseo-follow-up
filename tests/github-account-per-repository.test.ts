@@ -2,7 +2,9 @@
 // repository, and a write goes out once, as the first account in order that can see it. Every name is invented.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { GithubAuthError, KEPT_MAX, PIN_REPROBE_MS, UnsettledError, httpApi } from "../server/github-api";
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { GithubAuthError, KEPT_MAX, PIN_REPROBE_MS, UnsettledError, ghRun, httpApi } from "../server/github-api";
 import { Github, GithubWriteError, ghWriteEnvironment } from "../server/github";
 import { PrReviews } from "../server/pr-review";
 import { QueueReads, type QueuedPr } from "../server/queue-reads";
@@ -126,7 +128,7 @@ test("one account, or one that sees everything: no request more than the reads t
   const all = Object.fromEntries(repos.map(r => [r, ["alice", "carol"]]));
   for (const [accounts, who] of [[["alice"], "active"], [["alice", "carol"], "alice"]] as const) {
     const g = github(all, [...accounts]);
-    assert.deepEqual(await g.since(async () => { for (let i = 0; i < 2; i++) for (const r of repos) { await g.read(r); assert.equal(await g.writes(r), who); } }), [...repos, ...repos].map(r => `${who} ${r}`));
+    assert.deepEqual(await g.since(async () => { for (let i = 0; i < 2; i++) for (const r of repos) { await g.read(r); assert.equal(await g.writes(r), "alice"); } }), [...repos, ...repos].map(r => `${who} ${r}`));
     assert.deepEqual(g.api.groups!(repos), [repos], "their pull requests still share a query");
   }
   // An owner's repositories only carol sees: alice is asked about the first, as before, not about each.
@@ -167,4 +169,48 @@ test("a review is read to be sent only once it is settled whose it is", async t 
     graphql: checkedApi({ graphql: async () => { order.push("read"); throw new Error("stop here"); } }).graphql }));
   await assert.rejects(reviews.act({ key: "acme/both#3", op: "submit", event: "comment", summary: "Looks good" } as never, "developer" as never));
   assert.deepEqual(order.slice(0, 2), ["settle acme/both", "read"]);
+});
+
+/** A computer whose gh renews its logins: each renewal ends the token before. `gh`: what it was asked, in turn. */
+function renewing(accounts = ["alice"]) {
+  const r = { accounts, active: accounts[0]!, turn: 1, gh: [] as string[], sent: [] as string[], gives: true };
+  const give = (who: string) => { r.gh.push(who); if (!r.gives || !r.accounts.includes(who)) throw new GithubAuthError(`No GitHub token for ${who}`, true); return `${who} ${r.turn}`; };
+  const api = httpApi({
+    setup: null, env: {}, base: "http://github.test", log: () => {}, status: async () => r.accounts.map(a => `Logged in to github.com account ${a} (keyring)`).join("\n"),
+    tokens: Object.assign(async () => give(r.active), { unmapped: async () => true }), accountToken: async account => give(account ?? r.active),
+    request: (async (_url: string, init: { headers: Record<string, string> }) => { const token = init.headers.authorization!.replace("bearer ", ""); r.sent.push(token); return token.endsWith(` ${r.turn}`) ? json(200, { data: {} }) : json(401, {}); }) as unknown as typeof fetch,
+  });
+  return Object.assign(r, { api, read: () => api.rest("acme/app", "repos/acme/app/pulls/1") });
+}
+
+test("a gh CLI write gets the login gh has now, not the one the last read used", async () => {
+  for (const accounts of [["alice"], ["alice", "carol"]]) {
+    const r = renewing(accounts); await r.read(); r.turn = 2;
+    assert.equal((await ghWriteEnvironment("acme/app", repo => r.api.tokenFor(repo), {})).GH_TOKEN, "alice 2");
+    r.turn = 3; assert.equal(await r.api.tokenFor("acme/app"), "alice 3", "asked again for the next one");
+  }
+  const r = renewing(); await r.read(); r.gh.length = 0;
+  assert.deepEqual([await Promise.all([1, 2, 3].map(() => r.api.tokenFor("acme/app"))), r.gh], [["alice 1", "alice 1", "alice 1"], ["alice"]], "three at once share one question");
+});
+
+test("a write is one account's by name: another one signed in on the computer meanwhile never stands in, and no login means nothing is sent", async () => {
+  const r = renewing(); await r.read();
+  r.accounts = ["alice", "bob"]; r.active = "bob";
+  assert.equal(await r.api.tokenFor("acme/app"), "alice 1");
+  r.turn = 2; r.sent.length = 0; await r.api.graphql("acme/app", REPLY, { thread: "acme/app" });
+  assert.deepEqual(r.sent, ["alice 1", "alice 2"], "a refused token is asked for once more, as the same account");
+  r.accounts = ["bob"];
+  await assert.rejects(r.api.tokenFor("acme/app"), (e: Error) => e instanceof UnsettledError && /alice.*Nothing was sent/.test(e.message));
+  assert.equal(await r.api.tokenFor("acme/app"), "bob 2", "alice signed out: the next write asks who is signed in now");
+  r.gives = false; r.sent.length = 0;
+  await assert.rejects(r.api.tokenFor("acme/app"), UnsettledError); r.gives = true;
+  assert.deepEqual([await r.api.tokenFor("acme/app"), r.sent], ["bob 2", []], "no answer isn't kept");
+});
+
+test("waiting for gh ends in time also when gh won't be stopped, as while it renews a login", async t => {
+  const dir = await tempDir(t as never, "gh-renews-"), bin = join(dir, "gh");
+  await writeFile(bin, "#!/bin/sh\ntrap '' TERM\ni=0; while [ $i -lt 40 ]; do sleep 0.1; i=$((i+1)); done\necho late\n", { mode: 0o755 });
+  const at = Date.now();
+  await assert.rejects(ghRun(bin, ["auth", "token"], { PATH: process.env.PATH }, 200), (e: { killed?: boolean }) => e.killed === true);
+  assert.ok(Date.now() - at < 3_000, `${Date.now() - at} ms`);
 });

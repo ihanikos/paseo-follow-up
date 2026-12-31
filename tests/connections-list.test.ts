@@ -106,21 +106,24 @@ for (const [app, Card, row, setUp, status, up] of [["Slack", SlackSettings, "sla
   });
 }
 
-for (const [name, keyring, says] of [["a locked keyring", true, /keyring on dev-box is locked, unlock it.*gh auth login/], ["no keyring for Paseo", false, /without access to its computer's keyring.*DBUS_SESSION_BUS_ADDRESS.*--insecure-storage on dev-box.*plain file/]] as const) test(`connections: a gh that doesn't hand over its login says what to do, with Check again and no Sign in: ${name}`, async () => {
-  const sent: unknown[] = [];
+for (const [name, keyring, says] of [["a locked keyring", true, /keyring on dev-box is locked, unlock it.*Otherwise sign in again here/], ["no keyring for Paseo", false, /without access to its computer's keyring.*DBUS_SESSION_BUS_ADDRESS.*sign in here.*plain file on dev-box/]] as const) test(`connections: a gh that doesn't hand over its login says what to do, with Check again and Sign in: ${name}`, async () => {
+  const sent: unknown[] = []; let step: unknown = null;
   rpc.reply = async (name, input) => {
-    if (name === "follow.github-signin") { sent.push((input as { action: string }).action); return { login: "no-token", keyring, looking: false, computer: "dev-box", accounts: [], added: [{ login: "carol", lost: false }], step: null }; }
+    if (name === "follow.github-signin") { sent.push((input as { action: string }).action); return { login: "no-token", keyring, looking: false, computer: "dev-box", accounts: ["alice"], added: [{ login: "carol", lost: false }], step }; }
     return name === "follow.features" ? features({ slack: false, compass: false }) : Promise.reject(new Error("not read here"));
   };
   const d = await drawn(createElement(ConnectionsCategory, { theme, compact: false }));
   try {
     await d.seen("GitHub's row", () => d.shows(says));
     assert.equal(d.shows(/unlock/i), keyring, "unlocking is said only when it can help");
-    assert.ok(!d.shows("Sign in") && !d.shows(/refused/));
+    assert.ok(d.shows("Sign in") && !d.shows(/refused/));
     assert.ok(d.shows("carol") && d.shows("Remove"), "an added account can always be removed");
     await d.press(/^Check again$/);
     await d.seen("the check", () => sent.includes("check"));
     assert.ok(!sent.includes("start"));
+    step = { state: "code", add: false, code: "ACME-1234", minutes: 14, login: null, why: null };
+    await d.press(/^Sign in$/);
+    await d.seen("the code, and the account from before", () => sent.includes("start") && d.shows("ACME-1234") && d.shows("This computer was signed in as alice."));
   } finally { await d.unmount(); }
 });
 

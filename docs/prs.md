@@ -229,10 +229,11 @@ Pull requests card, Settings' Pull requests page and setup's
 GitHub row link to it.
 
 - **When.** `follow.github-signin` `read` looks at the login: none (`signed-out`), every one refused with a 401
-  (`refused`: gh's active account, then the others), no `gh` (`missing`, with GitHub's install page), or a `GH_TOKEN`
-  GitHub refuses (`variable`: gh can't sign in over it, so it only says what to do). A gh that has a login but gives no
-  token (`no-token`: a locked keyring, or its time limit) with no other account that works says to unlock the keyring
-  or sign in again in a terminal, with Check again and no Sign in. `keyring` false (`hasKeyring`: Linux without a session
+  (`refused`: gh's active account, then the others) or ended as gh itself says, no `gh` (`missing`, with GitHub's install page), or a `GH_TOKEN`
+  GitHub refuses (`variable`: gh can't sign in over it, so it only says what to do). A gh that names an account but gives no
+  token (`no-token`: a locked keyring, its time limit, or a login that is gone) with no other account that works says to
+  unlock the keyring or sign in again, with Check again and Sign in. gh says that a login ended only once
+  (`GithubSetup.ended`), then deletes it; from then on that and a locked keyring look the same to it. `keyring` false (`hasKeyring`: Linux without a session
   bus address) says instead that Paseo can't reach the keyring, and what helps then. No answer from GitHub counts as on.
   A look is kept a minute and made only while the section is on screen.
 - **No waiting.** Every call answers at once with what is known; `looking` says gh and GitHub are still being asked, and
@@ -240,7 +241,8 @@ GitHub row link to it.
 - **The press.** `start` runs `gh auth login --hostname github.com --web` in the environment the reads use, takes the
   code out of what gh says, and nothing else: `gh` asks GitHub, keeps the token and exits. It asks for `repo`,
   `read:org` and `gist`, the least gh takes, and without `--git-protocol` leaves git's settings alone. A login that
-  works is never replaced; another account's login stays beside the new one. gh from 2.101 is told to keep the code off
+  works is never replaced; another account's login stays beside the new one. Under the code stands which account the
+  computer was signed in as. gh from 2.101 is told to keep the code off
   the clipboard of the computer it runs on (`--clipboard=false`; an older gh may not know the flag, so a gh that doesn't say
   its version isn't given it).
 - **A sign-in in a terminal meanwhile.** gh reads its list of accounts when it starts and writes all of it back at the end.
@@ -644,7 +646,7 @@ repositories. GitHub repositories make no Graphite calls.
 resolved once, like the developer's gh wrapper: an explicit `GH_TOKEN`/`GITHUB_TOKEN`, else the account
 `~/.config/gh/account-map` names for the owner (`gh auth token --user`, run on the real gh with a dead
 `DBUS_SESSION_BUS_ADDRESS` so no keyring daemon leaks), and it's resolved again after a 401. Writes (merge, retarget,
-reviewers) still run `gh`. `FOLLOW_UP_GITHUB_API` points the client at a fake for harness runs.
+reviewers) still run `gh`, with the token gh gives for that account at that moment (`tokenFor`), or nothing is sent. `FOLLOW_UP_GITHUB_API` points the client at a fake for harness runs.
 
 **Several accounts signed in, and no map line for the owner** (invariant 394): never gh's active account. They have a
 fixed order, the login equal to the owner first, then by name; [added ones](#another-account) always last.
