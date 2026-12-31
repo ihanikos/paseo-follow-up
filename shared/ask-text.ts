@@ -20,3 +20,14 @@ export function checkedText(text: string | undefined): string | undefined {
   if (kept.length > TEXT_MAX) throw new Error(`text holds up to ${TEXT_MAX} characters, and this is ${kept.length}. Put it on a card (show_card, a text block) and link that: links:[{label, card}].`);
   return kept;
 }
+
+/**
+ * An ask that names its text as something to send or paste: "send Dana the note", "paste these answers into the form",
+ * "the reply below". Not what the command prints: "paste the code back", "paste the answer back". In doubt it is one to
+ * send: a Copy too many costs nothing, a missing one does.
+ */
+const NAMES_IT = /\b(?:send|paste|post|forward|submit|reply|copy)\b(?:\s+[\w'\u2019-]+){0,6}?\s+(?:(?:this|these|those)(?!\s+(?:code|link|url|command|address)(?:e?s)?\b)|(?:text|note|message|comment|draft|e-?mail|announcement)s?|repl(?:y|ies)|summar(?:y|ies)|answers?(?!\s+(?:back|here)\b))\b|\b(?:(?:text|note|message|comment|draft|e-?mail|announcement|answer)s?|repl(?:y|ies)|summar(?:y|ies))\b[^.?!\n]{0,30}\bbelow\b/i;
+/** a-text-beside-a-command-explains-it: on a card with a command, a text its ask doesn't name is why to run it. */
+export const explains = (item: { command?: string | null }, ...words: (string | null | undefined)[]): boolean => !!item.command && !words.some(w => !!w && NAMES_IT.test(w));
+/** What the agent hears then, in the reply to its call. */
+export const EXPLAINS_NOTE = 'Your text stands above the command as its explanation, without Copy. If the developer should send or paste it, call again with an ask that says it in English ("paste this", "send Dana the note below"), or ask for the text by itself, without the command.';

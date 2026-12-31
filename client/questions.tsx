@@ -19,7 +19,8 @@ import { AnswerImages } from "./answer-images";
 import type { Workspace } from "../shared/model";
 import type { ListQuestion, ListWorkspace } from "../shared/list";
 import { ASSISTANT_KEY } from "../shared/assistant-key";
-import { CommandRow, useLeadsWithRun } from "./command-row";
+import { CommandRow, WhyText, useLeadsWithRun } from "./command-row";
+import { explains } from "../shared/ask-text";
 import { useText } from "./i18n";
 import { CopyText } from "./copy-text";
 import { OTHER, OTHER_LABEL, answerMarker, closedLine, isArchivedAsk, isDismissed, answerDraft, answerHeading, answerLabel, answerStatus, answerHasActions, resendTitle, isOpen, isOther, isDoneOnly, questionState, questionText, repeatsTitle, underTitle, TASK_DONE, type Question, deferredNow } from "../shared/questions";
@@ -472,9 +473,11 @@ function QuestionBodyBody({ workspace: w, question: q, theme, compact, now = Dat
   // ask-to-run-shows-the-command: a Done card's command, after its reason (the note), verbatim with Copy and Open in
   // terminal, while it's open.
   // an-ask-carries-its-text: what they send or paste, whole, with Copy, in the same place.
+  const why = explains(q, q.title, q.question, q.background);
   const commandRow = open && (q.command || q.text) ? <View style={{ gap: 10 }}>
+    {!!q.text && why && <WhyText text={q.text} theme={theme} compact={compact} />}
     {!!q.command && <CommandRow command={q.command} ran={q.ran} running={q.running} workspaceId={w.id} theme={theme} compact={compact} />}
-    {!!q.text && <CopyText text={q.text} theme={theme} compact={compact} />}
+    {!!q.text && !why && <CopyText text={q.text} theme={theme} compact={compact} />}
   </View> : null;
   // The newspaper's lead is drawn above both columns, so the left column starts with the rest of the question.
   const asked = paper ? (paper.rest ? askText(paper.rest, false) : null) : askText(shown.text, true);

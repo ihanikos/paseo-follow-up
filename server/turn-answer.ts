@@ -25,6 +25,22 @@ function inTurn(after: readonly unknown[], began: boolean): TurnAnswer | null {
   return answer === null ? null : { answer };
 }
 
+const standsAt = (items: readonly unknown[], words: string) => items.findLastIndex(i => {
+  if (!isDelivered(i)) return false;
+  const m = i as { text?: unknown; agentMessage?: { text?: unknown } }, said = m.text ?? m.agentMessage?.text;
+  return typeof said === "string" && said.includes(words);
+});
+/** Whether a turn that began after a message was left unread had it: it began with it, or with nothing of its own, so it took up what was left. */
+export function tookUp(items: readonly unknown[], text: string): boolean {
+  const at = standsAt(items, text.trim());
+  return at < 0 ? !items.some(isDelivered) : items.slice(at + 1).some(did);
+}
+/** Whether a turn a message joined while it ran did anything after it: a tool call, by which the agent has read it. */
+export function readInTurn(items: readonly unknown[], text: string): boolean {
+  const at = standsAt(items, text.trim());
+  return at >= 0 && items.slice(at + 1).some(i => (i as { type?: unknown } | null)?.type === "tool_call" && did(i));
+}
+
 /** The ended turn's own items (its last message first, TurnTimeline): `began` says whether it started once the question had left. */
 export function answerInTurn(items: readonly unknown[], requestId: string, began: boolean): TurnAnswer | null {
   const at = questionAt(items, requestId);

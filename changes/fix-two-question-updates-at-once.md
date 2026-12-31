@@ -1,0 +1,1 @@
+- Your questions no longer loses an answer or a new question when two of them change at the same moment, and it opens while Follow-up is still updating from an older version.

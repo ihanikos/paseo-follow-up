@@ -10,7 +10,7 @@ import { ConversationGone, DeliveryDeferred } from "../server/delivery";
 import { MessageQueue, QUEUE_FILE, queueTimeScale } from "../server/message-queue";
 import { AMBIGUOUS_MS, NEVER_LEFT_MS, PROBE_MS, PROBE_SLOW_MS, PROBE_BACKOFF_AFTER_MS, QUEUE_RECENT, deliveryStatus, queueFileSchema, queueItemStop } from "../shared/queue";
 import { clock, workspace, pr } from "./fixtures";
-import { markerInFile, markerSince } from "../server/transcript";
+import { markerInFile, markerSince, messageInFile } from "../server/transcript";
 import { testQueue } from "./support/queue";
 
 /**
@@ -411,6 +411,30 @@ test("an unloaded agent's transcript is read back to the send, past a fixed tail
   assert.equal(await markerInFile(missing, since, marker), false, "read back past the send: not there");
   assert.equal(await markerInFile(found, since, marker), true, "found behind 6 MB of later work");
   assert.equal(await markerInFile(missing, since, marker, 2 * 1024 * 1024), null, "past the read cap: unknown, never a guess");
+});
+
+test("a message known by its whole text arrived only in a line written since the send, wherever a chunk ends", async t => {
+  const root = await tempDir(t, "follow-queue-whole-"), since = Date.parse("2026-11-16T09:00:00.000Z"), file = join(root, "chat.jsonl"), MIB = 2 ** 20, SEC = 1e3;
+  const text = "Follow-up: your PR needs work.\n\n1. Fix the \"lint\" check\n\nFix it.";
+  const line = (ms: number, words: string) => JSON.stringify({ type: "user", timestamp: new Date(since + ms).toISOString(), message: { content: words } });
+  const fill = (from: number, step: number, n: number, size = 2 ** 11) => Array.from({ length: n }, (_, i) => line(from + i * step, "x".repeat(size)));
+  const old = fill(-3600 * SEC, SEC, 90), busy = fill(5 * SEC, SEC / 10, 3 * MIB / 2 ** 11);
+  const read = async (lines: string[], max?: number) => { await writeFile(file, `${lines.join("\n")}\n`); return messageInFile(file, since, text, max); };
+  assert.equal(await read([...old, line(SEC, text), ...busy]), true);
+  assert.equal(await read([...old, line(-SEC, text), ...busy]), false, "the same words, from before");
+  assert.equal(await read([line(-SEC, text), line(SEC, text)]), true, "both");
+  assert.equal(await read([line(SEC, `${text}\n\nAnd one more.`)]), true, "with others in one message");
+  assert.equal(await read([line(SEC, text.replace("lint", "docs"))]), false, "the same first line");
+  assert.equal(await read([JSON.stringify({ content: text })]), true, "no date: never taken for not there");
+  // Lines longer than a chunk, and the cap.
+  assert.equal(await read([line(SEC, text), ...fill(5 * SEC, SEC, 2, 3 * MIB)]), true);
+  assert.equal(await read([...old, line(SEC, text), ...busy], MIB), null, "past the cap: unknown");
+  // Every place a chunk's edge can fall in the message's own line.
+  const own = line(SEC, text), after = MIB - own.length;
+  for (const off of [0, 1, 40, own.length - 1, own.length, own.length + 1]) {
+    const pad = line(5 * SEC, ""), rest = line(5 * SEC, "x".repeat(after + off - pad.length - 2));
+    assert.equal(await read([...old, own, rest]), true, `edge ${off}`);
+  }
 });
 
 

@@ -229,10 +229,11 @@ Pull requests card, Settings' Pull requests page and setup's
 GitHub row link to it.
 
 - **When.** `follow.github-signin` `read` looks at the login: none (`signed-out`), every one refused with a 401
-  (`refused`: gh's active account, then the others), no `gh` (`missing`, with GitHub's install page), or a `GH_TOKEN`
-  GitHub refuses (`variable`: gh can't sign in over it, so it only says what to do). A gh that has a login but gives no
-  token (`no-token`: a locked keyring, or its time limit) with no other account that works says to unlock the keyring
-  or sign in again in a terminal, with Check again and no Sign in. `keyring` false (`hasKeyring`: Linux without a session
+  (`refused`: gh's active account, then the others) or ended as gh itself says, no `gh` (`missing`, with GitHub's install page), or a `GH_TOKEN`
+  GitHub refuses (`variable`: gh can't sign in over it, so it only says what to do). A gh that names an account but gives no
+  token (`no-token`: a locked keyring, its time limit, or a login that is gone) with no other account that works says to
+  unlock the keyring or sign in again, with Check again and Sign in. gh says that a login ended only once
+  (`GithubSetup.ended`), then deletes it; from then on that and a locked keyring look the same to it. `keyring` false (`hasKeyring`: Linux without a session
   bus address) says instead that Paseo can't reach the keyring, and what helps then. No answer from GitHub counts as on.
   A look is kept a minute and made only while the section is on screen.
 - **No waiting.** Every call answers at once with what is known; `looking` says gh and GitHub are still being asked, and
@@ -240,7 +241,8 @@ GitHub row link to it.
 - **The press.** `start` runs `gh auth login --hostname github.com --web` in the environment the reads use, takes the
   code out of what gh says, and nothing else: `gh` asks GitHub, keeps the token and exits. It asks for `repo`,
   `read:org` and `gist`, the least gh takes, and without `--git-protocol` leaves git's settings alone. A login that
-  works is never replaced; another account's login stays beside the new one. gh from 2.101 is told to keep the code off
+  works is never replaced; another account's login stays beside the new one. Under the code stands which account the
+  computer was signed in as. gh from 2.101 is told to keep the code off
   the clipboard of the computer it runs on (`--clipboard=false`; an older gh may not know the flag, so a gh that doesn't say
   its version isn't given it).
 - **A sign-in in a terminal meanwhile.** gh reads its list of accounts when it starts and writes all of it back at the end.
@@ -388,8 +390,11 @@ the client doesn't wait: its inbox store hands every surface rows through `witho
 read the daemon's brief through `liveBrief` (`shared/brief.ts`, which `briefAsks` builds on, so the done-brief rule and this one compose in one place; both keyed by `agentMergesKey`), so the ask leaves the pill, the
 inbox row, Home and the panel count the moment the repository flips, and comes back on Undo. The agent's instructions
 follow the mode: `scopes.json` carries `workflow.noReview`, true only when every repository the workspace touches is
-No review, and the hook and the tools say "mark your own PR ready and merge it once CI is
-green" instead of who takes these steps otherwise (`STEPS_ASK` in `shared/agent-text.mjs`).
+No review, and the hook and the tools say when the agent merges instead of who takes these steps otherwise (`STEPS_ASK`):
+once every required check, or every check when none is required, passed or was skipped on the PR's newest commit. Missing,
+pending or cancelled is not passed. A repository that has no checks at all still merges; none reported yet after a push is
+not that. Stricter rules of the repository win: the agent says so and leaves the PR unmerged. The sentence is written
+once, `MERGE_ONCE` in `shared/agent-text.mjs`.
 
 Set it on the workflow, by picking a workflow for the repository, from the Needs-you reviewers or merge row ("Let the
 agent merge in <repo>", with Undo: `useSetReviewMode`, `client/review-mode.tsx`), or with `set_pr_workflow` (a dry run
@@ -466,8 +471,11 @@ rerunning checks, and turning off a merge or leaving a queue, which needs a `rea
   could have allowed the step: one repository, the developer's own pull request, saved reviewers the call named, never a merge. The repository moves to a workflow
   with that switch, an existing one when it fits; a new one keeps the repositories it was said in (`answered`), and the next Always there changes that same one.
 - **Settings that let agents do more** (`set_pr_workflow`, `use_host_settings`) take the same press when an agent
-  changes them. The card's title names the steps in a word or two and where (`gainsTitle`); where that doesn't fit it counts them, merging always by
-  name. Its text says each in full, and the press that it stays until they change it in Settings, not "Only this, once".
+  changes them. The card (`server/workflow-gains.ts`) has a short title: up to three steps by name, or "Let agents
+  handle and merge your pull requests in your own repositories?", merging always by name. Its text lists the steps
+  once for all places that get the same, with repositories as a count and a few names, and then what else changes. The
+  whole list of places stays in what the press is held to. An Assistant's card keeps its own sentence while that fits and
+  takes this text when it doesn't. The press says that it stays until they change it in Settings, not "Only this, once", and nothing the title and the list say already.
 - **A press on a setting's card changes its own part** (invariant `a-press-changes-its-own-part`, `ownPart` in
   `server/workflow-words.ts`; the Assistant's cards too). Two cards about one repository can be open at once, so what the
   other one changed doesn't stop this one:
@@ -585,7 +593,8 @@ step in it passes the same gate, with the same settings, words and cards.
   changed or deleted by its own id (`pulls/comments/<id>`) can't be told either, however it is written, so the agent leaves it and tells the developer which one.
 - **Can't be read.** A command over 70,000 characters without its heredocs, one with commands nested deeper than four, and one
   with more than 200 steps stop when one of the programs is in the part that wasn't read. So do one whose deciding word is in a
-  variable (`gh pr $DO 12`) and an API call that changes a pull request with a body from a file. The answer says how to write it.
+  variable (`gh pr $DO 12`), one with a word that can't be read beside a merge's address or `--disable-auto`, and an API call that
+  changes a pull request with a body from a file. The answer says how to write it.
 - **Allow once.** A comment, closing, reopening, a base branch the page wouldn't pick and an update of somebody else's
   pull request have no tool that can do them. Their card says **Allow once**: it covers that step, that pull request and the
   people or names it shows, for that agent, not the command's text. The agent then runs its command again. It is kept in
@@ -640,7 +649,7 @@ repositories. GitHub repositories make no Graphite calls.
 resolved once, like the developer's gh wrapper: an explicit `GH_TOKEN`/`GITHUB_TOKEN`, else the account
 `~/.config/gh/account-map` names for the owner (`gh auth token --user`, run on the real gh with a dead
 `DBUS_SESSION_BUS_ADDRESS` so no keyring daemon leaks), and it's resolved again after a 401. Writes (merge, retarget,
-reviewers) still run `gh`. `FOLLOW_UP_GITHUB_API` points the client at a fake for harness runs.
+reviewers) still run `gh`, with the token gh gives for that account at that moment (`tokenFor`), or nothing is sent. `FOLLOW_UP_GITHUB_API` points the client at a fake for harness runs.
 
 **Several accounts signed in, and no map line for the owner** (invariant 394): never gh's active account. They have a
 fixed order, the login equal to the owner first, then by name; [added ones](#another-account) always last.
@@ -701,9 +710,10 @@ final whatever their read was missing. A read that fails or stays incomplete, on
 next tick, then after twice as long each time up to 5 minutes (`unreadPace`), in a busy workspace too; a Refresh and an
 agent's new wait read at once, and a rate limit isn't a failed read. Guarded by `tests/unread-prs.test.ts`.
 
-**Waited-for PRs.** A PR an agent waits on with `wait_for_checks` is due once after its wait began, then at the
+**Waited-for PRs.** A PR an agent waits on for its checks (`tell_me_when`) is due once after its wait began, then at the
 running-checks cadence even when it looks settled, inside the reserve; the agent hears from these reads, never from one
-of its own ([wait-for-checks.md](wait-for-checks.md)).
+of its own. A wait only for its approval, merge or deploy makes it due once and changes nothing after that; one no workspace follows is
+read for the wait alone, at most every 2 minutes ([wait-for-checks.md](wait-for-checks.md)).
 
 **Long-running checks.** Checks still running 10 minutes after a PR's last change (or since Follow-up first saw it)
 are read every 2 minutes instead of 30 s (invariant `long-running-checks-read-every-2-min`; 2026-11-12, 25 stacked

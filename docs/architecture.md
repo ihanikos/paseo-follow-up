@@ -89,6 +89,7 @@ background ones are held. `tests/store-agent-lane.test.ts`.
 **Nothing from before the lock is kept** (`nothing-from-before-the-lock-is-kept`). A new worker waits for the previous
 one's lock, and that one saves once more as it stops. Until the lock is held, reads are answered from the files, a
 change is refused ("Follow-up is waiting for its previous worker to exit; nothing was saved."), and nothing is written.
+A file in an older form is answered in the new one, and written by the first read after the lock (`WriteBehind.waiting`).
 Once it is held, everything read before is dropped and read anew; what is read at once (`forget` returns that read) is
 there before `ready` goes on. Settings sync starts no round before it (`held`), as a value read earlier would be stamped as
 a change made now. `Store` does this for `state.json`; every other store
@@ -387,6 +388,10 @@ and at most `TURN_READ_CAP` entries, and the engine's and the inbox's handlers s
   changes. Cached strings joined into one 133 KB string per write would allocate more than `JSON.stringify` itself;
   only skipping the whole-file string saves anything. 2.0.2-beta.1 live mix: the whole-inbox stringify was 26.5 of the
   inbox's 76 MB per 5 min; a one-entry change and its write allocate 93 KB (main 181).
+- **A kept buffer owns its memory** (`a-kept-buffer-owns-its-memory`). Node cuts small buffers out of a shared 64 KB
+  block, and one that is kept keeps its whole block. Bytes that outlive the call that made them (an inbox entry's, a
+  pull request statistics record's, what is left of a run file) go through `server/own-bytes.ts`; bytes used once stay
+  with `Buffer.from`. An inbox entry's key is in front of its bytes, so no list of keys outlives the agents.
 - **A send lists agents at most once per tick** (`a-send-lists-agents-at-most-once-per-tick`). The engine starts each
   tick on the gateway (`tickStarted`). A send reads its own workspace's agents once in that tick
   (`DaemonDirectory.workspaceAgents`: Paseo's workspace filter, plus by id the main agent and any agent Follow-up knows

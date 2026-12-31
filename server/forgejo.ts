@@ -97,7 +97,7 @@ export function forgejoSnapshot(pull: ForgejoPull, askedAt: string): { snapshot:
       headBranch, graphiteMergeStatus: null,
       conflict: state === "OPEN" && pull.mergeable === false,
       reviewDecision: pull.reviewDecision ?? reviewDecisionOf(pull.reviews ?? []),
-      changesRequested: changesRequestedOf(pull.reviews ?? []),
+      changesRequested: changesRequestedOf(pull.reviews ?? []), ...approvedByOf(pull.reviews ?? []),
       mergeWhenReady: "unknown",
       threads: [],
       failedChecks, checksPending: running, checksRunning: running, ...(runningChecks.length ? { runningChecks } : {}),
@@ -133,6 +133,11 @@ function changesRequestedOf(reviews: readonly z.infer<typeof review>[]): Snapsho
   const newest = asks.at(-1);
   if (!newest) return null;
   return { at: newest.submittedAt ?? newest.submitted_at ?? "", commit: newest.commit ?? newest.commit_id ?? null, by: reviewer(newest) || null };
+}
+
+function approvedByOf(reviews: readonly z.infer<typeof review>[]): Pick<Snapshot, "approvedBy"> {
+  const by = latestByReviewer(reviews).filter(r => lower(r.state) === "approved" && reviewer(r)).map(r => ({ by: reviewer(r), ...(r.commit ?? r.commit_id ? { commit: (r.commit ?? r.commit_id)! } : {}) })).slice(-5).reverse();
+  return by.length ? { approvedBy: by } : {};
 }
 
 export type ForgejoCall = (input: { owner: string; repo: string; number: number; kind: "pull"; force: boolean }) => Promise<PluginCallResult<unknown>>;

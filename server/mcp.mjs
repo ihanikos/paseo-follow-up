@@ -35,7 +35,7 @@ const tools = [
   ["enroll_workspace", "Set this workspace's goal, in a line or two: the whole job, not the current message's step. Once; again only when the developer changes the goal. New scope reopens completion.", "follow.enroll", { goal: string }, ["goal"]],
   ["register_pr", "Register a PR or GitLab MR you submitted, parents first; again after a restack. Give url or repo+number. Not mentions or others' PRs. Closed is settled; disposition says why. state merged|closed|open: for hosts Follow-up can't read. agentMerges=true: you merge it, no human review; false hands it back.", "follow.register-pr", { url: string, repo: string, number: integer, stack: string, parentNumber: { type: ["integer", "null"], minimum: 1 }, disposition: string, state: string, agentMerges: boolean }, ["stack"]],
   ["exclude_stack", "Take a stack registered by mistake out, or only its prs (wrong slug): they and obligationIds' tasks go to an audit for good. reason: why.", "follow.exclude-stack", { stack: string, reason: string, obligationIds: array, prs: array }, ["stack", "reason"]],
-  ["update_obligation", "Record a follow-up task: a production check, migration, decision or stakeholder reply. Not approve/merge/deploy checklists. title: for a new task; by id it's kept. afterPrs: owner/repo#number. A task comes due by itself when its afterPrs reach dependencyStage, or on recheck (no PRs: 3 days after your last update); Follow-up names due tasks at turn end. status: waiting on a PR or another agent; blocked only on the developer; working records you (workingAgentId: your subagent). trigger sends you the task as a message: now, merge or deploy (with delayDays) only for timing the developer asked for; at (at or inMinutes) for a time they named, or to check back on something Follow-up can't see. Never a sleep loop or your own timer (CI: wait_for_checks). communication: a Slack reply the developer authorized.", "follow.obligation", { id: string, workingAgentId: string, title: string, status: { type: "string", enum: ["pending", "waiting", "working", "blocked", "done", "waived"] }, afterPrs: array, dependencyStage: { type: "string", enum: ["merged", "deployed", "released"] }, evidence: string, ask: { ...string, description: "With blocked: not asked yet; links, text as ask_question." }, question: { type: "string", pattern: "^Q\\d+$", description: "With blocked: the Q<n> you asked with ask_question (task set to this task)." }, need: { type: "string", enum: ["decision", "action"], description: "With ask: decision (they choose) or action (they do it and report back; the card has Done). Left out: read from the ask." }, command: string, links: array, text: string, enable_follow_up: boolean, communication, trigger, recheck: { type: "string", description: "\"YYYY-MM-DD\": when to look again. Set when you keep a due task open, with why in evidence." }, new: { type: "boolean", description: "Add it even though a similar open task exists." }, touches: array, waitsFor: { type: ["string", "null"], description: "Upstream issue/PR URL; null clears" }, fromTurn: { ...string, description: "Turn id" } }, ["status"]],
+  ["update_obligation", "Record a follow-up task: a production check, migration, decision or stakeholder reply. Not approve/merge/deploy checklists. title: for a new task; by id it's kept. afterPrs: owner/repo#number. A task comes due by itself when its afterPrs reach dependencyStage, or on recheck (no PRs: 3 days after your last update). status: waiting on a PR or another agent; blocked only on the developer; working records you (workingAgentId: your subagent). trigger sends you the task: now, merge or deploy (with delayDays) only for timing the developer asked for; at for a time they named, or to look again at what tell_me_when can't see. communication: a Slack reply the developer authorized.", "follow.obligation", { id: string, workingAgentId: string, title: string, status: { type: "string", enum: ["pending", "waiting", "working", "blocked", "done", "waived"] }, afterPrs: array, dependencyStage: { type: "string", enum: ["merged", "deployed", "released"] }, evidence: string, ask: { ...string, description: "With blocked: not asked yet; links, text as ask_question." }, question: { type: "string", pattern: "^Q\\d+$", description: "With blocked: the Q<n> you asked with ask_question (task set to this task)." }, need: { type: "string", enum: ["decision", "action"], description: "With ask: decision (they choose) or action (they do it and report back; the card has Done). Left out: read from the ask." }, command: string, links: array, text: string, enable_follow_up: boolean, communication, trigger, recheck: { type: "string", description: "\"YYYY-MM-DD\": when to look again. Set when you keep a due task open, with why in evidence." }, new: { type: "boolean", description: "Add it even though a similar open task exists." }, touches: array, waitsFor: { type: ["string", "null"], description: "Upstream issue/PR URL; null clears" }, fromTurn: { ...string, description: "Turn id" } }, ["status"]],
   ["acknowledge_batch", "Report a batch's result by its ID before ending the turn. completed: every task verified, or what a Done check found left. in_progress: you or your subagent are already on it; not resent until that ends or GitHub changes. blocked: the reason; humanOnly=true when only a person can move it (a reviewer must re-review). waitingOn: the part only a person (never an agent or a report) can move, while you do the rest; \"\" clears it.", "follow.acknowledge", { batchId: string, outcome: { type: "string", enum: ["completed", "blocked", "in_progress"] }, result: { ...string, maxLength: 2000 }, humanOnly: { type: "boolean" }, waitingOn: { ...string, maxLength: 500 } }, ["batchId", "outcome", "result"]],
   ["ask_question", "Ask the developer a decision you can't make yourself: a short title, the question, lettered options with what each means, and the one you recommend. big: only when building ahead would send something off this machine, change something others rely on, or most remaining work builds on it. Link a PR (owner/repo#number) or task; a task waiting on it then goes blocked with update_obligation question=\"Q<n>\". Asking again returns the open one. replaces: ids this one replaces. Cards end with Something else; don't add an \"Other\" option. URLs and owner/repo#123 are clickable; link any card or file you mention. text: what they send or paste, whole (gets Copy).", "follow.ask-question", { title: { ...string, maxLength: 120 }, question: { ...string, maxLength: 2000 }, options: { type: "array", maxItems: 26, items: { type: "object", properties: { letter: { type: "string", pattern: "^[A-Z]$" }, label: { ...string, maxLength: 200 }, consequence: { ...string, maxLength: 600 } }, required: ["letter", "label"], additionalProperties: false } }, recommend: string, big: string, background: string, links: { type: "array", maxItems: 10, items: { type: "object", properties: { url: string, path: string, card: string, label: string }, additionalProperties: false } }, text: string, pr: string, task: string, replaces: array }, ["title", "question"]],
   ["record_answer", "Record the developer's chat answer to an open question (choice: option letter, short answer, or \"other\" + words) or, id \"card\", to your open needs_you card (choice: its gist).", "follow.record-answer", { id: string, choice: string, words: string }, ["id", "choice"]],
@@ -46,7 +46,7 @@ const tools = [
   ["link_item", "Pin a resource this work turns on; it shows at the top of the workspace view: the spec, a doc or site it follows, an artifact you published, the issue or thread it starts from (ref: its URL or Linear key; why: one line). Not things you only mention, and not PRs (register_pr).", "follow.link-item", { ref: { ...string, maxLength: 2000 }, why: { ...string, maxLength: 140 }, title: { ...string, maxLength: 200 } }, ["ref"]],
   ["unlink_item", "Unpin a resource that isn't this workspace's or no longer matters (ref: its URL or key; reason: why); it stays out.", "follow.unlink-item", { ref: { ...string, maxLength: 2000 }, reason: { ...string, maxLength: 200 } }, ["ref", "reason"]],
   ["needs_you", "What the developer has to do next. ask: one ask, one line, ≤120 chars; others: blocked tasks (need=action). kind: decision (decisions with 2–5 options, a consequence each, recommend=<option index>; answers come back together), action (only they can: merge, approve, log in, run or send), review (a PR; link with pr), or done (\"Nothing needed. <what you finished>.\"; won't flag them). An open question or a blocked task's card goes in questions=[\"Q18\"], never restated. replaces: ids this one replaces. context, links: what they need.", "follow.needs-you", { ask: { ...string, minLength: 1, maxLength: 1000 }, kind: { type: "string", enum: ["decision", "action", "review", "done"] }, decisions: { type: "array", maxItems: 3, items: { type: "object", properties: { question: { ...string, minLength: 1, maxLength: 200 }, options: { type: "array", minItems: 2, maxItems: 5, items: { type: "object", properties: { label: { ...string, minLength: 1, maxLength: 60 }, consequence: { ...string, maxLength: 160 } }, required: ["label"], additionalProperties: false } }, recommend: { type: "integer", minimum: 0, maximum: 4 } }, required: ["question"], additionalProperties: false } }, replaces: array, questions: { type: "array", maxItems: 3, items: { type: "string", pattern: "^Q\\d+$" } }, context: { ...string, maxLength: 400 }, links: { type: "array", maxItems: 4, items: { type: "object", properties: { label: string, url: string, path: string, pr: string, card: string }, required: ["label"], additionalProperties: false } }, command: { ...string, maxLength: 500, description: "action: the shell line they run, one line" }, text: { ...string, description: "what they send or paste, whole (gets Copy)" } }, ["ask", "kind"]],
-  ["wait_for_checks", "After pushing, wait for CI with this instead of polling GitHub (gh run watch, sleep loops), then end your turn. prs: URLs, owner/repo#N or numbers (none: every open PR here). Follow-up messages you once when the head's checks finish or the PR merges, closes, conflicts or fails in a queue, even after idle unload. cancel=true stops waiting.", "follow.wait-for-checks", { prs: array, minutes: { type: "integer", minimum: 1, maximum: 720 }, cancel: boolean }, []],
+  ["tell_me_when", "Be told about PRs instead of polling; end your turn. about: URLs, owner/repo#N or numbers (none: all open ones here); owner/repo:branch: its first PR. events: default checks. One message: all happened, something went wrong, or minutes passed. note: your next step; it comes back.", "follow.tell-me-when", { about: array, events: { type: "array", items: { type: "string", enum: ["checks", "approved", "merged", "live"] } }, minutes: { type: "integer", maximum: 10080 }, note: string, cancel: boolean }, []],
   ["declare_done", "Declare the workspace goal fulfilled, once you verified the whole goal and post-merge work (acknowledge a completion batch first); a finished step or message is not the goal. Live PRs and tasks are checked: the reply's next says what is missing and whether it is yours to fix; don't repeat the call when nothing is. Done never archives.", "follow.done", { summary: string }, ["summary"]],
 ];
 
@@ -242,11 +242,11 @@ const actionTools = [
 // The Overseer's routing tools (1.4.0-beta.0): only in the session Follow-up started as its Overseer.
 const overseerTools = [
   ["workstreams", "Every workspace the developer has, as Home groups them (needs, sending, running, waiting, later, quiet): title, branch, PRs with checks, main agent and status, current ask, last activity, priority and reason, Linear keys. Paged (page, size ≤100); filter by group or query (name, branch, key, #PR).", "follow.overseer-act", { page: integer, size: integer, group: { type: "string", enum: ["needs", "sending", "running", "waiting", "later", "quiet"] }, query: string }, []],
-  ["agent_digest", "One agent's last steps (default 10) summarised, its status and its open asks to the developer (flag, decisions, questions). Use before routing when the digest isn't enough.", "follow.overseer-act", { agentId: string, steps: integer }, ["agentId"]],
+  ["agent_digest", "One agent's last steps (default 10) summarised, its status and its open asks. Use before routing when the digest isn't enough.", "follow.overseer-act", { agentId: string, steps: integer }, ["agentId"]],
   ["route_candidates", "Score every workspace for the developer's ask by Linear key, PR number, branch, workspace name, open asks and recent activity. Returns the top 3 and whether one is a confident match.", "follow.overseer-act", { ask: string }, ["ask"]],
   ["send_to_agent", "Forward the developer's words to the agent owning the work. reply_to_ask=true only when the developer is answering that agent's open ask (clears its flag); question=true for their question: the answer comes to you, you tell them. thread: its Slack thread, with several open. dry_run: sends nothing, gives a planId for approves.", "follow.overseer-act", { agentId: string, text: string, reply_to_ask: boolean, question: boolean, thread: string, dry_run: boolean }, ["agentId", "text"]],
   ["start_workspace", "Start a workspace with an agent, as New's Create PR. asked: the developer's own words asking for it, quoted exactly; else put the askPlanId it returns on your card. linear_keys: one issue, or several for one workspace; the new agent reads them itself and gets those words. task: with keys, only what the issues don't say (≤2000 characters, marked as yours), no summary; else the work. provider, model, thinking: the agent the developer asked for (as in agent_settings), else New's default. host: where it starts (label or id; default this one); another host's is queued. pr=false: big work (subagents, long run); task = goal + brief. Returns a dry run; run it with confirm=true and the planId.", "follow.overseer-act", { task: string, title: string, project: string, host: string, linear_keys: array, asked: string, base: string, provider: string, model: string, thinking: string, pr: boolean, planId: string, confirm: boolean }, []],
-  ["rerank", "Re-rank Home's Priority sort now from Linear, Slack, GitHub review requests and the weekly plan, when the developer asks for it. Returns the top 10 with their reasons. Skips the model when nothing changed.", "follow.overseer-act", {}, []],
+  ["rerank", "Re-rank Home's Priority sort now from Linear, Slack, GitHub review requests and the weekly plan, when the developer asks. Returns the top 10 with reasons.", "follow.overseer-act", {}, []],
 ];
 const overseerNames = new Set(overseerTools.map(t => t[0]));
 /** Workspace tools the Assistant lists too: show_card, whose cards stay in its chat (docs/assistant-cards.md), and the two that close its own asks. */
@@ -259,6 +259,9 @@ const overseerList = (list = [], off = []) => [...overseerTools, ...tools.filter
  */
 function forAssistant(t) {
   if (t[0] === "show_card") return [t[0], t[1].replace("in the workspace view instead of chat", "as a card in your chat").replace(" Link a question: ask_question links:[{card:id}].", ""), ...t.slice(2)];
+  if (t[0] === "tell_me_when") return [t[0], t[1].replace(" or numbers (none: all open ones here)", " or owner/repo#N").replace("URLs, owner/repo#N or owner/repo#N", "URLs or owner/repo#N"), ...t.slice(2)];
+  // Other agents hear where a reply goes and who may pass decisions; to the Assistant both are "you".
+  if (["telegram_send", "slack_send"].includes(t[0])) return [t[0], t[1].replace(/Their reply (?:to it|there) goes to the Assistant, who passes on what is for you\./, "Their reply comes to you.").replace(" Only the Assistant passes decisions.", ""), ...t.slice(2)];
   if (t[0] === "needs_you") {
     const { questions: _q, ...props } = structuredClone(t[3]);
     // a-press-runs-its-plan (server/held-plans.ts): only the Assistant's cards do what their options say.
@@ -269,8 +272,8 @@ function forAssistant(t) {
 }
 // Setup by conversation: the Overseer lists its setup actions directly (the rest stay behind find_action/run_action).
 const SETUP_ACTIONS = ["sources_scan", "source_test", "set_compass"];
-/** Root-agent tools the Assistant never uses: it never pushes or runs long jobs, has no workspace to claim, and has a start_workspace of its own. */
-const ASSISTANT_LACKS = ["wait_for_checks", "make_main_agent", "start_workspace"];
+/** Root-agent tools the Assistant never uses: it has no workspace to claim, and has a start_workspace of its own. */
+const ASSISTANT_LACKS = ["make_main_agent", "start_workspace"];
 /** Actions the Assistant lists directly: setup by conversation, and its answer to a Telegram or Slack message. */
 const OVERSEER_ACTIONS = [...SETUP_ACTIONS, "telegram_send", "slack_send"];
 /**
@@ -279,12 +282,18 @@ const OVERSEER_ACTIONS = [...SETUP_ACTIONS, "telegram_send", "slack_send"];
  */
 const withOverseer = (list, overseer, acting, off = []) => {
   if (!overseer) return list;
-  // Only what it has (invariant 1153): it never pushes, waits on checks or claims a workspace (big work goes to one).
+  // Only what it has (invariant 1153): it never claims a workspace (big work goes to one).
   list = list.filter(t => !ASSISTANT_LACKS.includes(t[0])).map(forAssistant);
-  const direct = acting ? actionTools.filter(t => OVERSEER_ACTIONS.includes(t[0]) && !off.includes(t[0]) && !list.some(a => a[0] === t[0])) : [];
+  const direct = acting ? actionTools.filter(t => OVERSEER_ACTIONS.includes(t[0]) && !off.includes(t[0]) && !list.some(a => a[0] === t[0])).map(forAssistant) : [];
   return [...list, ...overseerList(list, off), ...direct];
 };
 const actionNames = new Set(actionTools.map(t => t[0]));
+/**
+ * Tools under the name they had, by their new one (an-old-tool-name-still-works): callable wherever the new one is (the
+ * bridge, the CLI, run_action, and natively in a session that was opened with it), never listed. Dropped a minor later.
+ */
+const RENAMED = { tell_me_when: ["wait_for_checks", "Old name of tell_me_when, for a session opened before the update: one message per PR when its checks finish.", "follow.wait-for-checks", { prs: array, minutes: { type: "integer", minimum: 1, maximum: 720 }, cancel: boolean }, []] };
+const renamedOf = list => list.flatMap(t => RENAMED[t[0]] ? [RENAMED[t[0]]] : []);
 const readOnlyTools = new Set(["finish_status", "archive_review", "question_settings", "sources_scan", "source_test", "workspace_cards", "find_action", "linear_queue", "compass", "compass_find", "why_suggested", "brief_settings", "brief_plan", "brief_chat_search", "brief_sources", "dispatch_sources", "dispatch_records", "dispatch_actions", "dispatch_settings", "catch_up_deck", "daily_brief", "daily_message", "context_requests", "queue_list", "workspace_status", "workspace_now", "list_prs", "inbox_list", "workstreams", "agent_digest", "route_candidates", "workspace_about", "link_items", "agent_settings", "display_settings", "follow_settings", "project_settings", "pr_workflow", "pr_inbox", "pr_detail", "pr_patch", "pr_stats", "pr_stats_settings", "triage_issues", "reviewer_settings", "reviewer_suggestions", "onboarding_status", "onboarding_checks", "priorities", "rank_status", "usage", "overseer_status", "assistant_host", "settings_hosts", "inbox_brief", "pr_controls", "browser_status", "send_to_paseo_status", "recommended_plugins", "trust_bypass_status", "release_notes", "updates_status", "usage_stats", "activity", "agent_tree", "telegram_status", "slack_status", "still_needed"]);
 const destructiveTools = new Set(["merge"]);
 
@@ -307,11 +316,11 @@ const ROLE_TOOLS = {
   /** The tracked workspace's main agent: its bookkeeping, needs_you while the inbox is on, the hand-over and the lookup. */
   main: { tools: [...CORE, "make_main_agent", "start_workspace", ...LOOKUP], actions: "all" },
   /** Another root agent of a tracked workspace: its own share of the bookkeeping, the claim, and the lookup for its two actions. */
-  contributor: { tools: ["workspace_status", "workspace_now", "register_pr", "sync_workspace", "show_card", "link_item", "unlink_item", "note_question", "context_reply", "wait_for_checks", "make_main_agent", ...LOOKUP], actions: ["make_main_agent", "report_issue", "agent_tree", "request_secrets"] },
+  contributor: { tools: ["workspace_status", "workspace_now", "register_pr", "sync_workspace", "show_card", "link_item", "unlink_item", "note_question", "context_reply", "tell_me_when", "make_main_agent", ...LOOKUP], actions: ["make_main_agent", "report_issue", "agent_tree", "request_secrets"] },
   /** A recovery session: the bookkeeping it needs to hand the workspace back, no actions. */
-  recovery: { tools: CORE.filter(n => n !== "needs_you" && n !== "wait_for_checks" && !RECOVERY_DROPS.includes(n)), actions: [] },
-  /** A root agent outside any tracked workspace: needs_you, wait_for_checks, the claim and the lookup. */
-  untracked: { tools: ["needs_you", "wait_for_checks", "make_main_agent", ...LOOKUP], actions: "all" },
+  recovery: { tools: CORE.filter(n => n !== "needs_you" && n !== "tell_me_when" && !RECOVERY_DROPS.includes(n)), actions: [] },
+  /** A root agent outside any tracked workspace: needs_you, tell_me_when, the claim and the lookup. */
+  untracked: { tools: ["needs_you", "tell_me_when", "make_main_agent", ...LOOKUP], actions: "all" },
   /**
    * An agent that isn't a root agent, linked to a task by its first prompt (a-hand-off-carries-its-task): that task's
    * PRs and updates. Served natively only (server/native-tools.ts); each call re-checks the link.
@@ -342,7 +351,7 @@ function toolList(recovery = env("RECOVERY") === "1", contributor = false, brief
 function callableTools(recovery, contributor, brief, briefOnly, actions, off = []) {
   const listed = toolList(recovery, contributor, brief, briefOnly, actions, off);
   const allowed = roleActions(roleOf(recovery, contributor, briefOnly), actions);
-  return [...listed, ...actionTools.filter(t => allowed.includes(t[0]) && !listed.some(l => l[0] === t[0]))];
+  return [...listed, ...renamedOf(listed), ...actionTools.filter(t => allowed.includes(t[0]) && !listed.some(l => l[0] === t[0]))];
 }
 /** Whether a session with these tools may run this action (run_action's check; the per-call role check is callableTools). */
 const mayRun = (callable, action) => actionNames.has(action) && callable.some(t => t[0] === "run_action") && callable.some(t => t[0] === action);
@@ -380,6 +389,9 @@ function summary(description) { const first = description.split(/(?<=\.)\s/)[0];
 function resolveAction(input, callable) {
   const name = input.action;
   if (typeof name !== "string" || !name) throw new Error("run_action needs action: the action's name. find_action lists them.");
+  // A brief that still names a tool as it was: its one other way in for a session that lists only the new one.
+  const renamed = callable.find(t => t[0] === name && Object.values(RENAMED).includes(t));
+  if (renamed) { checkArgs(renamed, input.args ?? {}, true); return { tool: renamed, args: input.args ?? {} }; }
   if (!mayRun(callable, name)) throw new Error(actionNames.has(name) && !overseerNames.has(name) ? `${name} isn't an action this session can run. find_action lists the ones it can.` : lookupNames.has(name) || tools.some(t => t[0] === name) || overseerNames.has(name) ? `${name} is a tool of its own, not an action: call ${name} directly.` : `No action named "${name}". find_action {query: "a few words"} finds one; find_action with no arguments lists them all.`);
   const tool = actionTools.find(t => t[0] === name);
   const args = input.args ?? {};
@@ -536,7 +548,7 @@ function placeholder(key, schema) {
 /** One valid call of a tool (errors-teach-with-an-example): TOOL_EXAMPLES where hand-written, else from its input schema. */
 function exampleArgs(name) {
   if (TOOL_EXAMPLES[name]) return TOOL_EXAMPLES[name];
-  const tool = [...tools, ...actionTools, ...lookupTools, ...overseerTools].find(t => t[0] === name);
+  const tool = [...tools, ...actionTools, ...lookupTools, ...overseerTools, ...Object.values(RENAMED)].find(t => t[0] === name);
   return tool ? placeholder(name, schemas([tool])[0].inputSchema) : null;
 }
 /**
@@ -603,7 +615,7 @@ function currentWork(w) {
     ...(w.cards?.length ? { cards: w.cards } : {}),
     // GitHub budget low: Follow-up's PR reads wait until this time (null: they run); PR statuses are from the last read.
     githubWait: w.githubWait ?? null,
-    // GitHub off on this host (missing: no gh; signed-out): PR status, repairs, merge and wait_for_checks are off until gh is set up.
+    // GitHub off on this host (missing: no gh; signed-out): PR status, repairs, merge and tell_me_when are off until gh is set up.
     ...(w.githubOff ? { githubOff: w.githubOff } : {}),
     excludedStacks: w.excludedStacks.map(s => ({ name: s.name, reason: s.reason, prs: s.prs.map(p => p.key) })), ...(w.prWorkflow ? { prWorkflow: w.prWorkflow } : {}),
     // Finished items left out of prs, obligations, questions and batches: how many, and how to page them.
@@ -677,7 +689,7 @@ async function call(method, input) {
 
 // The worker imports this file for the same tool tables, validation and receipts (1.4.0-beta.2: Follow-up's tools
 // served natively through Paseo's own MCP). Only a direct run is the CLI / stdio bridge.
-export { linkedTools, restartLead, tools, actionTools, overseerTools, overseerList, withOverseer, SETUP_ACTIONS, OVERSEER_ACTIONS, lookupTools, ROLE_TOOLS, toolList, callableTools, roleActions, findActions, resolveAction, runTool, schemas, validate, checkArgs, teach, exampleArgs, compact, callInput, describeAction };
+export { renamedOf, linkedTools, restartLead, tools, actionTools, overseerTools, overseerList, withOverseer, SETUP_ACTIONS, OVERSEER_ACTIONS, lookupTools, ROLE_TOOLS, toolList, callableTools, roleActions, findActions, resolveAction, runTool, schemas, validate, checkArgs, teach, exampleArgs, compact, callInput, describeAction };
 function isMain() {
   // 2.0's recovery shim (shared/legacy.ts) imports this file from the old data directory and asks for a bridge run.
   if (globalThis.followUpRunAsBridge === true) return true;
@@ -687,7 +699,7 @@ if (isMain()) runMain().catch(error => { console.error(error?.message ?? String(
 async function runMain() {
 const command = process.argv[2];
 if (command === "list" || command === "--help" || command === "help") {
-  process.stdout.write(command === "list" ? JSON.stringify({ tools: schemas([...callableTools(undefined, false, true, false, true), ...overseerTools.filter(t => !actionNames.has(t[0]))]) }, null, 2) + "\n" : "Usage: node mcp.mjs list | call <tool> '<json>' [--compact]\nNative MCP returns compact receipts; workspace_status({detail:full}) requests complete evidence; history=<kind> pages finished items; detail=full live=<kind> pages current evidence. CLI calls retain full replies unless --compact is supplied.\n");
+  process.stdout.write(command === "list" ? JSON.stringify({ tools: schemas([...callableTools(undefined, false, true, false, true).filter(t => !Object.values(RENAMED).includes(t)), ...overseerTools.filter(t => !actionNames.has(t[0]))]) }, null, 2) + "\n" : "Usage: node mcp.mjs list | call <tool> '<json>' [--compact]\nNative MCP returns compact receipts; workspace_status({detail:full}) requests complete evidence; history=<kind> pages finished items; detail=full live=<kind> pages current evidence. CLI calls retain full replies unless --compact is supplied.\n");
 } else if (command === "call") {
   try {
     const base = callableTools(undefined, false, await briefEnabled(), false, await actionsEnabled(), await offTools());

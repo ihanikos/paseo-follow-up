@@ -61,7 +61,8 @@ import { DismissX, RevealScope, useDismiss } from "./dismiss";
 import { clearPendingAnswer, confirmPendingAnswer, failPendingAnswer, markSentHere, sendAnswerChecked, setPendingAnswer } from "./pending-answers";
 import { DictatedField } from "./dictation";
 import type { Theme } from "./theme";
-import { CommandRow, useLeadsWithRun } from "./command-row";
+import { CommandRow, WhyText, useLeadsWithRun } from "./command-row";
+import { explains } from "../shared/ask-text";
 import { noteLastKnownHost } from "./last-known";
 import { NoteLink } from "./note-link";
 import { askEnded } from "../shared/ask-ended";
@@ -247,6 +248,7 @@ export function BriefBody({ b, c, compact, tight, embedded, height, mode, picks,
   // A PR or an issue the ask's own words name is a link there (an-ask-shows-its-links), so it has no chip.
   const known = useAskPrs(workspace ?? NO_PRS, b.links).changes;
   const links = useMemo(() => unnamedLinks(b.ask, b.links, known ?? []), [b.ask, b.links, known]);
+  const why = explains(b, b.ask, b.context);
   const extra = !!b.context || b.facts.length > 0 || links.length > 0;
   const showExtra = readonly || !tight || details || extrasFit(b, height);
   const numbered = b.decisions.length > 1;
@@ -319,11 +321,14 @@ export function BriefBody({ b, c, compact, tight, embedded, height, mode, picks,
     {/* Clamped by lines (a word boundary, with an ellipsis), never cut in the data; long context opens in full. */}
     {showExtra && !readonly && clamps(b.context, CONTEXT_LINES, contextWidth / contentScale) && <Reveal label={tr("home.briefBody.showMore")} openLabel={tr("home.briefBody.showLess")} open={fullContext} onPress={() => setFullContext(v => !v)} c={c} compact={compact} />}
 
+    {/* a-text-beside-a-command-explains-it: why, before the command itself. */}
+    {!readonly && !!b.text && why && <WhyText text={b.text} theme={{ colors: c } as Theme} compact={compact} />}
+
     {/* ask-to-run-shows-the-command: an Action's command after its reason, verbatim with Copy and Open in terminal, while it asks. */}
     {!readonly && !!b.command && <CommandRow command={b.command} ran={b.ran} running={b.running} workspaceId={b.workspaceId ?? workspace?.id ?? null} theme={{ colors: c } as Theme} compact={compact} />}
 
     {/* an-ask-carries-its-text: what they send or paste, whole, with Copy. */}
-    {!readonly && !!b.text && <CopyText text={b.text} theme={{ colors: c } as Theme} compact={compact} />}
+    {!readonly && !!b.text && !why && <CopyText text={b.text} theme={{ colors: c } as Theme} compact={compact} />}
 
     {/* an-ask-carries-what-it-points-at: a card the ask links draws as a question's card row does. */}
     {showExtra && !!workspace && b.links.filter(l => l.card).map(l => <CardLinkRow key={l.card} workspace={workspace} cardId={l.card!} theme={{ colors: c } as Theme} compact={compact} />)}

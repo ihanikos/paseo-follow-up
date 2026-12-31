@@ -274,6 +274,10 @@ it answers itself, bigger work goes to a new workspace.
   `From the developer:`. Where Paseo can't name the sender (a host before 0.21.5, without `agentMessageProvenance`; the
   Assistant's agent not loaded or archived; an agent on another host, which goes through that host's copy) it goes as a
   plain message opening `From the developer via the Assistant:`. Either way the agent knows whose words they are.
+  When the Assistant's own chat couldn't be read, twice, it opens `From the Assistant. Follow-up couldn't check whether
+  the developer wrote this:` instead (`UNCHECKED_PREFIX`), and the tool's reply says so. That is the Assistant's message
+  everywhere, also as plain text (`ASSISTANT_PREFIXES`), and answers no ask. The same goes for what it passes on of a
+  message nobody can say they wrote (`UNPROVEN_PREFIX`), and `record_answer` refuses when only such words came since the ask.
 - **Past conversations.** Transcript Search's native tools (`transcript_search_conversations`,
   `transcript_read_conversation`) reach the Assistant like any interactive Claude or Codex agent with a workspace;
   Follow-up adds nothing. The prompt points "when did we decide X" questions at them with scope `host`, since the
@@ -287,7 +291,7 @@ it answers itself, bigger work goes to a new workspace.
   never tracked ([secrets](needs-you.md#secret-requests)).
 - **Its asks are questions** (invariant 1153): a `needs_you` decision or action is a question on its own record,
   answered from its panel, its chat, its row, Telegram or Slack ([assistant-cards.md](assistant-cards.md#its-asks-in-one-place-invariant-1153)).
-  It has no `wait_for_checks`, `make_main_agent` or Wait; those are for workspace agents.
+  It has no `make_main_agent` or Wait; those are for workspace agents. It waits on other agents' PRs with `tell_me_when`.
 - **Big work goes to a workspace** (invariant 1137, `assistant-hands-big-work-to-a-workspace`; `shared/handoff.ts`,
   `server/handoffs.ts`). Quick things are the Assistant's own: answers, lookups, a single action, a short read-only
   check. A job that needs subagents, code changes or a PR, or a long run goes to a new top-level workspace with
@@ -315,7 +319,7 @@ it answers itself, bigger work goes to a new workspace.
     question was there in full before they pressed Send (`seenBefore`). A Reply answers the row it quotes, and one on Slack or Telegram the message it is about (`aboutAnother`), so there it isn't one.
   - *Whose words:* `theirOwn` says who wrote the message (`only-their-message-counts`), so a program's message without a
     mark, the Assistant's own continue note too, never counts. One sent with Dictation counts
-    when the recorded words are all of it. A message that reads like theirs while nobody can tell who wrote all of it, or when or in what order (`maybeTheirs`, `judgedAt`),
+    when the recorded words are all of it, each recording for the first message that has them (`saidBefore`). A message that reads like theirs while nobody can tell who wrote all of it, or when or in what order (`maybeTheirs`, `judgedAt`),
     starts nothing, and an older question isn't answered past it. In one of theirs, a forwarded or pasted part,
     a quoted line and the words on a card aren't theirs, and neither is something in quote marks that the Assistant had said, however far back; what they typed on a card is.
   - *How far back:* this chat page by page, 4,000 rows or 14 days (`QUOTE_ROWS`, `QUOTE_BACK_MS`); the first page of 40 usually has it. Then the
@@ -490,9 +494,23 @@ it answers itself, bigger work goes to a new workspace.
     Something else counts, about what the card asked.
   - *Whose words they are* (`theirOwn`, `only-their-message-counts`): a message counts as theirs when they typed it in Paseo's app or
     Follow-up delivered it for them (a line, an answer). In an agent started from New the words they typed there count, for its first message alone, and
-    with Dictation the words they sent with its Send, when those are the whole message. Anything else, a message sent from a terminal too, asks first. It allows
+    with Dictation the words they sent with its Send, when those are the whole message: each recording counts for one message, the first that has its words (`saidBefore`). Anything else, a message sent from a terminal too, asks first. It allows
     nothing and answers nothing, but taking back needs no proof of who wrote it (`maybeTheirs`): a no in it still takes back what they
     asked for before, and no older request for a workspace stands behind it. Only a message that a program is known to have sent says nothing at all. What an agent (`overseer_ask`) or Follow-up itself tells the Assistant is noted with its sender for that.
+    *What they say through Paseo by Voice* counts like what they type (`spoken-counts-as-typed`), everywhere this check is asked. The worker asks
+    that plugin about each such message (`voice.vouch {v: 1, agent, message, text}`, answer `{v: 1, counts}`, `vouchedFor`): yes only when it sent this very
+    text to this agent under this id and its switch "What I say counts like what I type" is on. Anything else is no, a plugin that doesn't
+    answer or doesn't know the call too, and then the next rule holds. For what a spoken "yes" is about, the time in its first line counts, less 5
+    seconds. Known limit: that says what stood in the chat by then, not what was read out to them. A prompt that holds several messages counts
+    for nothing here either. The hook can't ask, so it goes by that line to remind an agent of its open ask; `record_answer` asks. Another known limit: a picked option's
+    own answer line has to be sent by the card, never spoken.
+    *Words that were heard* (`heard-words-allow-nothing`) by any other plugin, or without that yes: a plugin that writes what a person said into a chat can have misheard it, so it marks
+    the message by how its first line begins: `[<name>, a plugin, wrote this message at <ISO time>. The person spoke`. For example
+    `[Ear, a plugin, wrote this message at 2027-01-15T08:00:00Z. The person spoke to a speaker.]`, an empty line, then the words. Only that beginning
+    counts (`heardWords`). The message shows as theirs and the agent acts on it, but it allows nothing and picks nothing on a card, whatever its id; a no in it
+    takes back. `record_answer` refuses while all they said to that agent since the ask was heard, and an answer the Assistant passes on (`reply_to_ask`) goes
+    out as its own, with the mark, unless what it is answering holds words of theirs that count and none that were heard. Known limits: a plugin that doesn't write the mark isn't
+    recognized, and what an agent says it heard in its own words isn't either. Voice notes on Slack and Telegram and Dictation's Send count as typed.
     Everything asks first while a record it needs can't be read (`server/sent-records.ts`). Follow-up's own boxes in the app send with a typed message's id, and the worker's sends refuse to go without one (`server/worker-send.ts`). In a Reply only the words below the line about its row count. Every permission uses this one check: this
     one, a pull request step, a workspace they asked for. Flags keep their own (`classify`).
     A message Smart Session sends again after a full conversation (`smart-session-resend-<uuid>-<first id>`) is judged by its first id

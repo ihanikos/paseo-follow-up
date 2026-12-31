@@ -1,0 +1,1 @@
+- When a sign-in you started from a card ends on a localhost page that does not open in your browser, copy that address and paste it into the terminal on the card. The command gets it and goes on.

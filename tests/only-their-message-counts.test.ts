@@ -5,11 +5,13 @@ import { join } from "node:path";
 import { classify, fileSources, type Ledger } from "../server/inbox-classifier";
 import { keptLedger } from "../server/inbox";
 import { developerTurns, seenBefore } from "../server/start-workspace";
+import { findQuote } from "../server/open-requests";
 import { coveredBy } from "../server/their-word";
 import { startAsk } from "../shared/overseer";
 import { theirMessages } from "../server/their-word-gate";
 import { waitWakeLine, waitWakeText } from "../shared/agent-text.mjs";
 import { messageSender } from "../shared/message-sender";
+import { tellText } from "../shared/tell-me";
 import { tempDir } from "./support/store-temp-dir";
 import { chatRow } from "./support/typed";
 
@@ -176,6 +178,18 @@ test("a waiting task's own fact, with what its title says to do then, is Follow-
   }
 });
 
+test("a wait's message carries the agent's own note: \"merge it\" there is not the developer's word", async t => {
+  const id = "tell-0f3a-1", f = await home(t, {}, async () => [{ agentId: ME, messageId: id, at: iso(AT) }]);
+  const wait = { note: "merge it", createdAt: iso(AT), until: iso(AT + 3_600_000), prs: [] };
+  const answer = (n: number, text: string) => ({ prKey: `example/app#${n}`, state: "met" as const, kind: "approved" as const, head: null, text });
+  for (const user of [tellText(wait, "met", [answer(1, "approved by dana")]), tellText(wait, "met", [answer(1, "approved by dana"), answer(2, "approved by lee")]), tellText(wait, "limit", [answer(1, "not approved yet")])]) {
+    assert.match(user, /^You wanted to: merge it$/m);
+    assert.deepEqual(await f.theirs({ user, id }), []);
+    assert.deepEqual(await f.theirs({ user, id: "tell-0f3a-2" }), [], "also when nobody noted that it went out");
+    assert.deepEqual(await f.theirs({ user, id }, { assistant: "Shall I?" }, { user: "Merge example/app#1" }), ["Merge example/app#1"]);
+  }
+});
+
 test("a yes sent with Dictation is about what stood there before the recording began; without that time it allows nothing", async t => {
   const file = "dictation/recordings/rec-1/meta.json", ASK = "Shall I merge example/app#1?", id = "8f14e45f-ceea-467f-a0e6-9d2c1f3b7a55";
   const seen = async (more: object, asked: number) => {
@@ -189,6 +203,50 @@ test("a yes sent with Dictation is about what stood there before the recording b
   assert.equal(await seen({}, AT - 30_000), true, "it stood there when they began to speak");
   assert.equal(await seen({}, AT - 3_000), false, "it came while they spoke");
   assert.equal(await seen({ createdAt: undefined }, AT - 30_000), false, "nobody knows when they spoke");
+});
+
+test("dictated words count for the first message that has them, and each recording for one", async t => {
+  const id = (n: number) => `8f14e45f-ceea-467f-a0e6-9d2c1f3b7a5${n}`, said = "Merge example/app#1", app = (after: number) => `msg_${AT + after}_ab`;
+  const rec = (n: number, began: number, more: object = {}) => [`dictation/recordings/rec-${n}/meta.json`, { id: `rec-${n}`, state: "done", text: said, intent: "send", target: `agent:srv-1:${ME}`, createdAt: began, insertedAt: began + 5_300, ...more }] as const;
+  const one = Object.fromEntries([rec(1, AT - 5_000)]), row = (n: number, after: number, user = said) => ({ user, id: id(n), at: AT + after });
+  const f = await home(t, one);
+  assert.deepEqual(await f.theirs(row(1, 0)), [said]);
+  assert.deepEqual(await f.theirs(row(1, 0), row(2, 20_000)), [said], "the same words again, from somewhere else");
+  const no = { user: "No, don't merge it", id: app(10_000), at: AT + 10_000 }, act = { verb: "merge", targets: [{ kind: "pr", key: "example/app#1", name: "example/app#1" }] } as const;
+  const chat = (start: boolean, ...lines: { user: string; id: string; at: number }[]) => async () => ({ start, entries: lines.map((l, i) => ({ seqStart: i, turnId: "t1", timestamp: iso(l.at), item: { type: "user_message", text: l.user, messageId: l.id } })) }) as never;
+  const allows = async (read: () => Promise<never>) => coveredBy(await theirMessages(read, ME, f.sources, { id: "t1", at: null }, AT + 30_000), act, { workspaces: [], prs: ["example/app#1"] })[0]!.by !== null;
+  assert.equal(await allows(chat(true, row(1, 0))), true);
+  assert.equal(await allows(chat(true, row(1, 0), no, row(2, 20_000))), false, "what they took back stays taken back");
+  assert.deepEqual(await f.theirs(row(1, 0), { ...row(1, 20_000), id: `smart-session-resend-0f1e2d3c-1111-4222-8333-444455556666-${id(1)}` }), [said], "sent again by Smart Session it is the same message");
+  assert.deepEqual(await f.theirs({ user: said, id: app(-2_000), at: AT - 2_000 }, row(1, 0)), [said, said], "typed in the app, it has a record of its own");
+  // Paseo joined the first one with another message: that row allows nothing, and it had the recording all the same.
+  const marked = (body: string, n: number) => `${body}\n\n<paseo-message kind="user-message" message-id="${id(n)}" length="${body.length}"/>`;
+  assert.deepEqual(await f.theirs({ user: `${marked("Hello there", 3)}\n\n${marked(said, 1)}`, id: id(4), at: AT }, row(2, 20_000)), []);
+  // The same when the other one is an agent's, before it or after it.
+  const agents = `The build is green\n\n<paseo-message kind="agent-message" message-id="${id(3)}" source-agent-id="${id(5)}" length="18"/>`;
+  for (const user of [`${marked(said, 1)}\n\n${agents}`, `${agents}\n\n${marked(said, 1)}`]) assert.deepEqual(await f.theirs({ user, id: id(4), at: AT }, row(2, 20_000)), [], user.slice(0, 20));
+  // Its recording can't be found any more, or nobody can look: the words never count without it.
+  const looks = (recording: typeof f.sources.recording) => async (...rows: ReturnType<typeof row>[]) => (await theirMessages(chat(true, ...rows), ME, { ...f.sources, recording }, { id: "t1", at: null }, AT + 30_000)).filter(m => !m.maybe).map(m => m.id);
+  assert.deepEqual(await looks(async () => { throw new Error("EIO"); })(row(1, 0), row(2, 20_000)), []);
+  assert.deepEqual(await looks(async (a, text, at) => at === AT ? null : f.sources.recording!(a, text, at))(row(1, 0), row(2, 20_000)), []);
+  // The chat goes on before what was read: whether these are the first depends on whether that reaches back to the recording.
+  assert.equal(await allows(chat(false, row(1, 0))), false, "an earlier one may stand in the part nobody read");
+  assert.equal(await allows(chat(false, { user: "Hello", id: app(-6_000), at: AT - 6_000 }, row(1, 0))), true);
+  // Each reader looks further back before it says no.
+  const page = (start: boolean, from: number, ...lines: ReturnType<typeof row>[]) => ({ start, entries: lines.map((l, i) => ({ seqStart: from + i, turnId: "t1", timestamp: iso(l.at), item: { type: "user_message", text: l.user, messageId: l.id } })) }) as never;
+  for (const [older, counts] of [[row(2, -1_000, "Hello"), true], [row(2, -1_000), false]] as const) {
+    const read = (first: number) => async (limit: number) => limit <= first ? page(false, 1, row(1, 0)) : page(true, 0, older, row(1, 0));
+    // The turn before ended in between, so the short read already holds this whole turn.
+    const ended = { seqStart: 0.5, turnId: "t0", timestamp: iso(AT - 500), item: { type: "assistant_message", text: "Done." } };
+    const turn = async (limit: number) => { const p = await read(60)(limit) as { start: boolean; entries: object[] }; return { ...p, entries: [...p.entries.slice(0, -1), ended, p.entries.at(-1)!] } as never; };
+    assert.deepEqual((await theirMessages(turn, ME, f.sources, { id: "t1", at: null }, AT + 1_000)).filter(m => !m.maybe && m.id === id(1)).map(m => m.text), counts ? [said] : []);
+    assert.deepEqual((await developerTurns(read(40), ME, f.sources, AT + 1_000, 1, () => false)).map(m => m.message), counts ? [said] : []);
+    const found = await findQuote(said, [{ agentId: ME, async *pages() { yield page(false, 1, row(1, 0)); yield page(true, 0, older); } }], f.sources, AT + 1_000);
+    assert.equal(found.kind === "found" && found.quote.id, counts ? id(1) : id(2), "the first one that has them speaks");
+  }
+  const twice = await home(t, Object.fromEntries([rec(1, AT - 5_000), rec(2, AT + 14_800)]));
+  assert.deepEqual(await twice.theirs(row(1, 0), row(2, 20_000)), [said, said], "spoken twice, it counts twice");
+  assert.deepEqual(await twice.theirs(row(1, 0), row(2, 20_000), row(3, 25_000)), [said, said]);
 });
 
 test("a message that holds more than the words they dictated allows nothing, and still takes back what came before it", async t => {

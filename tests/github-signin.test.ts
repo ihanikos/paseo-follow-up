@@ -4,7 +4,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -12,12 +12,13 @@ import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { DEAD_BUS, GithubAuthError, ghAccountToken, ghTokens, hasKeyring, httpApi } from "../server/github-api";
 import { Github } from "../server/github";
-import { GithubSetup, type SetupState } from "../server/github-setup";
+import { GithubSetup, loginEnded, type SetupState } from "../server/github-setup";
 import { ghWhy } from "../server/github-accounts";
 import { DONE_MS, GithubSignIn, LOOK_AGAIN_MS, ghEnded } from "../server/github-signin";
 import { ONE_HOST_RPCS } from "../shared/assistant-host";
 import { GITHUB_CODE_MS, githubSignInSchema } from "../shared/github-signin";
 import { pr } from "./fixtures";
+import { HOST, ghFrom, ghLab, noLab } from "./support/gh-lab";
 import { tempDir } from "./support/store-temp-dir";
 import { until } from "./support/until";
 
@@ -80,9 +81,7 @@ test("github sign-in: a login that works is never touched, whichever account it 
     ["the active account works", { state: ON, works: [""] }, "on"],
     ["only another account works", { state: ON, works: ["bob"], accounts: ["alice", "bob"] }, "on"],
     ["GitHub can't be reached", { state: ON, net: false }, "on"],
-    ["gh gives no token for the active account", { state: ON, silent: [""], accounts: ["alice"] }, "no-token"],
     ["gh gives no token for the active account, and another one works", { state: ON, works: ["bob"], silent: [""], accounts: ["alice", "bob"] }, "on"],
-    ["GitHub refuses the active account and gh gives no token for another", { state: ON, silent: ["bob"], accounts: ["alice", "bob"] }, "no-token"],
     ["a GH_TOKEN that GitHub refuses", { state: { on: true, explicit: true } }, "variable"],
     ["no gh", { state: { on: false, off: "missing" } }, "missing"],
   ];
@@ -90,6 +89,42 @@ test("github sign-in: a login that works is never touched, whichever account it 
     const r = rig(given);
     assert.deepEqual([(await r.refusedPress()).login, r.runs.length], [login, 0], name);
   }
+});
+
+test("github sign-in: a login gh doesn't hand over can be made again, and the page knows which account it was", async () => {
+  for (const given of [{ state: ON, silent: [""], accounts: ["alice"] }, { state: ON, silent: ["bob"], accounts: ["alice", "bob"] }]) {
+    const r = rig(given), seen = await r.known();
+    assert.deepEqual([seen.login, seen.accounts, r.runs.length], ["no-token", given.accounts, 0], "nothing by itself");
+    assert.deepEqual([(await r.press()).step!.code, r.signIn.view().accounts], [CODE, given.accounts]);
+    r.works = [""]; given.silent.length = 0; r.runs[0]!.say("✓ Authentication complete.\n✓ Logged in as alice\n"); r.runs[0]!.end(0);
+    assert.equal((await r.ended("done")).login, "on");
+  }
+});
+
+test("github sign-in: once gh said a login ended the page says it, and another account that works still counts", async () => {
+  // gh's words from 2.108, once; after them it only says there is none.
+  const env = { PATH: "", HOME: "/fake/home", FOLLOW_UP_GH_BIN: "/fake/gh" }, hosts = "github.com:\n    users:\n        alice:\n        bob:\n    user: alice\n";
+  for (const bob of [false, true]) {
+    let said = 0;
+    const run = async (_bin: string, args: string[]) => {
+      if (bob && args.includes("bob")) return TOKEN;
+      throw Object.assign(new Error("Command failed: gh auth token"), { code: 1, stderr: said++ ? "no oauth token found for github.com\n" : "the token for github.com has expired; please run 'gh auth login' to re-authenticate\n" });
+    };
+    const setup = new GithubSetup({ env, run, read: path => path.endsWith("hosts.yml") ? hosts : "", stat: path => path === "/fake/gh" || path.endsWith("hosts.yml") ? { mtimeMs: 1, size: 1, isFile: true } : null });
+    const api = httpApi({ setup, env, tokens: ghTokens(env, run), accountToken: ghAccountToken(env, run), log: () => {}, status: async () => "account alice\naccount bob\n", request: async () => new Response(JSON.stringify({ login: "bob" }), { status: 200 }) });
+    const signIn = new GithubSignIn({ setup, api, env });
+    signIn.view(); await until(() => !signIn.view().looking, "the look ended");
+    assert.deepEqual([signIn.view().login, signIn.view().accounts], [bob ? "on" : "refused", ["alice", "bob"]]);
+  }
+});
+
+test("github sign-in: only gh's own sentence says that a login ended, never another thing that expired", () => {
+  const failed = (stderr: string) => Object.assign(new Error(`Command failed: gh auth token\n${stderr}`), { stderr });
+  for (const said of ["the token for github.com has expired; please run 'gh auth login' to re-authenticate", "the token for github.com has expired for account alice; please run 'gh auth login' to re-authenticate"])
+    assert.deepEqual([loginEnded(failed(said)), loginEnded(new Error(`Command failed: gh auth token\n${said}`))], [true, true], said);
+  for (const said of ["no oauth token found for github.com", "tls: failed to verify certificate: x509: certificate has expired or is not yet valid: current time 2031-01-01T00:00:00Z is after 2030-01-01T00:00:00Z",
+    "Could not refresh the token of account alice on github.com: x509: certificate has expired or is not yet valid. The token has expired or is about to expire, so requests may fail until a refresh succeeds.",
+    "Skipped refreshing the token of account alice on github.com because gh's state directory is not writable. The token has expired or is about to expire."]) assert.equal(loginEnded(failed(said)), false, said);
 });
 
 test("github sign-in: a login not handed over says whether Paseo can reach the computer's keyring at all", async () => {
@@ -115,21 +150,21 @@ test("github sign-in: a gh that stops answering is not a refusal; signed out and
   const api = httpApi({ setup, env, now: () => now, tokens: ghTokens(env, run), accountToken: ghAccountToken(env, run), status: async () => "account alice\n",
     request: async () => new Response(JSON.stringify({ login: "alice" }), { status, headers: { "content-type": "application/json" } }) });
   const added = { list: () => ["carol"], own: async () => own, can: async () => "ok" as const, gone: async () => false, command: () => null, open: async () => "no-token" as const, remove: async () => {}, owed: () => false, restore: async () => false, already: () => null, noClipboard: async () => [] };
-  const signIn = new GithubSignIn({ setup, api, added, env, now: () => now, start: () => { started++; throw new Error("gh must not start"); } });
+  const signIn = new GithubSignIn({ setup, api, added, env, now: () => now, start: () => { started++; throw new Error("gh didn't start"); } });
   /** Whether the page says the computer has the added account too: only while its accounts are known. */
   const carol = () => signIn.view().added[0]!.both;
   /** The page opened later: the token the reads kept and the last look have both run out. */
   const later = async (login: string, as = gh) => { const then = gh; gh = as; now += 60 * 60_000; api.forget?.(); await until(() => signIn.view().login === login, login); gh = then; };
   status = 401; await later("refused");
   status = 200; gh = "stuck"; await later("no-token");
-  signIn.start(); await until(() => signIn.view().step === null, "nothing to sign in to");
-  assert.equal(started, 0, "a press leaves the login alone");
+  assert.equal(started, 0, "nothing by itself");
   assert.equal(carol(), true, "the computer has carol too");
   // Gone at once without the session bus: the same words from gh as signed out, but its file still names the account.
   gh = "none"; own = null; hosts = "github.com:\n    users:\n        alice:\n    user: alice\n"; await later("on", "token"); await later("no-token");
   assert.equal(carol(), true, "a login out of reach is not a sign-out: the computer's accounts aren't forgotten");
-  signIn.start(); await until(() => signIn.view().step === null, "nothing to sign in to");
   assert.equal(started, 0);
+  signIn.start(); await until(() => signIn.view().step?.state === "failed", "gh was started"); assert.equal(started, 1, "it may be gone for good: a press signs in");
+  signIn.cancel();
   hosts = "{}\n"; await later("signed-out");
   assert.equal(carol(), false, "signed out: they are");
 });
@@ -232,7 +267,9 @@ test("github sign-in: the real gh signs in again over a refused login; its other
   await until(() => signIn.view().login === "refused", "the refused login noticed", 30_000);
   signIn.start(); await until(() => signIn.view().step?.state === "code", "gh's code", 30_000);
   const up = signIn.view();
-  assert.deepEqual([up.step!.state, up.step!.code, asked], ["code", CODE, ["repo read:org gist"]]);
+  // The scopes needed are asked for; gh adds its own as it likes (from 2.108 on offline_access, for a login that expires).
+  assert.deepEqual([up.step!.state, up.step!.code, asked.length], ["code", CODE, 1]);
+  assert.deepEqual(["repo", "read:org", "gist"].filter(s => !asked[0]!.split(" ").includes(s)), [], "every scope needed is asked for");
   // Someone signs in as carol in a terminal meanwhile: gh would write its own older list over that.
   await writeFile(join(config, "hosts.yml"), (await readFile(join(config, "hosts.yml"), "utf8")).replace("        bob:", "        carol:\n            oauth_token: invented-old-c\n        bob:"));
   await until(() => signIn.view().step?.state === "failed", "ours stopped", 30_000);
@@ -281,4 +318,21 @@ test("github sign-in: only a person's page reaches it, and the code is drawn fro
   assert.equal([...src.matchAll(/act\.mutate\("start"\)/g)].length, 1, "Sign in and Try again are the only way it starts");
   assert.doesNotMatch(src, /useEffect/, "nothing starts by itself");
   assert.doesNotMatch(await read("server/github-signin.ts"), /console\.|log\(/, "nothing gh says is logged");
+});
+
+const [major, minor] = "2.108".split(".").map(Number) as [number, number], expires = !noLab && ghFrom(major, minor);
+test("github sign-in: the real gh deletes a login GitHub won't renew; the page then signs in again, also in a worker that never heard why", { skip: noLab || (expires ? false : "a gh whose logins don't expire"), timeout: 60_000 }, async t => {
+  for (const heard of [true, false]) {
+    const lab = await ghLab(t); lab.github.lives = 1; await lab.signIn("alice"); lab.github.tokens.clear(); lab.github.renews.clear();
+    if (!heard) await lab.gh("auth", "token", "--hostname", HOST); // a terminal heard it first
+    // Follow-up looks for github.com in gh's file; the lab's GitHub has another name there.
+    const env = lab.env as NodeJS.ProcessEnv, setup = new GithubSetup({ env, read: path => { try { return readFileSync(path, "utf8").replaceAll(HOST, "github.com"); } catch { return ""; } } });
+    const api = httpApi({ setup, base: lab.base, env, tokens: ghTokens(env), accountToken: ghAccountToken(env), status: async () => "account alice\n", log: () => {} });
+    const signIn = new GithubSignIn({ setup, api, env, host: HOST }); t.after(() => signIn.stop());
+    signIn.view(); await until(() => !signIn.view().looking, "the look ended", 30_000);
+    assert.deepEqual([signIn.view().login, signIn.view().accounts], [heard ? "refused" : "no-token", ["alice"]]);
+    signIn.start(); await until(() => signIn.view().step?.state === "code", "the code", 30_000);
+    lab.github.lives = 8 * 3600; lab.github.as = "alice"; await until(() => signIn.view().step?.state === "done", "signed in", 30_000);
+    assert.deepEqual([signIn.view().login, await api.restAs("alice", "user")], ["on", { login: "alice" }]);
+  }
 });

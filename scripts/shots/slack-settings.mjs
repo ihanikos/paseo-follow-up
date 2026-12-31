@@ -1,7 +1,7 @@
 // --only slack-settings: Settings → Connections → Slack (docs/channels.md#slack), every step of its setup against a local
 // fake Slack (tests/support/fake-slack.ts, every id, name and token invented): off (the switch alone, nothing read),
 // create (the name, the button that opens Slack), no name (it asks first), a name in letters Slack doesn't take, pressed (Create was: the app's icon), the two boxes (one good, one wrong), checking, the one-time code, a
-// wrong code, five of them, a code that ran out, tokens of two apps, another app's token over a working line (waiting with Change, then dropped), both boxes at once, connected (its Details, and the home-screen help before and after the first message), reconnecting, and a token revoked later. 1440 light and dark, and the phone (light too where the icon is the point).
+// wrong code, five of them, a code that ran out, tokens of two apps, another app's token over a working line (waiting with Change, then dropped), both boxes at once, connected (its Details, and the home-screen help before and after the first message), the app moved to the Slack plugin (moving, there, another agent gets the messages, not connected, not running, removed on the way back, no answer) and connected here again, reconnecting, and a token revoked later. 1440 light and dark, and the phone (light too where the icon is the point).
 // Checks: no horizontal overflow; no token on the page or left in a box. Writes slack-settings.json, with the pixels of
 // what each shot is about, so scripts can draw a box around it.
 import * as fs from "node:fs/promises";
@@ -38,7 +38,24 @@ const ICON = ["create", "pressed", "tokens", "code", "connected", "details"];
 /** A second app's bot token: it works, and it isn't the line's. */
 const OTHER_BOT = `xoxb-1111111111-3333333333-${"k".repeat(24)}`;
 
-async function slackSettingsShots({ shoot, call, out }) {
+/** A stand-in for the Slack plugin: it answers the one question Follow-up asks before it gives the app away. Nothing of the real one runs. */
+const SLACK_STAND_IN = `import { defineRpc } from "@getpaseo/plugin";
+import { z } from "zod";
+const status = defineRpc({ name: "slack.status", input: z.any(), output: z.any() });
+export default function contribute(host) {
+  host.handle(status, () => ({ connected: false, state: "off", app: null, person: null, chat: null, shared: true }));
+  return () => {};
+}
+`;
+async function installSlackStandIn(cli, home) {
+  const dir = join(home, "..", "slack-stand-in"); await fs.mkdir(dir, { recursive: true });
+  await fs.writeFile(join(dir, "paseo-plugin.json"), JSON.stringify({ id: "slack", name: "Slack (stand-in)", requirements: { paseo: ">=0.11.0" } }));
+  await fs.writeFile(join(dir, "package.json"), JSON.stringify({ name: "slack-stand-in", version: "0.0.1", private: true, type: "module" }));
+  await fs.writeFile(join(dir, "index.server.ts"), SLACK_STAND_IN);
+  await cli("plugin", "install", dir);
+}
+
+async function slackSettingsShots({ shoot, call, cli, out, home }) {
   const { DESKTOP, PHONE, clockFile, fail, openSettingsAt, openSettingsRow, setDaemonClock } = kit;
   const { dmEvent, FAKE_DEVELOPER } = await import("../../tests/support/fake-slack.ts");
   const results = [];
@@ -201,6 +218,43 @@ async function slackSettingsShots({ shoot, call, out }) {
       for (const box of ["app", "bot"]) await visible(page.getByTestId(`slack-box-${box}`)).getByText("user token", { exact: false }).first().waitFor({ timeout: 10_000 });
       await id("slack-box-app")(page).evaluate(el => el.scrollIntoView({ block: "start" }));
       results.push({ shot: "slack-settings-both-1440-light", ok: tokens.app === "kept" && tokens.bot === "kept" && !(await overflow(page)) && !(await leaks(page)), boxes: await pixels(page, [id("slack-box-app"), id("slack-box-bot")]) });
+    }, { noWide: true });
+    // The app moves to the Slack plugin: a stand-in is there while Follow-up asks it, the scene asks for the app as it
+    // would, then settles the record both read. After that the plugin is gone again, as the states below show it.
+    await installSlackStandIn(cli, home);
+    const record = join(home, "plugin-data", "slack-line"), app = (await status()).app;
+    if (!(await call("follow.slack-handover", { v: 1, ask: "give", to: "slack", ms: 600_000 })).given) fail("slack-settings: the app wasn't given");
+    await until(async () => (await status()).moved?.state === "moving", "the move begun");
+    await state("moving", "This takes a moment", [id("slack-row"), id("slack-moved")]);
+    await fs.writeFile(join(record, `${app}.json`), JSON.stringify({ version: 1, app, owner: "slack", trial: null, at: Date.now() }));
+    await call("follow.slack-handover", { v: 1, ask: "done" });
+    await cli("plugin", "remove", "slack");
+    await until(async () => (await status()).moved?.state === "gone", "the app settled there");
+    // What that plugin would say of itself, put into the worker's own answer.
+    const says = to => ({ ws: ws => {
+      const server = ws.connectToServer(), on = to === "on" || to === "unknown";
+      ws.onMessage(m => server.send(m));
+      server.onMessage(m => ws.send(typeof m === "string" && m.includes('"moved":{') ? m.replace(/(\\*"state\\*":\\*")gone(\\*",\\*"back\\*":)/g, `$1${to}$2`)
+        .replace(new RegExp(`(${to}\\\\*",\\\\*"back\\\\*":true},\\\\*"connected\\\\*":)false`, "g"), `$1${on}`)
+        .replace(/(\\*"dmUrl\\*":)null/g, on ? '$1"https://slack.com/app_redirect?app=A0ACME0042"' : "$1null")
+        .replace(/("transport":{[^}]*"state":")off/g, on ? "$1connected" : "$1off") : m));
+    } });
+    await state("moved", "What you write there still comes", [id("slack-row"), id("slack-moved"), id("slack-open-dm")], null, null, null, says("on"));
+    await state("moved-other", "Your messages go to", [id("slack-row"), id("slack-moved")], null, null, null, says("other"));
+    await state("moved-off", "or connect here", [id("slack-row"), id("slack-connect-again")], null, null, null, says("off"));
+    await state("moved-unknown", "asks it again in a moment", [id("slack-row"), id("slack-moved")], null, null, null, says("unknown"));
+    await state("moved-gone", "nothing arrives while it is off", [id("slack-row"), id("slack-connect-again")]);
+    // On its way back when that plugin was removed, and the time is up (long ago: Paseo's clock here is a set one): the
+    // same card, and the button works from here too.
+    await fs.writeFile(join(record, `${app}.json`), JSON.stringify({ version: 1, app, owner: "follow-up", trial: { id: "0b1e6a52-7c1f-4a55-9d0e-3f1c2b7a9d10", from: "slack", until: 1 }, at: Date.now() }));
+    await state("moved-expired", "nothing arrives while it is off", [id("slack-row"), id("slack-connect-again")]);
+    // The button takes it back for real: the kept keys, one connection, and the card as it was.
+    await shoot("slack-settings-moved-back-1440-light", DESKTOP, "light", async page => {
+      await open(page, DESKTOP, "nothing arrives while it is off");
+      await id("slack-connect-again")(page).click();
+      await until(async () => { const s = await status(); return !s.moved && s.transport.state === "connected"; }, "connected here again");
+      await id("slack-connected")(page).waitFor({ timeout: 20_000 });
+      results.push({ shot: "slack-settings-moved-back-1440-light", ok: fake.open() === 1 && !(await overflow(page)) && !(await leaks(page)), boxes: await pixels(page, [id("slack-row")]) });
     }, { noWide: true });
     // The page can't read the status: the row says so with a retry, and never offers to set Slack up again. The page's
     // own question goes to a name the worker doesn't have, so what comes back is a real refusal, with plainer words.

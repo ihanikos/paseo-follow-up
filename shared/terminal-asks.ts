@@ -16,6 +16,8 @@ export type TerminalUse = {
 const QUESTION = /(?:[?:>]|\[[^\]]*\]|\([^)]*\)|\bpress\b.*\.{3})\s*$/i;
 /** A menu's own marks at the start of a line: a question mark, an arrow, a diamond. */
 const MENU = /^\s*(?:\?\s|[\u276f\u203a\u25c6])/;
+/** The words on the terminal ask for keys: its last line stops where an answer goes, or a menu stands there. `shown`: its lines that say something. */
+export const asksInWords = (shown: readonly string[]): boolean => QUESTION.test(shown.at(-1) ?? "") || shown.slice(-12).some(l => MENU.test(l));
 /** Programs that take the whole terminal and wait for keys. */
 const FULL = new Set("vi vim nvim nano emacs less more most man pico micro hx".split(" "));
 
@@ -25,7 +27,7 @@ export function asksNow(use: TerminalUse, lines: readonly string[], command: str
   const shown = lines.map(l => l.trimEnd()).filter(Boolean), last = shown.at(-1) ?? "";
   if (!last || last.endsWith(command.trim())) return false;
   if (use.byLine) return use.reads === true || use.reads === "maybe" && QUESTION.test(last);
-  return use.names.some(n => FULL.has(n)) || QUESTION.test(last) || shown.slice(-12).some(l => MENU.test(l));
+  return use.names.some(n => FULL.has(n)) || asksInWords(shown);
 }
 
 /** "Press Enter to open it in your browser...": answering it is only the way to the page. */
@@ -37,13 +39,21 @@ const PRESS = /\bpress\b/i;
  */
 export class SignInWait {
   /** Addresses and codes that are done with. */ readonly past = new Set<string>();
-  private key: string | null = null; private after: string | null = null; private waits = false; private typing = false; private before = false; private shown: string[] = [];
+  private key: string | null = null; private after: string | null = null; private waits = false; private typing = false; private before = false; private shown: string[] = []; private readonly seen = new Set<string>();
   /** `known`: one was over before this worker started, so what stands there now is done with. */
   constructor(private readonly command: string, private known = false) {}
-  over(): void { for (const k of this.shown) this.past.add(k); this.waits = this.typing = false; this.key = null; }
+  /** Whether one that isn't over stands there. */
+  get open(): boolean { return this.shown.some(k => !this.past.has(k)); }
+  /** `printed`: the one that is done with, whether or not it was looked at yet, and what stood before it. A sign-in printed after it waits on. */
+  over(printed?: string): void {
+    const at = printed ? this.shown.indexOf(printed) : -1, after = !printed || at < 0 && !this.seen.has(printed) ? [] : this.shown.slice(at + 1).filter(k => signInsShown([k], false).length);
+    for (const k of this.shown) if (!after.includes(k)) this.past.add(k);
+    if (printed) this.past.add(printed);
+    if (!this.open) { this.waits = this.typing = false; this.key = null; }
+  }
   /** `quiet`: nothing happened since the last look. `wrote`: the program printed, so new words aren't the developer's own. `asked`: it asks in the terminal itself. */
   look(lines: readonly string[], { quiet, wrote, asked, cols }: { quiet: boolean; wrote: boolean; asked: boolean; cols?: number }): boolean {
-    const all = signInsShown(lines, isSignIn(this.command) && !this.past.size, cols); this.shown = all.map(s => s.key);
+    const all = signInsShown(lines, isSignIn(this.command) && !this.past.size, cols); this.shown = all.map(s => s.key); for (const k of this.shown) this.seen.add(k);
     // Its words can stand there a moment after they were written.
     const printed = wrote || this.before; this.before = wrote;
     if (this.known) { this.known = false; this.over(); }

@@ -6,7 +6,7 @@ import { resolveDispatchHost } from "../shared/dispatch-host";
 import type { FleetRecord, OutboxItem } from "../shared/assistant-host";
 import { modeRank, unpickedMode, type LaunchMode } from "../shared/launch-mode";
 import { ownWords, ownerRepairText } from "../shared/agent-text.mjs";
-import { forwardNote, isDelivered, markedMessages, messageSender } from "../shared/message-sender";
+import { forwardNote, isDelivered, isHeard, markedMessages, messageSender, partsOf, unmarked } from "../shared/message-sender";
 import { approvalCovers, linearKeys, startAsk, workAsked, type AskTurn } from "../shared/overseer";
 import { NO_PROJECT_ID } from "../shared/settings";
 import type { DispatchInput, DispatchPlan } from "./dispatch";
@@ -16,7 +16,7 @@ import { ENVELOPE_SEPARATOR } from "../shared/queue";
 import { WATCH_HEADER } from "../shared/check-watch";
 import { BATCH_PREFIX } from "../shared/legacy";
 import { SCHEDULED_HEADER } from "../shared/task-trigger";
-import { isTheirs, programSent } from "./sent-records";
+import { APP_MESSAGE_ID, isTheirs, programSent, vouchedFor, type Recording } from "./sent-records";
 
 /**
  * start_workspace for any followed main agent (any-agent-starts-a-workspace, docs/dispatch.md): the developer asks an
@@ -48,10 +48,18 @@ export type PromptItem = { type: "user_message"; text: string; messageId?: strin
  * The developer's own words in one prompt of an agent's chat, or null when it is anyone else's or holds none of theirs.
  * Every permission reads them here, and anything but a message of theirs asks first (only-their-message-counts).
  */
-export async function theirOwn(item: PromptItem, at: number, agentId: string, sources: Sources, /** Whether an earlier message had the words of New (`saidInNew`). */ again: (() => Promise<boolean>) | null = null): Promise<string | null> {
+export async function theirOwn(item: PromptItem, at: number, agentId: string, sources: Sources, /** Whether an earlier message had these words already (`saidBefore`). */ before: SaidBefore | null = null): Promise<string | null> {
+  // Paseo gives each message its own row, so one that holds several is nobody's to vouch for.
+  if (partsOf(item.text).length > 1) return null;
+  // spoken-counts-as-typed.
+  if (isHeard(item.text)) return ownWords((await vouchedFor(item, agentId, sources))?.words ?? "") || null;
   // What they typed in New (not the template or the issue around it), or spoke and sent with Dictation.
   let typed = await sources.typed?.(agentId, item.text, at).catch(() => null);
-  if (typed && await again?.()) typed = await sources.typed?.(agentId, item.text, at, true).catch(() => null);
+  if (typed && await before?.inNew()) typed = null;
+  if (!typed) {
+    const recording = await sources.recording?.(agentId, item.text, at).catch(() => null);
+    if (recording && !await before?.dictated(recording, item.text)) typed = recording.words;
+  }
   if (typed) return ownWords(typed) || null;
   const text = isResent(item) ? item.text.replace(NO_IMAGE, "") : item.text, sender = messageSender(text), message = { text, messageId: item.messageId ?? null, clientMessageId: item.clientMessageId ?? null };
   // The developer's own message, or their click on an answer (the ledger says whose click it was).
@@ -64,17 +72,41 @@ export async function theirOwn(item: PromptItem, at: number, agentId: string, so
 
 /**
  * What they typed in New is in the first message of the chat and counts for that one alone: a later message with the same
- * text is a copy that somebody else may have sent. One that Smart Session sends again is the same message (`idsOf`).
+ * text is a copy that somebody else may have sent. Words sent with Dictation count for the first message that has them, each
+ * recording for one. One that Smart Session sends again is the same message (`idsOf`).
  */
-export const saidInNew = (chat: ChatTail, row: number, agentId: string, sources: Sources) => async (): Promise<boolean> => {
-  if (!chat.start) return true;
-  const own = idsOf(chat.entries[row]!.item as Prompt ?? {});
-  for (const e of chat.entries.slice(0, row)) {
-    const i = e.item as Prompt;
-    if (i?.type === "user_message" && typeof i.text === "string" && !idsOf(i).some(id => own.includes(id)) && await sources.typed?.(agentId, i.text, Date.parse(e.timestamp ?? "") || 0).catch(() => null)) return true;
-  }
-  return false;
-};
+export type SaidBefore = { inNew(): Promise<boolean>; dictated(recording: Recording, text: string): Promise<boolean>; /** An earlier one can stand in the part of the chat that wasn't read: a longer read can tell. */ unread: boolean };
+export function saidBefore(chat: ChatTail, row: number, agentId: string, sources: Sources): SaidBefore {
+  const own = idsOf(chat.entries[row]!.item as Prompt ?? {}), timeOf = (e: TailRow) => Date.parse(e.timestamp ?? "");
+  /** Every earlier message, also one that Paseo joined with others in one row. */
+  const earlier = () => chat.entries.slice(0, row).flatMap(e => {
+    const i = e.item as (PromptItem & { part?: true }) | null;
+    if (i?.type !== "user_message" || typeof i.text !== "string" || idsOf(i).some(id => own.includes(id))) return [];
+    const parts = markedMessages(i.text.trim())?.map(m => m.body) ?? [i.text], alone = parts.length === 1 && !i.part;
+    return parts.map(text => ({ text, app: alone && idsOf(i).some(id => APP_MESSAGE_ID.test(id)), at: timeOf(e) }));
+  });
+  const said: SaidBefore = {
+    unread: false,
+    async inNew() {
+      if (!chat.start) return true;
+      // Not knowing is yes: then these words don't count.
+      for (const e of earlier()) if (await sources.typed?.(agentId, e.text, e.at || 0).catch(() => true)) return true;
+      return false;
+    },
+    async dictated(recording, text) {
+      for (const e of earlier()) {
+        // One typed in the app has its own proof; what is joined in one row has none, so there it can be this recording's.
+        if (e.app || !sameWords(e.text, text)) continue;
+        const its = await sources.recording?.(agentId, e.text, e.at).catch(() => null);
+        // Not found, or without a time: it can be this recording's, unless it came before that began.
+        if (its ? its.id === recording.id : !(e.at < recording.from)) return true;
+      }
+      return said.unread = !chat.start && !(timeOf(chat.entries[0]!) < recording.from);
+    },
+  };
+  return said;
+}
+const sameWords = (a: string, b: string) => a.replace(/\s+/g, " ").trim() === b.replace(/\s+/g, " ").trim();
 
 /** A request to compact the chat, with or without instructions: it is for the program, and those are about what to keep. */
 const COMPACT_REQUEST = /^\s*\/compact(?:\s|$)/;
@@ -94,6 +126,7 @@ const RESUMED = "Resume working.";
  */
 export async function maybeTheirs(item: PromptItem, agentId: string, sources: Sources): Promise<string | null> {
   const sender = messageSender(item.text), message = { text: item.text, messageId: item.messageId ?? null, clientMessageId: item.clientMessageId ?? null };
+  if (isHeard(item.text) && (sender.kind === "developer" || sender.kind === "overseer-forward")) return ownWords(unmarked(item.text)) || null;
   if (sender.kind !== "developer") return null;
   // One row can hold several messages, and each of them several parts: only a part that asks to compact, or that Follow-up wrote itself, is skipped.
   const bodies = markedMessages(item.text.trim())?.map(m => m.body) ?? [sender.text];
@@ -114,16 +147,16 @@ const APP_SENT_AT = /^(?:draft_)?msg_(\d{13})_/;
 type Prompt = { type?: string; text?: unknown; messageId?: string; clientMessageId?: string } | null | undefined;
 /**
  * When they sent the message at `prompt`. The chat's time is when the host got it, which can be long after, so the earliest
- * known time counts: the one in the app's id, or for a message Follow-up delivered the one in its own list. For one sent with Dictation it is when the recording began. Null: unknown.
+ * known time counts: the one in the app's id, or for a message Follow-up delivered the one in its own list. For one sent with Dictation it is when the recording began, for a spoken one that counts just before the plugin got it. Null: unknown.
  */
-export async function sentAt(entries: readonly TailRow[], prompt: number, agentId: string, sources: Pick<Sources, "ledger" | "notBefore">): Promise<number | null> {
+export async function sentAt(entries: readonly TailRow[], prompt: number, agentId: string, sources: Pick<Sources, "ledger" | "notBefore" | "vouched">): Promise<number | null> {
   const item = entries[prompt]?.item as Prompt, ids = idsOf(item ?? {}), arrived = Date.parse(entries[prompt]?.timestamp ?? ""), pressed = ids.map(id => Number(APP_SENT_AT.exec(id)?.[1])).filter(Number.isFinite);
   if (!Number.isFinite(arrived) || pressed.some(at => at > arrived + CLOCK_MS)) return null;
   const noted = pressed.length ? [] : (await sources.ledger().catch(() => null))?.filter(l => l.agentId === agentId && !!l.messageId && ids.includes(l.messageId)).map(l => Date.parse(l.at));
   if (!noted) return null;
   const known = [...pressed, ...noted].filter(Number.isFinite);
   if (known.length) return Math.min(arrived, ...known);
-  const began = typeof item?.text === "string" ? await sources.notBefore?.(agentId, item.text, arrived).catch(() => null) : null;
+  const began = typeof item?.text === "string" ? await sources.notBefore?.(agentId, item.text, arrived).catch(() => null) ?? (await vouchedFor(item as PromptItem, agentId, sources))?.at : null;
   return typeof began === "number" && began <= arrived ? began : null;
 }
 /**
@@ -156,7 +189,7 @@ export const shownBefore = (entries: readonly TailRow[], prompt: number): boolea
   return !!own.length && entries.some(e => { const i = e.item as Prompt; return i?.type === "user_message" && !isResent(i) && idsOf(i).some(id => own.includes(id)); });
 };
 /** What a "yes" can be about: whether a row was there in full before they sent the message at `prompt`. Not knowing is no. Every reader of a proposal asks this. */
-export async function seenBefore(entries: readonly TailRow[], prompt: number, agentId: string, sources: Pick<Sources, "ledger" | "notBefore">): Promise<(row: number) => boolean> {
+export async function seenBefore(entries: readonly TailRow[], prompt: number, agentId: string, sources: Pick<Sources, "ledger" | "notBefore" | "vouched">): Promise<(row: number) => boolean> {
   const sent = await sentAt(entries, prompt, agentId, sources);
   if (sent === null) return () => false;
   const idOf = (e: TailRow) => { const i = e.item as { type?: string; messageId?: string } | null; return i?.type === "assistant_message" ? i.messageId : undefined; };
@@ -195,7 +228,8 @@ export async function developerTurns(read: (limit: number) => Promise<ChatTail>,
       // A message they forwarded isn't their words (invariant 1282): it asks for nothing and is never quoted as theirs.
       if (shownBefore(entries, i)) { open = null; continue; }
       // Without a time nobody knows how old it is: it asks for nothing.
-      const at = Date.parse(entries[i]!.timestamp ?? "") || null, own = await theirOwn(item as PromptItem, at ?? now, agentId, sources, saidInNew(tail, i, agentId, sources));
+      const at = Date.parse(entries[i]!.timestamp ?? "") || null, before = saidBefore(tail, i, agentId, sources), own = await theirOwn(item as PromptItem, at ?? now, agentId, sources, before);
+      if (before.unread && limit !== TAILS.at(-1)) break;
       // It may change or take back anything before it, so nothing older is read as asked for.
       if (own ? at === null || await judgedAt(tail, i, agentId, sources) === null : await maybeTheirs(item as PromptItem, agentId, sources)) { stopped = true; break; }
       if (!own) { if (open?.proposal || sender.kind === "developer") open = null; continue; }
@@ -226,7 +260,7 @@ export type StartDeps = {
     wait(id: string, ms: number): Promise<DispatchRecord | null>;
     records(): Promise<DispatchRecord[]>;
   };
-  fleet?: { record(): FleetRecord | null; queueDispatch(host: { hostId: string; label: string }, input: NonNullable<OutboxItem["dispatch"]>, text: string): Promise<{ id: string }> };
+  fleet?: { /** Throws for a named `host` while the hosts can't be read. */ record(host?: string): FleetRecord | null; queueDispatch(host: { hostId: string; label: string }, input: NonNullable<OutboxItem["dispatch"]>, text: string): Promise<{ id: string }> };
   link(workspaceId: string): Promise<string | null>;
   waitMs?: number;
   now?: () => number;
@@ -319,7 +353,7 @@ export class StartWorkspace {
       brief ? `Background from that chat's agent (not the developer's words):\n${brief}` : null,
     ].filter(Boolean).join("\n\n");
 
-    const target = resolveDispatchHost(args.host, this.d.fleet?.record() ?? null, "start_workspace");
+    const target = resolveDispatchHost(args.host, this.d.fleet?.record(args.host) ?? null, "start_workspace");
     if (target.kind === "refused") throw new Error(target.message);
     const projects = await this.d.projects().catch(() => []);
     const byName = args.project?.trim().toLowerCase();

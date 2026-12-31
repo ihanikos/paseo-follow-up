@@ -24,6 +24,8 @@ const defaultStat = (path: string) => { try { const s = statSync(path); return {
 const defaultRead = (path: string) => { try { return readFileSync(path, "utf8"); } catch { return ""; } };
 const defaultRun: Run = (bin, args, env) => new Promise((resolve, reject) => execFile(bin, args, { env, timeout: 15_000 }, (error, stdout) => error ? reject(error) : resolve(stdout)));
 
+/** gh from 2.105 says so once, when GitHub won't renew a login; it deletes the login then, and later only says there is none. */
+export const loginEnded = (error: unknown): boolean => { const e = error as { stderr?: unknown; message?: unknown } | null; return /\bthe token for \S+ has expired\b/.test(`${e?.stderr ?? ""} ${e?.message ?? ""}`); };
 const hung = (error: unknown) => { const e = error as { killed?: boolean; signal?: string | null; code?: unknown } | null; return !!e && (e.killed === true || !!e.signal || e.code === "ETIMEDOUT"); };
 
 export class GithubSetup {
@@ -33,6 +35,8 @@ export class GithubSetup {
   private lookedAt = -Infinity;
   /** The last check found an account gh names but whose token it can't reach (a keyring out of reach). */
   private unreachable = false;
+  /** gh said that a login ended, and has given none since: no login is there to unlock. */
+  private over = false;
   private listeners = new Set<(state: SetupState) => void>();
   constructor(private deps: Deps = {}) {}
   private get env() { return this.deps.env ?? process.env; }
@@ -86,7 +90,8 @@ export class GithubSetup {
     for (const account of [null, ...this.mapAccounts()]) {
       const answer = await (this.deps.run ?? defaultRun)(bin, ["auth", "token", ...(account ? ["--user", account] : [])], runEnv)
         .then(s => ({ token: s.trim() }), (error: unknown) => ({ error }));
-      if ("token" in answer && answer.token) return { on: true, explicit: false };
+      if ("token" in answer && answer.token) { this.over = false; return { on: true, explicit: false }; }
+      if ("error" in answer && loginEnded(answer.error)) this.over = true;
       // A gh that never answered (timed out, killed) said nothing about signing in: unknown is not off (invariant 7),
       // so GitHub stays on and its reads answer as they would; only a gh that ran and refused can count as signed out.
       if ("error" in answer && hung(answer.error)) return { on: true, explicit: false };
@@ -124,6 +129,10 @@ export class GithubSetup {
     }
     return this.state;
   }
+  /** Whether gh gives no login because it ended, as far as gh said. */
+  ended(): boolean { return this.over; }
+  /** A read or a write heard it from gh. */
+  noteEnded(): void { this.over = true; }
   /** Why GitHub is off as last known, without waiting (null: on, or not checked yet; unknown is not off). */
   off(): GithubOff | null { return this.state && !this.state.on ? this.state.off : null; }
   /** Whether a write can run: on, and a gh binary to run it. Null when it can, else why not. */

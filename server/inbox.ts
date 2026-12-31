@@ -25,8 +25,10 @@ import type { State as FollowState, Workspace as FollowWorkspace } from "../shar
 import { reviewersAskStands } from "../shared/attention";
 import { followUpObligations } from "../shared/follow-up";
 import { suggestedReviewers } from "../shared/reviewers";
-import { messageSender, wordsIn } from "../shared/message-sender";
+import { messageSender, wordsIn, isHeard } from "../shared/message-sender";
 import { classify, compactionOnly, finishedReply, turnPrompt, type Sources } from "./inbox-classifier";
+import { isTheirs } from "./sent-records";
+import { theirOwn } from "./start-workspace";
 import { changingTurn } from "./turn-end";
 import { isCompactCommand } from "../shared/status";
 import { STALE_BRIEF } from "../shared/errors";
@@ -41,6 +43,7 @@ import type { Family, Usage } from "../shared/usage";
 import { cacheAge } from "../shared/cache-age";
 import { repoOfKey, refOf } from "../shared/forge";
 import { developersPr, threadsToFix } from "../shared/pr-ownership";
+import { ownBytes } from "./own-bytes";
 // The brief answer texts live with the brief (shared, so the status invariants build the same message).
 export { briefAnswer, briefAnswers } from "../shared/brief";
 
@@ -170,52 +173,44 @@ export class InboxStore {
 }
 /**
  * a-mutation-costs-what-it-changes, for the write: inbox.json is JSON.stringify(state), byte for byte, written as the
- * UTF-8 of each part in order (writev), from a cached buffer per saved (frozen) value: each entry, and each top-level
- * field (briefOrigins is 26 KB). The saved state is deep-frozen and a frozen object never changes, so its bytes stay
- * right for as long as the object lives, and a write encodes only what changed since the last one. Cached strings
- * wouldn't do: joining them back into one 133 KB string per write allocated twice what JSON.stringify did. 2026-11-14
- * (2.0.2-beta.1, live mix): stringifying the whole inbox, ~20 writes a minute, was 26.5 of the inbox's 76 MB per 5 min.
+ * UTF-8 of each part in order (writev), from a cached buffer per saved (frozen) value, its key in front: each entry, and
+ * each top-level field (briefOrigins is 26 KB). The saved state is deep-frozen and a frozen object never changes, so its
+ * bytes stay right for as long as the object lives, and a write encodes only what changed since the last one. Cached
+ * strings wouldn't do: joining them back into one 133 KB string per write allocated twice what JSON.stringify did.
+ * 2026-11-14 (2.0.2-beta.1, live mix): stringifying the whole inbox, ~20 writes a minute, was 26.5 of the inbox's 76 MB
+ * per 5 min. The buffers are kept, so each has memory of its own (a-kept-buffer-owns-its-memory), and an entry's key
+ * goes with its entry: no list of keys outlives the agents.
  */
-const frozenBytes = new WeakMap<object, Buffer>();
-const keyBytes = new Map<string, Buffer>();
+const frozenBytes = new WeakMap<object, { key: string; bytes: Buffer }>();
 const OPEN = Buffer.from("{"), CLOSE = Buffer.from("}"), COMMA = Buffer.from(",");
-function valueBytes(value: unknown): Buffer | undefined {
+/** `"key":value` as JSON.stringify writes it in an object; undefined for a value it leaves out. */
+function memberBytes(key: string, value: unknown): Buffer | undefined {
   const frozen = value !== null && typeof value === "object" && Object.isFrozen(value);
   const cached = frozen ? frozenBytes.get(value) : undefined;
-  if (cached) return cached;
+  if (cached?.key === key) return cached.bytes;
   const text = JSON.stringify(value);
   if (text === undefined) return undefined;
-  const bytes = Buffer.from(text);
-  if (frozen) frozenBytes.set(value, bytes);
-  return bytes;
-}
-function memberKey(key: string): Buffer {
-  let bytes = keyBytes.get(key);
-  if (!bytes) { bytes = Buffer.from(`${JSON.stringify(key)}:`); keyBytes.set(key, bytes); }
+  if (!frozen) return Buffer.from(`${JSON.stringify(key)}:${text}`);
+  const bytes = ownBytes(JSON.stringify(key), ":", text);
+  frozenBytes.set(value, { key, bytes });
   return bytes;
 }
 /** JSON.stringify of a plain object as parts: members in insertion order, undefined, functions and symbols left out. */
-function objectParts(value: Record<string, unknown>, out: Buffer[], member: (v: unknown, out: Buffer[]) => boolean): void {
+function objectParts(value: Record<string, unknown>, out: Buffer[], nested?: string): void {
   out.push(OPEN); let first = true;
   for (const key of Object.keys(value)) {
-    const at = out.length;
+    const inside = key === nested, bytes = inside ? Buffer.from(`${JSON.stringify(key)}:`) : memberBytes(key, value[key]);
+    if (!bytes) continue;
     if (!first) out.push(COMMA);
-    out.push(memberKey(key));
-    if (member(value[key], out)) first = false; else out.length = at;
+    first = false; out.push(bytes);
+    if (inside) objectParts(value[key] as Record<string, unknown>, out);
   }
   out.push(CLOSE);
 }
-const pushValue = (v: unknown, out: Buffer[]): boolean => { const b = valueBytes(v); if (b) out.push(b); return !!b; };
 /** inbox.json's bytes, in parts: the same bytes as Buffer.from(JSON.stringify(state)). */
 export function inboxJsonParts(state: InboxState): Buffer[] {
   const out: Buffer[] = [];
-  objectParts(state as Record<string, unknown>, out, (v, o) => {
-    if (v !== state.entries) return pushValue(v, o);
-    objectParts(state.entries as Record<string, unknown>, o, pushValue);
-    return true;
-  });
-  // Agent ids come and go: keep the key cache to the keys this inbox has.
-  if (keyBytes.size > 4 * (Object.keys(state.entries).length + 32)) keyBytes.clear();
+  objectParts(state as Record<string, unknown>, out, "entries");
   return out;
 }
 /**
@@ -326,6 +321,11 @@ export type BriefHost = {
    * or Copy, then sent) answers that question now, not at the turn's end.
    */
   sentByDeveloper?(agentId: string, text: string): Promise<void>;
+  /**
+   * An ended turn's own items: records the picks the developer's messages in it carry, and returns once the open card
+   * has them (`questionsChanged`), so the turn's card that follows never keeps a snooze their answer ended.
+   */
+  settlePicks?(agentId: string, items: readonly unknown[]): Promise<void>;
 };
 /** A brief's sources plus the linked question ids of the record its `agent` came from (needs_you's, or the turn's own questions). */
 type TurnSources = BriefSources & { questionIds?: string[] };
@@ -722,17 +722,24 @@ export class Inbox {
     // continuation after compaction or a schedule start a turn but leave the card open: its questions still are.
     // A developer's /compact asks for a compaction, not an answer: the ask stays open (a-compaction-is-not-a-finish).
     // A message they only forwarded is someone else's words: it answers nothing either (invariant 1282).
-    const words = prompt.message ? wordsIn(prompt.message.text) : null;
+    // spoken-counts-as-typed: a spoken one the voice plugin vouches for is read as its words.
+    const marked = !!prompt.message && isHeard(prompt.message.text), { messageId, clientMessageId } = prompt.message ?? {};
+    const spoken = marked ? await theirOwn({ type: "user_message", text: prompt.message!.text, ...(messageId ? { messageId } : {}), ...(clientMessageId ? { clientMessageId } : {}) }, at, agent.id, this.o.sources) : null;
+    const words = spoken ?? (prompt.message ? wordsIn(prompt.message.text) : null);
     const answers = sender === "tom" && !isCompactCommand(prompt.message?.text) && !(words === "" && prompt.message?.text.trim());
     if (answers) this.turns.set(agent.id, { turnId: turnId ?? null, at, asked: true });
     const brief: BriefEvent = answers ? { type: "message", text: words } : { type: "turn_start" };
     await this.apply([{ agentId: root.rootId, event: { type: "message", from: answers ? "tom" : "automation" }, brief: () => brief }]);
-    if (answers && words) await this.o.briefs?.sentByDeveloper?.(agent.id, words).catch(() => undefined);
+    // heard-words-allow-nothing: it picks nothing, and the agent isn't asked to record it.
+    const heard = marked && !spoken;
+    // A pick settles its question only from a message that is theirs (only-their-message-counts); the flags here keep `classify`.
+    const theirs = answers && !!words && !heard && (!!spoken || await isTheirs(prompt.message!, agent.id, this.o.sources));
+    if (theirs) await this.o.briefs?.sentByDeveloper?.(agent.id, words!).catch(() => undefined);
     // Invariant 280: the developer wrote while the card's stored questions are open, and the words picked nothing. Only
     // the agent can tell whether they answered; the worker notes it so this turn's end can name what is still open.
-    // An answer to one question says nothing about the card's others, so it leaves no note.
+    // An answer to one question says nothing about the card's others, so it leaves no note, unless it settled nothing.
     const text = prompt.message ? messageSender(prompt.message.text) : null;
-    if (answers && this.o.briefs?.replied && !(text?.kind === "follow-up" && text.what === "answer")) {
+    if (answers && !heard && this.o.briefs?.replied && !(theirs && text?.kind === "follow-up" && text.what === "answer")) {
       const b = (await this.store.snapshot()).entries[root.rootId]?.brief;
       // A card without stored questions is named as "card" (record_answer id "card"), only while it asks: the one rule
       // recordReply takes it by (cardHoldsRow). The fallback card ("It didn't say what it needs from you") asks nothing
@@ -799,14 +806,17 @@ export class Inbox {
     const since = turnAt ?? await this.previousBriefAt(root.rootId);
     this.turns.delete(agent.id);
     let stated = await this.sources(agent.id, since, turnId, endedAt);
+    const read = () => (this.o.directory.turnItems?.(agent.id, turnId) ?? this.o.directory.tail(agent.id, 20)).catch(() => []);
+    if (outcome.kind === "failed" && this.o.briefs?.settlePicks) await this.picksFirst(agent.id, await read());
     if (outcome.kind === "completed") {
-      const items = await (this.o.directory.turnItems?.(agent.id, turnId) ?? this.o.directory.tail(agent.id, 20)).catch(() => []);
+      const items = await read();
       await this.countJoined(agent.id, endedAt);
       // A turn that only compacted (/compact, Smart Session's request, a provider's auto-compaction) is not the agent
       // finishing: no flag, no brief, and the ask from before stays open and current (a-compaction-is-not-a-finish).
       if (compactionOnly(items)) return;
       // One that failed to, while a full conversation is compacted: whoever runs it says what came of it, on the card.
       if (compactionFailed(items) && (await this.store.snapshot()).entries[root.rootId]?.compacting) return;
+      await this.picksFirst(agent.id, items);
       this.hears(agent.id, items);
       const heard = this.answersHeard.get(agent.id) ?? [];
       this.answersHeard.delete(agent.id);
@@ -842,10 +852,18 @@ export class Inbox {
       const pauses = await this.o.guard().catch(() => null);
       const pause = turnId ? pauses?.find(p => p.agentId === agent.id && p.turnId === turnId && !p.dismissed) : undefined;
       const guard = !pause ? null : pause.phase === "attention" ? "attention" as const : "waiting" as const;
+      if (guard === "attention" && this.o.briefs?.settlePicks) await this.picksFirst(agent.id, await read()); // it gets a card too
       const brief = guard === "attention" ? await this.creator(root.rootId, turnId, ":paused", "paused", { ...stated, paused: pauseSource(pause!) }) : undefined;
       await this.apply([{ agentId: root.rootId, event: { type: "turn_end", outcome: "canceled", guard, detail: one(pause?.note ?? "Usage limit · pick an account to resume") }, brief }]);
     }
   }
+
+  /**
+   * Before a turn's end writes its card (invariant 292), by order and not by speed: the end's other reader records the
+   * same picks in its own time. One that came after the card left the row's snooze and old flag, or found its question
+   * closed by that card when nobody had seen the turn start.
+   */
+  private async picksFirst(agentId: string, items: readonly unknown[]): Promise<void> { await this.o.briefs?.settlePicks?.(agentId, items).catch(() => undefined); }
 
   /** #4 with a grace period, so a plugin that answers automatically never flashes a row. */
   permissionRequested(agent: InboxAgent, request: { id: string; title?: string; name?: string; description?: string }): Promise<void> {

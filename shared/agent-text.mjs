@@ -9,7 +9,7 @@ import { featureToolsOff } from "./features.mjs";
 
 // Tool names that read unambiguously in prose: the underscore names a session can list (server/mcp.mjs ROLE_TOOLS and
 // the Overseer's; a test checks it). Action names stay bare: they run through run_action, never as follow_<name>.
-export const TOOL_NAMES = ["workspace_status", "workspace_now", "sync_workspace", "enroll_workspace", "register_pr", "exclude_stack", "update_obligation", "acknowledge_batch", "ask_question", "record_answer", "withdraw_question", "show_card", "link_item", "unlink_item", "needs_you", "declare_done", "agent_digest", "route_candidates", "send_to_agent", "start_workspace", "make_main_agent", "note_question", "context_reply", "wait_for_checks", "find_action", "run_action"];
+export const TOOL_NAMES = ["workspace_status", "workspace_now", "sync_workspace", "enroll_workspace", "register_pr", "exclude_stack", "update_obligation", "acknowledge_batch", "ask_question", "record_answer", "withdraw_question", "show_card", "link_item", "unlink_item", "needs_you", "declare_done", "agent_digest", "route_candidates", "send_to_agent", "start_workspace", "make_main_agent", "note_question", "context_reply", "tell_me_when", "find_action", "run_action"];
 const atToolPattern = /* @__PURE__ */ (() => new RegExp(`(?<![\\w])(${TOOL_NAMES.join("|")})(?![\\w])`, "g"))();
 /** Names Follow-up's tools the way the agent has them: follow_<name> for native tools, the bare name on the bridge. */
 export function named(text, isNative) { return isNative ? text.replace(atToolPattern, "follow_$1") : text; }
@@ -176,8 +176,14 @@ export function batchParagraph(workflow) {
   if (comments === "fix") return `${steps} ${review} then ${fixOnly(mode)}: ${submit}. ${restack} and preserve uncommitted work.`;
   return `${steps} ${review} ${submit}, and ${answerThreads(workflow)}. ${restack} and preserve uncommitted work.`;
 }
+/**
+ * When an agent may merge its own PR: the only wording of it. Positive evidence on the newest commit, since "no failed
+ * check" also holds while none has reported. A repository without checks still merges, and its own rules outrank the setting.
+ */
+const MERGE_ONCE = "once all required checks (if none, all) passed or skipped on its newest commit, not missing, pending or cancelled, or the repository has no checks. Its stricter rules win: say so instead.";
+const atOwnMerge = `No review is set here: mark your own PR ready and merge it unasked ${MERGE_ONCE}`;
 /** A No review repository (pr-workflow.json review: "none", in scopes.json as workflow.noReview): the agent merges its own PRs. */
-export const NO_REVIEW_MERGE = "No review is set here: mark your own PR ready and merge it once CI is green, without asking the developer. Reviewers and archiving remain the developer's.";
+export const NO_REVIEW_MERGE = `${atOwnMerge} Reviewers and archiving remain the developer's.`;
 /** Who merges, closing the batch paragraph: the developer (team review, unchanged text), or the agent in a No review repository. */
 export const mergeLine = workflow => workflow?.noReview ? NO_REVIEW_MERGE : someNoReview(workflow) ? `${noReviewIn(workflow)} Elsewhere: ${STEPS_ASK}` : STEPS_ASK;
 /**
@@ -186,7 +192,7 @@ export const mergeLine = workflow => workflow?.noReview ? NO_REVIEW_MERGE : some
  * main one (`elsewhere`).
  */
 const someNoReview = workflow => !workflow?.noReview && workflow?.noReviewRepos?.length ? workflow.noReviewRepos : null;
-const noReviewIn = workflow => `No review in ${someNoReview(workflow).join(", ")}: mark your own PRs there ready and merge them once CI is green, without asking the developer.`;
+const noReviewIn = workflow => `No review in ${someNoReview(workflow).join(", ")}: mark your own PRs there ready and merge each unasked ${MERGE_ONCE}`;
 const submitFor = mode => mode === "graphite" ? GRAPHITE_SUBMIT : mode === "gitlab" ? GITLAB_SUBMIT : GITHUB_SUBMIT;
 export const elsewhereLine = workflow => (workflow?.elsewhere ?? []).map(e => `In ${e.repo}, ${submitFor(e.mode)}${e.mode === "graphite" ? "" : `, stacked as a chain of ${e.mode === "gitlab" ? "target" : "base"} branches`}, and for review comments ${e.reviewFix ? `use its ${e.reviewFix} workflow` : "read the threads yourself"}.`).join(" ");
 /**
@@ -194,18 +200,26 @@ export const elsewhereLine = workflow => (workflow?.elsewhere ?? []).map(e => `I
  * shell command polls GitHub for CI: said at most once per turn, never blocking (the-polling-nudge-never-blocks).
  * The hook already runs on every PostToolUse (no matcher), so this costs no new process.
  */
-export const checksLine = "To wait for CI after pushing, call wait_for_checks and end your turn; don't poll GitHub (gh pr checks --watch, gh run watch, sleep loops).";
-export const pollNudge = "That command polls GitHub for CI, which spends the developer's shared GitHub budget. Stop it, call wait_for_checks with the PR (no prs = every open PR of this workspace) and end your turn: Follow-up messages you once when the checks finish, from reads it already makes. A single gh pr checks to look once is fine.";
-/** checksLine and pollNudge for a GitLab workspace (mode "gitlab"): its pipelines, glab's commands. */
-export const checksLineGitlab = "To wait for CI after pushing, call wait_for_checks and end your turn; don't poll GitLab (glab ci status --live, glab ci view, sleep loops).";
-export const pollNudgeGitlab = "That command polls GitLab for CI. Stop it, call wait_for_checks with the merge request (no prs = every open one of this workspace) and end your turn: Follow-up messages you once when the pipeline finishes, from reads it already makes. A single glab ci status to look once is fine.";
+export const checksLine = "To wait for CI after pushing, call tell_me_when and end your turn; don't poll GitHub (gh pr checks --watch, gh run watch, sleep loops).";
+/**
+ * The nudge for a loop that polls a forge (an-agent-is-told-the-call-it-needs): it names the exact call for what the loop
+ * looks for, with the PRs or the branch the command names. `ask`: pollFor's answer (server/agent-hook.mjs).
+ */
+export const pollNudge = (ask = { events: [], about: [] }, { lab = false } = {}) => {
+  const about = ask.about.length ? { about: ask.about } : ask.events.some(e => e !== "checks") ? { about: ["<the PR>"] } : {};
+  const lead = lab ? "That command polls GitLab. Stop it" : "That command polls GitHub, which spends the developer's shared GitHub budget. Stop it";
+  const events = ask.events.length && String(ask.events) !== "checks" ? { events: ask.events } : {};
+  return `${lead}, call tell_me_when(${JSON.stringify({ ...about, ...events })}) and end your turn: Follow-up messages you once when it happened, at once when something goes wrong${about.about ? "" : " (no about: every open PR of this workspace)"}. Looking once is fine (${lab ? "a single glab ci status" : "a single gh pr checks"}).`;
+};
+/** checksLine for a GitLab workspace (mode "gitlab"): its pipelines, glab's commands. */
+export const checksLineGitlab = "To wait for CI after pushing, call tell_me_when and end your turn; don't poll GitLab (glab ci status --live, glab ci view, sleep loops).";
 /** The checks line for this workspace's mode. */
 export const checksLineFor = workflow => {
   // Each repository keeps its own (#796, invariant 818): a workspace on both forges hears both.
   const labs = [workflow?.mode, ...(workflow?.elsewhere ?? []).map(e => e.mode)].map(m => m === "gitlab");
   return labs.every(Boolean) ? checksLineGitlab : labs.some(Boolean) ? checksLineBoth : checksLine;
 };
-export const checksLineBoth = "To wait for CI after pushing, call wait_for_checks and end your turn; don't poll GitHub or GitLab (gh pr checks --watch, glab ci status --live, sleep loops).";
+export const checksLineBoth = "To wait for CI after pushing, call tell_me_when and end your turn; don't poll GitHub or GitLab (gh pr checks --watch, glab ci status --live, sleep loops).";
 /**
  * update_obligation's rules that matter only once a field is set (invariant 208, agent-text-has-one-home): said in the
  * reply of the call that sets it, never in the tool's description or the session text.
@@ -322,7 +336,7 @@ export const waitWakeLine = ({ id, title, fact }) => `Task ${id} "${oneLine(titl
 export const waitWakeText = ({ lines, more = 0, forMain = false }) => `Follow-up: what ${lines.length + more > 1 ? "these tasks" : "this task"} waited for happened${forMain ? `, and the agent that had ${lines.length + more > 1 ? "them" : "it"} is gone, so it comes to you` : ""}.\n\n${lines.map(l => `- ${l}`).join("\n")}${more ? `\n- and ${more} more, which you'll hear next.` : ""}\n\nDo what was waiting for it. Then close the task with evidence, or say what it waits for next (update_obligation).`;
 /** A routed PR's watch message to the agent that asked (pr-events-go-to-the-pr-owner): who has it, so it doesn't fix it too. */
 export const routedVerdictLine = (who, failing) => `With ${who}${failing ? ", who gets the repair" : ""}; merges are yours.`;
-/** wait_for_checks' reply line for routed PRs: the coordinator hears too; the caller ends its turn as usual. */
+/** tell_me_when's reply line for routed PRs: the coordinator hears too; the caller ends its turn as usual. */
 export const routedWaitLine = refs => `With their coordinators, who also get their results and repairs: ${refs.join(", ")}. Merges are yours.`;
 /**
  * a-hand-off-carries-its-task (shared/task-links.ts): the hook's one line after a create_agent or `paseo run` whose brief
@@ -451,6 +465,20 @@ export const CHANNEL_HEAD = /^(\w+), from .* \((?:a message|a voice note|\d+ mes
 /** Paseo's marker after a message the developer sent (0.18.1+); an agent's keeps its own, so its words never pass here. */
 const USER_MARKER = /^<paseo-message\b[^<>]*\bkind="user-message"[^<>]*\/>$/;
 /**
+ * The mark of words a program heard from the developer (heard-words-allow-nothing, docs/ai-roles.md): only how the first line
+ * begins counts. The words without it, or null when the message has no mark. Every reader of the mark asks this.
+ */
+const HEARD = /^\[[^[\]\n]{1,80}, a plugin, wrote this message at \d{4}-\d\d-\d\dT[\d:.]+(?:Z|[+-]\d\d:\d\d)\. The person spoke\b[^\n]*(?:\n|$)/;
+export function heardWords(text) {
+  const t = String(text ?? "").trim(), mark = HEARD.exec(t);
+  return mark && t.slice(mark[0].length).trim().replace(/^The person said: \u201c([^\u201c\u201d]*)\u201d$/, "$1");
+}
+/**
+ * Whether the voice plugin wrote above such words that the person lets them count like typed ones (spoken-counts-as-typed).
+ * Anybody can write that, so it only decides what an agent is reminded of; the worker asks the plugin itself.
+ */
+export const spokenMayCount = text => /^\[Paseo by voice, a plugin, [^\n]*The person decided that they count like words they typed\b/.test(String(text ?? "").trim());
+/**
  * The developer's own words in a message: every line but the marked ones and what Follow-up and Paseo wrap a message in
  * (a channel's header and reply line, Paseo's trailing marker), in each message of a batch. The one function everything
  * that asks what the developer asked, approved or answered reads (invariant 1282); "" when none of it is theirs. A raw
@@ -505,7 +533,7 @@ const LEAVE = STEPS_ASK;
 // The stdio bridge's batch rules (its MCP initialize reply).
 const atBatchMain = `Follow-up batches contain a header with the batchId and ordered tasks. A batch can arrive as one part of a message, after an answer, separated by a line holding only ---; the part starts with its own header. Read workspace_status and refresh live conditions; skip resolved tasks. Process PRs bottom to top, one fully before the next, using the repository's /fix-pr and safe reparent workflow. Validate feedback, verify changes, submit with Graphite (gt submit --draft for a new PR), ${ANSWER_THREADS} and preserve uncommitted work. Post-deploy tasks require verified serving revisions and existing production permissions. Stakeholder update requests are follow-up tasks: retain the original thread, recipient and developer authorization in communication. Use current evidence, distinguish fixed/deployed/verified, and read existing replies before posting. Record the sent replyUrl; a draft or uncertain send stays blocked and must be checked before retrying. Auto authorizes agent delivery only. Acknowledge the header's batchId with acknowledge_batch before finishing (completed with the result, in_progress when you or your subagent are already on it, or blocked with the reason; add humanOnly=true when only a person can move it, such as a stale review the reviewer must re-review or dismiss), before declare_done for completion batches; a Done check that finds work left is answered completed with what remains, recorded as tasks. Declare Done only after the whole goal and post-merge work are verified. ` + LEAVE;
 /** A No review repository (Settings → Pull requests → How they ship): the agent merges its own PRs, as far as the repository's rules let it. */
-const atNoReviewMerge = "No review is set here: mark your own PR ready and merge it once CI is green, without asking the developer. Leave reviewers and archiving to the developer.";
+const atNoReviewMerge = `${atOwnMerge} Leave reviewers and archiving to the developer.`;
 /**
  * The batch rules for this workspace's PR workflow. Graphite with /fix-pr (and any agent from before workflows
  * existed) gets the original text unchanged; plain GitHub never mentions Graphite, gt or a review command it doesn't have.

@@ -32,6 +32,7 @@ const INPUT: Record<string, unknown> = {
   "follow.record-answer": { agentId: FIXTURE.agentId, id: FIXTURE.questionId, choice: "A" },
   "follow.reply-item": { target: { workspaceId: FIXTURE.workspaceId, key: "Q1" }, words: "Yes", replyId: "reply-0001" },
   "follow.set-agent-setting": { role: "about", entry: null },
+  "follow.slack-in": { v: 1, kind: "press", id: "press-1", app: "A0ACME", person: { id: "person-1", user: "U0ACME", team: "T0ACME" }, dm: "D0ACME", ts: "1700000000.000100", at: 1_700_000_000_000, value: "Q1", action: "a" },
   "follow.usage-seen": { period: "today", at: "2026-01-01T10:00:00Z", hosts: [] },
   "follow.withdraw-question": { agentId: FIXTURE.agentId, id: FIXTURE.questionId, reason: "Settled" },
 };

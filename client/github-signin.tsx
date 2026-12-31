@@ -79,14 +79,14 @@ export function GithubSignIn({ theme, compact, place, children }: { theme: Theme
   const again = { title: tr("githubSignIn.again"), press: start }, signIn = { title: tr("githubSignIn.action"), press: start }, check = { title: tr("githubSignIn.check"), press: () => act.mutate("check") };
   const body = () => {
     if (starting) return <Row {...look} title={title} mark={mark} testID="github-starting" line={tr("githubSignIn.starting")} controls={<Spinner color={c.foregroundMuted} size={14} label={tr("githubSignIn.starting")} />} />;
-    if (step?.state === "code" && step.code) return <><Row {...look} title={title} mark={mark} line={tr("githubSignIn.enter")} /><SubBody {...look}><Code theme={theme} compact={compact} code={step.code} minutes={step.minutes ?? 1} first={step.add ? tr("githubSignIn.switchFirst") : ""} where={step.add ? tr("githubSignIn.addWhere", { computer }) : tr("githubSignIn.where", { computer })} busy={act.isPending} cancel={() => act.mutate("cancel")} /></SubBody></>;
+    if (step?.state === "code" && step.code) return <><Row {...look} title={title} mark={mark} line={tr("githubSignIn.enter")} /><SubBody {...look}><Code theme={theme} compact={compact} code={step.code} minutes={step.minutes ?? 1} first={step.add ? tr("githubSignIn.switchFirst") : names ? tr("githubSignIn.before", { names }) : ""} where={step.add ? tr("githubSignIn.addWhere", { computer }) : tr("githubSignIn.where", { computer })} busy={act.isPending} cancel={() => act.mutate("cancel")} /></SubBody></>;
     if (v.login === "missing") return row("missing", { title: tr("githubSignIn.missing"), hint: tr("githubSignIn.missingHint", { computer }) }, { title: tr("githubSignIn.install"), icon: "ExternalLink", press: () => openLinkQuietly(GITHUB_CLI_URL) }, check);
-    if (v.login === "no-token") return row("no-token", { title: tr("githubSignIn.noToken"), hint: v.keyring ? tr("githubSignIn.noTokenHint", { computer }) : tr("githubSignIn.noKeyringHint", { computer }) }, null, check);
     if (v.login === "variable") return row("variable", { title: tr("githubSignIn.variable"), hint: tr("githubSignIn.variableHint", { computer }) }, null);
     if (step?.state === "expired") return row("expired", { title: tr("githubSignIn.expired"), hint: tr("githubSignIn.expiredHint") }, again);
     if (step?.state === "denied") return row("denied", { title: tr("githubSignIn.denied"), hint: tr("githubSignIn.deniedHint") }, again);
     if (step?.state === "offline") return row("offline", { title: tr("githubSignIn.offline"), hint: tr("githubSignIn.offlineHint", { computer }) }, again);
     if (step?.state === "failed") return row("failed", { title: tr("githubSignIn.failed"), hint: step.why ? tr("githubSignIn.failedHint", { why: step.why }) : tr("githubSignIn.failedQuiet") }, again);
+    if (v.login === "no-token") return row("no-token", { title: tr("githubSignIn.noToken"), hint: v.keyring ? tr("githubSignIn.noTokenHint", { computer }) : tr("githubSignIn.noKeyringHint", { computer }) }, signIn, check);
     if (v.login === "refused") return row("refused", { title: tr("githubSignIn.refused"), hint: tr("githubSignIn.refusedHint") }, signIn);
     return row("signed-out", { hint: tr("githubSignIn.signedOutHint") }, signIn);
   };

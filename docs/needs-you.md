@@ -312,7 +312,8 @@ one-group filter, keyboard walk, Display's filters, search, phones), but its num
   create the terminal at the card's width, wait for its shell and type the command (`TerminalRuns.run`); the ask carries
   `running` until its end. The card's terminal (`client/run-terminal.tsx`) paints rows the worker draws
   (`server/terminal-screens.ts` with Paseo's own terminal code, `server/terminal-ghostty.ts` from 0.23, feed `follow.terminal-feed`, rows and links in `shared/terminal-screen.ts`) and writes
-  keys to Paseo directly. Only while such a card is on screen; nothing it draws is saved. `shared/hard-to-undo.ts` picks the
+  keys to Paseo directly. Only while such a card is on screen; nothing it draws is saved. Command, terminal, state and
+  buttons are one frame (`one-frame-for-a-command`, `client/command-row.tsx`). `shared/hard-to-undo.ts` picks the
   commands whose Run is a red outline.
 - **The agent gets the output, a sign-in's never** (`the-agent-gets-the-output`, invariant 1553). The switch on the card
   goes with Run (`share`). At the end the worker reads the terminal once, keeps that command's lines
@@ -326,6 +327,12 @@ one-group filter, keyboard walk, Display's filters, search, phones), but its num
   is out of Needs you and every count (`runsNow`, `shared/questions.ts`); the row says "Running ..." under Working and the
   card keeps its terminal and Stop, uncounted. The worker presses Stop's Ctrl+C (`follow.command-run` with `stop`), so an
   end after it closes the ask and tells the agent (`stoppedMessage`) instead of coming back as a failure.
+- **A sign-in comes back to its command** (`a-sign-in-comes-back-to-its-command`, invariant 1638). A tool that waits on
+  `localhost` for its sign-in can't be reached from a browser on another computer; one on the command's own computer reaches
+  it, and nothing is pasted. Else the developer pastes the failed page's address into the card's terminal, and
+  `follow.sign-in-answer` asks for it on the command's computer (`server/local-answer.ts`), once, for 10 seconds at most, and
+  only on the port the tool printed (`endsAt`, `addressBack` in `shared/terminal-screen.ts`). Pasted again, it isn't asked
+  for twice and never typed; a sign-in printed meanwhile waits on.
 - **Open in terminal lands on the tab it typed into** (`open-in-terminal-lands-on-typed-tab`). A focus call that
   returns is not proof: Paseo's plugin `focus()` returns nothing, and on 2026-12-20 it left an older terminal tab in
   front while the card said "Typed in the terminal". After focusing, `openInTerminal` reads which tab Paseo's
@@ -863,7 +870,7 @@ chat's card, Home, the panel, the sidebar, the badge, Catch up, `inbox_list`) un
 
 - **Sent from the composer.** The developer's message settles the question as the pick it carries (`chatPick`,
   `answeredInChat`, `shared/questions.ts`), at the turn's start (`BriefHost.sentByDeveloper`, from the prompt Paseo
-  hands the inbox) and at its end (`turnEnded` reading the tail it already reads, `server/turn-events.ts`). A line of
+  hands the inbox) and at its end (`turnEnded` reading the tail it already reads, `server/turn-events.ts`), only from a message of the developer's: typed in the app or delivered for them (`isTheirs`). Any other leaves it open for the agent's `record_answer`. A line of
   the message must start with `Follow-up answer Qn (` and still name one answer: a letter alone or with that option's
   own label, "Something else" with words, or a question without options' words. The developer's note and any words
   around the answer are read as sent. Another letter with a different option's label, an unknown letter, or no

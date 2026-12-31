@@ -279,6 +279,11 @@ export function reviewersOf(mr: Node, approvals: Node | null): Snapshot["reviewe
   const asked = (Array.isArray(mr.reviewers) ? mr.reviewers : []).map(name).filter((u: string | null): u is string => !!u);
   return { author: name(mr.author), requested: asked.filter((u: string) => !reviewed.some((r: string) => r.toLowerCase() === u.toLowerCase())), teams: [], reviewed, complete: Array.isArray(mr.reviewers) && !!approvals };
 }
+/** Who approved it: GitLab doesn't say on which commit. */
+const approvedByOf = (approvals: Node | null): Pick<Snapshot, "approvedBy"> => {
+  const by = (approvals?.approved_by ?? []).flatMap((a: Node) => typeof a?.user?.username === "string" ? [{ by: a.user.username }] : []).slice(0, 5);
+  return by.length ? { approvedBy: by } : {};
+};
 /** One merge request as a Snapshot. `complete`: every list came back whole, and GitLab knew whether it can merge. */
 export function parseMr(mr: Node, parts: { trunk: string; approvals: Node | null; threads: Snapshot["threads"]; jobs: Node[]; whole: boolean; observedAt: string; me?: string | null }): Snapshot {
   const state = STATE[mr.state] ?? "OPEN";
@@ -287,7 +292,7 @@ export function parseMr(mr: Node, parts: { trunk: string; approvals: Node | null
   return {
     title: String(mr.title ?? ""), url: String(mr.web_url ?? ""), state, head: String(mr.sha ?? ""), base: String(mr.target_branch ?? ""), headBranch: String(mr.source_branch ?? ""),
     trunk: parts.trunk, draft: !!(mr.draft ?? mr.work_in_progress), conflict: mr.has_conflicts === true || mergeStateStatus === "DIRTY",
-    graphiteMergeStatus: null, reviewDecision: reviewDecision(mr, parts.approvals), changesRequested: null,
+    graphiteMergeStatus: null, reviewDecision: reviewDecision(mr, parts.approvals), changesRequested: null, ...approvedByOf(parts.approvals),
     mergeWhenReady: open ? (mr.merge_when_pipeline_succeeds || mr.auto_merge_enabled ? "on" : "off") : "unknown",
     threads: parts.threads, ...checksOf(mr, parts.jobs), reviewers: reviewersOf(mr, parts.approvals),
     mergeCommit: mr.merge_commit_sha ?? mr.squash_commit_sha ?? null, mergedAt: mr.merged_at ?? null, closedAt: mr.closed_at ?? mr.merged_at ?? (open ? null : undefined),

@@ -142,7 +142,7 @@ export function verdictText(kind: VerdictKind, pr: WatchedPr, extra: { failed?: 
     case "closed": return `${WATCH_HEADER} ${name}: closed without merging.`;
     case "conflict": return `${WATCH_HEADER} ${name}: it has a merge conflict with its base on ${head}; checks may not run until it's resolved.`;
     case "unread": return `${WATCH_HEADER} ${name}: Follow-up hasn't been able to read this PR's full status for ${WATCH_UNREAD_MS / 60_000} minutes, so it stopped waiting and can't say whether the checks finished. Look once yourself (${forgeOf(pr.repo) === "gitlab" ? "a single glab mr view" : "a single gh pr checks"}), never in a loop.${link ? ` Details: ${link}` : ""}`;
-    case "expired": return `${WATCH_HEADER} ${name}: stopped waiting after the time limit; ${extra.queue ? `it is still in the merge queue${extra.queue}` : pr.snapshot?.complete && (pr.snapshot.checksRunning ?? pr.snapshot.checksPending) ? `the last read showed ${named(pr.snapshot.runningChecks ?? pr.snapshot.stackChecks ?? []) || "checks"} still running on ${head}${failedOf(pr.snapshot).length ? `, with ${named(failedOf(pr.snapshot))} failed` : ""}` : "no read gave a final result yet"}. Call wait_for_checks again if you still need the result.`;
+    case "expired": return `${WATCH_HEADER} ${name}: stopped waiting after the time limit; ${extra.queue ? `it is still in the merge queue${extra.queue}` : pr.snapshot?.complete && (pr.snapshot.checksRunning ?? pr.snapshot.checksPending) ? `the last read showed ${named(pr.snapshot.runningChecks ?? pr.snapshot.stackChecks ?? []) || "checks"} still running on ${head}${failedOf(pr.snapshot).length ? `, with ${named(failedOf(pr.snapshot))} failed` : ""}` : "no read gave a final result yet"}. Call it again if you still need the result.`;
     case "queue-waits": return `${WATCH_HEADER} ${name}: ${passedOn(head, extra.stack)}. It is in the merge queue${extra.queue ?? ""} and still needs an approval, then it merges by itself.`;
     case "queue-out": return `${WATCH_HEADER} ${name}: it left the merge queue without merging${extra.queue ?? ""}. Its label is off; only add it again if the developer asks.${link ? ` Details: ${link}` : ""}`;
     case "queue-stuck": return `${WATCH_HEADER} ${name}: the merge queue can't merge it${extra.queue ?? ""}. ${extra.repairer ? `${extra.repairer} gets this repair, so don't start on it, and leave its labels alone.` : "Fix what it says and push; it tries again by itself, so leave its labels alone."}${link ? ` Details: ${link}` : ""}`;
@@ -256,15 +256,16 @@ export function watchVerdict(watch: CheckWatch, pr: WatchedPr | undefined, now: 
 /**
  * a-waited-for-failure-is-sent-once: a failure the agent waits for that a repair message will carry anyway (the agent
  * is the workspace's main agent, Auto-send is on, and a repair batch with this PR's checks task is queued, going out or
- * out) ends the watch quietly: the repair is the one message. Anything else (Auto-send off, a contributor waiting) gets
+ * out) ends the watch quietly: the repair is the one message (`kinds`: a tell_me_when wait asks the same of the repairs of
+ * a conflict and of requested changes). Anything else (Auto-send off, a contributor waiting) gets
  * the watch's message.
  */
-export function coveredByRepair(w: { mainAgentId: string; enable_auto_sends: boolean; batches: readonly { state: string; tasks: readonly { kind: string; target: string }[] }[]; ownerRepairs?: readonly { agentId: string; state: string; sentAt?: string | null; tasks: readonly { kind: string; target: string }[] }[] }, agentId: string, prKey: string, since?: string): boolean {
+export function coveredByRepair(w: { mainAgentId: string; enable_auto_sends: boolean; batches: readonly { state: string; tasks: readonly { kind: string; target: string }[] }[]; ownerRepairs?: readonly { agentId: string; state: string; sentAt?: string | null; tasks: readonly { kind: string; target: string }[] }[] }, agentId: string, prKey: string, since?: string, kinds: readonly string[] = ["checks"]): boolean {
   // The PR's own agent hears the failure as its repair (shared/owner-repairs.ts). Once that is out, only a wait from before
   // it (`since`, when the watch began) is answered by it: a later one asks about a rerun, and the agent hears that result.
-  if (w.ownerRepairs?.some(r => r.agentId === agentId && (["queued", "sending"].includes(r.state) || r.state === "sent" && !!since && !!r.sentAt && Date.parse(since) <= Date.parse(r.sentAt)) && r.tasks.some(t => t.kind === "checks" && t.target === prKey))) return true;
+  if (w.ownerRepairs?.some(r => r.agentId === agentId && (["queued", "sending"].includes(r.state) || r.state === "sent" && !!since && !!r.sentAt && Date.parse(since) <= Date.parse(r.sentAt)) && r.tasks.some(t => kinds.includes(t.kind) && t.target === prKey))) return true;
   if (w.mainAgentId !== agentId || !w.enable_auto_sends) return false;
-  return w.batches.some(b => ["pending", "sending", "sent", "uncertain"].includes(b.state) && !b.tasks.every(t => t.kind === "inventory") && b.tasks.some(t => t.kind === "checks" && t.target === prKey));
+  return w.batches.some(b => ["pending", "sending", "sent", "uncertain"].includes(b.state) && !b.tasks.every(t => t.kind === "inventory") && b.tasks.some(t => kinds.includes(t.kind) && t.target === prKey));
 }
 
 /**

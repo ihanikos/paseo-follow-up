@@ -34,7 +34,7 @@ export const OWN_USE_KINDS: ReadonlySet<QueueKind> = new Set<QueueKind>(["answer
  */
 export const OWN_USE_CALLS: ReadonlySet<string> = new Set([
   "follow.sync", "follow.register-pr", "follow.obligation", "follow.done", "follow.exclude-stack", "follow.ask-question",
-  "follow.record-answer", "follow.withdraw-question", "follow.needs-you", "follow.show", "follow.wait-for-checks",
+  "follow.record-answer", "follow.withdraw-question", "follow.needs-you", "follow.show", "follow.wait-for-checks", "follow.tell-me-when",
   "follow.link-item", "follow.unlink-item",
 ]);
 

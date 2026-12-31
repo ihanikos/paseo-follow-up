@@ -19,7 +19,7 @@ import { TICK_MS } from "../shared/poll";
 import { until } from "./support/until";
 import { isLoaded, workspaceActive, conversationGone, DAY_MS } from "../server/agent-load";
 import { ACTIVE_SCOPE_MIGRATION, migrateActiveScope } from "../shared/settings";
-import type { State, Workspace } from "../shared/model";
+import type { Pr, State, Workspace } from "../shared/model";
 import { clock, pr, snapshot, workspace } from "./fixtures";
 
 // 1.3.0-beta.3: reading an unloaded agent's timeline loads its runtime for an hour (fetch_agent_timeline goes
@@ -223,6 +223,24 @@ test("upgrade parks auto-send outside the active scope once and restores it when
   assert.equal(s.workspaces[0].enable_auto_sends, true, "auto-send comes back once it's active");
   assert.equal(s.workspaces[0].dormant, undefined); assert.equal(s.autoSendsParked, undefined);
   assert.deepEqual(d.reads, ["sleeper"], "now loaded, its history is read once");
+});
+
+// A workspace with an open PR never rests: here the wait is for the deploy of a merged one.
+test("a PR another agent waits on is read in a resting workspace, which goes on resting with its Auto-send parked", async t => {
+  const dir = await temp(t), sleeper = agent("sleeper", "dormant");
+  const d = daemon([sleeper], [{ id: "dormant", name: "dormant", projectId: "project" }]);
+  const store = testStore(Store, dir), at = (n: number) => pr({ key: `example/app#${n}`, number: n, snapshot: snapshot({ state: "MERGED" }) });
+  await store.mutate(s => { s.workspaces.push(workspace({ id: "dormant", mainAgentId: "sleeper", enable_auto_sends: true, prs: [at(1), at(2)] })); });
+  const read: string[][] = [];
+  const github = { observe: async (prs: Pr[]) => { read.push(prs.map(p => p.key)); return new Map(prs.map(p => [p.key, { snapshot: { ...p.snapshot!, failedChecks: ["build"] }, error: null }])); } };
+  const engine = new Engine(store, github as never, new PaseoGateway(d.connect, new SessionGuard(dir), async () => false, new HistoryCache(null), () => clock), () => clock);
+  await engine.tick(); assert.deepEqual(read, []);
+  engine.checkWatches = { awaited: () => new Set(["example/app#1"]), watched: () => new Map([["example/app#1", clock]]), evaluate: async () => undefined };
+  await engine.tick({ background: true }); await engine.nudge("dormant");
+  const s = await store.snapshot(), w = s.workspaces[0]!;
+  assert.deepEqual(read, [["example/app#1"], ["example/app#1"]], "only the PR it named, on the timer and when the wait begins");
+  assert.deepEqual(w.prs.map(p => p.snapshot!.failedChecks), [["build"], []]);
+  assert.deepEqual([w.dormant, w.enable_auto_sends, s.autoSendsParked, w.batches.length, d.reads], [true, false, ["dormant"], 0, []]);
 });
 
 test("a-tick-copies-the-state-at-most-once: observing 140 workspaces indexes the directory's agents once", async t => {

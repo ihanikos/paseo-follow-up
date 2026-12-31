@@ -7,7 +7,7 @@ import { realpathSync } from "node:fs";
 import { createHash, randomUUID } from "node:crypto";
 // One place for Follow-up's words and the one turn-end decision (shared/agent-text.mjs, shared/turn-checks.mjs).
 // scripts/build.mjs inlines both into hook-source.ts, so the copy in the data directory still imports nothing else.
-import { assistantAsksText, shownAsks, touchedAsksLine, ownWorkspaceNudge, mentionsNewWorkspace, makesWorkspace, assistantSubagentNudge, startsSubagent, featuresOff, named, detachedNotice, quietInstruction, stopReason, nudgeReasonFor, syncBookkeeping, syncCall, checksLineFor, pollNudge, pollNudgeGitlab, workspaceText, demotedNotice, needsYouInstruction, actionInstruction, overseerInstruction, waitInstruction, backgroundWorkInstruction, runLineChange, stillOpenLine, openAskLine, unlinkedBriefLine, dispositionLine, taskUpdatesText, onlyForwarded, ownWords } from "../shared/agent-text.mjs";
+import { heardWords, spokenMayCount, assistantAsksText, shownAsks, touchedAsksLine, ownWorkspaceNudge, mentionsNewWorkspace, makesWorkspace, assistantSubagentNudge, startsSubagent, featuresOff, named, detachedNotice, quietInstruction, stopReason, nudgeReasonFor, syncBookkeeping, syncCall, checksLineFor, pollNudge, workspaceText, demotedNotice, needsYouInstruction, actionInstruction, overseerInstruction, waitInstruction, backgroundWorkInstruction, runLineChange, stillOpenLine, openAskLine, unlinkedBriefLine, dispositionLine, taskUpdatesText, onlyForwarded, ownWords } from "../shared/agent-text.mjs";
 import { rollupReceipt, namedUpdates, unlinkedHandoff, isAskInput, isAgentReport, ownerBlock, readOnlyCall, pickNudges, nothingMovingBlock, closedBlock, turnEndDecision, reportCall, answerPrompt, developerPrompt, hasPartTool, sessionToolsFor, restartNoticeFor, dueBlock, bookkeepingTurn, treeFingerprint, runStat, TREE_GIT_TIMEOUT_MS, developerText, developerAsk, turnId, disposingCall, clearedTurn, pickDisposition, openWork, promisesLater, promptDone, freshUpdates, updatesReceipt, touchedAsks, settledAsks, countAsks } from "../shared/turn-checks.mjs";
 import { ProgressLog, progressLines, reduceProgressRun } from "../shared/progress-run.mjs";
 import { toolsUnproven, unprovenLine } from "../shared/turn-checks.mjs";
@@ -109,7 +109,7 @@ export async function freshDigest(read, seen, { now = Date.now, sleep = ms => ne
   return { file, fresh: fresh(file), waited };
 }
 const SHELL_TOOL = /(bash|shell|exec_command|write_stdin|monitor|terminal)/i;
-const GH_QUERY = /\bgh\s+(?:pr\s+(?:checks|view|status)\b|run\s+(?:list|view)\b|api\b[^\n;|&]*(?:graphql|\/pulls\b|check-runs|check-suites|\/statuses\b|\/status\b|\/actions\/runs))/;
+const GH_QUERY = /\bgh\s+(?:pr\s+(?:checks|view|status|list)\b|run\s+(?:list|view)\b|api\b[^\n;|&]*(?:graphql|\/pulls\b|\/deployments\b|check-runs|check-suites|\/statuses\b|\/status\b|\/actions\/runs))/;
 const GH_WATCH = /\bgh\s+(?:pr\s+checks\b[^\n;|&]*--watch\b|run\s+watch\b)/;
 // A for loop over PRs (reading each one once) isn't polling; a wait between reads is.
 const LOOP = /(?:^|[\s;&|({])(?:while|until)\b[\s\S]*?\bdo\b|\bsleep\s+\d|\bwatch\s+-n\b|\bsetInterval\b|\btime\.sleep\(/;
@@ -120,12 +120,53 @@ function commandText(input) {
   walk(input);
   return out.join("\n").slice(0, 20_000);
 }
+/** Whether the command names a PR, in words that say which (a number is read before this) or not ("$PR", a branch). */
+function namesPr(text) {
+  if (/github\.com\/[^\s"']+\/pull\/|\brepos\/[^\s"']+\/pulls\/[^\s"']/.test(text)) return true;
+  for (const [, rest] of text.matchAll(/\bgh\s+pr\s+(?:view|checks)\b([^\n;|&]*)/g)) {
+    const words = rest.match(/"[^"]*"|'[^']*'|\S+/g) ?? [];
+    for (let i = 0; i < words.length; i++) {
+      if (/^(?:-[RqtiB]|--(?:repo|json|jq|template|interval))$/.test(words[i])) i++;
+      else if (!/^-|[<>]/.test(words[i]) && /[\w$]/.test(words[i])) return true;
+      else if (/^\d*[<>]+$/.test(words[i])) i++;
+    }
+  }
+  return false;
+}
 /** Whether a shell tool call polls GitHub for CI: a watch command, or a loop or sleep around a gh status read. */
 export function pollsGithub(tool, input) {
   if (!SHELL_TOOL.test(String(tool ?? ""))) return false;
   const text = commandText(input);
   if (GH_WATCH.test(text)) return true;
   return GH_QUERY.test(text) && LOOP.test(text);
+}
+/**
+ * What a polling command looks for (PollAsk, shared/agent-text.d.mts): a PR that isn't there yet, a deploy, an approval, a
+ * merge, else checks; and the PRs it names outright. One it names by a shell variable is the agent's to fill in, never every open PR.
+ */
+export function pollFor(input) {
+  const text = commandText(input);
+  const about = [];
+  const add = ref => { if (!about.includes(ref) && about.length < 5) about.push(ref); };
+  // gh's own commands and URLs, so always GitHub's "#" (this hook can't import shared/forge.ts, which is TypeScript).
+  const onGithub = (repo, number) => add(repo ? [repo, number].join("#") : number);
+  for (const m of text.matchAll(/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)/g)) onGithub(m[1], m[2]);
+  for (const m of text.matchAll(/\brepos\/([\w.-]+\/[\w.-]+)\/pulls\/(\d+)/g)) onGithub(m[1], m[2]);
+  for (const m of text.matchAll(/\bgh\s+pr\s+(?:view|checks)\s+(\d+)\b([^\n;|&]*)/g)) onGithub(/(?:-R|--repo)[\s=]+([\w.-]+\/[\w.-]+)/.exec(m[2])?.[1], m[1]);
+  if (!about.length && namesPr(text)) about.push("<the PR>");
+  if (/\/deployments\b|\bgh\s+run\s+(?:list|watch|view)\b[^\n;|&]*deploy/i.test(text)) return { events: ["live"], about };
+  // A PR that isn't there yet: its branch and repository, each only when the command says it outright.
+  const list = /\bgh\s+pr\s+list\b[^\n;|&]*?(?:--head|-H)[\s=]+["']?([^\s"';|&]*)/.exec(text), pulls = /\brepos\/([\w.-]+\/[\w.-]+)?[^\s"']*\/pulls\?[^\s"']*?head=(?:[\w.-]+:)?([^\s"'&]*)/.exec(text);
+  if (list || pulls) {
+    const named = v => v && !v.includes("$") ? v : null;
+    const repo = pulls ? pulls[1] : /(?:-R|--repo)[\s=]+([\w.-]+\/[\w.-]+)/.exec(/\bgh\s+pr\s+list\b[^\n;|&]*/.exec(text)[0])?.[1];
+    return { events: [], about: [`${named(repo) ?? "<owner/repo>"}:${named(list ? list[1] : pulls[2]) ?? "<branch>"}`] };
+  }
+  const events = [];
+  if (/\bgh\s+pr\s+checks\b|\bgh\s+run\b|check-runs|check-suites|statusCheckRollup|\/status(?:es)?\b/.test(text)) events.push("checks");
+  if (/reviewDecision|latestReviews|\bAPPROVED\b|\/reviews\b/.test(text)) events.push("approved");
+  if (/mergedAt|\bMERGED\b|\bmerged\b|mergeCommit/.test(text)) events.push("merged");
+  return { events: events.length ? events : ["checks"], about };
 }
 /**
  * The gh commands a shell tool call runs, as words only (`gh pr view`, `gh api`): invariant 439 counts agents' GitHub
@@ -252,7 +293,7 @@ export function repliedStillOpen(replied, turn, contributor) {
  * continues the turn after its answer (a continuation's reply is the turn's last message, and Paseo folds the rest).
  */
 export async function openAsk(agentId, prompt, dir = directory) {
-  if (!/^[\w-]+$/.test(String(agentId)) || !developerPrompt(prompt) || onlyForwarded(developerText(prompt))) return null; // a forward answers nothing (invariant 1282)
+  if (!/^[\w-]+$/.test(String(agentId)) || !developerPrompt(prompt) || onlyForwarded(developerText(prompt)) || heardWords(developerText(prompt)) !== null && !spokenMayCount(developerText(prompt))) return null; // a forward answers nothing (invariant 1282), nor words that were only heard
   const note = await json(join(dir, "hook-state", `asks-${agentId}.json`)).catch(() => null);
   const ids = Array.isArray(note?.ids) ? note.ids.filter(id => typeof id === "string" && /^(Q\d+|card)$/.test(id)) : [];
   return ids.length ? say(openAskLine(ids)) : null;
@@ -355,6 +396,15 @@ async function main() {
     }
     // assistant-hands-big-work-to-a-workspace: one plain nudge when it starts a subagent anyway, at most once in 10 minutes.
     if (event.hook_event_name === "PostToolUse") {
+      // It waits on other agents' PRs: the same nudge as any root agent's, at most once in 10 minutes (it has no turn marker).
+      if (/^[\w-]+$/.test(agentId) && pollsGithub(event.tool_name, event.tool_input)) {
+        const saidPath = join(directory, "hook-state", `overseer-polled-${agentId}.json`);
+        const said = (await json(saidPath).catch(() => null))?.at;
+        if (typeof said === "number" && Date.now() - said < 10 * 60_000) return;
+        await save(saidPath, { at: Date.now() }).catch(() => undefined);
+        process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: "PostToolUse", additionalContext: named(pollNudge(pollFor(event.tool_input)), native) } }) + "\n");
+        return;
+      }
       if (!startsSubagent(event.tool_name, event.tool_input) || !/^[\w-]+$/.test(agentId)) return;
       const nudgedPath = join(directory, "hook-state", `overseer-nudged-${agentId}.json`);
       const last = (await json(nudgedPath).catch(() => null))?.at;
@@ -524,7 +574,7 @@ async function main() {
     const turnId = turn?.startedAt || 0;
     const pollsLab = (workspace || env("ROOT") === "1") && turn?.pollNudged !== turnId && pollsGitlab(event.tool_name, event.tool_input);
     const polling = pollsLab || (workspace || env("ROOT") === "1") && turn?.pollNudged !== turnId && pollsGithub(event.tool_name, event.tool_input);
-    const nudge = pollsLab ? pollNudgeGitlab : pollNudge;
+    const nudge = polling ? pollNudge(pollsLab ? undefined : pollFor(event.tool_input), { lab: pollsLab }) : "";
     const tool = String(event.tool_name ?? "");
     const args = JSON.stringify(event.tool_input ?? {});
     const trackedTool = isFollowTool(tool) || isBridgeCall(args, join(directory, "mcp.mjs"));

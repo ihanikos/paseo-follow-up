@@ -1,0 +1,1 @@
+- Where agents merge their own PRs, Follow-up now tells them what passed means: every required check, or every check when none is required, on the newest commit. A repository's own stricter rules win.

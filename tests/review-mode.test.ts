@@ -134,19 +134,30 @@ test("set_pr_workflow review: none and team move the repository to a workflow wi
   assert.ok(!setPrWorkflowInputSchema.safeParse({ repo: "example/app", review: "solo" }).success);
 });
 
-test("agent text: a No review repository tells the agent to merge its own PR once CI is green; elsewhere the steps are the developer's", () => {
+test("agent text: a No review repository tells the agent to merge its own PR once its checks passed; elsewhere the steps are the developer's", () => {
   const asks = agentText.STEPS_ASK;
   assert.equal(hook.mergeLine({ mode: "github", reviewFix: null }), asks);
   assert.equal(hook.mergeLine(undefined), asks);
-  assert.match(hook.mergeLine({ mode: "github", reviewFix: null, noReview: true }), /mark your own PR ready and merge it once CI is green/);
+  assert.match(hook.mergeLine({ mode: "github", reviewFix: null, noReview: true }), /mark your own PR ready and merge it unasked once all required checks /);
   // The setting's own name, never a claim about the repository: its rules or its merge queue can still wait for a person.
   for (const text of [hook.mergeLine({ mode: "github", reviewFix: null, noReview: true }), agentText.batchInstructions({ mode: "github", reviewFix: null, noReview: true } as never)]) { assert.match(text, /No review is set here: /); assert.doesNotMatch(text, /has no review/); }
   for (const wf of [{ mode: "github", reviewFix: null }, { mode: "graphite", reviewFix: "/fix-pr" }]) {
     assert.match(agentText.batchInstructions(wf as never), /Marking a PR ready, its reviewers, [^]*which asks them\.$/);
     const own = agentText.batchInstructions({ ...wf, noReview: true } as never);
-    assert.match(own, /mark your own PR ready and merge it once CI is green/);
+    assert.match(own, /mark your own PR ready and merge it unasked once all required checks /);
     assert.doesNotMatch(own, /Marking a PR ready, its reviewers/);
   }
+});
+
+test("wherever an agent is told to merge its own PR, it hears what passed means and that the repository's stricter rules win", () => {
+  const all = { mode: "github", reviewFix: null, noReview: true }, some = { mode: "github", reviewFix: null, noReviewRepos: ["example/app"] };
+  for (const wf of [all, some, { ...all, mode: "gitlab" }, { ...all, mode: "graphite", reviewFix: "/fix-pr" }])
+    for (const text of [hook.mergeLine(wf), agentText.batchInstructions(wf as never), agentText.workspaceText({ workflow: wf as never, clientEntry: "/x/client.mjs", bridge: "/x/mcp.mjs" })]) {
+      assert.match(text, /once all required checks \(if none, all\) passed or skipped on its newest commit, not missing, pending or cancelled, or the repository has no checks\./);
+      assert.match(text, /Its stricter rules win: say so instead\./);
+      assert.doesNotMatch(text, /CI is green/, "a word each agent reads its own way");
+    }
+  for (const wf of [undefined, { mode: "github", reviewFix: null }]) assert.doesNotMatch(agentText.batchInstructions(wf as never), /all required checks/, "where the developer merges nothing is added");
 });
 
 test("one sentence per mode, said the same way everywhere", () => {

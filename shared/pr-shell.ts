@@ -523,6 +523,10 @@ function fieldsOf(pairs: readonly string[], text: string, hidden: boolean): Fiel
   } else { for (const m of text.matchAll(/"(\w+)"\s*:\s*\[?\s*"?([^",}\]]*)/g)) all.push([m[1]!, m[2]!]); }
   return { hidden, get: name => all.find(([k]) => k === name)?.[1], list: name => all.filter(([k, v]) => k === name && v).map(([, v]) => v) };
 }
+/** The address that merges one, on GitHub and on GitLab. */
+const MERGE_AT = /(?:^|\/)(?:pulls|merge_requests)\/[^/]+\/merge\/?(?:[?#]|$)/;
+/** A word nobody can read that may hold options: one by itself, or an option's value without quotes. */
+const loose = (args: readonly string[], rest: readonly string[]) => rest.some(w => unread(w) && !MERGE_AT.test(w)) || args.some(a => unread(a) && a.endsWith(SPLIT));
 const API_TAKES = set("-X", "--method", "-f", "--raw-field", "-F", "--field", "-H", "--header", "--input", "-q", "--jq", "-t", "--template", "--hostname", "--cache", "-p", "--preview");
 /** hub's -t is --flat, and it has no --jq. */
 const HUB_API_TAKES = set("-X", "--method", "-f", "--raw-field", "-F", "--field", "-H", "--header", "--input", "--cache");
@@ -546,6 +550,7 @@ function ghApi(args: readonly string[], docs: readonly string[], whole: () => re
     return [...here, ...whole().filter(s => !here.some(h => h.verb === s.verb))];
   }
   const method = (f.all("-X", "--method").at(-1) ?? (pairs.length || input.length ? "POST" : "GET")).toUpperCase();
+  if ((method !== "PUT" || !MERGE_AT.test(f.rest[0]!)) && f.rest.some(w => MERGE_AT.test(w)) && loose(args, f.rest)) return [UNREAD];
   if (method === "GET" || method === "HEAD") return [];
   const found = rest(method, path, fieldsOf(pairs, doc ?? "", input.length > 0 && doc === undefined));
   return away ? found.map(s => ({ ...s, repo: "unknown" as const })) : found;
@@ -569,13 +574,14 @@ function curl(args: readonly string[], docs: readonly string[]): Found[] {
   return calls.flatMap(own => {
     const f = flagsOf(own, CURL_TAKES), data = f.all(...CURL_DATA), given = own.flatMap(a => docOf(a, docs)), body = [...data.filter(d => !d.startsWith("@")), ...given];
     const method = (f.all("-X", "--request").at(-1) ?? (f.has("-G", "--get", "-I", "--head") ? "GET" : data.length ? "POST" : f.has(...CURL_FILE) ? "PUT" : "GET")).toUpperCase();
-    return [...f.rest, ...f.all("--url")].flatMap(addresses).flatMap(url => {
+    const urls = [...f.rest, ...f.all("--url")];
+    return [...(urls.some(u => MERGE_AT.test(u)) && loose(own, urls) ? [UNREAD] : []), ...urls.flatMap(addresses).flatMap(url => {
       // An address whose host stands in a variable nobody can fill in is GitHub's when its path is.
       const at = /^\u0001[^\u0002]*\u0002(\/(?:repos\/|graphql$).*)$/.exec(url), { path, elsewhere } = at ? { path: at[1]!, elsewhere: false } : pathOf(url);
       if (elsewhere || (!at && path === url)) return [];
       if (/^\/graphql\/?$/.test(path)) return graphql(body);
       return method === "GET" || method === "HEAD" ? [] : rest(method, path, fieldsOf([], body.join("\n"), data.some(d => d.startsWith("@")) && !given.length));
-    });
+    })];
   });
 }
 const docOf = (word: string, docs: readonly string[]): string[] => [...word.matchAll(/\u0003(\d+)\u0003/g)].flatMap(m => docs[Number(m[1])] ?? []);
@@ -640,7 +646,8 @@ function gh(call: Call, docs: readonly string[], whole: () => readonly Found[]):
     }
     case "comment": return on("comment");
     case "review": return on(f.has("-a", "--approve") ? "approve" : f.has("-r", "--request-changes") ? "request-changes" : "review").map(s => f.has("-b", "--body", "-F", "--body-file") ? { ...s, text: true as const } : s);
-    case "merge": return on(f.has("--disable-auto") ? "stop-merge" : f.has("--auto") ? "merge-when-ready" : "merge");
+    // The last --disable-auto counts, and a word nobody can read may take it back.
+    case "merge": { const off = f.all("--disable-auto"), last = off.at(-1); return last !== undefined && (unread(last) || loose(args, f.rest)) ? [UNREAD] : on(last !== undefined && !OFF.test(last) ? "stop-merge" : f.has("--auto") ? "merge-when-ready" : "merge"); }
     case "close": return [...on("close"), ...(f.has("-c", "--comment") ? on("comment") : [])];
     case "reopen": return [...on("reopen"), ...(f.has("-c", "--comment") ? on("comment") : [])];
     case "update-branch": return on("update");
@@ -685,13 +692,15 @@ function gt(call: Call): Found[] {
 
 // ---- glab
 const GLAB_TAKES = set("-R", "--repo", "-a", "--assignee", "-l", "--label", "-u", "--unlabel", "--reviewer", "-t", "--title", "-d", "--description", "-m", "--message", "--milestone", "-b", "--target-branch", "-s", "--source-branch", "-H", "--head", "-i", "--related-issue", "--sha", "--squash-message");
+/** For a merge, -s (squash) and -d (remove the branch) have no value. */
+const GLAB_MERGE_TAKES = set("-R", "--repo", "-m", "--message", "--sha", "--squash-message");
 function glab(call: Call, docs: readonly string[]): Found[] {
   const { words, repo: before } = ghWords(call.args), [group, verb = "", ...args] = words;
   if (group === "api") return glabApi(words.slice(1), docs);
   if (unread(group ?? "") || (group === "mr" && unread(verb))) return [UNREAD];
   if (group !== "mr") return [];
   // -m is a message everywhere but `mr create`, where it is the milestone, and `mr update`; both take a value.
-  const f = flagsOf(args, GLAB_TAKES), repo = repoOf(f.all("-R", "--repo").at(-1) ?? before, "glab"), ref = prOf(f.rest[0], call.more);
+  const f = flagsOf(args, verb === "merge" || verb === "accept" ? GLAB_MERGE_TAKES : GLAB_TAKES), repo = repoOf(f.all("-R", "--repo").at(-1) ?? before, "glab"), ref = prOf(f.rest[0], call.more);
   if (f.has("--help", "-h")) return [];
   const on = (v: ShellVerb, ...flags: string[]): Found => ({ verb: v, pr: verb === "create" || verb === "new" ? "current" : ref.pr, repo: ref.repo ?? repo, ...namesOf(f.all(...flags)) });
   const named = (v: ShellVerb, ...flags: string[]) => f.has(...flags) ? [on(v, ...flags)] : [];
@@ -716,8 +725,9 @@ function glabApi(args: readonly string[], docs: readonly string[]): Found[] {
   const f = flagsOf(args, API_TAKES), pairs = f.all("-f", "--raw-field", "-F", "--field"), input = f.all("--input"), body = fieldsOf(pairs, input.length ? args.flatMap(a => docOf(a, docs)).join("\n") : "", false);
   const method = (f.all("-X", "--method").at(-1) ?? (pairs.length || input.length ? "POST" : "GET")).toUpperCase(), host = f.all("--hostname").at(-1), path = f.rest[0] ?? "";
   const at = /(?:^|\/)projects\/([^/]+)\/merge_requests(?:\/([^/?]+)(?:\/([^?]*))?)?/.exec(path);
-  if (method === "GET" || method === "HEAD") return [];
-  if (!at) return /^\u0001[^\u0002]*\u0002$/.test(path) ? [UNREAD] : [];
+  const hidden = f.rest.some(w => MERGE_AT.test(w)) && loose(args, f.rest);
+  if (method === "GET" || method === "HEAD") return hidden ? [UNREAD] : [];
+  if (!at) return hidden || /^\u0001[^\u0002]*\u0002$/.test(path) ? [UNREAD] : [];
   const named = /^(:fullpath|:id)$/.test(at[1]!) ? "folder" as const : repoOf(decode(at[1]!), "glab"), repo: ShellRepo = !host ? named : typeof named === "object" && !unread(host) ? { is: `${host}/${named.is}` } : "unknown", ref = at[2] === undefined ? "current" as const : prOf(at[2], false).pr, tail = at[3] ?? "", query = new URLSearchParams(path.split("?")[1] ?? "");
   const get = (k: string) => body.get(k) ?? query.get(k) ?? undefined, one = (verb: ShellVerb): Found[] => [{ verb, pr: typeof ref === "object" && "branch" in ref ? "unknown" : ref, repo, names: NO_NAMES }];
   if (!at[2]) return one(/^(draft|wip):/i.test(get("title") ?? "") ? "open-draft" : "open");

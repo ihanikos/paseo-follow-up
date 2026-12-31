@@ -336,7 +336,8 @@ own job, and only while Wait for background jobs is on (`mainBusy` `jobs`: "send
 ends").
 
 Two scopes, one read (Q96 = A, 2026-11-18). `runtimeBusy` and `backgroundBusy` are the whole workspace: every
-non-recovery member's turn and background work, and, only when Done, a sent message's turn or a Done check going out
+non-recovery member's turn and background work, and, only when Done, a sent message's turn, an `in_progress` answer that
+still holds its items (`inProgressHolds`) or a Done check going out
 needs it, the provider subagents of idle loaded members. They decide Done and its check (`QUIET_WAIT`), the status
 lines ("Agent handling", Home's running group), a sent message's acknowledgment clock and how hot a workspace's PR
 reads are, because each of those means "all work finished". `mainBusy` is the main agent's own work and decides only
@@ -1273,7 +1274,7 @@ sent again since, or one nobody recorded.
 - **Left unconfirmed: read the chat first.** An error after the message went out, or the attempt's 2-minute deadline,
   makes it `uncertain` (Retrying). Paseo doesn't refuse a resend by messageId, so before any resend `arrivedMessage`
   (`server/daemon.ts`) looks for it: a loaded agent's timeline by clientMessageId, an unloaded agent's provider
-  transcript on disk by its first line, read back from its end to the send (`markerInFile`, at most
+  transcript on disk by its first line (a repair for a PR's own agent by its whole text, in a line written since, `messageInFile`: they all begin alike), read back from its end to the send (`markerInFile`, at most
   `MARKER_READ_MAX_BYTES`; never waking it, and "not there" only when the read reaches back past the send). Found:
   Sent. Not there: resent. Unknown: the next `AMBIGUOUS_MS` step (15 s, 1 min, 5 min, then every 15 min), never Failed
   (`a-queued-message-never-stops-short`). Every unconfirmed resend climbs the same ladder, so an agent Paseo can't
