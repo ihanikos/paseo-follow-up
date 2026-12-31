@@ -243,6 +243,18 @@ const heldRead = (h: ReturnType<typeof hub>) => {
 };
 const AGENT = agentActor("a-1", "Reviewer");
 
+for (const where of ["waits for Undo", "is on its way", "went"] as const) test(`pressed again on a page that still says "not sent yet" while the comment ${where}: GitHub gets it once`, async t => {
+  const h = hub(), g = h.g, gate = heldRead(h), w = worker(await tempDir(t, "one-"), h), body = "Why twelve?";
+  await w.act(add("a", body)); await w.act({ key: KEY, op: "send", id: "a" });
+  if (where === "went") await w.pass(); else if (where === "is on its way") { gate.arm(); void w.timers.fire(); await gate.asked; }
+  // Its own Send now, its box's two ways to send, the bar's Send in a session and Submit on the PR's page.
+  const press = (a: Partial<ReviewAct>) => w.act({ key: KEY, head: HEAD, ...a } as ReviewAct).then(() => "done", e => (e as Error).message), said: string[] = [];
+  for (const a of [{ op: "send" as const, id: "a" }, add("a", body, { now: true }), { op: "edit" as const, id: "a", was: body, body, now: true }, { op: "hold" as const, event: "comment" as const, hold: "bar", listed: ["a"], summary: "" }]) said.push(await press(a));
+  const all = press({ op: "submit", event: "comment", summary: "" }); gate.open(); said.push(await all); await w.settled(); while (w.timers.pending.length) await w.pass();
+  assert.deepEqual(out(g), [["COMMENT", "", [body]]], said.join(" | ")); assert.deepEqual([await w.words(), g.pending], [{}, null]);
+  assert.match(said[0]!, { "waits for Undo": /about to be sent/, "is on its way": /on its way/, went: /isn't in this review any more/ }[where]);
+});
+
 for (const how of ["quote", "image"] as const) test(`an agent's comment on ${how === "image" ? "an image" : "the description"} saved over a send: the one that went stays gone, and both go once`, async t => {
   const h = hub(), dir = await tempDir(t, "one-"); if (how === "image") h.g.body = `${BODY}\n\n![Limiter](https://img.example/limiter.png)`;
   const gate = heldRead(h), w = worker(dir, h), g = h.g;

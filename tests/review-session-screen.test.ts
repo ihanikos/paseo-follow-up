@@ -682,3 +682,9 @@ test("the bar's Send pressed twice, or right as the next PR comes, never sends t
   await s.press("Send"); await s.press("Send", "last", 100); assert.deepEqual(holds(s.writes).map(w => w.key), [A], "the second press of a double press");
   await s.press("Send"); assert.deepEqual(holds(s.writes).map(w => w.key), [A, B]);
 });
+for (const [what, way] of [["the look for what waits on GitHub", "unread"], ["the look ahead at the next PR", "ahead"]] as const) test(`${what} is older than a Send now made meanwhile: the comment isn't said to wait again`, async t => {
+  const slow = later<ReviewView>(), key = way === "unread" ? A : B, listed = view(key, { comments: [comment], single: true }), going = view(key, { comments: [{ ...comment, alone: { state: "held", left: 8000 } }], single: true, ...(way === "unread" ? { unread: true } : {}) });
+  let asked = 0, sent = false; const s = await open(t, { ask: k => k !== key ? view(k) : sent ? going : asked++ || way === "ahead" ? slow.p : { ...listed, unread: true } });
+  if (way === "ahead") await s.press("Skip"); sent = true; await s.fresh(key, going); assert.doesNotMatch(s.texts(), /not sent yet/);
+  await s.settle(() => slow.ok(listed)); assert.doesNotMatch(s.texts(), /not sent yet/); assert.deepEqual((s.client.getQueryData(["follow-up", "pr-review", key]) as ReviewView).comments.map(c => c.alone?.state), ["held"]);
+});
