@@ -6,6 +6,7 @@ import { NEW_NAME, NEW_WORK } from "./new-name";
 import { NAME_CHARS, NAME_WORDS } from "./rename";
 import { lazySchema } from "./lazy-schema";
 import { landedSettingsSchema, releaseSourceSchema, type LandedSettingsFile } from "./landed-closes";
+import { wordsIn } from "./words";
 
 /**
  * Which agent each of Follow-up's special roles uses (Settings -> Agents), kept in `agents.json` next to state.json.
@@ -290,9 +291,9 @@ export function labelsFor(c: RoleConfig, catalog: Catalog | null | undefined): {
 
 /** A one-off agent pick (Dispatch's Agent chip, an action's agent, start_workspace's provider/model/thinking). */
 export type AgentPick = { provider?: string; model?: string; mode?: string; thinking?: string };
-const loose = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
+const loose = (s: string) => wordsIn(s).join("");
 const named = <T extends { id: string; label: string }>(list: readonly T[], want: string): T | undefined =>
-  list.find(x => x.id === want) ?? list.find(x => loose(x.id) === loose(want) || loose(x.label) === loose(want));
+  list.find(x => x.id === want) ?? list.find(x => x.label === want) ?? (loose(want) ? list.find(x => loose(x.id) === loose(want) || loose(x.label) === loose(want)) : undefined);
 const some = (list: readonly { id: string; label: string }[]) => list.slice(0, 8).map(x => x.label && x.label !== x.id ? `${x.label} (${x.id})` : x.id).join(", ");
 
 /**

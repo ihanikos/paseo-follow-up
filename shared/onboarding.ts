@@ -78,6 +78,12 @@ export const onboardingFileSchema = lazySchema(() => z.object({
   reopenedFrom: z.enum(["done", "skipped"]).nullable().default(null),
   /** The one-time repair ran (or wasn't needed): never again on this host. */
   repaired: z.boolean().default(false),
+  /**
+   * The Sources switch's one-time default (a-new-default-is-for-new-installs): "due" from the first start of an install
+   * where no earlier version ran, "done" once written or set by anyone. Null: an install that began before this field,
+   * or one whose history can't be told. Its switch is left alone.
+   */
+  sourcesDefault: z.enum(["due", "done"]).nullable().default(null),
 }));
 export type OnboardingFile = z.infer<typeof onboardingFileSchema>;
 
@@ -105,8 +111,9 @@ export function classifyInstall(present: readonly string[]): InstallKind {
   return present.some(name => (EXISTING_INSTALL_FILES as readonly string[]).includes(name)) ? "existing" : "fresh";
 }
 
-export function initialOnboarding(install: InstallKind, now: Date): OnboardingFile {
-  return { version: 1, install, status: install === "fresh" ? "new" : "idle", step: null, createdAt: now.toISOString(), updatedAt: null, offeredAt: null, offerDismissed: false, settledAt: null, closed: false, reopenedAt: null, reopenedFrom: null, repaired: true };
+/** `known`: whether the look at the folder can say that no earlier version ran here. */
+export function initialOnboarding(install: InstallKind, now: Date, known = true): OnboardingFile {
+  return { version: 1, install, status: install === "fresh" ? "new" : "idle", step: null, createdAt: now.toISOString(), updatedAt: null, offeredAt: null, offerDismissed: false, settledAt: null, closed: false, reopenedAt: null, reopenedFrom: null, repaired: true, sourcesDefault: install === "fresh" && known ? "due" : null };
 }
 
 /**
