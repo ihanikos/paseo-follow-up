@@ -31,7 +31,7 @@ const HEAR_MS = 200;
 
 type Child = { stdout: NodeJS.ReadableStream | null; stderr: NodeJS.ReadableStream | null; kill(): unknown; on(event: "error", fn: (e: Error) => void): unknown; on(event: "close", fn: (code: number | null) => void): unknown };
 type Deps = {
-  setup: Pick<GithubSetup, "current" | "check" | "binary"> & Partial<Pick<GithubSetup, "hosts">>;
+  setup: Pick<GithubSetup, "current" | "check" | "binary"> & Partial<Pick<GithubSetup, "hosts" | "ended">>;
   api: Pick<AccountReads, "accounts" | "restAs" | "forget">;
   /** The accounts only Follow-up uses. */
   added?: Pick<GithubAccounts, "list" | "own" | "can" | "gone" | "command" | "open" | "remove" | "owed" | "restore" | "already" | "noClipboard"> | null;
@@ -87,14 +87,14 @@ export class GithubSignIn {
   private kept = new Map<string, string>();
   constructor(private d: Deps) { this.now = d.now ?? Date.now; this.env = d.env ?? process.env; }
 
-  /** `on` unless there is no login at all, GitHub refused each one, or gh gave no token (a locked keyring) and no other works. No answer from GitHub is not a refusal, nor is a missing token. */
+  /** `on` unless there is no login at all, GitHub refused each one, or gh gave no token (a locked keyring) and no other works. No answer from GitHub is not a refusal, nor is a missing token, unless gh said that the login ended. */
   private async ask(): Promise<GithubLogin> {
     const state = await this.d.setup.current();
     if (!state.on) return state.off;
     const ask = async (account: string | null): Promise<"on" | "refused" | "no-token"> => {
       try { await this.d.api.restAs(account, "user"); return "on"; } catch (error) {
         if (isGithubOff(error)) throw error;
-        return !(error instanceof GithubAuthError) ? "on" : error.noToken ? "no-token" : "refused";
+        return !(error instanceof GithubAuthError) ? "on" : error.noToken && !this.d.setup.ended?.() ? "no-token" : "refused";
       }
     };
     const active = await ask(null);
@@ -145,7 +145,7 @@ export class GithubSignIn {
     if (!this.busy && !this.trying && cacheAge(this.now(), this.triedAt) >= RETRY_MS && added?.owed()) void this.finish();
     // A sign-in or removal still to finish that nothing on the page says: it keeps reading, which is what tries again.
     const unsaid = !!added?.owed() && added.command() === null && !/^(starting|code|failed)$/.test(this.step?.state ?? "");
-    return { login, looking: login === null || this.checking !== null || this.busy > 0 && this.step?.state !== "code" || unsaid, computer: this.d.computer?.() ?? null, keyring: (this.d.keyring ?? (() => hasKeyring(this.env)))(), accounts: login === "on" ? this.names : [],
+    return { login, looking: login === null || this.checking !== null || this.busy > 0 && this.step?.state !== "code" || unsaid, computer: this.d.computer?.() ?? null, keyring: (this.d.keyring ?? (() => hasKeyring(this.env)))(), accounts: login === "on" || login === "refused" || login === "no-token" ? this.names : [],
       added: mine.map(a => ({ login: a, lost: this.lost.has(a), both: this.names.includes(a), why: this.kept.get(a) ?? null })), canAdd: login === "on" ? this.canAdd : null, putBack: added?.command() ?? null, step: now };
   }
   /** Check again: asks gh and GitHub now; the answer says `looking` until they said. */
@@ -154,7 +154,7 @@ export class GithubSignIn {
       .finally(() => { if (this.checking === run) this.checking = null; });
     return this.view();
   }
-  /** Sign in: starts gh, unless a login works, gh can't, or one is under way. The code, or why there is none, comes in a later view. */
+  /** Sign in: starts gh, unless a login works, gh can't, or one is under way. Also when gh gives no login: it may have deleted one that ended, which looks the same as a locked keyring. The code, or why there is none, comes in a later view. */
   start(): GithubSignInView { return this.press(false); }
   /** Add another: the same sign-in, in a gh folder of Follow-up's own, so the computer's gh keeps its accounts. */
   add(): GithubSignInView { return this.press(true); }
@@ -192,7 +192,7 @@ export class GithubSignIn {
     await this.d.setup.check();
     const login = await this.login(true), bin = this.d.setup.binary();
     if (turn !== this.turn) return; // cancelled meanwhile
-    if (!bin || login !== "signed-out" && login !== "refused") { this.step = null; return; }
+    if (!bin || login !== "signed-out" && login !== "refused" && login !== "no-token") { this.step = null; return; }
     // The environment gh's reads run in (server/github-api.ts), so the login lands where they look.
     this.signIn(bin, ghEnv(this.env), null, flags);
   }

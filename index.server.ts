@@ -9,6 +9,7 @@ import { quotaResetsAt, quotaStop } from "./shared/quota-stop";
 import { readSharedJson } from "./server/shared-file";
 import { machineCostOf, ownWindow, usageStats, type MeterWindow, type UsagePeriod, type UsageStats } from "./shared/usage-stats";
 import { FOLDED_CONTEXT_NOTE, foldedLinksNote, standingCardNote } from "./shared/one-ask";
+import { EXPLAINS_NOTE, explains } from "./shared/ask-text";
 import { picturesAsCards, type AskLink } from "./server/ask-pictures";
 import { labelQueue, needsCheck, NO_QUEUE, prQueueState, requeue, resolveQueue, statusOnly, type RepoQueue } from "./shared/merge-queue";
 import { mergeUsageStats, seenParts, type UsageHostInput, type UsageSeen } from "./shared/usage-fleet";
@@ -52,7 +53,7 @@ import { cardDecisions, CardActs, CardWorkers } from "./server/card-runner";
 import { isStepCard, ON_A_CARD, type CardWorld } from "./server/card-acts";
 import { AskedStarts } from "./server/open-requests";
 import { HeldPlans, arrival, leaving, withoutPlans } from "./server/held-plans";
-import { answerRecipients, askQuestion, coverNote, mergedDecisionsNote, stillOpenNote, needsYouLinks, needsYouQuestions, recordAnswer, settleAsks, syncTaskQuestions, turnQuestionsRecord, undoDismiss, withdrawQuestion } from "./server/questions";
+import { answerRecipients, askQuestion, coverNote, explainsNote, mergedDecisionsNote, stillOpenNote, needsYouLinks, needsYouQuestions, recordAnswer, settleAsks, syncTaskQuestions, turnQuestionsRecord, undoDismiss, withdrawQuestion } from "./server/questions";
 import { dismissItem, dismissedNeeds, undoDismissItem } from "./server/dismiss";
 import { developerSetSpec } from "./server/spec";
 import { Cards, CardsStore, cardMedia } from "./server/cards";
@@ -2101,7 +2102,7 @@ export default function contribute(host: PluginServerContext) {
       // A write that makes a file hot names it, once (coordination-lanes-follow-files).
       const after = before ? lanesOf(w) : null;
       const hot = before && after ? hotNote(before.hot, after.hot) : null;
-      const note = [coverNote(w, obligation.id), ...(pictures?.notes ?? []), ...agentText.fieldNotes(input), asks.secondAsk ? agentText.secondAskLine(asks.secondAsk) : null, parkedNote && obligation.status === "waiting" && !namedWake(obligation, w, Date.now(), { recheck: false }) ? agentText.NOTHING_NAMED_NOTE : null, hot ? agentText.hotFileLine(hot.path, hotWhere(hot)) : null, heard && !updatesDry ? agentText.UPDATE_HEARD_NOTE : null].filter(Boolean).join(" ");
+      const note = [coverNote(w, obligation.id), (input.text || input.command) ? explainsNote(w, obligation.id) : null, ...(pictures?.notes ?? []), ...agentText.fieldNotes(input), asks.secondAsk ? agentText.secondAskLine(asks.secondAsk) : null, parkedNote && obligation.status === "waiting" && !namedWake(obligation, w, Date.now(), { recheck: false }) ? agentText.NOTHING_NAMED_NOTE : null, hot ? agentText.hotFileLine(hot.path, hotWhere(hot)) : null, heard && !updatesDry ? agentText.UPDATE_HEARD_NOTE : null].filter(Boolean).join(" ");
       changed(w); return { ...w, updatedObligationId: obligation.id, ...(note ? { note } : {}) };
     });
     void engine.nudge(result.id);
@@ -5714,7 +5715,7 @@ export default function contribute(host: PluginServerContext) {
         dismissed.length ? `The developer dismissed ${dismissed.join(", ")}: ${dismissed.length === 1 ? "it no longer matters, so it was" : "they no longer matter, so they were"} left off the card. Don't raise ${dismissed.length === 1 ? "it" : "them"} again.` : null,
         mergedNote,
         standing ? standingCardNote(standing.ask, outdatedAsks.doubtOf(`card:${agentId}/${standing.id}`)) : null,
-        folded ? FOLDED_CONTEXT_NOTE : null, foldedLinks, ...pictureNotes, openNote,
+        folded ? FOLDED_CONTEXT_NOTE : null, foldedLinks, call.text && explains(call, call.ask, call.context) ? EXPLAINS_NOTE : null, ...pictureNotes, openNote,
       ]) };
   });
   // Replies once the answer is recorded; the send runs after (Inbox.briefAction), so a dormant agent's slow resume never

@@ -387,6 +387,10 @@ and at most `TURN_READ_CAP` entries, and the engine's and the inbox's handlers s
   changes. Cached strings joined into one 133 KB string per write would allocate more than `JSON.stringify` itself;
   only skipping the whole-file string saves anything. 2.0.2-beta.1 live mix: the whole-inbox stringify was 26.5 of the
   inbox's 76 MB per 5 min; a one-entry change and its write allocate 93 KB (main 181).
+- **A kept buffer owns its memory** (`a-kept-buffer-owns-its-memory`). Node cuts small buffers out of a shared 64 KB
+  block, and one that is kept keeps its whole block. Bytes that outlive the call that made them (an inbox entry's, a
+  pull request statistics record's, what is left of a run file) go through `server/own-bytes.ts`; bytes used once stay
+  with `Buffer.from`. An inbox entry's key is in front of its bytes, so no list of keys outlives the agents.
 - **A send lists agents at most once per tick** (`a-send-lists-agents-at-most-once-per-tick`). The engine starts each
   tick on the gateway (`tickStarted`). A send reads its own workspace's agents once in that tick
   (`DaemonDirectory.workspaceAgents`: Paseo's workspace filter, plus by id the main agent and any agent Follow-up knows

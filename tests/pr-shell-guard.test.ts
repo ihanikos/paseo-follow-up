@@ -112,7 +112,7 @@ test("a setting holds for the developer's own pull requests, so one that can't b
   f.w.down = true;
   assert.match((await f.run("gh pr merge other-branch"))!, /couldn't read just now which pull request/);
   f.w.down = false;
-  for (const c of ["gh pr view $PR", "gh pr merge $PR --disable-auto", "gh issue close 30", "gh issue edit 30 --add-label docs", "gh pr create --draft --fill && gh pr edit --add-label docs"]) assert.equal(await f.run(c), null, c);
+  for (const c of ["gh pr view $PR", "gh pr merge 1 --disable-auto", "gh issue close 30", "gh issue edit 30 --add-label docs", "gh pr create --draft --fill && gh pr edit --add-label docs"]) assert.equal(await f.run(c), null, c);
   assert.deepEqual(await f.questions(), []);
 });
 

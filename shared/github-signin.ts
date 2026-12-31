@@ -13,7 +13,7 @@ export const GITHUB_CODE_MS = 15 * 60_000;
 
 /**
  * This computer's GitHub login. `on` also when nothing could be learned (no network): a login is offered a replacement only
- * once GitHub itself refused every one there is. `no-token`: gh has a login but didn't hand it over (a locked keyring). `variable`: GH_TOKEN or GITHUB_TOKEN is set and refused; gh can't sign in over it.
+ * once GitHub itself refused every one there is. `no-token`: gh names an account but gave no login for it (a locked keyring, or a login that ended). `variable`: GH_TOKEN or GITHUB_TOKEN is set and refused; gh can't sign in over it.
  */
 export const githubLoginSchema = lazySchema(() => z.enum(["on", "missing", "signed-out", "refused", "no-token", "variable"]));
 export type GithubLogin = z.infer<typeof githubLoginSchema>;
@@ -43,7 +43,7 @@ export const githubSignInSchema = lazySchema(() => z.object({
   computer: z.string().nullable(),
   /** Whether Paseo can reach the keyring gh keeps a login in; without it, unlocking the keyring doesn't help. */
   keyring: z.boolean().default(true),
-  /** gh's accounts here, once one works; empty with a GH_TOKEN, which names none. */
+  /** gh's accounts here: those signed in, or the ones from before while none works; empty with a GH_TOKEN, which names none. */
   accounts: z.array(z.string()).default([]),
   /** Accounts Follow-up added. `lost`: GitHub or gh no longer takes its login; `both`: the computer has it by now too; `why`: it couldn't be removed. */
   added: z.array(z.object({ login: z.string(), lost: z.boolean(), both: z.boolean().default(false), why: z.string().nullable().default(null) })).default([]),
