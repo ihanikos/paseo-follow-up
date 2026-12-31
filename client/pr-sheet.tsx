@@ -222,7 +222,8 @@ function WorkspacePr({ workspaceId, pr: of, intent, live, title, sheet, onClose 
     let here = true;
     void refetch().then(({ error, data }) => {
       const now = error ? null : data?.workspace ?? null;
-      if (here) setGone(detailFailure({ enabled: true, workspace: now, error, reply: data }) ?? (now?.prs.some(p => p.key === of.key) ? null : tr("prs.beside.gone")));
+      // A read that failed says nothing of a PR on screen.
+      if (here && !(error && pr)) setGone(detailFailure({ enabled: true, workspace: now, error, reply: data }) ?? (now?.prs.some(p => p.key === of.key) ? null : tr("prs.beside.gone")));
     });
     return () => { here = false; };
   }, [!pr, listed]); // eslint-disable-line react-hooks/exhaustive-deps

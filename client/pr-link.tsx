@@ -386,7 +386,7 @@ export function pressLink(url: string, browser: () => void, e?: unknown) {
  * beside the view (`a-pr-opens-beside-its-context`). `browser`: what a Cmd-click does then, when `was` isn't it.
  */
 export function pressBeside(url: string, was: () => void, e?: unknown, browser: () => void = was) {
-  if (prsBesideNow()) pressLink(url, browser, e); else was();
+  if (prsBesideNow()) pressLink(url, browser, e); else { closeOpen?.(); was(); }
 }
 
 const LONG_PRESS_MS = 500;

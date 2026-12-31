@@ -343,7 +343,7 @@ function boxesOf(opener: El | null, root: El | null): Rect[] {
   for (let n = opener; n && n !== root; n = n.parentElement ?? null) { const b = n.getBoundingClientRect(); if (b.width) out.push(b); }
   return out;
 }
-type Placed = { id: number; spot: number; at: string; layer: boolean } & ({ dock: Dock } | { float: Float });
+type Placed = { id: number; /** The PR: the open one pressed again stays in the place it has. */ label: string; spot: number; at: string; layer: boolean } & ({ dock: Dock } | { float: Float });
 /**
  * Where the panel goes. `layer`: drawn in a Layer over the page, beside a surface that has no room of its own; else in
  * its surface, docked or, too narrow for that, floating in it. The two are different places in the document, and a move
@@ -389,7 +389,7 @@ function useHost(frame: { current: unknown }, room: boolean, on: boolean, kind?:
   const [placed, setPlaced] = useState<Placed | null>(null);
   // Measured from the view as it is without the panel, before the browser paints. The panel itself stays mounted where
   // it was meanwhile (`measuring`: the view under it lies as if it weren't docked), so a resize keeps its tab, scroll and focus.
-  useLayoutEffect(() => { if (mine && !mine.sheet && !mine.content.own) setPlaced(p => ({ ...arrange(mine, view.width, p?.spot === mine.spot ? p : null), id: mine.id, spot: mine.spot, at })); }, [at]); // eslint-disable-line react-hooks/exhaustive-deps
+  useLayoutEffect(() => { if (mine && !mine.sheet && !mine.content.own) setPlaced(p => ({ ...arrange(mine, view.width, p?.id === mine.id && (p.spot === mine.spot || p.label === mine.content.label) ? p : null), id: mine.id, label: mine.content.label, spot: mine.spot, at })); }, [at]); // eslint-disable-line react-hooks/exhaustive-deps
   const place = placed && mine && placed.id === mine.id && !mine.sheet && !mine.content.own ? placed : null;
   const measuring = !!place && place.at !== at;
   useEffect(() => (mine && place ? settle(mine) : undefined), [place?.at]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -480,7 +480,8 @@ export function usePanelSlot(key: string | null, press: object | null, label: st
   const as = useRef<{ key: string | null; own: boolean }>({ key: null, own: false });
   if (as.current.key !== key) as.current = { key, own: !!key && sheetWindow() };
   const { own } = as.current;
-  const [stranded, setStranded] = useState<unknown>(false);
+  // The PR this owner draws itself: only one whose press it has, once it has it. Any other time it draws nothing.
+  const [draws, setDraws] = useState<string | null>(null);
   const mine = useRef<PanelContent | null>(null);
   const closed = useRef(onClose); closed.current = onClose;
   const content = () => { const c: PanelContent = { label, draw, own, by: press, closed: () => { if (mine.current === c) { mine.current = null; closed.current(); } } }; return c; };
@@ -488,17 +489,16 @@ export function usePanelSlot(key: string | null, press: object | null, label: st
   const by = useRef<object | null>(null), spent = () => !!key && !!press && presses.has(press) && by.current !== press;
   useEffect(() => {
     const was = mine.current; mine.current = null;
-    // A second live copy of the owner (Paseo can mount a popover's content twice) leaves the press to the one that has it open, and is drawn again without it.
-    if (spent() && open?.content.by === press) { by.current = null; setStranded({}); return; }
-    if (!key || spent()) { by.current = null; setStranded(false); if (was) closePanel(was); if (key) onClose(); return; }
+    // A second live copy of the owner (Paseo can mount a popover's content twice) leaves the press to the one that has it open.
+    if (!key || spent()) { by.current = null; setDraws(null); if (key && open?.content.by === press) return; if (was) closePanel(was); if (key) onClose(); return; }
     if (press) presses.add(by.current = press);
     const c = content(), ok = openPanel(c);
     if (ok) mine.current = c; else if (was) dropPanel(was);
-    setStranded(!ok);
+    setDraws(ok && !own ? null : key);
   }, [key, press]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => () => { const was = mine.current; mine.current = null; if (was) dropPanel(was); }, []);
   useEffect(() => { if (!mine.current || own) return; const next = content(); if (updatePanel(mine.current, next)) mine.current = next; });
-  return { beside: spent() || (!!key && !own && !stranded), own, close: () => { if (mine.current) closePanel(mine.current); else closed.current(); } };
+  return { beside: !!key && draws !== key, own, close: () => { if (mine.current) closePanel(mine.current); else closed.current(); } };
 }
 
 function Sheet({ theme, open: o }: { theme: Theme; open: Open }) { return <Press.Provider value={o.press}><PrLinkTheme theme={theme}>{o.content.draw({ width: 390, sheet: true, onClose: close })}</PrLinkTheme></Press.Provider>; }

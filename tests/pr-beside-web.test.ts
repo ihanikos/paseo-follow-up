@@ -221,6 +221,25 @@ test("a panel opened beside a narrow surface stays beside it, whatever width tha
   });
 });
 
+test("the open PR pressed again keeps its tab and scroll, whatever width its surface got since; another PR is placed anew", async () => {
+  await onPage(async (_page, copy) => {
+    let mounts = 0;
+    function Body() { useEffect(() => { mounts++; }, []); return null; }
+    const draw = () => createElement(Body, null);
+    // Opened beside a narrow view that got the room to dock; opened docked in a view that got too narrow.
+    for (const [from, to] of [[400, 1160], [1160, 300]] as const) {
+      const { panel, view, resize, shown } = await copy([], { left: 0, width: from }), layers = () => view.root.findAll(n => n.type === "Modal").length;
+      const press = (label: string) => act(async () => { panel.openPanel({ label, draw }); });
+      mounts = 0; await press("Pull request #142"); await resize(to); const was = layers();
+      await press("Pull request #142");
+      assert.deepEqual([mounts, shown(), layers()], [1, 1, was], `${from} to ${to}`);
+      await press("Pull request #215");
+      assert.deepEqual([shown(), layers()], [1, to === 300 ? 1 : 0], `${from} to ${to}: another PR has the place its view has now`);
+      await act(async () => { panel.closePanel(); }); await tick();
+    }
+  });
+});
+
 test("closing a PR read from another's words returns to that one, and one opened any other way closes the pane", async () => {
   const { usePaneTrail } = await import("../client/pr-panel");
   let pane!: ReturnType<typeof usePaneTrail>;
@@ -734,7 +753,10 @@ test("a press opens its PR once while the popover's content is mounted twice, an
       for (const n of [1, 2]) {
         await pill.press(intent); await tick(60);
         assert.deepEqual([pill.plain.prOpen(), pill.drawn(), pill.kept()], [true, 1, true], `${at}: press ${n} opens one`);
-        if (width === 1440) assert.equal(pill.checks(), intent ? n : 0, `${at}: press ${n} reads its merge plan once`);
+        // Pressed again while its plan is still being read: nothing more starts, in either copy.
+        await pill.press(intent); await tick(60);
+        assert.deepEqual([pill.plain.prOpen(), pill.drawn(), pill.kept()], [true, 1, true], `${at}: press ${n} again keeps one`);
+        assert.equal(pill.checks(), intent ? n : 0, `${at}: opening ${n} reads its merge plan once`);
         await act(async () => { pill.plain.closePanel(); }); await tick(60);
         assert.deepEqual([pill.plain.prOpen(), pill.drawn(), pill.kept()], [false, 0, false], `${at}: closed for good`);
       }
@@ -1030,7 +1052,10 @@ test("a brief's PR newer than the copy another surface kept opens, and one that 
     await has(await tracked("Retry declined cards", [142])); await tick();
     assert.deepEqual([plain.prOpen(), told()], [false, ["Couldn't show #215: This workspace no longer has it."]], "taken out of the workspace");
     await has(await tracked("Retry declined cards")); await press(row); assert.equal(plain.prOpen(), true);
-    await has(); await tick();
+    // A read that fails finds nothing: the PR on screen stays.
+    fails(new Error("The host is offline")); await has(); await tick();
+    assert.deepEqual([plain.prOpen(), says("Retry declined cards 215"), told()], [true, 1, []], "its workspace left the list, and the read of it failed");
+    fails(null); await has(await tracked("Retry declined cards")); await has(); await tick();
     assert.deepEqual([plain.prOpen(), told()], [false, ["Couldn't show #215: Follow-up has no record of this workspace."]], "the workspace itself is gone");
     await has(await tracked("Retry declined cards")); fails(new Error("The host is offline")); await press(row); await tick();
     assert.deepEqual([plain.prOpen(), told()], [false, ["Couldn't show #215: The host is offline"]], "a read that fails says why");

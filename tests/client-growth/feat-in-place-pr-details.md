@@ -4,5 +4,5 @@ gzip: 6810
 The opt-in panel a pull request's details open in, beside what named them (client/pr-panel.tsx: docked, floating or a
 sheet; its placement in shared/pr-panel.ts), with the browser's Back, the return of scroll and focus, one panel for every
 host's copy, a brief's PR that reads its own workspace, and calls that go to the PR's owner host from every surface, or to one that is up. It is loaded beside upstream's own PR dialog and page, which
-stay the default. Measured +21,653 raw / +8,066 gzip over 0553f095 on 2026-12-30, which is this file's numbers plus the
-allowance, with 83 and 24 bytes to spare.
+stay the default. Measured +21,732 raw / +8,082 gzip over 0553f095 on 2026-12-31, which is this file's numbers plus the
+allowance, with 4 and 8 bytes to spare.

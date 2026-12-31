@@ -148,14 +148,14 @@ export const withHost = <T,>(reply: T, host: string): T => {
  * The page's owner rule for a PR read away from the page (a link's preview, the panel beside a view, a workspace's
  * sheet): the host whose workspace tracks it, the Assistant's host's first, else the Assistant's host. Read from what
  * each copy already holds, never by asking. Null with one host: this copy's own call. A `down` host's copy stays loaded
- * but answers nothing, so it is passed over: then the Assistant's host, or with that one down too the first that is up.
+ * but answers nothing, so it is passed over: then the Assistant's host, or with that one down too (none chosen yet: with this copy's own down) the first that is up.
  */
 function prOwner(key: string, down: Down): { rpc: PluginClientContext["rpc"]; host: string | null } | null {
   const copies = settingsCopies();
   if (copies.length < 2) return null;
   const lead = assistantChoice()?.hostId ?? null;
   const up = copies.filter(c => c.rpc && !down.has(c.knownHost() ?? "")), tracking = up.filter(c => c.tracksPr?.(key));
-  const own = tracking.find(c => !!lead && c.knownHost() === lead) ?? tracking[0] ?? (lead && down.has(lead) ? up[0] : undefined), assistant = assistantRpc();
+  const own = tracking.find(c => !!lead && c.knownHost() === lead) ?? tracking[0] ?? (down.has(lead ?? copyHost() ?? "") ? up[0] : undefined), assistant = assistantRpc();
   return own?.rpc ? { rpc: own.rpc, host: own.knownHost() } : assistant && !(lead && down.has(lead)) ? { rpc: assistant, host: lead } : null;
 }
 /** The calls about a review not sent yet: it is kept on the host it was written on (a-review-stays-on-its-computer), so

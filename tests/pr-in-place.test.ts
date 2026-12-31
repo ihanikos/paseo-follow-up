@@ -344,6 +344,18 @@ test("a copy knows its host from its place in the merged list before any surface
   } finally { copies.forEach(c => c.remove()); rpc.reply = was; await act(async () => { r.unmount(); }); }
 });
 
+test("with this copy's host down and the Assistant's host not chosen yet, a PR is read from a host that is up", async () => {
+  const { copyHost, noteFleetHost } = await import("../client/last-known"), was = copyHost();
+  noteFleetHost("slate");
+  try {
+    for (const down of [["slate"], ["slate", "harbor"], []]) await threeHosts(async t => {
+      resetAssistantHost(); t.tracked.on = false; for (const h of down) t.down.add(h); await t.mount(false); t.calls.length = 0;
+      await t.send(prDetailRpc);
+      assert.deepEqual(t.calls, [`${["slate", "harbor", "kiln"].find(h => !down.includes(h))}:${prDetailRpc.name}`], `down: ${down.join()}`);
+    });
+  } finally { noteFleetHost(was ?? "kiln"); }
+});
+
 test("another PR replaces the one open: never two panels", async () => {
   await surface(async (r, pages) => {
     await draft(r);
@@ -382,6 +394,24 @@ test("Open in Pull requests tells the sheet's owner once, however the sheet is d
       assert.deepEqual([closed, pages.map(p => p.key)], [1, ["example/app#142"]], `${on} ${compact}`);
     }, createElement(Sheet, null)); } finally { choose(true); }
   }
+});
+
+test("a press on a link row closes its hover preview, whatever the setting", async () => {
+  const heard: Record<string, (e: unknown) => void> = {}, { Platform } = await import("./support/native/react-native.mjs" as string), os = Platform.OS; Platform.OS = "web"; // a preview on hover
+  const node = { getBoundingClientRect: () => ({ left: 10, top: 10, right: 110, bottom: 30, width: 100, height: 20 }), addEventListener: (t: string, f: (e: unknown) => void) => { heard[t] ??= f; }, removeEventListener() {}, contains: () => false, focus() {} };
+  for (const on of [false, true]) {
+    choose(on); let went = 0, r!: Rendered; for (const k of Object.keys(heard)) delete heard[k];
+    const row = createElement(link.PrHover, { url: URL_OF(142), browser: () => undefined, children: createElement("Text", null, "the limit") });
+    await act(async () => { r = create(createElement(QueryClientProvider, { client: testQueryClient() }, createElement(KeyboardRoom, { compact: false, theme }, row)), { createNodeMock: () => node }); });
+    const previews = () => r.root.findAll(n => (n.type as unknown) === "View" && !!(n.props.dataSet as { followPrPreview?: unknown } | undefined)?.followPrPreview).length;
+    try {
+      await act(async () => { heard.mouseenter!({}); }); for (let i = 0; i < 100 && !previews(); i++) await act(async () => { await new Promise(f => setTimeout(f, 20)); });
+      assert.equal(previews(), 1, `${on}: up`);
+      await act(async () => { link.pressBeside(URL_OF(142), () => { went++; }); });
+      assert.deepEqual([previews(), went], [0, on ? 0 : 1], `${on}`);
+    } finally { await act(async () => { r.unmount(); }); choose(true); }
+  }
+  Platform.OS = os;
 });
 
 test("a PR card's row whose key names no repository opens the page, whatever the setting", async () => {
