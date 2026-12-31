@@ -158,6 +158,25 @@ const more: [string, string[]][] = [
   ["glab mr merge 5 -R https://gitlab.corp.example/team/app", ["merge 5 gitlab.corp.example/team/app"]],
   ["glab mr merge 5 -R gitlab.corp.example/team/app", ["merge 5 gitlab.corp.example/team/app"]],
   ["glab mr merge 5 -R git@gitlab.corp.example:team/app.git", ["merge 5 gitlab.corp.example/team/app"]],
+  ...["-s 5", "-d 5", "-s -d 5", "-sd 5", "-y -s 5", "5 -s -d", "-m x -s 5", "--squash-message x -d 5"].map((c): [string, string[]] => [`glab mr merge ${c} -R team/app`, ["merge 5 team/app"]]),
+  ["glab mr accept -s 5 -R team/app", ["merge 5 team/app"]],
+  ["glab mr create -s topic -d text -R team/app", ["open current team/app"]],
+  ["gh pr merge 5 --disable-auto", ["stop-merge 5 folder"]],
+  ["gh pr merge 5 --disable-auto=false", ["merge 5 folder"]],
+  ["gh pr merge 5 --disable-auto --disable-auto=false", ["merge 5 folder"]],
+  ["gh pr merge 5 --disable-auto=false --disable-auto", ["stop-merge 5 folder"]],
+  ["gh pr merge 5 --auto $X", ["merge-when-ready 5 folder"]],
+  ["X=--squash; gh pr merge 5 --disable-auto $X", ["stop-merge 5 folder"]],
+  ["gh api -X PUT repos/acme/app/pulls/5/merge $X", ["merge 5 acme/app"]],
+  ["glab api -X PUT projects/acme%2Fapp/merge_requests/5/merge $X", ["merge 5 acme/app"]],
+  // Whether it is merged: a question.
+  ["gh api repos/acme/app/pulls/5/merge", []],
+  ["gh api repos/acme/app/pulls/$N/merge --silent", []],
+  ["curl -H \"Authorization: Bearer $T\" https://api.github.com/repos/acme/app/pulls/5/merge", []],
+  ["gh api repos/acme/app/pulls/5 $X", []],
+  ["gh api repos/acme/app/pulls/5/files $X", []],
+  ["glab api projects/acme%2Fapp/merge_requests/5/merge", []],
+  ["X=--silent; gh api repos/acme/app/pulls/5/merge $X", []],
   ["glab mr merge 5 -R team/sub/app", ["merge 5 team/sub/app"]],
   ["glab mr merge https://code.example/team/app/-/merge_requests/5", ["merge 5 code.example/team/app"]],
   ["gh pr merge 5 -R github.com/acme/app", ["merge 5 acme/app"]],
@@ -253,7 +272,13 @@ test("a-pr-step-needs-permission: a command that can't be read to its end says s
   assert.deepEqual(because(nest("gh pr merge 12", 6)), ["depth"]);
   assert.deepEqual(because(nest("date", 6)), []);
   assert.deepEqual(because(Array.from({ length: 230 }, (_, i) => `gh pr ready ${i}`).join("\n")), ["count"]);
-  for (const c of ["gh pr $DO 12", "gh $WHAT merge 12", "gh pr edit 12 $FLAGS", "gh pr create -d $FLAGS", "gh api -X $M repos/acme/app/pulls/12/merge", "gh api -X PUT \"repos/acme/app/pulls/12/$W\"", "glab mr $DO 5"]) assert.deepEqual(because(c), ["words"], c);
+  for (const c of ["gh pr $DO 12", "gh $WHAT merge 12", "gh pr edit 12 $FLAGS", "gh pr create -d $FLAGS", "gh api -X $M repos/acme/app/pulls/12/merge", "gh api -X PUT \"repos/acme/app/pulls/12/$W\"", "glab mr $DO 5",
+    ...["gh api repos/acme/app/pulls/5/merge $X", "gh api $X repos/acme/app/pulls/5/merge", 'gh api repos/acme/app/pulls/5/merge "${ARGS[@]}"', "gh api -X GET repos/acme/app/pulls/5/merge $X", "gh api repos/acme/app/pulls/5/merge -H $X", "gh api repos/acme/app/pulls/$N/merge $X", "hub api repos/acme/app/pulls/5/merge $X",
+      ...["-X PUT", "-XPUT", "--method PUT", "--method=PUT", "-X POST", "-X PATCH"].flatMap(m => [["gh", "repos/acme/app/pulls/5/merge"], ["glab", "projects/acme%2Fapp/merge_requests/5/merge"]].flatMap(([p, at]) => [`${p} api ${m} $X ${at}`, `${p} api $X ${m} ${at}`, `${p} api $X ${at} ${m}`])),
+      "curl -X PUT $X https://api.github.com/repos/acme/app/pulls/5/merge", "curl $X https://api.github.com/repos/acme/app/pulls/5/merge -X PUT",
+      "curl $X https://api.github.com/repos/acme/app/pulls/5/merge", "curl https://api.github.com/repos/acme/app/pulls/5/merge $X", "curl -s --url https://api.github.com/repos/acme/app/pulls/5/merge -H $X",
+      "glab api projects/acme%2Fapp/merge_requests/5/merge $X", "glab api $X projects/acme%2Fapp/merge_requests/5/merge",
+      "gh pr merge 5 --disable-auto $X", "gh pr merge $X 5 --disable-auto", "gh pr merge 5 --disable-auto=$X", "gh pr merge $X --disable-auto"]]) assert.deepEqual(because(c), ["words"], c);
   for (const c of ["gh api -X PATCH repos/acme/app/pulls/12 --input body.json", "gh api repos/acme/app/pulls --input body.json", "curl -X PATCH https://api.github.com/repos/acme/app/pulls/12 -d @body.json"]) assert.deepEqual(because(c), ["file"], c);
   assert.deepEqual(because("gh api -X PATCH repos/acme/app/pulls/12 -F body=@body.md"), []);
   for (const c of ["gh run $DO 5", "gh pr view $N", "gh api \"$URL\"", "gh pr edit $N -t x", "gh pr create -d -t \"$T\" -b \"$B\"", "gh api -X POST repos/acme/app/git/$W"]) assert.deepEqual(because(c), [], c);

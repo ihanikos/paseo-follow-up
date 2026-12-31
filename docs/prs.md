@@ -588,7 +588,8 @@ step in it passes the same gate, with the same settings, words and cards.
   changed or deleted by its own id (`pulls/comments/<id>`) can't be told either, however it is written, so the agent leaves it and tells the developer which one.
 - **Can't be read.** A command over 70,000 characters without its heredocs, one with commands nested deeper than four, and one
   with more than 200 steps stop when one of the programs is in the part that wasn't read. So do one whose deciding word is in a
-  variable (`gh pr $DO 12`) and an API call that changes a pull request with a body from a file. The answer says how to write it.
+  variable (`gh pr $DO 12`), one with a word that can't be read beside a merge's address or `--disable-auto`, and an API call that
+  changes a pull request with a body from a file. The answer says how to write it.
 - **Allow once.** A comment, closing, reopening, a base branch the page wouldn't pick and an update of somebody else's
   pull request have no tool that can do them. Their card says **Allow once**: it covers that step, that pull request and the
   people or names it shows, for that agent, not the command's text. The agent then runs its command again. It is kept in
