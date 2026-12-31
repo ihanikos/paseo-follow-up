@@ -1,0 +1,1 @@
+- The card for a command is one frame now: the command, its terminal, and one bar with what is happening and the buttons. The terminal is only as high as what it shows, and a long sign-in fits on a phone's screen.

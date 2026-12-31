@@ -253,7 +253,8 @@ one-group filter, keyboard walk, Display's filters, search, phones), but its num
   create the terminal at the card's width, wait for its shell and type the command (`TerminalRuns.run`); the ask carries
   `running` until its end. The card's terminal (`client/run-terminal.tsx`) paints rows the worker draws
   (`server/terminal-screens.ts` with Paseo's own terminal code, `server/terminal-ghostty.ts` from 0.23, feed `follow.terminal-feed`, rows and links in `shared/terminal-screen.ts`) and writes
-  keys to Paseo directly. Only while such a card is on screen; nothing it draws is saved. `shared/hard-to-undo.ts` picks the
+  keys to Paseo directly. Only while such a card is on screen; nothing it draws is saved. Command, terminal, state and
+  buttons are one frame (`one-frame-for-a-command`, `client/command-row.tsx`). `shared/hard-to-undo.ts` picks the
   commands whose Run is a red outline.
 - **The agent gets the output, a sign-in's never** (`the-agent-gets-the-output`, invariant 1553). The switch on the card
   goes with Run (`share`). At the end the worker reads the terminal once, keeps that command's lines

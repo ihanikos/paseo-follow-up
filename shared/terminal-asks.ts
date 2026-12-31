@@ -16,6 +16,8 @@ export type TerminalUse = {
 const QUESTION = /(?:[?:>]|\[[^\]]*\]|\([^)]*\)|\bpress\b.*\.{3})\s*$/i;
 /** A menu's own marks at the start of a line: a question mark, an arrow, a diamond. */
 const MENU = /^\s*(?:\?\s|[\u276f\u203a\u25c6])/;
+/** The words on the terminal ask for keys: its last line stops where an answer goes, or a menu stands there. `shown`: its lines that say something. */
+export const asksInWords = (shown: readonly string[]): boolean => QUESTION.test(shown.at(-1) ?? "") || shown.slice(-12).some(l => MENU.test(l));
 /** Programs that take the whole terminal and wait for keys. */
 const FULL = new Set("vi vim nvim nano emacs less more most man pico micro hx".split(" "));
 
@@ -25,7 +27,7 @@ export function asksNow(use: TerminalUse, lines: readonly string[], command: str
   const shown = lines.map(l => l.trimEnd()).filter(Boolean), last = shown.at(-1) ?? "";
   if (!last || last.endsWith(command.trim())) return false;
   if (use.byLine) return use.reads === true || use.reads === "maybe" && QUESTION.test(last);
-  return use.names.some(n => FULL.has(n)) || QUESTION.test(last) || shown.slice(-12).some(l => MENU.test(l));
+  return use.names.some(n => FULL.has(n)) || asksInWords(shown);
 }
 
 /** "Press Enter to open it in your browser...": answering it is only the way to the page. */
