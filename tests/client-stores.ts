@@ -29,7 +29,6 @@ export type Stores = {
   clearLastKnown(): void;
   noteLastKnownHost(id: string | null | undefined): void;
   noteFleetHost(id: string | null | undefined): void;
-  needsFleetHost(): boolean;
   expectDeviceRecords(on: boolean): void;
   loadDeviceRecords(records: Record<string, string>): void;
   setDeviceSaver(save: ((records: Record<string, string>) => void) | null): void;
@@ -58,7 +57,7 @@ const special = { AppState: app, Platform: { OS: "web", select: o => o.web ?? o.
 const deep = new Proxy(function Stub() { return null; }, { get: (_t, k) => k === "then" || k === Symbol.toPrimitive ? undefined : deep, apply: () => deep, construct: () => deep });
 for (const name of ${JSON.stringify([...names])}) exports[name] = special[name] ?? deep;`;
     bundledFile = await bundleForNode({ dir, name: "stores", stub: stubSource, options: stub => ({
-      stdin: { contents: `export { createLiveStore, acceptWorkspace } from "./client/live"; export { createInboxStore } from "./client/inbox-store"; export { createHomeExtras } from "./client/home-view"; export { contributeDisplay } from "./client/display"; export { contributeNewRow } from "./client/new-entry"; export { contributeCatchUpRow } from "./client/sidebar-rows"; export { contributePrsRow, prsEntryShown, prsOffered, notePrsOffered } from "./client/prs-entry"; export { resetSharedReads } from "./client/shared-read"; export { publishDisplay } from "./client/display-store"; export { startLastKnownClient, keepLastKnown, clearLastKnown, noteLastKnownHost, noteFleetHost, needsFleetHost, expectDeviceRecords, loadDeviceRecords, setDeviceSaver, resetDeviceRecords } from "./client/last-known"; export { createPaseoWorkspaces } from "./client/home-data"; export { registerKeptSidebar, noteBuiltSidebar, resetKeptSidebar, storesFilled } from "./client/kept-sidebar";`, resolveDir: root, loader: "ts" },
+      stdin: { contents: `export { createLiveStore, acceptWorkspace } from "./client/live"; export { createInboxStore } from "./client/inbox-store"; export { createHomeExtras } from "./client/home-view"; export { contributeDisplay } from "./client/display"; export { contributeNewRow } from "./client/new-entry"; export { contributeCatchUpRow } from "./client/sidebar-rows"; export { contributePrsRow, prsEntryShown, prsOffered, notePrsOffered } from "./client/prs-entry"; export { resetSharedReads } from "./client/shared-read"; export { publishDisplay } from "./client/display-store"; export { startLastKnownClient, keepLastKnown, clearLastKnown, noteLastKnownHost, noteFleetHost, expectDeviceRecords, loadDeviceRecords, setDeviceSaver, resetDeviceRecords } from "./client/last-known"; export { createPaseoWorkspaces } from "./client/home-data"; export { registerKeptSidebar, noteBuiltSidebar, resetKeptSidebar, storesFilled } from "./client/kept-sidebar";`, resolveDir: root, loader: "ts" },
       bundle: true, format: "esm", platform: "node", logLevel: "silent", jsx: "automatic",
       alias: { "react-native": stub, "@getpaseo/plugin/client/ui": stub, "@getpaseo/plugin/client": stub },
       external: ["react", "react/*", "zod", "@tanstack/*", "@getpaseo/plugin", "lucide-react-native"],
