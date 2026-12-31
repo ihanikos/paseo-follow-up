@@ -16,9 +16,9 @@
    - **On Telegram and Slack** it is behind a button under the question, and comes on a press, alone, every character as
      given (invariant 1357); if it can't go, the press says it is on the card.
    - **Beside a command it explains it** (`a-text-beside-a-command-explains-it`). On a card with a command the text stands
-     above it, plain and without Copy, unless the ask says to send or paste it ("paste this", "send Dana the note below";
-     `explains`, `shared/ask-text.ts`). The card decides, whatever the agent did, and the agent hears it in the reply to its
-     call. The rule reads English words only; in any language, a text asked for by itself, without a command, keeps its Copy.
+     above it, read as an agent's words (`RichText`: links, Markdown), without a box or Copy, unless the ask says to send
+     or paste it ("paste this", "send Dana the note below"; `explains`, `shared/ask-text.ts`; in doubt it keeps Copy). The
+     card decides, whatever the agent did, and the agent hears it in the reply to its call, when the card shown carries it. The rule reads English words only; in any language, a text asked for by itself, without a command, keeps its Copy.
      2026-12-31, the developer: "I don't get what's the text in the bottom and why it had a copy button". Guarded by
      `tests/a-text-beside-a-command.test.ts`.
    - **It follows its task**: a status write keeps it, a new one replaces it, and it leaves with the ask. A `needs_you` that

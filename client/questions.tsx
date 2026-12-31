@@ -19,7 +19,7 @@ import { AnswerImages } from "./answer-images";
 import type { Workspace } from "../shared/model";
 import type { ListQuestion, ListWorkspace } from "../shared/list";
 import { ASSISTANT_KEY } from "../shared/assistant-key";
-import { CommandRow, useLeadsWithRun } from "./command-row";
+import { CommandRow, WhyText, useLeadsWithRun } from "./command-row";
 import { explains } from "../shared/ask-text";
 import { useText } from "./i18n";
 import { CopyText } from "./copy-text";
@@ -475,7 +475,7 @@ function QuestionBodyBody({ workspace: w, question: q, theme, compact, now = Dat
   // an-ask-carries-its-text: what they send or paste, whole, with Copy, in the same place.
   const why = explains(q, q.title, q.question, q.background);
   const commandRow = open && (q.command || q.text) ? <View style={{ gap: 10 }}>
-    {!!q.text && why && <CopyText plain text={q.text} theme={theme} compact={compact} />}
+    {!!q.text && why && <WhyText text={q.text} theme={theme} compact={compact} />}
     {!!q.command && <CommandRow command={q.command} ran={q.ran} running={q.running} workspaceId={w.id} theme={theme} compact={compact} />}
     {!!q.text && !why && <CopyText text={q.text} theme={theme} compact={compact} />}
   </View> : null;

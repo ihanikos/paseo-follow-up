@@ -20,7 +20,9 @@ import { hasTerminalFeed, hasPicture, RunTerminal, type Painted } from "./run-te
 import { notedHost } from "./last-known";
 import { CardBoundary } from "./card-boundary";
 import { canOpenTerminal, commandKey, knownTerminal, openInTerminal, terminalInFront, terminalName, terminalTab, typedClaim, type TerminalApi, type TerminalRef } from "../shared/terminal-command";
-import { monoFamily } from "./rich-text";
+import { monoFamily, RichText } from "./rich-text";
+import { CopyText, linesOf } from "./copy-text";
+import { linesIn, readsAs } from "../shared/text-direction";
 import { gestureNow } from "./gesture-clock";
 
 
@@ -216,4 +218,25 @@ export function CommandRow({ command, workspaceId, theme, compact, ran, running 
       {typed && claim && !running && <Text accessibilityLiveRegion="polite" style={{ flexShrink: 1, color: c.foregroundMuted, fontSize: 12, lineHeight: 17 }}>{claim === "front" ? t("needsYou.command.typed") : t(claim === "behind" ? "needsYou.command.typedBehind" : "needsYou.command.typedTab", { name: terminalName(command) })}</Text>}
     </View>}
   </View>;
+}
+
+/** The text in parts that each read one way (a-paragraph-reads-by-its-letters): neighbouring lines of one direction stay together, a code block whole. */
+function partsOf(text: string): string[] {
+  if (!readsAs(text) || text.includes("```")) return [text];
+  const parts: string[] = []; let way: string | null = null;
+  for (const line of linesIn(text)) {
+    const own: string | null = readsAs(line) ?? (/\p{L}/u.test(line) ? "ltr" : way);
+    if (parts.length && (own === way || way === null)) parts[parts.length - 1] += line; else parts.push(line);
+    way = own;
+  }
+  return parts;
+}
+
+/** Why to run it (a-text-beside-a-command-explains-it): an agent's words to read, so their links and Markdown work; no box, no Copy, folded when long. */
+export function WhyText({ text, theme, compact }: { text: string; theme: Theme; compact: boolean }) {
+  const scale = useRoleScale("content");
+  return <CopyText text={text} theme={theme} compact={compact} read={(width, lines = Infinity) => <View style={{ minWidth: 0 }}>{partsOf(text).map((part, i) => {
+    const left = lines; lines -= linesOf(part.trimEnd(), width, scale);
+    return left > 0 && <RichText key={i} selectable markdown={theme.colors} numberOfLines={left === Infinity ? undefined : left} style={{ color: theme.colors.foreground, fontSize: compact ? 14 : 13, lineHeight: compact ? 21 : 20 }}>{part.replace(/\n$/, "")}</RichText>;
+  })}</View>} />;
 }

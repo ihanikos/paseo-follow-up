@@ -61,7 +61,7 @@ import { DismissX, RevealScope, useDismiss } from "./dismiss";
 import { clearPendingAnswer, confirmPendingAnswer, failPendingAnswer, markSentHere, sendAnswerChecked, setPendingAnswer } from "./pending-answers";
 import { DictatedField } from "./dictation";
 import type { Theme } from "./theme";
-import { CommandRow, useLeadsWithRun } from "./command-row";
+import { CommandRow, WhyText, useLeadsWithRun } from "./command-row";
 import { explains } from "../shared/ask-text";
 import { noteLastKnownHost } from "./last-known";
 import { NoteLink } from "./note-link";
@@ -322,7 +322,7 @@ export function BriefBody({ b, c, compact, tight, embedded, height, mode, picks,
     {showExtra && !readonly && clamps(b.context, CONTEXT_LINES, contextWidth / contentScale) && <Reveal label={tr("home.briefBody.showMore")} openLabel={tr("home.briefBody.showLess")} open={fullContext} onPress={() => setFullContext(v => !v)} c={c} compact={compact} />}
 
     {/* a-text-beside-a-command-explains-it: why, before the command itself. */}
-    {!readonly && !!b.text && why && <CopyText plain text={b.text} theme={{ colors: c } as Theme} compact={compact} />}
+    {!readonly && !!b.text && why && <WhyText text={b.text} theme={{ colors: c } as Theme} compact={compact} />}
 
     {/* ask-to-run-shows-the-command: an Action's command after its reason, verbatim with Copy and Open in terminal, while it asks. */}
     {!readonly && !!b.command && <CommandRow command={b.command} ran={b.ran} running={b.running} workspaceId={b.workspaceId ?? workspace?.id ?? null} theme={{ colors: c } as Theme} compact={compact} />}

@@ -21,8 +21,12 @@ export function checkedText(text: string | undefined): string | undefined {
   return kept;
 }
 
-/** An ask that names its text as something to send or paste: "send Dana the note", "paste this", "the reply below". Not "paste the code back". */
-const NAMES_IT = /\b(?:send|paste|post|forward|submit|reply|copy)\b(?:\s+[\w'\u2019-]+){0,3}?\s+(?:this(?!\s+(?:code|link|url|command|address)\b)|text|note|message|reply|comment|draft|e-?mail)\b|\b(?:text|note|message|reply|comment|draft|e-?mail)\b[^.?!\n]{0,30}\bbelow\b/i;
+/**
+ * An ask that names its text as something to send or paste: "send Dana the note", "paste these answers into the form",
+ * "the reply below". Not what the command prints: "paste the code back", "paste the answer back". In doubt it is one to
+ * send: a Copy too many costs nothing, a missing one does.
+ */
+const NAMES_IT = /\b(?:send|paste|post|forward|submit|reply|copy)\b(?:\s+[\w'\u2019-]+){0,6}?\s+(?:(?:this|these|those)(?!\s+(?:code|link|url|command|address)(?:e?s)?\b)|(?:text|note|message|comment|draft|e-?mail|announcement)s?|repl(?:y|ies)|summar(?:y|ies)|answers?(?!\s+(?:back|here)\b))\b|\b(?:(?:text|note|message|comment|draft|e-?mail|announcement|answer)s?|repl(?:y|ies)|summar(?:y|ies))\b[^.?!\n]{0,30}\bbelow\b/i;
 /** a-text-beside-a-command-explains-it: on a card with a command, a text its ask doesn't name is why to run it. */
 export const explains = (item: { command?: string | null }, ...words: (string | null | undefined)[]): boolean => !!item.command && !words.some(w => !!w && NAMES_IT.test(w));
 /** What the agent hears then, in the reply to its call. */
