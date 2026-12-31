@@ -101,6 +101,18 @@ for (const way of WAYS) {
     const r = await watch(t, way, { away: [[5, 11]], missing: 0.3, loading: 0.5 });
     assert.equal(r.result, GOOD[way], r.events.join(" ")); assert.equal(r.version, TO);
   });
+  test(`${way}: Paseo back only after the watch's own time gets the same two minutes to load`, async t => {
+    // Away before the end of the watch, back around and after minute 14, up to the longest silence that is waited out.
+    for (const away of [[9.9, 13], [9.9, 14.4], [6, 14.5], [9.9, 18.5]] as [number, number][]) {
+      const r = await watch(t, way, { away: [away], missing: 0.5, loading: 1 });
+      assert.equal(r.result, GOOD[way], `away ${away.join("-")}: ${r.events.join(" ")} ${r.last.reason ?? ""}`); assert.equal(r.version, TO);
+      const bad = await watch(t, way, { away: [away], missing: 1e9 });
+      assert.match(bad.result, /rolled-back/); assert.ok(bad.backAt >= away[1] + 2 && bad.backAt < away[1] + 2.6, `one that is gone after it goes back two minutes later: ${bad.backAt}`);
+    }
+    // Restarted every two minutes, so never two minutes to report in, then late back for the last time.
+    const never = await watch(t, way, { neverStarts: true, away: [...[1, 3, 5, 7, 9, 11].map(at => [at, at + 0.4] as [number, number]), [13, 14.4]] });
+    assert.match(never.result, /rolled-back/); assert.ok(never.backAt >= 16.4 && never.backAt < 17, `never reported in: ${never.backAt}`);
+  });
   test(`${way}: Paseo never answers again: nothing goes back, and the version isn't marked as bad`, async t => {
     const r = await watch(t, way, { away: [[5, 1e9]] });
     assert.ok(!r.events.some(e => /roll/.test(e)), r.events.join(" "));

@@ -2,7 +2,7 @@ export type DaemonAuthInput = { home?: string | null };
 export declare const PROBATION_MS: number;
 export declare const LOAD_TIMEOUT_MS: number;
 export declare const WATCH_EVERY_MS: number;
-export type ProbationInput = { now: number; appliedAt: number; watchedFrom?: number; backAt?: number | null; to: string; plugin: { status: "running" | "disabled" | "failed" | "missing"; version: string | null; error: string | null }; heartbeat: { version: string; at: number; error: string | null } | null; probationMs?: number; loadTimeoutMs?: number };
+export type ProbationInput = { now: number; appliedAt: number; watchedFrom?: number; backAt?: number | null; awayAt?: number | null; to: string; plugin: { status: "running" | "disabled" | "failed" | "missing"; version: string | null; error: string | null }; heartbeat: { version: string; at: number; error: string | null } | null; probationMs?: number; loadTimeoutMs?: number };
 export type ProbationVerdict = { verdict: "wait" } | { verdict: "ok" } | { verdict: "rollback"; reason: string };
 export declare function probation(input: ProbationInput): ProbationVerdict;
 /** `registry` present (even null): a copy that belongs to Paseo's plugin list; `route` says how it updates (absent: it moves to npm). `packageName`, `settingsRoot` and `npmRegistry` are then required. */
