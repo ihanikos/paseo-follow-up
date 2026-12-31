@@ -206,6 +206,8 @@ export class Engine {
       }
 
       for (const w of state.workspaces) for (const a of w.prActions) if (a.state === "sending") { a.state = "uncertain"; a.result = `Follow-up reloaded before ${a.kind === "request_reviewers" ? "GitHub confirmed the review request" : w.prs.some(p => a.prs.includes(p.key) && p.snapshot?.prWorkflow === "github") ? "GitHub confirmed the action" : "Graphite confirmed the action"}. Check state before sending another request.`; }
+      // Then the ones whose PRs ended meanwhile: no tick reads a finished PR again, so an old press would wait for good.
+      for (const w of state.workspaces) settleEndedPresses(w);
       // 2.0 betas before Q49 blocked a batch whose capped condition went out twice; the cap is per task now.
       for (const w of state.workspaces) for (const b of w.batches) if (b.state === "blocked" && b.unacknowledged) b.state = "completed";
       // The retired 3-strike rule blocked a message before it went out; the per-task cap decides now, so it is re-formed.
@@ -258,7 +260,7 @@ export class Engine {
       .map(repo => this.github.waitUntil!(repo)).filter((t): t is number => t !== null && t > this.now());
     return until.length ? new Date(Math.min(...until)).toISOString() : null;
   }
-  /** Reads one workspace's PRs fresh and records what came back, nothing else (a Refresh of a dormant workspace). */
+  /** Reads one workspace's PRs fresh, records what came back and settles the presses it ends, nothing else (a Refresh of a dormant workspace). */
   private async refreshPrs(w: Workspace): Promise<void> {
     // GitHub off (works-without-github) is one fact for the host; observe reads nothing then.
     const off = (await this.github.off?.().catch(() => null)) ?? null;
@@ -270,6 +272,7 @@ export class Engine {
         p.error = observed.error;
         if (observed.snapshot) recordSnapshot(p, observed.snapshot, this.now());
       }
+      settleEndedPresses(current);
     });
   }
   /**
@@ -1168,6 +1171,7 @@ export class Engine {
     // A stuck batch re-checks what it asked for like a queued one: once nothing still applies, it settles and leaves
     // Needs you (a-batch-item-leaves-once-nothing-applies).
     settleMoot(w, tasks, this.now());
+    settleEndedPresses(w);
     // A person part leaves with its task: once GitHub no longer shows the condition, nothing of it waits on a person
     // (a-person-part-leaves-with-its-task), and it stays gone if the condition comes back as new work.
     settleGoneParts(w);
@@ -1368,6 +1372,24 @@ function settleMoot(w: Workspace, open: readonly Task[], now: number): void {
     if (agentAnswered(b)) { b.movedOn = { at, why, reason }; b.settledAt ??= at; continue; }
     b.state = "cancelled"; b.result = reason; b.settledAt ??= at;
     if (why === "changed") b.movedOn = { at, why, reason };
+  }
+}
+
+/**
+ * An unconfirmed press on PRs that have all merged or closed is over (a-press-ends-with-its-prs): nothing is left to
+ * check, so it leaves Needs you and holds neither Done nor the next press. What it became is what Check would say
+ * (server/pr-actions.ts check): a merge or a switch whose PRs didn't all merge didn't happen. A PR this workspace no
+ * longer lists, or never read, could still be open: that press waits.
+ */
+export function settleEndedPresses(w: Workspace): void {
+  for (const a of w.prActions) {
+    if (a.state !== "uncertain" || !a.prs.length) continue;
+    const ends = a.prs.map(key => { const s = w.prs.find(p => p.key === key)?.snapshot; return s?.complete && s.state !== "OPEN" ? s.state : null; });
+    if (ends.includes(null)) continue;
+    const merged = ends.every(s => s === "MERGED"); const them = a.prs.length === 1 ? "the PR" : "its PRs";
+    a.state = merged || a.kind === "request_reviewers" ? "submitted" : "failed";
+    a.result = merged ? `Over: ${them} merged.` : `Over: ${them} closed.`;
+    if (merged && a.kind === "merge") a.merge = "merged";
   }
 }
 

@@ -816,7 +816,9 @@ the cold start's spawns and compares).
   knows (`PrInbox.merged`) over a lagging search and in its saved copy, and takes a tracked workspace's merges without a
   search (`mergedAt`). Merge on a PR that already merged says "#12 was already merged.", never a failure.
 - **Agents** use `merge`, `enable_merge_when_ready` and `disable_merge_when_ready`, which plan and then confirm.
-- **Interrupted sends.** A reload mid-send marks the action `uncertain`.
+- **Interrupted sends.** A reload mid-send marks the action `uncertain`. Once every PR of an
+  uncertain press has merged or closed there is nothing left to check: it settles by itself, on the pass that sees it and
+  at start-up (`settleEndedPresses` in `server/engine.ts`, `a-press-ends-with-its-prs`).
 - **An earlier action still unconfirmed** is re-checked against a fresh read before a new plan (`prepare`): one the
   read shows queued or merged settles and the click goes through; one still in doubt refuses with which and since when
   ("GitHub hasn't confirmed the merge sent 2m ago…", `server/pr-actions.ts`), as `pending` / `uncertain`, so the row shows
