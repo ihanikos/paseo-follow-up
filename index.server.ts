@@ -4075,9 +4075,9 @@ export default function contribute(host: PluginServerContext) {
     multiplicity: () => hostMultiplicity(),
     paseo: async () => api,
     // The Overseer's own dispatch needs the developer's ask or approval, as start_workspace always did.
-    gate: async (actor, key, asked, work, url) => {
+    gate: async (actor, key, asked, work) => {
       if (!overseer || !await overseer.isAssistant(actor)) return null;
-      return overseer.newWorkspaceGate(api, key, asked, work, url);
+      return overseer.newWorkspaceGate(api, key, asked, work);
     },
     claim: async (actor, start) => {
       if (!overseer || !await overseer.isAssistant(actor)) return null;

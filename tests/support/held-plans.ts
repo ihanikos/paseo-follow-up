@@ -94,7 +94,7 @@ export async function heldFixture(t: T, o: { /** Since when Follow-up remembers 
       projects: async () => world.projects, learned: async () => ({}), defaultBase: async () => "main",
       existing: async (s: { key?: string | null }) => s.key && world.issues[s.key] ? { workspaceId: world.shared[s.key] ?? `ws-${s.key}`, title: world.issues[s.key]!, state: "tracked", projectId: "p", via: "linear" } : null,
       agent: async (action: { agent?: { model?: string } | null }) => ({ config: { provider: "claude" }, label: [world.agent, action.agent?.model].filter(Boolean).join(" ") }), multiplicity: async () => true, paseo: async () => world.up ? paseo : null, now: () => NOW,
-      gate: async (actor: Actor, key: string | readonly string[] | null, asked?: string, work?: string, url?: string | null) => await overseer.isAssistant(actor) ? overseer.newWorkspaceGate(paseo, key, asked, work, url) : null,
+      gate: async (actor: Actor, key: string | readonly string[] | null, asked?: string, work?: string) => await overseer.isAssistant(actor) ? overseer.newWorkspaceGate(paseo, key, asked, work) : null,
       claim: async (actor: Actor, start: never) => await overseer.isAssistant(actor) ? overseer.claimStart(paseo, start) : null,
       stopAndCheck: async () => world.holds,
       onChange: () => held?.changed(),

@@ -538,15 +538,50 @@ test("a tracker's issue starts once on the same words, here and on another host 
   }
 });
 
-test("two organizations' issues with one key are two starts on the same words, also while the first is on its way", async t => {
-  for (const [first, second] of [[HERE, THERE], [THERE, HERE]] as const) for (const [one, two] of [["laptop", "here"], ["here", "laptop"], ["here", "here"], ["laptop", "laptop"]] as const) {
-    const f = await heldFixture(t), asked = `start ${HERE} and ${THERE} please`;
-    theirs(f, asked);
-    assert.equal(await from(f, first, one, asked), null, `${first} ${one}`);
-    assert.equal(await from(f, second, two, asked), null, `${second} ${two}, after ${one}`);
+test("one quote starts one key once: another organization's issue with that key starts from a card or a new message", async t => {
+  const both = `please start ${HERE} and ${THERE} for me today`;
+  for (const way of ["card", "message"]) for (const [first, second] of [[HERE, THERE], [THERE, HERE]] as const) for (const [one, two] of [["laptop", "here"], ["here", "laptop"], ["here", "here"], ["laptop", "laptop"]] as const) {
+    const f = await heldFixture(t), which = `${first} ${one}, then ${two}, by a ${way}`;
+    theirs(f, both);
+    assert.equal(await from(f, first, one, both), null, which);
+    for (const item of await f.parts.fleet.outbox()) await f.parts.held!.landed(item, { ok: true });
+    assert.match(await from(f, second, two, both) ?? "", /was started already on what the developer asked for/, which);
+    assert.equal(f.made.length + f.queued.length, 1);
+    let words = both;
+    if (way === "card") { await f.press(await f.card("Start a new workspace for the other ENG-42?", [{ label: "New workspace" }, { label: "Not now" }]), "A"); await f.settle(); }
+    else theirs(f, words = `now start ${second} for me too`, -60_000);
+    assert.equal(await from(f, second, two, words), null, which);
     assert.equal(f.made.length + f.queued.length, 2);
-    await f.restart();
-    assert.ok(await from(f, first, two, asked), "each of them once");
-    assert.ok(await from(f, second, one, asked), "each of them once");
+  }
+});
+
+test("words with an issue's link start it once, also when the next call has the bare key", async t => {
+  const other = "https://linear.app/other/issue/ENG-42/some-title";
+  for (const link of [other, THERE, HERE]) {
+    const asked = `please start ${link} for me today`;
+    const calls: Record<string, (f: F) => Promise<string | null>> = {
+      link: f => from(f, link, "here", asked), "bare key": f => from(f, "ENG-42", "here", asked),
+      "start_workspace with the key": async f => (await issue(f, "ENG-42", asked)).blockers.join(" ") || null,
+      "start_workspace with the words": async f => (await plan(f, { task: asked, asked })).blockers.join(" ") || null,
+    };
+    for (const next of Object.keys(calls).slice(1)) for (const [one, two] of [["link", next], [next, "link"]] as const) {
+      const f = await heldFixture(t);
+      theirs(f, asked);
+      if (one.startsWith("start_workspace")) await starts(f, one.endsWith("key") ? issue(f, "ENG-42", asked) : plan(f, { task: asked, asked }), one);
+      else assert.equal(await calls[one]!(f), null, one);
+      assert.match(await calls[two]!(f) ?? "", /was started already on what the developer asked for/, `${link}: ${one}, then ${two}`);
+      assert.equal(f.made.length, 1);
+    }
+  }
+});
+
+test("a tracker's link is one issue however its number is written, on either host", async t => {
+  const zero = THERE.replace("ENG-42", "ENG-042");
+  for (const [a, b] of [[THERE, zero], [zero, THERE]] as const) for (const [one, two] of [["here", "laptop"], ["laptop", "here"], ["laptop", "laptop"]] as const) {
+    const f = await heldFixture(t), asked = `please start ${a} for me today`;
+    theirs(f, asked);
+    assert.equal(await from(f, a, one, asked), null);
+    for (const item of await f.parts.fleet.outbox()) await f.parts.held!.landed(item, { ok: true });
+    assert.match(await from(f, b, two, asked) ?? "", /was started already on what the developer asked for/, `${a} ${one}, then ${two}`);
   }
 });

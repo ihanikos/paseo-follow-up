@@ -9,7 +9,6 @@ import type { PressCard } from "../shared/overseer";
 import { lazySchema } from "../shared/lazy-schema";
 import type { OutboxEnd, OutboxItem } from "../shared/assistant-host";
 import { errorText, refusalOf } from "../shared/errors";
-import { issueLink, mayBeSame } from "../shared/issue-workspace";
 import { ASSISTANT_KEY, type State, type Workspace } from "../shared/model";
 import { CHAT_FAILED, QUESTION_ASK_TITLE_MAX, withoutReason, closeAsk, closedBecause, isOpen, nextQuestionId, questionTitle, reopenAsk, type Question } from "../shared/questions";
 import { actedLine, actIds, actOption, actSign, actUnder, dropActs, isActing, NotWhole, onePlanOneAct, pressActs, sendsOf, type CardAct, type FrozenAct } from "./card-acts";
@@ -260,7 +259,7 @@ export function onePlanOneCard(w: Pick<Workspace, "questions">, arrived: Arrived
 // ---------- the claim: one piece of work, one start ----------
 
 /** What a start is about, to tell whether two are the same work. */
-export type StartOf = { id: string; keys: readonly string[]; /** Its source's link: which organization's issue that key is. */ url?: string | null; projectId: string | null; branch: string | null; title: string };
+export type StartOf = { id: string; keys: readonly string[]; projectId: string | null; branch: string | null; title: string };
 /** A start the Assistant asks for: with what the gate is asked for (Dispatch's `gate`), every key of either kind or null. */
 export type AskedStart = StartOf & { ask: string | readonly string[] | null; /** The developer's words it stands on, as the Assistant quoted them. */ asked?: string; /** Its task and title: the same work starts once. */ work?: string };
 /** The id of a start that gets no record here (another host's, or one Paseo makes directly): after a restart nobody knows whether it began. */
@@ -269,19 +268,14 @@ export const unrecorded = (planId: string) => `unrecorded:${planId}`;
 export type UsedPress = { questionId: string; key: string; once: boolean };
 /** The refusal of a second start on one press. */
 export const usedUp = (questionId: string) => `The developer's answer to ${questionId} counts for one start, and that start was made. Nothing more started. If they want another one, put it on a card again.`;
-const startOf = (p: HeldPlan): StartOf => ({ id: p.id, keys: p.view.keys, url: p.input.source as string | undefined, projectId: (p.input.projectId as string | undefined) ?? null, branch: p.view.branch, title: p.view.title });
-const recordOf = (r: DispatchRecord): StartOf => ({ id: r.id, keys: [...r.source.kind === "linear" && r.source.key ? [r.source.key] : [], ...r.also ?? []], url: r.source.url, projectId: r.projectId, branch: r.branch, title: r.title });
+const startOf = (p: HeldPlan): StartOf => ({ id: p.id, keys: p.view.keys, projectId: (p.input.projectId as string | undefined) ?? null, branch: p.view.branch, title: p.view.title });
+const recordOf = (r: DispatchRecord): StartOf => ({ id: r.id, keys: [...r.source.kind === "linear" && r.source.key ? [r.source.key] : [], ...r.also ?? []], projectId: r.projectId, branch: r.branch, title: r.title });
 /** With no issue on either, the same project and the same branch or name. A start on another host may not know its project. */
 const sameName = (a: StartOf, b: StartOf) => !a.keys.length && !b.keys.length && (a.projectId === b.projectId || !a.projectId || !b.projectId) && ((!!a.branch && a.branch === b.branch) || a.title === b.title);
-/** Whether both have this issue: the same key, and not two organizations' (every-linear-server-feeds-the-queue). */
-const both = (a: StartOf, b: StartOf) => (key: string) => {
-  const of = (s: StartOf) => ({ key, url: issueLink(s.url)?.key === key ? s.url! : null });
-  return a.keys.includes(key) && b.keys.includes(key) && mayBeSame(of(a), of(b));
-};
 /** One shared issue is enough to refuse a start. */
-const overlaps = (a: StartOf, b: StartOf) => a.id === b.id || a.keys.some(both(a, b)) || sameName(a, b);
+const overlaps = (a: StartOf, b: StartOf) => a.id === b.id || a.keys.some(k => b.keys.includes(k)) || sameName(a, b);
 /** `a` starts everything `b` offers: only then is `b` used up. */
-const covers = (a: StartOf, b: StartOf) => a.id === b.id || (!!b.keys.length && b.keys.every(both(a, b))) || sameName(a, b);
+const covers = (a: StartOf, b: StartOf) => a.id === b.id || (!!b.keys.length && b.keys.every(k => a.keys.includes(k))) || sameName(a, b);
 /** The question whose press is starting that work now. */
 const dueElsewhere = (w: Workspace, s: StartOf, same: typeof covers) => w.questions.find(q => plansOf(q).some(p => p.state === "due" && p.id !== s.id && same(startOf(p), s)));
 
