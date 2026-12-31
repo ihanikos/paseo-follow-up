@@ -120,7 +120,7 @@ test("invariant 292: a pick settled at the turn's end counts and ends the snooze
     const s = await storeWith(t); let now = clock, call: NeedsYouRecord | null = null, items: unknown[] = [{ type: "user_message", text: "Set up the export", messageId: APP }, { type: "assistant_message", text: "Which one?" }];
     const main: AgentInfo = { id: ME, workspaceId: "w1", parentAgentId: null, title: "Main", status: "idle", archivedAt: null, updatedAt: new Date(clock).toISOString(), lastUserMessageAt: null, requiresAttention: false, attentionReason: null };
     const inbox: Inbox = testStore(Inbox, await tempDir(t, "follow-snoozed-pick-"), {
-      enabled: async () => ({ enable_inbox: true, enable_finish_flags: true }), sources: { ledger: async () => (await inbox.store.snapshot()).ledger, defer: no, session: no, schedule: no }, now: () => now, graceMs: 5, settleMs: 20, settleStepMs: 5,
+      enabled: async () => ({ enable_inbox: true, enable_finish_flags: true }), sources: { ledger: async () => (await inbox.store.snapshot()).ledger, defer: no, session: no, schedule: no }, now: () => now, graceMs: 5, settleMs: 20, settleStepMs: 5, guard: async () => [{ agentId: ME, turnId: "t2", phase: "attention", dismissed: false, note: "Usage limit" }],
       directory: { agents: async () => [main], agent: async () => main, tail: async () => items, turnItems: async () => items, workspaces: async () => new Map() },
       briefs: { sink: async () => undefined, call: async () => call, pr: async () => null, prs: async () => [], workspaceId: async () => "w1", sentByDeveloper: async (id: string, words: string) => settleFromChat(s.store, "w1", id, [words]),
         settlePicks: async (id: string, read: unknown[]) => { await settlePicks(s.store, id, read, { ...sources, sent }); await inbox.questionsChanged(questionHolders(await s.store.snapshot())); },
@@ -153,6 +153,7 @@ test("invariant 292: a pick settled at the turn's end counts and ends the snooze
   for (const first of ["pick", "card"] as const) {
     assert.deepEqual(await run(first, { missed: true }), settled, `nobody saw the turn start and the agent asks something new in it, ${first} first`);
     assert.deepEqual(await run(first, { outcome: { kind: "failed", error: { message: "Provider overloaded" } } }), { ...settled, flags: ["error"] }, `the turn failed, ${first} first`);
+    for (const missed of [false, true]) assert.deepEqual(await run(first, { missed, outcome: { kind: "canceled", reason: "limit" } as never }), { ...settled, flags: ["paused"] }, `paused at a usage limit, ${first} first${missed ? ", start not seen" : ""}`);
   }
   assert.equal((await run("card", { sent: async () => { throw new Error("a record that can't be read"); } })).flags.length, 1, "nobody can say whose it is: the card is still written");
   const other = await run("card", { messageId: "8f14e45f-ceea-467f-a0e6-9d2c1f3b7a55" });

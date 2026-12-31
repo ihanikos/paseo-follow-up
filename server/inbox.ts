@@ -788,6 +788,7 @@ export class Inbox {
       const pauses = await this.o.guard().catch(() => null);
       const pause = turnId ? pauses?.find(p => p.agentId === agent.id && p.turnId === turnId && !p.dismissed) : undefined;
       const guard = !pause ? null : pause.phase === "attention" ? "attention" as const : "waiting" as const;
+      if (guard === "attention" && this.o.briefs?.settlePicks) await this.picksFirst(agent.id, await read()); // it gets a card too
       const brief = guard === "attention" ? await this.creator(root.rootId, turnId, ":paused", "paused", { ...stated, paused: pauseSource(pause!) }) : undefined;
       await this.apply([{ agentId: root.rootId, event: { type: "turn_end", outcome: "canceled", guard, detail: one(pause?.note ?? "Usage limit · pick an account to resume") }, brief }]);
     }
