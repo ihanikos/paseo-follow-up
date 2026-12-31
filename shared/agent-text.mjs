@@ -177,7 +177,7 @@ export function batchParagraph(workflow) {
   return `${steps} ${review} ${submit}, and ${answerThreads(workflow)}. ${restack} and preserve uncommitted work.`;
 }
 /** A No review repository (pr-workflow.json review: "none", in scopes.json as workflow.noReview): the agent merges its own PRs. */
-export const NO_REVIEW_MERGE = "This repository has no review: mark your own PR ready and merge it once CI is green, without asking the developer. Reviewers and archiving remain the developer's.";
+export const NO_REVIEW_MERGE = "No review is set here: mark your own PR ready and merge it once CI is green, without asking the developer. Reviewers and archiving remain the developer's.";
 /** Who merges, closing the batch paragraph: the developer (team review, unchanged text), or the agent in a No review repository. */
 export const mergeLine = workflow => workflow?.noReview ? NO_REVIEW_MERGE : someNoReview(workflow) ? `${noReviewIn(workflow)} Elsewhere: ${STEPS_ASK}` : STEPS_ASK;
 /**
@@ -499,8 +499,8 @@ export const actionInstruction = "Follow-up's actions do anything the developer 
 const LEAVE = STEPS_ASK;
 // The stdio bridge's batch rules (its MCP initialize reply).
 const atBatchMain = `Follow-up batches contain a header with the batchId and ordered tasks. A batch can arrive as one part of a message, after an answer, separated by a line holding only ---; the part starts with its own header. Read workspace_status and refresh live conditions; skip resolved tasks. Process PRs bottom to top, one fully before the next, using the repository's /fix-pr and safe reparent workflow. Validate feedback, verify changes, submit with Graphite (gt submit --draft for a new PR), ${ANSWER_THREADS} and preserve uncommitted work. Post-deploy tasks require verified serving revisions and existing production permissions. Stakeholder update requests are follow-up tasks: retain the original thread, recipient and developer authorization in communication. Use current evidence, distinguish fixed/deployed/verified, and read existing replies before posting. Record the sent replyUrl; a draft or uncertain send stays blocked and must be checked before retrying. Auto authorizes agent delivery only. Acknowledge the header's batchId with acknowledge_batch before finishing (completed with the result, in_progress when you or your subagent are already on it, or blocked with the reason; add humanOnly=true when only a person can move it, such as a stale review the reviewer must re-review or dismiss), before declare_done for completion batches; a Done check that finds work left is answered completed with what remains, recorded as tasks. Declare Done only after the whole goal and post-merge work are verified. ` + LEAVE;
-/** A No review repository (Settings → Pull requests → How they ship): nobody else reviews, so the agent merges its own PRs. */
-const atNoReviewMerge = "This repository has no review: mark your own PR ready and merge it once CI is green, without asking the developer. Leave reviewers and archiving to the developer.";
+/** A No review repository (Settings → Pull requests → How they ship): the agent merges its own PRs, as far as the repository's rules let it. */
+const atNoReviewMerge = "No review is set here: mark your own PR ready and merge it once CI is green, without asking the developer. Leave reviewers and archiving to the developer.";
 /**
  * The batch rules for this workspace's PR workflow. Graphite with /fix-pr (and any agent from before workflows
  * existed) gets the original text unchanged; plain GitHub never mentions Graphite, gt or a review command it doesn't have.

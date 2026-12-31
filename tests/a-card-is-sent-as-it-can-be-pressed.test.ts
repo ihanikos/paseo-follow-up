@@ -37,7 +37,7 @@ function holdsQuestion(schema: any, seen = new Set<unknown>()): boolean {
 test("a card that does something is pressed from what each surface was sent, and no answer or feed holds what it does", { timeout: 240_000 }, async t => {
   // First: the worker's folder is read as its files load.
   const host = await hangingHost();
-  await seed(host.directory);
+  await seed(host.directory, 2); // Two questions already: in a workspace with less, a new card is more than half of it, and the list sends all.
   const { default: contribute } = await import("../index.server");
   const { server, handlers } = fakeServer(), outputs = new Map<string, unknown>(), feeds = new Map<string, (input: any, context: any) => unknown>();
   const handle = server.handle;

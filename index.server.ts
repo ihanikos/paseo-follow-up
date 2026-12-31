@@ -189,7 +189,7 @@ import { mineOf, readFailedEmpty, type PrInboxView } from "./shared/pr-inbox";
 import { TheirWord } from "./server/their-word-gate";
 import { BY_AGENT } from "./shared/activity";
 import { PrAnswers } from "./server/pr-answers";
-import { agentsAbove, moreAllowed, noteStopped, SHELL_STEP, startAllows, StepGate, stepPlan, type StepArgs, type StepContext } from "./server/pr-steps-gate";
+import { agentsAbove, gainLines, gains, gainsSaid, LOOSENS, noteStopped, SHELL_STEP, startAllows, StepGate, stepPlan, type StepArgs, type StepContext } from "./server/pr-steps-gate";
 import { askPrReader, OutdatedAsks } from "./server/outdated-asks";
 import { FinishGitReader, restoreMcpConfig, writeFinishGit } from "./server/finish-git";
 import { agentsNow, stopAndCheck, type UndoClient } from "./server/started-undo";
@@ -221,8 +221,8 @@ import { LabelQueues } from "./server/label-queues";
 import { QueueNext } from "./server/queue-next";
 import { QueueReads } from "./server/queue-reads";
 import { anyNoReview, commandName, handsMergeBack, mayLabel, reviewRules } from "./shared/pr-workflow";
-import { saveWorkflow } from "./server/workflow-words";
-import { replyChoice } from "./shared/pr-steps";
+import { saveWorkflow, workflowWords } from "./server/workflow-words";
+import { replyChoice, stepAllowed } from "./shared/pr-steps";
 import { configReviewRules, emptyPrWorkflowConfig, mergeMethodFor, noReviewRepos, workflowFor, type SetPrWorkflowInput } from "./shared/workflows";
 import { gitProjectRepo } from "./server/daemon";
 import { gitlabHosts, glabSetupStatus } from "./server/gitlab-hosts";
@@ -348,7 +348,7 @@ import { ImageStore, lineImageIds, readAttachmentImage } from "./server/image-st
 import type { ImageRef, ImageUpload } from "./shared/images";
 import { imageSupport, trustHarnessImageProviders } from "./server/image-support";
 import { TRIAGE_DEFAULTS, triageSettingsOf } from "./shared/issue-triage";
-import { findPr, forgeOf, gitlabParts, mergedKey, prOfUrl, repoOfKey, prKeyOf, refOf, samePrKey } from "./shared/forge";
+import { findPr, forgeOf, gitlabParts, mergedKey, prOfUrl, repoOfKey, prKeyOf, refOf, samePrKey, parsePrKey } from "./shared/forge";
 import { ALREADY_MERGED, alreadyMergedText } from "./shared/merge-click";
 
 /** Why the queue lets a message go whose agent was archived meanwhile. */
@@ -4035,11 +4035,15 @@ export default function contribute(host: PluginServerContext) {
   const prAnswers = new PrAnswers({
     directory, store, mode: questionMode, log: said => console.warn(`[follow-up] ${said}`),
     read: async (key, thread) => (await prInbox()).threadRead(key, thread), tails: async (key, threads) => (await prInbox()).threadTails(key, threads),
+    allowed: async key => { const repo = parsePrKey(key)?.repo; return !!repo && stepAllowed(workflowFor(await prWorkflow.read(), repo, reviewRules().logins).workflow, "reply") && await minePr(key) === true; },
     reply: async (key, thread, body) => (await prInbox()).threadAct(key, thread, "reply", body, DEVELOPER), resolve: async (key, thread) => (await prInbox()).threadAct(key, thread, "resolve", undefined, DEVELOPER),
     asked: (caller, workspaceId, question) => { if (caller) void decisionsOpened(caller, workspaceId, [question]).catch(() => undefined); feeds.home(); },
   });
   const answersFailed = (error: unknown) => console.warn(`[follow-up] prepared answers: ${error instanceof Error ? error.message : String(error)}`);
   engine.turnedDown = workspaceId => prAnswers.answered(workspaceId).catch(answersFailed);
+  // The setting that lets agents answer was turned on: what waited goes out now, not on the next pass.
+  const workflowChanged = prWorkflow.onChanged;
+  prWorkflow.onChanged = () => { workflowChanged(); if (!stopped && !loadError) void ready.then(() => prAnswers.evaluate(), () => undefined); };
   overseer!.held = heldPlans;
   fleet.onEnd = (item, end) => heldPlans.landed(item, end);
   void ready.then(async () => {
@@ -5027,13 +5031,17 @@ export default function contribute(host: PluginServerContext) {
     freeze: (workspaceId, args) => (workspaceId === ASSISTANT_KEY ? cardActs! : stepCards!.of(workspaceId)).freeze(randomUUID(), "pr_step", args),
     asked: (caller, workspaceId, question) => { void decisionsOpened(caller, workspaceId, [question]).catch(() => undefined); feeds.home(); },
   });
+  /** What a change of how pull requests ship lets agents do that they can't now. */
+  const workflowGains = async (change: SetPrWorkflowInput) => {
+    const now = await prWorkflow.read(), next = structuredClone(now);
+    saveWorkflow(next, change, reviewRules().logins, true);
+    return gains(now, next, knownRepos(await store.snapshot()), reviewRules().logins);
+  };
   agentActionDeps.prSteps = {
     run: (...a) => stepGate.run(...a), loosen: (...a) => stepGate.loosen(...a), held: (...a) => stepGate.held(...a), saved: stepContext.saved, into: stepContext.into, back: stepContext.back,
     more: async (tool, args) => {
       if (tool === "use_host_settings") return ["Agents may then do on pull requests what that host's settings allow."];
-      const now = await prWorkflow.read(), next = structuredClone(now);
-      saveWorkflow(next, args as SetPrWorkflowInput, reviewRules().logins, true);
-      return moreAllowed(now, next, knownRepos(await store.snapshot()), reviewRules().logins);
+      return gainLines(await workflowGains(args as SetPrWorkflowInput));
     },
   };
   agentActionDeps.stoppedMerge = async (keys, reason) => {
@@ -5047,15 +5055,18 @@ export default function contribute(host: PluginServerContext) {
   const cardActions = new AgentActions({ ...agentActionDeps, theirWord: undefined, prSteps: undefined, approvals: undefined, inbox: { list: () => inbox.list(), act: input => inbox.act(input), noteAction: async () => undefined },
     rpc: { validate: (method, input) => agentActionDeps.rpc!.validate(method, input), call: (method, input, actor) => agentActionDeps.rpc!.call(method, input, method === "follow.answer-question" ? actor : DEVELOPER) } });
   const cardWorld = async (): Promise<CardWorld> => ({ state: await store.snapshot(), rows: (await inbox.list()).rows, now: Date.now(), timeZone: deviceZone.value, workflows: await prWorkflow.read().then(config => ({ config, logins: reviewRules().logins }), () => null) });
-  const stepDry = (args: StepArgs) => args.tool === SHELL_STEP ? shellGuard.plan(args) : stepPlan(args, {
+  const stepDry = (args: StepArgs, held: Record<string, unknown> = {}) => args.tool === SHELL_STEP ? shellGuard.plan(args) : stepPlan(args, {
     always: change => rpcBridge.call("follow.set-pr-workflow", change),
-    dry: (by, tool, given) => cardActions.dry(by, tool, given), context: stepContext,
+    // What the card of a setting showed goes along, so the save is held to it.
+    dry: (by, tool, given) => cardActions.dry(by, tool, given, LOOSENS.includes(tool) ? held : {}), context: stepContext,
     heads: async () => new Map((await store.snapshot()).workspaces.flatMap(w => w.prs.map(p => [p.key, p.snapshot?.head ?? null] as const))),
     setting: async (tool, given, reply) => {
-      const more = (await agentActionDeps.prSteps!.more(tool, reply.change)).join(" ");
-      if (tool === "use_host_settings") return { label: `Use ${String(given.host)}'s settings on every host`, detail: more, items: [{ key: "settings", name: `using ${String(given.host)}'s settings on every host`, exact: JSON.stringify(given.host) }] };
-      const said = ON_A_CARD.set_pr_workflow!.say(reply, given, await cardWorld());
-      return typeof said === "string" ? said : { ...said, detail: [more, said.detail].filter(Boolean).join(" ") };
+      if (tool === "use_host_settings") return { label: `Use ${String(given.host)}'s settings on every host`, detail: (await agentActionDeps.prSteps!.more(tool, reply.change)).join(" "), items: [{ key: "settings", name: `using ${String(given.host)}'s settings on every host`, exact: JSON.stringify(given.host) }] };
+      const world = await cardWorld(), said = ON_A_CARD.set_pr_workflow!.say(reply, given, world), { shown: _shown, ...to } = reply.change ?? {};
+      if (typeof said === "string") return said;
+      const words = workflowWords(to as SetPrWorkflowInput, world.workflows!), all = await workflowGains(to as SetPrWorkflowInput);
+      // It lets them do no more by now: the card says the change itself.
+      return !words || typeof words === "string" || !all.length ? said : gainsSaid(said, all, words);
     },
   });
   const stepPermissions = new StepPermissions(directory);
@@ -5074,13 +5085,13 @@ export default function contribute(host: PluginServerContext) {
   const guardSocket = new PrGuardSocket(directory, { takes: takesSteps, check: (call, gone) => ready.then(() => agentWrite(() => shellGuard.check(call, gone))) });
   void ready.then(() => stopped || loadError ? undefined : guardSocket.start()).catch(error => console.warn(`[follow-up] the shell guard isn't running: ${error instanceof Error ? error.message : String(error)}`));
   stepCards = new CardWorkers(workspaceId => new CardActs({
-    at: workspaceId, store, reachable: () => dispatcher.reachable(), dry: (tool, args) => tool === "pr_answers" ? prAnswers.plan(args as never) : stepDry(args as StepArgs), world: cardWorld,
+    at: workspaceId, store, reachable: () => dispatcher.reachable(), dry: (tool, args, held) => tool === "pr_answers" ? prAnswers.plan(args as never) : stepDry(args as StepArgs, held), world: cardWorld,
     send: questionId => engine.sendAnswer(workspaceId, questionId), asked: () => feeds.home(), over: () => engine.turnedDown?.(workspaceId), log: line => console.warn(`[follow-up] ${line}`),
   }));
   cardActs = new CardActs({
     store, over: () => engine.turnedDown?.(ASSISTANT_KEY), reachable: () => dispatcher.reachable(),
     dry: async (tool, args, carries) => {
-      if (tool === "pr_step") return stepDry(args as StepArgs);
+      if (tool === "pr_step") return stepDry(args as StepArgs, carries);
       if (tool === "pr_answers") return prAnswers.plan(args as never);
       const assistant = (await overseer!.state()).agentId;
       if (!assistant) throw new Error("The Assistant isn't there now.");

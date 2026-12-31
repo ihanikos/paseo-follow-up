@@ -10,11 +10,12 @@ import type { State, Workspace } from "../shared/model";
 import type { BatchKind } from "../shared/pr-inbox";
 import type { Question } from "../shared/questions";
 import { isDismissed, isOther } from "../shared/questions";
+import { repoKey } from "../shared/reviewers";
 import type { SetPrWorkflowInput } from "../shared/workflows";
 import type { AgentTool } from "./agent-actions";
 import { speaksOfActing } from "./their-word";
 import { NO_WAY_BACK } from "../shared/relay";
-import { workflowShown, workflowWords, type Workflows } from "./workflow-words";
+import { changesTo, workflowWords, type Workflows } from "./workflow-words";
 
 /**
  * a-press-runs-any-plan (docs/ai-roles.md#one-press-does-it): what a press on the Assistant's card can do besides
@@ -54,10 +55,24 @@ export const actsOf = (q: Pick<Question, "acts">): CardAct[] => (q.acts ?? []).f
 /** a-pr-step-needs-permission: a card the worker made for an agent's step (server/pr-steps-gate.ts). No agent answers, closes, replaces or makes one. */
 export const isStepCard = (q: Pick<Question, "acts">): boolean => !!q.acts?.some(a => ["pr_step", "pr_answers"].includes(String((a as { tool?: unknown } | null)?.tool)));
 /** The same things done in the same way, whatever the card that offers them. */
-export const sameStep = (a: Pick<FrozenAct, "items">, b: Pick<FrozenAct, "items">) => {
-  const of = (x: Pick<FrozenAct, "items">) => JSON.stringify(x.items.map(i => [i.key.toLowerCase(), i.name]).sort());
-  return of(a) === of(b);
+export const sameStep = (a: Pick<FrozenAct, "items" | "tool" | "args">, b: Pick<FrozenAct, "items" | "tool" | "args">) => {
+  // Every change of how pull requests ship has the same name, so there it is what the call asks for, or what its card says it changes.
+  const of = (x: Pick<FrozenAct, "items" | "tool" | "args">) => { const change = workflowChangeOf(x); return JSON.stringify(change ? sorted({ ...change, ...(change.repo ? { repo: repoKey(change.repo) } : {}) }) : x.items.map(i => [i.key.toLowerCase(), i.name]).sort()); };
+  const rows = (x: Pick<FrozenAct, "items" | "tool" | "args">) => { const change = workflowChangeOf(x), to = change && x.items[0] ? changesTo(change, x.items[0].exact) : null; return to && JSON.stringify(sorted(to)); };
+  return of(a) === of(b) || (rows(a) !== null && rows(a) === rows(b));
 };
+const sorted = (v: unknown): unknown => Array.isArray(v) ? v.map(sorted) : v && typeof v === "object" ? Object.entries(v).filter(([, x]) => x !== undefined).sort(([a], [b]) => a < b ? -1 : 1).map(([k, x]) => [k, sorted(x)]) : v;
+/** The change of how pull requests ship that an act makes, the Assistant's own or an agent's on a step's card. */
+export function workflowChangeOf(a: Pick<FrozenAct, "tool" | "args">): SetPrWorkflowInput | null {
+  const args = a.tool === "set_pr_workflow" ? a.args : a.tool === "pr_step" && a.args.tool === "set_pr_workflow" ? a.args.args : null;
+  if (!args || typeof args !== "object") return null;
+  const { planId: _p, confirm: _c, dry_run: _d, ...change } = args as Record<string, unknown>;
+  return change as SetPrWorkflowInput;
+}
+export const STAYS = "Stays until you change it in Settings.";
+export const SETTING_UNREAD = "How pull requests ship couldn't be read just now.";
+/** Said when the same press failed twice for the same reason. */
+export const SET_IT_THERE = "That is the second time, so it isn't offered again: change it in Settings, under Pull requests, How they ship.";
 export const ONLY_THEIR_PRESS = (id: string) => `${id} is Follow-up's own card for a step on a pull request: only the developer's press counts on it, and it closes by itself when the pull request does. Leave it.`;
 /** Said when such a card is made: a second ask beside it would be two for one press. */
 export const CARD_IS_THE_ASK = "That card is the ask: don't ask for the press again, in needs_you or in the chat.";
@@ -351,11 +366,11 @@ export const ON_A_CARD: Partial<Record<CardTool, OnCard>> = {
     if (own && json(logins(own)) === json(logins(to.reviewers))) return NOTHING;
     return single(`reviewers:${to.repo ?? "default"}`, `Set the ${to.repo ? "" : "default "}reviewers${where} to ${logins(to.reviewers).length ? andList(logins(to.reviewers)) : "nobody"}`, logins(to.reviewers), `Now ${own ? "" : "the default list: "}${andList(logins(was)) || "nobody"}.`);
   }),
-  // What the card said goes along, so the save itself refuses when a workflow was edited in between.
-  set_pr_workflow: { readBack: true, carries(args, world) { const shown = world.workflows && workflowShown(args as SetPrWorkflowInput, world.workflows); return shown ? { shown } : {}; }, say(reply, _args, world) {
+  // What the card said goes along (`CardActs.same`), so the save itself refuses when a workflow was edited in between.
+  set_pr_workflow: { readBack: true, say(reply, _args, world) {
     const { shown: _shown, ...to } = reply.change ?? {}, bad = refusedField("set_pr_workflow", to);
     if (bad) return bad;
-    if (!world.workflows) return "How pull requests ship couldn't be read just now.";
+    if (!world.workflows) return SETTING_UNREAD;
     const said = workflowWords(to as SetPrWorkflowInput, world.workflows);
     return typeof said === "string" ? said : !said ? NOTHING : { label: said.label, detail: said.detail, items: [{ key: "workflow", name: "changing how pull requests ship", exact: json(said.exact) }] };
   } },

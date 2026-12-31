@@ -1,4 +1,5 @@
 import { HELD, type MergeLabels } from "./held-acts";
+import type { SeenThread } from "./pr-answers";
 import { HELD_VERBS, isStep, stopReason, WHY_STOPPED, LOOSENS, PR_WRITES, stepAct, type PrSteps, type StepContext } from "./pr-steps-gate";
 import type { Act } from "./their-word";
 import { STILL_NEEDED_CHOICES, hideStillNeeded, stillNeededValues } from "../shared/still-needed";
@@ -502,21 +503,21 @@ export class AgentActions {
   }
 
   /** What a tool that merges, posts, closes or archives runs: for the Assistant only on the developer's word, read right now. A step on a pull request passes its gate for every caller. `call`: the tool's own arguments. */
-  private async onTheirWord(caller: string, tool: AgentTool, args: unknown, work: (input?: unknown, saw?: (answer: unknown) => void) => Promise<unknown>, call: Record<string, unknown> = {}): Promise<unknown> {
+  private async onTheirWord(caller: string, tool: AgentTool, args: unknown, work: (input?: unknown, saw?: (answer: unknown) => void) => Promise<unknown>, call: Record<string, unknown> = {}, /** A review thread as the dry run showed it. */ thread: SeenThread = {}): Promise<unknown> {
     const gate = this.d.theirWord, build = HELD[tool], steps = this.d.prSteps;
     if (steps && LOOSENS.includes(tool)) return steps.loosen(caller, { tool, args: call }, () => steps.more(tool, args), () => work());
     if (steps && isStep(tool)) {
       const built = await stepAct(tool, args, this.stepContext(agentActor(caller, null)));
       if ("stop" in built) return { ran: false, why: built.stop };
       if (!built.act) return work(built.input);
-      if (!gate || !HELD_VERBS.has(built.act.verb) || !await gate.applies(caller)) return steps.run(caller, built.act, { tool, args: call }, saw => work(built.input, saw));
+      if (!gate || !HELD_VERBS.has(built.act.verb) || !await gate.applies(caller)) return steps.run(caller, built.act, { tool, args: call, saw: thread }, saw => work(built.input, saw));
     }
     if (!gate || !build || !await gate.applies(caller)) return work();
     const actor = agentActor(caller, await this.d.agentTitle?.(caller).catch(() => null));
     const held = await build(args, { call: (method, i) => this.d.rpc!.call(method, i, actor), workspace: id => gate.workspace(id), mergeLabels: repo => gate.mergeLabels(repo) });
     if ("stop" in held) return { ran: false, why: held.stop };
     const { act, input } = held;
-    if (act?.verb === "reply" && steps) return steps.held(caller, act, call, saw => work(input, saw));
+    if (act?.verb === "reply" && steps) return steps.held(caller, act, call, thread, saw => work(input, saw));
     return act ? gate.run(caller, act, saw => work(input, saw)) : work(input);
   }
 
@@ -585,7 +586,7 @@ export class AgentActions {
       if (t.name === "pr_batch" && given.reason && (given.action === "auto_merge_off" || given.action === "dequeue")) await this.d.stoppedMerge?.(((out as { results?: { key: string; state: string }[] }).results ?? []).filter(r => r.state === "submitted").map(r => r.key), String(given.reason)).catch(() => undefined); await this.note(caller, caller, t.name);
       // A card reads what became of each item from the whole answer; only an agent's reply is a short one.
       return carries ? seen(out) : confirmedResult(t.name, was, seen(out));
-    }, given));
+    }, given, t.rpc === "follow.pr-thread" ? { newest: (before as SeenThread | null)?.newest, resolved: (before as SeenThread | null)?.resolved } : {}));
     // a-change-keeps-what-it-does-not-name: what will be different, by its old and new value, also where the call doesn't name it.
     const will = before ? t.changes?.(checked, before) : undefined;
     // The plan names the images by name and size, never their bytes.
