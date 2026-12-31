@@ -130,7 +130,7 @@ export function RunTerminal({ terminal, palettes, live, write, theme, compact, w
   // As large as the command over it, on the same card: never Paseo's Code size.
   return <View style={{ gap: 6 }}>
     {reads && shown && <Feed terminal={terminal} onEvent={got} />}
-    <View ref={box} collapsable={false} {...(Platform.OS === "web" ? { tabIndex: -1 } : {})} style={{ ...(Platform.OS === "web" ? { outlineStyle: "none" } as object : {}), backgroundColor: look.back, overflow: "hidden" }}>
+    <View ref={box} collapsable={false} /* `typing`: Esc is the command's, before the PR open beside it (client/pr-panel.tsx). */ {...(Platform.OS === "web" ? { tabIndex: -1, dataSet: { typing: live && on ? "1" : undefined } } as object : {})} style={{ ...(Platform.OS === "web" ? { outlineStyle: "none" } as object : {}), backgroundColor: look.back, overflow: "hidden" }}>
       <ScrollView ref={scroll} nestedScrollEnabled keyboardShouldPersistTaps="handled" style={[STABLE_GUTTER, { height }]} scrollEventThrottle={50}
         onScroll={e => { const n = e.nativeEvent; stuck.current = n.contentOffset.y + n.layoutMeasurement.height > n.contentSize.height - 24; }}
         onContentSizeChange={(_w, h) => { setTall(was => live ? Math.max(was, h) : h); if (stuck.current) scroll.current?.scrollToEnd({ animated: false }); }}>

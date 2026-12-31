@@ -16,6 +16,7 @@ const NOTE = ["The delivery worker retries a failed webhook with backoff, and th
 const TITLE = "Delivery retry window", PROMPT = "Decide how long failed webhook deliveries retry.";
 const CARD = { id: "retry-prs", title: "The retry pull requests", blocks: [{ type: "prs", id: "retry", keys: ["example/app#2215", "example/app#2207"], action: "add_reviewers" }] };
 const LONG_TITLE = "Delivery retry checks", LONG_PROMPT = "Check every webhook endpoint against the new retry window.";
+const RUN_TITLE = "Replay failed deliveries", RUN_PROMPT = "Replay the deliveries that failed over the weekend.";
 const shownCard = callId => ({ item: { type: "tool_call", callId, name: "mcp__paseo__follow_show_card", status: "completed", error: null, detail: { type: "unknown", input: CARD, output: { output: { workspaceId: null, id: CARD.id, shown: true, blocks: 1, bytes: 300, notes: [] } } } } });
 /** An endpoint checked: what the agent said, and what it ran, so that no two of the chat's rows are one. */
 const step = i => [kit.msg(`Endpoint ${i + 1} answers within its window.`), { item: { type: "tool_call", callId: `ip-long-${i}`, name: "Bash", status: "completed", error: null, detail: { type: "shell", command: `curl -I https://hooks.example/${i + 1}`, output: "HTTP/2 200", exitCode: 0 } } }];
@@ -32,6 +33,9 @@ export default {
           options: [{ letter: "A", label: "Stop after 24 hours", consequence: "The queue stays short" }, { letter: "B", label: "Keep going for 72 hours", consequence: "Covers a weekend outage" }] }),
         shownCard("ip-card"),
         kit.msg("Opened example/app#2210; one question on the retry window.")] },
+    { key: "ip-run", title: RUN_TITLE, minute: 190, prompt: RUN_PROMPT, flag: false,
+      steps: [kit.rpc("follow.enroll", { goal: "Replay the failed deliveries" }), kit.msg(`The replay for ${URL_OF(PR)} reads the endpoints from you.`),
+        kit.rpc("follow.needs-you", { kind: "action", ask: "Run the replay and type the endpoints", context: `${URL_OF(PR)} adds the replay.`, command: "cat" })] },
     // Longer than what Paseo draws at once (over 100 items, all but its newest 20 to 60), and in two turns, because 0.15
     // always draws the newest turn whole: the card's row, in the first, is one it drops.
     { key: "ip-long", title: LONG_TITLE, minute: 189, prompt: LONG_PROMPT, flag: false,
@@ -125,6 +129,27 @@ async function prInPlaceShots({ shoot, call, seeded, out }) {
     check(await page.evaluate(() => /#2210/.test(document.activeElement?.textContent ?? "")), "focus did not return to the About link");
     check(await questionOpen(), "opening the PR answered or dismissed the question");
     results.push({ shot: "about", ok: true, before, after });
+  }, { noWide: true });
+
+  // Esc in a card's running terminal is the command's (the shell prints it as ^[), also with its text selected.
+  await shoot("pr-in-place-terminal", { width: 1440, height: 900 }, "light", async page => {
+    page.keepFocus = true;
+    await page.setViewportSize({ width: 1440, height: 900 }); await openHome(page); await openHomeRow(page, RUN_TITLE);
+    await visible(page.getByRole("button", { name: "Run", exact: true })).click();
+    const field = visible(page.locator('input[aria-label^="Terminal. Typing"]')), heard = async n => { await page.waitForFunction(n => (document.body.innerText.match(/\^\[/g) ?? []).length === n, n, { timeout: 15_000 }); };
+    await field.waitFor({ timeout: 45_000 }); await page.waitForTimeout(1500);
+    await visible(page.getByRole("link", { name: URL_OF(PR) })).click(); await panelOf(page).waitFor();
+    await field.focus(); await page.keyboard.type("hooks "); await page.keyboard.press("Escape"); await heard(1);
+    const text = await visible(page.getByText(/^hooks/)).boundingBox();
+    await page.mouse.move(text.x + 2, text.y + 8); await page.mouse.down(); await page.mouse.move(text.x + 40, text.y + 8, { steps: 5 }); await page.mouse.up();
+    const on = await page.evaluate(() => ({ tag: document.activeElement.tagName, typing: !!document.activeElement.closest('[data-typing="1"]'), selected: String(getSelection()) }));
+    check(on.tag === "DIV" && on.typing && on.selected, `the selection did not put the focus in the terminal's box: ${JSON.stringify(on)}`);
+    await page.keyboard.press("Escape"); await heard(2);
+    check(await panelOf(page).isVisible(), "Esc for the terminal closed the panel");
+    await page.getByText("Run the replay and type the endpoints", { exact: true }).filter({ visible: true }).last().click(); await page.keyboard.press("Escape"); await panelOf(page).waitFor({ state: "hidden" });
+    await heard(2); results.push({ shot: "terminal", ok: true, on });
+    await openHomeRow(page, TITLE); // the shell's prompt names this computer: never in a picture
+    await page.waitForFunction(() => !document.body.innerText.includes("^["), null, { timeout: 15_000 });
   }, { noWide: true });
 
   const box = async l => { const b = await l.boundingBox(); if (!b) throw new Error("not on screen"); return b; };

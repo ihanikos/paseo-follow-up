@@ -323,11 +323,12 @@ function escape(e: { key: string; repeat?: boolean; isComposing?: boolean; targe
   release?.();
   const d = win()?.document;
   if (!d || !shown(node) || previewing || covered(d)) return;
-  // A recording's (client/dictation.tsx, whichever copy's, on screen) first, then an input method's or a field's, in the panel or behind it.
+  // A recording's (client/dictation.tsx, whichever copy's, on screen) first, then an input method's, a field's or a card's
+  // terminal's that has the keyboard (its focus can be on its box: client/terminal-keyboard.ts), in the panel or behind it.
   const box = Array.from(d.querySelectorAll("[data-dictating]")).find(shown), inside = node!.contains(box ?? e.target);
   const on = e.target as El | null;
   // Lines of code chosen in the panel, or a comment's box open on them (client/line-press.ts): Esc ends those first.
-  const lines = !box && (inside || !on || on === d.body) && !!node!.querySelectorAll("[data-on]").length, used = lines || !!box || !!e.isComposing || !!on?.isContentEditable || /^(INPUT|TEXTAREA)$/.test(on?.tagName ?? "");
+  const lines = !box && (inside || !on || on === d.body) && !!node!.querySelectorAll("[data-on]").length, used = lines || !!box || !!e.isComposing || !!on?.isContentEditable || !!on?.closest?.("[data-typing]") || /^(INPUT|TEXTAREA)$/.test(on?.tagName ?? "");
   if (used && !inside && !lines) return;
   if (used) kept = e; else eat(e);
   // React Native Web's Modal (a question's dialog) closes on Esc's keyup: this Esc was the panel's.

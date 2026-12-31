@@ -435,6 +435,30 @@ test("an Esc used inside the panel gets there and no further, its keyup too; one
   });
 });
 
+test("Esc is the command's while a card's terminal has the keyboard, with its text selected too; without the keyboard it closes the panel", async () => {
+  const { RunTerminal } = await import("../client/run-terminal");
+  await onPage(async (page, copy) => {
+    const { panel, shown } = await copy(), sent: string[] = []; let r!: Rendered;
+    // The card's own terminal, its box and hidden field as the browser has them: a press in its text puts the focus on the box.
+    const on = new Map<string, (e: object) => void>(), field = { tagName: "INPUT", focus() {}, closest: () => null };
+    const marked = () => !!r.root.findAll(n => n.type === "View" && n.props.tabIndex === -1)[0]!.props.dataSet?.typing;
+    const box = { at: { hidden: true }, tagName: "DIV", isConnected: true, offsetParent: null, contains: (n: unknown) => n === box || n === field, closest: (s: string) => s === "[data-typing]" && marked() ? box : null,
+      addEventListener: (k: string, f: never) => { on.set(k, f); }, removeEventListener: (k: string) => { on.delete(k); } };
+    const el = (live: boolean) => createElement(RunTerminal, { command: "make deploy", terminal: "t1", live, write: (d: string) => { sent.push(d); }, theme, compact: false, workspaceId: "ws-1", leaveTo: "", takeFocus: () => false, onKeyboard() {}, onPicture() {} });
+    await act(async () => { r = create(el(true), { createNodeMock: (n: { type: unknown }) => n.type === "TextInput" ? field : n.type === "View" ? box : { scrollToEnd() {} } }); });
+    /** Esc as the browser sends it: the window's listener first, then the box's. */
+    const esc = (target: object) => act(async () => { const e = { stopPropagation() {} }; if (page.esc({ ...e, target }).down) on.get("keydown")?.(page.last as object); });
+    const move = (from: object | null, to: object) => act(async () => { if (from) on.get("focusout")!({ target: from, relatedTarget: to }); if (box.contains(to)) on.get("focusin")!({ target: to, relatedTarget: from }); });
+    try {
+      await open(panel); await move(null, box); await esc(box); assert.deepEqual([shown(), sent], [0, []], "its text selected before it had the keyboard: the panel closes");
+      await open(panel); await move(box, field); await esc(field); assert.deepEqual([shown(), sent], [1, ["\x1b"]], "in its field");
+      await move(field, box); await esc(box); assert.deepEqual([shown(), sent], [1, ["\x1b", "\x1b"]], "its text selected or a button held: the command still hears it");
+      await move(box, { tagName: "BUTTON" }); await esc(box); assert.deepEqual([shown(), sent.length], [0, 2], "the keyboard went elsewhere: the panel closes"); await tick();
+      await open(panel); await move(null, field); await move(field, box); await act(async () => { r.update(el(false)); }); await esc(box); assert.deepEqual([shown(), sent.length], [0, 2], "the command ended: the panel closes");
+    } finally { await act(async () => { r.unmount(); }); }
+  });
+});
+
 test("Esc in the panel ends what is chosen in the code, or a comment's box open on it, before it closes the panel", async () => {
   await onPage(async (page, copy) => {
     const { panel, shown } = await copy(); (page.document as { body?: unknown }).body = {};

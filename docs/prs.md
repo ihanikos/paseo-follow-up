@@ -1407,7 +1407,7 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
   takes the focus, and closing gives it back to the last thing pressed outside the panel. A key pressed in the panel never reaches
   the view's own keys behind it; `C` on selected description text works there as in the pane, and so do the
   files' own keys (N and ⇧N to the threads in the code: the panel is what they are in front in, `FRONT` in `client/list-keys.ts`). Esc goes to
-  what is being typed or recorded, in the panel or behind it, or to the lines chosen in its code or the comment's box open on them, so someone who writes in the reply box beside the PR keeps
+  what is being typed or recorded, in the panel or behind it (a card's terminal that has the keyboard too: `data-typing` on its box), or to the lines chosen in its code or the comment's box open on them, so someone who writes in the reply box beside the PR keeps
   both; anywhere else it closes the panel. One pressed in the panel, or that closed it, is the panel's whole, keydown, what the
   keyboard repeats while it is held, and keyup, and nothing behind it hears it. A menu, a link's preview or a picture over the panel has it first. Only a
   new press closes the panel: the repeats of an Esc that one of those or a field behind the panel took leave it open and
