@@ -41,6 +41,7 @@ import type { Family, Usage } from "../shared/usage";
 import { cacheAge } from "../shared/cache-age";
 import { repoOfKey, refOf } from "../shared/forge";
 import { developersPr, threadsToFix } from "../shared/pr-ownership";
+import { ownBytes } from "./own-bytes";
 // The brief answer texts live with the brief (shared, so the status invariants build the same message).
 export { briefAnswer, briefAnswers } from "../shared/brief";
 
@@ -170,52 +171,44 @@ export class InboxStore {
 }
 /**
  * a-mutation-costs-what-it-changes, for the write: inbox.json is JSON.stringify(state), byte for byte, written as the
- * UTF-8 of each part in order (writev), from a cached buffer per saved (frozen) value: each entry, and each top-level
- * field (briefOrigins is 26 KB). The saved state is deep-frozen and a frozen object never changes, so its bytes stay
- * right for as long as the object lives, and a write encodes only what changed since the last one. Cached strings
- * wouldn't do: joining them back into one 133 KB string per write allocated twice what JSON.stringify did. 2026-11-14
- * (2.0.2-beta.1, live mix): stringifying the whole inbox, ~20 writes a minute, was 26.5 of the inbox's 76 MB per 5 min.
+ * UTF-8 of each part in order (writev), from a cached buffer per saved (frozen) value, its key in front: each entry, and
+ * each top-level field (briefOrigins is 26 KB). The saved state is deep-frozen and a frozen object never changes, so its
+ * bytes stay right for as long as the object lives, and a write encodes only what changed since the last one. Cached
+ * strings wouldn't do: joining them back into one 133 KB string per write allocated twice what JSON.stringify did.
+ * 2026-11-14 (2.0.2-beta.1, live mix): stringifying the whole inbox, ~20 writes a minute, was 26.5 of the inbox's 76 MB
+ * per 5 min. The buffers are kept, so each has memory of its own (a-kept-buffer-owns-its-memory), and an entry's key
+ * goes with its entry: no list of keys outlives the agents.
  */
-const frozenBytes = new WeakMap<object, Buffer>();
-const keyBytes = new Map<string, Buffer>();
+const frozenBytes = new WeakMap<object, { key: string; bytes: Buffer }>();
 const OPEN = Buffer.from("{"), CLOSE = Buffer.from("}"), COMMA = Buffer.from(",");
-function valueBytes(value: unknown): Buffer | undefined {
+/** `"key":value` as JSON.stringify writes it in an object; undefined for a value it leaves out. */
+function memberBytes(key: string, value: unknown): Buffer | undefined {
   const frozen = value !== null && typeof value === "object" && Object.isFrozen(value);
   const cached = frozen ? frozenBytes.get(value) : undefined;
-  if (cached) return cached;
+  if (cached?.key === key) return cached.bytes;
   const text = JSON.stringify(value);
   if (text === undefined) return undefined;
-  const bytes = Buffer.from(text);
-  if (frozen) frozenBytes.set(value, bytes);
-  return bytes;
-}
-function memberKey(key: string): Buffer {
-  let bytes = keyBytes.get(key);
-  if (!bytes) { bytes = Buffer.from(`${JSON.stringify(key)}:`); keyBytes.set(key, bytes); }
+  if (!frozen) return Buffer.from(`${JSON.stringify(key)}:${text}`);
+  const bytes = ownBytes(JSON.stringify(key), ":", text);
+  frozenBytes.set(value, { key, bytes });
   return bytes;
 }
 /** JSON.stringify of a plain object as parts: members in insertion order, undefined, functions and symbols left out. */
-function objectParts(value: Record<string, unknown>, out: Buffer[], member: (v: unknown, out: Buffer[]) => boolean): void {
+function objectParts(value: Record<string, unknown>, out: Buffer[], nested?: string): void {
   out.push(OPEN); let first = true;
   for (const key of Object.keys(value)) {
-    const at = out.length;
+    const inside = key === nested, bytes = inside ? Buffer.from(`${JSON.stringify(key)}:`) : memberBytes(key, value[key]);
+    if (!bytes) continue;
     if (!first) out.push(COMMA);
-    out.push(memberKey(key));
-    if (member(value[key], out)) first = false; else out.length = at;
+    first = false; out.push(bytes);
+    if (inside) objectParts(value[key] as Record<string, unknown>, out);
   }
   out.push(CLOSE);
 }
-const pushValue = (v: unknown, out: Buffer[]): boolean => { const b = valueBytes(v); if (b) out.push(b); return !!b; };
 /** inbox.json's bytes, in parts: the same bytes as Buffer.from(JSON.stringify(state)). */
 export function inboxJsonParts(state: InboxState): Buffer[] {
   const out: Buffer[] = [];
-  objectParts(state as Record<string, unknown>, out, (v, o) => {
-    if (v !== state.entries) return pushValue(v, o);
-    objectParts(state.entries as Record<string, unknown>, o, pushValue);
-    return true;
-  });
-  // Agent ids come and go: keep the key cache to the keys this inbox has.
-  if (keyBytes.size > 4 * (Object.keys(state.entries).length + 32)) keyBytes.clear();
+  objectParts(state as Record<string, unknown>, out, "entries");
   return out;
 }
 /**
