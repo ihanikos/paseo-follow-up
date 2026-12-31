@@ -1,1 +1,2 @@
 - Merging a pull request or asking for a review no longer fails after a while when you signed in to GitHub with a new GitHub CLI.
+- When your GitHub login ran out for good, Settings says so and has Sign in, also when the GitHub CLI no longer says why.

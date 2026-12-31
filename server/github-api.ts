@@ -5,7 +5,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { GithubOffError } from "../shared/github-setup";
-import { githubSetup, type GithubSetup } from "./github-setup";
+import { githubSetup, loginEnded, type GithubSetup } from "./github-setup";
 import { githubContext, githubUsage, type GithubUsage } from "./github-usage";
 import { bucketKey } from "../shared/github-usage";
 
@@ -47,8 +47,8 @@ export function cliApi(run: (args: string[], repo: string) => Promise<string>): 
   };
 }
 
-/** `noToken`: gh gave none, which says nothing about what the account can see. */
-export class GithubAuthError extends Error { constructor(message: string, readonly noToken = false) { super(message); } }
+/** `noToken`: gh gave none, which says nothing about what the account can see. `ended`: gh said the login ended, so there is none to give any more. */
+export class GithubAuthError extends Error { constructor(message: string, readonly noToken = false, readonly ended = false) { super(message); } }
 
 /** A write that never went out: whose it would be couldn't be told (`OwnerToken.settle`). */
 export class UnsettledError extends Error {}
@@ -111,10 +111,11 @@ export function ghAccountToken(environment: NodeJS.ProcessEnv = process.env, run
   return async (account: string | null): Promise<string> => {
     if (!account && (environment.GH_TOKEN || environment.GITHUB_TOKEN)) return (environment.GH_TOKEN || environment.GITHUB_TOKEN)!;
     const { env, bin } = realGh(environment);
-    const ask = async (from: NodeJS.ProcessEnv) => (await run(bin, ["auth", "token", ...(account ? ["--user", account] : [])], from).catch(() => "")).trim();
+    let ended = false;
+    const ask = async (from: NodeJS.ProcessEnv) => (await run(bin, ["auth", "token", ...(account ? ["--user", account] : [])], from).catch(error => { ended ||= loginEnded(error); return ""; })).trim();
     const folder = account ? added?.()?.folder(account) : null;
     const token = await ask(env) || folder && await ask({ ...env, GH_CONFIG_DIR: folder });
-    if (!token) throw new GithubAuthError(account ? `No GitHub token for the gh account ${account}; sign in with gh auth login` : "No GitHub token for this repository's owner; sign in with gh auth login", true);
+    if (!token) throw new GithubAuthError(account ? `No GitHub token for the gh account ${account}; sign in with gh auth login` : "No GitHub token for this repository's owner; sign in with gh auth login", true, ended);
     return token;
   };
 }
@@ -218,7 +219,7 @@ const limitError = (resetAt: number, status: number) => Object.assign(new Error(
 /** Conditional REST reads (invariant 439): kept answers per (token, URL), at most this many and this large. */
 export const ETAG_ENTRIES = 200;
 export const ETAG_TEXT_MAX = 512 * 1024;
-export function httpApi(o: { usage?: GithubUsage; setup?: Pick<GithubSetup, "current" | "invalidate"> | null; tokens?: TokenSource; accountToken?: (account: string | null) => Promise<string>; status?: () => Promise<string>; added?: () => AddedAccounts | null; env?: NodeJS.ProcessEnv; request?: typeof fetch; base?: string; timeoutMs?: number; now?: () => number; log?: (line: string) => void } = {}): GithubApi & AccountReads & RestSend & OwnerToken {
+export function httpApi(o: { usage?: GithubUsage; setup?: Pick<GithubSetup, "current" | "invalidate"> & Partial<Pick<GithubSetup, "noteEnded">> | null; tokens?: TokenSource; accountToken?: (account: string | null) => Promise<string>; status?: () => Promise<string>; added?: () => AddedAccounts | null; env?: NodeJS.ProcessEnv; request?: typeof fetch; base?: string; timeoutMs?: number; now?: () => number; log?: (line: string) => void } = {}): GithubApi & AccountReads & RestSend & OwnerToken {
   const tokens = o.tokens ?? ghTokens(process.env, ghRun, o.added);
   const accountToken = o.accountToken ?? ghAccountToken(process.env, ghRun, o.added);
   const request = o.request ?? fetch;
@@ -230,7 +231,7 @@ export function httpApi(o: { usage?: GithubUsage; setup?: Pick<GithubSetup, "cur
   // GithubOffError at once, with nothing spawned, retried or logged. A lookup that fails while GitHub reads as on asks
   // the setup to check again, so a sign-out is noticed once, not on every read.
   const setup = o.setup === undefined ? null : o.setup;
-  const lookup = (key: string) => key.startsWith("@") ? accountToken(key.slice(1) || null) : tokens(key);
+  const lookup = (key: string) => (key.startsWith("@") ? accountToken(key.slice(1) || null) : tokens(key)).catch((error: unknown) => { if (error instanceof GithubAuthError && error.ended) setup?.noteEnded?.(); throw error; });
   const token = async (key: string): Promise<string> => {
     if (setup) { const state = await setup.current(); if (!state.on) throw new GithubOffError(state.off); }
     let value = cache.get(key);
