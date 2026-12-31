@@ -16,6 +16,7 @@ import { usePagedList } from "./paged-list";
 import { tint } from "./theme";
 import type { Colors } from "./theme";
 import { RichText } from "./rich-text";
+import { closesDialog } from "./pr-panel";
 import { SkeletonText, skeletonColor } from "./motion";
 import { useDetailPending } from "./workspace-data";
 import { dateText } from "../shared/kept-intl";
@@ -132,7 +133,7 @@ function RepairSheet({ row, w, strip, theme, compact, onClose }: { row: RepairRo
     finally { setSaving(false); void cache.invalidateQueries({ queryKey: workspaceKey(w.id) }); }
   };
   const where = row?.to ? ` · for ${row.to}, ${OWNER_FREE}` : row?.state === "queued" && strip?.phase === "queued" ? ` · in the next message to ${strip.to}${strip.reason === SETTLE_REASON && strip.at ? `, at ${clock(strip.at)}` : ""}` : row?.state === "sent" && strip?.phase === "sent" ? ` · ${stripLine(strip).lead.toLowerCase()}${strip.at ? ` at ${clock(strip.at)}` : ""}` : "";
-  return <Modal title="Repair" icon={<Icon name="Wrench" size={18} color={c.foreground} />} open={!!row} onOpenChange={next => { if (!next) onClose(); }}>
+  return <Modal title="Repair" icon={<Icon name="Wrench" size={18} color={c.foreground} />} open={!!row} onOpenChange={closesDialog(onClose)}>
     <Modal.Content contentContainerStyle={{ padding: compact ? 16 : 20, gap: 14 }}>
       {row && <>
         <View style={{ gap: 6 }}>

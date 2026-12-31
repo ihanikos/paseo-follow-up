@@ -8,6 +8,7 @@ import { Pressable, Text } from "./text";
 import { Button, focusRing, type Theme } from "./kit";
 import { Spinner } from "./motion";
 import { RichText, monoFamily } from "./rich-text";
+import { closesDialog } from "./pr-panel";
 import { isLight, raised, runningColor, withAlpha, type Colors } from "./theme";
 import { FloatingSurface } from "./floating-surface";
 import { useMarked, useMarkedOnScreen } from "./on-screen";
@@ -590,7 +591,7 @@ export function PeekHost({ where, theme, compact, openAgent, names, chatBeside =
         </View>
       </FloatingSurface>}
       {sheet && questions && questionOfPeek(sheet) && <Modal title={(() => { const at = questionOfPeek(sheet)!; const f = questions(at.workspaceId, at.questionId); return f ? f.question.title : "Question"; })()}
-        open onOpenChange={o => { if (!o) setSheet(null); }}>
+        open onOpenChange={closesDialog(() => setSheet(null))}>
         <Modal.Content contentContainerStyle={{ padding: compact ? 16 : 20 }}>
           <QuestionPeek key={sheet} id={sheet} theme={theme} compact questions={questions} onGone={closeSheet} />
         </Modal.Content>

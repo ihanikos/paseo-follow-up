@@ -46,6 +46,7 @@ import { OptionList, OptionRow } from "./option-list";
 import { mergedColor, tint, withAlpha, type Colors } from "./theme";
 import { activityKey, overviewKey, workspaceKey } from "./keys";
 import { RichText } from "./rich-text";
+import { closesDialog } from "./pr-panel";
 import { QuestionTitle } from "./question-title";
 import { AskRefs, useAskPrs } from "./ask-refs";
 import { questionSpoken } from "../shared/question-title";
@@ -650,7 +651,7 @@ export function QuestionSheet({ workspace: w, questionId, theme, compact, onClos
   const color = !q ? c.foregroundMuted : q.answer ? c.statusSuccess : q.closed ? c.foregroundMuted : c.statusWarning;
   // The sheet's title bar takes only a string and cuts a long title to one line, so the body opens with the whole title
   // and its number muted after it (invariant 274).
-  return <Modal title={q ? q.title : "Question"} icon={<Icon name={q?.answer ? "MessageCircleReply" : "MessageCircleQuestion"} size={18} color={color} />} open={!!q} onOpenChange={next => { if (!next) onClose(); }}>
+  return <Modal title={q ? q.title : "Question"} icon={<Icon name={q?.answer ? "MessageCircleReply" : "MessageCircleQuestion"} size={18} color={color} />} open={!!q} onOpenChange={closesDialog(onClose)}>
     <Modal.Content contentContainerStyle={{ padding: compact ? 16 : 20 }}>
       {q && <QuestionTitle accessibilityRole="header" question={q} colors={c} style={text(c, compact).label} />}
       {q && <QuestionBody key={q.id} workspace={w} question={q} theme={theme} compact={compact} openAgent={openAgent} onClose={onClose} dismissAt={compact ? "top" : "foot"} />}

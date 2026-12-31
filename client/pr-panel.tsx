@@ -1,7 +1,7 @@
 import { createContext, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore, type ComponentType, type ReactNode } from "react";
 import type { PluginClientContext } from "@getpaseo/plugin/client";
 import { Platform, View, useWindowDimensions } from "react-native";
-import { Layer, layerRoot, type LayerNode } from "./layer";
+import { hostOverlayUp, Layer, layerRoot, type LayerNode } from "./layer";
 import { PrLinkTheme, type PrRoom } from "./pr-link-seam";
 import { useTopInset, type Theme } from "./kit";
 import { isLight, raised } from "./theme";
@@ -161,7 +161,9 @@ export function openPanel(content: PanelContent): boolean {
   // An owner settled its own as its PR opened: the open one pressed again in a smaller window stays as it is.
   const sheet = content.own ?? sheetWindow();
   const from = { content, sheet, turn: ++turns, press: {}, ...(inside ? { opener: was.opener, says: was.says } : { opener, says: saysOf(opener) }) };
-  const box = !!was && was.host === host && was.sheet === sheet && !was.content.own === !content.own;
+  // Pressed outside what the panel stands beside (a dialog over the view): inside the view, or under that dialog, it would not be seen.
+  const away = !inside && !!opener?.isConnected && !!node && !beside()?.contains(opener) && (!!host.frame()?.contains(node) || !!(node.compareDocumentPosition(opener) & 4));
+  const box = !!was && !away && was.host === host && was.sheet === sheet && !was.content.own === !content.own;
   if (box && inside) set({ ...was, ...from });
   else set({ ...from, id: box ? was.id : ++ids, spot: ++ids, again: !!was && prOf(was) === prOf(from), host, beside, scrolls: was?.host === host ? was.scrolls.filter(s => !moved(s)).map(s => ({ ...s, at: undefined })) : scrollsIn(host.frame()) });
   if (was && was.content !== content) was.content.closed?.();
@@ -339,6 +341,32 @@ function escape(e: { key: string; repeat?: boolean; isComposing?: boolean; targe
   if (!used) closePanel();
 }
 
+/**
+ * Paseo's own dialog pulls any focus outside it back in, except from a modal that takes it back in that same moment. A
+ * panel over one does, so it can be typed in: once for each focus it gets, so two that both pull never go on.
+ */
+let had: El | null = null, taking = false;
+const hold = (e: { target: unknown }) => {
+  if (taking) return;
+  const at = e.target as El | null, back = had;
+  had = null;
+  if (node?.contains(at)) { had = at; setTimeout(() => { if (had === at) had = null; }); return; }
+  if (!back || returning || !hostOverlayUp() || covered(win()!.document!)) return;
+  taking = true;
+  try { back.focus({ preventScroll: true }); } finally { taking = false; }
+};
+
+/**
+ * `onOpenChange` of a dialog of Paseo's that a PR can be pressed in. The app's key handler has Esc before any plugin and
+ * closes its top dialog on it, so the panel over that dialog takes that Esc here, as it does any other.
+ */
+export const closesDialog = (close: () => void) => (next: boolean) => {
+  if (next) return;
+  const e = (globalThis as { event?: Parameters<typeof escape>[0] & { type: string } }).event;
+  if (e?.type === "keydown" && e.key === "Escape") { escape(e); if (release) return; }
+  close();
+};
+
 // ---------- the surfaces ----------
 
 /** The opener's box and its ancestors' up to `root`, inner first. */
@@ -378,10 +406,10 @@ function useHost(frame: { current: unknown }, room: boolean, on: boolean, kind?:
     if (!on) return;
     hosts.push(host);
     const w = win();
-    if (hosts.length === 1 && w) { w.addEventListener("pointerdown", press, true); w.addEventListener("keydown", press, true); w.addEventListener("keydown", escape, true); }
+    if (hosts.length === 1 && w) { w.addEventListener("pointerdown", press, true); w.addEventListener("keydown", press, true); w.addEventListener("keydown", escape, true); w.addEventListener("focusin", hold, true); }
     return () => {
       hosts.splice(hosts.indexOf(host), 1);
-      if (!hosts.length && w) { w.removeEventListener("pointerdown", press, true); w.removeEventListener("keydown", press, true); w.removeEventListener("keydown", escape, true); pressed = null; }
+      if (!hosts.length && w) { w.removeEventListener("pointerdown", press, true); w.removeEventListener("keydown", press, true); w.removeEventListener("keydown", escape, true); w.removeEventListener("focusin", hold, true); pressed = null; }
       if (open?.host === host) handOn(host);
     };
   }, [host, on]);
@@ -491,11 +519,11 @@ export function usePanelSlot(key: string | null, press: object | null, label: st
   const closed = useRef(onClose); closed.current = onClose;
   const content = () => { const c: PanelContent = { label, pr: key ?? undefined, draw, own, by: press, closed: () => { if (mine.current === c) { mine.current = null; closed.current(); } } }; return c; };
   // The press this one opened. A kept press that opened a PR before (its view, row or popover went, or the PR left) is spent.
-  const by = useRef<object | null>(null), spent = () => !!key && !!press && presses.has(press) && by.current !== press;
+  const by = useRef<object | null>(null), spent = () => !!press && presses.has(press) && (!key || by.current !== press);
   useEffect(() => {
     const was = mine.current; mine.current = null;
     // A second live copy of the owner (Paseo can mount a popover's content twice) leaves the press to the one that has it open.
-    if (!key || spent()) { by.current = null; setDraws(null); if (key && open?.content.by === press) return; if (was) closePanel(was); if (key) onClose(); return; }
+    if (!key || spent()) { by.current = null; setDraws(null); if (key && open?.content.by === press) return; const over = spent(); if (was) closePanel(was); if (over) onClose(); return; }
     if (press) presses.add(by.current = press);
     const c = content(), ok = openPanel(c);
     if (ok) mine.current = c; else if (was) dropPanel(was);
@@ -503,7 +531,7 @@ export function usePanelSlot(key: string | null, press: object | null, label: st
   }, [key, press]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => () => { const was = mine.current; mine.current = null; if (was) dropPanel(was); }, []);
   useEffect(() => { if (!mine.current || own) return; const next = content(); if (updatePanel(mine.current, next)) mine.current = next; });
-  return { beside: !!key && draws !== key, own, close: () => { if (mine.current) closePanel(mine.current); else closed.current(); } };
+  return { beside: key ? draws !== key : spent(), own, close: () => { if (mine.current) closePanel(mine.current); else closed.current(); } };
 }
 
 function Sheet({ theme, open: o }: { theme: Theme; open: Open }) { return <Press.Provider value={o.press}><PrLinkTheme theme={theme}>{o.content.draw({ width: 390, sheet: true, onClose: close })}</PrLinkTheme></Press.Provider>; }
