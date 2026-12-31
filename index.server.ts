@@ -2724,7 +2724,7 @@ export default function contribute(host: PluginServerContext) {
    * token for one, pasted or in a file, while that is another host. A line it already has stays (its new token too).
    */
   const lineGoesHere = async (line: { status(): Promise<{ connected: boolean }> }) => {
-    await fleet.load();
+    await fleet.known();
     if (oneHost() || (await line.status()).connected) return;
     throw new Error(`The Assistant runs on ${fleet.record()?.assistantLabel || "another host"}. Set this up there, in Follow-up's settings under Connections. Nothing was read or saved here.`);
   };
@@ -3458,7 +3458,7 @@ export default function contribute(host: PluginServerContext) {
   });
   const storedChats = hostAtLeast(STORED_CHATS_SINCE, () => withDaemon(async client => (client as ServerInfoClient).getLastServerInfoMessage?.()));
   overseer = new Overseer({ directory, store, storedChats, ownIdeas: async () => { const s = await questionSettings.read(); return s.status === "ready" ? s.values.own_ideas : "ask"; }, launch: helperLaunch, inbox, handoffs, turnStart: id => turnsSeen.open(id) ? turnStartedAt.get(id) ?? null : null,
-    fleet: { elsewhere: () => oneHost() ? null : fleet.record()?.assistantLabel || fleet.record()?.assistantHost || null, merged: rows => fleet.merged(rows), hostOfAgent: id => fleet.hostOfAgent(id) as never, queue: (host, agentId, text, by) => fleet.queue(host, agentId, text, by), record: () => fleet.record(), queueDispatch: (host, input, text, start) => fleet.queueDispatch(host, input, text, start) }, titles: renameDaemon(withDaemon as never, () => gateway.directory.markDirty()), agentTitle: async id => (await api.agents.ref(id).refresh())?.agent.title ?? null, renameAgent: (agentId, name) => withDaemon(c => c.updateAgent(agentId, { name })), renameProject: async (projectId, name) => { if (await withDaemon(async c => { if (typeof c.renameProject !== "function") return false; await c.renameProject(projectId, name); return true; })) gateway.directory.markDirty(); }, enqueue: (agentId, text, messageId, by, from) => enqueueMessage(agentId, text, messageId, by, [], from),
+    fleet: { elsewhere: () => fleet.elsewhere(), merged: rows => fleet.merged(rows), hostOfAgent: id => fleet.hostOfAgent(id) as never, queue: (host, agentId, text, by) => fleet.queue(host, agentId, text, by), record: host => fleet.recordFor(host), queueDispatch: (host, input, text, start) => fleet.queueDispatch(host, input, text, start) }, titles: renameDaemon(withDaemon as never, () => gateway.directory.markDirty()), agentTitle: async id => (await api.agents.ref(id).refresh())?.agent.title ?? null, renameAgent: (agentId, name) => withDaemon(c => c.updateAgent(agentId, { name })), renameProject: async (projectId, name) => { if (await withDaemon(async c => { if (typeof c.renameProject !== "function") return false; await c.renameProject(projectId, name); return true; })) gateway.directory.markDirty(); }, enqueue: (agentId, text, messageId, by, from) => enqueueMessage(agentId, text, messageId, by, [], from),
     // A relayed request (shared/relay.ts): recorded as a Your-questions request of an agent that has context_reply
     // (an-ask-goes-only-to-an-agent-that-can-answer-it); the Assistant enqueues the relay with the request's id.
     relay: async ({ agentId, ask, origin }) => {
@@ -3493,7 +3493,7 @@ export default function contribute(host: PluginServerContext) {
       return { started, current, next: `${started ? "Re-ranking started" : "A ranking is already running"}; it takes about a minute and Home updates by itself. Tell the developer that in one line, with the current top two or three if they asked what to work on.` };
     } });
   const overseerStatus = async () => {
-    const [kept, info] = await Promise.all([overseer!.state(), overseer!.agentInfo(), fleet.load()]);
+    const [kept, info] = await Promise.all([overseer!.state(), overseer!.agentInfo(), fleet.known()]);
     // Another host has the Assistant (invariant 478): the one kept here was archived, so nothing opens it or asks it.
     const s = oneHost() ? kept : { ...kept, agentId: null, workspaceId: null, startedAt: null, error: null };
     // Labels from the last catalog Settings read (never fetched here: this is polled), so both surfaces say the same.
@@ -4069,7 +4069,7 @@ export default function contribute(host: PluginServerContext) {
   // a-press-runs-its-plan: the starts on the Assistant's cards.
   const heldPlans: HeldPlans = new HeldPlans({
     store, dispatch: dispatcher, requests: new AskedStarts({ directory }), handoffs: { started: h => handoffs?.started(h) ?? Promise.resolve() },
-    elsewhere: async () => { await fleet.load(); return fleet.outbox(); },
+    elsewhere: async () => { await fleet.known(); return fleet.outbox(); },
     send: questionId => engine.sendAnswer(ASSISTANT_KEY, questionId),
     arrived: async d => arrival({ to: d.to, assistant: (await overseer!.state()).agentId, sentAt: Date.parse(d.at), inChat: d.to && d.messageId ? await gateway.arrivedMessage(d.to, d.messageId, d.at, d.messageId) : null,
       turnStart: turnStartedAt.get(d.to ?? "") ?? null, endedTurn: endedTurnStart.get(d.to ?? "") ?? null, inTurn: d.to && turnsSeen.known(d.to) ? turnsSeen.open(d.to) : null }),
@@ -4385,7 +4385,7 @@ export default function contribute(host: PluginServerContext) {
   // (this host's own Assistant steps aside when another host's is chosen: archived, its daily messages kept), the
   // courier's rows both ways and the Assistant's sends queued for another host.
   handle(rpc.fleetFactsRpc, async () => {
-    await requireReady(); await fleet.load();
+    await requireReady(); await fleet.known();
     const s = await overseer!.state();
     const on = await overseerOn().catch(() => true);
     const sources = anySourceOn((await morningBriefStore.read().catch(() => null))?.sources.on ?? {});
@@ -4394,6 +4394,7 @@ export default function contribute(host: PluginServerContext) {
   });
   handle(rpc.setFleetRpc, async (input, { paseo }) => {
     await requireReady(); seen();
+    await fleet.known(); await overseer!.kept(); // stepping aside needs both: not readable now, nothing changes and the app tells again
     const before = oneHost();
     const { runsHere } = await fleet.set(input);
     let retired = false;
@@ -4423,7 +4424,7 @@ export default function contribute(host: PluginServerContext) {
   });
   handle(rpc.fleetOutboxAckRpc, async ({ delivered, failed, trying }) => { await requireReady(); await fleet.ack(delivered, failed ?? [], trying ?? []); return { ok: true }; });
   handle(rpc.assistantHostRpc, async () => {
-    await requireReady(); await fleet.load();
+    await requireReady(); await fleet.known();
     const r = fleet.record();
     const multiHost = fleet.multiHost();
     const hereLabel = r?.hosts.find(h => h.id === r.here)?.label ?? "this host";
@@ -5014,7 +5015,7 @@ export default function contribute(host: PluginServerContext) {
     projects: () => dispatchProjects(),
     catalog: () => providerCatalog.read(),
     dispatch: { preview: (input, actor) => dispatcher.preview(input, actor), dispatch: (input, actor) => dispatcher.dispatch(input, actor), wait: (id, ms) => dispatcher.wait(id, ms), records: () => dispatcher.records() },
-    fleet: { record: () => fleet.record(), queueDispatch: (host, input, text) => fleet.queueDispatch(host, input, text) },
+    fleet: { record: host => fleet.recordFor(host), queueDispatch: (host, input, text) => fleet.queueDispatch(host, input, text) },
     link: async workspaceId => workspaceLink(await serverIdFrom(paseoHome)(), workspaceId),
   });
   const agentActionDeps: AgentActionDeps = { startWorkspace, assistantElsewhere: async (caller, target, asked, input) => await overseer?.dispatchElsewhere(api, caller, target, asked, input) ?? null,
@@ -5024,7 +5025,7 @@ export default function contribute(host: PluginServerContext) {
         const read = await labelQueues.mergeLabels(repo), row = (await prWorkflowView()).repos.find(r => repoKey(r.repo) === repoKey(repo)), all = (...ls: (string | null | undefined)[]) => ls.filter((l): l is string => !!l);
         return read && { unsure: read.unsure && !row?.queueSetting, merge: all(...read.merge, row?.queue?.label, row?.queueSetting && "label" in row.queueSetting ? row.queueSetting.label : null, ...row?.queueLabels ?? []), fast: all(...read.fast, row?.queue?.fast, row?.queueSetting && "fast" in row.queueSetting ? row.queueSetting.fast : null, ...row?.queueOthers?.fast ?? []) };
       } },
-    fleet: { record: () => fleet.record(), queueDispatch: (host, input, text) => fleet.queueDispatch(host, input, text) }, timeZone: () => deviceZone.value, autoSendsHeld: () => !governor.allowsBackground(), store, prActions: actions, engine, inbox, priorities: priorityStore, about, agentSettings, wait: { status: currentWait }, outsideRuns, toolsOff: toolsOffRows, prWorkflows: () => prWorkflowView(), rpc: rpcBridge, approvals: agentApprovals, display: displayBridge, questions: questionsBridge, filters: filtersNow, installKind: () => onboarding.init().then(f => f.install, () => null), report: { run: (caller, args) => reportKit.reporter.run(caller, args) }, secrets: { ask: askSecrets }, agentTitle: async id => (await api.agents.ref(id).refresh().catch(() => null))?.agent?.title ?? null,
+    fleet: { record: host => fleet.recordFor(host), queueDispatch: (host, input, text) => fleet.queueDispatch(host, input, text) }, timeZone: () => deviceZone.value, autoSendsHeld: () => !governor.allowsBackground(), store, prActions: actions, engine, inbox, priorities: priorityStore, about, agentSettings, wait: { status: currentWait }, outsideRuns, toolsOff: toolsOffRows, prWorkflows: () => prWorkflowView(), rpc: rpcBridge, approvals: agentApprovals, display: displayBridge, questions: questionsBridge, filters: filtersNow, installKind: () => onboarding.init().then(f => f.install, () => null), report: { run: (caller, args) => reportKit.reporter.run(caller, args) }, secrets: { ask: askSecrets }, agentTitle: async id => (await api.agents.ref(id).refresh().catch(() => null))?.agent?.title ?? null,
     pins: {
       async read(workspaceId) {
         const w = await api.workspaces.ref(workspaceId).refresh().catch(() => null) as { name?: string; title?: string | null; pinnedAt?: string | null } | null | undefined;

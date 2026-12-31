@@ -229,7 +229,7 @@ export type AgentActionDeps = {
    */
   /** The Assistant's own dry run for a start on another host; null for any other agent. */
   assistantElsewhere?(caller: string, target: { hostId: string; label: string }, asked: string | undefined, input: NonNullable<OutboxItem["dispatch"]>): Promise<object | null>;
-  fleet?: { record(): FleetRecord | null; queueDispatch(host: { hostId: string; label: string }, input: NonNullable<OutboxItem["dispatch"]>, text: string): Promise<{ id: string }> };
+  fleet?: { /** Throws for a named `host` while the hosts can't be read. */ record(host?: string): FleetRecord | null; queueDispatch(host: { hostId: string; label: string }, input: NonNullable<OutboxItem["dispatch"]>, text: string): Promise<{ id: string }> };
   /** The resource governor holds auto-sends machine-wide: queued Sending rows say they go out when it eases. */
   autoSendsHeld?: () => boolean;
   /** The developer's IANA timezone, as their Follow-up client last reported it: snooze's "tonight"/"tomorrow" use it. */
@@ -964,7 +964,7 @@ export class AgentActions {
     const actor = agentActor(caller, await this.d.agentTitle?.(caller).catch(() => null));
     const { dry_run: _dry, planId: _p, confirm: _c, images: paths, host, ...input } = args;
     // dispatch-starts-on-the-chosen-host (invariant 505): `host` names where it starts; another host's is queued for it.
-    const fleet = this.d.fleet?.record() ?? null;
+    const fleet = this.d.fleet?.record(host) ?? null;
     const where = resolveDispatchHost(host, fleet, tool);
     if (where.kind === "refused") throw new Error(where.message);
     const hosts = hostsForDryRun(fleet);
