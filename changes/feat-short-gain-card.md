@@ -1,1 +1,1 @@
-- A card that lets agents do more on pull requests in many repositories at once now fits: a short title, the steps as a list, and repositories as a count.
+- An agent that asks to handle pull requests on its own in all your repositories now gets a card for it. Before, that was refused as too long and no card came. The card has a short title and the steps as a list.
