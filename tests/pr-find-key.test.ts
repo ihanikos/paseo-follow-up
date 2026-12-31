@@ -85,6 +85,12 @@ test("in the PR beside the list it is the browser's find; the desktop app has no
   assert.deepEqual(w.press(w.paneField, {}, desktop), LEFT, "a comment keeps its caret on the desktop too");
 });
 
+test("in the PR panel docked in the page it stays the panel's, on the desktop too, as in a dialog", () => {
+  const w = world(), panel = new El(w.root, "DIV", "[data-follow-pr-panel]");
+  for (const desktop of [false, true]) for (const at of [panel, new El(panel, "BUTTON")]) assert.deepEqual(w.press(at, {}, { mac: true, desktop }), LEFT);
+  assert.deepEqual(w.press(w.row), TAKEN, "back on a row");
+});
+
 test("a held key opens the search once and never lets its repeat reach the browser's find", () => {
   const w = world();
   assert.deepEqual(w.press(w.field, { repeat: true }), { finds: 0, prevented: true });

@@ -237,6 +237,11 @@ test("the open PR pressed again keeps its tab and scroll, whatever width its sur
       assert.deepEqual([shown(), layers()], [1, to === 300 ? 1 : 0], `${from} to ${to}: another PR has the place its view has now`);
       await act(async () => { panel.closePanel(); }); await tick();
     }
+    // Closed, a PR has no place any more: opened again it gets the one its view has now.
+    const { panel, view, resize } = await copy([], { left: 0, width: 1160 }), press = () => act(async () => { panel.openPanel({ label: "Pull request #142", draw }); });
+    await press(); await act(async () => { panel.closePanel(); }); await tick(); await resize(300); await press();
+    assert.equal(view.root.findAll(n => n.type === "Modal").length, 1, "over the page, never squeezed into a 300 px view");
+    await act(async () => { panel.closePanel(); }); await tick();
   });
 });
 

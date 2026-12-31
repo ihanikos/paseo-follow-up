@@ -26,8 +26,9 @@ export function pageFindPress(e: FindEvent, find: PageFind, doc: FindDoc, env: {
   // A click on plain text focuses nothing: the selection's caret says which side of the split it landed on.
   const at = (target && target !== doc.body ? target : doc.getSelection?.()?.anchorNode ?? null) as (El & { parentElement?: El | null }) | null;
   const inPane = !!(at?.closest ? at : at?.parentElement)?.closest?.(`[data-testid="${find.pane}"]`);
+  // The PR panel docked in the page (client/pr-panel.tsx) keeps its keys, as a dialog over the page does.
   const owner = findOwner({
-    visible: surfaceVisible(root, doc), overlay: overlayOver(doc.querySelectorAll(OVERLAYS), root), ownField: !!field && target === field,
+    visible: surfaceVisible(root, doc), overlay: overlayOver(doc.querySelectorAll(OVERLAYS), root) || !!target?.closest?.("[data-follow-pr-panel]"), ownField: !!field && target === field,
     typing: !!target && (!!target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName ?? "") || !!target.closest?.(EDITOR_SELECTOR)),
     inPane, desktop: env.desktop,
   });
