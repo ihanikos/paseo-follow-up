@@ -99,6 +99,12 @@ type State = {
   theirs?: string[];
   /** A gap in the connection that isn't read back yet: from here on messages may be missing (docs/channels.md#slack-moved). */
   from?: string | null;
+  /** The Slack plugin was given the app, and hasn't said yet what it handled (`adopt`). */
+  lent?: true;
+  /** Everything up to here was handled: a file from before `stamps` doesn't name each one. */
+  old?: string;
+  /** Threads it handed back, whose replies are still to be read. */
+  adopted?: string[];
 };
 /** `read`: what went, as the filter left it; only of a send that went now. */
 export type SlackReplyResult = { sent: boolean; ts: string | null; duplicate?: true; filtered?: true; read?: SentWords };
@@ -114,6 +120,8 @@ const ANSWER_MS = 10 * 60_000;
 /** One clip end to end (download, decode, the engine): past this it fails, so a stuck engine never holds the batches. */
 export const TRANSCRIBE_MAX_MS = 10 * 60_000;
 const SEEN_KEPT = 1000, DELIVERED_KEPT = 200, THREADS_KEPT = 500, SENT_KEPT = 500, STAMPS_KEPT = 1000;
+/** Read back: the newest threads of this line, and as many of those the Slack plugin hands back. */
+const THREADS_READ = 20;
 /** An agent's messages kept per thread, and how many of the newest threads keep them whole. */
 const POSTS_KEPT = 5, WHOLE_KEPT = 50;
 /** A thread as saved until 2.11.0-beta.4: whoever answered in it last got the developer's next message. */
@@ -277,7 +285,7 @@ export class SlackInbound {
         s.acting = (s.acting ?? []).filter(k => k !== m.key); await this.save(); return null; // settled meanwhile
       }
       // The same message by another way: through the Slack plugin, or read back.
-      if (s.stamps?.includes(m.ts)) return null;
+      if (s.stamps?.includes(m.ts) || m.late && this.before(s, m.ts)) return null;
       s.seen = [...s.seen, m.key].slice(-SEEN_KEPT);
       this.stamp(s, m.ts);
       s.dm = m.dm;
@@ -376,6 +384,12 @@ export class SlackInbound {
   }
   private stamp(s: State, ts: string): void { if (isTs(ts)) s.stamps = [...s.stamps ?? [], ts].sort(compareTs).slice(-STAMPS_KEPT); }
 
+  private before(s: State, ts: string): boolean { return !!s.old && compareTs(ts, s.old) <= 0; }
+
+  /** The Slack plugin has the app from here on: what it handled is asked for when the app is back. */
+  async lend(): Promise<void> { await this.locked(async () => { const s = await this.current(); if (!s.lent) { s.lent = true; await this.save(); } }); }
+  /** The app was with the Slack plugin, which hasn't said yet what it handled. */
+  async lent(): Promise<boolean> { return this.locked(async () => !!(await this.current()).lent); }
   /** Up to where the messages are handled here, for whoever has the app next. */
   async handled(): Promise<Handled> {
     const s = await this.locked(() => this.current()), seen = [...new Set([...s.stamps ?? [], ...s.theirs ?? []])].sort(compareTs).slice(-STAMPS_KEPT);
@@ -387,7 +401,9 @@ export class SlackInbound {
       const s = await this.current();
       s.theirs = [...new Set([...s.theirs ?? [], ...h.seen])].sort(compareTs).slice(-STAMPS_KEPT);
       s.from = h.mark ?? s.from ?? null;
-      for (const root of h.threads) if (!s.threads.some(t => t.root === root)) s.threads = [{ root, words: "", posts: [] }, ...s.threads].slice(-THREADS_KEPT);
+      const fresh = h.threads.filter(root => !s.threads.some(t => t.root === root)).map(root => ({ root, words: "", posts: [] }));
+      s.threads = [...fresh, ...s.threads.slice(-(THREADS_KEPT - fresh.length))];
+      s.adopted = h.threads; delete s.lent;
       await this.save();
     });
   }
@@ -397,14 +413,14 @@ export class SlackInbound {
       const s = await this.current(), mark = s.from ?? s.stamps?.at(-1) ?? null;
       if (!s.dm || !mark) return null;
       if (s.from !== mark) { s.from = mark; await this.save(); }
-      return { dm: s.dm, mark, threads: s.threads.map(t => t.root).filter(isTs) };
+      return { dm: s.dm, mark, threads: [...new Set([...(s.adopted ?? []).slice(-THREADS_READ), ...s.threads.map(t => t.root).filter(isTs).slice(-THREADS_READ)])] };
     });
   }
   /** Everything since `mark` is read back. */
   async caughtUp(mark: string): Promise<void> {
-    await this.locked(async () => { const s = await this.current(); if (s.from === mark) { s.from = null; await this.save(); } });
+    await this.locked(async () => { const s = await this.current(); if (s.from === mark) { s.from = null; delete s.lent; delete s.adopted; await this.save(); } });
   }
-  async knowsMessage(ts: string): Promise<boolean> { const s = await this.read(); return !!s.stamps?.includes(ts) || !!s.theirs?.includes(ts); }
+  async knowsMessage(ts: string): Promise<boolean> { const s = await this.read(); return !!s.stamps?.includes(ts) || !!s.theirs?.includes(ts) || this.before(s, ts); }
 
   private begin(s: State, key: string): void { s.acting = [...(s.acting ?? []).filter(k => k !== key), key].slice(-SEEN_KEPT); this.running.add(key); }
   private unfinished(s: State, key: string): boolean { return !!s.acting?.includes(key) && !this.running.has(key); }
@@ -725,7 +741,7 @@ export class SlackInbound {
       item.target = ASSISTANT;
     }
     for (const batch of loaded.batches) batch.target = ASSISTANT;
-    loaded.stamps ??= stampsOf(loaded);
+    if (!loaded.stamps) { loaded.stamps = stampsOf(loaded); loaded.old = loaded.stamps.at(-1); }
     this.state = loaded;
     // A clip saved as transcribing with nothing running here (a restart, a reload after a failed save) starts again.
     for (const item of loaded.items) if (item.transcribing || item.fetching) queueMicrotask(() => { this.clip(item.key); this.fetch(item.key); });
@@ -735,11 +751,11 @@ export class SlackInbound {
   private async current(): Promise<State> {
     const s = await this.read();
     const app = await this.o.app();
-    if (app !== null && (s.app ?? null) !== app) { s.seen = []; s.threads = []; s.delivered = []; s.sent = []; s.dm = null; s.last = null; s.app = app; s.member = null; s.stamps = []; s.theirs = undefined; s.from = null; }
+    if (app !== null && (s.app ?? null) !== app) { s.seen = []; s.threads = []; s.delivered = []; s.sent = []; s.dm = null; s.last = null; s.app = app; s.member = null; s.stamps = []; s.theirs = undefined; s.from = null; delete s.old; delete s.adopted; delete s.lent; }
     if (this.o.member) {
       // The DM answers go to belongs to the member who wrote it: another member set since means none until they write.
       const member = await this.o.member();
-      if ((s.member ?? null) !== member) { if ((s.member ?? null) !== null || member === null) { s.dm = null; s.last = null; s.threads = []; s.stamps = []; s.theirs = undefined; s.from = null; } s.member = member; }
+      if ((s.member ?? null) !== member) { if ((s.member ?? null) !== null || member === null) { s.dm = null; s.last = null; s.threads = []; s.stamps = []; s.theirs = undefined; s.from = null; delete s.old; delete s.adopted; } s.member = member; }
     }
     return s;
   }

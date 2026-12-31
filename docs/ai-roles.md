@@ -276,7 +276,8 @@ it answers itself, bigger work goes to a new workspace.
   plain message opening `From the developer via the Assistant:`. Either way the agent knows whose words they are.
   When the Assistant's own chat couldn't be read, twice, it opens `From the Assistant. Follow-up couldn't check whether
   the developer wrote this:` instead (`UNCHECKED_PREFIX`), and the tool's reply says so. That is the Assistant's message
-  everywhere, also as plain text (`ASSISTANT_PREFIXES`), and answers no ask.
+  everywhere, also as plain text (`ASSISTANT_PREFIXES`), and answers no ask. The same goes for what it passes on of a
+  message nobody can say they wrote (`UNPROVEN_PREFIX`), and `record_answer` refuses when only such words came since the ask.
 - **Past conversations.** Transcript Search's native tools (`transcript_search_conversations`,
   `transcript_read_conversation`) reach the Assistant like any interactive Claude or Codex agent with a workspace;
   Follow-up adds nothing. The prompt points "when did we decide X" questions at them with scope `host`, since the
@@ -446,7 +447,8 @@ it answers itself, bigger work goes to a new workspace.
   - **How pull requests ship** (`server/workflow-words.ts`) is worked out from the saved workflows before and after the
     change. Letting agents merge, or reply and close threads, by themselves is said first and in those words, with what
     is so now. A workflow it names is shown with all it holds, and that is what the press is compared with. The save
-    compares once more (`shown`, `saveWorkflow`) and changes nothing when a workflow was edited in between. A workflow
+    compares once more (`shown`, `saveWorkflow`) and changes nothing when a workflow was edited in between. A card about
+    one repository's own fields is held to those fields only ([a press changes its own part](prs.md#what-an-agent-may-do-on-a-pull-request)). A workflow
     picked for a repository is a change where the rule picks the same one too: a later change of the rule tells them apart.
   - **The press** is recorded and made due in one write. `CardActs.run` then makes every dry run on that option again
     and compares `items`: targets, values, the message, the commit for a repair or a rerun, never ages or counts. One

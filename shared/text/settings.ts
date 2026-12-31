@@ -123,6 +123,7 @@ export default texts(() => ({
           enable_task_movers: ["Say on each task what it waits for", "Name of the Agents setting, as listed on the settings-sync card's list of what differs."],
           enable_task_nudges: ["Tell the main agent about tasks nobody works on", "Name of the Agents setting, as listed on the settings-sync card's list of what differs."],
           enable_task_updates: ["Tell the main agent about task updates together", "Name of the Agents setting, as listed on the settings-sync card's list of what differs."],
+          parked_wakes: ["Say what will wake a waiting task: dry run", "Name of the Agents setting, as listed on the settings-sync card's list of what differs."],
           task_updates: ["Tell the main agent about task updates together: dry run", "Name of the Agents setting, as listed on the settings-sync card's list of what differs."],
           outdated_asks: ["Close asks that are already settled: dry run", "Name of the Agents setting, as listed on the settings-sync card's list of what differs."],
           enable_landed_closes: ["Close a task once its pull requests are merged", "Name of the Agents setting, as listed on the settings-sync card's list of what differs."],
@@ -1009,6 +1010,8 @@ export default texts(() => ({
         "The same choice when the app's language is known. {{language}} is that language in its own name, e.g. \"Français\"."],
     },
     rows: {
+      about: ["About {{title}}",
+        "Accessible name of the (i) button beside a group's name on every Settings page: opens the group's tip. {{title}} is the group's name, already in the reader's language."],
       show: ["Show {{name}}'s settings",
         "Screen-reader label of a row's chevron: opens its options under it. {{name}} is the row's title (Slack)."],
       hide: ["Hide {{name}}'s settings",

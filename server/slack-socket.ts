@@ -137,12 +137,10 @@ export class SlackSocket {
     this.wake();
     await this.loop;
     this.loop = null;
-    const draining = this.draining;
-    if (draining) {
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      await Promise.race([draining, new Promise<void>(resolve => { timer = setTimeout(resolve, STOP_WAIT_MS); })]);
-      clearTimeout(timer);
-    }
+    // What was being handled, asked about or saved: whoever reads the journal next finds it as it stays.
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([Promise.all([this.draining, this.taking.then(() => this.lock)]), new Promise<void>(resolve => { timer = setTimeout(resolve, STOP_WAIT_MS); })]);
+    clearTimeout(timer);
   }
 
   private async run(): Promise<void> {
@@ -262,7 +260,9 @@ export class SlackSocket {
       const close = () => { try { socket.close(1000); } catch { /* closed */ } done(); };
       // Allowed only until then (a move being tried), unless the record says otherwise by that time.
       if (may.again !== null) ends = setTimeout(() => { void this.may().then(m => { if (!m.may) close(); }, close); }, this.until(may.again));
+      const failures = this.status_.failures;
       socket.addEventListener("message", event => {
+        if (settled) return; // over for this line: neither saved nor acked, so Slack sends it again
         let m: Envelope & { connection_info?: { app_id?: string } };
         try { m = JSON.parse(String(event.data)); } catch { return; }
         if (m.type === "hello") {
@@ -270,17 +270,23 @@ export class SlackSocket {
           this.status_ = { state: "connected", failures: 0, lastError: null, lastOkAt: (this.o.now ?? Date.now)(), retryInMs: null };
           const said = this.o.onHello?.(typeof m.connection_info?.app_id === "string" ? m.connection_info.app_id : null, may.recorded);
           // What it writes down about a gap has to be there before the first event after it is handled.
-          if (may.recorded && said) this.taking = this.taking.then(async () => { await said; }).catch(() => undefined);
+          // When it can't be, the connection closes: the next one tries again, and no event moves the gap's start meanwhile.
+          if (may.recorded && said) {
+            const noted = Promise.resolve(said).then(() => true, error => { this.o.log?.(`slack: a gap couldn't be written down: ${String((error as Error)?.message ?? error).slice(0, 200)}`); return false; });
+            this.taking = this.taking.then(async () => { if (await noted || settled) return; this.status_ = { ...this.status_, failures }; close(); });
+          }
           return;
         }
         if (m.type === "disconnect") { refresh = true; try { socket.close(1000); } catch { /* closed */ } return; }
         if (!m.envelope_id) return;
-        if (!may.recorded) { void this.receive(m, socket, token); return; }
+        if (!may.recorded) { void this.receive(m, socket, token, () => settled); return; }
         this.taking = this.taking.then(async () => {
           // Not this app's any more: not saved and not acked, so Slack gives it to whoever has the app.
-          if (settled || !(await this.may()).may) return close();
-          await this.receive(m, socket, token);
-        }).catch(error => { this.o.log?.(`slack: an event wasn't taken: ${String((error as Error)?.message ?? error).slice(0, 200)}`); });
+          if (settled) return;
+          const { may: still } = await this.may();
+          if (!still) return close();
+          if (!settled) await this.receive(m, socket, token, () => settled);
+        }).catch(error => { close(); this.o.log?.(`slack: an event wasn't taken: ${String((error as Error)?.message ?? error).slice(0, 200)}`); });
       });
       socket.addEventListener("close", () => done());
       socket.addEventListener("error", () => { try { socket.close(1000); } catch { /* closed */ } done(); });
@@ -288,10 +294,10 @@ export class SlackSocket {
   }
 
   /** The journal first, then the ack: a crash between them only means Slack sends it again (recognised by its key). */
-  private async receive(envelope: Envelope, socket: SocketLike, token: string): Promise<void> {
+  private async receive(envelope: Envelope, socket: SocketLike, token: string, over: () => boolean): Promise<void> {
     const key = envelopeKey(envelope);
     try {
-      if (key) await this.record(token, key, { envelope_id: envelope.envelope_id, type: envelope.type, payload: envelope.payload });
+      if (key && !await this.record(token, key, { envelope_id: envelope.envelope_id, type: envelope.type, payload: envelope.payload }, over)) return;
       socket.send(JSON.stringify({ envelope_id: envelope.envelope_id }));
     } catch (error) {
       // Not acked: Slack retries it.
@@ -301,12 +307,15 @@ export class SlackSocket {
     this.drain(token);
   }
 
-  private async record(token: string, key: string, envelope: Envelope): Promise<void> {
-    await this.locked(async () => {
+  /** False: the connection it came over ended before its turn, so it isn't kept. */
+  private async record(token: string, key: string, envelope: Envelope, over: () => boolean): Promise<boolean> {
+    return this.locked(async () => {
+      if (over()) return false;
       const j = this.journal ??= this.emptyJournal(token);
-      if (j.done.includes(key) || j.entries.some(e => e.key === key)) return;
+      if (j.done.includes(key) || j.entries.some(e => e.key === key)) return true;
       j.entries.push({ key, envelope, tries: 0, state: "pending", at: (this.o.now ?? Date.now)() });
       await this.saveJournal(j);
+      return true;
     });
   }
 

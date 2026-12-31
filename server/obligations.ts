@@ -1,4 +1,4 @@
-import { finishedTask } from "../shared/finished";
+import { finishedTask, taskStage } from "../shared/finished";
 import { checkedCommand } from "../shared/terminal-command";
 import { randomUUID } from "node:crypto";
 import type { Obligation, Workspace } from "../shared/model";
@@ -26,7 +26,7 @@ type Update = {
   command?: string;
   /** Background for whoever works it (Make a task: the question and its answer). Kept when an update leaves it out. */
   note?: string;
-  dependencyStage?: "merged" | "deployed"; enable_follow_up?: boolean; communication?: Pick<Communication, "threadUrl" | "recipient"> & Partial<Communication>;
+  dependencyStage?: "merged" | "deployed" | "released"; enable_follow_up?: boolean; communication?: Pick<Communication, "threadUrl" | "recipient"> & Partial<Communication>;
   trigger?: TaskTriggerInput | TaskTrigger | null;
   /** due-by-fact: when to look at it again, "YYYY-MM-DD" or an ISO time. An open task with no PRs gets RECHECK_DAYS out by default. */
   recheck?: string;
@@ -160,7 +160,7 @@ function applyUpdate(w: Workspace, input: Update): Obligation {
   const trigger = input.trigger === undefined ? existing?.trigger : storedTrigger(input.trigger, existing?.trigger, now);
   if (trigger?.event === "now" && (afterPrs.length || trigger.delayDays)) throw new Error("Now requires no PR dependencies or delay. Choose a merge/deploy trigger for delayed work.");
   if (trigger && (trigger.event === "merge" || trigger.event === "deploy") && !afterPrs.length) throw new Error("Select at least one owned PR for a merge/deploy trigger.");
-  const stage = trigger?.event === "merge" ? "merged" : trigger?.event === "deploy" ? "deployed" : dependencyStage ?? existing?.dependencyStage ?? "deployed";
+  const stage = trigger?.event === "merge" ? "merged" : trigger?.event === "deploy" ? "deployed" : dependencyStage ?? taskStage(existing ?? {});
   const followUp = enable_follow_up ?? (input.trigger !== undefined ? !!trigger : existing?.enable_follow_up ?? false);
   // due-by-fact: every open task knows what moves it. With no PRs that is a re-check date: the agent's, else
   // RECHECK_DAYS from this update (an update is the agent looking at it). A finished task records when.
@@ -174,7 +174,7 @@ function applyUpdate(w: Workspace, input: Update): Obligation {
   // The ask's own time: kept while the same ask stays blocked, new when the task blocks again or asks something else.
   const blockedAt = ask ? (existing?.status === "blocked" && existing.ask === ask ? existing.blockedAt : undefined) ?? new Date(now).toISOString() : undefined;
   const finishedAt = finished ? (existing && finishedTask(existing) ? existing.finishedAt : undefined) ?? new Date(now).toISOString() : undefined;
-  const record = { title, status, afterPrs, evidence: evidence || (destination ? `Reply to ${destination.recipient}: ${destination.threadUrl}` : ""), enable_follow_up: followUp, dependencyStage: stage, category: "follow_up" as const, ...(destination ? { communication: destination } : {}), ...(trigger !== undefined ? { trigger } : {}) };
+  const record = { title, status, afterPrs, evidence: evidence || (destination ? `Reply to ${destination.recipient}: ${destination.threadUrl}` : ""), enable_follow_up: followUp, dependencyStage: stage === "merged" ? "merged" as const : "deployed" as const, category: "follow_up" as const, ...(destination ? { communication: destination } : {}), ...(trigger !== undefined ? { trigger } : {}) };
   // Who is working on it: set whenever status is working (the named agent, else the caller); kept as history otherwise.
   const worker = status === "working" ? input.workingAgentId ?? input.caller ?? existing?.workingAgentId : input.workingAgentId ?? existing?.workingAgentId;
   if (worker) Object.assign(record, { workingAgentId: worker });
@@ -183,7 +183,7 @@ function applyUpdate(w: Workspace, input: Update): Obligation {
   if (existing) {
     const before = existing.revision;
     const reopened = ["done", "waived", "blocked"].includes(existing.status) && ["pending", "waiting"].includes(status);
-    if (reopened || existing.title !== title || JSON.stringify(existing.afterPrs) !== JSON.stringify(afterPrs) || existing.dependencyStage !== stage || JSON.stringify(existing.communication) !== JSON.stringify(destination) || JSON.stringify(existing.trigger) !== JSON.stringify(trigger) || existing.enable_follow_up !== followUp || (existing.ask ?? "") !== (ask ?? "") || existing.need !== needWithCommand || existing.recheckAt !== recheckAt) existing.revision++;
+    if (reopened || existing.title !== title || JSON.stringify(existing.afterPrs) !== JSON.stringify(afterPrs) || existing.dependencyStage !== record.dependencyStage || !!existing.untilReleased !== (stage === "released") || JSON.stringify(existing.communication) !== JSON.stringify(destination) || JSON.stringify(existing.trigger) !== JSON.stringify(trigger) || existing.enable_follow_up !== followUp || (existing.ask ?? "") !== (ask ?? "") || existing.need !== needWithCommand || existing.recheckAt !== recheckAt) existing.revision++;
     // a-task-s-card-keeps-its-title: a new name isn't a new ask, so the card the developer answered or dismissed still
     // stands for it and doesn't come back as a new one.
     if (ask && existing.status === "blocked" && existing.ask === ask && existing.title !== title) {
@@ -192,6 +192,7 @@ function applyUpdate(w: Workspace, input: Update): Obligation {
     // A changed ask is a new decision: what covered the old one doesn't cover it (syncTaskQuestions looks again).
     if ((existing.ask ?? "") !== (ask ?? "")) delete existing.coveredBy;
     Object.assign(existing, record);
+    if (stage === "released") existing.untilReleased = true; else delete existing.untilReleased;
     if (ask) existing.ask = ask; else delete existing.ask;
     if (needWithCommand) existing.need = needWithCommand; else delete existing.need;
     if (command) existing.command = command; else delete existing.command;
@@ -210,7 +211,7 @@ function applyUpdate(w: Workspace, input: Update): Obligation {
     else if (input.waitsFor && input.waitsFor !== existing.waitsFor?.url) existing.waitsFor = { url: input.waitsFor, at: new Date().toISOString() };
     return existing;
   }
-  const added = { ...record, ...(recheckAt ? { recheckAt } : {}), ...(finishedAt ? { finishedAt } : {}), ...(blockedAt ? { blockedAt } : {}), ...(ask ? { ask } : {}), ...(needWithCommand ? { need: needWithCommand } : {}), ...(command ? { command } : {}), ...(links.length ? { links } : {}), ...(text ? { text } : {}), ...(pointed && ask ? { coveredBy: pointed.id } : {}), ...(input.caller ? { createdBy: input.caller } : {}), ...(input.note ? { note: input.note } : {}), ...(input.touches?.length ? { touches: [...new Set(input.touches)] } : {}), ...(input.waitsFor ? { waitsFor: { url: input.waitsFor, at: new Date().toISOString() } } : {}), id: randomUUID(), revision: 0 };
+  const added = { ...record, ...(stage === "released" ? { untilReleased: true } : {}), ...(recheckAt ? { recheckAt } : {}), ...(finishedAt ? { finishedAt } : {}), ...(blockedAt ? { blockedAt } : {}), ...(ask ? { ask } : {}), ...(needWithCommand ? { need: needWithCommand } : {}), ...(command ? { command } : {}), ...(links.length ? { links } : {}), ...(text ? { text } : {}), ...(pointed && ask ? { coveredBy: pointed.id } : {}), ...(input.caller ? { createdBy: input.caller } : {}), ...(input.note ? { note: input.note } : {}), ...(input.touches?.length ? { touches: [...new Set(input.touches)] } : {}), ...(input.waitsFor ? { waitsFor: { url: input.waitsFor, at: new Date().toISOString() } } : {}), id: randomUUID(), revision: 0 };
   w.obligations.push(added); return added;
 }
 

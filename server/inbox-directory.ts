@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import { withDaemon, type Agent } from "./daemon";
-import { BACKSTOP_REFRESH_MS, DaemonDirectory } from "./directory";
+import { BACKSTOP_REFRESH_MS, DaemonDirectory, allAgents } from "./directory";
 import { cacheAge } from "../shared/cache-age";
 import type { AgentInfo, Directory } from "./inbox";
 import { isLoaded, liveStatus, waitingCount } from "./agent-load";
@@ -39,7 +39,7 @@ export function daemonDirectory(shared: DaemonDirectory = new DaemonDirectory(),
   const all = async () => {
     const rows = await shared.read();
     forgetParents();
-    return { agents: rows.agents.map(row => info(row.agent as Snapshot)), workspaces: rows.workspaces.filter(w => !w.archivingAt).map(w => ({ id: w.id, name: w.name })) };
+    return { agents: allAgents(rows).map(row => info(row.agent as Snapshot)), workspaces: [...rows.workspaces, ...rows.background ?? []].filter(w => !w.archivingAt).map(w => ({ id: w.id, name: w.name })) };
   };
   return {
     serverId: localServerId,

@@ -200,7 +200,7 @@ export function digestLine(r: WorkstreamRow): string {
 }
 
 /** Group order for listings: what needs the developer first, Quiet last. */
-const GROUP_RANK = new Map(HOME_GROUPS.map((g, i) => [g, i]));
+const GROUP_RANK = /* @__PURE__ */ (() => new Map(HOME_GROUPS.map((g, i) => [g, i])))();
 export function orderRows(rows: WorkstreamRow[]): WorkstreamRow[] {
   return [...rows].sort((a, b) => Number(!!a.dormant) - Number(!!b.dormant) || (GROUP_RANK.get(a.group)! - GROUP_RANK.get(b.group)!) || (b.priority?.score ?? -1) - (a.priority?.score ?? -1) || (b.activityAt ?? "").localeCompare(a.activityAt ?? "") || a.workspaceId.localeCompare(b.workspaceId));
 }

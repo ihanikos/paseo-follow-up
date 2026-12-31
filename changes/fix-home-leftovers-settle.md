@@ -1,0 +1,1 @@
+- Add reviewers no longer stays on a pull request that already has them when the agent's other pull requests still need some. A merge that couldn't be confirmed stops asking you to check it once the pull request is merged or closed.

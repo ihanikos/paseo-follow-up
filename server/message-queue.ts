@@ -1,7 +1,7 @@
 import { isAbsolute, join, relative } from "node:path";
 import { realpathNearest } from "./write-through";
 import { tmpdir } from "node:os";
-import { envelopeRank, MESSAGE_STUCK_MS, PASEO_UNREACHABLE, PROBE_MS, PROBE_SLOW_MS, PROBE_BACKOFF_AFTER_MS, envelopeText, ambiguousDelay, GONE_REASON, QUEUE_ATTEMPT_MS, QUEUE_CAP_MS, QUEUE_QUIET_MS, QUEUE_HANDED, QUEUE_RECENT, neverLeftDelay, queueFileSchema, queueItemSchema, type QueueFile, type QueueItem, type QueueItemInput, type NewQueueItem, type QueueKind, type DeliveryReceipt, deliveryReceipt } from "../shared/queue";
+import { envelopeRank, MESSAGE_STUCK_MS, PASEO_UNREACHABLE, PROBE_MS, PROBE_SLOW_MS, PROBE_BACKOFF_AFTER_MS, envelopeText, ambiguousDelay, GONE_REASON, QUEUE_ATTEMPT_MS, QUEUE_CAP_MS, QUEUE_QUIET_MS, QUEUE_HANDED, QUEUE_RECENT, neverLeftDelay, queueItemSchema, readQueue, writtenQueue, type QueueFile, type QueueItem, type QueueItemInput, type NewQueueItem, type QueueKind, type DeliveryReceipt, deliveryReceipt } from "../shared/queue";
 import { ConversationGone, DeliveryDeferred, idRefused, realTimers, stableMessageId, withDeadline, type Timers } from "./delivery";
 import { WriteBehind, type WriteHealth } from "./write-behind";
 import type { Workspace } from "../shared/model";
@@ -131,7 +131,7 @@ export class MessageQueue {
   constructor(readonly directory: string, private courier: Courier, o: { health?: WriteHealth; writeMs?: number; images?: QueueImages } = {}) {
     this.scale = queueTimeScale(directory);
     this.images = o.images ?? null;
-    this.writer = new WriteBehind<QueueFile>({ path: join(directory, QUEUE_FILE), encode: v => JSON.stringify(v), forget: () => undefined /* read once, by start-up, with the lock held; nothing is saved before that */, delayMs: o.writeMs ?? 1_000, health: o.health });
+    this.writer = new WriteBehind<QueueFile>({ path: join(directory, QUEUE_FILE), encode: v => JSON.stringify(writtenQueue(v)), forget: () => undefined /* read once, by start-up, with the lock held; nothing is saved before that */, delayMs: o.writeMs ?? 1_000, health: o.health });
   }
 
   register(kind: QueueKind, channel: Channel): void { this.channels.set(kind, channel); }
@@ -143,7 +143,7 @@ export class MessageQueue {
    */
   async load(): Promise<void> {
     let file: QueueFile = { version: 1, items: [], recent: [], handed: [], migrations: [] };
-    try { file = queueFileSchema.parse(JSON.parse(await this.writer.read())); }
+    try { file = readQueue(JSON.parse(await this.writer.read())); }
     catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") console.warn(`[follow-up] queue.json unreadable, starting empty: ${error instanceof Error ? error.message : String(error)}`); }
     for (const item of file.items) {
       // A stopped task's wake an older version left waiting: nothing sends those any more.

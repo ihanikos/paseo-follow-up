@@ -119,13 +119,13 @@ export function SettingsHostBar({ own, host, category, theme, compact }: { own: 
     const shown = (meeting && synced ? synced.notes : head.lines).map(l => ({ text: l, same: !!synced?.same && l === synced.same }));
     return <View style={{ gap: 10 }}>
       <HostsCard hosts={cardHosts} ownId={host.id} assistantId={assistantLabel ? assistantChoice()?.hostId ?? null : null} title={head.title} lines={shown} notice={notice} theme={theme} compact={compact} />
-      {links.length > 0 && <View style={{ flexDirection: "row", flexWrap: "wrap", columnGap: 12, paddingHorizontal: compact ? 0 : 5 }}>{linkRow}</View>}
+      {links.length > 0 && <View style={{ flexDirection: "row", flexWrap: "wrap", columnGap: 12 }}>{linkRow}</View>}
       <SettingsMeetingCard theme={theme} compact={compact} inset={false} />
     </View>;
   }
   if (!line) return null;
   return <View style={{ gap: 10 }}>
-  <View testID="follow-up-settings-host" style={{ gap: 2, paddingHorizontal: compact ? 0 : 5, maxWidth: 680 }}>
+  <View testID="follow-up-settings-host" style={{ gap: 2, maxWidth: 680 }}>
     <Text accessibilityRole="header" style={t.label}>{synced ? synced.title : line.title}</Text>
     <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: 12 }}>
       {lines ? lines.map((l, i) => <Text key={i} testID={synced?.same && l === synced.same ? "follow-up-settings-same" : undefined} style={[t.meta, { width: "100%" }]}>{l}</Text>) : <Text style={t.meta}>{line.line}</Text>}

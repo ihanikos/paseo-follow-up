@@ -89,6 +89,18 @@ test("the current branch, a branch's name and a number in a variable", async t =
   assert.match((await f.run("gh pr ready $PR", ME, "/elsewhere"))!, /plain number and the repository \(-R owner\/repo\)/);
 });
 
+test("a comment by its own id: the agent hears that nobody can tell where it is, and isn't asked for a number it wrote already", async t => {
+  const f = await world(t, { config: config({ review: "none" }) });
+  for (const c of ["gh api -X DELETE repos/example/app/pulls/comments/99", "gh api -X PATCH repos/example/app/issues/comments/99 -f body=Done", "gh api -X DELETE repos/example/app/pulls/comments/$ID", "gh api -X DELETE repos/{owner}/{repo}/pulls/comments/99"]) {
+    const said = (await f.run(c))!;
+    assert.match(said, /by the comment's own id\. That id doesn't say which pull request the comment is on/, c);
+    assert.match(said, /tell the developer at the end of your turn which comment it is \(its link\)/, c);
+    assert.doesNotMatch(said, /plain number|variable|run it again/, c);
+  }
+  assert.deepEqual(await f.questions(), []);
+  assert.match((await f.run("gh pr comment $PR -b Done"))!, /Write it with the plain number instead of a variable/, "a variable is still asked for");
+});
+
 test("a setting holds for the developer's own pull requests, so one that can't be told stops there too", async t => {
   const f = await world(t, { config: config({ review: "none" }), mine: k => k !== key(2) });
   f.w.issues = [30];

@@ -7,6 +7,7 @@ import { existsSync } from "node:fs";
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { LineOwner } from "../server/line-owner";
+import { createFileOnce, hardLinksWork } from "../server/line-owner/files";
 import { SlackChannel, type SlackMessage } from "../server/slack";
 import { dmEvent, FAKE_APP, FAKE_DEVELOPER, fakeSlack } from "./support/fake-slack";
 import { tempDir } from "./support/store-temp-dir";
@@ -119,4 +120,15 @@ test("one owner: what was taken before a move is still handled here after it", a
   await writeFile(journal, JSON.stringify(j)); await r.plugin.claim(FAKE_APP);
   r.line.start(); await r.held();
   await until(() => r.got.some(m => m.text === "left over"), "handled");
+});
+
+test("one owner: a decision is there whole or not at all, also on a disk without hard links", async t => {
+  const dir = await tempDir(t as never, "slack-once-"), path = join(dir, "a.decided");
+  for (const code of ["EPERM", "ENOTSUP", "ENOSYS"]) {
+    const no = async () => { throw Object.assign(new Error(code), { code }); };
+    await assert.rejects(createFileOnce(path, "slack", no), /hard links/); await assert.rejects(hardLinksWork(dir, no), /hard links/);
+    assert.deepEqual(await readdir(dir), []);
+  }
+  await hardLinksWork(dir); assert.deepEqual(await readdir(dir), []);
+  assert.deepEqual([await createFileOnce(path, "slack"), await createFileOnce(path, "follow-up"), await readFile(path, "utf8")], [true, false, "slack"]);
 });

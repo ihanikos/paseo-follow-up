@@ -124,7 +124,7 @@ function roleChanges(role: AgentRole, entry: SavedRole | null, { saved, catalog 
   const at = `${role}.provider`, before = saved?.[role]?.provider;
   if (entry && (entry as Picked).provider === null && before !== undefined && out.every(c => c.at !== at)) out.push({ at, before, after: null });
 }
-type AgentChange = { role?: AgentRole; entry?: SavedRole | null; agent_messages_per_hour?: number | null; landed_closes?: LandedSettingsFile | null; turn_dispositions?: TurnDispositionSettingsFile | null; task_updates?: TaskUpdateSettingsFile | null; outdated_asks?: OutdatedAskSettingsFile | null };
+type AgentChange = { role?: AgentRole; entry?: SavedRole | null; agent_messages_per_hour?: number | null; landed_closes?: LandedSettingsFile | null; turn_dispositions?: TurnDispositionSettingsFile | null; task_updates?: TaskUpdateSettingsFile | null; parked_wakes?: TaskUpdateSettingsFile | null; outdated_asks?: OutdatedAskSettingsFile | null };
 /** Every value set_agent_setting changes, the ones that go back to a default too. */
 export function agentSettingChanges(c: AgentChange, now: Partial<AgentSettingsView> & SavedRoles): Changed[] {
   const out: Changed[] = [], dry = (saved: boolean, is: { dry_run?: boolean } | null) => is === null ? null : { dry_run: is.dry_run ?? saved };
@@ -136,6 +136,7 @@ export function agentSettingChanges(c: AgentChange, now: Partial<AgentSettingsVi
     changedValues(was, { dry_run: is.dryRun, settle_hours: is.settleHours, release_sources: is.releaseSources }, "landed_closes", out);
   }
   if (c.turn_dispositions !== undefined && now.turnDispositions) changedValues(now.turnDispositions.dryRun, turnDispositionSettings(dry(now.turnDispositions.dryRun, c.turn_dispositions)).dryRun, "turn_dispositions.dry_run", out);
+  if (c.parked_wakes !== undefined && now.parkedWakes) changedValues(now.parkedWakes.dryRun, taskUpdateSettings(dry(now.parkedWakes.dryRun, c.parked_wakes)).dryRun, "parked_wakes.dry_run", out);
   if (c.task_updates !== undefined && now.taskUpdates) changedValues(now.taskUpdates.dryRun, taskUpdateSettings(dry(now.taskUpdates.dryRun, c.task_updates)).dryRun, "task_updates.dry_run", out);
   if (c.outdated_asks !== undefined && now.outdatedAsks) changedValues(now.outdatedAsks.dryRun, outdatedAskSettings(dry(now.outdatedAsks.dryRun, c.outdated_asks)).dryRun, "outdated_asks.dry_run", out);
   return out;

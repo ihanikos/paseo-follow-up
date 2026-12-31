@@ -9,6 +9,7 @@ import { findQuote } from "../server/open-requests";
 import { coveredBy } from "../server/their-word";
 import { startAsk } from "../shared/overseer";
 import { theirMessages } from "../server/their-word-gate";
+import { waitWakeLine, waitWakeText } from "../shared/agent-text.mjs";
 import { messageSender } from "../shared/message-sender";
 import { tempDir } from "./support/store-temp-dir";
 import { chatRow } from "./support/typed";
@@ -163,6 +164,17 @@ test("a record that comes in later is seen at the next look", async t => {
   assert.deepEqual(await f.theirs({ user: NOTE }), [NOTE]);
   await f.put(SMART, { version: 1, items: [compaction(), compaction({ id: "c2" })] });
   assert.deepEqual(await f.theirs({ user: NOTE }), []);
+});
+
+test("a waiting task's own fact, with what its title says to do then, is Follow-up's word: it allows nothing", async t => {
+  const id = "waited-agent-1-mb3x9k2a", f = await home(t, {}, async () => [{ agentId: ME, messageId: id, at: iso(AT) }]);
+  for (const forMain of [false, true]) {
+    const user = waitWakeText({ lines: [waitWakeLine({ id: "a1b2c3d4", title: "Merge example/app#1", fact: "#2 merged" })], forMain });
+    assert.match(user, /Merge example\/app#1/);
+    assert.deepEqual(await f.theirs({ user, id }), []);
+    assert.deepEqual(await f.theirs({ user, id: `${id}-other` }), [], "also when nobody noted that it went out");
+    assert.deepEqual(await f.theirs({ user, id }, { assistant: "Shall I?" }, { user: "Yes, merge example/app#1" }), ["Yes, merge example/app#1"]);
+  }
 });
 
 test("dictated words count for the first message that has them, and each recording for one", async t => {

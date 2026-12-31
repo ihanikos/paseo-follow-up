@@ -3,7 +3,7 @@ import { Platform, View } from "react-native";
 import { useQueryClient } from "@tanstack/react-query";
 import { usePrRpc } from "./prs-fleet";
 import { Pressable, Text } from "./text";
-import { bottomInset, Button, errorText, focusRing, IconButton, isMac, submitHint, SubmitScope, text, useTopInset } from "./kit";
+import { bottomInset, Button, errorText, focusRing, IconButton, isMac, submitHint, text, useTopInset } from "./kit";
 import { withAlpha, type Colors } from "./theme";
 import { KeyboardRoom, ScrollView } from "./keyboard";
 import { Layer } from "./layer";
@@ -11,7 +11,7 @@ import { STABLE_GUTTER } from "./scroll-gutter";
 import { useText } from "./i18n";
 import { readKept, useKept, writeKept } from "./kept";
 import { MONO, type DetailCtx } from "./pr-code";
-import { Foot, TextButton, undoable, useBecame, useWords, Waits, Words, type useReview } from "./pr-review";
+import { Foot, SendScope, TextButton, undoable, useBecame, useWords, Waits, Words, type useReview } from "./pr-review";
 import { RichText } from "./rich-text";
 import { askDone, askLine, useAsked, useThreadKeys } from "./thread-keys";
 import { bodyOf, draftKey, editing, editKey, EMPTY, leftReplies, newId, pageHas, putAway, STRAYS, strays, typedIn, type Box, type Draft, type Mine, type ReplyDraft, type Stray } from "./open-words";
@@ -253,10 +253,10 @@ export function WaitingReply({ ctx, k, n, act, host, redraw }: { ctx: DetailCtx;
     }).finally(() => setBusy(false));
   };
   if (!n.body && !kept) return null;
-  if (open || !n.body) return <SubmitScope enabled={!!words.trim() && !busy} onSubmit={() => save()} onNow={() => save(true)} compact={compact} style={{ gap: 8 }}>
+  if (open || !n.body) return <SendScope k={k} enabled={!!words.trim() && !busy} onSubmit={() => save()} onNow={() => save(true)} compact={compact} style={{ gap: 8 }}>
     <Words theme={theme} compact={compact} value={words} busy={busy} onChange={type} ask={tr("prs.session.ask.comment")} onEscape={() => setOpen(false)} />
     <Foot ctx={ctx} k={k} title={tr(left ? "prs.lines.add" : "prs.lines.save")} off={!words.trim()} busy={busy} onCancel={done} onGo={() => save()} onNow={() => save(true)} />
-  </SubmitScope>;
+  </SendScope>;
   return <View style={{ ...waiting(c), padding: 10, gap: 6 }}><RichText reading={c} style={text(c, compact).reading}>{n.body}</RichText>
     <Waits c={c} k={k} n={n} act={act}><TextButton c={c} title={tr("prs.lines.edit")} onPress={() => setOpen(true)} /><TextButton c={c} title={tr("prs.lines.delete")} onPress={() => drop(k, act, n, tr)} /></Waits></View>;
 }
@@ -312,7 +312,7 @@ function LineBox({ ctx, k, box, l, busy, setBusy, act, host, note, onGone, lost,
     <Words key={d.code === null ? "a" : "b"} bare autoFocus={d.code === null} theme={theme} compact={compact} busy={busy} value={d.words} onChange={words => setD({ words })} ask={tr(d.code === null ? "prs.session.ask.comment" : "prs.lines.why")} onEscape={onClose} />
   </View>;
   const foot = <Foot ctx={ctx} k={k} title={tr(box.id ? "prs.lines.save" : "prs.lines.add")} off={off} busy={busy} onCancel={cancel} onGo={() => go()} onNow={() => go(true)}>{!compact && <View style={{ marginLeft: -12 }}>{suggest}</View>}</Foot>;
-  const scope = (inner: ReactNode) => <SubmitScope enabled={!off && !busy} onSubmit={() => go()} onNow={() => go(true)} compact={compact} style={{ gap: 8, ...(compact && { flexShrink: 1 }) }}>{inner}</SubmitScope>;
+  const scope = (inner: ReactNode) => <SendScope k={k} enabled={!off && !busy} onSubmit={() => go()} onNow={() => go(true)} compact={compact} style={{ gap: 8, ...(compact && { flexShrink: 1 }) }}>{inner}</SendScope>;
   if (compact) return <View testID="follow-up-line-box" style={{ flexShrink: 1, paddingHorizontal: 16, paddingTop: 8, borderTopWidth: 1, borderTopColor: c.border, backgroundColor: c.surface0, ...bottomInset(true) }}>{scope(<><ScrollView style={[STABLE_GUTTER, { maxHeight: 360, flexShrink: 1 }]} contentContainerStyle={{ padding: 5 }} keyboardShouldPersistTaps="handled">{body}</ScrollView>{foot}</>)}</View>;
   return <View testID="follow-up-line-box" style={{ paddingHorizontal: 12, paddingVertical: 8, borderWidth: 1, borderColor: withAlpha(c.foreground, 0.2), borderRadius: 8, backgroundColor: c.surface0 }}>{scope(<>{body}{foot}</>)}</View>;
 }

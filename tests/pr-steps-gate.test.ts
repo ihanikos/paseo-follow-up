@@ -5,7 +5,7 @@ import { PrAnswers } from "../server/pr-answers";
 import { CardActs, CardWorkers } from "../server/card-runner";
 import { isStepCard } from "../server/card-acts";
 import { FREE, HELD } from "../server/held-acts";
-import { LOOSENS, moreAllowed, noteStopped, PR_WRITES, stepAct, StepGate, stepPlan, stepSaid, TOOL_STEP, type StepArgs, type StepContext } from "../server/pr-steps-gate";
+import { gainLines, gains, gainsSaid, gainsTitle, LOOSENS, noteStopped, type Gain, PR_WRITES, stepAct, StepGate, stepPlan, stepSaid, TOOL_STEP, type StepArgs, type StepContext } from "../server/pr-steps-gate";
 import { RPC_TOOLS } from "../server/agent-parity";
 import { developerAnswer, dismissQuestion, recordAnswer, replacedBy, undoDismiss, withdrawQuestion } from "../server/questions";
 import { rpcBridge } from "../server/rpc-bridge";
@@ -19,7 +19,8 @@ import { listRpc } from "../shared/contracts";
 import { chipActs, rowChips } from "../shared/row-chips";
 import { BATCH_ACTIONS } from "../shared/pr-inbox";
 import { BATCH_STEP, SETTABLE_STEPS, stepAllowed } from "../shared/pr-steps";
-import { closeAsk, isOpen, underTitle, type Question } from "../shared/questions";
+import { closeAsk, isOpen, QUESTION_ASK_TITLE_MAX, underTitle, type Question } from "../shared/questions";
+import { workflowWords } from "../server/workflow-words";
 import { needsYou } from "../shared/attention";
 import { deckCards } from "../shared/catch-up";
 import { rowLine, workspaceHeadline } from "../shared/headline";
@@ -54,7 +55,7 @@ async function world(t: TestContext, o: { config?: ReturnType<typeof emptyPrWork
   // The forge: what a batch would do and what it did.
   const plan = (i: { action: string; keys: string[]; reviewers?: string[] }) => ({ action: i.action, first: [], runs: w.closed ? [] : i.keys.map(key => ({ key, head: w.head, ...(i.reviewers ? { reviewers: i.reviewers } : {}) })), refused: w.closed ? i.keys.map(key => ({ key, why: "it was closed" })) : [] });
   const any = z.any(), does = (what: string) => ({ input: any, run: (i: any) => { w.ran.push([what, i.action, ...(i.reviewers ?? [])].join(" ")); return { results: (i.keys ?? [i.key]).map((key: string) => ({ key, state: "submitted", result: "Done." })), refused: [] }; } });
-  const bridge = rpcBridge(new Map<string, any>([["follow.pr-batch-plan", { input: any, run: plan }], ["follow.pr-batch", does("batch")], ["follow.set-pr-workflow", { input: any, run: () => ({}) }], ["follow.settings-use-host", { input: any, run: () => ({}) }], ["follow.pr-thread", does("thread")], ["follow.pr-thread-plan", { input: any, run: () => ({ where: "src/app.ts, line 4" }) }], ["follow.pr-review-act", does("review")], ["follow.pr-review-plan", { input: any, run: (i: any) => ({ refused: null, event: i.event, body: "Nice.", threads: [] }) }]]), () => ({}));
+  const bridge = rpcBridge(new Map<string, any>([["follow.pr-batch-plan", { input: any, run: plan }], ["follow.pr-batch", does("batch")], ["follow.set-pr-workflow", { input: any, run: () => ({}) }], ["follow.settings-use-host", { input: any, run: () => ({}) }], ["follow.pr-thread", does("thread")], ["follow.pr-thread-plan", { input: any, run: () => ({ where: "src/app.ts, line 4", newest: "c1", resolved: false }) }], ["follow.pr-review-act", does("review")], ["follow.pr-review-plan", { input: any, run: (i: any) => ({ refused: null, event: i.event, body: "Nice.", threads: [] }) }]]), () => ({}));
   const context: StepContext = { call: (m, i) => bridge.call(m, i), workspace: async id => ({ title: id, url: null }), mergeLabels: async () => ({ merge: ["land-it"], fast: [] }), saved: () => w.saved, into: async () => "main" };
   const deps: AgentActionDeps = {
     store, rpc: bridge, stoppedMerge: async (keys, why) => { w.stopped.push(`${keys.join(",")} ${why}`); }, now: () => clock, reviewersFor: () => w.saved,
@@ -63,7 +64,7 @@ async function world(t: TestContext, o: { config?: ReturnType<typeof emptyPrWork
   };
   const press = new AgentActions(deps);
   // One thread that waits for an answer: it is as open as its pull request.
-  const answers = new PrAnswers({ directory: dir, store, now: () => clock, mode: async () => "work-around", asked: () => undefined, reply: async () => undefined, resolve: async () => undefined, read: async () => ({ where: "src/app.ts:4", last: "c1" }),
+  const answers = new PrAnswers({ directory: dir, store, now: () => clock, mode: async () => "work-around", asked: () => undefined, allowed: async () => false, reply: async () => undefined, resolve: async () => undefined, read: async () => ({ where: "src/app.ts:4", last: "c1" }),
     tails: async (_key, want) => ({ open: !w.closed, threads: new Map(want.map(id => [id, { resolved: false, canReply: true, canResolve: true, comments: [{ id: "c1", author: "dana", body: "Please rename this", at: clock - 60_000 }] }])) }) });
   t.after(() => answers.stop());
   const cards = (at: string | undefined = "workspace") => new CardActs({ ...(at === ASSISTANT_KEY ? {} : { at }), store, reachable: async () => true, asked: () => undefined, send: async id => { w.sent.push(id); }, retryMs: 5,
@@ -364,13 +365,43 @@ test("somebody else's pull request is reviewed on their word alone", async t => 
 });
 
 test("a workflow that lets agents do more takes the press; one that takes away runs", () => {
-  const now = emptyPrWorkflowConfig(), more = (from: typeof now, input: Parameters<typeof applyChange>[1]) => { const next = structuredClone(from); applyChange(next, input, ["sam"]); return moreAllowed(from, next, ["example/app"], ["sam"]); };
+  const now = emptyPrWorkflowConfig(), more = (from: typeof now, input: Parameters<typeof applyChange>[1]) => { const next = structuredClone(from); applyChange(next, input, ["sam"]); return gainLines(gains(from, next, ["example/app"], ["sam"])); };
   assert.deepEqual(more(now, { repo: "example/app", review: "none" }), ["In example/app, agents may then merge, mark ready for review, change labels and change the base branch by themselves."]);
   assert.deepEqual(more(noReview(), { repo: "example/app", review: "team" }), []);
   assert.deepEqual(more(now, { repo: "example/app", reviewComments: "off" }), []);
   // Taking a step's "ask" back can allow it too, where No review brings it.
   const asks = structuredClone(noReview()); applyChange(asks, { repo: "example/app", steps: { labels: "ask" } }, ["sam"]);
   assert.deepEqual(more(asks, { repo: "example/app", steps: { labels: null } }), ["In example/app, agents may then change labels by themselves."]);
+});
+
+test("the title of a card that lets agents do more is short and whole for every combination of steps, and its text has them in full", () => {
+  const steps = [...SETTABLE_STEPS, "merge", "draft", "assignees"] as Gain["steps"], title = (of: Gain[], other = false) => `${gainsTitle(of, other)}?`;
+  assert.equal(title([{ place: "example/app", steps: ["comment", "close", "reply"] }]), "Let agents comment, close and answer reviews in example/app?");
+  assert.equal(title([{ place: "example/app", steps: ["ready", "draft"] }]), "Let agents mark ready in example/app?", "one switch, one name");
+  const places = ["example/app", "your own repositories", "every other repository", "example-organisation/the-mobile-application", `example/${"long-name-".repeat(12)}`];
+  for (let bits = 1; bits < 1 << steps.length; bits++) {
+    const on = steps.filter((_, i) => bits & 1 << i);
+    for (const where of [...places.map(p => [p]), places.slice(0, 2), places]) for (const other of [false, true]) {
+      const all = where.map(place => ({ place, steps: on })), said = title(all, other);
+      assert.ok(said.length <= QUESTION_ASK_TITLE_MAX && /^Let agents .+ in .+\?$/.test(said), said);
+      if (where.length > 1 || where[0] !== places[4]) assert.doesNotMatch(said, /…/, said);
+      if (on.includes("merge")) assert.match(said, /^Let agents merge/, "merging is always said by name");
+    }
+  }
+  const every = title([{ place: "example/app", steps }]); assert.match(every, /^Let agents merge, mark ready, .+ in example\/app\?$/); assert.doesNotMatch(every, /other steps/, "all of them fit by name");
+  const now = emptyPrWorkflowConfig(), change = { repo: "example/app", review: "none", steps: { comment: "agent", close: "agent" } } as const, next = structuredClone(now); applyChange(next, change, ["sam"]);
+  const words = workflowWords(change, { config: now, logins: ["sam"] }); assert.ok(words && typeof words !== "string");
+  const all = gains(now, next, ["example/app"], ["sam"]), card = gainsSaid({ label: words.label, detail: words.detail, items: [] }, all, words);
+  assert.equal(card.label, "Let agents merge, mark ready, comment, label, change the base and close in example/app");
+  assert.ok(card.detail!.startsWith(gainLines(all)[0]!), card.detail);
+  assert.ok(`${words.label}?`.length > QUESTION_ASK_TITLE_MAX, "the whole sentences were too long for a title");
+});
+
+test("a card for a setting says that it stays; only a single step's says once", async t => {
+  for (const [tool, args] of [["set_pr_workflow", { repo: "example/app", review: "none" }], ["use_host_settings", { host: "laptop" }], ["pr_batch", batch("ready")]] as const) {
+    const f = await world(t), out = await f.act(tool, args), says = (await f.questions()).find(q => q.id === out.card)!.options[0]!.consequence!;
+    if (tool === "pr_batch") assert.match(says, /Only this, once\.$/); else { assert.match(says, /^Stays until you change it in Settings\. ./); assert.doesNotMatch(says, /once/i, tool); }
+  }
 });
 
 test("an RPC that writes on a pull request refuses an agent that didn't come through the gate", async t => {

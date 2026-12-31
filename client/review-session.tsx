@@ -19,7 +19,7 @@ import { KeysSheet } from "./catch-up";
 import { whenWordsCame } from "./kept-device";
 import { adopt, allMine, alsoTold, goOn, keep, readMine, stillThere, tooOld, typedHere, type From, type Mine } from "./review-words";
 import { commentKey } from "../shared/prs-keys";
-import { Unsent, homeOf, landOn, reviewKey, summaryKey, useReview, Words as Field, type KeptSummary } from "./pr-review";
+import { Unsent, asked, homeOf, landOn, newest, put as putView, reviewKey, summaryKey, useReview, Words as Field, type KeptSummary } from "./pr-review";
 import { patchAllKey, WaitCount } from "./pr-files-all";
 import { openBox, unadded } from "./open-words";
 import { askLine, FIRST_OPEN } from "./thread-keys";
@@ -142,7 +142,7 @@ export function ReviewSessionScreen({ theme, compact, now, rows, stacks, all, pr
   const calls = useRef({ askAt, writeAt, owner }); calls.current = { askAt, writeAt, owner };
   /** The computer a PR's review is on: where what is kept here goes, else the one that last said something waits there. */
   const home = (key: string) => { const v = client.getQueryData<ReviewView>(reviewKey(key)); return allMine()[key]?.host ?? homeOf(v); };
-  const ask: typeof askAt = i => calls.current.askAt(i, home(i.key)), write: typeof writeAt = i => calls.current.writeAt(i, home(i.key));
+  const ask: typeof askAt = i => asked(client, i.key, calls.current.askAt(i, home(i.key))), write: typeof writeAt = i => calls.current.writeAt(i, home(i.key));
   /** What the page has of the review its words belong to: another computer's says nothing about them. */
   const theirs = (key: string) => { const v = client.getQueryData<ReviewView>(reviewKey(key)), at = allMine()[key]?.host; return v?.host && at && v.host !== at ? undefined : v; };
   /** Kept with its computer: the one whose answer the words were written on. Only those typed before any answer have none yet. */
@@ -162,7 +162,7 @@ export function ReviewSessionScreen({ theme, compact, now, rows, stacks, all, pr
   /** This view is used: it is the one that writes and asks from now on. */
   const take = () => { if (active === me) return; const i = views.indexOf(me); if (i >= 0) views.splice(i, 1); views.push(me); active = me; me.current(); };
   /** The worker's answer. A read that began before it is stopped: it would put back what was there then. */
-  const put = (key: string, v: ReviewView) => { void client.cancelQueries({ queryKey: reviewKey(key) }); client.setQueryData(reviewKey(key), v); };
+  const put = (key: string, v: ReviewView) => { void client.cancelQueries({ queryKey: reviewKey(key) }); putView(client, key, v); };
   const turn = (key: string) => { const n = (turns.current.get(key) ?? 0) + 1; turns.current.set(key, n); clearTimeout(asks.current.get(key)?.timer); asks.current.delete(key); return n; };
   /** In the order they were pressed, which `way` keeps: Undo takes back the last one, however late an earlier one is answered or sent. */
   const show = () => { const at = (k: string) => allMine()[k]?.way?.at ?? 0; setHeld([...holds.current.keys()].sort((a, b) => at(a) - at(b))); };
@@ -247,7 +247,7 @@ export function ReviewSessionScreen({ theme, compact, now, rows, stacks, all, pr
         const p = r.pr; const queryKey = ["follow-up", "pr-detail", prKey(p), p.headSha, p.updatedAt];
         await client.prefetchQuery({ queryKey, queryFn: () => readDetail({ key: r.key, head: p.headSha }), staleTime: 5 * 60_000 });
         // What waits on it, so its Approve needs no box when nothing does. After the detail: the worker knows only then what waits on GitHub.
-        if (stop) return; void client.prefetchQuery({ queryKey: reviewKey(r.key), queryFn: () => ask({ key: r.key }), staleTime: 30_000 });
+        if (stop) return; void client.prefetchQuery({ queryKey: reviewKey(r.key), queryFn: async () => newest(client, r.key, await ask({ key: r.key })), staleTime: 30_000 });
         const d = client.getQueryData<PrDetail>(queryKey); if (!d || stop) return;
         const patchKey = (path: string) => patchAllKey({ key: r.key, headSha: p.headSha, base: d.base }, path);
         const files = fileTree(d.files, undefined, "").flatMap(x => x.kind === "file" ? [x.file.path] : []).slice(0, PATCHES_PER_READ).filter(path => !client.getQueryData(patchKey(path)));
@@ -417,11 +417,11 @@ export function ReviewSessionScreen({ theme, compact, now, rows, stacks, all, pr
   /** Approve on a commit the developer already approved, with nothing to add: it would only go a second time. A list read since may say it was dismissed. */
   const stands = (verdict: Verdict) => verdict === "approve" && !words.trim() && !comments && review?.held?.state === "sent" && review.held.event === "approve"
     && review.held.head === head && (!newer || newer.pr.yourReview?.state === "approved" || newer.pr.updatedAt <= review.held.at);
-  /** A verdict's button or key: with words or comments waiting out of sight it shows them first, never sends them unseen. */
-  const press = (verdict: Verdict) => {
+  /** A verdict's button or key: with words or comments waiting out of sight it shows them first, never sends them unseen. `bar`: from the bar, which has the comments here in sight and nothing else. */
+  const press = (verdict: Verdict, bar?: true) => {
     if (!row || gestureNow() - moved.current < GUARD_MS) return;
     if (off) { pushToast("info", off); return; }
-    if (!box && !stands(verdict) && showsFirst(verdict, words, comments)) { setBox(verdict); return; }
+    if (!box && (bar ? words.trim() || comments !== waiting_.length : !stands(verdict) && showsFirst(verdict, words, comments))) { setBox(verdict); return; }
     submit(verdict);
   };
   const undid = useRef(-GUARD_MS);
@@ -533,7 +533,7 @@ export function ReviewSessionScreen({ theme, compact, now, rows, stacks, all, pr
   const checks = row && <Checks c={c} compact={compact} p={nowOf(row).pr} openLink={openLink} />;
   const status = row && <Status c={c} mark={locked(mark) && mark!.kind !== "sending" ? undefined : mark} onLook={() => openLink(row.pr.url)} />;
   const end = !at && <End theme={theme} compact={compact} s={s} rows={seen.current} onGo={k => move(x => go(x, k))} onAgain={() => move(again)} onExit={onExit} openLink={openLink} waits={waits} away={Object.entries(drafts).flatMap(([k, m]) => m.maybe && !seen.current.has(k) ? [[k, m.text!] as const] : [])} />;
-  const bar = row && review && !off && waits(row.key) > 0 && <Unsent ctx={{ theme, compact }} k={row.key} all={waiting_} onSubmit={() => comments === waiting_.length ? submit("comment") : setBox("comment")} />;
+  const bar = row && review && !off && waits(row.key) > 0 && <Unsent ctx={{ theme, compact }} k={row.key} all={waiting_} onSubmit={() => press("comment", true)} />;
 
   if (compact) return <View ref={root} style={{ flex: 1, backgroundColor: c.surface0 }}>
     <View style={{ flexDirection: "row", alignItems: "center", paddingLeft: 16, paddingRight: 8, borderBottomWidth: 1, borderBottomColor: c.border, minHeight: 52 }}>

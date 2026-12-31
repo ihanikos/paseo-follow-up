@@ -246,6 +246,14 @@ test("somebody else runs the Slack app: what the Assistant passes on of such a m
     assert.equal(f.ledger.find(l => l.messageId === sent.messageId)?.by === "developer", reply && counts, name);
     assert.equal(!!await theirOwn({ type: "user_message", text: sent.text, messageId: sent.messageId! }, NOW, "a1", sources(f.ledger)), reply && counts, `${name}: allows a step there`);
   }
+  // What came before its turn couldn't be read, twice: nobody looked, so it says that. Read at the second try, nothing changes.
+  for (const [fails, head] of [[2, /^From the Assistant\. Follow-up couldn't check/], [1, MARK]] as const) {
+    let left = fails;
+    const f = await overseerFixture(t, [flagged()], {}, { turnStart: () => NOW - 60_000 + 4_000 }), tail = [typed, said, slack(true), said, notice];
+    f.paseo.agents.ref = (ref => (id: string) => { const h = ref(id); if (id === f.ov) h.timeline.refetch = async (o?: { limit?: number }) => { if ((o?.limit ?? 0) > 100 && left-- > 0) throw new Error("Timeout"); return { entries: tail.map((item, n) => ({ ...chatRow(item, NOW - 60_000 + n * 1_000), seqStart: n })), hasOlder: false }; }; return h; })(f.paseo.agents.ref);
+    const r = await f.overseer.act(f.paseo, f.ov, "send_to_agent", { agentId: "a1", text: "merge #12", reply_to_ask: true }) as { clearsNeedsYou: boolean; askOpen?: true };
+    assert.match(f.sent.at(-1)!.text, head); assert.deepEqual([r.clearsNeedsYou, r.askOpen], [false, true]);
+  }
   // One that comes back with an answer: the same words at its head, and the request still in it.
   const f = await overseerFixture(t, [flagged()], {}, { relay: async () => ({ id: "ctx-0badc0de" }) } as never); f.paseo.agents.ref = (ref => (id: string) => { const h = ref(id); if (id === f.ov) h.timeline.refetch = async () => ({ entries: chatRows([slack(true)], NOW) }); return h; })(f.paseo.agents.ref);
   await f.overseer.act(f.paseo, f.ov, "send_to_agent", { agentId: "a1", text: "is #12 safe?", question: true });

@@ -16,7 +16,7 @@ import { isAgentNote } from "./message-sender";
  *
  * a-task-s-agent-updates-its-task: the same narrow write is open to the task's working agent (`workingAgentId`), when
  * it isn't a root agent, and any agent it started, at any depth (`ownerChain`, `writerTask`), so a status change no longer goes through the root agent. Either way
- * the write may set status, evidence, recheck, afterPrs and waitsFor of that one task, never create, reassign or waive
+ * the write may set status, evidence, recheck, afterPrs, dependencyStage, trigger and waitsFor of that one task, never create, reassign or waive
  * (`linkedUpdate`), and each write is audited on the task with its caller (`auditTask`). The same agents register their
  * task's PRs (`registerTasks`), never one that another task has (`prRefusal`).
  *
@@ -97,11 +97,11 @@ export function openTaskIds(workspaces: readonly Workspace[]): Record<string, st
 /** How a non-root agent may write a task: through its link, or as its working agent (or one of that agent's descendants). */
 export type WriteVia = "linked" | "owner";
 /** The fields a non-root agent's update_obligation may carry (besides the agent ids). */
-const WRITABLE = new Set(["id", "status", "evidence", "recheck", "afterPrs", "workingAgentId", "waitsFor"]);
+const WRITABLE = new Set(["id", "status", "evidence", "recheck", "afterPrs", "dependencyStage", "trigger", "workingAgentId", "waitsFor"]);
 
 /**
- * What a non-root agent's update_obligation may do: update its own task by id, setting only status, evidence, recheck
- * and afterPrs. A write with no id (a create) or another task's id, a new workingAgentId (a reassign), status waived
+ * What a non-root agent's update_obligation may do: update its own task by id, setting only status, evidence, recheck,
+ * what it waits for (afterPrs, dependencyStage, waitsFor) and its trigger. A write with no id (a create) or another task's id, a new workingAgentId (a reassign), status waived
  * or blocked (blocked puts an item in Needs you, the root agent's call), or any other field is refused with the one call that works (errors-teach-with-an-example). The task's recorded owner
  * stays: the coordinator keeps it, and the link already says who builds.
  */
@@ -115,7 +115,7 @@ export function linkedUpdate<T extends { id?: string; workingAgentId?: string; s
   // Blocked waits on the developer and puts an item in Needs you; only the root agent decides what goes there.
   if (input.status === "blocked") throw new Error(`You can't set status "blocked" on task ${key}: blocked puts it in the developer's Needs you, which only the root agent decides. Use status "waiting" with evidence, and send the decision to the agent that started you.`);
   const extra = Object.entries(input).filter(([k, v]) => v !== undefined && !WRITABLE.has(k)).map(([k]) => k);
-  if (extra.length) throw new Error(`You can set only status, evidence, recheck, afterPrs and waitsFor on task ${key}, not ${extra.join(", ")}. ${example}.`);
+  if (extra.length) throw new Error(`You can set only status, evidence, recheck, afterPrs, dependencyStage, trigger and waitsFor on task ${key}, not ${extra.join(", ")}. ${example}.`);
   return { ...input, id: task.id, workingAgentId: input.workingAgentId ?? task.workingAgentId };
 }
 

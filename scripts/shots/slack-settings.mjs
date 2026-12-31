@@ -38,7 +38,24 @@ const ICON = ["create", "pressed", "tokens", "code", "connected", "details"];
 /** A second app's bot token: it works, and it isn't the line's. */
 const OTHER_BOT = `xoxb-1111111111-3333333333-${"k".repeat(24)}`;
 
-async function slackSettingsShots({ shoot, call, out, home }) {
+/** A stand-in for the Slack plugin: it answers the one question Follow-up asks before it gives the app away. Nothing of the real one runs. */
+const SLACK_STAND_IN = `import { defineRpc } from "@getpaseo/plugin";
+import { z } from "zod";
+const status = defineRpc({ name: "slack.status", input: z.any(), output: z.any() });
+export default function contribute(host) {
+  host.handle(status, () => ({ connected: false, state: "off", app: null, person: null, chat: null, shared: true }));
+  return () => {};
+}
+`;
+async function installSlackStandIn(cli, home) {
+  const dir = join(home, "..", "slack-stand-in"); await fs.mkdir(dir, { recursive: true });
+  await fs.writeFile(join(dir, "paseo-plugin.json"), JSON.stringify({ id: "slack", name: "Slack (stand-in)", requirements: { paseo: ">=0.11.0" } }));
+  await fs.writeFile(join(dir, "package.json"), JSON.stringify({ name: "slack-stand-in", version: "0.0.1", private: true, type: "module" }));
+  await fs.writeFile(join(dir, "index.server.ts"), SLACK_STAND_IN);
+  await cli("plugin", "install", dir);
+}
+
+async function slackSettingsShots({ shoot, call, cli, out, home }) {
   const { DESKTOP, PHONE, clockFile, fail, openSettingsAt, openSettingsRow, setDaemonClock } = kit;
   const { dmEvent, FAKE_DEVELOPER } = await import("../../tests/support/fake-slack.ts");
   const results = [];
@@ -202,13 +219,16 @@ async function slackSettingsShots({ shoot, call, out, home }) {
       await id("slack-box-app")(page).evaluate(el => el.scrollIntoView({ block: "start" }));
       results.push({ shot: "slack-settings-both-1440-light", ok: tokens.app === "kept" && tokens.bot === "kept" && !(await overflow(page)) && !(await leaks(page)), boxes: await pixels(page, [id("slack-box-app"), id("slack-box-bot")]) });
     }, { noWide: true });
-    // The app moves to the Slack plugin, which isn't in this Paseo: the scene asks as it would, then settles the record both read.
+    // The app moves to the Slack plugin: a stand-in is there while Follow-up asks it, the scene asks for the app as it
+    // would, then settles the record both read. After that the plugin is gone again, as the states below show it.
+    await installSlackStandIn(cli, home);
     const record = join(home, "plugin-data", "slack-line"), app = (await status()).app;
     if (!(await call("follow.slack-handover", { v: 1, ask: "give", to: "slack", ms: 600_000 })).given) fail("slack-settings: the app wasn't given");
     await until(async () => (await status()).moved?.state === "moving", "the move begun");
     await state("moving", "This takes a moment", [id("slack-row"), id("slack-moved")]);
     await fs.writeFile(join(record, `${app}.json`), JSON.stringify({ version: 1, app, owner: "slack", trial: null, at: Date.now() }));
     await call("follow.slack-handover", { v: 1, ask: "done" });
+    await cli("plugin", "remove", "slack");
     await until(async () => (await status()).moved?.state === "gone", "the app settled there");
     // What that plugin would say of itself, put into the worker's own answer.
     const says = to => ({ ws: ws => {

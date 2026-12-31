@@ -1,8 +1,8 @@
 import type { Button, DecisionRoute, SentWords } from "./telegram-decisions";
 import { slackText } from "./slack-text";
 
-/** Where a decision goes in Slack, and which ones its messages are about. */
-export type SlackAsk = DecisionRoute<string> & { asks?: readonly { workspaceId: string; questionId: string }[] };
+/** Where a decision goes in Slack. */
+export type SlackAsk = DecisionRoute<string>;
 /** One message goes for each: its key ends with the decision when there are several (`put`). */
 const askedIn = (route: SlackAsk, key: string) => route.asks?.length === 1 ? route.asks[0]! : route.asks?.find(x => key.endsWith(`:${x.workspaceId}:${x.questionId}`));
 

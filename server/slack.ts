@@ -7,6 +7,7 @@ import { writeFileAtomic } from "./atomic-write";
 import { homeScreen } from "./slack-text";
 import { appKey, SlackSocket, type Envelope, type MayConnect, type SocketLike } from "./slack-socket";
 import { LineOwner, type Ownership } from "./line-owner";
+import { hardLinksWork } from "./line-owner/files";
 import type { PluginCallResult } from "./call-plugin/index";
 import { SLACK_PLUGIN, slackEditedSchema, slackFileSchema, slackPluginStatusSchema, slackSentSchema, type SlackDelivery, type SlackPluginStatus } from "../shared/slack-line";
 import { slackContent, type SlackContent } from "./slack-content";
@@ -113,6 +114,8 @@ export type SlackChannelOptions = {
   onGap?: () => Promise<void>;
   /** Whether this worker holds the lock (left out: yes). What is read before that isn't kept: the previous worker may still save. */
   mine?: () => boolean;
+  /** Throws, in words, where the record of a move can't be kept safely (tests: a disk without hard links). */
+  links?: (directory: string) => Promise<void>;
   base?: string;
   fetch?: typeof globalThis.fetch;
   open?: (url: string) => SocketLike;
@@ -202,8 +205,11 @@ export class SlackChannel {
     });
   }
 
-  start(): void { this.socket.start(); }
-  stop(): Promise<void> { return this.socket.stop(); }
+  /** Switched off: what still waited for something then never connects again. Only start() does. */
+  private stopped = false;
+  start(): void { this.stopped = false; this.socket.start(); }
+  stop(): Promise<void> { this.stopped = true; return this.socket.stop(); }
+  private goOn(): void { if (!this.stopped) this.socket.start(); }
 
   /** Whether this line may connect to its app. With no record it does, as it always did: only the Slack plugin's move writes one. */
   private async may(): Promise<MayConnect> {
@@ -212,12 +218,17 @@ export class SlackChannel {
     return { ...await this.owner!.mayConnect(app, true), recorded: true };
   }
 
+  /** Whether the keys put aside are `app`'s: the line can have another app since. */
+  private async aside(app: string | null): Promise<boolean> {
+    const token = app ? await this.kept(APP_TOKEN_FILE + MOVED, APP_TOKEN_SHAPE) : null;
+    return !!token && [app, null].includes(readToken(token).appId);
+  }
   /** The app token to connect with. Keys put aside come back once the record gives the app to this line again. */
   private async token(): Promise<string | null> {
     const here = await this.appToken();
     if (here || !this.owner) return here;
     const { app } = await this.read();
-    if (!app || !await this.kept(APP_TOKEN_FILE + MOVED, APP_TOKEN_SHAPE) || !(await this.owner.mayConnect(app, false)).may) return null;
+    if (!app || !await this.aside(app) || !(await this.owner.mayConnect(app, false)).may) return null;
     // Asked by the connection and by a status at once: whoever comes second finds them back already.
     await this.locked(async () => { for (const f of [BOT_TOKEN_FILE, APP_TOKEN_FILE]) await rename(join(this.o.directory, f + MOVED), join(this.o.directory, f)).catch(error => { if (error?.code !== "ENOENT") throw error; }); });
     return this.appToken();
@@ -261,7 +272,7 @@ export class SlackChannel {
     return s === "gone" || s.counts !== false;
   }
   private async moved(l: Line): Promise<NonNullable<SlackStatus["moved"]>> {
-    const s = await this.plugin(), back = !!await this.kept(APP_TOKEN_FILE + MOVED, APP_TOKEN_SHAPE);
+    const s = await this.plugin(), back = await this.aside(l.app);
     if (typeof s === "string") return { state: s, back };
     return { state: !s.connected || s.app !== l.app ? "off" : s.chat === ME ? "on" : "other", back };
   }
@@ -290,8 +301,10 @@ export class SlackChannel {
   /** Closes the connection for good, then gives the app away until then. The line goes on, held, until that time is up. */
   async give(to: string, ms: number): Promise<number> {
     const { app } = (await this.holding())!;
+    await (this.o.links ?? hardLinksWork)(this.o.ownerDirectory!);
+    if (this.stopped) throw new Error("Slack was just turned off in Follow-up.");
     await this.socket.stop();
-    try { return (await this.owner!.give(app, to, ms)).until; } finally { this.start(); }
+    try { return (await this.owner!.give(app, to, ms)).until; } finally { this.goOn(); }
   }
   /** While the app is tried here on its way back: it works, so it is this line's. */
   async confirm(): Promise<void> {
@@ -299,7 +312,7 @@ export class SlackChannel {
     if (o?.state === "trial" && o.owner === ME) await this.owner!.confirm(l.app!);
   }
   /** Look at the record again now, unless the line is connected already. */
-  look(): void { this.start(); if (this.socket.status().state !== "connected") this.socket.wake(); }
+  look(): void { this.goOn(); if (this.socket.status().state !== "connected") this.socket.wake(); }
 
   /**
    * What the Slack plugin passes on, as this line's own message or press. Only this line's app and member; anyone else only
@@ -681,10 +694,10 @@ export class SlackChannel {
 
   /** The app is the Slack plugin's, and that one is gone or doesn't use it: connect here again with the keys put aside. */
   async connectAgain(): Promise<SlackStatus> {
-    if (!await this.away() || !await this.kept(APP_TOKEN_FILE + MOVED, APP_TOKEN_SHAPE)) throw new Error("Connect needs app_token_file and bot_token_file: the files request_secrets wrote for SLACK_APP_TOKEN and SLACK_BOT_TOKEN.");
+    if (!await this.away() || !await this.aside((await this.read()).app)) throw new Error("Connect needs app_token_file and bot_token_file: the files request_secrets wrote for SLACK_APP_TOKEN and SLACK_BOT_TOKEN.");
     const theirs = await this.taken((await this.read()).app);
     if (theirs) throw new Error(`${theirs.problem} ${theirs.fix}`);
-    this.start(); this.socket.wake();
+    this.goOn(); this.socket.wake();
     return this.status();
   }
 

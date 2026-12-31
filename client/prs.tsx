@@ -1416,7 +1416,8 @@ function MetaLine({ ctx, row, section }: { ctx: RowCtx; row: Row; section: strin
     <View style={{ flexDirection: "row", marginHorizontal: -4 }}>{statusGlyphs(p, row.me).filter(g => !g.unknown).map(g => <GlyphIcon key={g.what} theme={theme} g={g} p={p} me={row.me} touch={compact} size={ic} />)}</View>,
     // After the icons: the rail beside the row already shows the stack, and the approval must not be what is dropped.
     row.stack && <StackPlace theme={theme} row={row} stack={ctx.inbox.stacks.get(row.key)?.prs} elsewhere={elsewhereOf(ctx, row, section)} size={ic} fontSize={fs} lineHeight={lh} />,
-    <Text style={[num, { color: c.foregroundMuted }]}>{age(p, now, section)}</Text>,
+    // A finger's press there is the row's: a phone's row page says it in full.
+    <Text {...hoverTitle(compact ? null : waitWords(p, now, section))} style={[num, { color: c.foregroundMuted }]}>{age(p, now, section)}</Text>,
     p.additions + p.deletions > 0 && <Text style={num}><Text style={{ color: c.statusSuccess }}>{`+${p.additions}`}</Text> <Text style={{ color: c.statusDanger }}>{`−${p.deletions}`}</Text></Text>,
   ].filter(Boolean);
   return <View style={{ maxHeight: waits(p, section) ? lh * 2 : lh, overflow: "hidden" }}><View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", marginLeft: -17 }}>
