@@ -21,7 +21,8 @@
    (`a-repair-with-the-prs-agent-reads-as-handled`). It counts in Auto-send's turns at once until its agent's turn is over, and in the hourly pace,
    from the moment it is on its way. A send that never arrived goes again only once the agent's own turn is over.
    One whose message is missing from the queue after a start is read back from the agent's chat first: there, it had its try; not there,
-   it goes to that same agent. While
+   it goes to that same agent. For an agent that isn't loaded only the repair's own whole text counts, written since it was
+   on its way: every repair begins alike. When that agent is gone for good the next one gets it; a read that failed says nothing. While
    it is queued it has a row with its Auto-send switch, and says since when it waits. A condition only a person can move
    goes to no agent.
    2026-12-29: before, only the agent of the one open task that registered or opened the PR, handed back two minutes after

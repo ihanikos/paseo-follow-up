@@ -40,8 +40,9 @@ export class OwnerRepairs {
     if (!this.queue) return;
     const w = await this.workspace(workspaceId), r = w?.ownerRepairs?.find(r => r.id === id);
     if (!w || r?.state !== "queued") return;
-    this.queue.enqueue({ ...this.item(w, r), state: "queued" });
-    await this.deps.mutate(workspaceId, w => { const r = w.ownerRepairs?.find(r => r.id === id); if (r?.state === "queued") r.state = "sending"; });
+    const item = this.item(w, r);
+    this.queue.enqueue({ ...item, state: "queued" });
+    await this.deps.mutate(workspaceId, w => { const r = w.ownerRepairs?.find(r => r.id === id); if (r?.state === "queued") { r.state = "sending"; r.text = item.text; } });
   }
 
   /**
@@ -51,12 +52,12 @@ export class OwnerRepairs {
    */
   missing(w: Workspace, at: string): QueueItemInput[] {
     return (w.ownerRepairs ?? []).filter(r => r.state === "sending" && !this.queue?.get(itemId(w.id, r.id)))
-      .map(r => ({ ...this.item(w, r), state: "uncertain", nextAt: at, envelope: { messageId: `pr-repair-${r.id}`, to: r.agentId, at: r.createdAt }, createdAt: r.createdAt }));
+      .map(r => ({ ...this.item(w, r), ...(r.text ? { text: r.text } : {}), state: "uncertain", nextAt: at, envelope: { messageId: `pr-repair-${r.id}`, to: r.agentId, at: r.createdAt }, createdAt: r.createdAt }));
   }
 
   attachQueue(queue: MessageQueue): void {
     this.queue = queue;
-    queue.register("pr-repair", { resolve: item => this.resolve(item), project: item => this.project(item), beforeResend: item => this.again(item) });
+    queue.register("pr-repair", { wholeText: true, resolve: item => this.resolve(item), project: item => this.project(item), beforeResend: item => this.again(item) });
   }
 
   private async workspace(id: string): Promise<Workspace | undefined> { return (await this.deps.snapshot()).workspaces.find(w => w.id === id); }
@@ -65,6 +66,14 @@ export class OwnerRepairs {
   }
   private text(w: Workspace, r: Pick<OwnerRepair, "agentId" | "tasks" | "from">): string { return ownerRepairMessage(w, r, messageText(w, { tasks: r.tasks })); }
 
+  /** The message as the PRs are now. Its record has the same words before they go. */
+  private async reword(item: QueueItem): Promise<void> {
+    const w = await this.workspace(item.ref.workspaceId!), find = (w: Workspace) => w.ownerRepairs?.find(r => r.id === item.ref.repairId), r = w && find(w);
+    if (!w || !r) return;
+    const text = this.text(w, r);
+    if (r.text !== text) await this.deps.mutate(w.id, w => { const r = find(w); if (r) r.text = text; });
+    item.text = text;
+  }
   /** The chat shows it never arrived: it goes again as it would the first time, never into the agent's running turn. */
   private async again(item: QueueItem): Promise<string | null> {
     const why = await this.moved(item);
@@ -73,6 +82,7 @@ export class OwnerRepairs {
     if (!agent) return UNAVAILABLE;
     // The queue keeps it and looks again. Only the turn: anything else that holds it might never clear.
     if (agent.turn) throw new Error(WAITS);
+    await this.reword(item);
     return null;
   }
   /** Why the message no longer goes, or null. */
@@ -90,17 +100,17 @@ export class OwnerRepairs {
   private async resolve(item: QueueItem): Promise<Resolution> {
     // The agent runs in whatever workspace it was started in, so none is asked for.
     const target = { target: { workspaceId: null, recipients: [item.ref.agentId!] } };
-    // Sent already, maybe: only the arrival check decides (a-message-is-saved-before-sent-and-arrives-once).
-    if (item.state !== "queued") return target;
     let agent: RepairAgent | null;
     try { agent = await this.deps.agent(item.ref.agentId!); }
-    catch { return { defer: "Paseo unreachable" }; }
+    // Sent already, maybe: only the arrival check decides (a-message-is-saved-before-sent-and-arrives-once).
+    catch { return item.state === "queued" ? { defer: "Paseo unreachable" } : target; }
+    // Its agent is gone, so nobody works on it, arrived or not, and its chat may never say: the next one gets the repair.
+    if (item.state !== "queued") return agent ? target : { cancel: UNAVAILABLE };
     const why = await this.moved(item);
     if (why) return { cancel: why };
     if (!agent) return { cancel: UNAVAILABLE };
     if (agent.busy) return { defer: WAITS };
-    const w = await this.workspace(item.ref.workspaceId!), r = w?.ownerRepairs?.find(r => r.id === item.ref.repairId);
-    if (w && r) item.text = this.text(w, r);
+    await this.reword(item);
     return target;
   }
 
@@ -110,6 +120,7 @@ export class OwnerRepairs {
     await this.deps.mutate(item.ref.workspaceId!, w => {
       const r = w.ownerRepairs?.find(r => r.id === item.ref.repairId);
       if (!r || !["queued", "sending"].includes(r.state)) return;
+      delete r.text;
       if (item.state === "sent") { r.state = "sent"; r.sentAt = r.activityAt = at; return; }
       // It couldn't be sent: the main agent's from now on. Anything else that changed is planned anew, an agent that is gone too.
       if (item.state === "failed") { r.state = "returned"; r.settledAt = at; }

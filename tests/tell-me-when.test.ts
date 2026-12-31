@@ -7,7 +7,7 @@ import { testQueue } from "./support/queue";
 import { CheckWatches, WATCH_FILE, type WatchAgent } from "../server/check-watches";
 import { ConversationGone } from "../server/delivery";
 import { tellMeWhenAnswer } from "../server/tell-me-when";
-import { approvalOf, tellLimitMs, type TellablePr } from "../shared/tell-me";
+import { approvalOf, judgePr, tellLimitMs, type TellablePr } from "../shared/tell-me";
 import { dueForRead } from "../shared/poll";
 import { callableTools, resolveAction, toolList, withOverseer } from "../server/mcp.mjs";
 import { attachableTools, availableTools } from "../server/native-tools";
@@ -90,6 +90,29 @@ test("a problem ends the wait at once, unless it was there when the agent asked"
   Object.assign(snap(a), { conflict: false, failedChecks: ["build"], observedAt: iso(T0 + 3 * MIN) });
   const [sent] = await r.pass(T0 + 3 * MIN);
   assert.match(sent!.text, /^Follow-up: example\/app#41: 1 check failed on a1b2c3d: build\. Details: https:\S+\/checks\.\nNothing is watched any more; call tell_me_when again/);
+});
+
+test("a failure that was there may lose checks, on a new commit too; another one ends the wait", async t => {
+  const a = pr(41, { failedChecks: ["docs", "lint, all"] });
+  const r = await rig(t, [space("own", "docs", [a])]);
+  assert.match((await r.ask("docs", { about: ["41"], events: ["merged"] })).text, /There already, so it doesn't end the wait: example\/app#41: 2 checks failed/);
+  Object.assign(snap(a), { failedChecks: ["lint, all"], observedAt: iso(T0 + 2 * MIN) });
+  assert.deepEqual(await r.pass(T0 + 2 * MIN), [], "docs passes now");
+  Object.assign(snap(a), { head: "b2b2b2b200", observedAt: iso(T0 + 3 * MIN) });
+  assert.deepEqual(await r.pass(T0 + 3 * MIN), [], "still that one, on the next commit");
+  Object.assign(snap(a), { failedChecks: ["build", "lint, all"], observedAt: iso(T0 + 4 * MIN) });
+  assert.match((await r.pass(T0 + 4 * MIN))[0]!.text, /2 checks failed on b2b2b2b: build, lint, all/);
+});
+
+test("a queue that got going again and is stuck once more is news, a repair for the first time or not", () => {
+  const queue = { kind: "label", label: "merge", check: "acme-queue", needsYou: "merge-blocked", from: "setting" };
+  const at = (labels: string[], min: number) => ({ ...pr(41, { reviewDecision: "APPROVED", observedAt: iso(T0 + min * MIN) }), snapshot: { ...snap(pr(41, { reviewDecision: "APPROVED", observedAt: iso(T0 + min * MIN) })), queue, labels } }) as unknown as TellablePr;
+  const tell = { events: ["merged" as const], createdAt: iso(T0) };
+  let p: Parameters<typeof judgePr>[1] = { prKey: "example/app#41", workspaceId: "own", url: "", runningHead: null, known: [] };
+  const look = (labels: string[], min: number, repair = false) => { const j = judgePr(tell, p, at(labels, min), { now: T0 + min * MIN, covered: () => repair }); p = j.next; return j.answer.kind; };
+  assert.equal(look(["merge"], 1), "waiting"); assert.equal(look(["merge", "merge-blocked"], 2, true), "waiting", "its repair says it");
+  assert.equal(look(["merge", "merge-blocked"], 3), "waiting", "the same blockage");
+  assert.equal(look(["merge"], 4), "waiting"); assert.equal(look(["merge", "merge-blocked"], 5), "queue-stuck");
 });
 
 test("changes requested end a wait for an approval, never one for checks", async t => {
@@ -333,6 +356,9 @@ test("the full read keeps whose approval stands, never the author's or a passer-
     reviewThreads: { totalCount: 0, pageInfo: { hasNextPage: false }, nodes: [] }, reviewRequests: { pageInfo: { hasNextPage: false }, nodes: [] }, commits: { nodes: [] } };
   assert.deepEqual(parsePr(node as never, "main", iso(T0), []).approvedBy, [{ by: "lee", commit: HEAD }, { by: "dana", commit: HEAD }]);
   assert.equal(parsePr({ ...node, latestReviews: { ...node.latestReviews, nodes: [] } } as never, "main", iso(T0), []).approvedBy, undefined);
+  // One review page of several: another one may ask for changes, so nobody hears "approved" from it.
+  const part = parsePr({ ...node, reviewDecision: "", latestReviews: { ...node.latestReviews, pageInfo: { hasNextPage: true } } } as never, "main", iso(T0), []);
+  assert.deepEqual([part.approvedBy, approvalOf({ ...part, stackReview: "UNKNOWN" })], [undefined, null]);
 });
 
 test("an-old-tool-name-still-works: callable everywhere, listed nowhere, attached only where it was", async t => {
@@ -370,6 +396,11 @@ const LOOPS: [string, RegExp][] = [
   ['until gh api repos/example/app/pulls/41 --jq .merged | grep -q true; do sleep 30; done', /"about":\["example\/app#41"\],"events":\["merged"\]/],
   ['while true; do gh pr view $PR --json mergedAt; sleep 30; done', /"about":\["<the PR>"\],"events":\["merged"\]/],
   ["while true; do gh pr checks 12; sleep 30; done", /tell_me_when\(\{"about":\["12"\]\}\)/],
+  ['gh pr checks "$PR" --watch', /tell_me_when\(\{"about":\["<the PR>"\]\}\) and end your turn(?!.*every open PR)/],
+  ["while sleep 30; do gh pr checks --repo example/app $n --json state; done", /tell_me_when\(\{"about":\["<the PR>"\]\}\)/],
+  ['until gh api "repos/example/app/pulls/$N/commits" --jq .[].sha | grep -q x; do sleep 30; done', /"about":\["<the PR>"\]/],
+  ["gh pr checks --watch -i 20 2>&1 | tail -3", /tell_me_when\(\{\}\).*no about: every open PR/],
+  ["gh pr checks -R example/app --watch > out.txt", /tell_me_when\(\{\}\).*no about: every open PR/],
   ["gh run watch 9", /tell_me_when\(\{\}\).*no about: every open PR/],
   ["until gh api repos/example/app/deployments --jq '.[0].id' | grep -q .; do sleep 30; done", /tell_me_when\(\{"about":\["<the PR>"\],"events":\["live"\]\}\)/],
   ["while true; do gh pr view 41 -R example/app --json mergeCommit; gh api repos/example/app/deployments; sleep 30; done", /"about":\["example\/app#41"\],"events":\["live"\]/],

@@ -213,16 +213,19 @@ export class CheckWatches {
     this.saveTells([...rest, tell]);
     return tell;
   }
+  /** A PR of a wait as last read: in its workspace, in the one it moved to, or outside them all. */
+  private seen(state: State, p: Tell["prs"][number]) {
+    const holding = state.workspaces.filter(w => w.enable_tracking && !w.archived && w.prs.some(x => x.key === p.prKey));
+    const w = holding.find(x => x.id === p.workspaceId) ?? holding[0];
+    return { w, pr: w ? w.prs.find(x => x.key === p.prKey) : p.workspaceId ? undefined : this.deps.outside?.pr(p.prKey) };
+  }
   /** Every PR of a wait against the stored state. A PR that moved to another workspace is found there. */
   private judge(tell: Tell, state: State): { answers: TellAnswer[]; next: Tell; end: TellEnd | null } {
     const now = this.now();
-    const live = state.workspaces.filter(w => w.enable_tracking && !w.archived);
-    const holds = (w: Workspace, key: string) => w.prs.some(p => p.key === key);
     const judged = tell.prs.map(p => {
       if (parseBranchRef(p.prKey)) { const b = this.deps.outside?.branch(p.prKey); return judgeBranch(tell, p, b?.prs ?? null, !!b?.unread); }
-      const w = live.find(x => x.id === p.workspaceId && holds(x, p.prKey)) ?? live.find(x => holds(x, p.prKey));
+      const { w, pr } = this.seen(state, p);
       const at = w && w.id !== p.workspaceId ? { ...p, workspaceId: w.id } : p;
-      const pr = w ? w.prs.find(x => x.key === p.prKey) : p.workspaceId ? undefined : this.deps.outside?.pr(p.prKey);
       return judgePr(tell, at, pr, { now, live: pr && deployState(pr, now), quietSince: this.deps.quietSince?.(p.prKey), unreadSince: this.deps.unreadSince?.(p.prKey), readAt: this.deps.readAt?.(p.prKey),
         repairer: w && (() => queueRepairer(state.workspaces, w, p.prKey, tell.agentId, now)), covered: (kind, tells) => !!w && this.repaired({ ...w, batches: w.batches.filter(tells), ownerRepairs: w.ownerRepairs?.filter(tells) }, tell, p.prKey, kind) });
     });
@@ -258,7 +261,7 @@ export class CheckWatches {
     const state = await this.deps.snapshot();
     const standing: string[] = [];
     const asked: Tell = { ...tell, prs: tell.prs.map(p => {
-      const pr = state.workspaces.find(w => w.id === p.workspaceId)?.prs.find(x => x.key === p.prKey);
+      const pr = parseBranchRef(p.prKey) ? undefined : this.seen(state, p).pr;
       const there = pr ? problemsOf(pr, eventsOf(tell, p)) : [];
       for (const x of there) standing.push(`${p.prKey}: ${x.text}`);
       return there.length ? { ...p, known: there.map(x => x.sig) } : p;

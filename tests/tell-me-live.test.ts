@@ -151,6 +151,15 @@ test("an outside PR goes from open to merged to live, also over a restart", asyn
   assert.deepEqual(await r.pass(T0 + 6 * MIN, again), ["Follow-up: example/lib#7: merged and live."]);
 });
 
+test("an outside PR's problem that was there when the agent asked is said in the reply and doesn't end the wait", async t => {
+  const r = await rig(t); let s = snapshot(7, T0 + 1_000, { conflict: true });
+  r.world.prs["example/lib#7"] = () => ({ snapshot: s, error: null });
+  const reply = await r.ask({ about: ["example/lib#7"], events: ["merged"] });
+  assert.deepEqual(reply.waiting, ["example/lib#7"]); assert.match(reply.text, /There already, so it doesn't end the wait: example\/lib#7: it has a merge conflict/);
+  s = snapshot(7, T0 + 3 * MIN, { conflict: true }); assert.deepEqual(await r.pass(T0 + 3 * MIN), []);
+  s = snapshot(7, T0 + 6 * MIN, { failedChecks: ["build"] }); assert.match((await r.pass(T0 + 6 * MIN))[0]!, /1 check failed/);
+});
+
 test("a PR that doesn't exist is said at once, and one a workspace takes over goes on there", async t => {
   const r = await rig(t);
   assert.equal((await r.ask({ about: ["example/lib#9"], events: ["merged"] }, { exists: async () => "no-pr" })).text, "Follow-up can't watch example/lib#9, so nothing is watched there. example/lib#9: its repository has no PR with that number.");

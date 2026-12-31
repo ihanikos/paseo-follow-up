@@ -52,7 +52,7 @@ type Owed = OwedMessage & {
   spoke?: true;
   stopped: Stopped | null;
   /** The turn that had it finished, and it isn't known yet what it did: it answered this, only compacted, or never read it. `next`: when it's read again. */
-  unread?: { turnId: string | null; at: number; next: number; /** It ran before the message joined it, so it may have ended without reading it. */ joined?: true };
+  unread?: { turnId: string | null; at: number; next: number; /** It ran before the message joined it, so it may have ended without reading it. */ joined?: true; /** It began after an earlier turn left the message unread, so it may have been about something else. */ later?: true };
   /** That turn never read it. If no other turn takes it, it goes again and nothing is said: the Assistant is there. */
   missed?: true;
   /** When it goes again; `guarded`: someone else continues the turn; `free`: they no longer hold it. */
@@ -80,8 +80,8 @@ export type LineOwedOptions = {
   agent(): Promise<string | null>;
   /** The turn it runs now; `at`: when it started, null when unknown (this worker started during it). */
   turn(agent: string): { at: number | null } | null;
-  /** Reads a finished turn once more: whether the Assistant did anything in it; with `joined`, the message that joined it, anything after that ("missed": nothing). Null: still unreadable. */
-  again(agent: string, turnId: string, joined: string | null): Promise<"worked" | "compacted" | "missed" | null>;
+  /** Reads a finished turn once more: whether the Assistant did anything in it; with `words`, the message that joined it, anything after that ("missed": nothing), or `later`, whether a turn that began after it was left had it. Null: still unreadable. */
+  again(agent: string, turnId: string, words: string | null, later?: boolean): Promise<"worked" | "compacted" | "missed" | null>;
   /** Why it can't take one until the developer changes something (off, another host), in words for them on that line. */
   away(line: ChannelId): Promise<string | null>;
   /** Hands one message to the Assistant through the queue, once per key; throws while it can't be handed over. */
@@ -190,7 +190,9 @@ export class LineOwed {
     if (end.kind === "completed") {
       if (!o.stopped || o.guarded) {
         // Unread, it may have been a compaction. What it wrote there says it wasn't, so an answered message never goes twice.
-        if ((end.compacted === null || joined) && !o.spoke) o.unread = { turnId: end.turnId, at: end.endedAt, next: end.endedAt + (end.compacted === null ? OWED_READ_MS * this.scale : 0), ...(joined ? { joined: true as const } : {}) };
+        // Nor does a turn that began after another one left it unread answer it for being next: it may have had something else.
+        const later = !joined && !!o.missed;
+        if ((end.compacted === null || joined || later) && !o.spoke) o.unread = { turnId: end.turnId, at: end.endedAt, next: end.endedAt + (end.compacted === null ? OWED_READ_MS * this.scale : 0), ...(joined ? { joined: true as const } : {}), ...(later ? { later: true as const } : {}) };
         else this.done(s, o);
       }
       else if (o.stopped.planned || !this.givenUp(s, o)) { o.due = this.now(); o.stopped.planned = true; } // it works again: what an earlier turn left goes now
@@ -268,8 +270,9 @@ export class LineOwed {
     const now = this.now(), t = (ms: number) => ms * this.scale;
     let next = Infinity;
     const at = (when: number) => { next = Math.min(next, when); return when <= now; };
-    const agent = await this.o.agent(), turn = agent ? this.o.turn(agent) : null;
-    this.idle = turn ? null : this.idle ?? now;
+    const agent = await this.o.agent();
+    const running = () => { const turn = agent ? this.o.turn(agent) : null; this.idle = turn ? null : this.idle ?? now; return turn; };
+    let turn = running();
     for (const o of [...s.owed]) {
       const theirs = await this.o.theirs(o.line, o.chat);
       if (theirs === false) { this.done(s, o); continue; } // the line is someone else's now
@@ -282,7 +285,7 @@ export class LineOwed {
         o.straight = undefined;
       }
       // What that turn did comes before anything said or sent about this message.
-      if (o.unread && !turn && at(o.unread.next)) await this.readAgain(s, o, t);
+      if (o.unread && !turn && at(o.unread.next)) { await this.readAgain(s, o, t, () => !!running()); turn = running(); } // one that began meanwhile decides
       if (o.unread) { if (!turn) at(o.unread.next); continue; }
       if (!s.owed.includes(o)) continue;
       if (o.left === null) await this.waiting(s, o, agent, turn, at, t);
@@ -296,8 +299,8 @@ export class LineOwed {
       // A turn that runs now decides what a stopped one left.
       if (o.stopped && !turn) {
         if (!o.stopped.planned && at(o.stopped.at + t(OWED_SETTLE_MS))) await this.plan(s, o, agent, t);
-        if (o.due !== null && at(o.due)) await this.resend(s, o, agent, t);
-        if (o.due !== null) at(o.due);
+        if (o.due !== null && !(turn = running()) && at(o.due)) await this.resend(s, o, agent, t);
+        if (o.due !== null && !turn) at(o.due);
       }
       // Still out: not merely busy, and this one had its chance to start.
       if (!turn && s.outage && s.owed.includes(o) && (o.left === null ? now >= o.since + t(OWED_START_MS) : !!o.stopped?.planned) && canGo(o) && at(s.outage.at + t(OWED_STRAIGHT_MS))) {
@@ -337,14 +340,16 @@ export class LineOwed {
   }
 
   /** The finished turn that couldn't be read, once more. Two minutes after its end the message goes again, less often each time. */
-  private async readAgain(s: State, o: Owed, t: (ms: number) => number): Promise<void> {
+  private async readAgain(s: State, o: Owed, t: (ms: number) => number, running: () => boolean): Promise<void> {
     const u = o.unread!, now = this.now();
-    const did = o.agent && u.turnId ? await this.o.again(o.agent, u.turnId, u.joined ? sentText(o) : null).catch(() => null) : null;
+    const did = o.agent && u.turnId ? await this.o.again(o.agent, u.turnId, u.joined || u.later ? sentText(o) : null, u.later).catch(() => null) : null;
     if (did === "worked") { o.unread = undefined; this.done(s, o); return; }
     if (!did && now < u.at + t(OWED_START_MS)) { u.next = now + t(OWED_READ_MS); return; }
     o.unread = undefined;
     if (did) o.since = Math.max(o.since, u.at);
     if (did === "missed") o.missed = true;
+    // Unread for good, and a turn runs by now: what that one had decides, and the message goes again when it hadn't this.
+    if (!did && !o.stopped && running()) { o.missed = true; o.since = Math.max(o.since, u.at); return; }
     if (did || o.stopped) return; // it only compacted or never read this, or a later turn stopped: as for any other message
     const due = o.again ? now + t(againMs(o)) : now;
     Object.assign(o, { due, stopped: { at: now, kind: "unseen", why: null, provider: null, until: null, planned: true } });

@@ -44,9 +44,12 @@ test("two changes in the same moment both stay, and the same card asked twice at
   const [a, b] = await store.notes();
   await Promise.all([store.noteDelivered(a!.id, at), store.noteFailed(b!.id, "The agent is gone."), store.reply(one!, "a1", "The second policy.")]);
   await store.flush();
-  const saved = JSON.parse(await readFile(join(directory, CONTEXT_FILE), "utf8")) as { requests: { state: string; deliveredAt: string | null }[]; notes: { state: string }[] };
-  assert.deepEqual(saved.requests.map(r => [r.state, r.deliveredAt]), [["answered", at], ["failed", null], ["asking", null]]);
-  assert.deepEqual(saved.notes.map(n => n.state), ["sent", "failed"]);
+  const saved = JSON.parse(await readFile(join(directory, CONTEXT_FILE), "utf8")) as { requests: { id: string; state: string; deliveredAt: string | null }[]; notes: { id: string; state: string }[] };
+  // By id: both first asks wait for the file, and whichever read ends first is saved first.
+  assert.deepEqual(Object.fromEntries(saved.requests.map(r => [r.id, [r.state, r.deliveredAt]])), { [one!]: ["answered", at], [two!]: ["failed", null], [first!.request.id]: ["asking", null] });
+  assert.equal(saved.requests.length, 3);
+  assert.deepEqual(Object.fromEntries(saved.notes.map(n => [n.id, n.state])), { [a!.id]: "sent", [b!.id]: "failed" });
+  assert.equal(saved.notes.length, 2);
 });
 
 test("one open ask per card: asking again returns the open one", async t => {

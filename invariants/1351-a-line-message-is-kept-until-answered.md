@@ -4,7 +4,8 @@
    stopped after it sent something in that conversation; one that failed after a first "on it" leaves the message owed.
    A turn that already ran when the message joined it had it only if the Assistant wrote in that conversation, or called
    a tool after it: else the message waits for its own turn, two minutes from that end, and then goes again
-   with no line and no outage, later each time it is missed.
+   with no line and no outage, later each time it is missed. A turn that begins meanwhile decides, also one that begins
+   while the earlier one is read: nothing goes into it, and it had the message if it began with it or with nothing of its own.
    The end of a turn is told only once its rows are read. Until then it isn't known yet, never "none": only two minutes
    after the last turn was seen running does the message count as never started, so an end that never comes still sends
    it again. An end told later than that still counts, unless the message went again already.

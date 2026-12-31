@@ -653,3 +653,25 @@ test("a straight send that couldn't go isn't tried again while a turn runs, nor 
     assert.deepEqual([f.straight.map(x => x.key), f.sent.map(x => x.text)], [[m.key], [straightNotice(m.text)]], "it goes, once, and the Assistant hears so");
   }
 });
+
+test("a turn that begins while the earlier one is read again decides: nothing goes into it, and the message goes after it if it hadn't that", async t => {
+  for (const read of ["missed", null] as const) for (const had of ["worked", "missed"] as const) {
+    let last = false; const later: string[] = [];
+    const { f, message, take, reach, end, pass, kept } = await fixture(t, { again: async (_a, turnId, _w, began) => {
+      if (turnId === "turn-2") { later.push(`${turnId}:${!!began}`); return had; }
+      if (last) f.turn = { at: f.now };
+      return last ? read : null;
+    } });
+    f.turn = { at: START - 10 * MIN };
+    const m = message(1); await take(m); await reach(m.key); await pass(MIN); await end("completed", null, null);
+    // Nobody can read it until its two minutes are over. The read that ends them takes a moment, and a turn begins.
+    while (f.now + OWED_READ_MS < START + MIN + OWED_START_MS) await pass(OWED_READ_MS);
+    last = true; await pass(OWED_READ_MS);
+    assert.ok(f.turn); assert.deepEqual([f.sent.length, await kept()], [0, [m.key]], `${read}: nothing goes into that turn`);
+    await pass(5 * MIN); assert.equal(f.sent.length, 0);
+    await end("completed"); assert.deepEqual(later, ["turn-2:true"]);
+    assert.deepEqual(await kept(), had === "worked" ? [] : [m.key]);
+    await pass(OWED_START_MS); await pass(1_000);
+    assert.deepEqual([f.sent.map(x => x.key), f.said], [had === "worked" ? [] : [`${m.key}:again:1`], []], `${read}, ${had}`);
+  }
+});

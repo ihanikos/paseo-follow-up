@@ -5,6 +5,8 @@ import { CheckWatches, WATCH_FILE } from "../server/check-watches";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { queueEngine } from "./support/queue";
+import type { Courier } from "../server/message-queue";
+import { markerInFile, messageInFile } from "../server/transcript";
 import { Engine, type Gateway, type Runtime } from "../server/engine";
 import { ConversationGone } from "../server/delivery";
 import { setMainAgent } from "../server/discovery";
@@ -35,7 +37,7 @@ const failing = (patch: Partial<Snapshot> = {}) => snapshot({ failedChecks: ["li
 const lead = (patch: Partial<Workspace> = {}) => workspace({ id: "lead", mainAgentId: "lead-agent", enable_auto_sends: true, obligations: [task()],
   prs: [pr({ key: KEY, number: 40, registeredAgentId: "docs-agent", snapshot: failing() })], ...patch });
 
-async function fixture(t: { after: (f: () => Promise<void>) => void }, ws: Workspace[], max?: number, deliver?: () => void, arrived?: (agentId: string, messageId: string) => boolean | null) {
+async function fixture(t: { after: (f: () => Promise<void>) => void }, ws: Workspace[], max?: number, deliver?: () => void, arrived?: (...asked: Parameters<Courier["arrived"]>) => boolean | null | Promise<boolean | null>) {
   const root = await tempDir(t, "follow-owner-repairs-");
   const store = testStore(Store, root);
   await store.mutate(s => { s.workspaces.push(...ws); s.migrations = [ACTIVE_SCOPE_MIGRATION]; if (max) s.maxAutoSends = max; });
@@ -53,7 +55,7 @@ async function fixture(t: { after: (f: () => Promise<void>) => void }, ws: Works
   const parents = new Map<string, string>();
   gateway.parentOf = async id => parents.get(id) ?? null;
   const engine = new Engine(store, github as never, gateway, () => now);
-  const q = await queueEngine(engine, gateway, root, { deliver: async (target, text) => { deliver?.(); sent.push({ to: target.recipients[0]!, workspaceId: target.workspaceId, text }); return target.recipients[0]!; }, ...(arrived ? { arrived: async (agentId: string, id: string) => arrived(agentId, id) } : {}) });
+  const q = await queueEngine(engine, gateway, root, { deliver: async (target, text) => { deliver?.(); sent.push({ to: target.recipients[0]!, workspaceId: target.workspaceId, text }); return target.recipients[0]!; }, ...(arrived ? { arrived: async (...a) => arrived(...a) } : {}) });
   const get = async (id = "lead") => (await store.snapshot()).workspaces.find(w => w.id === id)!;
   const tick = async (ms = 61_000) => { now += ms; await engine.tick(); await engine.idle(); await engine.idle(); };
   /** Its turn ended and an hour passed in which nothing moved, then the next message's settle minute. */
@@ -280,7 +282,7 @@ test("a repair whose message is missing from the queue after a start: the chat s
   const before = await fixture(t, [lead()]); await before.tick(1000);
   const planned = (await before.get()).ownerRepairs![0]!, lost = () => lead({ ownerRepairs: [{ ...structuredClone(planned), state: "sending" as const }] });
   for (const there of [true, false]) {
-    const asked: string[][] = [], f = await fixture(t, [lost()], undefined, undefined, (...a) => { asked.push(a); return there; });
+    const asked: string[][] = [], f = await fixture(t, [lost()], undefined, undefined, (...a) => { asked.push(a.slice(0, 2) as string[]); return there; });
     await f.tick(); await f.tick(1000);
     assert.deepEqual(asked[0], ["docs-agent", `pr-repair-${planned.id}`]);
     assert.deepEqual([f.sent.map(s => s.to), f.main.length], [there ? [] : ["docs-agent"], 0]);
@@ -292,6 +294,40 @@ test("a repair whose message is missing from the queue after a start: the chat s
   let reads: boolean | null = null;
   const f = await fixture(t, [lost()], undefined, undefined, () => reads);
   await f.tick(); await f.tick(); assert.deepEqual([f.sent.length, f.main.length, (await f.get()).ownerRepairs![0]!.state], [0, 0, "sending"]);
+});
+
+test("its agent isn't loaded and the message is missing: only this repair's own words in the chat say it arrived", async t => {
+  const before = await fixture(t, [lead()]); await before.tick(1000);
+  const planned = (await before.get()).ownerRepairs![0]!, root = await tempDir(t, "follow-repair-chat-"), chat = join(root, "chat.jsonl");
+  const text = `Follow-up: your PR needs work.\n\n1. Fix required checks on example/app#40: lint\n\nFix it, push, and end your turn.`, other = text.replace("lint", "docs");
+  const said = (ms: number, content: string) => JSON.stringify({ type: "user", timestamp: iso(clock + ms), message: { role: "user", content } });
+  for (const [name, line, arrived] of [["an earlier repair about something else", said(5_000, other), false], ["the same words, two hours before", said(-7_200_000, text), false], ["its own", said(5_000, text), true]] as const) {
+    await writeFile(chat, `${said(-9_000_000, "Rewrite the setup guide")}\n${line}\n${said(9_000, "later work")}\n`);
+    const f = await fixture(t, [lead({ ownerRepairs: [{ ...structuredClone(planned), state: "sending", text }] })], undefined, undefined,
+      (_agent, _id, since, marker, whole) => (whole ? messageInFile : markerInFile)(chat, Date.parse(since) - 60_000, marker));
+    await f.tick(); await f.tick(1000);
+    assert.deepEqual([f.sent.length, f.main.length, (await f.get()).ownerRepairs!.map(r => [r.state, r.text])], [arrived ? 0 : 1, 0, [["sent", undefined]]], name);
+  }
+});
+
+test("a repair on its way keeps the words it goes with, as they are when it goes", async t => {
+  const f = await fixture(t, [lead()], undefined, () => { throw new Error("socket closed"); }, () => null);
+  await f.tick(); await f.show({ failedChecks: ["lint", "docs"] }); await f.tick(); await f.tick();
+  const [r] = (await f.get()).ownerRepairs!;
+  assert.equal(r!.state, "sending"); assert.match(r!.text!, /^Follow-up: your PR needs work\.[\s\S]*example\/app#40: lint, docs/);
+});
+
+test("nobody can say whether it arrived and its agent is gone for good: the next agent gets it, and its place is free", async t => {
+  const before = await fixture(t, [lead()]); await before.tick(1000);
+  const planned = (await before.get()).ownerRepairs![0]!;
+  for (const [name, agent, next] of [["gone", null, 1], ["Paseo can't be asked", new Error("unreachable"), 0]] as const) {
+    const f = await fixture(t, [lead({ ownerRepairs: [{ ...structuredClone(planned), state: "sending" }] })], undefined, undefined, () => null);
+    f.agents.set("docs-agent", agent);
+    // The queue asks again on its own ladder.
+    await f.q.timers.fire(); await f.tick(); await f.tick(); await f.tick();
+    assert.deepEqual([f.sent.length, f.main.length], [0, next], name);
+    assert.deepEqual((await f.get()).ownerRepairs?.map(r => r.state), next ? undefined : ["sending"], name);
+  }
 });
 
 test("it counts like every Auto-send: turns at once", async t => {

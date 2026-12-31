@@ -32,7 +32,7 @@ export type BranchPr = { number: number; url: string; state: "OPEN" | "MERGED" |
 /** One PR of a wait: what `watchVerdict` keeps between reads, and the problems that don't end it. */
 export const tellPrSchema = lazySchema(() => checkWatchSchema.pick({ prKey: true, workspaceId: true, url: true, runningHead: true, queued: true, outAt: true, told: true }).extend({
   /** Problems the agent already has: there when it asked (the reply said so), or carried by its repair. Dropped once a read shows them gone. */
-  known: z.array(z.string().max(4000)).default([]),
+  known: z.array(z.string().max(20_000)).default([]),
   /** Empty: no workspace follows it, so the wait has it read itself (server/tell-outside.ts). A branch is always so. */
   workspaceId: z.string().max(200),
   /** Nobody can see its deploys, as the reply said: `live` isn't waited for here, the other events are. */
@@ -83,7 +83,8 @@ export function approvalOf(s: S): string | null {
 const changesOf = (s: S) => s.reviewDecision === "CHANGES_REQUESTED" || !s.reviewDecision && s.approvedByAnyone !== true && !!s.changesRequested ? s.changesRequested ?? { at: "", commit: null } : null;
 
 type Problem = { kind: AnswerKind; sig: string; text: string };
-const failedSig = (names: readonly string[]) => `failed:${[...names].sort().join(",")}`;
+const failedSig = (names: readonly string[]) => `failed:${JSON.stringify([...names].sort())}`;
+const failedIn = (sig: string): string[] => sig.startsWith("failed:[") ? JSON.parse(sig.slice(7)) as string[] : [];
 /** A failed check as a wait for checks says it: the ones that aren't required too. */
 const anyFailed = (s: S) => failedSig(failedOf(s));
 /** What stands in the way of an approval or a merge now. A failed check that isn't required doesn't, and checks finishing is `watchVerdict`'s. */
@@ -148,10 +149,13 @@ export function judgePr(tell: Pick<Tell, "events" | "createdAt">, p: TellPr, pr:
   const problems = problemsOf(pr, events);
   if (fire && (fire.kind === "queue-stuck" || wants("checks") && ["failed", "cancelled", "unreported", "conflict"].includes(fire.kind))) problems.unshift({ kind: fire.kind, sig: fire.kind === "failed" ? anyFailed(s) : fire.kind, text: said(fire.text, p.prKey) });
   // A problem that went away is news when it comes back. Failed checks are gone while a new run is on.
-  const stands = (sig: string) => problems.some(x => x.sig === sig) || sig === "queue-stuck" && !!queued || wants("checks") && (sig === "conflict" ? s.conflict : sig === anyFailed(s));
+  const stands = (sig: string) => problems.some(x => x.sig === sig) || sig === "queue-stuck" && queued === "stuck" || wants("checks") && (sig === "conflict" ? s.conflict : sig === anyFailed(s));
   const known = p.known.filter(stands);
   // Fewer of the failures its repair carries (one runs again, or passed since) are no news.
   if (p.known.some(k => k.startsWith("failed:")) && failedOf(s).length && failedOf(s).every(name => told?.checks?.includes(name)) && !known.includes(anyFailed(s))) known.push(anyFailed(s));
+  // Nor are fewer of the failures it already has, on a new commit too. A wait for checks says how they ended.
+  const had = new Set(p.known.flatMap(failedIn));
+  if (!wants("checks")) for (const x of problems) if (x.kind === "failed" && !known.includes(x.sig) && failedIn(x.sig).every(name => had.has(name))) known.push(x.sig);
   // A repair already sent says a failure only when it names it, and never how the rest ended (repairTellsMore).
   const tells = (x: Problem) => (repair: Repair) => x.kind !== "failed" || repairTellsMore({ createdAt: tell.createdAt, told }, { head, failed: failedOf(s) }, repair, p.prKey);
   for (const x of problems) {

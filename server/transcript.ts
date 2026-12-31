@@ -155,14 +155,10 @@ export function markerSince(lines: readonly string[], whole: boolean, sinceMs: n
   if (lines.some(line => line.includes(needle))) return true;
   return whole || reachesBack(lines, sinceMs) ? false : null;
 }
+const dateOf = (line: string): number | null => { const at = Date.parse(/"timestamp"\s*:\s*"([^"]+)"/.exec(line)?.[1] ?? ""); return Number.isFinite(at) ? at : null; };
 /** Whether the first dated line (`"timestamp"`) is no later than `sinceMs`: the lines cover everything since then. */
 function reachesBack(lines: readonly string[], sinceMs: number): boolean {
-  for (const line of lines) {
-    const m = /"timestamp"\s*:\s*"([^"]+)"/.exec(line);
-    if (!m) continue;
-    const at = Date.parse(m[1]!);
-    if (Number.isFinite(at)) return at <= sinceMs;
-  }
+  for (const line of lines) { const at = dateOf(line); if (at !== null) return at <= sinceMs; }
   return false;
 }
 
@@ -197,6 +193,32 @@ export async function markerInFile(path: string, sinceMs: number, marker: string
       carry = buf.subarray(0, bytesRead); end = start;
     }
     return null;
+  } finally { await handle.close(); }
+}
+
+/**
+ * markerInFile for a message whose words an earlier one can share: its whole text, in a line written since `sinceMs`.
+ * Read in whole lines, since each one's own date counts; a line without one counts as since.
+ */
+export async function messageInFile(path: string, sinceMs: number, text: string, maxBytes = MARKER_READ_MAX_BYTES): Promise<boolean | null> {
+  if (!text) return null;
+  const needle = JSON.stringify(text).slice(1, -1);
+  const handle = await open(path, "r");
+  try {
+    const size = (await handle.stat()).size;
+    let end = size, span = MARKER_CHUNK_BYTES;
+    while (end > 0 && size - end < maxBytes) {
+      const start = Math.max(0, end - span), buf = Buffer.alloc(end - start);
+      await handle.read(buf, 0, buf.length, start);
+      // The first line began before this chunk, unless the file did: it is read whole with the next one.
+      const cut = start === 0 ? -1 : buf.subarray(0, -1).indexOf(10);
+      if (start > 0 && cut < 0) { if (span >= maxBytes) return null; span *= 2; continue; }
+      const lines = buf.subarray(cut + 1).toString("utf8").split("\n");
+      if (lines.some(line => line.includes(needle) && (dateOf(line) ?? sinceMs) >= sinceMs)) return true;
+      if (start === 0 || reachesBack(lines, sinceMs)) return false;
+      end = start + cut + 1; span = MARKER_CHUNK_BYTES;
+    }
+    return size ? null : false;
   } finally { await handle.close(); }
 }
 

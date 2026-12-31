@@ -58,7 +58,8 @@ function changesRequested(reviews: Node[]): { at: string; commit: string | null;
 }
 /** Whose approval stands on an open PR and on which commit, newest first (a few: the message names them). */
 function approvedBy(pr: Node): Pick<Snapshot, "approvedBy"> {
-  if (pr.state !== "OPEN") return {};
+  // More reviews than were read: one of the others may ask for changes, so this list says nothing of an approval.
+  if (pr.state !== "OPEN" || pr.latestReviews?.pageInfo?.hasNextPage) return {};
   const given = (pr.latestReviews?.nodes ?? []).filter((r: Node) => r?.state === "APPROVED" && r.authorCanPushToRepository !== false && typeof r.author?.login === "string" && r.author.login !== pr.author?.login)
     .sort((a: Node, b: Node) => (Date.parse(b.submittedAt) || 0) - (Date.parse(a.submittedAt) || 0)).slice(0, 5);
   return given.length ? { approvedBy: given.map((r: Node) => ({ by: r.author.login, ...(r.commit?.oid ? { commit: r.commit.oid } : {}) })) } : {};

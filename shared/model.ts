@@ -427,6 +427,8 @@ export const ownerRepairSchema = lazySchema(() => z.object({
   print: z.string().optional(), changedAt: z.string().optional(),
   /** Planned by a version that kept neither the opener nor `print`: its message goes as it was planned. */
   earlier: z.boolean().optional(),
+  /** While it is on its way: its message's words, by which the chat of an agent that isn't loaded shows whether it arrived. */
+  text: z.string().optional(),
   /** Returned: the agent above it, which hears next. */
   lead: idSchema.optional(),
   /** `agentId` hears because this agent had it since then and it is still open. */

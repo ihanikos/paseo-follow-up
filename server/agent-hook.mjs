@@ -120,6 +120,19 @@ function commandText(input) {
   walk(input);
   return out.join("\n").slice(0, 20_000);
 }
+/** Whether the command names a PR, in words that say which (a number is read before this) or not ("$PR", a branch). */
+function namesPr(text) {
+  if (/github\.com\/[^\s"']+\/pull\/|\brepos\/[^\s"']+\/pulls\/[^\s"']/.test(text)) return true;
+  for (const [, rest] of text.matchAll(/\bgh\s+pr\s+(?:view|checks)\b([^\n;|&]*)/g)) {
+    const words = rest.match(/"[^"]*"|'[^']*'|\S+/g) ?? [];
+    for (let i = 0; i < words.length; i++) {
+      if (/^(?:-[RqtiB]|--(?:repo|json|jq|template|interval))$/.test(words[i])) i++;
+      else if (!/^-|[<>]/.test(words[i]) && /[\w$]/.test(words[i])) return true;
+      else if (/^\d*[<>]+$/.test(words[i])) i++;
+    }
+  }
+  return false;
+}
 /** Whether a shell tool call polls GitHub for CI: a watch command, or a loop or sleep around a gh status read. */
 export function pollsGithub(tool, input) {
   if (!SHELL_TOOL.test(String(tool ?? ""))) return false;
@@ -129,7 +142,7 @@ export function pollsGithub(tool, input) {
 }
 /**
  * What a polling command looks for (PollAsk, shared/agent-text.d.mts): a PR that isn't there yet, a deploy, an approval, a
- * merge, else checks; and the PRs it names outright. A shell variable names none.
+ * merge, else checks; and the PRs it names outright. One it names by a shell variable is the agent's to fill in, never every open PR.
  */
 export function pollFor(input) {
   const text = commandText(input);
@@ -140,6 +153,7 @@ export function pollFor(input) {
   for (const m of text.matchAll(/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)/g)) onGithub(m[1], m[2]);
   for (const m of text.matchAll(/\brepos\/([\w.-]+\/[\w.-]+)\/pulls\/(\d+)/g)) onGithub(m[1], m[2]);
   for (const m of text.matchAll(/\bgh\s+pr\s+(?:view|checks)\s+(\d+)\b([^\n;|&]*)/g)) onGithub(/(?:-R|--repo)[\s=]+([\w.-]+\/[\w.-]+)/.exec(m[2])?.[1], m[1]);
+  if (!about.length && namesPr(text)) about.push("<the PR>");
   if (/\/deployments\b|\bgh\s+run\s+(?:list|watch|view)\b[^\n;|&]*deploy/i.test(text)) return { events: ["live"], about };
   // A PR that isn't there yet: its branch and repository, each only when the command says it outright.
   const list = /\bgh\s+pr\s+list\b[^\n;|&]*?(?:--head|-H)[\s=]+["']?([^\s"';|&]*)/.exec(text), pulls = /\brepos\/([\w.-]+\/[\w.-]+)?[^\s"']*\/pulls\?[^\s"']*?head=(?:[\w.-]+:)?([^\s"'&]*)/.exec(text);

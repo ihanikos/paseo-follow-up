@@ -12,7 +12,7 @@ import { comebacks } from "../server/outside-answers";
 import { channelInput } from "../shared/channel";
 import { envelopeText } from "../shared/queue";
 import { capturedAnswer } from "../shared/your-questions";
-import { readInTurn } from "../server/turn-answer";
+import { readInTurn, tookUp } from "../server/turn-answer";
 import { lookBack, readTurn } from "../server/turn-timeline";
 import type { Daemon } from "../server/daemon";
 import type { Workspace } from "../shared/model";
@@ -288,6 +288,14 @@ test("an answer sent to another plugin's ask comes back only after a turn that h
   } as never);
   assert.equal(comebacks(w(), "main-agent", T0 + 11_000), false, "it began after the click and before the answer left");
   assert.equal(comebacks(w(), "main-agent", T0 + 13_050), true, "the turn it started");
+});
+
+test("the turn after one that left a line's message unread had it when it began with it, or with nothing of its own", () => {
+  const words = "When does the last ferry leave?", asks = { type: "user_message", text: `[thread]\n\n${words}\n` }, other = { type: "user_message", text: "And the first?" }, report = said("The timetable is up.");
+  assert.equal(tookUp([asks, report], words), true);
+  assert.equal(tookUp([report], words), true, "it took up what was left");
+  assert.equal(tookUp([other, report], words), false, "another message's turn");
+  assert.equal(tookUp([other, report, asks], words), false, "it came at the very end");
 });
 
 test("a line's message that joined a running turn was read there only when the agent called a tool after it", () => {
