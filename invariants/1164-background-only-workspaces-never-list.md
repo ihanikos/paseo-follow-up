@@ -9,7 +9,9 @@
    stays a background workspace after its helpers are archived. It fails toward listing: one real agent, live or
    remembered, or Follow-up tracking the workspace, makes it an ordinary workspace. Listed or not, such a workspace is
    never tracked, never Finished and never archived by Follow-up (Archive N, `archive_finished`, `finish_status`); the
-   plugin that made it archives its own helpers. 2026-12-21, the orchestrator after Smart Session's publish-as helpers
+   plugin that made it archives its own helpers. A followed workspace made with `background: true` around a real agent
+   (invariant 111) is read for its own state and its Needs you row only: its rows are kept apart
+   (`DirectoryRows.background`, `backgroundAgents`), so no ordinary list, count, search or discovery holds them; the inbox does, for that row (`server/inbox-directory.ts`). 2026-12-21, the orchestrator after Smart Session's publish-as helpers
    piled up as Quiet rows: "keep it generic (label + background), with no checks on Smart Session paths"; on review:
    Show background "takes away the only way to see them" otherwise, and "any label key ending in '.helper' counts".
-   Guarded by `tests/helper-workspaces.test.ts`.
+   Guarded by `tests/helper-workspaces.test.ts` and `tests/followed-background-workspace.test.ts`.

@@ -765,8 +765,10 @@ export const prStatsRpc = defineRpc({ name: "follow.pr-stats", input: prStatsInp
 export const prStatsSettingsRpc = defineRpc({ name: "follow.pr-stats-settings", input: lazySchema(() => z.object({ repo: statsRepoName.optional(), estimate: z.boolean().optional() })), output: statsSettingsViewSchema });
 export const setPrStatsRpc = defineRpc({ name: "follow.set-pr-stats", input: setPrStatsInputSchema, output: statsSettingsViewSchema });
 export const prWorkflowRpc = defineRpc({ name: "follow.pr-workflow", input: lazySchema(() => z.object({ refresh: z.boolean().optional() })), output: prWorkflowViewSchema });
+/** What a card keeps of the workflows it names and every place they are used, in characters. */
+const SHOWN_MAX = 1_000_000;
 /** `{ repo, setting }` sets one repository (`setting: null` inherits the default); `default` sets the default. */
-export const setPrWorkflowRpc = defineRpc({ name: "follow.set-pr-workflow", input: lazySchema(() => setPrWorkflowInputSchema.extend({ /** From a card: what it said this does (server/workflow-words.ts). */ shown: z.string().max(64).optional(), /** Their "Always in this repository" on a step's card. No tool takes it. */ answered: z.literal(true).optional() })), output: prWorkflowViewSchema });
+export const setPrWorkflowRpc = defineRpc({ name: "follow.set-pr-workflow", input: lazySchema(() => setPrWorkflowInputSchema.extend({ /** From a card: all of what it said this does, as it kept it (server/workflow-words.ts). */ shown: z.string().max(SHOWN_MAX).optional(), /** Their "Always in this repository" on a step's card. No tool takes it. */ answered: z.literal(true).optional() })), output: prWorkflowViewSchema });
 /** What's new and the release notes: this host's version record and every shipped note. Never polled. */
 export const releaseNotesRpc = defineRpc({ name: "follow.release-notes", input: lazySchema(() => z.object({ start: z.boolean().optional() })), output: releaseNotesViewSchema });
 /** What's new was closed for `version`: the host-wide record, for apps without local storage. Only moves forward. */

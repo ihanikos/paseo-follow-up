@@ -43,6 +43,14 @@ test("after their review it waits from the next request or the next push, whiche
   assert.equal(waited({ events: [first], pushes: [90, 30, 12, 2], reviewed: 40 }), 30, "the first push after the review, not the newest");
   assert.equal(waited({ events: [first, asks(20, user("kai-dev"))], pushes: [90, 30], reviewed: 40 }), 30);
   assert.equal(waited({ events: [first], reviewed: 40 }), null, "nothing since their review: it doesn't wait");
+  assert.equal(waited({ events: [first, asks(30, user("kai-dev")), asks(20, user("kai-dev"))], pushes: [90, 10], reviewed: 40 }), 30, "the first request after the review, not the newest");
+});
+
+test("after their review, with more events than are read: a start only when they reach back to the review", () => {
+  const pushes = Array.from({ length: 90 }, (_, i) => 60 - i / 2);
+  assert.equal(waited({ pushes, reviewed: 80 }), null, "an earlier push or request may have been left out");
+  assert.equal(waited({ pushes, reviewed: 59.75 }), 59.5, "everything since the review was read");
+  assert.equal(waited({ pushes: pushes.slice(1), reviewed: 80 }), 59.5, "a list that isn't full is all there is");
 });
 
 test("a removed request, or the developer's own PR, has no wait", () => {

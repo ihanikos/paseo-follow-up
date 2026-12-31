@@ -309,7 +309,7 @@ function SourceEditor({ view, source, busy, onSave, onCancel, onRemove, theme, c
   </Pressable>;
   const picks = PICKS[kind].kinds.filter(k => k !== "docs" || view.readers.doc);
   const missing = view.presets.filter(p => !p.offered);
-  return <SubmitScope enabled={ready && !busy} onSubmit={save} style={{ padding: compact ? 14 : 12, gap: 12, borderTopWidth: 1, borderTopColor: c.border, backgroundColor: c.surface1 }}>
+  return <SubmitScope enabled={ready && !busy} onSubmit={save} style={{ padding: 16, gap: 12, borderTopWidth: 1, borderTopColor: c.border, backgroundColor: c.surface1 }}>
     {!source && <Text accessibilityRole="header" style={[t.body, { color: c.foreground, fontWeight: "600" }]}>New source</Text>}
     {!source && <View style={{ gap: 6 }}>
       <Text style={[t.meta, { color: c.foreground, fontWeight: "600" }]}>Start from</Text>

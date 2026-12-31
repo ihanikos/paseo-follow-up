@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { View } from "react-native";
-import { Icon, SettingsAction, SettingsCard, SettingsSection, copyText } from "@getpaseo/plugin/client/ui";
+import { Icon, SettingsAction, SettingsCard, copyText } from "@getpaseo/plugin/client/ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRoutedRpc } from "./fleet";
 import { Text, Pressable } from "./text";
@@ -8,7 +8,7 @@ import { Button, errorText, text, type Theme } from "./kit";
 import { useText } from "./i18n";
 import { Spinner } from "./motion";
 import { BRAND_ICONS } from "./brand-icons";
-import { OpenRow, Row, SubBody, SubRow } from "./settings-rows";
+import { OpenRow, Row, SettingsSection, SubBody, SubRow } from "./settings-rows";
 import { readable } from "./theme";
 import { notice } from "./toast-store";
 import { openLinkQuietly } from "./open-link";
@@ -35,11 +35,11 @@ function useSignIn() {
 }
 
 /** Settings → Pull requests, while no GitHub login works: one row to where that is fixed (Connections). */
-export function GithubSignInLink({ open }: { open: () => void }) {
+export function GithubSignInLink({ open, theme, compact }: { open: () => void; theme: Theme; compact: boolean }) {
   const tr = useText();
   const login = (useSignIn().read.data as GithubSignInView | undefined)?.login;
   if (!login || login === "on") return null;
-  return <SettingsSection title={tr("githubSignIn.section")}>
+  return <SettingsSection title={tr("githubSignIn.section")} theme={theme} compact={compact}>
     <SettingsCard><SettingsAction label={login !== "no-token" ? tr("githubSignIn.off") : tr("githubSignIn.noToken")} hint={tr("githubSignIn.offHint")} actionLabel={tr("githubSignIn.openConnections")} onPress={open} /></SettingsCard>
   </SettingsSection>;
 }

@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps, type ReactNode } from "react";
 import { useHostName, usePrRpc } from "./prs-fleet";
 import { useRaiseWhile } from "./raise-over";
 import { Image, Platform, View } from "react-native";
@@ -73,13 +73,21 @@ const useSaves = (act: ReturnType<typeof useReview>["act"], key: string, cm: Rev
 const adding = (k: string) => `pr-review:${k}:adding:`;
 /** The developer let go of the words: what is written there next is another comment. */
 export const forgetAdds = (k: string) => forgetKept(adding(k));
+/** Answers to a read that another answer, a Send now's say, passed on its way: nobody can tell which is newer. */
+const late = new WeakSet<ReviewView>();
+/** Every read of a review goes through here as it starts, and every answer that is put on screen through `put`. */
+export const asked = async (client: QueryClient, k: string, read: Promise<ReviewView>) => { const count = () => client.getQueryState(reviewKey(k))?.dataUpdateCount ?? 0, was = count(), v = await read; if (count() !== was) late.add(v); return v; };
+/** One that was passed is not put over the other: the review is read again. */
+export const put = (client: QueryClient, k: string, v: ReviewView) => void (late.has(v) ? client.invalidateQueries({ queryKey: reviewKey(k) }) : client.setQueryData(reviewKey(k), v));
+/** What a query's read brings: what is there by now, when that passed it. */
+export const newest = (client: QueryClient, k: string, v: ReviewView) => late.has(v) && client.getQueryData<ReviewView>(reviewKey(k)) || v;
 /** Puts what a computer answered on screen, unless a review waits on another one: that is the PR's review, and stays. Whether it is on screen now. */
-const show = (client: QueryClient, k: string, v: ReviewView) => { const home = homeOf(client.getQueryData<ReviewView>(reviewKey(k))), on = !home || home === v.host; if (on) landed(client, k, v); if (on) client.setQueryData(reviewKey(k), v); return on; };
+const show = (client: QueryClient, k: string, v: ReviewView) => { const home = homeOf(client.getQueryData<ReviewView>(reviewKey(k))), on = !home || home === v.host; if (on) { landed(client, k, v); put(client, k, v); } return on; };
 /** Asks the computer a comment was first tried on what became of it, and shows its review. Nothing is changed by it (`asking-changes-nothing`). */
 export function useBecame(k: string) {
   const read = usePrRpc(prReviewRpc), client = useQueryClient();
   return async (id: string, body: string) => {
-    const v: ReviewView = await read({ key: k, of: { id, body } }, id.split("@")[1] ?? homeOf(client.getQueryData<ReviewView>(reviewKey(k))));
+    const v = await asked(client, k, read({ key: k, of: { id, body } }, id.split("@")[1] ?? homeOf(client.getQueryData<ReviewView>(reviewKey(k)))));
     show(client, k, v); return v.became;
   };
 }
@@ -87,6 +95,7 @@ export function useBecame(k: string) {
 const lookIn = (v: ReviewView | undefined) => { const left = v?.comments?.flatMap(c => c.alone && c.alone.state !== "returned" ? [c.alone.left] : []) ?? []; return left.length > 0 && Math.max(1500, Math.min(...left) + 500); };
 /** A comment that was on its way went, and is a thread on GitHub now, or came back, maybe over a review open there: the PR is read again, and then what else waits there. */
 const landed = (client: QueryClient, k: string, v: ReviewView) => {
+  if (late.has(v)) return;
   const ended = (id: string) => { const now = v.comments.find(x => x.id === id); return !now || now.alone?.state === "returned"; };
   if (!client.getQueryData<ReviewView>(reviewKey(k))?.comments.some(c => c.alone && c.alone.state !== "returned" && ended(c.id))) return;
   void client.invalidateQueries({ queryKey: PRS_KEY });
@@ -99,12 +108,13 @@ export function useReview(s: Pick<PrSubject, "key" | "repo" | "headSha">, enable
   // One read of the list that misses a computer must not split a review over two.
   const at = () => home ? home(s.key) : homeOf(queryClient.getQueryData<ReviewView>(reviewKey(s.key)));
   // Nothing waits there any more: the PR's review is where the list says by now.
+  const cache = () => queryClient.getQueryData<ReviewView>(reviewKey(s.key));
   // GitHub and GitLab (invariants 384, 410): one store, one review box; the server sends each its forge's way.
   const on = enabled && (forgeOf(s.repo) === "github" || forgeOf(s.repo) === "gitlab");
-  const q = useQuery({ queryKey: reviewKey(s.key), queryFn: async () => { const h = at(), v = await read({ key: s.key }, h); const now: ReviewView = h && !home && !homeOf(v) && !v.held ? await read({ key: s.key }).catch(() => v) : v; landed(queryClient, s.key, now); return now; }, enabled: on, staleTime: 30_000, refetchInterval: x => lookIn(x.state.data) });
+  const q = useQuery({ queryKey: reviewKey(s.key), queryFn: async () => { const h = at(); let v = await asked(queryClient, s.key, read({ key: s.key }, h)); if (h && !home && !homeOf(v) && !v.held) v = await asked(queryClient, s.key, read({ key: s.key })).catch(() => v); v = newest(queryClient, s.key, v); landed(queryClient, s.key, v); return v; }, enabled: on, staleTime: 30_000, refetchInterval: x => lookIn(x.state.data) });
   const act = async (a: Omit<ReviewAct, "key">) => {
     // A comment keeps its id until its answer is here: pressed again after one that was lost, it is the same comment.
-    const place = a.op === "add" && !a.id ? adding(s.key) + JSON.stringify([a.line, a.reply, a.quote, a.image, a.box]) : null, cache = () => queryClient.getQueryData<ReviewView>(reviewKey(s.key));
+    const place = a.op === "add" && !a.id ? adding(s.key) + JSON.stringify([a.line, a.reply, a.quote, a.image, a.box]) : null;
     if (a.op === "remove") a = { ...a, was: cache()?.comments.find(c => c.id === a.id)?.body };
     if (place) { a = { ...a, id: readKept(place, "") || newId(cache()) }; writeKept(place, a.id, ""); }
     // Its name says on which computer it was first tried: only that one can say what became of it.
@@ -114,7 +124,7 @@ export function useReview(s: Pick<PrSubject, "key" | "repo" | "headSha">, enable
     const out = await write({ key: s.key, ...(s.headSha ? { head: s.headSha } : {}), ...a }, home).catch(async e => {
       if (place && errorText(e) === ALREADY) writeKept(place, "", "");
       // No answer, or a no: what is there now is on screen either way, and may be these very words.
-      const v = a.body === undefined && !a.seen && !a.was ? null : await read({ key: s.key }, home).catch(() => null); if (v) show(queryClient, s.key, v);
+      const v = a.body === undefined && !a.seen && !a.was ? null : await asked(queryClient, s.key, read({ key: s.key }, home)).catch(() => null); if (v) show(queryClient, s.key, v);
       if (!v?.comments.some(c => c.id === a.id && c.body === a.body)) throw e;
       return { review: v } as Awaited<ReturnType<typeof write>>;
     });
@@ -334,7 +344,7 @@ function ImageComposer({ ctx, keep, index, alt, target, docked, comment, act, on
   const cancel = () => { if (!comment) { clear(); forgetAdds(keep); } onDone(); };
   const name = alt && !/^image$/i.test(alt) ? alt : `Image ${index}`;
   const where = target.box ? `box at ${boxWhere(target.box)}` : "the whole image";
-  return <SubmitScope enabled={!!words.trim() && !busy} onSubmit={() => go()} onNow={() => go(true)} compact={docked}
+  return <SendScope k={keep} enabled={!!words.trim() && !busy} onSubmit={() => go()} onNow={() => go(true)} compact={docked}
     style={{ gap: 10, padding: docked ? 16 : 12, backgroundColor: c.surface0, borderColor: c.border, borderWidth: docked ? 0 : 1, borderTopWidth: 1, borderRadius: docked ? 0 : 10,
       ...(docked ? { borderTopLeftRadius: 16, borderTopRightRadius: 16 } : {}) }}>
     <View style={{ flexDirection: "row", alignItems: "center", gap: 8, borderLeftWidth: 3, borderLeftColor: withAlpha(c.statusWarning, 0.8), paddingLeft: 10 }}>
@@ -345,7 +355,7 @@ function ImageComposer({ ctx, keep, index, alt, target, docked, comment, act, on
     <Foot ctx={{ theme, compact: docked }} k={keep} title={tr(comment ? "prs.lines.save" : "prs.lines.add")} off={!words.trim()} busy={busy} onCancel={cancel} onGo={() => go()} onNow={() => go(true)}>
       {comment && <Button theme={theme} compact={docked} kind="ghost" icon="Trash2" title={tr("prs.lines.delete")} disabled={busy} onPress={() => void run({ op: "remove", id: comment.id }, "Not deleted")} />}
     </Foot>
-  </SubmitScope>;
+  </SendScope>;
 }
 
 /** A quote (or an image's name and area) under "From the description", so it never reads as code or as the comment. */
@@ -390,7 +400,7 @@ function Composer({ ctx, keep, quote, files, onAdd, onCancel, trimmable = false 
     <Words theme={theme} compact={compact} value={words} onChange={setWords} ask="Comment on this…" label="Your comment" busy={busy} onEscape={onCancel} />
     {files === 0 && <Text style={text(c, compact).meta}>{tr("prs.review.noFiles")}</Text>}
   </>;
-  const scope = (inner: ReactNode) => <SubmitScope enabled={!!words.trim() && !busy} onSubmit={() => void go()} onNow={() => void go(true)} compact={compact} style={{ gap: 8 }}>{inner}</SubmitScope>;
+  const scope = (inner: ReactNode) => <SendScope k={keep} enabled={!!words.trim() && !busy} onSubmit={() => void go()} onNow={() => void go(true)} compact={compact} style={{ gap: 8 }}>{inner}</SendScope>;
   // A phone: the composer is the sheet's body, its actions pinned under it (DialogFrame, invariant 43).
   if (compact) return <DialogFrame compact pinOnPhone footer={actions} scope={scope} contentContainerStyle={{ padding: 16, gap: 8 }}>{body}</DialogFrame>;
   return <View style={{ padding: 12, borderWidth: 1, borderColor: c.border, borderRadius: 8, backgroundColor: c.surface1 }}>{scope(<>{body}{actions}</>)}</View>;
@@ -406,6 +416,8 @@ export const undoable = (act: ReturnType<typeof useReview>["act"], cm: ReviewVie
 };
 /** Whether the computer this review is on sends one comment by itself. */
 const useSingle = (k: string) => !!useQueryClient().getQueryData<ReviewView>(reviewKey(k))?.single;
+/** The keys of a box with a `Foot`: the one for Send now only where that button is. */
+export const SendScope = ({ k, onNow, ...p }: ComponentProps<typeof SubmitScope> & { k: string }) => { const single = useSingle(k); return <SubmitScope {...p} onNow={single ? onNow : undefined} />; };
 /** The buttons under words: sent by themselves now, or kept for the review. */
 export function Foot({ ctx: { theme, compact }, k, title, off, busy, onCancel, onGo, onNow, children }: { ctx: Pick<Ctx, "theme" | "compact">; k: string; title: string; off: boolean; busy: boolean; onCancel: () => void; onGo: () => void; onNow?: () => void; children?: ReactNode }) {
   const tr = useText(), single = useSingle(k);
@@ -443,10 +455,10 @@ function PendingCard({ ctx, k, n, comment: cm, act, on }: { ctx: Ctx; k: string;
       <QuoteLink c={c} k={k} id={cm.id} quote={cm.quote?.exact} image={cm.image} muted={!cm.found} />
       {!cm.found && <Text style={[t.meta, { color: c.statusWarning }]}>{cm.image ? "This image isn't in the description anymore. It still sends with its image." : "This text isn't in the description anymore. It still sends with its quote."}</Text>}
       {editing
-        ? <SubmitScope enabled={!!words.trim() && !busy} onSubmit={() => save()} onNow={() => save(true)} compact={compact} style={{ gap: 8 }}>
+        ? <SendScope k={k} enabled={!!words.trim() && !busy} onSubmit={() => save()} onNow={() => save(true)} compact={compact} style={{ gap: 8 }}>
           <Words theme={theme} compact={compact} value={words} onChange={type} label="Edit your comment" onEscape={() => setEditing(false)} />
           <Foot ctx={ctx} k={k} title={tr("prs.lines.save")} off={!words.trim()} busy={busy} onCancel={() => { clear(); setEditing(false); }} onGo={() => save()} onNow={() => save(true)} />
-        </SubmitScope>
+        </SendScope>
         : <><RichText reading={c} style={t.reading}>{cm.body}</RichText>
           <Waits c={c} k={k} n={cm} act={act}><TextButton c={c} title={tr("prs.lines.edit")} onPress={() => setEditing(true)} /><TextButton c={c} title={tr("prs.lines.delete")} onPress={() => void run({ op: "remove", id: cm.id }, "Not deleted")} /></Waits></>}
     </View>

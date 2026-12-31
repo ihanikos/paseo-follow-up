@@ -1009,6 +1009,8 @@ export default texts(() => ({
         "The same choice when the app's language is known. {{language}} is that language in its own name, e.g. \"Français\"."],
     },
     rows: {
+      about: ["About {{title}}",
+        "Accessible name of the (i) button beside a group's name on every Settings page: opens the group's tip. {{title}} is the group's name, already in the reader's language."],
       show: ["Show {{name}}'s settings",
         "Screen-reader label of a row's chevron: opens its options under it. {{name}} is the row's title (Slack)."],
       hide: ["Hide {{name}}'s settings",

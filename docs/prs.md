@@ -374,7 +374,8 @@ A workflow's Review is **Team review** or **No review**:
 
 - **Team review:** Follow-up asks you to add reviewers and to merge.
 - **No review:** The agent merges its own PRs once checks pass. Follow-up never asks for reviewers or a merge there,
-  and a merge flags nobody.
+  and a merge flags nobody. It is about whom the agent asks, not about what the repository asks for: a branch rule or a
+  merge queue that waits for a person's approval still does, and no card says "without a review".
 
 `agentMerges(pr)` (`shared/pr-workflow.ts`) is the one rule: the PR's register_pr `agentMerges` answer wins
 (false hands one merge back), else the review of the repository's workflow decides. It reads the process-wide review
@@ -465,13 +466,30 @@ rerunning checks, and turning off a merge or leaving a queue, which needs a `rea
   could have allowed the step: one repository, the developer's own pull request, saved reviewers the call named, never a merge. The repository moves to a workflow
   with that switch, an existing one when it fits; a new one keeps the repositories it was said in (`answered`), and the next Always there changes that same one.
 - **Settings that let agents do more** (`set_pr_workflow`, `use_host_settings`) take the same press when an agent
-  changes them.
+  changes them. The card's title names the steps in a word or two and where (`gainsTitle`); where that doesn't fit it counts them, merging always by
+  name. Its text says each in full, and the press that it stays until they change it in Settings, not "Only this, once".
+- **A press on a setting's card changes its own part** (invariant `a-press-changes-its-own-part`, `ownPart` in
+  `server/workflow-words.ts`; the Assistant's cards too). Two cards about one repository can be open at once, so what the
+  other one changed doesn't stop this one:
+  - A card about one repository's own fields goes by the fields that would have changed when it was made, each from what
+    to what. A field that still has its old value is written, one that has the new value already counts as done. With a
+    third value anywhere nothing is written: a press is never half of what its card said.
+  - What the save would write now has to be exactly that, in no other place, and agents may never do more afterwards than
+    the card said (`lets`, kept with it): No review can bring a step that was set to ask first then, "as the rule says"
+    can mean something else, and the saved merge queue tells which label merges, so it and who may change labels are
+    looked at together.
+  - A workflow by its name, the rule, `define`, `edit` and `delete` show all a workflow holds, so all of it has to be as it was.
+  - The save compares inside its own write (`shown`), so two presses at the same moment are safe too.
+  - Otherwise one new card takes its place and says what changed. When the same press fails again for the same reason, it
+    isn't offered once more and the card points to Settings.
+  - The same change asked for in other words is the same step (`sameStep`, by what the card changes to what), so it gets no
+    second card, and Not now on it holds.
 - **The agent** gets its answer at once: it ran, or which card asks. A step in a shell command passes the same gate,
   right below.
 
-Tests: `tests/pr-steps-gate.test.ts`, `tests/pr-steps-words.test.ts`, `tests/pr-step-settings.test.ts`, `tests/pr-step-switches.test.ts`,
+Tests: `tests/pr-steps-gate.test.ts`, `tests/setting-press-own-part.test.ts`, `tests/pr-steps-words.test.ts`, `tests/pr-step-settings.test.ts`, `tests/pr-step-switches.test.ts`,
 `tests/reply-tick.test.ts`, `tests/only-their-message-counts.test.ts`, `tests/a-card-is-sent-as-it-can-be-pressed.test.ts`; the card pressed in the
-real app: `npm run shots -- --only step-card`, "Always" there: `--only pr-steps`.
+real app: `npm run shots -- --only step-card`, a setting's card: `--only step-setting`, "Always" there: `--only pr-steps`.
 
 ### Answers on review comments
 
@@ -500,8 +518,18 @@ instructions say the same whatever the setting (invariant `answers-wait-on-one-c
   (`posted: false`, `PrInbox.threadAct`); after a timeout or "something went wrong" the card says that nobody knows, and
   the answer is never sent again by itself. From two minutes after the press the agent may prepare another for that thread,
   and the thread, read then, says whether the first one went.
+- **Each goes out once** (invariant `an-answer-goes-out-once`): one queue in `PrAnswers` sends for the press and for the
+  tool, one after another (`send`, `direct`), and reads the thread right before each post, since a worker that is being
+  replaced may still be sending. Its very text there already as the newest comment: nothing is posted, the agent hears that
+  and goes on to the resolve. A `pr_reply` or `pr_resolve` goes by the thread as its dry run showed it (`newest`): when somebody wrote
+  since, or another answer went out there, nothing is sent and the agent reads again. Follow-up's own answer in between doesn't stop a
+  resolve. A read that fails posts nothing. An answer an agent writes with `gh`, where the setting allows it, doesn't pass here.
+- **Agents may answer by now**: once the developer turns that on, the answers that wait go out by themselves, those that
+  still fit their thread, and the card closes. Never the Assistant's, nor those of a card they pressed, turned down or dismissed.
+  The setting is read again right before each answer, an agent's own too: turned off meanwhile, the rest waits for a press.
+  A workspace that is archived sends nothing by itself.
 - **Not now**, or Dismiss: the texts are deleted, and the thread isn't asked about again until somebody writes in it or edits
-  its newest comment. Dismiss keeps them for one minute, so Undo brings the card back whole; after that Undo says that they
+  its newest comment. Dismiss keeps them for one minute, so Undo brings the card back whole, also when the comment was edited meanwhile and a newer answer stands beside it; after that Undo says that they
   are gone. Words or a picture added to the press send nothing: the agent reads them and prepares its answers again.
 - **No repair, and not finished** (invariant `a-prepared-answer-is-no-repair`): a thread whose answer waits or was turned
   down is no repair for the agent until somebody writes in it (`held`, `shared/pr-ownership.ts`). The pull request still
@@ -553,7 +581,8 @@ step in it passes the same gate, with the same settings, words and cards.
   it: Graphite asks a person, and has no setting that makes new ones ready. Opening one that is ready for review is stopped with the way to do it: open a draft, then `pr_batch`.
 - **Can't tell which one.** A number, a repository, a label or a name in a variable that the text doesn't fill: the
   command stops, and the agent is asked to write it out: what the workflow allows is for the developer's own pull requests. Whether a number
-  is an issue's or a pull request's couldn't be read just now: the command stops, and says to run it again.
+  is an issue's or a pull request's couldn't be read just now: the command stops, and says to run it again. A comment that is
+  changed or deleted by its own id (`pulls/comments/<id>`) can't be told either, however it is written, so the agent leaves it and tells the developer which one.
 - **Can't be read.** A command over 70,000 characters without its heredocs, one with commands nested deeper than four, and one
   with more than 200 steps stop when one of the programs is in the part that wasn't read. So do one whose deciding word is in a
   variable (`gh pr $DO 12`) and an API call that changes a pull request with a body from a file. The answer says how to write it.
