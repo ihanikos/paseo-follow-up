@@ -352,6 +352,8 @@ export type InboxOptions = {
   settleMs?: number; settleStepMs?: number;
   /** The Overseer's agent id: it never counts in Needs you; list() returns its row apart (1.4.0-beta.0). */
   overseer?: () => Promise<string | null>;
+  /** Whether an ask's command, typed in a terminal, still has an end to tell (TerminalRuns.pending). */
+  commandPending?: (workspaceId: string, command: string) => Promise<boolean>;
   /** Agents a live alert names (server/alerts.ts): their own paused inference steps aside (`besideAlert`, invariant 262). */
   alerted?: () => Promise<ReadonlySet<string>>;
   /** Smart Session's usage read (server/usage.ts): a quota stop's reset time (invariant 494). Absent: "reset time unknown". */
@@ -829,7 +831,8 @@ export class Inbox {
       const status = await this.settledStatus(agent.id);
       const quiet = finishIsQuiet(stated.agent?.kind ?? null, status);
       // The ask replaces the reply's last line as the reason's detail (§4); the fallback keeps the old detail.
-      const moved = !stated.agent && changingTurn(items);
+      // A delegated child's card stays while its command has an end to tell: that end reaches the child through it alone.
+      const moved = !stated.agent && changingTurn(items) && !(root.delegated && await this.commandPending(root.rootId));
       const create = await this.creator(root.rootId, turnId, "", "finished", stated, !quiet || stated.agent?.kind === "done", quiet, !stated.agent && !moved);
       const finished = (e: Entry) => !!e.needs?.reasons.some(r => r.reason === "finished");
       const brief: BriefDecider = (prev, next, at) => create(prev, next, at) ?? (finished(prev) && !finished(next) && (prev.brief?.source === "none" || briefAsks(prev.brief, prev) && prev.brief.source === "agent") ? { type: "moved_on" } : null);
@@ -856,6 +859,11 @@ export class Inbox {
       const brief = guard === "attention" ? await this.creator(root.rootId, turnId, ":paused", "paused", { ...stated, paused: pauseSource(pause!) }) : undefined;
       await this.apply([{ agentId: root.rootId, event: { type: "turn_end", outcome: "canceled", guard, detail: one(pause?.note ?? "Usage limit · pick an account to resume") }, brief }]);
     }
+  }
+
+  private async commandPending(agentId: string): Promise<boolean> {
+    const b = (await this.store.snapshot()).entries[agentId]?.brief;
+    return b?.state === "open" && !!b.command && !!b.workspaceId && !!await this.o.commandPending?.(b.workspaceId, b.command).catch(() => false);
   }
 
   /**

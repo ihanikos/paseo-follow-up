@@ -11,7 +11,8 @@ import { join } from "node:path";
 import { RETRY_WAIT_MS, TerminalRuns, type TerminalRun } from "../server/terminal-runs";
 import { changedNote, failedMessage, isTheCommand, terminalEnds, terminalEvents, took, workedNote, type TerminalEnd } from "../shared/terminal-run";
 import { messageSender } from "../shared/message-sender";
-import { tempDir } from "./support/store-temp-dir";
+import { Inbox } from "../server/inbox";
+import { tempDir, testStore } from "./support/store-temp-dir";
 import { until } from "./support/until";
 
 const b64 = (s: string) => Buffer.from(s).toString("base64");
@@ -74,6 +75,33 @@ test("a failure is told once, only when the command wasn't run again; a success 
   await writeFile(events, `${await readFile(events, "utf8")}start 90000 ${b64("make deploy")}\nend 91000 0\n`);
   await next.runs.read(); assert.deepEqual(next.heard, ["worked 0 make deploy"]);
   assert.ok(!existsSync(start.args[1])); assert.equal(next.runs.open, 0, "nothing is read any more");
+});
+
+test("a delegated child's card stays while the command typed in a terminal has an end to tell", async t => {
+  const dir = await tempDir(t, "terminal-runs-"), me = { id: "child", workspaceId: "ws-1", parentAgentId: "parent" };
+  let now = 50_000, stated = true; const seen: string[] = [];
+  const told = async (run: TerminalRun) => { seen.push(...(await inbox.commandBriefs(run.workspaceId, run.command)).map(b => b.agentId)); };
+  const runs = new TerminalRuns(join(dir, "terminal-runs"), { shell: () => "/bin/bash", asked: async run => !!(await inbox.commandBriefs(run.workspaceId, run.command)).length, worked: told, failed: told, now: () => now, alive: () => true }); t.after(() => runs.stop());
+  const agents = [{ ...me, workspaceId: "ws-1" }, { id: "parent", workspaceId: "ws-2", parentAgentId: null }].map(a => ({ ...a, title: a.id, status: "idle", archivedAt: null, updatedAt: null, lastUserMessageAt: null, requiresAttention: false, attentionReason: null, pendingPermissionIds: [] }));
+  const inbox: Inbox = testStore(Inbox, join(dir, "inbox"), { enabled: async () => ({ enable_inbox: true, enable_inbox_pr_closed: true }), now: () => now, guard: async () => null, sources: { ledger: () => [], guardHandoffs: () => [], paseo: async () => [] },
+    commandPending: (workspaceId: string, command: string) => runs.pending(workspaceId, command),
+    briefs: { sink: async () => {}, pr: async () => null, workspaceId: async () => "ws-1", call: async () => stated ? { at: now, turnId: "t1", call: { kind: "action", ask: "Deploy it", command: "make deploy" }, questionIds: [] } : null },
+    directory: { agents: async () => agents, agent: async (id: string) => agents.find(a => a.id === id) ?? null, workspaces: async () => [], tail: async () => [], turnItems: async () => [{ type: "tool_call", name: "Edit", status: "completed", detail: { type: "edit", filePath: "a.ts" } }] },
+  } as unknown as ConstructorParameters<typeof Inbox>[1]);
+  await inbox.store.mutate(s => { s.importedAt = s.lastSeen = s.primedAt = s.notifiedAt = new Date(now).toISOString(); });
+  let turn = 0;
+  /** The child's next turn, which changes a file and asks nothing (the first one asks). */
+  const goesOn = async () => { now += 1_000; await inbox.turnEnded(me, { kind: "completed" }, `t${++turn}`); stated = false; return (await inbox.store.snapshot()).entries.child!.brief!.state; };
+  await goesOn();
+  const events = join((await runs.prepare(ask))!.args[1]!, "events"), started = `ready 1 42\nstart 52000 ${b64("make deploy")}\n`;
+  assert.equal(await goesOn(), "open", "the terminal only just opened");
+  await writeFile(events, started); assert.equal(await goesOn(), "open", "it runs");
+  now = 60_000; await writeFile(events, `${started}end 60000 2\n`); await runs.read();
+  assert.equal(await goesOn(), "open", "it failed, and that isn't told yet");
+  now += RETRY_WAIT_MS; await runs.read();
+  assert.deepEqual(seen, ["child"], "the child hears it");
+  assert.equal(await goesOn(), "superseded", "and from here on the ask gives way as any other");
+  assert.match(await readFile(new URL("../index.server.ts", import.meta.url), "utf8"), /commandPending: \(workspaceId, command\) => terminalRuns\.pending\(workspaceId, command\)/, "and the worker asks its own runs");
 });
 
 test("a closed tab, or an ask that is gone, claims nothing", async t => {

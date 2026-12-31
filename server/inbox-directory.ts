@@ -4,14 +4,14 @@ import { BACKSTOP_REFRESH_MS, DaemonDirectory, allAgents } from "./directory";
 import { cacheAge } from "../shared/cache-age";
 import type { AgentInfo, Directory } from "./inbox";
 import { isLoaded, liveStatus, waitingCount } from "./agent-load";
-import { isBackgroundAgent, isRowless } from "./background-agents";
+import { isBackgroundAgent } from "./background-agents";
 import { lookBack, readTurn, TurnTimeline } from "./turn-timeline";
 import { chatTail } from "./chat-tail";
 import { withDeadline } from "./delivery";
 import { localServerId } from "./workspace-agent";
 
 type Snapshot = Agent & { updatedAt?: string; parentAgentId?: string | null; requiresAttention?: boolean; attentionReason?: string | null; attentionTimestamp?: string | null };
-/** `listed`: the shared rows carry it. They hold a background agent only as a followed workspace's main agent. */
+/** `listed`: read from the shared rows, which hold a background agent only as a followed workspace's main agent. */
 const info = (a: Snapshot, listed: boolean): AgentInfo => ({
   id: a.id, workspaceId: a.workspaceId ?? null, parentAgentId: a.parentAgentId ?? a.labels?.["paseo.parent-agent-id"] ?? null,
   // A re-import can leave labels for a different parent. Never attach its host to the current parent.
@@ -55,13 +55,13 @@ export function daemonDirectory(shared: DaemonDirectory = new DaemonDirectory(),
     const rows = await shared.read().catch(() => null);
     const known = shared.cached(id);
     if (known) return info(known as Snapshot, true);
-    const fetch = () => connect(async client => { const agent = await shared.live(client, id); return agent ? info(agent as Snapshot, !!shared.cached(id)) : null; });
+    const fetch = () => connect(async client => { const agent = await shared.live(client, id); return agent ? info(agent as Snapshot, false) : null; });
     if (purpose !== "parent" || !rows) return fetch();
     forgetParents();
     const kept = parents.get(id);
     if (kept) {
       const agent = await kept.read;
-      if (agent && isRowless(agent)) return kept.archivedAt === undefined ? agent : { ...agent, archivedAt: kept.archivedAt };
+      if (agent?.background) return kept.archivedAt === undefined ? agent : { ...agent, archivedAt: kept.archivedAt };
       // An archived parent that ran since is live again: the directory forgets its archive at the turn's start.
       if (!agent?.archivedAt || shared.withArchived([id], []).length) return agent;
       if (parents.get(id) === kept) parents.delete(id);
@@ -73,7 +73,7 @@ export function daemonDirectory(shared: DaemonDirectory = new DaemonDirectory(),
     const entry = { at: now(), read: inTime(read) };
     parents.set(id, entry);
     const forget = () => { if (parents.get(id) === entry) parents.delete(id); };
-    read.then(a => { if (a && !isRowless(a) && !a.archivedAt) forget(); else entry.read = read; }, forget);
+    read.then(a => { if (a && !a.background && !a.archivedAt) forget(); else entry.read = read; }, forget);
     return entry.read;
   };
   return {

@@ -193,6 +193,15 @@ export class TerminalRuns {
   cameBack(terminal: string): string[] { return [...this.runs].flatMap(([id, r]) => r.terminal === terminal ? [...this.signIns.get(id)?.past ?? []].filter(k => siteName(k) && endsAt(k)) : []); }
   /** This terminal showed a sign-in. */
   async signedIn(terminal: string): Promise<void> { for (const [id, run] of this.runs) if (run.terminal === terminal && !run.signIn) { run.signIn = true; await this.save(id, run); } }
+  /** Whether an ask's command, run on its card or typed by Open in terminal, still has an end to tell. */
+  async pending(workspaceId: string, command: string): Promise<boolean> {
+    for (const [id, run] of this.runs) {
+      if (run.worked || run.workspaceId !== workspaceId || run.command !== command) continue;
+      const events = await this.events(id);
+      if (events && (events.at(-1)?.kind !== "end" || terminalEnds(events).filter(e => isTheCommand(command, e.command)).length > run.told)) return true;
+    }
+    return false;
+  }
   /** Whether a card's command still has a run that will hear its end. */
   hears(terminal: string): boolean { return [...this.runs.values()].some(r => r.terminal === terminal && r.marked !== undefined); }
   private async events(id: string): Promise<TerminalEvent[] | null> { const text = await readFile(join(this.dir, id, "events"), "utf8").catch(() => null); return text === null ? null : terminalEvents(text); }

@@ -988,6 +988,7 @@ export default function contribute(host: PluginServerContext) {
     overseer: async () => (await overseer?.state())?.agentId ?? null,
     // Declared further down (it needs the write-health and plugin caller): read only once requests run.
     alerted: () => alerts.agents(),
+    commandPending: (workspaceId, command) => terminalRuns.pending(workspaceId, command),
     briefs: {
       sink: (agentId, brief) => briefTimeline.sink(agentId, brief),
       async call(agentId) {
