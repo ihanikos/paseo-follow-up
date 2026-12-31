@@ -1077,7 +1077,7 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
   face (up to five, every name whole, then "+N"; when three don't fit, the row draws its faces alone: `namedReviewers`, `facesWidth`), and a Repository column when the page mixes repositories (the second line then leaves the repository out);
   and it keeps the action's column even when no row shows its action at rest, so a hovered row's button covers nothing. Its free room is shared so no single hole opens in a row (`shareRoom`): the title up to about 110 letters, then most of it to Reviewers and the same to each other column. These widths come from the list's width alone, so a filter or a refresh moves no column. The columns are Reviewers, Status, Changes (as wide as its longest count, `changesWidth`, so it stays on one line) and Updated, then the action; a stack's place (1/3) and the review threads ("2 open", `threadsShort`, counted as the pane's Conversation counts them; "3 resolved" once none is open) are sparse, so they ride on the row's meta line after its word, as on a phone. The second line names the author only on someone else's PR (`rowSubLine`: the developer's own PRs leave their name out, so the repository stays readable), and a narrow row (pane open, phone) keeps a short repository name before the number when the page mixes repositories ("web#318", `compactRef`). On a phone a title takes up to two lines. The Status column's three glyphs are checks, review and
   mergeable, each with its words (`statusGlyphs`) as its hover tip and in the row's accessibility label; the pane's
-  Status block says the same words (`paneFacts`), less what the pane's head says and the checks its Checks block (or folded Checks line) says. A review decision is said once, with who (`reviewWords`: "Changes requested by Dana", "Approved by Dana and Rin", "Review required from Kai", or how many approvals it still lacks when the forge says: "1 approval needed: you or Dana", `approvalsLeft`; the developer is "you", never their own name: "Needs your review", "Approved by you", the same in `pr_inbox`'s status), never again as a merge "Blocked" or on the reviewers line, which lists only the rest (`reviewersBesideWords`). The pane's Reviewers block and folded line still give every reviewer their state in full (`reviewerStateWord`: "Approved", "Changes requested"), also whom Status names: beside the others' words, one without looks unfinished. Who is still awaited is a name alone on the folded line ("Rin approved · Dana"): "Dana requested" would say Dana asked. A dot marks a PR updated since the developer last opened it
+  Status block says the same words (`paneFacts`), less what the pane's head says and the checks its Checks block (or folded Checks line) says. A review decision is said once, with who (`reviewWords`: "Changes requested by Dana", "Approved by Dana and Rin", "Review required from Kai", or how many approvals it still lacks when the forge says: "1 approval needed: you or Dana", `approvalsLeft`; the developer is "you", never their own name: "Needs your review", "Approved by you", the same in `pr_inbox`'s status), never again as a merge "Blocked" or on the reviewers line, which lists only the rest (`reviewersBesideWords`). The pane's Reviewers block and folded line still give every reviewer their state in full (`reviewerStateWord`: "Approved", "Changes requested"), also whom Status names: beside the others' words, one without looks unfinished. Who is still awaited is a name alone on the folded line ("Rin approved · Dana"): "Dana requested" would say Dana asked. The merge state says only what is known (`mergeGlyph`, `mergeState`, `blockReason`): "Merge status unknown" when the forge hasn't worked it out or no state was read (`mergeUnknown`: a "blocked" row with no `blockedBy`, as every version of the worker sends it; nothing offers a merge; its own question-mark icon, `GLYPH_ICON`; a GitLab row from an older host lacks some reasons, and only its running pipeline can be told apart, `blockedByOf`), a spinner and "Checking merge status" in its place in the pane's head only while a read that brings that row is out (`rowReading`: the kept list's own read included, `keptReading`; not another host's nor another PR's own reread, `readingKeys`, and not the list's for a linked PR; a held press keeps its own line), "Behind main" for a branch behind its base, and for a real blocker its known reason (a review, a required check cancelled), else "Blocked, GitHub gives no reason": a failed or running check may be optional, so it is said as itself and never as the reason. The worker marks such a row `blockedBy: "Required checks or rules"`, which is read (`reviewBlocks`) but never shown on a GitHub row. A GitLab row reads the same `mergeState` as a workspace's snapshot, and a block with no words of its own (a status GitLab adds later) says "A GitLab merge check". On the developer's own open PR in Waiting on others, the row, the narrow row and the head all say "Behind main" (`behindOnly`), before running checks, a reviewer nobody requires and who may merge, unless a check failed or a review is required. Outside this rule, the row and the head may use different words on purpose, for example those in `ON_PURPOSE` (`tests/pr-merge-status.test.ts`): the row says how far the PR is, the head who acts or what the forge says. Not covered by it: other sections (so auto-merge, others' unresolved threads and drafts), stacks, merge queues, a merged base, conflicts, cancelled checks and change requests. A dot marks a PR updated since the developer last opened it
   (`pr-seen.json`, `follow.pr-seen`).
 - **Actions** (invariant 327): a row's primary (Approve, Merge, Add reviewers, Auto-merge, Ready for review; Open opens
   it on GitHub), shown at rest on every size the same way (Approve, Merge, Add reviewers and Send fix; the others on
@@ -1359,6 +1359,82 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
   no long-press, and the click after it is swallowed). The popover takes the link's font (it portals outside the app's
   root) and hands focus back after a hover open without scrolling. `client/pr-link-seam.tsx` is how kit, RichText and
   KeyboardRoom reach it without an import cycle (invariant 357). Feature off: links open the browser as before and nothing previews.
+- <a id="a-pr-beside-its-context"></a>**A PR beside its context** (`a-pr-opens-beside-its-context`; `client/pr-panel.tsx`, placement pure in
+  `shared/pr-panel.ts`) is opt-in: the Display field `enable_pr_beside`, off by default (`prBesideOn`; it also needs the
+  Pull requests feature). Off, everything above is unchanged: a PR link opens this page, a workspace's PR its sheet, and
+  a card's row, an evidence link or a spec its own way. On, all of them open the one PR in one panel, so a second PR
+  takes the first one's place. A site that upstream sends elsewhere passes that way to `pressBeside`
+  (`client/pr-link.tsx`, or `pressBesideSeam` where an import would cycle), which uses it while the switch is off. No
+  code navigates to the page for one PR then except Open full page, Open in Pull requests and the reviewer picker's
+  button. The panel has three shapes:
+  - **Docked**: a `KeyboardRoom` with room (Home, a workspace's tab) keeps the column the PR was opened from at its own
+    width, slides left when it must, and draws the panel at its right (`dockPlace`).
+  - **Floating**: a surface with no room of its own (the side panel, a chat card, the pill's popover, the sidebar)
+    mounts `PrPanelHost`, which draws the panel in a `Layer` beside what
+    was pressed (`floatPlace`), with no dim: the view under it stays live. A `KeyboardRoom` too narrow to dock in floats
+    it inside itself; in a `Layer` instead, beside itself when the window has the room there, or over the page when the
+    view is under 416 px: the panel's least width (`PANEL_MIN`, 400) and an 8 px gap on each side. A view that gets that
+    narrow later keeps the panel inside, 16 px narrower than itself, so it keeps its state. A view that is hidden but
+    kept mounted (another tab in front) hides the panel inside it; one in a `Layer` or a sheet, which would stay over
+    what is shown next, closes, also when the chat row it came from was scrolled off first. Paseo 0.22 suspends a
+    chat that is left: React lets go of what it drew but never touches a `Layer`, so `PanelBox` hides its own. It closes
+    the sheets of a workspace that is left itself, before the router enters the new address, so `closePanel` calls no Back
+    under a hidden surface. `tests/pr-beside-web.test.ts` has the whole table: how it opened, by what happens next.
+    A chat's panel is beside the chat and not one row, because Paseo drops a long chat's rows (over 100 items, all but the
+    newest 20 to 60 and the ones near what is read). `withPrPanel` gives each chat row a host, and also what outlives the
+    rows: the composer's item (Paseo 0.20+) and Follow-up's sidebar rows. `openPanel` takes the nearest of those to draw
+    it (`drawerFor`), so nothing in it starts over; when what draws it goes while the chat is still on screen, `handOn`
+    gives it to another, else it closes. `Open.beside` is the chat's scroller: once that is hidden or gone, so is the panel.
+    A workspace's PR that a brief opens is such a panel too (`openWorkspacePr`): the panel alone knows it is open, and it
+    reads its workspace itself, again each time the list's copy changes (`chatSource`'s `revisionOf`, invariant 290), so it
+    says what is true now while the brief's row is gone, and a row that comes back neither opens it again nor takes another
+    PR's place. A PR or a workspace that isn't there any more is read once more, and then the panel closes and says why. The brief keeps its own sheet only with the setting off.
+  - **Sheet**: under 760 px, and on a phone, the host's modal over the view.
+
+  The view under it never unmounts. Close, Esc and the browser's Back each put back the scrolls the panel's own layout
+  moved, leave a scroll the developer made while it was open (also when a PR opened from another surface takes the panel),
+  and give focus back to what was pressed. A resize places the panel again without mounting it again, so its tab, scroll
+  and focus stay: docked and floating inside the view are one element, both ways. A panel in a `Layer` is elsewhere in the
+  document, where a move would start it over, so it floats until it closes, also when its surface gets room to dock
+  (`arrange`). A PR followed from the open one takes its place where it stands; one pressed anywhere else is placed anew,
+  beside what it was pressed in, in the same box. The open one pressed again in the same view keeps its tab, scroll and
+  draft, and closing then returns to that press (`press` of `PrSheet`: its owner's state, new for each press). Pressed in
+  another view (a second chat card, whose panel is elsewhere in the document) it starts over there; only its unsent words
+  are kept. Beside the view or a sheet is settled at the press and holds whatever width the window gets. Across 768 px
+  Paseo builds the view anew: a workspace's PR sheet is kept with the view (`useKept`, invariant 184) and opens again in
+  the new one, from its start, so a surface that is unmounted tells the sheet's owner only once it had the time to go with
+  it (`dropPanel`'s `gone`). A PR opened from a link or a brief in a workspace view has no such owner and closes; in a chat, which Paseo keeps, it stays. One followed in a sheet whose window has room by then opens beside the view. Each
+  takes the focus, and closing gives it back to the last thing pressed outside the panel. A key pressed in the panel never reaches
+  the view's own keys behind it; `C` on selected description text works there as in the pane. Esc goes to
+  what is being typed or recorded, in the panel or behind it, so someone who writes in the reply box beside the PR keeps
+  both; anywhere else it closes the panel. One pressed in the panel, or that closed it, is the panel's whole, keydown, what the
+  keyboard repeats while it is held, and keyup, and nothing behind it hears it. A menu, a link's preview or a picture over the panel has it first. Only a
+  new press closes the panel: the repeats of an Esc that one of those or a field behind the panel took leave it open and
+  reach the view behind, as without a panel. From the composer pill, Esc also closes the pill's popover: Paseo's app takes that
+  key before a plugin can.
+
+  The panel is one history entry, a copy of the current one, and the page has one panel: every host's copy of Follow-up
+  shares that state (`Symbol.for("paseo-follow-up.pr-panel")`), so another copy's panel ends when one opens. Closing
+  goes back over it at once. One that outlived its panel (its view went away, or it was closed on another screen) goes when
+  the page next stands on it (`leaveStale`): a moment later when no other screen opened, else on the Back to it. So leaving
+  never undoes a navigation, and coming back takes one Back. A PR that replaced one from the screen before notes that
+  one's address too (`enterHistory`). Two rare cases still cost one Back that shows nothing new: a
+  page reloaded with a PR open, and a second browser Forward onto a closed one's entry. The first knows nothing of the
+  panel any more, and skipping the second each time would also block Forward to the screen after it.
+
+  Its reads and writes (description, threads, replies, review, patches, images) go to the host whose workspace tracks
+  the PR, else to the Assistant's host (`prOwner`, `client/prs-fleet.tsx`). On the merged Pull requests page, and in a
+  panel opened from it, they go to the page's own owner first (`usePageFleet`; the router is around the page's
+  KeyboardRoom, which draws the panel). They store nothing on a host, so one that is down is passed over for one that is up: at once when Paseo's
+  host list says it is down, else when the call fails unsent (Paseo keeps an offline host's copy loaded, and a copy may
+  not know its host yet, `copyHost`). A call that was sent and lost its answer is never made twice. An unsent review is
+  the exception (`ON_DRAFTS`): it is kept on the host it was written on, so its calls don't follow the PR's owner. They go
+  to that same page's owner there, and to the view's own host everywhere else, as they did before. So with several hosts
+  the merged page's box holds only its owner's review: one started in a view on another host isn't in it, and one
+  started on the page leaves it when the owner changes (another host's workspace tracks the PR, or none does and
+  another host becomes the Assistant's). It stays on its host. Submit names the comments the box shows (`shown`), and a host that lacks one refuses it. A call that names its host (`at`, invariant 1465.4) goes there or nowhere, whoever owns the PR. On the Pull requests page a link in a PR's description opens in the page's own pane, whose Close returns
+  to the PR it was read from; picking another PR (a row, a key, a stack's switch) starts over, so Close then closes the
+  pane (`usePaneTrail`). A surface with no host at all falls back to the page.
 - **Reviews on the description** (invariants 384, 385; `shared/pr-review.ts`, `server/pr-review.ts`,
   `client/pr-review.tsx`): on a GitHub PR, select text in the description (the pane and the workspace PR sheet, one
   `PrDetailBody`) and a **Comment** button shows at the end of the selection; `C` does the same. The composer opens under

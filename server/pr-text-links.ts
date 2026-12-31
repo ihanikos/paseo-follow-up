@@ -15,7 +15,7 @@ import type { PrDetail } from "../shared/pr-inbox";
 type Words = Pick<PrDetail, "threads"> & Partial<Pick<PrDetail, "title" | "body" | "reviews">>;
 const textsOf = (d: Words) => [d.title, d.body, ...(d.reviews ?? []).map(r => r.body), ...d.threads.flatMap(t => t.comments.map(c => c.body))];
 
-export function prTextLinks(pr: { repo: string; number: number }, d: Words, linked: PrDetail["linked"], linear: ReturnType<typeof linearHome>): Record<string, string> {
+export function prTextLinks(pr: { repo: string; number: number }, d: Words, linked: PrDetail["linked"], linear?: ReturnType<typeof linearHome>): Record<string, string> {
   const out: Record<string, string> = {};
   const issues = new Map(linked.flatMap(i => i.url ? [[i.key, i.url] as const] : []));
   // "owner/repo#12" is a link everywhere; an issue the PR is about goes straight to the issue.
@@ -28,7 +28,11 @@ export function prTextLinks(pr: { repo: string; number: number }, d: Words, link
       if (ref[0] === "!") { if (lab) out[ref] = prUrl(pr.repo, n); }
       else out[ref] = lab ? `${repoUrl(pr.repo)}/-/issues/${n}` : issues.get(prKeyOf(pr.repo, n)) ?? prUrl(pr.repo, n);
     }
-    if (linear) for (const { key } of linearKeyMatches(text, { teams: linear.teams })) out[key] = issues.get(key) ?? `${linear.base}/issue/${key}`;
+    if (linear) for (const { key } of linearKeyMatches(text, { teams: linear.teams })) {
+      // Two Linear organizations may both have it: with neither meant for sure, it stays plain words.
+      const base = linear.base(key), url = issues.get(key) ?? (base && `${base}/issue/${key}`);
+      if (url) out[key] = url;
+    }
   }
   return out;
 }

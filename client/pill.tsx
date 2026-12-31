@@ -26,6 +26,7 @@ import type { InboxStore } from "./inbox-store";
 import type { LiveStore } from "./live";
 import { NeedsYouList } from "./needs-you";
 import { PrSheet } from "./pr-sheet";
+import { PrPanelHost } from "./pr-panel";
 import { QuestionSheet, QuestionStepper } from "./questions";
 import { useReviewerSettings } from "./reviewers";
 import { textNow, useText } from "./i18n";
@@ -254,7 +255,7 @@ export function PillPopover(props: PluginButtonContentProps & { deps: Deps; Canv
         never their titles joined into one "Also: A · B" line. */}
     {asking && items.some(i => i.kind !== "question" && !echoed.has(i.key)) && <NeedsYouList workspace={w} theme={props.theme} compact={touch} flush
       rows={items.filter(i => i.kind !== "question" && !echoed.has(i.key))} actions={{ after: () => deps.live.refresh(), openPr: (key, intent) => setSheet({ key, intent }), openQuestion: setQuestion }} />}
-    {full && <PrSheet workspace={full} prKey={sheet?.key ?? null} intent={sheet?.intent ?? null} theme={props.theme} compact={touch} browserReady={browser.data?.ready ?? false} onClose={() => { setSheet(null); deps.live.refresh(); }} />}
+    {full && <PrSheet workspace={full} prKey={sheet?.key ?? null} intent={sheet?.intent ?? null} press={sheet} theme={props.theme} compact={touch} browserReady={browser.data?.ready ?? false} onClose={() => { setSheet(null); deps.live.refresh(); }} />}
     {full && <QuestionSheet workspace={full} questionId={question} theme={props.theme} compact={touch} onClose={() => { setQuestion(null); deps.live.refresh(); }} />}
   </View>;
 
@@ -284,6 +285,7 @@ export function PillPopover(props: PluginButtonContentProps & { deps: Deps; Canv
   </View>;
 
   return <Canvas testID="follow-up-pill-popover" footer={footer}><View style={{ width: 380, maxWidth: "100%", gap: 12, marginTop: touch ? -12 : 0 }}>
+    <PrPanelHost theme={props.theme} />
     {/* 1. The ask, in one line. */}
     {headline ? <View style={{ gap: 3 }}>
       <View style={{ flexDirection: "row", alignItems: "center", gap: 7 }}>

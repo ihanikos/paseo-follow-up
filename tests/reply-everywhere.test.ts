@@ -167,6 +167,9 @@ test("two organizations' issues with one key: the reply names, reaches and marks
   // What can go with it (images) is asked under the same name.
   assert.deepEqual([await replyReader(d, { issue: globex }), await replyReader(d, { issue: "EX-7" })], ["assistant-agent", null]);
   assert.equal(sent.length, 1);
+  // With one row of that key, an agent may name it by the key alone.
+  const alone = replyRecipient({ issue: "EX-7" }, world({ issues: [rows[1]!] }));
+  assert.equal("title" in alone && alone.title, rows[1]!.title);
   const held = withReply({}, marks[0]!, rows[1]!.title, t0);
   assert.deepEqual(rows.map(n => !!repliedAt(held, replyKey({ issue: issueRef(n) }), n.title)), [false, true]);
   // The app: opening one row's field leaves the other's closed and empty, and the press names that row.

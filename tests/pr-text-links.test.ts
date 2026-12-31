@@ -5,13 +5,14 @@ import assert from "node:assert/strict";
 import { prTextLinks } from "../server/pr-text-links";
 import { PrInbox, type PrInboxDeps } from "../server/pr-inbox";
 import { linkify, titleLinks, type KnownPrs } from "../shared/links";
+import { emptyLinkedFile, linearHome } from "../shared/linked";
 import type { PrDetail } from "../shared/pr-inbox";
 import { checkedApi } from "./support/checked-graphql";
 import { fileTempDir, tempDir, trackPersistence } from "./support/store-temp-dir";
 
 // Invented: repositories, keys, numbers and words.
 const DIR = fileTempDir("pr-text-links-");
-const LINEAR = { base: "https://linear.app/acme", teams: ["ACME", "WEB"] };
+const LINEAR = { base: (_key: string): string | null => "https://linear.app/acme", teams: ["ACME", "WEB"] };
 const issue = (key: string, url: string | null, kind: "issue" | "linear" = "issue"): PrDetail["linked"][number] => ({ kind, key, title: null, url, status: null, tone: null });
 const linksIn = (body: string, o: { repo?: string; number?: number; linked?: PrDetail["linked"]; linear?: typeof LINEAR } = {}) => {
   const words = prTextLinks({ repo: o.repo ?? "acme/garden", number: o.number ?? 4187 }, { body, threads: [] }, o.linked ?? [], "linear" in o ? o.linear : LINEAR);
@@ -66,6 +67,10 @@ test("an issue key links where Follow-up knows it lives, and stays words otherwi
   assert.deepEqual(linksIn("ACME-12: for WEB-3, not ZED-9, SHA-256 or kai/acme-12-map"), { "ACME-12": "https://linear.app/acme/issue/ACME-12", "WEB-3": "https://linear.app/acme/issue/WEB-3" });
   assert.deepEqual(linksIn("ACME-12", { linked: [issue("ACME-12", "https://linear.app/acme/issue/ACME-12/draw-the-map", "linear")] }), { "ACME-12": "https://linear.app/acme/issue/ACME-12/draw-the-map" });
   assert.deepEqual(linksIn("ACME-12", { linear: undefined }), {});
+  // Two Linear organizations known: a team's own items say whose its keys are; a team both have is nobody's for sure.
+  const file = emptyLinkedFile(), item = (key: string, org: string) => ({ key, kind: "linear", url: `https://linear.app/${org}/issue/${key}/x`, title: "x", status: null, statusTone: null, origin: "extracted", byLink: true, firstSeenAt: "", lastSeenAt: "" });
+  file.workspaces = { w1: { items: [item("ACME-1", "acme"), item("WEB-1", "acme"), item("WEB-2", "globex")], excluded: [], candidates: [] } } as never;
+  assert.deepEqual(linksIn("ACME-12 then WEB-3", { linear: linearHome(file) }), { "ACME-12": "https://linear.app/acme/issue/ACME-12" });
 });
 
 test("the read says where each word of the title, description, reviews and threads goes, and an issue's number shows the issue", async t => {

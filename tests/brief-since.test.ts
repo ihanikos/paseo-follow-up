@@ -69,7 +69,7 @@ test("the block: most urgent first, New's actions only on urgent or raised issue
   assert.equal(b.empty, null);
   assert.equal(b.more, 1, "ACME-163's lowering waits in the queue's Changed filter");
   // ACME-142 is a raised Needs-you item with its own Start…: its line keeps the news, not a second set of actions.
-  assert.deepEqual(sinceBlock(view, MON, TZ, new Set(["ACME-142"])).lines.map(l => l.source), ["ACME-177", null, null, null, null]);
+  assert.deepEqual(sinceBlock(view, MON, TZ, [{ key: "ACME-142", url: null }]).lines.map(l => l.source), ["ACME-177", null, null, null, null]);
 });
 
 test("the block caps at five lines and counts the rest; nothing changed says so once", () => {

@@ -782,6 +782,8 @@ export class PrInbox {
    */
   private touched = new Map<string, number>();
   private rereading: Promise<void> | null = null;
+  /** The PRs the reread that is out brings (`readingKeys`). */
+  private rereadKeys: string[] = [];
   /** The PRs the pane read last, and when they were last read on their own while the list waited. */
   private looked = new Map<string, number>();
   private lookedAt = 0;
@@ -815,7 +817,7 @@ export class PrInbox {
   }
   /** Reads the touched PRs by id, each through the account that listed it, and puts them in the list where they stand. */
   private rereadTouched(): Promise<void> {
-    return this.rereading ??= this.rereadNow([...this.touched.keys()])
+    return this.rereading ??= this.rereadNow(this.rereadKeys = [...this.touched.keys()])
       // Not read on their own: the whole list is read instead, as before.
       .catch(() => { this.touched.clear(); this.markStale(); }).finally(() => { this.rereading = null; });
   }
@@ -1292,7 +1294,7 @@ export class PrInbox {
     // A merge the forge never confirmed is settled by the read: the PR merged means it went through, never "failed".
     // In the merge queue (invariant 829) settles it the same way: the merge is going ahead.
     this.settleOutcomes(c?.prs ?? []);
-    return { prs: c?.prs ?? [], logins: c?.logins ?? [], seen, sections, customKeys: c?.customKeys ?? {}, customErrors: c?.customErrors ?? {}, at: c?.at ?? null, error: c?.error ?? null, waitUntil: c?.waitBackground ? null : c?.waitUntil ?? null, outcomes: Object.fromEntries(this.outcomes), reading: !!this.inflight || !!this.rereading, boot: this.boot };
+    return { prs: c?.prs ?? [], logins: c?.logins ?? [], seen, sections, customKeys: c?.customKeys ?? {}, customErrors: c?.customErrors ?? {}, at: c?.at ?? null, error: c?.error ?? null, waitUntil: c?.waitBackground ? null : c?.waitUntil ?? null, outcomes: Object.fromEntries(this.outcomes), reading: !!this.inflight || !!this.rereading, ...(this.rereading && !this.inflight ? { readingKeys: [...this.rereadKeys] } : {}), boot: this.boot };
   }
 
   /** A row as the developer's sent review left it, until GitHub's search shows a review as new (or WRITE_KEEP_MS). */

@@ -1,3 +1,4 @@
+import { isGithubRepo } from "./forge";
 import { prKey, type PrInboxView } from "./pr-inbox";
 
 /**
@@ -44,6 +45,7 @@ export function mergeInboxViews(views: readonly HostView[], lead: string | null,
     for (const [k, n] of Object.entries(view.reviews ?? {})) reviews[k] = Math.max(reviews[k] ?? 0, n);
   }
   const v = first.view;
+  const viewOf = (hostId: string) => ordered.find(x => x.hostId === hostId)!.view;
   const view: PrInboxView = {
     ...v,
     prs: [...rows].map(([key, r]) => ({ ...r.pr, host: owners[key]! })),
@@ -51,6 +53,8 @@ export function mergeInboxViews(views: readonly HostView[], lead: string | null,
     seen, outcomes,
     ...(Object.keys(reviews).length || v.reviews ? { reviews } : {}),
     reading: ordered.some(x => x.view.reading) || undefined,
+    ...(ordered.some(x => x.view.reading) ? { readingKeys: [...rows].filter(([key, r]) => { const h = viewOf(r.hostId); return h.reading && (!h.readingKeys || h.readingKeys.includes(key)); }).map(([key]) => key) } : {}),
+    waits: Object.fromEntries([...rows].flatMap(([key, r]) => { const h = viewOf(r.hostId), until = h.waitUntil; return until && !h.readingKeys?.includes(key) && isGithubRepo(r.pr.repo) ? [[key, until]] : []; })),
     // Any host restarting shows as a new boot: a batch queued before it settles as unconfirmed (invariant 871).
     boot: mergedBoot(ordered.map(x => ({ hostId: x.hostId, boot: x.view.boot }))),
     turn: Object.assign({}, ...ordered.map(x => x.view.turn ?? {})),

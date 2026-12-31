@@ -109,11 +109,13 @@ test("the card follows its workspace's store, so an answer from elsewhere leaves
   assert.ok(sub > 0, "BriefCardBody subscribes to deps.live");
   assert.ok(sub < body.indexOf("const workspace = row.workspaceId ? deps.workspace(row.workspaceId)"), "before it reads the workspace");
   // Both places that build BriefDeps hand over the store their workspace() reads.
-  // index.client.tsx reads and subscribes through one source, briefLive: the store, plus the Assistant's asks
+  // index.client.tsx reads and subscribes through one source, briefLive (`chatSource`): the store, plus the Assistant's asks
   // (invariant 1153), so both its reads and its redraws cover the store.
   const entry = readFileSync(new URL("../index.client.tsx", import.meta.url), "utf8");
   assert.match(entry, /workspace: id => briefLive\.get\(id\), live: briefLive,/);
-  assert.match(entry, /get: \(id: string\) => id === ASSISTANT_KEY \? assistantAsksWorkspace\(sources\.extras\.overseer\(\)\) \?\? undefined : store\.get\(id\),/);
-  assert.match(entry, /subscribe\(listener: \(\) => void\) \{ const a = store\.subscribe\(listener\), b = extras\.subscribe\(listener\);/);
+  assert.match(entry, /const briefLive = chatSource\(store, extras\);/);
+  const source = readFileSync(new URL("../client/assistant-asks.ts", import.meta.url), "utf8");
+  assert.match(source, /get: \(id: string\) => id === ASSISTANT_KEY \? assistantAsksWorkspace\(extras\.overseer\(\)\) \?\? undefined : store\.get\(id\),/);
+  assert.match(source, /subscribe\(listener: \(\) => void\) \{ const a = store\.subscribe\(listener\), b = extras\.subscribe\(listener\);/);
   assert.match(readFileSync(new URL("../client/home.tsx", import.meta.url), "utf8"), /workspace: id => f\.sources\.live\.get\(id\), live: f\.sources\.live,/);
 });

@@ -4,8 +4,10 @@ import { BACKSTOP_REFRESH_MS, DaemonDirectory, allAgents } from "./directory";
 import { cacheAge } from "../shared/cache-age";
 import type { AgentInfo, Directory } from "./inbox";
 import { isLoaded, liveStatus, waitingCount } from "./agent-load";
+import { isBackgroundAgent } from "./background-agents";
 import { lookBack, readTurn, TurnTimeline } from "./turn-timeline";
 import { chatTail } from "./chat-tail";
+import { withDeadline } from "./delivery";
 import { localServerId } from "./workspace-agent";
 
 type Snapshot = Agent & { updatedAt?: string; parentAgentId?: string | null; requiresAttention?: boolean; attentionReason?: string | null; attentionTimestamp?: string | null };
@@ -16,7 +18,7 @@ const info = (a: Snapshot): AgentInfo => ({
     ? null : a.labels?.["paseo.parent-server-id"] ?? null,
   title: a.title ?? null, status: liveStatus(a), archivedAt: a.archivedAt ?? null, updatedAt: a.updatedAt ?? null,
   lastUserMessageAt: a.lastUserMessageAt ?? null, requiresAttention: !!a.requiresAttention, attentionReason: a.attentionReason ?? null,
-  attentionTimestamp: a.attentionTimestamp ?? null, createdAt: a.createdAt ?? null, ...(a.background === true ? { background: true } : {}),
+  attentionTimestamp: a.attentionTimestamp ?? null, createdAt: a.createdAt ?? null, ...(isBackgroundAgent(a) ? { background: true } : {}),
   ...(waitingCount(a) ? { backgroundWork: waitingCount(a) } : {}),
   pendingPermissionIds: Array.isArray(a.pendingPermissions) ? a.pendingPermissions.flatMap(p => typeof (p as { id?: unknown })?.id === "string" ? [(p as { id: string }).id] : []) : null,
 });
@@ -28,12 +30,15 @@ const info = (a: Snapshot): AgentInfo => ({
 export { TURN_PAGE, TURN_READ_CAP } from "./turn-timeline";
 /** How long the engine's and the inbox's handlers of one turn end share the read (they run on the same event). */
 const TURN_READ_SHARE_MS = 10_000;
+/** How long an alert or the list waits for a parent the agent list lacks. Unanswered, the child stands on its own. */
+export const PARENT_LOOKUP_MS = 2_000;
 
-export function daemonDirectory(shared: DaemonDirectory = new DaemonDirectory(), connect: typeof withDaemon = withDaemon, timeline = new TurnTimeline(), now = Date.now): Directory & { tailToStart(id: string, limit: number): Promise<{ items: unknown[]; start: boolean }> } {
+export function daemonDirectory(shared: DaemonDirectory = new DaemonDirectory(), connect: typeof withDaemon = withDaemon, timeline = new TurnTimeline(), now = Date.now, parentMs = PARENT_LOOKUP_MS): Directory & { tailToStart(id: string, limit: number): Promise<{ items: unknown[]; start: boolean }> } {
   const turnReads = new Map<string, Promise<unknown[]>>();
-  // A parent missing from the list might be archived here, or run on another host. Its one local lookup is kept as
-  // long as the list itself can be old, so refreshing the inbox doesn't ask about every remote parent again. A parent
-  // that turns up here is in the list, which is read first. Every list drops the ones past their time.
+  // A parent missing from the list might be archived or a helper here, or run on another host. Its one local lookup is
+  // kept as long as the list itself can be old, so refreshing the inbox doesn't ask about every remote parent again. An
+  // agent the rows can carry (live, no helper) is kept there alone, which is read first and where an archive reaches it.
+  // Every list drops the ones past their time.
   const parents = new Map<string, { at: number; read: Promise<AgentInfo | null> }>();
   const forgetParents = () => { for (const [id, p] of parents) if (cacheAge(now(), p.at) >= BACKSTOP_REFRESH_MS) parents.delete(id); };
   const all = async () => {
@@ -41,25 +46,43 @@ export function daemonDirectory(shared: DaemonDirectory = new DaemonDirectory(),
     forgetParents();
     return { agents: allAgents(rows).map(row => info(row.agent as Snapshot)), workspaces: [...rows.workspaces, ...rows.background ?? []].filter(w => !w.archivingAt).map(w => ({ id: w.id, name: w.name })) };
   };
+  const inTime = <T>(work: Promise<T>) => withDeadline(work, parentMs, "Paseo didn't answer about a parent agent in time");
+  const find = async (id: string, purpose?: "parent"): Promise<AgentInfo | null> => {
+    const rows = await shared.read().catch(() => null);
+    const known = shared.cached(id);
+    if (known) return info(known as Snapshot);
+    const fetch = () => connect(async client => { const agent = await shared.live(client, id); return agent ? info(agent as Snapshot) : null; });
+    if (purpose !== "parent" || !rows) return fetch();
+    forgetParents();
+    const kept = parents.get(id);
+    if (kept) {
+      const agent = await kept.read;
+      // An archived parent that ran since is live again: the directory forgets its archive at the turn's start.
+      if (!agent?.archivedAt || agent.background || shared.withArchived([id], []).length) return agent;
+      if (parents.get(id) === kept) parents.delete(id);
+      return find(id, purpose);
+    }
+    // Counted from the request, not from each caller: a hung parent holds its children up once, together. The late
+    // answer replaces the timeout, and a failed request is asked again: it says nothing about where the parent is.
+    const read = fetch();
+    const entry = { at: now(), read: inTime(read) };
+    parents.set(id, entry);
+    const forget = () => { if (parents.get(id) === entry) parents.delete(id); };
+    read.then(a => { if (a && !a.background && !a.archivedAt) forget(); else entry.read = read; }, forget);
+    return entry.read;
+  };
   return {
     serverId: localServerId,
     agents: async () => (await all()).agents,
     workspaces: async () => (await all()).workspaces,
     status(id) { const known = shared.cached(id); return known ? liveStatus(known as Snapshot) : null; },
-    async agent(id, purpose) {
-      const rows = await shared.read().catch(() => null);
+    // The whole parent lookup is bounded, the agent list it reads first included. A parent the last list had answers
+    // from there once time is up: lifecycle events patch that row (an archive too).
+    agent: (id, purpose) => purpose !== "parent" ? find(id) : inTime(find(id, purpose)).catch(error => {
       const known = shared.cached(id);
-      if (known) return info(known as Snapshot);
-      const fetch = () => connect(async client => { const agent = await shared.live(client, id); return agent ? info(agent as Snapshot) : null; });
-      if (purpose !== "parent" || !rows) return fetch();
-      forgetParents();
-      const kept = parents.get(id);
-      if (kept) return kept.read;
-      const entry = { at: now(), read: fetch() };
-      parents.set(id, entry);
-      // A failed lookup says nothing about where the parent is: the next reader asks again.
-      try { return await entry.read; } catch (error) { if (parents.get(id) === entry) parents.delete(id); throw error; }
-    },
+      if (!known) throw error;
+      return info(known as Snapshot);
+    }),
     turnItems(id, turnId) {
       const key = `${id}:${turnId ?? ""}`;
       const known = turnReads.get(key);

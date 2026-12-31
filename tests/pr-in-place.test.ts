@@ -1,0 +1,464 @@
+// Invariant `a-pr-opens-beside-its-context` (fork issue #7): once chosen (Display `enable_pr_beside`), a press that opens
+// one PR's details, from any surface, draws them beside what the developer was reading. The view behind stays mounted, so its filter, scroll, selection and
+// unsent words are there when the panel closes; only an explicit "Open full page" leaves for the Pull requests page.
+import test from "node:test";
+import assert from "node:assert/strict";
+import { QueryClientProvider } from "@tanstack/react-query";
+import { testQueryClient } from "./support/query-client";
+import { act, create, createElement, theme, type Rendered, type TestNode } from "./support/render";
+import { pr, snapshot, workspace } from "./fixtures";
+import { until } from "./support/until";
+
+const { useState } = await import("react");
+const { KeyboardRoom } = await import("../client/keyboard");
+const { QuestionContext } = await import("../client/question-context");
+const link = await import("../client/pr-link");
+const { PrsCard } = await import("../client/card-prs");
+const { withPrPanel } = await import("../client/pr-panel");
+const { PrSheet } = await import("../client/pr-sheet");
+const { displayValues, publishDisplay } = await import("../client/display-store");
+const { assistantRpc, resetAssistantHost } = await import("../client/assistant-host");
+const { prDetailRpc, prImageRpc, prInboxRpc, prPatchRpc, prReviewActRpc, prReviewRpc, prThreadRpc } = await import("../shared/contracts");
+const { TextInput } = await import("./support/native/react-native.mjs" as string);
+const { rpc } = await import("./support/native/plugin-client.mjs" as string);
+// The reads stay out: what a press does never waits on GitHub.
+rpc.reply = () => new Promise(() => undefined);
+const choose = (on: boolean | undefined) => publishDisplay({ ...displayValues(), enable_pr_beside: on } as never);
+choose(true);
+const { dockPlace, floatPlace, PANEL_MIN } = await import("../shared/pr-panel");
+
+const URL_OF = (n: number) => `https://github.com/example/app/pull/${n}`;
+const w = workspace({ prs: [pr({ key: "example/app#142", repo: "example/app", number: 142, snapshot: snapshot({ title: "Retry declined cards", url: URL_OF(142) }) })] });
+const question = { id: "Q1", title: "Retry for 24 or 72 hours?", question: "Stop after 24 hours, or keep going?", background: "Support asked for three days.", prKey: "example/app#142", links: [{ label: "The limit on the usage page", url: URL_OF(215) }] };
+
+/** The notification as a surface draws it, with a reply the developer is typing (state of the view itself). */
+let mounts = 0;
+function Notification({ children }: { children?: unknown }) {
+  const [draft, setDraft] = useState(() => { mounts++; return ""; });
+  return createElement("View", { testID: "notification" }, createElement(QuestionContext, { workspace: w, question, theme }), children,
+    createElement(TextInput, { testID: "reply", value: draft, onChangeText: setDraft }));
+}
+const texts = (n: TestNode): string => n.children.map(c => typeof c === "string" ? c : texts(c)).join("");
+const byId = (r: Rendered, id: string) => r.root.findAll(n => n.type === "View" && n.props.testID === id);
+const byInput = (r: Rendered) => r.root.findAll(n => n.type === "TextInput" && n.props.testID === "reply")[0];
+const panels = (r: Rendered) => byId(r, "follow-up-pr-panel");
+/** A phone's panel is a sheet: closing it is what the sheet's own X, its drag and Android's Back all call. */
+const closeSheet = async (r: Rendered) => { const sheet = r.root.findAll(n => typeof n.props.onOpenChange === "function" && n.props.open)[0]; assert.ok(sheet, "a sheet is open"); await act(async () => { sheet.props.onOpenChange(false); }); };
+const press = async (n: TestNode | undefined, what: string) => { assert.ok(n, what); await act(async () => { n.props.onPress({ preventDefault() {}, stopPropagation() {} }); }); };
+const named = (n: TestNode, label: RegExp) => n.findAll(x => typeof x.props.onPress === "function" && label.test(String(x.props.accessibilityLabel ?? x.props.title ?? "")))[0];
+const pressLink = async (r: Rendered, words: RegExp) => {
+  const run = r.root.findAll(n => n.type === "Text" && n.props.accessibilityRole === "link" && words.test(texts(n)))[0];
+  assert.ok(run, `a link reads ${words}`);
+  await act(async () => { run.props.onPress({ preventDefault() {}, stopPropagation() {} }); });
+};
+async function surface(run: (r: Rendered, pages: { key: string }[]) => Promise<void>, kids?: unknown) {
+  const pages: { key: string }[] = []; mounts = 0;
+  link.bindOpenPrPage(target => { pages.push(target); });
+  let r!: Rendered;
+  await act(async () => { r = create(createElement(QueryClientProvider, { client: testQueryClient() }, createElement(KeyboardRoom, { compact: false, theme }, createElement(Notification, null, kids)))); });
+  try { await run(r, pages); } finally { await act(async () => { r.unmount(); }); link.bindOpenPrPage(null); }
+}
+
+/** The rule every route keeps: one panel with this PR, the view still mounted with its words, no page opened. */
+function opensBeside(r: Rendered, pages: unknown[], ref: string) {
+  assert.deepEqual(pages, [], "the press left the view for the Pull requests page");
+  assert.equal(panels(r).length, 1, "one PR panel");
+  assert.ok(texts(panels(r)[0]).includes(ref), `the panel shows ${ref}`);
+  assert.equal(byId(r, "notification").length, 1, "the notification stays on screen");
+}
+async function closesBack(r: Rendered) {
+  await closeSheet(r);
+  assert.equal(panels(r).length, 0, "closed");
+  assert.equal(byInput(r).props.value, "72 hours, but only if", "the unsent reply is still there");
+  assert.equal(mounts, 1, "the view was never mounted again");
+}
+const draft = (r: Rendered) => act(async () => { byInput(r).props.onChangeText("72 hours, but only if"); });
+
+test("About #142 opens the PR beside the notification: Follow-up stays where it is, and closing keeps the unsent reply", async () => {
+  await surface(async (r, pages) => {
+    await draft(r);
+    await pressLink(r, /#142/);
+    opensBeside(r, pages, "example/app #142");
+    await closesBack(r);
+  });
+});
+
+test("a question's link row that names a PR opens it beside the question", async () => {
+  await surface(async (r, pages) => {
+    await draft(r);
+    await press(named(r.root, /The limit on the usage page/), "the link row");
+    opensBeside(r, pages, "example/app #215");
+    await closesBack(r);
+  });
+});
+
+test("a card's row, whose own callback goes to the Pull requests page, opens its PR beside the card", async () => {
+  const went: unknown[] = [];
+  const card = createElement(PrsCard, { title: "Ready to review", blocks: [{ type: "prs", keys: ["example/app#151"] }], theme, compact: false, deps: { openPrs: (p: unknown) => { went.push(p); } } });
+  await surface(async (r, pages) => {
+    await draft(r);
+    await press(r.root.findAll(n => n.props.accessibilityRole === "link" && typeof n.props.onPress === "function" && /#151/.test(String(n.props.accessibilityLabel)))[0], "the card's row");
+    assert.deepEqual(went, [], "the card's callback to the page wasn't used");
+    opensBeside(r, pages, "example/app #151");
+    await closesBack(r);
+    await press(r.root.findAll(n => n.props.icon === "ArrowUpRight" && typeof n.props.onPress === "function")[0], "Open all");
+    assert.equal(went.length, 1, "the whole list is still the page");
+    assert.equal(panels(r).length, 0);
+  }, card);
+});
+
+test("by default a PR link opens its page, a card's row keeps its own way, and any other site keeps the browser", async () => {
+  const went: unknown[] = [];
+  const card = createElement(PrsCard, { title: "Ready to review", blocks: [{ type: "prs", keys: ["example/app#151"] }], theme, compact: false, deps: { openPrs: (p: unknown) => { went.push(p); } } });
+  for (const unset of [undefined, false]) {
+    choose(unset); went.length = 0;
+    try {
+      await surface(async (r, pages) => {
+        await pressLink(r, /#142/);
+        assert.deepEqual(pages.map(p => p.key), ["example/app#142"], "the Pull requests page (invariant 462)");
+        assert.ok(r.root.findAll(n => (n.type as unknown) === link.PrHover && n.props.url === URL_OF(215)).length, "a question's link row previews its PR either way (invariant 461)");
+        await press(r.root.findAll(n => n.props.accessibilityRole === "link" && typeof n.props.onPress === "function" && /#151/.test(String(n.props.accessibilityLabel)))[0], "the card's row");
+        assert.equal((went[0] as { item: string }).item, "example/app#151", "the card's own callback");
+        let browser = 0;
+        await act(async () => { link.pressBeside(URL_OF(142), () => { browser++; }); });
+        assert.equal(browser, 1); assert.equal(pages.length, 1);
+        assert.equal(panels(r).length, 0, "no panel");
+      }, card);
+    } finally { choose(true); }
+  }
+});
+
+test("a Cmd-click on a daily message's line opens the browser, and a plain press opens the PR beside it", async () => {
+  const { DailyMessageView } = await import("../client/daily-message");
+  const { opened } = await import("./support/native/plugin-client.mjs" as string) as { opened: string[] };
+  const { buildDailyMessage } = await import("../shared/daily-message");
+  const message = buildDailyMessage({ now: Date.parse("2026-03-03T09:02:00Z"), timeZone: "UTC", trigger: "morning", linear: [], needs: [], others: [], nobody: [], meetings: [], cleared: { line: null, titles: [] }, chatLabel: null, sources: [], readAt: null, asks: null,
+    merged: [{ title: "Line 142", number: 142, repo: "example/app", url: URL_OF(142), at: "2026-03-02T17:40:00Z" }], reviews: [{ title: "Line 151", number: 151, repo: "example/app", url: URL_OF(151), author: "Lee" }] } as never);
+  const view = createElement(DailyMessageView, { theme, compact: false, view: { message, running: false, timeZone: "UTC", lastRegenAt: null }, regenerate: () => undefined, navigation: null, onRow: () => undefined } as never);
+  await surface(async r => {
+    await draft(r);
+    for (const n of [142, 151]) {
+      const row = () => r.root.findAll(x => typeof x.props.onPress === "function" && String(x.props.accessibilityLabel).includes(`Line ${n}`))[0]!;
+      await act(async () => { row().props.onPress({ nativeEvent: { button: 0, metaKey: true } }); });
+      assert.equal(opened.at(-1), URL_OF(n)); assert.equal(panels(r).length, 0, "the browser's");
+      await act(async () => { row().props.onPress({ nativeEvent: { button: 0 } }); });
+      assert.equal(panels(r).length, 1); await closesBack(r);
+    }
+  }, view);
+});
+
+test("a Cmd-click on Needs you's Open, a brief's Open PR and a row's PR chip opens the browser, and a plain press opens the PR beside it", async () => {
+  const { opened } = await import("./support/native/plugin-client.mjs" as string) as { opened: string[] };
+  const { NeedsYouList } = await import("../client/needs-you");
+  const { BriefCard } = await import("../client/brief");
+  const { ChipLine, useRowChipActions } = await import("../client/row-chips");
+  const { briefSchema } = await import("../shared/brief");
+  const deps = { signOff() {}, openNext() {}, openAgent() {}, openPanel() {}, workspace: () => w };
+  const person = { kind: "person", key: "person:t1", taskKey: "t1", prKey: "example/app#142", review: false, part: true, title: "Part of the review feedback", detail: "", pr: { url: URL_OF(142), ref: "#142", label: "Open pull request #142" } };
+  const brief = briefSchema.parse({ id: "brief:a1", source: "agent", kind: "review", ask: "Look at the retry limit", at: new Date().toISOString(), workspaceId: w.id, questionIds: [], decisions: [], moves: [{ kind: "open_pr", label: "Open PR", prKey: "example/app#142", url: URL_OF(142), agentId: null }] });
+  const row = { key: "row", workspaceId: w.id, chips: { target: { kind: "brief", agentId: "main-agent", briefId: "b" }, chips: [{ kind: "openpr", label: "Open #142", url: URL_OF(142) }] } };
+  function Chips() { const onChip = useRowChipActions(null, () => undefined); return createElement(ChipLine, { s: row, theme, layout: "wide", onChip } as never); }
+  const sites: [string, unknown, RegExp][] = [
+    ["Needs you", createElement(NeedsYouList, { workspace: w, theme, compact: false, actions: {}, rows: [person] } as never), /Open #142/],
+    ["the brief", createElement(BriefCard, { item: { data: brief }, theme, layout: { compact: false }, agentId: "main-agent", deps } as never), /^Open PR/],
+    ["the chip", createElement(Chips, null), /^Open pull request #142/],
+  ];
+  for (const [name, view, label] of sites) await surface(async r => {
+    await draft(r);
+    // A chip draws once its line is measured.
+    await act(async () => { for (const n of r.root.findAll(x => typeof x.type === "string" && typeof x.props.onLayout === "function")) n.props.onLayout({ nativeEvent: { layout: { x: 0, y: 0, width: 800, height: 24 } } }); });
+    // The control itself, as the app presses it: every layer between it and the link has to hand the press on.
+    const at = () => { const n = r.root.findAll(x => x.type === "Pressable" && label.test(String(x.props.accessibilityLabel ?? ""))); assert.equal(n.length, 1, `${name} draws its control`); return n[0]!; };
+    const before = opened.length;
+    await act(async () => { at().props.onPress({ nativeEvent: { button: 0, metaKey: true } }); });
+    assert.equal(opened.length, before + 1, name); assert.match(opened.at(-1)!, /\/142$/, name); assert.equal(panels(r).length, 0, `${name}: the browser's`);
+    await act(async () => { at().props.onPress({ nativeEvent: { button: 0 } }); });
+    assert.equal(panels(r).length, 1, name); await closesBack(r);
+  }, view);
+});
+
+test("a PR's details and comments go to the host whose workspace tracks it, else the Assistant's host", async () => {
+  const calls: string[] = [];
+  const copy = (host: string, tracks: string[]) => ({ workspaceIds: () => [], subscribe: () => () => undefined, knownHost: () => host, open: () => undefined, tracksPr: (k: string) => tracks.includes(k),
+    rpc: (contract: { name: string }, input: { key?: string }) => { calls.push(`${host}:${contract.name}:${input.key}`); return new Promise(() => undefined); } });
+  const page = globalThis as { __followUpAssistant?: unknown };
+  const { registerSettingsCopy } = await import("../client/settings-host");
+  const harbor = copy("harbor", []), kiln = copy("kiln", ["example/app#142"]);
+  assert.equal(assistantRpc(), null);
+  const registered = [harbor, kiln].map(c => registerSettingsCopy(c as never));
+  (page.__followUpAssistant as { choice: unknown; copies: unknown }).choice = { hostId: "harbor", label: "harbor" };
+  (page.__followUpAssistant as { copies: unknown }).copies = [{ hostId: "harbor", rpc: harbor.rpc }, { hostId: "kiln", rpc: kiln.rpc }];
+  try {
+    await surface(async r => {
+      await pressLink(r, /#142/);
+      assert.equal(panels(r).length, 1);
+      assert.ok(calls.includes(`kiln:${prDetailRpc.name}:example/app#142`), calls.join());
+      assert.ok(!calls.some(c => c.startsWith("harbor:")), `nothing about it goes to the other host: ${calls.join()}`);
+      calls.length = 0;
+      await press(named(r.root, /The limit on the usage page/), "the link row");
+      assert.ok(calls.includes(`harbor:${prDetailRpc.name}:example/app#215`), `one nobody tracks goes to the Assistant's host: ${calls.join()}`);
+    });
+    // Every read and write that stores nothing on a host takes the same way from any surface.
+    const { usePrRpc } = await import("../client/prs-fleet");
+    const about = [prThreadRpc, prPatchRpc, prImageRpc];
+    const sends: ((i: unknown) => unknown)[] = [];
+    function Calls() { for (const [i, c] of about.entries()) sends[i] = usePrRpc(c as never, c === prImageRpc ? "example/app#142" : undefined) as never; return null; }
+    await act(async () => { create(createElement(Calls, null)); });
+    calls.length = 0;
+    for (const [i, c] of about.entries()) void sends[i]!(c === prImageRpc ? { url: "https://example.com/a.png" } : { key: "example/app#142" });
+    assert.deepEqual(calls.map(c => c.split(":").slice(0, 2).join(":")), about.map(c => `kiln:${c.name}`));
+  } finally { registered.forEach(r => r.remove()); resetAssistantHost(); }
+});
+
+/** Three hosts' copies: harbor is the Assistant's, kiln's workspace tracks #142 while `tracked`, slate is where the developer looks. */
+async function threeHosts(run: (t: { calls: string[]; down: Set<string>; known: Set<string>; drafts: Record<string, string[]>; tracked: { on: boolean }; error: { of: (host: string) => Error }; mount(merged: boolean): Promise<import("../client/prs-fleet").PrsFleet | null>; send(c: { name: string }, input?: object): Promise<unknown> }) => Promise<void>) {
+  const { registerSettingsCopy } = await import("../client/settings-host"), { usePrRpc, createPrsFleet, PrsFleetRouter } = await import("../client/prs-fleet");
+  const { refHost } = await import("./support/native/plugin-client.mjs" as string);
+  const calls: string[] = [], down = new Set<string>(), known = new Set(["harbor", "kiln", "slate"]), drafts: Record<string, string[]> = { harbor: [], kiln: [], slate: [] }, tracked = { on: true };
+  const error = { of: (host: string) => new Error(`Paseo host is disconnected: srv_${host}`) };
+  const answer = (host: string) => async (contract: { name: string }, input: { op?: string; key?: string }) => {
+    if (down.has(host)) throw error.of(host);
+    if (contract.name === prInboxRpc.name) return { prs: [{ repo: "example/app", number: 142, ...(host === "kiln" && tracked.on ? { workspace: "ws-1" } : {}) }], logins: ["dana"], seen: {}, sections: { custom: [], prefs: {} }, customKeys: {}, at: 1, error: null, waitUntil: null, outcomes: {}, boot: "x" };
+    calls.push(`${host}:${contract.name}`);
+    if (contract.name === prReviewActRpc.name && input.op === "submit") drafts[host] = [];
+    const review = { key: "", summary: "", head: "", onGithub: 0, comments: drafts[host]!.map(id => ({ id })) };
+    return contract.name === prReviewRpc.name ? review : contract.name === prReviewActRpc.name ? { review } : contract.name === prDetailRpc.name ? { key: "example/app#142", body: "Retries each delivery.", images: {}, threads: [], threadsTotal: 0, threadsCursor: null, files: [], filesTotal: 0, filesCursor: null, assignees: [], linked: [], checks: [], checksTotal: 0, mine: false } : { from: host };
+  };
+  const copies = ["harbor", "kiln", "slate"].map(host => ({ host, workspaceIds: () => [], subscribe: () => () => undefined, knownHost: () => known.has(host) ? host : null, open: () => undefined, tracksPr: (k: string) => host === "kiln" && tracked.on && k === "example/app#142", rpc: answer(host) }));
+  const registered = copies.map(c => registerSettingsCopy(c as never)), reply = rpc.reply;
+  const here = answer("slate"); rpc.reply = (name: string, input: object) => here({ name }, input);
+  assistantRpc();
+  Object.assign((globalThis as { __followUpAssistant?: object }).__followUpAssistant!, { choice: { hostId: "harbor", label: "harbor" }, copies: [{ hostId: "harbor", rpc: copies[0]!.rpc }] });
+  const all = [prDetailRpc, prPatchRpc, prImageRpc, prThreadRpc, prReviewRpc, prReviewActRpc], sends = new Map<string, (i: unknown) => Promise<unknown>>();
+  function Calls() { for (const c of all) sends.set(c.name, usePrRpc(c as never, c === prImageRpc ? "example/app#142" : undefined) as never); return null; }
+  const mount = async (merged: boolean) => {
+    refHost.set({ hosts: ["harbor", "kiln", "slate"].map(serverId => ({ serverId, label: serverId, status: down.has(serverId) ? "offline" : "online" })), workspaces: [], titles: {} });
+    // The merged page lists only hosts that are up.
+    const fleet = merged ? createPrsFleet(["harbor", "kiln", "slate"].filter(h => !down.has(h)).map(h => ({ hostId: h, rpc: copies.find(c => c.knownHost() === h || c.host === h)!.rpc as never })), () => "harbor") : null;
+    await fleet?.read({});
+    await act(async () => { create(createElement(PrsFleetRouter, { fleet, children: createElement(Calls, null) })); });
+    return fleet;
+  };
+  try { await run({ calls, down, known, drafts, tracked, error, mount, send: (c, input = {}) => sends.get(c.name)!(c === prImageRpc ? { url: "https://example.com/a.png" } : { key: "example/app#142", ...input }) }); }
+  finally { rpc.reply = reply; registered.forEach(r => r.remove()); resetAssistantHost(); refHost.set({ hosts: [], workspaces: [], titles: {} }); choose(true); }
+}
+
+test("every call about a PR is answered while any host is up, and an unsent review is where main has it", async () => {
+  // On main the panel, a sheet and a preview ask the host the developer looks at (slate, up in every row), and the merged
+  // page a host it lists (all up): each of these calls works there in every row, so each has to work here.
+  const free = [prDetailRpc, prPatchRpc, prImageRpc, prThreadRpc];
+  let rows = 0;
+  for (const setting of [true, false]) for (const tracked of [true, false]) for (const ownerUp of [true, false]) for (const leadUp of [true, false]) for (const merged of [true, false]) for (const placed of [true, false])
+    await threeHosts(async t => {
+      choose(setting); t.tracked.on = tracked;
+      if (!ownerUp) t.down.add("kiln"); if (!leadUp) t.down.add("harbor");
+      if (!placed) t.known.clear();
+      const row = JSON.stringify({ setting, tracked, ownerUp, leadUp, merged, placed }); rows++;
+      await t.mount(merged);
+      const preferred = tracked && ownerUp ? "kiln" : leadUp ? "harbor" : null;
+      const at = async (c: { name: string }, input?: object) => { t.calls.length = 0; await t.send(c, input); assert.equal(t.calls.length, 1, `${row}: once`); return t.calls[0]!.split(":")[0]!; };
+      for (const c of free) { const host = await at(c, { action: "reply" }); if (merged) continue; if (placed && preferred) assert.equal(host, preferred, `${row}: ${c.name}`); else assert.ok(!t.down.has(host), `${row}: ${c.name}`); }
+      // Main: the merged page's owner (the tracking host it lists, else the Assistant's, else the first), elsewhere the view's own host.
+      const main = !merged ? "slate" : preferred ?? (ownerUp ? "kiln" : "slate");
+      if (merged) for (const c of free) assert.equal(await at(c, { action: "reply" }), main, `${row}: ${c.name}, as the review`);
+      assert.equal(await at(prReviewRpc), main, row);
+      for (const op of ["add", "summary", "submit"]) assert.equal(await at(prReviewActRpc, { op, event: "approve" }), main, `${row}: ${op}`);
+    });
+  assert.equal(rows, 64);
+});
+
+test("comments written in a view stay in its box and go with its review, whichever host tracks the PR and after a reload", async () => {
+  for (const setting of [true, false]) for (const before of [true, false]) for (const down of [[], ["kiln"], ["harbor", "kiln"]]) await threeHosts(async t => {
+    // Written before this version, or before the change below: they are on the view's own host.
+    choose(setting); t.drafts.slate = ["c1", "c2"]; t.tracked.on = before; await t.mount(false);
+    const shown = async () => ((await t.send(prReviewRpc)) as { comments: { id: string }[] }).comments.map(c => c.id);
+    assert.deepEqual(await shown(), ["c1", "c2"]);
+    // Another workspace tracks the PR, hosts come and go, the app loads anew.
+    t.tracked.on = !before; for (const h of down) t.down.add(h); await t.mount(false);
+    assert.deepEqual(await shown(), ["c1", "c2"]);
+    t.calls.length = 0; await t.send(prReviewActRpc, { op: "submit", event: "approve", shown: ["c1", "c2"] });
+    assert.deepEqual(t.calls, [`slate:${prReviewActRpc.name}`]); assert.deepEqual(t.drafts.slate, []);
+  });
+});
+
+test("on the merged page, and in a panel opened from it, a PR's words and its review are asked of the page's one owner", async () => {
+  const { PrsFleetRouter } = await import("../client/prs-fleet");
+  await threeHosts(async t => {
+    // The page's list said kiln tracks the PR; kiln's own copy no longer does, so away from the page it is harbor's.
+    const fleet = await t.mount(true); t.tracked.on = false;
+    for (const c of [prDetailRpc, prPatchRpc, prImageRpc, prThreadRpc, prReviewRpc, prReviewActRpc]) { t.calls.length = 0; await t.send(c, { action: "reply", op: "add" }); assert.deepEqual(t.calls, [`kiln:${c.name}`]); }
+    // As index.client.tsx draws the page: the router around its room, whose panel a link on the page opens.
+    const page = createElement("Pressable", { accessibilityLabel: "a row in Stats", onPress: () => link.pressLink(URL_OF(142), () => undefined) });
+    let r!: Rendered; choose(true); t.calls.length = 0;
+    await act(async () => { r = create(createElement(QueryClientProvider, { client: testQueryClient() }, createElement(PrsFleetRouter, { fleet, children: createElement(KeyboardRoom, { compact: false, theme } as never, page) }))); });
+    await press(named(r.root, /a row in Stats/), "a PR link on the page");
+    assert.equal(panels(r).length, 1);
+    const asked = (name: string) => t.calls.filter(c => c.endsWith(`:${name}`));
+    await act(() => until(() => asked(prReviewRpc.name).length > 0 && asked(prDetailRpc.name).length > 0));
+    assert.deepEqual([...new Set(t.calls)].sort(), [`kiln:${prDetailRpc.name}`, `kiln:${prReviewRpc.name}`].sort());
+    await act(async () => { r.unmount(); });
+  });
+  // A listed host that never got a call that stores nothing passes it to the page's own; a review waits for its host.
+  await threeHosts(async t => {
+    await t.mount(true); t.down.add("kiln"); t.calls.length = 0;
+    await t.send(prThreadRpc, { action: "reply" }); assert.deepEqual(t.calls, [`slate:${prThreadRpc.name}`]);
+    await assert.rejects(t.send(prReviewRpc)); assert.equal(t.calls.length, 1);
+  });
+});
+
+test("a call that may have been done is not made twice, and a host's own answer stands", async () => {
+  await threeHosts(async t => {
+    const lost = (more: object) => () => Object.assign(new Error("Connection timed out"), { code: "DAEMON_CONNECTION_LOST", ...more });
+    t.known.clear(); await t.mount(false); t.down.add("kiln");
+    for (const [of, again] of [[lost({}), true], [() => new Error("Transport not connected (status: disconnected)"), true], [lost({ outcome: "unknown" }), false], [() => new Error("GitHub: not found"), false]] as const) {
+      t.error.of = of; t.calls.length = 0;
+      if (again) await t.send(prThreadRpc, { action: "reply" }); else await assert.rejects(t.send(prThreadRpc, { action: "reply" }), { message: of().message });
+      assert.equal(t.calls.length, again ? 1 : 0, of().message);
+    }
+  });
+});
+
+test("this copy registers with the host it was told by any way, and with its merged and closed PRs too", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const line = (await readFile("index.client.tsx", "utf8")).split("\n").find(l => l.includes("registerSettingsCopy({"));
+  assert.match(line ?? "", /knownHost: copyHost, tracksPr: key => sources\.live\.all\(\)\.some\(w => !!findPr\(linkablePrs\(w\), key\)\)/);
+});
+
+test("a copy knows its host from its place in the merged list before any surface of it opened", async () => {
+  const { copyHost, notedHost, noteFleetHost } = await import("../client/last-known");
+  assert.equal(notedHost(), null);
+  noteFleetHost("kiln"); assert.equal(copyHost(), "kiln"); assert.equal(notedHost(), null);
+});
+
+test("another PR replaces the one open: never two panels", async () => {
+  await surface(async (r, pages) => {
+    await draft(r);
+    await pressLink(r, /#142/);
+    await act(async () => { link.openPrBeside({ key: "example/web#430", repo: "example/web", number: 430, url: "https://github.com/example/web/pull/430" }); });
+    opensBeside(r, pages, "example/web #430");
+    assert.ok(!texts(panels(r)[0]).includes("#142"), "the first PR is gone");
+    await closesBack(r);
+  });
+});
+
+test("a workspace's PR sheet is the one PR open: a PR link replaces it, and its owner hears it closed", async () => {
+  const closed: string[] = [];
+  function Sheet() {
+    const [key, setKey] = useState<string | null>("example/app#142");
+    return createElement(PrSheet, { workspace: w, prKey: key, intent: null, theme, compact: true, browserReady: false, onClose: () => { closed.push("sheet"); setKey(null); } });
+  }
+  await surface(async (r, pages) => {
+    await draft(r);
+    assert.equal(r.root.findAll(n => n.type === "Modal").length, 1, "the sheet");
+    await press(named(r.root, /The limit on the usage page/), "the link row");
+    assert.deepEqual(closed, ["sheet"]);
+    assert.equal(r.root.findAll(n => n.type === "Modal").length, 1, "one PR on screen");
+    opensBeside(r, pages, "example/app #215");
+    await closesBack(r);
+  }, createElement(Sheet, null));
+});
+
+test("Open in Pull requests tells the sheet's owner once, however the sheet is drawn", async () => {
+  for (const [on, compact] of [[false, true], [true, true], [true, false]] as const) {
+    let closed = 0;
+    function Sheet() { const [key, setKey] = useState<string | null>("example/app#142"); return createElement(PrSheet, { workspace: w, prKey: key, intent: null, theme, compact, browserReady: false, onClose: () => { closed++; setKey(null); } }); }
+    choose(on);
+    try { await surface(async (r, pages) => {
+      await press(named(r.root, /in Pull requests$/), "Open in Pull requests");
+      assert.deepEqual([closed, pages.map(p => p.key)], [1, ["example/app#142"]], `${on} ${compact}`);
+    }, createElement(Sheet, null)); } finally { choose(true); }
+  }
+});
+
+test("a PR card's row whose key names no repository opens the page, whatever the setting", async () => {
+  for (const on of [false, true]) {
+    const went: { item?: string }[] = []; choose(on);
+    const card = createElement(PrsCard, { title: "Ready to review", blocks: [{ type: "prs", keys: ["an old key"] }], theme, compact: false, deps: { openPrs: (p: object) => { went.push(p); } } } as never);
+    try { await surface(async r => { await press(r.root.findAll(n => n.props.accessibilityRole === "link" && typeof n.props.onPress === "function" && /an old key/.test(String(n.props.accessibilityLabel)))[0], "the row"); assert.equal(went[0]?.item, "an old key"); }, card); }
+    finally { choose(true); }
+  }
+});
+
+test("a PR link on screen says where a press goes as the setting is now", async () => {
+  const { PrLinkButton } = await import("../client/kit");
+  const { Card } = { Card: (await import("../client/card-blocks")).BlockView };
+  const files = createElement(Card, { block: { type: "files", items: [{ url: URL_OF(142), label: "The change" }] }, ctx: { theme, compact: false, width: 600, workspaceId: w.id } } as never);
+  await surface(async r => {
+    const hints = () => ["Open #142", "The change"].map(l => r.root.findAll(n => typeof n.type === "string" && n.props.accessibilityLabel === l)[0]?.props.accessibilityHint);
+    const beside = "Opens it beside this view";
+    assert.deepEqual(hints(), [beside, beside]);
+    await act(async () => { choose(false); });
+    assert.equal(hints()[0], "Opens it in Pull requests; hover to preview"); assert.match(String(hints()[1]), /in your browser$/);
+    await act(async () => { choose(true); });
+    assert.deepEqual(hints(), [beside, beside]);
+  }, createElement("View", null, createElement(PrLinkButton, { link: { url: URL_OF(142), number: 142, ref: "#142", label: "Open #142" }, theme }), files));
+});
+
+test("Open full page goes to the Pull requests page, and the panel closes behind it", async () => {
+  await surface(async (r, pages) => {
+    await pressLink(r, /#142/);
+    await press(named(panels(r)[0], /^Open full page$/), "Open full page");
+    assert.deepEqual(pages.map(p => p.key), ["example/app#142"]);
+    assert.equal(panels(r).length, 0);
+  });
+});
+
+test("Cmd-click, Ctrl-click, Shift-click and the middle button stay the browser's", async () => {
+  await surface(async (r, pages) => {
+    for (const keys of [{ metaKey: true }, { ctrlKey: true }, { shiftKey: true }, { button: 1 }]) {
+      let browser = 0;
+      await act(async () => { link.pressLink(URL_OF(142), () => { browser++; }, { nativeEvent: keys }); });
+      assert.equal(browser, 1, JSON.stringify(keys));
+    }
+    assert.equal(panels(r).length, 0); assert.deepEqual(pages, []);
+  });
+});
+
+test("with the Pull requests feature off a PR link is a browser link, and any other link always is", async () => {
+  await surface(async r => {
+    let browser = 0; const go = (url: string) => act(async () => { link.pressLink(url, () => { browser++; }); });
+    await go("https://example.com/spec"); assert.equal(browser, 1);
+    const was = displayValues();
+    await act(async () => { publishDisplay({ ...was, enable_prs: false } as never); });
+    try { await go(URL_OF(142)); assert.equal(browser, 2); assert.equal(panels(r).length, 0); } finally { await act(async () => { publishDisplay({ ...was, enable_prs: true } as never); }); }
+  });
+});
+
+test("with no Follow-up surface on screen, a PR opens on its full page", () => {
+  const pages: string[] = []; link.bindOpenPrPage(t => { pages.push(t.key); });
+  try { link.pressLink(URL_OF(142), () => pages.push("browser")); assert.deepEqual(pages, ["example/app#142"]); } finally { link.bindOpenPrPage(null); }
+});
+
+test("a link in any row Follow-up draws in a chat opens beside the chat", async () => {
+  let row: unknown = null;
+  withPrPanel({ addTimelineRenderer: (i: { Component: unknown }) => { row = i.Component; } } as never).addTimelineRenderer({ Component: () => createElement(Notification, null) } as never);
+  const pages: unknown[] = []; mounts = 0;
+  link.bindOpenPrPage(target => { pages.push(target); });
+  let r!: Rendered;
+  await act(async () => { r = create(createElement(QueryClientProvider, { client: testQueryClient() }, createElement(row as never, { theme }))); });
+  try { await draft(r); await pressLink(r, /#142/); opensBeside(r, pages, "#142"); await closesBack(r); }
+  finally { await act(async () => { r.unmount(); }); link.bindOpenPrPage(null); }
+});
+
+test("docked, the pane the press came from keeps its width and stands beside the panel", () => {
+  for (const [width, left, right] of [[1160, 677, 1160], [1720, 1000, 1720], [2280, 1320, 2280], [1160, 0, 677]] as const) {
+    const d = dockPlace(width, { left, right })!;
+    assert.equal(d.content, width, "the view lays out as it was");
+    assert.ok(left - d.shift >= 0 && right - d.shift <= width - d.width, `${width}: the pane [${left}, ${right}] is clear of the panel: ${JSON.stringify(d)}`);
+    assert.ok(d.width >= PANEL_MIN);
+  }
+  const one = dockPlace(1160, null)!;
+  assert.equal(one.content + one.width, 1160, "a view with one column gives up the width");
+  assert.equal(dockPlace(700, null), null, "too narrow to dock");
+});
+
+test("floating, the panel stands beside the surface it was opened from, never over it", () => {
+  const at = { left: 1100, right: 1140 }, side = { left: 1040, right: 1440 }, page = { left: 0, right: 1440 };
+  const beside = floatPlace([at, side, page], 1440);
+  assert.ok(beside.left >= 8 && beside.left + beside.width <= side.left, "left of the side panel");
+  const sidebar = { left: 0, right: 320 };
+  assert.ok(floatPlace([sidebar, page], 1440).left >= sidebar.right, "right of the sidebar");
+  const only = floatPlace([{ left: 200, right: 700 }], 900);
+  assert.equal(floatPlace([], 10).width, 0, "never less than nothing, in a view as good as gone");
+  assert.ok(only.left >= 8 && only.left + only.width <= 900, "with no room beside it, inside the window");
+});

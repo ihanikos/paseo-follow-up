@@ -6,13 +6,15 @@ import { english, type Tr } from "../shared/i18n";
 // the worker wrote, the same one `daily_message` returns.
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useRoutedRpc } from "./fleet";
+import { pressBeside } from "./pr-link";
 import { View } from "react-native";
 import { type PluginClientContext, type PluginTimelineItemProps } from "@getpaseo/plugin/client";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { dailyMessageRpc, dailyMessageSeenRpc, dispatchActionsRpc, dispatchRecordsRpc, dispatchRpc, dispatchUndoRpc, regenerateDayRpc } from "../shared/contracts";
 import { clock, type DayLine } from "../shared/daily-brief";
 import { DAY_CARD_KIND, DAY_CARD_VERSION, dayCardSchema, dispatchFor, META_LINES, quoteSaysMore, withNeeds, type ActionItem, type DailyMessage, type DayCard, type MessageLine, type MessageOpen } from "../shared/daily-message";
-import type { DispatchRecord } from "../shared/dispatch";
+import { againSource, type DispatchRecord } from "../shared/dispatch";
+import { startOf } from "../shared/linear-queue";
 import { errorText } from "../shared/errors";
 import { Button, IconButton, text, type Theme } from "./kit";
 import { Pressable, Text } from "./text";
@@ -128,7 +130,7 @@ function ActionRow({ theme, compact, a, first, navigation, onRow, evidence }: { 
         read: () => readRecords({}) as Promise<{ records: DispatchRecord[] }>,
         undo: dispatchId => undo({ dispatchId }) as Promise<DispatchRecord>,
         openWorkspace: navigation ? workspaceId => navigation.openWorkspace({ workspaceId }) : undefined,
-        retry: (r, field) => openNew({ source: r.source.key ?? r.source.url ?? r.source.title, reopen: field }),
+        retry: (r, field) => openNew({ source: againSource(r.source), reopen: field }),
       });
     // Dispatch can't start it as it is (which project?): its dialog opens on the item and asks there, so no error toast
     // says the same thing first (the renders: "Which project? Projects: app (prj_…)" above the dialog asking it).
@@ -155,7 +157,7 @@ function ActionRow({ theme, compact, a, first, navigation, onRow, evidence }: { 
         <Text style={[t.meta, { flexShrink: 1 }]}>{a.who}</Text>
         {buttons && <View style={{ flexDirection: "row", alignItems: "center", marginLeft: -pad, maxWidth: "100%", flexShrink: 1, minWidth: 0 }}>{buttons}</View>}
       </View>
-      {!!quote && <Pressable accessibilityRole={a.url ? "link" : undefined} disabled={!a.url} onPress={() => a.url && openLinkQuietly(a.url)}
+      {!!quote && <Pressable accessibilityRole={a.url ? "link" : undefined} disabled={!a.url} onPress={e => a.url && openTold(a.url, e)}
         style={{ borderLeftWidth: 2, borderLeftColor: withAlpha(c.foregroundMuted, 0.35), paddingLeft: 8, marginTop: 4 }}>
         <Text style={[t.meta, { color: c.foreground }]}>{`“${quote}”`}</Text>
       </Pressable>}
@@ -164,11 +166,13 @@ function ActionRow({ theme, compact, a, first, navigation, onRow, evidence }: { 
   </View>;
 }
 
+/** A link the message carries: a PR opens beside the message, anything else in the browser. */
+const openTold = (url: string, e?: unknown) => pressBeside(url, () => openLinkQuietly(url), e);
 const faceOf = (e: Evidence) => sourceFace(e.source);
 
 /** Where a line goes: its Home row, Dispatch on its issue, or its link. */
-const opener = (open: MessageOpen | null, onRow: (key: string) => void, dispatchOn: boolean): (() => void) | undefined =>
-  !open ? undefined : open.kind === "row" ? () => onRow(open.key) : open.kind === "issue" ? (dispatchOn ? () => openNew({ source: open.start ?? open.key }) : open.url ? () => openLinkQuietly(open.url!) : undefined) : () => openLinkQuietly(open.url);
+const opener = (open: MessageOpen | null, onRow: (key: string) => void, dispatchOn: boolean): ((e?: unknown) => void) | undefined =>
+  !open ? undefined : open.kind === "row" ? () => onRow(open.key) : open.kind === "issue" ? (dispatchOn ? () => openNew({ source: startOf(open) }) : open.url ? e => openTold(open.url!, e) : undefined) : e => openTold(open.url, e);
 
 /** The "Updated 09:02 · Linear, Slack" words for the date line; no reads: where it came from instead. */
 export function readWords(m: Pick<DailyMessage, "readAt" | "sources">, timeZone: string, tr: Tr = english): string {
