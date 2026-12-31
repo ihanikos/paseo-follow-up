@@ -6,6 +6,7 @@ import { HeldPlans, isDue, plansOf, type Shown } from "../../server/held-plans";
 import { cardDecisions, CardActs } from "../../server/card-runner";
 import type { CardTool, CardWorld } from "../../server/card-acts";
 import { Overseer, type OverseerPaseo } from "../../server/overseer";
+import { issueOrg } from "../../shared/issue-workspace";
 import { needsYouQuestions } from "../../server/questions";
 import { Store } from "../../server/store";
 import { DEVELOPER, type Actor } from "../../shared/actor";
@@ -63,13 +64,15 @@ export async function heldFixture(t: T, o: { /** Since when Follow-up remembers 
   const stops: (() => Promise<void> | void)[] = [];
 
   await writeFile(join(root, ASKED_FILE), JSON.stringify({ version: 1, since: o.since ?? NOW - 72 * 60 * 60_000, uses: [] }));
+  /** The organizations a Linear server here has: one on linear.app, one on a tracker's own address. */
+  const listed = async (_key: string, url: string) => ["acme", "tracker.example:acme"].includes(issueOrg(url) ?? "");
   async function boot() {
     const store = testStore(Store, root);
     const fleet = trackPersistence(root, new FleetStore({ directory: root, now: () => NOW + world.laterBy }));
     await fleet.load();
     const inbox = { async list() { return { rows: [] }; }, async brief() { return null; }, async noteDelivery() {} };
     const overseer = new Overseer({ directory: root, store: { snapshot: async () => ({ version: 1, workspaces: [] }) }, inbox, priorities: { read: async () => [] }, enabled: async () => true, provider: "demo/claude", now: () => NOW,
-      tight: async () => false, workspaces: async () => [], sources, ownIdeas: async () => world.ownIdeas, storedChats: async () => world.storedChats,
+      tight: async () => false, workspaces: async () => [], sources, ownIdeas: async () => world.ownIdeas, storedChats: async () => world.storedChats, linearReads: listed,
       fleet: { elsewhere: () => null, merged: (r: never[]) => r, hostOfAgent: () => null, queue: async () => ({ id: "q" }), record: () => ({ assistantHost: "srv-dev", assistantLabel: "dev-box", here: "srv-dev", hosts: [{ id: "srv-dev", label: "dev-box" }, { id: "srv-lap", label: "laptop" }], at: NOW }),
         queueDispatch: async (...args: Parameters<FleetStore["queueDispatch"]>) => { if (world.queueFails) throw new Error("disk full"); const item = await fleet.queueDispatch(...args); queued.push(args[1]); return item; } }, handoffs: { started: async (h: { dispatchId: string }) => { handed.push(h); }, saidOn: async (id: string) => (handed as { dispatchId: string; origin?: unknown }[]).find(h => h.dispatchId === id)?.origin ?? null } } as never);
     await overseer.start(paseo);
@@ -87,11 +90,11 @@ export async function heldFixture(t: T, o: { /** Since when Follow-up remembers 
     engine.attachQueue(q.queue);
     let held: HeldPlans | null = null;
     const dispatch = new DispatchService({
-      store: testStore(DispatchStore, root), linear: { list: async () => ({ status: "ok", issues: [], at: NOW, more: false }), get: async (key: string) => ({ key, title: `Title of ${key}`, url: `https://linear.app/acme/issue/${key}`, team: "ACME", branchName: null, description: "" }), search: async () => ({ status: "ok", issues: [], at: NOW, more: false }) },
+      store: testStore(DispatchStore, root), linear: { list: async () => ({ status: "ok", issues: [], at: NOW, more: false }), reads: listed, get: async (key: string, url?: string | null) => ({ key, title: `Title of ${key}`, url: url?.startsWith("https://tracker.example/") ? url : `https://linear.app/acme/issue/${key}`, team: "ACME", branchName: null, description: "" }), search: async () => ({ status: "ok", issues: [], at: NOW, more: false }) },
       projects: async () => world.projects, learned: async () => ({}), defaultBase: async () => "main",
       existing: async (s: { key?: string | null }) => s.key && world.issues[s.key] ? { workspaceId: world.shared[s.key] ?? `ws-${s.key}`, title: world.issues[s.key]!, state: "tracked", projectId: "p", via: "linear" } : null,
       agent: async (action: { agent?: { model?: string } | null }) => ({ config: { provider: "claude" }, label: [world.agent, action.agent?.model].filter(Boolean).join(" ") }), multiplicity: async () => true, paseo: async () => world.up ? paseo : null, now: () => NOW,
-      gate: async (actor: Actor, key: string | readonly string[] | null, asked?: string, work?: string) => await overseer.isAssistant(actor) ? overseer.newWorkspaceGate(paseo, key, asked, work) : null,
+      gate: async (actor: Actor, key: string | readonly string[] | null, asked?: string, work?: string, url?: string | null) => await overseer.isAssistant(actor) ? overseer.newWorkspaceGate(paseo, key, asked, work, url) : null,
       claim: async (actor: Actor, start: never) => await overseer.isAssistant(actor) ? overseer.claimStart(paseo, start) : null,
       stopAndCheck: async () => world.holds,
       onChange: () => held?.changed(),

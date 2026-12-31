@@ -10,6 +10,7 @@ import { ownWords } from "../shared/agent-text.mjs";
 import { forwardNote, isDelivered, messageSender } from "../shared/message-sender";
 import { ANSWER_PREFIX } from "../shared/questions";
 import { answersOf, sameStart, startKeyOf, startKeys, type Teams } from "../shared/overseer";
+import { issueLink } from "../shared/issue-workspace";
 
 /**
  * a-true-quote-starts-it (docs/ai-roles.md): the Assistant says which words of the developer's ask for a start, and this
@@ -260,23 +261,23 @@ export function shortFor(q: Quote, key: string | null, teams?: Teams): string | 
 export const ASKED_FILE = "asked-starts.json";
 const KEPT = 400;
 /** What a start stands on: the words' message and their place in it, the issue ("" without one), and the work. `id` and `hash` empty: the Assistant's own idea. */
-export type RequestUse = { id: string | null; hash: string; from: number; to: number; /** When the message was written. */ sent: number | null; key: string; task: string };
+export type RequestUse = { id: string | null; hash: string; from: number; to: number; /** When the message was written. */ sent: number | null; key: string; /** Whose issue the key is, when the start's link says so. */ org?: string; task: string };
 // `words` is from before `from` and `to`: such a use took the whole message. Beta 8 to 11 refuse the file without it, so an empty list is still written.
-const useSchema = z.object({ by: z.string(), id: z.string().nullable(), hash: z.string(), at: z.number(), key: z.string(), words: z.array(z.string()).optional(), from: z.number().optional(), to: z.number().optional(), task: z.string().optional(), open: z.literal(true).optional() });
+const useSchema = z.object({ by: z.string(), id: z.string().nullable(), hash: z.string(), at: z.number(), key: z.string(), org: z.string().optional(), words: z.array(z.string()).optional(), from: z.number().optional(), to: z.number().optional(), task: z.string().optional(), open: z.literal(true).optional() });
 type Use = z.infer<typeof useSchema>;
 const fileSchema = z.object({ version: z.literal(1), since: z.number().nullable(), uses: z.array(useSchema) });
 type AskedFile = z.infer<typeof fileSchema>;
-export const useOf = (q: Quote | null, key: string | null, work: string): RequestUse => ({ id: q?.id ?? null, hash: q?.hash ?? "", from: q?.from ?? 0, to: q?.to ?? 0, sent: q?.at ?? null, key: key ? startKeyOf(key) : "", task: textHash(wordsIn(work).map(w => w.word).join(" ")) });
+export const useOf = (q: Quote | null, key: string | null, work: string, /** The start's own link. */ url?: string | null): RequestUse => ({ id: q?.id ?? null, hash: q?.hash ?? "", from: q?.from ?? 0, to: q?.to ?? 0, sent: q?.at ?? null, key: key ? startKeyOf(key) : "", ...(key && issueLink(url)?.key === startKeyOf(key) ? { org: issueLink(url)!.org } : {}), task: textHash(wordsIn(work).map(w => w.word).join(" ")) });
 export const REQUEST_USED = "This was started already on what the developer asked for, and the same words start the same work once. Nothing more started. If they want another one, put it on a card.";
 
 /**
  * Whether that start used up what this one stands on. A message written after it is a new request. An issue starts once
- * on what was written before; several issues can stand on one quote. Work without one: the same task, or words of the
+ * on what was written before; several issues can stand on one quote, two organizations' with one key too. Work without one: the same task, or words of the
  * message that a start stands on already.
  */
 function spent(u: Use, r: RequestUse): boolean {
   const same = !!r.hash && (u.id && r.id ? u.id === r.id : u.hash === r.hash), before = same || r.sent === null || r.sent <= u.at;
-  if (r.key) return before && !!u.key && sameStart(u.key, r.key);
+  if (r.key) return before && !!u.key && sameStart(u.key, r.key) && !(u.org && r.org && u.org !== r.org);
   return before && !!u.task && u.task === r.task || same && (u.from === undefined || u.from < r.to && r.from < u.to!);
 }
 

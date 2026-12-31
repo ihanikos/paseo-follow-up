@@ -127,7 +127,7 @@ export type DispatchDeps = {
    * for any other caller. `key`: the source's key, or every key of a start with several; null for any other source.
    * A check that fails blocks the start.
    */
-  gate?(actor: Actor, key: string | readonly string[] | null, asked?: string, /** Its task and title: the same work starts once. */ work?: string): Promise<{ refusal: string | null; said?: Said; /** What the developer said for this start: its new agent gets it. */ notes?: readonly string[] } | null>;
+  gate?(actor: Actor, key: string | readonly string[] | null, asked?: string, /** Its task and title: the same work starts once. */ work?: string, /** The source's link: whose issue its key is. */ url?: string | null): Promise<{ refusal: string | null; said?: Said; /** What the developer said for this start: its new agent gets it. */ notes?: readonly string[] } | null>;
   /**
    * Right before a start is recorded, for every caller: throws when this work is starting already; else what the start
    * settles is settled in one write (server/held-plans.ts). Returns how to give it back when nothing was recorded.
@@ -430,7 +430,7 @@ export class DispatchService {
     const asks = source.key ? (await this.d.compass?.().catch(() => []) ?? []).filter(x => mayBeSame(x, { key: source.key!, url: source.url })) : [];
     const why = (asks.find(x => source.url && issueOrg(x.url) === issueOrg(source.url)) ?? (asks.length === 1 ? asks[0] : null))?.why ?? "";
     const ask = askedKeys(source, also);
-    const gate = await this.d.gate?.(actor, ask, input.asked, workOf(title, source, input.context)).catch(error => { blockers.push(errorLine(error)); return null; });
+    const gate = await this.d.gate?.(actor, ask, input.asked, workOf(title, source, input.context), source.url).catch(error => { blockers.push(errorLine(error)); return null; });
     if (gate?.refusal) blockers.push(gate.refusal);
     const rendered = action ? renderAction(action, {
       title: source.title !== source.key ? source.title : "", url: source.url, key: source.key ?? "", body: source.body, words: source.kind === "text" ? source.body : "", kind: KIND_WORD[source.kind],
@@ -510,7 +510,7 @@ export class DispatchService {
       promptHash: textHash(text), prompt: text, images, ...(ourLine(plan.source.body, images) ? { imagesOnly: true } : {}), typed: typedParts(input, actor, plan.source, text, action.id === AS_IS), allows, state: "queued", step: "Waiting to start", workspaceId: null, agentId: null, error: null, leftBehind: null,
       attempts: 0, nextTryAt: null, undoUntil: null, ...(input.undoMs ?? (plan.assistant ? ASSISTANT_UNDO_MS : 0) ? { undoMs: input.undoMs ?? ASSISTANT_UNDO_MS } : {}), ...(input.start ? { start: input.start } : {}),
     })).catch(refused);
-    const giveBack = await this.d.claim?.(actor, { id, keys: [...plan.source.kind === "linear" && plan.source.key ? [plan.source.key] : [], ...plan.also ?? []], projectId: plan.where.projectId, branch: plan.branch, title: plan.title, ask: askedKeys(plan.source, plan.also ?? []), ...(input.asked ? { asked: input.asked } : {}), work: workOf(plan.title, plan.source, input.context) }).catch(refused);
+    const giveBack = await this.d.claim?.(actor, { id, keys: [...plan.source.kind === "linear" && plan.source.key ? [plan.source.key] : [], ...plan.also ?? []], url: plan.source.url, projectId: plan.where.projectId, branch: plan.branch, title: plan.title, ask: askedKeys(plan.source, plan.also ?? []), ...(input.asked ? { asked: input.asked } : {}), work: workOf(plan.title, plan.source, input.context) }).catch(refused);
     const dropped: ImageRef[] = [];
     const first = await this.d.store.mutate(f => {
       // Two presses at once: the first one's record stands, and only it starts.

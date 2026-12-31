@@ -185,7 +185,7 @@ export const outboxItemSchema = lazySchema(() => z.object({
   /** The app began to hand it over, so its long wait no longer says that nothing started. */
   tried: z.boolean().optional(),
   /** What a start_workspace dispatch is about (server/held-plans.ts StartOf): its end gives back or settles what it used up. An older version's item has none. */
-  start: z.object({ id: z.string(), keys: z.array(z.string()), projectId: z.string().nullable(), title: z.string() }).optional(),
+  start: z.object({ id: z.string(), keys: z.array(z.string()), url: z.string().nullable().optional(), projectId: z.string().nullable(), title: z.string() }).optional(),
 }));
 export type OutboxItem = z.infer<typeof outboxItemSchema>;
 /** How a queued item ended: handed over, or not, with the other host's error (null: it waited too long). */

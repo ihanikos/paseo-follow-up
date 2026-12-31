@@ -7,7 +7,7 @@
    Never theirs: a forwarded or pasted part, a quoted line, an agent's message, a notice, a task's text, the Assistant's
    own words, also in single or double quote marks. A message that may be theirs, while nobody can tell who wrote all of it or when, starts nothing, and a yes after it answers no older question. A chat that can't be read is a card with that reason, never "you didn't ask". Words are used up by message
    and place (`asked-starts.json`), before the start is recorded, so a retry, a restart or a second call never makes a second workspace; the same
-   words in a later message are a new request. No quote is the Assistant's own idea: a card with one press, unless the
+   words in a later message are a new request, and two organizations' issues with one key are two starts (`every-linear-server-feeds-the-queue`). No quote is the Assistant's own idea: a card with one press, unless the
    developer chose "Do it" (`own_ideas`), which no agent can. Undo takes a start back for an hour and loses nothing
    (`server/started-undo.ts`): the agent stops, and a workspace with unsaved work, a file git ignores that the
    project's own checkout doesn't have the same, another agent or a terminal stays, named. 2026-12-29: the

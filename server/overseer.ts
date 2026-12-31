@@ -32,6 +32,7 @@ import {
 } from "../shared/overseer";
 import { overseerPrompt } from "./overseer-prompt-source";
 import { AS_IS, BRIEF_MAX, HANDOFF_ACTION, HANDOFF_LINE, ISSUES_MAX, alsoLine, briefLines, parseSource, titleFor, type Said } from "../shared/dispatch";
+import { issueLink } from "../shared/issue-workspace";
 import { askedKeys, withNotes } from "./dispatch";
 import { findQuote, noQuoteLine, REQUEST_USED, shortFor, useOf, type Found, type Quote, type RequestUse } from "./open-requests";
 import { handoffNote, type HandoffOrigin } from "../shared/handoff";
@@ -129,6 +130,8 @@ export type OverseerDeps = {
   enabled(): Promise<boolean>;
   /** The Linear team prefixes Follow-up knows (shared/linked.ts `knownTeams`): keys in the developer's words count only for these. */
   linearTeams?: () => Promise<string[]>;
+  /** Whether a Linear server here has the organization of this issue's link (Dispatch's `linear.reads`). */
+  linearReads?: (key: string, url: string) => Promise<boolean>;
   /** Paseo's provider catalog, for start_workspace's own agent pick when New's dispatch isn't wired (it checks its own). */
   catalog?: () => Promise<Catalog | null>;
   /**
@@ -874,15 +877,15 @@ export class Overseer {
   }
 
   /** a-true-quote-starts-it: why the Assistant can't start this, and what the developer wrote. `keys` null: work without an issue. */
-  async newWorkspaceGate(paseo: OverseerPaseo, keys: string | readonly string[] | null, asked?: string, /** What the start is about (AskedStart.work). */ work = ""): Promise<Pick<Grounds, "refusal" | "said" | "notes">> {
+  async newWorkspaceGate(paseo: OverseerPaseo, keys: string | readonly string[] | null, asked?: string, /** What the start is about (AskedStart.work). */ work = "", /** Its source's link (StartOf.url). */ url?: string | null): Promise<Pick<Grounds, "refusal" | "said" | "notes">> {
     const s = await this.known();
-    return s.agentId ? this.grounds(paseo, s, keys, asked, work) : { refusal: null, notes: [] };
+    return s.agentId ? this.grounds(paseo, s, keys, asked, work, url) : { refusal: null, notes: [] };
   }
   /**
    * Read once for the gate and again by the claim. A start stands on their press on a card, or on their own words, quoted;
    * both are used up by it, or the other one would start it once more. With neither it is the Assistant's own idea.
    */
-  private async grounds(paseo: OverseerPaseo, s: OverseerState, keys: string | readonly string[] | null, asked: string | undefined, work: string): Promise<Grounds> {
+  private async grounds(paseo: OverseerPaseo, s: OverseerState, keys: string | readonly string[] | null, asked: string | undefined, work: string, url?: string | null): Promise<Grounds> {
     const all: (string | null)[] = keys === null || typeof keys === "string" ? [keys] : keys.length ? [...keys] : [null];
     const [teams, cards, found] = await Promise.all([this.teams(), this.held?.presses() ?? [], asked ? this.quote(paseo, s, asked) : null]);
     const latest = cards.some(c => c.answer) ? await this.answeredLast(paseo, s.agentId!) : [];
@@ -902,7 +905,7 @@ export class Overseer {
       if (!quote && await this.d.ownIdeas?.().catch(() => "ask") !== "do") return refuse(OWN_IDEA);
     }
     const requests: RequestUse[] = [];
-    for (const r of (quote ? covered : missing.map(m => m.k)).map(k => useOf(quote, k, work))) {
+    for (const r of (quote ? covered : missing.map(m => m.k)).map(k => useOf(quote, k, work, url))) {
       const taken = await this.held?.asked?.taken(r);
       if (!taken) { requests.push(r); continue; }
       // Used before, and a press covers this issue: it starts on the press alone.
@@ -941,7 +944,7 @@ export class Overseer {
     const s = await this.known();
     if (!this.held || !s.agentId) return null;
     // Read anew: what they said since the gate counts.
-    const { refusal, presses, requests, prompt } = await this.call.run(new Map(), () => this.grounds(paseo, s, start.ask, start.asked, start.work ?? ""));
+    const { refusal, presses, requests, prompt } = await this.call.run(new Map(), () => this.grounds(paseo, s, start.ask, start.asked, start.work ?? "", start.url));
     if (refusal) throw new Error(refusal);
     const giveBack = await this.held.claim(start, presses, requests);
     // the-start-is-said-where-they-asked: known before anything is created, so no start is too quick for it.
@@ -1037,16 +1040,18 @@ export class Overseer {
   /** `dispatch` on another host, when the Assistant asks for it: start_workspace's own dry run, and its confirm. */
   async dispatchElsewhere(paseo: OverseerPaseo, caller: string, target: { hostId: string; label: string }, asked: string | undefined, input: NonNullable<OutboxItem["dispatch"]>): Promise<object | null> {
     if (!await this.isAssistant(agentActor(caller, null))) return null;
-    const source = parseSource(input.source);
-    return this.planRemote(paseo, target, asked, input, source.kind === "linear" && source.key ? [source.key] : [], [], null);
+    // A tracker's link is the issue Dispatch here reads it as (`readSource`), so its words start it once on either host.
+    const { kind, key, url } = parseSource(input.source), at = kind === "link" ? issueLink(url)?.key : null;
+    const issue = kind === "linear" ? key : at && await this.d.linearReads?.(at, url!).catch(() => false) ? at : null;
+    return this.planRemote(paseo, target, asked, input, issue ? [issue] : [], [], null);
   }
   /**
    * start_workspace on another host (invariant 505): the same gate (the developer asked for it), then queued for that
    * host; the app starts it there through its own Dispatch. Its project may be a name (that host's ids aren't known here).
    */
   private async planRemote(paseo: OverseerPaseo, target: { hostId: string; label: string }, asked: string | undefined, input: NonNullable<OutboxItem["dispatch"]>, keys: readonly string[], more: readonly string[], projectHere: string | null) {
-    const blockers: string[] = [], ask = keys.length ? keys : taskRef(input.source);
-    const work = [input.title, input.source].filter(Boolean).join("\n"), { refusal, said, notes } = await this.newWorkspaceGate(paseo, ask, asked, work);
+    const blockers: string[] = [], ask = keys.length ? keys : taskRef(input.source), { url } = parseSource(input.source);
+    const work = [input.title, input.source].filter(Boolean).join("\n"), { refusal, said, notes } = await this.newWorkspaceGate(paseo, ask, asked, work, url);
     if (refusal) blockers.push(refusal);
     // That host's copy may be older than several issues and the brief: they go after the words, in the same message.
     const extra = more.filter(Boolean).join("\n\n");
@@ -1057,7 +1062,7 @@ export class Overseer {
     const planId = blockers.length ? null : randomUUID();
     if (planId) this.plans.set(planId, { expiresAt: this.now() + 10 * 60_000, ...(asked ? { asked } : {}), run: async (paseo, asked) => {
       const title = clipText((input.title ?? (keys.length > 1 ? keys.join(", ") : input.source)).replace(/\s+/g, " ").trim(), 200);
-      const start = { id: unrecorded(planId), keys: [...keys], projectId: projectHere, title: input.title ?? titleFor(parseSource(input.source)) };
+      const start = { id: unrecorded(planId), keys: [...keys], ...(url ? { url } : {}), projectId: projectHere, title: input.title ?? titleFor(parseSource(input.source)) };
       const item = await this.claimed(paseo, { ...start, branch: null, ask, ...(asked ? { asked } : {}), work }, () => this.d.fleet!.queueDispatch!(target, input, title, start), target.label);
       return { queued: true, id: item.id, host: target.label, note: `Queued for ${target.label}: it starts there the next time the app is open with both hosts online. Tell the developer in one line. A notice tells you if it doesn't start. No link comes back to where they asked. Undo is in New on ${target.label}, for an hour (10 minutes where Follow-up is older than 2.12, without its check for unsaved work).` };
     } });

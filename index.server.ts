@@ -3492,7 +3492,7 @@ export default function contribute(host: PluginServerContext) {
     },
     withdraw: id => contextRequests.withdraw(id, "follow-up"),
     asker: async (channel, prompt) => await (await lineOwed()).askedBy(channel, prompt) ?? ((await telegram.chats()).length > 1 ? null : undefined),
-    sources: senderSources, priorities: priorityStore, workspaces: paseoWorkspaces, enabled: overseerOn, linearTeams: async () => knownTeams(await linkedStore.read()), catalog: () => providerCatalog.read(), tight: async () => !governor.allowsBackground(),
+    sources: senderSources, priorities: priorityStore, workspaces: paseoWorkspaces, enabled: overseerOn, linearTeams: async () => knownTeams(await linkedStore.read()), linearReads: async (key, url) => !!await linearQueue?.serverOf(key, url), catalog: () => providerCatalog.read(), tight: async () => !governor.allowsBackground(),
     windowMs: async () => activeWindowMs(await store.snapshot()), agent: () => agentSettings.role("overseer"),
     // Compass's digest block (compass-without-the-overseer): built only with the digest, only when a note is live.
     filters: async () => filterOf((await filtersNow()).view)?.name ?? null,
@@ -4075,9 +4075,9 @@ export default function contribute(host: PluginServerContext) {
     multiplicity: () => hostMultiplicity(),
     paseo: async () => api,
     // The Overseer's own dispatch needs the developer's ask or approval, as start_workspace always did.
-    gate: async (actor, key, asked, work) => {
+    gate: async (actor, key, asked, work, url) => {
       if (!overseer || !await overseer.isAssistant(actor)) return null;
-      return overseer.newWorkspaceGate(api, key, asked, work);
+      return overseer.newWorkspaceGate(api, key, asked, work, url);
     },
     claim: async (actor, start) => {
       if (!overseer || !await overseer.isAssistant(actor)) return null;

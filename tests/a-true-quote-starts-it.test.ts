@@ -511,3 +511,42 @@ test("dispatch on another host goes through the same check, and only for the Ass
   assert.equal(f.queued.length, 1);
   assert.match((await dry("start ACME-12 on the laptop please"))!.blockers.join(" "), /was started already/);
 });
+
+const HERE = "https://linear.app/acme/issue/ENG-42/some-title", THERE = "https://tracker.example/acme/issue/ENG-42/some-title";
+/** A start from this link on this host or the laptop, as the Assistant's `dispatch` makes it. Returns what refused it, or null. */
+async function from(f: F, source: string, where: "here" | "laptop", asked: string): Promise<string | null> {
+  const { overseer, assistant, dispatch } = f.parts, actor = agentActor(assistant, "Assistant");
+  if (where === "laptop") {
+    const p = await overseer.dispatchElsewhere(f.paseo, assistant, { hostId: "srv-lap", label: "laptop" }, asked, { source, actionId: "pr" } as never) as Reply;
+    if (!p.planId) return p.blockers.join(" ");
+    return f.confirm(p.planId).then(() => null, error => String(error));
+  }
+  const p = await dispatch.preview({ source, actionId: "pr", asked } as never, actor);
+  if (p.blockers.length) return p.blockers.join(" ");
+  return dispatch.dispatch({ source, actionId: "pr", asked, expectHash: p.hash } as never, actor).then(() => f.settle()).then(() => null, error => String(error));
+}
+
+test("a tracker's issue starts once on the same words, here and on another host in either order", async t => {
+  for (const [first, second] of [["laptop", "here"], ["here", "laptop"], ["laptop", "laptop"], ["here", "here"]] as const) {
+    const f = await heldFixture(t), asked = `please start ${THERE} for me today`;
+    theirs(f, asked);
+    assert.equal(await from(f, THERE, first, asked), null, first);
+    // Queued there it is on its way until that host answers; once it has, the words are used up all the same.
+    for (const item of await f.parts.fleet.outbox()) await f.parts.held!.landed(item, { ok: true });
+    assert.match(await from(f, THERE, second, asked) ?? "", /was started already on what the developer asked for/, `${first}, then ${second}`);
+    assert.equal(f.made.length + f.queued.length, 1);
+  }
+});
+
+test("two organizations' issues with one key are two starts on the same words, also while the first is on its way", async t => {
+  for (const [first, second] of [[HERE, THERE], [THERE, HERE]] as const) for (const [one, two] of [["laptop", "here"], ["here", "laptop"], ["here", "here"], ["laptop", "laptop"]] as const) {
+    const f = await heldFixture(t), asked = `start ${HERE} and ${THERE} please`;
+    theirs(f, asked);
+    assert.equal(await from(f, first, one, asked), null, `${first} ${one}`);
+    assert.equal(await from(f, second, two, asked), null, `${second} ${two}, after ${one}`);
+    assert.equal(f.made.length + f.queued.length, 2);
+    await f.restart();
+    assert.ok(await from(f, first, two, asked), "each of them once");
+    assert.ok(await from(f, second, one, asked), "each of them once");
+  }
+});
