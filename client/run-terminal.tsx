@@ -54,15 +54,29 @@ const PaintedRow = memo(function PaintedRow({ row, cursor, look, onLink }: { row
 /** Mounted only while there is something to read (the command runs, or its last screen) and the card is on screen: subscribed is read, unsubscribed is not. */
 function Feed({ terminal, onEvent }: { terminal: string; onEvent: (e: ScreenEvent) => void }) { useFeed!(terminalFeed, { terminal }, onEvent as never); return null; }
 
+const PROMPT = /[$#%>\u276f\u279c\u00bb\u03bb]/;
+/** How many first rows are only the prompt and the command typed after it: the card shows the command right above them. */
+export function echoRows(rows: readonly Row[], command: string): number {
+  const bare = (s: string) => s.replace(/\s/g, ""), want = bare(command), first = bare((rows[0] ?? []).map(r => r.t).join(""));
+  for (let k = 0; k < first.length; k++) {
+    if (!PROMPT.test(first[k]!) || k + 1 === first.length || !want.startsWith(first.slice(k + 1))) continue;
+    let had = first.slice(k + 1), n = 1; while (had.length < want.length && n < rows.length) had += bare(rows[n++]!.map(r => r.t).join(""));
+    if (had === want) return n;
+  }
+  return 0;
+}
 /** Always in the field, so a phone's Backspace has something to delete and is heard. */
 const KEPT = "\u200b";
 const selected = () => !!(globalThis as { getSelection?: () => { toString(): string } | null }).getSelection?.()?.toString();
 
-export function RunTerminal({ terminal, palettes, live, write, theme, compact, workspaceId, leaveTo, takeFocus, onPicture }: { terminal: string; /** The 16 colours on a dark and on a light theme, from the worker (`TERMINAL_COLOURS`); plain until they are here. */ palettes?: readonly string[][]; live: boolean; write: (data: string) => void; theme: Theme; compact: boolean; workspaceId: string;
+export function RunTerminal({ terminal, palettes, live, write, theme, compact, workspaceId, leaveTo, takeFocus, onPicture, onKeyboard, command }: { command: string; onKeyboard: (on: boolean) => void; terminal: string; /** The 16 colours on a dark and on a light theme, from the worker (`TERMINAL_COLOURS`); plain until they are here. */ palettes?: readonly string[][]; live: boolean; write: (data: string) => void; theme: Theme; compact: boolean; workspaceId: string;
   /** Where Ctrl+Enter puts the keyboard. */ leaveTo: string; /** Run was pressed here, and the keyboard hasn't gone elsewhere since. */ takeFocus: () => boolean; onPicture: (p: Painted) => void }) {
   const t = useText(), c = theme.colors, light = isLight(c);
   const look: Look = { palette: palettes?.[light ? 1 : 0] ?? [], ink: light ? "#24292f" : "#d0d3d6", back: light ? "#f4f5f4" : "#0f1110", link: light ? "#1f5fb0" : "#90bff5", size: 12, line: 18 };
   const [shot, setShot] = useState(() => PICTURES.get(terminal) ?? EMPTY), [on, setOn] = useState(false), [shown, setShown] = useState(false), [read, setRead] = useState(false), reads = live || !read;
+  const [tall, setTall] = useState(0); useEffect(() => { onKeyboard(live && on); return () => onKeyboard(false); }, [live, on]); // eslint-disable-line react-hooks/exhaustive-deps
+  /** As high as its rows, up to a limit; while the command runs it only grows, and all of it takes a press. */
+  const height = Math.min(compact ? 252 : 340, Math.max(live ? 88 : 0, tall));
   const box = useRef<View | null>(null), field = useRef<NativeTextInput | null>(null), scroll = useRef<NativeScrollView | null>(null), stuck = useRef(true);
   const windowHeight = useWindowDimensions().height;
   useEffect(() => {
@@ -88,9 +102,9 @@ export function RunTerminal({ terminal, palettes, live, write, theme, compact, w
     PICTURES.set(terminal, live ? now : { ...now, rows: now.rows.slice(0, now.keep) }); return now;
   });
   useEffect(() => { onPicture(shot); }, [shot]); // eslint-disable-line react-hooks/exhaustive-deps
-  const rows = live ? shot.rows : shot.rows.slice(0, shot.keep);
+  const all = live ? shot.rows : shot.rows.slice(0, shot.keep), typedRows = echoRows(all, command), rows = all.slice(typedRows);
   // Ended: what isn't shown any more isn't kept either.
-  useEffect(() => { if (!live && PICTURES.has(terminal)) PICTURES.set(terminal, { ...EMPTY, rows, keep: rows.length }); }, [live]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (!live && PICTURES.has(terminal)) PICTURES.set(terminal, { ...EMPTY, rows: all, keep: all.length }); }, [live]); // eslint-disable-line react-hooks/exhaustive-deps
   const send = useRef(write); send.current = write;
   useEffect(() => { if (live && takeFocus()) field.current?.focus(); }, [live]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
@@ -109,27 +123,21 @@ export function RunTerminal({ terminal, palettes, live, write, theme, compact, w
   const clipboard = (globalThis as { navigator?: { clipboard?: { readText?: () => Promise<string> } } }).navigator?.clipboard;
   const keys: [string, () => void][] = [["y", "y"], ["n", "n"], ["Enter", "\r"], ["Ctrl+C", "\x03"], ["\u2191", "\x1b[A"], ["\u2193", "\x1b[B"]].map(([k, data]) => [k!, () => send.current(data!)]);
   if (clipboard?.readText) keys.push([t("needsYou.command.paste"), () => { void clipboard.readText!().then(v => send.current(v.replace(/\r?\n/g, "\r")), () => undefined); }]);
-  const quiet = { color: c.foregroundMuted, fontSize: 12, lineHeight: 16 };
   // As large as the command over it, on the same card: never Paseo's Code size.
   return <View style={{ gap: 6 }}>
     {reads && shown && <Feed terminal={terminal} onEvent={got} />}
-    <View ref={box} collapsable={false} {...(Platform.OS === "web" ? { tabIndex: -1 } : {})} style={{ ...(Platform.OS === "web" ? { outlineStyle: "none" } as object : {}), borderRadius: 8, borderWidth: 2, borderColor: live && on ? c.accent : c.border, backgroundColor: look.back, overflow: "hidden" }}>
-      <ScrollView ref={scroll} nestedScrollEnabled keyboardShouldPersistTaps="handled" style={[STABLE_GUTTER, { height: compact ? 198 : 234 }]} scrollEventThrottle={50}
+    <View ref={box} collapsable={false} {...(Platform.OS === "web" ? { tabIndex: -1 } : {})} style={{ ...(Platform.OS === "web" ? { outlineStyle: "none" } as object : {}), backgroundColor: look.back, overflow: "hidden" }}>
+      <ScrollView ref={scroll} nestedScrollEnabled keyboardShouldPersistTaps="handled" style={[STABLE_GUTTER, { height }]} scrollEventThrottle={50}
         onScroll={e => { const n = e.nativeEvent; stuck.current = n.contentOffset.y + n.layoutMeasurement.height > n.contentSize.height - 24; }}
-        onContentSizeChange={() => { if (stuck.current) scroll.current?.scrollToEnd({ animated: false }); }}>
-        <Pressable accessible={false} focusable={false} onPress={press} style={{ minHeight: compact ? 198 : 234, paddingHorizontal: 10, paddingVertical: 8, ...(Platform.OS === "web" ? { cursor: "text" } as object : {}) }}>
-          {rows.map((row, i) => <PaintedRow key={i} row={row} cursor={live && on && shot.cursor?.[0] === i ? shot.cursor[1] : null} look={look} onLink={link} />)}
+        onContentSizeChange={(_w, h) => { setTall(was => live ? Math.max(was, h) : h); if (stuck.current) scroll.current?.scrollToEnd({ animated: false }); }}>
+        <Pressable accessible={false} focusable={false} onPress={press} style={{ minHeight: live ? height : 0, paddingHorizontal: 10, paddingVertical: 8, ...(Platform.OS === "web" ? { cursor: "text" } as object : {}) }}>
+          {rows.map((row, i) => <PaintedRow key={i} row={row} cursor={live && on && shot.cursor?.[0] === i + typedRows ? shot.cursor[1] : null} look={look} onLink={link} />)}
         </Pressable>
       </ScrollView>
       {live && <Field ref={field} accessibilityLabel={t("needsYou.command.terminal")} value={KEPT} onChangeText={typed} onSubmitEditing={() => send.current("\r")} blurOnSubmit={false} autoCorrect={false} autoCapitalize="none" autoComplete="off" spellCheck={false} caretHidden
         {...(Platform.OS === "web" ? {} : { onFocus: () => setOn(true), onBlur: () => setOn(false) })} style={{ position: "absolute", left: 0, bottom: 0, width: 1, height: 16, padding: 0, opacity: 0, fontSize: 16 }} />}
-      {/* One height with and without the keyboard, so nothing under the terminal moves when it leaves. */}
-      {live && <View style={{ flexDirection: "row", alignItems: "center", gap: 12, height: 28, paddingHorizontal: 10, borderTopWidth: 1, borderTopColor: c.border }}>
-        <Text style={{ ...quiet, color: on ? c.foreground : c.foregroundMuted }}>{t(on ? "needsYou.command.typing" : "needsYou.command.pressToType")}</Text>
-        {on && !compact && <Text style={quiet}>{t("needsYou.command.leave", { keys: "Ctrl+Enter" })}</Text>}
-      </View>}
     </View>
-    {live && compact && <View style={{ flexDirection: "row", gap: 4 }}>{keys.map(([name, act]) => <Pressable key={name} accessibilityRole="button" accessibilityLabel={name} onPress={act}
+    {live && compact && <View style={{ flexDirection: "row", gap: 4, paddingHorizontal: 6, paddingBottom: 6 }}>{keys.map(([name, act]) => <Pressable key={name} accessibilityRole="button" accessibilityLabel={name} onPress={act}
       // The keyboard stays up: a press here never takes the focus from the terminal.
       {...(Platform.OS === "web" ? { onMouseDown: (e: { preventDefault(): void }) => e.preventDefault() } as object : {})}
       style={({ pressed }) => ({ flexGrow: name.length > 2 ? 1.7 : 1, flexBasis: 0, minHeight: 44, alignItems: "center", justifyContent: "center", borderRadius: 8, borderWidth: 1, borderColor: c.border, backgroundColor: pressed ? withAlpha(c.foreground, 0.12) : c.surface1 })}>

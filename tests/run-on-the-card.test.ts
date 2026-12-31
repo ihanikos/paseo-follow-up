@@ -175,7 +175,7 @@ const react = await import("react");
 native.terminalHost.set({ useTerminals: () => [], useSubscription: (_c: unknown, input: { terminal: string }, on: (e: ScreenEvent) => void) => { react.useEffect(() => { subscribed.set(input.terminal, on); return () => { subscribed.delete(input.terminal); }; }, [input.terminal]); } });
 const typed: string[] = [], terminals = { create: async () => ({ id: "t9" }), ref: (r: unknown) => typeof r === "string" ? { write: (d: string) => { typed.push(d); return 1; }, kill: async () => { typed.push("kill"); } } : { focus() {} } };
 native.paseoHost.set({ terminals });
-const { CommandRow } = await import("../client/command-row"); const { noteLastKnownHost } = await import("../client/last-known");
+const { CommandRow } = await import("../client/command-row"); const { echoRows } = await import("../client/run-terminal"); const { noteLastKnownHost } = await import("../client/last-known");
 
 const screen = (over: Partial<ScreenEvent> = {}): ScreenEvent => ({ drop: 0, n: 1, set: [[0, [{ t: "Apply? (y/N) " }]]], cursor: [0, 13], site: null, code: null, back: null, keep: 1, sign: false, ...over });
 /** The worker's answer about a command, by its own rules. */
@@ -294,12 +294,48 @@ test("Stop asks the worker, an older worker's app presses Ctrl+C itself, and the
 test("the terminal's text is as large as the command over it, whatever Paseo's Code size is", async t => {
   const { TypeScaleRoot } = await import("../client/type-scale"); noteLastKnownHost(HOST); native.rpc.reply = answers;
   for (const code of [9, 12, 20]) {
-    let r!: Rendered; const el = createElement(TypeScaleRoot, { theme: { fontSize: { ui: 14, content: 14, code } } as never }, createElement(CommandRow, { command: "make deploy", workspaceId: "ws-1", theme, compact: false, running: { ...running, terminal: `size-${code}` } }));
+    let r!: Rendered; const el = createElement(TypeScaleRoot, { theme: { fontSize: { ui: 14, content: 14, code } } as never }, createElement(CommandRow, { command: "make deploy", workspaceId: "ws-1", theme, compact: false, running: { ...running, asks: true, terminal: `size-${code}` } }));
     await act(async () => { r = create(el, { createNodeMock: () => ({ measureInWindow: (f: (...n: number[]) => void) => f(0, 10, 640, 480), focus() {}, scrollToEnd() {} }) }); }); t.after(() => act(async () => { r.unmount(); }));
     await act(async () => { subscribed.get(`size-${code}`)!(screen()); });
     const size = (words: RegExp) => { const n = r.root.findAll((n: TestNode) => n.type === "Text" && words.test(text(n))).at(-1)!; return Object.assign({}, ...[n.props.style].flat(3)).fontSize as number; };
-    assert.deepEqual([size(/Apply/), size(/^Press here/)], [size(/^make deploy$/), size(/^make deploy$/)], `Code size ${code}`);
+    assert.deepEqual([size(/Apply/), size(/^Press the terminal/)], [size(/^make deploy$/), size(/^make deploy$/)], `Code size ${code}`);
   }
+});
+
+test("one-frame-for-a-command: the command, its terminal, and one bar with the state and the buttons; the keyboard's line only when it helps", async t => {
+  native.rpc.reply = answers; const r = await draw(t, { running: { ...running, terminal: "f1" } }) as Rendered & { props(p: object): Promise<void> };
+  await act(async () => { subscribed.get("f1")!(screen({ n: 3, set: [[0, [{ t: "dev-box:acme-app$ make deploy" }]], [1, [{ t: "Reading" }]], [2, []]], cursor: [2, 0] })); });
+  const said = () => text(r.root), order = (...words: string[]) => { const at = words.map(w => said().indexOf(w)); assert.ok(at.every((n, i) => n >= 0 && (!i || n > at[i - 1]!)), `${words.join(" < ")} in ${said()}`); };
+  order("make deploy", "Reading", "Running,", "Open in terminal", "Stop"); assert.equal(said().match(/make deploy/g)!.length, 1, "the typed command isn't drawn a second time");
+  assert.doesNotMatch(said(), /Press the terminal|to leave/, "it runs and asks nothing");
+  await r.props({ running: { ...running, terminal: "f1", asks: true } }); order("Reading", "It asks you something", "Press the terminal to type", "Stop");
+  const frames = r.root.findAll((n: TestNode) => n.type === "View" && Object.assign({}, ...[n.props.style].flat(3)).borderWidth === 1); assert.equal(frames.length, 1, "one frame");
+});
+
+test("one-frame-for-a-command: the terminal is as high as its rows, up to a limit, and never shrinks while the command runs", async t => {
+  native.rpc.reply = answers; const r = await draw(t, { running: { ...running, terminal: "f2" } }) as Rendered & { props(p: object): Promise<void> }; await act(async () => { subscribed.get("f2")!(screen()); });
+  const box = () => r.root.findAll((n: TestNode) => typeof n.props.onContentSizeChange === "function")[0]!, high = () => Object.assign({}, ...[box().props.style].flat(3)).height as number, rows = (h: number) => act(async () => { box().props.onContentSizeChange(300, h); });
+  await rows(34); const least = high(); await rows(200); assert.equal(high(), 200); await rows(34); assert.equal(high(), 200, "cleared, and still as high"); { const press = box().findAll((n: TestNode) => n.type === "Pressable" && n.props.focusable === false)[0]!; assert.equal(Object.assign({}, ...[press.props.style].flat(3)).minHeight, 200, "a press under the last row takes the keyboard too"); } await rows(5_000); const most = high(); assert.ok(least > 34 && most > 200 && most < 400);
+  await r.props({ ran: { code: 1, ms: 40, at: running.at } }); await rows(70); assert.equal(high(), 70, "ended: only what is left");
+});
+
+test("the typed command is left out only where the first row is a prompt with exactly that command", () => {
+  const rows = (...l: string[]) => l.map(t => [{ t }]);
+  assert.equal(echoRows(rows("dev-box:app$ make deploy", "Reading"), "make deploy"), 1); assert.equal(echoRows(rows("dev-box:app$ make de", "ploy", "Reading"), "make deploy"), 2, "wrapped"); assert.equal(echoRows(rows("~/app \u276f make deploy"), "make deploy"), 1);
+  assert.equal(echoRows(rows("$ echo $HOME > a"), "echo $HOME > a"), 1);
+  for (const l of [["Reading cmake deploy"], ["make deploy"], ["app$ make deploy --all"], ["app$ make de"], ["Reading", "app$ make deploy"], []]) assert.equal(echoRows(rows(...l), "make deploy"), 0, l.join("|"));
+});
+
+test("a sign-in in the browser says it waits for that; a question in the terminal says it asks", async t => {
+  native.rpc.reply = answers; const r = await draw(t, { running: { ...running, terminal: "f3", asks: true } }), show = (rows: string[], over: Partial<ScreenEvent>) => act(async () => { subscribed.get("f3")!(screen({ n: rows.length, set: rows.map((t, i) => [i, [{ t }]]), cursor: [rows.length - 1, rows.at(-1)!.length], site: "https://login.example.com/device", sign: true, ...over })); });
+  await show(["Your one-time code: WXYZ-2345", "Waiting for the sign-in...", ""], { code: "WXYZ-2345" }); assert.match(text(r.root), /Waiting for your sign-in/); assert.doesNotMatch(text(r.root), /It asks|Press the terminal/); assert.ok(button(r, /^Copy code and open login\.example\.com$/));
+  for (const rows of [["Open the page", "Enter the code: "], ["Signed in.", "Pick a project:", ""]]) { await show(rows, {}); assert.match(text(r.root), /It asks you something/, rows.join("|")); assert.doesNotMatch(text(r.root), /Waiting for your/); }
+});
+
+test("on a phone the main button fills its own row, over the quiet ones", async t => {
+  native.rpc.reply = answers; const r = await draw(t, { compact: true }), said = text(r.root); assert.ok(said.indexOf("Run", said.indexOf("dev-box")) < said.indexOf("Open in terminal"));
+  const style = (n: TestNode) => Object.assign({}, ...[typeof n.props.style === "function" ? (n.props.style as (s: object) => object)({ pressed: false }) : n.props.style].flat(3)) as { flexBasis?: unknown };
+  let n: TestNode | null = button(r, /^Run/)! as TestNode; while (n && style(n).flexBasis !== "100%") n = (n as TestNode & { parent: TestNode | null }).parent; assert.ok(n && /Run/.test(text(n)) && !/Open in terminal/.test(text(n)));
 });
 
 test("the open button names the real https host and opens the whole address; no address, no button", async t => {
