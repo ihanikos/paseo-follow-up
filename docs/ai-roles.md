@@ -523,7 +523,8 @@ it answers itself, bigger work goes to a new workspace.
     something else ("what does Dana mean?" over a pasted line) allows nothing either; the order in a message of its own does.
     "When it's ready" goes with a merge only. After a question about what to write, the message is the text.
   - *"It", "them" and a yes* are about what they named themselves since the Assistant last wrote, else about what its last message
-    named. A yes also needs that message to ask one question that is itself that instruction ("Shall I merge #12?"). Under another
+    named. An answer on a card is about the question it was given on (`askedIn`: this agent's own with that number, without a draft
+    on it for somebody else); when that isn't exactly one, about the title in the answer itself. A yes also needs that message to ask one question that is itself that instruction ("Shall I merge #12?"). Under another
     agent's message on a line, neither counts. That message had to be finished before they sent theirs (`seenBefore` in
     `server/start-workspace.ts`): what was still being written, or came while theirs waited, is no message to say yes to.
     The time of theirs is when they pressed Send. With Dictation it is when the recording began, the latest moment its record is sure of.

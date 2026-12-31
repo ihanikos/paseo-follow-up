@@ -42,6 +42,19 @@ export type Above = { agent: string; own: readonly string[]; /** Known.ended */ 
 /** An agent that isn't the Assistant (a-pr-step-needs-permission): `own` is its workspace's open pull requests, and its words count until it is done. */
 export type WordAs = { own: readonly string[] | null; /** Known.ended */ ended?: Known["ended"]; /** The agents above it, by Paseo's parent link: a word to them is one to it, about their own pull requests. */ family?: readonly Above[]; refuse(covers: readonly Cover[]): Promise<unknown> };
 
+/**
+ * What was asked on a card answered in this agent's chat, by its number. Numbers repeat: every workspace counts its own
+ * Q1, Q2. Null when it isn't exactly one of this agent's: the title in the answer itself then says what was asked. A
+ * draft for somebody else is no part of the question. `assistant`: the running Assistant's chat, which also has the
+ * questions of the one before it.
+ */
+function askedIn(state: { assistant?: Workspace; workspaces?: readonly Workspace[] }, agent: string, assistant: boolean): (id: string) => string | null {
+  return id => {
+    const [q, more] = [state.assistant, ...state.workspaces ?? []].flatMap(w => w?.questions.filter(q => q.id === id && (q.answer || !q.closed) && (q.askedBy === agent || q.answer?.delivery.to === agent || (assistant && w === state.assistant))) ?? []);
+    return q && !more ? [q.title, q.question].filter(Boolean).join("\n") : null;
+  };
+}
+
 /** `first`: nobody can say they wrote it, and nothing stands before it in the whole chat. */
 export type Read = Said & { first?: true };
 /**
@@ -201,7 +214,7 @@ export type WordDeps = {
   sources: Sources;
   known(): Promise<Known>;
   holder(agentId: string): Promise<Workspace>;
-  store: { mutateWorkspace<T>(id: string, work: (w: Workspace) => T): Promise<T>; snapshot(): Promise<{ assistant?: Workspace }> };
+  store: { mutateWorkspace<T>(id: string, work: (w: Workspace) => T): Promise<T>; snapshot(): Promise<{ assistant?: Workspace; workspaces?: readonly Workspace[] }> };
   mode(): Promise<QuestionMode>;
   /** What became of what the open cards wait for: `key -> why it is over`. */
   over: OverReader;
@@ -241,10 +254,8 @@ export class TheirWord {
     const refuse = async (covers: readonly Cover[]) => await as?.refuse(covers) ?? this.refuse(caller, act, covers);
     let covers: Cover[];
     try {
-      const questions = (await this.d.store.snapshot()).assistant?.questions ?? [];
-      const asked = (id: string) => { const q = questions.find(q => q.id === id); return q ? [q.title, q.question, q.text].filter(Boolean).join("\n") : null; };
       const known = await this.d.known(), judge = async (all: boolean | number) => {
-        const { said, cut } = await this.messages(caller, asked, all, as?.family ?? []), covers = coveredBy(said, act, as?.own ? { ...known, own: as.own, ended: as.ended ?? [] } : known);
+        const { said, cut } = await this.messages(caller, all, as?.family ?? [], !as), covers = coveredBy(said, act, as?.own ? { ...known, own: as.own, ended: as.ended ?? [] } : known);
         // A later no can stand in the rows of another chat that weren't read, unless their word is newer than all of those.
         const sure = (id: string) => said.filter(m => m.id === id).every(m => [...cut].every(([chat, from]) => chat === (m.chat ?? caller) || (m.at !== undefined && m.at > from)));
         return { cut: cut.size > 0, covers: as?.own ? covers.map(c => c.by && !sure(c.by) ? { ...c, by: null, why: "Follow-up couldn't read the whole chat to see whether you took it back." } : c) : covers };
@@ -274,9 +285,9 @@ export class TheirWord {
   }
 
   /** Theirs to this agent, and with `family` to the agents above it, in the order they wrote them: a later no takes back what an earlier one allowed. `cut`: the chats with rows before these that weren't read, and when the oldest one that was is from. */
-  private async messages(caller: string, asked: (id: string) => string | null, all: boolean | number, family: readonly Above[]): Promise<{ said: Said[]; cut: ReadonlyMap<string, number> }> {
-    const cut = new Map<string, number>();
-    const of = (agent: string) => theirMessages(async limit => { const tail = await this.d.read(agent, limit); const from = Date.parse(tail.entries[0]?.timestamp ?? ""); if (tail.start) cut.delete(agent); else cut.set(agent, Number.isFinite(from) ? from : Infinity); return tail; }, agent, this.d.sources, this.d.turn(agent), this.now(), asked, all);
+  private async messages(caller: string, all: boolean | number, family: readonly Above[], assistant: boolean): Promise<{ said: Said[]; cut: ReadonlyMap<string, number> }> {
+    const cut = new Map<string, number>(), state = await this.d.store.snapshot();
+    const of = (agent: string) => theirMessages(async limit => { const tail = await this.d.read(agent, limit); const from = Date.parse(tail.entries[0]?.timestamp ?? ""); if (tail.start) cut.delete(agent); else cut.set(agent, Number.isFinite(from) ? from : Infinity); return tail; }, agent, this.d.sources, this.d.turn(agent), this.now(), askedIn(state, agent, assistant && agent === caller), all);
     // What another agent started one with isn't the developer's: it takes nothing back that they allowed the agents above.
     const started = (said: readonly Read[], by: Above | undefined): Said[] => said.map(({ first, ...m }) => first && by ? { ...m, brief: true as const } : m);
     const own = started(await of(caller), family[0]), since = this.now() - PASSED_ON_MS;
