@@ -10,7 +10,7 @@ import { Pressable, Text } from "./text";
 import { Button, Switch, useNow, type Theme } from "./kit";
 import { useText } from "./i18n";
 import { notice } from "./toast-store";
-import { hostIdFor, ownerPaseoFor, useRoutedRpc } from "./fleet";
+import { hostIdFor, hostUnknown, ownerPaseoFor, subscribeFleet, useRoutedRpc } from "./fleet";
 import { commandRunRpc, signInAnswerRpc, terminalRunRpc } from "../shared/contracts";
 import { took, type CommandEnd, type CommandRun } from "../shared/terminal-run";
 import { asksInWords } from "../shared/terminal-asks";
@@ -137,6 +137,8 @@ export function CommandRow({ command, workspaceId, theme, compact, ran, running 
   const layout = useRef<Layout | null>(null);
   const c = theme.colors;
   const monoText = { color: c.foreground, fontFamily: monoFamily, fontSize: 12, lineHeight: 18 };
+  // Drawn again once the workspace's host is known.
+  const known = () => !workspaceId || !hostUnknown(workspaceId); useSyncExternalStore(subscribeFleet, known, known);
   // The workspace's own host opens the terminal; the mounted app focuses it (its ref names that host).
   const hostId = workspaceId ? hostIdFor(workspaceId, notedHost()) : null;
   const owner = (workspaceId ? ownerPaseoFor(workspaceId) : null) ?? mounted;

@@ -120,11 +120,13 @@ export function createFleetSources(lead: FleetCopy, given: readonly FleetCopy[],
   // `away`: its host has no copy on this page, so nothing is said of it; the mounted copy would name the one it had before.
   const assistant = chosen ?? lead;
   const assistantState = () => away ? null : (assistant.sources.extras as Partial<HomeSources["extras"]>).overseer?.() ?? null;
-  // a-press-goes-to-its-own-host: Paseo says which host a workspace is on (`onHost`); a copy's own lists only answer for
-  // one Paseo doesn't name (archived), or for a copy not placed on its host yet.
+  // a-press-goes-to-its-own-host: Paseo says which host a workspace is on (`onHost`); what a copy's own host told it
+  // answers for one Paseo doesn't name (archived, or a background one), or for a copy not placed on its host yet.
+  const names = (c: FleetCopy, id: string) => !!(c.sources.live.get(id) || c.sources.paseo.get(id) || c.sources.live.archived?.().some(w => w.id === id)
+    || c.sources.inbox.rows().some(r => r.workspaceId === id) || (c.sources.extras as Partial<HomeSources["extras"]>).context?.()?.some(r => r.workspaceId === id));
   const ownerOf = (workspaceId: string): FleetCopy | null => {
     const at = onHost(workspaceId);
-    return (at ? copies.find(c => c.hostId === at) : null) ?? copies.find(c => (!at || !c.hostId) && (c.sources.live.get(workspaceId) || c.sources.paseo.get(workspaceId) || !at && c.sources.live.archived?.().some(w => w.id === workspaceId))) ?? (assistantState()?.workspaceId === workspaceId ? assistant : null);
+    return (at ? copies.find(c => c.hostId === at) : null) ?? copies.find(c => (!at || !c.hostId) && names(c, workspaceId)) ?? (assistantState()?.workspaceId === workspaceId ? assistant : null);
   };
   const ownerOfAgent = (agentId: string): FleetCopy | null =>
     copies.find(c => c.sources.inbox.rows().some(r => r.agentId === agentId) || c.sources.live.all().some(w => w.mainAgentId === agentId)) ?? (assistantState()?.agentId === agentId ? assistant : null);
@@ -258,7 +260,7 @@ export function setFleetRouter(fleet: FleetSources): () => void {
   // The question store follows the same fleet (row-actions-go-to-the-rows-host): an answer's Read, Reply, Make a task
   // and Ask again reach the host that owns the question (ownerOfQuestion), never the mounted one.
   routers.push(fleet); router = fleet; setFleetContextSource(fleet.extras);
-  return () => { const n = routers.lastIndexOf(fleet); if (n >= 0) routers.splice(n, 1); router = routers.at(-1) ?? null; setFleetContextSource(router?.extras ?? null); };
+  return () => { queueMicrotask(fleetMoved); const n = routers.lastIndexOf(fleet); if (n >= 0) routers.splice(n, 1); router = routers.at(-1) ?? null; setFleetContextSource(router?.extras ?? null); };
 }
 
 /**
@@ -286,15 +288,32 @@ export function ownerRpcFor(input: unknown, contract?: unknown): PluginClientCon
   // The Assistant's own cards are on its host (invariant 478).
   if ((about as { workspaceId?: unknown }).workspaceId === ASSISTANT_CARDS) return assistantRpc();
   const { workspaceId, agentId } = about as { workspaceId?: unknown; agentId?: unknown };
-  if (typeof workspaceId === "string" && hostUnknown(workspaceId)) return notSent as never;
+  if (typeof workspaceId === "string" && hostUnknown(workspaceId)) return ((c: never, i: never) => placed(workspaceId).then(owner => owner.rpc(c, i))) as never;
   return (typeof workspaceId === "string" ? otherHost(workspaceId) : typeof agentId === "string" ? otherHostOfAgent(agentId) : null)?.rpc ?? null;
 }
 /** The copy on another host that owns a workspace or an agent; null: the mounted host's own, or no fleet drawn. */
 const other = (owner: FleetCopy | null | undefined) => (owner && owner !== router!.lead ? owner : null);
 const otherHost = (workspaceId: string) => other(router?.ownerOf(workspaceId)), otherHostOfAgent = (agentId: string) => other(router?.ownerOfAgent(agentId));
-/** With several hosts on screen, a workspace no copy of Follow-up here is known to own: nothing about it is sent to a guess. */
+/** With several hosts on screen, a workspace no copy of Follow-up here is known to own (yet): nothing about it is sent to a guess. */
 export const hostUnknown = (workspaceId: string): boolean => !!router && workspaceId !== ASSISTANT_CARDS && !router.ownerOf(workspaceId);
-export const notSent = async (): Promise<never> => { throw new Error(textNow()("needsYou.yourQuestions.followUpIsnTConnectedYet")); };
+/** The merged list was drawn again: a copy may have been placed, or a workspace named. */
+const watching = new Set<() => void>();
+export const fleetMoved = (): void => { for (const l of [...watching]) l(); };
+export const subscribeFleet = (l: () => void) => { watching.add(l); return () => { watching.delete(l); }; };
+export const PLACE_WAIT_MS = 5_000;
+/**
+ * The copy on a workspace's host, once it is known. Right after a load, rows are drawn before every copy has its place,
+ * so a read or a press waits for it, and is refused only when it doesn't come or the list goes.
+ */
+export const placed = (workspaceId: string): Promise<FleetCopy> => new Promise((resolve, reject) => {
+  const look = (last?: boolean) => {
+    const owner = router?.ownerOf(workspaceId);
+    if (!owner && router && !last) return;
+    off(); clearTimeout(timer);
+    if (owner) resolve(owner); else reject(new Error(textNow()("needsYou.yourQuestions.followUpIsnTConnectedYet")));
+  };
+  const off = subscribeFleet(() => look()), timer = setTimeout(() => look(true), PLACE_WAIT_MS);
+});
 /** Paseo's API on the host that owns a workspace (archive, pin), or null for the mounted host's own. */
 export const ownerPaseoFor = (workspaceId: string): PluginClientContext["paseo"] | null => otherHost(workspaceId)?.paseo ?? null;
 

@@ -3,7 +3,7 @@ import * as sdk from "@getpaseo/plugin/client";
 import { useCallback, useEffect, useMemo, useRef, useReducer, useState, useSyncExternalStore, type ComponentType, type ReactNode } from "react";
 import { View } from "react-native";
 import { assignHostSections, FLEET_CONTRACT, hostOfflineLine, type SidebarHost } from "../shared/sidebar-hosts";
-import { createFleetSources, setFleetRouter, type FleetCopy, type FleetSources, type PlainWorkspace } from "./fleet";
+import { createFleetSources, fleetMoved, setFleetRouter, type FleetCopy, type FleetSources, type PlainWorkspace } from "./fleet";
 import { assistantChoice, useAssistantFleet, useAssistantHostLabel, type AssistantCopy } from "./assistant-host";
 import { Text } from "./text";
 import type { PaseoWorkspaceLite } from "../shared/home";
@@ -243,6 +243,7 @@ export function FleetCore({ hosts, own, openView: ownView, dockSide: ownDock, ch
   const chosen = chosenHost ? copies.find(c => c.hostId === chosenHost) ?? null : null;
   const fleet = useMemo(() => lead ? createFleetSources(lead, copies, hosts, plain, chosen, !!chosenHost && !chosen, id => byId.current.get(id)) : null, [lead, copyKey, hostKey, plain, chosenHost, chosen?.key]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => (fleet ? setFleetRouter(fleet) : undefined), [fleet]);
+  useEffect(fleetMoved);
   const rowsOn = (hostId: string) => (copies.find(x => x.hostId === hostId)?.sources.paseo.all().length ?? 0) + plain.filter(r => r.hostId === hostId).length;
   const lines = [
     // A host down says so only when it shows rows: a host with nothing adds nothing, not even a line.

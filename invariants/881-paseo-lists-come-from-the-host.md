@@ -17,7 +17,8 @@
    of a workspace its own connection named, and waits until there is one (`a-copy-adopts-only-its-own-host`). After
    `PASEO_LIST_FALLBACK_MS` it lists its own host once instead. It never goes by what its worker says it is
    (`fleet.here`): the app wrote that from its own placing. Only such proven workspaces place a copy on a host
-   (`ids`, invariant 356), and a call about a workspace goes by the host Paseo names for it, or nowhere (invariant 363).
+   (`ids`, invariant 356), and a call about a workspace goes by the host Paseo names for it, else by what a copy's own host
+   told it (invariant 363). One nobody knows yet waits up to `PLACE_WAIT_MS` (`placed`, `client/fleet.ts`), then is refused.
    Before, such a copy took whatever had loaded if it was all one host's, which after a reload could be another host's.
    One host is unchanged. 2026-12-31, a two-host run on Paseo 0.22.4. Guarded by
    `tests/a-press-goes-to-its-own-host.test.ts`.

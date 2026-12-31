@@ -317,7 +317,9 @@ function HomeBody(props: PluginScreenProps & { deps: HomeDeps; onboarding: Onboa
     for (const s of rows) if (s.workspaceId) { const k = ownerRpcFor({ workspaceId: s.workspaceId }) ?? "here"; groups.set(k, [...groups.get(k) ?? [], s.workspaceId]); }
     const outcomes: ArchiveOutcome[] = [];
     try {
-      for (const ids of groups.values()) outcomes.push(...(await archiveRpc({ workspaceId: ids[0], workspaceIds: ids } as { workspaceIds: string[] })).outcomes);
+      for (const ids of groups.values()) try { outcomes.push(...(await archiveRpc({ workspaceId: ids[0], workspaceIds: ids } as { workspaceIds: string[] })).outcomes); }
+      // One host that can't answer never keeps the others' from being archived.
+      catch (e) { if (groups.size < 2) throw e; for (const id of ids) outcomes.push({ workspaceId: id, title: rows.find(s => s.workspaceId === id)!.title, outcome: "failed", line: errorText(e) }); }
       toast.show(archiveResultLine(outcomes), { variant: outcomes.some(o => o.outcome === "archived") ? "success" : "info" });
     } catch (e) { toast.error(errorText(e)); } finally { deps.sources.live.refresh(); }
   }, [archiveRpc, toast, deps.sources.live]);
