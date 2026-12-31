@@ -16,7 +16,7 @@ import { resolveTask } from "../shared/task-dup";
 import { clipText } from "../shared/clip-text";
 import { linksFor, pointsAtLinks, pointsOutside } from "../shared/points-at";
 import { ASK_LINKS_MAX, askLinksFor, linksStillAsked, type AskLink } from "../shared/ask-links";
-import { checkedText } from "../shared/ask-text";
+import { checkedText, EXPLAINS_NOTE, explains } from "../shared/ask-text";
 import { reopenForQuestion } from "./obligations";
 import { deferralUntil } from "../shared/question-later";
 import { envelopeParts } from "../shared/queue";
@@ -468,6 +468,13 @@ function taskCover(w: Workspace, o: Workspace["obligations"][number]): Question 
   const kept = o.coveredBy ? currentQuestion(w.questions, o.coveredBy) : null;
   if (kept && kept.taskRevision === null) return kept;
   return findTaskCover(o, w.questions, w.mainAgentId);
+}
+
+/** a-text-beside-a-command-explains-it: said only of the card the developer sees for this task, and only when it carries this text. */
+export function explainsNote(w: Workspace, taskId: string): string | null {
+  const o = w.obligations.find(o => o.id === taskId);
+  const q = o?.text && blockedOnDeveloper(o) ? w.questions.find(q => isOpen(q) && (o.coveredBy ? q.id === o.coveredBy : q.taskId === o.id && q.via === "task")) : null;
+  return q && q.text === o!.text && explains(q, q.title, q.question, q.background) ? EXPLAINS_NOTE : null;
 }
 
 /** What update_obligation tells the agent about a task blocked on the developer: the card it waits on, so nothing restates it. */

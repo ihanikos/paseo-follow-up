@@ -12,7 +12,8 @@ import { Field } from "./field";
 import { useText } from "./i18n";
 import { openLink } from "./open-link";
 import { STABLE_GUTTER } from "./scroll-gutter";
-import { TextRole } from "./type-scale";
+import { holdKeyboard } from "./terminal-keyboard";
+
 import { terminalFeed } from "../shared/contracts";
 import { watchShown } from "../shared/tab-showing";
 import { applyChange, keyInput, type Row, type ScreenEvent } from "../shared/terminal-screen";
@@ -55,7 +56,7 @@ function Feed({ terminal, onEvent }: { terminal: string; onEvent: (e: ScreenEven
 
 /** Always in the field, so a phone's Backspace has something to delete and is heard. */
 const KEPT = "\u200b";
-type WebField = { addEventListener(k: string, f: (e: any) => void): void; removeEventListener(k: string, f: (e: any) => void): void };
+const selected = () => !!(globalThis as { getSelection?: () => { toString(): string } | null }).getSelection?.()?.toString();
 
 export function RunTerminal({ terminal, palettes, live, write, theme, compact, workspaceId, leaveTo, takeFocus, onPicture }: { terminal: string; /** The 16 colours on a dark and on a light theme, from the worker (`TERMINAL_COLOURS`); plain until they are here. */ palettes?: readonly string[][]; live: boolean; write: (data: string) => void; theme: Theme; compact: boolean; workspaceId: string;
   /** Where Ctrl+Enter puts the keyboard. */ leaveTo: string; /** Run was pressed here, and the keyboard hasn't gone elsewhere since. */ takeFocus: () => boolean; onPicture: (p: Painted) => void }) {
@@ -93,28 +94,26 @@ export function RunTerminal({ terminal, palettes, live, write, theme, compact, w
   const send = useRef(write); send.current = write;
   useEffect(() => { if (live && takeFocus()) field.current?.focus(); }, [live]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
-    const el = field.current as unknown as WebField | null;
-    if (Platform.OS !== "web" || !live || typeof el?.addEventListener !== "function") return;
+    if (Platform.OS !== "web" || !live || !box.current || !field.current) return;
     const key = (e: any) => {
       if (e.ctrlKey && e.key === "Enter") { e.preventDefault(); e.stopPropagation(); focusSoon(leaveTo); return; }
       const data = keyInput(e); if (data === null) return;
       e.preventDefault(); e.stopPropagation(); stuck.current = true; send.current(data);
     };
-    el.addEventListener("keydown", key);
-    return () => { el.removeEventListener("keydown", key); };
+    return holdKeyboard(box.current as never, field.current, { on: setOn, key, selected });
   }, [live, leaveTo]);
   const typed = (v: string) => { if (!v) send.current("\x7f"); else { const text = v.replace(KEPT, ""); if (text) send.current(text.replace(/\n/g, "\r")); } };
   const link = (url: string) => { void openLink(url, { workspaceId }).catch(() => undefined); };
   // Selecting text to copy never takes the keyboard.
-  const press = () => { if (live && !(globalThis as { getSelection?: () => { toString(): string } | null }).getSelection?.()?.toString()) field.current?.focus(); };
+  const press = () => { if (live && !selected()) field.current?.focus(); };
   const clipboard = (globalThis as { navigator?: { clipboard?: { readText?: () => Promise<string> } } }).navigator?.clipboard;
   const keys: [string, () => void][] = [["y", "y"], ["n", "n"], ["Enter", "\r"], ["Ctrl+C", "\x03"], ["\u2191", "\x1b[A"], ["\u2193", "\x1b[B"]].map(([k, data]) => [k!, () => send.current(data!)]);
   if (clipboard?.readText) keys.push([t("needsYou.command.paste"), () => { void clipboard.readText!().then(v => send.current(v.replace(/\r?\n/g, "\r")), () => undefined); }]);
   const quiet = { color: c.foregroundMuted, fontSize: 12, lineHeight: 16 };
-  // Paseo's own terminal follows its Code size too.
-  return <TextRole role="code"><View style={{ gap: 6 }}>
+  // As large as the command over it, on the same card: never Paseo's Code size.
+  return <View style={{ gap: 6 }}>
     {reads && shown && <Feed terminal={terminal} onEvent={got} />}
-    <View ref={box} collapsable={false} style={{ borderRadius: 8, borderWidth: 2, borderColor: live && on ? c.accent : c.border, backgroundColor: look.back, overflow: "hidden" }}>
+    <View ref={box} collapsable={false} {...(Platform.OS === "web" ? { tabIndex: -1 } : {})} style={{ ...(Platform.OS === "web" ? { outlineStyle: "none" } as object : {}), borderRadius: 8, borderWidth: 2, borderColor: live && on ? c.accent : c.border, backgroundColor: look.back, overflow: "hidden" }}>
       <ScrollView ref={scroll} nestedScrollEnabled keyboardShouldPersistTaps="handled" style={[STABLE_GUTTER, { height: compact ? 198 : 234 }]} scrollEventThrottle={50}
         onScroll={e => { const n = e.nativeEvent; stuck.current = n.contentOffset.y + n.layoutMeasurement.height > n.contentSize.height - 24; }}
         onContentSizeChange={() => { if (stuck.current) scroll.current?.scrollToEnd({ animated: false }); }}>
@@ -123,7 +122,7 @@ export function RunTerminal({ terminal, palettes, live, write, theme, compact, w
         </Pressable>
       </ScrollView>
       {live && <Field ref={field} accessibilityLabel={t("needsYou.command.terminal")} value={KEPT} onChangeText={typed} onSubmitEditing={() => send.current("\r")} blurOnSubmit={false} autoCorrect={false} autoCapitalize="none" autoComplete="off" spellCheck={false} caretHidden
-        onFocus={() => setOn(true)} onBlur={() => setOn(false)} style={{ position: "absolute", left: 0, bottom: 0, width: 1, height: 16, padding: 0, opacity: 0, fontSize: 16 }} />}
+        {...(Platform.OS === "web" ? {} : { onFocus: () => setOn(true), onBlur: () => setOn(false) })} style={{ position: "absolute", left: 0, bottom: 0, width: 1, height: 16, padding: 0, opacity: 0, fontSize: 16 }} />}
       {/* One height with and without the keyboard, so nothing under the terminal moves when it leaves. */}
       {live && <View style={{ flexDirection: "row", alignItems: "center", gap: 12, height: 28, paddingHorizontal: 10, borderTopWidth: 1, borderTopColor: c.border }}>
         <Text style={{ ...quiet, color: on ? c.foreground : c.foregroundMuted }}>{t(on ? "needsYou.command.typing" : "needsYou.command.pressToType")}</Text>
@@ -135,5 +134,5 @@ export function RunTerminal({ terminal, palettes, live, write, theme, compact, w
       {...(Platform.OS === "web" ? { onMouseDown: (e: { preventDefault(): void }) => e.preventDefault() } as object : {})}
       style={({ pressed }) => ({ flexGrow: name.length > 2 ? 1.7 : 1, flexBasis: 0, minHeight: 44, alignItems: "center", justifyContent: "center", borderRadius: 8, borderWidth: 1, borderColor: c.border, backgroundColor: pressed ? withAlpha(c.foreground, 0.12) : c.surface1 })}>
       <Text numberOfLines={1} style={{ color: c.foreground, fontSize: 13, lineHeight: 18 }}>{name}</Text></Pressable>)}</View>}
-  </View></TextRole>;
+  </View>;
 }
