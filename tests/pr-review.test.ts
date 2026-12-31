@@ -112,14 +112,18 @@ test("a quote no longer in the description says so and still sends", () => {
   assert.match(reviewBody("", v.comments, BODY), /> Retries forever/);
 });
 
-test("Submit goes only with every comment the developer was shown", async t => {
+test("Submit sends exactly the comments the developer was shown", async t => {
   const dir = await tempDir(t, "pr-review-");
   const calls: Call[] = []; const r = reviews(dir, { calls });
   const { review } = await r.act({ key: KEY, op: "add", quote: q("every 30 min for a day"), body: "Stop after 6 hours?", head: "abc1234" }, DEVELOPER);
   const shown = [review.comments[0]!.id];
   await assert.rejects(r.act({ key: KEY, op: "submit", event: "approve", shown: [...shown, "elsewhere"] }, DEVELOPER), /changed since you looked, so nothing was sent/);
   assert.equal(calls.filter(c => /mutation/.test(c.query)).length, 0); assert.deepEqual(await r.counts(), { [KEY]: 1 });
-  assert.equal((await r.act({ key: KEY, op: "submit", event: "approve", shown }, DEVELOPER)).sent?.comments, 1);
+  // One written elsewhere since (a second window, an agent) waits until the page shows it.
+  const more = (await r.act({ key: KEY, op: "add", quote: q("every 30 min for a day"), body: "Or 12?", head: "abc1234" }, DEVELOPER)).review.comments.map(c => c.id);
+  await assert.rejects(r.act({ key: KEY, op: "submit", event: "approve", shown }, DEVELOPER), /added to this review since you looked/);
+  assert.equal(calls.filter(c => /mutation/.test(c.query)).length, 0); assert.deepEqual(await r.counts(), { [KEY]: 2 });
+  assert.equal((await r.act({ key: KEY, op: "submit", event: "approve", shown: more }, DEVELOPER)).sent?.comments, 2);
 });
 
 test("one-review-one-notification: Submit sends one review, pinned to the head seen, and clears the comments", async t => {

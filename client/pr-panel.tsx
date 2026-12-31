@@ -28,7 +28,7 @@ import { besidePlace, dockPlace, floatPlace, COLUMN_MIN, PANEL_MIN, SHEET_BELOW,
  */
 export type PanelDraw = (p: { width: number; sheet: boolean; onClose: () => void }) => ReactNode;
 /** `label`: its accessible name. `own`: the caller draws its own sheet; the store only keeps it the one open. */
-export type PanelContent = { label: string; draw: PanelDraw; own?: boolean; closed?: () => void };
+export type PanelContent = { label: string; draw: PanelDraw; own?: boolean; closed?: () => void; /** The press an owner opened it for. */ by?: object | null };
 
 type Rect = Span & { top: number; width: number };
 type El = {
@@ -480,14 +480,16 @@ export function usePanelSlot(key: string | null, press: object | null, label: st
   const as = useRef<{ key: string | null; own: boolean }>({ key: null, own: false });
   if (as.current.key !== key) as.current = { key, own: !!key && sheetWindow() };
   const { own } = as.current;
-  const [stranded, setStranded] = useState(false);
+  const [stranded, setStranded] = useState<unknown>(false);
   const mine = useRef<PanelContent | null>(null);
   const closed = useRef(onClose); closed.current = onClose;
-  const content = () => { const c: PanelContent = { label, draw, own, closed: () => { if (mine.current === c) { mine.current = null; closed.current(); } } }; return c; };
+  const content = () => { const c: PanelContent = { label, draw, own, by: press, closed: () => { if (mine.current === c) { mine.current = null; closed.current(); } } }; return c; };
   // The press this one opened. A kept press that opened a PR before (its view, row or popover went, or the PR left) is spent.
   const by = useRef<object | null>(null), spent = () => !!key && !!press && presses.has(press) && by.current !== press;
   useEffect(() => {
     const was = mine.current; mine.current = null;
+    // A second live copy of the owner (Paseo can mount a popover's content twice) leaves the press to the one that has it open, and is drawn again without it.
+    if (spent() && open?.content.by === press) { by.current = null; setStranded({}); return; }
     if (!key || spent()) { by.current = null; if (was) closePanel(was); if (key) onClose(); return; }
     if (press) presses.add(by.current = press);
     const c = content(), ok = openPanel(c);

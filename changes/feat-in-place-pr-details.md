@@ -1,2 +1,3 @@
-- New setting: Open pull requests beside the view, off until you turn it on in Settings → Display. A pull request you press then opens next to what you were reading, with its description, review conversation, checks and files.
-- Close it, press Esc or go Back, and your list, your place and your unsent reply are as you left them. Open full page still takes it to Pull requests.
+- New setting in Settings → Display, off by default: Open pull requests beside the view. A pull request you press opens next to what you were reading. Close it, and your list, your place and your unsent reply are as you left them.
+- With Follow-up on several computers, a pull request you open is read from the computer whose workspace tracks it, and your replies on its threads go there too.
+- A question's pull request links preview on hover, and Cmd or Ctrl click on a pull request button or chip opens it in the browser.

@@ -146,6 +146,7 @@ export function foundAmong(h: HeldReview, reviews: PrForReview["reviews"]): Arri
   const unread = more && (all[0]?.at ?? "") > (h.since ?? "");
   return newer.length || unread ? { sent: false, why: CANT_TELL } : { sent: false };
 }
+const ADDED = "A comment was added to this review since you looked. Read it, then send.";
 /** What boxes may change in the texts of a dry run. */
 const boxNote = (boxes: number) => boxes ? { pictures: `${boxes === 1 ? "1 box may go as a copy of its image" : `${boxes} boxes may go as copies of their images`} with the box drawn in red, uploaded to the PR's repository when it is sent. Such a comment has that picture for the image, and no "In the image above" before the words. Only a PNG that may be copied; any other goes as shown here.` } : {};
 /** The request ended and GitHub said nothing, so it may still be at work on it. */
@@ -405,6 +406,7 @@ export class PrReviews {
     if (goesAlone(a) && !isGithubRepo(parsePrKey(a.key)?.repo ?? "")) return ONLY_GITHUB;
     if ((a.op === "edit" || a.op === "remove" || a.op === "send") && !d?.comments.some(c => c.id === a.id)) return "That comment isn't in this review any more.";
     if (a.op === "submit" && a.shown?.some(id => !d?.comments.some(c => c.id === id))) return "The review changed since you looked, so nothing was sent. Check its comments, then submit again.";
+    if (a.op === "submit" && a.shown && d?.comments.some(c => !a.shown!.includes(c.id))) return ADDED;
     if (a.op === "discard" && !d) return "Nothing to discard.";
     if (a.op === "hold" && !isGithubRepo(parsePrKey(a.key)?.repo ?? "")) return "Only a review on GitHub can wait for Undo; submit this one.";
     if (a.op === "hold" && !a.head) return "Name the commit you looked at (head).";
@@ -633,7 +635,7 @@ export class PrReviews {
         const event = a.event ?? "comment"; const summary = (a.summary ?? draft.summary).slice(0, REPLY_MAX);
         // What can be said without asking GitHub is said now; the rest when it is sent.
         const why = reviewRefusal({ key: a.key, event, mine: undefined, open: true, pinned: a.head!, head: a.head!, comments: rest.comments.length, onGithub: this.d.kept?.(a.key)?.pending?.comments ?? 0, summary }) ?? oldCode(onBase(rest.comments, this.d.kept?.(a.key)?.base), a.head!)
-          ?? (a.listed && rest.comments.some(c => !a.listed!.includes(c.id)) ? "A comment was added to this review since you looked. Read it, then send." : null);
+          ?? (a.listed && rest.comments.some(c => !a.listed!.includes(c.id)) ? ADDED : null);
         if (why) throw new Error(why);
         await this.wentAlready(a.key, a.head!, event, summary, actorBy(actor));
         // Undone while the above was looked up: whatever was written since stays as it is.

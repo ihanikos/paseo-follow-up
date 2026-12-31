@@ -3,7 +3,7 @@ import { createContext, useCallback, useContext, useMemo, useRef, type ReactNode
 import { textNow } from "./i18n";
 import { useRoutedRpc } from "./fleet";
 import { assistantChoice, assistantRpc } from "./assistant-host";
-import { notedHost } from "./last-known";
+import { copyHost } from "./last-known";
 import { settingsCopies } from "./settings-copies";
 import type { PluginClientContext } from "@getpaseo/plugin/client";
 import { prBatchRpc, prInboxRpc, prReviewActRpc, prReviewRpc, prSeenRpc, setPrSectionsRpc } from "../shared/contracts";
@@ -188,7 +188,7 @@ export function usePrRpc<C extends Parameters<typeof useRoutedRpc>[0]>(contract:
     const named = input as { key?: unknown; repairCheck?: { prKey?: unknown } } | null;
     const key = forKey ?? named?.key ?? named?.repairCheck?.prKey;
     if (typeof key !== "string") return plain(input);
-    const stays = !!at || !!named?.repairCheck || ON_DRAFTS.has((contract as { name: string }).name), own = alone ?? notedHost();
+    const stays = !!at || !!named?.repairCheck || ON_DRAFTS.has((contract as { name: string }).name), own = alone ?? copyHost();
     const owner = stays || fleet || alone !== undefined ? null : prOwner(key, down.current);
     const host = at ?? (fleet ? fleet.hostForKey(key) : owner ? owner.host : own);
     if (!host && !owner) return plain(input);
@@ -197,7 +197,7 @@ export function usePrRpc<C extends Parameters<typeof useRoutedRpc>[0]>(contract:
     if (!rpc) throw new HostAway(textNow()("prs.session.away"));
     const from = (r: unknown, h: string | null | undefined) => !h ? r : contract as unknown === prReviewRpc ? { ...r as object, host: h } : withHost(r, h);
     try { return from(await rpc(contract, input), host); }
-    catch (error) { if (stays || !owner && !fleet || !notSent(error)) throw error; return from(await plain(input), notedHost()); }
+    catch (error) { if (stays || !owner && !fleet || !notSent(error)) throw error; return from(await plain(input), copyHost()); }
   }, [fleet, alone, plain, contract, forKey, down]) as never;
 }
 type RpcIn<C> = C extends { input: infer I } ? I extends import("zod").ZodType ? I : never : never;

@@ -694,13 +694,15 @@ async function pillPopover() {
     fresh() { checks = 0; mine.questions = asks; writeKept(key, null, null as never); client.clear(); client = testQueryClient(); },
     /** The chat's row is flagged (its section moves above Sign off) or no longer, or just signed off, or its one ask is settled (the section goes). */
     show: (what: string) => act(async () => { undo = what === "undo"; rows = [row(what === "flagged")]; v++; for (const f of [...heard]) f(); if (what === "settled") { mine.questions = []; client.setQueryData(["follow-up", "workspace", w.id], (d?: { workspace: object }) => d && { ...d, workspace: { ...d.workspace, questions: [] } }); } }),
-    async open() {
-      await act(async () => { r = create(createElement(QueryClientProvider, { client }, createElement(PillPopover, { context: "agent", agentId: w.mainAgentId, workspaceId: w.id, theme, layout: { compact: false }, close() {}, deps, Canvas, raw: true } as never)), { createNodeMock: (el: { props: { testID?: string; style?: { display?: string } } }) => el.props.style?.display === "none" ? { parentElement: rootOf([], { left: 500, width: 400 }) } : el.props.testID === "follow-up-pr-panel" ? { getClientRects: () => [1], contains: () => false, compareDocumentPosition: () => 0, focus() {} } : null }); });
+    async open(copies = 1) {
+      await act(async () => { r = create(createElement(QueryClientProvider, { client }, ...Array.from({ length: copies }, (_, key) => createElement(PillPopover, { key, context: "agent", agentId: w.mainAgentId, workspaceId: w.id, theme, layout: { compact: false }, close() {}, deps, Canvas, raw: true } as never))), { createNodeMock: (el: { props: { testID?: string; style?: { display?: string } } }) => el.props.style?.display === "none" ? { parentElement: rootOf([], { left: 500, width: 400 }) } : el.props.testID === "follow-up-pr-panel" ? { getClientRects: () => [1], contains: () => false, compareDocumentPosition: () => 0, focus() {} } : null }); });
       await act(async () => { await until(() => !!client.getQueryData(["follow-up", "workspace", w.id]), "the workspace is read"); }); await tick();
     },
     async press(intent: "merge" | null) { await act(async () => { writeKept(key, { key: w.prs[0]!.key, intent }, null as never); }); await tick(); },
     async close() { await act(async () => { plain.closePanel(); r?.unmount(); r = null; }); },
     said: () => r!.root.findAll(n => typeof n.props.title === "string").map(n => n.props.title as string).join("|"),
+    /** How many dialogs and layers it draws. */
+    drawn: () => r!.root.findAll(n => (n.type as unknown) === "Modal" && n.props.visible !== false).length,
     /** The PR's own dialog; the panel beside a narrow surface is a layer too. */
     dialog: () => !!r && !plain.prOpen() && r.root.findAll(n => (n.type as unknown) === "Modal" && n.props.visible !== false).length > 0,
     end() { rpc.reply = was; client.clear(); },
@@ -721,6 +723,23 @@ test("a PR opened from the composer pill's popover stays open while the popover 
       await pill.close();
     });
   } finally { pill.end(); }
+});
+
+test("a press opens its PR once while the popover's content is mounted twice, and closing it closes it in both", async () => {
+  const pill = await pillPopover();
+  try {
+    for (const width of [1440, 700]) for (const intent of ["merge", null] as const) await onPage(async () => {
+      const g = globalThis as { innerWidth?: number; __nativeWindowWidth?: number }; g.innerWidth = g.__nativeWindowWidth = width; const at = `${width}, ${intent}`;
+      pill.fresh(); await pill.show("plain"); await pill.open(2);
+      for (const n of [1, 2]) {
+        await pill.press(intent); await tick(60);
+        assert.deepEqual([pill.plain.prOpen(), pill.drawn(), pill.kept()], [true, 1, true], `${at}: press ${n} opens one`);
+        await act(async () => { pill.plain.closePanel(); }); await tick(60);
+        assert.deepEqual([pill.plain.prOpen(), pill.drawn(), pill.kept()], [false, 0, false], `${at}: closed for good`);
+      }
+      await pill.close();
+    });
+  } finally { delete (globalThis as { __nativeWindowWidth?: number }).__nativeWindowWidth; pill.end(); }
 });
 
 test("without PRs beside the view, the composer pill's PR dialog lives in the section that opened it", async () => {
@@ -774,6 +793,19 @@ test("a press opens a PR whose sheet mounts with it, in a development build too"
     let r!: Rendered; await act(async () => { r = create(createElement(StrictMode, null, createElement(QueryClientProvider, { client }, createElement("View", null, createElement(Host, null), createElement(Pane, null))))); });
     await act(async () => { press(); }); await tick(); assert.equal(plain.prOpen(), true, `${width}`);
     await act(async () => { plain.closePanel(); r.unmount(); }); client.clear();
+  }); } finally { rpc.reply = was; }
+});
+
+test("a PR opened from a brief reads its workspace once", async () => {
+  const [{ openWorkspacePr }, plain, { QueryClientProvider }, { testQueryClient }, { rpc }] = await Promise.all([import("../client/pr-sheet"), import("../client/pr-panel"), import("@tanstack/react-query"), import("./support/query-client"), import("./support/native/plugin-client.mjs" as string)]);
+  const w = await tracked("Retry declined cards"), was = rpc.reply, live = { get: () => w, subscribe: () => () => undefined, revisionOf: () => 1 } as never; let reads = 0;
+  rpc.reply = (name: string) => name === "follow.get" ? (reads++, new Promise(done => setTimeout(() => done({ workspace: w, revision: 1, error: null }), 30))) : new Promise(() => undefined);
+  try { await onPage(async () => {
+    function Room() { return plain.usePrRoom(useRef(rootOf([])), theme).panel as never; }
+    const client = testQueryClient(); let r!: Rendered; await act(async () => { r = create(createElement(QueryClientProvider, { client }, createElement(Room, null))); });
+    await act(async () => { openWorkspacePr({ workspaceId: w.id, pr: w.prs[0]!, intent: "merge", live }); }); await tick(150);
+    assert.deepEqual([plain.prOpen(), reads], [true, 1]);
+    await act(async () => { plain.closePanel(); }); await tick(); await act(async () => { r.unmount(); }); client.clear();
   }); } finally { rpc.reply = was; }
 });
 

@@ -226,7 +226,7 @@ export const displayPreferences = defineSettings({
     // 2.8 (invariant 434): how the Pull requests pane lists a PR's changed files, "list" (the default when absent) or
     // "tree" (folders that fold). Its List / Tree switch writes it; set_display sets it.
     prs_files_view: z.enum(SAVED_FILES_VIEWS).optional(),
-    // 2.10 (a-pr-opens-beside-its-context): a PR pressed anywhere in Follow-up opens beside the view it was pressed in.
+    // 2.12 (a-pr-opens-beside-its-context): a PR pressed anywhere in Follow-up opens beside the view it was pressed in.
     // No schema default (invariant 1107): unset reads off (`prBesideOn`), and a PR link opens its page (invariant 462).
     enable_pr_beside: z.boolean().optional(),
     // 2.9 (invariant 500): the view choices made on Follow-up's pages (the Pull requests page's repository and tab, PR

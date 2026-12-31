@@ -328,6 +328,12 @@ test("a copy knows its host from its place in the merged list before any surface
   const { copyHost, notedHost, noteFleetHost } = await import("../client/last-known");
   assert.equal(notedHost(), null);
   noteFleetHost("kiln"); assert.equal(copyHost(), "kiln"); assert.equal(notedHost(), null);
+  // So an unsent review read there says whose it is, before the first word is written.
+  const { usePrRpc } = await import("../client/prs-fleet"), was = rpc.reply; let read!: (i: unknown) => Promise<{ host?: string }>, r!: Rendered;
+  rpc.reply = () => Promise.resolve({ key: "example/app#142", comments: [], summary: "" });
+  function Read() { read = usePrRpc(prReviewRpc as never) as never; return null; }
+  await act(async () => { r = create(createElement(Read, null)); });
+  try { assert.equal((await read({ key: "example/app#142" })).host, "kiln"); } finally { rpc.reply = was; await act(async () => { r.unmount(); }); }
 });
 
 test("another PR replaces the one open: never two panels", async () => {
