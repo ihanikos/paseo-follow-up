@@ -15,7 +15,8 @@ import type { SetPrWorkflowInput } from "../shared/workflows";
 import type { AgentTool } from "./agent-actions";
 import { speaksOfActing } from "./their-word";
 import { NO_WAY_BACK } from "../shared/relay";
-import { changesTo, workflowWords, type Workflows } from "./workflow-words";
+import { textsOf, workflowSaid } from "./workflow-gains";
+import { changesTo, type Workflows } from "./workflow-words";
 
 /**
  * a-press-runs-any-plan (docs/ai-roles.md#one-press-does-it): what a press on the Assistant's card can do besides
@@ -371,7 +372,7 @@ export const ON_A_CARD: Partial<Record<CardTool, OnCard>> = {
     const { shown: _shown, ...to } = reply.change ?? {}, bad = refusedField("set_pr_workflow", to);
     if (bad) return bad;
     if (!world.workflows) return SETTING_UNREAD;
-    const said = workflowWords(to as SetPrWorkflowInput, world.workflows);
+    const said = workflowSaid(to as SetPrWorkflowInput, world.workflows);
     return typeof said === "string" ? said : !said ? NOTHING : { label: said.label, detail: said.detail, items: [{ key: "workflow", name: "changing how pull requests ship", exact: json(said.exact) }] };
   } },
   set_feature: change("set_feature", (to, before) => {
@@ -416,7 +417,7 @@ export function actOption(acts: readonly (Pick<CardAct, "label" | "detail" | "se
   const both = clash(acts);
   if (both) return both;
   if (acts.filter(a => a.sends).length && acts.length > 1) return "A message goes on an option of its own, so the developer reads the whole of it before they press.";
-  const label = acts.map((a, i) => i ? a.label[0]!.toLowerCase() + a.label.slice(1) : a.label).join(", and "), consequence = acts.map(a => a.detail).filter(Boolean).join(" ");
+  const label = acts.map((a, i) => i ? a.label[0]!.toLowerCase() + a.label.slice(1) : a.label).join(", and "), consequence = textsOf(acts.map(a => a.detail));
   if ((acts[0]?.sends?.text.length ?? 0) > MESSAGE_MAX) return `The message is too long for a card (${MESSAGE_MAX} characters). Shorten it.`;
   if (label.length > LABEL_MAX || consequence.length > CONSEQUENCE_MAX) return "That is more than its card can say. Put less on it.";
   return { label, ...(consequence ? { consequence } : {}) };
@@ -434,7 +435,7 @@ const said = (a: CardAct) => [a.detail, a.sends?.text].filter(Boolean).join("\n"
 export function actUnder(q: Pick<Question, "acts">, letter: string): string | null {
   const acts = on(q, letter), sends = sendsOf(q, letter);
   if (!acts.length) return null;
-  if (!sends) return acts.map(a => a.detail).filter(Boolean).join(" ") || null;
+  if (!sends) return textsOf(acts.map(a => a.detail)) || null;
   const all = said(acts[0]!);
   return all.length <= CHAT_MESSAGE_MAX ? all : `${clipText(all, CHAT_MESSAGE_MAX)}\nThe message is longer than fits here, so this button doesn't send it. Open its card in Paseo.`;
 }

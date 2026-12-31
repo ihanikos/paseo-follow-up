@@ -481,6 +481,7 @@ test("slack moved: a restart on the way back still waits for what the plugin han
 /** The line stopped, its saved state changed as `change` says, and one that starts from it, with a record that gives it the app. */
 async function restarted(r: Awaited<ReturnType<typeof rig>>, change: (state: any) => void) {
   r.handover.stop(); r.inbound.stop(); await r.line.stop();
+  await r.inbound.handled(); // a save that had begun lands first, not over the change below
   const file = join(r.directory, "inbound.json"), state = JSON.parse(await readFile(file, "utf8")); change(state); await writeFile(file, JSON.stringify(state));
   await new LineOwner({ directory: r.record, me: "follow-up" }).claim(FAKE_APP);
   return { file, next: r.make() };

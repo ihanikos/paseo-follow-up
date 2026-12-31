@@ -1,0 +1,1 @@
+- An agent that asks to handle pull requests on its own in all your repositories now gets a card for it. Before, that was refused as too long and no card came. The card has a short title and the steps as a list.
