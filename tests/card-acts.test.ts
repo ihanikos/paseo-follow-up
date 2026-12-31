@@ -272,6 +272,19 @@ const asks = (f: F, question: string, more: object = {}) => {
 };
 const answerCard = (f: F, choice = "A", words?: string) => f.card("Refunds waits for an answer", [{ label: "Yes", approves: [planned(f, "answer_question", { workspaceId: "w1", questionId: "Q3", choice, ...(words ? { words } : {}) })] }, SKIP]);
 
+test("a card that answers a question without options shows all that goes out, the answer and the words with it", async t => {
+  const long = "Use the short banner first. ".repeat(9).trim(), most = "Use the short banner first. ".repeat(80).slice(0, 1_999) + "!";
+  for (const [choice, words, sends] of [["Use the short banner", undefined, "Use the short banner"], ["Use the short banner", "Until Monday.", "Use the short banner\nUntil Monday."], [long, "Until Monday.", `${long}\nUntil Monday.`], [most, undefined, most]] as const) {
+    const f = await heldFixture(t); asks(f, "What goes on the refunds page?", { options: [] });
+    const q = await f.question(await answerCard(f, choice, words)), said = onALine(q, q.options[0]!).under!;
+    assert.equal(withoutPlans(q).options[0]!.sends!.text, sends, "the card has it whole");
+    assert.equal(wholeInChat(q, "A"), sends !== most);
+    if (sends === most) assert.match(said, /this button doesn't send it\. Open its card in Paseo\.$/, "a chat line can't show it, so it can't send it"); else assert.ok(said.endsWith(sends));
+  }
+  const f = await heldFixture(t); asks(f, "What goes on the refunds page?", { options: [] });
+  await assert.rejects(answerCard(f, most, most), /too long for a card/, "more than a card holds is refused, never cut");
+});
+
 test("a card that answers a question shows its own words and the whole answer", async t => {
   const f = await heldFixture(t); asks(f, "Should the banner stay on the refunds page?", { text: "The banner says: refunds take 3 days." });
   const q = await f.question(await answerCard(f, "A", "Keep it short.")), shown = withoutPlans(q);

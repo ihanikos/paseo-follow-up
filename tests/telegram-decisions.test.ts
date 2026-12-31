@@ -66,6 +66,28 @@ test("decisions: a typed letter answers the decision it replies to, or the chat'
   assert.equal(await d.claims(CHAT, null, "a"), false, "answered: nothing open");
 });
 
+test("decisions: a reply to a question without options is its answer, whatever its length, never Something else", async t => {
+  for (const words of ["Slowly", "Start with the export. ".repeat(86).trim()]) {
+    const { d, answers } = await setup(t);
+    assert.equal(await d.forward(ROUTE, "agent-uploads", "ws-uploads", { ...Q, options: [], recommend: null }), true);
+    assert.equal(await d.typed(CHAT, 31001, words), null);
+    assert.deepEqual(answers, [["ws-uploads", "Q7", words, undefined]]);
+  }
+});
+
+test("decisions: a reply that couldn't be taken is said so, with and without options, and the question stays open", async t => {
+  for (const options of [Q.options, []]) {
+    let full = true; const { d, edits } = await setup(t, { answer: async () => { if (full) throw new Error("The answer is longer than 2,000 characters, so nothing was sent. Make it shorter."); } });
+    await d.forward(ROUTE, "agent-uploads", "ws-uploads", { ...Q, options, recommend: null });
+    assert.match(await d.typed(CHAT, 31001, "y".repeat(2_300)) ?? "", /nothing was sent/);
+    assert.equal(edits.length, 0);
+    full = false;
+    assert.equal(await d.typed(CHAT, 31001, "Shorter now"), null, "taken: its message says so, and the line adds nothing");
+    assert.equal(edits.length, 1); assert.match(edits[0]!.text, /Shorter now/);
+    assert.equal(await d.typed(CHAT, 31001, "And again"), null, "no longer open here"); assert.equal(edits.length, 1);
+  }
+});
+
 test("decisions: a reply in the developer's own words records Something else with them; a wrong letter gets a hint", async t => {
   const { d, edits, answers } = await setup(t);
   await d.forward(ROUTE, "agent-uploads", "ws-uploads", Q);

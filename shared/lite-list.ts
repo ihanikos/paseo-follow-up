@@ -9,6 +9,7 @@ import { IN_PROGRESS_MAX_MS, queueTask } from "./send-decision";
 import { prUrl } from "./forge";
 import { replyRecorded, type Communication } from "./communication";
 import { lifecycleOnly } from "./follow-up";
+import { givenAnswer } from "./questions";
 
 /**
  * a-list-carries-live-work (invariant 900). follow.list and the workspaces feed carry each workspace's live work in
@@ -189,13 +190,13 @@ export function liteHistory<X extends W>(whole: X): X & Lite {
     ...(o.finishedAt ? { finishedAt: o.finishedAt } : {}), ...(o.movedTo ? { movedTo: { host: o.movedTo.host, at: o.movedTo.at } } : {}) }))];
   // shared/your-questions.ts questionLine, which the card applies again (idempotent): the first line, cut at LINK_LINE.
   const line = (s: string | undefined) => { const l = (s ?? "").split("\n")[0]!.trim(); return l.length > LINK_LINE ? `${l.slice(0, LINK_LINE - 1)}…` : l; };
-  const settledQuestions = [...w.settledQuestions ?? [], ...w.questions.filter(q => !keptQuestions.has(q)).map((q): SettledQuestion => ({ id: q.id, title: q.title,
+  const settledQuestions = [...w.settledQuestions ?? [], ...w.questions.filter(q => !keptQuestions.has(q)).map((q): SettledQuestion => { const given = q.answer && givenAnswer(q, q.answer.choice, q.answer.words); return { id: q.id, title: q.title,
     // Only the chosen option: the card names it ("A - West").
     options: (q.options ?? []).filter(o => o.letter === q.answer?.choice).map(o => ({ letter: o.letter, label: o.label })),
     ...(q.askedBy !== undefined ? { askedBy: q.askedBy } : {}),
-    answer: q.answer ? { choice: q.answer.choice, by: q.answer.by, ...(q.answer.at ? { at: q.answer.at } : {}), ...(q.answer.agentTitle !== undefined ? { agentTitle: q.answer.agentTitle } : {}), ...(q.answer.words ? { words: line(q.answer.words) } : {}),
+    answer: q.answer && given ? { choice: given.choice === q.answer.choice ? given.choice : line(given.choice), by: q.answer.by, ...(q.answer.at ? { at: q.answer.at } : {}), ...(q.answer.agentTitle !== undefined ? { agentTitle: q.answer.agentTitle } : {}), ...(given.words ? { words: line(given.words) } : {}),
       ...(ON_ITS_WAY.has(q.answer.delivery.state) ? { sentAt: q.answer.delivery.at ?? q.answer.at } : {}) } : null,
-    closed: q.closed ? { reason: line(q.closed.reason), ...(q.closed.dismissed !== undefined ? { dismissed: q.closed.dismissed } : {}), ...(q.closed.at ? { at: q.closed.at } : {}) } : null }))];
+    closed: q.closed ? { reason: line(q.closed.reason), ...(q.closed.dismissed !== undefined ? { dismissed: q.closed.dismissed } : {}), ...(q.closed.at ? { at: q.closed.at } : {}) } : null }; })];
   return { ...w, prs, obligations, questions, batches, prActions, settled, settledPrs, ...(settledTasks.length ? { settledTasks } : {}), ...(settledQuestions.length ? { settledQuestions } : {}) };
 }
 

@@ -15,7 +15,7 @@ import { BATCH_PREFIXES, RECOVERY_TITLES } from "./legacy";
 import { applyEntryPatch, diffEntry, listEntrySchema, sameJson, type ListWorkspace as Workspace } from "./list";
 import { z } from "zod";
 import { decodeLastKnown, encodeLastKnown } from "./last-known";
-import { answerMessage, chatPick, commandRunning, duplicateOpenQuestions, findTaskCover, isOpen, isOther, pointedQuestions, TASK_DONE, taskCardsFor, taskNeed, turnQuestions, parseAnswerMessage, parseAnswersMessage } from "./questions";
+import { answerMessage, chatPick, commandRunning, duplicateOpenQuestions, findTaskCover, givenAnswer, isOpen, isOther, pointedQuestions, TASK_DONE, taskCardsFor, taskNeed, turnQuestions, parseAnswerMessage, parseAnswersMessage } from "./questions";
 import { BRIEF_KINDS, BRIEF_STATES, askExpired, briefAnswer, briefAnswers, briefAsks, briefStep, pickBrief, quietDone, reviewersBriefPr, shouldReopen, shownBrief, stillAsked, selectsFirst, pickedCount, sendBar, type Brief } from "./brief";
 import { workspaceHeadline, sayNew, repeatsRow, flagHeadline, HEADLINE_WORD, FYI_KEYS, isAsk } from "./headline";
 import { endedPrs, finishOutlived, flagFate, inboxParent, inboxRowSchema, newEntry, prEndEvent, REASONS, reduce, subagentsOf, type InboxRow } from "./inbox";
@@ -1146,10 +1146,11 @@ export const INVARIANTS: Invariant[] = [
         if (!q.answer) continue;
         const card = parseAnswerMessage(answerMessage(q, q.answer.choice, q.answer.words));
         if (!card) return `${q.id}'s answer doesn't parse as an answer card`;
-        const other = isOther(q.answer.choice), option = q.options.some(o => o.letter === q.answer!.choice);
+        const given = givenAnswer(q, q.answer.choice, q.answer.words);
+        const other = isOther(given.choice), option = q.options.some(o => o.letter === given.choice);
         // A free answer has no option to split on, so the card's two halves together are the answer.
         const shown = other ? card.words ?? "" : option ? card.choice : [card.choice, card.label].filter(Boolean).join(" — ");
-        const want = other ? (q.answer.words ?? "").trim() : q.answer.choice;
+        const want = other ? (given.words ?? "").trim() : given.choice;
         if (shown !== want) return `${q.id}'s card shows "${shown}", not "${want}"`;
         if (!other && option && (card.words ?? "") !== (q.answer.words ?? "").trim()) return `${q.id}'s card drops part of the note`;
       }

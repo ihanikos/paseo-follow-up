@@ -555,8 +555,7 @@ export class TelegramDecisions<C extends number | string = number> {
     if (replied) {
       if (letter && replied.options.some(o => o.letter === letter)) return this.pick(chatId, replied, letter);
       if (letter && replied.options.length) return this.text.decisionNoSuchOption(replied.options.map(o => o.letter));
-      await this.choose(chatId, x => x.token === replied.token, OTHER, text.trim());
-      return null;
+      return this.choose(chatId, x => x.token === replied.token, OTHER, text.trim());
     }
     const offering = open.filter(x => !!letter && x.options.some(o => o.letter === letter));
     if (replyTo !== null || !letter || !offering.length) return null;
@@ -614,7 +613,7 @@ export class TelegramDecisions<C extends number | string = number> {
         return x.stale ? this.stale(x) : x.closed ? this.text.decisionClosed : this.text.decisionAlready;
       }
       if (option?.hidden && !words?.trim()) return this.text.decisionNotWhole;
-      try { await this.o.answer(x.workspaceId, x.questionId, letter, words, option && { starts: option.starts, label: option.label, whole: !!option.whole && !option.hidden }); } catch (error) {
+      try { await this.o.answer(x.workspaceId, x.questionId, ...(x.options.length || !words ? [letter, words] as const : [words, undefined] as const), option && { starts: option.starts, label: option.label, whole: !!option.whole && !option.hidden }); } catch (error) {
         if (error instanceof CardChanged) return this.sendAnew(s, x, error.question);
         if (error instanceof NotWhole) return this.text.decisionNotWhole;
         // Answered or closed in Paseo a moment ago: the store's change updates the message.

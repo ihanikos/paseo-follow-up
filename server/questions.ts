@@ -20,10 +20,18 @@ import { checkedText, EXPLAINS_NOTE, explains } from "../shared/ask-text";
 import { reopenForQuestion } from "./obligations";
 import { deferralUntil } from "../shared/question-later";
 import { envelopeParts } from "../shared/queue";
-import { parseAnswerMessage, parseAnswersMessage, ARCHIVED_REASON, closeAsk, deferredNow, DISMISS_REASON, isArchivedAsk, reopenAsk, sameDecision, OTHER, QUESTION_ASK_TITLE_MAX, QUESTION_TITLE_MAX, questionTitle, TASK_DONE, currentQuestion, findTaskCover, pointedQuestions, taskCardsFor, turnQuestions, taskNeed, OTHER_LABEL, QUESTION_MODE_RULES, choiceError, findDismissedMatch, findNearMatch, findOpenMatch, isDismissed, isOpen, isOther, nextQuestionId, validChoice, type Question, type QuestionMode } from "../shared/questions";
+import { parseAnswerMessage, parseAnswersMessage, ARCHIVED_REASON, closeAsk, deferredNow, DISMISS_REASON, isArchivedAsk, reopenAsk, sameDecision, OTHER, QUESTION_ASK_TITLE_MAX, QUESTION_TITLE_MAX, questionTitle, TASK_DONE, currentQuestion, findTaskCover, pointedQuestions, taskCardsFor, turnQuestions, taskNeed, OTHER_LABEL, QUESTION_MODE_RULES, choiceError, findDismissedMatch, findNearMatch, findOpenMatch, isDismissed, isOpen, isOther, nextQuestionId, validChoice, storedAnswer, ANSWER_MAX, CHOICE_MAX, type Question, type QuestionMode } from "../shared/questions";
 
 /** "other" and its label both mean Something else, so an agent recording "Something else" lands on the same answer. */
 const normalChoice = (choice: string) => [OTHER, OTHER_LABEL.toLowerCase()].includes(choice.trim().toLowerCase()) ? OTHER : choice.trim();
+
+/** How the answer is saved (`storedAnswer`), or why it can't be. */
+function saved(q: Question, choice: string, words: string | undefined): { choice: string; words?: string } {
+  if (q.options.length && choice.length > CHOICE_MAX) throw new Error(choiceError(q, choice));
+  const a = storedAnswer(q, choice, words);
+  if ((a.words?.length ?? 0) > ANSWER_MAX) throw new Error("The answer is longer than 2,000 characters, so nothing was sent. Make it shorter.");
+  return a;
+}
 
 export type AskInput = {
   title: string; question: string; options?: { letter: string; label: string; consequence?: string }[]; recommend?: string;
@@ -244,7 +252,7 @@ export function recordAnswer(w: Workspace, agentId: string, id: string, choice: 
   choice = normalChoice(choice);
   if (isOther(choice) && !validChoice(q, choice, words)) throw new Error(`${choiceError(q, choice)} Pass what the developer said as words.`);
   const at = new Date(now).toISOString();
-  q.answer = { choice, ...(words?.trim() ? { words: words.trim() } : {}), at, by: "agent", delivery: { state: "recorded", to: agentId, messageId: null, at, reason: null } };
+  q.answer = { ...saved(q, choice, words), at, by: "agent", delivery: { state: "recorded", to: agentId, messageId: null, at, reason: null } };
   // a-press-runs-its-plan: an agent saying what the developer picked is no press. What wasn't picked can't start at all.
   recordedPlans(q);
   return q;
@@ -341,7 +349,7 @@ export function developerAnswer(w: Workspace, id: string, choice: string, words:
   const bare = !words?.trim() && !opts.images;
   if (actor.kind === "developer" && action === "send") onlyWhatItShowed(q, choice, opts.shown, bare);
   // An agent answering for the developer (answer_question) is recorded as that agent, never as the developer.
-  q.answer = { choice, ...(words?.trim() ? { words: words.trim() } : {}), at, ...(actor.kind === "agent" ? { by: "agent" as const, agentId: actor.agentId, agentTitle: actor.title } : { by: "developer" as const }),
+  q.answer = { ...saved(q, choice, words), at, ...(actor.kind === "agent" ? { by: "agent" as const, agentId: actor.agentId, agentTitle: actor.title } : { by: "developer" as const }),
     delivery: { state: "sending", to: null, messageId: randomUUID(), at, reason: null } };
   // a-press-runs-its-plan: in the same write as the answer, so a press is never recorded without its start.
   // a-press-is-remembered: from here on, what is started on this answer is kept; one without it can't be remembered.
