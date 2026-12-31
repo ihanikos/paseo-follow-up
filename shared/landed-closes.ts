@@ -203,7 +203,9 @@ export function planCloses(workspaces: readonly Workspace[], prior: LandedBook, 
       if (landings.some(x => x.l.state !== "landed")) continue;
       const landed = landings.map(x => x.l as Extract<Landing, { state: "landed" }>);
       const landedAt = latest(landed.map(l => l.at));
-      const from = Math.max(Date.parse(landedAt), time(o.updatedAt) ?? 0);
+      // A task that waits for the release settles from the release, which can come long after the merge.
+      const outAt = o.untilReleased ? landings.map(x => time(x.pr?.release?.at) ?? 0) : [];
+      const from = Math.max(Date.parse(landedAt), time(o.updatedAt) ?? 0, ...outAt);
       const wouldCloseAt = new Date(from + settleMs).toISOString();
       if (now < from + settleMs) continue;
       const why = guard(o, w, agents, live, now);

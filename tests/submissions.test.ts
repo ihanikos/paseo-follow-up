@@ -135,6 +135,15 @@ test("who opened a PR is kept beside the workspaces, first one said, and put on 
   assert.deepEqual(Object.keys(JSON.parse(await readFile(join(dir, OPENERS_FILE), "utf8"))), ["example/app#9"]);
 });
 
+test("two agents noted at the same moment are both kept, and the first one said stays", async t => {
+  const dir = await tempDir(t, "follow-openers-"), o = trackPersistence(dir, new PrOpeners(dir, () => clock));
+  await o.note("thrower", ["example/app#9"]); // the record is in memory from here
+  await Promise.all([o.note("potter", ["example/app#1", "example/app#3"]), o.note("glazer", ["example/app#2", "example/app#3"])]);
+  await o.flush();
+  const kept = JSON.parse(await readFile(join(dir, OPENERS_FILE), "utf8")) as Record<string, { agentId: string }>;
+  assert.deepEqual(Object.values(kept).map(x => x.agentId), ["thrower", "potter", "potter", "glazer"]);
+});
+
 test("only a missing record is an empty one: one that can't be read is never written over, and the hook's lines wait for it", async t => {
   const dir = await tempDir(t, "follow-openers-"), file = join(dir, OPENERS_FILE), lines = join(dir, "hook-state", OPENED_FILE); await mkdir(join(dir, "hook-state"));
   const kept = JSON.stringify({ "example/app#4": { agentId: "potter", at: clock } }), line = `${JSON.stringify({ a: "thrower", l: ["https://github.com/example/app/pull/6"] })}\n`;

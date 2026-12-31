@@ -423,6 +423,8 @@ export const ownerRepairSchema = lazySchema(() => z.object({
   jobSince: z.string().optional(),
   /** What the PRs looked like (`print`), and when that last changed: a push or any other change is movement. */
   print: z.string().optional(), changedAt: z.string().optional(),
+  /** Planned by a version that kept neither the opener nor `print`: its message goes as it was planned. */
+  earlier: z.boolean().optional(),
   /** Returned: the agent above it, which hears next. */
   lead: idSchema.optional(),
   /** `agentId` hears because this agent had it since then and it is still open. */

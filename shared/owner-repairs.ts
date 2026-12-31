@@ -116,12 +116,14 @@ export function planOwnerRepairs(w: Workspace, tasks: readonly Task[], agents: R
   for (const r of list.filter(openOwnerRepair)) {
     const a = agents[r.agentId], went = r.state === "sending" ? o.delivered(r.id) : null;
     if (went) { r.state = "sent"; r.sentAt = r.activityAt = went; }
+    if (fromBefore(r)) r.earlier = true;
     const print = printOf(w, r.tasks);
     if (r.print !== print) { if (r.print) r.changedAt = at; r.print = print; }
     // A job its turn left running is movement for a while only: a dev server never ends, and would keep the repair, and one of Auto-send's turns, for good.
     if (a?.turn) delete r.jobSince; else if (a?.moving) r.jobSince ??= at;
     const left = !!a?.moving && !a.turn && o.now - Date.parse(r.jobSince!) > IN_PROGRESS_MAX_MS, moving = !!a?.moving && !left;
-    if (moving) r.activityAt = at;
+    // At work on it again, so the PR is its own again: nobody else gets one about it meanwhile.
+    if (moving) { r.activityAt = at; delete r.triedAt; }
     // Its message left the queue without a word (a lost queue file): never sent, so the next agent gets it.
     if (r.state === "sending" && !o.onQueue(r.id)) { settle(r); continue; }
     const waits = r.state === "queued" || r.state === "sending" && o.unsent(r.id);
@@ -150,7 +152,8 @@ export function planOwnerRepairs(w: Workspace, tasks: readonly Task[], agents: R
   const withMain = new Set(w.batches.filter(b => holdsQueue(b) || b.state === "pending" && o.mainQueued(b.id) || inProgressHolds(w, b, o.now)).flatMap(b => b.tasks).map(t => t.target));
   type Next = Pick<OwnerRepair, "agentId" | "opener" | "from"> & { tasks: Task[] };
   const fresh = new Map<string, Next>();
-  const lineOf = (r: Pick<OwnerRepair, "agentId" | "from">) => `${r.agentId}|${r.from?.agentId ?? ""}`;
+  // One line per opener: a record names one, and the message goes only while the PR is still that one's (ownerMoved).
+  const lineOf = (r: Pick<OwnerRepair, "agentId" | "from" | "opener">) => `${r.agentId}|${r.from?.agentId ?? ""}|${r.opener ?? ""}`;
   for (const t of tasks) {
     const opener = isRepair(t) ? owners.get(t.target) : undefined, id = conditionId(t);
     if (!opener || theirs.has(id) || manual.has(t.key) || personHeld(w, t) || withMain.has(t.target) || backlogOnly(w, { tasks: [t] })) continue;
@@ -192,8 +195,14 @@ export function dueOwnerRepairs(w: Workspace, agents: RepairAgents, now: number,
     ![...on, ...due].some(x => x.agentId === r.agentId || x.tasks.some(a => r.tasks.some(b => a.target === b.target)))) due.push(r);
   return due;
 }
-/** Why a repair is no longer this agent's: the PR has another opener now. */
-export const ownerMoved = (w: Workspace, r: OwnerRepair): boolean => { const owners = prAgents(w); return !r.from && r.tasks.some(t => owners.get(t.target) !== (r.opener ?? r.agentId)); };
+/** A repair an older version planned: it kept no print, and gave a helper's PR to the agent of its task without saying so. */
+const fromBefore = (r: OwnerRepair) => !!r.earlier || r.print === undefined && !r.opener && !r.from;
+/** Why a repair is no longer this agent's: the PR has another opener now. One planned before an update goes as it was planned. */
+export function ownerMoved(w: Workspace, r: OwnerRepair): boolean {
+  if (r.from) return false;
+  const owners = prAgents(w), mine = fromBefore(r) ? w.obligations.filter(o => handedOff(w, o) && o.workingAgentId === r.agentId) : [];
+  return r.tasks.some(t => { const by = owners.get(t.target); return by !== (r.opener ?? r.agentId) && !mine.some(o => o.linked?.some(l => l.agentId === by) || o.opened?.some(k => samePrKey(k, t.target))); });
+}
 /** Who had this condition before and since when, for the agent that hears next. */
 export function hadBefore(w: Pick<Workspace, "ownerRepairs">, t: Task): string | null {
   const r = w.ownerRepairs?.findLast(r => r.state === "returned" && r.tasks.some(x => conditionId(x) === conditionId(t)));

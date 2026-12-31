@@ -12,7 +12,7 @@ import { Store } from "../server/store";
 import { tasksFor } from "../server/tasks";
 import { ACTIVE_SCOPE_MIGRATION } from "../shared/settings";
 import { autoSentLastHour, conditionId, IN_PROGRESS_MAX_MS, noProgressSends } from "../shared/send-decision";
-import { OWNER_QUIET_MS, OWNER_READ_MAX_MS, OWNER_REPAIRS_KEPT, planOwnerRepairs, prAgents, type RepairAgent } from "../shared/owner-repairs";
+import { dueOwnerRepairs, OWNER_QUIET_MS, OWNER_READ_MAX_MS, OWNER_REPAIRS_KEPT, ownerMoved, planOwnerRepairs, prAgents, type RepairAgent } from "../shared/owner-repairs";
 import { messageStrip, ownerStrips, repairRows } from "../shared/task-rows";
 import { needsYou, queueFixing } from "../shared/attention";
 import { sendingOf } from "../shared/sending";
@@ -544,6 +544,38 @@ test("a condition the agent said only a person can move is never given to the PR
   const batch = { id: "b1", messageId: "m1", state: "completed", humanOnly: true, tasks: repair().tasks, createdAt: iso(clock), sentAt: null, settledAt: iso(clock), recipientAgentId: null, attempts: 1, result: "" } as unknown as Workspace["batches"][number];
   assert.deepEqual(plan(lead({ batches: [batch] })), []);
   assert.equal(plan(lead()).length, 1);
+});
+
+test("two archived openers with one agent above them: each PR's repair goes, one after the other, and none is taken back", async t => {
+  const prs = [[40, "helper"], [41, "carver"]].map(([n, by]) => pr({ key: `example/app#${n}`, number: n as number, registeredAgentId: "lead-agent", openedBy: by as string, snapshot: failing() }));
+  const f = await fixture(t, [lead({ prs })], 5);
+  for (const id of ["helper", "carver"]) { f.agents.set(id, null); f.parents.set(id, "docs-agent"); }
+  f.parents.set("docs-agent", "lead-agent");
+  await f.tick(); await f.tick();
+  assert.deepEqual((await f.get()).ownerRepairs!.map(r => [r.agentId, r.opener, r.tasks.map(t => t.target)]), [["docs-agent", "helper", [KEY]], ["docs-agent", "carver", [MINE]]]);
+  assert.equal(f.sent.length, 1);
+  await f.show({ failedChecks: [] }); await f.tick(130_000); await f.tick();
+  assert.deepEqual([f.sent.map(s => s.to), f.main.length], [["docs-agent", "docs-agent"], 0]);
+  assert.match(f.sent[1]!.text, /#41/);
+});
+
+test("an update takes back no repair that was on its way: the older version gave a helper's PR to the agent of its task", () => {
+  const w = () => lead({ prs: [pr({ key: KEY, number: 40, registeredAgentId: "helper", snapshot: failing() })], obligations: [task({ linked: [{ agentId: "helper", title: null, at: iso(clock) }] })] });
+  const before = lead({ ...w(), ownerRepairs: [repair({ state: "sending" })] });
+  assert.equal(ownerMoved(before, before.ownerRepairs![0]!), false, "before the first pass");
+  const [r, ...more] = plan(before, { unsent: () => true });
+  assert.deepEqual([r!.id, r!.state, more], ["r1", "sending", []]); assert.equal(ownerMoved(before, r!), false, "and after it");
+  before.prs[0]!.openedBy = "stranger"; assert.equal(ownerMoved(before, r!), true, "a PR of somebody else's still moves on");
+  const now = lead({ ...w(), ownerRepairs: [repair({ state: "sending", print: "x" })] });
+  assert.equal(ownerMoved(now, now.ownerRepairs![0]!), true, "this version's own say who opened it");
+});
+
+test("an agent that works on its repair again has the PR to itself again", () => {
+  const w = lead({ ownerRepairs: [repair({ state: "sent", sentAt: iso(clock - 30 * 60_000), triedAt: iso(clock - 10 * 60_000) })] });
+  planOwnerRepairs(w, tasksFor({ ...w, ownerRepairs: undefined }, clock), { "docs-agent": { title: null, busy: true, turn: true, moving: true } }, { now: clock, held: false, onQueue: () => true, unsent: () => false, delivered: () => null, mainQueued: () => false, id: () => "new" });
+  assert.equal(w.ownerRepairs![0]!.triedAt, undefined);
+  w.ownerRepairs!.push(repair({ id: "r2", agentId: "api-agent", createdAt: iso(clock - 60 * 60_000) }));
+  assert.deepEqual(dueOwnerRepairs(w, { "api-agent": { title: null, busy: false } }, clock), []);
 });
 
 test("a try stays on record while what it tried is still open, however many came after it", () => {

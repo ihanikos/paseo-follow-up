@@ -4,7 +4,7 @@ import { waitWakeText } from "../shared/agent-text.mjs";
 import type { State, Workspace } from "../shared/model";
 import type { RepairAgent } from "../shared/owner-repairs";
 import type { QueueItem } from "../shared/queue";
-import { planWakes, WAKE_TASKS_SHOWN, WAKES_PER_PASS, wakeFact, wakeGate, wakeOf, type Wake, type WakeMode } from "../shared/wait-wakes";
+import { autoOff, planWakes, WAKE_TASKS_SHOWN, WAKES_PER_PASS, wakeFact, wakeGate, wakeOf, type Wake, type WakeMode } from "../shared/wait-wakes";
 import { writeFileAtomic } from "./atomic-write";
 import type { MessageQueue, Resolution } from "./message-queue";
 
@@ -46,8 +46,8 @@ export class WaitWakes {
     agent: (agentId: string) => Promise<RepairAgent | null>;
     /** Auto-send is held everywhere (setup). */
     held: () => boolean;
-    /** Which published version each awaited PR is in (server/pr-releases.ts). */
-    releases: (state: State) => Promise<void>;
+    /** Which published version each awaited PR is in (server/pr-releases.ts). `wakes`: off, only what waits for a release needs it. */
+    releases: (state: State, wakes: boolean) => Promise<void>;
     now?: () => number;
   }) { this.logPath = join(directory, WAKE_LOG); this.bookPath = join(directory, WAKE_BOOK); }
   private now(): number { return (this.deps.now ?? Date.now)(); }
@@ -83,8 +83,8 @@ export class WaitWakes {
   }
 
   /** Beside the pass, one read at a time: a slow GitHub holds nothing up, and what it says counts from the next pass on. */
-  private readReleases(): void {
-    this.reading ??= (async () => this.deps.releases(await this.deps.snapshot()))()
+  private readReleases(wakes: boolean): void {
+    this.reading ??= (async () => this.deps.releases(await this.deps.snapshot(), wakes))()
       .catch(error => console.warn(`[follow-up] couldn't read which release a PR is in: ${error instanceof Error ? error.message : String(error)}`)).finally(() => { this.reading = null; });
   }
 
@@ -92,8 +92,9 @@ export class WaitWakes {
   async pass(): Promise<void> {
     await this.load();
     const mode = await this.setMode();
+    // Also with wakes off: a task that waits for the release comes due, and closes, by it (shared/task-due.ts, shared/landed-closes.ts).
+    this.readReleases(mode !== "off");
     if (mode === "off" || !this.book.since) return;
-    this.readReleases();
     if (this.deps.held()) return;
     const now = this.now(), { workspaces } = await this.deps.snapshot();
     const plan = planWakes(workspaces, this.hidden(), now, Date.parse(this.book.since));
@@ -175,7 +176,7 @@ export class WaitWakes {
     return item.ref.tasks!.split(",").flatMap(t => {
       const [workspaceId, taskId] = t.split("/");
       const w = workspaces.find((w: Workspace) => w.id === workspaceId), o = w?.obligations.find(o => o.id === taskId);
-      const f = w && o && wakeGate(w) === "go" ? wakeFact(o, w, now, since) : null;
+      const f = w && o && wakeGate(w) === "go" && !autoOff(o, w) ? wakeFact(o, w, now, since) : null;
       return f ? [wakeOf(w!, o!, f)] : [];
     });
   }

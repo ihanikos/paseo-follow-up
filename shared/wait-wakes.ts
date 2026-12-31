@@ -109,9 +109,12 @@ export function wakeFact(o: Obligation, w: Pick<Workspace, "prs">, now: number, 
 export const waitsSince = (o: Obligation, w: Pick<Workspace, "prs">, now: number, since: number): boolean =>
   o.afterPrs.some(k => { const s = w.prs.find(p => p.key === k)?.snapshot; return (time(s?.mergedAt) ?? time(s?.closedAt) ?? 0) > since; }) || (waitFact(o, w, now)?.at ?? 0) > since;
 
+/** The developer keeps this task (Auto off on its row): its fact is held in the main agent's message, and wakes nobody. */
+export const autoOff = (o: Pick<Obligation, "id">, w: Pick<Workspace, "manualTasks">): boolean => !!w.manualTasks?.includes(`obligation:${o.id}`);
+
 /** A task whose fact goes to its own agent (server/wait-wakes.ts), so the main agent's message leaves it out. */
 export function goesToOwner(o: Obligation, w: Workspace, now: number, since: number | null): boolean {
-  if (since === null || !w.enable_auto_sends || waitOwner(o, w) === w.mainAgentId) return false;
+  if (since === null || !w.enable_auto_sends || waitOwner(o, w) === w.mainAgentId || autoOff(o, w)) return false;
   if (o.trigger?.event === "now") return (time(o.updatedAt) ?? 0) > since;
   return waitsSince(o, w, now, since);
 }
@@ -134,7 +137,7 @@ export function wakeGate(w: Workspace): "go" | "wait" | "off" {
 export function planWakes(workspaces: readonly Workspace[], said: Readonly<Record<string, unknown>>, now: number, since: number): { due: Wake[]; passed: Wake[]; main: Wake[] } {
   const out = { due: [] as Wake[], passed: [] as Wake[], main: [] as Wake[] };
   for (const w of workspaces) for (const o of w.obligations) {
-    const f = wakeFact(o, w, now, since);
+    const f = autoOff(o, w) ? null : wakeFact(o, w, now, since);
     if (!f) continue;
     const wake = wakeOf(w, o, f), gate = wakeGate(w);
     if (Object.hasOwn(said, wake.said)) continue;
@@ -145,11 +148,14 @@ export function planWakes(workspaces: readonly Workspace[], said: Readonly<Recor
   return out;
 }
 
-/** The PRs whose release a waiting task needs to know: merged, not known to be out yet. */
-export function releasesWanted(workspaces: readonly Workspace[], now: number): Pr[] {
+/**
+ * The PRs whose release a task needs to know: merged, not known to be out yet. A task that names the release needs it
+ * whatever its status, since it comes due and closes by it; one that waits for a deploy only for its wake (`wakes`).
+ */
+export function releasesWanted(workspaces: readonly Workspace[], now: number, wakes = true): Pr[] {
   const out = new Map<string, Pr>();
   for (const w of workspaces) if (w.enable_tracking && !w.archived) for (const o of w.obligations) {
-    if (!waits(o) || o.trigger?.event === "now" || stageOf(o) === "merged") continue;
+    if (finishedTask(o) || o.movedTo || o.trigger?.event === "now" || stageOf(o) === "merged" || stageOf(o) === "deployed" && !(wakes && waits(o))) continue;
     for (const k of o.afterPrs) {
       const p = w.prs.find(p => p.key === k), s = p?.snapshot;
       if (!p || !s?.complete || s.state !== "MERGED" || !s.mergeCommit || p.release?.state === "out") continue;

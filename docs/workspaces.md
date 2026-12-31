@@ -749,7 +749,7 @@ waiting one, and a waiting one says what moves it ("Check alert emails in stagin
     movement. **After an hour in which nothing moved** (`OWNER_QUIET_MS`) the nearest live agent above it hears, once, who
     had the repair and since when; without one, or after a quiet hour there too, the main agent does. An agent that is
     archived, gone, failed or not in use lately is stood in for by the nearest live agent above it with an open task here,
-    then by the agent of the task it is linked to, then by the main agent. One Paseo can't be asked about holds a repair
+    then by the agent of the task it is linked to, then by the main agent; the PRs of two such openers are two repairs. One Paseo can't be asked about holds a repair
     two hours at most. Everything Auto-send wouldn't send by itself (off, a hold, the backlog, a repair set to stay with
     the developer) is the main agent's as before, and so is a PR the opener's own followed workspace repairs already.
     **One agent per PR**: while the main agent is on a PR, new conditions there are its too, and while another agent has a
