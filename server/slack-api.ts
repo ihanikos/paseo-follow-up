@@ -62,7 +62,9 @@ export function redactAll(text: string, secrets: readonly (string | null | undef
 export type SlackAuth = { team: string; team_id: string; user_id: string; bot_id?: string; scopes?: string[] | null };
 export type SlackPosted = { channel: string; ts: string };
 export type SlackBlock = Record<string, unknown>;
-export type PostArgs = { channel: string; text: string; /** False: `text` (the notification) is read as it is, without markup. */ mrkdwn?: false; thread_ts?: string; blocks?: SlackBlock[]; unfurl_links?: boolean; unfurl_media?: boolean };
+export type PostArgs = { channel: string; text: string; /** False: `text` (the notification) is read as it is, without markup. */ mrkdwn?: false; thread_ts?: string; blocks?: SlackBlock[]; unfurl_links?: boolean; unfurl_media?: boolean; /** The same for every try of one message. Slack takes no such thing; the Slack plugin does, once the app is there. */ key?: string };
+/** A message as conversations.history writes it: an event's fields, without the channel and the event's id. */
+export type SlackHistoryMessage = { ts: string; user?: string; bot_id?: string; text?: string; thread_ts?: string; reply_count?: number; [field: string]: unknown };
 
 export type SlackApi = {
   /** The bot token's workspace and bot user. */
@@ -72,12 +74,18 @@ export type SlackApi = {
   postMessage(args: PostArgs, signal?: AbortSignal): Promise<SlackPosted>;
   /** Rewrite a message the bot sent (a decision once it's answered); `blocks: []` drops its buttons. */
   update(args: { channel: string; ts: string; text: string; blocks?: SlackBlock[] }, signal?: AbortSignal): Promise<SlackPosted>;
+  /** A DM's messages after `oldest`, newest first, all pages. Needs im:history. */
+  history(args: { channel: string; oldest: string }, signal?: AbortSignal): Promise<SlackHistoryMessage[]>;
+  /** A thread's messages after `oldest` (its first message comes along whatever its age), oldest first. */
+  replies(args: { channel: string; ts: string; oldest: string }, signal?: AbortSignal): Promise<SlackHistoryMessage[]>;
 };
+/** Pages of 200: more than a day of one chat. */
+const PAGES = 50;
 
 export function slackApi({ token, base = SLACK_API, fetch = globalThis.fetch, timeoutMs = 15_000 }: {
   token: string; base?: string; fetch?: typeof globalThis.fetch; timeoutMs?: number;
 }): SlackApi {
-  const call = async <T>(method: string, body: Record<string, unknown>, signal: AbortSignal | undefined, head?: (h: Headers) => void): Promise<T> => {
+  const call = async <T>(method: string, body: Record<string, unknown>, signal: AbortSignal | undefined, head?: (h: Headers) => void, form = false): Promise<T> => {
     const controller = new AbortController();
     let timedOut = false;
     const timer = setTimeout(() => { timedOut = true; controller.abort(); }, timeoutMs);
@@ -86,7 +94,8 @@ export function slackApi({ token, base = SLACK_API, fetch = globalThis.fetch, ti
     let response: Response, json: unknown;
     try {
       response = await fetch(`${base}/${method}`, {
-        method: "POST", headers: { "content-type": "application/json; charset=utf-8", authorization: `Bearer ${token}` }, body: JSON.stringify(body), signal: controller.signal,
+        method: "POST", headers: { "content-type": form ? "application/x-www-form-urlencoded" : "application/json; charset=utf-8", authorization: `Bearer ${token}` },
+        body: form ? new URLSearchParams(Object.entries(body).map(([k, v]) => [k, String(v)])).toString() : JSON.stringify(body), signal: controller.signal,
       });
       // Read within the limit: a body that stalls after its headers is no answer either. A refusal's status says enough.
       json = await response.json().catch((error: unknown) => { if (response.ok && controller.signal.aborted) throw error; return null; });
@@ -104,7 +113,20 @@ export function slackApi({ token, base = SLACK_API, fetch = globalThis.fetch, ti
     head?.(response.headers);
     return reply.body;
   };
+  /** Slack's reading methods take their arguments as a form. */
+  const pages = async (method: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<SlackHistoryMessage[]> => {
+    const out: SlackHistoryMessage[] = [];
+    for (let cursor = "", n = 0; n < PAGES; n++) {
+      const r = await call<{ messages?: SlackHistoryMessage[]; response_metadata?: { next_cursor?: string } }>(method, { ...args, limit: 200, ...(cursor ? { cursor } : {}) }, signal, undefined, true);
+      out.push(...(r.messages ?? []).filter(m => typeof m?.ts === "string"));
+      cursor = r.response_metadata?.next_cursor ?? "";
+      if (!cursor) return out;
+    }
+    throw new SlackError(200, "too_many_messages");
+  };
   return {
+    history: (args, signal) => pages("conversations.history", args, signal),
+    replies: (args, signal) => pages("conversations.replies", args, signal),
     authTest: async signal => {
       let scopes: string[] | null = null;
       const auth = await call<SlackAuth>("auth.test", {}, signal, h => { scopes = h.get("x-oauth-scopes")?.split(",").map(s => s.trim()).filter(Boolean) ?? null; });
@@ -115,7 +137,7 @@ export function slackApi({ token, base = SLACK_API, fetch = globalThis.fetch, ti
       if (!r.url || !/^wss?:\/\//.test(r.url)) throw new SlackError(200, "no_socket_url");
       return r.url;
     },
-    postMessage: async (args, signal) => { const r = await call<{ channel: string; ts: string }>("chat.postMessage", { unfurl_links: false, unfurl_media: false, ...args }, signal); return { channel: r.channel, ts: r.ts }; },
+    postMessage: async ({ key: _, ...args }, signal) => { const r = await call<{ channel: string; ts: string }>("chat.postMessage", { unfurl_links: false, unfurl_media: false, ...args }, signal); return { channel: r.channel, ts: r.ts }; },
     update: async (args, signal) => { const r = await call<{ channel: string; ts: string }>("chat.update", args, signal); return { channel: r.channel, ts: r.ts }; },
   };
 }

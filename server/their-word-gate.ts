@@ -1,13 +1,15 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { isDelivered, markedMessages, messageSender } from "../shared/message-sender";
+import { messageSender, forwardNote, isAgentNote, isDelivered, isHeard, markedMessages, partsOf, UNCHECKED_PREFIX, UNPROVEN_PREFIX } from "../shared/message-sender";
 import { clipText } from "../shared/clip-text";
 import { ASSISTANT_KEY, type Workspace } from "../shared/model";
 import { answersOf } from "../shared/overseer";
 import { closeAsk, isOpen, nextQuestionId, QUESTION_ASK_TITLE_MAX, questionTitle, TASK_DONE, type Question, type QuestionMode } from "../shared/questions";
 import { bareRef } from "../shared/forge";
 import { THREAD_MARK } from "../shared/agent-text.mjs";
+import { isUnproven } from "../shared/channel";
 import { TEXT_MAX } from "../shared/ask-text";
+import { ENVELOPE_SEPARATOR } from "../shared/queue";
 import { writeFileAtomic } from "./atomic-write";
 import { agentDid, idsOf, type Sources } from "./inbox-classifier";
 import type { ChatTail, TailRow } from "./chat-tail";
@@ -50,7 +52,7 @@ export async function theirMessages(read: (limit: number) => Promise<ChatTail>, 
   let entries: Entry[] = [], from = 0, start = false;
   for (const limit of typeof all === "number" ? [all] : all ? TAILS.slice(-1) : TAILS) {
     const tail = await read(limit);
-    entries = tail.entries; start = tail.start;
+    entries = tail.entries.flatMap(apart); start = tail.start;
     if (all) break;
     const earlier = (e: Entry) => turn!.id && e.turnId ? e.turnId !== turn!.id : turn!.at === null || !(Date.parse(e.timestamp ?? "") >= turn!.at);
     from = turn && (turn.id || turn.at !== null) ? entries.findLastIndex(e => agentDid(e.item) && earlier(e)) + 1 : entries.findLastIndex(e => isPrompt(e.item));
@@ -80,19 +82,79 @@ export async function theirMessages(read: (limit: number) => Promise<ChatTail>, 
     if (at !== undefined && now - at >= USED_KEPT_MS) continue;
     // Nobody knows how old it is, so it may have been used too: it allows nothing, and a no in it, or on a card, still takes back.
     const unsure = how === "maybe" || arrived === undefined;
-    const own = await theirOwn(item as PromptItem, arrived ?? now, agentId, sources, saidInNew({ entries, start }, i, agentId, sources)), text = own ?? await maybeTheirs(item as PromptItem, agentId, sources), when = { ...(at === undefined ? {} : { at }), ...(sent === null ? {} : { sent }) };
-    if (!text) continue;
-    const raw = (item as { text: string }).text, reply = replyWords(raw) !== raw;
+    const own = (item as { part?: true }).part ? null : await theirOwn(item as PromptItem, arrived ?? now, agentId, sources, saidInNew({ entries, start }, i, agentId, sources)), text = own ?? await maybeTheirs(item as PromptItem, agentId, sources), when = { ...(at === undefined ? {} : { at }), ...(sent === null ? {} : { sent }) };
+    const raw = (item as { text: string }).text, unproven = isUnproven(raw);
+    if (!text && !unproven) continue;
+    const reply = replyWords(raw) !== raw;
     const id = idsOf(item!)[0] ?? `seq-${e.seqStart}`, answers = own ? answersOf(own) : null;
     if (!answers) {
       const about = reply || aboutAnother(raw) ? "" : said, seen = !about || lines.every(await seenBefore(entries, i, agentId, sources));
-      out.push({ id, text: text.replace(/^\[voice \d+:\d\d\] /gm, ""), before: seen ? about : "", ...(seen ? {} : { unseen: about }), ...(own && !unsure ? {} : { maybe: true as const }), ...(!own && opens(i, String(item!.text)) ? { first: true as const } : {}), ...when });
+      out.push({ id, text: (text ?? "").replace(/^\[voice \d+:\d\d\] /gm, ""), before: seen ? about : "", ...(seen ? {} : { unseen: about }), ...(own && !unsure && !unproven ? {} : { maybe: true as const }), ...(isHeard(raw) && !own ? { heard: true as const } : {}), ...(unproven ? { unproven: true as const } : {}), ...(!own && !isHeard(raw) && !unproven && !(item as { part?: true }).part && opens(i, raw) ? { first: true as const } : {}), ...when });
       continue;
     }
     // A pick isn't their words, so it allows nothing; one that says no still takes back what they said before it.
     for (const a of answers) out.push(a.typed ? { id: `${id}:${a.id}`, text: a.typed, before: questionOf(a.id) ?? a.question, ...(unsure ? { maybe: true as const } : {}), ...when } : { id: `${id}:${a.id}`, text: a.picked, before: "", picked: true, ...when });
   }
   return out;
+}
+/**
+ * Whether the developer's last message was one that somebody else could have written, also when Follow-up's notices came
+ * after it: what the Assistant does on an agent's answer still comes from there. One of theirs that counts ends it. Throws
+ * when the chat can't be read.
+ */
+export const lastUnproven = async (read: (limit: number) => Promise<ChatTail>, agentId: string, sources: Sources, now: number): Promise<boolean> =>
+  !!(await theirMessages(read, agentId, sources, null, now, undefined, true)).findLast(m => !m.maybe || m.unproven)?.unproven;
+/**
+ * Joined messages one by one, and what the Assistant passed on of words that were heard: never more than a no. Only a
+ * row's own id says whose it is, so a part has none, and no record of its words makes it count.
+ */
+function apart(e: Entry): Entry[] {
+  const note = forwardNote(e.item), item = (note && isHeard(note.text) ? note : e.item) as { type?: string; text?: unknown } | null, parts = item?.type === "user_message" && typeof item.text === "string" ? partsOf(item.text) : [];
+  return parts.length > 1 ? parts.map(p => ({ ...e, item: { type: "user_message", text: p.text, part: true } })) : [item === e.item ? e : { ...e, item }];
+}
+/**
+ * heard-words-allow-nothing: whether all the developer said to this agent after `since` was only heard, so no answer can be
+ * recorded from it. Nothing said, or anything of theirs that counts: false. Throws when the chat can't be read.
+ */
+export const onlyHeard = async (...of: Parameters<typeof nothingCounts>): Promise<boolean> => (await nothingCounts(...of)).some(m => m.heard);
+/** Something said since that is nobody's answer: the developer's that doesn't count, or what the Assistant passed on without knowing whose it is. */
+type NoAnswer = Pick<Said, "heard" | "unproven"> & { unchecked?: true };
+/** All they said to it after `since`, when none of it counts; else nothing. Throws `TooFar` when the chat isn't kept back to `since`. */
+async function nothingCounts(read: (limit: number) => Promise<ChatTail>, agentId: string, sources: Sources, since: number, now: number): Promise<NoAnswer[]> {
+  let said: Said[] = [], passed: NoAnswer[] = [], whole = false;
+  for (const limit of [...TAILS, FAR]) {
+    said = (await theirMessages(async n => {
+      const tail = await read(n);
+      whole = tail.start || Date.parse(tail.entries[0]?.timestamp ?? "") <= since;
+      // Only here: to every other reader these are the Assistant's own message.
+      passed = tail.entries.flatMap(e => (Date.parse(e.timestamp ?? "") || now) > since ? nobodysWords(e.item) ?? [] : []);
+      return tail;
+    }, agentId, sources, null, now, undefined, limit)).filter(m => (m.at ?? now) > since);
+    if (whole || said.some(m => !m.maybe)) break;
+  }
+  if (!said.every(m => m.maybe)) return [];
+  const none: NoAnswer[] = [...said, ...passed];
+  // A message of nobody's known (a program's) doesn't say what stood before it.
+  if (!whole && !none.some(m => m.heard || m.unproven || m.unchecked)) throw new TooFar();
+  return none;
+}
+/** The question stands further back in the chat than Follow-up reads, so nobody looked at all that was said since. */
+class TooFar extends Error {}
+/** What the Assistant passed on without knowing whose words it is (`ASSISTANT_PREFIXES`), in each shape Paseo shows a message; null for anything else. */
+function nobodysWords(item: unknown): NoAnswer | null {
+  const i = item as { type?: string; text?: unknown; agentMessage?: { text?: unknown }; detail?: { text?: unknown } } | null;
+  const text = isAgentNote(i) ? i!.agentMessage?.text ?? i!.detail?.text : i?.type === "user_message" ? i.text : null;
+  if (typeof text !== "string") return null;
+  const bodies = (markedMessages(text.trim())?.map(m => m.body) ?? [text]).flatMap(b => b.split(ENVELOPE_SEPARATOR)).map(b => b.trim());
+  return bodies.some(b => b.startsWith(UNPROVEN_PREFIX)) ? { unproven: true } : bodies.some(b => b.startsWith(UNCHECKED_PREFIX)) ? { unchecked: true } : null;
+}
+/** record_answer's own check. */
+export async function requireAnswerNotHeard(read: (limit: number) => Promise<ChatTail>, agentId: string, sources: Sources, since: number, now: number, id: string): Promise<void> {
+  const open = `Nothing was recorded, and ${id === "card" ? "your card" : id} is still open:`;
+  const said = await nothingCounts(read, agentId, sources, since, now).catch(error => { throw new Error(error instanceof TooFar ? `${open} it stands too far back in your chat to see what the developer said since. Ask it again, or they answer it on the card.` : "Nothing was recorded: Follow-up couldn't read your chat to see what the developer said. Try again."); });
+  if (said.some(m => m.unproven)) throw new Error(`${open} since you asked, the developer only wrote through a Slack app that somebody else runs, so nobody can say that they wrote it. Tell them in one line what you understood, and that they answer it in Paseo.`);
+  if (said.some(m => m.unchecked)) throw new Error(`${open} the Assistant passed on something since you asked, and Follow-up couldn't check whether the developer wrote it. Tell them in one line what you understood, and that they answer it in Paseo.`);
+  if (said.some(m => m.heard)) throw new Error(`${open} since you asked, the developer only spoke, and spoken words can be misheard. Tell them in one line what you understood, and that they can press it on the card or type it.`);
 }
 /** On a line, under another agent's message or quoting an older one: "yes" and "it" are about that, not the Assistant's last message. */
 export const aboutAnother = (raw: string): boolean => raw.split("\n").some(l => l.startsWith(THREAD_MARK) && /^A reply to: |\(agent [^)]*\) sent the developer this/.test(l.slice(THREAD_MARK.length)));

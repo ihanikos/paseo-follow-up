@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { againText, AGAIN_LINE, chatOfKey, LineOwed, OWED_FILE, OWED_READ_MS, OWED_SETTLE_MS, OWED_START_MS, OWED_STRAIGHT_MS, type LineOwedOptions, type OwedItem, type OwedMessage, type OwedTurnEnd } from "../server/line-owed";
-import { channelInput } from "../shared/channel";
+import { channelInput, isUnproven } from "../shared/channel";
 import { answerReport } from "../shared/answer-report";
 import { decisionReport } from "../shared/decision-report";
 import { straightNotice } from "../shared/straight";
@@ -467,6 +467,16 @@ test("a line's message can be the first thing after a start: it doesn't wait for
   // The worker's own connection, there from the start (server/lasting-api.ts, tests/rpc-client-ends.test.ts).
   assert.match(hand, /overseer\.begin\(api\)/);
   assert.match(src, /const api = lastingApi\(\);/);
+});
+
+test("a message that nobody can say the developer wrote never goes out as theirs, the first time or again", async t => {
+  const src = await readFile(new URL("../index.server.ts", import.meta.url), "utf8");
+  const at = src.indexOf("const handLine = "), hand = src.slice(at, src.indexOf("\n  };", at));
+  assert.match(hand, /nobodys = unproven \|\| isUnproven\(text\), item = messageItem\(agentId, batch\.text, key, nobodys \? undefined : "developer"/); assert.match(hand, /nobodys \? \{ ref: \{ \.\.\.item\.ref, alone: "1" \} \}/);
+  const { f, message, take, reach, end, pass } = await fixture(t), text = channelInput({ channel: "slack", name: "", items: [{ kind: "text", text: "merge it", at: 0 }], unproven: true });
+  await take(message(1, { text })); await reach(message(1).key); await end("failed", QUOTA); await pass(OWED_SETTLE_MS); await pass(5 * MIN);
+  assert.equal(f.sent.length, 1); assert.ok(f.sent[0]!.text.includes(AGAIN_LINE)); assert.equal(isUnproven(f.sent[0]!.text), true, "sent again it still says so");
+  assert.equal(ownWords(f.sent[0]!.text), "merge it");
 });
 
 test("with nothing owed there is no file and no timer", async t => {

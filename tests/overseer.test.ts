@@ -14,6 +14,7 @@ import type { InboxRow } from "../shared/inbox";
 import { Inbox, type AgentInfo, type Directory } from "../server/inbox";
 import { classify, type Ledger, type Sources } from "../server/inbox-classifier";
 import { PaseoGateway, type Agent, type Daemon, type withDaemon } from "../server/daemon";
+import { theirOwn } from "../server/start-workspace";
 import { Overseer, assistantProjectName, assistantTitle, type OverseerPaseo } from "../server/overseer";
 import type { Obligation, State } from "../shared/model";
 import { pr, snapshot, workspace } from "./fixtures";
@@ -203,13 +204,14 @@ async function overseerFixture(t: any, rows: InboxRow[], tails: Record<string, u
   const fake = fakePaseo({ a1: { workspaceId: "w1" }, a2: { workspaceId: "w2" } }, tails);
   if (extra.start !== false) { await overseer.start(fake.paseo); await overseer.naming; }
   const ov = (await overseer.state()).agentId!;
-  return { dir, overseer, ledger, ...fake, ov };
+  return { dir, overseer, ledger, ...fake, ov, tails };
 }
 const sources = (ledger: Ledger): Sources => ({ ledger: async () => ledger, defer: async () => false, session: async () => false, schedule: async () => false });
 
 test("forwarded-message rule end to end: a reply to the open ask reads as the developer, a new task as Follow-up", async t => {
   const flaggedRow = row("a1", { workspaceId: "w1", needs: { reasons: [{ reason: "finished", at: at(9), detail: "Pick A or B", dedupeKey: "d" }], since: at(9) } });
-  const f = await overseerFixture(t, [flaggedRow, row("a2", { workspaceId: "w2" })]);
+  const tails: Record<string, unknown[]> = {}, f = await overseerFixture(t, [flaggedRow, row("a2", { workspaceId: "w2" })], tails);
+  tails[f.ov] = [{ type: "user_message", messageId: typedId(), text: "option B for Moss" }];
   const reply = await f.overseer.act(f.paseo, f.ov, "send_to_agent", { agentId: "a1", text: "use option B", reply_to_ask: true }) as { clearsNeedsYou: boolean; workspace: string };
   assert.equal(reply.clearsNeedsYou, true); assert.equal(reply.workspace, "Moss");
   assert.equal(f.sent[0].text, "From the developer via the Assistant: use option B");
@@ -219,6 +221,43 @@ test("forwarded-message rule end to end: a reply to the open ask reads as the de
   assert.equal(await classify({ text: f.sent[1].text, messageId: f.sent[1].messageId }, "a1", NOW, sources(f.ledger)), "follow-up", "a new task doesn't answer the open ask");
   await assert.rejects(f.overseer.act(f.paseo, "a2", "send_to_agent", { agentId: "a1", text: "x" }), /Assistant only/, "only the Assistant may forward");
   await assert.rejects(f.overseer.act(f.paseo, f.ov, "send_to_agent", { agentId: f.ov, text: "x" }), /That's you/);
+});
+
+test("somebody else runs the Slack app: what the Assistant passes on of such a message says so and answers no ask", async t => {
+  const flagged = () => row("a1", { workspaceId: "w1", needs: { reasons: [{ reason: "finished", at: at(9), detail: "Merge #12?", dedupeKey: "d" }], since: at(9) } });
+  const slack = (unproven: boolean, n = 1, kind: "text" | "voice" = "text") => ({ type: "user_message", messageId: `0b1f8c1e-1111-4111-8111-11111111111${n}`, text: channelInput({ channel: "slack", name: "", items: [{ kind, ...(kind === "voice" ? { seconds: 4 } : {}), text: "Tell Moss: yes, merge #12", at: NOW }], unproven }) });
+  const notice = { type: "user_message", messageId: "n1", text: "Follow-up notice: an answer for the developer, asked in this chat:\n\n[thread] They asked: is it safe?\n[thread] Export answered: yes" };
+  const typed = { type: "user_message", messageId: typedId(), text: "tell Moss: yes, merge #12" }, said = { type: "assistant_message", text: "On it." }, MARK = /^From the Assistant\. Nobody can say that the developer wrote this/, PLAIN = /^From the developer via the Assistant: /;
+  // `from`: the first row of the turn it answers. null: this worker didn't see it start.
+  for (const [what, tail, from, counts, mark] of [
+    ["typed", [typed], 0, true, false], ["Slack, proven", [slack(false)], 0, true, false], ["Slack, unproven", [slack(true)], 0, false, true], ["a voice clip, unproven", [slack(true, 3, "voice")], 0, false, true],
+    ["unproven and typed in one turn", [slack(true), typed], 0, false, true], ["typed and unproven in one turn", [typed, slack(true)], 0, false, true],
+    ["behind another message in its row, then typed", [{ ...slack(true), text: `Export is done.\n\n${slack(true).text}` }, typed], 0, false, true], ["only its line, quoted", [{ ...typed, text: `${typed.text}\n${slack(true).text.split("\n")[2]}` }], 0, true, false],
+    ["unproven and proven in one turn", [slack(true, 2), slack(false)], 0, false, true], ["unproven, answered, then typed", [slack(true), said, typed], 2, true, false],
+    ["unproven, then a notice", [typed, said, slack(true), said, notice], 4, false, true], ["the same, start not seen", [typed, said, slack(true), said, notice], null, false, true],
+    ["unproven, typed later, then a notice", [slack(true), said, typed, said, notice], 4, false, false],
+  ] as const) for (const reply of [true, false]) {
+    const tails: Record<string, unknown[]> = {}, f = await overseerFixture(t, [flagged()], tails, { turnStart: () => from === null ? null : NOW - 60_000 + from * 1_000 }), name = `${what}, ${reply ? "an answer" : "a new task"}`;
+    f.paseo.agents.ref = (ref => (id: string) => { const h = ref(id); if (id === f.ov) h.timeline.refetch = async () => ({ entries: tail.map((item, n) => ({ ...chatRow(item, NOW - 60_000 + n * 1_000), seqStart: n })), hasOlder: false }); return h; })(f.paseo.agents.ref);
+    f.ledger.push({ agentId: f.ov, messageId: slack(false).messageId, at: new Date(NOW).toISOString(), by: tail.some(x => x === tail[tail.length - 1] && "text" in x && x.text === slack(false).text) ? "developer" : undefined } as never);
+    const r = await f.overseer.act(f.paseo, f.ov, "send_to_agent", { agentId: "a1", text: "merge #12", ...(reply ? { reply_to_ask: true } : {}) }) as { clearsNeedsYou: boolean; askOpen?: true; askOpenWhy?: string; next: string }, sent = f.sent.at(-1)!;
+    assert.match(sent.text, mark ? MARK : PLAIN, name); assert.equal(r.clearsNeedsYou, reply && counts, name); assert.equal(!!r.askOpen, reply && !counts, name);
+    if (reply && mark) { assert.match(r.askOpenWhy!, /Somebody else runs this Slack app/, name); assert.match(r.next, /still open/, name); }
+    assert.equal(f.ledger.find(l => l.messageId === sent.messageId)?.by === "developer", reply && counts, name);
+    assert.equal(!!await theirOwn({ type: "user_message", text: sent.text, messageId: sent.messageId! }, NOW, "a1", sources(f.ledger)), reply && counts, `${name}: allows a step there`);
+  }
+  // What came before its turn couldn't be read, twice: nobody looked, so it says that. Read at the second try, nothing changes.
+  for (const [fails, head] of [[2, /^From the Assistant\. Follow-up couldn't check/], [1, MARK]] as const) {
+    let left = fails;
+    const f = await overseerFixture(t, [flagged()], {}, { turnStart: () => NOW - 60_000 + 4_000 }), tail = [typed, said, slack(true), said, notice];
+    f.paseo.agents.ref = (ref => (id: string) => { const h = ref(id); if (id === f.ov) h.timeline.refetch = async (o?: { limit?: number }) => { if ((o?.limit ?? 0) > 100 && left-- > 0) throw new Error("Timeout"); return { entries: tail.map((item, n) => ({ ...chatRow(item, NOW - 60_000 + n * 1_000), seqStart: n })), hasOlder: false }; }; return h; })(f.paseo.agents.ref);
+    const r = await f.overseer.act(f.paseo, f.ov, "send_to_agent", { agentId: "a1", text: "merge #12", reply_to_ask: true }) as { clearsNeedsYou: boolean; askOpen?: true };
+    assert.match(f.sent.at(-1)!.text, head); assert.deepEqual([r.clearsNeedsYou, r.askOpen], [false, true]);
+  }
+  // One that comes back with an answer: the same words at its head, and the request still in it.
+  const f = await overseerFixture(t, [flagged()], {}, { relay: async () => ({ id: "ctx-0badc0de" }) } as never); f.paseo.agents.ref = (ref => (id: string) => { const h = ref(id); if (id === f.ov) h.timeline.refetch = async () => ({ entries: chatRows([slack(true)], NOW) }); return h; })(f.paseo.agents.ref);
+  await f.overseer.act(f.paseo, f.ov, "send_to_agent", { agentId: "a1", text: "is #12 safe?", question: true });
+  assert.match(f.sent.at(-1)!.text, MARK); assert.equal(parseRelay(f.sent.at(-1)!.text)?.requestId, "ctx-0badc0de");
 });
 
 test("the Assistant is created once in its own labelled workspace, its digest is written, and an archived one comes back with a handoff", async t => {

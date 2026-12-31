@@ -629,6 +629,70 @@ member stay while off.
 - **Tokens never leave the line.** They ride the Authorization header, never a URL; the socket's URL carries a
   ticket and is cut out of errors too. Every error, log line and status goes through `redactAll`.
 
+### Slack: one owner
+
+Slack hands each message to any one open connection of an app, so two plugins connected to one app lose messages to each
+other. The app can move to the Slack plugin (`paseo-slack`), so both read one small record before every connect:
+`plugin-data/slack-line/<app id>.json` (`server/line-owner/index.ts`, `LineOwner`; `server/line-owner/files.ts` writes it).
+
+- **No record, nothing changes.** There is none until somebody moves the app, and then the line connects as it always
+  did. It never writes one by itself.
+- **Not its app, no connection.** The socket is `held`: nothing is asked of Slack, and what was already in the journal is
+  still handled. With a record, it is also read before each ack: an event that arrives after the app changed hands is
+  neither kept nor acked, so Slack sends it to the new owner. Nor is one whose connection ended before it was saved, or
+  one nobody could say it for: then the connection closes and the record is asked again.
+- **A move is tried first.** The record then names the new owner, the old one and until when. The new one confirms by
+  creating `<app id>.<trial>.decided`, which can be created only once. When the time is up unconfirmed, the old one
+  creates it instead and connects again, also when the new one was removed or crashed. It is linked into place whole, so on
+  a disk without hard links no app is given away, and the answer says why (`hardLinksWork`).
+- **A record that can't be read connects nobody.** The status says so, and it is read again with backoff.
+
+### Slack: moved
+
+Paseo for Slack (`paseo-slack`, id `slack`) can hold the app instead, for Follow-up and other plugins. Its page moves the app
+there and back (invariant 1424, `slack-app-moves-whole`); without that plugin nothing here is loaded, asked or written.
+`shared/slack-line.ts` has the messages both sides send, `server/slack-handover.ts` (`SlackHandover`) this side of it.
+
+- **There.** The plugin asks `follow.slack-handover` to `give`: the connection closes, the record names the plugin for the
+  time it asked for, and the answer says which app, member and DM, where the tokens are, and which messages are handled
+  (each by its `ts`; one that is saved and not yet delivered counts, and is delivered from here). Asked again during the
+  same move, the answer is the same. With over 1,000 messages still to handle here nothing is given yet. It is given to the plugin `slack` only. Once the plugin confirmed the record and
+  nothing waits in the journal, the two tokens are renamed `*.moved`: kept for the way back, never connected with.
+- **A move that isn't confirmed** ends by itself (above) and the line connects with its own tokens.
+- **Then the plugin passes messages and presses on** to `follow.slack-in`, which answers once they are saved. They go the
+  way every DM goes. Only the line's own app and member count; another member only when the plugin itself says it answers
+  them (they sent the code there). Who gets new messages doesn't count: a thread that began here still comes here. The same message twice, by any way, is handled once (`stamps`).
+- **An app that several people share** has no move: the plugin writes the record when this computer joins and removes it when
+  it leaves. So Follow-up offers itself (`slack.take`) only to a plugin whose `slack.status` says `shared: true`, at its start
+  and whenever the plugin looks. An older plugin is offered nothing
+  and given no app (nor is one that doesn't say), so Follow-up can't be chosen there.
+- **Answers that don't count yet.** Whoever runs a shared app could write or press in somebody's name. So on an app that
+  somebody else runs, the plugin marks what it passes on `unproven`, until the person switches on "My answers in Slack count"
+  in its settings. An unproven message reaches the Assistant alone and as nobody's own words, so it allows nothing: no
+  merge, no start, no step on a pull request, typed or as a voice clip. An unproven press, or a letter for a decision,
+  answers nothing, and the thread says why. While the plugin says `counts: false`, a decision goes out without buttons and with a link to its
+  workspace in Paseo, or to the Assistant's chat for its own (`server/slack-asks.ts`). An agent can't call `follow.slack-in`.
+  The message says so under its header (`UNPROVEN_INPUT`), and what the Assistant passes on opens with that too when such a
+  message is among those it is answering (`theirMessages`, `heard-words-allow-nothing` in [ai-roles.md](ai-roles.md)), or was
+  the last one before a notice that it answers now (`lastUnproven`). It answers no open ask then, also beside a message of
+  theirs that counts, and `record_answer` refuses while that is all they said since the ask. "Started" comes without Undo.
+- **A typed answer that comes late** (`late`, over 10 minutes after it was written) answers no decision: it could be for an
+  earlier one in that thread. It goes on as words, with its own time.
+- **Answers go out through the plugin** (`slack.send`, `slack.edit`, `SlackChannel.via`), with one key for every try, so a
+  try whose answer got lost is never posted twice. A message sent before the move is still changed with the kept bot
+  token. A picture or voice clip is read from the copy the plugin made (`slack.file`), only inside its own folder.
+- **Back.** The plugin gives the record back and tells what it handled (`take`). The line connects, reads back and only
+  then confirms, so a way back that fails leaves the app with the plugin. New messages are handled as soon as it connects;
+  reading back waits for `take`, at most 30 seconds (`lent`), so what the plugin handled isn't handled here again.
+- **Reading back** (`server/slack-read-back.ts`): after each connect with a record there, the DM, the newest 20 threads
+  and as many of those the plugin handed back are read from the last handled message, at most a day. A message that has the app's answer, the one-time code and what
+  the plugin still passes on stay out. Where to read from is saved before anything new is handled, so a restart goes on;
+  when it can't be saved the connection closes and tries again.
+- **What the card says** (`moved` in `slack_status`): moving, connected through the plugin, another agent gets the
+  messages, the plugin isn't connected, isn't running, or didn't answer. A plugin that couldn't be asked is never called
+  gone. When it is gone or doesn't use the app, **Connect here again** (`slack_act` `connect` without files) takes the app
+  back with the kept tokens, unless they are another app's than the line has now; while it uses the app, that and pasting the tokens again are refused with why.
+
 ### The tokens
 
 The worker takes them two ways and checks them the same: the bot token with `auth.test` (which names the workspace and
@@ -870,6 +934,6 @@ waits while it transcribes). The clip goes to text through the same dictation en
 ### Tests
 
 `tests/support/fake-slack.ts` is a local fake of Slack on 127.0.0.1: `auth.test`, `apps.connections.open`,
-`chat.postMessage` and `chat.update`, and a Socket Mode WebSocket (a minimal RFC 6455 server, no dependency) that
+`chat.postMessage`, `chat.update`, `conversations.history` and `conversations.replies`, and a Socket Mode WebSocket (a minimal RFC 6455 server, no dependency) that
 says hello, sends envelopes, records acks and can ask for a refresh, drop the socket, withhold hello or revoke the
 tokens. Tests and CI never call the real Slack; every id, name and token in them is invented.

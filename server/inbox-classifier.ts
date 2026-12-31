@@ -31,6 +31,8 @@ export type Sources = {
   typed?: (agentId: string, text: string, at: number, again?: boolean) => Promise<string | null>;
   /** For a message sent with Dictation: a time, in ms, before which they hadn't sent it. */
   notBefore?: (agentId: string, text: string, at: number) => Promise<number | null>;
+  /** Whether the voice plugin says that it sent this very message and that it counts like a typed one (`voucher`, server/sent-records.ts). */
+  vouched?: (agentId: string, message: string, text: string) => Promise<boolean>;
 };
 export const WINDOW_MS = 10_000;
 

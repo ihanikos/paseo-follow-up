@@ -7,13 +7,16 @@ import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { ANSWERS_FILE, AnswersBack, type AnswerRequest } from "../server/answers-back";
 import { NotRead } from "../server/kept-file";
+import { LineOwner } from "../server/line-owner/index";
 import { RELAY_FILE, RelayReturn, type RelayRequest } from "../server/relay-return";
+import { SlackChannel } from "../server/slack";
 import { SlackInbound } from "../server/slack-inbound";
 import { appKey, MAX_TRIES, SlackSocket } from "../server/slack-socket";
 import { TelegramChannel } from "../server/telegram";
 import { TelegramInbound } from "../server/telegram-inbound";
 import { botKey, TelegramPoller } from "../server/telegram-poller";
-import { dmEvent, FAKE_DEVELOPER, fakeSlack } from "./support/fake-slack";
+import { SLACK_PLUGIN } from "../shared/slack-line";
+import { dmEvent, FAKE_APP, FAKE_BOT_USER, FAKE_DEVELOPER, FAKE_TEAM, fakeSlack } from "./support/fake-slack";
 import { fakeTelegram } from "./support/fake-telegram";
 import { tempDir } from "./support/store-temp-dir";
 import { until } from "./support/until";
@@ -129,6 +132,24 @@ test("Slack: a press's answer goes out once the settings can be read, in the fir
   await line.press({ channel: "slack", key: "press-1", dm: "D1", ts: "1.1", user: FAKE_DEVELOPER, value: "qa:1:0" } as never);
   assert.deepEqual(sent, []);
   off = false;
+  await until(() => sent.length > 0, "the answer");
+  assert.deepEqual([sent, pressed], [["That option is gone."], 1]);
+});
+
+test("Slack: with the app at the Slack plugin, a press's answer goes out once the record of who has it can be read", async t => {
+  const directory = await tempDir(t, "line-lost-moved-"), owners = join(directory, "owners"), logs: string[] = [], sent: string[] = []; let pressed = 0;
+  await save(join(directory, "line.json"), { version: 1, name: "Acme", app: FAKE_APP, team: FAKE_TEAM, user: FAKE_DEVELOPER, bot: { userId: FAKE_BOT_USER }, dropped: { count: 0, lastAt: null }, code: null });
+  await new LineOwner({ directory: owners, me: SLACK_PLUGIN }).claim(FAKE_APP);
+  const line = new SlackChannel({ directory, secretsDirectory: directory, ownerDirectory: owners,
+    call: async (rpc: string, input: unknown) => { assert.equal(rpc, "slack.send"); sent.push((input as { text: string }).text); return { status: "ok", value: { v: 1, sent: true, dm: "D1", ts: "2.1", refused: null } }; } } as never);
+  const inbound = new SlackInbound({ directory, retryMs: 5, log: (l: string) => { logs.push(l); }, app: async () => "app-1", member: async () => FAKE_DEVELOPER, deliver: async () => {}, withApi: line.withApi.bind(line),
+    decide: { claims: async () => false, typed: async () => null, press: async () => ++pressed > 1 ? "Already answered." : "That option is gone." } } as never);
+  t.after(async () => { inbound.stop(); await line.stop(); });
+  const back = await unreadable(join(owners, `${FAKE_APP}.json`));
+  await inbound.press({ channel: "slack", key: "press-1", dm: "D1", ts: "1.1", user: FAKE_DEVELOPER, value: "qa:1:0" } as never);
+  assert.deepEqual(sent, []);
+  assert.ok(logs.length > 0 && logs.every(l => !l.includes(directory)), "said, without a path");
+  await back();
   await until(() => sent.length > 0, "the answer");
   assert.deepEqual([sent, pressed], [["That option is gone."], 1]);
 });

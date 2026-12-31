@@ -166,3 +166,36 @@ test("slack socket: a backoff carries its reason as a short code, so Settings ca
   }
   for (const code of ["network", "closed", "no_hello", "service_unavailable", "fatal_error", "request_timeout"]) assert.ok(slackBackoffReason(code), code);
 });
+
+const RECORDED = { may: true, again: null, recorded: true } as const;
+test("slack socket: when a gap can't be written down the connection closes, and nothing is taken before it is", async t => {
+  const fake = await fakeSlack(); t.after(() => fake.close());
+  const dir = await tempDir(t, "slack-sock-"); let hellos = 0;
+  const { s, got, logs } = socket(fake, dir, { may: async () => RECORDED, onHello: async () => { if (++hellos < 3) { fake.push("events_api", dmEvent(`too early ${hellos}`)); throw new Error("disk full"); } } });
+  s.start(); t.after(() => s.stop());
+  await until(() => hellos === 3 && s.status().state === "connected", "noted at the third try");
+  assert.deepEqual([fake.acks(), got.length, fake.sockets.length], [[], 0, 3], "Slack sends them again");
+  assert.ok(logs.some(l => l.includes("a gap couldn't be written down: disk full")));
+  const id = fake.push("events_api", dmEvent("now")); await until(() => got.length === 1 && fake.acks().includes(id), "taken");
+});
+test("slack socket: when nobody can say whose app it is the connection closes, and it is asked again", async t => {
+  const fake = await fakeSlack(); t.after(() => fake.close());
+  const dir = await tempDir(t, "slack-sock-"); let unread = false;
+  const { s, got } = socket(fake, dir, { may: async () => { if (unread) throw new Error("can't read it"); return RECORDED; } });
+  s.start(); t.after(() => s.stop());
+  await until(() => s.status().state === "connected", "connected");
+  unread = true; fake.push("events_api", dmEvent("whose?"));
+  await until(() => fake.open() === 0 && /can't read who has this Slack app/.test(s.status().lastError ?? ""), "closed, and it says why");
+  unread = false; await until(() => fake.open() === 1 && s.status().state === "connected", "connected again");
+  assert.deepEqual([got.length, fake.acks()], [0, []]);
+});
+test("slack socket: an event that was still being asked about when the line stopped is not saved", async t => {
+  const fake = await fakeSlack(); t.after(() => fake.close());
+  const dir = await tempDir(t, "slack-sock-"); let say: (() => void) | null = null, hold = false;
+  const { s, got } = socket(fake, dir, { may: async () => { if (hold) await new Promise<void>(resolve => { say = resolve; }); return RECORDED; } });
+  s.start(); t.after(() => { hold = false; say?.(); return s.stop(); });
+  await until(() => s.status().state === "connected", "connected");
+  hold = true; fake.push("events_api", dmEvent("between two")); await until(() => say !== null, "asked");
+  const stopping = s.stop(); hold = false; say!(); await stopping; await (s as unknown as { taking: Promise<void> }).taking;
+  assert.deepEqual([s.waiting(), got, fake.acks()], [[], [], []], "Slack gives it to whoever has the app next");
+});
