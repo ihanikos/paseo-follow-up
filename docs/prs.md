@@ -467,10 +467,10 @@ rerunning checks, and turning off a merge or leaving a queue, which needs a `rea
   with that switch, an existing one when it fits; a new one keeps the repositories it was said in (`answered`), and the next Always there changes that same one.
 - **Settings that let agents do more** (`set_pr_workflow`, `use_host_settings`) take the same press when an agent
   changes them. The card (`server/workflow-gains.ts`) has a short title: up to three steps by name, or "Let agents
-  handle and merge pull requests in your own repositories by themselves", merging always by name. Its text lists the steps
+  handle and merge your pull requests in your own repositories?", merging always by name. Its text lists the steps
   once for all places that get the same, with repositories as a count and a few names, and then what else changes. The
   whole list of places stays in what the press is held to. An Assistant's card keeps its own sentence while that fits and
-  takes this text when it doesn't. The press says that it stays until they change it in Settings, not "Only this, once".
+  takes this text when it doesn't. The press says that it stays until they change it in Settings, not "Only this, once", and nothing the title and the list say already.
 - **A press on a setting's card changes its own part** (invariant `a-press-changes-its-own-part`, `ownPart` in
   `server/workflow-words.ts`; the Assistant's cards too). Two cards about one repository can be open at once, so what the
   other one changed doesn't stop this one:

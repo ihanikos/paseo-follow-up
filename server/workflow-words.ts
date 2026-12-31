@@ -106,12 +106,12 @@ export function workflowWords(change: SetPrWorkflowInput, { config, logins }: Wo
   }
 
   // The workflows it names: what each holds, and what goes away.
-  const flows: Workflow[] = [], held: string[] = [], does: string[] = [], now: string[] = [];
+  const flows: Workflow[] = [], held: string[] = [], does: string[] = [], now: string[] = [], /** Which workflow where, of `does`. */ sets: string[] = [];
   // What it is now goes into the comparison too: a card that says "now squash" is wrong once somebody chose otherwise.
   const was: unknown[] = [];
   const show = (w: Workflow, old?: Workflow) => { if (flows.includes(w)) return; flows.push(w); if (old) { const { id: _id, ...held } = old; was.push(held); } const before = old && old.name !== w.name ? old.name : undefined; held.push(`"${w.name}"${before ? ` (now "${before}")` : ""} holds: ${holds(w)}.`); };
   const uses = (c: PrWorkflowConfig, repo: string) => workflowFor(c, repo, logins).workflow;
-  if (named && change.workflow !== undefined && uses(config, named).id !== uses(next, named).id) { does.push(`use the workflow "${uses(next, named).name}" in ${named}`); show(uses(next, named), uses(config, named)); }
+  if (named && change.workflow !== undefined && uses(config, named).id !== uses(next, named).id) { does.push(`use the workflow "${uses(next, named).name}" in ${named}`); sets.push(`"${uses(next, named).name}" for ${named}`); show(uses(next, named), uses(config, named)); }
   // The same workflow either way, but picked for it or by the rule: a later change of the rule tells them apart.
   const picks = (c: PrWorkflowConfig) => named ? c.repos[repoKey(named)]?.workflow ?? null : null, pick = change.workflow !== undefined && !does.length && picks(config) !== picks(next);
   if (named && pick) {
@@ -119,7 +119,7 @@ export function workflowWords(change: SetPrWorkflowInput, { config, logins }: Wo
     does.push(kept ? `keep ${named} on the workflow "${w.name}", whatever the rule says` : `let ${named} follow the rule for its workflow`);
     now.push(kept ? `Now it follows the rule, which picks "${w.name}" too.` : `Now "${w.name}" is picked for it, and the rule picks "${w.name}" too.`); show(w);
   }
-  for (const k of ["own", "other"] as const) if (change.rule?.[k] && config.rule[k] !== next.rule[k]) { does.push(`use the workflow "${workflowById(next, next.rule[k]).name}" in ${rule(k).name}`); show(workflowById(next, next.rule[k]), workflowById(config, config.rule[k])); }
+  for (const k of ["own", "other"] as const) if (change.rule?.[k] && config.rule[k] !== next.rule[k]) { does.push(`use the workflow "${workflowById(next, next.rule[k]).name}" in ${rule(k).name}`); sets.push(`"${workflowById(next, next.rule[k]).name}" for ${rule(k).name}`); show(workflowById(next, next.rule[k]), workflowById(config, config.rule[k])); }
   if (given.define) { const made = next.workflows.find(w => !config.workflows.some(x => x.id === w.id)); if (made) { does.push(`make the workflow "${made.name}"`); show(made); } }
   if (given.edit) { const was = findWorkflow(config, given.edit.workflow), now = was && next.workflows.find(w => w.id === was.id); if (was && now && JSON.stringify(was) !== JSON.stringify(now)) { does.push(`change the workflow "${was.name}"`); show(now, was); } }
   const gone = given.delete ? findWorkflow(config, given.delete.workflow)?.name : undefined;
@@ -133,7 +133,7 @@ export function workflowWords(change: SetPrWorkflowInput, { config, logins }: Wo
   const label = [...lets.map(l => l.label), ...besides], sentence = (of: string[]) => of.length ? `${of[0]![0]!.toUpperCase()}${of.join(", and ").slice(1)}` : "";
   // Where stands on each line, unless the label says that very place.
   const lines = alone ? [] : [...now, ...new Set(lets.map(l => l.was)), ...rest.map(r => `${r.text}${one && !does.length ? "" : ` for ${r.where}`}.`), ...held];
-  return { label: sentence(label), detail: lines.join(" "), besides: sentence(besides), other: rest.some(r => !r.freed), rest: rest.map(r => ({ name: r.name, text: `${r.text} for ${r.where}.` })),
+  return { label: sentence(label), detail: lines.join(" "), besides: sets.length && sets.length === besides.length ? `This sets the workflow ${andList(sets)}` : sentence(besides), other: rest.some(r => !r.freed), rest: rest.map(r => ({ name: r.name, text: `${r.text} for ${r.where}.` })),
     exact: { places: places.map(p => [p.name, p.was, p.now]), flows: flows.map(({ id: _id, ...w }) => w), was, gone: gone ?? null, ...(pick ? { pick: [picks(config), picks(next)] } : {}), lets: places.map(p => [p.name, gained(p.was, p.now)]) } };
 }
 

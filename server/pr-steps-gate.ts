@@ -360,13 +360,15 @@ export class StepGate {
 
 function stepCard(w: Workspace, act: FrozenAct, caller: string, mode: QuestionMode, at: string, always: Always | null): Question {
   const keys = act.items.map(i => i.key), once = (act.args as Partial<StepArgs>).tool === SHELL_STEP, again = `The agent runs its command again: ${act.label.replace(/^./, c => c.toLowerCase())}.`, pr = keys.length === 1 ? w.prs.find(p => p.key.toLowerCase() === keys[0]!.toLowerCase()) : undefined;
-  const title = questionTitle(clipText(`${act.label}?`, QUESTION_ASK_TITLE_MAX)), about = pr?.snapshot?.title;
+  const title = questionTitle(clipText(`${act.label}?`, QUESTION_ASK_TITLE_MAX)), about = pr?.snapshot?.title, stays = LOOSENS.includes((act.args as Partial<StepArgs>).tool as AgentTool);
+  // A setting's title and list say it all; only a title that was cut is said whole again.
+  const setting = title === `${act.label}?` ? STAYS : `${STAYS} ${act.label}.`;
   return {
     // What every row and message shows beside the buttons is what the press does; why it asks stands under it (`background`).
     id: nextQuestionId(w.questions), title, question: title,
-    options: [{ letter: "A", label: once ? ALLOW_ONCE : DO_IT, consequence: clipText(LOOSENS.includes((act.args as Partial<StepArgs>).tool as AgentTool) ? `${STAYS} ${act.label}.` : `${once ? again : `${act.label}.`} Only this, once.`, 600) }, { letter: "B", label: NOT_NOW, consequence: "Nothing happens, and it isn't asked again by itself." },
+    options: [{ letter: "A", label: once ? ALLOW_ONCE : DO_IT, consequence: clipText(stays ? setting : `${once ? again : `${act.label}.`} Only this, once.`, 600) }, { letter: "B", label: NOT_NOW, consequence: "Nothing happens, and it isn't asked again by itself." },
       ...(always ? [{ letter: "C", label: ALWAYS, consequence: clipText(`${once ? again : "Does it now."} ${alwaysWords(always)}`, 600), always: alwaysSaid(always) }] : [])],
-    recommend: null, big: null, background: clipText(textsOf([about ? `"${about}".` : null, act.detail, `An agent would like to do this. ${WHY}`], "\n"), 1900), links: keys.flatMap(k => prKeyUrl(k) ? [{ url: prKeyUrl(k)!, label: clipText(`Open ${k}`, 200) }] : []).slice(0, 10),
+    recommend: null, big: null, background: clipText(textsOf([about ? `"${about}".` : null, act.detail, stays && act.detail ? null : `An agent would like to do this. ${WHY}`], "\n"), 1900), links: keys.flatMap(k => prKeyUrl(k) ? [{ url: prKeyUrl(k)!, label: clipText(`Open ${k}`, 200) }] : []).slice(0, 10),
     prKey: pr?.key ?? null, taskId: null, taskRevision: null, askedBy: caller, askedAt: at, mode, answer: null, closed: null, via: "ask",
     acts: [{ ...act, letter: "A", state: "held" }, ...(always ? [{ ...act, id: randomUUID(), /* A message in Telegram or Slack says this under the button. */ detail: [act.detail, alwaysWords(always)].filter(Boolean).join(" "), args: { ...act.args, always }, letter: "C", state: "held" as const }] : [])],
   };

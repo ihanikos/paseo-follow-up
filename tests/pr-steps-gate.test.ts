@@ -69,7 +69,7 @@ async function world(t: TestContext, o: { config?: ReturnType<typeof emptyPrWork
     tails: async (_key, want) => ({ open: !w.closed, threads: new Map(want.map(id => [id, { resolved: false, canReply: true, canResolve: true, comments: [{ id: "c1", author: "dana", body: "Please rename this", at: clock - 60_000 }] }])) }) });
   t.after(() => answers.stop());
   const cards = (at: string | undefined = "workspace") => new CardActs({ ...(at === ASSISTANT_KEY ? {} : { at }), store, reachable: async () => true, asked: () => undefined, send: async id => { w.sent.push(id); }, retryMs: 5,
-    dry: (tool, args) => tool === "pr_answers" ? answers.plan(args as never) : stepPlan(args as StepArgs, { always: async change => { if (w.saveFails) throw new Error("The disk is full"); const { answered, ...input } = change; applyChange(w.config, input, ["sam"], answered); }, dry: (by, tool, given) => press.dry(by, tool, given), context, heads: async () => new Map([[KEY, w.head]]), setting: async () => ({ label: "Change it", items: [{ key: "workflow", name: "changing it", exact: "x" }] }) }),
+    dry: (tool, args) => tool === "pr_answers" ? answers.plan(args as never) : stepPlan(args as StepArgs, { always: async change => { if (w.saveFails) throw new Error("The disk is full"); const { answered, ...input } = change; applyChange(w.config, input, ["sam"], answered); }, dry: (by, tool, given) => press.dry(by, tool, given), context, heads: async () => new Map([[KEY, w.head]]), setting: async tool => ({ label: "Change it", ...(tool === "set_pr_workflow" ? { detail: "In example/app, agents then do this without asking you:\n- Merge" } : {}), items: [{ key: "workflow", name: "changing it", exact: "x" }] }) }),
     world: async () => ({ state: await store.snapshot(), rows: [], now: clock, timeZone: null, workflows: null }) });
   let runner = cards();
   const gate = new StepGate({ assistant: async c => c === o.assistant, holder: async () => (await store.snapshot()).workspaces.find(x => x.enable_tracking) ?? null, store, mode: async () => "work-around", asked: () => undefined, now: () => clock, mine: async () => w.mine,
@@ -389,11 +389,11 @@ test("the title of a card that lets agents do more is short and whole for every 
       if (on.includes("merge")) assert.match(said, /^Let agents (?:handle and )?merge/, "merging is always said by name");
     }
   }
-  const every = title([{ place: "example/app", steps }]); assert.equal(every, "Let agents handle and merge pull requests in example/app by themselves?");
+  const every = title([{ place: "example/app", steps }]); assert.equal(every, "Let agents handle and merge your pull requests in example/app?");
   const now = emptyPrWorkflowConfig(), change = { repo: "example/app", review: "none", steps: { comment: "agent", close: "agent" } } as const, next = structuredClone(now); applyChange(next, change, ["sam"]);
   const words = workflowWords(change, { config: now, logins: ["sam"] }); assert.ok(words && typeof words !== "string");
   const all = gains(now, next, ["example/app"], ["sam"]), card = gainsSaid({ label: words.label, detail: words.detail, items: [] }, all, words);
-  assert.equal(card.label, "Let agents handle and merge pull requests in example/app by themselves");
+  assert.equal(card.label, "Let agents handle and merge your pull requests in example/app");
   assert.ok(card.detail!.startsWith("In example/app, agents then do this without asking you:\n- Merge\n- Mark ready for review\n- Comment\n"), card.detail);
   assert.ok(`${words.label}?`.length > QUESTION_ASK_TITLE_MAX, "the whole sentences were too long for a title");
 });
@@ -401,7 +401,7 @@ test("the title of a card that lets agents do more is short and whole for every 
 test("a card for a setting says that it stays; only a single step's says once", async t => {
   for (const [tool, args] of [["set_pr_workflow", { repo: "example/app", review: "none" }], ["use_host_settings", { host: "laptop" }], ["pr_batch", batch("ready")]] as const) {
     const f = await world(t), out = await f.act(tool, args), says = (await f.questions()).find(q => q.id === out.card)!.options[0]!.consequence!;
-    if (tool === "pr_batch") assert.match(says, /Only this, once\.$/); else { assert.match(says, /^Stays until you change it in Settings\. ./); assert.doesNotMatch(says, /once/i, tool); }
+    if (tool === "pr_batch") assert.match(says, /Only this, once\.$/); else { const q = (await f.questions()).find(q => q.id === out.card)!; assert.equal(says, "Stays until you change it in Settings.", "the title says the rest"); assert.equal(q.background, tool === "set_pr_workflow" ? "In example/app, agents then do this without asking you:\n- Merge" : "An agent would like to do this. The PR workflow doesn't let agents do this by themselves, and you haven't asked for it.", "the reason only where the card has no text of its own"); }
   }
 });
 
@@ -539,7 +539,7 @@ test("every place that shows a step card's buttons says what the press does, and
     if (!setting) assert.ok(q.title.includes((args.keys as string[] | undefined)?.length === 2 ? "2 pull requests" : KEY), `${what}: ${q.title}`);
     for (const [place, says] of Object.entries(await places(t, await w(), q))) assert.ok(says.includes(q.title), `${what}, ${place}: ${says}`);
     assert.equal(underTitle(q.question, q.title), "", `${what}: the opened card says it once`);
-    assert.match(q.background!, answers ? /An agent answered a review comment\. Nothing is sent before you press\./ : /An agent would like to do this\./);
+    assert.match(q.background!, answers ? /An agent answered a review comment\. Nothing is sent before you press\./ : /An agent would like to do this\.|agents then do this without asking you:/);
     // A third button allows more than this once, so a message that has it says that too.
     const always = q.options.find(o => o.always);
     if (always) { thirds++; assert.ok((await places(t, await w(), q))["Telegram and Slack"]!.includes(always.consequence!.replace("Does it now. ", "")), `${what}: ${always.consequence}`); }
@@ -704,7 +704,7 @@ test("one workflow for all their own repositories fits its card in every form: a
       assert.doesNotMatch(shown, /(?:^|\n)- [^\n]*\n(?!- |\n)/, `${what}, ${card}: what follows the list isn't part of its last line`); assert.doesNotMatch(shown, /(?:^|\n)- [^\n]*An agent/);
       assert.ok(repos.filter(r => said.detail!.includes(r)).length <= 2 || what === "one repository", said.detail);
     }
-    if (what === "the rule") { assert.equal(step.label, "Let agents handle and merge pull requests in your own repositories by themselves, and change other settings"); assert.match(step.detail!, /^In your own repositories \(19 now\), agents then do this without asking you:/); }
+    if (what === "the rule") { assert.equal(step.label, "Let agents handle and merge your pull requests in your own repositories, and change other settings"); assert.match(step.detail!, /^In your own repositories \(19 now\), agents then do this without asking you:/); assert.match(step.detail!, /\n\nThis sets the workflow "Agents run it" for your own repositories\./); }
     assert.equal((JSON.stringify(plain.exact).match(/service-with-a-long-name-/g) ?? []).length > 18, config === picked && what.startsWith("the workflow"), "what the press is held to keeps every one that was picked");
   }
 });

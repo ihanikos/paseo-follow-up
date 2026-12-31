@@ -78,9 +78,9 @@ const WITH: Partial<Record<Can, Can>> = { draft: "ready", assignees: "labels" };
  */
 export function gainsTitle(all: readonly Gain[], other: boolean): string {
   const has = new Set(all.flatMap(g => g.steps)), steps = (Object.keys(SHORT) as Can[]).filter(s => has.has(s) && !(WITH[s] && has.has(WITH[s]!))).map(s => SHORT[s]);
-  const many = steps.length > IN_A_LINE, what = many ? `handle ${has.has("merge") ? "and merge " : ""}pull requests` : andList(steps);
+  const many = steps.length > IN_A_LINE, what = many ? `handle ${has.has("merge") ? "and merge " : ""}your pull requests` : andList(steps);
   const too = other ? ", and change other settings" : "", room = QUESTION_ASK_TITLE_MAX - 1, where = places(all, true);
-  for (const at of all.length > 1 ? [where, `${all.length} places`] : [where]) for (const tail of [`${many ? " by themselves" : ""}${too}`, too, many ? " by themselves" : "", ""]) {
+  for (const at of all.length > 1 ? [where, `${all.length} places`] : [where]) for (const tail of other ? [too, ""] : [""]) {
     const title = `Let agents ${what} in ${at}${tail}`;
     if (title.length <= room) return title;
   }
