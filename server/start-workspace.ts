@@ -6,7 +6,7 @@ import { resolveDispatchHost } from "../shared/dispatch-host";
 import type { FleetRecord, OutboxItem } from "../shared/assistant-host";
 import { modeRank, unpickedMode, type LaunchMode } from "../shared/launch-mode";
 import { ownWords, ownerRepairText } from "../shared/agent-text.mjs";
-import { forwardNote, isDelivered, markedMessages, messageSender } from "../shared/message-sender";
+import { forwardNote, isDelivered, isHeard, markedMessages, messageSender, partsOf, unmarked } from "../shared/message-sender";
 import { approvalCovers, linearKeys, startAsk, workAsked, type AskTurn } from "../shared/overseer";
 import { NO_PROJECT_ID } from "../shared/settings";
 import type { DispatchInput, DispatchPlan } from "./dispatch";
@@ -16,7 +16,7 @@ import { ENVELOPE_SEPARATOR } from "../shared/queue";
 import { WATCH_HEADER } from "../shared/check-watch";
 import { BATCH_PREFIX } from "../shared/legacy";
 import { SCHEDULED_HEADER } from "../shared/task-trigger";
-import { isTheirs, programSent } from "./sent-records";
+import { isTheirs, programSent, vouchedFor } from "./sent-records";
 
 /**
  * start_workspace for any followed main agent (any-agent-starts-a-workspace, docs/dispatch.md): the developer asks an
@@ -49,6 +49,10 @@ export type PromptItem = { type: "user_message"; text: string; messageId?: strin
  * Every permission reads them here, and anything but a message of theirs asks first (only-their-message-counts).
  */
 export async function theirOwn(item: PromptItem, at: number, agentId: string, sources: Sources, /** Whether an earlier message had the words of New (`saidInNew`). */ again: (() => Promise<boolean>) | null = null): Promise<string | null> {
+  // Paseo gives each message its own row, so one that holds several is nobody's to vouch for.
+  if (partsOf(item.text).length > 1) return null;
+  // spoken-counts-as-typed.
+  if (isHeard(item.text)) return ownWords((await vouchedFor(item, agentId, sources))?.words ?? "") || null;
   // What they typed in New (not the template or the issue around it), or spoke and sent with Dictation.
   let typed = await sources.typed?.(agentId, item.text, at).catch(() => null);
   if (typed && await again?.()) typed = await sources.typed?.(agentId, item.text, at, true).catch(() => null);
@@ -94,6 +98,7 @@ const RESUMED = "Resume working.";
  */
 export async function maybeTheirs(item: PromptItem, agentId: string, sources: Sources): Promise<string | null> {
   const sender = messageSender(item.text), message = { text: item.text, messageId: item.messageId ?? null, clientMessageId: item.clientMessageId ?? null };
+  if (isHeard(item.text) && (sender.kind === "developer" || sender.kind === "overseer-forward")) return ownWords(unmarked(item.text)) || null;
   if (sender.kind !== "developer") return null;
   // One row can hold several messages, and each of them several parts: only a part that asks to compact, or that Follow-up wrote itself, is skipped.
   const bodies = markedMessages(item.text.trim())?.map(m => m.body) ?? [sender.text];
@@ -114,16 +119,16 @@ const APP_SENT_AT = /^(?:draft_)?msg_(\d{13})_/;
 type Prompt = { type?: string; text?: unknown; messageId?: string; clientMessageId?: string } | null | undefined;
 /**
  * When they sent the message at `prompt`. The chat's time is when the host got it, which can be long after, so the earliest
- * known time counts: the one in the app's id, or for a message Follow-up delivered the one in its own list. For one sent with Dictation it is when the recording began. Null: unknown.
+ * known time counts: the one in the app's id, or for a message Follow-up delivered the one in its own list. For one sent with Dictation it is when the recording began, for a spoken one that counts just before the plugin got it. Null: unknown.
  */
-export async function sentAt(entries: readonly TailRow[], prompt: number, agentId: string, sources: Pick<Sources, "ledger" | "notBefore">): Promise<number | null> {
+export async function sentAt(entries: readonly TailRow[], prompt: number, agentId: string, sources: Pick<Sources, "ledger" | "notBefore" | "vouched">): Promise<number | null> {
   const item = entries[prompt]?.item as Prompt, ids = idsOf(item ?? {}), arrived = Date.parse(entries[prompt]?.timestamp ?? ""), pressed = ids.map(id => Number(APP_SENT_AT.exec(id)?.[1])).filter(Number.isFinite);
   if (!Number.isFinite(arrived) || pressed.some(at => at > arrived + CLOCK_MS)) return null;
   const noted = pressed.length ? [] : (await sources.ledger().catch(() => null))?.filter(l => l.agentId === agentId && !!l.messageId && ids.includes(l.messageId)).map(l => Date.parse(l.at));
   if (!noted) return null;
   const known = [...pressed, ...noted].filter(Number.isFinite);
   if (known.length) return Math.min(arrived, ...known);
-  const began = typeof item?.text === "string" ? await sources.notBefore?.(agentId, item.text, arrived).catch(() => null) : null;
+  const began = typeof item?.text === "string" ? await sources.notBefore?.(agentId, item.text, arrived).catch(() => null) ?? (await vouchedFor(item as PromptItem, agentId, sources))?.at : null;
   return typeof began === "number" && began <= arrived ? began : null;
 }
 /**
@@ -156,7 +161,7 @@ export const shownBefore = (entries: readonly TailRow[], prompt: number): boolea
   return !!own.length && entries.some(e => { const i = e.item as Prompt; return i?.type === "user_message" && !isResent(i) && idsOf(i).some(id => own.includes(id)); });
 };
 /** What a "yes" can be about: whether a row was there in full before they sent the message at `prompt`. Not knowing is no. Every reader of a proposal asks this. */
-export async function seenBefore(entries: readonly TailRow[], prompt: number, agentId: string, sources: Pick<Sources, "ledger" | "notBefore">): Promise<(row: number) => boolean> {
+export async function seenBefore(entries: readonly TailRow[], prompt: number, agentId: string, sources: Pick<Sources, "ledger" | "notBefore" | "vouched">): Promise<(row: number) => boolean> {
   const sent = await sentAt(entries, prompt, agentId, sources);
   if (sent === null) return () => false;
   const idOf = (e: TailRow) => { const i = e.item as { type?: string; messageId?: string } | null; return i?.type === "assistant_message" ? i.messageId : undefined; };

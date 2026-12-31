@@ -1,6 +1,8 @@
 import { readdir, readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
-import { messageSender, SESSION_NOTICES } from "../shared/message-sender";
+import { cacheAge } from "../shared/cache-age";
+import { heardWords } from "../shared/agent-text.mjs";
+import { messageSender, partsOf, SESSION_NOTICES } from "../shared/message-sender";
 import { ENVELOPE_SEPARATOR } from "../shared/queue";
 import { idsOf, type Message, type Sources } from "./inbox-classifier";
 
@@ -43,6 +45,42 @@ export async function programSent(message: Message, agentId: string, sources: So
   const ids = idsOf(message), listed = (await sources.ledger().catch(() => [])).filter(l => l.agentId === agentId && !l.action && !!l.messageId && ids.includes(l.messageId));
   if (listed.length && listed.every(l => l.by !== "developer")) return true;
   return isSent(message, await sources.sent?.(agentId).catch(() => null) ?? { ids: [], texts: [] });
+}
+
+/** How the voice plugin's messages begin. Only a reason to ask it: anybody can write this. */
+const VOICE = /^\[Paseo by voice, a plugin, wrote this message at (\S+)\. /;
+/**
+ * What they answered stood in the chat this long before the plugin got their words: they were still speaking then. Known
+ * limit: it says nothing about whether it was read out to them.
+ */
+const SPEAKING_MS = 5_000;
+/**
+ * spoken-counts-as-typed: what they said in one message of the voice plugin, when that plugin vouches for this very
+ * message, and a time by which they hadn't said it yet. Null for any other message, and when nobody can say.
+ */
+export async function vouchedFor(message: Message, agentId: string, sources: Pick<Sources, "vouched">): Promise<{ words: string; at: number } | null> {
+  const parts = partsOf(message.text), text = parts[0]!.text.trim(), mark = parts.length === 1 && sources.vouched ? VOICE.exec(text) : null;
+  if (!mark) return null;
+  const words = heardWords(text)?.trim(), at = Date.parse(mark[1]!) - SPEAKING_MS;
+  // Words in the shape of a program's message, a card's answer included, are never what somebody typed either.
+  if (!words || !Number.isFinite(at) || messageSender(words).kind !== "developer") return null;
+  // Only the row's own ids, never one in its text.
+  for (const id of new Set(idsOf(message))) if (await sources.vouched!(agentId, id, text).catch(() => false)) return { words, at };
+  return null;
+}
+/** One read of a chat asks about the same message several times. Short, because their switch counts at once. */
+const VOUCH_KEPT_MS = 3_000;
+/** Asks the voice plugin. No answer, another answer and an older plugin without the call all mean no. */
+export function voucher(call: (plugin: string, method: string, input: unknown) => Promise<{ status: string; value?: unknown }>, now: () => number = Date.now): NonNullable<Sources["vouched"]> {
+  const kept = new Map<string, { at: number; is: Promise<boolean> }>();
+  return (agent, message, text) => {
+    for (const [k, v] of kept) if (cacheAge(now(), v.at) >= VOUCH_KEPT_MS) kept.delete(k);
+    const key = JSON.stringify([agent, message, text]), had = kept.get(key);
+    if (had) return had.is;
+    const is = call("voice", "voice.vouch", { v: 1, agent, message, text }).then(r => { const a = r.status === "ok" ? r.value as { v?: unknown; counts?: unknown } | null : null; return a?.v === 1 && a.counts === true; }, () => false);
+    kept.set(key, { at: now(), is });
+    return is;
+  };
 }
 
 const gone = (e: unknown) => (e as NodeJS.ErrnoException | null)?.code === "ENOENT";

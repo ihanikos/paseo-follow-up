@@ -146,7 +146,7 @@ for (const [channel, text] of LINES) {
       assert.equal(f.reopened.length, 1, "the card that came back is handed on"); assert.equal((await f.question(id)).closed, null);
       assert.equal(f.noticed.length, 0, "the tool's own reply said it");
       const last = await l.line.lastOf(ASSISTANT_KEY, id);
-      assert.deepEqual(last!.route, l.route, "where its message is, in its thread");
+      assert.deepEqual(last!.route, { ...l.route, asks: [{ workspaceId: ASSISTANT_KEY, questionId: id }] }, "where its message is, in its thread, and which card it is");
       assert.equal(await l.line.forward(last!.route, "a1", ASSISTANT_KEY, await f.question(id), true), true);
       assert.equal(l.sent[1]!.to, l.route.replyTo);
       await l.seen();

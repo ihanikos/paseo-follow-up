@@ -4,6 +4,7 @@ import { imageRefSchema, MAX_IMAGES } from "./images";
 import { lazySchema } from "./lazy-schema";
 import { STOPPED_REASON } from "./stopped-prompt";
 import { dateText } from "./kept-intl";
+import { ASSISTANT_PREFIXES } from "./message-sender";
 
 /**
  * The message queue (server/message-queue.ts): every message Follow-up sends to an agent is saved here before anything
@@ -155,7 +156,7 @@ export function readQueue(raw: unknown): QueueFile {
  */
 export const ENVELOPE_SEPARATOR = "\n\n---\n\n";
 /** The headers a part starts with, any version's spelling (shared/legacy.ts keeps 1.x's). */
-export const PART_HEADERS: readonly string[] = ["Follow-up answer ", ...BATCH_PREFIXES.map(p => `${p} `), ...RECOVERY_TITLES.map(t => `${t} `), "From the developer via the Assistant:", "From the developer via Overseer:"];
+export const PART_HEADERS: readonly string[] = ["Follow-up answer ", ...BATCH_PREFIXES.map(p => `${p} `), ...RECOVERY_TITLES.map(t => `${t} `), "From the developer via the Assistant:", "From the developer via Overseer:", ...ASSISTANT_PREFIXES];
 export const envelopeText = (parts: readonly string[]) => parts.join(ENVELOPE_SEPARATOR);
 /**
  * An item's place in its envelope (invariant 36, answers first): the developer's answers (Q and brief answers), then

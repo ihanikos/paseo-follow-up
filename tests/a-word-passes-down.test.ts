@@ -171,6 +171,14 @@ test("a word given before an agent was started is one to it: the prompt it was s
   const stop = await make(); stop.say("child", "Stop", clock - 20 * SEC);
   assert.equal(await stop.may("child"), false, "to the child too");
   assert.equal(await (await make({ user: "Don't do that yet", id: `msg_${clock - 40 * SEC}_new` })).may("child"), false, "typed by them, it is their word");
+  // The first message of its chat counts against when they said it: spoken, it is their word too (heard-words-allow-nothing).
+  const heard = (words: string) => `[Ear, a plugin, wrote this message at ${new Date(clock - 41 * SEC).toISOString()}. The person spoke to a speaker.]\n\nThe person said: \u201c${words}\u201d`;
+  assert.equal(await (await make({ user: heard("Don't do that yet") })).may("child"), false, "spoken by them");
+  assert.equal(await (await make({ user: "Don't do that yet" })).may("child"), true, "written by an agent or a program");
+  for (const words of ["Good morning", "Thanks", "ok"]) {
+    const typed = await (await make({ user: words, id: `msg_${clock - 40 * SEC}_new` })).may("child");
+    assert.equal(await (await make({ user: heard(words) })).may("child"), typed, `spoken as typed: ${words}`);
+  }
   // Only the very first one, and only when the chat was read from its start.
   const second = await make(); second.chats.child!.push({ user: BRIEF, id: ID.replace("8", "7"), at: clock - 20 * SEC });
   assert.equal(await second.may("child"), false, "a second one nobody can place");

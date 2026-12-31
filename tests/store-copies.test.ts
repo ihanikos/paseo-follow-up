@@ -68,6 +68,7 @@ const COPY_ON_ACCESS: Record<string, Collected> = {
  * not listed here or above fails the walk.
  */
 const EXEMPT: Record<string, string> = {
+  "server/line-owner/files.ts": "who has a Slack app (invariant 1424): one record of five fields and one decision file per move, written whole when the app changes hands, shared with another plugin's process; no collection in memory to copy",
   "server/cli-reads.ts": "one Pi read run's files (its calls, its results, our extension) in a folder of its own, removed when the run ends; not a store",
   "server/ai-jobs.ts": "a Pi job's prompt (invariant 1194) or a Codex job's model catalog (invariant 1199): one private file in the job's own temp folder, removed with it; not a store",
   "server/job-guard.ts": "a Claude job's settings (invariant 1194): one private file in the job's own temp folder, removed with it; not a store",

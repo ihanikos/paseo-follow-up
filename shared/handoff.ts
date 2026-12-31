@@ -23,6 +23,12 @@ export function workspaceLink(serverId: string | null | undefined, workspaceId: 
   return `${PASEO_APP_URL}/h/${encodeURIComponent(server)}/workspace/${encodeURIComponent(workspaceSegment(id))}`;
 }
 
+/** An agent's link, the same way (Paseo's `/h/<server id>/agent/<id>`): the Assistant's own asks are in its chat, not in a workspace of theirs. */
+export function agentLink(serverId: string | null | undefined, agentId: string | null | undefined): string | null {
+  const server = serverId?.trim();
+  return server && agentId ? `${PASEO_APP_URL}/h/${encodeURIComponent(server)}/agent/${encodeURIComponent(agentId)}` : null;
+}
+
 /** start_workspace's note after a handoff starts: say where the work went, there, in one line. */
 export function handoffNote(title: string, origin: HandoffOrigin): string {
   return `Starting "${title}" as its own workspace. In a moment Follow-up sends you its name and link; then tell the developer ${answerThere(origin)}, in one line, where the work went. Don't start subagents for it yourself. When it finishes or asks the developer something, Follow-up tells you.`;

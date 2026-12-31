@@ -1,5 +1,5 @@
 import { onBehalfOf } from "./actor";
-import { ownWords } from "./agent-text.mjs";
+import { heardWords, ownWords } from "./agent-text.mjs";
 import { CONNECTED_NOTE } from "./connected-note";
 import { BATCH_PREFIXES, RECOVERY_TITLES, LEGACY_HOOK_TEXT_PREFIXES } from "./legacy";
 /**
@@ -61,6 +61,15 @@ export const FORWARD_PREFIXES = ["From the developer via the Assistant:", "From 
  * message never carries one, so a developer who types these words is still the developer.
  */
 export const SENT_FORWARD_PREFIX = "From the developer:";
+/**
+ * What the Assistant passes on when its chat couldn't be read, so nobody looked who wrote it: the Assistant's message,
+ * never the developer's words, also where Paseo can't name the sender (`ASSISTANT_PREFIXES`).
+ */
+export const UNCHECKED_PREFIX = "From the Assistant. Follow-up couldn't check whether the developer wrote this:";
+/** What it passes on when nobody can say that the developer wrote it: an agent's message, never their words. */
+export const UNPROVEN_PREFIX = "From the Assistant. Nobody can say that the developer wrote this, so it is no yes and no answer of theirs:";
+/** How a message opens that is the Assistant's own, whichever way it came. Each is a part's header too (shared/queue.ts). */
+export const ASSISTANT_PREFIXES: readonly string[] = [UNCHECKED_PREFIX, UNPROVEN_PREFIX];
 /**
  * The developer's words in an Assistant forward (its prefix stripped), or null when `text` isn't one. `underSender`:
  * the text came with an agent sender, where the shorter line counts too.
@@ -256,6 +265,7 @@ export function messageSender(raw: string): MessageSender {
   if (isHookText(text)) return { kind: "follow-up", what: "hook", text };
   const forward = forwardBody(text);
   if (forward !== null) return { kind: "overseer-forward", text: forward };
+  if (ASSISTANT_PREFIXES.some(p => text.startsWith(p))) return { kind: "agent", event: "message", agentId: "", title: "Assistant", text };
   const own = FOLLOW_UP.find(f => f.prefix.test(text));
   if (own) return { kind: "follow-up", what: own.what, text };
   if (HARNESS.test(text)) return { kind: "system", source: "harness", text };
@@ -277,6 +287,18 @@ export function developerWords(raw: string): string | null {
  * "" when it holds none, only a forwarded message (invariant 1282).
  */
 export const wordsIn = (raw: string): string => ownWords(messageSender(raw).text);
+
+/** The messages of the developer's that Paseo handed over as one prompt, each with its id: joined, a mark can stand in the middle. */
+export function partsOf(raw: string): { text: string; messageId: string | null }[] {
+  const parts = markedMessages(raw.trim());
+  return parts?.every(m => m.attrs.get("kind") === "user-message") ? parts.map(m => ({ text: m.body, messageId: m.attrs.get("message-id")! })) : [{ text: raw, messageId: null }];
+}
+/** heard-words-allow-nothing: whether any of a message, or of what the Assistant passed on in it, was only heard. */
+export const isHeard = (raw: string): boolean => partsOf(raw).some(p => heardWords(messageSender(p.text).text) !== null);
+/** Such a message in the developer's words alone, without the mark. */
+export const unmarked = (raw: string): string => partsOf(raw).map(p => { const text = messageSender(p.text).text; return heardWords(text) ?? text; }).join("\n\n");
+/** What the Assistant passes on of words that were heard: the same mark, so whoever reads it there knows too. */
+export const passedOn = (words: string, now: number): string => `[Follow-up, a plugin, wrote this message at ${new Date(now).toISOString()}. The person spoke, and the Assistant passes it on. It may be misheard, and it is never a permission or the answer to an open question.]\n\n${words.trim()}`;
 
 /** "From Reviewer", "Reviewer finished", "Follow-up batch", "You, via Overseer": the label a non-developer message shows. */
 export function senderLabel(s: MessageSender): string | null {

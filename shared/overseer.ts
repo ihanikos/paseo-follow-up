@@ -17,6 +17,7 @@ import { lazySchema } from "./lazy-schema";
 import { rowChips, type RowChips } from "./row-chips";
 import { ASSISTANT_KEY } from "./assistant-key";
 import { ownWords } from "./agent-text.mjs";
+import { UNCHECKED_PREFIX, UNPROVEN_PREFIX } from "./message-sender";
 import { nameWords } from "./words";
 
 /**
@@ -330,6 +331,8 @@ export function forwardedSender(input: { replyToAsk: boolean; targetFlagged: boo
 }
 /** a-press-runs-any-plan: the Assistant wrote it and the developer pressed it on a card, so it is never told as their words. */
 export const pressedText = (text: string) => `${PRESSED_PREFIX} ${text.trim()}`;
+export const uncheckedText = (text: string) => `${UNCHECKED_PREFIX} ${text.trim()}`;
+export const unprovenText = (text: string) => `${UNPROVEN_PREFIX} ${text.trim()}`;
 export const forwardText = (text: string) => `${FORWARD_PREFIX} ${text.trim()}`;
 
 /** A workspace name from a task: the Linear key first when there is one, then the first words, at most 60 chars. */
