@@ -177,6 +177,21 @@ test("a waiting task's own fact, with what its title says to do then, is Follow-
   }
 });
 
+test("a yes sent with Dictation is about what stood there before the recording began; without that time it allows nothing", async t => {
+  const file = "dictation/recordings/rec-1/meta.json", ASK = "Shall I merge example/app#1?", id = "8f14e45f-ceea-467f-a0e6-9d2c1f3b7a55";
+  const seen = async (more: object, asked: number) => {
+    const f = await home(t, { [file]: { id: "rec-1", state: "done", text: "yes", intent: "send", target: `agent:srv-1:${ME}`, createdAt: AT - 6_000, insertedAt: AT + 300, ...more } });
+    const read = async () => ({ start: true, entries: [{ item: { type: "assistant_message", text: ASK }, at: asked }, { item: { type: "user_message", text: "yes", messageId: id }, at: AT }].map(({ item, at }, i) => ({ seqStart: i, turnId: "t1", timestamp: iso(at), item })) });
+    const [said] = await theirMessages(read as never, ME, f.sources, { id: "t1", at: null }, AT, () => null, true), [turn] = await developerTurns(read as never, ME, f.sources, AT, 9, () => false);
+    assert.deepEqual([said!.text, turn!.message], ["yes", "yes"], "the words are theirs either way");
+    assert.equal(turn!.proposal.includes(ASK), said!.before === ASK, "every reader agrees");
+    return said!.before === ASK;
+  };
+  assert.equal(await seen({}, AT - 30_000), true, "it stood there when they began to speak");
+  assert.equal(await seen({}, AT - 3_000), false, "it came while they spoke");
+  assert.equal(await seen({ createdAt: undefined }, AT - 30_000), false, "nobody knows when they spoke");
+});
+
 test("dictated words count for the first message that has them, and each recording for one", async t => {
   const id = (n: number) => `8f14e45f-ceea-467f-a0e6-9d2c1f3b7a5${n}`, said = "Merge example/app#1", app = (after: number) => `msg_${AT + after}_ab`;
   const rec = (n: number, began: number, more: object = {}) => [`dictation/recordings/rec-${n}/meta.json`, { id: `rec-${n}`, state: "done", text: said, intent: "send", target: `agent:srv-1:${ME}`, createdAt: began, insertedAt: began + 5_300, ...more }] as const;
@@ -219,21 +234,6 @@ test("dictated words count for the first message that has them, and each recordi
   const twice = await home(t, Object.fromEntries([rec(1, AT - 5_000), rec(2, AT + 14_800)]));
   assert.deepEqual(await twice.theirs(row(1, 0), row(2, 20_000)), [said, said], "spoken twice, it counts twice");
   assert.deepEqual(await twice.theirs(row(1, 0), row(2, 20_000), row(3, 25_000)), [said, said]);
-});
-
-test("a yes sent with Dictation is about what stood there before the recording began; without that time it allows nothing", async t => {
-  const file = "dictation/recordings/rec-1/meta.json", ASK = "Shall I merge example/app#1?", id = "8f14e45f-ceea-467f-a0e6-9d2c1f3b7a55";
-  const seen = async (more: object, asked: number) => {
-    const f = await home(t, { [file]: { id: "rec-1", state: "done", text: "yes", intent: "send", target: `agent:srv-1:${ME}`, createdAt: AT - 6_000, insertedAt: AT + 300, ...more } });
-    const read = async () => ({ start: true, entries: [{ item: { type: "assistant_message", text: ASK }, at: asked }, { item: { type: "user_message", text: "yes", messageId: id }, at: AT }].map(({ item, at }, i) => ({ seqStart: i, turnId: "t1", timestamp: iso(at), item })) });
-    const [said] = await theirMessages(read as never, ME, f.sources, { id: "t1", at: null }, AT, () => null, true), [turn] = await developerTurns(read as never, ME, f.sources, AT, 9, () => false);
-    assert.deepEqual([said!.text, turn!.message], ["yes", "yes"], "the words are theirs either way");
-    assert.equal(turn!.proposal.includes(ASK), said!.before === ASK, "every reader agrees");
-    return said!.before === ASK;
-  };
-  assert.equal(await seen({}, AT - 30_000), true, "it stood there when they began to speak");
-  assert.equal(await seen({}, AT - 3_000), false, "it came while they spoke");
-  assert.equal(await seen({ createdAt: undefined }, AT - 30_000), false, "nobody knows when they spoke");
 });
 
 test("a message that holds more than the words they dictated allows nothing, and still takes back what came before it", async t => {
